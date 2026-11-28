@@ -834,6 +834,19 @@ def test_native_stop_recovery_read_only(sandbox):
     assert post(route, report) == (200, receipt)
     assert post("native-stop-report", dict(report, nonce="b"*32)) == (200, dict(receipt, nonce="b"*32))
     assert snapshot() == after
+    # An authenticated different worker cannot claim another worker's receipt.
+    other = "android_other_12345678"
+    other_token = WorkerTokenStore(path).issue(other)
+    for endpoint in (route, "native-stop-report"):
+        assert post(endpoint, dict(report, worker_id=other, token=other_token))[0] == 409
+        assert post(endpoint, dict(report, token="invalid"))[0] == 401
+    pause.acknowledge(WORKER, job_id, report["request_id"], worker_stopped=True,
+                      checkpoint_verified=True, lease_token_sha256=receipt["lease_sha256"])
+    acknowledged = snapshot()
+    assert post("native-stop-report", report) == (200, receipt)
+    assert post(route, report) == (200, receipt)
+    assert snapshot() == acknowledged
+    old_report = dict(report)
     # Change the authoritative generation, not merely the submitted token.
     with sqlite3.connect(path) as db:
         raw = db.execute("SELECT job_json FROM worker_inference_assignments WHERE worker_id=?", (WORKER,)).fetchone()[0]
@@ -853,11 +866,20 @@ def test_native_stop_recovery_read_only(sandbox):
     # Restore a valid STOP request so expiry is independently exercised.
     report["request_id"] = pause.request(WORKER, job_id)
     assert post(route, report)[0] == 200
+    # Retain the earlier generation after a new report replaces the live row.
+    second = post("native-stop-report", report)
+    assert second[0] == 200
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT COUNT(*) FROM worker_native_stop_receipts").fetchone() == (2,)
+        db.execute("DELETE FROM worker_update_pause_requests WHERE worker_id=?", (WORKER,))
+    report["request_id"] = pause.request(WORKER, job_id)
     with sqlite3.connect(path) as db:
         db.execute("UPDATE worker_job_safety SET deadline=0 WHERE worker_id=?", (WORKER,))
     expired = snapshot()
     assert post(route, report)[0] == 409
     assert post("native-stop-report", report)[0] == 409
+    assert post(route, old_report) == (200, receipt)
+    assert post("native-stop-report", old_report) == (200, receipt)
     assert snapshot() == expired
 
 def test_native_stop_recovery_missing_database_never_creates_it(tmp_path):
