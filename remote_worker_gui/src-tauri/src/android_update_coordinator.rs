@@ -166,31 +166,172 @@ impl StopRecoveryReply {
             && self.state == "stop_recovery_validated" && !self.install_allowed && !self.dispatch_allowed
     }
 }
+// Active recovery is only a read-only snapshot. A historical receipt is
+// separately validated against the exact durable STOP2 report.
+#[cfg(any(target_os = "android", all(test, unix)))]
+pub(crate) enum StopRecoveryOutcome {
+    Active,
+    Received(crate::android_native_stop_outbox::VerifiedStopReceipt),
+}
+
+#[cfg(any(target_os = "android", all(test, unix)))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StopTransportError {
+    Identity,
+    Unavailable,
+    Http(u16),
+    InvalidReply,
+}
+
+#[cfg(any(target_os = "android", all(test, unix)))]
+impl StopTransportError {
+    fn message(self) -> String {
+        match self {
+            Self::Identity => "Niezgodna tożsamość raportu STOP",
+            Self::Unavailable => "Koordynator STOP niedostępny",
+            Self::Http(_) => "Koordynator odrzucił raport lub recovery STOP",
+            Self::InvalidReply => "Nieprawidłowa odpowiedź koordynatora STOP",
+        }.into()
+    }
+}
+
+#[cfg(any(target_os = "android", all(test, unix)))]
+#[derive(Clone, Copy)]
+enum StopRoute { Recovery, Report }
+
+#[cfg(any(target_os = "android", all(test, unix)))]
+fn parse_stop_reply(
+    route: StopRoute, base: &str, worker: &str, nonce: &str,
+    report: &crate::android_native_stop_outbox::StopReport, body: &[u8],
+) -> Result<StopRecoveryOutcome, StopTransportError> {
+    use crate::android_native_stop_outbox::VerifiedStopReceipt;
+    let (job, request, _) = report.recovery_identity(base, worker)
+        .map_err(|_| StopTransportError::Identity)?;
+    if body.len() > 4096 || nonce.len() != 32
+        || !nonce.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+        return Err(StopTransportError::InvalidReply);
+    }
+    // Parse the original bytes, not a Value: typed serde rejects duplicate
+    // fields, unknown fields and wrong types without normalizing them away.
+    if matches!(route, StopRoute::Recovery) {
+        if let Ok(active) = serde_json::from_slice::<StopRecoveryReply>(body) {
+            if active.matches(worker, nonce, job, request) {
+                return Ok(StopRecoveryOutcome::Active);
+            }
+        }
+    }
+    VerifiedStopReceipt::validate(base, worker, nonce, report, body)
+        .map(StopRecoveryOutcome::Received)
+        .map_err(|_| StopTransportError::InvalidReply)
+}
+
+#[cfg(any(target_os = "android", all(test, unix)))]
+async fn stop_request_at(
+    endpoint: reqwest::Url, client: reqwest::Client, route: StopRoute,
+    base: &str, worker: &str, token: &str, nonce: &str,
+    report: &crate::android_native_stop_outbox::StopReport,
+) -> Result<StopRecoveryOutcome, StopTransportError> {
+    let (job, request, lease) = report.recovery_identity(base, worker)
+        .map_err(|_| StopTransportError::Identity)?;
+    if token.is_empty() { return Err(StopTransportError::Identity); }
+    let response = client.post(endpoint)
+        .json(&serde_json::json!({"worker_id":worker,"token":token,"nonce":nonce,
+            "job_id":job,"request_id":request,"lease_token":lease}))
+        .send().await.map_err(|_| StopTransportError::Unavailable)?;
+    if response.status() != reqwest::StatusCode::OK {
+        return Err(StopTransportError::Http(response.status().as_u16()));
+    }
+    let body = crate::bounded_response_bytes(response, 4096).await
+        .map_err(|error| if error == "Błąd odczytu HTTPS" { StopTransportError::Unavailable } else { StopTransportError::InvalidReply })?;
+    parse_stop_reply(route, base, worker, nonce, report, &body)
+}
+
+#[cfg(any(target_os = "android", all(test, unix)))]
+async fn stop_request(
+    route: StopRoute, base: &str, worker: &str, token: &str,
+    report: &crate::android_native_stop_outbox::StopReport,
+) -> Result<StopRecoveryOutcome, StopTransportError> {
+    let action = match route { StopRoute::Recovery => "native-stop-recovery", StopRoute::Report => "native-stop-report" };
+    let endpoint = coordinator_endpoint(base, action).map_err(|_| StopTransportError::Identity)?;
+    let nonce = random_nonce().map_err(|_| StopTransportError::Unavailable)?;
+    let client = update_http_client().map_err(|_| StopTransportError::Unavailable)?;
+    stop_request_at(endpoint, client, route, base, worker, token, &nonce, report).await
+}
+
+#[cfg(any(target_os = "android", all(test, unix)))]
+pub(crate) async fn recover_native_stop(
+    base: &str, worker: &str, token: &str, report: &crate::android_native_stop_outbox::StopReport,
+) -> Result<StopRecoveryOutcome, StopTransportError> {
+    stop_request(StopRoute::Recovery, base, worker, token, report).await
+}
+
+#[cfg(any(target_os = "android", all(test, unix)))]
+pub(crate) async fn report_native_stop(
+    base: &str, worker: &str, token: &str, report: &crate::android_native_stop_outbox::StopReport,
+) -> Result<crate::android_native_stop_outbox::VerifiedStopReceipt, StopTransportError> {
+    match stop_request(StopRoute::Report, base, worker, token, report).await? {
+        StopRecoveryOutcome::Received(receipt) => Ok(receipt),
+        StopRecoveryOutcome::Active => Err(StopTransportError::InvalidReply),
+    }
+}
+
+// A retry always starts with read-only recovery, so a report committed
+// before a lost response is not submitted again unnecessarily.
+#[cfg(any(target_os = "android", all(test, unix)))]
+const STOP_RETRY_BACKOFF_MS: [u64; 2] = [1000, 2000];
+
+#[cfg(any(target_os = "android", all(test, unix)))]
+impl StopTransportError {
+    fn retryable(self) -> bool {
+        matches!(self, Self::Unavailable | Self::Http(429 | 500..=599))
+    }
+}
+
+#[cfg(any(target_os = "android", all(test, unix)))]
+async fn receipt_with_retry<F, Fut, D, Delay>(
+    mut request: F, mut delay: D,
+) -> Result<crate::android_native_stop_outbox::VerifiedStopReceipt, StopTransportError>
+where
+    F: FnMut(StopRoute) -> Fut,
+    Fut: std::future::Future<Output = Result<StopRecoveryOutcome, StopTransportError>>,
+    D: FnMut(u64) -> Delay,
+    Delay: std::future::Future<Output = ()>,
+{
+    for attempt in 0..=STOP_RETRY_BACKOFF_MS.len() {
+        let result = match request(StopRoute::Recovery).await {
+            Ok(StopRecoveryOutcome::Received(receipt)) => return Ok(receipt),
+            Ok(StopRecoveryOutcome::Active) => match request(StopRoute::Report).await {
+                Ok(StopRecoveryOutcome::Received(receipt)) => return Ok(receipt),
+                Ok(StopRecoveryOutcome::Active) => StopTransportError::InvalidReply,
+                Err(error) => error,
+            },
+            Err(error) => error,
+        };
+        if !result.retryable() || attempt == STOP_RETRY_BACKOFF_MS.len() {
+            return Err(result);
+        }
+        delay(STOP_RETRY_BACKOFF_MS[attempt]).await;
+    }
+    unreachable!("bounded retry loop")
+}
+
+#[cfg(any(target_os = "android", all(test, unix)))]
+pub(crate) async fn receive_stop_with_retry(
+    base: &str, worker: &str, token: &str, report: &crate::android_native_stop_outbox::StopReport,
+) -> Result<crate::android_native_stop_outbox::VerifiedStopReceipt, StopTransportError> {
+    receipt_with_retry(
+        |route| stop_request(route, base, worker, token, report),
+        |ms| tokio::time::sleep(std::time::Duration::from_millis(ms)),
+    ).await
+}
+
+// Read-only callers remain blocked while a STOP report is pending.
 #[cfg(any(target_os = "android", all(test, unix)))]
 pub(crate) async fn validate_pending_stop(
     base: &str, worker: &str, token: &str, report: &crate::android_native_stop_outbox::StopReport,
 ) -> Result<(), String> {
-    let (job, request, lease) = report.recovery_identity(base, worker)
-        .map_err(|_| "Niezgodna tożsamość raportu STOP")?;
-    let nonce = random_nonce()?;
-    let endpoint = coordinator_endpoint(base, "native-stop-recovery")?;
-    validate_pending_stop_at(endpoint, worker, token, job, request, lease, &nonce, update_http_client()?).await
-}
-
-#[cfg(any(target_os = "android", all(test, unix)))]
-async fn validate_pending_stop_at(
-    endpoint: reqwest::Url, worker: &str, token: &str, job: &str, request: &str,
-    lease: &str, nonce: &str, client: reqwest::Client,
-) -> Result<(), String> {
-    let response = client.post(endpoint)
-        .json(&serde_json::json!({"worker_id":worker,"token":token,"nonce":nonce,
-            "job_id":job,"request_id":request,"lease_token":lease}))
-        .send().await.map_err(|_| "Koordynator STOP niedostępny")?;
-    if response.status() != reqwest::StatusCode::OK { return Err("Koordynator odrzucił recovery STOP".into()); }
-    let reply: StopRecoveryReply = crate::bounded_json_response(response, 4096).await
-        .map_err(|_| "Nieprawidłowa odpowiedź recovery STOP")?;
-    if !reply.matches(worker, nonce, job, request) { return Err("Niezgodna odpowiedź recovery STOP".into()); }
-    Ok(())
+    recover_native_stop(base, worker, token, report).await
+        .map(|_| ()).map_err(StopTransportError::message)
 }
 #[cfg(any(target_os = "android", all(test, unix)))]
 pub(crate) async fn pending_stop_dispatch_gate<F: std::future::Future<Output = Result<(), String>>>(
@@ -985,85 +1126,11 @@ pub(crate) async fn poll_pause_instruction(
     verify_pause_poll_reply(&body, worker_id, &nonce)
 }
 
-/// Match a native STOP to the exact execution generation. No token reaches JS.
-fn native_stop_binding(instruction: &StopInstruction, job: &Value) -> Result<(String, String, String), String> {
-    use sha2::{Digest, Sha256};
-    let StopInstruction::NativeStopCheckpoint { job_id, request_id, lease_token_sha256 } = instruction else {
-        return Err("Brak powiązanego STOP v4".into());
-    };
-    let token = job.get("lease_token").and_then(Value::as_str)
-        .filter(|s| crate::android_model_cache::valid_digest(s)).ok_or("Brak dzierżawy v4")?;
-    if job.get("version").and_then(Value::as_u64) != Some(4)
-        || job.get("job_id").and_then(Value::as_str) != Some(job_id.as_str())
-        || format!("{:x}", Sha256::digest(token.as_bytes())) != *lease_token_sha256 {
-        return Err("STOP nie należy do tej dzierżawy".into());
-    }
-    Ok((job_id.clone(), request_id.clone(), token.to_owned()))
-}
-
-/// Internal native-only report. Caller must hold the actual executor ownership
-/// fence and prove its threads/model have been stopped and joined; a local
-/// quiescence check alone cannot establish that ownership. No caller wired.
-#[cfg(target_os = "android")]
-#[allow(dead_code)]
-pub(crate) async fn report_native_stop(
-    base: &str, worker_id: &str, machine_token: &str, job: &Value,
-    prove_joined_executor: impl FnOnce() -> Result<(), String>,
-) -> Result<(), String> {
-    if !valid_worker_id(worker_id) || machine_token.is_empty() {
-        return Err("Brak tożsamości Workera".into());
-    }
-    let instruction = poll_pause_instruction(base, worker_id, machine_token).await?;
-    let (job_id, request_id, lease_token) = native_stop_binding(&instruction, job)?;
-    prove_joined_executor()?;
-    let _gate = crate::android_model_runtime_guard::begin_exclusive_update()?;
-    if !crate::android_llama_runtime::embedded_inference_quiesced()? {
-        return Err("Silnik nadal pracuje".into());
-    }
-    if poll_pause_instruction(base, worker_id, machine_token).await? != instruction {
-        return Err("Polecenie STOP uległo zmianie".into());
-    }
-    let nonce = random_nonce()?;
-    let response = update_http_client()?.post(coordinator_endpoint(base, "native-stop-report")?)
-        .json(&serde_json::json!({"worker_id": worker_id, "token": machine_token,
-            "nonce": nonce, "job_id": job_id, "request_id": request_id, "lease_token": lease_token}))
-        .send().await.map_err(|_| "Nie można przesłać raportu STOP")?;
-    if !response.status().is_success() { return Err("Arena odrzuciła raport STOP".into()); }
-    let body: Value = crate::bounded_json_response(response, 4096).await?;
-    if body.get("authenticated").and_then(Value::as_bool) != Some(true)
-        || body.get("source").and_then(Value::as_str) != Some("coordinator")
-        || body.get("worker_id").and_then(Value::as_str) != Some(worker_id)
-        || body.get("nonce").and_then(Value::as_str) != Some(nonce.as_str())
-        || body.get("state").and_then(Value::as_str) != Some("stop_report_received")
-        || body.get("install_allowed").and_then(Value::as_bool) != Some(false) {
-        return Err("Nieprawidłowe potwierdzenie raportu STOP".into());
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
     const NONCE: &str = "00112233445566778899aabbccddeeff";
-    #[test]
-    fn native_stop_is_bound_to_exact_v4_generation() {
-        use sha2::{Digest, Sha256};
-        let token = "a".repeat(64);
-        let job = json!({"version":4,"job_id":"game_12345678","lease_token":token});
-        let instruction = StopInstruction::NativeStopCheckpoint {
-            job_id:"game_12345678".into(), request_id:"b".repeat(32),
-            lease_token_sha256:format!("{:x}", Sha256::digest(token.as_bytes())),
-        };
-        assert!(native_stop_binding(&instruction, &job).is_ok());
-        let mut changed = job.clone(); changed["lease_token"] = json!("c".repeat(64));
-        assert!(native_stop_binding(&instruction, &changed).is_err());
-        changed = job.clone(); changed["version"] = json!(3);
-        assert!(native_stop_binding(&instruction, &changed).is_err());
-        assert!(native_stop_binding(&StopInstruction::None, &job).is_err());
-    }
-
-
     #[test]
     fn journal_reconciliation_rejects_concurrent_attempts_until_cancelled() {
         let current = JournalReconciliation::start().unwrap();
@@ -1343,8 +1410,6 @@ fn stop_recovery_reply_is_strictly_bound() {
 pub(crate) async fn test_unavailable_stop_transport(
     report: crate::android_native_stop_outbox::StopReport,
 ) -> Result<(), String> {
-    let (job, request, lease) = report.recovery_identity("https://127.0.0.1", "worker_1234")
-        .map_err(|_| "Unexpected test report identity")?;
     // Reserve a loopback port and drop the connection immediately: deterministic
     // real TLS transport failure, no DNS, external network or production token.
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1365,8 +1430,261 @@ pub(crate) async fn test_unavailable_stop_transport(
     let client = reqwest::Client::builder().no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(4)).build().unwrap();
-    let result = validate_pending_stop_at(endpoint, "worker_1234", "synthetic-token",
-        job, request, lease, &random_nonce().unwrap(), client).await;
+    let result = stop_request_at(endpoint, client, StopRoute::Recovery,
+        "https://127.0.0.1", "worker_1234", "synthetic-token", &random_nonce().unwrap(), &report).await
+        .map(|_| ()).map_err(StopTransportError::message);
     assert!(peer.join().unwrap(), "test must reach the loopback transport");
     result
+}
+
+#[cfg(all(test, unix))]
+mod stop_transport_tests {
+    use super::*;
+    use crate::android_native_stop_outbox::StopReport;
+    const BASE: &str = "https://arena.example";
+    const WORKER: &str = "worker_1234";
+    const NONCE: &str = "0123456789abcdef0123456789abcdef";
+
+    fn report() -> StopReport {
+        StopReport::bound(BASE, WORKER, "job_12345678", &"a".repeat(32), &"b".repeat(64)).unwrap()
+    }
+    fn reply(received: bool) -> Value {
+        let mut v = serde_json::json!({"authenticated":true,"source":"coordinator","worker_id":WORKER,
+            "nonce":NONCE,"job_id":"job_12345678","request_id":"a".repeat(32),
+            "state":"stop_recovery_validated","install_allowed":false,"dispatch_allowed":false});
+        if received {
+            v["state"] = serde_json::json!("stop_report_received");
+            v["lease_sha256"] = serde_json::json!(format!("{:x}", Sha256::digest("b".repeat(64).as_bytes())));
+        }
+        v
+    }
+
+    #[test]
+    fn recovery_and_report_have_distinct_strict_contracts() {
+        let r = report();
+        let active = serde_json::to_vec(&reply(false)).unwrap();
+        let received = serde_json::to_vec(&reply(true)).unwrap();
+        assert!(matches!(parse_stop_reply(StopRoute::Recovery, BASE, WORKER, NONCE, &r, &active), Ok(StopRecoveryOutcome::Active)));
+        assert!(parse_stop_reply(StopRoute::Report, BASE, WORKER, NONCE, &r, &active).is_err());
+        for route in [StopRoute::Recovery, StopRoute::Report] {
+            match parse_stop_reply(route, BASE, WORKER, NONCE, &r, &received).unwrap() {
+                StopRecoveryOutcome::Received(proof) => assert!(proof.matches_report(&r)),
+                StopRecoveryOutcome::Active => panic!("receipt must not become active"),
+            }
+            for field in ["nonce","worker_id","job_id","request_id","lease_sha256","authenticated","source","dispatch_allowed","install_allowed","state"] {
+                let mut v = reply(true);
+                v[field] = Value::Null;
+                assert!(parse_stop_reply(route, BASE, WORKER, NONCE, &r, &serde_json::to_vec(&v).unwrap()).is_err());
+            }
+            let duplicate = format!("{{\"nonce\":\"{}\",{}", NONCE, &String::from_utf8_lossy(&received)[1..]);
+            assert!(parse_stop_reply(route, BASE, WORKER, NONCE, &r, duplicate.as_bytes()).is_err());
+            assert!(parse_stop_reply(route, BASE, WORKER, NONCE, &r, &vec![b' ';4097]).is_err());
+        }
+        assert!(parse_stop_reply(StopRoute::Recovery, "https://other.example", WORKER, NONCE, &r, &received).is_err());
+        assert!(parse_stop_reply(StopRoute::Recovery, BASE, WORKER, "bad", &r, &active).is_err());
+        let duplicate = format!("{{\"authenticated\":true,{}", &String::from_utf8_lossy(&active)[1..]);
+        assert!(parse_stop_reply(StopRoute::Recovery, BASE, WORKER, NONCE, &r, duplicate.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn stop_endpoints_require_https_origin() {
+        for route in ["native-stop-report", "native-stop-recovery"] {
+            assert!(coordinator_endpoint(BASE, route).is_ok());
+            for base in ["http://arena.example","https://arena.example/path","https://user@arena.example","https://arena.example:8443","https://arena.example?x=y"] {
+                assert!(coordinator_endpoint(base, route).is_err());
+            }
+        }
+    }
+
+    // Private test seam uses a local HTTP server; public entry points only
+    // construct HTTPS endpoints and a no-redirect client.
+    async fn local_reply(status: &str, body: Vec<u8>, route: StopRoute) -> Result<StopRecoveryOutcome, StopTransportError> {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let status = status.to_owned();
+        let peer = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream.set_read_timeout(Some(std::time::Duration::from_secs(3))).unwrap();
+            let mut request = Vec::new();
+            let mut buf = [0; 1024];
+            loop {
+                let n = stream.read(&mut buf).unwrap();
+                assert!(n > 0);
+                request.extend_from_slice(&buf[..n]);
+                if let Some(end) = request.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let headers = String::from_utf8_lossy(&request[..end]);
+                    let length: usize = headers.lines().find_map(|line| {
+                        let (key, value) = line.split_once(':')?;
+                        if key.eq_ignore_ascii_case("content-length") { value.trim().parse().ok() } else { None }
+                    }).unwrap();
+                    if request.len() >= end + 4 + length {
+                        let json: Value = serde_json::from_slice(&request[end+4..end+4+length]).unwrap();
+                        assert_eq!(json["nonce"], NONCE);
+                        assert_eq!(json["job_id"], "job_12345678");
+                        assert_eq!(json["request_id"], "a".repeat(32));
+                        assert_eq!(json["lease_token"], "b".repeat(64));
+                        assert_eq!(json["worker_id"], WORKER);
+                        assert_eq!(json["token"], "synthetic-token");
+                        assert_eq!(json.as_object().unwrap().len(), 6);
+                        break;
+                    }
+                }
+            }
+            write!(stream, "HTTP/1.1 {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\nLocation: http://127.0.0.1:1/\r\n\r\n", status, body.len()).unwrap();
+            let _ = stream.write_all(&body);
+        });
+        let client = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none())
+            .timeout(std::time::Duration::from_secs(4)).build().unwrap();
+        let endpoint = reqwest::Url::parse(&format!("http://{address}/")).unwrap();
+        let result = stop_request_at(endpoint, client, route, BASE, WORKER, "synthetic-token", NONCE, &report()).await;
+        peer.join().unwrap();
+        result
+    }
+
+    #[test]
+    fn bounded_retry_recovers_lost_commit_and_stops_on_conflict() {
+        use std::cell::RefCell;
+        use std::collections::VecDeque;
+        tauri::async_runtime::block_on(async {
+            let r = report();
+            let body = serde_json::to_vec(&reply(true)).unwrap();
+            let steps = RefCell::new(VecDeque::from([
+                Ok(StopRecoveryOutcome::Active),
+                Err(StopTransportError::Unavailable),
+                parse_stop_reply(StopRoute::Recovery, BASE, WORKER, NONCE, &r, &body),
+            ]));
+            let routes = RefCell::new(Vec::new());
+            let delays = RefCell::new(Vec::new());
+            let receipt = receipt_with_retry(
+                |route| {
+                    routes.borrow_mut().push(matches!(route, StopRoute::Report));
+                    std::future::ready(steps.borrow_mut().pop_front().unwrap())
+                },
+                |ms| { delays.borrow_mut().push(ms); std::future::ready(()) },
+            ).await.unwrap();
+            assert!(receipt.matches_report(&r));
+            assert_eq!(*routes.borrow(), [false, true, false]);
+            assert_eq!(*delays.borrow(), [1000]);
+            assert!(steps.borrow().is_empty());
+
+            for error in [StopTransportError::Http(409), StopTransportError::Http(401),
+                StopTransportError::InvalidReply, StopTransportError::Identity,
+                StopTransportError::Http(429), StopTransportError::Http(503), StopTransportError::Unavailable] {
+                let attempts = RefCell::new(0);
+                let waits = RefCell::new(Vec::new());
+                let result = receipt_with_retry(
+                    |_| { *attempts.borrow_mut() += 1; std::future::ready(Err(error)) },
+                    |ms| { waits.borrow_mut().push(ms); std::future::ready(()) },
+                ).await;
+                assert!(matches!(result, Err(e) if e == error));
+                assert_eq!(*attempts.borrow(), if error.retryable() { 3 } else { 1 });
+                assert_eq!(*waits.borrow(), if error.retryable() { vec![1000,2000] } else { vec![] });
+            }
+        });
+    }
+
+    #[test]
+    fn retry_http_after_lost_commit_response_drains_only_the_persisted_report() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let peer = std::thread::spawn(move || {
+            listener.set_nonblocking(true).unwrap();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+            let mut nonces = Vec::new();
+            for attempt in 0..3 {
+                let mut stream = loop {
+                    match listener.accept() {
+                        Ok((stream, _)) => break stream,
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock
+                            && std::time::Instant::now() < deadline => std::thread::sleep(std::time::Duration::from_millis(5)),
+                        _ => panic!("missing retry request"),
+                    }
+                };
+                stream.set_read_timeout(Some(std::time::Duration::from_secs(3))).unwrap();
+                let mut request = Vec::new();
+                let mut buf = [0; 1024];
+                let json: Value = loop {
+                    let n = stream.read(&mut buf).unwrap();
+                    assert!(n > 0);
+                    request.extend_from_slice(&buf[..n]);
+                    if let Some(end) = request.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let headers = String::from_utf8_lossy(&request[..end]);
+                        let length: usize = headers.lines().find_map(|line| {
+                            let (key, value) = line.split_once(':')?;
+                            if key.eq_ignore_ascii_case("content-length") { value.trim().parse().ok() } else { None }
+                        }).unwrap();
+                        if request.len() >= end + 4 + length {
+                            let expected = if attempt == 1 { "/native-stop-report" } else { "/native-stop-recovery" };
+                            assert!(headers.starts_with(&format!("POST {expected} ")));
+                            break serde_json::from_slice(&request[end+4..end+4+length]).unwrap();
+                        }
+                    }
+                };
+                assert_eq!(json["worker_id"], WORKER);
+                assert_eq!(json["job_id"], "job_12345678");
+                assert_eq!(json["request_id"], "a".repeat(32));
+                assert_eq!(json["lease_token"], "b".repeat(64));
+                let nonce = json["nonce"].as_str().unwrap().to_owned();
+                assert!(!nonces.contains(&nonce));
+                nonces.push(nonce.clone());
+                if attempt == 1 {
+                    // Simulate commit followed by connection loss, before response.
+                    drop(stream);
+                    continue;
+                }
+                let mut body = reply(attempt == 2);
+                body["nonce"] = serde_json::json!(nonce);
+                let body = serde_json::to_vec(&body).unwrap();
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).unwrap();
+                stream.write_all(&body).unwrap();
+            }
+            nonces
+        });
+        let (raw, _) = crate::android_native_stop_outbox::test_verified_stop("a", "1");
+        tauri::async_runtime::block_on(
+            crate::credential_journal::tests::check_http_receipt_drain(raw, |stored| async move {
+                let report = crate::android_native_stop_outbox::test_decode_stop(&stored);
+                let client = reqwest::Client::builder().no_proxy()
+                    .redirect(reqwest::redirect::Policy::none())
+                    .timeout(std::time::Duration::from_secs(3)).build().unwrap();
+                receipt_with_retry(
+                    |route| {
+                        let action = match route {
+                            StopRoute::Recovery => "native-stop-recovery",
+                            StopRoute::Report => "native-stop-report",
+                        };
+                        let endpoint = reqwest::Url::parse(&format!("http://{address}/{action}")).unwrap();
+                        let nonce = random_nonce().unwrap();
+                        let client = client.clone();
+                        let report = &report;
+                        async move {
+                            stop_request_at(endpoint, client, route, BASE, WORKER, "synthetic-token",
+                                &nonce, report).await
+                        }
+                    },
+                    |_| std::future::ready(()),
+                ).await.unwrap()
+            }),
+        );
+        assert_eq!(peer.join().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn http_transport_checks_status_and_original_bytes() {
+        tauri::async_runtime::block_on(async {
+            let receipt = serde_json::to_vec(&reply(true)).unwrap();
+            let active = serde_json::to_vec(&reply(false)).unwrap();
+            assert!(matches!(local_reply("200 OK", active.clone(), StopRoute::Recovery).await, Ok(StopRecoveryOutcome::Active)));
+            assert!(matches!(local_reply("200 OK", receipt.clone(), StopRoute::Recovery).await, Ok(StopRecoveryOutcome::Received(_))));
+            assert!(matches!(local_reply("200 OK", receipt.clone(), StopRoute::Report).await, Ok(StopRecoveryOutcome::Received(_))));
+            assert!(matches!(local_reply("200 OK", active, StopRoute::Report).await, Err(StopTransportError::InvalidReply)));
+            for (status, code) in [("201 Created",201),("302 Found",302),("401 Unauthorized",401),("409 Conflict",409),("429 Too Many Requests",429),("503 Service Unavailable",503)] {
+                assert!(matches!(local_reply(status, receipt.clone(), StopRoute::Report).await, Err(StopTransportError::Http(n)) if n == code));
+            }
+            assert!(matches!(local_reply("200 OK", vec![b' ';4097], StopRoute::Report).await, Err(StopTransportError::InvalidReply)));
+            assert!(matches!(local_reply("200 OK", b"not-json".to_vec(), StopRoute::Recovery).await, Err(StopTransportError::InvalidReply)));
+        });
+    }
 }

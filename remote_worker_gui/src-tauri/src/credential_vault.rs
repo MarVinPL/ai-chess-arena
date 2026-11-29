@@ -339,5 +339,10 @@ pub(crate) mod journals {
     pub(crate) fn stop_insert(proof: &crate::android_native_stop_outbox::JoinedStop) -> Result<(), String> {
         native::stop_insert(proof)
     }
+    pub(crate) fn stop_delete(
+        receipt: &crate::android_native_stop_outbox::VerifiedStopReceipt, raw: &str,
+    ) -> Result<(), String> {
+        native::stop_delete(receipt, raw)
+    }
 
 }

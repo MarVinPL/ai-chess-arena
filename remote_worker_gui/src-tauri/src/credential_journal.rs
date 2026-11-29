@@ -267,8 +267,93 @@ enum StopWriteError { Conflict, Uncertain }
 impl From<String> for StopWriteError {
     fn from(_: String) -> Self { Self::Uncertain }
 }
+const STOP_DELETE_INTENT: &str = "stop-delete.intent";
+const STOP_DELETE_STAGE: &str = "stop-delete.stage";
+const STOP_BINDING_LEN: usize = 192;
+
+fn read_stop_binding(path: &Path) -> Result<Option<String>, String> {
+    use sha2::{Digest, Sha256};
+    let Some(record) = read_hex_record(path, STOP_BINDING_LEN)? else { return Ok(None); };
+    if record[128..] != format!("{:x}", Sha256::digest(record[..128].as_bytes())) {
+        return Err(ERROR.into());
+    }
+    Ok(Some(record))
+}
+
+fn stop_intent(dir: &Path) -> Result<Option<String>, String> {
+    state(dir)?; // validate private directory and state staging
+    match fs::symlink_metadata(dir.join(STOP_DELETE_STAGE)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+        _ => return Err(ERROR.into()),
+    }
+    read_stop_binding(&dir.join(STOP_DELETE_INTENT))
+}
+
+// A durable intent is retained as a tombstone until the next publication.
+// The caller holds the shared journal gate. No raw STOP or receipt is persisted.
+fn stop_compare_delete(
+    dir: &Path, store: &impl Store, raw: &str,
+    receipt: &crate::android_native_stop_outbox::VerifiedStopReceipt,
+) -> Result<(), StopWriteError> {
+    let binding = receipt.deletion_binding(raw).map_err(|_| StopWriteError::Conflict)?;
+    let phase = state(dir)?;
+    let current = store.read()?;
+    if current.as_deref().is_some_and(|value| value != raw) {
+        return Err(StopWriteError::Conflict);
+    }
+    let stage = dir.join(STOP_DELETE_STAGE);
+    let intent = read_stop_binding(&dir.join(STOP_DELETE_INTENT))?;
+    if let Some(staged) = read_stop_binding(&stage)? {
+        // A crash before publication may leave a fully written stage. Revalidate
+        // the exact report using a fresh receipt before promoting it.
+        if intent.is_some() || phase != State::Present || current.as_deref() != Some(raw)
+            || staged[..64] != binding[..64] {
+            return Err(StopWriteError::Uncertain);
+        }
+        File::open(&stage).and_then(|f| f.sync_all()).map_err(|_| ERROR.to_owned())?;
+        sync_dir(dir)?;
+        fs::rename(&stage, dir.join(STOP_DELETE_INTENT)).map_err(|_| ERROR.to_owned())?;
+    } else {
+        match intent {
+            Some(ref previous) if previous[..64] != binding[..64] => return Err(StopWriteError::Conflict),
+            Some(_) if matches!(phase, State::Present | State::Empty) => (),
+            None if phase == State::Present && current.as_deref() == Some(raw) => {
+                write_pair_record(&stage, &binding)?;
+                sync_dir(dir)?;
+                fs::rename(&stage, dir.join(STOP_DELETE_INTENT)).map_err(|_| ERROR.to_owned())?;
+            }
+            _ => return Err(StopWriteError::Uncertain),
+        }
+    }
+    sync_dir(dir)?;
+    let persisted = stop_intent(dir)?.ok_or_else(|| ERROR.to_owned())?;
+    if persisted[..64] != binding[..64] { return Err(StopWriteError::Uncertain); }
+    match (phase, current) {
+        (State::Present, Some(_)) => store.delete(raw)?,
+        (State::Present | State::Empty, None) => (),
+        _ => return Err(StopWriteError::Uncertain),
+    }
+    stop_finish_delete(dir, store, &persisted)?;
+    Ok(())
+}
+
+fn stop_finish_delete(dir: &Path, store: &impl Store, binding: &str) -> Result<(), String> {
+    if store.read()?.is_some() || stop_intent(dir)?.as_deref() != Some(binding) {
+        return Err(ERROR.into());
+    }
+    match state(dir)? {
+        State::Present => set_state(dir, State::Empty)?,
+        State::Empty => (),
+        _ => return Err(ERROR.into()),
+    }
+    sync_dir(dir)?;
+    if state(dir)? != State::Empty || stop_intent(dir)?.as_deref() != Some(binding)
+        || store.read()?.is_some() { return Err(ERROR.into()); }
+    Ok(())
+}
+
 fn stop_read(dir: &Path, store: &impl Store) -> Result<String, String> {
-    if state(dir)? != State::Present { return Err(ERROR.into()); }
+    if state(dir)? != State::Present || stop_intent(dir)?.is_some() { return Err(ERROR.into()); }
     let raw = checked_read(dir, store)?.ok_or_else(|| ERROR.to_owned())?;
     sync_dir(dir)?;
     Ok(raw)
@@ -276,9 +361,57 @@ fn stop_read(dir: &Path, store: &impl Store) -> Result<String, String> {
 // A never-written slot is not STOP evidence. Orphan ciphertext and
 // interrupted publication must remain blocked.
 fn stop_recovery_read(dir: &Path, store: &impl Store) -> Result<Option<String>, String> {
+    use sha2::{Digest, Sha256};
+    let state_stage = dir.join("state.stage");
+    match fs::symlink_metadata(&state_stage) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+        Ok(meta) if meta.is_file() && meta.len() == 1 && meta.permissions().mode() & 0o077 == 0 => {
+            let dir_meta = fs::symlink_metadata(dir).map_err(|_| ERROR)?;
+            let previous = fs::symlink_metadata(dir.join("state.v1")).map_err(|_| ERROR)?;
+            if !dir_meta.is_dir() || dir_meta.permissions().mode() & 0o077 != 0
+                || !previous.is_file() || previous.len() != 1 || previous.permissions().mode() & 0o077 != 0
+                || fs::read(dir.join("state.v1")).map_err(|_| ERROR)? != b"P"
+                || fs::read(&state_stage).map_err(|_| ERROR)? != b"E"
+                || read_stop_binding(&dir.join(STOP_DELETE_INTENT))?.is_none()
+                || !matches!(fs::symlink_metadata(dir.join(STOP_DELETE_STAGE)), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+                || store.read()?.is_some() {
+                return Err(ERROR.into());
+            }
+            File::open(&state_stage).and_then(|f| f.sync_all()).map_err(|_| ERROR)?;
+            sync_dir(dir)?;
+            fs::rename(&state_stage, dir.join("state.v1")).map_err(|_| ERROR)?;
+            sync_dir(dir)?;
+        }
+        _ => return Err(ERROR.into()),
+    }
+    // A fully written but unpublished intent is not authorization to delete.
+    // Return only the exact still-present report for fresh receipt validation.
+    if state(dir)? == State::Present {
+        if let Some(staged) = read_stop_binding(&dir.join(STOP_DELETE_STAGE))? {
+            if read_stop_binding(&dir.join(STOP_DELETE_INTENT))?.is_some() {
+                return Err(ERROR.into());
+            }
+            let raw = store.read()?.ok_or_else(|| ERROR.to_owned())?;
+            if staged[..64] != format!("{:x}", Sha256::digest(raw.as_bytes())) {
+                return Err(ERROR.into());
+            }
+            return Ok(Some(raw));
+        }
+    }
+    let intent = stop_intent(dir)?;
     match state(dir)? {
-        State::Uninitialized if store.read()?.is_none() => Ok(None),
-        State::Present => stop_read(dir, store).map(Some),
+        State::Uninitialized if intent.is_none() && store.read()?.is_none() => Ok(None),
+        State::Present if intent.is_none() => stop_read(dir, store).map(Some),
+        State::Present | State::Empty if intent.is_some() => {
+            let binding = intent.ok_or_else(|| ERROR.to_owned())?;
+            sync_dir(dir)?;
+            match store.read()? {
+                None => { stop_finish_delete(dir, store, &binding)?; Ok(None) }
+                Some(raw) if state(dir)? == State::Present
+                    && binding[..64] == format!("{:x}", Sha256::digest(raw.as_bytes())) => Ok(Some(raw)),
+                _ => Err(ERROR.into()),
+            }
+        }
         _ => Err(ERROR.into()),
     }
 }
@@ -292,17 +425,29 @@ fn stop_registration_clear(dir: &Path, store: &impl Store) -> Result<(), String>
     }
 }
 fn stop_insert(dir: &Path, store: &impl Store, raw: &str) -> Result<(), StopWriteError> {
+    let intent = stop_intent(dir)?;
     match state(dir)? {
         State::Present => {
             if stop_read(dir, store)? != raw { return Err(StopWriteError::Conflict); }
             return Ok(());
         }
-        State::Uninitialized => {
+        State::Uninitialized if intent.is_none() => {
             if store.read()?.is_some() { return Err(StopWriteError::Uncertain); }
+        }
+        State::Empty if intent.is_some() => {
+            use sha2::{Digest, Sha256};
+            if store.read()?.is_some() { return Err(StopWriteError::Uncertain); }
+            if !raw.starts_with("STOP2\n") || intent.as_deref().ok_or_else(|| ERROR.to_owned())?[..64] == format!("{:x}", Sha256::digest(raw.as_bytes())) {
+                return Err(StopWriteError::Conflict);
+            }
         }
         _ => return Err(StopWriteError::Uncertain),
     }
     set_state(dir, State::Uncertain)?;
+    if intent.is_some() {
+        fs::remove_file(dir.join(STOP_DELETE_INTENT)).map_err(|_| ERROR.to_owned())?;
+        sync_dir(dir)?;
+    }
     store.insert(raw)?;
     if store.read()?.as_deref() != Some(raw) { return Err(StopWriteError::Uncertain); }
     set_state(dir, State::Present)?;
@@ -607,6 +752,29 @@ mod android {
         }
         fn delete(&self, _: &str) -> Result<(), String> { Err(ERROR.into()) }
     }
+    struct ReceiptStore<'a>(&'a crate::android_native_stop_outbox::VerifiedStopReceipt);
+    impl Store for ReceiptStore<'_> {
+        fn read(&self) -> Result<Option<String>, String> { NativeStop.read() }
+        fn insert(&self, _: &str) -> Result<(), String> { Err(ERROR.into()) }
+        fn delete(&self, raw: &str) -> Result<(), String> {
+            credential_vault::journals::stop_delete(self.0, raw)
+        }
+    }
+
+    pub(crate) fn native_stop_delete(
+        raw: &str, receipt: &crate::android_native_stop_outbox::VerifiedStopReceipt,
+    ) -> Result<(), crate::android_native_stop_outbox::OutboxError> {
+        use crate::android_native_stop_outbox::OutboxError;
+        stop_locked(&GATE, || {
+            let root = crate::android_worker_token_store::journal_root()?;
+            let path = dir(&root, Slot::NativeStop)?;
+            stop_compare_delete(&path, &ReceiptStore(receipt), raw, receipt)
+        }).map_err(|e| match e {
+            StopWriteError::Conflict => OutboxError::Conflict,
+            StopWriteError::Uncertain => OutboxError::Storage,
+        })
+    }
+
     pub(crate) fn native_stop_read() -> Result<Option<String>, String> {
         let guard = GATE.lock().map_err(|_| ERROR)?;
         if *guard { return Err(ERROR.into()); }
@@ -678,12 +846,12 @@ mod android {
 #[cfg(target_os = "android")]
 pub(crate) use android::{
     check_registration_storage, completion, delete_expected, finish_reconciliation,
-    native_stop_read, native_stop_insert,
+    native_stop_read, native_stop_insert, native_stop_delete,
     initialize_authorized_pair, insert, needs_initialization, prepare_reconciliation, read, JournalBaseline,
 };
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::cell::{Cell, RefCell};
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -733,6 +901,116 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn receipt_delete_retry_and_new_report_protection() {
+        use crate::android_native_stop_outbox::test_verified_stop;
+        let d = Temp::new();
+        fs::remove_file(d.0.join("state.v1")).unwrap();
+        let store = Fake::default();
+        let (raw, receipt) = test_verified_stop("a", "1");
+        let (next, next_receipt) = test_verified_stop("c", "2");
+        stop_insert(&d.0, &store, &raw).unwrap();
+        assert_eq!(stop_compare_delete(&d.0, &store, &raw, &next_receipt), Err(StopWriteError::Conflict));
+        stop_compare_delete(&d.0, &store, &raw, &receipt).unwrap();
+        assert_eq!(stop_recovery_read(&d.0, &store), Ok(None));
+        stop_compare_delete(&d.0, &store, &raw, &receipt).unwrap();
+        assert_eq!(stop_insert(&d.0, &store, &raw), Err(StopWriteError::Conflict));
+        stop_insert(&d.0, &store, &next).unwrap();
+        assert_eq!(stop_compare_delete(&d.0, &store, &raw, &receipt), Err(StopWriteError::Conflict));
+        assert_eq!(stop_read(&d.0, &store), Ok(next.clone()));
+        stop_compare_delete(&d.0, &store, &next, &next_receipt).unwrap();
+    }
+
+    #[test]
+    fn receipt_delete_recovers_after_vault_mutation_error() {
+        use crate::android_native_stop_outbox::test_verified_stop;
+        let d = Temp::new();
+        fs::remove_file(d.0.join("state.v1")).unwrap();
+        let store = Fake::default();
+        let (raw, receipt) = test_verified_stop("a", "1");
+        stop_insert(&d.0, &store, &raw).unwrap();
+        store.fail.set(true);
+        assert_eq!(stop_compare_delete(&d.0, &store, &raw, &receipt), Err(StopWriteError::Uncertain));
+        assert_eq!(state(&d.0), Ok(State::Present));
+        assert!(stop_intent(&d.0).unwrap().is_some());
+        assert_eq!(stop_recovery_read(&d.0, &Fake::default()), Ok(None));
+        assert_eq!(state(&d.0), Ok(State::Empty));
+    }
+
+    #[test]
+    fn receipt_delete_recovers_pending_intent_with_fresh_receipt() {
+        use crate::android_native_stop_outbox::test_verified_stop;
+        let d = Temp::new();
+        fs::remove_file(d.0.join("state.v1")).unwrap();
+        let store = Fake::default();
+        let (raw, receipt) = test_verified_stop("a", "1");
+        let (_, fresh) = test_verified_stop("a", "2");
+        stop_insert(&d.0, &store, &raw).unwrap();
+        let binding = receipt.deletion_binding(&raw).unwrap();
+        write_pair_record(&d.0.join(STOP_DELETE_INTENT), &binding).unwrap();
+        sync_dir(&d.0).unwrap();
+        assert_eq!(stop_recovery_read(&d.0, &store), Ok(Some(raw.clone())));
+        stop_compare_delete(&d.0, &store, &raw, &fresh).unwrap();
+        assert_eq!(stop_recovery_read(&d.0, &store), Ok(None));
+    }
+
+    #[test]
+    fn receipt_delete_recovery_at_intent_and_empty_marker_stages() {
+        use crate::android_native_stop_outbox::test_verified_stop;
+        let d = Temp::new();
+        fs::remove_file(d.0.join("state.v1")).unwrap();
+        let store = Fake::default();
+        let (raw, receipt) = test_verified_stop("a", "1");
+        let (_, fresh) = test_verified_stop("a", "2");
+        stop_insert(&d.0, &store, &raw).unwrap();
+        let binding = receipt.deletion_binding(&raw).unwrap();
+        write_pair_record(&d.0.join(STOP_DELETE_STAGE), &binding).unwrap();
+        assert_eq!(stop_recovery_read(&d.0, &store), Ok(Some(raw.clone())));
+        assert!(stop_insert(&d.0, &store, &raw).is_err());
+        stop_compare_delete(&d.0, &store, &raw, &fresh).unwrap();
+        // Recreate the boundary after vault delete but before E rename.
+        set_state(&d.0, State::Present).unwrap();
+        write_pair_record(&d.0.join("state.stage"), "E").unwrap();
+        assert_eq!(stop_recovery_read(&d.0, &store), Ok(None));
+        assert_eq!(state(&d.0), Ok(State::Empty));
+        let corrupt = "0".repeat(STOP_BINDING_LEN);
+        fs::remove_file(d.0.join(STOP_DELETE_INTENT)).unwrap();
+        write_pair_record(&d.0.join(STOP_DELETE_INTENT), &corrupt).unwrap();
+        assert!(stop_recovery_read(&d.0, &store).is_err());
+    }
+
+    #[test]
+    fn receipt_delete_partial_intent_fails_closed() {
+        use crate::android_native_stop_outbox::test_verified_stop;
+        let d = Temp::new();
+        fs::remove_file(d.0.join("state.v1")).unwrap();
+        let store = Fake::default();
+        let (raw, receipt) = test_verified_stop("a", "1");
+        stop_insert(&d.0, &store, &raw).unwrap();
+        write_pair_record(&d.0.join(STOP_DELETE_STAGE), "aa").unwrap();
+        assert!(stop_recovery_read(&d.0, &store).is_err());
+        assert_eq!(stop_compare_delete(&d.0, &store, &raw, &receipt), Err(StopWriteError::Uncertain));
+        assert_eq!(store.read(), Ok(Some(raw)));
+    }
+
+    #[test]
+    fn receipt_delete_missing_or_conflicting_evidence_blocks() {
+        use crate::android_native_stop_outbox::test_verified_stop;
+        let d = Temp::new();
+        fs::remove_file(d.0.join("state.v1")).unwrap();
+        let store = Fake::default();
+        let (raw, receipt) = test_verified_stop("a", "1");
+        let (other, _) = test_verified_stop("c", "2");
+        stop_insert(&d.0, &store, &raw).unwrap();
+        assert!(stop_recovery_read(&d.0, &Fake::default()).is_err());
+        assert_eq!(stop_compare_delete(&d.0, &Fake::default(), &raw, &receipt), Err(StopWriteError::Uncertain));
+        write_pair_record(&d.0.join(STOP_DELETE_INTENT), &receipt.deletion_binding(&raw).unwrap()).unwrap();
+        *store.value.borrow_mut() = Some(other.clone());
+        assert!(stop_recovery_read(&d.0, &store).is_err());
+        assert_eq!(stop_compare_delete(&d.0, &store, &raw, &receipt), Err(StopWriteError::Conflict));
+        assert_eq!(store.read(), Ok(Some(other)));
+    }
+
     #[test]
     fn registration_rejects_pending_or_uncertain_stop() {
         let d = Temp::new();
@@ -852,8 +1130,115 @@ mod tests {
             if self.boundary == "after-vault" { std::process::exit(73); }
             Ok(())
         }
-        fn delete(&self, _: &str) -> Result<(), String> { Err(ERROR.into()) }
+        fn delete(&self, expected: &str) -> Result<(), String> {
+            if self.read()?.as_deref() != Some(expected) { return Err(ERROR.into()); }
+            if self.boundary == "before-delete" { std::process::exit(74); }
+            fs::remove_file(self.root.join("fake-vault")).map_err(|_| ERROR)?;
+            sync_dir(self.root)?;
+            if self.boundary == "after-delete" { std::process::exit(74); }
+            Ok(())
+        }
     }
+    pub(crate) async fn check_http_receipt_drain<F>(
+        raw: String,
+        receive: impl FnOnce(String) -> F,
+    )
+    where
+        F: std::future::Future<Output = crate::android_native_stop_outbox::VerifiedStopReceipt>,
+    {
+        use crate::android_native_stop_outbox::test_verified_stop;
+
+        let dir = Temp::new();
+        fs::remove_file(dir.0.join("state.v1")).unwrap();
+        let store = CrashStore { root: &dir.0, boundary: "" };
+        stop_insert(&dir.0, &store, &raw).unwrap();
+
+        let stored = stop_recovery_read(&dir.0, &store).unwrap().unwrap();
+        let receipt = receive(stored).await;
+        assert_eq!(stop_recovery_read(&dir.0, &store), Ok(Some(raw.clone())));
+        stop_compare_delete(&dir.0, &store, &raw, &receipt).unwrap();
+        assert_eq!(stop_recovery_read(&dir.0, &store), Ok(None));
+        assert_eq!(state(&dir.0), Ok(State::Empty));
+
+        let (next, _) = test_verified_stop("c", "3");
+        stop_insert(&dir.0, &store, &next).unwrap();
+        assert_eq!(
+            stop_compare_delete(&dir.0, &store, &raw, &receipt),
+            Err(StopWriteError::Conflict),
+        );
+        assert_eq!(stop_recovery_read(&dir.0, &store), Ok(Some(next)));
+    }
+
+    #[test]
+    fn receipt_delete_crash_child() {
+        let Some(root) = std::env::var_os("ARENA_STOP_DELETE_CHILD") else { return; };
+        let root = std::path::PathBuf::from(root);
+        let boundary = std::env::var("ARENA_STOP_DELETE_BOUNDARY").unwrap();
+        let store = CrashStore { root: &root, boundary: &boundary };
+        let (raw, receipt) = crate::android_native_stop_outbox::test_verified_stop("a", "1");
+        stop_compare_delete(&root, &store, &raw, &receipt).unwrap();
+        std::process::exit(74);
+    }
+
+    #[test]
+    fn receipt_delete_real_process_restart() {
+        for boundary in ["before-delete", "after-delete", "committed"] {
+            let d = Temp::new();
+            fs::remove_file(d.0.join("state.v1")).unwrap();
+            let store = CrashStore { root: &d.0, boundary: "" };
+            let (raw, receipt) = crate::android_native_stop_outbox::test_verified_stop("a", "1");
+            stop_insert(&d.0, &store, &raw).unwrap();
+            let name = format!("{}::receipt_delete_crash_child",
+                module_path!().split_once("::").unwrap().1);
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", &name])
+                .env("ARENA_STOP_DELETE_CHILD", &d.0)
+                .env("ARENA_STOP_DELETE_BOUNDARY", boundary)
+                .output().unwrap().status;
+            assert_eq!(status.code(), Some(74));
+            if boundary == "before-delete" {
+                assert_eq!(stop_recovery_read(&d.0, &store), Ok(Some(raw.clone())));
+                let (_, fresh) = crate::android_native_stop_outbox::test_verified_stop("a", "2");
+                stop_compare_delete(&d.0, &store, &raw, &fresh).unwrap();
+            }
+            assert_eq!(stop_recovery_read(&d.0, &store), Ok(None));
+            assert_eq!(state(&d.0), Ok(State::Empty));
+            let (next, _) = crate::android_native_stop_outbox::test_verified_stop("c", "3");
+            stop_insert(&d.0, &store, &next).unwrap();
+            assert_eq!(stop_compare_delete(&d.0, &store, &raw, &receipt), Err(StopWriteError::Conflict));
+            assert_eq!(stop_read(&d.0, &store), Ok(next));
+        }
+    }
+
+    #[test]
+    fn receipt_delete_concurrent_retry_cannot_delete_next_report() {
+        let d = Temp::new();
+        fs::remove_file(d.0.join("state.v1")).unwrap();
+        let store = Mutex::new(Fake::default());
+        let gate = Mutex::new(false);
+        let (raw, receipt) = crate::android_native_stop_outbox::test_verified_stop("a", "1");
+        let (next, _) = crate::android_native_stop_outbox::test_verified_stop("c", "2");
+        stop_insert(&d.0, &*store.lock().unwrap(), &raw).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            let first = scope.spawn(|| {
+                stop_locked(&gate, || stop_compare_delete(&d.0, &*store.lock().unwrap(), &raw, &receipt)).unwrap();
+                stop_locked(&gate, || stop_insert(&d.0, &*store.lock().unwrap(), &next)).unwrap();
+                tx.send(()).unwrap();
+            });
+            let (gate_ref, store_ref, path, raw_ref, receipt_ref) = (&gate, &store, &d.0, &raw, &receipt);
+            let retry = scope.spawn(move || {
+                rx.recv().unwrap();
+                assert_eq!(stop_locked(gate_ref, || stop_compare_delete(path, &*store_ref.lock().unwrap(), raw_ref, receipt_ref)), Err(StopWriteError::Conflict));
+            });
+            first.join().unwrap();
+            retry.join().unwrap();
+        });
+        assert_eq!(stop_locked(&gate, || stop_compare_delete(&d.0, &*store.lock().unwrap(), &raw, &receipt)), Err(StopWriteError::Conflict));
+        assert_eq!(stop_read(&d.0, &*store.lock().unwrap()), Ok(next));
+        assert!(!*gate.lock().unwrap());
+    }
+
     #[test]
     fn native_stop_crash_child() {
         let Some(root) = std::env::var_os("ARENA_STOP_JOURNAL_CHILD") else { return; };

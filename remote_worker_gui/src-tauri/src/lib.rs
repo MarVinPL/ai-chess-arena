@@ -44,6 +44,7 @@ mod android_model_runtime_guard;
 #[allow(dead_code)]
 mod android_llama_runtime;
 mod android_local_llama;
+mod android_hardware_profile;
 #[cfg(target_os = "android")]
 mod android_worker_token_store;
 mod credential_vault;
@@ -55,7 +56,13 @@ use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
 
-// Lock order: change gate -> token vault -> journal gate. Never across await.
+#[tauri::command]
+fn inspect_android_hardware_profile() -> Result<android_hardware_profile::HardwareProfile, String> {
+    android_hardware_profile::inspect()
+}
+
+// Lock order: local operation permit -> change gate -> token vault -> journal gate.
+// Only the local operation permit may be held across await.
 static CREDENTIAL_CHANGE_GATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 pub(crate) fn credential_change_gate() -> Result<std::sync::MutexGuard<'static, ()>, String> {
     CREDENTIAL_CHANGE_GATE.lock().map_err(|_| "Blokada poświadczeń niedostępna".into())
@@ -214,6 +221,7 @@ async fn store_worker_token(token: String, server: String, worker_id: String) ->
     {
         let vault = token_entry()?;
         vault.authenticate_registration(&token, authenticate_worker(&server, &worker_id, &token)).await?;
+        let _operation = android_local_llama::acquire_local_operation()?;
         let _credential_guard = credential_change_gate()?;
         // This only stores an authenticated credential. Journal gates still
         // apply and an unknown reservation remains unknown.
@@ -238,6 +246,8 @@ fn worker_token_state() -> &'static str {
 
 #[tauri::command]
 fn forget_worker_token() -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    let _operation = android_local_llama::acquire_local_operation()?;
     let _credential_guard = credential_change_gate()?;
     token_entry()?.delete_credential(ensure_no_pending_update)
 }
@@ -538,8 +548,8 @@ async fn preview_worker_job(server: String, worker_id: String) -> Result<Option<
 // Read untrusted HTTPS JSON with a strict memory budget, including chunked
 // responses and inaccurate Content-Length values. Never allow a remote host
 // to allocate unlimited memory on an Android device.
-async fn bounded_json_response<T: serde::de::DeserializeOwned>(mut response: reqwest::Response, limit: usize)
-    -> Result<T, String> {
+async fn bounded_response_bytes(mut response: reqwest::Response, limit: usize)
+    -> Result<Vec<u8>, String> {
     if response.content_length().map(|n| n > limit as u64).unwrap_or(false) {
         return Err("Zbyt duża odpowiedź HTTPS".into());
     }
@@ -550,6 +560,12 @@ async fn bounded_json_response<T: serde::de::DeserializeOwned>(mut response: req
         }
         bytes.extend_from_slice(&chunk);
     }
+    Ok(bytes)
+}
+
+async fn bounded_json_response<T: serde::de::DeserializeOwned>(response: reqwest::Response, limit: usize)
+    -> Result<T, String> {
+    let bytes = bounded_response_bytes(response, limit).await?;
     serde_json::from_slice(&bytes).map_err(|_| "Nieprawidłowy JSON HTTPS".into())
 }
 
@@ -807,12 +823,17 @@ async fn install_downloaded_worker_apk(
     {
         use tauri::Manager;
         use android_update_identity::IdentityCheck;
+        if android_local_llama::generation_active() {
+            return Err("Telefon aktualnie oblicza ruch — instalacja APK zablokowana".into());
+        }
+        let _operation = android_local_llama::acquire_local_operation()?;
+        if android_native_stop_outbox::StopOutbox.load()
+            .map_err(|_| "Dziennik STOP niedostępny lub uszkodzony")?.is_some() {
+            return Err("Nierozliczony raport STOP — instalacja APK zablokowana".into());
+        }
         if android_update_recovery::load_pending()?.is_some()
             || android_update_install_journal::load()?.is_some() {
             return Err("Wcześniejsza instalacja wymaga uzgodnienia".into());
-        }
-        if android_local_llama::generation_active() {
-            return Err("Telefon aktualnie oblicza ruch — instalacja APK zablokowana".into());
         }
         let _gguf_gate = android_model_runtime_guard::begin_exclusive_update()?;
         // Never turn a failed/unknown coordinator response into an idle state.
@@ -936,13 +957,16 @@ async fn execute_phone_inference_once(
     }
     #[cfg(target_os = "android")]
     {
-        let _permit = android_local_llama::acquire_generation()?;
+        let permit = android_local_llama::acquire_generation()?;
+        let token = token_entry()?.get_password()?;
+        if android_native_stop_outbox::StopOutbox
+            .drain_pending(&permit, &server, &worker_id, &token).await? {
+            return Ok(serde_json::json!({"state": "stop_report_delivered"}));
+        }
         if android_update_recovery::load_pending()?.is_some()
             || android_update_install_journal::load()?.is_some() {
             return Err("Trwa aktualizacja APK — inferencja zablokowana".into());
         }
-        let token = token_entry()?.get_password()?;
-        check_native_stop_recovery(&server, &worker_id, &token).await?;
         let assignment = android_update_coordinator::fetch_my_inference_job(
             &server, &worker_id, &token,
         ).await?;
@@ -1018,11 +1042,11 @@ async fn reconcile_idle_phone_after_update(
     }
     #[cfg(target_os = "android")]
     {
+        let _permit = android_local_llama::acquire_generation()?;
         if android_update_recovery::load_pending()?.is_some()
             || android_update_install_journal::load()?.is_some() {
             return Err("Niezakończona instalacja APK blokuje wznowienie".into());
         }
-        let _permit = android_local_llama::acquire_generation()?;
         let token = token_entry()?.get_password()?;
         check_native_stop_recovery(&server, &worker_id, &token).await?;
         let resume = android_update_coordinator::fetch_resume_status(
@@ -1337,7 +1361,7 @@ mod version_tests {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![worker_version, worker_status, inspect_phone_model_storage, inspect_embedded_llama_engine, inspect_phone_quic_protocol, inspect_phone_local_model, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, preview_worker_job, check_worker_release, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, execute_phone_inference_once, phone_inference_supported, reconcile_idle_phone_after_update])
+        .invoke_handler(tauri::generate_handler![worker_version, worker_status, inspect_phone_model_storage, inspect_embedded_llama_engine, inspect_phone_quic_protocol, inspect_phone_local_model, inspect_android_hardware_profile, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, preview_worker_job, check_worker_release, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, execute_phone_inference_once, phone_inference_supported, reconcile_idle_phone_after_update])
         .run(tauri::generate_context!())
         .expect("failed to run remote worker GUI");
 }

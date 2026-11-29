@@ -72,3 +72,33 @@ def test_android_initialization_ui_leaves_native_proof_and_secrets_in_rust():
     assert native.index("JournalBaseline::inspect()") < native.index("reconcile_journal_initialization")
     assert "release_update(" not in native
     assert "initialize_update_journals" in lib.split("tauri::generate_handler![", 1)[1]
+
+def test_native_stop_delete_requires_receipt_and_durable_cas():
+    journal = (SRC / "credential_journal.rs").read_text()
+    vault = (SRC / "credential_vault.rs").read_text()
+    native = (SRC / "android_worker_token_store.rs").read_text()
+    outbox = (SRC / "android_native_stop_outbox.rs").read_text()
+    kotlin = (ROOT / "android/WorkerCredentialVault.kt").read_text()
+    generic = kotlin.split("fun journalDelete(", 1)[1].split("fun journalDeleteNativeStop(", 1)[0]
+    assert 'require(slot != "native-stop-v1")' in generic
+    bridge = native.split("pub(crate) fn stop_delete(", 1)[1].split("fn journal_mutate_inner", 1)[0]
+    assert "VerifiedStopReceipt" in bridge
+    assert bridge.index("receipt.deletion_binding(raw)") < bridge.index('"journalDeleteNativeStop"')
+    assert '(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V' in bridge
+    assert 'matches!(method, "journalInsert" | "journalDelete")' in native
+    assert "native::stop_delete(receipt, raw)" in vault
+    assert "native_stop_delete(raw, receipt)" in outbox
+    entry = journal.split("pub(crate) fn native_stop_delete(", 1)[1].split("pub(crate) fn native_stop_read", 1)[0]
+    assert entry.index("stop_locked(&GATE") < entry.index("stop_compare_delete(")
+    assert "ReceiptStore(receipt)" in entry
+    assert "credential_vault::journals::stop_delete(self.0, raw)" in journal
+    cas = kotlin.split("fun journalDeleteNativeStop(", 1)[1]
+    for guard in ('"STOP2\\n"', '"stop-delete.intent"', '"stop-delete.stage"',
+                  '"state.stage"', 'binding.substring(0, 64) == digest(expected)',
+                  'persisted.substring(0, 64) == binding.substring(0, 64)',
+                  'persisted.substring(128) == digest(persisted.substring(0, 128))',
+                  'check(journalLoad(context, name) == expected)'):
+        assert cas.index(guard) < cas.index(".edit().remove(name).commit()")
+    assert cas.index("uncertain = true") < cas.index(".commit()") < cas.index("check(!prefs.contains(name))") < cas.index("uncertain = false")
+    assert "@Synchronized" in kotlin.split("fun journalDeleteNativeStop", 1)[0].rsplit("fun journalDelete(", 1)[1]
+    assert "journalDeleteNativeStop" not in (SRC / "lib.rs").read_text()
