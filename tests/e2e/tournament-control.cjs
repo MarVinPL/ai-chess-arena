@@ -23,7 +23,14 @@ const root=path.resolve(__dirname,'../..');
      const asset={'/assets/arena.js':'web/js/arena.js','/assets/navigation.js':'web/js/navigation.js','/assets/panel-icons.js':'web/js/panel-icons.js','/assets/arena.css':'web/css/arena.css','/assets/navigation.css':'web/css/navigation.css','/assets/board-redesign.css':'web/css/board-redesign.css'}[u.pathname];
      if(asset)return r.fulfill({contentType:asset.endsWith('.css')?'text/css':'application/javascript',body:readFileSync(path.join(root,asset))});
      let data=[];
-     if(u.pathname==='/api/tournaments')data=[{id:7,name:'Test E2E',status:state,players:2,games_planned:2,completed_games:0}];
+     if(u.pathname==='/api/remote-workers/registry')data={workers:[
+      {worker_id:'android_fresh',telemetry_ref:{enabled:true,resources:{
+       fresh:true,payload:{system_cpu_busy_percent:10,system_ram_available_bytes:10485760}}}},
+      {worker_id:'android_stale',telemetry_ref:{enabled:true,resources:{
+       fresh:false,payload:{battery_percent:0}}}},
+      {worker_id:'android_off',telemetry_ref:{enabled:false}},
+     ]};
+     else if(u.pathname==='/api/tournaments')data=[{id:7,name:'Test E2E',status:state,players:2,games_planned:2,completed_games:0}];
      else if(u.pathname==='/api/tournaments/7/view'){
       const progress={completed:0,planned:2};
       const model={cache:'available',download_on_demand:false,blockers:[]};
@@ -45,6 +52,12 @@ const root=path.resolve(__dirname,'../..');
     });
     await page.goto('http://arena.test/');
     const reading=page.locator('#live-panel [data-execution-resources]');
+    const workerResources=page.locator('#live-worker-resources');
+    await workerResources.getByText('android_fresh', {exact:false}).waitFor();
+    assert.match(await workerResources.textContent(), /android_fresh.*Bieżąca próbka.*CPU 10%/);
+    assert.match(await workerResources.textContent(), /android_stale.*Nieświeża próbka.*Bateria 0%/);
+    assert.doesNotMatch(await workerResources.textContent(), /android_off/);
+
     await page.waitForFunction(()=>document.querySelector('#live-panel [data-execution-resources]').textContent.includes('CPU hosta: 18.4%'));
     assert.match(await reading.textContent(), /Dysk modeli \(wolne\): 6 GiB \/ 20 GiB/);
     const initialViewport=page.viewportSize();
@@ -53,6 +66,9 @@ const root=path.resolve(__dirname,'../..');
      const bounds=await reading.boundingBox();
      assert(bounds && bounds.x>=0 && bounds.x+bounds.width<=width+1);
      assert(await reading.evaluate(node=>node.scrollWidth<=node.clientWidth+1));
+     const workerBounds=await workerResources.boundingBox();
+     assert(workerBounds && workerBounds.x>=0 && workerBounds.x+workerBounds.width<=width+1);
+     assert(await workerResources.evaluate(node=>node.scrollWidth<=node.clientWidth+1));
     }
     await page.setViewportSize(initialViewport);
     resources.observed_at=Date.now()/1000-30;
