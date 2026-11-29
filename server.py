@@ -27,6 +27,7 @@ import tournament_statistics
 import tournament_eta
 import tournament_notifications
 import remote_worker_tokens
+import worker_telemetry
 import arena_auth
 import model_permissions
 import runtime_executor
@@ -442,10 +443,21 @@ def active_model():
     return found[0] if found else None
 
 
+def _worker_telemetry_cleanup_loop(shutdown_requested):
+    store = worker_telemetry.WorkerTelemetryStore(DB)
+    while not shutdown_requested.is_set():
+        try:
+            store.cleanup()
+        except sqlite3.Error:
+            print('Worker telemetry retention cleanup failed', flush=True)
+        shutdown_requested.wait(60)
+
+
 def db_init():
     DB.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     league.init()
     tournament_checkpoint.ensure_schema(DB)
+    worker_telemetry.WorkerTelemetryStore(DB).ensure_schema()
     with sqlite3.connect(DB) as c:
         tournament_notifications.ensure_schema(c)
         c.execute('''CREATE TABLE IF NOT EXISTS games (
@@ -2835,6 +2847,10 @@ if __name__ == '__main__':
             if runtime_api_worker is not None:
                 runtime_api_worker.start()
             if background_jobs_enabled():
+                threading.Thread(
+                    target=_worker_telemetry_cleanup_loop, args=(shutdown_requested,),
+                    daemon=True, name='worker-telemetry-cleanup',
+                ).start()
                 threading.Thread(target=_hf_download_planner_loop, daemon=True, name='hf-download-planner').start()
                 hf_candidate_queue.start_background_workers()
                 hf_candidate_runtime.start_background_planner()
