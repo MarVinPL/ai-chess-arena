@@ -123,6 +123,7 @@ pub(crate) struct EngineControl {
     stop: unsafe extern "C" fn() -> c_int,
     _library: NativeLibrary,
     phase: unsafe extern "C" fn() -> c_int,
+    quiesced: unsafe extern "C" fn() -> c_int,
 }
 
 impl EngineControl {
@@ -133,11 +134,12 @@ impl EngineControl {
         };
         let stop = unsafe { std::mem::transmute(library.symbol(c"arena_llama_request_stop")?) };
         let phase = unsafe { std::mem::transmute(library.symbol(c"arena_llama_runtime_phase")?) };
+        let quiesced = unsafe { std::mem::transmute(library.symbol(c"arena_llama_inference_quiesced")?) };
         if unsafe { begin() } != 0 {
             crate::android_local_llama::fence_uncertain_native_cleanup();
             return Err("Wbudowany silnik nadal ma otwarty model GGUF".into());
         }
-        Ok(Self { stop, phase, _library: library })
+        Ok(Self { stop, phase, quiesced, _library: library })
     }
 
     pub(crate) fn stop(&self) -> Result<(), String> {
@@ -146,14 +148,28 @@ impl EngineControl {
         }
         Ok(())
     }
+
+    // Only the pinned bridge used by this owner may attest local cleanup.
+    // After join, latch STOP idempotently even if loading failed before
+    // creating a model. This is not a coordinator STOP acknowledgment.
+    pub(crate) fn confirm_quiescence(&self) -> Result<(), String> {
+        let result = self.stop().and_then(|_| {
+            crate::android_native_executor::require_quiescence(Ok(unsafe {
+                (self.phase)() == 0 && (self.quiesced)() == 1
+            }))
+        });
+        if result.is_err() {
+            crate::android_local_llama::fence_uncertain_native_cleanup();
+        }
+        result
+    }
 }
 
 impl Drop for EngineControl {
     fn drop(&mut self) {
-        // Owner must already be joined. A bad phase is never treated as idle.
-        if unsafe { (self.phase)() } != 0 {
-            crate::android_local_llama::fence_uncertain_native_cleanup();
-        }
+        // Owner must already be joined. Keep fail-closed cleanup even on
+        // cancellation, coordinator error, or failed thread startup.
+        let _ = self.confirm_quiescence();
     }
 }
 

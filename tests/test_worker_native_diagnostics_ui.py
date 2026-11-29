@@ -12,7 +12,9 @@ def test_native_diagnostic_ipc_is_read_only():
         assert f"async fn {command}(" in rust
         assert f"invoke('{command}')" in source
     assert "initializeNativeDiagnostics" not in source
-    assert "native_dispatch_enabled\": false" in rust
+    executor = (ROOT / "remote_worker_gui/src-tauri/src/android_native_executor.rs").read_text()
+    assert "const NATIVE_DISPATCH_ENABLED: bool = false;" in executor
+    assert '"native_dispatch_enabled": android_native_executor::NATIVE_DISPATCH_ENABLED' in rust
     assert 'id="nativeDiagnostics" hidden' in source
 
 def test_native_diagnostics_success_failure_and_duplicate_click():

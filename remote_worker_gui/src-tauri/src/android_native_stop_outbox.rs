@@ -279,6 +279,15 @@ pub(crate) fn complete_joined_stop<T>(
     Ok(request_id)
 }
 
+// Keep the native quiescence test on the durable write path itself.
+pub(crate) fn persist_only_if_quiesced(
+    confirm: impl FnOnce() -> std::result::Result<(), String>,
+    persist: impl FnOnce() -> std::result::Result<(), String>,
+) -> std::result::Result<(), String> {
+    confirm()?;
+    persist()
+}
+
 // Private constructor: only the joined-engine path can mint this proof.
 #[cfg(target_os = "android")]
 pub(crate) struct JoinedStop(StopReport);
@@ -324,15 +333,39 @@ impl StopOutbox {
     // must retain its generation permit, and validate STOP identity beforehand.
     pub(crate) fn persist_after_join<T>(
         _permit: &mut crate::android_local_llama::LocalGenerationPermit,
+        control: &crate::android_llama_runtime::EngineControl,
         engine: std::thread::JoinHandle<T>,
         signal: std::result::Result<(), String>,
         stop: std::result::Result<String, String>,
         base: &str, worker_id: &str, job_id: &str, lease_token: &str,
     ) -> std::result::Result<String, String> {
         complete_joined_stop(engine, signal, stop, |request_id| {
-            let report = StopReport::bound(base, worker_id, job_id, request_id, lease_token)?;
-            let proof = JoinedStop(report);
-            crate::credential_journal::native_stop_insert(&proof)
+            Self::persist_quiesced_stop(control, base, worker_id, job_id, request_id, lease_token)
+                .map_err(|_| OutboxError::Storage)
+        })
+    }
+
+    // A late STOP may only use this entry after an actual successful join.
+    pub(crate) fn persist_after_finished(
+        _permit: &mut crate::android_local_llama::LocalGenerationPermit,
+        _joined: &crate::android_native_executor::JoinedOwner,
+        control: &crate::android_llama_runtime::EngineControl,
+        base: &str, worker_id: &str, job_id: &str, request_id: &str, lease_token: &str,
+    ) -> std::result::Result<(), String> {
+        Self::persist_quiesced_stop(control, base, worker_id, job_id, request_id, lease_token)
+    }
+
+    // Both entry points prove join before this private constructor can
+    // reach CredentialVault. A bridge error must not mint STOP evidence.
+    fn persist_quiesced_stop(
+        control: &crate::android_llama_runtime::EngineControl,
+        base: &str, worker_id: &str, job_id: &str, request_id: &str, lease_token: &str,
+    ) -> std::result::Result<(), String> {
+        persist_only_if_quiesced(|| control.confirm_quiescence(), || {
+            let report = StopReport::bound(base, worker_id, job_id, request_id, lease_token)
+                .map_err(|_| "Nieprawidłowy raport STOP")?;
+            crate::credential_journal::native_stop_insert(&JoinedStop(report))
+                .map_err(|_| "Nie zapisano trwałego raportu STOP".into())
         })
     }
 }

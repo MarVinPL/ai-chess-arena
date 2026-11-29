@@ -162,3 +162,26 @@ def test_native_stop_serializes_token_changes_and_installation():
         '// Caller holds the generation permit', 1
     )[0]
     assert install.index('acquire_local_operation()?') < install.index('StopOutbox.load()') < install.index('reserve_update(')
+
+
+def test_native_dispatch_is_explicitly_disabled_and_never_falls_back():
+    executor = (ROOT / "remote_worker_gui/src-tauri/src/android_native_executor.rs").read_text()
+    dispatch = LIB.split('async fn execute_phone_inference_once(', 1)[1].split(
+        '/// Arena is the sole owner of the chessboard', 1
+    )[0]
+    assert 'const NATIVE_DISPATCH_ENABLED: bool = false;' in executor
+    native = dispatch.split('DispatchRoute::NativeV4 => {', 1)[1].split(
+        'DispatchRoute::Blocked =>', 1
+    )[0]
+    assert 'return match android_native_executor::run(server, worker_id, permit, _credential_use, assignment).await?' in native
+    assert 'infer_local_uci' not in native
+    assert 'if !NATIVE_DISPATCH_ENABLED' in executor
+    assert 'fetch_native_inference_job' in executor
+    assert 'fetch_my_inference_job' in dispatch
+    assert 'DispatchRoute::Legacy => permit.mark_legacy_generation()' in dispatch
+    assert 'infer_local_uci' not in executor
+    # Recovery and credential binding precede routing; v4 never reaches the
+    # legacy adapter, including when the native route is explicitly blocked.
+    assert dispatch.index('.drain_pending(') < dispatch.index('dispatch_route(')
+    assert dispatch.index('get_password(&server, &worker_id)?') < dispatch.index('dispatch_route(')
+    assert dispatch.index('DispatchRoute::Blocked => return') < dispatch.index('infer_local_uci(')

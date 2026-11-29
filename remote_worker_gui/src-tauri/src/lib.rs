@@ -356,7 +356,7 @@ async fn inspect_embedded_llama_engine() -> Result<serde_json::Value, String> {
         tauri::async_runtime::spawn_blocking(|| {
             android_embedded_llama::probe_embedded_llama_library()?;
             Ok(serde_json::json!({"abi_available": true,
-                "native_dispatch_enabled": false,
+                "native_dispatch_enabled": android_native_executor::NATIVE_DISPATCH_ENABLED,
                 "native_runtime_phase": android_llama_runtime::observed_runtime_phase().unwrap_or("unknown"),
                 "legacy_generation_active": android_local_llama::generation_active()}))
         }).await.map_err(|_| "Diagnostyka silnika przerwana")?
@@ -996,7 +996,14 @@ async fn execute_phone_inference_once(
     }
     #[cfg(target_os = "android")]
     {
-        let permit = android_local_llama::acquire_generation()?;
+        // The default path preserves legacy behavior. If a reviewed future
+        // build opens the gate, route only the authenticated v4 assignment
+        // to the native executor while retaining local and credential permits.
+        let mut permit = if android_native_executor::NATIVE_DISPATCH_ENABLED {
+            android_local_llama::acquire_native_generation()?
+        } else {
+            android_local_llama::acquire_generation()?
+        };
         let _credential_use = credential_use_permit()?;
         let token = token_entry()?.get_password(&server, &worker_id)?;
         if android_native_stop_outbox::StopOutbox
@@ -1007,9 +1014,23 @@ async fn execute_phone_inference_once(
             || android_update_install_journal::load()?.is_some() {
             return Err("Trwa aktualizacja APK — inferencja zablokowana".into());
         }
-        let assignment = android_update_coordinator::fetch_my_inference_job(
-            &server, &worker_id, &token,
-        ).await?;
+        let assignment = if android_native_executor::NATIVE_DISPATCH_ENABLED {
+            android_update_coordinator::fetch_native_inference_job(&server, &worker_id, &token).await?
+        } else {
+            android_update_coordinator::fetch_my_inference_job(&server, &worker_id, &token).await?
+        };
+        use android_native_executor::DispatchRoute;
+        match android_native_executor::dispatch_route(android_native_executor::NATIVE_DISPATCH_ENABLED, &assignment)? {
+            DispatchRoute::NativeV4 => {
+                // A native error returns directly. No Termux fallback.
+                return match android_native_executor::run(server, worker_id, permit, _credential_use, assignment).await? {
+                    android_native_executor::Outcome::MoveReceived(state) => Ok(serde_json::json!({"state": state})),
+                    android_native_executor::Outcome::StopReportDelivered => Ok(serde_json::json!({"state": "stop_report_delivered"})),
+                };
+            }
+            DispatchRoute::Blocked => return Ok(serde_json::json!({"state": "blocked"})),
+            DispatchRoute::Legacy => permit.mark_legacy_generation(),
+        }
         let state = assignment.get("state").and_then(serde_json::Value::as_str)
             .ok_or("Brak stanu przydziału Areny")?;
         if state == "none" {

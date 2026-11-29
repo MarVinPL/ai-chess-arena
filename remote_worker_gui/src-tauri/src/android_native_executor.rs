@@ -1,13 +1,57 @@
 //! Private v4 execution lifecycle. The dispatch admission and result submission
-//! gates belong to the coordinator. Nothing here registers an IPC command.
+//! gates belong to the coordinator. Only the closed-by-default native route
+//! in the existing worker command may enter this executor.
 use crate::android_update_coordinator::StopInstruction;
 use sha2::{Digest, Sha256};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+// Deliberate source-level opt-in; no IPC or remote switch.
+pub(crate) const NATIVE_DISPATCH_ENABLED: bool = false;
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum DispatchRoute {
+    Legacy,
+    NativeV4,
+    Blocked,
+}
+
+// Called only with the authenticated, bounded coordinator reply. Keep the
+// existing v1-v3 route independent of the native gate. No v4 error or
+// disabled v4 assignment may ever enter the legacy Termux adapter.
+pub(crate) fn dispatch_route(
+    native_enabled: bool, reply: &serde_json::Value,
+) -> Result<DispatchRoute, String> {
+    match reply.get("state").and_then(|v| v.as_str()) {
+        Some("none" | "blocked" | "expired" | "awaiting_arena") if reply.get("job").is_none() =>
+            Ok(DispatchRoute::Legacy),
+        Some("assigned") => match reply.get("job").and_then(|j| j.get("version")).and_then(|v| v.as_u64()) {
+            Some(1..=3) => Ok(DispatchRoute::Legacy),
+            Some(4) if !native_enabled => Ok(DispatchRoute::Blocked),
+            Some(4) => {
+                exact_v4_job(reply, None)?;
+                Ok(DispatchRoute::NativeV4)
+            },
+            _ => Err("Niezgodna wersja przydziału".into()),
+        },
+        _ => Err("Nieprawidłowy stan przydziału".into()),
+    }
+}
+
+pub(crate) fn require_quiescence(observed: Result<bool, String>) -> Result<(), String> {
+    match observed {
+        Ok(true) => Ok(()),
+        _ => Err("Niepotwierdzony cleanup silnika natywnego".into()),
+    }
+}
+
+// Proof minted only after the actual owner thread has joined successfully.
+// The result is deliberately separate so STOP may supersede a failed move.
+pub(crate) struct JoinedOwner { _private: () }
+
 enum Supervised<T> {
-    Finished(T),
+    Finished(T, JoinedOwner),
     StopRecorded,
 }
 
@@ -62,8 +106,9 @@ fn supervise<T>(
         if cancelled.load(Ordering::Acquire) || Instant::now() >= deadline {
             return Err("Przerwano lokalne wykonanie lub upłynął jego czas".into());
         }
-        // Snapshot BEFORE polling so a normal result always has a post-join
-        // STOP observation, even if generation finishes during an HTTP poll.
+        // Snapshot BEFORE polling so generation finishing during a poll
+        // cannot bypass a STOP observation. The finished path then joins
+        // the owner and polls again before result admission.
         let finished = engine.owner.as_ref().is_some_and(JoinHandle::is_finished);
         if let Some(id) = stop_for_lease(poll()?, job_id, &digest)? {
             break Completion::Stop(id);
@@ -79,13 +124,58 @@ fn supervise<T>(
     match completion {
         Completion::Move => {
             let owner = engine.owner.take().expect("supervisor owns the engine");
-            owner.join().map(Supervised::Finished).map_err(|_| "Błąd wątku llama.cpp".into())
+            owner.join().map(|value| Supervised::Finished(value, JoinedOwner { _private: () }))
+                .map_err(|_| "Błąd wątku llama.cpp".into())
         }
         Completion::Stop(id) => {
             let sent = signal();
             let owner = engine.owner.take().expect("supervisor owns the engine");
             on_stop(owner, sent, id).map(|_| Supervised::StopRecorded)
         }
+    }
+}
+
+// An assignment can become blocked after a clear pause poll. Recheck
+// the authenticated pause once before treating the assignment failure as
+// final, so a STOP arriving in that interval is not discarded.
+async fn pause_with_assignment_check<P, PF, V, VF>(
+    mut poll: P, validate: V,
+) -> Result<StopInstruction, String>
+where
+    P: FnMut() -> PF,
+    PF: std::future::Future<Output = Result<StopInstruction, String>>,
+    V: FnOnce() -> VF,
+    VF: std::future::Future<Output = Result<(), String>>,
+{
+    let instruction = poll().await?;
+    if !matches!(instruction, StopInstruction::None) {
+        return Ok(instruction);
+    }
+    if let Err(error) = validate().await {
+        let late = poll().await?;
+        return if matches!(late, StopInstruction::None) { Err(error) } else { Ok(late) };
+    }
+    Ok(StopInstruction::None)
+}
+
+// A coordinator STOP observed after the owner has joined supersedes the
+// unsubmitted move. No matching STOP means result admission may continue,
+// but only after explicit native quiescence. Unknown or conflicting state
+// is an error, never a successful STOP or result.
+fn post_join_stop(
+    _joined: &JoinedOwner,
+    instruction: StopInstruction,
+    job_id: &str,
+    lease_token: &str,
+    quiescence: impl FnOnce() -> Result<(), String>,
+    persist: impl FnOnce(&str) -> Result<(), String>,
+) -> Result<bool, String> {
+    let digest = format!("{:x}", Sha256::digest(lease_token.as_bytes()));
+    let request = stop_for_lease(instruction, job_id, &digest)?;
+    quiescence()?;
+    match request {
+        Some(id) => { persist(&id)?; Ok(true) }
+        None => Ok(false),
     }
 }
 
@@ -143,20 +233,31 @@ mod android {
         }
     }
 
-    /// Native-only entry: fetch authority directly, never accept IPC job/model/token.
-    /// Receipt is not checkpoint application; no dispatch registration.
+    /// Native-only entry, reached through authenticated dispatch while retaining
+    /// both permits. Never accept IPC job/model/token or release and reacquire
+    /// the generation permit between routing and execution.
+    /// Receipt is not checkpoint application. The native route remains OFF.
     pub(crate) async fn run(
         base: String, worker_id: String,
+        mut permit: crate::android_local_llama::LocalGenerationPermit,
+        credential: tokio::sync::RwLockReadGuard<'static, ()>,
+        reply: serde_json::Value,
     ) -> Result<Outcome, String> {
         use crate::android_update_coordinator as coordinator;
-        let mut permit = crate::android_local_llama::acquire_native_generation()?;
-        let credential = crate::credential_use_permit()?;
+        if !NATIVE_DISPATCH_ENABLED { return Err("Dispatch v4 wyłączony".into()); }
+        // Re-read the exact CredentialVault binding with the original
+        // credential permit still held. It remains held through join/delivery.
         let token = crate::token_entry()?.get_password(&base, &worker_id)?;
         if StopOutbox.drain_pending(&permit, &base, &worker_id, &token).await? {
             return Ok(Outcome::StopReportDelivered);
         }
+        if crate::android_update_recovery::load_pending()?.is_some()
+            || crate::android_update_install_journal::load()?.is_some() {
+            return Err("Aktualizacja APK blokuje inferencję v4".into());
+        }
+        let expected = exact_v4_job(&reply, None)?;
         let assignment = exact_v4_job(
-            &coordinator::fetch_native_inference_job(&base, &worker_id, &token).await?, None)?;
+            &coordinator::fetch_native_inference_job(&base, &worker_id, &token).await?, Some(&expected))?;
         let model = coordinator::fetch_my_approved_gguf(&base, &worker_id, &token, &assignment).await?;
         let job: Job = serde_json::from_value(assignment.clone())
             .map_err(|_| "Nieprawidłowy przydział wykonawcy v4")?;
@@ -182,13 +283,13 @@ mod android {
             let read_pause = || {
                 let poll_deadline = deadline.min(Instant::now() + Duration::from_secs(5));
                 runtime.block_on(async {
-                    tokio::time::timeout_at(poll_deadline.into(), async {
-                        let stop = coordinator::poll_pause_instruction(&base, &worker_id, &token).await?;
-                        if matches!(stop, StopInstruction::None) {
+                    tokio::time::timeout_at(poll_deadline.into(), pause_with_assignment_check(
+                        || coordinator::poll_pause_instruction(&base, &worker_id, &token),
+                        || async {
                             exact_v4_job(&coordinator::fetch_native_inference_job(&base, &worker_id, &token).await?, Some(&assignment))?;
-                        }
-                        Ok(stop)
-                    }).await
+                            Ok(())
+                        },
+                    )).await
                         .map_err(|_| "Przekroczono czas odczytu polecenia STOP".to_owned())?
                 })
             };
@@ -233,25 +334,46 @@ mod android {
                 owner, &signal, &cancelled, deadline, &read_pause,
                 &job.job_id, &job.lease_token,
                 |engine, sent, request| StopOutbox::persist_after_join(
-                    &mut permit, engine, sent, Ok(request), &base, &worker_id,
+                    &mut permit, &control, engine, sent, Ok(request), &base, &worker_id,
                     &job.job_id, &job.lease_token,
                 ),
             )?;
             match result {
-                Supervised::Finished(move_result) => {
+                Supervised::Finished(move_result, joined) => {
+                    // Both polls are after join. A STOP arriving during
+                    // admission revalidation takes priority even when that
+                    // revalidation fails. Never send the discarded move.
+                    let inspect_stop = |permit: &mut crate::android_local_llama::LocalGenerationPermit| {
+                        post_join_stop(
+                            &joined, read_pause()?, &job.job_id, &job.lease_token,
+                            || control.confirm_quiescence(),
+                            |request| StopOutbox::persist_after_finished(
+                                permit, &joined, &control, &base, &worker_id,
+                                &job.job_id, request, &job.lease_token,
+                            ),
+                        )
+                    };
+                    let deliver_stop = |permit: &crate::android_local_llama::LocalGenerationPermit| {
+                        if runtime.block_on(StopOutbox.drain_pending(permit, &base, &worker_id, &token))? {
+                            Ok(Outcome::StopReportDelivered)
+                        } else {
+                            Err("Missing persisted STOP".into())
+                        }
+                    };
+                    if inspect_stop(&mut permit)? {
+                        return deliver_stop(&permit);
+                    }
                     let uci = move_result?;
-                    let current = runtime.block_on(async {
+                    let admission = runtime.block_on(async {
                         tokio::time::timeout_at(deadline.into(), coordinator::fetch_my_approved_gguf(
                             &base, &worker_id, &token, &assignment,
                         )).await.map_err(|_| "Admission timeout".to_owned())?
-                    })?;
-                    same_admission(&model_after, &current)?;
-                    if cancelled.load(Ordering::Acquire) || Instant::now() >= deadline {
-                        return Err("Wykonanie anulowane".into());
+                    });
+                    if inspect_stop(&mut permit)? {
+                        return deliver_stop(&permit);
                     }
-                    if !matches!(read_pause()?, StopInstruction::None) {
-                        return Err("STOP fences result submission".into());
-                    }
+                    same_admission(&model_after, &admission?)?;
+                    control.confirm_quiescence()?;
                     if cancelled.load(Ordering::Acquire) || Instant::now() >= deadline {
                         return Err("Wykonanie anulowane".into());
                     }
@@ -259,8 +381,19 @@ mod android {
                         tokio::time::timeout_at(deadline.into(), coordinator::submit_bound_inference_move(
                             &base, &worker_id, &token, &job.job_id, &uci, Some(&job.lease_token),
                         )).await.map_err(|_| "Result delivery uncertain".to_owned())?
-                    })?;
-                    Ok(Outcome::MoveReceived(received))
+                    });
+                    match received {
+                        Ok(receipt) => Ok(Outcome::MoveReceived(receipt)),
+                        Err(error) => {
+                            // A racing STOP may fence the submission. Never
+                            // retry an uncertain move; only a newly observed,
+                            // exact STOP can enter the existing outbox.
+                            if Instant::now() < deadline && inspect_stop(&mut permit)? {
+                                return deliver_stop(&permit);
+                            }
+                            Err(error)
+                        }
+                    }
                 },
                 Supervised::StopRecorded => {
                     // Persisted before delivery; only verified receipt can delete.
@@ -289,6 +422,131 @@ mod tests {
             request_id: "b".repeat(32),
             lease_token_sha256: format!("{:x}", Sha256::digest(lease.as_bytes())),
         }
+    }
+
+    fn joined_owner() -> JoinedOwner {
+        match supervise(
+            thread::spawn(|| "move"),
+            &|| Ok(()),
+            &AtomicBool::new(false),
+            Instant::now() + Duration::from_secs(3),
+            || Ok(StopInstruction::None),
+            "game_12345678", &"a".repeat(64),
+            |_, _, _| panic!("unexpected STOP"),
+        ).unwrap() {
+            Supervised::Finished(_, joined) => joined,
+            Supervised::StopRecorded => panic!("unexpected STOP"),
+        }
+    }
+
+    #[test]
+    fn stop_arriving_between_pause_poll_and_assignment_check_is_reobserved() {
+        let lease = "a".repeat(64);
+        let mut polls = std::collections::VecDeque::from([
+            StopInstruction::None, instruction(&lease),
+        ]);
+        let stop = tauri::async_runtime::block_on(pause_with_assignment_check(
+            || std::future::ready(Ok(polls.pop_front().unwrap())),
+            || std::future::ready(Err("assignment fenced".into())),
+        )).unwrap();
+        let digest = format!("{:x}", Sha256::digest(lease.as_bytes()));
+        assert_eq!(stop_for_lease(stop, "game_12345678", &digest).unwrap(), Some("b".repeat(32)));
+        assert!(polls.is_empty());
+
+        let mut polls = std::collections::VecDeque::from([StopInstruction::None, StopInstruction::None]);
+        let result = tauri::async_runtime::block_on(pause_with_assignment_check(
+            || std::future::ready(Ok(polls.pop_front().unwrap())),
+            || std::future::ready(Err("stale assignment".into())),
+        ));
+        assert_eq!(result.err().as_deref(), Some("stale assignment"));
+        assert!(polls.is_empty());
+    }
+
+    #[test]
+    fn late_stop_after_join_wins_over_result_and_persists_exact_request() {
+        let joined = joined_owner();
+        let lease = "a".repeat(64);
+        let checked = std::cell::Cell::new(false);
+        let persisted = std::cell::Cell::new(false);
+        // Initial post-join observation is clear. STOP arrives on the
+        // subsequent observation, e.g. while refreshing model admission.
+        assert!(!post_join_stop(
+            &joined, StopInstruction::None, "game_12345678", &lease,
+            || Ok(()), |_| panic!("no STOP to persist"),
+        ).unwrap());
+        assert!(post_join_stop(
+            &joined, instruction(&lease), "game_12345678", &lease,
+            || { checked.set(true); Ok(()) },
+            |request| {
+                assert!(checked.get());
+                assert_eq!(request, "b".repeat(32));
+                persisted.set(true);
+                Ok(())
+            },
+        ).unwrap());
+        assert!(persisted.get());
+    }
+
+    #[test]
+    fn post_join_gate_rejects_bad_quiescence_wrong_lease_and_write_failure() {
+        let joined = joined_owner();
+        let lease = "a".repeat(64);
+        for stop in [StopInstruction::None, instruction(&lease)] {
+            assert!(post_join_stop(
+                &joined, stop, "game_12345678", &lease,
+                || require_quiescence(Ok(false)),
+                |_| panic!("unconfirmed cleanup must not persist"),
+            ).is_err());
+        }
+        assert!(post_join_stop(
+            &joined, instruction(&"c".repeat(64)), "game_12345678", &lease,
+            || Ok(()), |_| panic!("wrong lease must not persist"),
+        ).is_err());
+        assert!(post_join_stop(
+            &joined, instruction(&lease), "other_game", &lease,
+            || Ok(()), |_| panic!("wrong job must not persist"),
+        ).is_err());
+        assert!(post_join_stop(
+            &joined, instruction(&lease), "game_12345678", &lease,
+            || Ok(()), |_| Err("outbox unavailable".into()),
+        ).is_err());
+        assert!(post_join_stop(
+            &joined, StopInstruction::AwaitReconciliation, "game_12345678", &lease,
+            || Ok(()), |_| panic!("unknown STOP must not persist"),
+        ).is_err());
+    }
+
+    #[test]
+    fn dispatch_routes_only_v4_and_preserves_legacy_versions() {
+        for version in 1..=3 {
+            let reply = serde_json::json!({"state":"assigned","job":{"version":version}});
+            for enabled in [false, true] {
+                assert_eq!(dispatch_route(enabled, &reply).unwrap(), DispatchRoute::Legacy);
+            }
+        }
+        let mut reply = serde_json::json!({"state":"assigned","job":{"version":4,"lease_token":"a".repeat(64)}});
+        assert_eq!(dispatch_route(false, &reply).unwrap(), DispatchRoute::Blocked);
+        assert_eq!(dispatch_route(true, &reply).unwrap(), DispatchRoute::NativeV4);
+        reply["job"]["lease_token"] = serde_json::json!("bad");
+        assert!(dispatch_route(true, &reply).is_err());
+        reply["job"]["version"] = serde_json::json!(5);
+        assert!(dispatch_route(true, &reply).is_err());
+        assert!(dispatch_route(false, &reply).is_err());
+        for state in ["none", "blocked", "expired", "awaiting_arena"] {
+            let reply = serde_json::json!({"state":state});
+            for enabled in [false, true] {
+                assert_eq!(dispatch_route(enabled, &reply).unwrap(), DispatchRoute::Legacy);
+            }
+        }
+        assert!(dispatch_route(true, &serde_json::json!({"state":"none","job":{}})).is_err());
+    }
+
+    #[test]
+    fn dispatch_is_off_and_quiescence_fails_closed() {
+        assert!(!NATIVE_DISPATCH_ENABLED);
+        assert!(require_quiescence(Ok(true)).is_ok());
+        assert!(require_quiescence(Ok(false)).is_err());
+        assert!(require_quiescence(Err("bridge unavailable".into())).is_err());
     }
 
     #[test]
@@ -353,6 +611,26 @@ mod tests {
             }),
         );
         assert!(matches!(outcome, Ok(Supervised::StopRecorded)));
+    }
+
+    #[test]
+    fn early_stop_join_is_not_a_substitute_for_quiescence() {
+        use crate::android_native_stop_outbox::{complete_joined_stop, persist_only_if_quiesced, OutboxError};
+        let cleaned = std::sync::Arc::new(AtomicBool::new(false));
+        let owner_cleaned = cleaned.clone();
+        let owner = thread::spawn(move || {
+            owner_cleaned.store(true, Ordering::Release);
+        });
+        let result = complete_joined_stop(owner, Ok(()), Ok("b".repeat(32)), |_| {
+            persist_only_if_quiesced(
+                || {
+                    assert!(cleaned.load(Ordering::Acquire));
+                    require_quiescence(Ok(false))
+                },
+                || panic!("join without native quiescence must not write STOP"),
+            ).map_err(|_| OutboxError::Storage)
+        });
+        assert!(result.is_err());
     }
 
     #[test]

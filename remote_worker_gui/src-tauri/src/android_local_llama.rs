@@ -39,6 +39,15 @@ pub(crate) struct LocalGenerationPermit {
     _operation: LocalOperationPermit,
 }
 
+impl LocalGenerationPermit {
+    // When the controlled dispatcher selects v1-v3, preserve the legacy
+    // generation diagnostic without releasing the common operation permit.
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn mark_legacy_generation(&mut self) {
+        GENERATION_ACTIVE.store(true, Ordering::SeqCst);
+    }
+}
+
 impl Drop for LocalGenerationPermit {
     fn drop(&mut self) {
         GENERATION_ACTIVE.store(false, Ordering::SeqCst);
@@ -304,6 +313,16 @@ mod tests {
         assert!(acquire_diagnostic().is_none());
         release.send(()).unwrap();
         owner.join().unwrap();
+        assert!(acquire_local_operation().is_ok());
+
+        let mut routed = super::acquire_native_generation().unwrap();
+        assert!(!generation_active());
+        routed.mark_legacy_generation();
+        assert!(generation_active());
+        assert!(acquire_local_operation().is_err());
+        assert!(acquire_diagnostic().is_none());
+        drop(routed);
+        assert!(!generation_active());
         assert!(acquire_local_operation().is_ok());
     }
 

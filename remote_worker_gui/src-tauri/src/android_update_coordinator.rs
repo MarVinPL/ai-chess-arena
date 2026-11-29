@@ -260,16 +260,6 @@ pub(crate) async fn recover_native_stop(
     stop_request(StopRoute::Recovery, base, worker, token, report).await
 }
 
-#[cfg(any(target_os = "android", all(test, unix)))]
-pub(crate) async fn report_native_stop(
-    base: &str, worker: &str, token: &str, report: &crate::android_native_stop_outbox::StopReport,
-) -> Result<crate::android_native_stop_outbox::VerifiedStopReceipt, StopTransportError> {
-    match stop_request(StopRoute::Report, base, worker, token, report).await? {
-        StopRecoveryOutcome::Received(receipt) => Ok(receipt),
-        StopRecoveryOutcome::Active => Err(StopTransportError::InvalidReply),
-    }
-}
-
 // A retry always starts with read-only recovery, so a report committed
 // before a lost response is not submitted again unnecessarily.
 #[cfg(any(target_os = "android", all(test, unix)))]
