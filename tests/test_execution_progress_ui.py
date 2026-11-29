@@ -11,7 +11,7 @@ class ExecutionProgressRenderingTests(unittest.TestCase):
         script = r"""
 const assert = require('assert'), fs = require('fs'), vm = require('vm');
 const source = fs.readFileSync('web/js/arena.js', 'utf8');
-const start = source.indexOf('function renderExecutionProgress(');
+const start = source.indexOf('function renderLocalExecutionResources(');
 const end = source.indexOf('async function refreshLive()', start);
 assert(start >= 0 && end > start);
 const selectors = ['stage','context','time','resources','download','bytes'];
@@ -42,6 +42,19 @@ render({stage:'passkey_generating',execution_phase:'model_test',question_no:0,st
 verify(n => {assert(n('stage').textContent.includes('odpowiedź testową'));assert(n('context').textContent.includes('Kontrola losowa'));assert(n('context').textContent.includes('Żądanie zatrzymania'));});
 render({stage:'game_running',execution_phase:'game',pairing_id:12,game_state:'active',executor:'local',remote_worker_status:'unavailable',local_resources:{memory_available_mib:100,memory_total_mib:200,cpu_load_1m:1.2,cpu_logical_count:2}},30);
 verify(n => {assert(n('context').textContent.includes('Para #12'));assert(n('context').textContent.includes('Partia aktywna'));assert(n('context').textContent.includes('lokalny VPS'));assert(n('context').textContent.includes('Zdalny Worker: brak danych'));assert(n('resources').textContent.includes('100 / 200 MiB'));assert(n('resources').textContent.includes('1.2'));});
+render({local_resources:{observed_at:30,host_cpu_percent:0,panel_process_cpu_percent:125,
+ swap_total_bytes:0,swap_used_bytes:0,model_disk_total_bytes:1073741824,model_disk_free_bytes:0}},30);
+verify(n => {
+  assert(n('resources').textContent.includes('CPU hosta: 0%'));
+  assert(n('resources').textContent.includes('125% jednego CPU'));
+  assert(n('resources').textContent.includes('SWAP VPS (użyte): 0 GiB / 0 GiB'));
+  assert(n('resources').textContent.includes('Dysk modeli (wolne): 0 GiB / 1 GiB'));
+});
+render({local_resources:{observed_at:30,host_cpu_percent:50}},46);
+verify(n => {
+  assert(n('resources').textContent.includes('próbka nieaktualna'));
+  assert(!n('resources').textContent.includes('50%'));
+});
 render({stage:'game_resume_prepare',game_state:'preparing'},30);
 verify(n => {assert(n('context').textContent.includes('Partia w przygotowaniu'));assert(!n('context').textContent.includes('Partia aktywna'));});
 render({stage:'stopped',game_state:'paused'},30);
