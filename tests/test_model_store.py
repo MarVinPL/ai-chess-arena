@@ -147,6 +147,16 @@ class ModelStoreTests(unittest.TestCase):
             server._ensure_version_file(1, on_status=revoke)
         self.assertTrue((model_store.MANAGED_DIR / 'cache.gguf').is_file())
 
+    def test_decision_cannot_drop_an_existing_exact_pin(self):
+        payload, digest, url, _ = self._pinned_download()
+        with league.connect() as c:
+            c.execute("""UPDATE model_admission_decisions
+                SET snapshot_json=json_remove(snapshot_json, '$.artifact_pin') WHERE model_id=1""")
+        with patch.object(model_store.urllib.request, 'urlopen') as request:
+            with self.assertRaisesRegex(ValueError, 'Brak aktualnego dokładnego przypięcia'):
+                model_store.download_version(1, url, 'cache.gguf', digest, len(payload), True)
+        request.assert_not_called()
+
     def test_model_lifecycle_lock_is_reentrant(self):
         with model_store.MODEL_LIFECYCLE_LOCK:
             self.assertTrue(model_store.MODEL_LIFECYCLE_LOCK.acquire(blocking=False))
