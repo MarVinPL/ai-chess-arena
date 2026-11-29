@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from model_exclusions import is_excluded_model_identity
 
@@ -31,6 +31,82 @@ def _read_mapping(raw: str, *, context: str) -> dict:
     if not isinstance(data, dict):
         raise AllowlistError(f'Nieprawidłowa struktura JSON: {context}')
     return data
+
+
+def resolve_admitted_artifact(connection: sqlite3.Connection, *,
+                             model_id: int, version_id: int, scope: str) -> dict:
+    """Return the exact active GGUF decision from the caller's SQLite snapshot.
+
+    A caller reserving resources must pass its own write transaction. This
+    reads no local files and never infers a pin for a historical decision.
+    """
+    if (type(model_id) is not int or model_id < 1 or
+            type(version_id) is not int or version_id < 1 or
+            not isinstance(scope, str) or not scope.strip()):
+        raise AllowlistError('Wymagane są identyfikatory modelu, wersji i zakres')
+    cursor = connection.execute('''SELECT d.repo_id,d.revision,d.snapshot_json,d.status,
+        m.name,m.active,m.format,v.license,v.license_verified,v.sha256,v.size_bytes,
+        v.source,v.metadata_json,h.id AS decision_id,h.event AS history_event,
+        h.repo_id AS history_repo,h.revision AS history_revision,h.snapshot_json AS history_snapshot
+        FROM model_admission_decisions d
+        JOIN league_models m ON m.id=d.model_id
+        JOIN model_versions v ON v.model_id=m.id AND v.id=?
+        JOIN model_admission_history h ON h.id=(
+            SELECT MAX(id) FROM model_admission_history WHERE model_id=d.model_id
+        )
+        WHERE d.model_id=?''', (version_id, model_id))
+    values = cursor.fetchone()
+    if values is None:
+        raise AllowlistError('Brak audytowanej decyzji dla wskazanego modelu i wersji')
+    row = dict(zip((col[0] for col in cursor.description), values))
+    repo, revision = row['repo_id'], row['revision']
+    snapshot = _read_mapping(row['snapshot_json'], context='decyzja')
+    metadata = _read_mapping(row['metadata_json'], context='wersja')
+    scopes = snapshot.get('admission_scope')
+    if (row['status'] != 'admitted' or row['history_event'] != 'admitted' or
+            (row['history_repo'], row['history_revision'], row['history_snapshot'])
+            != (repo, revision, row['snapshot_json']) or
+            type(snapshot.get('model_id')) is not int or
+            (snapshot.get('model_id'), snapshot.get('repo_id'), snapshot.get('revision'))
+            != (model_id, repo, revision) or
+            snapshot.get('status') not in ('eligible', 'restricted') or
+            not isinstance(scopes, list) or scope not in scopes or
+            row['active'] != 1 or row['format'] != scope):
+        raise AllowlistError('Brak aktywnej decyzji z wymaganym zakresem')
+    if (not isinstance(repo, str) or not _REPO.fullmatch(repo) or
+            any(part in ('.', '..') for part in repo.split('/')) or
+            not isinstance(revision, str) or not _SHA.fullmatch(revision) or
+            (metadata.get('repo_id'), metadata.get('revision')) != (repo, revision)):
+        raise AllowlistError('Repozytorium lub rewizja różnią się od decyzji')
+    license_name = snapshot.get('license')
+    if (row['license_verified'] != 1 or not isinstance(license_name, str) or
+            not license_name.strip() or not isinstance(row['license'], str) or
+            row['license'].casefold() != license_name.casefold()):
+        raise AllowlistError('Licencja nie odpowiada zatwierdzonej decyzji')
+    path = metadata.get('source_path')
+    digest, size = row['sha256'], row['size_bytes']
+    if (not isinstance(path, str) or not path.lower().endswith('.gguf') or
+            '\\' in path or any(ord(char) < 32 or ord(char) == 127 for char in path) or
+            any(part in ('', '.', '..') for part in path.split('/')) or
+            not isinstance(digest, str) or not _SHA256.fullmatch(digest) or
+            type(size) is not int or size < 4):
+        raise AllowlistError('Brak poprawnej tożsamości artefaktu GGUF')
+    pin = snapshot.get('artifact_pin')
+    if (not isinstance(pin, dict) or type(pin.get('version_id')) is not int or
+            type(pin.get('size_bytes')) is not int or pin != {
+                'version_id': version_id, 'source_path': path, 'sha256': digest, 'size_bytes': size,
+            }):
+        raise AllowlistError('Artefakt różni się od dokładnego przypięcia w decyzji')
+    source = f'https://huggingface.co/{repo}'
+    download_url = f'{source}/resolve/{revision}/{quote(path, safe="/")}'
+    if (metadata.get('download_url') != download_url or
+            row['source'] not in (source, source + '/', download_url) or
+            is_excluded_model_identity(name=row['name'], source=row['source'], metadata=metadata)):
+        raise AllowlistError('Nieautoryzowane źródło artefaktu GGUF')
+    return {
+        **pin, 'model_id': model_id, 'decision_id': row['decision_id'], 'repo_id': repo,
+        'revision': revision, 'scope': scope, 'license': license_name,
+    }
 
 
 def load_allowlist(connection: sqlite3.Connection) -> dict:
