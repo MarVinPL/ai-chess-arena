@@ -2,7 +2,9 @@
 import calendar, csv, hashlib, io, json, os, re, shutil, signal, sqlite3, threading, time, urllib.request, urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
+from uuid import uuid4
+from urllib.parse import parse_qs as parse_query
 import chess, chess.pgn
 from elimination_chess import EliminationBoard
 import league
@@ -21,7 +23,12 @@ import runtime_factory
 import adjudication
 import passkey_test
 import tournament_checkpoint
+import tournament_notifications
+
+import tournament_statistics
+import tournament_eta
 import remote_worker_tokens
+import worker_telemetry
 import arena_auth
 import model_permissions
 import runtime_executor
@@ -36,11 +43,13 @@ from runtime_process_config import (
     background_jobs_enabled, resolve_log_directory, resolve_process_settings,
 )
 import remote_worker_metrics
+from remote_worker_registry import registry_snapshot
 import remote_worker_job_registry
 import remote_worker_job_delivery
 from remote_worker_http_validation import read_worker_json, WorkerRequestError
 from remote_worker_rate_policy import WorkerRatePolicy
 import remote_worker_jobs
+import remote_worker_version_reports
 
 def _route_path(request_target):
     """Return the URL path without its query string for HTTP route matching."""
@@ -86,54 +95,149 @@ tournament_error = ''
 live_status = {'stage':'idle','message':'Oczekiwanie na turniej','model':None,'color':None,'fen':None,'legal_moves':[],'response':None,'updated_at':time.time(),'generation_started_at':None,'moves':[],'events':[]}
 live_lock = threading.RLock()
 
-def _prune_jsonl(path, retention_seconds, max_entries):
-    """Keep only recent, parseable records and atomically bound the diagnostic log."""
+def _recent_jsonl_lines(path, retention_seconds):
+    """Return recent valid (raw line, record) pairs from a bounded file tail."""
     try:
-        lines = path.read_text(encoding='utf-8').splitlines()
+        with path.open('rb') as stream:
+            size = stream.seek(0, os.SEEK_END)
+            start = max(0, size - LOG_MAX_BYTES)
+            # Read one preceding byte to identify a record cut by the limit.
+            stream.seek(max(0, start - 1))
+            chunk = stream.read(LOG_MAX_BYTES + int(start > 0))
     except FileNotFoundError:
-        return
+        return []
+    if start:
+        chunk = chunk[1:] if chunk.startswith(b'\n') else chunk.partition(b'\n')[2]
     cutoff = time.time() - retention_seconds
-    kept = []
-    for line in lines:
+    records = []
+    for line in chunk.split(b'\n'):
         try:
             record = json.loads(line)
+            if not isinstance(record, dict):
+                continue
             stamp = record.get('at')
-            created = calendar.timegm(time.strptime(stamp, '%Y-%m-%dT%H:%M:%SZ')) if stamp else 0
+            created = calendar.timegm(time.strptime(stamp, '%Y-%m-%dT%H:%M:%SZ'))
             if created >= cutoff:
-                kept.append(line)
-        except (ValueError, TypeError, json.JSONDecodeError):
+                records.append((line, record))
+        except (ValueError, TypeError, RecursionError):
             continue
-    kept = kept[-max_entries:]
-    content = '\n'.join(kept) + ('\n' if kept else '')
-    if len(content.encode('utf-8')) > LOG_MAX_BYTES:
-        kept = kept[-max_entries // 4:]
-        content = '\n'.join(kept) + ('\n' if kept else '')
+    return records
+
+
+def _write_jsonl(path, lines, max_entries):
+    # Keep the longest complete suffix that fits both limits.
+    kept = []
+    remaining = LOG_MAX_BYTES
+    for line in reversed(lines[-max_entries:]):
+        size = len(line) + 1
+        if size > remaining:
+            break
+        kept.append(line)
+        remaining -= size
     temporary = path.with_suffix(path.suffix + '.tmp')
-    temporary.write_text(content, encoding='utf-8')
-    temporary.replace(path)
+    try:
+        temporary.write_bytes(b''.join(line + b'\n' for line in reversed(kept)))
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _prune_jsonl(path, retention_seconds, max_entries):
+    """Apply maintenance retention under the same lock as event writes."""
+    with live_lock:
+        if path.exists():
+            lines = [line for line, _ in _recent_jsonl_lines(path, retention_seconds)]
+            _write_jsonl(path, lines, max_entries)
 
 
 def _append_jsonl(path, record, max_entries, retention_seconds):
-    """Append a diagnostic record and enforce age/count/size retention."""
-    LOG_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with path.open('a', encoding='utf-8') as stream:
-        stream.write(json.dumps(record, ensure_ascii=False, separators=(',', ':')) + '\n')
-    _prune_jsonl(path, retention_seconds, max_entries)
+    """Publish complete records atomically and enforce age/count/size retention."""
+    line = json.dumps(record, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+    if len(line) >= LOG_MAX_BYTES:
+        return
+    with live_lock:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        lines = [line for line, _ in _recent_jsonl_lines(path, retention_seconds)]
+        _write_jsonl(path, [*lines, line], max_entries)
 
 
 def _read_jsonl(path, limit, retention_seconds):
-    _prune_jsonl(path, retention_seconds, limit)
     try:
-        lines = path.read_text(encoding='utf-8').splitlines()[-limit:]
+        return [record for _, record in _recent_jsonl_lines(path, retention_seconds)[-limit:]]
     except OSError:
         return []
-    records = []
-    for line in lines:
-        try:
-            records.append(json.loads(line))
-        except json.JSONDecodeError:
+
+
+
+def _event_journal(raw_query):
+    if len(raw_query) > 1024:
+        raise ValueError('Zapytanie jest za długie.')
+    query = parse_qs(raw_query, keep_blank_values=True, strict_parsing=True, max_num_fields=5)
+    allowed = {'limit', 'before', 'tournament_id', 'pairing_id', 'stage'}
+    if any(key not in allowed or len(values) != 1 for key, values in query.items()):
+        raise ValueError('Nieprawidłowe filtry dziennika.')
+
+    def number(key, default=None):
+        value = query.get(key, [None])[0]
+        if value is None:
+            return default
+        if not re.fullmatch(r'[1-9][0-9]{0,17}', value):
+            raise ValueError('Nieprawidłowa liczba w filtrze.')
+        return int(value)
+
+    limit = number('limit', 25)
+    if limit > 100:
+        raise ValueError('Maksymalny rozmiar strony to 100.')
+    tournament_id, pairing_id = number('tournament_id'), number('pairing_id')
+    stage = query.get('stage', [None])[0]
+    if stage is not None and not re.fullmatch(r'[a-z][a-z_]{0,63}', stage):
+        raise ValueError('Nieprawidłowy etap.')
+    before = query.get('before', [None])[0]
+    if before is not None and not re.fullmatch(r'[a-f0-9]{32}|legacy-[a-f0-9]{64}-[0-9]{1,4}', before):
+        raise ValueError('Nieprawidłowy kursor.')
+
+    entries = [
+        entry for entry in _read_tournament_events()
+        if (tournament_id is None or entry['tournament_id'] == tournament_id)
+        and (pairing_id is None or entry['pairing_id'] == pairing_id)
+        and (stage is None or entry['stage'] == stage)
+    ]
+    if before is not None:
+        offset = next((i for i, entry in enumerate(entries) if entry['id'] == before), None)
+        if offset is None:
+            return None
+        entries = entries[offset + 1:]
+    page = entries[:limit]
+    return {'events': page, 'next_before': page[-1]['id'] if len(entries) > limit else None}
+
+
+def _read_tournament_events():
+    records = _recent_jsonl_lines(LIVE_EVENTS_LOG, LIVE_EVENT_RETENTION_SECONDS)[-500:]
+    entries = []
+    legacy_counts = {}
+    for line, record in reversed(records):
+        record_stage = record.get('stage')
+        if not isinstance(record_stage, str) or not re.fullmatch(r'[a-z][a-z_]{0,63}', record_stage):
             continue
-    return records
+        event_id = record.get('event_id')
+        if not isinstance(event_id, str) or not re.fullmatch(r'[a-f0-9]{32}', event_id):
+            # Count identical legacy records from the newest end. Dropping
+            # older retained entries does not renumber the survivors.
+            digest = hashlib.sha256(line).hexdigest()
+            occurrence = legacy_counts.get(digest, 0) + 1
+            legacy_counts[digest] = occurrence
+            event_id = f'legacy-{digest}-{occurrence}'
+        entry = {'id': event_id, 'at': record['at'], 'stage': record_stage}
+        for key in ('tournament_id', 'pairing_id', 'game_id'):
+            value = record.get(key)
+            entry[key] = value if type(value) is int and value > 0 else None
+        for key in ('worker_id', 'job_id'):
+            value = record.get(key)
+            entry[key] = value if isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9_.:-]{1,128}', value) else None
+        entries.append(entry)
+    # Stable sort preserves append order among timestamps with equal precision.
+    entries.sort(key=lambda entry: entry['at'], reverse=True)
+    return entries
 
 
 def set_live(stage, message, **fields):
@@ -189,8 +293,8 @@ def set_live(stage, message, **fields):
                        'passkey_prepare', 'pairing_select'):
             fields['game_state'] = 'none'
         live_status.update({'stage':stage,'message':message,'updated_at':now,**fields})
-        event_fields = ('white','black','model','color','response','proposed_move','last_move','pairing_id','question_no','error','result','tournament_id','game_id','move_count','elapsed_seconds','adjudication_status','adjudication_reason','failure_reason','pairing_stage')
-        event = {'at':time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now)),
+        event_fields = ('white','black','model','color','response','proposed_move','last_move','pairing_id','question_no','error','result','tournament_id','game_id','move_count','elapsed_seconds','adjudication_status','adjudication_reason','failure_reason','pairing_stage','worker_id','job_id')
+        event = {'event_id':uuid4().hex,'at':time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now)),
                  'stage':stage,'message':message,
                  **{k:v for k,v in fields.items() if k in event_fields}}
         live_status['events'] = ([event] + live_status.get('events', []))[:40]
@@ -209,23 +313,95 @@ def set_live(stage, message, **fields):
             live_status['log_write_error'] = str(exc)
 
 
-def _local_execution_resources():
-    # Host-level measurements, not process utilization or worker telemetry.
-    memory = {}
+_LOCAL_RESOURCE_INTERVAL = 5.0
+_local_resource_lock = threading.Lock()
+_local_resource_measurement = None
+
+
+def _read_host_memory():
+    fields = ('MemAvailable', 'MemTotal', 'SwapFree', 'SwapTotal')
+    values = {}
     try:
         for line in Path('/proc/meminfo').read_text().splitlines():
             key, _, value = line.partition(':')
-            if key in ('MemAvailable', 'MemTotal'):
-                memory[key] = int(value.split()[0]) // 1024
-    except (OSError, ValueError, IndexError):
-        memory = {}
+            if key in fields:
+                amount, unit = value.split()
+                if unit == 'kB' and int(amount) >= 0:
+                    values[key] = int(amount) * 1024
+    except (OSError, ValueError):
+        return {}
+    return values
+
+
+def _read_host_cpu():
     try:
-        load = round(os.getloadavg()[0], 2)
-    except (OSError, AttributeError):
-        load = None
-    return {'memory_available_mib': memory.get('MemAvailable'),
-            'memory_total_mib': memory.get('MemTotal'),
-            'cpu_load_1m': load, 'cpu_logical_count': os.cpu_count()}
+        with Path('/proc/stat').open() as stream:
+            name, *values = stream.readline().split()
+        if name == 'cpu' and len(values) >= 8:
+            # Guest counters are already included in user and nice.
+            ticks = tuple(map(int, values[:8]))
+            if min(ticks) >= 0:
+                return ticks
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def _host_cpu_percent(previous, current):
+    if previous is None or current is None:
+        return None
+    deltas = [after - before for before, after in zip(previous, current)]
+    total_ticks = sum(deltas)
+    if min(deltas) < 0 or total_ticks == 0:
+        return None
+    idle_ticks = deltas[3] + deltas[4]
+    return round(100 * (total_ticks - idle_ticks) / total_ticks, 1)
+
+
+def _local_execution_resources():
+    """Share one rate-limited host sample across concurrent panel requests."""
+    global _local_resource_measurement
+    with _local_resource_lock:
+        now = time.monotonic()
+        previous = _local_resource_measurement
+        if previous and now - previous[0] < _LOCAL_RESOURCE_INTERVAL:
+            return previous[3].copy()
+
+        host_cpu = _read_host_cpu()
+        process_cpu = time.process_time()
+        memory = _read_host_memory()
+        try:
+            load = round(os.getloadavg()[0], 2)
+        except (OSError, AttributeError):
+            load = None
+        try:
+            disk = shutil.disk_usage(MODEL_DIR)
+        except OSError:
+            disk = None
+
+        available, total = memory.get('MemAvailable'), memory.get('MemTotal')
+        swap_free, swap_total = memory.get('SwapFree'), memory.get('SwapTotal')
+        window = now - previous[0] if previous else None
+        snapshot = {
+            'observed_at': time.time(),
+            'sample_window_seconds': round(window, 1) if window is not None else None,
+            'memory_available_mib': available // 1048576 if available is not None else None,
+            'memory_total_mib': total // 1048576 if total is not None else None,
+            'memory_used_mib': (total - available) // 1048576
+            if total is not None and available is not None and available <= total else None,
+            'swap_total_bytes': swap_total,
+            'swap_used_bytes': swap_total - swap_free
+            if swap_total is not None and swap_free is not None and swap_free <= swap_total else None,
+            'model_disk_total_bytes': disk.total if disk is not None else None,
+            'model_disk_free_bytes': disk.free if disk is not None else None,
+            'cpu_load_1m': load,
+            'cpu_logical_count': os.cpu_count(),
+            'host_cpu_percent': _host_cpu_percent(previous[1], host_cpu) if previous else None,
+            'panel_process_cpu_percent': round(100 * (process_cpu - previous[2]) / window, 1)
+            if previous else None,
+        }
+        _local_resource_measurement = (now, host_cpu, process_cpu, snapshot)
+        return snapshot.copy()
 
 
 def get_live():
@@ -268,11 +444,23 @@ def active_model():
     return found[0] if found else None
 
 
+def _worker_telemetry_cleanup_loop(shutdown_requested):
+    store = worker_telemetry.WorkerTelemetryStore(DB)
+    while not shutdown_requested.is_set():
+        try:
+            store.cleanup()
+        except sqlite3.Error:
+            print('Worker telemetry retention cleanup failed', flush=True)
+        shutdown_requested.wait(60)
+
+
 def db_init():
     DB.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     league.init()
     tournament_checkpoint.ensure_schema(DB)
+    worker_telemetry.WorkerTelemetryStore(DB).ensure_schema()
     with sqlite3.connect(DB) as c:
+        tournament_notifications.ensure_schema(c)
         c.execute('''CREATE TABLE IF NOT EXISTS games (
             id INTEGER PRIMARY KEY, started_at TEXT NOT NULL, ended_at TEXT NOT NULL,
             white_model TEXT NOT NULL, black_model TEXT NOT NULL, result TEXT NOT NULL,
@@ -309,6 +497,7 @@ def db_init():
             if name not in cols:
                 c.execute(f'ALTER TABLE games ADD COLUMN {name} {declaration}')
     hf_candidate_downloads.init_db(DB)
+    remote_worker_version_reports.initialize_version_reports(DB)
 
 
 def _hf_download_planner_loop():
@@ -911,34 +1100,13 @@ def _validate_tournament_checkpoint(tournament_id, checkpoint, pairing, white, b
 
 def _select_tournament_pairing(tournament_id, draft_enabled):
     """Select the checkpointed pair first, whether pending or already running."""
-    checkpoint = tournament_checkpoint.load(DB, tournament_id)
     with league.connect() as c:
-        running_rows = c.execute(
-            "SELECT id,white_model_id,black_model_id,stage,status FROM tournament_pairings "
-            "WHERE tournament_id=? AND status='running' ORDER BY id",
-            (tournament_id,)).fetchall()
-        if len(running_rows) > 1:
-            raise RuntimeError('Wznowienie zablokowane: turniej ma więcej niż jedno aktywne parowanie')
-        if checkpoint:
-            saved_pairing = checkpoint.get('pairing') or {}
-            pairing_id = saved_pairing.get('id')
-            if not isinstance(pairing_id, int):
-                raise RuntimeError('Checkpoint nie wskazuje prawidłowego parowania')
-            if running_rows and int(running_rows[0]['id']) != pairing_id:
-                raise RuntimeError('Checkpoint wskazuje inne parowanie niż aktywne parowanie w bazie')
-            row = c.execute(
-                "SELECT id,white_model_id,black_model_id,stage,status FROM tournament_pairings "
-                "WHERE tournament_id=? AND id=? AND status IN ('pending','running')",
-                (tournament_id, pairing_id)).fetchone()
-            if row is None:
-                raise RuntimeError('Parowanie checkpointu nie jest oczekujące ani aktywne; wznowienie zablokowane')
-            return dict(row), checkpoint
-        if running_rows:
-            raise RuntimeError('Wykryto aktywne parowanie bez checkpointu; wznowienie zablokowane')
-        row = c.execute(
-            "SELECT id,white_model_id,black_model_id,stage,status FROM tournament_pairings "
-            "WHERE tournament_id=? AND status='pending' AND stage='league' ORDER BY id LIMIT 1",
-            (tournament_id,)).fetchone()
+        c.execute('BEGIN')
+        checkpoint = tournament_checkpoint.load_from_connection(c, tournament_id)
+        priority = league.checkpointed_pairing(c, tournament_id, checkpoint)
+        if priority is not None:
+            return dict(priority), checkpoint
+        row = league.pending_league_pairings(c, tournament_id, limit=1).fetchone()
     if row:
         return dict(row), None
     if draft_enabled:
@@ -1631,6 +1799,8 @@ class Handler(BaseHTTPRequestHandler):
             '/assets/navigation.js': ('web/js/navigation.js', 'text/javascript; charset=utf-8'),
             '/assets/navigation.css': ('web/css/navigation.css', 'text/css; charset=utf-8'),
             '/assets/board-redesign.css': ('web/css/board-redesign.css', 'text/css; charset=utf-8'),
+            '/assets/remote-workers.css': ('web/css/remote-workers.css', 'text/css; charset=utf-8'),
+            '/assets/remote-workers.js': ('web/js/remote-workers.js', 'text/javascript; charset=utf-8'),
         }
         for style in ('cburnett', 'merida', 'shapes', 'chessnut'):
             for color in 'wb':
@@ -1677,8 +1847,20 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 self.send_json({'error': 'Nie udało się odczytać statystyk agentów'}, 500)
             return
+        if path == '/api/remote-workers/registry':
+            try:
+                self.send_json(registry_snapshot(DB))
+            except sqlite3.Error:
+                self.send_json({'error': 'Nie udało się odczytać rejestru Workerów'}, 503)
+            return
         if path == '/remote-workers':
             self.send_html_file('remote_workers.html')
+            return
+        if path == '/api/remote-workers/versions':
+            try:
+                self.send_json(remote_worker_version_reports.latest_version_reports(DB))
+            except sqlite3.Error:
+                self.send_json({'error': 'Nie udało się odczytać raportów wersji'}, 503)
             return
         if path.startswith('/assets/'):
             self.send_panel_asset(path)
@@ -1706,6 +1888,25 @@ class Handler(BaseHTTPRequestHandler):
             with lock: self.send_json(state())
         elif path == '/api/live':
             self.send_json(get_live())
+        elif path == '/api/tournament-notifications':
+            try:
+                events = _read_tournament_events()
+                with league.connect() as c:
+                    inbox = tournament_notifications.read_inbox(c, user, events)
+                self.send_json(inbox)
+            except (OSError, sqlite3.Error):
+                self.send_json({'error': 'Powiadomienia są chwilowo niedostępne.'}, 503)
+        elif path == '/api/tournament-events':
+            try:
+                page = _event_journal(urlsplit(raw_path).query)
+                if page is None:
+                    self.send_json({'error': 'Strona wygasła. Odczytaj dziennik od początku.'}, 409)
+                else:
+                    self.send_json(page)
+            except ValueError:
+                self.send_json({'error': 'Nieprawidłowe filtry lub kursor dziennika.'}, 400)
+            except OSError:
+                self.send_json({'error': 'Dziennik zdarzeń jest niedostępny.'}, 503)
         elif path == '/api/games':
             with sqlite3.connect(DB) as c:
                 c.row_factory = sqlite3.Row
@@ -1901,10 +2102,27 @@ class Handler(BaseHTTPRequestHandler):
             ]
             status['managed_free_bytes'] = __import__('shutil').disk_usage(managed).free
             self.send_json(status)
+        elif re.fullmatch(r'/api/tournaments/[1-9][0-9]{0,17}/statistics', path):
+            try:
+                query = parse_query(urlsplit(raw_path).query, keep_blank_values=True, max_num_fields=1, strict_parsing=True)
+                if query and list(query) != ['stage']:
+                    raise ValueError('Nieprawidłowy filtr.')
+                stage = query.get('stage', ['league'])[0]
+                with league.connect() as c:
+                    c.execute('BEGIN')
+                    self.send_json(tournament_statistics.read_statistics(c, int(path.split('/')[3]), stage))
+            except KeyError:
+                self.send_json({'error': 'Nie znaleziono turnieju.'}, 404)
+            except ValueError:
+                self.send_json({'error': 'Nieprawidłowy filtr statystyk.'}, 400)
         elif path.startswith('/api/tournaments/') and path.endswith('/view'):
             try:
                 tournament_id = int(path.split('/')[3])
-                self.send_json(league.tournament_view(tournament_id, get_live()))
+                view = league.tournament_view(tournament_id, get_live())
+                with league.connect() as c:
+                    c.execute('BEGIN')
+                    view['eta'] = tournament_eta.estimate(c, view)
+                self.send_json(view)
             except KeyError as exc:
                 self.send_json({'error': str(exc)}, 404)
             except (ValueError, IndexError):
@@ -2004,6 +2222,32 @@ class Handler(BaseHTTPRequestHandler):
                 self._reject_worker_request(exc)
             except Exception:
                 self.send_json({'error': 'Błąd uwierzytelniania'}, 500)
+            return
+        if path == '/api/remote-workers/version-report':
+            try:
+                payload = self._read_worker_request(path)
+                if payload.keys() != {'worker_id', 'token', 'nonce', 'report'}:
+                    raise WorkerRequestError(400)
+                worker_id, nonce = payload['worker_id'], payload['nonce']
+                if not isinstance(nonce, str) or not re.fullmatch(r'[0-9a-f]{32}', nonce):
+                    raise WorkerRequestError(400)
+                status, received_at = remote_worker_version_reports.record_version_report(
+                    DB, worker_id, payload['token'], payload['report'],
+                    admit_identity=lambda: self._admit_worker_identity(path, worker_id),
+                )
+                self.send_json({'authenticated': True, 'source': 'coordinator',
+                                'worker_id': worker_id, 'nonce': nonce, 'report_id': payload['report']['report_id'],
+                                'status': status, 'received_at': received_at})
+            except WorkerRequestError as exc:
+                self._reject_worker_request(exc)
+            except PermissionError:
+                self.send_json({'error': 'Brak autoryzacji Workera'}, 401)
+            except remote_worker_version_reports.VersionReportConflict:
+                self.send_json({'error': 'Raport wersji jest nieaktualny lub sprzeczny'}, 409)
+            except ValueError:
+                self.send_json({'error': 'Nieprawidłowy raport wersji'}, 400)
+            except sqlite3.Error:
+                self.send_json({'error': 'Nie udało się zapisać raportu wersji'}, 503)
             return
         if path == '/api/remote-workers/job':
             # Read-only: only a previously assigned, pinned manifest is visible.
@@ -2291,11 +2535,37 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self.send_json({'ok': True}, 200, [('Set-Cookie', arena_auth.expired_cookie())])
             return
-        if not self.authenticated_user():
+        user = self.authenticated_user()
+        if not user:
             self.send_json({'error': 'Wymagane logowanie', 'login_url': '/login'}, 401)
             return
         if not arena_auth.origin_allowed(self.headers.get('Origin')):
             self.send_json({'error': 'Odrzucono żądanie spoza dozwolonej domeny.'}, 403)
+            return
+        if path == '/api/tournament-notifications/read':
+            try:
+                length = int(self.headers.get('Content-Length', '0'))
+                if not 1 <= length <= 512:
+                    raise ValueError
+                payload = json.loads(self.rfile.read(length))
+                if not isinstance(payload, dict) or set(payload) != {'id'}:
+                    raise ValueError
+                event_id = payload['id']
+                if not isinstance(event_id, str) or not re.fullmatch(r'[a-f0-9]{32}|legacy-[a-f0-9]{64}-[0-9]{1,4}', event_id):
+                    raise ValueError
+                events = _read_tournament_events()
+                with league.connect() as c:
+                    c.execute('BEGIN IMMEDIATE')
+                    marked = tournament_notifications.mark_group_read(
+                        c, user, event_id, events, LIVE_EVENT_RETENTION_SECONDS)
+                if marked:
+                    self.send_json({'ok': True})
+                else:
+                    self.send_json({'error': 'Powiadomienie się zmieniło. Odśwież listę.'}, 409)
+            except (ValueError, RecursionError):
+                self.send_json({'error': 'Nieprawidłowe powiadomienie.'}, 400)
+            except (OSError, sqlite3.Error):
+                self.send_json({'error': 'Nie udało się zapisać odczytu.'}, 503)
             return
         if path in ('/api/models/register','/api/models/license-evidence','/api/models/verify-license','/api/tournaments','/api/models/download','/api/models/cleanup','/api/tournaments/start','/api/tournaments/stop','/api/tournaments/admissions','/api/tournaments/entries','/api/model-admission/admit','/api/model-admission/revoke','/api/model-review-submissions','/api/model-review-submissions/action','/api/hf-candidates/audit','/api/hf-candidates/review','/api/hf-candidates/review-action','/api/hf-candidates/download-start','/api/hf-candidates/download-cancel','/api/hf-candidates/download-resume','/api/hf-candidates/download-plan/refresh','/api/model-permissions/request','/api/model-permissions/decision','/api/hf-candidates/runtime-enqueue','/api/hf-candidates/runtime-cancel','/api/hf-candidates/runtime-enable','/api/hf-candidates/runtime-batch-create','/api/hf-candidates/runtime-batch-approve','/api/hf-candidates/runtime-batch-revoke'):
             try:
@@ -2578,6 +2848,10 @@ if __name__ == '__main__':
             if runtime_api_worker is not None:
                 runtime_api_worker.start()
             if background_jobs_enabled():
+                threading.Thread(
+                    target=_worker_telemetry_cleanup_loop, args=(shutdown_requested,),
+                    daemon=True, name='worker-telemetry-cleanup',
+                ).start()
                 threading.Thread(target=_hf_download_planner_loop, daemon=True, name='hf-download-planner').start()
                 hf_candidate_queue.start_background_workers()
                 hf_candidate_runtime.start_background_planner()

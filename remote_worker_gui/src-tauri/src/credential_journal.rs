@@ -669,6 +669,15 @@ mod android {
         Ok(())
     }
 
+    pub(crate) fn check_credential_rotation() -> Result<(), String> {
+        let guard = GATE.lock().map_err(|_| ERROR)?;
+        let root = crate::android_worker_token_store::journal_root()?;
+        if *guard || read_intent(&root)?.is_some() || release_in_progress(&root)? {
+            return Err(ERROR.into());
+        }
+        Ok(())
+    }
+
     fn authorization_marker(
         server: &str, worker_id: &str, token: &str, nonce: &str,
     ) -> Result<String, String> {
@@ -711,7 +720,7 @@ mod android {
         server: &str, worker_id: &str, expectation: &JournalBaseline,
     ) -> Result<(String, String, bool), String> {
         let _credentials = crate::credential_change_gate()?;
-        let token = crate::token_entry()?.get_password()?;
+        let token = crate::token_entry()?.get_password(server, worker_id)?;
         let guard = GATE.lock().map_err(|_| ERROR)?;
         if *guard { return Err(ERROR.into()); }
         let root = crate::android_worker_token_store::journal_root()?;
@@ -770,7 +779,7 @@ mod android {
 
     pub(crate) fn finish_reconciliation(server: &str, worker_id: &str, token: &str) -> Result<(), String> {
         let _credentials = crate::credential_change_gate()?;
-        if crate::token_entry()?.get_password()? != token { return Err(ERROR.into()); }
+        if crate::token_entry()?.get_password(server, worker_id)? != token { return Err(ERROR.into()); }
         let guard = GATE.lock().map_err(|_| ERROR)?;
         if *guard { return Err(ERROR.into()); }
         let root = crate::android_worker_token_store::journal_root()?;
@@ -796,7 +805,7 @@ mod android {
         use crate::android_update_coordinator;
 
         let _credentials = crate::credential_change_gate()?;
-        let token = crate::token_entry()?.get_password()?;
+        let token = crate::token_entry()?.get_password(server, worker_id)?;
         let mut guard = GATE.lock().map_err(|_| ERROR)?;
         if *guard {
             return Err(ERROR.into());
@@ -850,7 +859,7 @@ mod android {
         server: &str, worker_id: &str, machine_token: &str,
     ) -> Result<JournalInitCompletion, String> {
         let _credentials = crate::credential_change_gate()?;
-        if crate::token_entry()?.get_password()? != machine_token {
+        if crate::token_entry()?.get_password(server, worker_id)? != machine_token {
             return Err(ERROR.into());
         }
         let guard = GATE.lock().map_err(|_| ERROR)?;
@@ -1032,7 +1041,7 @@ mod android {
 }
 #[cfg(target_os = "android")]
 pub(crate) use android::{
-    check_registration_storage, completion, finish_reconciliation,
+    check_credential_rotation, check_registration_storage, completion, finish_reconciliation,
     native_stop_read, native_stop_insert, native_stop_delete, record_install_release, recover_install_release,
     initialize_authorized_pair, insert, needs_initialization, prepare_reconciliation, read, JournalBaseline,
 };

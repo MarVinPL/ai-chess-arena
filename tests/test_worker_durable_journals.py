@@ -26,11 +26,11 @@ def test_change_gate_fences_reservation_and_token_mutations():
         if name == "store_worker_token":
             android = section.split('#[cfg(target_os = "android")]', 1)[1]
             assert android.index("authenticate_registration") < android.index(".await?") < android.index("credential_change_gate()?")
-            assert android.index("credential_change_gate()?") < android.index("insert_registration_token")
+            assert android.index("credential_change_gate()?") < android.index("commit_registration")
     guard = lib.split("fn ensure_no_pending_update()", 1)[1].split("#[derive", 1)[0]
     assert "android_update_install_journal::load()?" in guard
     coordinator = (SRC / "android_update_coordinator.rs").read_text().split("async fn reserve_update", 1)[1]
-    assert coordinator.index("credential_change_gate()?") < coordinator.index("get_password()?") < coordinator.index("save_pending(&pending)?") < coordinator.index(".send().await")
+    assert coordinator.index("credential_change_gate()?") < coordinator.index("get_password(base, worker_id)?") < coordinator.index("save_pending(&pending)?") < coordinator.index(".send().await")
     journal = (SRC / "credential_journal.rs").read_text()
     assert "State::Uncertain | State::Uninitialized" in journal
     assert "f.sync_all()" in journal
