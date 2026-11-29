@@ -1,7 +1,7 @@
 import hashlib, tempfile, unittest, io, json
 from pathlib import Path
 from unittest.mock import patch
-import league, model_store
+import league, model_store, server
 
 class ModelStoreTests(unittest.TestCase):
     def setUp(self):
@@ -131,8 +131,6 @@ class ModelStoreTests(unittest.TestCase):
             self.assertEqual(c.execute('SELECT managed_copy FROM model_versions').fetchone()[0], 0)
 
     def test_revocation_prevents_reuse_of_verified_managed_gguf(self):
-        import server
-
         payload, digest, url, response = self._pinned_download()
         with patch.object(model_store.urllib.request, 'urlopen', return_value=response(payload)):
             model_store.download_version(1, url, 'cache.gguf', digest, len(payload), True)
