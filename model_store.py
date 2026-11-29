@@ -5,9 +5,10 @@ explicitly verified free-use license. Only files inside MANAGED_DIR are arena
 owned; shared model directories are never cleanup targets.
 """
 from __future__ import annotations
-import hashlib, os, re, shutil, sqlite3, stat, threading, time, urllib.request
+import hashlib, json, os, re, shutil, sqlite3, stat, threading, time, urllib.request
 from pathlib import Path
 import league
+import model_allowlist
 from model_exclusions import is_excluded_model_identity
 
 ROOT = Path(__file__).resolve().parent
@@ -40,6 +41,33 @@ def _progress_reporter(callback, total):
     return report
 
 
+def _download_approval(connection, version, url, digest, size):
+    decision = connection.execute(
+        'SELECT snapshot_json FROM model_admission_decisions WHERE model_id=?',
+        (version['model_id'],),
+    ).fetchone()
+    if decision is None or 'artifact_pin' not in model_allowlist._read_mapping(
+        decision[0], context='decyzja pobrania',
+    ):
+        # Historical records remain on the existing path until reconciled.
+        return None
+    approval = model_allowlist.resolve_admitted_artifact(
+        connection, model_id=version['model_id'], version_id=version['id'], scope=version['model_format'],
+    )
+    metadata = json.loads(version['metadata_json'])
+    if (approval['sha256'], approval['size_bytes'], metadata.get('download_url')) != (
+        digest.lower(), size, url,
+    ):
+        raise ValueError('Pobranie nie odpowiada zatwierdzonemu artefaktowi GGUF')
+    return approval
+
+
+def _download_version_record(connection, version_id):
+    return connection.execute('''SELECT v.*,m.name,m.active,m.format AS model_format
+        FROM model_versions v JOIN league_models m ON m.id=v.model_id WHERE v.id=?''',
+        (version_id,)).fetchone()
+
+
 def _download_version_locked(version_id: int, url: str, filename: str, expected_sha256: str,
                               expected_size: int, license_verified: bool = False, *, on_progress=None) -> dict:
     """Download a catalogued model only after explicit provenance/license checks."""
@@ -50,12 +78,11 @@ def _download_version_locked(version_id: int, url: str, filename: str, expected_
         raise ValueError('Źródło musi używać HTTPS')
     if not re.fullmatch(r'[0-9a-fA-F]{64}', expected_sha256 or ''):
         raise ValueError('Wymagany poprawny SHA-256')
-    if not isinstance(expected_size, int) or expected_size <= 0:
+    if type(expected_size) is not int or expected_size <= 0:
         raise ValueError('Wymagany dodatni, znany rozmiar pliku')
     with league.connect() as c:
-        row = c.execute('''SELECT v.*,m.name,m.active FROM model_versions v
-                           JOIN league_models m ON m.id=v.model_id WHERE v.id=?''',
-                        (version_id,)).fetchone()
+        c.execute('BEGIN')
+        row = _download_version_record(c, version_id)
         if row is None or not row['active']:
             raise ValueError('Nieznana lub nieaktywna wersja modelu')
         if is_excluded_model_identity(name=row['name'], source=row['source'], metadata=row['metadata_json']):
@@ -68,6 +95,7 @@ def _download_version_locked(version_id: int, url: str, filename: str, expected_
                 raise ValueError('URL nie zgadza się ze źródłem zapisanym w rejestrze')
         if row['license'] == '':
             raise ValueError('Brak nazwy licencji w rejestrze')
+        approval = _download_approval(c, row, url, expected_sha256, expected_size)
     MANAGED_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
     target = MANAGED_DIR / filename
     part = MANAGED_DIR / (filename + '.part')
@@ -81,6 +109,7 @@ def _download_version_locked(version_id: int, url: str, filename: str, expected_
     report = _progress_reporter(on_progress, expected_size)
     report(0, force=True)
     req = urllib.request.Request(url, headers={'User-Agent': 'LocalAIChessArena/0.1'})
+    published = False
     try:
         with urllib.request.urlopen(req, timeout=30) as response, part.open('xb') as out:
             final_url = response.geturl()
@@ -103,13 +132,33 @@ def _download_version_locked(version_id: int, url: str, filename: str, expected_
             raise ValueError('SHA-256 nie zgadza się; plik nie został aktywowany')
         report(received, force=True)
         os.chmod(part, 0o600)
-        os.replace(part, target)
         with league.connect() as c:
-            c.execute("UPDATE model_versions SET filename=?,sha256=?,size_bytes=?,status='downloaded',managed_copy=1 WHERE id=?",
-                      (filename, actual, received, version_id))
+            c.execute('BEGIN IMMEDIATE')
+            current = _download_version_record(c, version_id)
+            if (not current or current['active'] != 1 or current['license_verified'] != 1 or
+                    _download_approval(c, current, url, actual, received) != approval):
+                raise ValueError('Decyzja dopuszczenia zmieniła się podczas pobierania')
+            # Publish exclusively and retain the temporary inode through the SQL
+            # commit so a failed transaction can remove only its own copy.
+            os.link(part, target)
+            published = True
+            if approval is None:
+                c.execute("UPDATE model_versions SET filename=?,sha256=?,size_bytes=?,status='downloaded',managed_copy=1 WHERE id=?",
+                          (filename, actual, received, version_id))
+            else:
+                c.execute("UPDATE model_versions SET filename=?,status='downloaded',managed_copy=1 WHERE id=?",
+                          (filename, version_id))
+        published = False
+        part.unlink()
         return {'version_id': version_id, 'filename': filename, 'sha256': actual,
                 'size_bytes': received, 'managed_copy': True, 'path': str(target)}
     except Exception:
+        if published:
+            try:
+                if os.path.samestat(part.stat(), target.lstat()):
+                    target.unlink()
+            except FileNotFoundError:
+                pass
         try: part.unlink()
         except FileNotFoundError: pass
         raise
