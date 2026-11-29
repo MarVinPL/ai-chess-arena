@@ -299,17 +299,18 @@ impl StopOutbox {
     }
 
 
-    /// Internal receipt-only drain. Transport is deliberately not wired here.
-    pub(crate) fn delete_received(&self, report: &StopReport, receipt: &VerifiedStopReceipt) -> Result<()> {
+    fn delete_received(&self, report: &StopReport, receipt: &VerifiedStopReceipt) -> Result<()> {
         let bytes = report.encode();
         let raw = std::str::from_utf8(&bytes).map_err(|_| OutboxError::Invalid)?;
         crate::credential_journal::native_stop_delete(raw, receipt)
     }
 
-    /// Deliver only the persisted report. The caller must serialize this
-    /// operation with token changes and dispatch (integration in stage 4).
-    /// A successful drain is not permission to dispatch, install or resume.
-    pub(crate) async fn drain_pending(&self, base: &str, worker: &str, token: &str) -> std::result::Result<bool, String> {
+    /// Deliver the persisted report while holding the same permit as dispatch.
+    /// True means the caller must finish this invocation after delivery.
+    pub(crate) async fn drain_pending(
+        &self, _permit: &crate::android_local_llama::LocalGenerationPermit,
+        base: &str, worker: &str, token: &str,
+    ) -> std::result::Result<bool, String> {
         let Some(report) = self.load().map_err(|_| "Dziennik STOP niedostępny")? else {
             return Ok(false);
         };
@@ -322,6 +323,7 @@ impl StopOutbox {
     // Keep join and durable persistence in one blocking operation. The caller
     // must retain its generation permit, and validate STOP identity beforehand.
     pub(crate) fn persist_after_join<T>(
+        _permit: &mut crate::android_local_llama::LocalGenerationPermit,
         engine: std::thread::JoinHandle<T>,
         signal: std::result::Result<(), String>,
         stop: std::result::Result<String, String>,

@@ -129,3 +129,34 @@ def test_android_diagnostic_foreground_and_distinct_statuses():
     assert 'result.alias.slice(0,12)' in section
     assert 'activatePhoneJobPolling' not in section
     assert 'nie potwierdza integralności pliku GGUF' in UI
+
+
+def test_native_stop_delivery_ends_the_dispatch_invocation():
+    dispatch = LIB.split('async fn execute_phone_inference_once(', 1)[1].split(
+        '/// Arena is the sole owner of the chessboard', 1
+    )[0]
+    permit = dispatch.index('acquire_generation()?')
+    token = dispatch.index('get_password()?')
+    drain = dispatch.index('.drain_pending(&permit, &server, &worker_id, &token).await?')
+    delivered = dispatch.index('return Ok(serde_json::json!({"state": "stop_report_delivered"}))')
+    update_gate = dispatch.index('android_update_recovery::load_pending()?')
+    fetch = dispatch.index('fetch_my_inference_job')
+    assert permit < token < drain < delivered < update_gate < fetch
+
+    stopped = UI.split("result?.state==='stop_report_delivered'", 1)[1].split('}else if', 1)[0]
+    assert 'phoneWorkerEnabled=false' in stopped
+
+
+def test_native_stop_serializes_token_changes_and_installation():
+    for command, mutation in (
+        ('store_worker_token', 'insert_registration_token'),
+        ('forget_worker_token', 'delete_credential'),
+    ):
+        block = LIB.split(f'fn {command}(', 1)[1].split('#[tauri::command]', 1)[0]
+        android = block.split('#[cfg(target_os = "android")]', 1)[1]
+        assert android.index('acquire_local_operation()?') < android.index('credential_change_gate()?') < android.index(mutation)
+
+    install = LIB.split('async fn install_downloaded_worker_apk(', 1)[1].split(
+        '// Caller holds the generation permit', 1
+    )[0]
+    assert install.index('acquire_local_operation()?') < install.index('StopOutbox.load()') < install.index('reserve_update(')

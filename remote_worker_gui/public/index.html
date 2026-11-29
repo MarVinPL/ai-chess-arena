@@ -118,7 +118,10 @@ async function processOnePhoneMove(){
    workerId:snapshot.workerId
   });
   if(!connectionIsCurrent(snapshot)||!phonePaired)return;
-  if(result?.state==='received_not_applied'||result?.state==='already_received'){
+  if(result?.state==='stop_report_delivered'){
+   phoneWorkerEnabled=false;
+   phoneInferenceStatus.textContent='Arena potwierdziła odbiór raportu STOP. Odbieranie kolejnych zadań jest wstrzymane.';
+  }else if(result?.state==='received_not_applied'||result?.state==='already_received'){
    phoneInferenceStatus.textContent='Telefon wykonał obliczenie. Ruch przekazany Arenie; zatwierdzenie partii należy do Areny.';
   }else if(result?.state==='awaiting_arena'){
    phoneInferenceStatus.textContent='Wynik oczekuje na zatwierdzenie przez Arenę.';

@@ -325,8 +325,7 @@ pub(crate) async fn receive_stop_with_retry(
     ).await
 }
 
-// Existing dispatch gate still blocks even after either valid recovery reply.
-// Actual delivery, deletion and dispatch integration belong to later stages.
+// Read-only callers remain blocked while a STOP report is pending.
 #[cfg(any(target_os = "android", all(test, unix)))]
 pub(crate) async fn validate_pending_stop(
     base: &str, worker: &str, token: &str, report: &crate::android_native_stop_outbox::StopReport,
