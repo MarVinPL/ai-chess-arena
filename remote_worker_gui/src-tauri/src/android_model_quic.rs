@@ -167,7 +167,7 @@ fn download_verified_gguf_via_http3(
 /// HttpEngine negotiates HTTPS itself on supported OS versions. On older OS
 /// versions use the Rust HTTPS implementation; never retry an uncertain transfer.
 #[allow(dead_code)]
-pub(crate) async fn download_with_controlled_fallback<P, L>(
+async fn download_with_controlled_fallback<P, L>(
     approved: &ApprovedGguf, progress: P, mut check_preparation_lease: L,
 ) -> Result<(PathBuf, String), String>
 where P: FnMut(u64, u64), L: FnMut() -> Result<(), String> + Send + 'static {
@@ -215,6 +215,60 @@ where P: FnMut(u64, u64), L: FnMut() -> Result<(), String> + Send + 'static {
     ).await?;
     check_preparation_lease()?;
     Ok((path, "https".into()))
+}
+
+/// Native preparation entrypoint. The trusted caller supplies freshly reconciled
+/// lifecycle evidence, never WebView flags. Keep the local operation and
+/// credential permits until both transport paths have returned.
+pub(crate) async fn download_reserved_preparation<P, E>(
+    base: String, worker_id: String, mut evidence: E, progress: P,
+) -> Result<(PathBuf, String), String>
+where
+    P: FnMut(u64, u64) + Send + 'static,
+    E: FnMut() -> Result<crate::android_model_lifecycle::CoordinatorLeaseEvidence, String>
+        + Send + 'static,
+{
+    use crate::android_model_lifecycle::PreparationReauthorization;
+    use crate::android_update_coordinator::{fetch_resource_reservation, system_unix_ms};
+    let _operation = crate::android_local_llama::acquire_local_operation()?;
+    let _credential = crate::credential_use_permit()?;
+    let hold = fetch_resource_reservation(&base, &worker_id, None).await?
+        .ok_or("Missing preparation reservation")?;
+    let local = evidence()?;
+    let approved = hold.preparation_gate(system_unix_ms()?, &local)?;
+    let mut authorization = PreparationReauthorization::new(hold);
+    let handle = tokio::runtime::Handle::try_current()
+        .map_err(|_| "Missing native async runtime")?;
+    let callback_runtime = handle.clone();
+    // JNI callbacks and Rust HTTPS callbacks are synchronous. Execute the
+    // async HTTPS authorization on a separate joined thread, avoiding nested
+    // block_on in either callback. No token is captured in the callback.
+    let check = move || {
+        authorization.check(
+            |expected| std::thread::scope(|scope| {
+                scope.spawn(|| callback_runtime.block_on(async {
+                    fetch_resource_reservation(&base, &worker_id, Some(expected)).await?
+                        .ok_or_else(|| "Preparation reservation absent".to_owned())
+                })).join().map_err(|_| "Preparation authorization thread failed".to_owned())?
+            }),
+            || {
+                if crate::android_native_stop_outbox::StopOutbox.load()
+                    .map_err(|_| "STOP journal unavailable")?.is_some()
+                    || crate::android_local_llama::generation_active() {
+                    return Err("STOP or inference blocks preparation".into());
+                }
+                evidence()
+            },
+            system_unix_ms,
+        )
+    };
+    // Move permits into the blocking task so cancelling the outer future
+    // cannot allow token rotation or local operations while JNI still runs.
+    tauri::async_runtime::spawn_blocking(move || {
+        let _operation = _operation;
+        let _credential = _credential;
+        handle.block_on(download_with_controlled_fallback(&approved, progress, check))
+    }).await.map_err(|_| "Preparation transport task failed".to_owned())?
 }
 
 /// Explicit fixed-host HEAD diagnostic, independent of model transfer.

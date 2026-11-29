@@ -172,6 +172,24 @@ mod tests {
     }
 
     #[test]
+    fn reauthorization_is_bound_and_denial_is_sticky() {
+        let reply = resource_reply();
+        let initial = ResourceReservation::parse(&reply, "worker1", "nonce1", NOW).unwrap().unwrap();
+        let mut gate = PreparationReauthorization::new(initial.clone());
+        assert!(gate.check(|_| Ok(initial.clone()), || Ok(idle()), || Ok(NOW)).is_ok());
+        let mut changed = reply.clone();
+        changed["reservation_id"] = serde_json::json!("d".repeat(64));
+        let other = ResourceReservation::parse(&changed, "worker1", "nonce1", NOW).unwrap().unwrap();
+        assert!(gate.check(|_| Ok(other), || Ok(idle()), || Ok(NOW)).is_err());
+        assert!(gate.check(|_| panic!("revoked transfer must not retry"), || Ok(idle()), || Ok(NOW)).is_err());
+        let mut gate = PreparationReauthorization::new(initial.clone());
+        assert!(gate.check(|_| Err("offline".into()), || Ok(idle()), || Ok(NOW)).is_err());
+        assert!(gate.check(|_| Ok(initial.clone()), || Ok(idle()), || Ok(NOW)).is_err());
+        let mut gate = PreparationReauthorization::new(initial.clone());
+        assert!(gate.check(|_| Ok(initial.clone()), || Ok(active()), || Ok(NOW)).is_err());
+    }
+
+    #[test]
     fn exact_running_assignment_can_only_pass_download_gate() {
         let e = active();
         assert!(model_download_gate(&e, NOW, &"a".repeat(64)).is_ok());
@@ -341,5 +359,36 @@ impl ResourceReservation {
         }
         model_eviction_gate(local, now)?;
         self.approved_model()
+    }
+}
+
+/// A denied transfer cannot regain authorization in the same attempt.
+pub(crate) struct PreparationReauthorization {
+    current: ResourceReservation,
+    revoked: bool,
+}
+impl PreparationReauthorization {
+    pub(crate) fn new(current: ResourceReservation) -> Self {
+        Self { current, revoked: false }
+    }
+
+    pub(crate) fn check(
+        &mut self,
+        refresh: impl FnOnce(&ResourceReservation) -> Result<ResourceReservation, String>,
+        local: impl FnOnce() -> Result<CoordinatorLeaseEvidence, String>,
+        now: impl FnOnce() -> Result<u64, String>,
+    ) -> Result<(), String> {
+        if self.revoked { return Err("Preparation transfer revoked".into()); }
+        // Latch denial before any external operation, including panic.
+        self.revoked = true;
+        let next = refresh(&self.current)?;
+        if !self.current.same_binding(&next) {
+            return Err("Preparation reservation changed".into());
+        }
+        let evidence = local()?;
+        next.preparation_gate(now()?, &evidence)?;
+        self.current = next;
+        self.revoked = false;
+        Ok(())
     }
 }
