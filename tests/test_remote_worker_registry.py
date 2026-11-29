@@ -68,3 +68,37 @@ def test_registry_reports_current_snapshot_without_credentials_or_expired_job(tm
     assert online_token not in str(snapshot)
     assert 'token_digest' not in str(snapshot)
     assert 'expired_job' not in str(snapshot)
+
+
+def test_registry_reads_telemetry_consent_and_freshness_separately_from_presence(tmp_path):
+    from worker_telemetry import TelemetryReport, WorkerTelemetryStore
+
+    path = tmp_path / 'arena.sqlite3'
+    worker = 'android_registry_01'
+    now = 1000
+    token = WorkerTokenStore(path, clock=lambda: now).issue(worker)
+    store = WorkerTelemetryStore(path, clock=lambda: now)
+    store.ensure_schema()
+    row, = registry_snapshot(path, clock=lambda: now)['workers']
+    assert row['telemetry_ref'] == {'enabled': False, 'profile': None, 'resources': None}
+
+    epoch = store.set_consent(worker, token, enabled=True)['consent_epoch']
+    store.record(TelemetryReport(
+        1, worker, epoch, 'resources', 1, 'a' * 32, now * 1000,
+        {'battery_percent': 0, 'system_cpu_busy_percent': None, 'active': True},
+    ), token)
+
+    first, = registry_snapshot(path, clock=lambda: now + 10)['workers']
+    later, = registry_snapshot(path, clock=lambda: now + 16)['workers']
+    assert first['presence'] == later['presence'] == 'unknown'
+    assert first['durable_state'] == later['durable_state'] == 'unknown'
+    assert first['telemetry_ref']['resources']['fresh'] is True
+    assert later['telemetry_ref']['resources']['fresh'] is False
+    assert later['telemetry_ref']['resources']['payload']['battery_percent'] == 0
+    assert token not in str(later)
+    assert epoch not in str(later)
+
+    store.set_consent(worker, token, enabled=False)
+    disabled, = registry_snapshot(path, clock=lambda: now + 16)['workers']
+    assert not disabled['telemetry_ref']['enabled']
+    assert disabled['telemetry_ref']['resources'] is None
