@@ -7,8 +7,14 @@
 <a href="#view-models" data-view-link="models" data-icon="cpu">Modele</a>
 <a href="#view-history" data-view-link="history" data-icon="history">Historia</a>
 <a href="#view-settings" data-view-link="settings" data-icon="settings">Ustawienia</a>
-<a href="/remote-workers" data-icon="cpu">Zdalne komputery — statystyki</a>
+<a href="/remote-workers" data-icon="cpu">Workery i statystyki</a>
 </nav>
+<details class="panel history" id="tournament-notifications">
+<summary data-icon="circle-alert">Powiadomienia turniejowe</summary>
+<p id="tournament-notification-status" role="status"></p>
+<button id="tournament-notification-refresh" type="button" class="secondary" data-icon="refresh-cw">Odśwież powiadomienia</button>
+<ul id="tournament-notification-list"></ul>
+</details>
 <main id="arena-view-root" hidden>
 <section id="view-live" class="arena-view" data-arena-view="live" aria-label="Na żywo"></section>
 <section id="view-tournaments" class="arena-view" data-arena-view="tournaments" aria-label="Turnieje"></section>
@@ -52,6 +58,12 @@
 <progress data-execution-download max="1" value="0" hidden aria-label="Postęp pobierania GGUF"></progress>
 <p data-execution-bytes hidden></p>
 </section>
+<section class="panel" aria-labelledby="live-worker-resources-title">
+<h4 id="live-worker-resources-title" data-icon="cpu">Zasoby Android Workerów</h4>
+<p id="live-worker-resources-state" role="status"></p>
+<ul id="live-worker-resources" class="moves"></ul>
+<a href="/remote-workers" data-icon="activity">Szczegóły Workerów</a>
+</section>
 <div id="live-stage" class="status">Oczekiwanie na turniej</div>
 <div class="metrics">
 <div class="metric"><small data-icon="cpu">Aktualny model</small><strong id="live-model" style="font-size:15px">—</strong></div>
@@ -63,6 +75,17 @@
 <h4 data-icon="list">Legalne ruchy przekazane modelowi</h4><div id="live-legal" class="moves">—</div>
 <h4 data-icon="cpu">Odpowiedź modelu</h4><div id="live-response" class="moves">Brak odpowiedzi.</div>
 <h4 data-icon="history">Ostatnie zdarzenia</h4><div id="live-events" class="moves">Brak zdarzeń.</div>
+<section class="panel" aria-labelledby="event-journal-title">
+<h4 id="event-journal-title" data-icon="history">Dziennik zdarzeń turnieju</h4>
+<form id="event-journal-filter" class="controls">
+<label for="event-tournament">Numer turnieju</label><input id="event-tournament" name="tournament_id" inputmode="numeric" pattern="[1-9][0-9]{0,17}">
+<label for="event-pairing">Numer pary</label><input id="event-pairing" name="pairing_id" inputmode="numeric" pattern="[1-9][0-9]{0,17}">
+<button type="submit" data-icon="search">Pokaż zdarzenia</button>
+</form>
+<p id="event-journal-status" role="status"></p>
+<ol id="event-journal-list" hidden></ol>
+<button id="event-journal-older" type="button" class="secondary" data-icon="chevron-down" hidden>Starsze zdarzenia</button>
+</section>
 <p class="notice">Podgląd pokazuje etap wykonania, pozycję, listę legalnych ruchów i faktyczną odpowiedź API. Nie pokazuje ukrytego toku rozumowania modelu.</p>
 </section>
 
@@ -195,5 +218,4 @@
 </div>
 <div id="storage-info" class="notice" data-icon="hard-drive">Odczyt stanu dysku…</div><div id="league-message" class="status"></div>
 </section>
-<div style="padding:12px;text-align:center"><a href="/remote-workers" data-icon="activity">Zdalne komputery — statystyki</a></div>
 <script src="/assets/panel-icons.js"></script><script src="/assets/navigation.js"></script><script src="/assets/arena.js"></script></body></html>
