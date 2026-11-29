@@ -176,6 +176,7 @@ jobs:
           python3 android/inject_package_installer.py
           python3 android/force_extracted_native_libs.py
           bash android/build_embedded_llama.sh
+          bash android/install_pawn_icons.sh
           npx tauri android build --apk --target aarch64 --ci --debug
       - name: Verify unsigned-by-original APK identity and make content-addressed artifact
         shell: bash
@@ -184,6 +185,7 @@ jobs:
           tools="$ANDROID_HOME/build-tools/36.0.0"
           apk=src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
           test -s "$apk" && test ! -L "$apk"
+          python3 android/verify_apk_launcher.py "$apk"
           python3 android/verify_apk_backup.py "$tools/aapt" "$apk"
           "$tools/apksigner" verify --verbose "$apk"
           "$tools/zipalign" -c -p 4 "$apk"

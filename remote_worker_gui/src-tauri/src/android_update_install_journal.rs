@@ -79,29 +79,6 @@ pub(crate) fn save(p: &PendingInstall) -> Result<(), String> {
     Ok(())
 }
 
-/// Clear only after the authenticated coordinator hold release, never after
-/// an absent session, timeout, JS action or an unverified Android callback.
-pub(crate) fn clear_confirmed(expected: &PendingInstall) -> Result<(), String> {
-    let _credential_guard = crate::credential_change_gate()?;
-    if load()?.as_ref() != Some(expected) {
-        return Err("Dziennik instalacji nie zgadza się z oczekiwanym".into());
-    }
-    #[cfg(target_os = "android")]
-    {
-        let raw = serde_json::to_string(expected).map_err(|_| "Błąd dziennika")?;
-        crate::credential_journal::delete_expected(
-            crate::credential_vault::Slot::PendingInstall,
-            &raw,
-        )
-    }
-    #[cfg(not(target_os = "android"))]
-    {
-        entry()?
-            .delete_credential()
-            .map_err(|_| "Nie można zakończyć dziennika instalacji".into())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

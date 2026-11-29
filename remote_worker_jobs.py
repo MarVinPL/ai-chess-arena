@@ -12,6 +12,8 @@ import secrets
 import sqlite3
 import time
 
+from remote_worker_tokens import WorkerTokenStore
+
 _ID = re.compile(r'[A-Za-z0-9_-]{8,96}\Z')
 
 
@@ -35,6 +37,11 @@ class DurableWorkerJobs:
             db.execute('''CREATE TABLE IF NOT EXISTS worker_model_maintenance_holds (
                 worker_id TEXT PRIMARY KEY, hold_token TEXT NOT NULL,
                 created_at REAL NOT NULL, expires_at REAL NOT NULL)''')
+            db.execute("""CREATE TABLE IF NOT EXISTS worker_update_release_receipts (
+                worker_id TEXT NOT NULL, hold_sha256 TEXT NOT NULL,
+                released_at_unix_ms INTEGER NOT NULL,
+                PRIMARY KEY (worker_id, hold_sha256))""")
+
             db.execute("""CREATE TABLE IF NOT EXISTS worker_journal_init_fences (
                 worker_id TEXT PRIMARY KEY, nonce TEXT NOT NULL,
                 token_digest BLOB NOT NULL, created_at REAL NOT NULL)""")
@@ -214,7 +221,23 @@ class DurableWorkerJobs:
                 (worker_id,),
             )
 
-    def reserve_update(self, worker_id, *, ttl_seconds=300, hold_token=None):
+    def _reject_released_update_hold(self, db, worker_id, token):
+        digest = hashlib.sha256(token.encode('ascii')).hexdigest()
+        if db.execute(
+            'SELECT 1 FROM worker_update_release_receipts WHERE worker_id=? AND hold_sha256=?',
+            (worker_id, digest),
+        ).fetchone():
+            raise ValueError('Update reservation capability was already released')
+
+    def _authenticate_update_worker(self, db, worker_id, machine_token):
+        # Trusted coordinator callers have no machine credential. HTTP callers
+        # must use the same snapshot for the credential and reservation state.
+        if machine_token is not None and not WorkerTokenStore.authenticate_in_snapshot(
+            db, worker_id, machine_token, clock=self.clock,
+        ):
+            raise PermissionError('Worker authentication failed during update operation')
+
+    def reserve_update(self, worker_id, *, ttl_seconds=300, hold_token=None, machine_token=None):
         """Atomically reserve a recently confirmed idle worker for update.
 
         Only a coordinator-controlled call may invoke this method. The token
@@ -224,7 +247,6 @@ class DurableWorkerJobs:
         self._id(worker_id)
         if type(ttl_seconds) is not int or not 30 <= ttl_seconds <= 900:
             raise ValueError('Invalid update hold TTL')
-        now = self.clock()
         # Android journals its CSPRNG-generated hold token securely BEFORE
         # calling the coordinator, so a lost response cannot orphan the hold.
         # Legacy trusted callers may still let the server generate the token.
@@ -237,7 +259,10 @@ class DurableWorkerJobs:
             token = hold_token
         with self._db() as db:
             db.execute('BEGIN IMMEDIATE')
+            self._authenticate_update_worker(db, worker_id, machine_token)
+            now = self.clock()
             self._reject_update_hold(db, worker_id)
+            self._reject_released_update_hold(db, worker_id, token)
             self._reject_pending_pause(db, worker_id)
             self._reject_pending_resume(db, worker_id)
             row = db.execute('''SELECT state,job_id,deadline,updated_at
@@ -267,7 +292,7 @@ class DurableWorkerJobs:
         return bool(row and secrets.compare_digest(row[0], token)
                     and self.clock() < row[1])
 
-    def inspect_update_hold(self, worker_id, token):
+    def inspect_update_hold(self, worker_id, token, *, machine_token=None):
         """Read-only recovery evidence for the original, journaled token.
 
         'absent' does NOT prove that Android PackageInstaller has finished.
@@ -278,17 +303,19 @@ class DurableWorkerJobs:
         if not isinstance(token, str) or not re.fullmatch(r'[0-9a-f]{64}', token):
             raise ValueError('Invalid update reservation capability')
         with self._db() as db:
+            db.execute('BEGIN')
+            self._authenticate_update_worker(db, worker_id, machine_token)
             row = db.execute(
                 'SELECT hold_token,expires_at FROM worker_update_holds WHERE worker_id=?',
                 (worker_id,)
             ).fetchone()
-        if row is None:
-            return 'absent'
-        if not secrets.compare_digest(row[0], token):
-            raise ValueError('Update reservation mismatch')
-        return 'active' if self.clock() < row[1] else 'expired'
+            if row is None:
+                return 'absent'
+            if not secrets.compare_digest(row[0], token):
+                raise ValueError('Update reservation mismatch')
+            return 'active' if self.clock() < row[1] else 'expired'
 
-    def release_update_hold(self, worker_id, token):
+    def release_update_hold(self, worker_id, token, *, machine_token=None):
         """Explicit coordinator release. Only the exact token clears a hold.
 
         An expired reservation stays blocked; an authenticated release holding
@@ -297,10 +324,22 @@ class DurableWorkerJobs:
         self._id(worker_id)
         if not isinstance(token, str) or not re.fullmatch(r'[0-9a-f]{64}', token):
             raise ValueError('Invalid update reservation')
+        hold_sha256 = hashlib.sha256(token.encode('ascii')).hexdigest()
         with self._db() as db:
+            db.execute('PRAGMA synchronous=FULL')
             db.execute('BEGIN IMMEDIATE')
+            self._authenticate_update_worker(db, worker_id, machine_token)
             row = db.execute('''SELECT hold_token FROM worker_update_holds
                                 WHERE worker_id=?''', (worker_id,)).fetchone()
+            if machine_token is not None:
+                existing = db.execute(
+                    'SELECT released_at_unix_ms FROM worker_update_release_receipts '
+                    'WHERE worker_id=? AND hold_sha256=?', (worker_id, hold_sha256),
+                ).fetchone()
+                if existing:
+                    if row and secrets.compare_digest(row[0], token):
+                        raise ValueError('Reused update reservation capability')
+                    return hold_sha256, existing[0]
             if not row or not secrets.compare_digest(row[0], token):
                 raise ValueError('Wrong update reservation')
             worker = db.execute(
@@ -337,6 +376,12 @@ class DurableWorkerJobs:
             db.execute('''UPDATE worker_job_safety SET state='unknown',
                           job_id=NULL,deadline=NULL,updated_at=?
                           WHERE worker_id=?''', (now, worker_id))
+            released_at = int(now * 1000)
+            db.execute(
+                'INSERT INTO worker_update_release_receipts VALUES (?,?,?)',
+                (worker_id, hold_sha256, released_at),
+            )
+        return hold_sha256, released_at
 
     def assign(self, worker_id, job_id, *, timeout_seconds):
         """Called only by coordinator after assignment is durably accepted."""

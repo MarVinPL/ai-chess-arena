@@ -138,7 +138,7 @@ def test_native_stop_delivery_ends_the_dispatch_invocation():
         '/// Arena is the sole owner of the chessboard', 1
     )[0]
     permit = dispatch.index('acquire_generation()?')
-    token = dispatch.index('get_password()?')
+    token = dispatch.index('get_password(&server, &worker_id)?')
     drain = dispatch.index('.drain_pending(&permit, &server, &worker_id, &token).await?')
     delivered = dispatch.index('return Ok(serde_json::json!({"state": "stop_report_delivered"}))')
     update_gate = dispatch.index('android_update_recovery::load_pending()?')
@@ -151,7 +151,7 @@ def test_native_stop_delivery_ends_the_dispatch_invocation():
 
 def test_native_stop_serializes_token_changes_and_installation():
     for command, mutation in (
-        ('store_worker_token', 'insert_registration_token'),
+        ('store_worker_token', 'commit_registration'),
         ('forget_worker_token', 'delete_credential'),
     ):
         block = LIB.split(f'fn {command}(', 1)[1].split('#[tauri::command]', 1)[0]
