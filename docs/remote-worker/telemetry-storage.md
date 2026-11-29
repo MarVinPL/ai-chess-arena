@@ -28,3 +28,21 @@ Limity per Worker wynoszą 6000 próbek, 721 kubełków godzinowych i 128
 potwierdzeń na aktywny strumień. Odczyty stosują retencję niezależnie od
 fizycznego usunięcia. Proces Areny czyści przeterminowane rekordy
 partiami co minutę, gdy zadania w tle są włączone.
+
+## Transport HTTP v1
+
+Worker wysyła żądania metodą POST z JSON UTF-8, limitem 2048 B i świeżym
+`nonce` (32 małe znaki szesnastkowe). Wspólne pola to `schema_version`,
+`worker_id`, `token` i `nonce`.
+
+- `/api/remote-workers/telemetry-consent` przyjmuje `action=read`,
+  `action=enable` z `expected_epoch` albo `action=disable` z flagą `purge`.
+  Odpowiedź zawiera stan `enabled` i aktualną `consent_epoch`.
+- `/api/remote-workers/telemetry-report` przyjmuje pola raportu opisane wyżej.
+  Odpowiedź wiąże `consent_epoch`, `stream_kind`, `sequence`, `sample_id`
+  i pierwotny czas `received_at_ms` z `worker_id` i nonce bieżącej próby.
+
+Serwer zwraca 401 po odrzuceniu poświadczenia, 403 dla braku bieżącej zgody,
+409 przy sprzecznej tożsamości próbki lub epoki oraz 429 po osiągnięciu
+limitu. Klient przekazuje ten sam raport przy ponowieniu i generuje nowy
+nonce dla każdej próby.

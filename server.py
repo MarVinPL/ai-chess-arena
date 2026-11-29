@@ -23,6 +23,7 @@ import passkey_test
 import tournament_checkpoint
 import remote_worker_tokens
 import worker_telemetry
+import worker_telemetry_http
 import arena_auth
 import model_permissions
 import runtime_executor
@@ -2000,6 +2001,28 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         path = _route_path(self.path)
         global board, moves, timings, illegal_moves, running, started_at, last_error, last_move
+        if path in worker_telemetry_http.ROUTES:
+            try:
+                payload = self._read_worker_request(path)
+                worker_id, token = worker_telemetry_http.request_identity(path, payload)
+                if not remote_worker_tokens.WorkerTokenStore(DB).authenticate(worker_id, token):
+                    raise WorkerRequestError(401)
+                self._admit_worker_identity(path, worker_id)
+                store = worker_telemetry.WorkerTelemetryStore(DB)
+                self.send_json(worker_telemetry_http.reply(path, payload, store))
+            except WorkerRequestError as exc:
+                self._reject_worker_request(exc)
+            except worker_telemetry.TelemetryConsentDenied:
+                self.send_json({'error': 'Brak bieżącej zgody na telemetrię'}, 403)
+            except PermissionError:
+                self.send_json({'error': 'Poświadczenie Workera zostało odrzucone'}, 401)
+            except worker_telemetry.TelemetryConflict:
+                self.send_json({'error': 'Konflikt stanu telemetrii'}, 409)
+            except ValueError:
+                self.send_json({'error': 'Nieprawidłowy raport telemetrii'}, 400)
+            except sqlite3.Error:
+                self.send_json({'error': 'Telemetria jest chwilowo niedostępna'}, 503)
+            return
         if path == '/api/remote-workers/authenticate':
             # Token-only authentication; issuance is admin-only and offline.
             try:

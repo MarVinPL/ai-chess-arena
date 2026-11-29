@@ -16,6 +16,7 @@ ROUTE_LIMITS = {
     'update-resume-status': 30, 'update-reserve': 12,
     'update-release': 12, 'update-hold-status': 30, 'update-journal-evidence': 12,
     'journal-init-acquire': 12, 'journal-init-complete': 12,
+    'telemetry-consent': 12, 'telemetry-report': 12,
 }
 
 
