@@ -111,6 +111,7 @@ function renderLocalExecutionResources(resources, now){
  if(numeric(resources.observed_at))lines.push('Próbka: '+new Date(resources.observed_at*1000).toLocaleTimeString('pl-PL'));
  return lines.join(' · ');
 }
+
 const executionStageLabels={idle:'Brak aktywnego turnieju',tournament_preflight:'Sprawdzanie gotowości',starting:'Przygotowanie turnieju',passkey_prepare:'Przygotowanie testu modelu',passkey_question:'Test kontrolny modelu',passkey_generating:'Oczekiwanie na odpowiedź testową',pairing_select:'Wybór następnej pary',game_prepare:'Przygotowanie partii',game_resume_prepare:'Przygotowanie wznowienia',game_resumed:'Partia wznowiona',storage_check:'Sprawdzanie miejsca na dysku',model_downloading:'Pobieranie GGUF',model_verifying:'Weryfikacja GGUF',model_asset_ready:'Plik GGUF gotowy',model_loading:'Ładowanie silnika',model_ready:'Silnik gotowy',game_ready:'Partia gotowa',game_running:'Partia rozpoczęta',generating:'Oczekiwanie na odpowiedź modelu',retrying:'Ponowna próba',move_generated:'Ruch zaproponowany',move_played:'Ruch zapisany',model_watchdog_restart:'Restart silnika',model_watchdog_error:'Błąd silnika',game_finished:'Partia zakończona',game_failed:'Błąd partii',game_adjudicated:'Wynik adjudykowany',completed:'Turniej zakończony',stopped:'Turniej wstrzymany',blocked:'Start zablokowany',error:'Błąd turnieju',unavailable:'Stan niedostępny'};
 
 function renderExecutionProgress(s, now=Date.now()/1000){
@@ -559,6 +560,7 @@ function renderTournamentQueue(queue){
    host.append(list);
  }
 }
+
 
 let tournamentStatisticsRequest=0;
 const tournamentStatisticsForm=$('tournament-statistics-form');

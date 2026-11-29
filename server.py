@@ -5,6 +5,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 from urllib.parse import parse_qs as parse_query
 from uuid import uuid4
+from urllib.parse import parse_qs as parse_query
 import chess, chess.pgn
 from elimination_chess import EliminationBoard
 import league
@@ -23,9 +24,10 @@ import runtime_factory
 import adjudication
 import passkey_test
 import tournament_checkpoint
+import tournament_notifications
+
 import tournament_statistics
 import tournament_eta
-import tournament_notifications
 import remote_worker_tokens
 import worker_telemetry
 import worker_telemetry_http
