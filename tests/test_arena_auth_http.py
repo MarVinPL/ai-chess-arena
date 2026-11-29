@@ -119,6 +119,19 @@ class ArenaAuthHttpTests(unittest.TestCase):
             journal.assert_called_once_with("tournament_id=7")
         self.assertEqual(self.request(path + "?limit=101", cookie=cookie)[0], 400)
 
+    def test_notification_read_requires_session_and_same_origin(self):
+        path = "/api/tournament-notifications/read"
+        request = {"id": "a" * 32}
+        self.assertEqual(self.request(path, method="POST", payload=request)[0], 401)
+        status, body, headers = self.request(
+            "/api/auth/login", method="POST",
+            payload={"username": "arena", "password": "test-only-password-for-arena"})
+        self.assertEqual(status, 200, body)
+        cookie = headers["Set-Cookie"].split(";", 1)[0]
+        self.assertEqual(self.request(path, method="POST", payload=request, cookie=cookie,
+                                      origin="https://example.test")[0], 403)
+        self.assertEqual(self.request(path, method="POST", payload={"id": "bad"}, cookie=cookie)[0], 400)
+
     def test_login_rejects_wrong_origin(self):
         status, _, _ = self.request(
             "/api/auth/login", method="POST",
