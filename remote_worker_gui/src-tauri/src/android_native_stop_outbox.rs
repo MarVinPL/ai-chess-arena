@@ -92,6 +92,67 @@ impl StopReport {
     }
 }
 
+/// A validated coordinator receipt, not a STOP/ACK or execution permit.
+/// No public fields or deserialization implementation. The transport must
+/// supply the authenticated HTTPS response and its locally generated nonce.
+pub(crate) struct VerifiedStopReceipt {
+    origin: String,
+    worker_id: String,
+    job_id: String,
+    request_id: String,
+    lease_sha256: String,
+    nonce: String,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StopReceiptWire {
+    authenticated: bool,
+    source: String,
+    worker_id: String,
+    nonce: String,
+    state: String,
+    job_id: String,
+    request_id: String,
+    lease_sha256: String,
+    install_allowed: bool,
+    dispatch_allowed: bool,
+}
+
+impl VerifiedStopReceipt {
+    /// Internal validation boundary; never expose this to IPC or accept a
+    /// caller-supplied response from WebView. HTTP wiring belongs to #459.
+    pub(crate) fn validate(
+        origin: &str, worker: &str, nonce: &str, report: &StopReport, body: &[u8],
+    ) -> Result<Self> {
+        use sha2::{Digest, Sha256};
+        let (job, request, lease) = report.recovery_identity(origin, worker)?;
+        if !hex(nonce, 32) || body.len() > 4096 { return Err(OutboxError::Invalid); }
+        let wire: StopReceiptWire = serde_json::from_slice(body).map_err(|_| OutboxError::Invalid)?;
+        let digest = format!("{:x}", Sha256::digest(lease.as_bytes()));
+        if !wire.authenticated || wire.source != "coordinator"
+            || wire.state != "stop_report_received" || wire.install_allowed || wire.dispatch_allowed
+            || wire.worker_id != worker || wire.job_id != job || wire.request_id != request
+            || wire.nonce != nonce || wire.lease_sha256 != digest {
+            return Err(OutboxError::Conflict);
+        }
+        Ok(Self {
+            origin: crate::android_update_coordinator::stop_recovery_origin(origin)
+                .map_err(|_| OutboxError::Invalid)?,
+            worker_id: wire.worker_id, job_id: wire.job_id, request_id: wire.request_id,
+            lease_sha256: digest, nonce: wire.nonce,
+        })
+    }
+
+    pub(crate) fn matches_report(&self, report: &StopReport) -> bool {
+        use sha2::{Digest, Sha256};
+        report.recovery_identity(&self.origin, &self.worker_id).map(|(job, request, lease)| {
+            self.job_id == job && self.request_id == request
+                && self.lease_sha256 == format!("{:x}", Sha256::digest(lease.as_bytes()))
+        }).unwrap_or(false)
+    }
+}
+
 #[cfg(all(test, not(target_os = "android")))]
 pub(crate) struct StopOutbox { dir: PathBuf }
 fn storage(_: io::Error) -> OutboxError { OutboxError::Storage }
@@ -475,5 +536,76 @@ mod tests {
         assert_eq!(crc32(b"123456789"), 0xcbf43926);
         assert!(matches!(StopReport::new("worker\n1234", "job_12345678", &"a".repeat(32), &"b".repeat(64)), Err(OutboxError::Invalid)));
         assert!(matches!(StopReport::new("worker_1234", "job_12345678", &"A".repeat(32), &"b".repeat(64)), Err(OutboxError::Invalid)));
+    }
+}
+
+#[cfg(test)]
+mod receipt_tests {
+    use super::*;
+    use serde_json::{json, Value};
+    use sha2::{Digest, Sha256};
+    const ORIGIN: &str = "https://arena.example";
+    const WORKER: &str = "worker_1234";
+    const NONCE: &str = "0123456789abcdef0123456789abcdef";
+    fn report() -> StopReport {
+        StopReport::bound(ORIGIN, WORKER, "job_12345678", &"a".repeat(32), &"b".repeat(64)).unwrap()
+    }
+    fn reply() -> Value {
+        json!({"authenticated":true,"source":"coordinator","worker_id":WORKER,
+            "nonce":NONCE,"state":"stop_report_received","job_id":"job_12345678",
+            "request_id":"a".repeat(32),"lease_sha256":format!("{:x}", Sha256::digest("b".repeat(64).as_bytes())),
+            "install_allowed":false,"dispatch_allowed":false})
+    }
+    fn validate(value: &Value) -> Result<VerifiedStopReceipt> {
+        VerifiedStopReceipt::validate(ORIGIN, WORKER, NONCE, &report(), &serde_json::to_vec(value).unwrap())
+    }
+    #[test]
+    fn exact_receipt_matches_only_bound_report() {
+        let receipt = validate(&reply()).unwrap();
+        assert!(receipt.matches_report(&report()));
+        for (origin, worker, job, request, lease) in [
+            ("https://other.example", WORKER, "job_12345678", "a", "b"),
+            (ORIGIN, "worker_5678", "job_12345678", "a", "b"),
+            (ORIGIN, WORKER, "job_87654321", "a", "b"),
+            (ORIGIN, WORKER, "job_12345678", "c", "b"),
+            (ORIGIN, WORKER, "job_12345678", "a", "c"),
+        ] {
+            assert!(!receipt.matches_report(&StopReport::bound(origin,worker,job,&request.repeat(32),&lease.repeat(64)).unwrap()));
+        }
+        let legacy = StopReport::new(WORKER,"job_12345678",&"a".repeat(32),&"b".repeat(64)).unwrap();
+        assert!(!receipt.matches_report(&legacy));
+        assert!(VerifiedStopReceipt::validate(ORIGIN,WORKER,NONCE,&legacy,&serde_json::to_vec(&reply()).unwrap()).is_err());
+    }
+    #[test]
+    fn rejects_every_missing_or_wrong_field_and_unknown_field() {
+        let original = reply();
+        for key in original.as_object().unwrap().keys() {
+            let mut missing = original.clone();
+            missing.as_object_mut().unwrap().remove(key);
+            assert!(validate(&missing).is_err(), "missing {key}");
+            let mut wrong = original.clone();
+            wrong[key] = json!(null);
+            assert!(validate(&wrong).is_err(), "wrong type {key}");
+        }
+        for (key, value) in [
+            ("authenticated",json!(false)),("source",json!("worker")),("worker_id",json!("worker_5678")),
+            ("nonce",json!("f".repeat(32))),("state",json!("stop_recovery_validated")),
+            ("job_id",json!("job_87654321")),("request_id",json!("c".repeat(32))),
+            ("lease_sha256",json!("b".repeat(64))),("install_allowed",json!(true)),("dispatch_allowed",json!(true)),
+            ("extra",json!(false)),
+        ] {
+            let mut wrong = original.clone(); wrong[key] = value;
+            assert!(validate(&wrong).is_err(), "wrong {key}");
+        }
+    }
+    #[test]
+    fn rejects_duplicate_fields_bad_nonce_origin_and_oversize() {
+        let bytes = serde_json::to_vec(&reply()).unwrap();
+        for (origin, nonce) in [("https://other.example",NONCE),(ORIGIN,"bad"),("http://arena.example",NONCE)] {
+            assert!(VerifiedStopReceipt::validate(origin,WORKER,nonce,&report(),&bytes).is_err());
+        }
+        let duplicate = format!("{{\"authenticated\":true,{}", &serde_json::to_string(&reply()).unwrap()[1..]);
+        assert!(VerifiedStopReceipt::validate(ORIGIN,WORKER,NONCE,&report(),duplicate.as_bytes()).is_err());
+        assert!(VerifiedStopReceipt::validate(ORIGIN,WORKER,NONCE,&report(),&vec![b' ';4097]).is_err());
     }
 }
