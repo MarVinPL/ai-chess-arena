@@ -176,62 +176,69 @@ class DurableWorkerJobs:
         self._id(worker_id)
         if type(ttl_seconds) is not int or not 30 <= ttl_seconds <= 900:
             raise ValueError('Invalid maintenance TTL')
-        now = self.clock()
+        from remote_worker_assignment import check_assignment
         token = secrets.token_hex(32)
-        with self._db() as db:
+        with closing(self._db()) as db, db:
+            db.execute('PRAGMA synchronous=FULL')
             db.execute('BEGIN IMMEDIATE')
-            self._reject_update_hold(db, worker_id)
-            self._reject_pending_pause(db, worker_id)
-            self._reject_pending_resume(db, worker_id)
+            now = self.clock()
+            check_assignment(db, worker_id, now)
             state = db.execute(
-                'SELECT state,job_id,deadline,updated_at FROM worker_job_safety WHERE worker_id=?',
+                'SELECT updated_at FROM worker_job_safety WHERE worker_id=?',
                 (worker_id,),
             ).fetchone()
-            if not state or state[0] != 'idle_confirmed' or state[1] is not None \
-                    or state[2] is not None or not 0 <= now - state[3] <= 30:
+            if not state or not 0 <= now - state[0] <= 30:
                 raise ValueError('Worker has no fresh terminal idle confirmation')
-            # Check this table only when the optional inference schema exists.
-            exists = db.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' "
-                "AND name='worker_inference_assignments'",
-            ).fetchone()
-            if exists and db.execute(
-                'SELECT 1 FROM worker_inference_assignments WHERE worker_id=?',
-                (worker_id,),
-            ).fetchone():
-                raise ValueError('Unresolved inference assignment')
             db.execute(
                 'INSERT INTO worker_model_maintenance_holds VALUES (?,?,?,?)',
                 (worker_id, token, now, now + ttl_seconds),
             )
         return token
 
-    def release_model_maintenance(self, worker_id, token):
-        """Explicit release, invalidating idle to force fresh reconciliation.
+    def release_model_maintenance(self, worker_id, token, *, verify_cleanup=None):
+        """Trusted coordinator reconciliation, never an HTTP boolean or idle proof.
 
-        Even an expired reservation requires the original token. Crash or
-        timeout never implicitly permits an assignment or filesystem change.
+        Verifier must establish bound local join/cleanup for this exact hold.
+        Expiry and credential revocation never release a hold on their own.
+        Without an installed trusted verifier, release fails closed.
         """
+        from remote_worker_assignment import table_exists
         self._id(worker_id)
         if not isinstance(token, str) or not re.fullmatch(r'[0-9a-f]{64}', token):
             raise ValueError('Invalid maintenance token')
-        with self._db() as db:
+        with closing(self._db()) as db, db:
+            db.execute('PRAGMA synchronous=FULL')
             db.execute('BEGIN IMMEDIATE')
             hold = db.execute(
-                'SELECT hold_token FROM worker_model_maintenance_holds WHERE worker_id=?',
+                'SELECT hold_token,created_at,expires_at FROM worker_model_maintenance_holds WHERE worker_id=?',
                 (worker_id,),
             ).fetchone()
             if not hold or not secrets.compare_digest(hold[0], token):
                 raise ValueError('Maintenance hold mismatch')
-            db.execute(
-                'UPDATE worker_job_safety SET state=?, job_id=NULL, deadline=NULL, updated_at=? '
-                'WHERE worker_id=? AND state=? AND job_id IS NULL AND deadline IS NULL',
-                ('unknown', self.clock(), worker_id, 'idle_confirmed'),
-            )
-            db.execute(
-                'DELETE FROM worker_model_maintenance_holds WHERE worker_id=?',
+            state = db.execute(
+                'SELECT state,job_id,deadline FROM worker_job_safety WHERE worker_id=?',
                 (worker_id,),
+            ).fetchone()
+            if state not in (('idle_confirmed', None, None), ('unknown', None, None)):
+                raise ValueError('Worker state requires reconciliation')
+            if not callable(verify_cleanup) or verify_cleanup(db, worker_id, token, hold[1], hold[2]) is not True:
+                raise ValueError('Maintenance cleanup not verified')
+            changed = db.execute(
+                "UPDATE worker_job_safety SET state='unknown',updated_at=? "
+                "WHERE worker_id=? AND state IN ('idle_confirmed','unknown') AND job_id IS NULL AND deadline IS NULL",
+                (self.clock(), worker_id),
             )
+            if changed.rowcount != 1:
+                raise ValueError('Worker state changed')
+            for table in ('worker_assignment_liveness', 'worker_heartbeats', 'worker_inference_capabilities'):
+                if table_exists(db, table):
+                    db.execute(f'DELETE FROM {table} WHERE worker_id=?', (worker_id,))
+            deleted = db.execute(
+                'DELETE FROM worker_model_maintenance_holds WHERE worker_id=? AND hold_token=?',
+                (worker_id, token),
+            )
+            if deleted.rowcount != 1:
+                raise ValueError('Maintenance hold changed')
 
     def _reject_released_update_hold(self, db, worker_id, token):
         digest = hashlib.sha256(token.encode('ascii')).hexdigest()

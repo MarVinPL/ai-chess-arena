@@ -76,6 +76,7 @@ def test_journal_and_model_maintenance_are_mutually_exclusive(tmp_path):
     token = WorkerTokenStore(path, clock=clock).issue(WORKER)
     delivery = WorkerInferenceDelivery(path, clock=clock)
     assert delivery.register_local_ready(WORKER, MODEL, machine_token=token) == 'ready'
+    WorkerHeartbeatStore(path, clock=clock).record(WORKER, token)
     jobs = delivery.jobs
     barrier = Barrier(2)
 
