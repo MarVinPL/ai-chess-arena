@@ -43,12 +43,20 @@ def _progress_reporter(callback, total):
 
 def _pinned_approval(connection, version):
     decision = connection.execute(
-        'SELECT snapshot_json FROM model_admission_decisions WHERE model_id=?',
+        'SELECT snapshot_json,status FROM model_admission_decisions WHERE model_id=?',
         (version['model_id'],),
     ).fetchone()
+    if decision is not None and decision['status'] == 'revoked':
+        raise ValueError('Dopuszczenie modelu zostało cofnięte')
     if decision is None or 'artifact_pin' not in model_allowlist._read_mapping(
         decision[0], context='decyzja pobrania',
     ):
+        ever_pinned = connection.execute('''SELECT 1 FROM model_admission_history
+            WHERE model_id=? AND CASE WHEN json_valid(snapshot_json)
+                THEN json_type(snapshot_json, '$.artifact_pin') END IS NOT NULL LIMIT 1''',
+            (version['model_id'],)).fetchone()
+        if ever_pinned:
+            raise ValueError('Brak aktualnego dokładnego przypięcia GGUF')
         # Historical records remain on the existing path until reconciled.
         return None
     return model_allowlist.resolve_admitted_artifact(
