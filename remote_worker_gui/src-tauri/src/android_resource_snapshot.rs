@@ -7,6 +7,7 @@ pub(crate) struct ResourceSnapshot {
     schema_version: u32,
     sample_id: String,
     observed_at_ms: u64,
+    active: bool,
     sample_window_ms: Option<u64>,
     system_ram_available_bytes: Option<u64>,
     process_pss_bytes: Option<u64>,
@@ -151,6 +152,10 @@ mod platform {
         })
     }
 
+    pub(crate) fn foreground_now() -> Result<bool, String> {
+        with_android_context(|env, _| Ok(in_foreground(env) == Some(true)))
+    }
+
     pub(super) fn sample(
         foreground: bool,
         active: bool,
@@ -283,6 +288,7 @@ mod platform {
                 schema_version: 1,
                 sample_id,
                 observed_at_ms,
+                active,
                 sample_window_ms: window_ms,
                 system_ram_available_bytes: memory_bytes(env, context, "availMem"),
                 process_pss_bytes: process_pss(env),
@@ -325,6 +331,9 @@ pub(crate) fn sample(foreground: bool, active: bool) -> Result<Option<ResourceSn
         Err("Pomiary są dostępne tylko na Androidzie.".into())
     }
 }
+
+#[cfg(target_os = "android")]
+pub(crate) use platform::foreground_now;
 
 #[cfg(test)]
 mod tests {

@@ -16,6 +16,11 @@ select{width:100%;padding:12px;background:#0d1422;color:#fff;border:1px solid #5
 <label><input id="localResourceMonitoring" type="checkbox"> Pokazuj bieżące zasoby na tym urządzeniu</label>
 <p id="localResourceStatus" class="muted" role="status">Pomiary lokalne wyłączone.</p>
 <dl id="resourceSnapshotValues" hidden></dl>
+<h4>Udostępnianie telemetrii Arenie</h4>
+<p class="muted">Udostępnienie obejmuje profil sprzętu oraz bieżące zasoby, gdy pomiary lokalne są włączone.</p>
+<div class="buttons"><button id="enableTelemetrySharing" type="button" class="secondary">Włącz udostępnianie</button>
+<button id="disableTelemetrySharing" type="button" class="secondary">Wyłącz udostępnianie</button></div>
+<p id="telemetrySharingStatus" class="muted" role="status">Sprawdzam ustawienie udostępniania…</p>
 </section></section></div><section class="panel" style="margin-top:16px" aria-labelledby="updateTitle"><h2 id="updateTitle">Aktualizacje aplikacji</h2><label for="updateChannel">Kanał aktualizacji</label><select id="updateChannel" aria-describedby="updateChannelHelp"><option value="latest">Latest — stabilne</option><option value="pre-release">Pre-release — testowe</option></select><p class="muted" id="updateChannelHelp">Wybór kanału zmienia tylko sprawdzanie wydań na GitHub; nie pobiera ani nie instaluje APK.</p><a id="workerReleaseLink" href="#" rel="noopener noreferrer" target="_blank" hidden>Otwórz wydanie na GitHub</a><a id="updateNow" class="release-action" rel="noopener noreferrer" target="_blank" aria-describedby="updateManualHelp" hidden>Aktualizuj</a><p class="muted" id="updateManualHelp">Przycisk Aktualizuj otwiera oficjalną stronę wydania na GitHub do ręcznej aktualizacji. Nie pobiera ani nie instaluje APK.</p><p class="muted" id="updateStatus" role="status">Sprawdź, czy dostępna jest nowa wersja. Stabilne APK można zweryfikować i zainstalować po rezerwacji koordynatora i potwierdzeniu Androida.</p><label for="autoUpdateCheck"><input id="autoUpdateCheck" type="checkbox" checked> Automatycznie sprawdzaj dostępność nowych wersji (maksymalnie raz na 24 godziny przy uruchomieniu aplikacji)</label>
 <button id="checkUpdate" type="button" class="secondary">Sprawdź aktualizacje</button><a id="manualWorkerUpdate" href="#" target="_blank" rel="noopener noreferrer" hidden style="display:none;margin-left:10px;color:#b9c6ff">Otwórz wydanie APK w przeglądarce</a><button id="downloadWorkerApk" type="button" class="secondary" hidden disabled>Pobierz APK</button><button id="installWorkerApk" type="button" hidden disabled>Zainstaluj aktualizację</button><button id="resumeWorkerGame" type="button" disabled title="Wznowienie wymaga lokalnego silnika obliczeń na tym telefonie">Wznów</button><p class="muted" id="resumeWorkerStatus" role="status" aria-live="polite">Sprawdzanie możliwości wznowienia…</p><progress id="apkDownloadProgress" max="100" value="0" hidden aria-label="Postęp pobierania APK"></progress><p class="muted" id="apkDownloadStatus" role="status">Instalacja APK pozostaje wyłączona do czasu weryfikacji certyfikatu i stanu zadań.</p><button id="checkUpdateSafety" type="button" class="secondary">Sprawdź stan zadań</button><p class="muted" id="updateSafetyStatus" role="status">Instalacja aktualizacji jest wyłączona.</p><button id="checkCoordinatorStop" type="button" class="secondary">Sprawdź polecenie STOP z Areny</button><p class="muted" id="coordinatorStopStatus" role="status" aria-live="polite">Odczyt poleceń nie wstrzymuje obliczeń ani nie zezwala na instalację.</p><p class="muted" id="updateRecoveryStatus" role="status" aria-live="polite">Sprawdzanie lokalnej rezerwacji aktualizacji…</p><button id="initializeUpdateJournals" type="button" class="secondary" hidden>Uzgodnij dzienniki aktualizacji</button><p id="journalInitializationStatus" class="muted" role="status" aria-live="polite"></p><button id="inspectUpdateHold" type="button" class="secondary" hidden disabled>Sprawdź rezerwację na serwerze</button><p class="muted" id="updateHoldRemoteStatus" role="status" aria-live="polite"></p><button id="inspectAndroidSessions" type="button" class="secondary" hidden disabled>Sprawdź sesje instalatora Android</button><p class="muted" id="androidSessionsStatus" role="status" aria-live="polite"></p></section>
 <aside class="notice" role="status"><span id="backendStatus">Sprawdzanie lokalnego backendu…</span> Token można zapisać i usunąć lokalnie. Weryfikacja tokenu przez VPS jest dostępna po kliknięciu „Sprawdź połączenie HTTPS”. Obliczenia nie są jeszcze podłączone, a przyciski sterowania pozostają nieaktywne.</aside></main><script>
@@ -300,6 +305,7 @@ async function setupAndroidHardwarePanel(){
   if(await invoke('phone_inference_supported')===true){
    document.getElementById('androidHardwarePanel').hidden=false;
    await setupLocalResourceMonitoring(invoke);
+   setupTelemetrySharing(invoke);
   }
  }catch(_error){
   // Browser and older native builds do not expose this optional panel.
@@ -456,6 +462,73 @@ async function setupLocalResourceMonitoring(invoke){
  localResourceMonitoring.addEventListener('change',()=>apply(true));
  document.addEventListener('visibilitychange',()=>apply(false));
  apply(false);
+}
+
+function setupTelemetrySharing(invoke){
+ const enable=document.getElementById('enableTelemetrySharing');
+ const disable=document.getElementById('disableTelemetrySharing');
+ const status=document.getElementById('telemetrySharingStatus');
+ let revision=0,reading=false,changing=false;
+
+ function update(message){
+  if(status.textContent!==message)status.textContent=message;
+ }
+ function complete(value){
+  update(value?'Udostępnianie włączone.':'Udostępnianie wyłączone.');
+ }
+ async function refresh(){
+  if(document.hidden||reading||changing)return;
+  const current=revision;
+  const snapshot=connectionSnapshot();
+  if(!validWorkerIdentity(snapshot.workerId)||!snapshot.server){
+   update('Podaj adres Areny i identyfikator Workera.');
+   return;
+  }
+  reading=true;
+  try{
+   const active=await invoke('sync_worker_telemetry',{
+    server:snapshot.server,workerId:snapshot.workerId,foreground:true,
+   });
+   if(revision===current&&connectionIsCurrent(snapshot))complete(active===true);
+  }catch(error){
+   if(revision===current&&connectionIsCurrent(snapshot)){
+    update('Nie udało się uzgodnić telemetrii: '+String(error));
+   }
+  }finally{
+   reading=false;
+  }
+ }
+ async function change(enabled){
+  if(changing||document.hidden)return;
+  revision++;
+  const snapshot=connectionSnapshot();
+  if(!validWorkerIdentity(snapshot.workerId)||!snapshot.server){
+   update('Podaj adres Areny i identyfikator Workera.');
+   return;
+  }
+  changing=true;
+  enable.setAttribute('aria-disabled','true');
+  disable.setAttribute('aria-disabled','true');
+  update(enabled?'Uzgadniam zgodę z Areną…':'Wyłączam udostępnianie…');
+  try{
+   const active=await invoke('set_worker_telemetry_sharing',{
+    server:snapshot.server,workerId:snapshot.workerId,enabled,
+   });
+   if(connectionIsCurrent(snapshot))complete(active===true);
+  }catch(error){
+   if(connectionIsCurrent(snapshot))update('Zmiana niepotwierdzona: '+String(error));
+  }finally{
+   changing=false;
+   enable.removeAttribute('aria-disabled');
+   disable.removeAttribute('aria-disabled');
+  }
+  if(enabled&&connectionIsCurrent(snapshot))void refresh();
+ }
+ enable.addEventListener('click',()=>void change(true));
+ disable.addEventListener('click',()=>void change(false));
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden)void refresh();});
+ setInterval(()=>void refresh(),15000);
+ void refresh();
 }
 
 void setupAndroidHardwarePanel();
