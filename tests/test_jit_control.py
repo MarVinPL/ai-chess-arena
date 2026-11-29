@@ -1,3 +1,4 @@
+from admission_fixture import pin_fixture_models
 import sqlite3
 import threading
 import pytest
@@ -28,6 +29,7 @@ def arena(tmp_path, monkeypatch):
     for name, digest in [('Alpha','a'*64),('Beta','b'*64),('Gamma','c'*64)]:
         league.register_model(name,source=f'https://example.test/{name}.gguf',license='Apache-2.0',
             license_verified=True,metadata={'filename':name+'.gguf','sha256':digest,'size_bytes':100})
+    pin_fixture_models()
     tid=league.create_round_robin('JIT fixture')['id']
     class Runtime:
         def request_cancel(self): pass
