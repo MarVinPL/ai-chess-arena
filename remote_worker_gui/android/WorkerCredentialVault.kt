@@ -26,6 +26,8 @@ object WorkerCredentialVault {
     private const val FORMAT: Byte = 1
     private const val TAG_BITS = 128
     private const val GCM_IV_LENGTH = 12
+    private const val MAX_CREDENTIAL_BYTES = 1024
+    private const val ENVELOPE_OVERHEAD = 1 + GCM_IV_LENGTH + TAG_BITS / 8
     // SharedPreferences can update memory even when disk commit fails.
     private var uncertain = false
 
@@ -61,9 +63,9 @@ object WorkerCredentialVault {
     @Synchronized
     fun save(context: Context, token: String) {
         requireCertain()
-        require(token.length in 24..512 && token.all {
-            it.isLetterOrDigit() && it.code < 128 || it == '_' || it == '-'
-        }) { "Invalid worker token" }
+        require(token.length in 1..MAX_CREDENTIAL_BYTES && token.all { it in ' '..'~' }) {
+            "Invalid credential record"
+        }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         val prefs = context.applicationContext.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
         // Verify existing ciphertext before replacing it; corruption is not absence.
@@ -89,9 +91,9 @@ object WorkerCredentialVault {
         val prefs = context.applicationContext.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
         if (!prefs.contains(PREF_TOKEN)) return null
         val encoded = checkNotNull(prefs.getString(PREF_TOKEN, null))
-        require(encoded.length <= 724) { "Corrupted token envelope" }
+        require(encoded.length <= ((MAX_CREDENTIAL_BYTES + ENVELOPE_OVERHEAD + 2) / 3) * 4) { "Corrupted token envelope" }
         val data = Base64.decode(encoded, Base64.NO_WRAP)
-        require(data.size in (1 + GCM_IV_LENGTH + TAG_BITS / 8 + 24)..(1 + GCM_IV_LENGTH + TAG_BITS / 8 + 512)
+        require(data.size in (ENVELOPE_OVERHEAD + 1)..(ENVELOPE_OVERHEAD + MAX_CREDENTIAL_BYTES)
                 && data[0] == FORMAT) { "Corrupted token envelope" }
         val iv = data.copyOfRange(1, 1 + GCM_IV_LENGTH)
         val ciphertext = data.copyOfRange(1 + GCM_IV_LENGTH, data.size)
@@ -100,10 +102,7 @@ object WorkerCredentialVault {
         // A wrong key, tampered data or restored ciphertext MUST fail closed.
         val bytes = cipher.doFinal(ciphertext)
         val plaintext = try { String(bytes, StandardCharsets.US_ASCII) } finally { bytes.fill(0) }
-        require(plaintext.length in 24..512 && plaintext.all {
-            (it in 'a'..'z') || (it in 'A'..'Z') ||
-                (it in '0'..'9') || it == '_' || it == '-'
-        }) { "Corrupted token after decryption" }
+        require(plaintext.all { it in ' '..'~' }) { "Corrupted credential record" }
         return plaintext
     }
 

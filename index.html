@@ -7,7 +7,7 @@
 <a href="#view-models" data-view-link="models" data-icon="cpu">Modele</a>
 <a href="#view-history" data-view-link="history" data-icon="history">Historia</a>
 <a href="#view-settings" data-view-link="settings" data-icon="settings">Ustawienia</a>
-<a href="/remote-workers" data-icon="cpu">Zdalne komputery — statystyki</a>
+<a href="/remote-workers" data-icon="cpu">Workery i statystyki</a>
 </nav>
 <main id="arena-view-root" hidden>
 <section id="view-live" class="arena-view" data-arena-view="live" aria-label="Na żywo"></section>
@@ -51,6 +51,12 @@
 <p data-execution-resources></p>
 <progress data-execution-download max="1" value="0" hidden aria-label="Postęp pobierania GGUF"></progress>
 <p data-execution-bytes hidden></p>
+</section>
+<section class="panel" aria-labelledby="live-worker-resources-title">
+<h4 id="live-worker-resources-title" data-icon="cpu">Zasoby Android Workerów</h4>
+<p id="live-worker-resources-state" role="status"></p>
+<ul id="live-worker-resources" class="moves"></ul>
+<a href="/remote-workers" data-icon="activity">Szczegóły Workerów</a>
 </section>
 <div id="live-stage" class="status">Oczekiwanie na turniej</div>
 <div class="metrics">
@@ -203,5 +209,4 @@
 </div>
 <div id="storage-info" class="notice" data-icon="hard-drive">Odczyt stanu dysku…</div><div id="league-message" class="status"></div>
 </section>
-<div style="padding:12px;text-align:center"><a href="/remote-workers" data-icon="activity">Zdalne komputery — statystyki</a></div>
 <script src="/assets/panel-icons.js"></script><script src="/assets/navigation.js"></script><script src="/assets/arena.js"></script></body></html>

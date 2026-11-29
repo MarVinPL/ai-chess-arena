@@ -1,4 +1,5 @@
-//! Internal machine-token boundary. No new IPC or storage migration.
+//! Native boundary for a machine credential bound to one coordinator and Worker.
+use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
 
 static OPERATIONS: Mutex<()> = Mutex::new(());
@@ -21,94 +22,165 @@ fn valid(value: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
+const RECORD_LIMIT: usize = 1024;
+const INVALID_RECORD: &str = "Nieprawidłowy rekord poświadczenia Workera";
+
+pub(crate) fn coordinator_url(server: &str) -> Result<reqwest::Url, String> {
+    let url = reqwest::Url::parse(server).map_err(|_| "Nieprawidłowy adres HTTPS")?;
+    if url.scheme() != "https" || url.host_str().is_none()
+        || !url.username().is_empty() || url.password().is_some()
+        || url.query().is_some() || url.fragment().is_some()
+        || url.port().is_some() || url.path() != "/"
+        || url.origin().ascii_serialization().len() > 261
+    {
+        return Err("Wymagany główny adres serwera HTTPS bez portu".into());
+    }
+    Ok(url)
+}
+
+#[derive(Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct CredentialTarget {
+    origin: String,
+    worker_id: String,
+}
+
+impl CredentialTarget {
+    fn new(server: &str, worker_id: &str) -> Result<Self, String> {
+        if !(8..=96).contains(&worker_id.len())
+            || !worker_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        {
+            return Err("Nieprawidłowy identyfikator Workera".into());
+        }
+        let origin = coordinator_url(server)?.origin().ascii_serialization();
+        Ok(Self { origin, worker_id: worker_id.into() })
+    }
+}
+
+#[derive(Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct CredentialRecord {
+    version: u8,
+    target: CredentialTarget,
+    token: String,
+    generation: String,
+}
+
+#[cfg(any(target_os = "android", test))]
+pub(crate) struct VerifiedRegistration {
+    target: CredentialTarget,
+    token: String,
+    previous_generation: Option<String>,
+}
+
 impl<B: Backend> CredentialVault<B> {
     pub(crate) fn new(backend: B) -> Self {
-        Self {
-            backend,
-            operations: &OPERATIONS,
-        }
+        Self { backend, operations: &OPERATIONS }
     }
-    pub(crate) fn read_optional(&self) -> Result<Option<String>, String> {
-        let _guard = self
-            .operations
-            .lock()
+
+    fn read_optional(&self) -> Result<Option<CredentialRecord>, String> {
+        let _guard = self.operations.lock()
             .map_err(|_| "Magazyn poświadczeń niedostępny")?;
         self.checked_read()
     }
 
-    fn checked_read(&self) -> Result<Option<String>, String> {
-        let value = self.backend.read()?;
-        if value.as_ref().is_some_and(|v| !valid(v)) {
-            return Err("Nieprawidłowe dane magazynu poświadczeń".into());
+    pub(crate) fn has_credential(&self) -> Result<bool, String> {
+        Ok(self.read_optional()?.is_some())
+    }
+
+    fn checked_read(&self) -> Result<Option<CredentialRecord>, String> {
+        let Some(raw) = self.backend.read()? else { return Ok(None); };
+        if raw.len() > RECORD_LIMIT { return Err(INVALID_RECORD.into()); }
+        let record: CredentialRecord = serde_json::from_str(&raw).map_err(|_| INVALID_RECORD)?;
+        if record.version != 1 || !valid(&record.token)
+            || record.generation.len() != 32
+            || !record.generation.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            || CredentialTarget::new(&record.target.origin, &record.target.worker_id)? != record.target
+        {
+            return Err(INVALID_RECORD.into());
         }
-        Ok(value)
+        Ok(Some(record))
     }
 
-    pub(crate) fn get_password(&self) -> Result<String, String> {
-        self.read_optional()?
-            .ok_or_else(|| "Brak zapisanego tokenu".into())
+    pub(crate) fn get_password(&self, server: &str, worker_id: &str) -> Result<String, String> {
+        let target = CredentialTarget::new(server, worker_id)?;
+        let record = self.read_optional()?.ok_or("Brak zapisanego tokenu")?;
+        if record.target != target {
+            return Err("Zapisane poświadczenie dotyczy innego adresu HTTPS lub Worker ID".into());
+        }
+        Ok(record.token)
     }
 
+    #[cfg(any(not(target_os = "android"), test))]
     pub(crate) fn set_password(
-        &self,
-        value: &str,
+        &self, server: &str, worker_id: &str, token: &str,
         check: impl FnOnce() -> Result<(), String>,
     ) -> Result<(), String> {
-        let _guard = self
-            .operations
-            .lock()
-            .map_err(|_| "Magazyn poświadczeń niedostępny")?;
+        let _guard = self.operations.lock().map_err(|_| "Magazyn poświadczeń niedostępny")?;
         check()?;
-        if !valid(value) {
-            return Err("Nieprawidłowy format tokenu".into());
+        let target = CredentialTarget::new(server, worker_id)?;
+        if self.checked_read()?.is_some_and(|record| record.target != target) {
+            return Err("Zapisane poświadczenie dotyczy innego adresu HTTPS lub Worker ID".into());
         }
-        self.checked_read()?;
-        self.backend
-            .write(value)
-            .map_err(|_| "Nie udało się zapisać tokenu w systemowym magazynie".into())
+        self.write_record(target, token)
     }
 
-    /// Write only the first authenticated token. Recheck under the vault lock
-    /// because a different registration may have finished during HTTPS.
-    #[cfg(any(target_os = "android", test))]
-    pub(crate) fn insert_registration_token(
-        &self, value: &str, check: impl FnOnce() -> Result<(), String>,
-    ) -> Result<(), String> {
-        let _guard = self.operations.lock()
-            .map_err(|_| "Magazyn poświadczeń niedostępny")?;
-        if self.registration_token_missing(value)? {
-            check()?;
-            self.backend.write(value)
-                .map_err(|_| "Nie udało się zapisać tokenu w systemowym magazynie")?;
+    fn write_record(&self, target: CredentialTarget, token: &str) -> Result<(), String> {
+        if !valid(token) { return Err("Nieprawidłowy format tokenu".into()); }
+        let mut generation = [0u8; 16];
+        getrandom::getrandom(&mut generation).map_err(|_| "Nie można wygenerować ID poświadczenia")?;
+        let generation = generation.iter().map(|b| format!("{b:02x}")).collect();
+        let record = CredentialRecord { version: 1, target, token: token.into(), generation };
+        let raw = serde_json::to_string(&record).map_err(|_| INVALID_RECORD)?;
+        if raw.len() > RECORD_LIMIT { return Err(INVALID_RECORD.into()); }
+        self.backend.write(&raw)
+            .map_err(|_| "Nie udało się zapisać poświadczenia w systemowym magazynie")?;
+        if self.checked_read()?.as_ref() != Some(&record) {
+            return Err("Nie udało się potwierdzić zapisu poświadczenia".into());
         }
         Ok(())
     }
 
+    /// Commit only a registration authenticated against the same stored generation.
     #[cfg(any(target_os = "android", test))]
-    fn registration_token_missing(&self, value: &str) -> Result<bool, String> {
-        if !valid(value) {
-            return Err("Nieprawidłowy format tokenu".into());
+    pub(crate) fn commit_registration(
+        &self, verified: VerifiedRegistration,
+        check_new: impl FnOnce() -> Result<(), String>,
+        check_replacement: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
+        let _guard = self.operations.lock().map_err(|_| "Magazyn poświadczeń niedostępny")?;
+        let current = self.checked_read()?;
+        if current.as_ref().map(|record| &record.generation) != verified.previous_generation.as_ref() {
+            return Err("Poświadczenie Workera zmieniło się podczas rejestracji".into());
         }
-        match self.checked_read()? {
-            None => Ok(true),
-            Some(current) if current == value => Ok(false),
-            Some(_) => Err("Zapisany token Workera różni się od podanego".into()),
+        if let Some(current) = current {
+            if current.target != verified.target {
+                return Err("Zapisane poświadczenie dotyczy innego adresu HTTPS lub Worker ID".into());
+            }
+            if current.token == verified.token { return Ok(()); }
+            check_replacement()?;
+        } else {
+            check_new()?;
         }
+        self.write_record(verified.target, &verified.token)
     }
 
     #[cfg(any(target_os = "android", test))]
     pub(crate) async fn authenticate_registration(
-        &self, value: &str, authenticate: impl std::future::Future<Output = Result<bool, String>>,
-    ) -> Result<(), String> {
-        {
-            let _guard = self.operations.lock()
-                .map_err(|_| "Magazyn poświadczeń niedostępny")?;
-            self.registration_token_missing(value)?;
-        }
+        &self, server: &str, worker_id: &str, token: &str,
+        authenticate: impl std::future::Future<Output = Result<bool, String>>,
+    ) -> Result<VerifiedRegistration, String> {
+        let target = CredentialTarget::new(server, worker_id)?;
+        if !valid(token) { return Err("Nieprawidłowy format tokenu".into()); }
+        let previous_generation = match self.read_optional()? {
+            Some(record) if record.target == target => Some(record.generation),
+            Some(_) => return Err("Zapisane poświadczenie dotyczy innego adresu HTTPS lub Worker ID".into()),
+            None => None,
+        };
         if !authenticate.await? {
             return Err("Arena odrzuciła token dla tego identyfikatora Workera".into());
         }
-        Ok(())
+        Ok(VerifiedRegistration { target, token: token.into(), previous_generation })
     }
 
     pub(crate) fn delete_credential(
@@ -128,6 +200,8 @@ impl<B: Backend> CredentialVault<B> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    const SERVER: &str = "https://arena.example.com";
+    const WORKER: &str = "worker_test01";
     #[derive(Default)]
     struct Fake(Mutex<Option<String>>);
     impl Backend for Fake {
@@ -149,10 +223,10 @@ mod tests {
     #[test]
     fn absence_corruption_and_backend_failure_are_distinct() {
         let v = vault();
-        assert_eq!(v.read_optional(), Ok(None));
+        assert!(v.read_optional().unwrap().is_none());
         *v.backend.0.lock().unwrap() = Some("invalid".into());
         assert!(v.read_optional().is_err());
-        assert!(v.set_password(&"a".repeat(32), || Ok(())).is_err());
+        assert!(v.set_password(SERVER, WORKER, &"a".repeat(32), || Ok(())).is_err());
         assert!(v.delete_credential(|| Ok(())).is_err());
         assert_eq!(v.backend.0.lock().unwrap().as_deref(), Some("invalid"));
         struct Broken;
@@ -169,48 +243,67 @@ mod tests {
         }
         let broken = CredentialVault::new(Broken);
         assert!(broken.read_optional().is_err());
-        assert!(broken.set_password(&"a".repeat(32), || Ok(())).is_err());
+        assert!(broken.set_password(SERVER, WORKER, &"a".repeat(32), || Ok(())).is_err());
         assert!(broken.delete_credential(|| Ok(())).is_err());
     }
+    fn verify(vault: &CredentialVault<Fake>, token: &str) -> VerifiedRegistration {
+        tauri::async_runtime::block_on(vault.authenticate_registration(
+            SERVER, WORKER, token, std::future::ready(Ok(true)),
+        )).unwrap()
+    }
+
     #[test]
-    fn registration_only_persists_after_authentication_and_keeps_existing_token() {
+    fn registration_only_persists_after_authentication_and_respects_journals() {
         let vault = vault();
         let token = "a".repeat(43);
         let other = "b".repeat(43);
         let authenticate = |result| {
             tauri::async_runtime::block_on(vault.authenticate_registration(
-                &token, std::future::ready(result),
+                SERVER, WORKER, &token, std::future::ready(result),
             ))
         };
         assert!(authenticate(Ok(false)).is_err());
         assert!(authenticate(Err("offline".into())).is_err());
-        assert_eq!(vault.read_optional(), Ok(None));
-        authenticate(Ok(true)).unwrap();
-        assert_eq!(vault.read_optional(), Ok(None)); // Interrupted before local commit.
-        assert!(vault.insert_registration_token(&token, || Err("journal conflict".into())).is_err());
-        assert_eq!(vault.read_optional(), Ok(None));
-        vault.insert_registration_token(&token, || Ok(())).unwrap();
-        authenticate(Ok(true)).unwrap();
-        vault.insert_registration_token(&token, || panic!("existing credential must be left untouched")).unwrap();
-        assert!(vault.insert_registration_token(&other, || Ok(())).is_err());
-        assert_eq!(vault.get_password(), Ok(token));
+        assert!(!vault.has_credential().unwrap());
+        let verified = authenticate(Ok(true)).unwrap();
+        assert!(!vault.has_credential().unwrap());
+        assert!(vault.commit_registration(
+            verified, || Err("journal conflict".into()), || Ok(()),
+        ).is_err());
+        assert!(!vault.has_credential().unwrap());
+        vault.commit_registration(verify(&vault, &token), || Ok(()), || Ok(())).unwrap();
+        let first = vault.backend.read().unwrap();
+        vault.commit_registration(
+            verify(&vault, &token), || panic!("already set"), || panic!("no replacement"),
+        ).unwrap();
+        assert_eq!(vault.backend.read().unwrap(), first);
+        assert!(vault.commit_registration(
+            verify(&vault, &other), || panic!("new record"), || Err("journal conflict".into()),
+        ).is_err());
+        assert_eq!(vault.get_password(SERVER, WORKER), Ok(token));
+        let original_generation = vault.read_optional().unwrap().unwrap().generation;
+        vault.commit_registration(verify(&vault, &other), || panic!("new record"), || Ok(())).unwrap();
+        assert_eq!(vault.get_password(SERVER, WORKER), Ok(other));
+        assert_ne!(vault.read_optional().unwrap().unwrap().generation, original_generation);
     }
 
     #[test]
-    fn registration_rechecks_vault_after_await_and_rejects_unavailable_storage() {
+    fn registration_rechecks_generation_after_await_and_rejects_unavailable_storage() {
         let vault = vault();
         let token = "a".repeat(43);
         let other = "b".repeat(43);
-        tauri::async_runtime::block_on(vault.authenticate_registration(&token, async {
-            vault.insert_registration_token(&other, || Ok(())).unwrap();
-            Ok(true)
-        })).unwrap();
-        assert!(vault.insert_registration_token(&token, || Ok(())).is_err());
-        assert_eq!(vault.get_password(), Ok(other));
+        let stale = tauri::async_runtime::block_on(vault.authenticate_registration(
+            SERVER, WORKER, &token, async {
+                vault.set_password(SERVER, WORKER, &other, || Ok(())).unwrap();
+                Ok(true)
+            },
+        )).unwrap();
+        assert!(vault.commit_registration(stale, || Ok(()), || Ok(())).is_err());
+        assert_eq!(vault.get_password(SERVER, WORKER), Ok(other));
         *vault.backend.0.lock().unwrap() = Some("corrupt".into());
-        assert!(tauri::async_runtime::block_on(vault.authenticate_registration(&token, async {
-            panic!("must not send a token when the local vault cannot be read")
-        })).is_err());
+        assert!(tauri::async_runtime::block_on(vault.authenticate_registration(
+            SERVER, WORKER, &token, async { panic!("must stop before transport") },
+        )).is_err());
     }
 
     #[test]
@@ -223,15 +316,16 @@ mod tests {
             let barrier = Arc::clone(&barrier);
             std::thread::spawn(move || {
                 let token = ch.to_string().repeat(43);
+                let verified = verify(&vault, &token);
                 barrier.wait();
-                let result = vault.insert_registration_token(&token, || Ok(()));
+                let result = vault.commit_registration(verified, || Ok(()), || Ok(()));
                 (token, result)
             })
         }).collect();
         let results: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
         assert_eq!(results.iter().filter(|(_, r)| r.is_ok()).count(), 1);
         let winner = results.iter().find(|(_, r)| r.is_ok()).unwrap();
-        assert_eq!(vault.get_password().unwrap(), winner.0);
+        assert_eq!(vault.get_password(SERVER, WORKER).unwrap(), winner.0);
     }
 
     #[test]
@@ -257,44 +351,95 @@ mod tests {
         }
         for delete in [false, true] {
             let original = "a".repeat(43);
+            let original_vault = vault();
+            original_vault.set_password(SERVER, WORKER, &original, || Ok(())).unwrap();
+            let encoded = original_vault.backend.read().unwrap();
             let vault = CredentialVault::new(Faulty {
-                value: Mutex::new(Some(original.clone())),
+                value: Mutex::new(encoded.clone()),
                 unavailable: AtomicBool::new(false),
             });
             let result = if delete { vault.delete_credential(|| Ok(())) }
-                else { vault.set_password(&"b".repeat(43), || Ok(())) };
+                else { vault.set_password(SERVER, WORKER, &"b".repeat(43), || Ok(())) };
             assert!(result.is_err());
             assert!(vault.read_optional().is_err());
-            assert!(vault.insert_registration_token(&original, || Ok(())).is_err());
-            assert_eq!(vault.backend.value.lock().unwrap().as_ref(), Some(&original));
+            assert!(tauri::async_runtime::block_on(vault.authenticate_registration(
+                SERVER, WORKER, &original, async { panic!("unavailable storage must block network") },
+            )).is_err());
+            assert_eq!(*vault.backend.value.lock().unwrap(), encoded);
         }
+    }
+
+    #[test]
+    fn stored_binding_survives_reopen_and_rejects_changed_destination_before_network() {
+        let first = vault();
+        let token = "a".repeat(43);
+        first.commit_registration(verify(&first, &token), || Ok(()), || Ok(())).unwrap();
+        let record = first.backend.read().unwrap();
+        let reopened = CredentialVault::new(Fake(Mutex::new(record)));
+        assert_eq!(reopened.get_password("https://ARENA.example.com:443/", WORKER), Ok(token.clone()));
+        for (server, worker) in [
+            ("https://different.example.com", WORKER),
+            (SERVER, "worker_test02"),
+            ("https://arena.example.com:444", WORKER),
+            ("http://arena.example.com", WORKER),
+        ] {
+            assert!(reopened.get_password(server, worker).is_err());
+            assert!(tauri::async_runtime::block_on(reopened.authenticate_registration(
+                server, worker, &token, async { panic!("must stop before transport") },
+            )).is_err());
+        }
+    }
+
+    #[test]
+    fn unbound_records_are_inaccessible_and_preserved() {
+        let plain = "a".repeat(43);
+        let vault = CredentialVault::new(Fake(Mutex::new(Some(plain.clone()))));
+        assert!(vault.get_password(SERVER, WORKER).is_err());
+        assert!(tauri::async_runtime::block_on(vault.authenticate_registration(
+            SERVER, WORKER, &plain, async { panic!("unbound record must block network") },
+        )).is_err());
+        assert_eq!(vault.backend.read().unwrap().as_deref(), Some(plain.as_str()));
+    }
+
+    #[test]
+    fn a_write_without_persistent_readback_is_not_a_success() {
+        struct LostWrite;
+        impl Backend for LostWrite {
+            fn read(&self) -> Result<Option<String>, String> { Ok(None) }
+            fn write(&self, _: &str) -> Result<(), String> { Ok(()) }
+            fn delete(&self) -> Result<(), String> { Ok(()) }
+        }
+        let vault = CredentialVault::new(LostWrite);
+        let token = "a".repeat(43);
+        assert!(vault.set_password(SERVER, WORKER, &token, || Ok(())).is_err());
+        assert!(!vault.has_credential().unwrap());
     }
 
     #[test]
     fn lifecycle_and_rotation() {
         let v = vault();
-        assert!(v.get_password().is_err());
+        assert!(v.get_password(SERVER, WORKER).is_err());
         for token in ["a".repeat(24), "b".repeat(512)] {
-            v.set_password(&token, || Ok(())).unwrap();
-            assert_eq!(v.get_password().unwrap(), token);
+            v.set_password(SERVER, WORKER, &token, || Ok(())).unwrap();
+            assert_eq!(v.get_password(SERVER, WORKER).unwrap(), token);
         }
         v.delete_credential(|| Ok(())).unwrap();
         v.delete_credential(|| Ok(())).unwrap();
-        assert!(v.get_password().is_err());
+        assert!(v.get_password(SERVER, WORKER).is_err());
     }
     #[test]
     fn rejects_invalid_and_pending_mutations() {
         let v = vault();
         let token = "a".repeat(32);
-        v.set_password(&token, || Ok(())).unwrap();
+        v.set_password(SERVER, WORKER, &token, || Ok(())).unwrap();
         for bad in ["x".into(), "x".repeat(513), "!".repeat(32)] {
-            assert!(v.set_password(&bad, || Ok(())).is_err());
+            assert!(v.set_password(SERVER, WORKER, &bad, || Ok(())).is_err());
         }
         assert!(v
-            .set_password(&"b".repeat(32), || Err("pending".into()))
+            .set_password(SERVER, WORKER, &"b".repeat(32), || Err("pending".into()))
             .is_err());
         assert!(v.delete_credential(|| Err("unknown".into())).is_err());
-        assert_eq!(v.get_password().unwrap(), token);
+        assert_eq!(v.get_password(SERVER, WORKER).unwrap(), token);
     }
 }
 

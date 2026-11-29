@@ -23,6 +23,7 @@ import adjudication
 import passkey_test
 import tournament_checkpoint
 import remote_worker_tokens
+import worker_telemetry
 import arena_auth
 import model_permissions
 import runtime_executor
@@ -37,11 +38,13 @@ from runtime_process_config import (
     background_jobs_enabled, resolve_log_directory, resolve_process_settings,
 )
 import remote_worker_metrics
+from remote_worker_registry import registry_snapshot
 import remote_worker_job_registry
 import remote_worker_job_delivery
 from remote_worker_http_validation import read_worker_json, WorkerRequestError
 from remote_worker_rate_policy import WorkerRatePolicy
 import remote_worker_jobs
+import remote_worker_version_reports
 
 def _route_path(request_target):
     """Return the URL path without its query string for HTTP route matching."""
@@ -301,23 +304,95 @@ def set_live(stage, message, **fields):
             live_status['log_write_error'] = str(exc)
 
 
-def _local_execution_resources():
-    # Host-level measurements, not process utilization or worker telemetry.
-    memory = {}
+_LOCAL_RESOURCE_INTERVAL = 5.0
+_local_resource_lock = threading.Lock()
+_local_resource_measurement = None
+
+
+def _read_host_memory():
+    fields = ('MemAvailable', 'MemTotal', 'SwapFree', 'SwapTotal')
+    values = {}
     try:
         for line in Path('/proc/meminfo').read_text().splitlines():
             key, _, value = line.partition(':')
-            if key in ('MemAvailable', 'MemTotal'):
-                memory[key] = int(value.split()[0]) // 1024
-    except (OSError, ValueError, IndexError):
-        memory = {}
+            if key in fields:
+                amount, unit = value.split()
+                if unit == 'kB' and int(amount) >= 0:
+                    values[key] = int(amount) * 1024
+    except (OSError, ValueError):
+        return {}
+    return values
+
+
+def _read_host_cpu():
     try:
-        load = round(os.getloadavg()[0], 2)
-    except (OSError, AttributeError):
-        load = None
-    return {'memory_available_mib': memory.get('MemAvailable'),
-            'memory_total_mib': memory.get('MemTotal'),
-            'cpu_load_1m': load, 'cpu_logical_count': os.cpu_count()}
+        with Path('/proc/stat').open() as stream:
+            name, *values = stream.readline().split()
+        if name == 'cpu' and len(values) >= 8:
+            # Guest counters are already included in user and nice.
+            ticks = tuple(map(int, values[:8]))
+            if min(ticks) >= 0:
+                return ticks
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def _host_cpu_percent(previous, current):
+    if previous is None or current is None:
+        return None
+    deltas = [after - before for before, after in zip(previous, current)]
+    total_ticks = sum(deltas)
+    if min(deltas) < 0 or total_ticks == 0:
+        return None
+    idle_ticks = deltas[3] + deltas[4]
+    return round(100 * (total_ticks - idle_ticks) / total_ticks, 1)
+
+
+def _local_execution_resources():
+    """Share one rate-limited host sample across concurrent panel requests."""
+    global _local_resource_measurement
+    with _local_resource_lock:
+        now = time.monotonic()
+        previous = _local_resource_measurement
+        if previous and now - previous[0] < _LOCAL_RESOURCE_INTERVAL:
+            return previous[3].copy()
+
+        host_cpu = _read_host_cpu()
+        process_cpu = time.process_time()
+        memory = _read_host_memory()
+        try:
+            load = round(os.getloadavg()[0], 2)
+        except (OSError, AttributeError):
+            load = None
+        try:
+            disk = shutil.disk_usage(MODEL_DIR)
+        except OSError:
+            disk = None
+
+        available, total = memory.get('MemAvailable'), memory.get('MemTotal')
+        swap_free, swap_total = memory.get('SwapFree'), memory.get('SwapTotal')
+        window = now - previous[0] if previous else None
+        snapshot = {
+            'observed_at': time.time(),
+            'sample_window_seconds': round(window, 1) if window is not None else None,
+            'memory_available_mib': available // 1048576 if available is not None else None,
+            'memory_total_mib': total // 1048576 if total is not None else None,
+            'memory_used_mib': (total - available) // 1048576
+            if total is not None and available is not None and available <= total else None,
+            'swap_total_bytes': swap_total,
+            'swap_used_bytes': swap_total - swap_free
+            if swap_total is not None and swap_free is not None and swap_free <= swap_total else None,
+            'model_disk_total_bytes': disk.total if disk is not None else None,
+            'model_disk_free_bytes': disk.free if disk is not None else None,
+            'cpu_load_1m': load,
+            'cpu_logical_count': os.cpu_count(),
+            'host_cpu_percent': _host_cpu_percent(previous[1], host_cpu) if previous else None,
+            'panel_process_cpu_percent': round(100 * (process_cpu - previous[2]) / window, 1)
+            if previous else None,
+        }
+        _local_resource_measurement = (now, host_cpu, process_cpu, snapshot)
+        return snapshot.copy()
 
 
 def get_live():
@@ -360,10 +435,21 @@ def active_model():
     return found[0] if found else None
 
 
+def _worker_telemetry_cleanup_loop(shutdown_requested):
+    store = worker_telemetry.WorkerTelemetryStore(DB)
+    while not shutdown_requested.is_set():
+        try:
+            store.cleanup()
+        except sqlite3.Error:
+            print('Worker telemetry retention cleanup failed', flush=True)
+        shutdown_requested.wait(60)
+
+
 def db_init():
     DB.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     league.init()
     tournament_checkpoint.ensure_schema(DB)
+    worker_telemetry.WorkerTelemetryStore(DB).ensure_schema()
     with sqlite3.connect(DB) as c:
         c.execute('''CREATE TABLE IF NOT EXISTS games (
             id INTEGER PRIMARY KEY, started_at TEXT NOT NULL, ended_at TEXT NOT NULL,
@@ -401,6 +487,7 @@ def db_init():
             if name not in cols:
                 c.execute(f'ALTER TABLE games ADD COLUMN {name} {declaration}')
     hf_candidate_downloads.init_db(DB)
+    remote_worker_version_reports.initialize_version_reports(DB)
 
 
 def _hf_download_planner_loop():
@@ -1723,6 +1810,8 @@ class Handler(BaseHTTPRequestHandler):
             '/assets/navigation.js': ('web/js/navigation.js', 'text/javascript; charset=utf-8'),
             '/assets/navigation.css': ('web/css/navigation.css', 'text/css; charset=utf-8'),
             '/assets/board-redesign.css': ('web/css/board-redesign.css', 'text/css; charset=utf-8'),
+            '/assets/remote-workers.css': ('web/css/remote-workers.css', 'text/css; charset=utf-8'),
+            '/assets/remote-workers.js': ('web/js/remote-workers.js', 'text/javascript; charset=utf-8'),
         }
         for style in ('cburnett', 'merida', 'shapes', 'chessnut'):
             for color in 'wb':
@@ -1769,8 +1858,20 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 self.send_json({'error': 'Nie udało się odczytać statystyk agentów'}, 500)
             return
+        if path == '/api/remote-workers/registry':
+            try:
+                self.send_json(registry_snapshot(DB))
+            except sqlite3.Error:
+                self.send_json({'error': 'Nie udało się odczytać rejestru Workerów'}, 503)
+            return
         if path == '/remote-workers':
             self.send_html_file('remote_workers.html')
+            return
+        if path == '/api/remote-workers/versions':
+            try:
+                self.send_json(remote_worker_version_reports.latest_version_reports(DB))
+            except sqlite3.Error:
+                self.send_json({'error': 'Nie udało się odczytać raportów wersji'}, 503)
             return
         if path.startswith('/assets/'):
             self.send_panel_asset(path)
@@ -2107,6 +2208,32 @@ class Handler(BaseHTTPRequestHandler):
                 self._reject_worker_request(exc)
             except Exception:
                 self.send_json({'error': 'Błąd uwierzytelniania'}, 500)
+            return
+        if path == '/api/remote-workers/version-report':
+            try:
+                payload = self._read_worker_request(path)
+                if payload.keys() != {'worker_id', 'token', 'nonce', 'report'}:
+                    raise WorkerRequestError(400)
+                worker_id, nonce = payload['worker_id'], payload['nonce']
+                if not isinstance(nonce, str) or not re.fullmatch(r'[0-9a-f]{32}', nonce):
+                    raise WorkerRequestError(400)
+                status, received_at = remote_worker_version_reports.record_version_report(
+                    DB, worker_id, payload['token'], payload['report'],
+                    admit_identity=lambda: self._admit_worker_identity(path, worker_id),
+                )
+                self.send_json({'authenticated': True, 'source': 'coordinator',
+                                'worker_id': worker_id, 'nonce': nonce, 'report_id': payload['report']['report_id'],
+                                'status': status, 'received_at': received_at})
+            except WorkerRequestError as exc:
+                self._reject_worker_request(exc)
+            except PermissionError:
+                self.send_json({'error': 'Brak autoryzacji Workera'}, 401)
+            except remote_worker_version_reports.VersionReportConflict:
+                self.send_json({'error': 'Raport wersji jest nieaktualny lub sprzeczny'}, 409)
+            except ValueError:
+                self.send_json({'error': 'Nieprawidłowy raport wersji'}, 400)
+            except sqlite3.Error:
+                self.send_json({'error': 'Nie udało się zapisać raportu wersji'}, 503)
             return
         if path == '/api/remote-workers/job':
             # Read-only: only a previously assigned, pinned manifest is visible.
@@ -2673,6 +2800,10 @@ if __name__ == '__main__':
             if runtime_api_worker is not None:
                 runtime_api_worker.start()
             if background_jobs_enabled():
+                threading.Thread(
+                    target=_worker_telemetry_cleanup_loop, args=(shutdown_requested,),
+                    daemon=True, name='worker-telemetry-cleanup',
+                ).start()
                 threading.Thread(target=_hf_download_planner_loop, daemon=True, name='hf-download-planner').start()
                 hf_candidate_queue.start_background_workers()
                 hf_candidate_runtime.start_background_planner()
