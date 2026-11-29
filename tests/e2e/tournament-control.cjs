@@ -11,12 +11,16 @@ const root=path.resolve(__dirname,'../..');
    try{
     let state='planned',posts=0,reject=false;
     const page=await ctx.newPage();
+    const resources={observed_at:Date.now()/1000,host_cpu_percent:18.4,panel_process_cpu_percent:105,
+      memory_available_mib:4096,memory_total_mib:8192,memory_used_mib:4096,
+      swap_total_bytes:0,swap_used_bytes:0,model_disk_total_bytes:20*1073741824,
+      model_disk_free_bytes:6*1073741824,sample_window_seconds:5};
     page.on('dialog',d=>d.accept());
     await ctx.route('**/*',async r=>{
      const u=new URL(r.request().url());
      if(u.hostname!=='arena.test')return r.abort();
      if(u.pathname==='/')return r.fulfill({contentType:'text/html',body:readFileSync(path.join(root,'index.html'))});
-     const asset={'/assets/arena.js':'web/js/arena.js','/assets/navigation.js':'web/js/navigation.js','/assets/panel-icons.js':'web/js/panel-icons.js','/assets/arena.css':'web/css/arena.css'}[u.pathname];
+     const asset={'/assets/arena.js':'web/js/arena.js','/assets/navigation.js':'web/js/navigation.js','/assets/panel-icons.js':'web/js/panel-icons.js','/assets/arena.css':'web/css/arena.css','/assets/navigation.css':'web/css/navigation.css','/assets/board-redesign.css':'web/css/board-redesign.css'}[u.pathname];
      if(asset)return r.fulfill({contentType:asset.endsWith('.css')?'text/css':'application/javascript',body:readFileSync(path.join(root,asset))});
      let data=[];
      if(u.pathname==='/api/tournaments')data=[{id:7,name:'Test E2E',status:state,players:2,games_planned:2,completed_games:0}];
@@ -25,13 +29,26 @@ const root=path.resolve(__dirname,'../..');
       posts++;
       if(reject)return r.fulfill({status:409,json:{error:'Test odmowy'}});
       data={status:u.pathname.endsWith('/stop')?'stop_requested':'starting'};
-     }else if(u.pathname==='/api/live')data={stage:'idle',moves:[],events:[]};
+     }else if(u.pathname==='/api/live')data={stage:'idle',moves:[],events:[],local_resources:resources};
      else if(u.pathname==='/api/state')data={moves:[],models:[]};
      else if(u.pathname==='/api/storage')data={free_bytes:1000000000,managed_free_bytes:1000000000,managed_models:[]};
      else if(u.pathname==='/api/model-admission')data={};
      return r.fulfill({json:data});
     });
     await page.goto('http://arena.test/');
+    const reading=page.locator('#live-panel [data-execution-resources]');
+    await page.waitForFunction(()=>document.querySelector('#live-panel [data-execution-resources]').textContent.includes('CPU hosta: 18.4%'));
+    assert.match(await reading.textContent(), /Dysk modeli \(wolne\): 6 GiB \/ 20 GiB/);
+    const initialViewport=page.viewportSize();
+    for(const [width,height] of [[360,800],[390,844],[430,932],[844,390],[1348,926]]){
+     await page.setViewportSize({width,height});
+     const bounds=await reading.boundingBox();
+     assert(bounds && bounds.x>=0 && bounds.x+bounds.width<=width+1);
+     assert(await reading.evaluate(node=>node.scrollWidth<=node.clientWidth+1));
+    }
+    await page.setViewportSize(initialViewport);
+    resources.observed_at=Date.now()/1000-30;
+    await page.waitForFunction(()=>document.querySelector('#live-panel [data-execution-resources]').textContent.includes('próbka nieaktualna'));
     await page.locator('[data-view-link="tournaments"]').click();
     const card=page.locator('.tournament-card').first();
     const waitButton=async label=>{const b=card.getByRole('button',{name:label,exact:true});await b.waitFor({state:'visible',timeout:6000});return b;};
