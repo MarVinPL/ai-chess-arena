@@ -196,6 +196,73 @@ def test_authenticated_reservation_blocks_assignments_until_explicit_release(end
         jobs.assign(WORKER_ID, "job_12345678", timeout_seconds=30)
 
 
+def test_release_retry_after_commit_never_changes_a_new_hold_or_idle_proof(endpoint):
+    import hashlib
+
+    db, token, post = endpoint
+    jobs = remote_worker_job_registry.WorkerJobRegistry(db)
+    with sqlite3.connect(db) as conn:
+        conn.execute("INSERT INTO worker_job_safety VALUES (?,NULL,'idle_confirmed',NULL,?)",
+                     (WORKER_ID, time.time()))
+    hold = "a" * 64
+    assert jobs.reserve_update(WORKER_ID, hold_token=hold) == hold
+    request = {**request_data(token), "hold_token": hold}
+    status, released = post(request, route="update-release")
+    assert status == 200 and released["hold_sha256"] == hashlib.sha256(hold.encode()).hexdigest()
+    assert "hold_token" not in released
+    with sqlite3.connect(db) as conn:
+        proof = conn.execute("SELECT released_at FROM worker_idle_update_recovery").fetchone()
+        conn.execute("UPDATE worker_job_safety SET state='idle_confirmed',updated_at=?", (time.time(),))
+    with pytest.raises(ValueError, match="already released"):
+        jobs.reserve_update(WORKER_ID, hold_token=hold)
+    next_hold = "b" * 64
+    assert jobs.reserve_update(WORKER_ID, hold_token=next_hold) == next_hold
+
+    nonce = "e" * 32
+    status, replay = post(dict(request, nonce=nonce), route="update-release")
+    assert status == 200 and replay["nonce"] == nonce
+    assert replay["released_at_unix_ms"] == released["released_at_unix_ms"] == int(proof[0] * 1000)
+    assert jobs.validate_update_hold(WORKER_ID, next_hold)
+    assert jobs.state(WORKER_ID) == "idle_confirmed"
+    with sqlite3.connect(db) as conn:
+        assert conn.execute("SELECT released_at FROM worker_idle_update_recovery").fetchone() is None
+    remote_worker_tokens.WorkerTokenStore(db).revoke(WORKER_ID)
+    assert post(dict(request, nonce="f" * 32), route="update-release")[0] == 401
+
+
+@pytest.mark.parametrize("route", ["update-reserve", "update-release", "update-hold-status"])
+@pytest.mark.parametrize("change", ["revoke", "rotate", "expire"])
+def test_hold_operations_recheck_credentials_after_http_admission(endpoint, monkeypatch, route, change):
+    db, token, post = endpoint
+    jobs = remote_worker_job_registry.WorkerJobRegistry(db)
+    tokens = remote_worker_tokens.WorkerTokenStore(db)
+    with sqlite3.connect(db) as conn:
+        conn.execute("INSERT INTO worker_job_safety VALUES (?,NULL,'idle_confirmed',NULL,?)",
+                     (WORKER_ID, time.time()))
+    hold = "a" * 64 if route == "update-reserve" else jobs.reserve_update(WORKER_ID)
+    original_admission = server.Handler._admit_worker_identity
+
+    def invalidate_after_admission(handler, path, worker_id):
+        original_admission(handler, path, worker_id)
+        if change == "revoke":
+            tokens.revoke(worker_id)
+        elif change == "rotate":
+            tokens.issue(worker_id)
+        else:
+            with sqlite3.connect(db) as conn:
+                conn.execute("UPDATE worker_tokens SET expires_at=? WHERE worker_id=?",
+                             (int(time.time()) - 1, worker_id))
+
+    monkeypatch.setattr(server.Handler, "_admit_worker_identity", invalidate_after_admission)
+    code, response = post({**request_data(token), "hold_token": hold}, route=route)
+    assert (code, response) == (401, {"error": "Brak autoryzacji"})
+    assert jobs.validate_update_hold(WORKER_ID, hold) is (route != "update-reserve")
+    assert jobs.state(WORKER_ID) == "idle_confirmed"
+    with sqlite3.connect(db) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM worker_update_release_receipts").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM worker_idle_update_recovery").fetchone()[0] == 0
+
+
 def test_reservation_requires_machine_auth_and_fresh_idle(endpoint):
     db, token, post = endpoint
     status, reply = post({
