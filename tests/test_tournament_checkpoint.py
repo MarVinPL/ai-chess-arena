@@ -1,3 +1,4 @@
+from admission_fixture import pin_fixture_models
 import sqlite3
 import tempfile
 import threading
@@ -72,6 +73,7 @@ class CheckpointAdmissionAppendTests(unittest.TestCase):
         for name, digest in (('Alpha','a'*64),('Beta','b'*64)):
             league.register_model(name,source=f'https://example.test/{name}.gguf',license='Apache-2.0',license_verified=True,
                 metadata={'filename':name.lower()+'.gguf','sha256':digest,'size_bytes':100})
+        pin_fixture_models()
         self.parent = league.create_round_robin('Parent with checkpoint')
         league.initialize_late_admission_quota(self.parent['id'])
         with league.connect() as db:
@@ -79,6 +81,7 @@ class CheckpointAdmissionAppendTests(unittest.TestCase):
         for name, digest in (('Candidate A','c'*64),('Candidate B','d'*64)):
             league.register_model(name,source=f'https://example.test/{name}.gguf',license='Apache-2.0',license_verified=True,
                 metadata={'filename':name.lower().replace(' ','-')+'.gguf','sha256':digest,'size_bytes':100})
+        pin_fixture_models()
         self.batch = league.create_late_admission_batch(self.parent['id'],[3,4])
         with league.connect() as db:
             rows=db.execute("SELECT id,white_model_id,black_model_id,leg,stage,round_no,match_no,status,game_id,winner_model_id FROM tournament_pairings WHERE tournament_id=? AND stage='league' ORDER BY id",(self.parent['id'],)).fetchall()

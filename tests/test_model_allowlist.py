@@ -23,15 +23,18 @@ class DatabaseAllowlistTests(unittest.TestCase):
         self.repo = 'org/testmodel'
         self.src = 'https://huggingface.co/' + self.repo
         self.metadata = {'repo_id': self.repo, 'revision': self.revision,
-                         'download_url': self.src + '/resolve/' + self.revision + '/test.gguf'}
+                         'source_path': 'test.gguf', 'download_url': self.src + '/resolve/' + self.revision + '/test.gguf'}
         self.snapshot = {'model_id': 1, 'repo_id': self.repo, 'revision': self.revision,
                          'status': 'eligible', 'admission_scope': ['PURE_AI'],
                          'license': 'apache-2.0', 'technical_readiness': 'not_evaluated',
-                         'technical_blockers': ['history: not evaluated']}
+                         'technical_blockers': ['history: not evaluated'],
+                         'artifact_pin': {'version_id':1,'source_path':'test.gguf','sha256':'b'*64,'size_bytes':1024}}
         self.db.execute("INSERT INTO league_models VALUES(1,'Example model',1,'PURE_AI')")
         self.db.execute("INSERT INTO model_versions VALUES(1,1,'apache-2.0',1,'test.gguf',?,1024,?,?)",
                         ('b'*64,self.src,json.dumps(self.metadata)))
         self.db.execute("INSERT INTO model_admission_decisions VALUES(1,'admitted',?,?,?)",
+                        (self.repo,self.revision,json.dumps(self.snapshot)))
+        self.db.execute("INSERT INTO model_admission_history VALUES(1,1,'admitted',?,?,?)",
                         (self.repo,self.revision,json.dumps(self.snapshot)))
         self.db.commit()
 
@@ -61,7 +64,7 @@ class DatabaseAllowlistTests(unittest.TestCase):
         entry=self.entries()[0]
         self.assertEqual(entry['status'], 'blocked')
         self.assertTrue(entry['block_reason'])
-        self.assertTrue(entry['can_restore'])
+        self.assertFalse(entry['can_restore'])
 
     def test_version_pin_change_blocks_even_if_db_decision_still_admitted(self):
         self.metadata['revision'] = 'c' * 40
@@ -87,7 +90,7 @@ class DatabaseAllowlistTests(unittest.TestCase):
 
     def test_tournament_accepts_database_admission_without_runtime_pass(self):
         entry=self.entries()[0]
-        kwargs={'model_id':1,'repo_id':self.repo,'revision':self.revision,
+        kwargs={'model_id':1,'version_id':1,'repo_id':self.repo,'revision':self.revision,
                 'license_name':'apache-2.0','license_verified':True,'tournament_format':'PURE_AI'}
         self.assertEqual(tournament_admission_blockers(entry, **kwargs), [])
         self.assertTrue(tournament_admission_blockers(entry, **{**kwargs, 'revision': 'f'*40}))
@@ -99,6 +102,7 @@ class DatabaseAllowlistTests(unittest.TestCase):
         self.snapshot['status']='restricted'
         self.snapshot['restrictions']=['Tylko użycie zgodne z warunkami licencji']
         self.db.execute("UPDATE model_admission_decisions SET snapshot_json=?", (json.dumps(self.snapshot),))
+        self.db.execute("UPDATE model_admission_history SET snapshot_json=?", (json.dumps(self.snapshot),))
         entry=self.entries()[0]
         self.assertEqual(entry['status'],'restricted')
         self.assertEqual(entry['restrictions'],self.snapshot['restrictions'])

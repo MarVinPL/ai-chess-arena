@@ -60,7 +60,7 @@ def roster_model_version(connection, *, model_id, scope):
         return resolve_admitted_artifact(
             connection, model_id=model_id, version_id=exact, scope=scope,
         )['version_id']
-    return _legacy_catalogue_version(connection, model_id)
+    raise AllowlistError("Brak dokładnego przypięcia GGUF")
 
 
 def _legacy_catalogue_version(connection, model_id):
@@ -139,6 +139,35 @@ def resolve_admitted_artifact(connection: sqlite3.Connection, *,
             row['source'] not in (source, source + '/', download_url) or
             is_excluded_model_identity(name=row['name'], source=row['source'], metadata=metadata)):
         raise AllowlistError('Nieautoryzowane źródło artefaktu GGUF')
+    # Older isolated schemas lack companion columns; production schema has all.
+    columns = {r[1] for r in connection.execute('PRAGMA table_info(model_versions)')}
+    draft_fields = ('draft_filename', 'draft_source_path', 'draft_sha256',
+                    'draft_size_bytes', 'draft_download_url')
+    present = set(draft_fields) & columns
+    draft_pin = snapshot.get('draft_pin')
+    if present and present != set(draft_fields):
+        raise AllowlistError('Niekompletny schemat manifestu draft')
+    if present:
+        draft = connection.execute(
+            'SELECT ' + ','.join(draft_fields) + ' FROM model_versions WHERE id=?',
+            (version_id,)).fetchone()
+        filename, draft_path, draft_sha, draft_size, draft_url = draft
+        has_draft = any(value not in (None, '', 0) for value in draft)
+    else:
+        has_draft = False
+    if has_draft:
+        if (not isinstance(filename, str) or not filename or
+                not isinstance(draft_path, str) or not draft_path.lower().endswith('.gguf') or
+                chr(92) in draft_path or any(ord(ch) < 32 or ord(ch) == 127 for ch in draft_path) or
+                any(part in ('', '.', '..') for part in draft_path.split('/')) or
+                not isinstance(draft_sha, str) or not _SHA256.fullmatch(draft_sha) or
+                type(draft_size) is not int or draft_size < 4 or
+                not isinstance(draft_pin, dict) or type(draft_pin.get('size_bytes')) is not int or
+                draft_pin != {'source_path': draft_path, 'sha256': draft_sha, 'size_bytes': draft_size} or
+                draft_url != f'{source}/resolve/{revision}/{quote(draft_path, safe="/")}'):
+            raise AllowlistError('Brak zgodnego audytowanego draft_pin')
+    elif 'draft_pin' in snapshot:
+        raise AllowlistError('Audytowany draft_pin nie ma odpowiadającego manifestu')
     return {
         **pin, 'model_id': model_id, 'decision_id': row['decision_id'], 'repo_id': repo,
         'revision': revision, 'scope': scope, 'license': license_name,
@@ -187,6 +216,7 @@ def _load_allowlist_snapshot(connection):
                     resolve_admitted_artifact(connection, model_id=mid, version_id=exact, scope=row['format'])
             else:
                 version_id = _legacy_catalogue_version(connection, mid)
+                reasons.append("Brak dokładnego przypięcia GGUF")
         except AllowlistError as exc:
             reasons.append(str(exc))
         version = connection.execute('''SELECT v.id AS version_id,v.license,v.license_verified,
@@ -274,7 +304,9 @@ def tournament_admission_blockers(entry: dict | None, *, model_id: int,
     reasons = []
     if entry.get('model_id') != model_id:
         reasons.append('niezgodny identyfikator dopuszczenia w bazie')
-    if entry.get('exact_artifact_pin') and version_id != entry['version_id']:
+    if entry.get('exact_artifact_pin') is not True:
+        reasons.append('Brak dokładnego przypięcia GGUF')
+    elif version_id != entry['version_id']:
         reasons.append('wersja turnieju różni się od dokładnego przypięcia GGUF')
     if entry.get('decision_status') != 'admitted' or entry.get('status') not in {'eligible', 'restricted'}:
         reasons.append('model nie ma aktywnej, zgodnej decyzji dopuszczenia w bazie')
@@ -298,6 +330,7 @@ def is_runtime_ready(entry: dict, *, license_verified: bool,
                      local_file_verified: bool, runtime_healthy: bool) -> bool:
     """Actual ability to run remains separate from admission."""
     return bool(isinstance(entry, dict) and entry.get('status') in {'eligible', 'restricted'}
+                and entry.get('exact_artifact_pin') is True
                 and entry.get('technical_readiness') == 'ready'
                 and not entry.get('technical_blockers')
                 and license_verified and local_file_verified and runtime_healthy)

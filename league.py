@@ -432,9 +432,8 @@ def finalize_late_admission_batch(qualification_tournament_id):
    ranking.append({'model_id':model_id,'name':row['name'],'rank':rank,'points':int(row['points']),'wins':int(row['wins']),'draws':int(row['draws']),'outcome':outcome})
    if model_id in selected:
     version=c.execute('SELECT version_id FROM tournament_entries WHERE tournament_id=? AND model_id=?',(qualification_tournament_id,model_id)).fetchone()
-    if model_allowlist.declared_artifact_version(c, model_id) is not None:
-     model_allowlist.resolve_admitted_artifact(
-      c,model_id=model_id,version_id=version['version_id'],scope=batch['format'])
+    model_allowlist.resolve_admitted_artifact(
+     c,model_id=model_id,version_id=version['version_id'],scope=batch['format'])
     c.execute('INSERT INTO tournament_entries(tournament_id,model_id,version_id) VALUES(?,?,?)',(batch['parent_tournament_id'],model_id,version['version_id']))
     for opponent_id in current_ids+admitted_so_far:
      c.execute("INSERT INTO tournament_pairings(tournament_id,white_model_id,black_model_id,leg,stage) VALUES(?,?,?,1,'league')",(batch['parent_tournament_id'],model_id,opponent_id))
