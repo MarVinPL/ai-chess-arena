@@ -49,6 +49,19 @@ def _linked_games(db, tournament_id, stage):
     """, (tournament_id, stage))
 
 
+
+def calendar_duration_samples(db, tournament_id, stage, observed_at):
+    """Completed samples from the same tournament/phase, known by the cutoff."""
+    samples = []
+    for row in _linked_games(db, tournament_id, stage):
+        if (row['white_model_id'] == row['black_model_id'] or row['status'] != 'completed'
+                or row['adjudication_status'] == 'adjudicated'):
+            continue
+        seconds = _duration(row)
+        if seconds is not None and datetime.fromisoformat(row['ended_at']).timestamp() <= observed_at:
+            samples.append(seconds)
+    return samples
+
 def _decoded_moves(row):
     try:
         moves = json.loads(row['inference_metadata_json'])

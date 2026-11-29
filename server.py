@@ -26,6 +26,7 @@ import tournament_checkpoint
 import tournament_notifications
 
 import tournament_statistics
+import tournament_eta
 import remote_worker_tokens
 import worker_telemetry
 import arena_auth
@@ -2117,7 +2118,11 @@ class Handler(BaseHTTPRequestHandler):
         elif path.startswith('/api/tournaments/') and path.endswith('/view'):
             try:
                 tournament_id = int(path.split('/')[3])
-                self.send_json(league.tournament_view(tournament_id, get_live()))
+                view = league.tournament_view(tournament_id, get_live())
+                with league.connect() as c:
+                    c.execute('BEGIN')
+                    view['eta'] = tournament_eta.estimate(c, view)
+                self.send_json(view)
             except KeyError as exc:
                 self.send_json({'error': str(exc)}, 404)
             except (ValueError, IndexError):
