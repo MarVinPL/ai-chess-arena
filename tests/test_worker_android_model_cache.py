@@ -143,7 +143,13 @@ def test_http3_requires_native_lease_throughout_transfer():
     rust = (BASE / "remote_worker_gui/src-tauri/src/android_model_quic.rs").read_text()
     transfer = bridge.split("fun downloadApproved(", 1)[1]
     assert transfer.count("requirePreparation()") >= 6
-    assert "private external fun nativePreparationAllowed()" in bridge
+    assert "private external fun nativePreparationAllowed(force: Boolean): Boolean" in bridge
+    assert 'sig: "(Z)Z"' in rust
+    assert "force: jni::sys::jboolean" in rust
+    assert "check(nativePreparationAllowed(force))" in bridge
+    assert transfer.count("requirePreparation(true)") == 2
+    assert transfer.index("requirePreparation(true)") < transfer.index("busy.compareAndSet")
+    assert transfer.rsplit("requirePreparation(true)", 1)[1].lstrip().startswith("java.nio.file.Files.move(")
     assert "register_native_methods" in rust
     assert 'let _gate = crate::android_model_runtime_guard::begin_exclusive_update()?' in rust
     assert "if sdk >= 34" in rust
