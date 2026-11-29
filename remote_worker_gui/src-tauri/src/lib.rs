@@ -309,6 +309,7 @@ async fn inspect_embedded_llama_engine() -> Result<serde_json::Value, String> {
             android_embedded_llama::probe_embedded_llama_library()?;
             Ok(serde_json::json!({"abi_available": true,
                 "native_dispatch_enabled": false,
+                "native_runtime_phase": android_llama_runtime::observed_runtime_phase().unwrap_or("unknown"),
                 "legacy_generation_active": android_local_llama::generation_active()}))
         }).await.map_err(|_| "Diagnostyka silnika przerwana")?
     }

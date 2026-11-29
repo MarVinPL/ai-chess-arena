@@ -121,7 +121,9 @@ async function inspectNativeDiagnostics(){
   const [engine,storage]=await Promise.allSettled([invoke('inspect_embedded_llama_engine'),invoke('inspect_phone_model_storage')]);
   const e=engine.status==='fulfilled'?engine.value:null;
   diagnosticText('embeddedEngineStatus',e?.abi_available===true?'Biblioteki ABI dostępne':'Niedostępne / błąd diagnostyki');
-  diagnosticText('nativeRuntimeStatus',e?.legacy_generation_active===true?'Lokalne obliczenia aktywne':e?.legacy_generation_active===false?'Brak lokalnych obliczeń':'Nieznany');
+  const nativePhases={no_model:'Brak załadowanego modelu',loading:'Ładowanie modelu',
+   loaded:'Model załadowany',generating:'Natywne obliczenia aktywne',unloading:'Zwalnianie modelu'};
+  diagnosticText('nativeRuntimeStatus',nativePhases[e?.native_runtime_phase]||'Nieznany');
   const v=storage.status==='fulfilled'?storage.value:null;
   diagnosticText('ggufFree',gib(v?.free_bytes));
   diagnosticText('ggufReserve',gib(v?.reserve_bytes));

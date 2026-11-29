@@ -157,6 +157,22 @@ fn open_control_bridge() -> Result<NativeLibrary, String> {
         .ok_or_else(|| "Natywny most llama.cpp jest niedostępny".into())
 }
 
+/// Read the local bridge phase without locking or altering the active model.
+pub(crate) fn observed_runtime_phase() -> Result<&'static str, String> {
+    let library = open_control_bridge()?;
+    let query: unsafe extern "C" fn() -> c_int = unsafe {
+        std::mem::transmute(library.symbol(c"arena_llama_runtime_phase")?)
+    };
+    match unsafe { query() } {
+        0 => Ok("no_model"),
+        1 => Ok("loading"),
+        2 => Ok("loaded"),
+        3 => Ok("generating"),
+        4 => Ok("unloading"),
+        _ => Err("Nieznany stan natywnego silnika".into()),
+    }
+}
+
 /// Synchronous/possibly expensive: never call from Android UI thread.
 /// Caller must retain this object for the *entire* inference lifetime.
 #[allow(dead_code)]

@@ -40,9 +40,10 @@ const run = s => vm.runInContext(s,ctx);
  assert.equal(get('checkNativeDiagnostics').disabled,true);
  await run('inspectNativeDiagnostics()');
  assert.equal(calls.length,2);
- pending[0].resolve({abi_available:true,legacy_generation_active:false});
+ pending[0].resolve({abi_available:true,legacy_generation_active:true,native_runtime_phase:"loaded"});
  pending[1].resolve({free_bytes:2147483648,reserve_bytes:1073741824,available_for_models_bytes:1073741824,cached_models:2,cached_bytes:536870912});
  await work;
+ assert.equal(get('nativeRuntimeStatus').textContent,'Model załadowany');
  assert.equal(get('ggufFree').textContent,'2.00 GiB');
  assert.equal(get('ggufInventory').textContent,'2 modeli · 0.50 GiB');
  assert.equal(get('checkNativeDiagnostics').disabled,false);
@@ -69,3 +70,104 @@ const run = s => vm.runInContext(s,ctx);
  assert.ok(calls.every(c=>['inspect_embedded_llama_engine','inspect_phone_model_storage','inspect_phone_quic_protocol'].includes(c)));
 })().catch(e=>{console.error(e);process.exitCode=1;});
 """, str(HTML)], check=True)
+
+
+def test_bridge_phase_can_be_read_while_the_engine_mutex_is_held(tmp_path):
+    import shutil
+    import pytest
+
+    compiler = shutil.which("c++")
+    if not compiler:
+        pytest.skip("C++ compiler unavailable")
+    (tmp_path / "llama.h").write_text(r'''
+#pragma once
+#include <atomic>
+#include <cstring>
+#include <thread>
+struct llama_model {};
+struct llama_context {};
+struct llama_vocab {};
+struct llama_sampler {};
+using llama_token = int;
+struct llama_model_params {int n_gpu_layers;};
+struct llama_context_params {
+    int n_ctx, n_batch, n_ubatch, n_threads, n_threads_batch;
+    bool (*abort_callback)(void *);
+};
+inline std::atomic<int> gate{0};
+inline std::atomic<bool> entered{false};
+inline llama_model model;
+inline llama_context context;
+inline llama_vocab vocab;
+inline llama_sampler sampler;
+inline void pause_when(int phase) {
+    if (gate.load() != phase) return;
+    entered.store(true);
+    while (gate.load() == phase) std::this_thread::yield();
+}
+inline void llama_backend_init() {}
+inline llama_model_params llama_model_default_params() {return {};}
+inline llama_model * llama_model_load_from_file(const char *path, llama_model_params) {
+    pause_when(1);
+    return std::strcmp(path, "/invalid") == 0 ? nullptr : &model;
+}
+inline void llama_model_free(llama_model *) {pause_when(4);}
+inline llama_context_params llama_context_default_params() {return {};}
+inline llama_context * llama_init_from_model(llama_model *, llama_context_params) {return &context;}
+inline void llama_free(llama_context *) {}
+inline const llama_vocab * llama_model_get_vocab(llama_model *) {return &vocab;}
+inline int llama_tokenize(const llama_vocab *, const char *, int, llama_token *out, int, bool, bool) {
+    *out = 1;
+    return 1;
+}
+inline int llama_batch_get_one(llama_token *, int) {return 0;}
+inline int llama_decode(llama_context *, int) {pause_when(3); return 0;}
+inline llama_sampler * llama_sampler_init_greedy() {return &sampler;}
+inline void llama_sampler_free(llama_sampler *) {}
+inline llama_token llama_sampler_sample(llama_sampler *, llama_context *, int) {return 0;}
+inline bool llama_vocab_is_eog(const llama_vocab *, llama_token) {return true;}
+inline int llama_token_to_piece(const llama_vocab *, llama_token, char *, int, int, bool) {return 0;}
+''')
+    program = tmp_path / "test_phase.cpp"
+    program.write_text(r'''
+#include <cassert>
+#include "llama.h"
+extern "C" int arena_llama_model_open(const char *) noexcept;
+extern "C" void arena_llama_model_close() noexcept;
+extern "C" int arena_llama_runtime_phase() noexcept;
+extern "C" int arena_llama_request_stop() noexcept;
+extern "C" int arena_llama_inference_quiesced() noexcept;
+extern "C" int arena_llama_generate_greedy(const char *, int, int, char *, int) noexcept;
+
+template<class Operation> void expect_phase(int phase, Operation operation) {
+    entered.store(false);
+    gate.store(phase);
+    std::thread thread(operation);
+    while (!entered.load()) std::this_thread::yield();
+    assert(arena_llama_runtime_phase() == phase);
+    gate.store(0);
+    thread.join();
+}
+int main() {
+    assert(arena_llama_runtime_phase() == 0);
+    assert(arena_llama_model_open("/invalid") < 0);
+    assert(arena_llama_runtime_phase() == 0);
+    expect_phase(1, []{ assert(arena_llama_model_open("/synthetic") == 0); });
+    assert(arena_llama_runtime_phase() == 2);
+    expect_phase(3, []{
+        char output[8];
+        assert(arena_llama_generate_greedy("x", 1, 1, output, sizeof(output)) == 0);
+    });
+    assert(arena_llama_runtime_phase() == 2);
+    assert(arena_llama_request_stop() == 0);
+    assert(arena_llama_inference_quiesced() == 1);
+    assert(arena_llama_runtime_phase() == 2);
+    expect_phase(4, []{ arena_llama_model_close(); });
+    assert(arena_llama_runtime_phase() == 0);
+}
+''')
+    binary = tmp_path / "bridge_test"
+    bridge = ROOT / "remote_worker_gui/android/arena_llama_bridge.cpp"
+    subprocess.run([compiler, "-std=c++17", "-pthread", "-I", str(tmp_path), str(bridge),
+                    str(program), "-o", str(binary)], check=True, timeout=20)
+    subprocess.run([str(binary)], check=True, timeout=8)

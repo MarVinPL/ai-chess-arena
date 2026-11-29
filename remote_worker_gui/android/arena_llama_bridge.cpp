@@ -21,6 +21,8 @@ bool backend_initialized = false;
 // until the old model is destroyed; a new invocation must not clear it.
 std::atomic<bool> stop_requested{false};
 std::atomic<bool> inference_active{false};
+enum class RuntimePhase : int { NoModel, Loading, Loaded, Generating, Unloading };
+std::atomic<RuntimePhase> runtime_phase{RuntimePhase::NoModel};
 }
 
 extern "C" __attribute__((visibility("default")))
@@ -29,6 +31,7 @@ int arena_llama_model_open(const char * private_gguf_path) noexcept {
     if (std::strlen(private_gguf_path) > 4096) return -1;
     std::lock_guard<std::mutex> guard(engine_mutex);
     if (loaded_model != nullptr) return -2;
+    runtime_phase.store(RuntimePhase::Loading, std::memory_order_release);
     if (!backend_initialized) {
         llama_backend_init();
         backend_initialized = true;
@@ -36,9 +39,13 @@ int arena_llama_model_open(const char * private_gguf_path) noexcept {
     llama_model_params params = llama_model_default_params();
     params.n_gpu_layers = 0;  // CPU-only until Android GPU backend is verified
     llama_model *model = llama_model_load_from_file(private_gguf_path, params);
-    if (model == nullptr) return -3;
+    if (model == nullptr) {
+        runtime_phase.store(RuntimePhase::NoModel, std::memory_order_release);
+        return -3;
+    }
     loaded_model = model;
     stop_requested.store(false, std::memory_order_release);
+    runtime_phase.store(RuntimePhase::Loaded, std::memory_order_release);
     return 0;
 }
 
@@ -48,9 +55,11 @@ void arena_llama_model_close() noexcept {
     stop_requested.store(true, std::memory_order_release);
     std::lock_guard<std::mutex> guard(engine_mutex);
     if (loaded_model != nullptr) {
+        runtime_phase.store(RuntimePhase::Unloading, std::memory_order_release);
         llama_model_free(loaded_model);
         loaded_model = nullptr;
     }
+    runtime_phase.store(RuntimePhase::NoModel, std::memory_order_release);
 }
 
 extern "C" __attribute__((visibility("default")))
@@ -74,6 +83,12 @@ int arena_llama_model_is_open() noexcept {
     return loaded_model == nullptr ? 0 : 1;
 }
 
+extern "C" __attribute__((visibility("default")))
+int arena_llama_runtime_phase() noexcept {
+    // Diagnostics must never wait for model loading or a generation holding engine_mutex.
+    return static_cast<int>(runtime_phase.load(std::memory_order_acquire));
+}
+
 
 // Bounded CPU-only experimental text generation. This routine is internal:
 // neither the JS webview nor the remote-worker dispatch can call it yet.
@@ -91,8 +106,12 @@ int arena_llama_generate_greedy(
     std::lock_guard<std::mutex> guard(engine_mutex);
     if (loaded_model == nullptr) return -2;
     inference_active.store(true, std::memory_order_release);
+    runtime_phase.store(RuntimePhase::Generating, std::memory_order_release);
     struct ActivityCleanup {
-        ~ActivityCleanup() { inference_active.store(false, std::memory_order_release); }
+        ~ActivityCleanup() {
+            inference_active.store(false, std::memory_order_release);
+            runtime_phase.store(RuntimePhase::Loaded, std::memory_order_release);
+        }
     } activity_cleanup;
     if (stop_requested.load(std::memory_order_acquire)) return -11;
     output[0] = '\0';
