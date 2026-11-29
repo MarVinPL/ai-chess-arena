@@ -243,3 +243,20 @@ def test_machine_authentication_has_one_route_and_no_browser_session_fallback(ga
     assert code == 401 and "model" not in body and "nonce" not in body
     code, body = post("model-source", credentials(token), headers=browser)
     assert code == 409 and "model" not in body
+
+
+def test_resource_routes_authentication_and_readonly_contract(gateway, monkeypatch):
+    path, token, post = gateway
+    auth = credentials(token)
+    assert post("resource-poll", auth)[0] == 503
+    monkeypatch.setenv("ARENA_PHONE_WORKER_API_ENABLED", "1")
+    assert post("resource-poll", credentials("invalid-token-" + "0"*40))[0] == 401
+    code, body = post("resource-poll", auth)
+    assert code == 200
+    assert body == {"authenticated": True, "source": "coordinator",
+                    "worker_id": WORKER, "nonce": NONCE, "state": "no_reservation"}
+    assert post("resource-validate", {**auth, "reservation_id": "a"*64,
+                                      "purpose": "prepare_gguf"})[0] == 409
+    assert post("resource-poll", {**auth, "joined": True, "cleanup": True})[0] == 400
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT count(*) FROM worker_resource_reservations").fetchone() == (0,)

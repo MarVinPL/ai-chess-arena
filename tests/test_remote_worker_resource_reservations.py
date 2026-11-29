@@ -86,16 +86,18 @@ def test_expiry_restart_and_cleanup(env, purpose):
     with pytest.raises(ValueError):
         bound.confirm_idle_after_restart(W, operator_confirmed=True, worker_reconnected=True)
     with pytest.raises(ValueError):
-        store.reconcile(W, rid, verify_cleanup=lambda *a: False)
+        store.reconcile(W, rid)
     with pytest.raises(ValueError):
         reserve(store, token, 'benchmark')
-    store.reconcile(W, rid, verify_cleanup=lambda db,w,r,p,a: (w,r,p,a)==(W,rid,purpose,ART))
+    store.record_verified_cleanup(W, rid, observe_cleanup=trusted_observation)
+    store = WorkerResourceReservations(path, clock=store.clock)
+    store.reconcile(W, rid)
     with sqlite3.connect(path) as db:
         assert db.execute('SELECT count(*) FROM worker_assignment_liveness').fetchone() == (0,)
         assert db.execute('SELECT count(*) FROM worker_resource_reservations').fetchone() == (0,)
     assert store.jobs.state(W) == 'unknown'
     with pytest.raises(ValueError):
-        store.reconcile(W, rid, verify_cleanup=lambda *a: True)
+        store.reconcile(W, rid)
 
 
 @pytest.mark.parametrize('change', ['revoke', 'rotation', 'admission', 'artifact', 'maintenance'])
@@ -130,7 +132,7 @@ def test_missing_resolver_and_inconsistent_cleanup(env):
     with sqlite3.connect(path) as db:
         db.execute("UPDATE worker_job_safety SET state='running',job_id='job_12345678',deadline=200")
     with pytest.raises(ValueError):
-        store.reconcile(W, rid, verify_cleanup=lambda *a: True)
+        store.reconcile(W, rid)
     with sqlite3.connect(path) as db:
         assert db.execute('SELECT reservation_id FROM worker_resource_reservations').fetchone() == (rid,)
         assert db.execute('SELECT state,job_id FROM worker_job_safety').fetchone() == ('running','job_12345678')
@@ -173,6 +175,16 @@ def test_default_resolver_rechecks_authoritative_admission(tmp_path, monkeypatch
         store.reserve(W, 'prepare_gguf', {**artifact, 'decision_id': 1}, machine_token=token)
     reservation = store.reserve(W, 'prepare_gguf', artifact, machine_token=token)
     assert store.validate(W, reservation, 'prepare_gguf', artifact, machine_token=token)
+    expected = dict(state='resource_reserved', reservation_id=reservation,
+                    purpose='prepare_gguf', artifact=artifact,
+                    checked_at_unix_ms=100000, expires_at_unix_ms=400000)
+    assert store.transport_snapshot(W, machine_token=token) == expected
+    assert store.transport_snapshot(W, machine_token=token, reservation_id=reservation,
+                                    purpose='prepare_gguf') == expected
+    with pytest.raises(ValueError):
+        store.transport_snapshot(W, machine_token=token, reservation_id='e'*64,
+                                 purpose='prepare_gguf')
+
     with sqlite3.connect(path) as db:
         if invalidate == 'revoke':
             db.execute("UPDATE model_admission_decisions SET status='revoked' WHERE model_id=1")
@@ -184,5 +196,72 @@ def test_default_resolver_rechecks_authoritative_admission(tmp_path, monkeypatch
             db.execute("UPDATE model_versions SET sha256=? WHERE id=2", ('c' * 64,))
     with pytest.raises(ValueError):
         store.validate(W, reservation, 'prepare_gguf', artifact, machine_token=token)
+    with pytest.raises(ValueError):
+        store.transport_snapshot(W, machine_token=token, reservation_id=reservation,
+                                 purpose='prepare_gguf')
     with sqlite3.connect(path) as db:
         assert db.execute('SELECT reservation_id FROM worker_resource_reservations').fetchone() == (reservation,)
+
+
+def trusted_observation(db, binding):
+    # Test double ONLY; production must use an independent observer.
+    return dict(observation_id='f'*64, binding=binding, joined=True,
+                partial_absent=True, terminal_fenced=True)
+
+
+@pytest.mark.parametrize('bad', ['boolean', 'wrong_worker', 'wrong_artifact', 'unjoined', 'partial', 'unfenced'])
+def test_cleanup_observer_denials_preserve_hold(env, bad):
+    path, _, _, _, _, token, _, store = env
+    rid = reserve(store, token)
+    def observer(db, binding):
+        value = trusted_observation(db, binding)
+        if bad == 'boolean':
+            return True
+        if bad == 'wrong_worker':
+            binding['worker_id'] = 'worker_wrong'
+        if bad == 'wrong_artifact':
+            binding['artifact']['sha256'] = 'd'*64
+        if bad == 'unjoined':
+            value['joined'] = False
+        if bad == 'partial':
+            value['partial_absent'] = False
+        if bad == 'unfenced':
+            value['terminal_fenced'] = False
+        return value
+    with pytest.raises(ValueError):
+        store.record_verified_cleanup(W, rid, observe_cleanup=observer)
+    with pytest.raises(ValueError):
+        store.reconcile(W, rid)
+    assert store.validate(W, rid, 'prepare_gguf', ART, machine_token=token)
+
+
+def test_sealed_cleanup_is_single_use_and_transactional(env):
+    path, _, _, now, _, token, _, store = env
+    rid = reserve(store, token)
+    store.record_verified_cleanup(W, rid, observe_cleanup=trusted_observation)
+    with pytest.raises(ValueError, match='sealed'):
+        store.validate(W, rid, 'prepare_gguf', ART, machine_token=token)
+    with pytest.raises(ValueError, match='sealed'):
+        store.transport_snapshot(W, machine_token=token)
+    with pytest.raises(ValueError):
+        store.record_verified_cleanup(W, rid, observe_cleanup=trusted_observation)
+    with sqlite3.connect(path) as db:
+        db.execute("""CREATE TRIGGER fail_release BEFORE DELETE ON worker_resource_reservations
+                      BEGIN SELECT RAISE(ABORT, 'fixture failure'); END""")
+    with pytest.raises(sqlite3.IntegrityError):
+        store.reconcile(W, rid)
+    with sqlite3.connect(path) as db:
+        assert db.execute('SELECT consumed_at FROM worker_resource_cleanup_evidence').fetchone() == (None,)
+        assert db.execute('SELECT reservation_id FROM worker_resource_reservations').fetchone() == (rid,)
+        db.execute('DROP TRIGGER fail_release')
+    def consume():
+        try:
+            store.reconcile(W, rid)
+            return True
+        except ValueError:
+            return False
+    with ThreadPoolExecutor(2) as pool:
+        assert sorted(pool.map(lambda _: consume(), range(2))) == [False, True]
+    with sqlite3.connect(path) as db:
+        assert db.execute('SELECT consumed_at FROM worker_resource_cleanup_evidence').fetchone() == (now[0],)
+        assert db.execute('SELECT count(*) FROM worker_resource_reservations').fetchone() == (0,)

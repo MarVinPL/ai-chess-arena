@@ -33,6 +33,13 @@ class DurableWorkerJobs:
                 token_digest BLOB NOT NULL, admission_json TEXT NOT NULL,
                 created_at REAL NOT NULL, expires_at REAL NOT NULL)''')
 
+            db.execute('''CREATE TABLE IF NOT EXISTS worker_resource_cleanup_evidence (
+                reservation_id TEXT PRIMARY KEY, worker_id TEXT NOT NULL,
+                purpose TEXT NOT NULL, admission_json TEXT NOT NULL, token_digest BLOB NOT NULL,
+                created_at REAL NOT NULL, expires_at REAL NOT NULL,
+                observation_id TEXT NOT NULL UNIQUE, verified_at REAL NOT NULL,
+                consumed_at REAL)''')
+
             db.execute('''CREATE TABLE IF NOT EXISTS worker_update_holds (
                 worker_id TEXT PRIMARY KEY, hold_token TEXT NOT NULL,
                 created_at REAL NOT NULL, expires_at REAL NOT NULL)''')

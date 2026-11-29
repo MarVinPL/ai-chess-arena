@@ -20,6 +20,8 @@ ROUTES = frozenset({
     "/api/remote-workers/native-stop-recovery",
     "/api/remote-workers/board-view",
     "/api/remote-workers/model-source",
+    "/api/remote-workers/resource-poll",
+    "/api/remote-workers/resource-validate",
 })
 
 
@@ -35,6 +37,8 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
         if fields != (
             {"worker_id", "token", "nonce", "model_sha256"}
             if path.endswith("/ready") else
+            {"worker_id", "token", "nonce", "reservation_id", "purpose"}
+            if path.endswith("/resource-validate") else
             {"worker_id", "token", "nonce", "result"}
             if path.endswith("/job-result") else
             {"worker_id", "token", "nonce", "job_id", "request_id", "lease_token"}
@@ -95,6 +99,16 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
         if path.endswith("/job-poll"):
             from remote_worker_inference_delivery import WorkerInferenceDelivery
             response.update(WorkerInferenceDelivery(db).poll_assigned_job(worker_id))
+        elif path.endswith(("/resource-poll", "/resource-validate")):
+            import time
+            from remote_worker_resource_reservations import WorkerResourceReservations
+            args = {}
+            if path.endswith("/resource-validate"):
+                rid, purpose = payload["reservation_id"], payload["purpose"]
+                if not isinstance(rid, str) or not re.fullmatch(r"[a-f0-9]{64}", rid) or purpose not in ("prepare_gguf", "benchmark"):
+                    raise ValueError("Invalid resource identity")
+                args = dict(reservation_id=rid, purpose=purpose)
+            response.update(WorkerResourceReservations(db, clock=time.time).transport_snapshot(worker_id, machine_token=token, **args))
         elif path.endswith("/model-source"):
             from remote_worker_model_registry import worker_assignment_source
             approved = worker_assignment_source(db, worker_id, token)
@@ -121,7 +135,7 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
         handler.send_json({"error": "Brak autoryzacji Workera"}, 401)
     except (ValueError, TypeError, json.JSONDecodeError):
         # A stale/invalid result is a conflict; no lease or checkpoint changed.
-        code = 409 if path.endswith(("/job-result", "/native-stop-report", "/model-source")) else 400
+        code = 409 if path.endswith(("/job-result", "/native-stop-report", "/model-source", "/resource-poll", "/resource-validate")) else 400
         handler.send_json({"error": "Niedozwolony lub nieaktualny stan Workera"}, code)
     except Exception:
         # Never disclose secrets, private paths, database schemas or tracebacks.
