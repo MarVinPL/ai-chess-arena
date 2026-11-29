@@ -144,6 +144,24 @@ impl VerifiedStopReceipt {
         })
     }
 
+    // Bind the durable intent to the canonical STOP2 bytes and the validated
+    // receipt. Only digests leave the credential store.
+    pub(crate) fn deletion_binding(&self, raw: &str) -> Result<String> {
+        use sha2::{Digest, Sha256};
+        let report = StopReport::decode(raw.as_bytes())?;
+        if !self.matches_report(&report) { return Err(OutboxError::Conflict); }
+        let report_digest = format!("{:x}", Sha256::digest(raw.as_bytes()));
+        let mut digest = Sha256::new();
+        digest.update(b"native-stop-delete-v1");
+        for field in [&self.origin, &self.worker_id, &self.job_id,
+            &self.request_id, &self.lease_sha256, &self.nonce, &report_digest] {
+            digest.update((field.len() as u64).to_be_bytes());
+            digest.update(field.as_bytes());
+        }
+        let binding = format!("{}{:x}", report_digest, digest.finalize());
+        Ok(format!("{}{:x}", binding, Sha256::digest(binding.as_bytes())))
+    }
+
     pub(crate) fn matches_report(&self, report: &StopReport) -> bool {
         use sha2::{Digest, Sha256};
         report.recovery_identity(&self.origin, &self.worker_id).map(|(job, request, lease)| {
@@ -537,6 +555,27 @@ mod tests {
         assert!(matches!(StopReport::new("worker\n1234", "job_12345678", &"a".repeat(32), &"b".repeat(64)), Err(OutboxError::Invalid)));
         assert!(matches!(StopReport::new("worker_1234", "job_12345678", &"A".repeat(32), &"b".repeat(64)), Err(OutboxError::Invalid)));
     }
+}
+
+#[cfg(test)]
+pub(crate) fn test_verified_stop(request_char: &str, nonce_char: &str) -> (String, VerifiedStopReceipt) {
+    use sha2::{Digest, Sha256};
+    let origin = "https://arena.example";
+    let worker = "worker_1234";
+    let job = "job_12345678";
+    let request = request_char.repeat(32);
+    let nonce = nonce_char.repeat(32);
+    let lease = "b".repeat(64);
+    let report = StopReport::bound(origin, worker, job, &request, &lease).unwrap();
+    let body = serde_json::json!({
+        "authenticated": true, "source": "coordinator", "worker_id": worker,
+        "job_id": job, "request_id": request, "nonce": nonce,
+        "lease_sha256": format!("{:x}", Sha256::digest(lease.as_bytes())),
+        "state": "stop_report_received", "install_allowed": false, "dispatch_allowed": false
+    });
+    let receipt = VerifiedStopReceipt::validate(origin, worker, &nonce, &report,
+        &serde_json::to_vec(&body).unwrap()).unwrap();
+    (String::from_utf8(report.encode()).unwrap(), receipt)
 }
 
 #[cfg(test)]
