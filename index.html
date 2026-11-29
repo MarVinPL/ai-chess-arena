@@ -9,6 +9,12 @@
 <a href="#view-settings" data-view-link="settings" data-icon="settings">Ustawienia</a>
 <a href="/remote-workers" data-icon="cpu">Zdalne komputery — statystyki</a>
 </nav>
+<details class="panel history" id="tournament-notifications">
+<summary data-icon="bell">Powiadomienia turniejowe</summary>
+<p id="tournament-notification-status" role="status"></p>
+<button id="tournament-notification-refresh" type="button" class="secondary" data-icon="refresh-cw">Odśwież powiadomienia</button>
+<ul id="tournament-notification-list"></ul>
+</details>
 <main id="arena-view-root" hidden>
 <section id="view-live" class="arena-view" data-arena-view="live" aria-label="Na żywo"></section>
 <section id="view-tournaments" class="arena-view" data-arena-view="tournaments" aria-label="Turnieje"></section>

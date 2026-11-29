@@ -22,6 +22,7 @@ import runtime_factory
 import adjudication
 import passkey_test
 import tournament_checkpoint
+import tournament_notifications
 import remote_worker_tokens
 import arena_auth
 import model_permissions
@@ -188,6 +189,22 @@ def _event_journal(raw_query):
     if before is not None and not re.fullmatch(r'[a-f0-9]{32}|legacy-[a-f0-9]{64}-[0-9]{1,4}', before):
         raise ValueError('Nieprawidłowy kursor.')
 
+    entries = [
+        entry for entry in _read_tournament_events()
+        if (tournament_id is None or entry['tournament_id'] == tournament_id)
+        and (pairing_id is None or entry['pairing_id'] == pairing_id)
+        and (stage is None or entry['stage'] == stage)
+    ]
+    if before is not None:
+        offset = next((i for i, entry in enumerate(entries) if entry['id'] == before), None)
+        if offset is None:
+            return None
+        entries = entries[offset + 1:]
+    page = entries[:limit]
+    return {'events': page, 'next_before': page[-1]['id'] if len(entries) > limit else None}
+
+
+def _read_tournament_events():
     records = _recent_jsonl_lines(LIVE_EVENTS_LOG, LIVE_EVENT_RETENTION_SECONDS)[-500:]
     entries = []
     legacy_counts = {}
@@ -210,22 +227,10 @@ def _event_journal(raw_query):
         for key in ('worker_id', 'job_id'):
             value = record.get(key)
             entry[key] = value if isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9_.:-]{1,128}', value) else None
-        if tournament_id is not None and entry['tournament_id'] != tournament_id:
-            continue
-        if pairing_id is not None and entry['pairing_id'] != pairing_id:
-            continue
-        if stage is not None and record_stage != stage:
-            continue
         entries.append(entry)
     # Stable sort preserves append order among timestamps with equal precision.
     entries.sort(key=lambda entry: entry['at'], reverse=True)
-    if before is not None:
-        offset = next((i for i, entry in enumerate(entries) if entry['id'] == before), None)
-        if offset is None:
-            return None
-        entries = entries[offset + 1:]
-    page = entries[:limit]
-    return {'events': page, 'next_before': page[-1]['id'] if len(entries) > limit else None}
+    return entries
 
 
 def set_live(stage, message, **fields):
@@ -365,6 +370,7 @@ def db_init():
     league.init()
     tournament_checkpoint.ensure_schema(DB)
     with sqlite3.connect(DB) as c:
+        tournament_notifications.ensure_schema(c)
         c.execute('''CREATE TABLE IF NOT EXISTS games (
             id INTEGER PRIMARY KEY, started_at TEXT NOT NULL, ended_at TEXT NOT NULL,
             white_model TEXT NOT NULL, black_model TEXT NOT NULL, result TEXT NOT NULL,
@@ -1798,6 +1804,14 @@ class Handler(BaseHTTPRequestHandler):
             with lock: self.send_json(state())
         elif path == '/api/live':
             self.send_json(get_live())
+        elif path == '/api/tournament-notifications':
+            try:
+                events = _read_tournament_events()
+                with league.connect() as c:
+                    inbox = tournament_notifications.read_inbox(c, user, events)
+                self.send_json(inbox)
+            except (OSError, sqlite3.Error):
+                self.send_json({'error': 'Powiadomienia są chwilowo niedostępne.'}, 503)
         elif path == '/api/tournament-events':
             try:
                 page = _event_journal(urlsplit(raw_path).query)
@@ -2386,11 +2400,37 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self.send_json({'ok': True}, 200, [('Set-Cookie', arena_auth.expired_cookie())])
             return
-        if not self.authenticated_user():
+        user = self.authenticated_user()
+        if not user:
             self.send_json({'error': 'Wymagane logowanie', 'login_url': '/login'}, 401)
             return
         if not arena_auth.origin_allowed(self.headers.get('Origin')):
             self.send_json({'error': 'Odrzucono żądanie spoza dozwolonej domeny.'}, 403)
+            return
+        if path == '/api/tournament-notifications/read':
+            try:
+                length = int(self.headers.get('Content-Length', '0'))
+                if not 1 <= length <= 512:
+                    raise ValueError
+                payload = json.loads(self.rfile.read(length))
+                if not isinstance(payload, dict) or set(payload) != {'id'}:
+                    raise ValueError
+                event_id = payload['id']
+                if not isinstance(event_id, str) or not re.fullmatch(r'[a-f0-9]{32}|legacy-[a-f0-9]{64}-[0-9]{1,4}', event_id):
+                    raise ValueError
+                events = _read_tournament_events()
+                with league.connect() as c:
+                    c.execute('BEGIN IMMEDIATE')
+                    marked = tournament_notifications.mark_group_read(
+                        c, user, event_id, events, LIVE_EVENT_RETENTION_SECONDS)
+                if marked:
+                    self.send_json({'ok': True})
+                else:
+                    self.send_json({'error': 'Powiadomienie się zmieniło. Odśwież listę.'}, 409)
+            except (ValueError, RecursionError):
+                self.send_json({'error': 'Nieprawidłowe powiadomienie.'}, 400)
+            except (OSError, sqlite3.Error):
+                self.send_json({'error': 'Nie udało się zapisać odczytu.'}, 503)
             return
         if path in ('/api/models/register','/api/models/license-evidence','/api/models/verify-license','/api/tournaments','/api/models/download','/api/models/cleanup','/api/tournaments/start','/api/tournaments/stop','/api/tournaments/admissions','/api/tournaments/entries','/api/model-admission/admit','/api/model-admission/revoke','/api/model-review-submissions','/api/model-review-submissions/action','/api/hf-candidates/audit','/api/hf-candidates/review','/api/hf-candidates/review-action','/api/hf-candidates/download-start','/api/hf-candidates/download-cancel','/api/hf-candidates/download-resume','/api/hf-candidates/download-plan/refresh','/api/model-permissions/request','/api/model-permissions/decision','/api/hf-candidates/runtime-enqueue','/api/hf-candidates/runtime-cancel','/api/hf-candidates/runtime-enable','/api/hf-candidates/runtime-batch-create','/api/hf-candidates/runtime-batch-approve','/api/hf-candidates/runtime-batch-revoke'):
             try:

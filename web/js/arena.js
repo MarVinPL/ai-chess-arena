@@ -187,6 +187,72 @@ if(eventJournalForm){
  eventJournalOlder.addEventListener('click',()=>void loadEventJournal(true));
 }
 
+const tournamentNotifications=$('tournament-notifications');
+const tournamentNotificationStatus=$('tournament-notification-status');
+const tournamentNotificationList=$('tournament-notification-list');
+let notificationRequestInFlight=false;
+
+async function refreshTournamentNotifications(markedId=null){
+ if(notificationRequestInFlight)return;
+ notificationRequestInFlight=true;
+ if(markedId&&tournamentNotificationList.contains(document.activeElement)){
+   $('tournament-notification-refresh').focus();
+ }
+ try{
+   if(markedId){
+     const marked=await fetch('/api/tournament-notifications/read',{
+       method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:markedId}),
+       signal:AbortSignal.timeout(8000),
+     });
+     if(!marked.ok&&marked.status!==409)throw Error('Nie udało się oznaczyć powiadomienia.');
+   }
+   const response=await fetch('/api/tournament-notifications',{cache:'no-store',signal:AbortSignal.timeout(8000)});
+   if(!response.ok)throw Error('Nie udało się odczytać powiadomień.');
+   const inbox=await response.json();
+   const allowedViews={tournaments:'#view-tournaments',models:'#view-models',history:'#view-history'};
+   const priority={info:'Informacja',warning:'Ostrzeżenie',error:'Błąd'};
+   const rows=inbox.notifications.map(notification=>{
+     const row=document.createElement('li');
+     const title=document.createElement('p');
+     const parts=[priority[notification.severity],notification.title];
+     if(notification.tournament_id)parts.push('Turniej #'+notification.tournament_id);
+     if(notification.pairing_id)parts.push('Para #'+notification.pairing_id);
+     if(notification.count>1)parts.push('Zdarzenia: '+notification.count);
+     parts.push(notification.unread?'Nieodczytane: '+notification.unread:'Odczytane');
+     title.textContent=parts.filter(Boolean).join(' · ');
+     row.append(title);
+     if(Object.hasOwn(allowedViews,notification.view)){
+       const link=document.createElement('a');
+       link.href=allowedViews[notification.view];
+       link.textContent='Otwórz widok';
+       row.append(link);
+     }
+     if(notification.unread){
+       const mark=document.createElement('button');
+       mark.type='button';
+       mark.className='secondary';
+       mark.textContent='Oznacz jako odczytane';
+       mark.addEventListener('click',()=>void refreshTournamentNotifications(notification.id));
+       row.append(mark);
+     }
+     return row;
+   });
+   tournamentNotificationList.replaceChildren(...rows);
+   const count=inbox.unread_groups;
+   tournamentNotificationStatus.textContent=rows.length?
+     'Nieodczytane grupy: '+count+(inbox.more?' · Pokazano 100 najnowszych.':'.'):
+     'Brak powiadomień.';
+ }catch(error){
+   tournamentNotificationStatus.textContent=error.message;
+ }finally{
+   notificationRequestInFlight=false;
+ }
+}
+tournamentNotifications.addEventListener('toggle',()=>{
+ if(tournamentNotifications.open)void refreshTournamentNotifications();
+});
+$('tournament-notification-refresh').addEventListener('click',()=>void refreshTournamentNotifications());
+
 async function refreshModelPermissions(){
  const status=$('model-permissions-status'),host=$('model-permissions-list');
  try{
