@@ -29,7 +29,13 @@ async function serveFixture(route) {
   }
   if (url.pathname.startsWith('/api/')) {
     const fixtures = {
-      '/api/live': { stage: 'idle', moves: [], events: [] },
+      '/api/live': { stage: 'idle', moves: [], events: [], local_resources: { observed_at: Date.now()/1000, host_cpu_percent: 18.4 } },
+      '/api/remote-workers/registry': { workers: [{ worker_id: 'android_' + 'a'.repeat(70), telemetry_ref: { enabled: true, resources: { fresh: true, payload: { battery_percent: 0 } } } }] },
+      '/api/tournament-events': { events: [{ at: new Date().toISOString(), tournament_id: 7, pairing_id: 9, stage: 'game_running' }], next_before: null },
+      '/api/tournament-notifications': { unread_groups: 1, more: false, notifications: [{ id: 'notice-1', title: 'Błąd wykonania turnieju', severity: 'error', view: 'tournaments', tournament_id: 7, pairing_id: 9, count: 1, unread: 1 }] },
+      '/api/tournaments': [{ id: 7, name: 'Test E2E', status: 'stopped' }],
+      '/api/tournaments/7/view': { tournament: { id: 7, name: 'Test E2E', status: 'stopped' }, progress: { league: { completed: 0, planned: 2 }, draft: { completed: 0, planned: 0 }, total: { completed: 0, planned: 2 } }, dispatch_queue: { state: 'paused', pairings: [{ pairing_id: 9, stage: 'league', source: 'checkpoint', executor: null, white_name: 'Model'.repeat(20), black_name: 'B', white_model: {cache: 'available', blockers: []}, black_model: {cache: 'unavailable', blockers: []} }] }, eta: { state: 'after_resume', quality: 'limited', lower_seconds: 120, upper_seconds: 360, computed_at: Date.now()/1000, sample_counts: {league: 3} } },
+      '/api/tournaments/7/statistics': { calendar_game_seconds: { samples: 0 }, players: [{ name: 'Model'.repeat(20), wins: 0, draws: 0, losses: 0, failed: 0, adjudicated: 0, win_rate: null, configurations: [] }] },
       '/api/state': { moves: [], models: [] },
       '/api/storage': { free_bytes: 1024 ** 3, managed_models: [] },
       '/api/model-admission': {},
@@ -110,6 +116,38 @@ async function checkViewport(browser, width, height) {
         combinations++;
       }
     }
+    async function activate(control) {
+      await control.focus();
+      assert.ok(await control.evaluate(node => node.matches(':focus-visible')), label + ' keyboard focus');
+      await page.keyboard.press('Enter');
+    }
+    async function checkContent(selector, expected) {
+      const node = page.locator(selector);
+      await node.waitFor({state: 'visible'});
+      await page.waitForFunction(({selector, expected}) => document.querySelector(selector).textContent.includes(expected), {selector, expected});
+      assert.ok(await node.evaluate(el => {
+        const width = document.documentElement.clientWidth;
+        const rect = el.getBoundingClientRect();
+        return rect.left >= -1 && rect.right <= width + 1 && el.scrollWidth <= el.clientWidth + 1;
+      }), label + ' content reflow ' + selector);
+      combinations++;
+    }
+    await activate(page.locator('[data-view-link="live"]'));
+    await checkContent('#live-panel [data-execution-resources]', 'CPU hosta: 18.4%');
+    await checkContent('#live-worker-resources', 'Bateria 0%');
+    await page.getByLabel('Numer turnieju').fill('7');
+    await activate(page.getByRole('button', {name: 'Pokaż zdarzenia'}));
+    await checkContent('#event-journal-list', 'Partia rozpoczęta');
+    await activate(page.locator('#tournament-notifications summary'));
+    await checkContent('#tournament-notification-list', 'Błąd wykonania turnieju');
+    await activate(page.locator('#tournament-notifications summary'));
+    await activate(page.locator('[data-view-link="tournaments"]'));
+    await checkContent('#tournament-eta', '2 min – 6 min od wznowienia');
+    await activate(page.getByRole("tab", {name: "Tabela", exact: true}));
+    await activate(page.getByRole('button', {name: 'Pokaż statystyki'}));
+    await checkContent('#tournament-statistics-list', 'Brak pomiarów ruchu.');
+    await activate(page.getByRole('tab', {name: 'Terminarz'}));
+    await checkContent('#tournament-queue', 'brak potwierdzonego wykonawcy');
     assert.deepEqual(pageErrors, [], label + ' uncaught browser errors');
     console.log(label + ' · ' + combinations + ' view and tab checks passed');
   } finally {
