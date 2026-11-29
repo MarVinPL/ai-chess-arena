@@ -856,7 +856,8 @@ document.getElementById('pair').addEventListener('click',async()=>{
   document.getElementById('previewJob').disabled=!ok;
   setConnectionFeedback(ok?'ok':'rejected',ok?'Połączenie HTTPS działa. Arena zaakceptowała token.':'Arena odrzuciła token.');
   if(supported){
-   invoke('report_worker_version',{server,workerId,channel:releaseChannel.value}).catch(()=>{
+   const channel=document.getElementById('updateChannel').value;
+   Promise.resolve().then(()=>invoke('report_worker_version',{server,workerId,channel})).catch(()=>{
     if(revision===connectionRevision)setConnectionFeedback('ok','Arena zaakceptowała token. Raport wersji nie został potwierdzony.');
    });
   }
