@@ -96,15 +96,8 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
             from remote_worker_inference_delivery import WorkerInferenceDelivery
             response.update(WorkerInferenceDelivery(db).poll_assigned_job(worker_id))
         elif path.endswith("/model-source"):
-            from remote_worker_inference_delivery import WorkerInferenceDelivery
-            from remote_worker_model_registry import resolve_approved_worker_gguf
-            delivery = WorkerInferenceDelivery(db)
-            assignment = delivery.poll_assigned_job(worker_id)
-            if assignment.get("state") != "assigned":
-                raise ValueError("No active assignment")
-            approved = resolve_approved_worker_gguf(db, assignment["job"]["model_sha256"])
-            if delivery.poll_assigned_job(worker_id) != assignment:
-                raise ValueError("Assignment changed")
+            from remote_worker_model_registry import worker_assignment_source
+            approved = worker_assignment_source(db, worker_id, token)
             response.update(state="approved_metadata_only", model=approved)
         elif path.endswith("/ready"):
             from remote_worker_inference_delivery import WorkerInferenceDelivery

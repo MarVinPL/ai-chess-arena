@@ -195,27 +195,32 @@ class WorkerInferenceDelivery:
     def poll_assigned_job(self, worker_id):
         """Read-only. Never starts, retries, extends or revives an expired job."""
         self.jobs._id(worker_id)
-        now = self.clock()
         with self.jobs._db() as db:
             db.execute("BEGIN")
-            row = db.execute(
-                "SELECT job_id,job_json FROM worker_inference_assignments WHERE worker_id=?",
-                (worker_id,),
-            ).fetchone()
-            lease = db.execute(
-                "SELECT job_id,state,deadline FROM worker_job_safety WHERE worker_id=?",
-                (worker_id,),
-            ).fetchone()
-            completed = db.execute(
-                "SELECT 1 FROM worker_inference_results WHERE worker_id=? AND job_id=?",
-                (worker_id, row[0] if row else ""),
-            ).fetchone()
-            barriers = resource_reserved(db, worker_id) or any(db.execute(
-                f"SELECT 1 FROM {table} WHERE worker_id=?", (worker_id,),
-            ).fetchone() for table in (
-                "worker_update_holds", "worker_update_pause_requests",
-                "worker_update_resume", "worker_model_maintenance_holds", "worker_journal_init_fences"
-            ))
+            return self.poll_assigned_job_in_snapshot(db, worker_id, self.clock())
+
+    @staticmethod
+    def poll_assigned_job_in_snapshot(db, worker_id, now):
+        if not db.in_transaction:
+            raise ValueError("Assignment read requires an active SQLite snapshot")
+        row = db.execute(
+            "SELECT job_id,job_json FROM worker_inference_assignments WHERE worker_id=?",
+            (worker_id,),
+        ).fetchone()
+        lease = db.execute(
+            "SELECT job_id,state,deadline FROM worker_job_safety WHERE worker_id=?",
+            (worker_id,),
+        ).fetchone()
+        completed = db.execute(
+            "SELECT 1 FROM worker_inference_results WHERE worker_id=? AND job_id=?",
+            (worker_id, row[0] if row else ""),
+        ).fetchone()
+        barriers = resource_reserved(db, worker_id) or any(db.execute(
+            f"SELECT 1 FROM {table} WHERE worker_id=?", (worker_id,),
+        ).fetchone() for table in (
+            "worker_update_holds", "worker_update_pause_requests",
+            "worker_update_resume", "worker_model_maintenance_holds", "worker_journal_init_fences"
+        ))
         if barriers:
             return {"state": "blocked"}
         if row is None:

@@ -195,7 +195,7 @@ def test_model_source_auth_assignment_and_rate_limit(gateway, monkeypatch):
     approved = dict(model_id=1, version_id=2, sha256=SHA, size_bytes=4096,
                     source_url="https://huggingface.co/a/b/resolve/"+"1"*40+"/model.gguf")
     import remote_worker_model_registry
-    monkeypatch.setattr(remote_worker_model_registry, "resolve_approved_worker_gguf",
+    monkeypatch.setattr(remote_worker_model_registry, "_approved_gguf_in_snapshot",
                         lambda db, digest: approved if digest == SHA else None)
     code, body = post("model-source", auth)
     assert code == 200 and body["model"] == approved
@@ -204,6 +204,23 @@ def test_model_source_auth_assignment_and_rate_limit(gateway, monkeypatch):
     for _ in range(10):
         assert post("model-source", auth)[0] == 200
     assert post("model-source", auth)[0] == 429
+
+def test_model_source_rechecks_credential_after_gateway_authentication(gateway, monkeypatch):
+    _, token, post = gateway
+    monkeypatch.setenv("ARENA_PHONE_WORKER_API_ENABLED", "1")
+    authenticate = WorkerTokenStore.authenticate
+
+    def revoke_after_authentication(store, worker_id, candidate):
+        authenticated = authenticate(store, worker_id, candidate)
+        if authenticated:
+            store.revoke(worker_id)
+        return authenticated
+
+    monkeypatch.setattr(WorkerTokenStore, "authenticate", revoke_after_authentication)
+    code, body = post("model-source", credentials(token))
+    assert code == 401
+    assert "model" not in body
+
 
 def test_machine_authentication_has_one_route_and_no_browser_session_fallback(gateway, monkeypatch):
     from pathlib import Path
