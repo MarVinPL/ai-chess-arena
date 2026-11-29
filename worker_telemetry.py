@@ -70,15 +70,21 @@ def _text_list(items):
     return [_text(item) for item in items]
 
 
-def resource_sample_is_fresh(sample, now_ms):
-    """Apply the resources stream freshness window to a snapshot view."""
+def resource_sample_window(sample):
+    """Return the inclusive resource freshness window for a snapshot view."""
     if not isinstance(sample, dict) or not isinstance(sample.get('payload'), dict):
-        return False
+        return None
     observed, received = sample.get('observed_at_ms'), sample.get('received_at_ms')
     if type(observed) is not int or type(received) is not int:
-        return False
+        return None
     freshness = 15_000 if sample['payload'].get('active') is True else 60_000
-    return 0 <= now_ms - min(observed, received) <= freshness
+    start = min(observed, received)
+    return start, start + freshness
+
+
+def resource_sample_is_fresh(sample, now_ms):
+    window = resource_sample_window(sample)
+    return window is not None and window[0] <= now_ms <= window[1]
 
 
 def _resource_values(payload):
