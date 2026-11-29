@@ -172,6 +172,34 @@ mod tests {
     }
 
     #[test]
+    fn cleanup_evidence_requires_verified_bytes_and_absent_partial() {
+        use sha2::{Digest, Sha256};
+        let bytes = b"GGUFtest-model";
+        let digest = format!("{:x}", Sha256::digest(bytes));
+        let root = std::env::temp_dir().join(format!("arena-cleanup-proof-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let mut reply = resource_reply();
+        reply["artifact"]["sha256"] = serde_json::json!(digest);
+        reply["artifact"]["size_bytes"] = serde_json::json!(bytes.len());
+        let hold = ResourceReservation::parse(&reply, "worker1", "nonce1", NOW).unwrap().unwrap();
+        let target = root.join(format!("{digest}.gguf"));
+        let partial = root.join(format!("{digest}.gguf.partial"));
+        assert!(PreparationCleanupEvidence::after_joined_success(&hold, &root).is_err());
+        std::fs::write(&target, bytes).unwrap();
+        std::fs::write(&partial, b"partial").unwrap();
+        assert!(PreparationCleanupEvidence::after_joined_success(&hold, &root).is_err());
+        std::fs::remove_file(&partial).unwrap();
+        let proof = PreparationCleanupEvidence::after_joined_success(&hold, &root).unwrap();
+        assert!(proof.matches(&hold));
+        reply["reservation_id"] = serde_json::json!("e".repeat(64));
+        let other = ResourceReservation::parse(&reply, "worker1", "nonce1", NOW).unwrap().unwrap();
+        assert!(!proof.matches(&other));
+        std::fs::write(&target, b"GGUFbad").unwrap();
+        assert!(PreparationCleanupEvidence::after_joined_success(&hold, &root).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn reauthorization_is_bound_and_denial_is_sticky() {
         let reply = resource_reply();
         let initial = ResourceReservation::parse(&reply, "worker1", "nonce1", NOW).unwrap().unwrap();
@@ -390,5 +418,41 @@ impl PreparationReauthorization {
         self.current = next;
         self.revoked = false;
         Ok(())
+    }
+}
+
+/// Local evidence only: never a coordinator receipt or permission to release.
+#[derive(Debug)]
+pub(crate) struct PreparationCleanupEvidence {
+    worker: String,
+    reservation_id: String,
+    sha256: String,
+    artifact: serde_json::Value,
+}
+impl PreparationCleanupEvidence {
+    // Called only after successful joined transport and private cache readback.
+    pub(crate) fn after_joined_success(
+        hold: &ResourceReservation, root: &std::path::Path,
+    ) -> Result<Self, String> {
+        if hold.purpose != "prepare_gguf" { return Err("Wrong resource purpose".into()); }
+        let approved = hold.approved_model()?;
+        crate::android_model_download::verify_partial_absent(root, &approved.sha256)?;
+        let target = crate::android_model_cache::model_path(root, &approved.sha256)?;
+        if !std::fs::symlink_metadata(&target).map(|m| m.file_type().is_file()).unwrap_or(false) {
+            return Err("Published GGUF unavailable".into());
+        }
+        let mut file = std::fs::File::open(target).map_err(|_| "GGUF readback failed")?;
+        if !crate::android_model_cache::verify_model(&mut file, approved.size_bytes, &approved.sha256)
+            .map_err(|_| "GGUF verification failed")? {
+            return Err("GGUF integrity failed".into());
+        }
+        Ok(Self { worker: hold.worker.clone(), reservation_id: hold.id.clone(),
+            sha256: approved.sha256, artifact: hold.artifact.clone() })
+    }
+
+    pub(crate) fn matches(&self, hold: &ResourceReservation) -> bool {
+        hold.purpose == "prepare_gguf" && self.worker == hold.worker
+            && self.reservation_id == hold.id && self.artifact == hold.artifact
+            && hold.artifact["sha256"].as_str() == Some(self.sha256.as_str())
     }
 }

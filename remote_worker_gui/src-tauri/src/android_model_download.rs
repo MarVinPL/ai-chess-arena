@@ -60,6 +60,18 @@ pub(crate) fn reconcile_partial_after_restart(
     }
 }
 
+/// Readback never removes an unknown file or follows a symlink.
+pub(crate) fn verify_partial_absent(root: &Path, digest: &str) -> Result<(), String> {
+    model_path(root, digest)?;
+    if !fs::symlink_metadata(root).map(|m| m.file_type().is_dir()).unwrap_or(false) {
+        return Err("GGUF cleanup root unavailable".into());
+    }
+    match fs::symlink_metadata(root.join(format!("{digest}.gguf.partial"))) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        _ => Err("GGUF partial cleanup unverified".into()),
+    }
+}
+
 fn allowed_redirect(url: &Url) -> bool {
     url.scheme() == "https" && url.port().is_none()
         && url.username().is_empty() && url.password().is_none()
@@ -192,7 +204,9 @@ where
         Ok(target.clone())
     }.await;
     if result.is_err() {
-        let _ = fs::remove_file(&partial);
+        fs::remove_file(&partial)
+            .map_err(|_| "GGUF cleanup failed; reconciliation required")?;
+        verify_partial_absent(root, &approved.sha256)?;
     }
     result
 }

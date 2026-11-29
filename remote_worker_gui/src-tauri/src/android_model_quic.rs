@@ -172,7 +172,6 @@ async fn download_with_controlled_fallback<P, L>(
 ) -> Result<(PathBuf, String), String>
 where P: FnMut(u64, u64), L: FnMut() -> Result<(), String> + Send + 'static {
     validate_model_source(approved)?;
-    let _gate = crate::android_model_runtime_guard::begin_exclusive_update()?;
     check_preparation_lease()?;
     if crate::android_update_recovery::load_pending()?.is_some()
         || crate::android_update_install_journal::load()?.is_some() {
@@ -222,7 +221,7 @@ where P: FnMut(u64, u64), L: FnMut() -> Result<(), String> + Send + 'static {
 /// credential permits until both transport paths have returned.
 pub(crate) async fn download_reserved_preparation<P, E>(
     base: String, worker_id: String, mut evidence: E, progress: P,
-) -> Result<(PathBuf, String), String>
+) -> Result<(PathBuf, String, crate::android_model_lifecycle::PreparationCleanupEvidence), String>
 where
     P: FnMut(u64, u64) + Send + 'static,
     E: FnMut() -> Result<crate::android_model_lifecycle::CoordinatorLeaseEvidence, String>
@@ -236,7 +235,7 @@ where
         .ok_or("Missing preparation reservation")?;
     let local = evidence()?;
     let approved = hold.preparation_gate(system_unix_ms()?, &local)?;
-    let mut authorization = PreparationReauthorization::new(hold);
+    let mut authorization = PreparationReauthorization::new(hold.clone());
     let handle = tokio::runtime::Handle::try_current()
         .map_err(|_| "Missing native async runtime")?;
     let callback_runtime = handle.clone();
@@ -267,7 +266,11 @@ where
     tauri::async_runtime::spawn_blocking(move || {
         let _operation = _operation;
         let _credential = _credential;
-        handle.block_on(download_with_controlled_fallback(&approved, progress, check))
+        let _gate = crate::android_model_runtime_guard::begin_exclusive_update()?;
+        let (path, protocol) = handle.block_on(download_with_controlled_fallback(&approved, progress, check))?;
+        let root = android_gguf_cache_root()?;
+        let proof = crate::android_model_lifecycle::PreparationCleanupEvidence::after_joined_success(&hold, &root)?;
+        Ok((path, protocol, proof))
     }).await.map_err(|_| "Preparation transport task failed".to_owned())?
 }
 

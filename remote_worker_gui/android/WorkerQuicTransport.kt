@@ -316,9 +316,17 @@ object WorkerQuicTransport {
             aborted.set(true)
             // The published target is never deleted on error, only our own
             // incomplete staging file. No recursive cleanup.
-            partial?.let { if (it.exists()) it.delete() }
-            try { engine?.shutdown() } catch (_: Exception) {}
+            // Keep the busy fence latched on uncertain cleanup.
             executor.shutdownNow()
+            while (!executor.awaitTermination(1, TimeUnit.SECONDS)) { }
+            engine?.shutdown()
+            partial?.let {
+                val path = it.toPath()
+                java.nio.file.Files.deleteIfExists(path)
+                check(java.nio.file.Files.notExists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                    "GGUF partial cleanup unverified"
+                }
+            }
             busy.set(false)
         }
     }
