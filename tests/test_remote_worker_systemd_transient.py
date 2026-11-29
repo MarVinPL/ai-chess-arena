@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 from remote_worker_tokens import WorkerTokenStore
-from test_remote_worker_job_binding import setup_game
+from test_remote_worker_job_binding import confirm_network_readiness, setup_game
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -34,6 +34,7 @@ def test_disposable_systemd_gateway_lifecycle(tmp_path):
         pytest.skip('User systemd manager unavailable')
     path, jobs, _, digest = setup_game(tmp_path)
     token = WorkerTokenStore(path).issue('worker_12345678', ttl_seconds=600)
+    confirm_network_readiness(path, 'worker_12345678', token, clock=jobs.clock)
     jobs.assign_bound('worker_12345678', 'job_12345678', tournament_id=1,
                       pairing_id=7, expected_sha256=digest, timeout_seconds=90)
     with jobs._db() as db:

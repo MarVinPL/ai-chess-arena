@@ -27,6 +27,12 @@ class DurableWorkerJobs:
                 CHECK(state IN ('running','idle_confirmed','unknown')),
                 deadline REAL, updated_at REAL NOT NULL)''')
 
+            db.execute('''CREATE TABLE IF NOT EXISTS worker_resource_reservations (
+                worker_id TEXT PRIMARY KEY, reservation_id TEXT NOT NULL UNIQUE,
+                purpose TEXT NOT NULL CHECK(purpose IN ('prepare_gguf','benchmark')),
+                token_digest BLOB NOT NULL, admission_json TEXT NOT NULL,
+                created_at REAL NOT NULL, expires_at REAL NOT NULL)''')
+
             db.execute('''CREATE TABLE IF NOT EXISTS worker_update_holds (
                 worker_id TEXT PRIMARY KEY, hold_token TEXT NOT NULL,
                 created_at REAL NOT NULL, expires_at REAL NOT NULL)''')
@@ -106,7 +112,8 @@ class DurableWorkerJobs:
         if not isinstance(value, str) or not _ID.fullmatch(value):
             raise ValueError('Invalid identifier')
 
-    def _reject_pending_resume(self, db, worker_id):
+    @staticmethod
+    def _reject_pending_resume(db, worker_id):
         # A locally stored resumable job remains owned by the coordinator
         # even after Android completed and the update hold was released.
         # Never start an unrelated assignment or a second installer before
@@ -117,7 +124,8 @@ class DurableWorkerJobs:
         ).fetchone():
             raise ValueError('Worker resume checkpoint pending; assignment blocked')
 
-    def _reject_pending_pause(self, db, worker_id):
+    @staticmethod
+    def _reject_pending_pause(db, worker_id):
         # A requested or ACKed pause is not idle. Block assignment even if
         # another coordinator thread commits the last job concurrently.
         if db.execute(
@@ -127,7 +135,15 @@ class DurableWorkerJobs:
             raise ValueError('Worker pause for update pending; assignment blocked')
 
     @staticmethod
-    def _reject_update_hold(db, worker_id):
+    def _reject_update_hold(db, worker_id, *, resource_owner=False):
+        from remote_worker_assignment import reject_resource_reservation
+        if not resource_owner:
+            reject_resource_reservation(db, worker_id)
+        from remote_worker_assignment import table_exists
+        if table_exists(db, 'worker_model_maintenance_holds') and db.execute(
+            'SELECT 1 FROM worker_model_maintenance_holds WHERE worker_id=?', (worker_id,),
+        ).fetchone():
+            raise ValueError('Worker model maintenance requires reconciliation')
         if DurableWorkerJobs._journal_init_fenced(db, worker_id):
             raise ValueError('Worker journal initialization fenced')
         # HOLD IS DURABLE AND FAIL-CLOSED: even an expired hold continues
@@ -300,21 +316,17 @@ class DurableWorkerJobs:
         return hold_sha256, released_at
 
     def assign(self, worker_id, job_id, *, timeout_seconds):
-        """Called only by coordinator after assignment is durably accepted."""
+        """Reserve a registered worker, or a synthetic identity in the local session harness."""
+        from remote_worker_assignment import check_assignment
+
         self._id(worker_id)
         self._id(job_id)
         if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= 86400:
             raise ValueError('Invalid timeout')
-        now = self.clock()
         with self._db() as db:
-            # Serialize read-check-write across independent coordinator processes.
             db.execute('BEGIN IMMEDIATE')
-            self._reject_update_hold(db, worker_id)
-            self._reject_pending_pause(db, worker_id)
-            self._reject_pending_resume(db, worker_id)
-            row = db.execute('SELECT state FROM worker_job_safety WHERE worker_id=?', (worker_id,)).fetchone()
-            if row and row[0] != 'idle_confirmed':
-                raise ValueError('Worker not confirmed idle')
+            now = self.clock()
+            check_assignment(db, worker_id, now, offline=True)
             db.execute('''INSERT INTO worker_job_safety VALUES (?,?,'running',?,?)
                 ON CONFLICT(worker_id) DO UPDATE SET job_id=excluded.job_id,
                 state='running',deadline=excluded.deadline,updated_at=excluded.updated_at''',
@@ -349,6 +361,9 @@ class DurableWorkerJobs:
         self._id(worker_id)
         with self._db() as db:
             row = db.execute('SELECT state,deadline FROM worker_job_safety WHERE worker_id=?', (worker_id,)).fetchone()
+            from remote_worker_assignment import resource_reserved
+            if resource_reserved(db, worker_id):
+                return 'unknown'
         if not row:
             return 'unknown'
         if row[0] == 'running' and (row[1] is None or row[1] <= self.clock()):
@@ -371,6 +386,8 @@ class DurableWorkerJobs:
                 (worker_id,)
             ).fetchone()
             fenced = self._journal_init_fenced(db, worker_id)
+            from remote_worker_assignment import resource_reserved
+            fenced = fenced or resource_reserved(db, worker_id)
             hold = db.execute(
                 'SELECT 1 FROM worker_update_holds WHERE worker_id=?',
                 (worker_id,)
@@ -475,6 +492,8 @@ class DurableWorkerJobs:
                 'SELECT state,job_id,deadline,updated_at FROM worker_job_safety WHERE worker_id=?',
                 (worker_id,),
             ).fetchone()
+            from remote_worker_assignment import reject_resource_reservation
+            reject_resource_reservation(db, worker_id)
             for table in ('worker_update_holds', 'worker_update_pause_requests',
                           'worker_update_resume', 'worker_inference_assignments',
                           'worker_idle_update_recovery'):
@@ -629,7 +648,8 @@ class DurableWorkerJobs:
             idle = bool(row and row[0] == 'idle_confirmed' and row[1] is None
                         and row[2] is None and row[3] is not None
                         and 0 <= now - row[3] <= 30)
-            clear = idle and all(value is False for value in flags.values())
+            from remote_worker_assignment import resource_reserved
+            clear = idle and not resource_reserved(db, worker_id) and all(value is False for value in flags.values())
             return {
                 'contract_version': 1, 'authenticated': True, 'source': 'coordinator',
                 'worker_id': worker_id, 'nonce': nonce,

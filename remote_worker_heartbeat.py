@@ -7,6 +7,7 @@ import sqlite3
 import time
 
 from remote_worker_tokens import WorkerTokenStore
+from remote_worker_assignment import record_liveness
 
 HEARTBEAT_MAX_AGE_SECONDS = 30
 
@@ -24,20 +25,15 @@ class WorkerHeartbeatStore:
         return sqlite3.connect(self.path, timeout=10)
 
     def record(self, worker_id, token):
-        if not self.tokens.authenticate(worker_id, token):
-            raise ValueError('Invalid worker credentials')
         with self._db() as db:
             db.execute('BEGIN IMMEDIATE')
-            # Authentication is rechecked while holding the write transaction
-            # so a concurrent token revocation cannot be bypassed.
-            import hmac
-            row = db.execute('SELECT token_digest,expires_at,revoked_at FROM worker_tokens WHERE worker_id=?',
-                             (worker_id,)).fetchone()
-            if not row or row[2] is not None or row[1] <= self.clock() or not hmac.compare_digest(row[0], self.tokens._digest(token)):
-                raise ValueError('Credentials revoked')
+            now = self.clock()
+            if not self.tokens.authenticate_in_snapshot(db, worker_id, token, clock=lambda: now):
+                raise ValueError('Invalid worker credentials')
             db.execute('''INSERT INTO worker_heartbeats VALUES (?,?)
                 ON CONFLICT(worker_id) DO UPDATE SET observed_at=excluded.observed_at''',
-                (worker_id, self.clock()))
+                (worker_id, now))
+            record_liveness(db, worker_id, token, 'heartbeat')
 
     def recent(self, worker_id, *, max_age=HEARTBEAT_MAX_AGE_SECONDS):
         WorkerTokenStore._worker(worker_id)

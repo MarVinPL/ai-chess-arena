@@ -1,4 +1,5 @@
 import sqlite3
+import time
 import chess
 import pytest
 import tournament_checkpoint
@@ -16,6 +17,17 @@ def setup_game(tmp_path):
     digest = tournament_checkpoint.save(path, 1, old)['sha256']
     journal = BoundWorkerResults(path, clock=lambda: 100)
     return path, journal, old, digest
+
+
+def confirm_network_readiness(path, worker_id, token, *, clock=time.time):
+    from remote_worker_heartbeat import WorkerHeartbeatStore
+
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "INSERT OR IGNORE INTO worker_job_safety VALUES (?,NULL,'idle_confirmed',NULL,?)",
+            (worker_id, clock()),
+        )
+    WorkerHeartbeatStore(path, clock=clock).record(worker_id, token)
 
 
 def test_bound_result_survives_restart_and_applies_once(tmp_path):

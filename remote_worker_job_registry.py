@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import time
 from remote_worker_jobs import DurableWorkerJobs
+from remote_worker_assignment import check_assignment
 
 
 class WorkerJobRegistry(DurableWorkerJobs):
@@ -32,13 +33,8 @@ class WorkerJobRegistry(DurableWorkerJobs):
         self._id(job_id)
         with self._db() as db:
             db.execute('BEGIN IMMEDIATE')
-            self._reject_update_hold(db, worker_id)
-            self._reject_pending_pause(db, worker_id)
-            self._reject_pending_resume(db, worker_id)
-            row = db.execute('SELECT state FROM worker_job_safety WHERE worker_id=?', (worker_id,)).fetchone()
-            if row and row[0] != 'idle_confirmed':
-                raise ValueError('Worker has unresolved job state')
             now = self.clock()
+            check_assignment(db, worker_id, now, offline=True)
             if deadline <= now:
                 raise ValueError('Expired deadline')
             db.execute("""INSERT INTO worker_job_safety VALUES (?,?,'running',?,?)

@@ -7,12 +7,13 @@ from threading import Thread
 from remote_worker_job_delivery import AuthenticatedJobDelivery
 from remote_worker_http_ingest import create_loopback_server
 from remote_worker_tokens import WorkerTokenStore
-from test_remote_worker_job_binding import setup_game
+from test_remote_worker_job_binding import confirm_network_readiness, setup_game
 
 
 def test_job_pull_is_authenticated_and_does_not_assign(tmp_path):
     path, jobs, _, digest = setup_game(tmp_path)
     token = WorkerTokenStore(path).issue('worker_12345678', ttl_seconds=600)
+    confirm_network_readiness(path, 'worker_12345678', token, clock=jobs.clock)
     delivery = AuthenticatedJobDelivery(path)
     assert delivery.retrieve('worker_12345678', token) is None
     jobs.assign_bound('worker_12345678', 'job_12345678', tournament_id=1,
@@ -38,6 +39,7 @@ def test_job_pull_http_never_exposes_foreign_job(tmp_path):
     path, jobs, _, digest = setup_game(tmp_path)
     tokens = WorkerTokenStore(path)
     token = tokens.issue('worker_12345678', ttl_seconds=600)
+    confirm_network_readiness(path, 'worker_12345678', token, clock=jobs.clock)
     other = tokens.issue('worker_87654321', ttl_seconds=600)
     jobs.assign_bound('worker_12345678', 'job_12345678', tournament_id=1,
                       pairing_id=7, expected_sha256=digest, timeout_seconds=90)

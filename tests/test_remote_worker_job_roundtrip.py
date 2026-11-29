@@ -9,13 +9,14 @@ import pytest
 import tournament_checkpoint
 from remote_worker_http_ingest import create_loopback_server
 from remote_worker_tokens import WorkerTokenStore
-from test_remote_worker_job_binding import setup_game
+from test_remote_worker_job_binding import confirm_network_readiness, setup_game
 
 
 def test_coordinator_worker_roundtrip_and_atomic_checkpoint(tmp_path):
     path, jobs, _, digest = setup_game(tmp_path)
     worker_id, job_id = 'worker_12345678', 'job_12345678'
     token = WorkerTokenStore(path).issue(worker_id, ttl_seconds=600)
+    confirm_network_readiness(path, worker_id, token, clock=jobs.clock)
     jobs.assign_bound(worker_id, job_id, tournament_id=1, pairing_id=7,
                       expected_sha256=digest, timeout_seconds=90)
     with jobs._db() as db:
@@ -80,6 +81,7 @@ def test_two_sequential_remote_http_moves_commit_in_order_and_only_once(tmp_path
         'token': WorkerTokenStore(path).issue(worker_id, ttl_seconds=600),
     }
     journal = BoundWorkerResults(path)
+    confirm_network_readiness(path, worker_id, credentials['token'], clock=journal.clock)
     server = create_loopback_server(path)
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()

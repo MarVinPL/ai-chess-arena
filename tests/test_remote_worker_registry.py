@@ -22,9 +22,9 @@ def test_registry_works_before_optional_worker_tables_exist(tmp_path):
         'assignment': None, 'capability': None, 'telemetry_ref': None, 'version_ref': None,
     }
     with closing(sqlite3.connect(path)) as db:
-        assert db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall() == [
-            ('worker_tokens',)
-        ]
+        assert set(db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()) == {
+            ('worker_tokens',), ('worker_assignment_liveness',),
+        }
 
 
 def test_registry_reports_current_snapshot_without_credentials_or_expired_job(tmp_path):

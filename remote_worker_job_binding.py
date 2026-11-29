@@ -3,6 +3,7 @@ import hashlib
 import json
 import sqlite3
 
+from remote_worker_assignment import check_assignment, reject_resource_reservation
 from remote_worker_result_journal import WorkerResultJournal
 from elimination_chess import checkpoint_board
 
@@ -14,6 +15,8 @@ class BoundWorkerResults(WorkerResultJournal):
         else:
             super().__init__(path, clock=clock)
         with self._db() as db:
+            db.execute('''CREATE TABLE IF NOT EXISTS remote_job_network_admissions (
+                job_id TEXT PRIMARY KEY)''')
             db.execute('''CREATE TABLE IF NOT EXISTS remote_job_binding (
                 job_id TEXT PRIMARY KEY, worker_id TEXT NOT NULL,
                 tournament_id INTEGER NOT NULL, pairing_id INTEGER NOT NULL,
@@ -45,8 +48,13 @@ class BoundWorkerResults(WorkerResultJournal):
                 raise ValueError('Invalid inference token budget')
         with self._db() as db:
             db.execute('BEGIN IMMEDIATE')
-            if self._journal_init_fenced(db, worker_id):
-                raise ValueError('Worker journal initialization fenced')
+            now = self.clock()
+            if type(heartbeat_max_age) not in (int, float) or not 0 < heartbeat_max_age <= 300:
+                raise ValueError('Invalid heartbeat age')
+            network_admitted = check_assignment(
+                db, worker_id, now, offline=not (require_fresh_heartbeat or inference_requested),
+                heartbeat_max_age=heartbeat_max_age,
+            )
             row = db.execute('SELECT payload_json,sha256 FROM tournament_checkpoints WHERE tournament_id=?', (tournament_id,)).fetchone()
             if not row or row[1] != expected_sha256 or hashlib.sha256(row[0].encode()).hexdigest() != row[1]:
                 raise ValueError('Checkpoint mismatch')
@@ -57,12 +65,6 @@ class BoundWorkerResults(WorkerResultJournal):
             board = checkpoint_board(checkpoint)
             if db.execute('SELECT 1 FROM remote_job_binding WHERE job_id=?', (job_id,)).fetchone():
                 raise ValueError('Duplicate job')
-            # Staging a result marks the worker idle, but the chess move is
-            # not committed yet. Do not assign another position until the
-            # previous result has been atomically applied to its checkpoint.
-            if db.execute('''SELECT 1 FROM worker_result_journal
-                WHERE worker_id=? AND state='pending_application' LIMIT 1''', (worker_id,)).fetchone():
-                raise ValueError('Worker has unapplied result')
             # A staged result still owns its source position until applied.
             # Never dispatch a competing job to another worker for that FEN.
             conflict = db.execute('''SELECT 1 FROM remote_job_binding b
@@ -75,33 +77,13 @@ class BoundWorkerResults(WorkerResultJournal):
                 LIMIT 1''', (tournament_id, pairing_id, expected_sha256)).fetchone()
             if conflict:
                 raise ValueError('Position already has an outstanding remote job')
-            state = db.execute('SELECT state FROM worker_job_safety WHERE worker_id=?', (worker_id,)).fetchone()
-            if state and state[0] != 'idle_confirmed':
-                raise ValueError('Worker not confirmed idle')
-            now = self.clock()
-            if require_fresh_heartbeat:
-                if type(heartbeat_max_age) not in (int, float) or not 0 < heartbeat_max_age <= 300:
-                    raise ValueError('Invalid heartbeat age')
-                if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='worker_heartbeats'").fetchone():
-                    raise ValueError('Worker heartbeat registry not initialized')
-                presence = db.execute('SELECT observed_at FROM worker_heartbeats WHERE worker_id=?',
-                                      (worker_id,)).fetchone()
-                credential = db.execute('SELECT expires_at,revoked_at FROM worker_tokens WHERE worker_id=?',
-                                        (worker_id,)).fetchone()
-                if (not presence or not 0 <= now - presence[0] <= heartbeat_max_age
-                        or not credential or credential[1] is not None or credential[0] <= now):
-                    raise ValueError('Worker heartbeat or credential not current')
-                # Strict idle shape: an unknown/unfinished job cannot be
-                # reclassified by a fresh heartbeat alone.
-                idle = db.execute('SELECT state,job_id,deadline FROM worker_job_safety WHERE worker_id=?',
-                                  (worker_id,)).fetchone()
-                if idle != ('idle_confirmed', None, None):
-                    raise ValueError('Worker not durably idle')
             db.execute('''INSERT INTO worker_job_safety VALUES (?,?,'running',?,?)
                 ON CONFLICT(worker_id) DO UPDATE SET job_id=excluded.job_id,state='running',
                 deadline=excluded.deadline,updated_at=excluded.updated_at''', (worker_id, job_id, now + timeout_seconds, now))
             db.execute('INSERT INTO remote_job_binding VALUES (?,?,?,?,?,?)',
                        (job_id, worker_id, tournament_id, pairing_id, expected_sha256, checkpoint['fen']))
+            if network_admitted:
+                db.execute('INSERT INTO remote_job_network_admissions VALUES (?)', (job_id,))
             if inference_requested:
                 from remote_worker_protocol import validate_job
                 payload = {'version': 1, 'job_id': job_id, 'fen': checkpoint['fen'],
@@ -124,6 +106,7 @@ class BoundWorkerResults(WorkerResultJournal):
             raise ValueError('Independent operator and worker confirmation required')
         with self._db() as db:
             db.execute('BEGIN IMMEDIATE')
+            reject_resource_reservation(db, worker_id)
             if self._journal_init_fenced(db, worker_id):
                 raise ValueError('Worker journal initialization fenced')
             row = db.execute('SELECT state,job_id FROM worker_job_safety WHERE worker_id=?', (worker_id,)).fetchone()

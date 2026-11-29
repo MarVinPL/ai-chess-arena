@@ -28,6 +28,9 @@ class WorkerTokenStore:
             db.execute('''CREATE TABLE IF NOT EXISTS worker_tokens (
                 worker_id TEXT PRIMARY KEY, token_digest BLOB NOT NULL,
                 expires_at INTEGER NOT NULL, revoked_at INTEGER)''')
+            db.execute('''CREATE TABLE IF NOT EXISTS worker_assignment_liveness (
+                worker_id TEXT NOT NULL, channel TEXT NOT NULL CHECK(channel IN ('ready','heartbeat')),
+                token_digest BLOB NOT NULL, PRIMARY KEY(worker_id,channel))''')
 
     def _connect(self):
         db = sqlite3.connect(self.path, timeout=10)

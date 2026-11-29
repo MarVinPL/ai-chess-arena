@@ -1,12 +1,13 @@
 import pytest
 from remote_worker_authenticated_ingest import AuthenticatedResultIngest
-from test_remote_worker_job_binding import setup_game
+from test_remote_worker_job_binding import confirm_network_readiness, setup_game
 
 
 def test_authenticated_intake_validates_lease_and_legal_move(tmp_path):
     path, journal, old, digest = setup_game(tmp_path)
     ingest = AuthenticatedResultIngest(path, clock=lambda: 100)
     token = ingest.tokens.issue('worker_12345678', ttl_seconds=600)
+    confirm_network_readiness(path, 'worker_12345678', token, clock=journal.clock)
     job = 'job_12345678'
     journal.assign_bound('worker_12345678', job, tournament_id=1, pairing_id=7,
                          expected_sha256=digest, timeout_seconds=90)
@@ -27,6 +28,7 @@ def test_revoked_token_cannot_stage_result(tmp_path):
     path, journal, old, digest = setup_game(tmp_path)
     ingest = AuthenticatedResultIngest(path, clock=lambda: 100)
     token = ingest.tokens.issue('worker_12345678', ttl_seconds=600)
+    confirm_network_readiness(path, 'worker_12345678', token, clock=journal.clock)
     journal.assign_bound('worker_12345678', 'job_12345678', tournament_id=1,
                          pairing_id=7, expected_sha256=digest, timeout_seconds=90)
     ingest.tokens.revoke('worker_12345678')
