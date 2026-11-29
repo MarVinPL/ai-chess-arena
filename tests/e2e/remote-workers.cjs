@@ -15,9 +15,14 @@ const now = 1795920000;
 const workers = [
   {worker_id: 'android_' + 'a'.repeat(88), presence: 'online', credential_status: 'active',
     heartbeat_at: now - 5, durable_state: 'running', assignment: {job_id: 'job_12345678'},
-    capability: {reported_model_sha256: '12345678'.repeat(8), fresh: true}},
-  {worker_id: 'worker_stale', presence: 'stale', credential_status: 'revoked'},
-  {worker_id: 'worker_offline', presence: 'offline', credential_status: 'expired'},
+    capability: {reported_model_sha256: '12345678'.repeat(8), fresh: true},
+    telemetry_ref: {enabled: true, profile: {payload: {declared: {manufacturer: 'Arenaphone', model: 'test'}}},
+      resources: {fresh: true, observed_at_ms: (now - 2) * 1000, received_at_ms: now * 1000,
+        payload: {battery_percent: 0, charging: false, system_cpu_busy_percent: null}}}},
+    {worker_id: 'worker_stale', presence: 'stale', credential_status: 'revoked',
+    telemetry_ref: {enabled: true, resources: {fresh: false, payload: {battery_percent: 12}}}},
+    {worker_id: 'worker_offline', presence: 'offline', credential_status: 'expired',
+    telemetry_ref: {enabled: false}},
   {worker_id: 'worker_without_tasks', presence: 'unknown', credential_status: 'active'},
 ];
 
@@ -65,7 +70,7 @@ async function run() {
         assert(await page.getByText('0.1.3', {exact: true}).isVisible());
         assert(await page.getByText('0.1.2 (nieświeży raport)', {exact: true}).isVisible());
         assert(await page.getByText('1003', {exact: true}).isVisible());
-        for (const label of ['Online', 'Sygnał nieświeży', 'Offline', 'Brak sygnału', 'Cofnięte', 'job_12345678']) {
+        for (const label of ['Online', 'Sygnał nieświeży', 'Offline', 'Brak sygnału', 'Cofnięte', 'job_12345678', 'Bieżąca próbka', 'Ostatnia próbka jest nieświeża', 'Brak aktywnej zgody', '0%', 'Arenaphone test']) {
           assert(await page.getByText(label, {exact: true}).isVisible());
         }
         const refresh = page.getByRole('button', {name: 'Odśwież'});

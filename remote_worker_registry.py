@@ -6,6 +6,7 @@ import sqlite3
 import time
 
 from remote_worker_heartbeat import HEARTBEAT_MAX_AGE_SECONDS
+from worker_telemetry import WorkerTelemetryStore
 
 # This display threshold does not participate in scheduling or authorization.
 OFFLINE_AFTER_SECONDS = 300
@@ -25,10 +26,13 @@ def _presence(observed_at, now):
 def registry_snapshot(path, *, clock=time.time):
     uri = Path(path).resolve().as_uri() + '?mode=ro'
     with closing(sqlite3.connect(uri, uri=True, timeout=5)) as db:
+        db.row_factory = sqlite3.Row
         db.execute('BEGIN')
         tables = {name for name, in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         now = clock()
         workers = []
+        telemetry_tables = {'worker_telemetry_preferences', 'worker_telemetry_profiles', 'worker_telemetry_samples'}
+        telemetry = WorkerTelemetryStore(path, clock=lambda: now) if telemetry_tables <= tables else None
         if 'worker_tokens' not in tables:
             return {'observed_at': now, 'workers': workers}
 
@@ -70,7 +74,7 @@ def registry_snapshot(path, *, clock=time.time):
                 'durable_state': 'unknown' if state == 'running' and not active_job else state,
                 'assignment': {'job_id': job_id} if active_job else None,
                 'capability': capability,
-                'telemetry_ref': None,
+                'telemetry_ref': telemetry.snapshot_in_transaction(db, worker_id) if telemetry else None,
                 'version_ref': None,
             })
     return {'observed_at': now, 'workers': workers}
