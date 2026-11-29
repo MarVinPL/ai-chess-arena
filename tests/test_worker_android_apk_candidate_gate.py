@@ -346,7 +346,8 @@ def test_hold_reconciliation_is_read_only_and_never_exposes_secret_to_ui():
     assert "'active' if self.clock() < row[1] else 'expired'" in jobs
     assert "secrets.compare_digest(row[0], token)" in jobs
     assert "update-hold-status" in server
-    assert "registry.inspect_update_hold(worker_id, hold_token)" in server
+    assert "registry.inspect_update_hold(" in server
+    assert "worker_id, hold_token, machine_token=token" in server
     assert "'install_allowed': False" in server
     assert 'pub(crate) async fn inspect_pending_update(' in coordinator
     assert 'coordinator_endpoint(&pending.server, "update-hold-status")?' in coordinator

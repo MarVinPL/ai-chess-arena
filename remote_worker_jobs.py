@@ -145,7 +145,15 @@ class DurableWorkerJobs:
         ).fetchone():
             raise ValueError('Update reservation capability was already released')
 
-    def reserve_update(self, worker_id, *, ttl_seconds=300, hold_token=None):
+    def _authenticate_update_worker(self, db, worker_id, machine_token):
+        # Trusted coordinator callers have no machine credential. HTTP callers
+        # must use the same snapshot for the credential and reservation state.
+        if machine_token is not None and not WorkerTokenStore.authenticate_in_snapshot(
+            db, worker_id, machine_token, clock=self.clock,
+        ):
+            raise PermissionError('Worker authentication failed during update operation')
+
+    def reserve_update(self, worker_id, *, ttl_seconds=300, hold_token=None, machine_token=None):
         """Atomically reserve a recently confirmed idle worker for update.
 
         Only a coordinator-controlled call may invoke this method. The token
@@ -155,7 +163,6 @@ class DurableWorkerJobs:
         self._id(worker_id)
         if type(ttl_seconds) is not int or not 30 <= ttl_seconds <= 900:
             raise ValueError('Invalid update hold TTL')
-        now = self.clock()
         # Android journals its CSPRNG-generated hold token securely BEFORE
         # calling the coordinator, so a lost response cannot orphan the hold.
         # Legacy trusted callers may still let the server generate the token.
@@ -168,6 +175,8 @@ class DurableWorkerJobs:
             token = hold_token
         with self._db() as db:
             db.execute('BEGIN IMMEDIATE')
+            self._authenticate_update_worker(db, worker_id, machine_token)
+            now = self.clock()
             self._reject_update_hold(db, worker_id)
             self._reject_released_update_hold(db, worker_id, token)
             self._reject_pending_pause(db, worker_id)
@@ -199,7 +208,7 @@ class DurableWorkerJobs:
         return bool(row and secrets.compare_digest(row[0], token)
                     and self.clock() < row[1])
 
-    def inspect_update_hold(self, worker_id, token):
+    def inspect_update_hold(self, worker_id, token, *, machine_token=None):
         """Read-only recovery evidence for the original, journaled token.
 
         'absent' does NOT prove that Android PackageInstaller has finished.
@@ -210,15 +219,17 @@ class DurableWorkerJobs:
         if not isinstance(token, str) or not re.fullmatch(r'[0-9a-f]{64}', token):
             raise ValueError('Invalid update reservation capability')
         with self._db() as db:
+            db.execute('BEGIN')
+            self._authenticate_update_worker(db, worker_id, machine_token)
             row = db.execute(
                 'SELECT hold_token,expires_at FROM worker_update_holds WHERE worker_id=?',
                 (worker_id,)
             ).fetchone()
-        if row is None:
-            return 'absent'
-        if not secrets.compare_digest(row[0], token):
-            raise ValueError('Update reservation mismatch')
-        return 'active' if self.clock() < row[1] else 'expired'
+            if row is None:
+                return 'absent'
+            if not secrets.compare_digest(row[0], token):
+                raise ValueError('Update reservation mismatch')
+            return 'active' if self.clock() < row[1] else 'expired'
 
     def release_update_hold(self, worker_id, token, *, machine_token=None):
         """Explicit coordinator release. Only the exact token clears a hold.
@@ -233,13 +244,10 @@ class DurableWorkerJobs:
         with self._db() as db:
             db.execute('PRAGMA synchronous=FULL')
             db.execute('BEGIN IMMEDIATE')
+            self._authenticate_update_worker(db, worker_id, machine_token)
             row = db.execute('''SELECT hold_token FROM worker_update_holds
                                 WHERE worker_id=?''', (worker_id,)).fetchone()
             if machine_token is not None:
-                if not WorkerTokenStore.authenticate_in_snapshot(
-                    db, worker_id, machine_token, clock=self.clock,
-                ):
-                    raise PermissionError('Worker authentication failed during release')
                 existing = db.execute(
                     'SELECT released_at_unix_ms FROM worker_update_release_receipts '
                     'WHERE worker_id=? AND hold_sha256=?', (worker_id, hold_sha256),

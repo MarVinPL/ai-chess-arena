@@ -705,7 +705,9 @@ The authenticated release transaction stores the SHA-256 of the hold token
 and its original release time alongside the hold deletion. A retry for that
 Worker and hold returns the same receipt with the current request nonce. It
 does not release a newer hold or recreate idle recovery. Revoked or expired
-credentials cannot retrieve the receipt. The response never includes the
+credentials cannot retrieve the receipt. Reserve checks the credential after
+acquiring its SQLite write transaction. Hold status checks the credential
+and reservation together in one read snapshot. The release response never includes the
 reservation secret.
 
 After confirming the PackageInstaller outcome and authenticating the release

@@ -2245,7 +2245,8 @@ class Handler(BaseHTTPRequestHandler):
                     if not isinstance(proposed_token, str) or not re.fullmatch(r'[0-9a-f]{64}', proposed_token):
                         raise ValueError('Missing or malformed pre-journaled hold token')
                     hold_token = registry.reserve_update(
-                        worker_id, hold_token=proposed_token)
+                        worker_id, hold_token=proposed_token, machine_token=token,
+                    )
                     self.send_json({
                         'state': 'reserved', 'authenticated': True,
                         'source': 'coordinator', 'worker_id': worker_id,
@@ -2255,7 +2256,9 @@ class Handler(BaseHTTPRequestHandler):
                     })
                 elif path == '/api/remote-workers/update-hold-status':
                     hold_token = payload.get('hold_token')
-                    reservation_state = registry.inspect_update_hold(worker_id, hold_token)
+                    reservation_state = registry.inspect_update_hold(
+                        worker_id, hold_token, machine_token=token,
+                    )
                     self.send_json({
                         'state': reservation_state, 'authenticated': True,
                         'source': 'coordinator', 'worker_id': worker_id,
