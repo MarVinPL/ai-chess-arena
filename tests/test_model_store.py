@@ -1,7 +1,7 @@
-import hashlib, tempfile, unittest, io
+import hashlib, tempfile, unittest, io, json
 from pathlib import Path
 from unittest.mock import patch
-import league, model_store
+import league, model_store, server
 
 class ModelStoreTests(unittest.TestCase):
     def setUp(self):
@@ -59,6 +59,102 @@ class ModelStoreTests(unittest.TestCase):
             with self.assertRaises(ValueError): model_store.download_version(1,'https://example.test/model.gguf','bad.gguf','0'*64,len(payload),True)
         self.assertFalse((model_store.MANAGED_DIR/'bad.gguf.part').exists())
         self.assertFalse((model_store.MANAGED_DIR/'bad.gguf').exists())
+    def _pinned_download(self):
+        payload = b'GGUF-pinned-payload'
+        digest = hashlib.sha256(payload).hexdigest()
+        repo, revision, source_path = 'owner/model', 'a' * 40, 'files/model.gguf'
+        source = f'https://huggingface.co/{repo}'
+        url = f'{source}/resolve/{revision}/{source_path}'
+        snapshot = json.dumps({
+            'model_id': 1, 'repo_id': repo, 'revision': revision,
+            'status': 'eligible', 'admission_scope': ['PURE_AI'], 'license': 'MIT',
+            'artifact_pin': {'version_id': 1, 'source_path': source_path,
+                             'sha256': digest, 'size_bytes': len(payload)},
+        })
+        metadata = json.dumps({'repo_id': repo, 'revision': revision,
+                               'source_path': source_path, 'download_url': url})
+        with league.connect() as c:
+            c.execute("UPDATE model_versions SET source=?,sha256=?,size_bytes=?,metadata_json=? WHERE id=1",
+                      (source, digest, len(payload), metadata))
+            c.execute("""INSERT INTO model_admission_decisions
+                (model_id,status,actor,decided_at,repo_id,revision,snapshot_json)
+                VALUES(1,'admitted','arena','now',?,?,?)""", (repo, revision, snapshot))
+            c.execute("""INSERT INTO model_admission_history
+                (model_id,event,actor,occurred_at,repo_id,revision,snapshot_json)
+                VALUES(1,'admitted','arena','now',?,?,?)""", (repo, revision, snapshot))
+        class Response(io.BytesIO):
+            def geturl(self):
+                return url
+        return payload, digest, url, Response
+
+    def test_pinned_size_mismatch_refuses_transfer(self):
+        payload, digest, url, _ = self._pinned_download()
+        with patch.object(model_store.urllib.request, 'urlopen') as request:
+            with self.assertRaisesRegex(ValueError, 'zatwierdzonemu artefaktowi'):
+                model_store.download_version(1, url, 'cache.gguf', digest, len(payload) + 1, True)
+        request.assert_not_called()
+
+    def test_pinned_download_updates_local_copy_only(self):
+        payload, digest, url, response = self._pinned_download()
+        with patch.object(model_store.urllib.request, 'urlopen', return_value=response(payload)):
+            result = model_store.download_version(1, url, 'cache.gguf', digest, len(payload), True)
+        self.assertEqual(result['size_bytes'], len(payload))
+        self.assertEqual((model_store.MANAGED_DIR / 'cache.gguf').read_bytes(), payload)
+        with league.connect() as c:
+            row = c.execute("SELECT filename,sha256,size_bytes,metadata_json FROM model_versions").fetchone()
+            self.assertEqual(tuple(row)[:3], ('cache.gguf', digest, len(payload)))
+            self.assertEqual(json.loads(row['metadata_json'])['source_path'], 'files/model.gguf')
+
+    def test_pinned_download_rejects_actual_size_mismatch(self):
+        payload, digest, url, response = self._pinned_download()
+        for body in (payload[:-1], payload + b'x'):
+            with self.subTest(size=len(body)):
+                with patch.object(model_store.urllib.request, 'urlopen', return_value=response(body)):
+                    with self.assertRaisesRegex(ValueError, 'rozmiar|Rozmiar'):
+                        model_store.download_version(1, url, 'cache.gguf', digest, len(payload), True)
+                self.assertEqual(list(model_store.MANAGED_DIR.iterdir()), [])
+
+    def test_revocation_while_downloading_blocks_publish(self):
+        payload, digest, url, response = self._pinned_download()
+
+        def revoke(received, total):
+            if received == total:
+                with league.connect() as c:
+                    c.execute("UPDATE model_admission_decisions SET status='revoked' WHERE model_id=1")
+
+        with patch.object(model_store.urllib.request, 'urlopen', return_value=response(payload)):
+            with self.assertRaises(ValueError):
+                model_store.download_version(1, url, 'cache.gguf', digest, len(payload), True,
+                                             on_progress=revoke)
+        self.assertEqual(list(model_store.MANAGED_DIR.iterdir()), [])
+        with league.connect() as c:
+            self.assertEqual(c.execute('SELECT managed_copy FROM model_versions').fetchone()[0], 0)
+
+    def test_revocation_prevents_reuse_of_verified_managed_gguf(self):
+        payload, digest, url, response = self._pinned_download()
+        with patch.object(model_store.urllib.request, 'urlopen', return_value=response(payload)):
+            model_store.download_version(1, url, 'cache.gguf', digest, len(payload), True)
+        self.assertEqual(server._ensure_version_file(1), str(model_store.MANAGED_DIR / 'cache.gguf'))
+
+        def revoke(stage, _message, **_details):
+            if stage == 'model_verifying':
+                with league.connect() as c:
+                    c.execute("UPDATE model_admission_decisions SET status='revoked' WHERE model_id=1")
+
+        with self.assertRaises(ValueError):
+            server._ensure_version_file(1, on_status=revoke)
+        self.assertTrue((model_store.MANAGED_DIR / 'cache.gguf').is_file())
+
+    def test_decision_cannot_drop_an_existing_exact_pin(self):
+        payload, digest, url, _ = self._pinned_download()
+        with league.connect() as c:
+            c.execute("""UPDATE model_admission_decisions
+                SET snapshot_json=json_remove(snapshot_json, '$.artifact_pin') WHERE model_id=1""")
+        with patch.object(model_store.urllib.request, 'urlopen') as request:
+            with self.assertRaisesRegex(ValueError, 'Brak aktualnego dokładnego przypięcia'):
+                model_store.download_version(1, url, 'cache.gguf', digest, len(payload), True)
+        request.assert_not_called()
+
     def test_model_lifecycle_lock_is_reentrant(self):
         with model_store.MODEL_LIFECYCLE_LOCK:
             self.assertTrue(model_store.MODEL_LIFECYCLE_LOCK.acquire(blocking=False))
