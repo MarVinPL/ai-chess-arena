@@ -7,10 +7,13 @@
   const presence = {online: 'Online', stale: 'Sygnał nieświeży', offline: 'Offline', unknown: 'Brak sygnału'};
   const credentials = {active: 'Aktywne', expired: 'Wygasłe', revoked: 'Cofnięte'};
   const safety = {running: 'Zadanie w toku', idle_confirmed: 'Potwierdzona bezczynność'};
+  const channels = {latest: 'Latest', 'pre-release': 'Pre-release'};
+  const evidence = {declared: 'Deklaracja aplikacji', package_manager: 'Odczyt Package Managera'};
+  const readOptions = {credentials: 'same-origin', cache: 'no-store'};
   const dateFormat = new Intl.DateTimeFormat('pl-PL', {dateStyle: 'short', timeStyle: 'medium'});
   const formatTime = value => Number.isFinite(value) ? dateFormat.format(value * 1000) : 'Brak danych';
 
-  function workerCard(worker) {
+  function workerCard(worker, version) {
     const card = document.createElement('li');
     const heading = document.createElement('h3');
     heading.textContent = worker.worker_id;
@@ -25,7 +28,11 @@
       ['Zgłoszony alias modelu', capability
         ? capability.reported_model_sha256 + (capability.fresh ? '' : ' (nieświeży)')
         : 'Brak danych'],
-      ['Wersja i aktualizacja', 'Brak danych'],
+      ['Wersja aplikacji', version ? version.app_version + (version.stale ? ' (nieświeży raport)' : '') : 'Brak danych'],
+      ['Kod wersji APK', version?.installed_version_code ?? 'Brak danych'],
+      ['Wybrany kanał', channels[version?.selected_channel] ?? 'Brak danych'],
+      ['Źródło obserwacji', evidence[version?.evidence_kind] ?? 'Brak danych'],
+      ['Raport odebrano', formatTime(version?.received_at)],
       ['Zasoby i telemetria', 'Brak danych'],
     ];
     for (const [label, value] of fields) {
@@ -41,6 +48,13 @@
     return card;
   }
 
+  async function fetchVersions() {
+    const response = await fetch('/api/remote-workers/versions', readOptions);
+    if (!response.ok) throw new Error(String(response.status));
+    const data = await response.json();
+    return new Map(data.versions.map(version => [version.worker_id, version]));
+  }
+
   let loading = false;
   async function loadRegistry() {
     if (loading) return;
@@ -48,15 +62,14 @@
     refresh.setAttribute('aria-disabled', 'true');
     status.textContent = 'Odczytuję rejestr…';
     try {
-      const response = await fetch('/api/remote-workers/registry', {
-        credentials: 'same-origin',
-        cache: 'no-store',
-      });
+      const response = await fetch('/api/remote-workers/registry', readOptions);
       if (!response.ok) throw new Error(String(response.status));
       const data = await response.json();
-      registry.replaceChildren(...data.workers.map(workerCard));
+      const versions = data.workers.length ? await fetchVersions().catch(() => null) : new Map();
+      registry.replaceChildren(...data.workers.map(worker => workerCard(worker, versions?.get(worker.worker_id))));
       status.textContent = data.workers.length
         ? `Urządzenia: ${data.workers.length}. Stan na ${formatTime(data.observed_at)}.`
+          + (versions === null ? ' Odczyt raportów wersji jest niedostępny.' : '')
         : 'Brak zarejestrowanych urządzeń.';
     } catch (error) {
       registry.replaceChildren();
