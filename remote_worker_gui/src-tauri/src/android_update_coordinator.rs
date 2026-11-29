@@ -241,7 +241,7 @@ async fn stop_request_at(
     parse_stop_reply(route, base, worker, nonce, report, &body)
 }
 
-#[cfg(any(target_os = "android", all(test, unix)))]
+#[cfg(target_os = "android")]
 async fn stop_request(
     route: StopRoute, base: &str, worker: &str, token: &str,
     report: &crate::android_native_stop_outbox::StopReport,
@@ -253,7 +253,7 @@ async fn stop_request(
     stop_request_at(endpoint, client, route, base, worker, token, &nonce, report).await
 }
 
-#[cfg(any(target_os = "android", all(test, unix)))]
+#[cfg(target_os = "android")]
 pub(crate) async fn recover_native_stop(
     base: &str, worker: &str, token: &str, report: &crate::android_native_stop_outbox::StopReport,
 ) -> Result<StopRecoveryOutcome, StopTransportError> {
@@ -300,7 +300,7 @@ where
     unreachable!("bounded retry loop")
 }
 
-#[cfg(any(target_os = "android", all(test, unix)))]
+#[cfg(target_os = "android")]
 pub(crate) async fn receive_stop_with_retry(
     base: &str, worker: &str, token: &str, report: &crate::android_native_stop_outbox::StopReport,
 ) -> Result<crate::android_native_stop_outbox::VerifiedStopReceipt, StopTransportError> {
@@ -311,7 +311,7 @@ pub(crate) async fn receive_stop_with_retry(
 }
 
 // Read-only callers remain blocked while a STOP report is pending.
-#[cfg(any(target_os = "android", all(test, unix)))]
+#[cfg(target_os = "android")]
 pub(crate) async fn validate_pending_stop(
     base: &str, worker: &str, token: &str, report: &crate::android_native_stop_outbox::StopReport,
 ) -> Result<(), String> {
@@ -802,7 +802,7 @@ pub(crate) async fn submit_bound_inference_move(
     if !(4..=5).contains(&uci.len())
         || !uci.is_ascii()
         || !uci.bytes().all(|b|
-            matches!(b, b'a'..=b'h' | b'1'..=b'8' | b'q' | b'r' | b'b' | b'n')) {
+            matches!(b, b'a'..=b'h' | b'1'..=b'8' | b'q' | b'r' | b'n')) {
         return Err("Nieprawidłowa składnia UCI".into());
     }
     let endpoint = coordinator_endpoint(base, "job-result")?;
@@ -1720,6 +1720,7 @@ mod stop_transport_tests {
 }
 
 // Native-only transport; the credential is never supplied by the WebView.
+#[cfg(target_os = "android")]
 pub(crate) async fn fetch_resource_reservation(
     base: &str, worker_id: &str,
     expected: Option<&crate::android_model_lifecycle::ResourceReservation>,

@@ -3,14 +3,22 @@
 //! transport, checkpoint ACK or permission to install an update is granted here.
 #![cfg(unix)]
 
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::fs::{self, File};
+#[cfg(all(test, not(target_os = "android")))]
+use std::fs::OpenOptions;
+use std::io;
+#[cfg(all(test, not(target_os = "android")))]
+use std::io::{Read, Write};
+use std::os::unix::fs::PermissionsExt;
+#[cfg(all(test, not(target_os = "android")))]
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+#[cfg(all(test, not(target_os = "android")))]
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const LIMIT: usize = 512;
 const PENDING: &str = "pending.v1";
+#[cfg(all(test, not(target_os = "android")))]
 static SERIAL: AtomicU64 = AtomicU64::new(0);
 
 // Deliberately no Debug or Serialize: lease_token is a bearer secret.

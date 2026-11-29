@@ -7,10 +7,14 @@
 //! check, NOT cryptographic verification of actual GGUF bytes. Production
 //! acceptance still needs an app-owned verified model/runtime.
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(target_os = "android")]
 use std::time::Duration;
 
-use serde_json::{json, Value};
+use serde_json::Value;
+#[cfg(target_os = "android")]
+use serde_json::json;
 
+#[cfg(target_os = "android")]
 const LOCAL_SERVER: &str = "http://127.0.0.1:8088";
 static GENERATION_ACTIVE: AtomicBool = AtomicBool::new(false);
 static NATIVE_CLEANUP_UNCERTAIN: AtomicBool = AtomicBool::new(false);
@@ -93,11 +97,13 @@ fn model_alias_matches(models: &Value, expected: &str) -> bool {
 
 /// Advertise local readiness only if one llama.cpp model has a strict SHA
 /// alias. The alias is not a cryptographic hash attestation of GGUF bytes.
+#[cfg(target_os = "android")]
 pub(crate) async fn probe_local_model_alias() -> Result<String, String> {
     inspect_model_alias().await.map_err(|(message, _)| message.to_owned())
 }
 
 // The diagnostic and readiness probe share a bounded, loopback-only reader.
+#[cfg(target_os = "android")]
 async fn inspect_model_alias() -> Result<String, (&'static str, &'static str)> {
     let client = reqwest::Client::builder()
         .no_proxy()
@@ -175,6 +181,7 @@ pub(crate) fn parse_exact_uci_answer(content: &str) -> Result<String, String> {
     Ok(answer.to_owned())
 }
 
+#[cfg(target_os = "android")]
 pub(crate) async fn infer_local_uci(job: &Value) -> Result<String, String> {
     let validated: crate::PendingWorkerJob = serde_json::from_value(job.clone())
         .map_err(|_| "Nieprawidłowa struktura zadania")?;
