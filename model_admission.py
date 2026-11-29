@@ -102,11 +102,16 @@ def list_decisions(connection: sqlite3.Connection, *, allowlist=None, manifest=N
         item['history'] = history.get(item['model_id'], [])
         item['can_admit'] = (item['eligible'] or item.get('can_restore', False)) and not (
             decision_matches_version and decision and decision['status'] == 'admitted')
+        if allowlist is None and decision and decision['status'] == 'revoked':
+            proposal = _restore_proposal(connection, item['model_id'])
+            item['can_admit'] = proposal is not None
+            if proposal is not None:
+                item['restore_proposal'] = proposal
         item['can_revoke'] = bool(decision_matches_version and decision and decision['status'] == 'admitted')
     return candidates
 
 
-def apply_decision(connection: sqlite3.Connection, *, model_id: int, action: str,
+def _fixture_apply_decision(connection: sqlite3.Connection, *, model_id: int, action: str,
                    confirm: bool, reason: str = '', actor: str = ACTOR,
                    allowlist=None, manifest=None):
     if confirm is not True:
@@ -156,3 +161,99 @@ def apply_decision(connection: sqlite3.Connection, *, model_id: int, action: str
         (model_id, event, actor, now, reason.strip(), candidate['repo_id'], candidate['revision'], snapshot))
     return {'model_id': model_id, 'status': status, 'actor': actor, 'decided_at': now,
             'reason': reason.strip(), 'repo_id': candidate['repo_id'], 'revision': candidate['revision']}
+
+
+def _restore_proposal(connection, model_id):
+    """Offer only a previously audited exact artifact, never a catalogue guess."""
+    row = connection.execute("""SELECT d.status,d.repo_id,d.revision,d.snapshot_json,
+        h.id,h.event,h.repo_id,h.revision,h.snapshot_json
+        FROM model_admission_decisions d JOIN model_admission_history h ON h.id=(
+            SELECT MAX(id) FROM model_admission_history WHERE model_id=d.model_id)
+        WHERE d.model_id=?""", (model_id,)).fetchone()
+    if not row or row[0] != 'revoked' or row[5] != 'revoked' or tuple(row[1:4]) != tuple(row[6:9]):
+        return None
+    snapshot = model_allowlist._read_mapping(row[3], context='poprzednia decyzja')
+    pin = snapshot.get('artifact_pin')
+    if not isinstance(pin, dict) or type(pin.get('version_id')) is not int:
+        return None
+    return {'artifact_pin': pin, 'decision_id': row[4]}
+
+
+def apply_decision(connection: sqlite3.Connection, *, model_id: int, action: str,
+                   confirm: bool, reason: str = '', actor: str = ACTOR,
+                   version_id=None, artifact_pin=None, expected_decision_id=None,
+                   allowlist=None, manifest=None):
+    """Atomically restore an explicitly selected, previously audited artifact.
+
+    A historical unpinned decision requires the evidence migration, not a new
+    approval inferred from mutable catalogue metadata. Fixture injection is
+    retained solely for old isolated unit tests.
+    """
+    if allowlist is not None:
+        return _fixture_apply_decision(connection, model_id=model_id, action=action,
+            confirm=confirm, reason=reason, actor=actor, allowlist=allowlist, manifest=manifest)
+    if confirm is not True or actor != ACTOR or action not in ('admit', 'revoke'):
+        raise ValueError('Wymagane jawne potwierdzenie prawidłowej decyzji')
+    if type(model_id) is not int or model_id < 1:
+        raise ValueError('Nieprawidłowy identyfikator modelu')
+    if not isinstance(reason, str):
+        raise ValueError('Nieprawidłowe uzasadnienie')
+    owned = not connection.in_transaction
+    if owned:
+        connection.execute('BEGIN IMMEDIATE')
+    connection.execute('SAVEPOINT exact_admission_write')
+    try:
+        row = connection.execute("""SELECT status,repo_id,revision,snapshot_json
+            FROM model_admission_decisions WHERE model_id=?""", (model_id,)).fetchone()
+        if row is None:
+            raise ValueError('Brak audytowanej decyzji dla modelu')
+        status, repo, revision, raw = tuple(row)
+        if action == 'admit':
+            proposal = _restore_proposal(connection, model_id)
+            if (proposal is None or type(version_id) is not int or
+                    type(expected_decision_id) is not int or
+                    expected_decision_id != proposal['decision_id'] or
+                    not isinstance(artifact_pin, dict) or
+                    type(artifact_pin.get('version_id')) is not int or
+                    type(artifact_pin.get('size_bytes')) is not int or
+                    artifact_pin != proposal['artifact_pin'] or
+                    version_id != artifact_pin['version_id']):
+                raise ValueError('Wymagane jawne potwierdzenie dokładnego audytowanego artefaktu')
+            snapshot = model_allowlist._read_mapping(raw, context='decyzja')
+            scopes = snapshot.get('admission_scope')
+            if not isinstance(scopes, list) or not scopes:
+                raise ValueError('Brak zatwierdzonego zakresu')
+            target = 'admitted'
+        else:
+            if status != 'admitted' or len(reason.strip()) < 3:
+                raise ValueError('Brak aktywnej decyzji lub uzasadnienia cofnięcia')
+            target = 'revoked'
+        now = _now()
+        connection.execute("""UPDATE model_admission_decisions SET status=?,actor=?,
+            decided_at=?,reason=? WHERE model_id=?""",
+            (target,actor,now,reason.strip(),model_id))
+        history_id = connection.execute("""INSERT INTO model_admission_history
+            (model_id,event,actor,occurred_at,reason,repo_id,revision,snapshot_json)
+            VALUES(?,?,?,?,?,?,?,?)""",
+            (model_id,target,actor,now,reason.strip(),repo,revision,raw)).lastrowid
+        if action == 'admit':
+            # Validate the tentative exact decision with the existing resolver.
+            # Nothing is visible outside the transaction until validation succeeds.
+            scope = connection.execute('SELECT format FROM league_models WHERE id=?',(model_id,)).fetchone()
+            if scope is None:
+                raise ValueError('Brak modelu')
+            approved = model_allowlist.resolve_admitted_artifact(connection,
+                model_id=model_id, version_id=version_id, scope=scope[0])
+            if approved['decision_id'] != history_id:
+                raise ValueError('Niezgodna historia decyzji')
+        connection.execute('RELEASE exact_admission_write')
+        if owned:
+            connection.commit()
+        return {'model_id':model_id,'status':target,'actor':actor,'decided_at':now,
+                'reason':reason.strip(),'repo_id':repo,'revision':revision,'decision_id':history_id}
+    except BaseException:
+        connection.execute('ROLLBACK TO exact_admission_write')
+        connection.execute('RELEASE exact_admission_write')
+        if owned:
+            connection.rollback()
+        raise

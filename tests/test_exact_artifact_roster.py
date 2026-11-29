@@ -122,3 +122,25 @@ def test_legacy_decision_visible_but_cannot_authorize_new_roster_or_preflight():
     assert not server.tournament_preflight(historical)['ready']
     planned = league.create_round_robin('New')['id']
     assert roster(planned)[model] is None
+
+
+def test_exact_restore_requires_explicit_pin_and_keeps_history():
+    model, allowed, other = add_model('restore')
+    with league.connect() as db:
+        model_admission.apply_decision(db, model_id=model, action='revoke', confirm=True, reason='test revoke')
+        proposal = next(e for e in model_admission.list_decisions(db) if e['model_id'] == model)['restore_proposal']
+        args = dict(model_id=model, action='admit', confirm=True, version_id=allowed,
+                    artifact_pin=proposal['artifact_pin'], expected_decision_id=proposal['decision_id'])
+        with pytest.raises(ValueError):
+            model_admission.apply_decision(db, **{**args, 'version_id':other})
+        with pytest.raises(ValueError):
+            model_admission.apply_decision(db, **{**args, 'expected_decision_id':0})
+        db.execute("UPDATE model_versions SET sha256=? WHERE id=?", ('c'*64,allowed))
+        with pytest.raises(ValueError):
+            model_admission.apply_decision(db, **args)
+        assert db.execute('SELECT status FROM model_admission_decisions WHERE model_id=?',(model,)).fetchone()[0] == 'revoked'
+        assert db.execute('SELECT COUNT(*) FROM model_admission_history WHERE model_id=?',(model,)).fetchone()[0] == 2
+        db.execute("UPDATE model_versions SET sha256=? WHERE id=?", ('a'*64,allowed))
+        result = model_admission.apply_decision(db, **args)
+        assert model_allowlist.resolve_admitted_artifact(db,model_id=model,version_id=allowed,scope='PURE_AI')['decision_id'] == result['decision_id']
+        assert db.execute('SELECT COUNT(*) FROM model_admission_history WHERE model_id=?',(model,)).fetchone()[0] == 3
