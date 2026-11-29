@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""Read-only plan for pinning legacy #259 decisions to exact GGUF versions."""
+from contextlib import closing
+from pathlib import Path
+from urllib.parse import quote
+import argparse
+import json
+import sqlite3
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from model_allowlist import (
+    AllowlistError, OWNER_ADMISSION_KEY, _read_mapping, declared_artifact_version,
+    resolve_admitted_artifact,
+)
+from model_exclusions import is_excluded_model_identity
+from model_manifest import load_manifest, validate_manifest
+
+
+def _legacy_identity(snapshot):
+    # Earlier migrations enriched the current license terms without rewriting
+    # historical events. Compare only the actual decision identity and scope.
+    return tuple(snapshot.get(key) for key in (
+        'model_id', 'repo_id', 'revision', 'status', 'license', 'admission_scope',
+    ))
+
+
+def _proposal(connection, artifact):
+    model_id = artifact['model_id']
+    exact = declared_artifact_version(connection, model_id)
+    if exact is not None:
+        current = resolve_admitted_artifact(connection, model_id=model_id, version_id=exact, scope='PURE_AI')
+        return {'status': 'already_pinned', 'version_id': exact, 'decision_id': current['decision_id']}
+    decision = connection.execute('''SELECT d.status,d.repo_id,d.revision,d.snapshot_json,
+               h.id,h.event,h.repo_id,h.revision,h.snapshot_json
+        FROM model_admission_decisions d
+        JOIN model_admission_history h ON h.id=(
+            SELECT MAX(id) FROM model_admission_history WHERE model_id=d.model_id
+        ) WHERE d.model_id=?''', (model_id,)).fetchone()
+    repo, revision = artifact['repo_id'], artifact['revision']
+    if not decision or decision[:3] != ('admitted', repo, revision) or decision[5:8] != (
+        'admitted', repo, revision,
+    ):
+        raise AllowlistError('Brak zgodnej aktywnej decyzji i historii')
+    current = _read_mapping(decision[3], context='decyzja #259')
+    history = _read_mapping(decision[8], context='historia #259')
+    identity = _legacy_identity(current)
+    if (current.get('owner_admission') != OWNER_ADMISSION_KEY or identity != _legacy_identity(history)
+            or identity[:3] != (model_id, repo, revision)
+            or identity[3] not in ('eligible', 'restricted')
+            or identity[4:] != (artifact['license'], ['PURE_AI'])
+            or artifact.get('arena_admission') is not None
+            or artifact['license_review_status'] in ('incompatible', 'evidence_missing')):
+        raise AllowlistError('Brak zgodnego dowodu właściciela lub warunków licencji')
+
+    source = f'https://huggingface.co/{repo}'
+    source_path = artifact['source_path']
+    url = f'{source}/resolve/{revision}/{quote(source_path, safe="/")}'
+    matches = []
+    for version_id, registry_source, metadata_json, name in connection.execute('''SELECT
+            v.id,v.source,v.metadata_json,m.name FROM model_versions v
+        JOIN league_models m ON m.id=v.model_id
+        WHERE v.model_id=? AND m.active=1 AND m.format='PURE_AI'
+          AND v.license_verified=1 AND lower(v.license)=? AND v.sha256=? AND v.size_bytes=?''',
+        (model_id, artifact['license'], artifact['sha256'], artifact['size_bytes']),
+    ):
+        metadata = _read_mapping(metadata_json, context=f'wersja {version_id}')
+        if (tuple(metadata.get(key) for key in ('repo_id', 'revision', 'source_path', 'download_url'))
+                == (repo, revision, source_path, url)
+                and registry_source in (source, source + '/', url)
+                and not is_excluded_model_identity(name=name, source=registry_source, metadata=metadata)):
+            matches.append(version_id)
+    if len(matches) != 1:
+        raise AllowlistError('Brak jednej wersji zgodnej z historycznym manifestem')
+    version_id, = matches
+    return {
+        'status': 'proposed',
+        'previous_decision_id': decision[4],
+        'artifact_pin': {
+            'version_id': version_id, 'source_path': source_path,
+            'sha256': artifact['sha256'], 'size_bytes': artifact['size_bytes'],
+        },
+    }
+
+
+def plan(connection, manifest):
+    validate_manifest(manifest)
+    artifacts = {item['model_id']: item for item in manifest['models']}
+    results = []
+    for model_id in range(1, 9):
+        if model_id == 6:
+            result = {'status': 'withheld', 'reason': 'Wymaganie 18+ pozostaje do osobnego rozliczenia'}
+        else:
+            try:
+                if model_id not in artifacts:
+                    raise AllowlistError('Brak wpisu historycznego manifestu')
+                result = _proposal(connection, artifacts[model_id])
+            except AllowlistError as exc:
+                result = {'status': 'blocked', 'reason': str(exc)}
+        results.append({'model_id': model_id, **result})
+    return {'apply': False, 'models': results}
+
+
+def run(path: Path):
+    with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True, timeout=5)) as connection:
+        connection.execute('PRAGMA query_only=ON')
+        connection.execute('BEGIN')
+        return plan(connection, load_manifest())
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--db', required=True, type=Path)
+    args = parser.parse_args()
+    print(json.dumps(run(args.db), ensure_ascii=False, sort_keys=True))

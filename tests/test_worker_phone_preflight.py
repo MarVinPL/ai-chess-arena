@@ -19,7 +19,7 @@ def preflight_stubs(monkeypatch, ready_sha, *, checkpoint=None, version=3):
             "download_on_demand": True, "draft_download_on_demand": False,
         },
     ]
-    monkeypatch.setattr(server.league, "tournament_entry_status", lambda _: [
+    monkeypatch.setattr(server.league, "tournament_entry_status", lambda _, **kwargs: [
         dict(x) for x in entries
     ])
     # Admission is now read exclusively from the SQLite connection opened
