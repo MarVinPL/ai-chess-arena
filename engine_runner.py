@@ -506,6 +506,7 @@ class SequentialChessRunner:
             board.push(move)
             record = {'ply': len(move_records) + 1, 'color': color,
                       'model': player['name'], 'model_id': player.get('model_id'),
+                      'model_version_id': player.get('version_id'),
                       'thinking': bool(inference.get('thinking', False)),
                       'inference': dict(inference),
                       'budget_observations': meta.get('budget_observations', []),

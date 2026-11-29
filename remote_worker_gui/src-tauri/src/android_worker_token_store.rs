@@ -69,20 +69,12 @@ impl AndroidTokenEntry {
             if result.is_null() {
                 return Ok(None);
             }
-            let token = env
+            let record = env
                 .get_string(&JString::from(result))
                 .map_err(java_failure)?
                 .to_string_lossy()
                 .into_owned();
-            if !(24..=512).contains(&token.len())
-                || !token.is_ascii()
-                || !token
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-            {
-                return Err("Nieprawidłowe dane magazynu poświadczeń".into());
-            }
-            Ok(Some(token))
+            Ok(Some(record))
         })
     }
 

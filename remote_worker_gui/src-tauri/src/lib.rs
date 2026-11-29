@@ -21,9 +21,13 @@ mod android_update_package_manager;
 #[cfg(target_os = "android")]
 mod android_update_package_installer;
 mod android_update_coordinator;
+#[cfg(target_os = "android")]
+mod android_version_report;
 mod android_update_recovery;
 mod android_update_install_journal;
 mod android_local_llama;
+mod android_hardware_profile;
+mod android_resource_snapshot;
 #[cfg(target_os = "android")]
 mod android_worker_token_store;
 mod credential_vault;
@@ -35,9 +39,37 @@ use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
 
-// Lock order: local operation permit -> change gate -> token vault -> journal gate.
-// Only the local operation permit may be held across await.
+#[tauri::command]
+fn inspect_android_hardware_profile() -> Result<android_hardware_profile::HardwareProfile, String> {
+    android_hardware_profile::inspect()
+}
+
+#[tauri::command]
+fn set_local_resource_monitoring(enabled: bool) -> Result<(), String> {
+    android_resource_snapshot::set_enabled(enabled)
+}
+
+#[tauri::command]
+async fn inspect_android_resource_snapshot(foreground: bool) -> Result<Option<android_resource_snapshot::ResourceSnapshot>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        android_resource_snapshot::sample(foreground, android_local_llama::generation_active())
+    }).await.map_err(|_| "Nie można odczytać pomiaru Androida.".to_owned())?
+}
+
+// A native request takes a shared permit before loading a bound token.
+// Changes take the exclusive permit. The synchronous change and vault gates
+// are held only for local I/O.
+static CREDENTIAL_USE: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
 static CREDENTIAL_CHANGE_GATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+pub(crate) fn credential_use_permit() -> Result<tokio::sync::RwLockReadGuard<'static, ()>, String> {
+    CREDENTIAL_USE.try_read().map_err(|_| "Trwa zmiana poświadczenia Workera".into())
+}
+
+fn credential_mutation_permit() -> Result<tokio::sync::RwLockWriteGuard<'static, ()>, String> {
+    CREDENTIAL_USE.try_write().map_err(|_| "Poświadczenie Workera jest używane".into())
+}
+
 pub(crate) fn credential_change_gate() -> Result<std::sync::MutexGuard<'static, ()>, String> {
     CREDENTIAL_CHANGE_GATE.lock().map_err(|_| "Blokada poświadczeń niedostępna".into())
 }
@@ -49,6 +81,8 @@ fn ensure_no_pending_update() -> Result<(), String> {
     if android_native_stop_outbox::StopOutbox.load().map_err(|_| "Dziennik STOP niedostępny")?.is_some() {
         return Err("Nierozliczony raport STOP".into());
     }
+    #[cfg(target_os = "android")]
+    credential_journal::check_credential_rotation()?;
     if android_update_install_journal::load()?.is_some() { return Err("Nierozliczona instalacja".into()); }
     match android_update_recovery::load_pending() {
         Ok(None) => Ok(()),
@@ -122,11 +156,11 @@ async fn initialize_update_journals(server: String, worker_id: String) -> Result
 // never returned to the webview. No reservation is released automatically.
 #[tauri::command]
 async fn inspect_update_hold() -> Result<String, String> {
+    let _credential_use = credential_use_permit()?;
     if android_update_recovery::load_pending()?.is_none() {
         return Err("Brak oczekującej rezerwacji".into());
     }
-    let machine_token = token_entry()?.get_password()?;
-    let status = android_update_coordinator::inspect_pending_update(&machine_token).await?;
+    let status = android_update_coordinator::inspect_pending_update().await?;
     Ok(status.to_owned())
 }
 
@@ -135,11 +169,12 @@ async fn inspect_update_hold() -> Result<String, String> {
 /// executor. Never claim a STOP/ACK or authorize an install from this poll.
 #[tauri::command]
 async fn poll_worker_update_pause(server: String, worker_id: String) -> Result<&'static str, String> {
+    let _credential_use = credential_use_permit()?;
     // A local unresolved update journal wins over any newly reported status.
     if android_update_recovery::load_pending()?.is_some() {
         return Err("Trwa uzgadnianie poprzedniej aktualizacji".into());
     }
-    let token = token_entry()?.get_password()?;
+    let token = token_entry()?.get_password(&server, &worker_id)?;
     use android_update_coordinator::StopInstruction;
     match android_update_coordinator::poll_pause_instruction(
         &server, &worker_id, &token,
@@ -187,33 +222,38 @@ fn token_entry() -> Result<credential_vault::CredentialVault<credential_vault_na
 async fn store_worker_token(token: String, server: String, worker_id: String) -> Result<(), String> {
     #[cfg(not(target_os = "android"))]
     {
-        let _ = (server, worker_id);
+        let _use_permit = credential_mutation_permit()?;
         let _credential_guard = credential_change_gate()?;
-        token_entry()?.set_password(&token, ensure_no_pending_update)
+        token_entry()?.set_password(&server, &worker_id, &token, ensure_no_pending_update)
     }
     #[cfg(target_os = "android")]
     {
-        let vault = token_entry()?;
-        vault.authenticate_registration(&token, authenticate_worker(&server, &worker_id, &token)).await?;
         let _operation = android_local_llama::acquire_local_operation()?;
+        let _use_permit = credential_mutation_permit()?;
+        let vault = token_entry()?;
+        let verified = vault.authenticate_registration(
+            &server, &worker_id, &token, authenticate_worker(&server, &worker_id, &token),
+        ).await?;
         let _credential_guard = credential_change_gate()?;
-        // This only stores an authenticated credential. Journal gates still
-        // apply and an unknown reservation remains unknown.
-        vault.insert_registration_token(&token, credential_journal::check_registration_storage)
+        vault.commit_registration(
+            verified,
+            credential_journal::check_registration_storage,
+            ensure_no_pending_update,
+        )
     }
 }
 
 #[tauri::command]
 fn has_saved_worker_token() -> bool {
-    token_entry().and_then(|entry| entry.get_password()).is_ok()
+    token_entry().and_then(|entry| entry.has_credential()).unwrap_or(false)
 }
 
 // No secret crosses IPC; distinguish missing from inaccessible storage.
 #[tauri::command]
 fn worker_token_state() -> &'static str {
-    match token_entry().and_then(|entry| entry.read_optional()) {
-        Ok(Some(_)) => "saved",
-        Ok(None) => "missing",
+    match token_entry().and_then(|entry| entry.has_credential()) {
+        Ok(true) => "saved",
+        Ok(false) => "missing",
         Err(_) => "unavailable",
     }
 }
@@ -222,6 +262,7 @@ fn worker_token_state() -> &'static str {
 fn forget_worker_token() -> Result<(), String> {
     #[cfg(target_os = "android")]
     let _operation = android_local_llama::acquire_local_operation()?;
+    let _use_permit = credential_mutation_permit()?;
     let _credential_guard = credential_change_gate()?;
     token_entry()?.delete_credential(ensure_no_pending_update)
 }
@@ -271,8 +312,22 @@ async fn inspect_phone_local_model() -> serde_json::Value {
 // HTTPS is mandatory; redirect following is disabled to avoid credential leakage.
 #[tauri::command]
 async fn verify_worker_connection(server: String, worker_id: String) -> Result<bool, String> {
-    let token = token_entry()?.get_password()?;
+    let _credential_use = credential_use_permit()?;
+    let token = token_entry()?.get_password(&server, &worker_id)?;
     authenticate_worker(&server, &worker_id, &token).await
+}
+
+#[tauri::command]
+async fn report_worker_version(server: String, worker_id: String, channel: String) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        android_version_report::send_observation(&server, &worker_id, &channel).await
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (server, worker_id, channel);
+        Err("Raport wersji jest dostępny na Androidzie".into())
+    }
 }
 
 #[derive(Deserialize)]
@@ -294,13 +349,7 @@ async fn authenticate_worker(server: &str, worker_id: &str, token: &str) -> Resu
     {
         return Err("Nieprawidłowy identyfikator komputera".into());
     }
-    let url = reqwest::Url::parse(server).map_err(|_| "Nieprawidłowy adres serwera")?;
-    if url.scheme() != "https" || url.host_str().is_none() || !url.username().is_empty()
-        || url.password().is_some() || url.query().is_some() || url.fragment().is_some()
-        || url.path() != "/" || url.port().is_some()
-    {
-        return Err("Wymagany adres HTTPS bez portu, ścieżki i danych logowania".into());
-    }
+    let url = credential_vault::coordinator_url(server)?;
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(12))
@@ -422,18 +471,13 @@ fn validate_pending_worker_job(job: &PendingWorkerJob) -> bool {
 
 #[tauri::command]
 async fn preview_worker_job(server: String, worker_id: String) -> Result<Option<PendingWorkerJob>, String> {
+    let _credential_use = credential_use_permit()?;
     if worker_id.len() < 8 || worker_id.len() > 96 ||
         !worker_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
         return Err("Nieprawidłowy identyfikator Workera".into());
     }
-    let url = reqwest::Url::parse(&server).map_err(|_| "Nieprawidłowy adres VPS")?;
-    if url.scheme() != "https" || url.host_str().is_none() ||
-        !url.username().is_empty() || url.password().is_some() ||
-        url.path() != "/" || url.query().is_some() ||
-        url.fragment().is_some() || url.port().is_some() {
-        return Err("Adres Workera musi być HTTPS bez portu, ścieżki i danych".into());
-    }
-    let token = token_entry()?.get_password()?;
+    let url = credential_vault::coordinator_url(&server)?;
+    let token = token_entry()?.get_password(&server, &worker_id)?;
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(12)).build()
@@ -502,17 +546,13 @@ async fn bounded_json_response<T: serde::de::DeserializeOwned>(response: reqwest
 // coordinator job registry is wired. Never interpret an error as idle.
 #[tauri::command]
 async fn check_update_safety(server: String, worker_id: String) -> Result<String, String> {
+    let _credential_use = credential_use_permit()?;
     if worker_id.len() < 8 || worker_id.len() > 96 ||
         !worker_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
         return Err("Nieprawidłowy identyfikator komputera".into());
     }
-    let url = reqwest::Url::parse(&server).map_err(|_| "Nieprawidłowy adres serwera")?;
-    if url.scheme() != "https" || url.host_str().is_none() || !url.username().is_empty() ||
-        url.password().is_some() || url.query().is_some() || url.fragment().is_some() ||
-        url.path() != "/" || url.port().is_some() {
-        return Err("Wymagany adres HTTPS bez portu, ścieżki i danych logowania".into());
-    }
-    let token = token_entry()?.get_password()?;
+    let url = credential_vault::coordinator_url(&server)?;
+    let token = token_entry()?.get_password(&server, &worker_id)?;
     let client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(12)).build().map_err(|_| "Błąd klienta HTTPS")?;
     let endpoint = url.join("api/remote-workers/update-safety")
@@ -798,7 +838,8 @@ async fn install_downloaded_worker_apk(
         if !android_update_package_manager::can_request_package_installation()? {
             return Err("Zezwól Android Workerowi na instalowanie aplikacji w ustawieniach systemu".into());
         }
-        let machine_token = token_entry()?.get_password()?;
+        let _credential_use = credential_use_permit()?;
+        let machine_token = token_entry()?.get_password(&server, &worker_id)?;
         // reserve_update journals the random hold before any network request.
         // The coordinator rejects running jobs and blocks further assignments.
         android_update_coordinator::reserve_update(&server, &worker_id, &machine_token).await?;
@@ -835,11 +876,12 @@ async fn check_native_stop_recovery(server: &str, worker: &str, token: &str) -> 
 async fn poll_my_inference_job(
     server: String, worker_id: String,
 ) -> Result<serde_json::Value, String> {
+    let _credential_use = credential_use_permit()?;
     if android_update_recovery::load_pending()?.is_some()
         || android_update_install_journal::load()?.is_some() {
         return Ok(serde_json::json!({"state": "blocked"}));
     }
-    let machine_token = token_entry()?.get_password()?;
+    let machine_token = token_entry()?.get_password(&server, &worker_id)?;
     android_update_coordinator::fetch_my_inference_job(
         &server, &worker_id, &machine_token,
     ).await
@@ -886,7 +928,8 @@ async fn execute_phone_inference_once(
     #[cfg(target_os = "android")]
     {
         let permit = android_local_llama::acquire_generation()?;
-        let token = token_entry()?.get_password()?;
+        let _credential_use = credential_use_permit()?;
+        let token = token_entry()?.get_password(&server, &worker_id)?;
         if android_native_stop_outbox::StopOutbox
             .drain_pending(&permit, &server, &worker_id, &token).await? {
             return Ok(serde_json::json!({"state": "stop_report_delivered"}));
@@ -949,7 +992,8 @@ async fn execute_phone_inference_once(
 async fn get_my_worker_board(
     server: String, worker_id: String,
 ) -> Result<serde_json::Value, String> {
-    let machine_token = token_entry()?.get_password()?;
+    let _credential_use = credential_use_permit()?;
+    let machine_token = token_entry()?.get_password(&server, &worker_id)?;
     android_update_coordinator::fetch_worker_board_view(
         &server, &worker_id, &machine_token,
     ).await
@@ -971,11 +1015,12 @@ async fn reconcile_idle_phone_after_update(
     #[cfg(target_os = "android")]
     {
         let _permit = android_local_llama::acquire_generation()?;
+        let _credential_use = credential_use_permit()?;
         if android_update_recovery::load_pending()?.is_some()
             || android_update_install_journal::load()?.is_some() {
             return Err("Niezakończona instalacja APK blokuje wznowienie".into());
         }
-        let token = token_entry()?.get_password()?;
+        let token = token_entry()?.get_password(&server, &worker_id)?;
         check_native_stop_recovery(&server, &worker_id, &token).await?;
         let resume = android_update_coordinator::fetch_resume_status(
             &server, &worker_id, &token,
@@ -1009,11 +1054,12 @@ async fn reconcile_idle_phone_after_update(
 async fn inspect_worker_resume_readiness(
     server: String, worker_id: String,
 ) -> Result<&'static str, String> {
+    let _credential_use = credential_use_permit()?;
     if android_update_recovery::load_pending()?.is_some()
         || android_update_install_journal::load()?.is_some() {
         return Ok("waiting_update_reconciliation");
     }
-    let token = token_entry()?.get_password()?;
+    let token = token_entry()?.get_password(&server, &worker_id)?;
     android_update_coordinator::fetch_resume_status(&server, &worker_id, &token).await
 }
 
@@ -1052,6 +1098,12 @@ async fn reconcile_installed_worker_update() -> Result<&'static str, String> {
     }
     #[cfg(target_os = "android")]
     {
+        use credential_journal::InstallOutcome;
+        let _operation = android_local_llama::acquire_local_operation()?;
+        let _credential_use = credential_use_permit()?;
+        if let Some(outcome) = credential_journal::recover_install_release()? {
+            return Ok(outcome.label());
+        }
         let journal = match android_update_install_journal::load()? {
             Some(journal) => journal,
             None => return Ok("no_pending_install"),
@@ -1059,7 +1111,7 @@ async fn reconcile_installed_worker_update() -> Result<&'static str, String> {
         let pending = android_update_recovery::load_pending()?
             .ok_or("Nie ma rezerwacji koordynatora dla instalacji")?;
         let installed = android_update_package_manager::inspect_installed_worker_identity()?;
-        if !android_update_identity::installed_update_matches_journal(
+        let outcome = if !android_update_identity::installed_update_matches_journal(
             &installed, journal.previous_version_code, journal.target_version_code,
         ) {
             // Android explicitly reports failure/cancellation, AND the old
@@ -1076,21 +1128,18 @@ async fn reconcile_installed_worker_update() -> Result<&'static str, String> {
             if !old_app_intact || !status.is_some_and(|code| code > 0) {
                 return Ok("not_confirmed");
             }
-            let machine_token = token_entry()?.get_password()?;
-            android_update_coordinator::release_update(
-                &pending.server, &pending.worker_id, &machine_token,
-            ).await?;
-            android_update_install_journal::clear_confirmed(&journal)?;
-            return Ok("installation_cancelled");
-        }
-        let machine_token = token_entry()?.get_password()?;
-        android_update_coordinator::release_update(
+            InstallOutcome::Cancelled
+        } else {
+            InstallOutcome::Installed
+        };
+        let machine_token = token_entry()?.get_password(&pending.server, &pending.worker_id)?;
+        let receipt = android_update_coordinator::release_update(
             &pending.server, &pending.worker_id, &machine_token,
         ).await?;
-        android_update_install_journal::clear_confirmed(&journal)?;
+        credential_journal::record_install_release(&receipt, &journal, outcome)?;
         // The coordinator returns UNKNOWN. A real worker resume dispatcher
         // must independently reconcile its checkpoint and lease.
-        Ok("installed_confirmed")
+        Ok(outcome.label())
     }
 }
 
@@ -1289,7 +1338,7 @@ mod version_tests {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![worker_version, worker_status, inspect_phone_local_model, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, preview_worker_job, check_worker_release, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, execute_phone_inference_once, phone_inference_supported, reconcile_idle_phone_after_update])
+        .invoke_handler(tauri::generate_handler![worker_version, worker_status, inspect_phone_local_model, inspect_android_hardware_profile, set_local_resource_monitoring, inspect_android_resource_snapshot, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, report_worker_version, preview_worker_job, check_worker_release, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, execute_phone_inference_once, phone_inference_supported, reconcile_idle_phone_after_update])
         .run(tauri::generate_context!())
         .expect("failed to run remote worker GUI");
 }

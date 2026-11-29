@@ -265,7 +265,8 @@ def test_coordinator_reservation_transport_is_native_and_not_exposed_to_webview(
     assert '"hold_token": pending.hold_token' in coordinator
     assert 'save_pending(&pending)?' in coordinator
     assert 'load_pending()?' in coordinator
-    assert 'clear_pending(&pending)' in coordinator
+    assert 'release_matches_hold(&body, &pending.hold_token)' in coordinator
+    assert 'record_install_release(&receipt, &journal, outcome)' in lib
     assert 'pub(crate) async fn reserve_update(' in coordinator
     assert 'pub(crate) async fn release_update(' in coordinator
     assert 'fn authenticated_update_transport_rejects_untrusted_destinations()' in coordinator
@@ -290,9 +291,9 @@ def test_update_hold_is_journaled_to_native_store_before_http_reserve():
     assert 'credential_journal::insert(crate::credential_vault::Slot::PendingHold, &serialized)' in recovery
     assert "load_pending()?.is_some()" in recovery
     assert "load_pending()?.as_ref() != Some(record)" in recovery
-    assert "load_pending()?.as_ref() != Some(expected)" in recovery
-    assert "entry()?.delete_credential()" in "".join(recovery.split())
-    assert "credential_journal::delete_expected" in recovery
+    journal = (ROOT / "remote_worker_gui/src-tauri/src/credential_journal.rs").read_text()
+    assert "checked_read(&hold_dir, &hold_store)?.as_deref() != Some(hold_raw.as_str())" in journal
+    assert "credential_journal::delete_expected" not in recovery
     before = coordinator.index('save_pending(&pending)?')
     network = coordinator.index('let response = update_http_client()?.post(endpoint)', before)
     assert before < network
@@ -319,7 +320,7 @@ def test_update_recovery_status_never_exposes_hold_and_prevents_token_rotation()
     assert "Ok(Some(_)) => Err(" in guard
     assert "Err(_) => Err(" in guard
     assert "hold_token" not in guard
-    assert "token_entry()?.set_password(&token, ensure_no_pending_update)" in lib
+    assert "token_entry()?.set_password(&server, &worker_id, &token, ensure_no_pending_update)" in lib
     assert "token_entry()?.delete_credential(ensure_no_pending_update)" in lib
     status = lib.split("fn update_recovery_status()", 1)[1].split("fn token_entry()", 1)[0]
     assert "Ok(Some(_)) => UpdateRecoveryStatus" in status
@@ -341,11 +342,15 @@ def test_hold_reconciliation_is_read_only_and_never_exposes_secret_to_ui():
     ui = (ROOT / "remote_worker_gui/public/index.html").read_text(encoding="utf-8")
     jobs = (ROOT / "remote_worker_jobs.py").read_text(encoding="utf-8")
     server = (ROOT / "server.py").read_text(encoding="utf-8")
-    assert 'def inspect_update_hold(self, worker_id, token):' in jobs
+    status_reader = jobs.split('def inspect_update_hold(', 1)[1].split('def release_update_hold(', 1)[0]
+    assert "db.execute('BEGIN')" in status_reader
+    assert status_reader.index('self._authenticate_update_worker(') < status_reader.index('SELECT hold_token')
+    assert all(statement not in status_reader for statement in ('INSERT INTO', 'UPDATE worker_', 'DELETE FROM'))
     assert "'active' if self.clock() < row[1] else 'expired'" in jobs
     assert "secrets.compare_digest(row[0], token)" in jobs
     assert "update-hold-status" in server
-    assert "registry.inspect_update_hold(worker_id, hold_token)" in server
+    assert "registry.inspect_update_hold(" in server
+    assert "worker_id, hold_token, machine_token=token" in server
     assert "'install_allowed': False" in server
     assert 'pub(crate) async fn inspect_pending_update(' in coordinator
     assert 'coordinator_endpoint(&pending.server, "update-hold-status")?' in coordinator
