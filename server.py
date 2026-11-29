@@ -702,6 +702,11 @@ def _asset_progress(on_status, version, kind, stage, received=None, total=None):
 def _ensure_version_file(version_id, on_status=None):
     """Fetch a missing GGUF on demand, then verify it against the pinned manifest."""
     version = _version_record(version_id)
+    approval = model_store.read_version_admission(version_id)
+    if approval is not None and (version['sha256'], version['size_bytes']) != (
+        approval['sha256'], approval['size_bytes'],
+    ):
+        raise ValueError('Metadane GGUF zmieniły się przed weryfikacją pliku')
     expected = model_store.MANAGED_DIR / version['filename']
     if not expected.is_file():
         try:
@@ -735,6 +740,8 @@ def _ensure_version_file(version_id, on_status=None):
         raise RuntimeError('Plik GGUF nie jest oznaczoną kopią zarządzaną przez Arenę')
     _asset_progress(on_status, version, 'target', 'model_verifying')
     path = str(_version_path(version))
+    if model_store.read_version_admission(version_id) != approval:
+        raise ValueError('Decyzja dopuszczenia zmieniła się podczas weryfikacji GGUF')
     _asset_progress(on_status, version, 'target', 'model_asset_ready')
     return path
 

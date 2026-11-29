@@ -130,6 +130,23 @@ class ModelStoreTests(unittest.TestCase):
         with league.connect() as c:
             self.assertEqual(c.execute('SELECT managed_copy FROM model_versions').fetchone()[0], 0)
 
+    def test_revocation_prevents_reuse_of_verified_managed_gguf(self):
+        import server
+
+        payload, digest, url, response = self._pinned_download()
+        with patch.object(model_store.urllib.request, 'urlopen', return_value=response(payload)):
+            model_store.download_version(1, url, 'cache.gguf', digest, len(payload), True)
+        self.assertEqual(server._ensure_version_file(1), str(model_store.MANAGED_DIR / 'cache.gguf'))
+
+        def revoke(stage, _message, **_details):
+            if stage == 'model_verifying':
+                with league.connect() as c:
+                    c.execute("UPDATE model_admission_decisions SET status='revoked' WHERE model_id=1")
+
+        with self.assertRaises(ValueError):
+            server._ensure_version_file(1, on_status=revoke)
+        self.assertTrue((model_store.MANAGED_DIR / 'cache.gguf').is_file())
+
     def test_model_lifecycle_lock_is_reentrant(self):
         with model_store.MODEL_LIFECYCLE_LOCK:
             self.assertTrue(model_store.MODEL_LIFECYCLE_LOCK.acquire(blocking=False))

@@ -41,7 +41,7 @@ def _progress_reporter(callback, total):
     return report
 
 
-def _download_approval(connection, version, url, digest, size):
+def _pinned_approval(connection, version):
     decision = connection.execute(
         'SELECT snapshot_json FROM model_admission_decisions WHERE model_id=?',
         (version['model_id'],),
@@ -51,9 +51,15 @@ def _download_approval(connection, version, url, digest, size):
     ):
         # Historical records remain on the existing path until reconciled.
         return None
-    approval = model_allowlist.resolve_admitted_artifact(
+    return model_allowlist.resolve_admitted_artifact(
         connection, model_id=version['model_id'], version_id=version['id'], scope=version['model_format'],
     )
+
+
+def _download_approval(connection, version, url, digest, size):
+    approval = _pinned_approval(connection, version)
+    if approval is None:
+        return None
     metadata = json.loads(version['metadata_json'])
     if (approval['sha256'], approval['size_bytes'], metadata.get('download_url')) != (
         digest.lower(), size, url,
@@ -66,6 +72,16 @@ def _download_version_record(connection, version_id):
     return connection.execute('''SELECT v.*,m.name,m.active,m.format AS model_format
         FROM model_versions v JOIN league_models m ON m.id=v.model_id WHERE v.id=?''',
         (version_id,)).fetchone()
+
+
+def read_version_admission(version_id):
+    """Read an exact approval for managed-file use, if catalogued with a pin."""
+    with league.connect() as connection:
+        connection.execute('BEGIN')
+        version = _download_version_record(connection, version_id)
+        if version is None:
+            raise ValueError('Nieznana wersja modelu')
+        return _pinned_approval(connection, version)
 
 
 def _download_version_locked(version_id: int, url: str, filename: str, expected_sha256: str,
