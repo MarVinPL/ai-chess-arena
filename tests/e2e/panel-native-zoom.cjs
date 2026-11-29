@@ -34,6 +34,26 @@ const {fixture} = require('./panel-interaction.cjs');
       assert.ok(await nav.evaluate(e=>document.activeElement===e));
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),view+' overflow');
       console.log(view+' native 200% PASS');
+      if (!['tournaments','models'].includes(view)) continue;
+      const tabs=page.locator('#view-'+view+' [role="tablist"]');
+      const count=await tabs.getByRole('tab').count();
+      assert.equal(count,view==='tournaments'?3:6);
+      await tabs.getByRole('tab',{selected:true}).focus();
+      await page.keyboard.press('Home');
+      for(let i=0;i<count;i++){
+        if(i) await page.keyboard.press('ArrowRight');
+        const selected=tabs.getByRole('tab',{selected:true});
+        assert.equal(await selected.count(),1);
+        assert.ok(await selected.evaluate(e=>document.activeElement===e));
+        const panel=page.locator('#'+await selected.getAttribute('aria-controls'));
+        assert.ok(await panel.isVisible());
+        assert.equal(await page.locator('#view-'+view+' [role="tabpanel"]:visible').count(),1);
+        assert.ok(await panel.evaluate(e=>{
+          const r=e.getBoundingClientRect();
+          return r.left>=-1 && r.right<=innerWidth+1 && document.documentElement.scrollWidth<=innerWidth+1;
+        }),view+' tab '+i+' overflow');
+        console.log(view+' tab '+i+' native 200% PASS');
+      }
     }
     console.log(JSON.stringify({before,after}));
   } finally {await browser.close();}
