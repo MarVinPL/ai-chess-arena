@@ -81,11 +81,12 @@ def test_native_release_checker_actually_uses_candidate_gate_and_displays_result
     fetch_end = lib.index("async fn check_worker_release(channel: String)", fetch_start)
     fetch = lib[fetch_start:fetch_end]
     assert "bounded_json_response(response, 1024 * 1024).await" in fetch
-    reader = lib.split("async fn bounded_json_response", 1)[1].split("\n}", 1)[0]
+    reader = lib.split("async fn bounded_response_bytes", 1)[1].split("\n}", 1)[0]
     assert "response.content_length()" in reader
     assert "if chunk.len() > limit - bytes.len()" in reader
     assert reader.index("if chunk.len() > limit - bytes.len()") < reader.index("bytes.extend_from_slice(&chunk)")
-    assert "serde_json::from_slice(&bytes)" in reader
+    parser = lib.split("async fn bounded_json_response", 1)[1].split("\n}", 1)[0]
+    assert parser.index("bounded_response_bytes(response, limit).await?") < parser.index("serde_json::from_slice(&bytes)")
     assert "fetch_worker_releases().await?" in release_command
     assert "info.apk_asset_available===true" in ui
     assert "Brak kwalifikującego się pliku APK ARM64" in ui

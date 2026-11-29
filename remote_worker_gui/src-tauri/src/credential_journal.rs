@@ -851,7 +851,7 @@ pub(crate) use android::{
 };
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::cell::{Cell, RefCell};
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -1139,6 +1139,36 @@ mod tests {
             Ok(())
         }
     }
+    pub(crate) async fn check_http_receipt_drain<F>(
+        raw: String,
+        receive: impl FnOnce(String) -> F,
+    )
+    where
+        F: std::future::Future<Output = crate::android_native_stop_outbox::VerifiedStopReceipt>,
+    {
+        use crate::android_native_stop_outbox::test_verified_stop;
+
+        let dir = Temp::new();
+        fs::remove_file(dir.0.join("state.v1")).unwrap();
+        let store = CrashStore { root: &dir.0, boundary: "" };
+        stop_insert(&dir.0, &store, &raw).unwrap();
+
+        let stored = stop_recovery_read(&dir.0, &store).unwrap().unwrap();
+        let receipt = receive(stored).await;
+        assert_eq!(stop_recovery_read(&dir.0, &store), Ok(Some(raw.clone())));
+        stop_compare_delete(&dir.0, &store, &raw, &receipt).unwrap();
+        assert_eq!(stop_recovery_read(&dir.0, &store), Ok(None));
+        assert_eq!(state(&dir.0), Ok(State::Empty));
+
+        let (next, _) = test_verified_stop("c", "3");
+        stop_insert(&dir.0, &store, &next).unwrap();
+        assert_eq!(
+            stop_compare_delete(&dir.0, &store, &raw, &receipt),
+            Err(StopWriteError::Conflict),
+        );
+        assert_eq!(stop_recovery_read(&dir.0, &store), Ok(Some(next)));
+    }
+
     #[test]
     fn receipt_delete_crash_child() {
         let Some(root) = std::env::var_os("ARENA_STOP_DELETE_CHILD") else { return; };

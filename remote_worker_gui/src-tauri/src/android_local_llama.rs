@@ -15,21 +15,35 @@ const LOCAL_SERVER: &str = "http://127.0.0.1:8088";
 static GENERATION_ACTIVE: AtomicBool = AtomicBool::new(false);
 static LOCAL_OPERATION_ACTIVE: AtomicBool = AtomicBool::new(false);
 
-pub(crate) struct LocalGenerationPermit;
+pub(crate) struct LocalOperationPermit;
 
-impl Drop for LocalGenerationPermit {
+impl Drop for LocalOperationPermit {
     fn drop(&mut self) {
-        GENERATION_ACTIVE.store(false, Ordering::SeqCst);
         LOCAL_OPERATION_ACTIVE.store(false, Ordering::SeqCst);
     }
 }
 
-pub(crate) fn acquire_generation() -> Result<LocalGenerationPermit, String> {
+pub(crate) fn acquire_local_operation() -> Result<LocalOperationPermit, String> {
     LOCAL_OPERATION_ACTIVE
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-        .map_err(|_| "Telefon wykonuje już obliczenia dla tego Workera".to_owned())?;
+        .map_err(|_| "Inna lokalna operacja Workera jest w toku".to_owned())?;
+    Ok(LocalOperationPermit)
+}
+
+pub(crate) struct LocalGenerationPermit {
+    _operation: LocalOperationPermit,
+}
+
+impl Drop for LocalGenerationPermit {
+    fn drop(&mut self) {
+        GENERATION_ACTIVE.store(false, Ordering::SeqCst);
+    }
+}
+
+pub(crate) fn acquire_generation() -> Result<LocalGenerationPermit, String> {
+    let operation = acquire_local_operation()?;
     GENERATION_ACTIVE.store(true, Ordering::SeqCst);
-    Ok(LocalGenerationPermit)
+    Ok(LocalGenerationPermit { _operation: operation })
 }
 
 pub(crate) fn generation_active() -> bool {
@@ -104,15 +118,8 @@ fn parse_model_alias(body: &[u8]) -> Result<String, &'static str> {
     Ok(alias.to_owned())
 }
 
-struct LocalDiagnosticPermit;
-impl Drop for LocalDiagnosticPermit {
-    fn drop(&mut self) {
-        LOCAL_OPERATION_ACTIVE.store(false, Ordering::SeqCst);
-    }
-}
-fn acquire_diagnostic() -> Option<LocalDiagnosticPermit> {
-    LOCAL_OPERATION_ACTIVE.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-        .ok().map(|_| LocalDiagnosticPermit)
+fn acquire_diagnostic() -> Option<LocalOperationPermit> {
+    acquire_local_operation().ok()
 }
 
 #[cfg(target_os = "android")]
@@ -245,7 +252,7 @@ pub(crate) async fn infer_local_uci(job: &Value) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{model_alias_matches, parse_exact_uci_answer, parse_model_alias, acquire_diagnostic, acquire_generation, generation_active};
+    use super::{model_alias_matches, parse_exact_uci_answer, parse_model_alias, acquire_diagnostic, acquire_generation, acquire_local_operation, generation_active};
     use serde_json::json;
 
     #[test]
@@ -258,7 +265,13 @@ mod tests {
         let generation = acquire_generation().unwrap();
         assert!(generation_active());
         assert!(acquire_diagnostic().is_none());
+        assert!(std::thread::spawn(|| acquire_local_operation().is_err()).join().unwrap());
         drop(generation);
+
+        let operation = acquire_local_operation().unwrap();
+        assert!(!generation_active());
+        assert!(acquire_generation().is_err());
+        drop(operation);
         assert!(acquire_diagnostic().is_some());
         assert!(!generation_active());
     }

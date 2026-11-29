@@ -299,16 +299,31 @@ impl StopOutbox {
     }
 
 
-    /// Internal receipt-only drain. Transport is deliberately not wired here.
-    pub(crate) fn delete_received(&self, report: &StopReport, receipt: &VerifiedStopReceipt) -> Result<()> {
+    fn delete_received(&self, report: &StopReport, receipt: &VerifiedStopReceipt) -> Result<()> {
         let bytes = report.encode();
         let raw = std::str::from_utf8(&bytes).map_err(|_| OutboxError::Invalid)?;
         crate::credential_journal::native_stop_delete(raw, receipt)
     }
 
+    /// Deliver the persisted report while holding the same permit as dispatch.
+    /// True means the caller must finish this invocation after delivery.
+    pub(crate) async fn drain_pending(
+        &self, _permit: &crate::android_local_llama::LocalGenerationPermit,
+        base: &str, worker: &str, token: &str,
+    ) -> std::result::Result<bool, String> {
+        let Some(report) = self.load().map_err(|_| "Dziennik STOP niedostępny")? else {
+            return Ok(false);
+        };
+        let receipt = crate::android_update_coordinator::receive_stop_with_retry(base, worker, token, &report)
+            .await.map_err(|_| "Nie potwierdzono trwałego odbioru STOP")?;
+        self.delete_received(&report, &receipt).map_err(|_| "Nie opróżniono dziennika STOP")?;
+        Ok(true)
+    }
+
     // Keep join and durable persistence in one blocking operation. The caller
     // must retain its generation permit, and validate STOP identity beforehand.
     pub(crate) fn persist_after_join<T>(
+        _permit: &mut crate::android_local_llama::LocalGenerationPermit,
         engine: std::thread::JoinHandle<T>,
         signal: std::result::Result<(), String>,
         stop: std::result::Result<String, String>,
@@ -562,6 +577,11 @@ mod tests {
         assert!(matches!(StopReport::new("worker\n1234", "job_12345678", &"a".repeat(32), &"b".repeat(64)), Err(OutboxError::Invalid)));
         assert!(matches!(StopReport::new("worker_1234", "job_12345678", &"A".repeat(32), &"b".repeat(64)), Err(OutboxError::Invalid)));
     }
+}
+
+#[cfg(test)]
+pub(crate) fn test_decode_stop(raw: &str) -> StopReport {
+    StopReport::decode(raw.as_bytes()).unwrap()
 }
 
 #[cfg(test)]
