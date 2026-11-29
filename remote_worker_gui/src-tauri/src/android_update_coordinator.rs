@@ -787,6 +787,24 @@ pub(crate) async fn submit_my_inference_move(
     base: &str, worker_id: &str, machine_token: &str,
     job_id: &str, uci: &str,
 ) -> Result<&'static str, String> {
+    submit_bound_inference_move(base, worker_id, machine_token, job_id, uci, None).await
+}
+
+pub(crate) fn inference_result_payload(job_id: &str, uci: &str, lease: Option<&str>) -> Result<Value, String> {
+    if !valid_worker_id(job_id) { return Err("Invalid result job".into()); }
+    crate::android_local_llama::parse_exact_uci_answer(uci)?;
+    match lease {
+        None => Ok(serde_json::json!({"version":1,"job_id":job_id,"uci":uci})),
+        Some(value) if crate::android_model_cache::valid_digest(value) =>
+            Ok(serde_json::json!({"version":2,"job_id":job_id,"uci":uci,"lease_token":value})),
+        Some(_) => Err("Invalid fencing lease".into()),
+    }
+}
+
+pub(crate) async fn submit_bound_inference_move(
+    base: &str, worker_id: &str, machine_token: &str, job_id: &str, uci: &str,
+    lease: Option<&str>,
+) -> Result<&'static str, String> {
     if !valid_worker_id(worker_id) || !valid_worker_id(job_id)
         || machine_token.is_empty() {
         return Err("Nieprawidłowa tożsamość wyniku inferencji".into());
@@ -802,7 +820,7 @@ pub(crate) async fn submit_my_inference_move(
     let response = update_http_client()?.post(endpoint)
         .json(&serde_json::json!({
             "worker_id": worker_id, "token": machine_token, "nonce": nonce,
-            "result": {"version": 1, "job_id": job_id, "uci": uci},
+            "result": inference_result_payload(job_id, uci, lease)?,
         }))
         .send().await.map_err(|_| "Nie udało się przesłać wyniku do Areny")?;
     if !response.status().is_success() {

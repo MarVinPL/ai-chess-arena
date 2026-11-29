@@ -132,8 +132,8 @@ mod android {
     }
 
     pub(crate) enum Outcome {
-        Move(String),
-        StopRecorded,
+        MoveReceived(&'static str),
+        StopReportDelivered,
     }
 
     struct CancelWaiter(Arc<AtomicBool>);
@@ -144,7 +144,7 @@ mod android {
     }
 
     /// Native-only entry: fetch authority directly, never accept IPC job/model/token.
-    /// No result submission or dispatch registration in this stage.
+    /// Receipt is not checkpoint application; no dispatch registration.
     pub(crate) async fn run(
         base: String, worker_id: String,
     ) -> Result<Outcome, String> {
@@ -152,6 +152,9 @@ mod android {
         let mut permit = crate::android_local_llama::acquire_native_generation()?;
         let credential = crate::credential_use_permit()?;
         let token = crate::token_entry()?.get_password(&base, &worker_id)?;
+        if StopOutbox.drain_pending(&permit, &base, &worker_id, &token).await? {
+            return Ok(Outcome::StopReportDelivered);
+        }
         let assignment = exact_v4_job(
             &coordinator::fetch_native_inference_job(&base, &worker_id, &token).await?, None)?;
         let model = coordinator::fetch_my_approved_gguf(&base, &worker_id, &token, &assignment).await?;
@@ -227,7 +230,7 @@ mod android {
                     engine.propose_uci(&job.fen, &job.legal_moves, job.max_tokens)
                 }).map_err(|_| "Nie można uruchomić wątku llama.cpp")?;
             let result = supervise(
-                owner, &signal, &cancelled, deadline, read_pause,
+                owner, &signal, &cancelled, deadline, &read_pause,
                 &job.job_id, &job.lease_token,
                 |engine, sent, request| StopOutbox::persist_after_join(
                     &mut permit, engine, sent, Ok(request), &base, &worker_id,
@@ -246,9 +249,27 @@ mod android {
                     if cancelled.load(Ordering::Acquire) || Instant::now() >= deadline {
                         return Err("Wykonanie anulowane".into());
                     }
-                    Ok(Outcome::Move(uci))
+                    if !matches!(read_pause()?, StopInstruction::None) {
+                        return Err("STOP fences result submission".into());
+                    }
+                    if cancelled.load(Ordering::Acquire) || Instant::now() >= deadline {
+                        return Err("Wykonanie anulowane".into());
+                    }
+                    let received = runtime.block_on(async {
+                        tokio::time::timeout_at(deadline.into(), coordinator::submit_bound_inference_move(
+                            &base, &worker_id, &token, &job.job_id, &uci, Some(&job.lease_token),
+                        )).await.map_err(|_| "Result delivery uncertain".to_owned())?
+                    })?;
+                    Ok(Outcome::MoveReceived(received))
                 },
-                Supervised::StopRecorded => Ok(Outcome::StopRecorded),
+                Supervised::StopRecorded => {
+                    // Persisted before delivery; only verified receipt can delete.
+                    if runtime.block_on(StopOutbox.drain_pending(&permit, &base, &worker_id, &token))? {
+                        Ok(Outcome::StopReportDelivered)
+                    } else {
+                        Err("Missing persisted STOP".into())
+                    }
+                },
             }
         }).await.map_err(|_| "Błąd nadzorcy natywnego silnika".to_owned())?
     }
@@ -268,6 +289,17 @@ mod tests {
             request_id: "b".repeat(32),
             lease_token_sha256: format!("{:x}", Sha256::digest(lease.as_bytes())),
         }
+    }
+
+    #[test]
+    fn result_payload_keeps_fencing_and_legacy_distinct() {
+        use crate::android_update_coordinator::inference_result_payload;
+        let lease = "a".repeat(64);
+        let v4 = inference_result_payload("game_12345678", "e2e4", Some(&lease)).unwrap();
+        assert_eq!(v4, serde_json::json!({"version":2,"job_id":"game_12345678","uci":"e2e4","lease_token":lease}));
+        let legacy = inference_result_payload("game_12345678", "e2e4", None).unwrap();
+        assert_eq!(legacy, serde_json::json!({"version":1,"job_id":"game_12345678","uci":"e2e4"}));
+        assert!(inference_result_payload("game_12345678", "e2e4", Some("bad")).is_err());
     }
 
     #[test]
