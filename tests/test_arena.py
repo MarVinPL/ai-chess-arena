@@ -165,27 +165,18 @@ class ArenaSmokeTests(unittest.TestCase):
         # Unit test database does not seed admissions. No fallback to a JSON file.
         self.assertEqual(rows, [])
 
-    def test_model_admission_api_success_persists_local_decision(self):
-        from unittest.mock import patch
-        candidate = {
-            'model_id': 999, 'repo_id': 'org/model', 'revision': 'a' * 40,
-            'status': 'eligible', 'admission_scope': ['PURE_AI'], 'license': 'apache-2.0',
-            'technical_readiness': 'ready', 'blockers': [], 'eligible': True,
-            'display_name': 'model',
-        }
+    def test_model_admission_api_rejects_untrusted_first_admission(self):
         request = urllib.request.Request(
             self.base + '/api/model-admission/admit',
-            data=b'{"model_id":999,"confirm":true}',
+            data=b'{"model_id":999,"confirm":true,"owner_evidence":{"decision_reference":"fake"}}',
             headers={'Content-Type': 'application/json'}, method='POST')
-        with patch.object(server.model_admission, 'evaluate_candidates', return_value=[candidate]):
-            with urllib.request.urlopen(request) as response:
-                result = __import__('json').loads(response.read().decode('utf-8'))
-        self.assertEqual(result['status'], 'admitted')
-        self.assertEqual(result['actor'], 'arena')
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            urllib.request.urlopen(request)
+        self.assertEqual(caught.exception.code, 422)
+        self.assertIn('Brak formalnego dowodu', caught.exception.read().decode('utf-8'))
         with server.league.connect() as connection:
-            row = connection.execute('SELECT status,actor,repo_id,revision FROM model_admission_decisions WHERE model_id=999').fetchone()
-            self.assertEqual(tuple(row), ('admitted', 'arena', 'org/model', 'a' * 40))
-            self.assertEqual(connection.execute('SELECT COUNT(*) FROM model_admission_history WHERE model_id=999').fetchone()[0], 1)
+            self.assertEqual(connection.execute('SELECT COUNT(*) FROM model_admission_decisions WHERE model_id=999').fetchone()[0], 0)
+            self.assertEqual(connection.execute('SELECT COUNT(*) FROM model_admission_history WHERE model_id=999').fetchone()[0], 0)
 
     def test_model_admission_api_rejects_unknown_model_on_backend(self):
         from unittest.mock import patch
@@ -196,7 +187,7 @@ class ArenaSmokeTests(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as caught:
             urllib.request.urlopen(request)
         self.assertEqual(caught.exception.code, 422)
-        self.assertIn('Model nie znajduje się', caught.exception.read().decode('utf-8'))
+        self.assertIn('Brak formalnego dowodu', caught.exception.read().decode('utf-8'))
         with server.league.connect() as connection:
             self.assertEqual(connection.execute('SELECT COUNT(*) FROM model_admission_history WHERE model_id=1').fetchone()[0], 0)
 

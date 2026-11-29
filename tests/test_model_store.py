@@ -1,7 +1,7 @@
 import hashlib, tempfile, unittest, io, json
 from pathlib import Path
 from unittest.mock import patch
-import league, model_store
+import league, model_store, server
 
 class ModelStoreTests(unittest.TestCase):
     def setUp(self):
@@ -31,15 +31,9 @@ class ModelStoreTests(unittest.TestCase):
                                          'model.gguf','a'*64,100,True)
 
     def test_download_success_verifies_hash_and_marks_managed(self):
-        payload=b'GGUF-mock-payload'; digest=hashlib.sha256(payload).hexdigest()
-        class Response:
-            def __init__(self): self.stream=io.BytesIO(payload)
-            def __enter__(self): return self
-            def __exit__(self,*args): self.stream.close()
-            def geturl(self): return 'https://example.test/model.gguf'
-            def read(self,n=-1): return self.stream.read(n)
-        with patch.object(model_store.urllib.request,'urlopen',return_value=Response()):
-            result=model_store.download_version(1,'https://example.test/model.gguf','test.gguf',digest,len(payload),True)
+        payload, digest, url, Response = self._pinned_download()
+        with patch.object(model_store.urllib.request,'urlopen',return_value=Response(payload)):
+            result=model_store.download_version(1,url,'test.gguf',digest,len(payload),True)
         self.assertEqual(result['sha256'],digest)
         self.assertTrue(result['managed_copy'])
         self.assertEqual((model_store.MANAGED_DIR/'test.gguf').read_bytes(),payload)
@@ -131,8 +125,6 @@ class ModelStoreTests(unittest.TestCase):
             self.assertEqual(c.execute('SELECT managed_copy FROM model_versions').fetchone()[0], 0)
 
     def test_revocation_prevents_reuse_of_verified_managed_gguf(self):
-        import server
-
         payload, digest, url, response = self._pinned_download()
         with patch.object(model_store.urllib.request, 'urlopen', return_value=response(payload)):
             model_store.download_version(1, url, 'cache.gguf', digest, len(payload), True)
@@ -205,5 +197,88 @@ class ModelStoreTests(unittest.TestCase):
         with patch.object(model_store, '_open_by_process', return_value=([], True)):
             with self.assertRaises(RuntimeError): model_store.cleanup_version(1)
         self.assertTrue(q.exists())
+
+
+
+    def test_legacy_without_pin_never_transfers_or_authorizes_cached_use(self):
+        payload, digest, url, _ = self._pinned_download()
+        with league.connect() as c:
+            for table in ('model_admission_decisions', 'model_admission_history'):
+                c.execute(f"UPDATE {table} SET snapshot_json=json_remove(snapshot_json,'$.artifact_pin')")
+        with patch.object(model_store.urllib.request, 'urlopen') as request:
+            with self.assertRaisesRegex(ValueError, 'dokładnego przypięcia'):
+                model_store.download_version(1, url, 'cache.gguf', digest, len(payload), True)
+            request.assert_not_called()
+        with self.assertRaisesRegex(ValueError, 'dokładnego przypięcia'):
+            model_store.read_version_admission(1)
+
+    def _draft_fixture(self):
+        self._pinned_download()
+        payload = b'GGUF companion test'
+        digest = hashlib.sha256(payload).hexdigest()
+        url = 'https://huggingface.co/owner/model/resolve/' + 'a'*40 + '/draft.gguf'
+        with league.connect() as c:
+            c.execute("""UPDATE model_versions SET draft_filename='draft.gguf',draft_source_path='draft.gguf',
+                draft_sha256=?,draft_size_bytes=?,draft_download_url=? WHERE id=1""",
+                (digest,len(payload),url))
+            for table in ('model_admission_decisions','model_admission_history'):
+                c.execute(f"UPDATE {table} SET snapshot_json=json_set(snapshot_json,'$.draft_pin',json(?))",(json.dumps(dict(source_path='draft.gguf',sha256=digest,size_bytes=len(payload))),))
+        class Response(io.BytesIO):
+            def geturl(self):
+                return url
+        return payload,digest,url,Response
+
+    def test_draft_revocation_during_transfer_rolls_back(self):
+        payload,digest,url,Response = self._draft_fixture()
+        def revoke(received,total):
+            if received:
+                with league.connect() as c:
+                    c.execute("UPDATE model_admission_decisions SET status='revoked' WHERE model_id=1")
+        with patch.object(model_store.urllib.request,'urlopen',return_value=Response(payload)):
+            with self.assertRaises(ValueError):
+                model_store.download_draft_version(1,url,'draft.gguf',digest,len(payload),True,on_progress=revoke)
+        self.assertFalse((model_store.MANAGED_DIR/'draft.gguf').exists())
+        self.assertFalse((model_store.MANAGED_DIR/'draft.gguf.part').exists())
+        with league.connect() as c:
+            self.assertEqual(c.execute('SELECT draft_managed_copy FROM model_versions WHERE id=1').fetchone()[0],0)
+
+    def test_draft_legacy_denies_before_network(self):
+        payload,digest,url,_ = self._draft_fixture()
+        with league.connect() as c:
+            for table in ('model_admission_decisions','model_admission_history'):
+                c.execute(f"UPDATE {table} SET snapshot_json=json_remove(snapshot_json,'$.artifact_pin')")
+        with patch.object(model_store.urllib.request,'urlopen') as request:
+            with self.assertRaises(ValueError):
+                model_store.download_draft_version(1,url,'draft.gguf',digest,len(payload),True)
+            request.assert_not_called()
+
+    def test_draft_publish_keeps_manifest_and_exclusive_file(self):
+        payload,digest,url,Response = self._draft_fixture()
+        with patch.object(model_store.urllib.request,'urlopen',return_value=Response(payload)):
+            model_store.download_draft_version(1,url,'draft.gguf',digest,len(payload),True)
+        self.assertEqual((model_store.MANAGED_DIR/'draft.gguf').read_bytes(),payload)
+        with league.connect() as c:
+            self.assertEqual(tuple(c.execute('SELECT draft_sha256,draft_size_bytes,draft_managed_copy FROM model_versions WHERE id=1').fetchone()),(digest,len(payload),1))
+
+    def test_draft_manifest_swap_before_transfer_is_denied(self):
+        payload,digest,url,_ = self._draft_fixture()
+        with league.connect() as c:
+            c.execute("UPDATE model_versions SET draft_sha256=? WHERE id=1",('c'*64,))
+        with patch.object(model_store.urllib.request,'urlopen') as request:
+            with self.assertRaisesRegex(ValueError,'draft_pin'):
+                model_store.download_draft_version(1,url,'draft.gguf','c'*64,len(payload),True)
+            request.assert_not_called()
+
+    def test_missing_draft_pin_denies_target_and_companion(self):
+        payload,digest,url,_ = self._draft_fixture()
+        with league.connect() as c:
+            for table in ('model_admission_decisions','model_admission_history'):
+                c.execute(f"UPDATE {table} SET snapshot_json=json_remove(snapshot_json,'$.draft_pin')")
+        with self.assertRaisesRegex(ValueError,'draft_pin'):
+            model_store.read_version_admission(1)
+        with patch.object(model_store.urllib.request,'urlopen') as request:
+            with self.assertRaisesRegex(ValueError,'draft_pin'):
+                model_store.download_draft_version(1,url,'draft.gguf',digest,len(payload),True)
+            request.assert_not_called()
 
 if __name__=='__main__': unittest.main(verbosity=2)

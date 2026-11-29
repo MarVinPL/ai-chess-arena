@@ -1,3 +1,4 @@
+from admission_fixture import pin_fixture_models
 """Isolated server-loop integration test for an Elimination Chess tournament."""
 import sqlite3
 import tempfile
@@ -68,6 +69,7 @@ class EliminationTournamentEndToEndTests(unittest.TestCase):
                             'inference': {'thinking': False, 'temperature': 0, 'max_tokens': 16},
                         },
                     )
+                pin_fixture_models()
                 tournament = league.create_round_robin('E2E Elimination Chess')
                 tournament_id = tournament['id']
                 with league.connect() as db:
