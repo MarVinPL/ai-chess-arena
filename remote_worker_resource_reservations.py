@@ -8,8 +8,10 @@ local quiescence, STOP/ACK, or permission to mutate a tournament checkpoint.
 import json
 import re
 import secrets
+import sqlite3
 from contextlib import closing
 
+from model_allowlist import resolve_admitted_artifact
 from remote_worker_assignment import check_assignment, table_exists
 from remote_worker_jobs import DurableWorkerJobs
 from remote_worker_tokens import WorkerTokenStore
@@ -32,8 +34,17 @@ def canonical_admission(value):
     return json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False)
 
 
+def _resolve_sqlite_admission(db, _worker_id, _purpose, artifact):
+    try:
+        return resolve_admitted_artifact(
+            db, model_id=artifact['model_id'], version_id=artifact['version_id'], scope=artifact['scope'],
+        )
+    except sqlite3.Error as exc:
+        raise ValueError('Authoritative admission resolver unavailable') from exc
+
+
 class WorkerResourceReservations:
-    def __init__(self, path, *, clock, resolve_admission=None):
+    def __init__(self, path, *, clock, resolve_admission=_resolve_sqlite_admission):
         self.jobs = DurableWorkerJobs(path, clock=clock)
         self.clock = clock
         self.resolve_admission = resolve_admission

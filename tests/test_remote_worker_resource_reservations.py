@@ -1,8 +1,11 @@
+import json
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
 import pytest
+
+import league
 
 from remote_worker_heartbeat import WorkerHeartbeatStore
 from remote_worker_inference_delivery import WorkerInferenceDelivery
@@ -121,7 +124,7 @@ def test_revalidation_denies_without_release(env, change):
 def test_missing_resolver_and_inconsistent_cleanup(env):
     path, bound, digest, now, tokens, token, delivery, store = env
     with pytest.raises(ValueError, match='resolver unavailable'):
-        reserve(WorkerResourceReservations(path, clock=store.clock), token)
+        reserve(WorkerResourceReservations(path, clock=store.clock, resolve_admission=None), token)
     rid = reserve(store, token)
     with sqlite3.connect(path) as db:
         db.execute("UPDATE worker_job_safety SET state='running',job_id='job_12345678',deadline=200")
@@ -130,3 +133,55 @@ def test_missing_resolver_and_inconsistent_cleanup(env):
     with sqlite3.connect(path) as db:
         assert db.execute('SELECT reservation_id FROM worker_resource_reservations').fetchone() == (rid,)
         assert db.execute('SELECT state,job_id FROM worker_job_safety').fetchone() == ('running','job_12345678')
+
+
+@pytest.mark.parametrize('invalidate', ['revoke', 'decision_changed', 'source_changed'])
+def test_default_resolver_rechecks_authoritative_admission(tmp_path, monkeypatch, invalidate):
+    path = tmp_path / 'arena.sqlite'
+    monkeypatch.setattr(league, 'DB', path)
+    league.init()
+    clock = lambda: 100
+    tokens = WorkerTokenStore(path, clock=clock)
+    token = tokens.issue(W)
+    delivery = WorkerInferenceDelivery(path, clock=clock)
+    assert delivery.register_local_ready(W, ART['sha256'], 4, machine_token=token) == 'ready'
+    WorkerHeartbeatStore(path, clock=clock).record(W, token)
+    artifact = {**ART, 'scope': 'PURE_AI'}
+    model = (artifact['model_id'], artifact['repo_id'], artifact['revision'])
+    source = f"https://huggingface.co/{artifact['repo_id']}"
+    metadata = {key: artifact[key] for key in ('repo_id', 'revision', 'source_path')}
+    metadata['download_url'] = f"{source}/resolve/{artifact['revision']}/{artifact['source_path']}"
+    snapshot = json.dumps({
+        **{key: artifact[key] for key in ('model_id', 'repo_id', 'revision', 'license')},
+        'status': 'eligible', 'admission_scope': [artifact['scope']],
+        'artifact_pin': {key: artifact[key] for key in ('version_id', 'source_path', 'sha256', 'size_bytes')},
+    })
+    with sqlite3.connect(path) as db:
+        db.execute("INSERT INTO league_models(id,name,created_at) VALUES(1,'Reserved model','test')")
+        db.execute("""INSERT INTO model_versions(id,model_id,version_key,sha256,size_bytes,source,
+            license,license_verified,metadata_json,created_at) VALUES (2,1,'q4',?,?,?,'mit',1,?,'test')""",
+            (artifact['sha256'], artifact['size_bytes'], source, json.dumps(metadata)))
+        db.execute("""INSERT INTO model_admission_decisions
+            (model_id,status,actor,decided_at,repo_id,revision,snapshot_json)
+            VALUES (?,'admitted','arena','test',?,?,?)""", (*model, snapshot))
+        db.execute("""INSERT INTO model_admission_history
+            (id,model_id,event,actor,occurred_at,repo_id,revision,snapshot_json)
+            VALUES (3,?,'admitted','arena','test',?,?,?)""", (*model, snapshot))
+    store = WorkerResourceReservations(path, clock=clock)
+    with pytest.raises(ValueError, match='Admission changed'):
+        store.reserve(W, 'prepare_gguf', {**artifact, 'decision_id': 1}, machine_token=token)
+    reservation = store.reserve(W, 'prepare_gguf', artifact, machine_token=token)
+    assert store.validate(W, reservation, 'prepare_gguf', artifact, machine_token=token)
+    with sqlite3.connect(path) as db:
+        if invalidate == 'revoke':
+            db.execute("UPDATE model_admission_decisions SET status='revoked' WHERE model_id=1")
+        elif invalidate == 'decision_changed':
+            db.execute("""INSERT INTO model_admission_history
+                (id,model_id,event,actor,occurred_at,repo_id,revision,snapshot_json)
+                VALUES (4,?,'admitted','arena','test',?,?,?)""", (*model, snapshot))
+        else:
+            db.execute("UPDATE model_versions SET sha256=? WHERE id=2", ('c' * 64,))
+    with pytest.raises(ValueError):
+        store.validate(W, reservation, 'prepare_gguf', artifact, machine_token=token)
+    with sqlite3.connect(path) as db:
+        assert db.execute('SELECT reservation_id FROM worker_resource_reservations').fetchone() == (reservation,)
