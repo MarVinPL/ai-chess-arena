@@ -182,12 +182,13 @@ def _restore_proposal(connection, model_id):
 def apply_decision(connection: sqlite3.Connection, *, model_id: int, action: str,
                    confirm: bool, reason: str = '', actor: str = ACTOR,
                    version_id=None, artifact_pin=None, expected_decision_id=None,
-                   allowlist=None, manifest=None):
-    """Atomically restore an explicitly selected, previously audited artifact.
+                   owner_evidence=None, allowlist=None, manifest=None):
+    """Atomically admit an exact artifact using trusted owner evidence or restore a pin.
 
     A historical unpinned decision requires the evidence migration, not a new
     approval inferred from mutable catalogue metadata. Fixture injection is
-    retained solely for old isolated unit tests.
+    retained solely for old isolated unit tests. owner_evidence is an internal
+    coordinator argument, never accepted from an HTTP request or catalogue.
     """
     if allowlist is not None:
         return _fixture_apply_decision(connection, model_id=model_id, action=action,
@@ -205,10 +206,22 @@ def apply_decision(connection: sqlite3.Connection, *, model_id: int, action: str
     try:
         row = connection.execute("""SELECT status,repo_id,revision,snapshot_json
             FROM model_admission_decisions WHERE model_id=?""", (model_id,)).fetchone()
-        if row is None:
-            raise ValueError('Brak audytowanej decyzji dla modelu')
-        status, repo, revision, raw = tuple(row)
-        if action == 'admit':
+        first = row is None
+        if first:
+            if action != 'admit' or expected_decision_id is not None:
+                raise ValueError('Brak audytowanej decyzji dla modelu')
+            if connection.execute('SELECT 1 FROM model_admission_history WHERE model_id=?',
+                                  (model_id,)).fetchone():
+                raise ValueError('Brak bieżącej decyzji mimo istniejącej historii')
+            snapshot = _first_admission_snapshot(model_id, version_id, artifact_pin, owner_evidence)
+            repo, revision = snapshot['repo_id'], snapshot['revision']
+            raw = json.dumps(snapshot, ensure_ascii=False, sort_keys=True)
+            target = 'admitted'
+        else:
+            status, repo, revision, raw = tuple(row)
+        if not first and owner_evidence is not None:
+            raise ValueError('Dowód pierwszej decyzji nie zastępuje istniejącej historii')
+        if not first and action == 'admit':
             proposal = _restore_proposal(connection, model_id)
             if (proposal is None or type(version_id) is not int or
                     type(expected_decision_id) is not int or
@@ -224,14 +237,20 @@ def apply_decision(connection: sqlite3.Connection, *, model_id: int, action: str
             if not isinstance(scopes, list) or not scopes:
                 raise ValueError('Brak zatwierdzonego zakresu')
             target = 'admitted'
-        else:
+        elif not first:
             if status != 'admitted' or len(reason.strip()) < 3:
                 raise ValueError('Brak aktywnej decyzji lub uzasadnienia cofnięcia')
             target = 'revoked'
         now = _now()
-        connection.execute("""UPDATE model_admission_decisions SET status=?,actor=?,
-            decided_at=?,reason=? WHERE model_id=?""",
-            (target,actor,now,reason.strip(),model_id))
+        if first:
+            connection.execute("""INSERT INTO model_admission_decisions
+                (model_id,status,actor,decided_at,reason,repo_id,revision,snapshot_json)
+                VALUES(?,?,?,?,?,?,?,?)""",
+                (model_id,target,actor,now,reason.strip(),repo,revision,raw))
+        else:
+            connection.execute("""UPDATE model_admission_decisions SET status=?,actor=?,
+                decided_at=?,reason=? WHERE model_id=?""",
+                (target,actor,now,reason.strip(),model_id))
         history_id = connection.execute("""INSERT INTO model_admission_history
             (model_id,event,actor,occurred_at,reason,repo_id,revision,snapshot_json)
             VALUES(?,?,?,?,?,?,?,?)""",
@@ -246,9 +265,10 @@ def apply_decision(connection: sqlite3.Connection, *, model_id: int, action: str
                 model_id=model_id, version_id=version_id, scope=scope[0])
             if approved['decision_id'] != history_id:
                 raise ValueError('Niezgodna historia decyzji')
-        connection.execute('RELEASE exact_admission_write')
         if owned:
             connection.commit()
+        else:
+            connection.execute('RELEASE exact_admission_write')
         return {'model_id':model_id,'status':target,'actor':actor,'decided_at':now,
                 'reason':reason.strip(),'repo_id':repo,'revision':revision,'decision_id':history_id}
     except BaseException:
@@ -257,3 +277,50 @@ def apply_decision(connection: sqlite3.Connection, *, model_id: int, action: str
         if owned:
             connection.rollback()
         raise
+
+
+def _first_admission_snapshot(model_id, version_id, artifact_pin, evidence):
+    """Validate a trusted, explicitly supplied formal decision, not a proposal.
+
+    Caller is the trusted owner/coordinator boundary; this function does not
+    verify external documents or turn review submissions into permissions.
+    """
+    if not isinstance(evidence, dict):
+        raise ValueError('Brak formalnego dowodu właścicielskiego')
+    required = {'model_id', 'repo_id', 'revision', 'license', 'admission_scope',
+                'status', 'artifact_pin', 'decision_reference', 'license_evidence',
+                'restrictions', 'license_requirements'}
+    if set(evidence) != required:
+        raise ValueError('Niekompletny dowód dopuszczenia')
+    if (type(evidence['model_id']) is not int or evidence['model_id'] != model_id
+            or type(version_id) is not int or not isinstance(artifact_pin, dict)
+            or set(artifact_pin) != {'version_id','source_path','sha256','size_bytes'}
+            or type(artifact_pin['version_id']) is not int
+            or type(artifact_pin['size_bytes']) is not int
+            or version_id != artifact_pin['version_id']
+            or artifact_pin != evidence['artifact_pin']):
+        raise ValueError('Dowód nie dotyczy jawnie potwierdzonego artefaktu')
+    if (not isinstance(evidence['decision_reference'], str)
+            or not evidence['decision_reference'].strip()
+            or not isinstance(evidence['license_evidence'], list)
+            or not evidence['license_evidence']
+            or not all(isinstance(x, str) and x.startswith('https://') for x in evidence['license_evidence'])
+            or evidence['status'] not in ('eligible', 'restricted')
+            or not isinstance(evidence['admission_scope'], list)
+            or not evidence['admission_scope']
+            or any(x not in ('PURE_AI', 'AI_ENGINE') for x in evidence['admission_scope'])
+            or not isinstance(evidence['restrictions'], list)
+            or not all(isinstance(x, str) and x.strip() for x in evidence['restrictions'])
+            or not isinstance(evidence['license_requirements'], dict)):
+        raise ValueError('Niekompletny formalny dowód lub zakres')
+    requirements = evidence['license_requirements']
+    obligations = requirements.get('obligations')
+    if (not isinstance(obligations, list)
+            or not all(isinstance(x, str) and x.strip() for x in obligations)
+            or (evidence['status'] == 'restricted' and
+                (not evidence['restrictions'] or not obligations))):
+        raise ValueError('Brak warunków licencji')
+    # Preserve the existing explicit age-gated exclusion from admission.
+    if model_id == 6 or 'bielik' in str(evidence['repo_id']).casefold() and 'v3' in str(evidence['repo_id']).casefold():
+        raise ValueError('Model objęty ograniczeniem wieku')
+    return {**evidence, 'technical_readiness': 'not_evaluated'}

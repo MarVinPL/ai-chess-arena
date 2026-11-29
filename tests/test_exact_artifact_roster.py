@@ -144,3 +144,33 @@ def test_exact_restore_requires_explicit_pin_and_keeps_history():
         result = model_admission.apply_decision(db, **args)
         assert model_allowlist.resolve_admitted_artifact(db,model_id=model,version_id=allowed,scope='PURE_AI')['decision_id'] == result['decision_id']
         assert db.execute('SELECT COUNT(*) FROM model_admission_history WHERE model_id=?',(model,)).fetchone()[0] == 3
+
+
+def test_first_admission_requires_formal_exact_evidence_and_is_atomic():
+    model, allowed, other = add_model('first')
+    with league.connect() as db:
+        raw = db.execute('SELECT snapshot_json FROM model_admission_decisions WHERE model_id=?',(model,)).fetchone()[0]
+        evidence = json.loads(raw)
+        evidence.update(decision_reference='synthetic owner decision',
+                        license_evidence=['https://example.test/license'],
+                        restrictions=[], license_requirements={'obligations':[]})
+        db.execute('DELETE FROM model_admission_decisions WHERE model_id=?',(model,))
+        db.execute('DELETE FROM model_admission_history WHERE model_id=?',(model,))
+        args = dict(model_id=model, action='admit', confirm=True, version_id=allowed,
+                    artifact_pin=evidence['artifact_pin'])
+        with pytest.raises(ValueError):
+            model_admission.apply_decision(db, **args)
+        with pytest.raises(ValueError):
+            model_admission.apply_decision(db, **{**args,'version_id':other}, owner_evidence=evidence)
+        db.execute('UPDATE model_versions SET license_verified=0 WHERE id=?',(allowed,))
+        with pytest.raises(ValueError):
+            model_admission.apply_decision(db, **args, owner_evidence=evidence)
+        assert not db.execute('SELECT 1 FROM model_admission_decisions WHERE model_id=?',(model,)).fetchone()
+        assert not db.execute('SELECT 1 FROM model_admission_history WHERE model_id=?',(model,)).fetchone()
+        db.execute('UPDATE model_versions SET license_verified=1 WHERE id=?',(allowed,))
+        result = model_admission.apply_decision(db, **args, owner_evidence=evidence)
+        resolved = model_allowlist.resolve_admitted_artifact(db,model_id=model,version_id=allowed,scope='PURE_AI')
+        assert resolved['decision_id'] == result['decision_id']
+        assert db.execute('SELECT snapshot_json FROM model_admission_decisions WHERE model_id=?',(model,)).fetchone()[0] == db.execute('SELECT snapshot_json FROM model_admission_history WHERE model_id=?',(model,)).fetchone()[0]
+        with pytest.raises(ValueError):
+            model_admission.apply_decision(db, **args, owner_evidence=evidence)
