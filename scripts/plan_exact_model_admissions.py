@@ -7,6 +7,7 @@ import argparse
 import json
 import sqlite3
 import sys
+from datetime import datetime, timezone
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -102,6 +103,54 @@ def plan(connection, manifest):
                 result = {'status': 'blocked', 'reason': str(exc)}
         results.append({'model_id': model_id, **result})
     return {'apply': False, 'models': results}
+
+
+def apply_plan(connection, expected_plan, manifest):
+    """Bind approved pins atomically without rewriting any historical record.
+
+    The caller owns the SQLite write transaction and its backup. The CLI below
+    remains read-only. Refuse a changed plan or any unresolved historical proof.
+    """
+    if not connection.in_transaction:
+        raise ValueError('Migracja wymaga transakcji zapisu SQLite')
+    connection.execute('SAVEPOINT exact_model_admissions')
+    try:
+        current = plan(connection, manifest)
+        if current != expected_plan:
+            raise AllowlistError('Dane zmieniły się od dry-run')
+        if any(row['status'] == 'blocked' for row in current['models']):
+            raise AllowlistError('Nierozliczony dowód historycznego dopuszczenia')
+        if connection.execute("""SELECT 1 FROM tournaments
+            WHERE status IN ('starting','running','stopping') LIMIT 1""").fetchone():
+            raise AllowlistError('Nie zmieniaj przypięć podczas działania turnieju')
+        changed = []
+        for candidate in current['models']:
+            if candidate['status'] != 'proposed':
+                continue
+            model_id, pin = candidate['model_id'], candidate['artifact_pin']
+            repo, revision, previous = connection.execute('''SELECT repo_id,revision,snapshot_json
+                FROM model_admission_decisions WHERE model_id=? AND status='admitted' ''',
+                (model_id,)).fetchone()
+            snapshot = _read_mapping(previous, context=f'model {model_id}: decyzja przypięcia')
+            updated = json.dumps({**snapshot, 'artifact_pin': pin}, ensure_ascii=False, sort_keys=True)
+            occurred = datetime.now(timezone.utc).isoformat(timespec='seconds')
+            connection.execute('''UPDATE model_admission_decisions SET snapshot_json=?
+                WHERE model_id=? AND status='admitted' ''', (updated, model_id))
+            connection.execute('''INSERT INTO model_admission_history
+                (model_id,event,actor,occurred_at,reason,repo_id,revision,snapshot_json)
+                VALUES(?,'admitted','arena:artifact-pin',?,?,?,?,?)''',
+                (model_id, occurred, f"Dokładne przypięcie decyzji #{candidate['previous_decision_id']}",
+                 repo, revision, updated))
+            resolve_admitted_artifact(
+                connection, model_id=model_id, version_id=pin['version_id'], scope='PURE_AI',
+            )
+            changed.append(model_id)
+    except Exception:
+        connection.execute('ROLLBACK TO exact_model_admissions')
+        raise
+    finally:
+        connection.execute('RELEASE exact_model_admissions')
+    return changed
 
 
 def run(path: Path):
