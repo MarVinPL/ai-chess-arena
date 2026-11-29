@@ -1,6 +1,8 @@
 import hashlib,json,re,shutil,sqlite3,time,math
 from model_exclusions import is_excluded_model_identity
+from contextlib import nullcontext
 from pathlib import Path
+import tournament_checkpoint
 ROOT=Path(__file__).resolve().parent
 DB=ROOT/'arena.sqlite3'
 MODEL_DIR=ROOT/'managed-models'
@@ -430,9 +432,9 @@ def finalize_late_admission_batch(qualification_tournament_id):
   return {'batch_id':batch['id'],'status':'completed','qualified_model_ids':sorted(selected),'qualified_count':added,'available_slots_before':remaining,'ranking':ranking}
 
 
-def tournament_entry_status(tournament_id):
+def tournament_entry_status(tournament_id, db=None):
  """Return every entrant; local cache absence is informational, not a blocker."""
- with connect() as c:
+ with (connect() if db is None else nullcontext(db)) as c:
   rows=c.execute('''SELECT e.model_id,e.version_id,m.name,m.active,
       v.filename,v.sha256,v.size_bytes,v.source,v.status,v.license,v.license_verified,
       v.managed_copy,v.draft_filename,v.draft_sha256,v.draft_size_bytes,
@@ -467,8 +469,11 @@ def tournament_entry_status(tournament_id):
   local_file_available=False
   if item.get('filename') and item.get('managed_copy')==1 and item.get('status')=='downloaded':
    path=(MODEL_DIR/item['filename']).resolve()
-   local_file_available=(path.parent==MODEL_DIR.resolve() and path.is_file() and
-                         isinstance(item.get('size_bytes'),int) and path.stat().st_size==item['size_bytes'])
+   try:
+    local_file_available=(path.parent==MODEL_DIR.resolve() and path.is_file() and
+                          isinstance(item.get('size_bytes'),int) and path.stat().st_size==item['size_bytes'])
+   except OSError:
+    local_file_available=False
   draft_manifest_ready=True
   if item.get('draft_filename'):
    draft_url=item.get('draft_download_url') or ''
@@ -586,11 +591,106 @@ def tournament_roster_counts(c,tournament_id):
   'total':len(entrant_ids)}
 
 
+def checkpointed_pairing(c, tournament_id, checkpoint):
+    """Apply the coordinator's durable pairing guards without changing state."""
+    running_rows = c.execute(
+        "SELECT id,white_model_id,black_model_id,stage,status FROM tournament_pairings "
+        "WHERE tournament_id=? AND status='running' ORDER BY id LIMIT 2", (tournament_id,)).fetchall()
+    if len(running_rows) > 1:
+        raise RuntimeError('Wznowienie zablokowane: turniej ma więcej niż jedno aktywne parowanie')
+    if checkpoint:
+        saved_pairing = checkpoint.get('pairing') or {}
+        pairing_id = saved_pairing.get('id') if isinstance(saved_pairing, dict) else None
+        if type(pairing_id) is not int:
+            raise RuntimeError('Checkpoint nie wskazuje prawidłowego parowania')
+        if running_rows and int(running_rows[0]['id']) != pairing_id:
+            raise RuntimeError('Checkpoint wskazuje inne parowanie niż aktywne parowanie w bazie')
+        row = c.execute(
+            "SELECT id,white_model_id,black_model_id,stage,status FROM tournament_pairings "
+            "WHERE tournament_id=? AND id=? AND status IN ('pending','running')",
+            (tournament_id, pairing_id)).fetchone()
+        if row is None:
+            raise RuntimeError('Parowanie checkpointu nie jest oczekujące ani aktywne; wznowienie zablokowane')
+        return row
+    if running_rows:
+        raise RuntimeError('Wykryto aktywne parowanie bez checkpointu; wznowienie zablokowane')
+    return None
+
+
+def pending_league_pairings(c, tournament_id, limit=-1):
+    return c.execute(
+        "SELECT id,white_model_id,black_model_id,stage,status FROM tournament_pairings "
+        "WHERE tournament_id=? AND status='pending' AND stage='league' ORDER BY id LIMIT ?",
+        (tournament_id, limit))
+
+
+def _queue_snapshot(c, tournament, fixtures, live):
+    tournament_id = tournament['id']
+    rows = []
+    blocker = None
+    try:
+        # Old read-only snapshots may predate the checkpoint schema.
+        has_checkpoints = c.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='tournament_checkpoints'").fetchone()
+        checkpoint = tournament_checkpoint.load_from_connection(c, tournament_id) if has_checkpoints else None
+        priority = checkpointed_pairing(c, tournament_id, checkpoint)
+    except (ValueError, RuntimeError) as exc:
+        blocker = str(exc)
+    else:
+        if priority is not None:
+            rows.append((priority, 'checkpoint'))
+        rows.extend((row, 'pending') for row in pending_league_pairings(c, tournament_id)
+                    if priority is None or row['id'] != priority['id'])
+
+        if tournament['rules_version'] == '2':
+            round_no = c.execute(
+                "SELECT MAX(round_no) FROM tournament_pairings WHERE tournament_id=? AND stage='draft'",
+                (tournament_id,)).fetchone()[0]
+            if round_no is not None:
+                draft = c.execute(
+                    "SELECT id,stage,status FROM tournament_pairings WHERE tournament_id=? "
+                    "AND stage='draft' AND round_no=? AND status='pending' ORDER BY match_no,id",
+                    (tournament_id, round_no))
+                rows.extend((row, 'pending') for row in draft if priority is None or row['id'] != priority['id'])
+
+    fixtures_by_id = {item['id']: item for item in fixtures}
+    entrants = {entry['model_id']: entry for entry in tournament_entry_status(tournament_id, db=c)} if rows else {}
+
+    def model_status(model_id):
+        entry = entrants.get(model_id)
+        if entry is None:
+            return None
+        return {
+            'cache': 'available' if entry['local_file_available'] else 'unavailable',
+            'download_on_demand': entry['download_on_demand'],
+            'blockers': entry['blockers'],
+        }
+
+    items = []
+    for position, (row, source) in enumerate(rows, 1):
+        fixture = fixtures_by_id[row['id']]
+        local = (live.get('tournament_id') == tournament_id and live.get('pairing_id') == row['id']
+                 and live.get('executor') == 'local' and live.get('game_state') == 'active')
+        items.append({
+            'pairing_id': row['id'], 'position': position, 'stage': row['stage'],
+            'status': row['status'], 'source': source, 'executor': 'local' if local else None,
+            'white_name': fixture['white_name'], 'black_name': fixture['black_name'],
+            'white_model': model_status(fixture['white_model_id']),
+            'black_model': model_status(fixture['black_model_id']),
+        })
+    return {
+        'tournament_id': tournament_id, 'observed_at': time.time(),
+        'state': 'blocked' if blocker else 'paused' if tournament['status'] == 'stopped' else 'observed',
+        'blocker': blocker, 'pairings': items, 'worker_eligibility': None,
+    }
+
+
 def tournament_view(tournament_id,live=None):
  """Return a read-only tournament snapshot; never create seeds or pairings here."""
  live=live or {}
  with connect() as c:
-  tournament=c.execute('SELECT id,name,format,status,created_at,qualification_percent,initial_entrant_count,late_admission_limit,late_admission_used,parent_tournament_id,admission_batch_id FROM tournaments WHERE id=?',(tournament_id,)).fetchone()
+  c.execute('BEGIN')
+  tournament=c.execute('SELECT id,name,format,status,created_at,qualification_percent,initial_entrant_count,late_admission_limit,late_admission_used,parent_tournament_id,admission_batch_id,rules_version FROM tournaments WHERE id=?',(tournament_id,)).fetchone()
   if not tournament: raise KeyError('Nie znaleziono turnieju')
   standings=_league_standings(c,tournament_id,strict_game_linkage=True)
   roster_counts=tournament_roster_counts(c,tournament_id)
@@ -676,6 +776,7 @@ def tournament_view(tournament_id,live=None):
   else: bracket_status='awaiting_league_completion'
   return {'tournament':dict(tournament),'standings':standings,'fixtures':fixtures,
    'roster_counts':roster_counts,
+   'dispatch_queue':_queue_snapshot(c,tournament,fixtures,live),
    'bracket':bracket,'seeds':seeds,'champion':dict(champion_row) if champion_row else None,
    'bracket_status':bracket_status,'active_pairing':active_pairing,
    'live':{k:live.get(k) for k in ('stage','message','tournament_id','pairing_id','white','black','model','color','fen','moves','updated_at') if k in live},

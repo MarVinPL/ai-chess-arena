@@ -640,3 +640,49 @@ class LeagueTests(unittest.TestCase):
 
 
 if __name__=='__main__': unittest.main(verbosity=2)
+
+
+def test_dispatch_queue_prioritizes_checkpoint_and_shows_no_inferred_worker(tmp_path, monkeypatch):
+    import server
+    import tournament_checkpoint
+
+    db = tmp_path / 'queue.sqlite3'
+    monkeypatch.setattr(league, 'DB', db)
+    monkeypatch.setattr(league, 'MODEL_DIR', tmp_path)
+    monkeypatch.setattr(server, 'DB', db)
+    league.init()
+    tournament_checkpoint.ensure_schema(db)
+    with league.connect() as c:
+        c.execute('CREATE TABLE games(id INTEGER PRIMARY KEY, tournament_id INTEGER, pairing_id INTEGER, result TEXT, ended_at TEXT, move_count INTEGER)')
+        c.executemany('INSERT INTO league_models(id,name,created_at) VALUES(?,?,?)', [(1,'White','now'),(2,'Black','now')])
+        c.executemany("""INSERT INTO model_versions(id,model_id,version_key,filename,sha256,size_bytes,
+            source,status,license_verified,managed_copy,created_at) VALUES(?,?,?,?,?,100,?,'downloaded',1,1,'now')""",
+            [(1,1,'v1','white.gguf','a'*64,'https://example.test/white.gguf'),
+             (2,2,'v1','black.gguf','b'*64,'https://example.test/black.gguf')])
+    (tmp_path/'white.gguf').write_bytes(b'x'*100)
+    tournament_id = league.create_round_robin('Dispatch queue')['id']
+    with league.connect() as c:
+        c.execute("UPDATE tournaments SET status='stopped' WHERE id=?", (tournament_id,))
+        pair_ids = [r[0] for r in c.execute('SELECT id FROM tournament_pairings ORDER BY id')]
+    tournament_checkpoint.save(db,tournament_id,{
+        'schema_version': tournament_checkpoint.SCHEMA_VERSION,'tournament_id': tournament_id,
+        'pairing': {'id': pair_ids[1]},
+    })
+
+    queue = league.tournament_view(tournament_id)['dispatch_queue']
+    assert queue['state'] == 'paused'
+    assert [p['pairing_id'] for p in queue['pairings']] == pair_ids[::-1]
+    assert [p['position'] for p in queue['pairings']] == [1,2]
+    assert queue['pairings'][0]['source'] == 'checkpoint'
+    assert queue['pairings'][0]['executor'] is None
+    assert queue['worker_eligibility'] is None
+    assert queue['pairings'][1]['white_model']['cache'] == 'available'
+    assert queue['pairings'][1]['black_model']['download_on_demand']
+    assert server._select_tournament_pairing(tournament_id, True)[0]['id'] == pair_ids[1]
+
+    with league.connect() as c:
+        c.execute("UPDATE tournament_checkpoints SET sha256='corrupted'")
+    queue = league.tournament_view(tournament_id)['dispatch_queue']
+    assert queue['state'] == 'blocked'
+    assert queue['pairings'] == []
+    assert 'uszkodzony' in queue['blocker']
