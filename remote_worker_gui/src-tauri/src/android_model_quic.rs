@@ -217,16 +217,27 @@ where P: FnMut(u64, u64), L: FnMut(bool) -> Result<(), String> + Send + 'static 
     Ok((path, "https".into()))
 }
 
-/// Native preparation entrypoint. The trusted caller supplies freshly reconciled
-/// lifecycle evidence, never WebView flags. Keep the local operation and
+// Only called with the common local operation permit held. The coordinator
+// resource snapshot independently checks durable assignment blockers.
+pub(crate) fn check_local_resource_clearance() -> Result<(), String> {
+    if crate::android_native_stop_outbox::StopOutbox.load()
+        .map_err(|_| "STOP journal unavailable")?.is_some()
+        || crate::android_local_llama::generation_active()
+        || crate::android_update_recovery::load_pending()?.is_some()
+        || crate::android_update_install_journal::load()?.is_some() {
+        return Err("Pending local operation blocks resource reservation".into());
+    }
+    Ok(())
+}
+
+/// Native preparation entrypoint. Coordinator resource authority and local
+/// journals are checked here, never supplied by WebView. Keep the local operation and
 /// credential permits until both transport paths have returned.
-pub(crate) async fn download_reserved_preparation<P, E>(
-    base: String, worker_id: String, mut evidence: E, progress: P,
+pub(crate) async fn download_reserved_preparation<P>(
+    base: String, worker_id: String, progress: P,
 ) -> Result<(PathBuf, String, crate::android_model_lifecycle::PreparationCleanupEvidence), String>
 where
     P: FnMut(u64, u64) + Send + 'static,
-    E: FnMut() -> Result<crate::android_model_lifecycle::CoordinatorLeaseEvidence, String>
-        + Send + 'static,
 {
     use crate::android_model_lifecycle::PreparationReauthorization;
     use crate::android_update_coordinator::{fetch_resource_reservation, system_unix_ms};
@@ -234,8 +245,8 @@ where
     let _credential = crate::credential_use_permit()?;
     let hold = fetch_resource_reservation(&base, &worker_id, None).await?
         .ok_or("Missing preparation reservation")?;
-    let local = evidence()?;
-    let approved = hold.preparation_gate(system_unix_ms()?, &local)?;
+    check_local_resource_clearance()?;
+    let approved = hold.reserved_operation_gate("prepare_gguf", system_unix_ms()?, true)?;
     let mut authorization = PreparationReauthorization::new(hold.clone());
     let handle = tokio::runtime::Handle::try_current()
         .map_err(|_| "Missing native async runtime")?;
@@ -244,22 +255,15 @@ where
     // async HTTPS authorization on a separate joined thread, avoiding nested
     // block_on in either callback. No token is captured in the callback.
     let check = move |force| {
-        authorization.check(
-            force, std::time::Instant::now(),
+        authorization.check_reserved(
+            "prepare_gguf", force, std::time::Instant::now(),
             |expected| std::thread::scope(|scope| {
                 scope.spawn(|| callback_runtime.block_on(async {
                     fetch_resource_reservation(&base, &worker_id, Some(expected)).await?
                         .ok_or_else(|| "Preparation reservation absent".to_owned())
                 })).join().map_err(|_| "Preparation authorization thread failed".to_owned())?
             }),
-            || {
-                if crate::android_native_stop_outbox::StopOutbox.load()
-                    .map_err(|_| "STOP journal unavailable")?.is_some()
-                    || crate::android_local_llama::generation_active() {
-                    return Err("STOP or inference blocks preparation".into());
-                }
-                evidence()
-            },
+            check_local_resource_clearance,
             system_unix_ms,
         )
     };
@@ -272,6 +276,7 @@ where
         let (path, protocol) = handle.block_on(download_with_controlled_fallback(&approved, progress, check))?;
         let root = android_gguf_cache_root()?;
         let proof = crate::android_model_lifecycle::PreparationCleanupEvidence::after_joined_success(&hold, &root)?;
+        if !proof.matches(&hold) { return Err("Cleanup binding mismatch".into()); }
         Ok((path, protocol, proof))
     }).await.map_err(|_| "Preparation transport task failed".to_owned())?
 }

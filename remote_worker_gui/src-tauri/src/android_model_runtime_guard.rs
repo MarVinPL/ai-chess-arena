@@ -160,6 +160,20 @@ mod tests {
     }
 
     #[test]
+    fn retirement_cannot_unlink_a_live_model_session() {
+        let _exclusive_test = TEST_LOCK.lock().unwrap();
+        let (root, digest, size) = fixture();
+        let target = model_path(&root, &digest).unwrap();
+        let session = open_verified_session(&root, &digest, size).unwrap();
+        assert!(crate::android_model_cache::retire_model(&root, &digest, false, false).is_err());
+        assert!(target.exists());
+        drop(session);
+        assert!(crate::android_model_cache::retire_model(&root, &digest, false, false).unwrap());
+        assert!(!target.exists());
+        fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
     fn cancelled_verification_never_leaves_a_live_session() {
         let _exclusive_test = TEST_LOCK.lock().unwrap();
         let (root, digest, size) = fixture();

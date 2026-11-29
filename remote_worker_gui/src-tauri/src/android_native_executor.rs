@@ -90,6 +90,18 @@ impl<T, S: Fn() -> Result<(), String>> Drop for EngineThread<'_, T, S> {
     }
 }
 
+// Same panic-safe ownership guard as inference; resource operations never ACK STOP.
+pub(crate) fn join_resource_owner<T>(owner: JoinHandle<T>,
+    signal: &impl Fn() -> Result<(), String>, mut check: impl FnMut() -> Result<(), String>,
+) -> Result<T, String> {
+    let mut engine = EngineThread { owner: Some(owner), signal };
+    while !engine.owner.as_ref().is_some_and(JoinHandle::is_finished) {
+        check()?;
+        thread::sleep(Duration::from_millis(50));
+    }
+    engine.owner.take().expect("resource owner").join().map_err(|_| "Resource owner panicked".into())
+}
+
 fn supervise<T>(
     owner: JoinHandle<T>,
     signal: &impl Fn() -> Result<(), String>,
@@ -662,5 +674,27 @@ mod tests {
             |_, _, _| panic!("must not persist an unproven STOP"),
         );
         assert!(outcome.is_err());
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn resource_owner_is_stopped_and_joined_on_denial_or_panic() {
+    use std::sync::Arc;
+    for panic in [false, true] {
+        let stop = Arc::new(AtomicBool::new(false));
+        let done = Arc::new(AtomicBool::new(false));
+        let (s, d) = (stop.clone(), done.clone());
+        let owner = thread::spawn(move || {
+            while !s.load(Ordering::Acquire) { thread::yield_now(); }
+            d.store(true, Ordering::Release);
+        });
+        let signal = || { stop.store(true, Ordering::Release); Ok(()) };
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| join_resource_owner(owner, &signal, || {
+            if panic { panic!("synthetic supervisor panic"); }
+            Err("denied".into())
+        })));
+        assert!(done.load(Ordering::Acquire));
+        if panic { assert!(result.is_err()); } else { assert!(result.unwrap().is_err()); }
     }
 }

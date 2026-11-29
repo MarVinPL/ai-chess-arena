@@ -365,6 +365,33 @@ async fn inspect_embedded_llama_engine() -> Result<serde_json::Value, String> {
     Err("Diagnostyka dostępna tylko na Androidzie".into())
 }
 
+// Explicit manual command, never called by polling or automatic dispatch.
+// Only a coordinator-issued preparation reservation can authorize transfer.
+#[tauri::command]
+async fn prepare_reserved_phone_gguf(server: String, worker_id: String) -> Result<&'static str, String> {
+    #[cfg(target_os = "android")]
+    {
+        let (_path, _protocol, _local_proof) =
+            android_model_quic::download_reserved_preparation(server, worker_id, |_, _| {}).await?;
+        // Local success is not independent cleanup evidence or a release.
+        Ok("prepared_local_hold_retained")
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (server, worker_id);
+        Err("Android required".into())
+    }
+}
+
+// Explicit manual command, never invoked by polling or automatic dispatch.
+#[tauri::command]
+async fn benchmark_reserved_phone_gguf(server: String, worker_id: String) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "android")]
+    { android_llama_runtime::run_reserved_benchmark(server, worker_id).await }
+    #[cfg(not(target_os = "android"))]
+    { let _ = (server, worker_id); Err("Android required".into()) }
+}
+
 #[tauri::command]
 async fn inspect_phone_quic_protocol() -> Result<String, String> {
     #[cfg(target_os = "android")]
@@ -1428,7 +1455,7 @@ mod version_tests {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![worker_version, worker_status, inspect_phone_model_storage, inspect_embedded_llama_engine, inspect_phone_quic_protocol, inspect_phone_local_model, inspect_android_hardware_profile, set_local_resource_monitoring, inspect_android_resource_snapshot, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, report_worker_version, preview_worker_job, check_worker_release, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, execute_phone_inference_once, phone_inference_supported, reconcile_idle_phone_after_update])
+        .invoke_handler(tauri::generate_handler![worker_version, worker_status, inspect_phone_model_storage, inspect_embedded_llama_engine, prepare_reserved_phone_gguf, benchmark_reserved_phone_gguf, inspect_phone_quic_protocol, inspect_phone_local_model, inspect_android_hardware_profile, set_local_resource_monitoring, inspect_android_resource_snapshot, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, report_worker_version, preview_worker_job, check_worker_release, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, execute_phone_inference_once, phone_inference_supported, reconcile_idle_phone_after_update])
         .run(tauri::generate_context!())
         .expect("failed to run remote worker GUI");
 }

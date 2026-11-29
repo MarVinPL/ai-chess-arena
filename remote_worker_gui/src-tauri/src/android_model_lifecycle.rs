@@ -149,6 +149,21 @@ mod tests {
     }
 
     #[test]
+    fn manual_resource_gate_requires_exact_purpose_and_local_clearance() {
+        let reply = resource_reply();
+        let hold = ResourceReservation::parse(&reply, "worker1", "nonce1", NOW).unwrap().unwrap();
+        assert!(hold.reserved_operation_gate("prepare_gguf", NOW, true).is_ok());
+        assert!(hold.reserved_operation_gate("benchmark", NOW, true).is_err());
+        assert!(hold.reserved_operation_gate("prepare_gguf", NOW, false).is_err());
+        assert!(hold.reserved_operation_gate("prepare_gguf", NOW + 300_000, true).is_err());
+        let mut reply = reply;
+        reply["purpose"] = serde_json::json!("benchmark");
+        let hold = ResourceReservation::parse(&reply, "worker1", "nonce1", NOW).unwrap().unwrap();
+        assert!(hold.reserved_operation_gate("benchmark", NOW, true).is_ok());
+        assert!(hold.reserved_operation_gate("prepare_gguf", NOW, true).is_err());
+    }
+
+    #[test]
     fn preparation_requires_idle_and_exact_fresh_resource() {
         let reply = resource_reply();
         let hold = ResourceReservation::parse(&reply, "worker1", "nonce1", NOW).unwrap().unwrap();
@@ -406,6 +421,20 @@ impl ResourceReservation {
         Ok(approved)
     }
 
+    // The authenticated resource snapshot has already checked coordinator
+    // assignment blockers, admission and credential in one DB transaction.
+    // Local checks supplement that authority; they never establish release.
+    pub(crate) fn reserved_operation_gate(
+        &self, purpose: &str, now: u64, local_clear: bool,
+    ) -> Result<crate::android_model_source::ApprovedGguf, String> {
+        self.fresh(now)?;
+        if !matches!(purpose, "prepare_gguf" | "benchmark")
+            || self.purpose != purpose || !local_clear {
+            return Err("Resource operation blocked".into());
+        }
+        self.approved_model()
+    }
+
     pub(crate) fn preparation_gate(&self, now: u64, local: &CoordinatorLeaseEvidence)
         -> Result<crate::android_model_source::ApprovedGguf, String> {
         self.fresh(now)?;
@@ -426,6 +455,27 @@ pub(crate) struct PreparationReauthorization {
 impl PreparationReauthorization {
     pub(crate) fn new(current: ResourceReservation) -> Self {
         Self { current, revoked: false, last_refresh: None }
+    }
+
+    pub(crate) fn check_reserved(
+        &mut self, purpose: &str, force: bool, tick: std::time::Instant,
+        refresh: impl FnOnce(&ResourceReservation) -> Result<ResourceReservation, String>,
+        local: impl FnOnce() -> Result<(), String>,
+        now: impl FnOnce() -> Result<u64, String>,
+    ) -> Result<(), String> {
+        if self.revoked { return Err("Resource operation revoked".into()); }
+        self.revoked = true;
+        if force || self.last_refresh.is_none_or(|last|
+            tick.checked_duration_since(last).is_none_or(|age| age >= std::time::Duration::from_secs(2))) {
+            let next = refresh(&self.current)?;
+            if !self.current.same_binding(&next) { return Err("Resource reservation changed".into()); }
+            self.current = next;
+            self.last_refresh = Some(tick);
+        }
+        local()?;
+        self.current.reserved_operation_gate(purpose, now()?, true)?;
+        self.revoked = false;
+        Ok(())
     }
 
     pub(crate) fn check(
@@ -491,5 +541,34 @@ impl PreparationCleanupEvidence {
         hold.purpose == "prepare_gguf" && self.worker == hold.worker
             && self.reservation_id == hold.id && self.artifact == hold.artifact
             && hold.artifact["sha256"].as_str() == Some(self.sha256.as_str())
+    }
+}
+
+/// Measurements from the native decode loop, not estimates from text length.
+#[derive(Debug, serde::Serialize)]
+pub(crate) struct BenchmarkMetrics {
+    prompt_tokens: u64,
+    decoded_tokens: u64,
+    prompt_ns: u64,
+    decode_ns: u64,
+}
+impl BenchmarkMetrics {
+    pub(crate) fn from_native(raw: [u64; 4]) -> Result<Self, String> {
+        let [prompt_tokens, decoded_tokens, prompt_ns, decode_ns] = raw;
+        if !(1..=1024).contains(&prompt_tokens) || !(1..=32).contains(&decoded_tokens)
+            || prompt_ns == 0 || decode_ns == 0 {
+            return Err("Invalid native benchmark measurements".into());
+        }
+        Ok(Self { prompt_tokens, decoded_tokens, prompt_ns, decode_ns })
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn benchmark_metrics_reject_missing_or_impossible_counts() {
+    assert!(BenchmarkMetrics::from_native([12, 32, 100, 200]).is_ok());
+    for raw in [[0, 32, 100, 200], [12, 0, 100, 200], [12, 33, 100, 200],
+                [1025, 1, 100, 200], [12, 1, 0, 200], [12, 1, 100, 0]] {
+        assert!(BenchmarkMetrics::from_native(raw).is_err());
     }
 }

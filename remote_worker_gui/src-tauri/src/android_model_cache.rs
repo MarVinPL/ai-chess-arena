@@ -291,6 +291,8 @@ pub(crate) fn stage_verified_model<R: Read>(
 pub(crate) fn retire_model(root: &Path, digest: &str,
     active_reference: bool, preserve_cache: bool) -> Result<bool, String> {
     if active_reference || preserve_cache { return Ok(false); }
+    // Keep the exclusive gate across path validation and unlink.
+    let _gate = crate::android_model_runtime_guard::begin_exclusive_update()?;
     let root_meta = fs::symlink_metadata(root)
         .map_err(|_| "Brak prywatnego katalogu GGUF")?;
     if !root_meta.file_type().is_dir() {

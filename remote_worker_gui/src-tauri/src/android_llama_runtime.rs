@@ -104,6 +104,18 @@ FEN: {fen}\nLegal UCI moves: {}\nUCI:",
         Ok(proposed)
     }
 
+    pub(crate) fn benchmark(&self) -> Result<crate::android_model_lifecycle::BenchmarkMetrics, String> {
+        if !self.is_open() { return Err("Benchmark model not open".into()); }
+        let measure: unsafe extern "C" fn(*mut u64, c_int) -> c_int = unsafe {
+            std::mem::transmute(self._lib.symbol(c"arena_llama_benchmark")?)
+        };
+        let mut raw = [0u64; 4];
+        if unsafe { measure(raw.as_mut_ptr(), raw.len() as c_int) } != 0 {
+            return Err("Native benchmark failed".into());
+        }
+        crate::android_model_lifecycle::BenchmarkMetrics::from_native(raw)
+    }
+
     #[allow(dead_code)]
     pub(crate) fn is_open(&self) -> bool {
         unsafe { (self.is_open)() == 1 }
@@ -271,4 +283,90 @@ pub(crate) fn load_verified_embedded_model(
         close, is_open, generate, _lib: lib, _verified_file: verified,
         _not_send: PhantomData,
     })
+}
+
+// Manual resource operation only. No inference dispatch, receipt or hold release.
+pub(crate) async fn run_reserved_benchmark(base: String, worker: String)
+    -> Result<serde_json::Value, String> {
+    use crate::android_model_lifecycle::PreparationReauthorization;
+    use crate::android_update_coordinator::{fetch_resource_reservation, system_unix_ms};
+    use crate::android_model_quic::check_local_resource_clearance;
+    use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+    use std::time::{Duration, Instant};
+    let permit = crate::android_local_llama::acquire_native_generation()?;
+    let credential = crate::credential_use_permit()?;
+    let hold = fetch_resource_reservation(&base, &worker, None).await?
+        .ok_or("Missing benchmark reservation")?;
+    check_local_resource_clearance()?;
+    let model = hold.reserved_operation_gate("benchmark", system_unix_ms()?, true)?;
+    let runtime = tokio::runtime::Handle::current();
+    let cancelled = Arc::new(AtomicBool::new(false));
+    struct CancelOnDrop(Arc<AtomicBool>);
+    impl Drop for CancelOnDrop {
+        fn drop(&mut self) { self.0.store(true, Ordering::Release); }
+    }
+    let _waiter = CancelOnDrop(cancelled.clone());
+    tauri::async_runtime::spawn_blocking(move || {
+        let _credential = credential;
+        let deadline = Instant::now() + Duration::from_secs(120);
+        let mut auth = PreparationReauthorization::new(hold.clone());
+        let mut check = |force| {
+            if cancelled.load(Ordering::Acquire) || Instant::now() >= deadline {
+                return Err("Benchmark cancelled or timed out".into());
+            }
+            auth.check_reserved("benchmark", force, Instant::now(), |expected| {
+                runtime.block_on(async {
+                    tokio::time::timeout_at(deadline.min(Instant::now() + Duration::from_secs(5)).into(),
+                        fetch_resource_reservation(&base, &worker, Some(expected)))
+                        .await.map_err(|_| "Benchmark authorization timeout".to_owned())??
+                        .ok_or_else(|| "Benchmark reservation absent".to_owned())
+                })
+            }, check_local_resource_clearance, system_unix_ms)
+        };
+        check(true)?;
+        let control = EngineControl::begin(&permit)?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let owner_stop = stop.clone();
+        let owner_cancel = cancelled.clone();
+        let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel::<()>(1);
+        let (go_tx, go_rx) = std::sync::mpsc::sync_channel::<()>(1);
+        let owner = std::thread::Builder::new().name("arena-benchmark".into()).spawn(move || {
+            let interrupted = || owner_stop.load(Ordering::Acquire)
+                || owner_cancel.load(Ordering::Acquire) || Instant::now() >= deadline;
+            let engine = load_verified_embedded_model(&model.sha256, model.size_bytes, interrupted)?;
+            if interrupted() { return Err("Benchmark cancelled".into()); }
+            ready_tx.send(()).map_err(|_| "Benchmark supervisor gone")?;
+            loop {
+                if interrupted() { return Err("Benchmark cancelled".into()); }
+                match go_rx.recv_timeout(Duration::from_millis(50)) {
+                    Ok(()) => break,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                    Err(_) => return Err("Benchmark authorization absent".into()),
+                }
+            }
+            if interrupted() { return Err("Benchmark cancelled".into()); }
+            engine.benchmark()
+        }).map_err(|_| "Cannot start benchmark owner")?;
+        let signal = || {
+            stop.store(true, Ordering::Release);
+            control.stop()
+        };
+        let mut authorized = false;
+        let joined = crate::android_native_executor::join_resource_owner(owner, &signal, || {
+                if !authorized && ready_rx.try_recv().is_ok() {
+                    check(true)?;
+                    go_tx.send(()).map_err(|_| "Benchmark owner gone")?;
+                    authorized = true;
+                } else { check(false)?; }
+                Ok(())
+        });
+        control.confirm_quiescence()?;
+        // The model guard was retained through native destruction. Confirm no
+        // managed sessions remain and block GC/open races until return.
+        let _gate = crate::android_model_runtime_guard::begin_exclusive_update()?;
+        let metrics = joined??;
+        check(true)?;
+        Ok(serde_json::json!({"state": "benchmark_local_hold_retained", "metrics": metrics,
+            "reservation_id": hold.id(), "workload": "chess_fixed_v1"}))
+    }).await.map_err(|_| "Benchmark supervisor failed".to_owned())?
 }

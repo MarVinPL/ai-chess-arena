@@ -12,6 +12,8 @@
 #include <vector>
 #include <string>
 #include <algorithm>
+#include <chrono>
+#include <cstdint>
 
 namespace {
 std::mutex engine_mutex;
@@ -111,10 +113,9 @@ int arena_llama_runtime_phase() noexcept {
 // neither the JS webview nor the remote-worker dispatch can call it yet.
 // Returns negative on model/ABI/tokenization/decode errors; output buffer is
 // always NUL-terminated on success. Caller validates exact UCI + legal list.
-extern "C" __attribute__((visibility("default")))
-int arena_llama_generate_greedy(
+static int generate_greedy(
     const char * prompt, int prompt_len, int max_tokens,
-    char * output, int output_capacity
+    char * output, int output_capacity, uint64_t * metrics = nullptr
 ) noexcept {
     if (prompt == nullptr || output == nullptr ||
         prompt_len < 1 || prompt_len > 8192 ||
@@ -157,7 +158,9 @@ int arena_llama_generate_greedy(
     if (n < 1 || n > 1024 || n + max_tokens >= 2048) return -5;
     tokens.resize(static_cast<size_t>(n));
     if (stop_requested.load(std::memory_order_acquire)) return -11;
+    const auto prompt_start = std::chrono::steady_clock::now();
     if (llama_decode(ctx, llama_batch_get_one(tokens.data(), n)) != 0) return -6;
+    const auto prompt_end = std::chrono::steady_clock::now();
     if (stop_requested.load(std::memory_order_acquire)) return -11;
 
     llama_sampler * sampler = llama_sampler_init_greedy();
@@ -168,10 +171,17 @@ int arena_llama_generate_greedy(
     } sampler_cleanup{sampler};
 
     int used = 0;
+    uint64_t decoded = 0;
+    const auto generation_start = std::chrono::steady_clock::now();
     for (int step = 0; step < max_tokens; step++) {
         if (stop_requested.load(std::memory_order_acquire)) return -11;
         llama_token next = llama_sampler_sample(sampler, ctx, -1);
         if (llama_vocab_is_eog(vocab, next)) break;
+        if (metrics != nullptr) {
+            if (llama_decode(ctx, llama_batch_get_one(&next, 1)) != 0) return -10;
+            ++decoded;
+            continue;
+        }
         char piece[256];
         int bytes = llama_token_to_piece(vocab, next, piece,
                                         static_cast<int>(sizeof(piece)), 0, false);
@@ -191,5 +201,30 @@ int arena_llama_generate_greedy(
         if (llama_decode(ctx, llama_batch_get_one(&next, 1)) != 0) return -10;
     }
     if (stop_requested.load(std::memory_order_acquire)) return -11;
+    if (metrics != nullptr) {
+        using namespace std::chrono;
+        metrics[0] = static_cast<uint64_t>(n);
+        metrics[1] = decoded;
+        metrics[2] = static_cast<uint64_t>(duration_cast<nanoseconds>(prompt_end - prompt_start).count());
+        metrics[3] = static_cast<uint64_t>(duration_cast<nanoseconds>(steady_clock::now() - generation_start).count());
+    }
     return used;
+}
+
+// Keep the existing inference ABI unchanged.
+extern "C" __attribute__((visibility("default")))
+int arena_llama_generate_greedy(const char * prompt, int prompt_len, int max_tokens,
+                                char * output, int output_capacity) noexcept {
+    return generate_greedy(prompt, prompt_len, max_tokens, output, output_capacity);
+}
+
+// Fixed workload, actual decoded token counts, no generated text exposed.
+// Metrics are published only on complete, non-cancelled generation.
+extern "C" __attribute__((visibility("default")))
+int arena_llama_benchmark(uint64_t * metrics, int metrics_len) noexcept {
+    if (metrics == nullptr || metrics_len != 4) return -1;
+    std::fill_n(metrics, 4, uint64_t{0});
+    constexpr char prompt[] = "Explain the rules of chess in a short paragraph.";
+    char unused[2] = {};
+    return generate_greedy(prompt, sizeof(prompt) - 1, 32, unused, sizeof(unused), metrics);
 }

@@ -128,12 +128,14 @@ inline int llama_decode(llama_context *, int) {pause_when(3); return 0;}
 inline llama_sampler * llama_sampler_init_greedy() {return &sampler;}
 inline void llama_sampler_free(llama_sampler *) {}
 inline llama_token llama_sampler_sample(llama_sampler *, llama_context *, int) {return 0;}
-inline bool llama_vocab_is_eog(const llama_vocab *, llama_token) {return true;}
+inline std::atomic<bool> benchmark_tokens{false};
+inline bool llama_vocab_is_eog(const llama_vocab *, llama_token) {return !benchmark_tokens.load();}
 inline int llama_token_to_piece(const llama_vocab *, llama_token, char *, int, int, bool) {return 0;}
 ''')
     program = tmp_path / "test_phase.cpp"
     program.write_text(r'''
 #include <cassert>
+#include <cstdint>
 #include "llama.h"
 extern "C" int arena_llama_begin_session() noexcept;
 extern "C" int arena_llama_model_open(const char *) noexcept;
@@ -142,6 +144,7 @@ extern "C" int arena_llama_runtime_phase() noexcept;
 extern "C" int arena_llama_request_stop() noexcept;
 extern "C" int arena_llama_inference_quiesced() noexcept;
 extern "C" int arena_llama_generate_greedy(const char *, int, int, char *, int) noexcept;
+extern "C" int arena_llama_benchmark(uint64_t *, int) noexcept;
 
 template<class Operation> void expect_phase(int phase, Operation operation, bool stop = false) {
     entered.store(false);
@@ -169,6 +172,16 @@ int main() {
     assert(arena_llama_runtime_phase() == 0);
     expect_phase(1, []{ assert(arena_llama_model_open("/synthetic") == 0); });
     assert(arena_llama_runtime_phase() == 2);
+    uint64_t metrics[4] = {};
+    benchmark_tokens.store(true);
+    assert(arena_llama_benchmark(metrics, 4) == 0);
+    assert(metrics[0] == 1 && metrics[1] == 32 && metrics[2] > 0 && metrics[3] > 0);
+    expect_phase(3, [&]{ assert(arena_llama_benchmark(metrics, 4) < 0); }, true);
+    assert(metrics[0] == 0 && metrics[1] == 0);
+    arena_llama_model_close();
+    assert(arena_llama_begin_session() == 0);
+    assert(arena_llama_model_open("/synthetic") == 0);
+    benchmark_tokens.store(false);
     expect_phase(3, []{
         char output[8];
         assert(arena_llama_generate_greedy("x", 1, 1, output, sizeof(output)) == 0);
