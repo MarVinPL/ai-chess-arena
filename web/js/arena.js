@@ -561,9 +561,69 @@ function renderTournamentQueue(queue){
  }
 }
 
+
+let tournamentStatisticsRequest=0;
+const tournamentStatisticsForm=$('tournament-statistics-form');
+const tournamentStatisticsStatus=$('tournament-statistics-status');
+const tournamentStatisticsList=$('tournament-statistics-list');
+
+function statisticsMeasure(value, unit){
+ return value.samples===0?'brak danych':
+   'średnia '+value.mean+' '+unit+', mediana '+value.median+' '+unit+' (próbki: '+value.samples+')';
+}
+
+tournamentStatisticsForm.addEventListener('submit',async event=>{
+ event.preventDefault();
+ const tournamentId=selectedTournamentId;
+ if(!tournamentId){
+   tournamentStatisticsStatus.textContent='Wybierz turniej.';
+   return;
+ }
+ const request=++tournamentStatisticsRequest;
+ const stage=$('tournament-statistics-stage').value;
+ tournamentStatisticsList.replaceChildren();
+ tournamentStatisticsStatus.textContent='Odczytuję pomiary…';
+ try{
+   const response=await fetch('/api/tournaments/'+tournamentId+'/statistics?stage='+stage,
+     {cache:'no-store',signal:AbortSignal.timeout(8000)});
+   const data=await response.json();
+   if(request!==tournamentStatisticsRequest)return;
+   if(!response.ok)throw Error(data.error);
+   const rows=data.players.map(player=>{
+     const row=document.createElement('li');
+     const heading=document.createElement('strong');heading.textContent=player.name;
+     const result=document.createElement('p');
+     result.textContent='Wygrane: '+player.wins+' · remisy: '+player.draws+' · porażki: '+player.losses+
+       ' · nieudane: '+player.failed+' · adjudykowane: '+player.adjudicated+' · skuteczność: '+
+       (player.win_rate===null?'brak danych':(100*player.win_rate).toLocaleString('pl-PL')+'%');
+     row.append(heading,result);
+     for(const config of player.configurations){
+       const summary=document.createElement('p');
+       const thinking=config.thinking===null?'brak danych':config.thinking?'włączone':'wyłączone';
+       summary.textContent='Wersja: '+(config.version_id??'brak danych')+' · limit tokenów: '+
+         (config.max_tokens??'brak danych')+' · temperatura: '+(config.temperature??'brak danych')+
+         ' · myślenie: '+thinking+' · czas ruchu: '+statisticsMeasure(config.move_seconds,'s')+
+         ' · efektywne tokeny/s: '+statisticsMeasure(config.effective_tokens_per_second,'tok/s');
+       row.append(summary);
+     }
+     if(!player.configurations.length){
+       const missing=document.createElement('p');missing.textContent='Brak pomiarów ruchu.';row.append(missing);
+     }
+     return row;
+   });
+   tournamentStatisticsList.append(...rows);
+   tournamentStatisticsStatus.textContent='Czas kalendarzowy partii: '+statisticsMeasure(data.calendar_game_seconds,'s')+'.';
+ }catch(error){
+   if(request===tournamentStatisticsRequest)tournamentStatisticsStatus.textContent='Nie udało się odczytać statystyk: '+error.message;
+ }
+});
+
 async function loadTournamentView(id){
  const requestedId=Number(id),request=++tournamentViewRequest;
  if(selectedTournamentId!==requestedId){
+  tournamentStatisticsRequest++;
+  tournamentStatisticsList.replaceChildren();
+  tournamentStatisticsStatus.textContent='';
   selectTournamentTab('standings');
   renderTournamentQueue(null);
   for(const key of ['standings','fixtures','bracket','game-previews','champion','progress'])$('tournament-'+key).textContent='';

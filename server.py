@@ -4,6 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
+from urllib.parse import parse_qs as parse_query
 import chess, chess.pgn
 from elimination_chess import EliminationBoard
 import league
@@ -23,6 +24,8 @@ import adjudication
 import passkey_test
 import tournament_checkpoint
 import tournament_notifications
+
+import tournament_statistics
 import remote_worker_tokens
 import worker_telemetry
 import arena_auth
@@ -2098,6 +2101,19 @@ class Handler(BaseHTTPRequestHandler):
             ]
             status['managed_free_bytes'] = __import__('shutil').disk_usage(managed).free
             self.send_json(status)
+        elif re.fullmatch(r'/api/tournaments/[1-9][0-9]{0,17}/statistics', path):
+            try:
+                query = parse_query(urlsplit(raw_path).query, keep_blank_values=True, max_num_fields=1, strict_parsing=True)
+                if query and list(query) != ['stage']:
+                    raise ValueError('Nieprawidłowy filtr.')
+                stage = query.get('stage', ['league'])[0]
+                with league.connect() as c:
+                    c.execute('BEGIN')
+                    self.send_json(tournament_statistics.read_statistics(c, int(path.split('/')[3]), stage))
+            except KeyError:
+                self.send_json({'error': 'Nie znaleziono turnieju.'}, 404)
+            except ValueError:
+                self.send_json({'error': 'Nieprawidłowy filtr statystyk.'}, 400)
         elif path.startswith('/api/tournaments/') and path.endswith('/view'):
             try:
                 tournament_id = int(path.split('/')[3])
