@@ -342,7 +342,10 @@ def test_hold_reconciliation_is_read_only_and_never_exposes_secret_to_ui():
     ui = (ROOT / "remote_worker_gui/public/index.html").read_text(encoding="utf-8")
     jobs = (ROOT / "remote_worker_jobs.py").read_text(encoding="utf-8")
     server = (ROOT / "server.py").read_text(encoding="utf-8")
-    assert 'def inspect_update_hold(self, worker_id, token):' in jobs
+    status_reader = jobs.split('def inspect_update_hold(', 1)[1].split('def release_update_hold(', 1)[0]
+    assert "db.execute('BEGIN')" in status_reader
+    assert status_reader.index('self._authenticate_update_worker(') < status_reader.index('SELECT hold_token')
+    assert all(statement not in status_reader for statement in ('INSERT INTO', 'UPDATE worker_', 'DELETE FROM'))
     assert "'active' if self.clock() < row[1] else 'expired'" in jobs
     assert "secrets.compare_digest(row[0], token)" in jobs
     assert "update-hold-status" in server
