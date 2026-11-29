@@ -111,11 +111,11 @@ pub(crate) async fn download_approved_model<F, P, L>(
 where
     F: FnMut() -> Result<u64, String>,
     P: FnMut(u64, u64),
-    L: FnMut() -> Result<(), String>,
+    L: FnMut(bool) -> Result<(), String>,
 {
     let _lock = TransferGuard::new()?;
     let url = validate_model_source(approved)?;
-    check_active_lease()?;
+    check_active_lease(true)?;
     let metadata = fs::symlink_metadata(root)
         .map_err(|_| "Prywatny katalog GGUF nie istnieje")?;
     if !metadata.file_type().is_dir() {
@@ -129,7 +129,7 @@ where
                     .map_err(|_| "Nie można odczytać cache GGUF")?;
                 if verify_model(&mut existing, approved.size_bytes, &approved.sha256)
                     .map_err(|_| "Błąd sprawdzania cache GGUF")? {
-                    check_active_lease()?;
+                    check_active_lease(true)?;
                     return Ok(target);
                 }
             }
@@ -162,8 +162,8 @@ where
         let mut received = 0u64;
         while let Some(chunk) = response.chunk().await
             .map_err(|_| "Przerwany transfer modelu")? {
-            // Never write more bytes after an assignment was revoked.
-            check_active_lease()?;
+            // Check local state and bounded remote freshness on every chunk.
+            check_active_lease(false)?;
             received = received.checked_add(chunk.len() as u64)
                 .ok_or("Przekroczono rozmiar modelu")?;
             if received > approved.size_bytes {
@@ -181,7 +181,7 @@ where
         if received != approved.size_bytes {
             return Err("GGUF pobrany niekompletnie".into());
         }
-        check_active_lease()?;
+        check_active_lease(true)?;
         file.flush().map_err(|_| "Błąd flush GGUF")?;
         file.sync_all().map_err(|_| "Błąd sync GGUF")?;
         drop(file);
@@ -195,7 +195,7 @@ where
         if free_space()? < reserve_bytes {
             return Err("insufficient_storage: Rezerwa miejsca została naruszona".into());
         }
-        check_active_lease()?;
+        check_active_lease(true)?;
         match fs::symlink_metadata(&target) {
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
             _ => return Err("Model docelowy już istnieje lub jest niedostępny".into()),

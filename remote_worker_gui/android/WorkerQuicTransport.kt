@@ -33,10 +33,10 @@ object WorkerQuicTransport {
     private val busy = AtomicBoolean(false)
     // Registered by Rust before transfer; no capability is exposed to WebView.
     @JvmStatic
-    private external fun nativePreparationAllowed(): Boolean
+    private external fun nativePreparationAllowed(force: Boolean): Boolean
 
-    private fun requirePreparation() {
-        check(nativePreparationAllowed()) { "GGUF preparation lease revoked" }
+    private fun requirePreparation(force: Boolean = false) {
+        check(nativePreparationAllowed(force)) { "GGUF preparation lease revoked" }
     }
 
     private val hex = Regex("^[0-9a-f]{64}$")
@@ -147,7 +147,7 @@ object WorkerQuicTransport {
         require(hex.matches(sha256))
         require(expectedBytes in 4..MAX_BYTES && reserveBytes >= 0)
         approvedUri(sourceUrl)
-        requirePreparation()
+        requirePreparation(true)
         check(busy.compareAndSet(false, true)) { "GGUF transfer already active" }
         var partial: File? = null
         var request: UrlRequest? = null
@@ -309,7 +309,7 @@ object WorkerQuicTransport {
             check(error == null) { error ?: "GGUF transfer failed" }
             check(root.usableSpace >= reserveBytes) { "insufficient_storage" }
             check(!java.nio.file.Files.exists(complete.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS))
-            requirePreparation()
+            requirePreparation(true)
             java.nio.file.Files.move(pending.toPath(), complete.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
             return protocol
         } finally {

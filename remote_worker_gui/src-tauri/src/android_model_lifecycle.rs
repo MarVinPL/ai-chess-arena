@@ -200,21 +200,48 @@ mod tests {
     }
 
     #[test]
+    fn streaming_checks_are_bounded_but_publication_is_fresh() {
+        let hold = ResourceReservation::parse(&resource_reply(), "worker1", "nonce1", NOW).unwrap().unwrap();
+        let mut gate = PreparationReauthorization::new(hold.clone());
+        let tick = std::time::Instant::now();
+        let mut calls = 0;
+        for i in 0..1000 {
+            gate.check(false, tick + std::time::Duration::from_millis(i),
+                |_| { calls += 1; Ok(hold.clone()) }, || Ok(idle()), || Ok(NOW)).unwrap();
+        }
+        assert_eq!(calls, 1);
+        gate.check(false, tick + std::time::Duration::from_secs(2),
+            |_| { calls += 1; Ok(hold.clone()) }, || Ok(idle()), || Ok(NOW)).unwrap();
+        assert_eq!(calls, 2);
+        assert!(gate.check(true, tick + std::time::Duration::from_millis(2001),
+            |_| { calls += 1; Err("revoked".into()) }, || Ok(idle()), || Ok(NOW)).is_err());
+        assert_eq!(calls, 3);
+        assert!(gate.check(false, tick + std::time::Duration::from_millis(2002),
+            |_| panic!("sticky denial"), || Ok(idle()), || Ok(NOW)).is_err());
+        let mut gate = PreparationReauthorization::new(hold.clone());
+        gate.check(false, tick, |_| Ok(hold.clone()), || Ok(idle()), || Ok(NOW)).unwrap();
+        assert!(gate.check(false, tick, |_| panic!("cached"), || Ok(active()), || Ok(NOW)).is_err());
+        let mut gate = PreparationReauthorization::new(hold.clone());
+        gate.check(false, tick, |_| Ok(hold.clone()), || Ok(idle()), || Ok(NOW)).unwrap();
+        assert!(gate.check(false, tick, |_| panic!("cached"), || Ok(idle()), || Ok(NOW + 300_000)).is_err());
+    }
+
+    #[test]
     fn reauthorization_is_bound_and_denial_is_sticky() {
         let reply = resource_reply();
         let initial = ResourceReservation::parse(&reply, "worker1", "nonce1", NOW).unwrap().unwrap();
         let mut gate = PreparationReauthorization::new(initial.clone());
-        assert!(gate.check(|_| Ok(initial.clone()), || Ok(idle()), || Ok(NOW)).is_ok());
+        assert!(gate.check(true, std::time::Instant::now(), |_| Ok(initial.clone()), || Ok(idle()), || Ok(NOW)).is_ok());
         let mut changed = reply.clone();
         changed["reservation_id"] = serde_json::json!("d".repeat(64));
         let other = ResourceReservation::parse(&changed, "worker1", "nonce1", NOW).unwrap().unwrap();
-        assert!(gate.check(|_| Ok(other), || Ok(idle()), || Ok(NOW)).is_err());
-        assert!(gate.check(|_| panic!("revoked transfer must not retry"), || Ok(idle()), || Ok(NOW)).is_err());
+        assert!(gate.check(true, std::time::Instant::now(), |_| Ok(other), || Ok(idle()), || Ok(NOW)).is_err());
+        assert!(gate.check(true, std::time::Instant::now(), |_| panic!("revoked transfer must not retry"), || Ok(idle()), || Ok(NOW)).is_err());
         let mut gate = PreparationReauthorization::new(initial.clone());
-        assert!(gate.check(|_| Err("offline".into()), || Ok(idle()), || Ok(NOW)).is_err());
-        assert!(gate.check(|_| Ok(initial.clone()), || Ok(idle()), || Ok(NOW)).is_err());
+        assert!(gate.check(true, std::time::Instant::now(), |_| Err("offline".into()), || Ok(idle()), || Ok(NOW)).is_err());
+        assert!(gate.check(true, std::time::Instant::now(), |_| Ok(initial.clone()), || Ok(idle()), || Ok(NOW)).is_err());
         let mut gate = PreparationReauthorization::new(initial.clone());
-        assert!(gate.check(|_| Ok(initial.clone()), || Ok(active()), || Ok(NOW)).is_err());
+        assert!(gate.check(true, std::time::Instant::now(), |_| Ok(initial.clone()), || Ok(active()), || Ok(NOW)).is_err());
     }
 
     #[test]
@@ -394,14 +421,17 @@ impl ResourceReservation {
 pub(crate) struct PreparationReauthorization {
     current: ResourceReservation,
     revoked: bool,
+    last_refresh: Option<std::time::Instant>,
 }
 impl PreparationReauthorization {
     pub(crate) fn new(current: ResourceReservation) -> Self {
-        Self { current, revoked: false }
+        Self { current, revoked: false, last_refresh: None }
     }
 
     pub(crate) fn check(
         &mut self,
+        force: bool,
+        tick: std::time::Instant,
         refresh: impl FnOnce(&ResourceReservation) -> Result<ResourceReservation, String>,
         local: impl FnOnce() -> Result<CoordinatorLeaseEvidence, String>,
         now: impl FnOnce() -> Result<u64, String>,
@@ -409,13 +439,20 @@ impl PreparationReauthorization {
         if self.revoked { return Err("Preparation transfer revoked".into()); }
         // Latch denial before any external operation, including panic.
         self.revoked = true;
-        let next = refresh(&self.current)?;
-        if !self.current.same_binding(&next) {
-            return Err("Preparation reservation changed".into());
+        // Limit streaming checks to one remote request per two seconds.
+        // Publication and initial admission always bypass this short cache.
+        let refresh_due = force || self.last_refresh.is_none_or(|last|
+            tick.checked_duration_since(last).is_none_or(|age| age >= std::time::Duration::from_secs(2)));
+        if refresh_due {
+            let next = refresh(&self.current)?;
+            if !self.current.same_binding(&next) {
+                return Err("Preparation reservation changed".into());
+            }
+            self.current = next;
+            self.last_refresh = Some(tick);
         }
         let evidence = local()?;
-        next.preparation_gate(now()?, &evidence)?;
-        self.current = next;
+        self.current.preparation_gate(now()?, &evidence)?;
         self.revoked = false;
         Ok(())
     }

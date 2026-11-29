@@ -14,17 +14,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::fs::{self, File};
 use std::path::PathBuf;
 
-type PreparationCheck = Box<dyn FnMut() -> Result<(), String> + Send>;
+type PreparationCheck = Box<dyn FnMut(bool) -> Result<(), String> + Send>;
 static PREPARATION: Mutex<Option<Arc<Mutex<PreparationCheck>>>> = Mutex::new(None);
 static PREPARATION_REVOKED: AtomicBool = AtomicBool::new(true);
 
 unsafe extern "system" fn native_preparation_allowed(
     _env: jni::JNIEnv<'_>, _class: JClass<'_>,
+    force: jni::sys::jboolean,
 ) -> jni::sys::jboolean {
     if PREPARATION_REVOKED.load(Ordering::Acquire) { return jni::sys::JNI_FALSE; }
     let allowed = std::panic::catch_unwind(|| {
         let callback = PREPARATION.lock().ok().and_then(|slot| slot.clone());
-        callback.is_some_and(|check| check.lock().ok().is_some_and(|mut f| f().is_ok()))
+        callback.is_some_and(|check| check.lock().ok().is_some_and(|mut f| f(force == jni::sys::JNI_TRUE).is_ok()))
     }).unwrap_or(false);
     if !allowed { PREPARATION_REVOKED.store(true, Ordering::Release); }
     if allowed && !PREPARATION_REVOKED.load(Ordering::Acquire) { jni::sys::JNI_TRUE } else { jni::sys::JNI_FALSE }
@@ -121,7 +122,7 @@ fn download_verified_gguf_via_http3(
         if class.is_null() { return Err("Brak mostu QUIC".into()); }
         let class = JClass::from(class);
         env.register_native_methods(&class, &[NativeMethod {
-            name: "nativePreparationAllowed".into(), sig: "()Z".into(),
+            name: "nativePreparationAllowed".into(), sig: "(Z)Z".into(),
             fn_ptr: native_preparation_allowed as *mut std::ffi::c_void,
         }]).map_err(|_| "Nie można zarejestrować kontroli dzierżawy")?;
         let result = env.call_static_method(
@@ -170,9 +171,9 @@ fn download_verified_gguf_via_http3(
 async fn download_with_controlled_fallback<P, L>(
     approved: &ApprovedGguf, progress: P, mut check_preparation_lease: L,
 ) -> Result<(PathBuf, String), String>
-where P: FnMut(u64, u64), L: FnMut() -> Result<(), String> + Send + 'static {
+where P: FnMut(u64, u64), L: FnMut(bool) -> Result<(), String> + Send + 'static {
     validate_model_source(approved)?;
-    check_preparation_lease()?;
+    check_preparation_lease(true)?;
     if crate::android_update_recovery::load_pending()?.is_some()
         || crate::android_update_install_journal::load()?.is_some() {
         return Err("Aktualizacja blokuje transfer GGUF".into());
@@ -182,17 +183,17 @@ where P: FnMut(u64, u64), L: FnMut() -> Result<(), String> + Send + 'static {
             .map_err(|_| "Brak wersji Android")?.i().map_err(|_| "Brak wersji Android".into())
     })?;
     if sdk >= 34 {
-        let check: Arc<Mutex<PreparationCheck>> = Arc::new(Mutex::new(Box::new(move || {
+        let check: Arc<Mutex<PreparationCheck>> = Arc::new(Mutex::new(Box::new(move |force| {
             if crate::android_update_recovery::load_pending()?.is_some()
                 || crate::android_update_install_journal::load()?.is_some() {
                 return Err("Aktualizacja blokuje transfer GGUF".into());
             }
-            check_preparation_lease()
+            check_preparation_lease(force)
         })));
         // Caller must execute on a background worker; no automatic retry
         // after any HttpEngine failure (including revoked lease or bad bytes).
         let result = download_verified_gguf_via_http3(approved, check.clone())?;
-        check.lock().map_err(|_| "Nieustalona dzierżawa GGUF")?()?;
+        check.lock().map_err(|_| "Nieustalona dzierżawa GGUF")?(true)?;
         return Ok(result);
     }
     let root = android_gguf_cache_root()?;
@@ -204,15 +205,15 @@ where P: FnMut(u64, u64), L: FnMut() -> Result<(), String> + Send + 'static {
     let path = crate::android_model_download::download_approved_model(
         &root, approved, DEFAULT_FREE_RESERVE_BYTES,
         crate::android_model_cache::android_private_free_bytes, progress,
-        || {
+        |force| {
             if crate::android_update_recovery::load_pending()?.is_some()
                 || crate::android_update_install_journal::load()?.is_some() {
                 return Err("Aktualizacja blokuje transfer GGUF".into());
             }
-            check_preparation_lease()
+            check_preparation_lease(force)
         },
     ).await?;
-    check_preparation_lease()?;
+    check_preparation_lease(true)?;
     Ok((path, "https".into()))
 }
 
@@ -242,8 +243,9 @@ where
     // JNI callbacks and Rust HTTPS callbacks are synchronous. Execute the
     // async HTTPS authorization on a separate joined thread, avoiding nested
     // block_on in either callback. No token is captured in the callback.
-    let check = move || {
+    let check = move |force| {
         authorization.check(
+            force, std::time::Instant::now(),
             |expected| std::thread::scope(|scope| {
                 scope.spawn(|| callback_runtime.block_on(async {
                     fetch_resource_reservation(&base, &worker_id, Some(expected)).await?
