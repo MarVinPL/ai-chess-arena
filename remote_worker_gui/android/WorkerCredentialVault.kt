@@ -196,4 +196,38 @@ object WorkerCredentialVault {
             .edit().remove(name).commit())
         uncertain = false
     }
+    // Dedicated native-only entry point. Rust validates the coordinator receipt
+    // and publishes its durable intent before entering this synchronized CAS.
+    @JvmStatic
+    @Synchronized
+    fun journalDeleteNativeStop(context: Context, expected: String, binding: String) {
+        requireCertain()
+        val name = "native-stop-v1"
+        require(expected.startsWith("STOP2\n") && expected.length <= 512)
+        require(binding.length == 192 && binding.all { it in '0'..'9' || it in 'a'..'f' })
+        fun digest(value: String): String = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(value.toByteArray(StandardCharsets.UTF_8))
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        check(binding.substring(0, 64) == digest(expected))
+        check(binding.substring(128) == digest(binding.substring(0, 128)))
+        // Read the committed intent, not an unpublished stage. The app-private
+        // directory is owned by the native journal and serialized by its gate.
+        val dir = java.io.File(context.applicationContext.noBackupFilesDir, "native-stop-outbox-v2")
+        val intent = java.io.File(dir, "stop-delete.intent")
+        check(!java.io.File(dir, "stop-delete.stage").exists())
+        check(!java.io.File(dir, "state.stage").exists())
+        check(java.io.File(dir, "state.v1").readText() == "P")
+        check(intent.isFile && intent.length() == 192L)
+        val persisted = intent.readText(StandardCharsets.US_ASCII)
+        check(persisted.length == 192 && persisted.all { it in '0'..'9' || it in 'a'..'f' })
+        check(persisted.substring(0, 64) == binding.substring(0, 64))
+        check(persisted.substring(128) == digest(persisted.substring(0, 128)))
+        check(journalLoad(context, name) == expected)
+        val prefs = context.applicationContext.getSharedPreferences("worker_update_journals_v1", Context.MODE_PRIVATE)
+        uncertain = true
+        check(prefs.edit().remove(name).commit())
+        check(!prefs.contains(name))
+        uncertain = false
+    }
+
 }

@@ -299,6 +299,13 @@ impl StopOutbox {
     }
 
 
+    /// Internal receipt-only drain. Transport is deliberately not wired here.
+    pub(crate) fn delete_received(&self, report: &StopReport, receipt: &VerifiedStopReceipt) -> Result<()> {
+        let bytes = report.encode();
+        let raw = std::str::from_utf8(&bytes).map_err(|_| OutboxError::Invalid)?;
+        crate::credential_journal::native_stop_delete(raw, receipt)
+    }
+
     // Keep join and durable persistence in one blocking operation. The caller
     // must retain its generation permit, and validate STOP identity beforehand.
     pub(crate) fn persist_after_join<T>(

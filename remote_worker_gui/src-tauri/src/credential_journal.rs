@@ -752,6 +752,29 @@ mod android {
         }
         fn delete(&self, _: &str) -> Result<(), String> { Err(ERROR.into()) }
     }
+    struct ReceiptStore<'a>(&'a crate::android_native_stop_outbox::VerifiedStopReceipt);
+    impl Store for ReceiptStore<'_> {
+        fn read(&self) -> Result<Option<String>, String> { NativeStop.read() }
+        fn insert(&self, _: &str) -> Result<(), String> { Err(ERROR.into()) }
+        fn delete(&self, raw: &str) -> Result<(), String> {
+            credential_vault::journals::stop_delete(self.0, raw)
+        }
+    }
+
+    pub(crate) fn native_stop_delete(
+        raw: &str, receipt: &crate::android_native_stop_outbox::VerifiedStopReceipt,
+    ) -> Result<(), crate::android_native_stop_outbox::OutboxError> {
+        use crate::android_native_stop_outbox::OutboxError;
+        stop_locked(&GATE, || {
+            let root = crate::android_worker_token_store::journal_root()?;
+            let path = dir(&root, Slot::NativeStop)?;
+            stop_compare_delete(&path, &ReceiptStore(receipt), raw, receipt)
+        }).map_err(|e| match e {
+            StopWriteError::Conflict => OutboxError::Conflict,
+            StopWriteError::Uncertain => OutboxError::Storage,
+        })
+    }
+
     pub(crate) fn native_stop_read() -> Result<Option<String>, String> {
         let guard = GATE.lock().map_err(|_| ERROR)?;
         if *guard { return Err(ERROR.into()); }
@@ -823,7 +846,7 @@ mod android {
 #[cfg(target_os = "android")]
 pub(crate) use android::{
     check_registration_storage, completion, delete_expected, finish_reconciliation,
-    native_stop_read, native_stop_insert,
+    native_stop_read, native_stop_insert, native_stop_delete,
     initialize_authorized_pair, insert, needs_initialization, prepare_reconciliation, read, JournalBaseline,
 };
 
