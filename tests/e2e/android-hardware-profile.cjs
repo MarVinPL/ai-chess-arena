@@ -19,10 +19,19 @@ const workerPage = path.resolve(__dirname, '../../remote_worker_gui/public/index
           window.profileReads = 0;
           window.resourceReads = 0;
           window.resourceEnabled = false;
+          window.telemetryShared = false;
+          window.telemetryChanges = [];
+          localStorage.setItem('arena-worker-installation-id-v1','android_e2e_01');
           window.__TAURI__ = { core: { invoke: async (command, args) => {
             if (command === 'phone_inference_supported') return true;
             if (command === 'worker_status') return { connected: false, running: false };
             if (command === 'inspect_phone_local_model') return { status: 'unavailable' };
+            if (command === 'set_worker_telemetry_sharing') {
+              window.telemetryChanges.push(args.enabled);
+              window.telemetryShared = args.enabled;
+              return window.telemetryShared;
+            }
+            if (command === 'sync_worker_telemetry') return window.telemetryShared;
             if (command === 'set_local_resource_monitoring') {
               window.resourceEnabled = args.enabled;
               return null;
@@ -93,6 +102,21 @@ const workerPage = path.resolve(__dirname, '../../remote_worker_gui/public/index
         await page.waitForFunction(() => window.resourceEnabled === false);
         assert.equal(await page.evaluate(() =>
           localStorage.getItem('arena-worker-local-resource-monitoring-v1')), null);
+        const sharingStatus = panel.locator('#telemetrySharingStatus');
+        await page.waitForFunction(() => document.querySelector('#telemetrySharingStatus')
+          .textContent.includes('Udostępnianie wyłączone'));
+        assert.deepEqual(await page.evaluate(() => window.telemetryChanges), []);
+        const share = panel.getByRole('button', { name: 'Włącz udostępnianie' });
+        await share.focus();
+        await page.keyboard.press('Enter');
+        await page.waitForFunction(() => document.querySelector('#telemetrySharingStatus')
+          .textContent.includes('Udostępnianie włączone'));
+        assert.ok(await share.evaluate(node => node === document.activeElement));
+        await panel.getByRole('button', { name: 'Wyłącz udostępnianie' }).click();
+        await page.waitForFunction(() => document.querySelector('#telemetrySharingStatus')
+          .textContent.includes('Udostępnianie wyłączone'));
+        assert.match(await sharingStatus.textContent(), /wyłączone/);
+        assert.deepEqual(await page.evaluate(() => window.telemetryChanges), [true, false]);
         console.log(width + '×' + height + ' · ręczny odczyt, brak danych, fokus i błąd PASS');
       } finally {
         await page.context().close();

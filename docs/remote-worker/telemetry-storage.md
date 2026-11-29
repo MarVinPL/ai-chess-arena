@@ -46,3 +46,17 @@ Serwer zwraca 401 po odrzuceniu poświadczenia, 403 dla braku bieżącej zgody,
 409 przy sprzecznej tożsamości próbki lub epoki oraz 429 po osiągnięciu
 limitu. Klient przekazuje ten sam raport przy ponowieniu i generuje nowy
 nonce dla każdej próby.
+
+Android zapisuje oczekujący raport przed wysyłką w katalogu aplikacji
+wyłączonym z kopii zapasowych. Dziennik jest powiązany z kanonicznym
+adresem HTTPS i ID Workera. Przechowuje epokę zgody, ostatni numer sekwencji
+oraz raport, który czeka na dokładnie dopasowane potwierdzenie. W oknie
+24 h ponowienie utrzymuje identyczną treść i nowy nonce. Po upływie okna
+kolejna próba używa bieżącej obserwacji i wyższego numeru sekwencji.
+
+Udostępnianie wymaga osobnego włączenia w aplikacji. Profil jest wysyłany
+raz na epokę, a pomiary wymagają też włączonego lokalnego próbkowania.
+Aplikacja sprawdza stan pierwszoplanowy przed każdą próbą wysłania.
+Wyłączenie najpierw zatrzymuje lokalne raporty i zapisuje zamiar odwołania
+zgody. Po powrocie łączności aplikacja uzgadnia go z Areną. Potwierdzenie
+po stronie Areny może nadejść później, gdy telefon pozostaje offline.
