@@ -202,7 +202,7 @@ class DurableWorkerJobs:
             )
         return token
 
-    def release_model_maintenance(self, worker_id, token, *, verify_cleanup=None):
+    def release_model_maintenance(self, worker_id, token, *, observer=None, envelope=None):
         """Trusted coordinator reconciliation, never an HTTP boolean or idle proof.
 
         Verifier must establish bound local join/cleanup for this exact hold.
@@ -210,6 +210,7 @@ class DurableWorkerJobs:
         Without an installed trusted verifier, release fails closed.
         """
         from remote_worker_assignment import table_exists
+        from remote_worker_cleanup_observer import TrustedCleanupObserver
         self._id(worker_id)
         if not isinstance(token, str) or not re.fullmatch(r'[0-9a-f]{64}', token):
             raise ValueError('Invalid maintenance token')
@@ -228,8 +229,41 @@ class DurableWorkerJobs:
             ).fetchone()
             if state not in (('idle_confirmed', None, None), ('unknown', None, None)):
                 raise ValueError('Worker state requires reconciliation')
-            if not callable(verify_cleanup) or verify_cleanup(db, worker_id, token, hold[1], hold[2]) is not True:
+            # Reuse the independently authenticated terminal observation contract.
+            # Bind to this exact hold, not a worker-supplied boolean or reusable proof.
+            binding = dict(worker_id=worker_id, purpose='model_maintenance',
+                           reservation_id=hashlib.sha256(token.encode('ascii')).hexdigest(),
+                           created_at=hold[1], expires_at=hold[2])
+            if type(observer) is not TrustedCleanupObserver:
                 raise ValueError('Maintenance cleanup not verified')
+            observed = observer.verify(envelope, binding, clock=self.clock)
+            # Other outstanding states must not be silently erased by reconciliation.
+            for table in ('worker_update_holds', 'worker_update_pause_requests',
+                          'worker_update_resume', 'worker_idle_update_recovery',
+                          'worker_inference_assignments', 'worker_journal_init_fences',
+                          'worker_resource_reservations'):
+                if table_exists(db, table) and db.execute(
+                    f'SELECT 1 FROM {table} WHERE worker_id=?', (worker_id,),
+                ).fetchone():
+                    raise ValueError('Maintenance reconciliation has conflicting state')
+            if table_exists(db, 'worker_result_journal') and db.execute(
+                "SELECT 1 FROM worker_result_journal WHERE worker_id=? AND state='pending_application'",
+                (worker_id,),
+            ).fetchone():
+                raise ValueError('Maintenance reconciliation has unapplied result')
+            # Reuse the cleanup ledger; the maintenance observation is consumed
+            # in the same transaction as the hold release. No raw capability is stored.
+            try:
+                db.execute(
+                    'INSERT INTO worker_resource_cleanup_evidence '
+                    '(reservation_id,worker_id,purpose,admission_json,token_digest,created_at,expires_at,'
+                    'observation_id,verified_at,consumed_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+                    (binding['reservation_id'], worker_id, binding['purpose'], '{}',
+                     bytes.fromhex(binding['reservation_id']), hold[1], hold[2],
+                     observed['observation_id'], self.clock(), self.clock()),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise ValueError('Maintenance cleanup observation already consumed') from exc
             changed = db.execute(
                 "UPDATE worker_job_safety SET state='unknown',updated_at=? "
                 "WHERE worker_id=? AND state IN ('idle_confirmed','unknown') AND job_id IS NULL AND deadline IS NULL",

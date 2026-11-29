@@ -1,5 +1,9 @@
 """Atomic coordinator model maintenance fence is not GGUF deletion permission."""
 import sqlite3
+import hashlib
+import hmac
+import json
+from remote_worker_cleanup_observer import TrustedCleanupObserver
 
 import pytest
 
@@ -18,6 +22,22 @@ def setup(tmp_path):
     assert delivery.register_local_ready(WORKER, SHA, machine_token=credential) == "ready"
     WorkerHeartbeatStore(path, clock=delivery.clock).record(WORKER, credential)
     return path, delivery, credential
+
+
+def signed_cleanup(jobs, token, *, created=1000, expires=1300, changes=None):
+    observer = TrustedCleanupObserver("observer_1234", WORKER, b"k"*32)
+    binding = dict(worker_id=WORKER, purpose="model_maintenance",
+                   reservation_id=hashlib.sha256(token.encode("ascii")).hexdigest(),
+                   created_at=float(created), expires_at=float(expires))
+    evidence = dict(observer_id=observer.observer_id, observation_id="b"*64,
+                    observed_at_ms=int(jobs.clock()*1000), binding=binding,
+                    joined=True, partial_absent=True, terminal_fenced=True,
+                    observation_digest="c"*64)
+    evidence.update(changes or {})
+    signature = hmac.new(observer.key, b"arena-resource-cleanup-v1\x00" +
+                         json.dumps(evidence, sort_keys=True, separators=(",", ":"), allow_nan=False).encode(),
+                         hashlib.sha256).hexdigest()
+    return dict(observer=observer, envelope=dict(evidence=evidence, signature=signature))
 
 
 def test_maintenance_hold_fences_assignments_and_readiness(tmp_path):
@@ -43,7 +63,7 @@ def test_maintenance_release_requires_original_token_and_reconciliation(tmp_path
     with pytest.raises(ValueError):
         d.jobs.release_model_maintenance(WORKER, "f" * 64)
     assert d.find_ready_worker(SHA) is None
-    d.jobs.release_model_maintenance(WORKER, token, verify_cleanup=lambda db,w,t,c,e: (w,t)==(WORKER,token))
+    d.jobs.release_model_maintenance(WORKER, token, **signed_cleanup(d.jobs, token))
     assert d.jobs.update_safety_snapshot(WORKER)[0] == "unknown"
     assert d.find_ready_worker(SHA) is None
     with sqlite3.connect(path) as db:
@@ -51,7 +71,7 @@ def test_maintenance_release_requires_original_token_and_reconciliation(tmp_path
             "SELECT state FROM worker_job_safety WHERE worker_id=?", (WORKER,)
         ).fetchone()[0] == "unknown"
     with pytest.raises(ValueError):
-        d.jobs.release_model_maintenance(WORKER, token, verify_cleanup=lambda db,w,t,c,e: (w,t)==(WORKER,token))
+        d.jobs.release_model_maintenance(WORKER, token, **signed_cleanup(d.jobs, token))
 
 
 def test_active_running_or_stale_lease_cannot_be_reserved(tmp_path):
@@ -96,7 +116,7 @@ def test_expired_maintenance_hold_is_still_durable_block(tmp_path):
     assert late.find_ready_worker(SHA) is None
     with pytest.raises(ValueError):
         late.jobs.reserve_model_maintenance(WORKER)
-    late.jobs.release_model_maintenance(WORKER, token, verify_cleanup=lambda db,w,t,c,e: (w,t)==(WORKER,token))
+    late.jobs.release_model_maintenance(WORKER, token, **signed_cleanup(late.jobs, token, expires=1030))
     assert late.jobs.update_safety_snapshot(WORKER)[0] == "unknown"
 
 
@@ -127,7 +147,7 @@ def test_maintenance_fence_prevents_real_inference_assignment(tmp_path):
         assert db.execute(
             "SELECT count(*) FROM worker_inference_assignments"
         ).fetchone()[0] == 0
-    d.jobs.release_model_maintenance(WORKER, token, verify_cleanup=lambda db,w,t,c,e: (w,t)==(WORKER,token))
+    d.jobs.release_model_maintenance(WORKER, token, **signed_cleanup(d.jobs, token))
     # Explicit release is not idle evidence: re-assignment still fails.
     with pytest.raises(ValueError):
         d.assign_from_arena(WORKER, job)
@@ -137,10 +157,10 @@ def test_cleanup_missing_or_untrusted_preserves_hold(tmp_path):
     token=d.jobs.reserve_model_maintenance(WORKER)
     for verifier in (None, lambda *args: False, lambda *args: 1):
         with pytest.raises(ValueError,match='cleanup not verified'):
-            d.jobs.release_model_maintenance(WORKER,token,verify_cleanup=verifier)
+            d.jobs.release_model_maintenance(WORKER,token,observer=verifier)
     with sqlite3.connect(path) as db:
         assert db.execute('SELECT hold_token FROM worker_model_maintenance_holds').fetchone()==(token,)
-    d.jobs.release_model_maintenance(WORKER,token,verify_cleanup=lambda db,w,t,c,e: (w,t,c,e)==(WORKER,token,1000,1300))
+    d.jobs.release_model_maintenance(WORKER,token,**signed_cleanup(d.jobs, token))
     with sqlite3.connect(path) as db:
         for table in ('worker_assignment_liveness','worker_heartbeats','worker_inference_capabilities'):
             assert db.execute(f'SELECT count(*) FROM {table}').fetchone()==(0,)
@@ -176,10 +196,47 @@ def test_concurrent_cleanup_only_one_release(tmp_path):
     def release():
         barrier.wait(timeout=5)
         try:
-            d.jobs.release_model_maintenance(WORKER,token,verify_cleanup=lambda db,w,t,c,e: (w,t)==(WORKER,token))
+            d.jobs.release_model_maintenance(WORKER,token,**signed_cleanup(d.jobs, token))
             return True
         except ValueError:
             return False
     with ThreadPoolExecutor(2) as pool:
         a,b=pool.submit(release),pool.submit(release)
         assert sorted([a.result(timeout=10),b.result(timeout=10)])==[False,True]
+
+@pytest.mark.parametrize("changes", [
+    {"joined":False}, {"partial_absent":False}, {"terminal_fenced":False},
+    {"observed_at_ms":999000}, {"binding":{}}, {"observer_id":"wrong_observer"},
+])
+def test_maintenance_rejects_signed_incomplete_or_wrong_observation(tmp_path, changes):
+    path,d,_ = setup(tmp_path)
+    token=d.jobs.reserve_model_maintenance(WORKER)
+    with pytest.raises(ValueError):
+        d.jobs.release_model_maintenance(WORKER, token, **signed_cleanup(d.jobs,token,changes=changes))
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT hold_token FROM worker_model_maintenance_holds").fetchone()==(token,)
+
+def test_maintenance_cleanup_cannot_clear_conflicting_recovery(tmp_path):
+    path,d,_ = setup(tmp_path)
+    token=d.jobs.reserve_model_maintenance(WORKER)
+    with sqlite3.connect(path) as db:
+        db.execute("INSERT INTO worker_idle_update_recovery VALUES (?,?)",(WORKER,1000))
+    with pytest.raises(ValueError,match="conflicting state"):
+        d.jobs.release_model_maintenance(WORKER,token,**signed_cleanup(d.jobs,token))
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT hold_token FROM worker_model_maintenance_holds").fetchone()==(token,)
+
+def test_maintenance_observation_id_cannot_be_reused_for_another_hold(tmp_path):
+    path,d,credential=setup(tmp_path)
+    token=d.jobs.reserve_model_maintenance(WORKER)
+    d.jobs.release_model_maintenance(WORKER,token,**signed_cleanup(d.jobs,token))
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT purpose,consumed_at FROM worker_resource_cleanup_evidence").fetchone()==("model_maintenance",1000)
+        # Synthetic coordinator reconfirmation, not a bypass in production.
+        db.execute("UPDATE worker_job_safety SET state='idle_confirmed',updated_at=1000 WHERE worker_id=?",(WORKER,))
+    WorkerHeartbeatStore(path,clock=d.clock).record(WORKER,credential)
+    next_token=d.jobs.reserve_model_maintenance(WORKER)
+    with pytest.raises(ValueError,match="already consumed"):
+        d.jobs.release_model_maintenance(WORKER,next_token,**signed_cleanup(d.jobs,next_token))
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT hold_token FROM worker_model_maintenance_holds").fetchone()==(next_token,)
