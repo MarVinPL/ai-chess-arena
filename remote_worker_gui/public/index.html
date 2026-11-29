@@ -1039,6 +1039,8 @@ document.getElementById('pair').addEventListener('click',async()=>{
    invalidateJobPreview();
    if(error==='Brak zapisanego tokenu'){
     setConnectionFeedback('missing','Brak zapisanego tokenu. Najpierw zapisz token.');
+   }else if(error==='Zapisane poświadczenie dotyczy innego adresu HTTPS lub Worker ID'){
+    setConnectionFeedback('error','Przywróć adres HTTPS i identyfikator Workera użyte przy rejestracji.');
    }else{
     setConnectionFeedback('error','Błąd połączenia lub konfiguracji HTTPS. Sprawdź adres i token.');
    }
