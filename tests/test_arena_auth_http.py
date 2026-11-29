@@ -1,5 +1,7 @@
 import json
 import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import threading
 import unittest
 import urllib.error
@@ -81,6 +83,26 @@ class ArenaAuthHttpTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(body), {"authenticated": True, "username": "arena"})
 
+    def test_worker_registry_requires_web_session(self):
+        route = "/api/remote-workers/registry"
+        with TemporaryDirectory() as temp:
+            db_path = Path(temp) / "arena.sqlite3"
+            token = server.remote_worker_tokens.WorkerTokenStore(db_path).issue("worker_test_01")
+            with patch.object(server, "DB", db_path):
+                self.assertEqual(self.request(route)[0], 401)
+                self.assertEqual(self.request(route, cookie=f"worker_token={token}")[0], 401)
+                self.assertEqual(self.request("/remote-workers")[0], 401)
+                cookie = server.arena_auth.session_cookie(
+                    server.arena_auth.create_session_token("arena")
+                ).split(";", 1)[0]
+                status, body, headers = self.request(route, cookie=cookie)
+                self.assertEqual(status, 200)
+                self.assertEqual(headers["Cache-Control"], "no-store")
+                self.assertEqual(json.loads(body)["workers"][0]["worker_id"], "worker_test_01")
+                self.assertNotIn(token.encode(), body)
+                self.assertEqual(self.request("/remote-workers", cookie=cookie)[0], 200)
+                self.assertEqual(self.request(route, method="POST", cookie=cookie)[0], 404)
+
     def test_journal_requires_web_session_and_rejects_bad_filters(self):
         path = "/api/tournament-events"
         self.assertEqual(self.request(path)[0], 401)
@@ -126,6 +148,50 @@ class ArenaAuthHttpTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("Max-Age=0", headers.get("Set-Cookie", ""))
 
+
+    def test_worker_version_report_separates_machine_and_web_auth(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        import time
+
+        submit = "/api/remote-workers/version-report"
+        reads = "/api/remote-workers/versions"
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / "arena.sqlite3"
+            server.remote_worker_version_reports.initialize_version_reports(path)
+            tokens = server.remote_worker_tokens.WorkerTokenStore(path)
+            worker = "worker_version01"
+            token = tokens.issue(worker)
+            cookie = server.arena_auth.session_cookie(
+                server.arena_auth.create_session_token("arena")
+            ).split(";", 1)[0]
+            payload = {
+                "worker_id": worker, "token": token, "nonce": "a" * 32,
+                "report": {
+                    "schema_version": 1, "report_id": "b" * 32, "app_version": "0.1.3",
+                    "installed_version_code": None, "selected_channel": "latest",
+                    "protocol_version": None, "evidence_kind": "declared",
+                    "observed_at": int(time.time()),
+                },
+            }
+            with patch.object(server, "DB", path):
+                self.assertEqual(self.request(reads, cookie=f"worker_token={token}")[0], 401)
+                self.assertEqual(self.request(submit, "POST", dict(payload, token=""), cookie=cookie)[0], 401)
+                self.assertEqual(self.request(submit, "POST", dict(payload, nonce="invalid"))[0], 400)
+                status, body, _ = self.request(submit, "POST", payload)
+                self.assertEqual(status, 200, body)
+                self.assertEqual(json.loads(body)["status"], "accepted")
+                replay = self.request(submit, "POST", dict(payload, nonce="c" * 32))
+                self.assertEqual(replay[0], 200)
+                self.assertEqual(json.loads(replay[1])["status"], "duplicate")
+                self.assertEqual(json.loads(replay[1])["received_at"], json.loads(body)["received_at"])
+                status, body, headers = self.request(reads, cookie=cookie)
+                self.assertEqual(status, 200, body)
+                self.assertEqual(headers["Cache-Control"], "no-store")
+                self.assertEqual(json.loads(body)["versions"][0]["app_version"], "0.1.3")
+                self.assertNotIn(token.encode(), body)
+                tokens.revoke(worker)
+                self.assertEqual(self.request(submit, "POST", payload)[0], 401)
 
 if __name__ == "__main__":
     unittest.main()

@@ -42,7 +42,7 @@ def test_panel_is_auth_gated_and_no_secret_exposure():
     assert '/api/remote-workers/metrics' in html
     assert 'worker_id' in html
     assert 'token_digest' not in html
-    assert 'Zdalne komputery' in (root / 'index.html').read_text()
+    assert 'Workery i statystyki' in (root / 'index.html').read_text()
 
 
 def test_machine_auth_endpoint_has_bounded_body_and_no_echo():
