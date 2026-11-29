@@ -209,23 +209,95 @@ def set_live(stage, message, **fields):
             live_status['log_write_error'] = str(exc)
 
 
-def _local_execution_resources():
-    # Host-level measurements, not process utilization or worker telemetry.
-    memory = {}
+_LOCAL_RESOURCE_INTERVAL = 5.0
+_local_resource_lock = threading.Lock()
+_local_resource_measurement = None
+
+
+def _read_host_memory():
+    fields = ('MemAvailable', 'MemTotal', 'SwapFree', 'SwapTotal')
+    values = {}
     try:
         for line in Path('/proc/meminfo').read_text().splitlines():
             key, _, value = line.partition(':')
-            if key in ('MemAvailable', 'MemTotal'):
-                memory[key] = int(value.split()[0]) // 1024
-    except (OSError, ValueError, IndexError):
-        memory = {}
+            if key in fields:
+                amount, unit = value.split()
+                if unit == 'kB' and int(amount) >= 0:
+                    values[key] = int(amount) * 1024
+    except (OSError, ValueError):
+        return {}
+    return values
+
+
+def _read_host_cpu():
     try:
-        load = round(os.getloadavg()[0], 2)
-    except (OSError, AttributeError):
-        load = None
-    return {'memory_available_mib': memory.get('MemAvailable'),
-            'memory_total_mib': memory.get('MemTotal'),
-            'cpu_load_1m': load, 'cpu_logical_count': os.cpu_count()}
+        with Path('/proc/stat').open() as stream:
+            name, *values = stream.readline().split()
+        if name == 'cpu' and len(values) >= 8:
+            # Guest counters are already included in user and nice.
+            ticks = tuple(map(int, values[:8]))
+            if min(ticks) >= 0:
+                return ticks
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def _host_cpu_percent(previous, current):
+    if previous is None or current is None:
+        return None
+    deltas = [after - before for before, after in zip(previous, current)]
+    total_ticks = sum(deltas)
+    if min(deltas) < 0 or total_ticks == 0:
+        return None
+    idle_ticks = deltas[3] + deltas[4]
+    return round(100 * (total_ticks - idle_ticks) / total_ticks, 1)
+
+
+def _local_execution_resources():
+    """Share one rate-limited host sample across concurrent panel requests."""
+    global _local_resource_measurement
+    with _local_resource_lock:
+        now = time.monotonic()
+        previous = _local_resource_measurement
+        if previous and now - previous[0] < _LOCAL_RESOURCE_INTERVAL:
+            return previous[3].copy()
+
+        host_cpu = _read_host_cpu()
+        process_cpu = time.process_time()
+        memory = _read_host_memory()
+        try:
+            load = round(os.getloadavg()[0], 2)
+        except (OSError, AttributeError):
+            load = None
+        try:
+            disk = shutil.disk_usage(MODEL_DIR)
+        except OSError:
+            disk = None
+
+        available, total = memory.get('MemAvailable'), memory.get('MemTotal')
+        swap_free, swap_total = memory.get('SwapFree'), memory.get('SwapTotal')
+        window = now - previous[0] if previous else None
+        snapshot = {
+            'observed_at': time.time(),
+            'sample_window_seconds': round(window, 1) if window is not None else None,
+            'memory_available_mib': available // 1048576 if available is not None else None,
+            'memory_total_mib': total // 1048576 if total is not None else None,
+            'memory_used_mib': (total - available) // 1048576
+            if total is not None and available is not None and available <= total else None,
+            'swap_total_bytes': swap_total,
+            'swap_used_bytes': swap_total - swap_free
+            if swap_total is not None and swap_free is not None and swap_free <= swap_total else None,
+            'model_disk_total_bytes': disk.total if disk is not None else None,
+            'model_disk_free_bytes': disk.free if disk is not None else None,
+            'cpu_load_1m': load,
+            'cpu_logical_count': os.cpu_count(),
+            'host_cpu_percent': _host_cpu_percent(previous[1], host_cpu) if previous else None,
+            'panel_process_cpu_percent': round(100 * (process_cpu - previous[2]) / window, 1)
+            if previous else None,
+        }
+        _local_resource_measurement = (now, host_cpu, process_cpu, snapshot)
+        return snapshot.copy()
 
 
 def get_live():
