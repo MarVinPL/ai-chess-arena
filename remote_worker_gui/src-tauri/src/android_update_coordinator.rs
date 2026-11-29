@@ -126,7 +126,7 @@ pub(crate) fn verify_release_reply(
 /// Never follow cross-origin/HTTP redirects with the machine credential.
 #[allow(dead_code)]
 fn coordinator_endpoint(base: &str, action: &str) -> Result<reqwest::Url, String> {
-    if !matches!(action, "update-reserve" | "update-release" | "update-hold-status" | "update-pause-poll" | "update-resume-status" | "board-view" | "job-poll" | "job-result" | "ready" | "model-source" | "native-stop-report" | "native-stop-recovery" | "journal-init-acquire" | "journal-init-complete") {
+    if !matches!(action, "update-reserve" | "update-release" | "update-hold-status" | "update-pause-poll" | "update-resume-status" | "board-view" | "job-poll" | "job-result" | "ready" | "model-source" | "resource-poll" | "resource-validate" | "native-stop-report" | "native-stop-recovery" | "journal-init-acquire" | "journal-init-complete") {
         return Err("Nieznana operacja koordynatora".into());
     }
     let url = crate::credential_vault::coordinator_url(base)?;
@@ -1709,4 +1709,42 @@ mod stop_transport_tests {
             assert!(matches!(local_reply("200 OK", b"not-json".to_vec(), StopRoute::Recovery).await, Err(StopTransportError::InvalidReply)));
         });
     }
+}
+
+// Native-only transport; the credential is never supplied by the WebView.
+pub(crate) async fn fetch_resource_reservation(
+    base: &str, worker_id: &str,
+    expected: Option<&crate::android_model_lifecycle::ResourceReservation>,
+) -> Result<Option<crate::android_model_lifecycle::ResourceReservation>, String> {
+    use crate::android_model_lifecycle::ResourceReservation;
+    if !valid_worker_id(worker_id) {
+        return Err("Invalid resource worker identity".into());
+    }
+    let _credential_use = crate::credential_use_permit()?;
+    let token = crate::token_entry()?.get_password(base, worker_id)?;
+    let nonce = random_nonce()?;
+    let mut payload = serde_json::json!({"worker_id": worker_id, "token": token, "nonce": nonce});
+    let action = if let Some(hold) = expected {
+        payload["reservation_id"] = serde_json::json!(hold.id());
+        payload["purpose"] = serde_json::json!(hold.purpose());
+        "resource-validate"
+    } else { "resource-poll" };
+    let response = update_http_client()?.post(coordinator_endpoint(base, action)?)
+        .json(&payload).send().await.map_err(|_| "Resource transport unavailable")?;
+    if !response.status().is_success() {
+        return Err("Resource authorization denied".into());
+    }
+    let body: Value = crate::bounded_json_response(response, 8192).await
+        .map_err(|_| "Invalid resource response")?;
+    if crate::token_entry()?.get_password(base, worker_id)? != token {
+        return Err("Resource credential changed".into());
+    }
+    let now = system_unix_ms()?;
+    let hold = ResourceReservation::parse(&body, worker_id, &nonce, now)?;
+    if let Some(previous) = expected {
+        if !hold.as_ref().is_some_and(|current| previous.same_binding(current)) {
+            return Err("Resource reservation changed".into());
+        }
+    }
+    Ok(hold)
 }

@@ -134,6 +134,43 @@ mod tests {
         e.terminal_reconciled = false;
         e
     }
+    fn resource_reply() -> serde_json::Value {
+        serde_json::json!({
+            "authenticated": true, "source": "coordinator",
+            "worker_id": "worker1", "nonce": "nonce1",
+            "state": "resource_reserved", "reservation_id": "b".repeat(64),
+            "purpose": "prepare_gguf", "checked_at_unix_ms": NOW,
+            "expires_at_unix_ms": NOW + 300_000,
+            "artifact": {"model_id": 1, "version_id": 2, "decision_id": 3,
+                "size_bytes": 4096, "repo_id": "owner/model",
+                "revision": "c".repeat(40), "source_path": "model.gguf",
+                "sha256": "a".repeat(64), "license": "MIT", "scope": "PURE_AI"}
+        })
+    }
+
+    #[test]
+    fn preparation_requires_idle_and_exact_fresh_resource() {
+        let reply = resource_reply();
+        let hold = ResourceReservation::parse(&reply, "worker1", "nonce1", NOW).unwrap().unwrap();
+        assert!(hold.preparation_gate(NOW, &idle()).is_ok());
+        assert!(hold.preparation_gate(NOW, &active()).is_err());
+        assert!(hold.preparation_gate(NOW + 31_000, &idle()).is_err());
+        assert!(ResourceReservation::parse(&reply, "worker2", "nonce1", NOW).is_err());
+        assert!(ResourceReservation::parse(&reply, "worker1", "nonce2", NOW).is_err());
+        let mut blocked = idle();
+        blocked.update_hold = true;
+        assert!(hold.preparation_gate(NOW, &blocked).is_err());
+        let mut changed = reply.clone();
+        changed["artifact"]["decision_id"] = serde_json::json!(4);
+        let other = ResourceReservation::parse(&changed, "worker1", "nonce1", NOW).unwrap().unwrap();
+        assert!(!hold.same_binding(&other));
+        changed["purpose"] = serde_json::json!("benchmark");
+        let benchmark = ResourceReservation::parse(&changed, "worker1", "nonce1", NOW).unwrap().unwrap();
+        assert!(benchmark.preparation_gate(NOW, &idle()).is_err());
+        changed["artifact"]["source_path"] = serde_json::json!("../model.gguf");
+        assert!(ResourceReservation::parse(&changed, "worker1", "nonce1", NOW).is_err());
+    }
+
     #[test]
     fn exact_running_assignment_can_only_pass_download_gate() {
         let e = active();
@@ -203,5 +240,106 @@ mod tests {
         assert_eq!(plan.still_missing_bytes, 0);
         assert!(plan_safe_cache_reclamation(&active(), NOW, 13*gib, 8*gib,
             DEFAULT_FREE_RESERVE_BYTES, &entries).is_err());
+    }
+}
+
+/// Coordinator resource authorization, deliberately distinct from inference.
+#[derive(Clone, Debug)]
+pub(crate) struct ResourceReservation {
+    worker: String,
+    id: String,
+    purpose: String,
+    artifact: serde_json::Value,
+    checked: u64,
+    expires: u64,
+}
+
+impl ResourceReservation {
+    pub(crate) fn id(&self) -> &str { &self.id }
+    pub(crate) fn purpose(&self) -> &str { &self.purpose }
+
+    pub(crate) fn parse(
+        body: &serde_json::Value, worker: &str, nonce: &str, now: u64,
+    ) -> Result<Option<Self>, String> {
+        let err = || "Invalid resource authorization".to_owned();
+        if body["authenticated"].as_bool() != Some(true)
+            || body["source"].as_str() != Some("coordinator")
+            || body["worker_id"].as_str() != Some(worker)
+            || body["nonce"].as_str() != Some(nonce) {
+            return Err(err());
+        }
+        if body["state"].as_str() == Some("no_reservation") {
+            if body.as_object().is_some_and(|o| o.len() == 5) { return Ok(None); }
+            return Err(err());
+        }
+        if body["state"].as_str() != Some("resource_reserved") { return Err(err()); }
+        let string = |key: &str| body[key].as_str().map(str::to_owned).ok_or_else(err);
+        let id = string("reservation_id")?;
+        let purpose = string("purpose")?;
+        if !valid_digest(&id) || !matches!(purpose.as_str(), "prepare_gguf" | "benchmark") {
+            return Err(err());
+        }
+        let artifact = body["artifact"].clone();
+        let fields = artifact.as_object().ok_or_else(err)?;
+        if fields.len() != 10
+            || ["model_id", "version_id", "decision_id", "size_bytes"].iter()
+                .any(|k| artifact[*k].as_u64().unwrap_or(0) == 0)
+            || ["repo_id", "revision", "source_path", "sha256", "license", "scope"].iter()
+                .any(|k| artifact[*k].as_str().is_none_or(|v| v.trim().is_empty()))
+            || artifact["scope"].as_str() != Some("PURE_AI") {
+            return Err(err());
+        }
+        let hold = Self { worker: worker.into(), id, purpose, artifact,
+            checked: body["checked_at_unix_ms"].as_u64().ok_or_else(err)?,
+            expires: body["expires_at_unix_ms"].as_u64().ok_or_else(err)? };
+        hold.fresh(now)?;
+        hold.approved_model()?;
+        Ok(Some(hold))
+    }
+
+    fn fresh(&self, now: u64) -> Result<(), String> {
+        if self.checked > now.saturating_add(MAX_CLOCK_SKEW_MS)
+            || now.saturating_sub(self.checked) > MAX_EVIDENCE_AGE_MS
+            || self.expires <= now || self.expires <= self.checked
+            || self.expires - self.checked > 900_000 {
+            return Err("Stale resource authorization".into());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn same_binding(&self, other: &Self) -> bool {
+        self.worker == other.worker && self.id == other.id
+            && self.purpose == other.purpose && self.artifact == other.artifact
+            && self.expires == other.expires && other.checked >= self.checked
+    }
+
+    fn approved_model(&self) -> Result<crate::android_model_source::ApprovedGguf, String> {
+        use crate::android_model_source::{ApprovedGguf, validate_model_source};
+        let field = |key: &str| self.artifact[key].as_str().unwrap_or("");
+        let safe = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
+        let repo = field("repo_id");
+        let parts: Vec<_> = repo.split('/').collect();
+        if parts.len() != 2 || !parts.iter().all(|v| safe(v))
+            || !safe(field("revision")) || !safe(field("source_path")) {
+            return Err("Invalid resource source".into());
+        }
+        let approved = ApprovedGguf {
+            sha256: field("sha256").into(),
+            size_bytes: self.artifact["size_bytes"].as_u64().unwrap_or(0),
+            source_url: format!("https://huggingface.co/{}/resolve/{}/{}",
+                repo, field("revision"), field("source_path")),
+        };
+        validate_model_source(&approved)?;
+        Ok(approved)
+    }
+
+    pub(crate) fn preparation_gate(&self, now: u64, local: &CoordinatorLeaseEvidence)
+        -> Result<crate::android_model_source::ApprovedGguf, String> {
+        self.fresh(now)?;
+        if self.purpose != "prepare_gguf" {
+            return Err("Not a preparation reservation".into());
+        }
+        model_eviction_gate(local, now)?;
+        self.approved_model()
     }
 }
