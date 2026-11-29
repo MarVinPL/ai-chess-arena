@@ -36,6 +36,7 @@ from runtime_process_config import (
     background_jobs_enabled, resolve_log_directory, resolve_process_settings,
 )
 import remote_worker_metrics
+from remote_worker_registry import registry_snapshot
 import remote_worker_job_registry
 import remote_worker_job_delivery
 from remote_worker_http_validation import read_worker_json, WorkerRequestError
@@ -1631,6 +1632,8 @@ class Handler(BaseHTTPRequestHandler):
             '/assets/navigation.js': ('web/js/navigation.js', 'text/javascript; charset=utf-8'),
             '/assets/navigation.css': ('web/css/navigation.css', 'text/css; charset=utf-8'),
             '/assets/board-redesign.css': ('web/css/board-redesign.css', 'text/css; charset=utf-8'),
+            '/assets/remote-workers.css': ('web/css/remote-workers.css', 'text/css; charset=utf-8'),
+            '/assets/remote-workers.js': ('web/js/remote-workers.js', 'text/javascript; charset=utf-8'),
         }
         for style in ('cburnett', 'merida', 'shapes', 'chessnut'):
             for color in 'wb':
@@ -1676,6 +1679,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json({'period': 'all', 'workers': remote_worker_metrics.WorkerMetrics(DB).summary()})
             except Exception:
                 self.send_json({'error': 'Nie udało się odczytać statystyk agentów'}, 500)
+            return
+        if path == '/api/remote-workers/registry':
+            try:
+                self.send_json(registry_snapshot(DB))
+            except sqlite3.Error:
+                self.send_json({'error': 'Nie udało się odczytać rejestru Workerów'}, 503)
             return
         if path == '/remote-workers':
             self.send_html_file('remote_workers.html')

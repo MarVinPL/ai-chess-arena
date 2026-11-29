@@ -1,5 +1,7 @@
 import json
 import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import threading
 import unittest
 import urllib.error
@@ -80,6 +82,26 @@ class ArenaAuthHttpTests(unittest.TestCase):
         status, body, _ = self.request("/api/auth/status", cookie=cookie)
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(body), {"authenticated": True, "username": "arena"})
+
+    def test_worker_registry_requires_web_session(self):
+        route = "/api/remote-workers/registry"
+        with TemporaryDirectory() as temp:
+            db_path = Path(temp) / "arena.sqlite3"
+            token = server.remote_worker_tokens.WorkerTokenStore(db_path).issue("worker_test_01")
+            with patch.object(server, "DB", db_path):
+                self.assertEqual(self.request(route)[0], 401)
+                self.assertEqual(self.request(route, cookie=f"worker_token={token}")[0], 401)
+                self.assertEqual(self.request("/remote-workers")[0], 401)
+                cookie = server.arena_auth.session_cookie(
+                    server.arena_auth.create_session_token("arena")
+                ).split(";", 1)[0]
+                status, body, headers = self.request(route, cookie=cookie)
+                self.assertEqual(status, 200)
+                self.assertEqual(headers["Cache-Control"], "no-store")
+                self.assertEqual(json.loads(body)["workers"][0]["worker_id"], "worker_test_01")
+                self.assertNotIn(token.encode(), body)
+                self.assertEqual(self.request("/remote-workers", cookie=cookie)[0], 200)
+                self.assertEqual(self.request(route, method="POST", cookie=cookie)[0], 404)
 
     def test_login_rejects_wrong_origin(self):
         status, _, _ = self.request(
