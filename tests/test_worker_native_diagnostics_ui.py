@@ -89,7 +89,7 @@ struct llama_context {};
 struct llama_vocab {};
 struct llama_sampler {};
 using llama_token = int;
-struct llama_model_params {int n_gpu_layers;};
+struct llama_model_params {int n_gpu_layers; bool (*progress_callback)(float, void *);};
 struct llama_context_params {
     int n_ctx, n_batch, n_ubatch, n_threads, n_threads_batch;
     bool (*abort_callback)(void *);
@@ -107,8 +107,9 @@ inline void pause_when(int phase) {
 }
 inline void llama_backend_init() {}
 inline llama_model_params llama_model_default_params() {return {};}
-inline llama_model * llama_model_load_from_file(const char *path, llama_model_params) {
+inline llama_model * llama_model_load_from_file(const char *path, llama_model_params params) {
     pause_when(1);
+    if (!params.progress_callback(0.5f, nullptr)) return nullptr;
     return std::strcmp(path, "/invalid") == 0 ? nullptr : &model;
 }
 inline void llama_model_free(llama_model *) {pause_when(4);}
@@ -132,6 +133,7 @@ inline int llama_token_to_piece(const llama_vocab *, llama_token, char *, int, i
     program.write_text(r'''
 #include <cassert>
 #include "llama.h"
+extern "C" int arena_llama_begin_session() noexcept;
 extern "C" int arena_llama_model_open(const char *) noexcept;
 extern "C" void arena_llama_model_close() noexcept;
 extern "C" int arena_llama_runtime_phase() noexcept;
@@ -139,17 +141,28 @@ extern "C" int arena_llama_request_stop() noexcept;
 extern "C" int arena_llama_inference_quiesced() noexcept;
 extern "C" int arena_llama_generate_greedy(const char *, int, int, char *, int) noexcept;
 
-template<class Operation> void expect_phase(int phase, Operation operation) {
+template<class Operation> void expect_phase(int phase, Operation operation, bool stop = false) {
     entered.store(false);
     gate.store(phase);
     std::thread thread(operation);
     while (!entered.load()) std::this_thread::yield();
     assert(arena_llama_runtime_phase() == phase);
+    if (stop) {
+        assert(arena_llama_request_stop() == 0);
+        assert(arena_llama_inference_quiesced() == 0);
+    }
     gate.store(0);
     thread.join();
 }
 int main() {
     assert(arena_llama_runtime_phase() == 0);
+    assert(arena_llama_begin_session() == 0);
+    assert(arena_llama_request_stop() == 0);
+    assert(arena_llama_model_open("/synthetic") < 0);
+    assert(arena_llama_begin_session() == 0);
+    expect_phase(1, []{ assert(arena_llama_model_open("/synthetic") < 0); }, true);
+    assert(arena_llama_inference_quiesced() == 1);
+    assert(arena_llama_begin_session() == 0);
     assert(arena_llama_model_open("/invalid") < 0);
     assert(arena_llama_runtime_phase() == 0);
     expect_phase(1, []{ assert(arena_llama_model_open("/synthetic") == 0); });
@@ -159,11 +172,19 @@ int main() {
         assert(arena_llama_generate_greedy("x", 1, 1, output, sizeof(output)) == 0);
     });
     assert(arena_llama_runtime_phase() == 2);
-    assert(arena_llama_request_stop() == 0);
-    assert(arena_llama_inference_quiesced() == 1);
+    expect_phase(3, []{
+        char output[8];
+        assert(arena_llama_generate_greedy("x", 1, 1, output, sizeof(output)) < 0);
+    }, true);
+    assert(arena_llama_inference_quiesced() == 0);
+    assert(arena_llama_begin_session() < 0);
     assert(arena_llama_runtime_phase() == 2);
     expect_phase(4, []{ arena_llama_model_close(); });
     assert(arena_llama_runtime_phase() == 0);
+    assert(arena_llama_inference_quiesced() == 1);
+    assert(arena_llama_begin_session() == 0);
+    assert(arena_llama_model_open("/synthetic") == 0);
+    arena_llama_model_close();
 }
 ''')
     binary = tmp_path / "bridge_test"

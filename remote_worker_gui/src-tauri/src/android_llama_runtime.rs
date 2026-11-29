@@ -9,11 +9,11 @@
 use crate::android_embedded_llama::{
     native_library_dir, probe_embedded_llama_library,
 };
-use crate::android_model_cache::model_path;
 use crate::android_model_runtime_guard::{open_verified_session, ModelSession};
 use std::ffi::{CStr, CString};
 use std::fs;
 use std::marker::PhantomData;
+use std::os::fd::AsRawFd;
 use std::os::raw::{c_char, c_int, c_void};
 use std::os::unix::ffi::OsStrExt;
 use std::ptr::NonNull;
@@ -118,18 +118,31 @@ impl Drop for EmbeddedLlamaModel {
     }
 }
 
-/// Request cooperative STOP even when the generation thread owns the bridge
-/// model mutex. This is a local signal, NOT a trusted Arena STOP/ACK.
-#[allow(dead_code)]
-pub(crate) fn request_embedded_inference_stop() -> Result<(), String> {
-    let lib = open_control_bridge()?;
-    let request: unsafe extern "C" fn() -> c_int = unsafe {
-        std::mem::transmute(lib.symbol(c"arena_llama_request_stop")?)
-    };
-    if unsafe { request() } != 0 {
-        return Err("Nie udało się zgłosić STOP do natywnego silnika".into());
+/// Pin the bridge while the owner thread starts, loads, generates and joins.
+pub(crate) struct EngineControl {
+    stop: unsafe extern "C" fn() -> c_int,
+    _library: NativeLibrary,
+}
+
+impl EngineControl {
+    pub(crate) fn begin(_permit: &crate::android_local_llama::LocalGenerationPermit) -> Result<Self, String> {
+        let library = open_control_bridge()?;
+        let begin: unsafe extern "C" fn() -> c_int = unsafe {
+            std::mem::transmute(library.symbol(c"arena_llama_begin_session")?)
+        };
+        let stop = unsafe { std::mem::transmute(library.symbol(c"arena_llama_request_stop")?) };
+        if unsafe { begin() } != 0 {
+            return Err("Wbudowany silnik nadal ma otwarty model GGUF".into());
+        }
+        Ok(Self { stop, _library: library })
     }
-    Ok(())
+
+    pub(crate) fn stop(&self) -> Result<(), String> {
+        if unsafe { (self.stop)() } != 0 {
+            return Err("Nie udało się zgłosić STOP do natywnego silnika".into());
+        }
+        Ok(())
+    }
 }
 
 /// Check local quiescence only. A trusted coordinator must ALSO validate the
@@ -190,8 +203,8 @@ pub(crate) fn load_verified_embedded_model(
     probe_embedded_llama_library()?;
     let root = crate::android_model_quic::android_gguf_cache_root()?;
     let verified = open_verified_session(&root, digest, expected_size)?;
-    let path = model_path(&root, digest)?;
-    let raw_path = CString::new(path.as_os_str().as_bytes())
+    // Reopen the verified inode, even if the digest path was replaced.
+    let raw_path = CString::new(format!("/proc/self/fd/{}", verified.file.as_raw_fd()))
         .map_err(|_| "Nieprawidłowa ścieżka GGUF".to_owned())?;
     let library_path = native_library_dir()?.join("libarena_llama_bridge.so");
     let meta = fs::symlink_metadata(&library_path)

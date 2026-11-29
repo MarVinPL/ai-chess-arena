@@ -1,6 +1,9 @@
 #[cfg(any(target_os = "android", all(test, unix)))]
 #[allow(dead_code)]
 mod android_native_stop_outbox;
+#[cfg(any(target_os = "android", test))]
+#[allow(dead_code, unused_imports)]
+mod android_native_executor;
 #[cfg(any(target_os = "android", all(test, unix)))]
 #[allow(dead_code)]
 mod credential_journal;

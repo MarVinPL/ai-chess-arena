@@ -4,7 +4,7 @@
 // Only the Rust coordinator may call it after independently verifying the
 // GGUF bytes and holding a counted native model-session guard. The bridge
 // supports exactly one model at a time. A return code is NOT lease approval.
-// Inference, token sampling and chess moves are deliberately not implemented.
+// Rust owns the execution lifetime and validates the resulting chess move.
 #include "llama.h"
 #include <mutex>
 #include <atomic>
@@ -25,12 +25,22 @@ enum class RuntimePhase : int { NoModel, Loading, Loaded, Generating, Unloading 
 std::atomic<RuntimePhase> runtime_phase{RuntimePhase::NoModel};
 }
 
+// Called under the Rust executor permit before starting the owner thread.
+extern "C" __attribute__((visibility("default")))
+int arena_llama_begin_session() noexcept {
+    std::lock_guard<std::mutex> guard(engine_mutex);
+    if (loaded_model != nullptr) return -1;
+    stop_requested.store(false, std::memory_order_release);
+    return 0;
+}
+
 extern "C" __attribute__((visibility("default")))
 int arena_llama_model_open(const char * private_gguf_path) noexcept {
     if (private_gguf_path == nullptr || private_gguf_path[0] != '/') return -1;
     if (std::strlen(private_gguf_path) > 4096) return -1;
     std::lock_guard<std::mutex> guard(engine_mutex);
     if (loaded_model != nullptr) return -2;
+    if (stop_requested.load(std::memory_order_acquire)) return -4;
     runtime_phase.store(RuntimePhase::Loading, std::memory_order_release);
     if (!backend_initialized) {
         llama_backend_init();
@@ -38,13 +48,19 @@ int arena_llama_model_open(const char * private_gguf_path) noexcept {
     }
     llama_model_params params = llama_model_default_params();
     params.n_gpu_layers = 0;  // CPU-only until Android GPU backend is verified
+    params.progress_callback = [](float, void *) {
+        return !stop_requested.load(std::memory_order_acquire);
+    };
     llama_model *model = llama_model_load_from_file(private_gguf_path, params);
+    if (model != nullptr && stop_requested.load(std::memory_order_acquire)) {
+        llama_model_free(model);
+        model = nullptr;
+    }
     if (model == nullptr) {
         runtime_phase.store(RuntimePhase::NoModel, std::memory_order_release);
         return -3;
     }
     loaded_model = model;
-    stop_requested.store(false, std::memory_order_release);
     runtime_phase.store(RuntimePhase::Loaded, std::memory_order_release);
     return 0;
 }
@@ -74,7 +90,8 @@ int arena_llama_inference_quiesced() noexcept {
     // No generation may begin after a sticky STOP on the current model.
     // This local signal alone is insufficient for coordinator ACK.
     return stop_requested.load(std::memory_order_acquire) &&
-           !inference_active.load(std::memory_order_acquire) ? 1 : 0;
+           !inference_active.load(std::memory_order_acquire) &&
+           runtime_phase.load(std::memory_order_acquire) == RuntimePhase::NoModel ? 1 : 0;
 }
 
 extern "C" __attribute__((visibility("default")))

@@ -46,6 +46,11 @@ pub(crate) fn acquire_generation() -> Result<LocalGenerationPermit, String> {
     Ok(LocalGenerationPermit { _operation: operation })
 }
 
+#[cfg(target_os = "android")]
+pub(crate) fn acquire_native_generation() -> Result<LocalGenerationPermit, String> {
+    Ok(LocalGenerationPermit { _operation: acquire_local_operation()? })
+}
+
 pub(crate) fn generation_active() -> bool {
     GENERATION_ACTIVE.load(Ordering::SeqCst)
 }
