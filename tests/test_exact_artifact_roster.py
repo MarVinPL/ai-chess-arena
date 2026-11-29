@@ -174,3 +174,38 @@ def test_first_admission_requires_formal_exact_evidence_and_is_atomic():
         assert db.execute('SELECT snapshot_json FROM model_admission_decisions WHERE model_id=?',(model,)).fetchone()[0] == db.execute('SELECT snapshot_json FROM model_admission_history WHERE model_id=?',(model,)).fetchone()[0]
         with pytest.raises(ValueError):
             model_admission.apply_decision(db, **args, owner_evidence=evidence)
+
+
+def test_local_owner_entrypoint_dry_run_and_concurrent_first_admission(tmp_path):
+    import hashlib
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from scripts.admit_exact_model import execute
+    model, allowed, _ = add_model('admin')
+    with league.connect() as db:
+        evidence = json.loads(db.execute('SELECT snapshot_json FROM model_admission_decisions WHERE model_id=?',(model,)).fetchone()[0])
+        evidence.update(decision_reference='synthetic formal decision',
+            license_evidence=['https://example.test/license'],
+            restrictions=[], license_requirements={'obligations':[]})
+        db.execute('DELETE FROM model_admission_decisions WHERE model_id=?',(model,))
+        db.execute('DELETE FROM model_admission_history WHERE model_id=?',(model,))
+    path = tmp_path / 'evidence.json'
+    path.write_text(json.dumps(evidence))
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    assert not execute(league.DB,path,expected_sha256=digest)['applied']
+    with league.connect() as db:
+        assert not db.execute('SELECT 1 FROM model_admission_decisions').fetchone()
+    with pytest.raises(ValueError,match='digest mismatch'):
+        execute(league.DB,path,expected_sha256='0'*64,confirm=True)
+    barrier = Barrier(2)
+    def attempt():
+        barrier.wait()
+        try:
+            return execute(league.DB,path,expected_sha256=digest,confirm=True)['applied']
+        except ValueError:
+            return False
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(lambda _: attempt(),range(2))) == [False,True]
+    with league.connect() as db:
+        assert db.execute('SELECT COUNT(*) FROM model_admission_history').fetchone()[0] == 1
+        assert model_allowlist.resolve_admitted_artifact(db,model_id=model,version_id=allowed,scope='PURE_AI')
