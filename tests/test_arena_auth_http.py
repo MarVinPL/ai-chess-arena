@@ -81,6 +81,22 @@ class ArenaAuthHttpTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(body), {"authenticated": True, "username": "arena"})
 
+    def test_journal_requires_web_session_and_rejects_bad_filters(self):
+        path = "/api/tournament-events"
+        self.assertEqual(self.request(path)[0], 401)
+        status, body, headers = self.request(
+            "/api/auth/login", method="POST",
+            payload={"username": "arena", "password": "test-only-password-for-arena"})
+        self.assertEqual(status, 200, body)
+        cookie = headers["Set-Cookie"].split(";", 1)[0]
+        with patch.object(server, "_event_journal",
+                          return_value={"events": [], "next_before": None}) as journal:
+            status, body, _ = self.request(path + "?tournament_id=7", cookie=cookie)
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(body), {"events": [], "next_before": None})
+            journal.assert_called_once_with("tournament_id=7")
+        self.assertEqual(self.request(path + "?limit=101", cookie=cookie)[0], 400)
+
     def test_login_rejects_wrong_origin(self):
         status, _, _ = self.request(
             "/api/auth/login", method="POST",

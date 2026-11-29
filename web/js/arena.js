@@ -111,8 +111,10 @@ function renderLocalExecutionResources(resources, now){
  if(numeric(resources.observed_at))lines.push('Próbka: '+new Date(resources.observed_at*1000).toLocaleTimeString('pl-PL'));
  return lines.join(' · ');
 }
+const executionStageLabels={idle:'Brak aktywnego turnieju',tournament_preflight:'Sprawdzanie gotowości',starting:'Przygotowanie turnieju',passkey_prepare:'Przygotowanie testu modelu',passkey_question:'Test kontrolny modelu',passkey_generating:'Oczekiwanie na odpowiedź testową',pairing_select:'Wybór następnej pary',game_prepare:'Przygotowanie partii',game_resume_prepare:'Przygotowanie wznowienia',game_resumed:'Partia wznowiona',storage_check:'Sprawdzanie miejsca na dysku',model_downloading:'Pobieranie GGUF',model_verifying:'Weryfikacja GGUF',model_asset_ready:'Plik GGUF gotowy',model_loading:'Ładowanie silnika',model_ready:'Silnik gotowy',game_ready:'Partia gotowa',game_running:'Partia rozpoczęta',generating:'Oczekiwanie na odpowiedź modelu',retrying:'Ponowna próba',move_generated:'Ruch zaproponowany',move_played:'Ruch zapisany',model_watchdog_restart:'Restart silnika',model_watchdog_error:'Błąd silnika',game_finished:'Partia zakończona',game_failed:'Błąd partii',game_adjudicated:'Wynik adjudykowany',completed:'Turniej zakończony',stopped:'Turniej wstrzymany',blocked:'Start zablokowany',error:'Błąd turnieju',unavailable:'Stan niedostępny'};
+
 function renderExecutionProgress(s, now=Date.now()/1000){
- const labels={idle:'Brak aktywnego turnieju',tournament_preflight:'Sprawdzanie gotowości',starting:'Przygotowanie turnieju',passkey_prepare:'Przygotowanie testu modelu',passkey_question:'Test kontrolny modelu',passkey_generating:'Oczekiwanie na odpowiedź testową',pairing_select:'Wybór następnej pary',game_prepare:'Przygotowanie partii',game_resume_prepare:'Przygotowanie wznowienia',game_resumed:'Partia wznowiona',storage_check:'Sprawdzanie miejsca na dysku',model_downloading:'Pobieranie GGUF',model_verifying:'Weryfikacja GGUF',model_asset_ready:'Plik GGUF gotowy',model_loading:'Ładowanie silnika',model_ready:'Silnik gotowy',game_ready:'Partia gotowa',game_running:'Partia rozpoczęta',generating:'Oczekiwanie na odpowiedź modelu',retrying:'Ponowna próba',move_generated:'Ruch zaproponowany',move_played:'Ruch zapisany',model_watchdog_restart:'Restart silnika',model_watchdog_error:'Błąd silnika',game_finished:'Partia zakończona',game_failed:'Błąd partii',game_adjudicated:'Wynik adjudykowany',completed:'Turniej zakończony',stopped:'Turniej wstrzymany',blocked:'Start zablokowany',error:'Błąd turnieju',unavailable:'Stan niedostępny'};
+ const labels=executionStageLabels;
  const stage=s.stage||'unavailable';
  const terminal=['idle','completed','stopped','blocked','error','failed','unavailable'].includes(stage);
  const parts=[];
@@ -149,6 +151,61 @@ function renderExecutionProgress(s, now=Date.now()/1000){
  }
 }
 async function refreshLive(){try{const r=await fetch('/api/live',{cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);const s=await r.json();renderExecutionProgress(s);const hasPairing=Boolean(s.pairing_id&&s.white&&s.black);const terminalStage=['idle','completed','stopped','failed','error','blocked','game_finished','game_failed','game_adjudicated'].includes(s.stage);$('active-players').textContent=hasPairing?((terminalStage?'Ostatnia para: ':s.game_state==='active'?'Aktywna para: ':'Przygotowywana para: ')+s.white+' vs '+s.black):'Brak aktywnej partii';$('match-kind').textContent=hasPairing?((s.white===s.black?'Self-play — wyłączony z Elo':'Mecz dwóch różnych modeli')+(terminalStage?' · '+s.stage:'')):'—';const currentModel=arenaModels.find(m=>m.filename===s.model||m.name===s.model);$('generating-model').textContent=hasPairing&&!terminalStage&&s.game_state==='active'&&s.model?(currentModel?currentModel.name:s.model):'—';if(s.pairing_id){tournamentBoardActive=true;draw(s.fen||START_FEN,Array.isArray(s.moves)?s.moves:[]);renderLastMove(s.moves);renderPieceInventory(s.fen||START_FEN);const material=materialAdvantage(s.fen||START_FEN);$('white').textContent=(s.white||'Białe')+' · białe ('+formatMaterialScore(material.white)+')';$('black').textContent=(s.black||'Czarne')+' · czarne ('+formatMaterialScore(material.black)+')'}else if(['idle','starting','completed','stopped','failed','error','blocked','tournament_preflight','pairing_select','passkey_prepare'].includes(s.stage)||s.execution_phase==='model_test'){tournamentBoardActive=false} $('live-stage').textContent=(s.message||'Oczekiwanie na turniej')+' · '+(s.stage||'idle');$('live-model').textContent=s.model||((s.white&&s.black)?s.white+' vs '+s.black:'—');$('live-color').textContent=({white:'białe',black:'czarne'}[s.color]||'—')+(s.pairing_id?' · para #'+s.pairing_id:'')+(s.question_no?' · Passkey '+s.question_no+'/3':'');$('live-time').textContent=s.stage==='generating'&&s.generation_started_at?Math.max(0,(Date.now()/1000-s.generation_started_at)).toFixed(1)+' s':(s.elapsed_seconds!=null?s.elapsed_seconds+' s':'—');$('live-move').textContent=s.proposed_move||((s.last_move&&s.last_move.san)?s.last_move.san+' ('+s.last_move.uci+')':'—');$('live-fen').textContent=s.fen||'Brak aktywnej pozycji.';$('live-legal').textContent=Array.isArray(s.legal_moves)?s.legal_moves.join(', '):'—';$('live-response').textContent=s.response||'Brak odpowiedzi.';const moves=Array.isArray(s.moves)?s.moves:[];if(moves.length)$('live-response').textContent+='\n\nRuchy: '+moves.map(m=>m.ply+'. '+m.model+': '+m.san+' ['+m.seconds+' s]').join(' · ');$('live-events').textContent=(s.events||[]).map(e=>e.at+' · '+e.message+(e.model?' · '+e.model:'')+(e.response?' · '+e.response:'')).join('\n')||'Brak zdarzeń.';}catch(e){renderExecutionProgress({stage:'unavailable',message:'Błąd odczytu statusu'});$('live-stage').textContent='Błąd odczytu statusu: '+e}}
+const eventJournalForm=$('event-journal-filter');
+const eventJournalOlder=$('event-journal-older');
+const eventJournalStatus=$('event-journal-status');
+const eventJournalList=$('event-journal-list');
+let eventJournalCursor=null;
+let eventJournalFilters=new URLSearchParams();
+let eventJournalLoading=false;
+
+async function loadEventJournal(append=false){
+ if(eventJournalLoading)return;
+ eventJournalLoading=true;
+ const filters=append?eventJournalFilters:new URLSearchParams(
+   Array.from(new FormData(eventJournalForm)).filter(([,value])=>value!==''));
+ const query=new URLSearchParams(filters);
+ if(append)query.set('before',eventJournalCursor);
+ eventJournalStatus.textContent='Odczytuję dziennik…';
+ try{
+   const response=await fetch('/api/tournament-events?'+query,{cache:'no-store',signal:AbortSignal.timeout(8000)});
+   const page=await response.json();
+   if(!response.ok)throw Error(page.error||'Błąd odczytu dziennika.');
+   const rows=page.events.map(event=>{
+     const item=document.createElement('li');
+     const date=new Date(event.at).toLocaleString('pl-PL');
+     const details=[date,executionStageLabels[event.stage]||event.stage];
+     if(event.tournament_id!==null)details.push('Turniej #'+event.tournament_id);
+     if(event.pairing_id!==null)details.push('Para #'+event.pairing_id);
+     if(event.game_id!==null)details.push('Partia #'+event.game_id);
+     if(event.worker_id)details.push('Worker: '+event.worker_id);
+     if(event.job_id)details.push('Zadanie: '+event.job_id);
+     item.textContent=details.join(' · ');
+     return item;
+   });
+   if(!append)eventJournalList.replaceChildren();
+   eventJournalList.append(...rows);
+   eventJournalList.hidden=eventJournalList.children.length===0;
+   eventJournalFilters=filters;
+   eventJournalCursor=page.next_before;
+   if(!eventJournalCursor&&document.activeElement===eventJournalOlder){
+     eventJournalForm.querySelector('button').focus();
+   }
+   eventJournalOlder.hidden=!eventJournalCursor;
+   eventJournalStatus.textContent=eventJournalList.hidden?'Brak zdarzeń dla wybranych filtrów.':
+     'Wyświetlone zdarzenia: '+eventJournalList.children.length+'.';
+ }catch(error){
+   eventJournalStatus.textContent=error.message;
+ }finally{
+   eventJournalLoading=false;
+ }
+}
+
+if(eventJournalForm){
+ eventJournalForm.addEventListener('submit',event=>{event.preventDefault();void loadEventJournal();});
+ eventJournalOlder.addEventListener('click',()=>void loadEventJournal(true));
+}
+
 async function refreshModelPermissions(){
  const status=$('model-permissions-status'),host=$('model-permissions-list');
  try{
