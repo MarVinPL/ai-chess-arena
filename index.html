@@ -69,6 +69,17 @@
 <h4 data-icon="list">Legalne ruchy przekazane modelowi</h4><div id="live-legal" class="moves">—</div>
 <h4 data-icon="cpu">Odpowiedź modelu</h4><div id="live-response" class="moves">Brak odpowiedzi.</div>
 <h4 data-icon="history">Ostatnie zdarzenia</h4><div id="live-events" class="moves">Brak zdarzeń.</div>
+<section class="panel" aria-labelledby="event-journal-title">
+<h4 id="event-journal-title" data-icon="history">Dziennik zdarzeń turnieju</h4>
+<form id="event-journal-filter" class="controls">
+<label for="event-tournament">Numer turnieju</label><input id="event-tournament" name="tournament_id" inputmode="numeric" pattern="[1-9][0-9]{0,17}">
+<label for="event-pairing">Numer pary</label><input id="event-pairing" name="pairing_id" inputmode="numeric" pattern="[1-9][0-9]{0,17}">
+<button type="submit" data-icon="search">Pokaż zdarzenia</button>
+</form>
+<p id="event-journal-status" role="status"></p>
+<ol id="event-journal-list" hidden></ol>
+<button id="event-journal-older" type="button" class="secondary" data-icon="chevron-down" hidden>Starsze zdarzenia</button>
+</section>
 <p class="notice">Podgląd pokazuje etap wykonania, pozycję, listę legalnych ruchów i faktyczną odpowiedź API. Nie pokazuje ukrytego toku rozumowania modelu.</p>
 </section>
 

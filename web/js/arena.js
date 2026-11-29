@@ -111,8 +111,11 @@ function renderLocalExecutionResources(resources, now){
  if(numeric(resources.observed_at))lines.push('Próbka: '+new Date(resources.observed_at*1000).toLocaleTimeString('pl-PL'));
  return lines.join(' · ');
 }
+
+const executionStageLabels={idle:'Brak aktywnego turnieju',tournament_preflight:'Sprawdzanie gotowości',starting:'Przygotowanie turnieju',passkey_prepare:'Przygotowanie testu modelu',passkey_question:'Test kontrolny modelu',passkey_generating:'Oczekiwanie na odpowiedź testową',pairing_select:'Wybór następnej pary',game_prepare:'Przygotowanie partii',game_resume_prepare:'Przygotowanie wznowienia',game_resumed:'Partia wznowiona',storage_check:'Sprawdzanie miejsca na dysku',model_downloading:'Pobieranie GGUF',model_verifying:'Weryfikacja GGUF',model_asset_ready:'Plik GGUF gotowy',model_loading:'Ładowanie silnika',model_ready:'Silnik gotowy',game_ready:'Partia gotowa',game_running:'Partia rozpoczęta',generating:'Oczekiwanie na odpowiedź modelu',retrying:'Ponowna próba',move_generated:'Ruch zaproponowany',move_played:'Ruch zapisany',model_watchdog_restart:'Restart silnika',model_watchdog_error:'Błąd silnika',game_finished:'Partia zakończona',game_failed:'Błąd partii',game_adjudicated:'Wynik adjudykowany',completed:'Turniej zakończony',stopped:'Turniej wstrzymany',blocked:'Start zablokowany',error:'Błąd turnieju',unavailable:'Stan niedostępny'};
+
 function renderExecutionProgress(s, now=Date.now()/1000){
- const labels={idle:'Brak aktywnego turnieju',tournament_preflight:'Sprawdzanie gotowości',starting:'Przygotowanie turnieju',passkey_prepare:'Przygotowanie testu modelu',passkey_question:'Test kontrolny modelu',passkey_generating:'Oczekiwanie na odpowiedź testową',pairing_select:'Wybór następnej pary',game_prepare:'Przygotowanie partii',game_resume_prepare:'Przygotowanie wznowienia',game_resumed:'Partia wznowiona',storage_check:'Sprawdzanie miejsca na dysku',model_downloading:'Pobieranie GGUF',model_verifying:'Weryfikacja GGUF',model_asset_ready:'Plik GGUF gotowy',model_loading:'Ładowanie silnika',model_ready:'Silnik gotowy',game_ready:'Partia gotowa',game_running:'Partia rozpoczęta',generating:'Oczekiwanie na odpowiedź modelu',retrying:'Ponowna próba',move_generated:'Ruch zaproponowany',move_played:'Ruch zapisany',model_watchdog_restart:'Restart silnika',model_watchdog_error:'Błąd silnika',game_finished:'Partia zakończona',game_failed:'Błąd partii',game_adjudicated:'Wynik adjudykowany',completed:'Turniej zakończony',stopped:'Turniej wstrzymany',blocked:'Start zablokowany',error:'Błąd turnieju',unavailable:'Stan niedostępny'};
+ const labels=executionStageLabels;
  const stage=s.stage||'unavailable';
  const terminal=['idle','completed','stopped','blocked','error','failed','unavailable'].includes(stage);
  const parts=[];
@@ -198,6 +201,61 @@ window.addEventListener('hashchange',()=>void refreshLiveWorkerResources());
 document.addEventListener('visibilitychange',()=>void refreshLiveWorkerResources());
 setInterval(()=>void refreshLiveWorkerResources(),15000);
 void refreshLiveWorkerResources();
+
+const eventJournalForm=$('event-journal-filter');
+const eventJournalOlder=$('event-journal-older');
+const eventJournalStatus=$('event-journal-status');
+const eventJournalList=$('event-journal-list');
+let eventJournalCursor=null;
+let eventJournalFilters=new URLSearchParams();
+let eventJournalLoading=false;
+
+async function loadEventJournal(append=false){
+ if(eventJournalLoading)return;
+ eventJournalLoading=true;
+ const filters=append?eventJournalFilters:new URLSearchParams(
+   Array.from(new FormData(eventJournalForm)).filter(([,value])=>value!==''));
+ const query=new URLSearchParams(filters);
+ if(append)query.set('before',eventJournalCursor);
+ eventJournalStatus.textContent='Odczytuję dziennik…';
+ try{
+   const response=await fetch('/api/tournament-events?'+query,{cache:'no-store',signal:AbortSignal.timeout(8000)});
+   const page=await response.json();
+   if(!response.ok)throw Error(page.error||'Błąd odczytu dziennika.');
+   const rows=page.events.map(event=>{
+     const item=document.createElement('li');
+     const date=new Date(event.at).toLocaleString('pl-PL');
+     const details=[date,executionStageLabels[event.stage]||event.stage];
+     if(event.tournament_id!==null)details.push('Turniej #'+event.tournament_id);
+     if(event.pairing_id!==null)details.push('Para #'+event.pairing_id);
+     if(event.game_id!==null)details.push('Partia #'+event.game_id);
+     if(event.worker_id)details.push('Worker: '+event.worker_id);
+     if(event.job_id)details.push('Zadanie: '+event.job_id);
+     item.textContent=details.join(' · ');
+     return item;
+   });
+   if(!append)eventJournalList.replaceChildren();
+   eventJournalList.append(...rows);
+   eventJournalList.hidden=eventJournalList.children.length===0;
+   eventJournalFilters=filters;
+   eventJournalCursor=page.next_before;
+   if(!eventJournalCursor&&document.activeElement===eventJournalOlder){
+     eventJournalForm.querySelector('button').focus();
+   }
+   eventJournalOlder.hidden=!eventJournalCursor;
+   eventJournalStatus.textContent=eventJournalList.hidden?'Brak zdarzeń dla wybranych filtrów.':
+     'Wyświetlone zdarzenia: '+eventJournalList.children.length+'.';
+ }catch(error){
+   eventJournalStatus.textContent=error.message;
+ }finally{
+   eventJournalLoading=false;
+ }
+}
+
+if(eventJournalForm){
+ eventJournalForm.addEventListener('submit',event=>{event.preventDefault();void loadEventJournal();});
+ eventJournalOlder.addEventListener('click',()=>void loadEventJournal(true));
+}
 
 async function refreshModelPermissions(){
  const status=$('model-permissions-status'),host=$('model-permissions-list');
