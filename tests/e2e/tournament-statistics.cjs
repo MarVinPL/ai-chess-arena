@@ -30,7 +30,9 @@ const assets = new Map([
           const count = { completed: 0, planned: 2 };
           const fixtures = {
             '/api/tournaments': [tournament],
-            '/api/tournaments/7/view': { tournament, progress: { league: count, draft: count, total: count } },
+            '/api/tournaments/7/view': { tournament, progress: { league: count, draft: count, total: count },
+              eta: { state: 'after_resume', quality: 'limited', lower_seconds: 120, upper_seconds: 360,
+                computed_at: Date.now()/1000, sample_counts: { league: 3 } } },
             '/api/state': { moves: [], memory_mb: {} },
           };
           if (url.pathname.endsWith('/statistics')) {
@@ -44,6 +46,7 @@ const assets = new Map([
         await page.goto('http://arena.test/');
         await page.locator('[data-view-link="tournaments"]').click();
         await page.waitForFunction(() => document.querySelector('#tournament-detail-title').textContent.includes('#7'));
+        assert.match(await page.locator('#tournament-eta').textContent(), /2 min – 6 min od wznowienia/);
         await page.getByLabel('Faza', { exact: true }).selectOption('draft');
         await page.getByRole('button', { name: 'Pokaż statystyki' }).click();
         const list = page.locator('#tournament-statistics-list');
