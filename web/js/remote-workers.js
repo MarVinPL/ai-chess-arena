@@ -13,6 +13,33 @@
   const dateFormat = new Intl.DateTimeFormat('pl-PL', {dateStyle: 'short', timeStyle: 'medium'});
   const formatTime = value => Number.isFinite(value) ? dateFormat.format(value * 1000) : 'Brak danych';
 
+  function telemetryFields(telemetry) {
+    if (!telemetry) return [['Telemetria Android', 'Brak danych']];
+    if (!telemetry.enabled) return [['Telemetria Android', 'Brak aktywnej zgody']];
+    const profile = telemetry.profile?.payload;
+    const resource = telemetry.resources;
+    const samples = resource?.payload;
+    const declared = profile?.declared;
+    const detected = profile?.detected;
+    const numeric = (value, suffix) => Number.isFinite(value)
+      ? value.toLocaleString('pl-PL', {maximumFractionDigits: 1}) + suffix : 'Brak danych';
+    const bytes = value => Number.isFinite(value) ? numeric(value / 1048576, ' MiB') : 'Brak danych';
+    const time = value => Number.isFinite(value) ? formatTime(value / 1000) : 'Brak danych';
+    return [
+      ['Telemetria Android', resource ? (resource.fresh ? 'Bieżąca próbka' : 'Ostatnia próbka jest nieświeża') : 'Zgoda aktywna, brak próbek'],
+      ['Urządzenie (deklaracja)', [declared?.manufacturer, declared?.model].filter(Boolean).join(' ') || 'Brak danych'],
+      ['Wersja Androida', declared?.android_release ?? 'Brak danych'],
+      ['RAM dostępny dla systemu', bytes(detected?.kernel_memory_total_bytes)],
+      ['RAM dostępny w próbce', bytes(samples?.system_ram_available_bytes)],
+      ['CPU urządzenia', numeric(samples?.system_cpu_busy_percent, '%')],
+      ['CPU procesu (względem jednego rdzenia)', numeric(samples?.process_cpu_percent_of_one_core, '%')],
+      ['Bateria', numeric(samples?.battery_percent, '%')],
+      ['Ładowanie', samples?.charging === true ? 'Tak' : samples?.charging === false ? 'Nie' : 'Brak danych'],
+      ['Czas obserwacji', time(resource?.observed_at_ms)],
+      ['Czas odbioru przez Arenę', time(resource?.received_at_ms)],
+    ];
+  }
+
   function workerCard(worker, version) {
     const card = document.createElement('li');
     const heading = document.createElement('h3');
@@ -33,7 +60,7 @@
       ['Wybrany kanał', channels[version?.selected_channel] ?? 'Brak danych'],
       ['Źródło obserwacji', evidence[version?.evidence_kind] ?? 'Brak danych'],
       ['Raport odebrano', formatTime(version?.received_at)],
-      ['Zasoby i telemetria', 'Brak danych'],
+      ...telemetryFields(worker.telemetry_ref),
     ];
     for (const [label, value] of fields) {
       const row = document.createElement('div');
