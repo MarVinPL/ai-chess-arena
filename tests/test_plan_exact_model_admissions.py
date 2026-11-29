@@ -83,7 +83,10 @@ def test_uncertain_evidence_is_blocked(historical_db, reason):
 
 
 def test_migration_appends_exact_decisions_and_is_idempotent(historical_db):
+    with sqlite3.connect(historical_db) as db:
+        db.execute("UPDATE model_versions SET metadata_json=json_remove(metadata_json,'$.source_path') WHERE id=3")
     initial = run(historical_db)
+    assert initial['models'][2]['fill_source_path'] is True
     with sqlite3.connect(historical_db) as db:
         db.execute('BEGIN IMMEDIATE')
         history = db.execute('SELECT * FROM model_admission_history ORDER BY id').fetchall()
@@ -92,12 +95,24 @@ def test_migration_appends_exact_decisions_and_is_idempotent(historical_db):
         assert db.execute('SELECT * FROM model_admission_history WHERE id<=8 ORDER BY id').fetchall() == history
         approved = resolve_admitted_artifact(db, model_id=1, version_id=1, scope='PURE_AI')
         assert approved['decision_id'] > 8
+        restored = resolve_admitted_artifact(db, model_id=3, version_id=3, scope='PURE_AI')
+        assert restored['source_path'] == initial['models'][2]['artifact_pin']['source_path']
         assert db.execute('SELECT COUNT(*) FROM model_admission_decisions').fetchone() == (8,)
         assert db.execute('SELECT COUNT(*) FROM model_versions').fetchone() == (8,)
     reviewed = run(historical_db)
     with sqlite3.connect(historical_db) as db:
         db.execute('BEGIN IMMEDIATE')
         assert apply_plan(db, reviewed, load_manifest()) == []
+
+
+@pytest.mark.parametrize('change', [
+    "json_set(metadata_json,'$.source_path','other.gguf')",
+    "json_set(json_remove(metadata_json,'$.source_path'),'$.download_url','https://huggingface.co/unknown.gguf')",
+])
+def test_migration_keeps_conflicting_or_inexact_source_evidence_blocked(historical_db, change):
+    with sqlite3.connect(historical_db) as db:
+        db.execute(f'UPDATE model_versions SET metadata_json={change} WHERE id=3')
+    assert run(historical_db)['models'][2]['status'] == 'blocked'
 
 
 def test_migration_rolls_back_whole_batch_after_a_failed_write(historical_db):
