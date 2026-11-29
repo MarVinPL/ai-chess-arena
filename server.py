@@ -2476,7 +2476,8 @@ class Handler(BaseHTTPRequestHandler):
                     if not isinstance(proposed_token, str) or not re.fullmatch(r'[0-9a-f]{64}', proposed_token):
                         raise ValueError('Missing or malformed pre-journaled hold token')
                     hold_token = registry.reserve_update(
-                        worker_id, hold_token=proposed_token)
+                        worker_id, hold_token=proposed_token, machine_token=token,
+                    )
                     self.send_json({
                         'state': 'reserved', 'authenticated': True,
                         'source': 'coordinator', 'worker_id': worker_id,
@@ -2486,7 +2487,9 @@ class Handler(BaseHTTPRequestHandler):
                     })
                 elif path == '/api/remote-workers/update-hold-status':
                     hold_token = payload.get('hold_token')
-                    reservation_state = registry.inspect_update_hold(worker_id, hold_token)
+                    reservation_state = registry.inspect_update_hold(
+                        worker_id, hold_token, machine_token=token,
+                    )
                     self.send_json({
                         'state': reservation_state, 'authenticated': True,
                         'source': 'coordinator', 'worker_id': worker_id,
@@ -2494,15 +2497,20 @@ class Handler(BaseHTTPRequestHandler):
                     })
                 else:
                     hold_token = payload.get('hold_token')
-                    registry.release_update_hold(worker_id, hold_token)
+                    hold_sha256, released_at = registry.release_update_hold(
+                        worker_id, hold_token, machine_token=token,
+                    )
                     self.send_json({
                         'state': 'unknown', 'released': True,
                         'authenticated': True, 'source': 'coordinator',
                         'worker_id': worker_id, 'nonce': nonce,
                         'install_allowed': False,
+                        'hold_sha256': hold_sha256, 'released_at_unix_ms': released_at,
                     })
             except WorkerRequestError as exc:
                 self._reject_worker_request(exc)
+            except PermissionError:
+                self.send_json({'error': 'Brak autoryzacji'}, 401)
             except (ValueError, UnicodeError, json.JSONDecodeError):
                 self.send_json({'error': 'Nieprawidłowy stan rezerwacji lub żądanie'}, 409)
             except Exception:

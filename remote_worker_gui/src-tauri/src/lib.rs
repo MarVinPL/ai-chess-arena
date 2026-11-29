@@ -1098,8 +1098,12 @@ async fn reconcile_installed_worker_update() -> Result<&'static str, String> {
     }
     #[cfg(target_os = "android")]
     {
+        use credential_journal::InstallOutcome;
         let _operation = android_local_llama::acquire_local_operation()?;
         let _credential_use = credential_use_permit()?;
+        if let Some(outcome) = credential_journal::recover_install_release()? {
+            return Ok(outcome.label());
+        }
         let journal = match android_update_install_journal::load()? {
             Some(journal) => journal,
             None => return Ok("no_pending_install"),
@@ -1107,7 +1111,7 @@ async fn reconcile_installed_worker_update() -> Result<&'static str, String> {
         let pending = android_update_recovery::load_pending()?
             .ok_or("Nie ma rezerwacji koordynatora dla instalacji")?;
         let installed = android_update_package_manager::inspect_installed_worker_identity()?;
-        if !android_update_identity::installed_update_matches_journal(
+        let outcome = if !android_update_identity::installed_update_matches_journal(
             &installed, journal.previous_version_code, journal.target_version_code,
         ) {
             // Android explicitly reports failure/cancellation, AND the old
@@ -1124,21 +1128,18 @@ async fn reconcile_installed_worker_update() -> Result<&'static str, String> {
             if !old_app_intact || !status.is_some_and(|code| code > 0) {
                 return Ok("not_confirmed");
             }
-            let machine_token = token_entry()?.get_password(&pending.server, &pending.worker_id)?;
-            android_update_coordinator::release_update(
-                &pending.server, &pending.worker_id, &machine_token,
-            ).await?;
-            android_update_install_journal::clear_confirmed(&journal)?;
-            return Ok("installation_cancelled");
-        }
+            InstallOutcome::Cancelled
+        } else {
+            InstallOutcome::Installed
+        };
         let machine_token = token_entry()?.get_password(&pending.server, &pending.worker_id)?;
-        android_update_coordinator::release_update(
+        let receipt = android_update_coordinator::release_update(
             &pending.server, &pending.worker_id, &machine_token,
         ).await?;
-        android_update_install_journal::clear_confirmed(&journal)?;
+        credential_journal::record_install_release(&receipt, &journal, outcome)?;
         // The coordinator returns UNKNOWN. A real worker resume dispatcher
         // must independently reconcile its checkpoint and lease.
-        Ok("installed_confirmed")
+        Ok(outcome.label())
     }
 }
 
