@@ -855,6 +855,11 @@ document.getElementById('pair').addEventListener('click',async()=>{
   verifiedJobPreviewConnection=ok?{server,workerId}:null;
   document.getElementById('previewJob').disabled=!ok;
   setConnectionFeedback(ok?'ok':'rejected',ok?'Połączenie HTTPS działa. Arena zaakceptowała token.':'Arena odrzuciła token.');
+  if(supported){
+   invoke('report_worker_version',{server,workerId,channel:releaseChannel.value}).catch(()=>{
+    if(revision===connectionRevision)setConnectionFeedback('ok','Arena zaakceptowała token. Raport wersji nie został potwierdzony.');
+   });
+  }
  }catch(error){
   if(revision===connectionRevision && server===document.getElementById('server').value.trim() && workerId===document.getElementById('workerId').value.trim()){
    invalidateJobPreview();

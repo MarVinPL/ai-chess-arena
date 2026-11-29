@@ -8,6 +8,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+pub(crate) const PHONE_PROTOCOL_VERSION: u8 = 3;
 const MAX_IDLE_AGE_MS: u64 = 30_000;
 const MAX_FUTURE_SKEW_MS: u64 = 5_000;
 
@@ -730,7 +731,7 @@ pub(crate) async fn announce_phone_ready(
     let response = update_http_client()?.post(endpoint)
         .json(&serde_json::json!({
             "worker_id": worker_id, "token": machine_token, "nonce": nonce,
-            "model_sha256": model_sha256, "protocol_version": 3,
+            "model_sha256": model_sha256, "protocol_version": PHONE_PROTOCOL_VERSION,
         }))
         .send().await.map_err(|_| "Arena jest niedostępna podczas zgłoszenia gotowości")?;
     if !response.status().is_success() {

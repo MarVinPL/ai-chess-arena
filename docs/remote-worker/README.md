@@ -229,8 +229,8 @@ TLS proxy checks and HTTP integration tests are complete.
 
 ### Worker version report (schema 1)
 
-The native producer and update history are tracked in #375. The backend
-accepts observational version reports over `POST /api/remote-workers/version-report`.
+After a successful explicit HTTPS check, Android sends a version observation
+in the background. The backend accepts reports over `POST /api/remote-workers/version-report`.
 Use the existing Worker credentials and a fresh lowercase hexadecimal
 32-character `nonce` for each request:
 
@@ -277,3 +277,7 @@ The read includes the report fields, `worker_id`, `received_at`, and
 is unavailable. Reports at least 24 hours old are stale. Reports are
 visible for 90 days from receipt. Startup and new accepted reports prune
 expired rows in bounded batches.
+
+Android takes the installed version code from Package Manager when available.
+The application version string comes from the build. A network retry reuses
+the report within the current process. Update history is tracked in #375.
