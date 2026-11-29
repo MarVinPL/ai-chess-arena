@@ -149,6 +149,56 @@ function renderExecutionProgress(s, now=Date.now()/1000){
  }
 }
 async function refreshLive(){try{const r=await fetch('/api/live',{cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);const s=await r.json();renderExecutionProgress(s);const hasPairing=Boolean(s.pairing_id&&s.white&&s.black);const terminalStage=['idle','completed','stopped','failed','error','blocked','game_finished','game_failed','game_adjudicated'].includes(s.stage);$('active-players').textContent=hasPairing?((terminalStage?'Ostatnia para: ':s.game_state==='active'?'Aktywna para: ':'Przygotowywana para: ')+s.white+' vs '+s.black):'Brak aktywnej partii';$('match-kind').textContent=hasPairing?((s.white===s.black?'Self-play — wyłączony z Elo':'Mecz dwóch różnych modeli')+(terminalStage?' · '+s.stage:'')):'—';const currentModel=arenaModels.find(m=>m.filename===s.model||m.name===s.model);$('generating-model').textContent=hasPairing&&!terminalStage&&s.game_state==='active'&&s.model?(currentModel?currentModel.name:s.model):'—';if(s.pairing_id){tournamentBoardActive=true;draw(s.fen||START_FEN,Array.isArray(s.moves)?s.moves:[]);renderLastMove(s.moves);renderPieceInventory(s.fen||START_FEN);const material=materialAdvantage(s.fen||START_FEN);$('white').textContent=(s.white||'Białe')+' · białe ('+formatMaterialScore(material.white)+')';$('black').textContent=(s.black||'Czarne')+' · czarne ('+formatMaterialScore(material.black)+')'}else if(['idle','starting','completed','stopped','failed','error','blocked','tournament_preflight','pairing_select','passkey_prepare'].includes(s.stage)||s.execution_phase==='model_test'){tournamentBoardActive=false} $('live-stage').textContent=(s.message||'Oczekiwanie na turniej')+' · '+(s.stage||'idle');$('live-model').textContent=s.model||((s.white&&s.black)?s.white+' vs '+s.black:'—');$('live-color').textContent=({white:'białe',black:'czarne'}[s.color]||'—')+(s.pairing_id?' · para #'+s.pairing_id:'')+(s.question_no?' · Passkey '+s.question_no+'/3':'');$('live-time').textContent=s.stage==='generating'&&s.generation_started_at?Math.max(0,(Date.now()/1000-s.generation_started_at)).toFixed(1)+' s':(s.elapsed_seconds!=null?s.elapsed_seconds+' s':'—');$('live-move').textContent=s.proposed_move||((s.last_move&&s.last_move.san)?s.last_move.san+' ('+s.last_move.uci+')':'—');$('live-fen').textContent=s.fen||'Brak aktywnej pozycji.';$('live-legal').textContent=Array.isArray(s.legal_moves)?s.legal_moves.join(', '):'—';$('live-response').textContent=s.response||'Brak odpowiedzi.';const moves=Array.isArray(s.moves)?s.moves:[];if(moves.length)$('live-response').textContent+='\n\nRuchy: '+moves.map(m=>m.ply+'. '+m.model+': '+m.san+' ['+m.seconds+' s]').join(' · ');$('live-events').textContent=(s.events||[]).map(e=>e.at+' · '+e.message+(e.model?' · '+e.model:'')+(e.response?' · '+e.response:'')).join('\n')||'Brak zdarzeń.';}catch(e){renderExecutionProgress({stage:'unavailable',message:'Błąd odczytu statusu'});$('live-stage').textContent='Błąd odczytu statusu: '+e}}
+const liveWorkerResourceList=$('live-worker-resources');
+const liveWorkerResourceState=$('live-worker-resources-state');
+let readingLiveWorkerResources=false;
+let liveWorkerResourceSignature='';
+
+function renderLiveWorkerResources(workers){
+ const values=workers===null?[]:workers.filter(worker=>worker.telemetry_ref?.enabled).map(worker=>{
+   const resource=worker.telemetry_ref.resources;
+   if(!resource)return worker.worker_id+' · Brak próbki';
+   const data=resource.payload||{};
+   const metrics=[];
+   if(Number.isFinite(data.system_cpu_busy_percent))metrics.push('CPU '+data.system_cpu_busy_percent.toLocaleString('pl-PL')+'%');
+   if(Number.isFinite(data.system_ram_available_bytes))metrics.push('RAM '+Math.round(data.system_ram_available_bytes/1048576)+' MiB dostępne');
+   if(Number.isFinite(data.battery_percent))metrics.push('Bateria '+data.battery_percent+'%');
+   if(Number.isFinite(resource.observed_at_ms))metrics.push('Pomiar '+new Date(resource.observed_at_ms).toLocaleTimeString('pl-PL'));
+   return [worker.worker_id,resource.fresh?'Bieżąca próbka':'Nieświeża próbka',...metrics].join(' · ');
+ });
+ const status=workers===null?'Odczyt zasobów Workerów jest niedostępny.':
+   values.length?'Workery z aktywną zgodą: '+values.length+'.':'Brak Workerów z aktywną zgodą.';
+ if(liveWorkerResourceState.textContent!==status)liveWorkerResourceState.textContent=status;
+ const signature=JSON.stringify(values);
+ if(signature!==liveWorkerResourceSignature){
+   liveWorkerResourceSignature=signature;
+   liveWorkerResourceList.replaceChildren(...values.map(value=>{
+     const item=document.createElement('li');item.textContent=value;return item;
+   }));
+ }
+}
+
+async function refreshLiveWorkerResources(){
+ if(readingLiveWorkerResources||document.hidden||$('view-live').hidden)return;
+ readingLiveWorkerResources=true;
+ try{
+   const response=await fetch('/api/remote-workers/registry',{cache:'no-store',signal:AbortSignal.timeout(8000)});
+   if(!response.ok)throw Error('HTTP '+response.status);
+   const result=await response.json();
+   if(!Array.isArray(result.workers))throw Error('Nieprawidłowy rejestr');
+   renderLiveWorkerResources(result.workers);
+ }catch(_error){
+   renderLiveWorkerResources(null);
+ }finally{
+   readingLiveWorkerResources=false;
+ }
+}
+$('arena-nav').addEventListener('click',()=>void refreshLiveWorkerResources());
+window.addEventListener('hashchange',()=>void refreshLiveWorkerResources());
+document.addEventListener('visibilitychange',()=>void refreshLiveWorkerResources());
+setInterval(()=>void refreshLiveWorkerResources(),15000);
+void refreshLiveWorkerResources();
+
 async function refreshModelPermissions(){
  const status=$('model-permissions-status'),host=$('model-permissions-list');
  try{
