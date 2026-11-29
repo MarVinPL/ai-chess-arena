@@ -5,6 +5,7 @@ temporary Worker credentials; none uses the live Arena or its secret token.
 """
 import json
 import os
+from contextlib import closing
 import sqlite3
 import threading
 from http.server import ThreadingHTTPServer
@@ -125,7 +126,7 @@ def test_v2_job_ready_result_http_roundtrip_without_lease_completion(gateway, mo
     assert code == 200 and data["state"] == "received_not_applied"
     code, data = post("job-poll", auth)
     assert code == 200 and data["state"] == "awaiting_arena" and "job" not in data
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db, db:
         assert db.execute(
             "SELECT state,job_id FROM worker_job_safety WHERE worker_id=?", (WORKER,)
         ).fetchone() == ("running", job["job_id"])
@@ -139,7 +140,7 @@ def test_hold_blocks_ready_and_poll(gateway, monkeypatch):
     monkeypatch.setenv("ARENA_PHONE_WORKER_API_ENABLED", "1")
     auth = credentials(token)
     assert post("ready", {**auth, "model_sha256": SHA})[1]["state"] == "ready"
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db, db:
         db.execute("INSERT INTO worker_update_holds VALUES (?,?,?,?)",
                    (WORKER, "b" * 64, 1000.0, 1300.0))
     assert post("job-poll", auth)[1]["state"] == "blocked"
@@ -192,7 +193,7 @@ def test_model_source_auth_assignment_and_rate_limit(gateway, monkeypatch):
                model_sha256=SHA, legal_moves=sorted(m.uci() for m in chess.Board().legal_moves),
                variant="standard", max_tokens=32, timeout_seconds=90)
     delivery.assign_from_arena(WORKER, job)
-    approved = dict(model_id=1, version_id=2, sha256=SHA, size_bytes=4096,
+    approved = dict(model_id=1, version_id=2, decision_id=3, sha256=SHA, size_bytes=4096,
                     source_url="https://huggingface.co/a/b/resolve/"+"1"*40+"/model.gguf")
     import remote_worker_model_registry
     monkeypatch.setattr(remote_worker_model_registry, "_approved_gguf_in_snapshot",
@@ -258,5 +259,5 @@ def test_resource_routes_authentication_and_readonly_contract(gateway, monkeypat
     assert post("resource-validate", {**auth, "reservation_id": "a"*64,
                                       "purpose": "prepare_gguf"})[0] == 409
     assert post("resource-poll", {**auth, "joined": True, "cleanup": True})[0] == 400
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db, db:
         assert db.execute("SELECT count(*) FROM worker_resource_reservations").fetchone() == (0,)

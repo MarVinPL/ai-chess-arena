@@ -7,6 +7,9 @@ use crate::android_model_cache::{valid_digest, MAX_MODEL_BYTES};
 
 #[derive(Clone, Debug)]
 pub(crate) struct ApprovedGguf {
+    pub(crate) model_id: u64,
+    pub(crate) version_id: u64,
+    pub(crate) decision_id: u64,
     pub(crate) sha256: String,
     pub(crate) size_bytes: u64,
     pub(crate) source_url: String,
@@ -25,7 +28,8 @@ fn safe_component(raw: &str) -> bool {
 /// Reject credentials, ports, query strings, fragments, encoded slashes and
 /// extra path segments. Redirects must be inspected separately by downloader.
 pub(crate) fn validate_model_source(source: &ApprovedGguf) -> Result<Url, String> {
-    if !valid_digest(&source.sha256) || !(4..=MAX_MODEL_BYTES).contains(&source.size_bytes) {
+    if source.model_id == 0 || source.version_id == 0 || source.decision_id == 0
+        || !valid_digest(&source.sha256) || !(4..=MAX_MODEL_BYTES).contains(&source.size_bytes) {
         return Err("Niezaufane metadane GGUF".into());
     }
     let url = Url::parse(&source.source_url)
@@ -77,6 +81,7 @@ mod tests {
     use super::*;
     fn candidate(url: &str) -> ApprovedGguf {
         ApprovedGguf {
+            model_id: 1, version_id: 2, decision_id: 3,
             sha256: "a".repeat(64),
             size_bytes: 4096,
             source_url: url.into(),

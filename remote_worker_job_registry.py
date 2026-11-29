@@ -4,6 +4,7 @@ The legacy remote_worker_job_state table is not authoritative. Old rows are
 never imported as idle: a coordinator restart must reconcile from scratch.
 """
 from __future__ import annotations
+from contextlib import closing
 
 import time
 from remote_worker_jobs import DurableWorkerJobs
@@ -31,7 +32,7 @@ class WorkerJobRegistry(DurableWorkerJobs):
     def _validate_deadline_assignment(self, worker_id, job_id, deadline):
         self._id(worker_id)
         self._id(job_id)
-        with self._db() as db:
+        with closing(self._db()) as db, db:
             db.execute('BEGIN IMMEDIATE')
             now = self.clock()
             check_assignment(db, worker_id, now, offline=True)

@@ -347,7 +347,8 @@ pub(crate) async fn run_reserved_benchmark(base: String, worker: String)
                 }
             }
             if interrupted() { return Err("Benchmark cancelled".into()); }
-            engine.benchmark()
+            let session = crate::android_model_lifecycle::MeasurementSession::new(&model)?;
+            session.sample("chess_fixed_v1", 32, engine.benchmark()?)
         }).map_err(|_| "Cannot start benchmark owner")?;
         let signal = || {
             stop.store(true, Ordering::Release);

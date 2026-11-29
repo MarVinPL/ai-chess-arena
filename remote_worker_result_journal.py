@@ -3,6 +3,7 @@
 A validated result is staged exactly once. The caller must separately apply it
 idempotently to the chess scheduler; this module does not claim that step.
 """
+from contextlib import closing
 import json
 import sqlite3
 import time
@@ -12,7 +13,7 @@ from remote_worker_jobs import DurableWorkerJobs
 class WorkerResultJournal(DurableWorkerJobs):
     def __init__(self, path, *, clock=time.time):
         super().__init__(path, clock=clock)
-        with self._db() as db:
+        with closing(self._db()) as db, db:
             db.execute('''CREATE TABLE IF NOT EXISTS worker_result_journal (
                 job_id TEXT PRIMARY KEY, worker_id TEXT NOT NULL,
                 result_json TEXT NOT NULL, state TEXT NOT NULL
@@ -30,7 +31,7 @@ class WorkerResultJournal(DurableWorkerJobs):
         payload = json.dumps(result, sort_keys=True, separators=(',', ':'), allow_nan=False)
         if len(payload) > 16384:
             raise ValueError('Result too large')
-        with self._db() as db:
+        with closing(self._db()) as db, db:
             db.execute('BEGIN IMMEDIATE')
             previous = db.execute('SELECT worker_id, result_json FROM worker_result_journal WHERE job_id=?', (job_id,)).fetchone()
             if previous:
@@ -49,7 +50,7 @@ class WorkerResultJournal(DurableWorkerJobs):
             return True
 
     def pending(self):
-        with self._db() as db:
+        with closing(self._db()) as db, db:
             rows = db.execute('''SELECT job_id,worker_id,result_json FROM worker_result_journal
                 WHERE state='pending_application' ORDER BY created_at,job_id''').fetchall()
         return [(job, worker, json.loads(payload)) for job, worker, payload in rows]
@@ -62,7 +63,7 @@ class WorkerResultJournal(DurableWorkerJobs):
         This adapter is not connected to the production tournament runner.
         """
         self._id(job_id)
-        with self._db() as db:
+        with closing(self._db()) as db, db:
             db.execute('BEGIN IMMEDIATE')
             row = db.execute('SELECT worker_id,result_json,state FROM worker_result_journal WHERE job_id=?', (job_id,)).fetchone()
             if row is None:

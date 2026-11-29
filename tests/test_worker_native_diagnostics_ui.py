@@ -221,3 +221,20 @@ int main() {
     subprocess.run([compiler, "-std=c++17", "-pthread", "-I", str(tmp_path), str(bridge),
                     str(program), "-o", str(binary)], check=True, timeout=20)
     subprocess.run([str(binary)], check=True, timeout=8)
+
+def test_measurement_runtime_parameters_match_native_bridge():
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1] / "remote_worker_gui"
+    bridge = (root / "android/arena_llama_bridge.cpp").read_text()
+    lifecycle = (root / "src-tauri/src/android_model_lifecycle.rs").read_text()
+    import re
+    for native, sample in (
+        ("n_ctx", "context_tokens"), ("n_batch", "batch_tokens"),
+        ("n_ubatch", "micro_batch_tokens"), ("n_threads", "threads"),
+        ("n_threads_batch", "batch_threads"), ("n_gpu_layers", "gpu_layers"),
+    ):
+        value = re.search(r"params\." + native + r"\s*=\s*(\d+)\s*;", bridge)
+        actual = re.search(r"\b" + sample + r":\s*(\d+)\b", lifecycle)
+        assert value and actual and value.group(1) == actual.group(1), (native, sample)
+    assert 'sampling: "greedy"' in lifecycle
+    assert "llama_sampler_init_greedy()" in bridge

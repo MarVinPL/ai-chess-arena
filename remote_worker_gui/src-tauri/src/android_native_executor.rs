@@ -207,7 +207,8 @@ fn exact_v4_job(reply: &serde_json::Value, expected: Option<&serde_json::Value>)
 
 fn same_admission(a: &crate::android_model_source::ApprovedGguf,
                   b: &crate::android_model_source::ApprovedGguf) -> Result<(), String> {
-    if a.sha256 != b.sha256 || a.size_bytes != b.size_bytes || a.source_url != b.source_url {
+    if a.model_id != b.model_id || a.version_id != b.version_id || a.decision_id != b.decision_id
+        || a.sha256 != b.sha256 || a.size_bytes != b.size_bytes || a.source_url != b.source_url {
         return Err("Admission GGUF zmieniło się".into());
     }
     Ok(())
@@ -326,7 +327,7 @@ mod android {
             let engine_cancel = cancelled.clone();
             let engine_stop = stop_latched.clone();
             let owner = thread::Builder::new().name("arena-llama".into())
-                .spawn(move || {
+                .spawn(move || -> Result<(String, crate::android_model_lifecycle::MeasurementSample), String> {
                     let interrupted = || engine_cancel.load(Ordering::Acquire)
                         || engine_stop.load(Ordering::Acquire) || Instant::now() >= deadline;
                     if interrupted() { return Err("Wykonanie anulowane".into()); }
@@ -340,7 +341,9 @@ mod android {
                     if interrupted() {
                         return Err("Wykonanie anulowane".into());
                     }
-                    engine.propose_uci(&job.fen, &job.legal_moves, job.max_tokens)
+                    let session = crate::android_model_lifecycle::MeasurementSession::new(&current)?;
+                    let (uci, metrics) = engine.propose_uci(&job.fen, &job.legal_moves, job.max_tokens)?;
+                    Ok((uci, session.sample("inference", job.max_tokens.min(16), metrics)?))
                 }).map_err(|_| "Nie można uruchomić wątku llama.cpp")?;
             let result = supervise(
                 owner, &signal, &cancelled, deadline, &read_pause,
@@ -587,15 +590,21 @@ mod tests {
     }
 
     #[test]
-    fn admission_revalidation_covers_digest_size_and_source() {
+    fn admission_revalidation_covers_identity_digest_size_and_source() {
         use crate::android_model_source::ApprovedGguf;
-        let model = ApprovedGguf {sha256:"a".repeat(64),size_bytes:42,source_url:"pinned".into()};
+        let model = ApprovedGguf {model_id:1,version_id:2,decision_id:3,sha256:"a".repeat(64),size_bytes:42,source_url:"pinned".into()};
         assert!(same_admission(&model,&model).is_ok());
         let mut changed = model.clone(); changed.size_bytes += 1;
         assert!(same_admission(&model,&changed).is_err());
         changed = model.clone(); changed.source_url.push('x');
         assert!(same_admission(&model,&changed).is_err());
         changed = model.clone(); changed.sha256 = "b".repeat(64);
+        assert!(same_admission(&model,&changed).is_err());
+        changed = model.clone(); changed.model_id += 1;
+        assert!(same_admission(&model,&changed).is_err());
+        changed = model.clone(); changed.version_id += 1;
+        assert!(same_admission(&model,&changed).is_err());
+        changed = model.clone(); changed.decision_id += 1;
         assert!(same_admission(&model,&changed).is_err());
     }
 

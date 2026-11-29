@@ -21,7 +21,7 @@ class DurableWorkerJobs:
     def __init__(self, path, *, clock=time.time):
         self.path = str(path)
         self.clock = clock
-        with self._db() as db:
+        with closing(self._db()) as db, db:
             db.execute('''CREATE TABLE IF NOT EXISTS worker_job_safety (
                 worker_id TEXT PRIMARY KEY, job_id TEXT, state TEXT NOT NULL
                 CHECK(state IN ('running','idle_confirmed','unknown')),
@@ -317,7 +317,7 @@ class DurableWorkerJobs:
             raise ValueError('Invalid client-generated update hold token')
         else:
             token = hold_token
-        with self._db() as db:
+        with closing(self._db()) as db, db:
             db.execute('BEGIN IMMEDIATE')
             self._authenticate_update_worker(db, worker_id, machine_token)
             now = self.clock()
@@ -346,7 +346,7 @@ class DurableWorkerJobs:
         self._id(worker_id)
         if not isinstance(token, str) or not re.fullmatch(r'[0-9a-f]{64}', token):
             return False
-        with self._db() as db:
+        with closing(self._db()) as db, db:
             row = db.execute('''SELECT hold_token,expires_at FROM worker_update_holds
                                 WHERE worker_id=?''', (worker_id,)).fetchone()
         return bool(row and secrets.compare_digest(row[0], token)
@@ -362,7 +362,7 @@ class DurableWorkerJobs:
         self._id(worker_id)
         if not isinstance(token, str) or not re.fullmatch(r'[0-9a-f]{64}', token):
             raise ValueError('Invalid update reservation capability')
-        with self._db() as db:
+        with closing(self._db()) as db, db:
             db.execute('BEGIN')
             self._authenticate_update_worker(db, worker_id, machine_token)
             row = db.execute(
@@ -385,7 +385,7 @@ class DurableWorkerJobs:
         if not isinstance(token, str) or not re.fullmatch(r'[0-9a-f]{64}', token):
             raise ValueError('Invalid update reservation')
         hold_sha256 = hashlib.sha256(token.encode('ascii')).hexdigest()
-        with self._db() as db:
+        with closing(self._db()) as db, db:
             db.execute('PRAGMA synchronous=FULL')
             db.execute('BEGIN IMMEDIATE')
             self._authenticate_update_worker(db, worker_id, machine_token)
@@ -451,7 +451,7 @@ class DurableWorkerJobs:
         self._id(job_id)
         if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= 86400:
             raise ValueError('Invalid timeout')
-        with self._db() as db:
+        with closing(self._db()) as db, db:
             db.execute('BEGIN IMMEDIATE')
             now = self.clock()
             check_assignment(db, worker_id, now, offline=True)
@@ -464,7 +464,7 @@ class DurableWorkerJobs:
         """Only after coordinator validates and commits terminal result."""
         self._id(worker_id)
         self._id(job_id)
-        with self._db() as db:
+        with closing(self._db()) as db, db:
             db.execute('BEGIN IMMEDIATE')
             self._reject_update_hold(db, worker_id)
             self._reject_pending_pause(db, worker_id)
@@ -487,7 +487,7 @@ class DurableWorkerJobs:
 
     def state(self, worker_id):
         self._id(worker_id)
-        with self._db() as db:
+        with closing(self._db()) as db, db:
             row = db.execute('SELECT state,deadline FROM worker_job_safety WHERE worker_id=?', (worker_id,)).fetchone()
             from remote_worker_assignment import resource_reserved
             if resource_reserved(db, worker_id):
@@ -507,7 +507,7 @@ class DurableWorkerJobs:
         self._id(worker_id)
         if type(max_idle_age_seconds) not in (int, float) or not 0 < max_idle_age_seconds <= 30:
             raise ValueError('Invalid idle evidence lifetime')
-        with self._db() as db:
+        with closing(self._db()) as db, db:
             db.execute('BEGIN')
             row = db.execute(
                 'SELECT state,deadline,updated_at FROM worker_job_safety WHERE worker_id=?',
@@ -800,7 +800,7 @@ class DurableWorkerJobs:
         Call before accepting new worker traffic. A fresh coordinator must
         explicitly reconcile jobs before any worker can be declared idle.
         """
-        with self._db() as db:
+        with closing(self._db()) as db, db:
             db.execute('BEGIN IMMEDIATE')
             db.execute("""UPDATE worker_job_safety SET state='unknown',
                 job_id=NULL, deadline=NULL, updated_at=?""", (self.clock(),))
@@ -808,7 +808,7 @@ class DurableWorkerJobs:
     def invalidate(self, worker_id):
         """Coordinator restart/revocation/uncertain state: never infer idle."""
         self._id(worker_id)
-        with self._db() as db:
+        with closing(self._db()) as db, db:
             db.execute('''INSERT INTO worker_job_safety VALUES (?,NULL,'unknown',NULL,?)
                 ON CONFLICT(worker_id) DO UPDATE SET job_id=NULL,state='unknown',
                 deadline=NULL,updated_at=excluded.updated_at''', (worker_id, self.clock()))

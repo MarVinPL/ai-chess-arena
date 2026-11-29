@@ -5,6 +5,7 @@ instruction pending delivery, never proof that the Worker stopped. The
 existing scheduler must send the request and obtain a verified checkpoint
 ACK from a real worker transport before it can enter the installer path.
 """
+from contextlib import closing
 import hashlib
 import json
 import secrets
@@ -19,7 +20,7 @@ class WorkerUpdatePause:
         self.jobs = DurableWorkerJobs(path, clock=clock)
         self.path = str(path)
         self.clock = clock
-        with self.jobs._db() as db:
+        with closing(self.jobs._db()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             db.execute("""CREATE TABLE IF NOT EXISTS worker_update_pause_requests (
                 worker_id TEXT PRIMARY KEY,
@@ -66,7 +67,7 @@ class WorkerUpdatePause:
         self.jobs._id(worker_id)
         self.jobs._id(job_id)
         request_id = secrets.token_hex(16)
-        with self.jobs._db() as db:
+        with closing(self.jobs._db()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             self.jobs._reject_update_hold(db, worker_id)
             row = db.execute(
@@ -99,7 +100,7 @@ class WorkerUpdatePause:
     def pending(self, worker_id):
         """Read a pending instruction; caller must deliver it over worker transport."""
         self.jobs._id(worker_id)
-        with self.jobs._db() as db:
+        with closing(self.jobs._db()) as db, db:
             row = db.execute(
                 """SELECT job_id,request_id,phase FROM worker_update_pause_requests
                 WHERE worker_id=?""",
@@ -117,7 +118,7 @@ class WorkerUpdatePause:
         Expired/mismatched execution state remains blocked, never idle.
         """
         self.jobs._id(worker_id)
-        with self.jobs._db() as db:
+        with closing(self.jobs._db()) as db, db:
             # One SQLite read snapshot prevents torn STOP and lease reads
             # during concurrent coordinator reconciliation. Polling stays
             # read-only and is never an acknowledgment of model termination.
@@ -257,7 +258,7 @@ class WorkerUpdatePause:
     def record_native_stop(self, worker_id, job_id, request_id, lease_token, token, *, admit=lambda: None):
         """Commit a receipt before returning; historical retries never change live state."""
         from remote_worker_tokens import WorkerTokenStore
-        with self.jobs._db() as db:
+        with closing(self.jobs._db()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             now = self.clock()
             if not WorkerTokenStore.authenticate_in_snapshot(db, worker_id, token, clock=lambda: now):
@@ -297,7 +298,7 @@ class WorkerUpdatePause:
             raise ValueError("Invalid pause request")
         if worker_stopped is not True or checkpoint_verified is not True:
             raise ValueError("Worker has not stopped with verified checkpoint")
-        with self.jobs._db() as db:
+        with closing(self.jobs._db()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             self.jobs._reject_update_hold(db, worker_id)
             row = db.execute(
@@ -379,7 +380,7 @@ class WorkerUpdatePause:
         if not 0 < len(canonical.encode("utf-8")) <= 1024 * 1024:
             raise ValueError("Checkpoint exceeds safe limit")
         sha256 = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-        with self.jobs._db() as db:
+        with closing(self.jobs._db()) as db, db:
             db.execute("PRAGMA synchronous=FULL")
             db.execute("BEGIN IMMEDIATE")
             now = self.clock()
@@ -447,7 +448,7 @@ class WorkerUpdatePause:
         Does not clear the hold, resume inference or expose a secret.
         """
         self.jobs._id(worker_id)
-        with self.jobs._db() as db:
+        with closing(self.jobs._db()) as db, db:
             row = db.execute(
                 "SELECT job_id,request_id,checkpoint_json,checkpoint_sha256 "
                 "FROM worker_update_resume WHERE worker_id=?", (worker_id,)
@@ -480,7 +481,7 @@ class WorkerUpdatePause:
         saved = self.read_resume_checkpoint(worker_id)
         if saved is None:
             return {"state": "no_checkpoint", "resume_available": False}
-        with self.jobs._db() as db:
+        with closing(self.jobs._db()) as db, db:
             worker = db.execute(
                 "SELECT state,job_id FROM worker_job_safety WHERE worker_id=?",
                 (worker_id,),
@@ -537,7 +538,7 @@ class WorkerUpdatePause:
         if not callable(checkpoint_verifier):
             raise ValueError("Trusted checkpoint verifier missing")
         now = self.clock()
-        with self.jobs._db() as db:
+        with closing(self.jobs._db()) as db, db:
             db.execute("PRAGMA synchronous=FULL")
             db.execute("BEGIN IMMEDIATE")
             self.jobs._reject_update_hold(db, worker_id)
@@ -600,7 +601,7 @@ class WorkerUpdatePause:
     def clear(self, worker_id, request_id):
         """Explicit cleanup after completed reconciliation; not automatic resume."""
         self.jobs._id(worker_id)
-        with self.jobs._db() as db:
+        with closing(self.jobs._db()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
                 "SELECT request_id,stop_lease_sha256 FROM worker_update_pause_requests WHERE worker_id=?",

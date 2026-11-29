@@ -960,14 +960,18 @@ pub(crate) fn verify_assigned_model_source_reply(
     }
     let model = body.get("model").and_then(Value::as_object)
         .ok_or("Brak zatwierdzonych metadanych modelu")?;
-    if model.len() != 5
-        || !["model_id", "version_id", "sha256", "size_bytes", "source_url"]
+    if model.len() != 6
+        || !["model_id", "version_id", "decision_id", "sha256", "size_bytes", "source_url"]
             .iter().all(|field| model.contains_key(*field))
         || model.get("model_id").and_then(Value::as_u64).filter(|v| *v > 0).is_none()
-        || model.get("version_id").and_then(Value::as_u64).filter(|v| *v > 0).is_none() {
+        || model.get("version_id").and_then(Value::as_u64).filter(|v| *v > 0).is_none()
+        || model.get("decision_id").and_then(Value::as_u64).filter(|v| *v > 0).is_none() {
         return Err("Nieprawidłowy format wpisu GGUF".into());
     }
     let approved = crate::android_model_source::ApprovedGguf {
+        model_id: model["model_id"].as_u64().ok_or("Missing model ID")?,
+        version_id: model["version_id"].as_u64().ok_or("Missing version ID")?,
+        decision_id: model["decision_id"].as_u64().ok_or("Missing admission decision ID")?,
         sha256: model.get("sha256").and_then(Value::as_str)
             .ok_or("Brak SHA-256 wpisu GGUF")?.to_owned(),
         size_bytes: model.get("size_bytes").and_then(Value::as_u64)
@@ -1756,4 +1760,32 @@ pub(crate) async fn fetch_resource_reservation(
         }
     }
     Ok(hold)
+}
+
+#[cfg(test)]
+#[test]
+fn assigned_model_source_requires_exact_admission_identity() {
+    let digest = "a".repeat(64);
+    let nonce = "b".repeat(32);
+    let body = serde_json::json!({
+        "authenticated": true, "source": "coordinator",
+        "worker_id": "worker-test", "nonce": nonce,
+        "state": "approved_metadata_only",
+        "model": {"model_id": 11, "version_id": 22, "decision_id": 33,
+            "sha256": digest, "size_bytes": 4096,
+            "source_url": format!("https://huggingface.co/a/b/resolve/{}/m.gguf", "1".repeat(40))}
+    });
+    let verify = |v: &serde_json::Value| verify_assigned_model_source_reply(v, "worker-test", &nonce, &digest);
+    let approved = verify(&body).unwrap();
+    assert_eq!((approved.model_id, approved.version_id, approved.decision_id), (11, 22, 33));
+    for field in ["model_id", "version_id", "decision_id"] {
+        let mut missing = body.clone();
+        missing["model"].as_object_mut().unwrap().remove(field);
+        assert!(verify(&missing).is_err());
+        for value in [serde_json::json!(0), serde_json::json!(-1), serde_json::json!("33"), serde_json::Value::Null] {
+            let mut bad = body.clone();
+            bad["model"][field] = value;
+            assert!(verify(&bad).is_err());
+        }
+    }
 }

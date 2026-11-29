@@ -1,4 +1,5 @@
 """Authenticated, read-only retrieval of an already coordinator-assigned job."""
+from contextlib import closing
 import hashlib
 import json
 
@@ -18,7 +19,7 @@ class AuthenticatedJobDelivery:
             raise ValueError('Invalid retrieval mode')
         if not self.tokens.authenticate(worker_id, token):
             raise ValueError('Invalid worker credentials')
-        with self.jobs._db() as db:
+        with closing(self.jobs._db()) as db, db:
             db.execute('BEGIN IMMEDIATE')
             state = db.execute('SELECT job_id,deadline FROM worker_job_safety WHERE worker_id=? AND state=?',
                                (worker_id, 'running')).fetchone()

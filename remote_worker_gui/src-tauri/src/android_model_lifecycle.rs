@@ -412,6 +412,9 @@ impl ResourceReservation {
             return Err("Invalid resource source".into());
         }
         let approved = ApprovedGguf {
+            model_id: self.artifact["model_id"].as_u64().unwrap_or(0),
+            version_id: self.artifact["version_id"].as_u64().unwrap_or(0),
+            decision_id: self.artifact["decision_id"].as_u64().unwrap_or(0),
             sha256: field("sha256").into(),
             size_bytes: self.artifact["size_bytes"].as_u64().unwrap_or(0),
             source_url: format!("https://huggingface.co/{}/resolve/{}/{}",
@@ -588,4 +591,88 @@ fn native_measurements_validate_counts_and_phase_times() {
         assert!(NativeMeasurements::from_native(raw, 32).is_err());
     }
     assert!(NativeMeasurements::from_native(good, 16).is_err());
+}
+
+// Local sample envelope only; persistence and publication belong to a later stage.
+pub(crate) struct MeasurementSession {
+    model: crate::android_model_source::ApprovedGguf,
+    session_id: String,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub(crate) struct MeasurementSample {
+    schema_version: u32,
+    session_id: String,
+    sample_id: String,
+    model_id: u64,
+    version_id: u64,
+    decision_id: u64,
+    sha256: String,
+    workload: &'static str,
+    runtime: RuntimeParameters,
+    measurements: NativeMeasurements,
+}
+
+#[derive(Debug, serde::Serialize)]
+struct RuntimeParameters {
+    backend: &'static str,
+    context_tokens: u32,
+    batch_tokens: u32,
+    micro_batch_tokens: u32,
+    threads: u32,
+    batch_threads: u32,
+    gpu_layers: u32,
+    sampling: &'static str,
+    max_tokens: u64,
+}
+
+impl MeasurementSession {
+    pub(crate) fn new(model: &crate::android_model_source::ApprovedGguf) -> Result<Self, String> {
+        crate::android_model_source::validate_model_source(model)?;
+        Ok(Self { model: model.clone(), session_id: crate::android_update_coordinator::random_nonce()? })
+    }
+
+    pub(crate) fn sample(&self, workload: &'static str, max_tokens: u64, measurements: NativeMeasurements)
+        -> Result<MeasurementSample, String> {
+        if !matches!((workload, max_tokens), ("inference", 1..=16) | ("chess_fixed_v1", 32))
+            || measurements.generated_tokens > max_tokens {
+            return Err("Invalid measurement workload or token budget".into());
+        }
+        Ok(MeasurementSample {
+            schema_version: 1, session_id: self.session_id.clone(),
+            sample_id: crate::android_update_coordinator::random_nonce()?,
+            model_id: self.model.model_id, version_id: self.model.version_id,
+            decision_id: self.model.decision_id, sha256: self.model.sha256.clone(),
+            workload, runtime: RuntimeParameters {
+                backend: "llama.cpp-cpu", context_tokens: 2048, batch_tokens: 1024,
+                micro_batch_tokens: 1024, threads: 2, batch_threads: 2, gpu_layers: 0,
+                sampling: "greedy", max_tokens,
+            }, measurements,
+        })
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn measurement_samples_preserve_admission_and_unique_identity() {
+    let model = crate::android_model_source::ApprovedGguf {
+        model_id: 7, version_id: 8, decision_id: 9, sha256: "a".repeat(64),
+        size_bytes: 4096, source_url: format!("https://huggingface.co/a/b/resolve/{}/m.gguf", "1".repeat(40)),
+    };
+    let session = MeasurementSession::new(&model).unwrap();
+    let metrics = || NativeMeasurements::from_native([12, 1, 100, 200, 2, 30, 40, 50, 500], 16).unwrap();
+    let a = serde_json::to_value(session.sample("inference", 16, metrics()).unwrap()).unwrap();
+    let b = serde_json::to_value(session.sample("chess_fixed_v1", 32, metrics()).unwrap()).unwrap();
+    assert_eq!(a["session_id"], b["session_id"]);
+    assert_ne!(a["sample_id"], b["sample_id"]);
+    assert_eq!(a["decision_id"], 9);
+    assert_eq!(a["model_id"], 7);
+    assert_eq!(a["version_id"], 8);
+    assert_eq!(a["sha256"], model.sha256);
+    assert_eq!(a["runtime"]["max_tokens"], 16);
+    assert_eq!(a["measurements"]["generated_tokens"], 2);
+    assert!(session.sample("inference", 1, metrics()).is_err());
+    let mut invalid = model;
+    invalid.decision_id = 0;
+    assert!(MeasurementSession::new(&invalid).is_err());
 }

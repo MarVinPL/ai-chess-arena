@@ -73,6 +73,7 @@ def _approved_gguf_in_snapshot(db, assigned_sha256):
     return {
         'model_id': model_id,
         'version_id': version_id,
+        'decision_id': approval['decision_id'],
         'sha256': approval['sha256'],
         'size_bytes': size,
         'source_url': f"https://huggingface.co/{approval['repo_id']}/resolve/{approval['revision']}/{name}",

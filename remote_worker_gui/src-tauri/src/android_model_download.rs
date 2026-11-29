@@ -231,6 +231,7 @@ mod tests {
         fs::create_dir(&root).unwrap();
         let data = b"GGUFcached-partial";
         let approved = ApprovedGguf {
+            model_id: 1, version_id: 2, decision_id: 3,
             sha256: format!("{:x}", Sha256::digest(data)),
             size_bytes: data.len() as u64,
             source_url: format!("https://huggingface.co/owner/repo/resolve/{}/model.gguf",
@@ -265,6 +266,7 @@ mod tests {
                 .duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
         fs::create_dir(&root).unwrap();
         let approved = ApprovedGguf {
+            model_id: 1, version_id: 2, decision_id: 3,
             sha256: "a".repeat(64), size_bytes: 4096,
             source_url: format!("https://huggingface.co/owner/repo/resolve/{}/model.gguf",
                 "1".repeat(40)),

@@ -1,5 +1,6 @@
 """Read-only Arena DB registry to Android GGUF source contract (Issue #295)."""
 import json
+from contextlib import closing
 import sqlite3
 
 import pytest
@@ -25,7 +26,7 @@ def prepare(tmp_path):
         admission_scope=["PURE_AI"],
         artifact_pin=dict(version_id=9, source_path=NAME, sha256=SHA, size_bytes=4096),
     ))
-    with sqlite3.connect(dbpath) as db:
+    with closing(sqlite3.connect(dbpath)) as db, db:
         db.executescript("""
             CREATE TABLE league_models (id INTEGER PRIMARY KEY, name TEXT, active INTEGER, format TEXT);
             CREATE TABLE model_versions (
@@ -53,7 +54,7 @@ def prepare(tmp_path):
 def test_registry_returns_only_current_db_approved_pinned_file(tmp_path):
     dbpath, _ = prepare(tmp_path)
     assert resolve_approved_worker_gguf(dbpath,SHA) == {
-        "model_id":1,"version_id":9,"sha256":SHA,
+        "model_id":1,"version_id":9,"decision_id":11,"sha256":SHA,
         "size_bytes":4096,"source_url":URL
     }
 
@@ -71,7 +72,7 @@ def test_registry_returns_only_current_db_approved_pinned_file(tmp_path):
 ])
 def test_registry_fails_closed_for_non_admitted_ambiguous_or_inactive(tmp_path,query):
     dbpath,_=prepare(tmp_path)
-    with sqlite3.connect(dbpath) as db:db.execute(query)
+    with closing(sqlite3.connect(dbpath)) as db, db:db.execute(query)
     with pytest.raises(WorkerModelRegistryError):
         resolve_approved_worker_gguf(dbpath,SHA)
 
@@ -83,7 +84,7 @@ def test_registry_fails_closed_for_non_admitted_ambiguous_or_inactive(tmp_path,q
 ])
 def test_registry_rejects_tampered_metadata(tmp_path,field,value):
     dbpath,meta=prepare(tmp_path);meta[field]=value
-    with sqlite3.connect(dbpath) as db:
+    with closing(sqlite3.connect(dbpath)) as db, db:
         db.execute("UPDATE model_versions SET metadata_json=?",(json.dumps(meta),))
     with pytest.raises(WorkerModelRegistryError):
         resolve_approved_worker_gguf(dbpath,SHA)
@@ -105,7 +106,7 @@ def test_registry_rejects_untrusted_selector(tmp_path):
 
 def test_registry_admission_revision_must_match_model_revision(tmp_path):
     dbpath,_=prepare(tmp_path)
-    with sqlite3.connect(dbpath) as db:
+    with closing(sqlite3.connect(dbpath)) as db, db:
         db.execute("UPDATE model_admission_decisions SET revision=?",
                    ("2"*40,))
     with pytest.raises(WorkerModelRegistryError):
@@ -114,6 +115,6 @@ def test_registry_admission_revision_must_match_model_revision(tmp_path):
 
 def test_worker_wire_metadata_ignores_local_cache_filename(tmp_path):
     dbpath, _ = prepare(tmp_path)
-    with sqlite3.connect(dbpath) as db:
+    with closing(sqlite3.connect(dbpath)) as db, db:
         db.execute("UPDATE model_versions SET filename='another-cache.gguf'")
     assert resolve_approved_worker_gguf(dbpath, SHA)["source_url"] == URL

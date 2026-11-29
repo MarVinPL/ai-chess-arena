@@ -61,6 +61,7 @@ mod tests {
     use super::*;
     fn approved() -> ApprovedGguf {
         ApprovedGguf {
+            model_id: 1, version_id: 2, decision_id: 3,
             sha256: "a".repeat(64),
             size_bytes: 3 * 1024 * 1024 * 1024,
             source_url: format!(
