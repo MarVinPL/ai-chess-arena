@@ -63,6 +63,7 @@ def test_all_native_coordinator_json_replies_are_bounded():
         "submit_my_inference_move": "4096",
         "fetch_native_inference_job": "32 * 1024",
         "fetch_my_approved_gguf": "4096",
+        "fetch_resource_reservation": "8192",
         "fetch_worker_board_view": "4096",
         "fetch_resume_status": "4096",
         "poll_pause_instruction": "4096",
@@ -83,3 +84,14 @@ def test_native_stop_recovery_reply_is_bounded():
     assert "parse_stop_reply(route, base, worker, nonce, report, &body)" in transport
     assert ".json().await" not in transport
     assert "VerifiedStopReceipt::validate(base, worker, nonce, report, body)" in coordinator
+
+
+def test_resource_reservation_replies_are_bounded_before_binding_validation():
+    coordinator = (SOURCE.parent / "android_update_coordinator.rs").read_text()
+    body = _function_body(coordinator, "fetch_resource_reservation")
+    assert '"resource-poll"' in body and '"resource-validate"' in body
+    assert "random_nonce()?" in body
+    assert "update_http_client()?.post(coordinator_endpoint(base, action)?)" in body
+    assert body.index("bounded_json_response(response, 8192).await") < body.index("ResourceReservation::parse(")
+    assert "previous.same_binding(current)" in body
+    assert ".json().await" not in body
