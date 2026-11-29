@@ -854,7 +854,7 @@ mod android {
 }
 #[cfg(target_os = "android")]
 pub(crate) use android::{
-    check_registration_storage, completion, delete_expected, finish_reconciliation,
+    check_credential_rotation, check_registration_storage, completion, delete_expected, finish_reconciliation,
     native_stop_read, native_stop_insert, native_stop_delete,
     initialize_authorized_pair, insert, needs_initialization, prepare_reconciliation, read, JournalBaseline,
 };
