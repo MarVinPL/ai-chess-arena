@@ -161,7 +161,9 @@ pub(crate) fn journal_read(slot: &str) -> Result<Option<String>, String> {
 }
 
 pub(crate) fn journal_mutate(method: &str, slot: &str, raw: &str) -> Result<(), String> {
-    if slot == "native-stop-v1" { return Err("Niedozwolony slot".into()); }
+    if slot == "native-stop-v1" || !matches!(method, "journalInsert" | "journalDelete") {
+        return Err("Niedozwolona operacja dziennika".into());
+    }
     journal_mutate_inner(method, slot, raw)
 }
 pub(crate) fn stop_insert(proof: &crate::android_native_stop_outbox::JoinedStop) -> Result<(), String> {
@@ -169,6 +171,23 @@ pub(crate) fn stop_insert(proof: &crate::android_native_stop_outbox::JoinedStop)
     let raw = std::str::from_utf8(&bytes).map_err(|_| "Nieprawidłowy raport STOP")?;
     journal_mutate_inner("journalInsert", "native-stop-v1", raw)
 }
+pub(crate) fn stop_delete(
+    receipt: &crate::android_native_stop_outbox::VerifiedStopReceipt, raw: &str,
+) -> Result<(), String> {
+    let binding = receipt.deletion_binding(raw).map_err(|_| "Niezgodny receipt STOP")?;
+    with_vault(|env, class, context| {
+        let expected = env.new_string(raw).map_err(java_failure)?;
+        let proof = env.new_string(binding).map_err(java_failure)?;
+        env.call_static_method(
+            class,
+            "journalDeleteNativeStop",
+            "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V",
+            &[JValue::Object(context), JValue::Object(expected.as_ref()), JValue::Object(proof.as_ref())],
+        ).map_err(java_failure)?;
+        Ok(())
+    })
+}
+
 fn journal_mutate_inner(method: &str, slot: &str, raw: &str) -> Result<(), String> {
     with_vault(|env, class, context| {
         let name = env.new_string(slot).map_err(java_failure)?;
