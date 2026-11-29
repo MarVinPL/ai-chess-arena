@@ -242,7 +242,7 @@ async fn stop_request_at(
         return Err(StopTransportError::Http(response.status().as_u16()));
     }
     let body = crate::bounded_response_bytes(response, 4096).await
-        .map_err(|_| StopTransportError::InvalidReply)?;
+        .map_err(|error| if error == "Błąd odczytu HTTPS" { StopTransportError::Unavailable } else { StopTransportError::InvalidReply })?;
     parse_stop_reply(route, base, worker, nonce, report, &body)
 }
 
@@ -273,6 +273,56 @@ pub(crate) async fn report_native_stop(
         StopRecoveryOutcome::Received(receipt) => Ok(receipt),
         StopRecoveryOutcome::Active => Err(StopTransportError::InvalidReply),
     }
+}
+
+// A retry always starts with read-only recovery, so a report committed
+// before a lost response is not submitted again unnecessarily.
+#[cfg(any(target_os = "android", all(test, unix)))]
+const STOP_RETRY_BACKOFF_MS: [u64; 2] = [1000, 2000];
+
+#[cfg(any(target_os = "android", all(test, unix)))]
+impl StopTransportError {
+    fn retryable(self) -> bool {
+        matches!(self, Self::Unavailable | Self::Http(429 | 500..=599))
+    }
+}
+
+#[cfg(any(target_os = "android", all(test, unix)))]
+async fn receipt_with_retry<F, Fut, D, Delay>(
+    mut request: F, mut delay: D,
+) -> Result<crate::android_native_stop_outbox::VerifiedStopReceipt, StopTransportError>
+where
+    F: FnMut(StopRoute) -> Fut,
+    Fut: std::future::Future<Output = Result<StopRecoveryOutcome, StopTransportError>>,
+    D: FnMut(u64) -> Delay,
+    Delay: std::future::Future<Output = ()>,
+{
+    for attempt in 0..=STOP_RETRY_BACKOFF_MS.len() {
+        let result = match request(StopRoute::Recovery).await {
+            Ok(StopRecoveryOutcome::Received(receipt)) => return Ok(receipt),
+            Ok(StopRecoveryOutcome::Active) => match request(StopRoute::Report).await {
+                Ok(StopRecoveryOutcome::Received(receipt)) => return Ok(receipt),
+                Ok(StopRecoveryOutcome::Active) => StopTransportError::InvalidReply,
+                Err(error) => error,
+            },
+            Err(error) => error,
+        };
+        if !result.retryable() || attempt == STOP_RETRY_BACKOFF_MS.len() {
+            return Err(result);
+        }
+        delay(STOP_RETRY_BACKOFF_MS[attempt]).await;
+    }
+    unreachable!("bounded retry loop")
+}
+
+#[cfg(any(target_os = "android", all(test, unix)))]
+pub(crate) async fn receive_stop_with_retry(
+    base: &str, worker: &str, token: &str, report: &crate::android_native_stop_outbox::StopReport,
+) -> Result<crate::android_native_stop_outbox::VerifiedStopReceipt, StopTransportError> {
+    receipt_with_retry(
+        |route| stop_request(route, base, worker, token, report),
+        |ms| tokio::time::sleep(std::time::Duration::from_millis(ms)),
+    ).await
 }
 
 // Existing dispatch gate still blocks even after either valid recovery reply.
@@ -1397,6 +1447,127 @@ mod stop_transport_tests {
         let result = stop_request_at(endpoint, client, route, BASE, WORKER, "synthetic-token", NONCE, &report()).await;
         peer.join().unwrap();
         result
+    }
+
+    #[test]
+    fn bounded_retry_recovers_lost_commit_and_stops_on_conflict() {
+        use std::cell::RefCell;
+        use std::collections::VecDeque;
+        tauri::async_runtime::block_on(async {
+            let r = report();
+            let body = serde_json::to_vec(&reply(true)).unwrap();
+            let steps = RefCell::new(VecDeque::from([
+                Ok(StopRecoveryOutcome::Active),
+                Err(StopTransportError::Unavailable),
+                parse_stop_reply(StopRoute::Recovery, BASE, WORKER, NONCE, &r, &body),
+            ]));
+            let routes = RefCell::new(Vec::new());
+            let delays = RefCell::new(Vec::new());
+            let receipt = receipt_with_retry(
+                |route| {
+                    routes.borrow_mut().push(matches!(route, StopRoute::Report));
+                    std::future::ready(steps.borrow_mut().pop_front().unwrap())
+                },
+                |ms| { delays.borrow_mut().push(ms); std::future::ready(()) },
+            ).await.unwrap();
+            assert!(receipt.matches_report(&r));
+            assert_eq!(*routes.borrow(), [false, true, false]);
+            assert_eq!(*delays.borrow(), [1000]);
+            assert!(steps.borrow().is_empty());
+
+            for error in [StopTransportError::Http(409), StopTransportError::Http(401),
+                StopTransportError::InvalidReply, StopTransportError::Identity,
+                StopTransportError::Http(429), StopTransportError::Http(503), StopTransportError::Unavailable] {
+                let attempts = RefCell::new(0);
+                let waits = RefCell::new(Vec::new());
+                let result = receipt_with_retry(
+                    |_| { *attempts.borrow_mut() += 1; std::future::ready(Err(error)) },
+                    |ms| { waits.borrow_mut().push(ms); std::future::ready(()) },
+                ).await;
+                assert!(matches!(result, Err(e) if e == error));
+                assert_eq!(*attempts.borrow(), if error.retryable() { 3 } else { 1 });
+                assert_eq!(*waits.borrow(), if error.retryable() { vec![1000,2000] } else { vec![] });
+            }
+        });
+    }
+
+    #[test]
+    fn retry_http_lost_response_after_commit_uses_new_nonce() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let peer = std::thread::spawn(move || {
+            listener.set_nonblocking(true).unwrap();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+            let mut nonces = Vec::new();
+            for attempt in 0..3 {
+                let mut stream = loop {
+                    match listener.accept() {
+                        Ok((stream, _)) => break stream,
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock
+                            && std::time::Instant::now() < deadline => std::thread::sleep(std::time::Duration::from_millis(5)),
+                        _ => panic!("missing retry request"),
+                    }
+                };
+                stream.set_read_timeout(Some(std::time::Duration::from_secs(3))).unwrap();
+                let mut request = Vec::new();
+                let mut buf = [0; 1024];
+                let json: Value = loop {
+                    let n = stream.read(&mut buf).unwrap();
+                    assert!(n > 0);
+                    request.extend_from_slice(&buf[..n]);
+                    if let Some(end) = request.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let headers = String::from_utf8_lossy(&request[..end]);
+                        let length: usize = headers.lines().find_map(|line| {
+                            let (key, value) = line.split_once(':')?;
+                            if key.eq_ignore_ascii_case("content-length") { value.trim().parse().ok() } else { None }
+                        }).unwrap();
+                        if request.len() >= end + 4 + length {
+                            let expected = if attempt == 1 { "/native-stop-report" } else { "/native-stop-recovery" };
+                            assert!(headers.starts_with(&format!("POST {expected} ")));
+                            break serde_json::from_slice(&request[end+4..end+4+length]).unwrap();
+                        }
+                    }
+                };
+                assert_eq!(json["worker_id"], WORKER);
+                assert_eq!(json["job_id"], "job_12345678");
+                assert_eq!(json["request_id"], "a".repeat(32));
+                assert_eq!(json["lease_token"], "b".repeat(64));
+                let nonce = json["nonce"].as_str().unwrap().to_owned();
+                assert!(!nonces.contains(&nonce));
+                nonces.push(nonce.clone());
+                if attempt == 1 {
+                    // Simulate commit followed by connection loss, before response.
+                    drop(stream);
+                    continue;
+                }
+                let mut body = reply(attempt == 2);
+                body["nonce"] = serde_json::json!(nonce);
+                let body = serde_json::to_vec(&body).unwrap();
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).unwrap();
+                stream.write_all(&body).unwrap();
+            }
+            nonces
+        });
+        tauri::async_runtime::block_on(async {
+            let r = report();
+            let client = reqwest::Client::builder().no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(std::time::Duration::from_secs(3)).build().unwrap();
+            let receipt = receipt_with_retry(
+                |route| {
+                    let action = if matches!(route, StopRoute::Report) { "native-stop-report" } else { "native-stop-recovery" };
+                    let endpoint = reqwest::Url::parse(&format!("http://{address}/{action}")).unwrap();
+                    let nonce = random_nonce().unwrap();
+                    let client = client.clone();
+                    let report = &r;
+                    async move { stop_request_at(endpoint, client, route, BASE, WORKER, "synthetic-token", &nonce, report).await }
+                },
+                |_| std::future::ready(()),
+            ).await.unwrap();
+            assert!(receipt.matches_report(&r));
+        });
+        assert_eq!(peer.join().unwrap().len(), 3);
     }
 
     #[test]

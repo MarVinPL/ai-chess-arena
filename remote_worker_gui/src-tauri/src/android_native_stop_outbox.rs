@@ -306,6 +306,19 @@ impl StopOutbox {
         crate::credential_journal::native_stop_delete(raw, receipt)
     }
 
+    /// Deliver only the persisted report. The caller must serialize this
+    /// operation with token changes and dispatch (integration in stage 4).
+    /// A successful drain is not permission to dispatch, install or resume.
+    pub(crate) async fn drain_pending(&self, base: &str, worker: &str, token: &str) -> std::result::Result<bool, String> {
+        let Some(report) = self.load().map_err(|_| "Dziennik STOP niedostępny")? else {
+            return Ok(false);
+        };
+        let receipt = crate::android_update_coordinator::receive_stop_with_retry(base, worker, token, &report)
+            .await.map_err(|_| "Nie potwierdzono trwałego odbioru STOP")?;
+        self.delete_received(&report, &receipt).map_err(|_| "Nie opróżniono dziennika STOP")?;
+        Ok(true)
+    }
+
     // Keep join and durable persistence in one blocking operation. The caller
     // must retain its generation permit, and validate STOP identity beforehand.
     pub(crate) fn persist_after_join<T>(
