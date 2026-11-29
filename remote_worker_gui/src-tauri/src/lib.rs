@@ -24,6 +24,7 @@ mod android_update_coordinator;
 mod android_update_recovery;
 mod android_update_install_journal;
 mod android_local_llama;
+mod android_hardware_profile;
 #[cfg(target_os = "android")]
 mod android_worker_token_store;
 mod credential_vault;
@@ -34,6 +35,11 @@ mod android_update_install_state;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
+
+#[tauri::command]
+fn inspect_android_hardware_profile() -> Result<android_hardware_profile::HardwareProfile, String> {
+    android_hardware_profile::inspect()
+}
 
 // Lock order: local operation permit -> change gate -> token vault -> journal gate.
 // Only the local operation permit may be held across await.
@@ -1289,7 +1295,7 @@ mod version_tests {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![worker_version, worker_status, inspect_phone_local_model, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, preview_worker_job, check_worker_release, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, execute_phone_inference_once, phone_inference_supported, reconcile_idle_phone_after_update])
+        .invoke_handler(tauri::generate_handler![worker_version, worker_status, inspect_phone_local_model, inspect_android_hardware_profile, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, preview_worker_job, check_worker_release, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, execute_phone_inference_once, phone_inference_supported, reconcile_idle_phone_after_update])
         .run(tauri::generate_context!())
         .expect("failed to run remote worker GUI");
 }
