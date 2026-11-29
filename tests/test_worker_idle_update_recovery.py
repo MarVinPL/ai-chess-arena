@@ -1,4 +1,5 @@
 """Only an explicitly released IDLE APK update may recover Android Worker."""
+from remote_worker_tokens import WorkerTokenStore
 import sqlite3
 import pytest
 from remote_worker_inference_delivery import WorkerInferenceDelivery
@@ -11,8 +12,9 @@ TOKEN = "b" * 64
 def prepared(tmp_path, now=1000.0):
     path = tmp_path / "workers.sqlite"
     delivery = WorkerInferenceDelivery(path, clock=lambda: now)
-    assert delivery.register_local_ready(WORKER, MODEL) == "ready"
-    return path, delivery
+    token = WorkerTokenStore(path, clock=delivery.clock).issue(WORKER)
+    assert delivery.register_local_ready(WORKER, MODEL, machine_token=token) == "ready"
+    return path, delivery, token
 
 
 def status(path):
@@ -29,44 +31,44 @@ def status(path):
 
 
 def test_hold_release_then_local_model_proof_restores_idle_once(tmp_path):
-    path, delivery = prepared(tmp_path)
+    path, delivery, token = prepared(tmp_path)
     assert delivery.jobs.reserve_update(WORKER, hold_token=TOKEN) == TOKEN
     with pytest.raises(ValueError):
-        delivery.register_local_ready(WORKER, MODEL)
+        delivery.register_local_ready(WORKER, MODEL, machine_token=token)
     with pytest.raises(ValueError):
         delivery.jobs.release_update_hold(WORKER, "c" * 64)
     delivery.jobs.release_update_hold(WORKER, TOKEN)
     assert status(path) == (("unknown", None, None), (1000.0,))
     assert delivery.find_ready_worker(MODEL) is None
-    assert delivery.register_local_ready(WORKER, MODEL) == "ready"
+    assert delivery.register_local_ready(WORKER, MODEL, machine_token=token) == "ready"
     assert status(path) == (("idle_confirmed", None, None), None)
     with pytest.raises(ValueError):
         delivery.jobs.release_update_hold(WORKER, TOKEN)
     with sqlite3.connect(path) as db:
         db.execute("UPDATE worker_job_safety SET state='unknown' WHERE worker_id=?", (WORKER,))
-    assert delivery.register_local_ready(WORKER, MODEL) == "blocked"
+    assert delivery.register_local_ready(WORKER, MODEL, machine_token=token) == "blocked"
     assert status(path)[1] is None
 
 
 def test_unknown_without_verified_update_can_never_claim_idle(tmp_path):
-    path, delivery = prepared(tmp_path)
+    path, delivery, token = prepared(tmp_path)
     with sqlite3.connect(path) as db:
         db.execute("UPDATE worker_job_safety SET state='unknown' WHERE worker_id=?", (WORKER,))
-    assert delivery.register_local_ready(WORKER, MODEL) == "blocked"
+    assert delivery.register_local_ready(WORKER, MODEL, machine_token=token) == "blocked"
     assert status(path) == (("unknown", None, None), None)
 
 
 def test_expired_idle_update_receipt_is_not_runnable(tmp_path):
-    path, delivery = prepared(tmp_path)
+    path, delivery, token = prepared(tmp_path)
     delivery.jobs.reserve_update(WORKER, hold_token=TOKEN)
     delivery.jobs.release_update_hold(WORKER, TOKEN)
     late = WorkerInferenceDelivery(path, clock=lambda: 1000.0 + 86401)
-    assert late.register_local_ready(WORKER, MODEL) == "blocked"
+    assert late.register_local_ready(WORKER, MODEL, machine_token=token) == "blocked"
     assert status(path)[0] == ("unknown", None, None)
 
 
 def test_paused_update_never_creates_idle_recovery_proof(tmp_path):
-    path, delivery = prepared(tmp_path)
+    path, delivery, token = prepared(tmp_path)
     delivery.jobs.reserve_update(WORKER, hold_token=TOKEN)
     with sqlite3.connect(path) as db:
         db.execute(
@@ -76,11 +78,11 @@ def test_paused_update_never_creates_idle_recovery_proof(tmp_path):
     delivery.jobs.release_update_hold(WORKER, TOKEN)
     assert status(path) == (("unknown", None, None), None)
     with pytest.raises(ValueError):
-        delivery.register_local_ready(WORKER, MODEL)
+        delivery.register_local_ready(WORKER, MODEL, machine_token=token)
 
 
 def test_busy_update_does_not_create_idle_receipt(tmp_path):
-    path, delivery = prepared(tmp_path)
+    path, delivery, token = prepared(tmp_path)
     delivery.jobs.reserve_update(WORKER, hold_token=TOKEN)
     with sqlite3.connect(path) as db:
         db.execute(
@@ -89,7 +91,7 @@ def test_busy_update_does_not_create_idle_receipt(tmp_path):
         )
     delivery.jobs.release_update_hold(WORKER, TOKEN)
     assert status(path) == (("unknown", None, None), None)
-    assert delivery.register_local_ready(WORKER, MODEL) == "blocked"
+    assert delivery.register_local_ready(WORKER, MODEL, machine_token=token) == "blocked"
 
 
 def test_android_idle_resume_never_executes_inference_before_recovery():

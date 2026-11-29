@@ -99,7 +99,8 @@ class DurableWorkerJobs:
         if not isinstance(value, str) or not _ID.fullmatch(value):
             raise ValueError('Invalid identifier')
 
-    def _reject_pending_resume(self, db, worker_id):
+    @staticmethod
+    def _reject_pending_resume(db, worker_id):
         # A locally stored resumable job remains owned by the coordinator
         # even after Android completed and the update hold was released.
         # Never start an unrelated assignment or a second installer before
@@ -110,7 +111,8 @@ class DurableWorkerJobs:
         ).fetchone():
             raise ValueError('Worker resume checkpoint pending; assignment blocked')
 
-    def _reject_pending_pause(self, db, worker_id):
+    @staticmethod
+    def _reject_pending_pause(db, worker_id):
         # A requested or ACKed pause is not idle. Block assignment even if
         # another coordinator thread commits the last job concurrently.
         if db.execute(
@@ -255,21 +257,17 @@ class DurableWorkerJobs:
                           WHERE worker_id=?''', (now, worker_id))
 
     def assign(self, worker_id, job_id, *, timeout_seconds):
-        """Called only by coordinator after assignment is durably accepted."""
+        """Reserve a registered worker, or a synthetic identity in the local session harness."""
+        from remote_worker_assignment import check_assignment
+
         self._id(worker_id)
         self._id(job_id)
         if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= 86400:
             raise ValueError('Invalid timeout')
-        now = self.clock()
         with self._db() as db:
-            # Serialize read-check-write across independent coordinator processes.
             db.execute('BEGIN IMMEDIATE')
-            self._reject_update_hold(db, worker_id)
-            self._reject_pending_pause(db, worker_id)
-            self._reject_pending_resume(db, worker_id)
-            row = db.execute('SELECT state FROM worker_job_safety WHERE worker_id=?', (worker_id,)).fetchone()
-            if row and row[0] != 'idle_confirmed':
-                raise ValueError('Worker not confirmed idle')
+            now = self.clock()
+            check_assignment(db, worker_id, now, offline=True)
             db.execute('''INSERT INTO worker_job_safety VALUES (?,?,'running',?,?)
                 ON CONFLICT(worker_id) DO UPDATE SET job_id=excluded.job_id,
                 state='running',deadline=excluded.deadline,updated_at=excluded.updated_at''',

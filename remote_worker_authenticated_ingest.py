@@ -31,6 +31,10 @@ class AuthenticatedResultIngest:
                 FROM remote_job_binding WHERE job_id=?''', (job_id,)).fetchone()
             if not binding or binding[0] != worker_id:
                 raise ValueError('Unknown or foreign job')
+            if not db.execute(
+                'SELECT 1 FROM remote_job_network_admissions WHERE job_id=?', (job_id,),
+            ).fetchone():
+                raise ValueError('Job was not admitted for network delivery')
             worker_state = db.execute('''SELECT state,job_id,deadline FROM worker_job_safety
                 WHERE worker_id=?''', (worker_id,)).fetchone()
             if not worker_state or worker_state[0] != 'running' or worker_state[1] != job_id or worker_state[2] <= self.jobs.clock():

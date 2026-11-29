@@ -1,3 +1,4 @@
+from remote_worker_tokens import WorkerTokenStore
 import pytest
 from remote_worker_jobs import DurableWorkerJobs
 
@@ -136,7 +137,8 @@ def test_legacy_completion_cannot_bypass_phone_checkpoint(tmp_path):
     path = tmp_path / 'jobs.db'
     worker, job_id = 'worker_12345678', 'job_12345678'
     delivery = WorkerInferenceDelivery(path, clock=lambda: 100)
-    delivery.register_local_ready(worker, 'b' * 64, 4)
+    token = WorkerTokenStore(path, clock=delivery.clock).issue(worker)
+    delivery.register_local_ready(worker, 'b' * 64, 4, machine_token=token)
     board = chess.Board()
     delivery.assign_from_arena(worker, dict(
         version=4, variant='standard', job_id=job_id, fen=board.fen(),

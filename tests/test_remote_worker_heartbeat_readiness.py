@@ -25,8 +25,10 @@ def test_ready_requires_fresh_heartbeat_and_idle(tmp_path):
     with pytest.raises(WorkerNotReady, match='heartbeat'):
         assert_worker_heartbeat_ready(path, worker)
     heartbeats.record(worker, token)
+    WorkerHeartbeatStore(path, clock=jobs.clock).record(worker, token)
     jobs.assign_bound(worker, 'job_12345678', tournament_id=1, pairing_id=7,
                       expected_sha256=digest, timeout_seconds=90)
+    heartbeats.record(worker, token)
     with pytest.raises(WorkerNotReady, match='idle'):
         assert_worker_heartbeat_ready(path, worker)
 

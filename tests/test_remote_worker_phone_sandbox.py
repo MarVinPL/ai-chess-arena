@@ -16,6 +16,7 @@ from remote_worker_phone_sandbox import (
     prepare_sandbox, SANDBOX_TOURNAMENT_ID,
 )
 from remote_worker_tokens import WorkerTokenStore
+from test_remote_worker_job_binding import confirm_network_readiness
 
 WORKER = "android_test_12345678"
 NONCE = "0123456789abcdef0123456789abcdef"
@@ -722,6 +723,8 @@ def test_stop_poll_works_before_inference_schema_exists(sandbox, tmp_path, monke
     assert reply["instruction"] == {"action": "none"}
 
     job_id = "legacy_job_123456"
+    DurableWorkerJobs(legacy_db)
+    confirm_network_readiness(legacy_db, WORKER, token)
     DurableWorkerJobs(legacy_db).assign(WORKER, job_id, timeout_seconds=60)
     pause = WorkerUpdatePause(legacy_db)
     request_id = pause.request(WORKER, job_id)

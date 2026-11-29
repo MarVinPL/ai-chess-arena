@@ -24,6 +24,10 @@ class AuthenticatedJobDelivery:
                                (worker_id, 'running')).fetchone()
             if not state or not state[0] or state[1] is None or state[1] <= self.jobs.clock():
                 return None
+            if not db.execute(
+                'SELECT 1 FROM remote_job_network_admissions WHERE job_id=?', (state[0],),
+            ).fetchone():
+                return None
             binding = db.execute('SELECT tournament_id,pairing_id,checkpoint_sha256,fen FROM remote_job_binding WHERE job_id=? AND worker_id=?',
                                  (state[0], worker_id)).fetchone()
             if not binding:
