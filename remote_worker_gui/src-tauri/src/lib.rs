@@ -21,6 +21,8 @@ mod android_update_package_manager;
 #[cfg(target_os = "android")]
 mod android_update_package_installer;
 mod android_update_coordinator;
+#[cfg(target_os = "android")]
+mod android_version_report;
 mod android_update_recovery;
 mod android_update_install_journal;
 mod android_local_llama;
@@ -313,6 +315,19 @@ async fn verify_worker_connection(server: String, worker_id: String) -> Result<b
     let _credential_use = credential_use_permit()?;
     let token = token_entry()?.get_password(&server, &worker_id)?;
     authenticate_worker(&server, &worker_id, &token).await
+}
+
+#[tauri::command]
+async fn report_worker_version(server: String, worker_id: String, channel: String) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        android_version_report::send_observation(&server, &worker_id, &channel).await
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (server, worker_id, channel);
+        Err("Raport wersji jest dostępny na Androidzie".into())
+    }
 }
 
 #[derive(Deserialize)]
@@ -1322,7 +1337,7 @@ mod version_tests {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![worker_version, worker_status, inspect_phone_local_model, inspect_android_hardware_profile, set_local_resource_monitoring, inspect_android_resource_snapshot, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, preview_worker_job, check_worker_release, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, execute_phone_inference_once, phone_inference_supported, reconcile_idle_phone_after_update])
+        .invoke_handler(tauri::generate_handler![worker_version, worker_status, inspect_phone_local_model, inspect_android_hardware_profile, set_local_resource_monitoring, inspect_android_resource_snapshot, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, report_worker_version, preview_worker_job, check_worker_release, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, execute_phone_inference_once, phone_inference_supported, reconcile_idle_phone_after_update])
         .run(tauri::generate_context!())
         .expect("failed to run remote worker GUI");
 }
