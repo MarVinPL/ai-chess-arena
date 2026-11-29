@@ -221,6 +221,8 @@ class ModelStoreTests(unittest.TestCase):
             c.execute("""UPDATE model_versions SET draft_filename='draft.gguf',draft_source_path='draft.gguf',
                 draft_sha256=?,draft_size_bytes=?,draft_download_url=? WHERE id=1""",
                 (digest,len(payload),url))
+            for table in ('model_admission_decisions','model_admission_history'):
+                c.execute(f"UPDATE {table} SET snapshot_json=json_set(snapshot_json,'$.draft_pin',json(?))",(json.dumps(dict(source_path='draft.gguf',sha256=digest,size_bytes=len(payload))),))
         class Response(io.BytesIO):
             def geturl(self):
                 return url
@@ -257,5 +259,26 @@ class ModelStoreTests(unittest.TestCase):
         self.assertEqual((model_store.MANAGED_DIR/'draft.gguf').read_bytes(),payload)
         with league.connect() as c:
             self.assertEqual(tuple(c.execute('SELECT draft_sha256,draft_size_bytes,draft_managed_copy FROM model_versions WHERE id=1').fetchone()),(digest,len(payload),1))
+
+    def test_draft_manifest_swap_before_transfer_is_denied(self):
+        payload,digest,url,_ = self._draft_fixture()
+        with league.connect() as c:
+            c.execute("UPDATE model_versions SET draft_sha256=? WHERE id=1",('c'*64,))
+        with patch.object(model_store.urllib.request,'urlopen') as request:
+            with self.assertRaisesRegex(ValueError,'draft_pin'):
+                model_store.download_draft_version(1,url,'draft.gguf','c'*64,len(payload),True)
+            request.assert_not_called()
+
+    def test_missing_draft_pin_denies_target_and_companion(self):
+        payload,digest,url,_ = self._draft_fixture()
+        with league.connect() as c:
+            for table in ('model_admission_decisions','model_admission_history'):
+                c.execute(f"UPDATE {table} SET snapshot_json=json_remove(snapshot_json,'$.draft_pin')")
+        with self.assertRaisesRegex(ValueError,'draft_pin'):
+            model_store.read_version_admission(1)
+        with patch.object(model_store.urllib.request,'urlopen') as request:
+            with self.assertRaisesRegex(ValueError,'draft_pin'):
+                model_store.download_draft_version(1,url,'draft.gguf',digest,len(payload),True)
+            request.assert_not_called()
 
 if __name__=='__main__': unittest.main(verbosity=2)

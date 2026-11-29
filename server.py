@@ -2680,7 +2680,7 @@ class Handler(BaseHTTPRequestHandler):
                             action='admit' if path.endswith('/admit') else 'revoke',
                             confirm=payload.get('confirm') is True, reason=payload.get('reason', ''),
                             version_id=payload.get('version_id'), artifact_pin=payload.get('artifact_pin'),
-                            expected_decision_id=payload.get('expected_decision_id'),
+                            expected_decision_id=payload.get('expected_decision_id'), draft_pin=payload.get('draft_pin'),
                         )
                 elif path == '/api/models/license-evidence':
                     version_id = int(payload.get('version_id', 0))

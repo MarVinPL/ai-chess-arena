@@ -176,13 +176,13 @@ def _restore_proposal(connection, model_id):
     pin = snapshot.get('artifact_pin')
     if not isinstance(pin, dict) or type(pin.get('version_id')) is not int:
         return None
-    return {'artifact_pin': pin, 'decision_id': row[4]}
+    return {'artifact_pin': pin, 'decision_id': row[4], **({'draft_pin': snapshot['draft_pin']} if 'draft_pin' in snapshot else {})}
 
 
 def apply_decision(connection: sqlite3.Connection, *, model_id: int, action: str,
                    confirm: bool, reason: str = '', actor: str = ACTOR,
                    version_id=None, artifact_pin=None, expected_decision_id=None,
-                   owner_evidence=None, allowlist=None, manifest=None):
+                   owner_evidence=None, draft_pin=None, allowlist=None, manifest=None):
     """Atomically admit an exact artifact using trusted owner evidence or restore a pin.
 
     A historical unpinned decision requires the evidence migration, not a new
@@ -214,6 +214,8 @@ def apply_decision(connection: sqlite3.Connection, *, model_id: int, action: str
                                   (model_id,)).fetchone():
                 raise ValueError('Brak bieżącej decyzji mimo istniejącej historii')
             snapshot = _first_admission_snapshot(model_id, version_id, artifact_pin, owner_evidence)
+            if draft_pin != snapshot.get('draft_pin'):
+                raise ValueError('Wymagane jawne potwierdzenie draft_pin')
             repo, revision = snapshot['repo_id'], snapshot['revision']
             raw = json.dumps(snapshot, ensure_ascii=False, sort_keys=True)
             target = 'admitted'
@@ -230,7 +232,8 @@ def apply_decision(connection: sqlite3.Connection, *, model_id: int, action: str
                     type(artifact_pin.get('version_id')) is not int or
                     type(artifact_pin.get('size_bytes')) is not int or
                     artifact_pin != proposal['artifact_pin'] or
-                    version_id != artifact_pin['version_id']):
+                    version_id != artifact_pin['version_id'] or
+                    draft_pin != proposal.get('draft_pin')):
                 raise ValueError('Wymagane jawne potwierdzenie dokładnego audytowanego artefaktu')
             snapshot = model_allowlist._read_mapping(raw, context='decyzja')
             scopes = snapshot.get('admission_scope')
@@ -290,7 +293,7 @@ def _first_admission_snapshot(model_id, version_id, artifact_pin, evidence):
     required = {'model_id', 'repo_id', 'revision', 'license', 'admission_scope',
                 'status', 'artifact_pin', 'decision_reference', 'license_evidence',
                 'restrictions', 'license_requirements'}
-    if set(evidence) != required:
+    if not required <= set(evidence) or set(evidence) - required - {'draft_pin'}:
         raise ValueError('Niekompletny dowód dopuszczenia')
     if (type(evidence['model_id']) is not int or evidence['model_id'] != model_id
             or type(version_id) is not int or not isinstance(artifact_pin, dict)

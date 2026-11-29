@@ -26,6 +26,11 @@ def pin_fixture_models():
             raw=json.dumps(dict(model_id=v['model_id'],repo_id=repo,revision=rev,status='eligible',
                 license=license_name,admission_scope=[v['format']],artifact_pin=dict(version_id=v['id'],
                 source_path=path,sha256=v['sha256'],size_bytes=v['size_bytes'])))
+            if v['draft_filename']:
+                snapshot=json.loads(raw)
+                snapshot['draft_pin']=dict(source_path=v['draft_source_path'],sha256=v['draft_sha256'],size_bytes=v['draft_size_bytes'])
+                db.execute('UPDATE model_versions SET draft_download_url=? WHERE id=?',(f'{source}/resolve/{rev}/{quote(v["draft_source_path"],safe="/")}',v['id']))
+                raw=json.dumps(snapshot)
             db.execute("""INSERT INTO model_admission_decisions
                 (model_id,status,actor,decided_at,reason,repo_id,revision,snapshot_json)
                 VALUES(?,'admitted','arena','fixture','synthetic',?,?,?)""",(v['model_id'],repo,rev,raw))

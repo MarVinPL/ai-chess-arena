@@ -29,7 +29,7 @@ def execute(db_path, evidence_path, *, expected_sha256, confirm=False):
                 raise ValueError('Active tournament')
             result = apply_decision(db, model_id=evidence['model_id'], action='admit',
                 confirm=True, version_id=pin['version_id'], artifact_pin=pin,
-                owner_evidence=evidence, reason='Formal owner evidence SHA256 ' + expected_sha256)
+                owner_evidence=evidence, draft_pin=evidence.get('draft_pin'), reason='Formal owner evidence SHA256 ' + expected_sha256)
             if confirm is True:
                 db.commit()
             else:
