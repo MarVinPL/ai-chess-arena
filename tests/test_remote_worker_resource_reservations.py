@@ -265,3 +265,78 @@ def test_sealed_cleanup_is_single_use_and_transactional(env):
     with sqlite3.connect(path) as db:
         assert db.execute('SELECT consumed_at FROM worker_resource_cleanup_evidence').fetchone() == (now[0],)
         assert db.execute('SELECT count(*) FROM worker_resource_reservations').fetchone() == (0,)
+
+
+def signed_observation(binding, *, key, observed_ms, observer_id='observer_1234'):
+    import hashlib
+    import hmac
+    evidence = dict(trusted_observation(None, binding), observer_id=observer_id,
+                    observed_at_ms=observed_ms, observation_digest='b'*64)
+    encoded = json.dumps(evidence, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
+    return dict(evidence=evidence, signature=hmac.new(
+        key, b'arena-resource-cleanup-v1\x00' + encoded, hashlib.sha256,
+    ).hexdigest())
+
+
+@pytest.mark.parametrize('bad', [
+    None, 'wrong_key', 'tampered', 'wrong_worker', 'wrong_reservation',
+    'wrong_artifact', 'stale', 'future', 'wrong_observer', 'unfenced',
+])
+def test_independent_signed_cleanup_observer(env, bad):
+    import copy
+    import hashlib
+    from remote_worker_cleanup_observer import TrustedCleanupObserver
+    path, _, _, now, _, token, _, store = env
+    rid = reserve(store, token)
+    with sqlite3.connect(path) as db:
+        created, expires = db.execute(
+            'SELECT created_at,expires_at FROM worker_resource_reservations WHERE reservation_id=?',
+            (rid,),
+        ).fetchone()
+    binding = dict(worker_id=W, reservation_id=rid, purpose='prepare_gguf',
+                   artifact=copy.deepcopy(ART), created_at=created, expires_at=expires)
+    key = b'k'*32
+    observer = TrustedCleanupObserver('observer_1234', W, key)
+    assert repr(key) not in repr(observer)
+    now[0] += 61  # terminal cleanup is allowed after expiration, not by expiration alone
+    observed_ms = now[0]*1000
+    if bad == 'wrong_worker':
+        binding['worker_id'] = 'worker_wrong'
+    if bad == 'wrong_reservation':
+        binding['reservation_id'] = 'c'*64
+    if bad == 'wrong_artifact':
+        binding['artifact']['sha256'] = 'd'*64
+    if bad == 'stale':
+        observed_ms -= 61_000
+    if bad == 'future':
+        observed_ms += 1
+    envelope = signed_observation(
+        binding, key=hashlib.sha256(token.encode()).digest() if bad == 'wrong_key' else key,
+        observed_ms=observed_ms, observer_id='observer_wrong' if bad == 'wrong_observer' else 'observer_1234',
+    )
+    if bad == 'tampered':
+        envelope['evidence']['observation_digest'] = 'e'*64
+    if bad == 'unfenced':
+        envelope['evidence']['terminal_fenced'] = False
+        import hmac
+        encoded = json.dumps(envelope['evidence'], sort_keys=True, separators=(',', ':')).encode()
+        envelope['signature'] = hmac.new(key, b'arena-resource-cleanup-v1\x00'+encoded, hashlib.sha256).hexdigest()
+    if bad is not None:
+        with pytest.raises(ValueError):
+            observer.record(store, W, rid, envelope)
+        with pytest.raises(ValueError):
+            store.reconcile(W, rid)
+        with sqlite3.connect(path) as db:
+            assert db.execute('SELECT count(*) FROM worker_resource_cleanup_evidence').fetchone() == (0,)
+            assert db.execute('SELECT reservation_id FROM worker_resource_reservations').fetchone() == (rid,)
+        return
+    observer.record(store, W, rid, envelope)
+    with pytest.raises(ValueError):
+        observer.record(store, W, rid, envelope)
+    store = WorkerResourceReservations(path, clock=store.clock)
+    store.reconcile(W, rid)
+    with pytest.raises(ValueError):
+        observer.record(store, W, rid, envelope)
+    with sqlite3.connect(path) as db:
+        assert db.execute('SELECT consumed_at FROM worker_resource_cleanup_evidence').fetchone() == (now[0],)
+        assert db.execute('SELECT count(*) FROM worker_resource_reservations').fetchone() == (0,)
