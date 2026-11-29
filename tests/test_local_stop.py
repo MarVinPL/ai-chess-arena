@@ -1,3 +1,4 @@
+from admission_fixture import pin_fixture_models
 """Cancellation regression tests: isolated fake children and HTTP requests."""
 import threading
 import subprocess
@@ -131,6 +132,7 @@ def test_tournament_stop_and_resume_preserves_answers(tmp_path, monkeypatch):
         league.register_model(name, source="https://example.test/model.gguf",
             license="Apache-2.0", license_verified=True,
             metadata={"filename": name.replace(" ", "-")+".gguf", "sha256": digest, "size_bytes": 100})
+    pin_fixture_models()
     tid = league.create_round_robin("STOP integration")["id"]
     runtimes = []
     entered = threading.Event()
@@ -207,6 +209,7 @@ def test_tournament_stop_and_resume_preserves_completed_answers(tmp_path, monkey
         league.register_model(name, source=f"https://example.test/{name}.gguf",
             license="Apache-2.0", license_verified=True,
             metadata={"filename": name+".gguf", "sha256": digest, "size_bytes": 100})
+    pin_fixture_models()
     tid = league.create_round_robin("STOP test")["id"]
     entered = threading.Event()
     instances = []
