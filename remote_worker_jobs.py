@@ -27,6 +27,12 @@ class DurableWorkerJobs:
                 CHECK(state IN ('running','idle_confirmed','unknown')),
                 deadline REAL, updated_at REAL NOT NULL)''')
 
+            db.execute('''CREATE TABLE IF NOT EXISTS worker_resource_reservations (
+                worker_id TEXT PRIMARY KEY, reservation_id TEXT NOT NULL UNIQUE,
+                purpose TEXT NOT NULL CHECK(purpose IN ('prepare_gguf','benchmark')),
+                token_digest BLOB NOT NULL, admission_json TEXT NOT NULL,
+                created_at REAL NOT NULL, expires_at REAL NOT NULL)''')
+
             db.execute('''CREATE TABLE IF NOT EXISTS worker_update_holds (
                 worker_id TEXT PRIMARY KEY, hold_token TEXT NOT NULL,
                 created_at REAL NOT NULL, expires_at REAL NOT NULL)''')
@@ -129,7 +135,15 @@ class DurableWorkerJobs:
             raise ValueError('Worker pause for update pending; assignment blocked')
 
     @staticmethod
-    def _reject_update_hold(db, worker_id):
+    def _reject_update_hold(db, worker_id, *, resource_owner=False):
+        from remote_worker_assignment import reject_resource_reservation
+        if not resource_owner:
+            reject_resource_reservation(db, worker_id)
+        from remote_worker_assignment import table_exists
+        if table_exists(db, 'worker_model_maintenance_holds') and db.execute(
+            'SELECT 1 FROM worker_model_maintenance_holds WHERE worker_id=?', (worker_id,),
+        ).fetchone():
+            raise ValueError('Worker model maintenance requires reconciliation')
         if DurableWorkerJobs._journal_init_fenced(db, worker_id):
             raise ValueError('Worker journal initialization fenced')
         # HOLD IS DURABLE AND FAIL-CLOSED: even an expired hold continues
@@ -347,6 +361,9 @@ class DurableWorkerJobs:
         self._id(worker_id)
         with self._db() as db:
             row = db.execute('SELECT state,deadline FROM worker_job_safety WHERE worker_id=?', (worker_id,)).fetchone()
+            from remote_worker_assignment import resource_reserved
+            if resource_reserved(db, worker_id):
+                return 'unknown'
         if not row:
             return 'unknown'
         if row[0] == 'running' and (row[1] is None or row[1] <= self.clock()):
@@ -369,6 +386,8 @@ class DurableWorkerJobs:
                 (worker_id,)
             ).fetchone()
             fenced = self._journal_init_fenced(db, worker_id)
+            from remote_worker_assignment import resource_reserved
+            fenced = fenced or resource_reserved(db, worker_id)
             hold = db.execute(
                 'SELECT 1 FROM worker_update_holds WHERE worker_id=?',
                 (worker_id,)
@@ -473,6 +492,8 @@ class DurableWorkerJobs:
                 'SELECT state,job_id,deadline,updated_at FROM worker_job_safety WHERE worker_id=?',
                 (worker_id,),
             ).fetchone()
+            from remote_worker_assignment import reject_resource_reservation
+            reject_resource_reservation(db, worker_id)
             for table in ('worker_update_holds', 'worker_update_pause_requests',
                           'worker_update_resume', 'worker_inference_assignments',
                           'worker_idle_update_recovery'):
@@ -627,7 +648,8 @@ class DurableWorkerJobs:
             idle = bool(row and row[0] == 'idle_confirmed' and row[1] is None
                         and row[2] is None and row[3] is not None
                         and 0 <= now - row[3] <= 30)
-            clear = idle and all(value is False for value in flags.values())
+            from remote_worker_assignment import resource_reserved
+            clear = idle and not resource_reserved(db, worker_id) and all(value is False for value in flags.values())
             return {
                 'contract_version': 1, 'authenticated': True, 'source': 'coordinator',
                 'worker_id': worker_id, 'nonce': nonce,

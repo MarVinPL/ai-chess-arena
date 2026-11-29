@@ -3,7 +3,7 @@ import hashlib
 import json
 import sqlite3
 
-from remote_worker_assignment import check_assignment
+from remote_worker_assignment import check_assignment, reject_resource_reservation
 from remote_worker_result_journal import WorkerResultJournal
 from elimination_chess import checkpoint_board
 
@@ -106,6 +106,7 @@ class BoundWorkerResults(WorkerResultJournal):
             raise ValueError('Independent operator and worker confirmation required')
         with self._db() as db:
             db.execute('BEGIN IMMEDIATE')
+            reject_resource_reservation(db, worker_id)
             if self._journal_init_fenced(db, worker_id):
                 raise ValueError('Worker journal initialization fenced')
             row = db.execute('SELECT state,job_id FROM worker_job_safety WHERE worker_id=?', (worker_id,)).fetchone()

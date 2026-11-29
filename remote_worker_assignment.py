@@ -8,6 +8,19 @@ def table_exists(db, name):
     ).fetchone() is not None
 
 
+def resource_reserved(db, worker_id):
+    return table_exists(db, 'worker_resource_reservations') and db.execute(
+        'SELECT 1 FROM worker_resource_reservations WHERE worker_id=?',
+        (worker_id,),
+    ).fetchone() is not None
+
+
+def reject_resource_reservation(db, worker_id):
+    # Expiry never proves cleanup. The same row excludes both purposes.
+    if resource_reserved(db, worker_id):
+        raise ValueError('Worker resource reservation requires reconciliation')
+
+
 def credential_for_worker(db, worker_id):
     if table_exists(db, 'worker_tokens'):
         return db.execute(
@@ -17,10 +30,10 @@ def credential_for_worker(db, worker_id):
     return None
 
 
-def check_assignment_blockers(db, worker_id, *, for_readiness=False):
+def check_assignment_blockers(db, worker_id, *, for_readiness=False, resource_owner=False):
     from remote_worker_jobs import DurableWorkerJobs
 
-    DurableWorkerJobs._reject_update_hold(db, worker_id)
+    DurableWorkerJobs._reject_update_hold(db, worker_id, resource_owner=resource_owner)
     DurableWorkerJobs._reject_pending_pause(db, worker_id)
     DurableWorkerJobs._reject_pending_resume(db, worker_id)
     assignment_blocks = (
@@ -39,9 +52,9 @@ def check_assignment_blockers(db, worker_id, *, for_readiness=False):
         raise ValueError('Worker has unapplied result')
 
 
-def check_assignment(db, worker_id, now, *, phone_job=None, offline=False, heartbeat_max_age=30):
+def check_assignment(db, worker_id, now, *, phone_job=None, offline=False, heartbeat_max_age=30, resource_owner=False):
     """Check the exact SQLite snapshot the caller will write under BEGIN IMMEDIATE."""
-    check_assignment_blockers(db, worker_id)
+    check_assignment_blockers(db, worker_id, resource_owner=resource_owner)
     idle = db.execute(
         'SELECT state,job_id,deadline FROM worker_job_safety WHERE worker_id=?', (worker_id,),
     ).fetchone()

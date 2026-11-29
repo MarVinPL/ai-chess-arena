@@ -12,7 +12,7 @@ import time
 import chess
 from elimination_chess import board_for_variant
 
-from remote_worker_assignment import check_assignment, check_assignment_blockers, record_liveness, table_exists
+from remote_worker_assignment import check_assignment, check_assignment_blockers, record_liveness, table_exists, resource_reserved
 from remote_worker_jobs import DurableWorkerJobs
 from remote_worker_tokens import WorkerTokenStore
 from remote_worker_protocol import validate_job, validate_result
@@ -210,7 +210,7 @@ class WorkerInferenceDelivery:
                 "SELECT 1 FROM worker_inference_results WHERE worker_id=? AND job_id=?",
                 (worker_id, row[0] if row else ""),
             ).fetchone()
-            barriers = any(db.execute(
+            barriers = resource_reserved(db, worker_id) or any(db.execute(
                 f"SELECT 1 FROM {table} WHERE worker_id=?", (worker_id,),
             ).fetchone() for table in (
                 "worker_update_holds", "worker_update_pause_requests",
@@ -244,7 +244,7 @@ class WorkerInferenceDelivery:
         self.jobs._id(job_id)
         with self.jobs._db() as db:
             db.execute("BEGIN")
-            blocked = any(db.execute(
+            blocked = resource_reserved(db, worker_id) or any(db.execute(
                 f"SELECT 1 FROM {table} WHERE worker_id=?", (worker_id,),
             ).fetchone() for table in (
                 "worker_update_holds", "worker_update_pause_requests", "worker_update_resume",
