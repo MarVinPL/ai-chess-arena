@@ -391,6 +391,33 @@ tournamentStatisticsForm.addEventListener('submit',async event=>{
  }
 });
 
+function renderTournamentEta(eta){
+ const host=$('tournament-eta');
+ const prefix='Szacowany czas do końca: ';
+ const reasons={queue_unavailable:'brak odczytu kolejki',blocked:'wykonanie zablokowane',
+   bracket_unknown:'brak potwierdzonej drabinki',remaining_unknown:'brak potwierdzonych pozostałych par',
+   insufficient_samples:'za mało porównywalnych partii'};
+ if(!eta||eta.state==='unavailable'){
+   host.textContent=prefix+(reasons[eta?.reason]||'brak danych');
+   return;
+ }
+ if(eta.state==='completed'){
+   host.textContent=prefix+'turniej zakończony';
+   return;
+ }
+ const format=seconds=>{
+   const minutes=Math.ceil(seconds/60), hours=Math.floor(minutes/60);
+   return hours?hours+' godz. '+(minutes%60)+' min':minutes+' min';
+ };
+ const samples=Object.entries(eta.sample_counts).map(([stage,count])=>
+   (stage==='league'?'Liga':'Puchar')+': '+count).join(', ');
+ const range=format(eta.lower_seconds)+' – '+format(eta.upper_seconds);
+ host.textContent=prefix+range+(eta.state==='after_resume'?' od wznowienia':'')+
+   ' · próbki ('+samples+') · wykonanie sekwencyjne'+
+   (eta.quality==='limited'?' · mało próbek':'')+
+   ' · odczyt '+new Date(eta.computed_at*1000).toLocaleTimeString('pl-PL');
+}
+
 async function loadTournamentView(id){
  const requestedId=Number(id),request=++tournamentViewRequest;
  if(selectedTournamentId!==requestedId){
@@ -398,6 +425,7 @@ async function loadTournamentView(id){
   tournamentStatisticsList.replaceChildren();
   tournamentStatisticsStatus.textContent='';
   selectTournamentTab('standings');
+  renderTournamentEta(null);
   for(const key of ['standings','fixtures','bracket','game-previews','champion','progress'])$('tournament-'+key).textContent='';
  }
  selectedTournamentId=requestedId;
@@ -410,6 +438,7 @@ async function loadTournamentView(id){
   $('tournament-detail-title').textContent='#'+t.id+' · '+t.name+' · '+t.status+' · '+t.format+(d.active_pairing?' · AKTYWNA PARA: '+d.active_pairing.white_name+' vs '+d.active_pairing.black_name:'');
   const liveMoves=Array.isArray(d.live?.moves)?d.live.moves:[];
   if(d.active_pairing&&liveMoves.length){$('tournament-detail-title').textContent+=' · ostatni ruch: '+(liveMoves[liveMoves.length-1].san||liveMoves[liveMoves.length-1].uci||'—')}
+  renderTournamentEta(d.eta);
   const p=d.progress;
   $('tournament-progress').textContent='Liga: '+p.league.completed+'/'+p.league.planned+' · Puchar: '+p.draft.completed+'/'+p.draft.planned+' · Łącznie: '+p.total.completed+'/'+p.total.planned+' rozegranych (wyłącznie zapisane, poprawnie powiązane wyniki).';
   const standings=tournamentStandingRows(d);
@@ -461,7 +490,12 @@ async function loadTournamentView(id){
    }
    if((admission.results||[]).length){const title=document.createElement('strong');title.textContent='Historia kwalifikacji nowych zawodników';title.dataset.icon='history';championHost.appendChild(title);const list=document.createElement('div');list.className='notice';(admission.results||[]).forEach(item=>{const line=document.createElement('div');line.textContent='#'+item.rank+' '+item.name+' · '+item.points+' pkt · W '+item.wins+' · R '+item.draws+' · '+({qualified:'dopuszczony',not_qualified:'nie spełnił kryterium',capacity_exhausted:'brak miejsca w limicie'}[item.outcome]||item.outcome);list.appendChild(line)});championHost.appendChild(list)}
   }
- }catch(e){if(request===tournamentViewRequest)$('tournament-detail-title').textContent='Nie udało się odczytać turnieju: '+e}
+ }catch(e){
+  if(request===tournamentViewRequest){
+   renderTournamentEta(null);
+   $('tournament-detail-title').textContent='Nie udało się odczytać turnieju: '+e;
+  }
+ }
 }
 function tournamentCardProgress(t){
  const completed=Number(t.completed_games??0),planned=Number(t.total_games_planned??t.games_planned??0);
