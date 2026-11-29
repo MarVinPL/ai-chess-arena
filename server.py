@@ -42,6 +42,7 @@ import remote_worker_job_delivery
 from remote_worker_http_validation import read_worker_json, WorkerRequestError
 from remote_worker_rate_policy import WorkerRatePolicy
 import remote_worker_jobs
+import remote_worker_version_reports
 
 def _route_path(request_target):
     """Return the URL path without its query string for HTTP route matching."""
@@ -321,6 +322,7 @@ def db_init():
             if name not in cols:
                 c.execute(f'ALTER TABLE games ADD COLUMN {name} {declaration}')
     hf_candidate_downloads.init_db(DB)
+    remote_worker_version_reports.initialize_version_reports(DB)
 
 
 def _hf_download_planner_loop():
@@ -1692,6 +1694,12 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/remote-workers':
             self.send_html_file('remote_workers.html')
             return
+        if path == '/api/remote-workers/versions':
+            try:
+                self.send_json(remote_worker_version_reports.latest_version_reports(DB))
+            except sqlite3.Error:
+                self.send_json({'error': 'Nie udało się odczytać raportów wersji'}, 503)
+            return
         if path.startswith('/assets/'):
             self.send_panel_asset(path)
             return
@@ -2016,6 +2024,32 @@ class Handler(BaseHTTPRequestHandler):
                 self._reject_worker_request(exc)
             except Exception:
                 self.send_json({'error': 'Błąd uwierzytelniania'}, 500)
+            return
+        if path == '/api/remote-workers/version-report':
+            try:
+                payload = self._read_worker_request(path)
+                if payload.keys() != {'worker_id', 'token', 'nonce', 'report'}:
+                    raise WorkerRequestError(400)
+                worker_id, nonce = payload['worker_id'], payload['nonce']
+                if not isinstance(nonce, str) or not re.fullmatch(r'[0-9a-f]{32}', nonce):
+                    raise WorkerRequestError(400)
+                status, received_at = remote_worker_version_reports.record_version_report(
+                    DB, worker_id, payload['token'], payload['report'],
+                    admit_identity=lambda: self._admit_worker_identity(path, worker_id),
+                )
+                self.send_json({'authenticated': True, 'source': 'coordinator',
+                                'worker_id': worker_id, 'nonce': nonce, 'report_id': payload['report']['report_id'],
+                                'status': status, 'received_at': received_at})
+            except WorkerRequestError as exc:
+                self._reject_worker_request(exc)
+            except PermissionError:
+                self.send_json({'error': 'Brak autoryzacji Workera'}, 401)
+            except remote_worker_version_reports.VersionReportConflict:
+                self.send_json({'error': 'Raport wersji jest nieaktualny lub sprzeczny'}, 409)
+            except ValueError:
+                self.send_json({'error': 'Nieprawidłowy raport wersji'}, 400)
+            except sqlite3.Error:
+                self.send_json({'error': 'Nie udało się zapisać raportu wersji'}, 503)
             return
         if path == '/api/remote-workers/job':
             # Read-only: only a previously assigned, pinned manifest is visible.

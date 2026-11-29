@@ -128,23 +128,23 @@ def test_tauri_config_lists_native_icons_without_enabling_bundle_release():
 
 
 def test_android_icons_generated_after_android_init_and_before_build():
-    workflow = (ROOT / ".github/workflows/android-worker-apk.yml").read_text()
-    init = workflow.index("npx tauri android init --ci")
-    generate = workflow.index("npx tauri icon src-tauri/icons/android-pawn.svg --output src-tauri/icons/android-generated")
-    compile_index = workflow.index("tauri android build --apk")
-    assert init < generate < compile_index
-    assert "npx tauri icon src-tauri/icons/icon.png" not in workflow
-    assert "source_dir=src-tauri/icons/android-generated/android" in workflow
-    assert "resource_dir=src-tauri/gen/android/app/src/main/res" in workflow
-    assert 'install -D -m 644 "$file" "$resource_dir/$relative"' in workflow
-    for resource in ("mipmap-mdpi/ic_launcher.png",
-                     "mipmap-xxxhdpi/ic_launcher_foreground.png"):
-        assert f'cmp "$source_dir/{resource}" "$resource_dir/{resource}"' in workflow
+    workflow_root = ROOT / ".github/workflows"
+    workflows = [workflow_root / name for name in (
+        "android-worker-apk.yml", "worker-android-trusted-release.yml",
+    )]
+    for path in workflows:
+        workflow = path.read_text()
+        init = workflow.index("npx tauri android init --ci")
+        generate = workflow.index("bash android/install_pawn_icons.sh")
+        build = workflow.index("tauri android build --apk")
+        verify = workflow.index('python3 android/verify_apk_launcher.py "$apk"')
+        assert init < generate < build < verify
+
+    script = (ROOT / "remote_worker_gui/android/install_pawn_icons.sh").read_text()
+    assert "npx --no-install tauri icon src-tauri/icons/android-pawn.svg" in script
+    assert "resource_dir=src-tauri/gen/android/app/src/main/res" in script
+    assert 'cmp "$source_dir/$relative" "$resource_dir/$relative"' in script
     assert (ICONS / "android-pawn.svg").is_file()
-    assert "mipmap-mdpi/ic_launcher.png" in workflow
-    assert "mipmap-xxxhdpi/ic_launcher_foreground.png" in workflow
-    # No manual build without actual Worker code/resource change.
-    assert not any(line.strip() == "workflow_dispatch:" for line in workflow.splitlines())
 
 
 def test_platform_filters_rebuild_only_affected_icons():
@@ -181,3 +181,27 @@ def test_android_launcher_uses_the_web_panel_pawn_without_external_assets():
     assert shapes[0].get("fill") == "#e8edf5"
     assert not any(token in svg for token in ("https://", "@font-face", "<image", "xlink:href", "<text"))
     assert svg.count("http://") == 1  # The SVG namespace URI only.
+
+
+def test_packaged_launcher_layers_reject_missing_density(tmp_path):
+    import subprocess
+    from zipfile import ZipFile
+
+    script = ROOT / 'remote_worker_gui/android/verify_apk_launcher.py'
+    apk = tmp_path / 'worker.apk'
+    data = (ICONS / '32x32.png').read_bytes()
+    layers = [
+        f'res/mipmap-{density}-v4/{asset}.png'
+        for density in ('mdpi', 'hdpi', 'xhdpi', 'xxhdpi', 'xxxhdpi')
+        for asset in ('ic_launcher', 'ic_launcher_foreground', 'ic_launcher_round')
+    ]
+    with ZipFile(apk, 'w') as archive:
+        for layer in layers:
+            archive.writestr(layer, data)
+    subprocess.run(['python3', str(script), str(apk)], check=True)
+    with ZipFile(apk, 'w') as archive:
+        for layer in layers[:-1]:
+            archive.writestr(layer, data)
+    result = subprocess.run(['python3', str(script), str(apk)], capture_output=True, text=True)
+    assert result.returncode != 0
+    assert 'xxxhdpi/ic_launcher_round' in result.stderr

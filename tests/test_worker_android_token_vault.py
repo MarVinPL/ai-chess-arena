@@ -24,7 +24,7 @@ def test_android_never_uses_mock_keyring_v3_and_keeps_token_out_of_webview():
     assert '#[cfg(target_os = "android")]\npub(crate) type NativeBackend' in ADAPTER
     assert "android_worker_token_store::AndroidTokenEntry" in ADAPTER
     assert "mod android_worker_token_store;" in LIB
-    assert "token_entry()?.get_password()" in LIB
+    assert "token_entry()?.get_password(&server, &worker_id)" in LIB
     assert "token_entry()?.set_password(" in LIB
     assert 'fn has_saved_worker_token() -> bool' in LIB
     assert "never use keyring" in ADAPTER.lower()
@@ -91,7 +91,7 @@ def test_android_upgrade_keeps_original_server_token_and_never_claims_migration(
 
 
 def test_vault_serializes_and_guards_mutations():
-    for method, mutation in (("set_password", "self.backend.write"), ("delete_credential", "self.backend.delete")):
+    for method, mutation in (("set_password", "self.write_record"), ("delete_credential", "self.backend.delete")):
         section = "".join(VAULT.split("pub(crate) fn " + method, 1)[1].split())
         assert section.index("self.operations.lock()") < section.index("check()?") < section.index(mutation)
     assert "tauri::command" not in VAULT
@@ -111,8 +111,8 @@ def test_missing_key_and_corrupt_ciphertext_are_not_reset():
 
 def test_token_state_ipc_distinguishes_absence_and_failure():
     state = LIB.split('fn worker_token_state()', 1)[1].split('#[tauri::command]', 1)[0]
-    assert 'Ok(Some(_)) => "saved"' in state
-    assert 'Ok(None) => "missing"' in state
+    assert 'Ok(true) => "saved"' in state
+    assert 'Ok(false) => "missing"' in state
     assert 'Err(_) => "unavailable"' in state
     html = (GUI / 'public/index.html').read_text()
     assert "invoke('worker_token_state')" in html
@@ -144,7 +144,7 @@ def test_credential_regression_preserves_legacy_identity_and_no_migration_depend
 def test_android_registration_and_deletion_keep_change_gate_and_journal_checks():
     registration = LIB.split('async fn store_worker_token(', 1)[1].split('#[tauri::command]', 1)[0]
     android = registration.split('#[cfg(target_os = "android")]', 1)[1]
-    assert android.index('authenticate_registration') < android.index('.await?') < android.index('credential_change_gate()?') < android.index('insert_registration_token')
+    assert android.index('authenticate_registration') < android.index('.await?') < android.index('credential_change_gate()?') < android.index('commit_registration')
     assert 'credential_journal::check_registration_storage' in android
     deletion = LIB.split('fn forget_worker_token()', 1)[1].split('#[tauri::command]', 1)[0]
     assert deletion.index('credential_change_gate()?') < deletion.index('delete_credential(ensure_no_pending_update)')
