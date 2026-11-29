@@ -345,27 +345,33 @@ class WorkerTelemetryStore:
 
     def snapshot(self, worker_id):
         """Trusted WWW use after session authorization; no credential material."""
-        now = int(self.clock() * 1000)
-        result = {'enabled': False, 'profile': None, 'resources': None}
         with self._db() as db:
             db.execute('BEGIN')
-            preference = db.execute("""SELECT epoch FROM worker_telemetry_preferences
-                WHERE worker_id=? AND enabled=1""", (worker_id,)).fetchone()
-            if not preference:
-                return result
-            result['enabled'] = True
-            for key, table in (
-                ('profile','worker_telemetry_profiles'), ('resources','worker_telemetry_samples'),
-            ):
-                row = db.execute(f"""SELECT sequence,sample_id,observed_at_ms,received_at_ms,payload
-                    FROM {table} WHERE worker_id=? AND epoch=? ORDER BY sequence DESC LIMIT 1
-                """, (worker_id, preference['epoch'])).fetchone()
-                if row is None or (key == 'resources' and row['received_at_ms'] < now - self.raw_ms):
-                    continue
-                view = dict(row)
-                view['payload'] = json.loads(view['payload'])
-                if key == 'resources':
-                    freshness = 15_000 if view['payload'].get('active') is True else 60_000
-                    view['fresh'] = 0 <= now - min(view['observed_at_ms'], view['received_at_ms']) <= freshness
-                result[key] = view
+            return self.snapshot_in_transaction(db, worker_id)
+
+    def snapshot_in_transaction(self, db, worker_id):
+        """Include telemetry in a caller-owned consistent Arena snapshot."""
+        if not db.in_transaction:
+            raise ValueError('Telemetry snapshot requires an active database transaction')
+        now = int(self.clock() * 1000)
+        result = {'enabled': False, 'profile': None, 'resources': None}
+        preference = db.execute("""SELECT epoch FROM worker_telemetry_preferences
+            WHERE worker_id=? AND enabled=1""", (worker_id,)).fetchone()
+        if not preference:
             return result
+        result['enabled'] = True
+        for key, table in (
+            ('profile','worker_telemetry_profiles'), ('resources','worker_telemetry_samples'),
+        ):
+            row = db.execute(f"""SELECT sequence,sample_id,observed_at_ms,received_at_ms,payload
+                FROM {table} WHERE worker_id=? AND epoch=? ORDER BY sequence DESC LIMIT 1
+            """, (worker_id, preference['epoch'])).fetchone()
+            if row is None or (key == 'resources' and row['received_at_ms'] < now - self.raw_ms):
+                continue
+            view = dict(row)
+            view['payload'] = json.loads(view['payload'])
+            if key == 'resources':
+                freshness = 15_000 if view['payload'].get('active') is True else 60_000
+                view['fresh'] = 0 <= now - min(view['observed_at_ms'], view['received_at_ms']) <= freshness
+            result[key] = view
+        return result
