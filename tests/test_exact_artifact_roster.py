@@ -103,3 +103,22 @@ def test_revocation_preserves_pin_and_never_falls_back_to_newer_version():
     tournament_id = league.create_round_robin('Synthetic visible blocked model')['id']
     assert roster(tournament_id)[model] is None
     assert not server.tournament_preflight(tournament_id)['ready']
+
+
+def test_legacy_decision_visible_but_cannot_authorize_new_roster_or_preflight():
+    model, allowed, newer = add_model('legacy')
+    add_model('opponent')
+    historical = league.create_round_robin('Historical')['id']
+    with league.connect() as db:
+        for table in ('model_admission_decisions', 'model_admission_history'):
+            db.execute(f"UPDATE {table} SET snapshot_json=json_remove(snapshot_json,'$.artifact_pin') WHERE model_id=?", (model,))
+        entry = next(e for e in model_allowlist.load_allowlist(db)['models'] if e['model_id'] == model)
+        assert entry['status'] == 'blocked'
+        assert entry['version_id'] == newer
+        assert not entry['exact_artifact_pin']
+        with pytest.raises(model_allowlist.AllowlistError):
+            model_allowlist.roster_model_version(db, model_id=model, scope='PURE_AI')
+    assert roster(historical)[model] == allowed
+    assert not server.tournament_preflight(historical)['ready']
+    planned = league.create_round_robin('New')['id']
+    assert roster(planned)[model] is None

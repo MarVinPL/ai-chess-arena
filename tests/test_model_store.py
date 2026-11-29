@@ -31,15 +31,9 @@ class ModelStoreTests(unittest.TestCase):
                                          'model.gguf','a'*64,100,True)
 
     def test_download_success_verifies_hash_and_marks_managed(self):
-        payload=b'GGUF-mock-payload'; digest=hashlib.sha256(payload).hexdigest()
-        class Response:
-            def __init__(self): self.stream=io.BytesIO(payload)
-            def __enter__(self): return self
-            def __exit__(self,*args): self.stream.close()
-            def geturl(self): return 'https://example.test/model.gguf'
-            def read(self,n=-1): return self.stream.read(n)
-        with patch.object(model_store.urllib.request,'urlopen',return_value=Response()):
-            result=model_store.download_version(1,'https://example.test/model.gguf','test.gguf',digest,len(payload),True)
+        payload, digest, url, Response = self._pinned_download()
+        with patch.object(model_store.urllib.request,'urlopen',return_value=Response(payload)):
+            result=model_store.download_version(1,url,'test.gguf',digest,len(payload),True)
         self.assertEqual(result['sha256'],digest)
         self.assertTrue(result['managed_copy'])
         self.assertEqual((model_store.MANAGED_DIR/'test.gguf').read_bytes(),payload)
@@ -203,5 +197,19 @@ class ModelStoreTests(unittest.TestCase):
         with patch.object(model_store, '_open_by_process', return_value=([], True)):
             with self.assertRaises(RuntimeError): model_store.cleanup_version(1)
         self.assertTrue(q.exists())
+
+
+
+    def test_legacy_without_pin_never_transfers_or_authorizes_cached_use(self):
+        payload, digest, url, _ = self._pinned_download()
+        with league.connect() as c:
+            for table in ('model_admission_decisions', 'model_admission_history'):
+                c.execute(f"UPDATE {table} SET snapshot_json=json_remove(snapshot_json,'$.artifact_pin')")
+        with patch.object(model_store.urllib.request, 'urlopen') as request:
+            with self.assertRaisesRegex(ValueError, 'dokładnego przypięcia'):
+                model_store.download_version(1, url, 'cache.gguf', digest, len(payload), True)
+            request.assert_not_called()
+        with self.assertRaisesRegex(ValueError, 'dokładnego przypięcia'):
+            model_store.read_version_admission(1)
 
 if __name__=='__main__': unittest.main(verbosity=2)

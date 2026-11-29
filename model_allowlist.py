@@ -60,7 +60,7 @@ def roster_model_version(connection, *, model_id, scope):
         return resolve_admitted_artifact(
             connection, model_id=model_id, version_id=exact, scope=scope,
         )['version_id']
-    return _legacy_catalogue_version(connection, model_id)
+    raise AllowlistError("Brak dokładnego przypięcia GGUF")
 
 
 def _legacy_catalogue_version(connection, model_id):
@@ -187,6 +187,7 @@ def _load_allowlist_snapshot(connection):
                     resolve_admitted_artifact(connection, model_id=mid, version_id=exact, scope=row['format'])
             else:
                 version_id = _legacy_catalogue_version(connection, mid)
+                reasons.append("Brak dokładnego przypięcia GGUF")
         except AllowlistError as exc:
             reasons.append(str(exc))
         version = connection.execute('''SELECT v.id AS version_id,v.license,v.license_verified,
@@ -274,7 +275,9 @@ def tournament_admission_blockers(entry: dict | None, *, model_id: int,
     reasons = []
     if entry.get('model_id') != model_id:
         reasons.append('niezgodny identyfikator dopuszczenia w bazie')
-    if entry.get('exact_artifact_pin') and version_id != entry['version_id']:
+    if entry.get('exact_artifact_pin') is not True:
+        reasons.append('Brak dokładnego przypięcia GGUF')
+    elif version_id != entry['version_id']:
         reasons.append('wersja turnieju różni się od dokładnego przypięcia GGUF')
     if entry.get('decision_status') != 'admitted' or entry.get('status') not in {'eligible', 'restricted'}:
         reasons.append('model nie ma aktywnej, zgodnej decyzji dopuszczenia w bazie')
@@ -298,6 +301,7 @@ def is_runtime_ready(entry: dict, *, license_verified: bool,
                      local_file_verified: bool, runtime_healthy: bool) -> bool:
     """Actual ability to run remains separate from admission."""
     return bool(isinstance(entry, dict) and entry.get('status') in {'eligible', 'restricted'}
+                and entry.get('exact_artifact_pin') is True
                 and entry.get('technical_readiness') == 'ready'
                 and not entry.get('technical_blockers')
                 and license_verified and local_file_verified and runtime_healthy)

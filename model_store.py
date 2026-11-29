@@ -49,8 +49,7 @@ def _pinned_approval(connection, version):
     if decision is not None and decision['status'] == 'revoked':
         raise ValueError('Dopuszczenie modelu zostało cofnięte')
     if model_allowlist.declared_artifact_version(connection, version['model_id']) is None:
-        # Historical records remain on the existing path until reconciled.
-        return None
+        raise ValueError('Brak dokładnego przypięcia GGUF')
     return model_allowlist.resolve_admitted_artifact(
         connection, model_id=version['model_id'], version_id=version['id'], scope=version['model_format'],
     )
@@ -58,8 +57,6 @@ def _pinned_approval(connection, version):
 
 def _download_approval(connection, version, url, digest, size):
     approval = _pinned_approval(connection, version)
-    if approval is None:
-        return None
     metadata = json.loads(version['metadata_json'])
     if (approval['sha256'], approval['size_bytes'], metadata.get('download_url')) != (
         digest.lower(), size, url,
@@ -158,12 +155,8 @@ def _download_version_locked(version_id: int, url: str, filename: str, expected_
             # commit so a failed transaction can remove only its own copy.
             os.link(part, target)
             published = True
-            if approval is None:
-                c.execute("UPDATE model_versions SET filename=?,sha256=?,size_bytes=?,status='downloaded',managed_copy=1 WHERE id=?",
-                          (filename, actual, received, version_id))
-            else:
-                c.execute("UPDATE model_versions SET filename=?,status='downloaded',managed_copy=1 WHERE id=?",
-                          (filename, version_id))
+            c.execute("UPDATE model_versions SET filename=?,status='downloaded',managed_copy=1 WHERE id=?",
+                      (filename, version_id))
         published = False
         part.unlink()
         return {'version_id': version_id, 'filename': filename, 'sha256': actual,
