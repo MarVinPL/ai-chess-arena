@@ -16,13 +16,14 @@ def _function_body(source: str, name: str) -> str:
 
 def test_bounded_reader_checks_claimed_and_actual_bytes_before_json():
     text = SOURCE.read_text(encoding="utf-8")
-    body = _function_body(text, "bounded_json_response")
+    body = _function_body(text, "bounded_response_bytes")
     assert "response.content_length()" in body
     assert "n > limit as u64" in body
     assert "while let Some(chunk) = response.chunk().await" in body
     assert "chunk.len() > limit - bytes.len()" in body
     assert body.index("chunk.len() > limit - bytes.len()") < body.index("bytes.extend_from_slice(&chunk)")
-    assert body.index("bytes.extend_from_slice(&chunk)") < body.index("serde_json::from_slice(&bytes)")
+    parser = _function_body(text, "bounded_json_response")
+    assert parser.index("bounded_response_bytes(response, limit).await?") < parser.index("serde_json::from_slice(&bytes)")
 
 
 def test_worker_update_safety_json_is_bounded():
@@ -52,15 +53,19 @@ def test_worker_release_metadata_json_is_bounded():
 def test_all_native_coordinator_json_replies_are_bounded():
     coordinator = (SOURCE.parent / "android_update_coordinator.rs").read_text()
     assert not re.search(r"\.json\(\)\.await", coordinator)
-    assert coordinator.count("crate::bounded_json_response(") == 12
+    assert coordinator.count("crate::bounded_json_response(") == 11
+    assert coordinator.count("crate::bounded_response_bytes(") == 1
     assert "crate::bounded_json_response(response, 32 * 1024).await" in coordinator
     assert coordinator.count(", 4096).await") == 11
 
 def test_native_stop_recovery_reply_is_bounded():
     coordinator = (SOURCE.parent / "android_update_coordinator.rs").read_text()
-    body = _function_body(coordinator, "validate_pending_stop")
-    assert 'coordinator_endpoint(base, "native-stop-recovery")' in body
-    transport = _function_body(coordinator, "validate_pending_stop_at")
-    assert "validate_pending_stop_at(" in body
-    assert "crate::bounded_json_response(response, 4096).await" in transport
+    body = _function_body(coordinator, "stop_request")
+    transport = _function_body(coordinator, "stop_request_at")
+    assert '"native-stop-recovery"' in body and '"native-stop-report"' in body
+    assert "random_nonce()" in body and "update_http_client()" in body
+    assert "stop_request_at(" in body
+    assert "crate::bounded_response_bytes(response, 4096).await" in transport
+    assert "parse_stop_reply(route, base, worker, nonce, report, &body)" in transport
     assert ".json().await" not in transport
+    assert "VerifiedStopReceipt::validate(base, worker, nonce, report, body)" in coordinator

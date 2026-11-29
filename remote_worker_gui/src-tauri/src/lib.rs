@@ -473,8 +473,8 @@ async fn preview_worker_job(server: String, worker_id: String) -> Result<Option<
 // Read untrusted HTTPS JSON with a strict memory budget, including chunked
 // responses and inaccurate Content-Length values. Never allow a remote host
 // to allocate unlimited memory on an Android device.
-async fn bounded_json_response<T: serde::de::DeserializeOwned>(mut response: reqwest::Response, limit: usize)
-    -> Result<T, String> {
+async fn bounded_response_bytes(mut response: reqwest::Response, limit: usize)
+    -> Result<Vec<u8>, String> {
     if response.content_length().map(|n| n > limit as u64).unwrap_or(false) {
         return Err("Zbyt duża odpowiedź HTTPS".into());
     }
@@ -485,6 +485,12 @@ async fn bounded_json_response<T: serde::de::DeserializeOwned>(mut response: req
         }
         bytes.extend_from_slice(&chunk);
     }
+    Ok(bytes)
+}
+
+async fn bounded_json_response<T: serde::de::DeserializeOwned>(response: reqwest::Response, limit: usize)
+    -> Result<T, String> {
+    let bytes = bounded_response_bytes(response, limit).await?;
     serde_json::from_slice(&bytes).map_err(|_| "Nieprawidłowy JSON HTTPS".into())
 }
 
