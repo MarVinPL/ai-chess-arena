@@ -115,7 +115,7 @@ int arena_llama_runtime_phase() noexcept {
 // always NUL-terminated on success. Caller validates exact UCI + legal list.
 static int generate_greedy(
     const char * prompt, int prompt_len, int max_tokens,
-    char * output, int output_capacity, uint64_t * metrics = nullptr
+    char * output, int output_capacity, uint64_t * metrics = nullptr, bool benchmark = false
 ) noexcept {
     if (prompt == nullptr || output == nullptr ||
         prompt_len < 1 || prompt_len > 8192 ||
@@ -134,6 +134,10 @@ static int generate_greedy(
     if (stop_requested.load(std::memory_order_acquire)) return -11;
     output[0] = '\0';
 
+    using Clock = std::chrono::steady_clock;
+    const auto ns = [](Clock::duration d) { return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(d).count()); };
+    const auto total_start = Clock::now();
+    const auto context_start = Clock::now();
     llama_context_params params = llama_context_default_params();
     params.n_ctx = 2048;
     params.n_batch = 1024;
@@ -144,6 +148,7 @@ static int generate_greedy(
         return stop_requested.load(std::memory_order_acquire);
     };
     llama_context * ctx = llama_init_from_model(loaded_model, params);
+    const auto context_ns = ns(Clock::now() - context_start);
     if (ctx == nullptr) return -3;
     struct ContextCleanup {
         llama_context * ptr;
@@ -152,10 +157,12 @@ static int generate_greedy(
     const llama_vocab * vocab = llama_model_get_vocab(loaded_model);
     if (vocab == nullptr) return -4;
     std::vector<llama_token> tokens(1024);
+    const auto tokenize_start = Clock::now();
     int n = llama_tokenize(vocab, prompt, prompt_len,
                            tokens.data(), static_cast<int>(tokens.size()),
                            true, false);
     if (n < 1 || n > 1024 || n + max_tokens >= 2048) return -5;
+    const auto tokenize_ns = ns(Clock::now() - tokenize_start);
     tokens.resize(static_cast<size_t>(n));
     if (stop_requested.load(std::memory_order_acquire)) return -11;
     const auto prompt_start = std::chrono::steady_clock::now();
@@ -171,15 +178,23 @@ static int generate_greedy(
     } sampler_cleanup{sampler};
 
     int used = 0;
-    uint64_t decoded = 0;
-    const auto generation_start = std::chrono::steady_clock::now();
+    uint64_t decoded = 0, generated = 0, decode_ns = 0, sampling_ns = 0;
+    const auto decode_one = [&](llama_token next) {
+        const auto start = Clock::now();
+        const int status = llama_decode(ctx, llama_batch_get_one(&next, 1));
+        decode_ns += ns(Clock::now() - start);
+        if (status == 0) ++decoded;
+        return status;
+    };
     for (int step = 0; step < max_tokens; step++) {
         if (stop_requested.load(std::memory_order_acquire)) return -11;
+        const auto sampling_start = Clock::now();
         llama_token next = llama_sampler_sample(sampler, ctx, -1);
+        sampling_ns += ns(Clock::now() - sampling_start);
+        ++generated; // Includes sampled EOG; decoded counts successful evals only.
         if (llama_vocab_is_eog(vocab, next)) break;
-        if (metrics != nullptr) {
-            if (llama_decode(ctx, llama_batch_get_one(&next, 1)) != 0) return -10;
-            ++decoded;
+        if (benchmark) {
+            if (decode_one(next) != 0) return -10;
             continue;
         }
         char piece[256];
@@ -198,15 +213,19 @@ static int generate_greedy(
         output[used] = '\0';
         if (newline) break;
         if (stop_requested.load(std::memory_order_acquire)) return -11;
-        if (llama_decode(ctx, llama_batch_get_one(&next, 1)) != 0) return -10;
+        if (decode_one(next) != 0) return -10;
     }
     if (stop_requested.load(std::memory_order_acquire)) return -11;
     if (metrics != nullptr) {
-        using namespace std::chrono;
         metrics[0] = static_cast<uint64_t>(n);
         metrics[1] = decoded;
-        metrics[2] = static_cast<uint64_t>(duration_cast<nanoseconds>(prompt_end - prompt_start).count());
-        metrics[3] = static_cast<uint64_t>(duration_cast<nanoseconds>(steady_clock::now() - generation_start).count());
+        metrics[2] = ns(prompt_end - prompt_start);
+        metrics[3] = decode_ns;
+        metrics[4] = generated;
+        metrics[5] = sampling_ns;
+        metrics[6] = context_ns;
+        metrics[7] = tokenize_ns;
+        metrics[8] = ns(Clock::now() - total_start);
     }
     return used;
 }
@@ -226,5 +245,25 @@ int arena_llama_benchmark(uint64_t * metrics, int metrics_len) noexcept {
     std::fill_n(metrics, 4, uint64_t{0});
     constexpr char prompt[] = "Explain the rules of chess in a short paragraph.";
     char unused[2] = {};
-    return generate_greedy(prompt, sizeof(prompt) - 1, 32, unused, sizeof(unused), metrics);
+    uint64_t full[9] = {};
+    const int result = generate_greedy(prompt, sizeof(prompt) - 1, 32, unused, sizeof(unused), full, true);
+    if (result == 0) std::copy_n(full, 4, metrics);
+    return result;
+}
+
+// Versioned metrics ABI shared by the same generation loop. No partial samples.
+extern "C" __attribute__((visibility("default")))
+int arena_llama_generate_measured_v1(const char * prompt, int prompt_len, int max_tokens,
+    char * output, int output_capacity, uint64_t * metrics, int metrics_len) noexcept {
+    if (metrics == nullptr || metrics_len != 9) return -1;
+    std::fill_n(metrics, 9, uint64_t{0});
+    return generate_greedy(prompt, prompt_len, max_tokens, output, output_capacity, metrics);
+}
+extern "C" __attribute__((visibility("default")))
+int arena_llama_benchmark_v1(uint64_t * metrics, int metrics_len) noexcept {
+    if (metrics == nullptr || metrics_len != 9) return -1;
+    std::fill_n(metrics, 9, uint64_t{0});
+    constexpr char prompt[] = "Explain the rules of chess in a short paragraph.";
+    char unused[2] = {};
+    return generate_greedy(prompt, sizeof(prompt) - 1, 32, unused, sizeof(unused), metrics, true);
 }

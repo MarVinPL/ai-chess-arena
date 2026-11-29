@@ -145,6 +145,8 @@ extern "C" int arena_llama_request_stop() noexcept;
 extern "C" int arena_llama_inference_quiesced() noexcept;
 extern "C" int arena_llama_generate_greedy(const char *, int, int, char *, int) noexcept;
 extern "C" int arena_llama_benchmark(uint64_t *, int) noexcept;
+extern "C" int arena_llama_benchmark_v1(uint64_t *, int) noexcept;
+extern "C" int arena_llama_generate_measured_v1(const char *, int, int, char *, int, uint64_t *, int) noexcept;
 
 template<class Operation> void expect_phase(int phase, Operation operation, bool stop = false) {
     entered.store(false);
@@ -176,7 +178,19 @@ int main() {
     benchmark_tokens.store(true);
     assert(arena_llama_benchmark(metrics, 4) == 0);
     assert(metrics[0] == 1 && metrics[1] == 32 && metrics[2] > 0 && metrics[3] > 0);
-    expect_phase(3, [&]{ assert(arena_llama_benchmark(metrics, 4) < 0); }, true);
+    uint64_t full[9] = {};
+    assert(arena_llama_benchmark_v1(full, 8) < 0);
+    assert(arena_llama_benchmark_v1(full, 9) == 0);
+    assert(full[0] == 1 && full[1] == 32 && full[4] == 32);
+    assert(full[2] + full[3] + full[5] + full[6] + full[7] <= full[8]);
+    benchmark_tokens.store(false);
+    char measured_output[8] = {};
+    assert(arena_llama_generate_measured_v1("x", 1, 1, measured_output, 8, full, 9) == 0);
+    assert(full[0] == 1 && full[1] == 0 && full[4] == 1 && full[3] == 0);
+    benchmark_tokens.store(true);
+    expect_phase(3, [&]{ assert(arena_llama_benchmark_v1(full, 9) < 0); }, true);
+    for (auto value : full) assert(value == 0);
+    assert(arena_llama_benchmark(metrics, 4) < 0);
     assert(metrics[0] == 0 && metrics[1] == 0);
     arena_llama_model_close();
     assert(arena_llama_begin_session() == 0);

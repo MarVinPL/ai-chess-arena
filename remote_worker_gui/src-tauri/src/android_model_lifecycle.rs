@@ -544,31 +544,48 @@ impl PreparationCleanupEvidence {
     }
 }
 
-/// Measurements from the native decode loop, not estimates from text length.
+/// Version 1 of the common native measurement ABI. All durations are nanoseconds.
+/// Generated includes sampled EOG; decoded counts successful single-token evaluations.
 #[derive(Debug, serde::Serialize)]
-pub(crate) struct BenchmarkMetrics {
+pub(crate) struct NativeMeasurements {
+    schema_version: u32,
     prompt_tokens: u64,
     decoded_tokens: u64,
     prompt_ns: u64,
     decode_ns: u64,
+    generated_tokens: u64,
+    sampling_ns: u64,
+    context_init_ns: u64,
+    tokenize_ns: u64,
+    generation_total_ns: u64,
 }
-impl BenchmarkMetrics {
-    pub(crate) fn from_native(raw: [u64; 4]) -> Result<Self, String> {
-        let [prompt_tokens, decoded_tokens, prompt_ns, decode_ns] = raw;
-        if !(1..=1024).contains(&prompt_tokens) || !(1..=32).contains(&decoded_tokens)
-            || prompt_ns == 0 || decode_ns == 0 {
-            return Err("Invalid native benchmark measurements".into());
+impl NativeMeasurements {
+    pub(crate) fn from_native(raw: [u64; 9], max_tokens: u64) -> Result<Self, String> {
+        let [prompt_tokens, decoded_tokens, prompt_ns, decode_ns, generated_tokens,
+             sampling_ns, context_init_ns, tokenize_ns, generation_total_ns] = raw;
+        let measured = [prompt_ns, decode_ns, sampling_ns, context_init_ns, tokenize_ns]
+            .into_iter().try_fold(0u64, u64::checked_add);
+        if !(1..=1024).contains(&prompt_tokens) || !(1..=64).contains(&max_tokens)
+            || !(1..=max_tokens).contains(&generated_tokens) || decoded_tokens > generated_tokens
+            || (decoded_tokens == 0 && decode_ns != 0)
+            || generation_total_ns == 0 || measured.is_none_or(|sum| sum > generation_total_ns) {
+            return Err("Invalid native measurements".into());
         }
-        Ok(Self { prompt_tokens, decoded_tokens, prompt_ns, decode_ns })
+        Ok(Self { schema_version: 1, prompt_tokens, decoded_tokens, prompt_ns, decode_ns,
+            generated_tokens, sampling_ns, context_init_ns, tokenize_ns, generation_total_ns })
     }
 }
 
 #[cfg(test)]
 #[test]
-fn benchmark_metrics_reject_missing_or_impossible_counts() {
-    assert!(BenchmarkMetrics::from_native([12, 32, 100, 200]).is_ok());
-    for raw in [[0, 32, 100, 200], [12, 0, 100, 200], [12, 33, 100, 200],
-                [1025, 1, 100, 200], [12, 1, 0, 200], [12, 1, 100, 0]] {
-        assert!(BenchmarkMetrics::from_native(raw).is_err());
+fn native_measurements_validate_counts_and_phase_times() {
+    let good = [12, 31, 100, 200, 32, 30, 40, 50, 500];
+    assert!(NativeMeasurements::from_native(good, 32).is_ok());
+    assert!(NativeMeasurements::from_native([12, 0, 100, 0, 1, 30, 40, 50, 250], 16).is_ok());
+    for (index, bad) in [(0, 0), (0, 1025), (1, 33), (4, 0), (4, 33), (8, 419), (8, 0), (2, u64::MAX)] {
+        let mut raw = good;
+        raw[index] = bad;
+        assert!(NativeMeasurements::from_native(raw, 32).is_err());
     }
+    assert!(NativeMeasurements::from_native(good, 16).is_err());
 }

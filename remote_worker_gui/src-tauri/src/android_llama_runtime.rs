@@ -30,7 +30,7 @@ unsafe extern "C" {
 type OpenModel = unsafe extern "C" fn(*const c_char) -> c_int;
 type CloseModel = unsafe extern "C" fn();
 type IsModelOpen = unsafe extern "C" fn() -> c_int;
-type GenerateGreedy = unsafe extern "C" fn(*const c_char, c_int, c_int, *mut c_char, c_int) -> c_int;
+type GenerateGreedy = unsafe extern "C" fn(*const c_char, c_int, c_int, *mut c_char, c_int, *mut u64, c_int) -> c_int;
 
 struct NativeLibrary(NonNull<c_void>);
 impl Drop for NativeLibrary {
@@ -67,7 +67,7 @@ impl EmbeddedLlamaModel {
     /// membership check.
     pub(crate) fn propose_uci(
         &self, fen: &str, legal_moves: &[String], max_tokens: u64,
-    ) -> Result<String, String> {
+    ) -> Result<(String, crate::android_model_lifecycle::NativeMeasurements), String> {
         if !self.is_open() || fen.len() > 120 || fen.split(' ').count() != 6 ||
            !fen.bytes().all(|b| b.is_ascii_alphanumeric() ||
               matches!(b, b'/' | b' ' | b'-')) ||
@@ -88,9 +88,10 @@ FEN: {fen}\nLegal UCI moves: {}\nUCI:",
         let input = CString::new(prompt)
             .map_err(|_| "Nieprawidłowy prompt")?;
         let mut output = [0u8; 128];
+        let mut raw = [0u64; 9];
         let written = unsafe {
             (self.generate)(input.as_ptr(), input.as_bytes().len() as c_int,
-                            max_tokens.min(16) as c_int, output.as_mut_ptr().cast(), output.len() as c_int)
+                            max_tokens.min(16) as c_int, output.as_mut_ptr().cast(), output.len() as c_int, raw.as_mut_ptr(), raw.len() as c_int)
         };
         if written < 0 || written as usize >= output.len() {
             return Err("Wbudowany silnik nie wygenerował ruchu".into());
@@ -101,19 +102,20 @@ FEN: {fen}\nLegal UCI moves: {}\nUCI:",
         if !legal_moves.iter().any(|mv| mv == &proposed) {
             return Err("Ruch jest poza listą legalnych ruchów Areny".into());
         }
-        Ok(proposed)
+        let metrics = crate::android_model_lifecycle::NativeMeasurements::from_native(raw, max_tokens.min(16))?;
+        Ok((proposed, metrics))
     }
 
-    pub(crate) fn benchmark(&self) -> Result<crate::android_model_lifecycle::BenchmarkMetrics, String> {
+    pub(crate) fn benchmark(&self) -> Result<crate::android_model_lifecycle::NativeMeasurements, String> {
         if !self.is_open() { return Err("Benchmark model not open".into()); }
         let measure: unsafe extern "C" fn(*mut u64, c_int) -> c_int = unsafe {
-            std::mem::transmute(self._lib.symbol(c"arena_llama_benchmark")?)
+            std::mem::transmute(self._lib.symbol(c"arena_llama_benchmark_v1")?)
         };
-        let mut raw = [0u64; 4];
+        let mut raw = [0u64; 9];
         if unsafe { measure(raw.as_mut_ptr(), raw.len() as c_int) } != 0 {
             return Err("Native benchmark failed".into());
         }
-        crate::android_model_lifecycle::BenchmarkMetrics::from_native(raw)
+        crate::android_model_lifecycle::NativeMeasurements::from_native(raw, 32)
     }
 
     #[allow(dead_code)]
@@ -269,7 +271,7 @@ pub(crate) fn load_verified_embedded_model(
         std::mem::transmute(lib.symbol(c"arena_llama_model_is_open")?)
     };
     let generate: GenerateGreedy = unsafe {
-        std::mem::transmute(lib.symbol(c"arena_llama_generate_greedy")?)
+        std::mem::transmute(lib.symbol(c"arena_llama_generate_measured_v1")?)
     };
     // Require a virgin, single-owner model before starting a new one.
     if unsafe { is_open() } != 0 {

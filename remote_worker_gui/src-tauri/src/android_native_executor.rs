@@ -375,7 +375,7 @@ mod android {
                     if inspect_stop(&mut permit)? {
                         return deliver_stop(&permit);
                     }
-                    let uci = move_result?;
+                    let (uci, _measurements) = move_result?;
                     let admission = runtime.block_on(async {
                         tokio::time::timeout_at(deadline.into(), coordinator::fetch_my_approved_gguf(
                             &base, &worker_id, &token, &assignment,
