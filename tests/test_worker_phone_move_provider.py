@@ -1,4 +1,5 @@
 """Arena owns game state while the Android model computes a legal UCI move."""
+from remote_worker_tokens import WorkerTokenStore
 import sqlite3
 import threading
 
@@ -16,8 +17,9 @@ MODEL = "a" * 64
 def prepare(tmp_path, *, clock=lambda: 1000.0):
     db = tmp_path / "remote_phone.sqlite"
     delivery = WorkerInferenceDelivery(db, clock=clock)
-    assert delivery.register_local_ready(WORKER, MODEL) == "ready"
-    return db, delivery
+    token = WorkerTokenStore(db, clock=clock).issue(WORKER)
+    assert delivery.register_local_ready(WORKER, MODEL, machine_token=token) == "ready"
+    return db, delivery, token
 
 
 def initialize_arena_checkpoint(db, *, tournament_id=1):
@@ -51,7 +53,7 @@ def next_arena_checkpoint(previous, uci, *, seconds=1.0):
 
 
 def test_arena_receives_phone_result_and_retains_board_authority(tmp_path):
-    db, delivery = prepare(tmp_path)
+    db, delivery, _ = prepare(tmp_path)
     checkpoint = initialize_arena_checkpoint(db)
     arena_board = chess.Board()
     event_calls = []
@@ -96,7 +98,7 @@ def test_arena_receives_phone_result_and_retains_board_authority(tmp_path):
 
 
 def test_job_without_ready_or_matching_model_cannot_start(tmp_path):
-    db, delivery = prepare(tmp_path)
+    db, delivery, _ = prepare(tmp_path)
     provider = ArenaPhoneMoveProvider(db, WORKER)
     with pytest.raises(PhoneMoveUnavailable):
         provider(chess.Board(), {"model_sha256": "b" * 64}, None, {})
@@ -105,7 +107,7 @@ def test_job_without_ready_or_matching_model_cannot_start(tmp_path):
 
 
 def test_early_stop_keeps_assignment_fenced(tmp_path):
-    db, delivery = prepare(tmp_path)
+    db, delivery, token = prepare(tmp_path)
     stop = threading.Event()
     stop.set()
     provider = ArenaPhoneMoveProvider(db, WORKER, clock=lambda: 1000.0)
@@ -115,13 +117,13 @@ def test_early_stop_keeps_assignment_fenced(tmp_path):
         assert conn.execute(
             "SELECT state FROM worker_job_safety WHERE worker_id=?", (WORKER,)
         ).fetchone()[0] == "running"
-    assert delivery.register_local_ready(WORKER, MODEL) == "blocked"
+    assert delivery.register_local_ready(WORKER, MODEL, machine_token=token) == "blocked"
 
 
 def test_expired_remote_move_leaves_lease_for_reconciliation(tmp_path):
     clock_state = [1000.0]
     clock = lambda: clock_state[0]
-    db, _ = prepare(tmp_path, clock=clock)
+    db, _, _ = prepare(tmp_path, clock=clock)
     provider = ArenaPhoneMoveProvider(
         db, WORKER, clock=clock,
         sleep=lambda amount: clock_state.__setitem__(0, clock_state[0] + amount),
@@ -134,7 +136,7 @@ def test_expired_remote_move_leaves_lease_for_reconciliation(tmp_path):
 
 
 def test_arena_finalization_rejects_wrong_uci(tmp_path):
-    db, delivery = prepare(tmp_path)
+    db, delivery, _ = prepare(tmp_path)
     checkpoint = initialize_arena_checkpoint(db)
     job = {
         "version": 1, "job_id": "move_1234567890", "fen": chess.STARTING_FEN,
@@ -159,7 +161,7 @@ def test_arena_finalization_rejects_wrong_uci(tmp_path):
 
 
 def test_phone_pool_selects_only_ready_matching_model(tmp_path):
-    db, delivery = prepare(tmp_path)
+    db, delivery, _ = prepare(tmp_path)
     checkpoint = initialize_arena_checkpoint(db)
     events = []
 
@@ -230,7 +232,7 @@ def test_phone_mode_skips_vps_download_but_preserves_local_mode(monkeypatch):
 def test_crash_during_checkpoint_commit_rolls_back_lease_and_chess(
     tmp_path, monkeypatch,
 ):
-    db, delivery = prepare(tmp_path)
+    db, delivery, _ = prepare(tmp_path)
     previous = initialize_arena_checkpoint(db)
     job = {
         "version": 1, "job_id": "move_crash_test_1",
@@ -279,7 +281,7 @@ def test_crash_during_checkpoint_commit_rolls_back_lease_and_chess(
 
 
 def test_mismatched_or_skipped_arena_checkpoint_never_releases_phone(tmp_path):
-    db, delivery = prepare(tmp_path)
+    db, delivery, _ = prepare(tmp_path)
     old = initialize_arena_checkpoint(db)
     job = {
         "version": 1, "job_id": "move_wrong_cp_1",

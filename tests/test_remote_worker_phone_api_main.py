@@ -187,7 +187,7 @@ def test_model_source_auth_assignment_and_rate_limit(gateway, monkeypatch):
     assert post("model-source", {**auth, "sha256": SHA})[0] == 400
     assert post("model-source", auth)[0] == 409
     delivery = WorkerInferenceDelivery(path)
-    delivery.register_local_ready(WORKER, SHA, 4)
+    delivery.register_local_ready(WORKER, SHA, 4, machine_token=token)
     job = dict(version=4, job_id="game_test_12345678", fen=chess.STARTING_FEN,
                model_sha256=SHA, legal_moves=sorted(m.uci() for m in chess.Board().legal_moves),
                variant="standard", max_tokens=32, timeout_seconds=90)

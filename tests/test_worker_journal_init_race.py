@@ -1,4 +1,5 @@
 """Races between journal initialization and coordinator assignment APIs."""
+from remote_worker_heartbeat import WorkerHeartbeatStore
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
@@ -25,7 +26,8 @@ def test_assignment_and_journal_fence_cannot_both_commit(tmp_path, assignment):
     token = WorkerTokenStore(path, clock=clock).issue(WORKER)
     registry = WorkerJobRegistry(path, clock=clock)
     inference = WorkerInferenceDelivery(path, clock=clock)
-    assert inference.register_local_ready(WORKER, MODEL) == 'ready'
+    assert inference.register_local_ready(WORKER, MODEL, machine_token=token) == 'ready'
+    WorkerHeartbeatStore(path, clock=clock).record(WORKER, token)
     job = {'version': 2, 'job_id': JOB, 'fen': chess.STARTING_FEN,
            'model_sha256': MODEL, 'max_tokens': 32, 'timeout_seconds': 30,
            'legal_moves': sorted(move.uci() for move in chess.Board().legal_moves)}
@@ -73,7 +75,7 @@ def test_journal_and_model_maintenance_are_mutually_exclusive(tmp_path):
     clock = lambda: 100
     token = WorkerTokenStore(path, clock=clock).issue(WORKER)
     delivery = WorkerInferenceDelivery(path, clock=clock)
-    assert delivery.register_local_ready(WORKER, MODEL) == 'ready'
+    assert delivery.register_local_ready(WORKER, MODEL, machine_token=token) == 'ready'
     jobs = delivery.jobs
     barrier = Barrier(2)
 

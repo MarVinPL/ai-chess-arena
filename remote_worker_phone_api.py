@@ -109,7 +109,7 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
         elif path.endswith("/ready"):
             from remote_worker_inference_delivery import WorkerInferenceDelivery
             response["state"] = WorkerInferenceDelivery(db).register_local_ready(
-                worker_id, payload["model_sha256"], payload.get("protocol_version", 2),
+                worker_id, payload["model_sha256"], payload.get("protocol_version", 2), machine_token=token,
             )
         elif path.endswith("/job-result"):
             from remote_worker_inference_delivery import WorkerInferenceDelivery
@@ -124,6 +124,8 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
             from remote_worker_board_view import worker_board_snapshot
             response.update(worker_board_snapshot(db, worker_id, live))
         handler.send_json(response)
+    except PermissionError:
+        handler.send_json({"error": "Brak autoryzacji Workera"}, 401)
     except (ValueError, TypeError, json.JSONDecodeError):
         # A stale/invalid result is a conflict; no lease or checkpoint changed.
         code = 409 if path.endswith(("/job-result", "/native-stop-report", "/model-source")) else 400

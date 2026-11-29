@@ -614,7 +614,7 @@ def test_journal_init_blocks_readiness_reservation_and_restart(endpoint):
     db, token, post = endpoint
     delivery = WorkerInferenceDelivery(db)
     model = "a"*64
-    assert delivery.register_local_ready(WORKER_ID, model) == "ready"
+    assert delivery.register_local_ready(WORKER_ID, model, machine_token=token) == "ready"
     assert delivery.find_ready_worker(model) == WORKER_ID
     assert post(request_data(token), route="journal-init-acquire")[0] == 200
 

@@ -2,13 +2,14 @@ import time
 from remote_worker_recovery_report import inspect_unresolved_jobs
 from remote_worker_job_registry import WorkerJobRegistry
 from remote_worker_tokens import WorkerTokenStore
-from test_remote_worker_job_binding import setup_game
+from test_remote_worker_job_binding import confirm_network_readiness, setup_game
 
 
 def test_report_shows_running_then_unknown_without_mutating(tmp_path):
     path, jobs, _, digest = setup_game(tmp_path)
     worker, job = 'worker_12345678', 'job_12345678'
-    WorkerTokenStore(path).issue(worker, ttl_seconds=600)
+    token = WorkerTokenStore(path).issue(worker, ttl_seconds=600)
+    confirm_network_readiness(path, worker, token, clock=jobs.clock)
     jobs.assign_bound(worker, job, tournament_id=1, pairing_id=7,
                       expected_sha256=digest, timeout_seconds=90)
     with jobs._db() as db:

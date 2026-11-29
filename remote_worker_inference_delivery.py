@@ -12,7 +12,9 @@ import time
 import chess
 from elimination_chess import board_for_variant
 
+from remote_worker_assignment import check_assignment, check_assignment_blockers, record_liveness, table_exists, resource_reserved
 from remote_worker_jobs import DurableWorkerJobs
+from remote_worker_tokens import WorkerTokenStore
 from remote_worker_protocol import validate_job, validate_result
 
 MAX_JOB_BYTES = 16_384
@@ -47,7 +49,7 @@ class WorkerInferenceDelivery:
             if 'protocol_version' not in {row[1] for row in db.execute('PRAGMA table_info(worker_inference_capabilities)')}:
                 db.execute('ALTER TABLE worker_inference_capabilities ADD COLUMN protocol_version INTEGER NOT NULL DEFAULT 2')
 
-    def register_local_ready(self, worker_id, model_sha256, protocol_version=2):
+    def register_local_ready(self, worker_id, model_sha256, protocol_version=2, *, machine_token):
         """Machine-token authenticated, fail-closed readiness from a phone.
 
         Only an idle client without existing assignments, holds or checkpoints
@@ -61,15 +63,16 @@ class WorkerInferenceDelivery:
             raise ValueError("Invalid model digest")
         if type(protocol_version) is not int or protocol_version not in (2, 3, 4):
             raise ValueError("Unsupported Worker protocol")
-        now = self.clock()
         with self.jobs._db() as db:
             db.execute("BEGIN IMMEDIATE")
-            self.jobs._reject_update_hold(db, worker_id)
-            self.jobs._reject_pending_pause(db, worker_id)
-            self.jobs._reject_pending_resume(db, worker_id)
+            now = self.clock()
+            if not table_exists(db, 'worker_tokens') or not WorkerTokenStore.authenticate_in_snapshot(
+                db, worker_id, machine_token, clock=lambda: now,
+            ):
+                raise PermissionError("Invalid worker credentials")
+            check_assignment_blockers(db, worker_id, for_readiness=True)
             if db.execute(
-                "SELECT 1 FROM worker_inference_assignments WHERE worker_id=?",
-                (worker_id,),
+                "SELECT 1 FROM worker_inference_assignments WHERE worker_id=?", (worker_id,),
             ).fetchone():
                 return "blocked"
             row = db.execute(
@@ -122,6 +125,7 @@ class WorkerInferenceDelivery:
                 model_sha256=excluded.model_sha256, checked_at=excluded.checked_at, protocol_version=excluded.protocol_version""",
                 (worker_id, model_sha256, now, protocol_version),
             )
+            record_liveness(db, worker_id, machine_token, 'ready')
         return "ready"
 
     def find_ready_worker(self, model_sha256, protocol_version=2):
@@ -136,27 +140,21 @@ class WorkerInferenceDelivery:
             raise ValueError("Invalid requested model")
         now = self.clock()
         with self.jobs._db() as db:
-            row = db.execute(
-                """SELECT c.worker_id FROM worker_inference_capabilities c
-                JOIN worker_job_safety s ON s.worker_id=c.worker_id
-                WHERE c.model_sha256=? AND c.checked_at BETWEEN ? AND ? AND c.protocol_version>=?
-                AND s.state='idle_confirmed' AND s.job_id IS NULL
-                AND NOT EXISTS (SELECT 1 FROM worker_inference_assignments a
-                                WHERE a.worker_id=c.worker_id)
-                AND NOT EXISTS (SELECT 1 FROM worker_update_holds h
-                                WHERE h.worker_id=c.worker_id)
-                AND NOT EXISTS (SELECT 1 FROM worker_model_maintenance_holds x
-                                WHERE x.worker_id=c.worker_id)
-                AND NOT EXISTS (SELECT 1 FROM worker_update_pause_requests p
-                                WHERE p.worker_id=c.worker_id)
-                AND NOT EXISTS (SELECT 1 FROM worker_update_resume r
-                                WHERE r.worker_id=c.worker_id)
-                AND NOT EXISTS (SELECT 1 FROM worker_journal_init_fences f
-                                WHERE f.worker_id=c.worker_id)
-                ORDER BY c.checked_at DESC, c.worker_id ASC LIMIT 1""",
+            db.execute("BEGIN")
+            candidates = db.execute(
+                """SELECT worker_id FROM worker_inference_capabilities
+                WHERE model_sha256=? AND checked_at BETWEEN ? AND ? AND protocol_version>=?
+                ORDER BY checked_at DESC, worker_id ASC""",
                 (model_sha256, now - 30, now, protocol_version),
-            ).fetchone()
-        return row[0] if row else None
+            )
+            job = {'model_sha256': model_sha256, 'version': protocol_version}
+            for worker_id, in candidates:
+                try:
+                    check_assignment(db, worker_id, now, phone_job=job)
+                except ValueError:
+                    continue
+                return worker_id
+        return None
 
     def assign_from_arena(self, worker_id, job):
         """Trusted Arena-only transaction; NOT exposed as a worker HTTP method.
@@ -174,34 +172,11 @@ class WorkerInferenceDelivery:
                              ensure_ascii=True, allow_nan=False)
         if len(encoded.encode("utf-8")) > MAX_JOB_BYTES:
             raise ValueError("Inference job is too large")
-        now = self.clock()
         timeout = validated["timeout_seconds"]
         with self.jobs._db() as db:
             db.execute("BEGIN IMMEDIATE")
-            self.jobs._reject_update_hold(db, worker_id)
-            self.jobs._reject_pending_pause(db, worker_id)
-            self.jobs._reject_pending_resume(db, worker_id)
-            existing = db.execute(
-                "SELECT state,job_id FROM worker_job_safety WHERE worker_id=?",
-                (worker_id,),
-            ).fetchone()
-            capability = db.execute(
-                "SELECT model_sha256,checked_at,protocol_version FROM worker_inference_capabilities WHERE worker_id=?",
-                (worker_id,),
-            ).fetchone()
-            if not existing or existing != ("idle_confirmed", None):
-                raise ValueError("Worker must first be confirmed idle")
-            if not capability or capability[0] != validated["model_sha256"] or not (
-                0 <= now - capability[1] <= 30
-            ):
-                raise ValueError("Worker did not recently confirm the requested local model")
-            if capability[2] < validated["version"]:
-                raise ValueError("Worker protocol is incompatible with job")
-            if db.execute(
-                "SELECT 1 FROM worker_inference_assignments WHERE worker_id=?",
-                (worker_id,),
-            ).fetchone():
-                raise ValueError("Previous inference assignment remains unresolved")
+            now = self.clock()
+            check_assignment(db, worker_id, now, phone_job=validated)
             db.execute(
                 "INSERT INTO worker_inference_assignments VALUES (?,?,?,?)",
                 (worker_id, validated["job_id"], encoded, now),
@@ -209,7 +184,7 @@ class WorkerInferenceDelivery:
             result = db.execute(
                 """UPDATE worker_job_safety
                 SET job_id=?,state='running',deadline=?,updated_at=?
-                WHERE worker_id=? AND job_id IS NULL AND state='idle_confirmed'""",
+                WHERE worker_id=? AND job_id IS NULL AND deadline IS NULL AND state='idle_confirmed'""",
                 (validated["job_id"], now+timeout, now, worker_id),
             )
             if result.rowcount != 1:
@@ -235,7 +210,7 @@ class WorkerInferenceDelivery:
                 "SELECT 1 FROM worker_inference_results WHERE worker_id=? AND job_id=?",
                 (worker_id, row[0] if row else ""),
             ).fetchone()
-            barriers = any(db.execute(
+            barriers = resource_reserved(db, worker_id) or any(db.execute(
                 f"SELECT 1 FROM {table} WHERE worker_id=?", (worker_id,),
             ).fetchone() for table in (
                 "worker_update_holds", "worker_update_pause_requests",
@@ -269,7 +244,7 @@ class WorkerInferenceDelivery:
         self.jobs._id(job_id)
         with self.jobs._db() as db:
             db.execute("BEGIN")
-            blocked = any(db.execute(
+            blocked = resource_reserved(db, worker_id) or any(db.execute(
                 f"SELECT 1 FROM {table} WHERE worker_id=?", (worker_id,),
             ).fetchone() for table in (
                 "worker_update_holds", "worker_update_pause_requests", "worker_update_resume", "worker_model_maintenance_holds", "worker_journal_init_fences",

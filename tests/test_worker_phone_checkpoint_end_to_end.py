@@ -3,6 +3,7 @@
 No phone runtime or network is mocked as successful: this is deliberately a
 server-side integration test, not evidence of an actual Android installation.
 """
+from remote_worker_tokens import WorkerTokenStore
 import sqlite3
 import threading
 
@@ -45,9 +46,10 @@ def initial_state(db, variant="standard"):
 
 def play_simulated_phone_move(db, before, *, inject_failure=False, monkeypatch=None):
     worker = WorkerInferenceDelivery(db, clock=lambda: 1000.0)
+    token = WorkerTokenStore(worker.path, clock=worker.clock).issue(WORKER)
     variant = before.get("variant", "standard")
     version = 3 if variant == "elimination" else 2
-    assert worker.register_local_ready(WORKER, MODEL, version) == "ready"
+    assert worker.register_local_ready(WORKER, MODEL, version, machine_token=token) == "ready"
     events = []
     stop = threading.Event()
 
