@@ -580,6 +580,11 @@ mod tests {
 }
 
 #[cfg(test)]
+pub(crate) fn test_decode_stop(raw: &str) -> StopReport {
+    StopReport::decode(raw.as_bytes()).unwrap()
+}
+
+#[cfg(test)]
 pub(crate) fn test_verified_stop(request_char: &str, nonce_char: &str) -> (String, VerifiedStopReceipt) {
     use sha2::{Digest, Sha256};
     let origin = "https://arena.example";

@@ -1491,7 +1491,7 @@ mod stop_transport_tests {
     }
 
     #[test]
-    fn retry_http_lost_response_after_commit_uses_new_nonce() {
+    fn retry_http_after_lost_commit_response_drains_only_the_persisted_report() {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
@@ -1548,24 +1548,32 @@ mod stop_transport_tests {
             }
             nonces
         });
-        tauri::async_runtime::block_on(async {
-            let r = report();
-            let client = reqwest::Client::builder().no_proxy()
-                .redirect(reqwest::redirect::Policy::none())
-                .timeout(std::time::Duration::from_secs(3)).build().unwrap();
-            let receipt = receipt_with_retry(
-                |route| {
-                    let action = if matches!(route, StopRoute::Report) { "native-stop-report" } else { "native-stop-recovery" };
-                    let endpoint = reqwest::Url::parse(&format!("http://{address}/{action}")).unwrap();
-                    let nonce = random_nonce().unwrap();
-                    let client = client.clone();
-                    let report = &r;
-                    async move { stop_request_at(endpoint, client, route, BASE, WORKER, "synthetic-token", &nonce, report).await }
-                },
-                |_| std::future::ready(()),
-            ).await.unwrap();
-            assert!(receipt.matches_report(&r));
-        });
+        let (raw, _) = crate::android_native_stop_outbox::test_verified_stop("a", "1");
+        tauri::async_runtime::block_on(
+            crate::credential_journal::tests::check_http_receipt_drain(raw, |stored| async move {
+                let report = crate::android_native_stop_outbox::test_decode_stop(&stored);
+                let client = reqwest::Client::builder().no_proxy()
+                    .redirect(reqwest::redirect::Policy::none())
+                    .timeout(std::time::Duration::from_secs(3)).build().unwrap();
+                receipt_with_retry(
+                    |route| {
+                        let action = match route {
+                            StopRoute::Recovery => "native-stop-recovery",
+                            StopRoute::Report => "native-stop-report",
+                        };
+                        let endpoint = reqwest::Url::parse(&format!("http://{address}/{action}")).unwrap();
+                        let nonce = random_nonce().unwrap();
+                        let client = client.clone();
+                        let report = &report;
+                        async move {
+                            stop_request_at(endpoint, client, route, BASE, WORKER, "synthetic-token",
+                                &nonce, report).await
+                        }
+                    },
+                    |_| std::future::ready(()),
+                ).await.unwrap()
+            }),
+        );
         assert_eq!(peer.join().unwrap().len(), 3);
     }
 
