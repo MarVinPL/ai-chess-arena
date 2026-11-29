@@ -11,7 +11,7 @@ class ExecutionProgressRenderingTests(unittest.TestCase):
         script = r"""
 const assert = require('assert'), fs = require('fs'), vm = require('vm');
 const source = fs.readFileSync('web/js/arena.js', 'utf8');
-const start = source.indexOf('function renderExecutionProgress(');
+const start = source.indexOf('const executionStageLabels=');
 const end = source.indexOf('async function refreshLive()', start);
 assert(start >= 0 && end > start);
 const selectors = ['stage','context','time','resources','download','bytes'];

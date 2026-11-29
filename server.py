@@ -2,7 +2,8 @@
 import calendar, csv, hashlib, io, json, os, re, shutil, signal, sqlite3, threading, time, urllib.request, urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
+from uuid import uuid4
 import chess, chess.pgn
 from elimination_chess import EliminationBoard
 import league
@@ -86,54 +87,145 @@ tournament_error = ''
 live_status = {'stage':'idle','message':'Oczekiwanie na turniej','model':None,'color':None,'fen':None,'legal_moves':[],'response':None,'updated_at':time.time(),'generation_started_at':None,'moves':[],'events':[]}
 live_lock = threading.RLock()
 
-def _prune_jsonl(path, retention_seconds, max_entries):
-    """Keep only recent, parseable records and atomically bound the diagnostic log."""
+def _recent_jsonl_lines(path, retention_seconds):
+    """Return recent valid (raw line, record) pairs from a bounded file tail."""
     try:
-        lines = path.read_text(encoding='utf-8').splitlines()
+        with path.open('rb') as stream:
+            size = stream.seek(0, os.SEEK_END)
+            start = max(0, size - LOG_MAX_BYTES)
+            # Read one preceding byte to identify a record cut by the limit.
+            stream.seek(max(0, start - 1))
+            chunk = stream.read(LOG_MAX_BYTES + int(start > 0))
     except FileNotFoundError:
-        return
+        return []
+    if start:
+        chunk = chunk[1:] if chunk.startswith(b'\n') else chunk.partition(b'\n')[2]
     cutoff = time.time() - retention_seconds
-    kept = []
-    for line in lines:
+    records = []
+    for line in chunk.split(b'\n'):
         try:
             record = json.loads(line)
+            if not isinstance(record, dict):
+                continue
             stamp = record.get('at')
-            created = calendar.timegm(time.strptime(stamp, '%Y-%m-%dT%H:%M:%SZ')) if stamp else 0
+            created = calendar.timegm(time.strptime(stamp, '%Y-%m-%dT%H:%M:%SZ'))
             if created >= cutoff:
-                kept.append(line)
-        except (ValueError, TypeError, json.JSONDecodeError):
+                records.append((line, record))
+        except (ValueError, TypeError, RecursionError):
             continue
-    kept = kept[-max_entries:]
-    content = '\n'.join(kept) + ('\n' if kept else '')
-    if len(content.encode('utf-8')) > LOG_MAX_BYTES:
-        kept = kept[-max_entries // 4:]
-        content = '\n'.join(kept) + ('\n' if kept else '')
+    return records
+
+
+def _write_jsonl(path, lines, max_entries):
+    # Keep the longest complete suffix that fits both limits.
+    kept = []
+    remaining = LOG_MAX_BYTES
+    for line in reversed(lines[-max_entries:]):
+        size = len(line) + 1
+        if size > remaining:
+            break
+        kept.append(line)
+        remaining -= size
     temporary = path.with_suffix(path.suffix + '.tmp')
-    temporary.write_text(content, encoding='utf-8')
-    temporary.replace(path)
+    try:
+        temporary.write_bytes(b''.join(line + b'\n' for line in reversed(kept)))
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _prune_jsonl(path, retention_seconds, max_entries):
+    """Apply maintenance retention under the same lock as event writes."""
+    with live_lock:
+        if path.exists():
+            lines = [line for line, _ in _recent_jsonl_lines(path, retention_seconds)]
+            _write_jsonl(path, lines, max_entries)
 
 
 def _append_jsonl(path, record, max_entries, retention_seconds):
-    """Append a diagnostic record and enforce age/count/size retention."""
-    LOG_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with path.open('a', encoding='utf-8') as stream:
-        stream.write(json.dumps(record, ensure_ascii=False, separators=(',', ':')) + '\n')
-    _prune_jsonl(path, retention_seconds, max_entries)
+    """Publish complete records atomically and enforce age/count/size retention."""
+    line = json.dumps(record, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+    if len(line) >= LOG_MAX_BYTES:
+        return
+    with live_lock:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        lines = [line for line, _ in _recent_jsonl_lines(path, retention_seconds)]
+        _write_jsonl(path, [*lines, line], max_entries)
 
 
 def _read_jsonl(path, limit, retention_seconds):
-    _prune_jsonl(path, retention_seconds, limit)
     try:
-        lines = path.read_text(encoding='utf-8').splitlines()[-limit:]
+        return [record for _, record in _recent_jsonl_lines(path, retention_seconds)[-limit:]]
     except OSError:
         return []
-    records = []
-    for line in lines:
-        try:
-            records.append(json.loads(line))
-        except json.JSONDecodeError:
+
+
+
+def _event_journal(raw_query):
+    if len(raw_query) > 1024:
+        raise ValueError('Zapytanie jest za długie.')
+    query = parse_qs(raw_query, keep_blank_values=True, strict_parsing=True, max_num_fields=5)
+    allowed = {'limit', 'before', 'tournament_id', 'pairing_id', 'stage'}
+    if any(key not in allowed or len(values) != 1 for key, values in query.items()):
+        raise ValueError('Nieprawidłowe filtry dziennika.')
+
+    def number(key, default=None):
+        value = query.get(key, [None])[0]
+        if value is None:
+            return default
+        if not re.fullmatch(r'[1-9][0-9]{0,17}', value):
+            raise ValueError('Nieprawidłowa liczba w filtrze.')
+        return int(value)
+
+    limit = number('limit', 25)
+    if limit > 100:
+        raise ValueError('Maksymalny rozmiar strony to 100.')
+    tournament_id, pairing_id = number('tournament_id'), number('pairing_id')
+    stage = query.get('stage', [None])[0]
+    if stage is not None and not re.fullmatch(r'[a-z][a-z_]{0,63}', stage):
+        raise ValueError('Nieprawidłowy etap.')
+    before = query.get('before', [None])[0]
+    if before is not None and not re.fullmatch(r'[a-f0-9]{32}|legacy-[a-f0-9]{64}-[0-9]{1,4}', before):
+        raise ValueError('Nieprawidłowy kursor.')
+
+    records = _recent_jsonl_lines(LIVE_EVENTS_LOG, LIVE_EVENT_RETENTION_SECONDS)[-500:]
+    entries = []
+    legacy_counts = {}
+    for line, record in reversed(records):
+        record_stage = record.get('stage')
+        if not isinstance(record_stage, str) or not re.fullmatch(r'[a-z][a-z_]{0,63}', record_stage):
             continue
-    return records
+        event_id = record.get('event_id')
+        if not isinstance(event_id, str) or not re.fullmatch(r'[a-f0-9]{32}', event_id):
+            # Count identical legacy records from the newest end. Dropping
+            # older retained entries does not renumber the survivors.
+            digest = hashlib.sha256(line).hexdigest()
+            occurrence = legacy_counts.get(digest, 0) + 1
+            legacy_counts[digest] = occurrence
+            event_id = f'legacy-{digest}-{occurrence}'
+        entry = {'id': event_id, 'at': record['at'], 'stage': record_stage}
+        for key in ('tournament_id', 'pairing_id', 'game_id'):
+            value = record.get(key)
+            entry[key] = value if type(value) is int and value > 0 else None
+        for key in ('worker_id', 'job_id'):
+            value = record.get(key)
+            entry[key] = value if isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9_.:-]{1,128}', value) else None
+        if tournament_id is not None and entry['tournament_id'] != tournament_id:
+            continue
+        if pairing_id is not None and entry['pairing_id'] != pairing_id:
+            continue
+        if stage is not None and record_stage != stage:
+            continue
+        entries.append(entry)
+    # Stable sort preserves append order among timestamps with equal precision.
+    entries.sort(key=lambda entry: entry['at'], reverse=True)
+    if before is not None:
+        offset = next((i for i, entry in enumerate(entries) if entry['id'] == before), None)
+        if offset is None:
+            return None
+        entries = entries[offset + 1:]
+    page = entries[:limit]
+    return {'events': page, 'next_before': page[-1]['id'] if len(entries) > limit else None}
 
 
 def set_live(stage, message, **fields):
@@ -189,8 +281,8 @@ def set_live(stage, message, **fields):
                        'passkey_prepare', 'pairing_select'):
             fields['game_state'] = 'none'
         live_status.update({'stage':stage,'message':message,'updated_at':now,**fields})
-        event_fields = ('white','black','model','color','response','proposed_move','last_move','pairing_id','question_no','error','result','tournament_id','game_id','move_count','elapsed_seconds','adjudication_status','adjudication_reason','failure_reason','pairing_stage')
-        event = {'at':time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now)),
+        event_fields = ('white','black','model','color','response','proposed_move','last_move','pairing_id','question_no','error','result','tournament_id','game_id','move_count','elapsed_seconds','adjudication_status','adjudication_reason','failure_reason','pairing_stage','worker_id','job_id')
+        event = {'event_id':uuid4().hex,'at':time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now)),
                  'stage':stage,'message':message,
                  **{k:v for k,v in fields.items() if k in event_fields}}
         live_status['events'] = ([event] + live_status.get('events', []))[:40]
@@ -1706,6 +1798,17 @@ class Handler(BaseHTTPRequestHandler):
             with lock: self.send_json(state())
         elif path == '/api/live':
             self.send_json(get_live())
+        elif path == '/api/tournament-events':
+            try:
+                page = _event_journal(urlsplit(raw_path).query)
+                if page is None:
+                    self.send_json({'error': 'Strona wygasła. Odczytaj dziennik od początku.'}, 409)
+                else:
+                    self.send_json(page)
+            except ValueError:
+                self.send_json({'error': 'Nieprawidłowe filtry lub kursor dziennika.'}, 400)
+            except OSError:
+                self.send_json({'error': 'Dziennik zdarzeń jest niedostępny.'}, 503)
         elif path == '/api/games':
             with sqlite3.connect(DB) as c:
                 c.row_factory = sqlite3.Row
