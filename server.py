@@ -908,8 +908,9 @@ class TournamentPreflightError(RuntimeError):
 
 def tournament_preflight(tournament_id):
     """Check metadata, license decision, and runtime; local weights are lazy-cached."""
-    entries = league.tournament_entry_status(tournament_id)
     with league.connect() as connection:
+        connection.execute('BEGIN')
+        entries = league.tournament_entry_status(tournament_id, db=connection)
         try:
             admission = {item['model_id']: item for item in
                          model_allowlist.load_allowlist(connection)['models']}
@@ -960,7 +961,7 @@ def tournament_preflight(tournament_id):
             reasons.append('nie można zweryfikować allowlisty: ' + allowlist_error)
         else:
             reasons.extend(model_allowlist.tournament_admission_blockers(
-                admission.get(entry['model_id']), model_id=entry['model_id'],
+                admission.get(entry['model_id']), model_id=entry['model_id'], version_id=entry.get('version_id'),
                 repo_id=entry.get('repo_id'), revision=entry.get('revision'),
                 license_name=entry.get('license'),
                 license_verified=entry.get('license_verified') is True,

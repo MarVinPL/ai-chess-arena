@@ -33,6 +33,42 @@ def _read_mapping(raw: str, *, context: str) -> dict:
     return data
 
 
+def declared_artifact_version(connection: sqlite3.Connection, model_id: int) -> int | None:
+    """Read the declared version, rejecting loss of an earlier exact pin."""
+    row = connection.execute('SELECT snapshot_json FROM model_admission_decisions WHERE model_id=?',
+                             (model_id,)).fetchone()
+    snapshot = _read_mapping(row[0], context=f'model {model_id}: decision') if row else {}
+    if 'artifact_pin' in snapshot:
+        pin = snapshot['artifact_pin']
+        version_id = pin.get('version_id') if isinstance(pin, dict) else None
+        if type(version_id) is not int or version_id < 1:
+            raise AllowlistError('Nieprawidłowe przypięcie wersji GGUF')
+        return version_id
+    previous = connection.execute('''SELECT 1 FROM model_admission_history
+        WHERE model_id=? AND CASE WHEN json_valid(snapshot_json)
+            THEN json_type(snapshot_json, '$.artifact_pin') END IS NOT NULL LIMIT 1''',
+        (model_id,)).fetchone()
+    if previous:
+        raise AllowlistError('Brak aktualnego dokładnego przypięcia GGUF')
+    return None
+
+
+def roster_model_version(connection, *, model_id, scope):
+    """Return the admitted version or a legacy catalogue placeholder for planning."""
+    exact = declared_artifact_version(connection, model_id)
+    if exact is not None:
+        return resolve_admitted_artifact(
+            connection, model_id=model_id, version_id=exact, scope=scope,
+        )['version_id']
+    return _legacy_catalogue_version(connection, model_id)
+
+
+def _legacy_catalogue_version(connection, model_id):
+    row = connection.execute('SELECT id FROM model_versions WHERE model_id=? ORDER BY id DESC LIMIT 1',
+                             (model_id,)).fetchone()
+    return row[0] if row else None
+
+
 def resolve_admitted_artifact(connection: sqlite3.Connection, *,
                              model_id: int, version_id: int, scope: str) -> dict:
     """Return the exact active GGUF decision from the caller's SQLite snapshot.
@@ -117,14 +153,21 @@ def load_allowlist(connection: sqlite3.Connection) -> dict:
     """
     if not isinstance(connection, sqlite3.Connection):
         raise TypeError('Wymagane połączenie SQLite do allowlisty')
+    if connection.in_transaction:
+        return _load_allowlist_snapshot(connection)
+    connection.execute('BEGIN')
+    try:
+        return _load_allowlist_snapshot(connection)
+    finally:
+        connection.rollback()
+
+
+def _load_allowlist_snapshot(connection):
     cursor = connection.execute('''SELECT d.model_id,d.status AS decision_status,
            d.repo_id,d.revision,d.snapshot_json,
-           m.name,m.active,m.format,v.id AS version_id,v.license,v.license_verified,
-           v.filename,v.sha256,v.size_bytes,v.source,v.metadata_json
+           m.name,m.active,m.format
         FROM model_admission_decisions d
         LEFT JOIN league_models m ON m.id=d.model_id
-        LEFT JOIN model_versions v ON v.id=(
-            SELECT MAX(v2.id) FROM model_versions v2 WHERE v2.model_id=d.model_id)
         ORDER BY d.model_id''')
     columns = [x[0] for x in cursor.description]
     entries = []
@@ -133,6 +176,23 @@ def load_allowlist(connection: sqlite3.Connection) -> dict:
         mid = row['model_id']
         decision_repo, revision = row['repo_id'], row['revision']
         snap = _read_mapping(row['snapshot_json'], context=f'model {mid}: decision')
+        exact = None
+        version_id = None
+        reasons = []
+        try:
+            exact = declared_artifact_version(connection, mid)
+            if exact is not None:
+                version_id = exact
+                if row['decision_status'] == 'admitted':
+                    resolve_admitted_artifact(connection, model_id=mid, version_id=exact, scope=row['format'])
+            else:
+                version_id = _legacy_catalogue_version(connection, mid)
+        except AllowlistError as exc:
+            reasons.append(str(exc))
+        version = connection.execute('''SELECT v.id AS version_id,v.license,v.license_verified,
+                v.filename,v.sha256,v.size_bytes,v.source,v.metadata_json
+            FROM (SELECT 1) LEFT JOIN model_versions v ON v.model_id=? AND v.id=?''', (mid, version_id))
+        row.update(zip((col[0] for col in version.description), version.fetchone()))
         meta = _read_mapping(row['metadata_json'], context=f'model {mid}: version')
         restrictions = snap.get('restrictions', [])
         if not isinstance(restrictions, list):
@@ -141,7 +201,6 @@ def load_allowlist(connection: sqlite3.Connection) -> dict:
         if not isinstance(obligations, list):
             obligations = []
         scope = snap.get('admission_scope', [])
-        reasons = []
         if row['decision_status'] != 'admitted':
             reasons.append('decyzja dopuszczenia została cofnięta')
         if snap.get('status') not in ('eligible', 'restricted') or not isinstance(scope, list) or not scope:
@@ -162,7 +221,9 @@ def load_allowlist(connection: sqlite3.Connection) -> dict:
             reasons.append('licencja wersji nie zgadza się z decyzją')
         if not isinstance(row['sha256'], str) or not _SHA256.fullmatch(row['sha256'].lower()):
             reasons.append('brak poprawnego SHA-256 artefaktu')
-        if not isinstance(row['size_bytes'], int) or row['size_bytes'] <= 0 or not isinstance(row['filename'], str) or not row['filename'].lower().endswith('.gguf'):
+        if (not isinstance(row['size_bytes'], int) or row['size_bytes'] <= 0 or
+                (exact is None and (not isinstance(row['filename'], str) or
+                                   not row['filename'].lower().endswith('.gguf')))):
             reasons.append('niekompletny opis pliku GGUF')
         src = row['source'] or ''
         parsed = urlsplit(src)
@@ -177,7 +238,7 @@ def load_allowlist(connection: sqlite3.Connection) -> dict:
         if not row['format'] in scope:
             reasons.append('format modelu nie jest objęty decyzją')
         status = snap.get('status') if not reasons else 'blocked'
-        can_restore = (row['decision_status'] == 'revoked' and
+        can_restore = (exact is None and row['decision_status'] == 'revoked' and
                        reasons == ['decyzja dopuszczenia została cofnięta'])
         entries.append({
             'model_id': mid, 'repo_id': decision_repo, 'revision': revision,
@@ -196,6 +257,7 @@ def load_allowlist(connection: sqlite3.Connection) -> dict:
             'decision_status': row['decision_status'],
             'can_restore': can_restore,
             'version_id': row['version_id'],
+            'exact_artifact_pin': exact is not None,
         })
     return {'schema_version': 1, 'source': 'sqlite', 'models': entries}
 
@@ -203,7 +265,7 @@ def load_allowlist(connection: sqlite3.Connection) -> dict:
 def tournament_admission_blockers(entry: dict | None, *, model_id: int,
                                   repo_id: str | None, revision: str | None,
                                   license_name: str | None, license_verified: bool,
-                                  tournament_format: str) -> list[str]:
+                                  tournament_format: str, version_id: int | None = None) -> list[str]:
     """Only an exact, active SQLite admission can qualify this model version."""
     if is_excluded_model_identity(source=f'https://huggingface.co/{repo_id}' if isinstance(repo_id, str) else '', metadata={'repo_id': repo_id}):
         return ['repozytorium modelu jest wyłączone z AI Chess Arena']
@@ -212,6 +274,8 @@ def tournament_admission_blockers(entry: dict | None, *, model_id: int,
     reasons = []
     if entry.get('model_id') != model_id:
         reasons.append('niezgodny identyfikator dopuszczenia w bazie')
+    if entry.get('exact_artifact_pin') and version_id != entry['version_id']:
+        reasons.append('wersja turnieju różni się od dokładnego przypięcia GGUF')
     if entry.get('decision_status') != 'admitted' or entry.get('status') not in {'eligible', 'restricted'}:
         reasons.append('model nie ma aktywnej, zgodnej decyzji dopuszczenia w bazie')
     if entry.get('block_reason'):
