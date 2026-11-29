@@ -27,6 +27,10 @@ fn state(dir: &Path) -> Result<State, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
         _ => return Err(ERROR.into()),
     }
+    committed_state(dir)
+}
+
+fn committed_state(dir: &Path) -> Result<State, String> {
     let path = dir.join("state.v1");
     let m = match fs::symlink_metadata(&path) {
         Ok(m) => m,
@@ -462,6 +466,141 @@ fn stop_locked(gate: &Mutex<bool>, operation: impl FnOnce() -> Result<(), StopWr
     result
 }
 
+const RELEASE_INTENT: &str = "update-release.intent";
+const RELEASE_STAGE: &str = "update-release.stage";
+const RELEASE_LEN: usize = 2 + 64 * 3;
+
+#[derive(Clone, Copy)]
+pub(crate) enum InstallOutcome {
+    Installed,
+    Cancelled,
+}
+
+impl InstallOutcome {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Installed => "installed_confirmed",
+            Self::Cancelled => "installation_cancelled",
+        }
+    }
+}
+
+fn release_digest(value: &str) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(value.as_bytes()))
+}
+
+fn release_binding(pair: &str, hold: &str, install: &str, outcome: InstallOutcome) -> String {
+    let kind = match outcome {
+        InstallOutcome::Installed => "01",
+        InstallOutcome::Cancelled => "02",
+    };
+    format!("{kind}{}{}{}", release_digest(pair), release_digest(hold), release_digest(install))
+}
+
+fn release_stage_exists(root: &Path) -> Result<bool, String> {
+    match fs::symlink_metadata(root.join(RELEASE_STAGE)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Ok(meta) if meta.is_file() && meta.permissions().mode() & 0o077 == 0
+            && meta.len() <= RELEASE_LEN as u64 => Ok(true),
+        _ => Err(ERROR.into()),
+    }
+}
+
+fn release_in_progress(root: &Path) -> Result<bool, String> {
+    Ok(release_stage_exists(root)? || read_hex_record(&root.join(RELEASE_INTENT), RELEASE_LEN)?.is_some())
+}
+
+fn discard_release_stage(
+    root: &Path, hold_dir: &Path, install_dir: &Path, hold: &impl Store, install: &impl Store,
+) -> Result<(), String> {
+    if read_hex_record(&root.join(RELEASE_INTENT), RELEASE_LEN)?.is_some()
+        || checked_read(hold_dir, hold)?.is_none() || checked_read(install_dir, install)?.is_none()
+    {
+        return Err(ERROR.into());
+    }
+    // No deletion is allowed before the intent rename and directory fsync.
+    // A partial staging write can be discarded and the server proof requested again.
+    fs::remove_file(root.join(RELEASE_STAGE)).map_err(|_| ERROR)?;
+    sync_dir(root)
+}
+
+fn release_slot_snapshot(dir: &Path, store: &impl Store, digest: &str) -> Result<Option<String>, String> {
+    let dir_meta = fs::symlink_metadata(dir).map_err(|_| ERROR)?;
+    if !dir_meta.is_dir() || dir_meta.permissions().mode() & 0o077 != 0 {
+        return Err(ERROR.into());
+    }
+    let raw = store.read()?;
+    match (committed_state(dir)?, raw.as_deref()) {
+        (State::Present, Some(value)) if release_digest(value) == digest => (),
+        (State::Present | State::Empty, None) => (),
+        _ => return Err(ERROR.into()),
+    }
+    let stage = dir.join("state.stage");
+    match fs::symlink_metadata(&stage) {
+        Ok(meta) if raw.is_none() && meta.is_file() && meta.len() <= 1
+            && meta.permissions().mode() & 0o077 == 0 => {
+            let value = fs::read(&stage).map_err(|_| ERROR)?;
+            if !value.is_empty() && value != b"E" { return Err(ERROR.into()); }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+        _ => return Err(ERROR.into()),
+    }
+    Ok(raw)
+}
+
+fn release_slot(dir: &Path, store: &impl Store, digest: &str) -> Result<(), String> {
+    if let Some(raw) = release_slot_snapshot(dir, store, digest)? {
+        store.delete(&raw)?;
+    }
+    if store.read()?.is_some() { return Err(ERROR.into()); }
+    let stage = dir.join("state.stage");
+    if stage.exists() {
+        // Only a staged Empty transition for this exact deletion is allowed.
+        fs::remove_file(&stage).map_err(|_| ERROR)?;
+        sync_dir(dir)?;
+    }
+    match state(dir)? {
+        State::Present => set_state(dir, State::Empty)?,
+        State::Empty => (),
+        _ => return Err(ERROR.into()),
+    }
+    sync_dir(dir)?;
+    if checked_read(dir, store)?.is_some() { return Err(ERROR.into()); }
+    Ok(())
+}
+
+fn finish_release_intent(
+    root: &Path, pair: &str, hold_dir: &Path, install_dir: &Path,
+    hold: &impl Store, install: &impl Store,
+) -> Result<Option<InstallOutcome>, String> {
+    let Some(binding) = read_hex_record(&root.join(RELEASE_INTENT), RELEASE_LEN)? else {
+        if release_stage_exists(root)? {
+            discard_release_stage(root, hold_dir, install_dir, hold, install)?;
+        }
+        return Ok(None);
+    };
+    if release_stage_exists(root)? || binding[2..66] != release_digest(pair) {
+        return Err(ERROR.into());
+    }
+    let outcome = match &binding[..2] {
+        "01" => InstallOutcome::Installed,
+        "02" => InstallOutcome::Cancelled,
+        _ => return Err(ERROR.into()),
+    };
+    // Fence both records before modifying either. A newer record is never
+    // affected by a historical intent, even if only one record still exists.
+    release_slot_snapshot(hold_dir, hold, &binding[66..130])?;
+    release_slot_snapshot(install_dir, install, &binding[130..])?;
+    sync_dir(root)?;
+    release_slot(hold_dir, hold, &binding[66..130])?;
+    release_slot(install_dir, install, &binding[130..])?;
+    fs::remove_file(root.join(RELEASE_INTENT)).map_err(|_| ERROR)?;
+    sync_dir(root)?;
+    Ok(Some(outcome))
+}
+
+#[cfg(test)]
 fn checked_delete(dir: &Path, store: &impl Store, raw: &str) -> Result<(), String> {
     if checked_read(dir, store)?.as_deref() != Some(raw) {
         return Err(ERROR.into());
@@ -804,13 +943,75 @@ mod android {
         Ok(root)
     }
 
+    fn require_unreleased_pair() -> Result<std::path::PathBuf, String> {
+        let root = require_pair()?;
+        if release_in_progress(&root)? { return Err(ERROR.into()); }
+        Ok(root)
+    }
+
+    pub(crate) fn recover_install_release() -> Result<Option<InstallOutcome>, String> {
+        let _credential_guard = crate::credential_change_gate()?;
+        let mut guard = GATE.lock().map_err(|_| ERROR)?;
+        if *guard { return Err(ERROR.into()); }
+        let root = crate::android_worker_token_store::journal_root()?;
+        if !release_in_progress(&root)? { return Ok(None); }
+        let pair = available_pair(&root)?;
+        let hold_dir = dir(&root, Slot::PendingHold)?;
+        let install_dir = dir(&root, Slot::PendingInstall)?;
+        let result = finish_release_intent(
+            &root, &pair, &hold_dir, &install_dir,
+            &Native(Slot::PendingHold), &Native(Slot::PendingInstall),
+        );
+        if result.is_err() { *guard = true; }
+        result
+    }
+
+    pub(crate) fn record_install_release(
+        receipt: &crate::android_update_coordinator::VerifiedUpdateRelease,
+        install: &crate::android_update_install_journal::PendingInstall,
+        outcome: InstallOutcome,
+    ) -> Result<(), String> {
+        let _credential_guard = crate::credential_change_gate()?;
+        let mut guard = GATE.lock().map_err(|_| ERROR)?;
+        if *guard { return Err(ERROR.into()); }
+        let root = require_unreleased_pair()?;
+        let pair = available_pair(&root)?;
+        let hold_raw = serde_json::to_string(receipt.hold()).map_err(|_| ERROR)?;
+        let install_raw = serde_json::to_string(install).map_err(|_| ERROR)?;
+        let hold_dir = dir(&root, Slot::PendingHold)?;
+        let install_dir = dir(&root, Slot::PendingInstall)?;
+        let hold_store = Native(Slot::PendingHold);
+        let install_store = Native(Slot::PendingInstall);
+        if checked_read(&hold_dir, &hold_store)?.as_deref() != Some(hold_raw.as_str())
+            || checked_read(&install_dir, &install_store)?.as_deref() != Some(install_raw.as_str())
+        {
+            return Err(ERROR.into());
+        }
+        let result = (|| {
+            let binding = release_binding(&pair, &hold_raw, &install_raw, outcome);
+            let stage = root.join(RELEASE_STAGE);
+            write_pair_record(&stage, &binding)?;
+            sync_dir(&root)?;
+            fs::rename(stage, root.join(RELEASE_INTENT)).map_err(|_| ERROR)?;
+            sync_dir(&root)?;
+            if read_hex_record(&root.join(RELEASE_INTENT), RELEASE_LEN)?.as_deref() != Some(binding.as_str()) {
+                return Err(ERROR.into());
+            }
+            finish_release_intent(&root, &pair, &hold_dir, &install_dir, &hold_store, &install_store)?
+                .ok_or_else(|| ERROR.to_owned())?;
+            Ok(())
+        })();
+        if result.is_err() { *guard = true; }
+        result
+    }
+
     pub(crate) fn read(slot: Slot) -> Result<Option<String>, String> {
         if matches!(slot, Slot::NativeStop) { return Err(ERROR.into()); }
         let guard = GATE.lock().map_err(|_| ERROR)?;
         if *guard {
             return Err(ERROR.into());
         }
-        checked_read(&dir(&require_pair()?, slot)?, &Native(slot))
+        checked_read(&dir(&require_unreleased_pair()?, slot)?, &Native(slot))
     }
     pub(crate) fn insert(slot: Slot, raw: &str) -> Result<(), String> {
         if matches!(slot, Slot::NativeStop) { return Err(ERROR.into()); }
@@ -818,7 +1019,7 @@ mod android {
         if *guard {
             return Err(ERROR.into());
         }
-        let path = dir(&require_pair()?, slot)?;
+        let path = dir(&require_unreleased_pair()?, slot)?;
         // A failed final directory sync can leave a visible but not durable marker.
         // Fence the process on any failed mutation until restart/reconciliation.
         let result = checked_insert(&path, &Native(slot), raw);
@@ -827,26 +1028,12 @@ mod android {
         }
         result
     }
-    pub(crate) fn delete_expected(slot: Slot, raw: &str) -> Result<(), String> {
-        if matches!(slot, Slot::NativeStop) { return Err(ERROR.into()); }
-        let mut guard = GATE.lock().map_err(|_| ERROR)?;
-        if *guard {
-            return Err(ERROR.into());
-        }
-        let path = dir(&require_pair()?, slot)?;
-        // A failed final directory sync can leave a visible but not durable marker.
-        // Fence the process on any failed mutation until restart/reconciliation.
-        let result = checked_delete(&path, &Native(slot), raw);
-        if result.is_err() {
-            *guard = true;
-        }
-        result
-    }
+
 }
 #[cfg(target_os = "android")]
 pub(crate) use android::{
-    check_registration_storage, completion, delete_expected, finish_reconciliation,
-    native_stop_read, native_stop_insert, native_stop_delete,
+    check_registration_storage, completion, finish_reconciliation,
+    native_stop_read, native_stop_insert, native_stop_delete, record_install_release, recover_install_release,
     initialize_authorized_pair, insert, needs_initialization, prepare_reconciliation, read, JournalBaseline,
 };
 
@@ -901,6 +1088,58 @@ pub(crate) mod tests {
             }
         }
     }
+    #[test]
+    fn update_release_recovers_after_each_partial_delete() {
+        for boundary in ["before_delete", "hold_deleted", "install_deleted", "empty_stage", "both_empty"] {
+            let root = Temp::new();
+            let hold_dir = Temp::new();
+            let install_dir = Temp::new();
+            let hold = Fake::default();
+            let install = Fake::default();
+            checked_insert(&hold_dir.0, &hold, "hold-record").unwrap();
+            checked_insert(&install_dir.0, &install, "install-record").unwrap();
+            let binding = release_binding("pair", "hold-record", "install-record", InstallOutcome::Cancelled);
+            write_pair_record(&root.0.join(RELEASE_INTENT), &binding).unwrap();
+            if matches!(boundary, "hold_deleted" | "install_deleted" | "empty_stage" | "both_empty") {
+                hold.delete("hold-record").unwrap();
+            }
+            if matches!(boundary, "install_deleted" | "both_empty") {
+                install.delete("install-record").unwrap();
+            }
+            if boundary == "empty_stage" {
+                write_pair_record(&hold_dir.0.join("state.stage"), "").unwrap();
+            }
+            if boundary == "both_empty" {
+                set_state(&hold_dir.0, State::Empty).unwrap();
+                set_state(&install_dir.0, State::Empty).unwrap();
+            }
+            let result = finish_release_intent(&root.0, "pair", &hold_dir.0, &install_dir.0, &hold, &install).unwrap();
+            assert_eq!(result.map(InstallOutcome::label), Some("installation_cancelled"), "{boundary}");
+            assert_eq!(checked_read(&hold_dir.0, &hold).unwrap(), None);
+            assert_eq!(checked_read(&install_dir.0, &install).unwrap(), None);
+            assert!(!release_in_progress(&root.0).unwrap());
+        }
+    }
+
+    #[test]
+    fn update_release_refuses_a_newer_record_and_unpublished_proof() {
+        let root = Temp::new();
+        let hold_dir = Temp::new();
+        let install_dir = Temp::new();
+        let hold = Fake::default();
+        let install = Fake::default();
+        checked_insert(&hold_dir.0, &hold, "hold-record").unwrap();
+        checked_insert(&install_dir.0, &install, "new-install-record").unwrap();
+        let binding = release_binding("pair", "hold-record", "old-install-record", InstallOutcome::Installed);
+        write_pair_record(&root.0.join(RELEASE_STAGE), &binding[..10]).unwrap();
+        assert!(finish_release_intent(&root.0, "pair", &hold_dir.0, &install_dir.0, &hold, &install).unwrap().is_none());
+        assert!(!release_in_progress(&root.0).unwrap());
+        write_pair_record(&root.0.join(RELEASE_INTENT), &binding).unwrap();
+        assert!(finish_release_intent(&root.0, "pair", &hold_dir.0, &install_dir.0, &hold, &install).is_err());
+        assert_eq!(checked_read(&hold_dir.0, &hold).unwrap().as_deref(), Some("hold-record"));
+        assert_eq!(checked_read(&install_dir.0, &install).unwrap().as_deref(), Some("new-install-record"));
+    }
+
     #[test]
     fn receipt_delete_retry_and_new_report_protection() {
         use crate::android_native_stop_outbox::test_verified_stop;

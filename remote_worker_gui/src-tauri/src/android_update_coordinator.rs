@@ -635,13 +635,30 @@ pub(crate) async fn inspect_pending_update(machine_token: &str) -> Result<&'stat
     }
 }
 
+#[cfg(target_os = "android")]
+pub(crate) struct VerifiedUpdateRelease(crate::android_update_recovery::PendingHold);
+
+#[cfg(target_os = "android")]
+impl VerifiedUpdateRelease {
+    pub(crate) fn hold(&self) -> &crate::android_update_recovery::PendingHold { &self.0 }
+}
+
+#[cfg(any(target_os = "android", test))]
+fn release_matches_hold(response: &Value, hold_token: &str) -> bool {
+    let digest = format!("{:x}", Sha256::digest(hold_token.as_bytes()));
+    response.get("hold_sha256").and_then(Value::as_str) == Some(digest.as_str())
+        && response.get("released_at_unix_ms").and_then(Value::as_u64)
+            .is_some_and(|time| time > 0)
+}
+
 /// Explicit hold release after a cancelled/completed update transaction.
 /// Release does not mark the Worker idle; coordinator sets state=unknown.
 /// If release fails, durable coordinator hold stays in force (fail closed).
 #[allow(dead_code)]
+#[cfg(target_os = "android")]
 pub(crate) async fn release_update(
     base: &str, worker_id: &str, machine_token: &str,
-) -> Result<(), String> {
+) -> Result<VerifiedUpdateRelease, String> {
     if !valid_worker_id(worker_id) || machine_token.is_empty() {
         return Err("Nieprawidłowe dane zwolnienia rezerwacji".into());
     }
@@ -663,8 +680,8 @@ pub(crate) async fn release_update(
     }
     let body: Value = crate::bounded_json_response(response, 4096).await.map_err(|_|
         "Nieprawidłowa odpowiedź o zwolnieniu rezerwacji")?;
-    if verify_release_reply(&body, worker_id, &nonce) {
-        crate::android_update_recovery::clear_pending(&pending)
+    if verify_release_reply(&body, worker_id, &nonce) && release_matches_hold(&body, &pending.hold_token) {
+        Ok(VerifiedUpdateRelease(pending))
     } else {
         Err("Koordynator nie potwierdził zwolnienia rezerwacji".into())
     }
@@ -1195,6 +1212,16 @@ mod tests {
         assert!(verify_reservation_reply(&response, "worker_12345678", NONCE, 1_300_001).is_err());
         assert!(verify_reservation_reply(&response, "worker_12345678", NONCE, 1_297_000).is_err());
     }
+    #[test]
+    fn release_requires_the_exact_hold_and_committed_timestamp() {
+        let hold = "a".repeat(64);
+        let digest = format!("{:x}", Sha256::digest(hold.as_bytes()));
+        assert!(!release_matches_hold(&serde_json::json!({}), &hold));
+        let receipt = serde_json::json!({"hold_sha256":digest,"released_at_unix_ms":10});
+        assert!(release_matches_hold(&receipt, &hold));
+        assert!(!release_matches_hold(&receipt, &"b".repeat(64)));
+    }
+
     #[test]
     fn release_is_never_conflated_with_idle_or_install_permission() {
         let response = json!({

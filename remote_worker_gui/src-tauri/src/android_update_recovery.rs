@@ -96,27 +96,6 @@ pub(crate) fn save_pending(record: &PendingHold) -> Result<(), String> {
     Ok(())
 }
 
-/// Call only after authenticated coordinator release AND installer outcome
-/// reconciliation. Failure retains a recoverable journal; no silent fallback.
-#[allow(dead_code)]
-pub(crate) fn clear_pending(expected: &PendingHold) -> Result<(), String> {
-    let _credential_guard = crate::credential_change_gate()?;
-    if load_pending()?.as_ref() != Some(expected) {
-        return Err("Nie można potwierdzić właściwej rezerwacji".into());
-    }
-    #[cfg(target_os = "android")]
-    {
-        let raw = serde_json::to_string(expected).map_err(|_| "Błąd dziennika")?;
-        crate::credential_journal::delete_expected(crate::credential_vault::Slot::PendingHold, &raw)
-    }
-    #[cfg(not(target_os = "android"))]
-    {
-        entry()?
-            .delete_credential()
-            .map_err(|_| "Nie udało się usunąć zakończonej rezerwacji".into())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

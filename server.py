@@ -2263,15 +2263,20 @@ class Handler(BaseHTTPRequestHandler):
                     })
                 else:
                     hold_token = payload.get('hold_token')
-                    registry.release_update_hold(worker_id, hold_token)
+                    hold_sha256, released_at = registry.release_update_hold(
+                        worker_id, hold_token, machine_token=token,
+                    )
                     self.send_json({
                         'state': 'unknown', 'released': True,
                         'authenticated': True, 'source': 'coordinator',
                         'worker_id': worker_id, 'nonce': nonce,
                         'install_allowed': False,
+                        'hold_sha256': hold_sha256, 'released_at_unix_ms': released_at,
                     })
             except WorkerRequestError as exc:
                 self._reject_worker_request(exc)
+            except PermissionError:
+                self.send_json({'error': 'Brak autoryzacji'}, 401)
             except (ValueError, UnicodeError, json.JSONDecodeError):
                 self.send_json({'error': 'Nieprawidłowy stan rezerwacji lub żądanie'}, 409)
             except Exception:

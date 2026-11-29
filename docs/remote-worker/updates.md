@@ -698,3 +698,21 @@ prerequisite checker. On the current VPS, Node/npm/Rust are available, while
 JDK, Android SDK and NDK are not yet detected. No APK was built or signed.
 The planned Tauri Android port must replace desktop-only credential storage
 with Android Keystore integration before distributing any worker credentials.
+
+### Retrying update release and finishing local journal cleanup
+
+The authenticated release transaction stores the SHA-256 of the hold token
+and its original release time alongside the hold deletion. A retry for that
+Worker and hold returns the same receipt with the current request nonce. It
+does not release a newer hold or recreate idle recovery. Revoked or expired
+credentials cannot retrieve the receipt. The response never includes the
+reservation secret.
+
+After confirming the PackageInstaller outcome and authenticating the release
+response, the Android client commits an intent with the hashes of the journal
+pair marker, PendingHold and PendingInstall, plus the confirmed outcome. The
+intent lives in the existing private no-backup journal directory. Each
+cleanup compares the exact remaining record before deleting it. A restart
+can finish an interrupted deletion from the durable intent. An unpublished
+stage can only be discarded while both original journal slots are still
+readable and present. Missing records without that intent do not prove release.

@@ -265,7 +265,8 @@ def test_coordinator_reservation_transport_is_native_and_not_exposed_to_webview(
     assert '"hold_token": pending.hold_token' in coordinator
     assert 'save_pending(&pending)?' in coordinator
     assert 'load_pending()?' in coordinator
-    assert 'clear_pending(&pending)' in coordinator
+    assert 'release_matches_hold(&body, &pending.hold_token)' in coordinator
+    assert 'record_install_release(&receipt, &journal, outcome)' in lib
     assert 'pub(crate) async fn reserve_update(' in coordinator
     assert 'pub(crate) async fn release_update(' in coordinator
     assert 'fn authenticated_update_transport_rejects_untrusted_destinations()' in coordinator
@@ -290,9 +291,9 @@ def test_update_hold_is_journaled_to_native_store_before_http_reserve():
     assert 'credential_journal::insert(crate::credential_vault::Slot::PendingHold, &serialized)' in recovery
     assert "load_pending()?.is_some()" in recovery
     assert "load_pending()?.as_ref() != Some(record)" in recovery
-    assert "load_pending()?.as_ref() != Some(expected)" in recovery
-    assert "entry()?.delete_credential()" in "".join(recovery.split())
-    assert "credential_journal::delete_expected" in recovery
+    journal = (ROOT / "remote_worker_gui/src-tauri/src/credential_journal.rs").read_text()
+    assert "checked_read(&hold_dir, &hold_store)?.as_deref() != Some(hold_raw.as_str())" in journal
+    assert "credential_journal::delete_expected" not in recovery
     before = coordinator.index('save_pending(&pending)?')
     network = coordinator.index('let response = update_http_client()?.post(endpoint)', before)
     assert before < network
