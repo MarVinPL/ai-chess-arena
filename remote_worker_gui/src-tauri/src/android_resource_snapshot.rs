@@ -1,0 +1,363 @@
+//! Dynamic, local-only observations. No background worker or network transport.
+
+use serde::Serialize;
+
+#[derive(Clone, Serialize)]
+pub(crate) struct ResourceSnapshot {
+    schema_version: u32,
+    sample_id: String,
+    observed_at_ms: u64,
+    sample_window_ms: Option<u64>,
+    system_ram_available_bytes: Option<u64>,
+    process_pss_bytes: Option<u64>,
+    system_cpu_busy_percent: Option<f64>,
+    process_cpu_percent_of_one_core: Option<f64>,
+    app_storage_available_bytes: Option<u64>,
+    swap_total_bytes: Option<u64>,
+    swap_free_bytes: Option<u64>,
+    battery_percent: Option<u8>,
+    charging: Option<bool>,
+    thermal_status: Option<u8>,
+}
+
+#[cfg(any(target_os = "android", test))]
+fn system_busy(previous: [u64; 8], current: [u64; 8]) -> Option<f64> {
+    let mut all: u64 = 0;
+    let mut idle: u64 = 0;
+    for (index, (start, end)) in previous.into_iter().zip(current).enumerate() {
+        let delta = end.checked_sub(start)?;
+        all = all.checked_add(delta)?;
+        if index == 3 || index == 4 {
+            idle = idle.checked_add(delta)?;
+        }
+    }
+    (all > 0).then(|| 100.0 * (all - idle) as f64 / all as f64)
+}
+
+#[cfg(any(target_os = "android", test))]
+fn swap_bytes(contents: &str, key: &str) -> Option<u64> {
+    let value = contents.lines().find_map(|line| line.strip_prefix(key))?;
+    let mut fields = value.split_whitespace();
+    let kib = fields.next()?.parse::<u64>().ok()?;
+    if fields.next()? == "kB" && fields.next().is_none() {
+        kib.checked_mul(1024)
+    } else {
+        None
+    }
+}
+
+#[cfg(any(target_os = "android", test))]
+fn interval_ms(active: bool) -> u64 {
+    if active {
+        15_000
+    } else {
+        60_000
+    }
+}
+
+#[cfg(any(target_os = "android", test))]
+fn sample_is_fresh(active: bool, now_ms: u64, previous_ms: u64) -> bool {
+    now_ms
+        .checked_sub(previous_ms)
+        .is_some_and(|age| age < interval_ms(active))
+}
+
+#[cfg(target_os = "android")]
+mod platform {
+    use super::*;
+    use crate::android_hardware_profile::platform::{
+        memory_bytes, optional, system_service, with_android_context,
+    };
+    use jni::{objects::JValue, JNIEnv};
+    use std::{
+        fs::File,
+        io::{BufRead, BufReader, Read},
+        sync::Mutex,
+        time::{Instant, SystemTime, UNIX_EPOCH},
+    };
+
+    struct TimedSample {
+        started: Instant,
+        previous_ticks: Option<[u64; 8]>,
+        process_cpu_ms: Option<u64>,
+        value: ResourceSnapshot,
+    }
+
+    struct State {
+        opted_in: bool,
+        last: Option<TimedSample>,
+    }
+
+    static STATE: Mutex<State> = Mutex::new(State {
+        opted_in: false,
+        last: None,
+    });
+
+    pub(super) fn set_enabled(enabled: bool) -> Result<(), String> {
+        let mut state = STATE.lock().map_err(|_| "Stan pomiarów niedostępny.")?;
+        state.opted_in = enabled;
+        if !enabled {
+            state.last = None;
+        }
+        Ok(())
+    }
+
+    fn read_system_ticks() -> Option<[u64; 8]> {
+        let mut reader = BufReader::new(File::open("/proc/stat").ok()?.take(2048));
+        let mut line = String::new();
+        reader.read_line(&mut line).ok()?;
+        let mut fields = line.split_whitespace();
+        if fields.next()? != "cpu" {
+            return None;
+        }
+        let mut ticks = [0; 8];
+        for tick in &mut ticks {
+            *tick = fields.next()?.parse().ok()?;
+        }
+        Some(ticks)
+    }
+
+    fn process_pss(env: &mut JNIEnv<'_>) -> Option<u64> {
+        optional(env, |env| {
+            let info = env.new_object("android/os/Debug$MemoryInfo", "()V", &[])?;
+            env.call_static_method(
+                "android/os/Debug",
+                "getMemoryInfo",
+                "(Landroid/os/Debug$MemoryInfo;)V",
+                &[JValue::Object(&info)],
+            )?;
+            let kib = env.call_method(&info, "getTotalPss", "()I", &[])?.i()?;
+            Ok(u64::try_from(kib)
+                .ok()
+                .and_then(|value| value.checked_mul(1024)))
+        })
+        .flatten()
+    }
+
+    fn in_foreground(env: &mut JNIEnv<'_>) -> Option<bool> {
+        optional(env, |env| {
+            let process = env.new_object(
+                "android/app/ActivityManager$RunningAppProcessInfo",
+                "()V",
+                &[],
+            )?;
+            env.call_static_method(
+                "android/app/ActivityManager",
+                "getMyMemoryState",
+                "(Landroid/app/ActivityManager$RunningAppProcessInfo;)V",
+                &[JValue::Object(&process)],
+            )?;
+            Ok(env.get_field(&process, "importance", "I")?.i()? == 100)
+        })
+    }
+
+    pub(super) fn sample(
+        foreground: bool,
+        active: bool,
+    ) -> Result<Option<ResourceSnapshot>, String> {
+        let mut state = STATE.lock().map_err(|_| "Stan pomiarów niedostępny.")?;
+        if !state.opted_in || !foreground {
+            state.last = None;
+            return Ok(None);
+        }
+        let tick = Instant::now();
+        let observed_at_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .ok()
+            .and_then(|elapsed| u64::try_from(elapsed.as_millis()).ok())
+            .ok_or("Czas pomiaru niedostępny.")?;
+        let cached = state
+            .last
+            .as_ref()
+            .is_some_and(|last| sample_is_fresh(active, observed_at_ms, last.value.observed_at_ms));
+        let sample_id = if cached {
+            String::new()
+        } else {
+            let mut entropy = [0u8; 16];
+            getrandom::getrandom(&mut entropy).map_err(|_| "Identyfikator pomiaru niedostępny.")?;
+            entropy
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        };
+
+        with_android_context(|env, context| {
+            if in_foreground(env) != Some(true) {
+                state.last = None;
+                return Ok(None);
+            }
+            if cached {
+                return Ok(state.last.as_ref().map(|last| last.value.clone()));
+            }
+            // A long pause, backward wall-clock jump or suspend discards the
+            // previous CPU baseline instead of claiming fresh instantaneous CPU.
+            if state.last.as_ref().is_some_and(|last| {
+                let wall = observed_at_ms.checked_sub(last.value.observed_at_ms);
+                let monotonic = tick.duration_since(last.started).as_millis();
+                wall.is_none_or(|age| age > 120_000 || u128::from(age) > monotonic + 5_000)
+            }) {
+                state.last = None;
+            }
+
+            let ticks = read_system_ticks();
+            let process_ms = optional(env, |env| {
+                env.call_static_method("android/os/Process", "getElapsedCpuTime", "()J", &[])?
+                    .j()
+            })
+            .and_then(|value| u64::try_from(value).ok());
+            let window_ms = state
+                .last
+                .as_ref()
+                .and_then(|last| u64::try_from(tick.duration_since(last.started).as_millis()).ok());
+            let system_cpu_busy_percent = state
+                .last
+                .as_ref()
+                .and_then(|last| system_busy(last.previous_ticks?, ticks?));
+            let process_cpu_percent_of_one_core = state.last.as_ref().and_then(|last| {
+                let elapsed = window_ms.filter(|value| *value > 0)?;
+                let delta = process_ms?.checked_sub(last.process_cpu_ms?)?;
+                Some(100.0 * delta as f64 / elapsed as f64)
+            });
+            let app_storage_available_bytes = optional(env, |env| {
+                let directory = env
+                    .call_method(context, "getFilesDir", "()Ljava/io/File;", &[])?
+                    .l()?;
+                if directory.is_null() {
+                    return Ok(None);
+                }
+                let path = env
+                    .call_method(&directory, "getAbsolutePath", "()Ljava/lang/String;", &[])?
+                    .l()?;
+                let stat = env.new_object(
+                    "android/os/StatFs",
+                    "(Ljava/lang/String;)V",
+                    &[JValue::Object(&path)],
+                )?;
+                let bytes = env
+                    .call_method(&stat, "getAvailableBytes", "()J", &[])?
+                    .j()?;
+                Ok(u64::try_from(bytes).ok())
+            })
+            .flatten();
+            let mut meminfo = String::new();
+            if let Ok(file) = File::open("/proc/meminfo") {
+                if file.take(8192).read_to_string(&mut meminfo).is_err() {
+                    meminfo.clear();
+                }
+            }
+            let battery_percent = optional(env, |env| {
+                let service = system_service(env, context, "batterymanager")?;
+                if service.is_null() {
+                    return Ok(None);
+                }
+                let percent = env
+                    .call_method(service, "getIntProperty", "(I)I", &[JValue::Int(4)])?
+                    .i()?;
+                Ok(u8::try_from(percent)
+                    .ok()
+                    .filter(|candidate| *candidate <= 100))
+            })
+            .flatten();
+            let charging = optional(env, |env| {
+                let service = system_service(env, context, "batterymanager")?;
+                if service.is_null() {
+                    return Ok(None);
+                }
+                env.call_method(service, "isCharging", "()Z", &[])?
+                    .z()
+                    .map(Some)
+            })
+            .flatten();
+            let thermal_status = optional(env, |env| {
+                let service = system_service(env, context, "power")?;
+                if service.is_null() {
+                    return Ok(None);
+                }
+                let code = env
+                    .call_method(service, "getCurrentThermalStatus", "()I", &[])?
+                    .i()?;
+                Ok(u8::try_from(code).ok().filter(|candidate| *candidate <= 6))
+            })
+            .flatten();
+            let value = ResourceSnapshot {
+                schema_version: 1,
+                sample_id,
+                observed_at_ms,
+                sample_window_ms: window_ms,
+                system_ram_available_bytes: memory_bytes(env, context, "availMem"),
+                process_pss_bytes: process_pss(env),
+                system_cpu_busy_percent,
+                process_cpu_percent_of_one_core,
+                app_storage_available_bytes,
+                swap_total_bytes: swap_bytes(&meminfo, "SwapTotal:"),
+                swap_free_bytes: swap_bytes(&meminfo, "SwapFree:"),
+                battery_percent,
+                charging,
+                thermal_status,
+            };
+            state.last = Some(TimedSample {
+                started: tick,
+                previous_ticks: ticks,
+                process_cpu_ms: process_ms,
+                value: value.clone(),
+            });
+            Ok(Some(value))
+        })
+    }
+}
+
+pub(crate) fn set_enabled(enabled: bool) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    return platform::set_enabled(enabled);
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = enabled;
+        Err("Pomiary są dostępne tylko na Androidzie.".into())
+    }
+}
+
+pub(crate) fn sample(foreground: bool, active: bool) -> Result<Option<ResourceSnapshot>, String> {
+    #[cfg(target_os = "android")]
+    return platform::sample(foreground, active);
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (foreground, active);
+        Err("Pomiary są dostępne tylko na Androidzie.".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counter_reset_and_idle_are_not_confused() {
+        assert_eq!(system_busy([0; 8], [0; 8]), None);
+        assert_eq!(system_busy([10; 8], [1; 8]), None);
+        assert_eq!(system_busy([0; 8], [0, 0, 0, 1, 1, 0, 0, 0]), Some(0.0));
+        assert_eq!(system_busy([0; 8], [1, 0, 0, 1, 0, 0, 0, 0]), Some(50.0));
+    }
+
+    #[test]
+    fn cadence_differs_between_active_and_idle_and_rejects_future_samples() {
+        assert!(sample_is_fresh(true, 14_999, 0));
+        assert!(!sample_is_fresh(true, 15_000, 0));
+        assert!(sample_is_fresh(false, 59_999, 0));
+        assert!(!sample_is_fresh(false, 60_000, 0));
+        assert!(!sample_is_fresh(false, 100, 101));
+    }
+
+    #[test]
+    fn swap_parsing_preserves_valid_zero_and_rejects_unknown_units() {
+        assert_eq!(
+            swap_bytes("SwapTotal: 1024 kB\nSwapFree: 0 kB\n", "SwapFree:"),
+            Some(0)
+        );
+        assert_eq!(
+            swap_bytes("SwapTotal: 1024 kB\n", "SwapTotal:"),
+            Some(1048576)
+        );
+        assert_eq!(swap_bytes("SwapTotal: 1024 MiB\n", "SwapTotal:"), None);
+        assert_eq!(swap_bytes("", "SwapTotal:"), None);
+    }
+}

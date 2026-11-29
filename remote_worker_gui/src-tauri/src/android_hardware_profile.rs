@@ -43,7 +43,7 @@ fn reported_string(value: String) -> Option<String> {
 }
 
 #[cfg(target_os = "android")]
-mod platform {
+pub(crate) mod platform {
     use super::*;
     use jni::{
         errors::Result as JniResult,
@@ -54,7 +54,7 @@ mod platform {
     const BUILD: &str = "android/os/Build";
     const VERSION: &str = "android/os/Build$VERSION";
 
-    fn optional<T>(
+    pub(crate) fn optional<T>(
         env: &mut JNIEnv<'_>,
         read: impl FnOnce(&mut JNIEnv<'_>) -> JniResult<T>,
     ) -> Option<T> {
@@ -141,17 +141,28 @@ mod platform {
         .flatten()
     }
 
-    fn total_memory(env: &mut JNIEnv<'_>, context: &JObject<'_>) -> Option<u64> {
+    pub(crate) fn system_service<'local>(
+        env: &mut JNIEnv<'local>,
+        context: &JObject<'_>,
+        name: &str,
+    ) -> JniResult<JObject<'local>> {
+        let name = env.new_string(name)?;
+        env.call_method(
+            context,
+            "getSystemService",
+            "(Ljava/lang/String;)Ljava/lang/Object;",
+            &[JValue::Object(name.as_ref())],
+        )?
+        .l()
+    }
+
+    pub(crate) fn memory_bytes(
+        env: &mut JNIEnv<'_>,
+        context: &JObject<'_>,
+        field: &str,
+    ) -> Option<u64> {
         optional(env, |env| {
-            let service_name = env.new_string("activity")?;
-            let manager = env
-                .call_method(
-                    context,
-                    "getSystemService",
-                    "(Ljava/lang/String;)Ljava/lang/Object;",
-                    &[JValue::Object(service_name.as_ref())],
-                )?
-                .l()?;
+            let manager = system_service(env, context, "activity")?;
             if manager.is_null() {
                 return Ok(None);
             }
@@ -162,8 +173,8 @@ mod platform {
                 "(Landroid/app/ActivityManager$MemoryInfo;)V",
                 &[JValue::Object(&info)],
             )?;
-            let bytes = env.get_field(&info, "totalMem", "J")?.j()?;
-            Ok(u64::try_from(bytes).ok().filter(|bytes| *bytes > 0))
+            let bytes = env.get_field(&info, field, "J")?.j()?;
+            Ok(u64::try_from(bytes).ok())
         })
         .flatten()
     }
@@ -181,15 +192,22 @@ mod platform {
         .collect()
     }
 
-    pub(super) fn inspect() -> Result<HardwareProfile, String> {
+    pub(crate) fn with_android_context<T>(
+        operation: impl FnOnce(&mut JNIEnv<'_>, &JObject<'_>) -> JniResult<T>,
+    ) -> Result<T, String> {
         let context = ndk_context::android_context();
         let vm = unsafe { JavaVM::from_raw(context.vm().cast()) }
-            .map_err(|_| "Nie można odczytać profilu Androida.")?;
+            .map_err(|_| "Nie można odczytać danych Androida.")?;
         let mut env = vm
             .attach_current_thread()
-            .map_err(|_| "Nie można odczytać profilu Androida.")?;
+            .map_err(|_| "Nie można odczytać danych Androida.")?;
         let context = unsafe { JObject::from_raw(context.context().cast()) };
-        env.with_local_frame(80, |env| -> JniResult<HardwareProfile> {
+        env.with_local_frame(80, |env| operation(env, &context))
+            .map_err(|_| "Nie można odczytać danych Androida.".into())
+    }
+
+    pub(super) fn inspect() -> Result<HardwareProfile, String> {
+        with_android_context(|env, context| {
             let android_api = optional(env, |env| {
                 env.get_static_field(VERSION, "SDK_INT", "I")?.i()
             })
@@ -204,7 +222,7 @@ mod platform {
                 (None, None)
             };
             let vulkan_advertised = if android_api.is_some_and(|api| api >= 24) {
-                vulkan_advertised(env, &context)
+                vulkan_advertised(env, context)
             } else {
                 None
             };
@@ -228,12 +246,12 @@ mod platform {
                     cpu_features: Some(cpu_features()),
                     #[cfg(not(target_arch = "aarch64"))]
                     cpu_features: None,
-                    kernel_memory_total_bytes: total_memory(env, &context),
+                    kernel_memory_total_bytes: memory_bytes(env, context, "totalMem")
+                        .filter(|bytes| *bytes > 0),
                     gpu_model: None,
                 },
             })
         })
-        .map_err(|_| "Nie można odczytać profilu Androida.".into())
     }
 }
 
