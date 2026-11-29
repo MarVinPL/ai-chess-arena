@@ -16,6 +16,8 @@ class DatabaseAllowlistTests(unittest.TestCase):
                 source TEXT,metadata_json TEXT);
             CREATE TABLE model_admission_decisions(model_id INTEGER PRIMARY KEY,status TEXT,
                 repo_id TEXT,revision TEXT,snapshot_json TEXT);
+            CREATE TABLE model_admission_history(id INTEGER PRIMARY KEY,model_id INTEGER,event TEXT,
+                repo_id TEXT,revision TEXT,snapshot_json TEXT);
         ''')
         self.revision = 'a' * 40
         self.repo = 'org/testmodel'

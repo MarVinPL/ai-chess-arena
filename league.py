@@ -2,6 +2,7 @@ import hashlib,json,re,shutil,sqlite3,time,math
 from model_exclusions import is_excluded_model_identity
 from contextlib import nullcontext
 from pathlib import Path
+import model_allowlist
 import tournament_checkpoint
 ROOT=Path(__file__).resolve().parent
 DB=ROOT/'arena.sqlite3'
@@ -267,19 +268,31 @@ def register_model(name,filename=None,source='',license='',metadata=None,format=
   c.execute('''INSERT OR IGNORE INTO model_versions(model_id,version_key,filename,sha256,size_bytes,source,license,metadata_json,status,license_verified,created_at,draft_filename,draft_sha256,draft_size_bytes,draft_download_url,draft_source_path) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',(m['id'],version_key,filename,digest,size,source,license,json.dumps(metadata,ensure_ascii=False),status,int(bool(license_verified and source and license)),now,draft_filename if draft else None,draft.get('sha256') if draft else None,draft.get('size_bytes') if draft else None,draft.get('download_url') if draft else None,draft.get('source_path') if draft else None))
   vs=c.execute('SELECT * FROM model_versions WHERE model_id=? ORDER BY id DESC',(m['id'],)).fetchall()
   return {'id':m['id'],'name':name,'format':format,'versions':[dict(v) for v in vs]}
+def _roster_candidates(c, models):
+ candidates=[]
+ for model in models:
+  candidate=dict(model)
+  try:
+   version_id=model_allowlist.roster_model_version(c, model_id=model['id'], scope=model['format'])
+  except model_allowlist.AllowlistError as exc:
+   version_id=None
+   candidate['block_reason']=str(exc)
+  version=c.execute('SELECT source,metadata_json FROM model_versions WHERE id=?',(version_id,)).fetchone()
+  candidate.update(version_id=version_id, source=version['source'] if version else '',
+                   metadata_json=version['metadata_json'] if version else '{}')
+  candidates.append(candidate)
+ return candidates
+
+
 def create_round_robin(name,format='PURE_AI',qualification_percent=80):
  if isinstance(qualification_percent,bool) or not isinstance(qualification_percent,int) or not 75<=qualification_percent<=90:
   raise ValueError('Procent awansu do draftu musi wynosić od 75 do 90')
  with connect() as c:
   # Every active registry row is an entrant. A missing version or manifest is
   # represented explicitly and blocks execution later; it never hides a player.
-  candidates=c.execute('''SELECT m.id,m.name,
-      v.id AS version_id,v.sha256 AS model_sha256,
-      COALESCE(v.draft_sha256,'') AS draft_sha256,v.metadata_json,v.source
-      FROM league_models m
-      LEFT JOIN model_versions v ON v.id=(
-       SELECT MAX(v2.id) FROM model_versions v2 WHERE v2.model_id=m.id)
-      WHERE m.active=1 AND m.format=? ORDER BY m.id''',(format,)).fetchall()
+  c.execute('BEGIN IMMEDIATE')
+  candidates=_roster_candidates(c,c.execute('''SELECT id,name,format,active
+      FROM league_models WHERE active=1 AND format=? ORDER BY id''',(format,)))
   if len(candidates)<2:
    raise ValueError('Potrzeba co najmniej dwóch aktywnych wpisów rejestru')
   ms=[dict(row) for row in candidates]
@@ -314,15 +327,14 @@ def add_prestart_tournament_entries(tournament_id, model_ids):
   if tournament['status']!='planned' or tournament['initial_entrant_count'] is not None:
    raise ValueError('Nowych zawodników bez limitu można dodawać wyłącznie przed pierwszym uruchomieniem turnieju')
   placeholders=','.join('?' for _ in model_ids)
-  sql=("SELECT m.id,m.name,m.format,m.active,v.id AS version_id,v.source,v.metadata_json "
-       "FROM league_models m LEFT JOIN model_versions v ON v.id=(SELECT MAX(v2.id) FROM model_versions v2 WHERE v2.model_id=m.id) "
-       f"WHERE m.id IN ({placeholders}) ORDER BY m.id")
-  candidates=c.execute(sql,model_ids).fetchall()
+  sql=f"SELECT id,name,format,active FROM league_models WHERE id IN ({placeholders}) ORDER BY id"
+  candidates=_roster_candidates(c,c.execute(sql,model_ids))
   if len(candidates)!=len(model_ids): raise ValueError('Nie znaleziono wszystkich wskazanych zawodników')
   current=[int(r[0]) for r in c.execute('SELECT model_id FROM tournament_entries WHERE tournament_id=?',(tournament_id,)).fetchall()]
   for item in candidates:
    if item['format']!=tournament['format'] or item['active']!=1: raise ValueError(f'{item["name"]} jest nieaktywny lub ma inny format')
    if item['id'] in current: raise ValueError(f'{item["name"]} już uczestniczy w turnieju')
+   if item.get('block_reason'): raise ValueError(item['block_reason'])
    if not item['version_id']: raise ValueError(f'{item["name"]} nie ma zarejestrowanej wersji modelu')
    if is_excluded_model_identity(name=item['name'],source=item['source'],metadata=item['metadata_json']): raise ValueError(f'{item["name"]} jest wykluczony z AI Chess Arena')
   added=[]
@@ -368,10 +380,8 @@ def create_late_admission_batch(parent_tournament_id, model_ids):
   slots=int(parent['late_admission_limit'])-int(parent['late_admission_used'])
   if slots<=0: raise ValueError('Wykorzystano cały limit nowych zawodników')
   placeholders=','.join('?' for _ in model_ids)
-  sql=("SELECT m.id,m.name,m.format,m.active,v.id AS version_id,v.source,v.metadata_json "
-       "FROM league_models m LEFT JOIN model_versions v ON v.id=(SELECT MAX(v2.id) FROM model_versions v2 WHERE v2.model_id=m.id) "
-       f"WHERE m.id IN ({placeholders}) ORDER BY m.id")
-  candidates=c.execute(sql,model_ids).fetchall()
+  sql=f"SELECT id,name,format,active FROM league_models WHERE id IN ({placeholders}) ORDER BY id"
+  candidates=_roster_candidates(c,c.execute(sql,model_ids))
   if len(candidates)!=len(model_ids): raise ValueError('Nie znaleziono wszystkich wskazanych kandydatów')
   existing={int(r[0]) for r in c.execute('SELECT model_id FROM tournament_entries WHERE tournament_id=?',(parent_tournament_id,)).fetchall()}
   attempted={int(r[0]) for r in c.execute('SELECT model_id FROM tournament_admission_results WHERE parent_tournament_id=?',(parent_tournament_id,)).fetchall()}
@@ -379,6 +389,7 @@ def create_late_admission_batch(parent_tournament_id, model_ids):
    if item['format']!=parent['format'] or item['active']!=1: raise ValueError(f'Kandydat {item["name"]} jest nieaktywny lub ma inny format')
    if item['id'] in existing: raise ValueError(f'{item["name"]} już uczestniczy w turnieju')
    if item['id'] in attempted: raise ValueError(f'{item["name"]} był już oceniany w eliminacjach tego turnieju')
+   if item.get('block_reason'): raise ValueError(item['block_reason'])
    if not item['version_id']: raise ValueError(f'{item["name"]} nie ma zarejestrowanej wersji modelu')
    if is_excluded_model_identity(name=item['name'],source=item['source'],metadata=item['metadata_json']): raise ValueError(f'{item["name"]} jest wykluczony z AI Chess Arena')
   now=time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime())
@@ -421,6 +432,9 @@ def finalize_late_admission_batch(qualification_tournament_id):
    ranking.append({'model_id':model_id,'name':row['name'],'rank':rank,'points':int(row['points']),'wins':int(row['wins']),'draws':int(row['draws']),'outcome':outcome})
    if model_id in selected:
     version=c.execute('SELECT version_id FROM tournament_entries WHERE tournament_id=? AND model_id=?',(qualification_tournament_id,model_id)).fetchone()
+    if model_allowlist.declared_artifact_version(c, model_id) is not None:
+     model_allowlist.resolve_admitted_artifact(
+      c,model_id=model_id,version_id=version['version_id'],scope=batch['format'])
     c.execute('INSERT INTO tournament_entries(tournament_id,model_id,version_id) VALUES(?,?,?)',(batch['parent_tournament_id'],model_id,version['version_id']))
     for opponent_id in current_ids+admitted_so_far:
      c.execute("INSERT INTO tournament_pairings(tournament_id,white_model_id,black_model_id,leg,stage) VALUES(?,?,?,1,'league')",(batch['parent_tournament_id'],model_id,opponent_id))
@@ -728,11 +742,12 @@ def tournament_view(tournament_id,live=None):
     WHERE r.parent_tournament_id=? ORDER BY r.batch_id,r.rank''',(tournament_id,)).fetchall()]
   existing_ids={int(r[0]) for r in c.execute('SELECT model_id FROM tournament_entries WHERE tournament_id=?',(tournament_id,)).fetchall()}
   attempted_ids={int(r[0]) for r in c.execute('SELECT model_id FROM tournament_admission_results WHERE parent_tournament_id=?',(tournament_id,)).fetchall()}
-  candidate_rows=c.execute('''SELECT m.id,m.name,m.format,m.active,v.id AS version_id,v.source,v.metadata_json
-    FROM league_models m LEFT JOIN model_versions v ON v.id=(SELECT MAX(v2.id) FROM model_versions v2 WHERE v2.model_id=m.id)
-    WHERE m.format=(SELECT format FROM tournaments WHERE id=?) AND m.active=1 ORDER BY m.name COLLATE NOCASE''',(tournament_id,)).fetchall()
-  admission_candidates=[{'model_id':int(r['id']),'name':r['name']} for r in candidate_rows
-    if int(r['id']) not in existing_ids and int(r['id']) not in attempted_ids and r['version_id']
+  candidate_rows=_roster_candidates(c,c.execute('''SELECT id,name,format,active FROM league_models
+    WHERE format=? AND active=1 ORDER BY name COLLATE NOCASE''',(tournament['format'],)))
+  admission_candidates=[{'model_id':int(r['id']),'name':r['name'],
+                         **({'block_reason':r['block_reason']} if r.get('block_reason') else {})}
+    for r in candidate_rows if int(r['id']) not in existing_ids and int(r['id']) not in attempted_ids
+    and (r['version_id'] or r.get('block_reason'))
     and not is_excluded_model_identity(name=r['name'],source=r['source'],metadata=r['metadata_json'])]
   champion_row=c.execute('''SELECT p.winner_model_id,m.name FROM tournament_pairings p
     JOIN league_models m ON m.id=p.winner_model_id
