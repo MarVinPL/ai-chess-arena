@@ -748,6 +748,7 @@ def _ensure_version_file(version_id, on_status=None):
 
 def _ensure_version_assets(version_id, on_status=None):
     """Fetch missing target/draft files only when a game actually needs them."""
+    asset_approval = model_store.read_version_assets_admission(version_id)
     target_path = _ensure_version_file(version_id, on_status=on_status)
     version = _version_record(version_id)
     draft_path = None
@@ -783,6 +784,8 @@ def _ensure_version_assets(version_id, on_status=None):
             raise RuntimeError('Plik draft nie zgadza się z manifestem SHA-256/rozmiaru')
         draft_path = str(expected)
         _asset_progress(on_status, version, 'draft', 'model_asset_ready')
+    if model_store.read_version_assets_admission(version_id) != asset_approval:
+        raise ValueError('Decyzja lub manifest zmieniły się podczas przygotowania zestawu GGUF')
     return {'path': target_path, 'draft_path': draft_path}
 
 

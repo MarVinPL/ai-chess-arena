@@ -180,24 +180,51 @@ def download_version(version_id: int, url: str, filename: str, expected_sha256: 
                                         expected_size, license_verified, on_progress=on_progress)
 
 
+def _draft_approval(connection, row, url, filename, digest, size):
+    from urllib.parse import quote
+    if row is None:
+        raise ValueError('Nieznana wersja modelu')
+    approval = _pinned_approval(connection, row)
+    path = row['draft_source_path']
+    if (not isinstance(path, str) or not path.lower().endswith('.gguf')
+            or any(part in ('', '.', '..') for part in path.split('/'))
+            or chr(92) in path or any(ord(char) < 32 or ord(char) == 127 for char in path)):
+        raise ValueError('Nieprawidłowa ścieżka źródłowa draft')
+    canonical = f"https://huggingface.co/{approval['repo_id']}/resolve/{approval['revision']}/{quote(path, safe='/')}"
+    if ((row['draft_filename'], row['draft_sha256'], row['draft_size_bytes'], row['draft_download_url'])
+            != (filename, digest, size, url) or url != canonical):
+        raise ValueError('Manifest draft nie zgadza się z przypiętą konfiguracją zawodnika')
+    return approval, path, filename, digest, size, url
+
+
+def read_version_assets_admission(version_id):
+    """Snapshot target authority and companion manifest in one SQLite read."""
+    with league.connect() as c:
+        c.execute('BEGIN')
+        row = _download_version_record(c, version_id)
+        if row is None:
+            raise ValueError('Nieznana wersja modelu')
+        approval = _pinned_approval(c, row)
+        draft = None
+        if row['draft_filename']:
+            draft = _draft_approval(c, row, row['draft_download_url'], row['draft_filename'],
+                                    row['draft_sha256'], row['draft_size_bytes'])
+        return approval, draft
+
+
 def download_draft_version(version_id: int, url: str, filename: str, expected_sha256: str,
                            expected_size: int, license_verified: bool = False, *, on_progress=None) -> dict:
-    """Download and pin the companion draft GGUF under the same model version."""
+    """Download a companion only while its exact target approval remains current."""
     filename = _safe_filename(filename)
     if not license_verified or not url.startswith('https://'):
         raise ValueError('Pobieranie draft wymaga zatwierdzonej licencji i HTTPS')
-    if not re.fullmatch(r'[0-9a-fA-F]{64}', expected_sha256 or '') or not isinstance(expected_size, int) or expected_size <= 0:
+    if not re.fullmatch(r'[0-9a-f]{64}', expected_sha256 or '') or type(expected_size) is not int or expected_size < 4:
         raise ValueError('Niekompletny manifest SHA-256/rozmiaru pliku draft')
-    with MODEL_LIFECYCLE_LOCK, league.connect() as c:
-        row = c.execute('SELECT * FROM model_versions WHERE id=?', (version_id,)).fetchone()
-        if row is None or row['license_verified'] != 1:
-            raise ValueError('Wersja modelu nie ma jawnie zatwierdzonej licencji')
-        if is_excluded_model_identity(source=row['source'], metadata=row['metadata_json']):
-            raise ValueError('Pobieranie draft zablokowane: model jest wyłączony z AI Chess Arena (Issue #71)')
-        if (row['draft_filename'], row['draft_sha256'], row['draft_size_bytes'], row['draft_download_url']) != (filename, expected_sha256, expected_size, url):
-            raise ValueError('Manifest draft nie zgadza się z przypiętą konfiguracją zawodnika')
-        if row['source'].startswith('https://huggingface.co/') and not url.startswith(row['source'].rstrip('/') + '/resolve/'):
-            raise ValueError('URL draft nie należy do repozytorium modelu')
+    with MODEL_LIFECYCLE_LOCK:
+        with league.connect() as c:
+            c.execute('BEGIN')
+            approval = _draft_approval(c, _download_version_record(c, version_id),
+                                       url, filename, expected_sha256, expected_size)
         MANAGED_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
         target = MANAGED_DIR / filename
         part = MANAGED_DIR / (filename + '.part')
@@ -209,8 +236,11 @@ def download_draft_version(version_id: int, url: str, filename: str, expected_sh
         report = _progress_reporter(on_progress, expected_size)
         report(0, force=True)
         req = urllib.request.Request(url, headers={'User-Agent': 'LocalAIChessArena/0.1'})
+        published = False
+        owned_part = False
         try:
             with urllib.request.urlopen(req, timeout=30) as response, part.open('xb') as out:
+                owned_part = True
                 if not response.geturl().startswith('https://'):
                     raise ValueError('Przekierowanie draft poza HTTPS zablokowane')
                 while True:
@@ -222,17 +252,33 @@ def download_draft_version(version_id: int, url: str, filename: str, expected_sh
                     report(received)
                 out.flush(); os.fsync(out.fileno())
             actual = digest.hexdigest()
-            if received != expected_size or actual.lower() != expected_sha256.lower():
+            if received != expected_size or actual != expected_sha256:
                 raise ValueError('Rozmiar lub SHA-256 pliku draft nie zgadza się z manifestem')
             report(received, force=True)
-            os.chmod(part, 0o600); os.replace(part, target)
-            c.execute("UPDATE model_versions SET draft_filename=?,draft_sha256=?,draft_size_bytes=?,draft_status='downloaded',draft_managed_copy=1 WHERE id=?",
-                      (filename, actual, received, version_id))
+            os.chmod(part, 0o600)
+            with league.connect() as c:
+                c.execute('BEGIN IMMEDIATE')
+                if _draft_approval(c, _download_version_record(c, version_id),
+                                   url, filename, actual, received) != approval:
+                    raise ValueError('Decyzja lub manifest draft zmieniły się podczas pobierania')
+                os.link(part, target)
+                published = True
+                c.execute("UPDATE model_versions SET draft_status='downloaded',draft_managed_copy=1 WHERE id=?",
+                          (version_id,))
+            published = False
+            part.unlink()
             return {'version_id': version_id, 'filename': filename, 'sha256': actual,
                     'size_bytes': received, 'managed_copy': True, 'path': str(target)}
         except Exception:
-            try: part.unlink()
-            except FileNotFoundError: pass
+            if published:
+                try:
+                    if os.path.samestat(part.stat(), target.lstat()):
+                        target.unlink()
+                except FileNotFoundError:
+                    pass
+            if owned_part:
+                try: part.unlink()
+                except FileNotFoundError: pass
             raise
 
 

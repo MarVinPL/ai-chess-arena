@@ -212,4 +212,50 @@ class ModelStoreTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'dokładnego przypięcia'):
             model_store.read_version_admission(1)
 
+    def _draft_fixture(self):
+        self._pinned_download()
+        payload = b'GGUF companion test'
+        digest = hashlib.sha256(payload).hexdigest()
+        url = 'https://huggingface.co/owner/model/resolve/' + 'a'*40 + '/draft.gguf'
+        with league.connect() as c:
+            c.execute("""UPDATE model_versions SET draft_filename='draft.gguf',draft_source_path='draft.gguf',
+                draft_sha256=?,draft_size_bytes=?,draft_download_url=? WHERE id=1""",
+                (digest,len(payload),url))
+        class Response(io.BytesIO):
+            def geturl(self):
+                return url
+        return payload,digest,url,Response
+
+    def test_draft_revocation_during_transfer_rolls_back(self):
+        payload,digest,url,Response = self._draft_fixture()
+        def revoke(received,total):
+            if received:
+                with league.connect() as c:
+                    c.execute("UPDATE model_admission_decisions SET status='revoked' WHERE model_id=1")
+        with patch.object(model_store.urllib.request,'urlopen',return_value=Response(payload)):
+            with self.assertRaises(ValueError):
+                model_store.download_draft_version(1,url,'draft.gguf',digest,len(payload),True,on_progress=revoke)
+        self.assertFalse((model_store.MANAGED_DIR/'draft.gguf').exists())
+        self.assertFalse((model_store.MANAGED_DIR/'draft.gguf.part').exists())
+        with league.connect() as c:
+            self.assertEqual(c.execute('SELECT draft_managed_copy FROM model_versions WHERE id=1').fetchone()[0],0)
+
+    def test_draft_legacy_denies_before_network(self):
+        payload,digest,url,_ = self._draft_fixture()
+        with league.connect() as c:
+            for table in ('model_admission_decisions','model_admission_history'):
+                c.execute(f"UPDATE {table} SET snapshot_json=json_remove(snapshot_json,'$.artifact_pin')")
+        with patch.object(model_store.urllib.request,'urlopen') as request:
+            with self.assertRaises(ValueError):
+                model_store.download_draft_version(1,url,'draft.gguf',digest,len(payload),True)
+            request.assert_not_called()
+
+    def test_draft_publish_keeps_manifest_and_exclusive_file(self):
+        payload,digest,url,Response = self._draft_fixture()
+        with patch.object(model_store.urllib.request,'urlopen',return_value=Response(payload)):
+            model_store.download_draft_version(1,url,'draft.gguf',digest,len(payload),True)
+        self.assertEqual((model_store.MANAGED_DIR/'draft.gguf').read_bytes(),payload)
+        with league.connect() as c:
+            self.assertEqual(tuple(c.execute('SELECT draft_sha256,draft_size_bytes,draft_managed_copy FROM model_versions WHERE id=1').fetchone()),(digest,len(payload),1))
+
 if __name__=='__main__': unittest.main(verbosity=2)
