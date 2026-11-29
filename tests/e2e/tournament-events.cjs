@@ -11,6 +11,7 @@ const assets = new Map([
 async function verifyJournal(browser, width, height) {
   const page = await browser.newPage({ viewport: { width, height } });
   const requests = [];
+  let marked = false;
   try {
     await page.route('**/*', route => {
       const url = new URL(route.request().url());
@@ -18,6 +19,18 @@ async function verifyJournal(browser, width, height) {
       if (url.pathname === '/') return route.fulfill({ path: path.join(root, 'index.html') });
       const asset = url.pathname.replace(/^\/assets\//, '');
       if (assets.has(asset)) return route.fulfill({ path: path.join(root, 'web', assets.get(asset), asset) });
+      if (url.pathname === '/api/tournament-notifications/read') {
+        assert.deepEqual(route.request().postDataJSON(), { id: 'notify-event' });
+        marked = true;
+        return route.fulfill({ json: { ok: true } });
+      }
+      if (url.pathname === '/api/tournament-notifications') {
+        return route.fulfill({ json: {
+          unread_groups: marked ? 0 : 1, more: false,
+          notifications: [{ id: 'notify-event', title: 'Błąd wykonania turnieju', severity: 'error',
+            view: 'tournaments', tournament_id: 7, pairing_id: 9, count: 2, unread: marked ? 0 : 2 }],
+        } });
+      }
       if (url.pathname === '/api/tournament-events') {
         requests.push(url.search);
         const before = url.searchParams.has('before');
@@ -52,6 +65,19 @@ async function verifyJournal(browser, width, height) {
     const bounds = await list.boundingBox();
     assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width + 1);
     assert.ok(await list.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+    const notification = page.locator('#tournament-notifications');
+    await notification.locator('summary').click();
+    const mark = notification.getByRole('button', { name: 'Oznacz jako odczytane' });
+    await mark.waitFor();
+    assert.match(await notification.getByRole('status').textContent(), /Nieodczytane grupy: 1/);
+    await mark.focus();
+    await page.keyboard.press('Enter');
+    await mark.waitFor({ state: 'hidden' });
+    assert.equal(marked, true);
+    assert.match(await notification.getByRole('status').textContent(), /Nieodczytane grupy: 0/);
+    assert.equal(await notification.getByRole('link', { name: 'Otwórz widok' }).getAttribute('href'), '#view-tournaments');
+    assert.ok(await notification.getByRole('button', { name: 'Odśwież powiadomienia' })
+      .evaluate(element => element === document.activeElement));
     console.log(width + '×' + height + ' · filtr, stronicowanie klawiaturą, fokus i reflow PASS');
   } finally {
     await page.context().close();
