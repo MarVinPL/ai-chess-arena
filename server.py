@@ -3,7 +3,6 @@ import calendar, csv, hashlib, io, json, os, re, shutil, signal, sqlite3, thread
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
-from urllib.parse import parse_qs as parse_query
 from uuid import uuid4
 from urllib.parse import parse_qs as parse_query
 import chess, chess.pgn
