@@ -9,7 +9,7 @@
 use crate::android_embedded_llama::{
     native_library_dir, probe_embedded_llama_library,
 };
-use crate::android_model_runtime_guard::{open_verified_session, ModelSession};
+use crate::android_model_runtime_guard::{open_verified_session_cancellable, ModelSession};
 use std::ffi::{CStr, CString};
 use std::fs;
 use std::marker::PhantomData;
@@ -122,6 +122,7 @@ impl Drop for EmbeddedLlamaModel {
 pub(crate) struct EngineControl {
     stop: unsafe extern "C" fn() -> c_int,
     _library: NativeLibrary,
+    phase: unsafe extern "C" fn() -> c_int,
 }
 
 impl EngineControl {
@@ -131,10 +132,12 @@ impl EngineControl {
             std::mem::transmute(library.symbol(c"arena_llama_begin_session")?)
         };
         let stop = unsafe { std::mem::transmute(library.symbol(c"arena_llama_request_stop")?) };
+        let phase = unsafe { std::mem::transmute(library.symbol(c"arena_llama_runtime_phase")?) };
         if unsafe { begin() } != 0 {
+            crate::android_local_llama::fence_uncertain_native_cleanup();
             return Err("Wbudowany silnik nadal ma otwarty model GGUF".into());
         }
-        Ok(Self { stop, _library: library })
+        Ok(Self { stop, phase, _library: library })
     }
 
     pub(crate) fn stop(&self) -> Result<(), String> {
@@ -142,6 +145,15 @@ impl EngineControl {
             return Err("Nie udało się zgłosić STOP do natywnego silnika".into());
         }
         Ok(())
+    }
+}
+
+impl Drop for EngineControl {
+    fn drop(&mut self) {
+        // Owner must already be joined. A bad phase is never treated as idle.
+        if unsafe { (self.phase)() } != 0 {
+            crate::android_local_llama::fence_uncertain_native_cleanup();
+        }
     }
 }
 
@@ -192,6 +204,7 @@ pub(crate) fn observed_runtime_phase() -> Result<&'static str, String> {
 pub(crate) fn load_verified_embedded_model(
     digest: &str,
     expected_size: u64,
+    cancelled: impl Fn() -> bool,
 ) -> Result<EmbeddedLlamaModel, String> {
     // A submitted Android installation outlives the temporary update gate.
     // Persisted journals block native models across app restarts and while
@@ -202,7 +215,7 @@ pub(crate) fn load_verified_embedded_model(
     }
     probe_embedded_llama_library()?;
     let root = crate::android_model_quic::android_gguf_cache_root()?;
-    let verified = open_verified_session(&root, digest, expected_size)?;
+    let verified = open_verified_session_cancellable(&root, digest, expected_size, &cancelled)?;
     // Reopen the verified inode, even if the digest path was replaced.
     let raw_path = CString::new(format!("/proc/self/fd/{}", verified.file.as_raw_fd()))
         .map_err(|_| "Nieprawidłowa ścieżka GGUF".to_owned())?;
@@ -234,6 +247,7 @@ pub(crate) fn load_verified_embedded_model(
     if unsafe { is_open() } != 0 {
         return Err("Wbudowany silnik ma już otwarty model GGUF".into());
     }
+    if cancelled() { return Err("GGUF loading cancelled".into()); }
     if unsafe { open(raw_path.as_ptr()) } != 0 {
         return Err("Wbudowany silnik nie załadował modelu GGUF".into());
     }

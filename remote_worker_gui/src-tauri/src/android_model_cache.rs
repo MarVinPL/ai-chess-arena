@@ -30,6 +30,12 @@ fn valid_size(size: u64) -> bool {
 /// A matching llama-server alias alone cannot pass this check.
 pub(crate) fn verify_model<R: Read>(input: &mut R, size: u64, digest: &str)
     -> io::Result<bool> {
+    verify_model_cancellable(input, size, digest, || false)
+}
+
+pub(crate) fn verify_model_cancellable<R: Read>(
+    input: &mut R, size: u64, digest: &str, cancelled: impl Fn() -> bool,
+) -> io::Result<bool> {
     if !valid_size(size) || !valid_digest(digest) { return Ok(false); }
     let mut hash = Sha256::new();
     let mut count = 0u64;
@@ -37,6 +43,7 @@ pub(crate) fn verify_model<R: Read>(input: &mut R, size: u64, digest: &str)
     let mut prefix_read = 0usize;
     let mut buf = [0u8; 64 * 1024];
     loop {
+        if cancelled() { return Err(io::Error::new(io::ErrorKind::Interrupted, "GGUF verification cancelled")); }
         let cap = buf.len().min((size - count).saturating_add(1) as usize);
         let n = input.read(&mut buf[..cap])?;
         if n == 0 { break; }
@@ -48,6 +55,7 @@ pub(crate) fn verify_model<R: Read>(input: &mut R, size: u64, digest: &str)
         prefix_read += take;
         hash.update(&buf[..n]);
     }
+    if cancelled() { return Err(io::Error::new(io::ErrorKind::Interrupted, "GGUF verification cancelled")); }
     Ok(count == size && prefix == *b"GGUF" &&
         format!("{:x}", hash.finalize()) == digest)
 }

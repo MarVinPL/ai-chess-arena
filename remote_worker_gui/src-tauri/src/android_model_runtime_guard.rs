@@ -8,7 +8,7 @@
 //! created outside this API. Real embedded engine must own the guard until
 //! its worker threads and mappings are fully destroyed. The coordinator must
 //! separately supply a valid exclusive DB maintenance reservation.
-use crate::android_model_cache::{model_path, verify_model};
+use crate::android_model_cache::{model_path, verify_model_cancellable};
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{Seek, SeekFrom};
@@ -48,6 +48,12 @@ impl Drop for ModelSession {
 pub(crate) fn open_verified_session(
     root: &Path, digest: &str, expected_size: u64,
 ) -> Result<ModelSession, String> {
+    open_verified_session_cancellable(root, digest, expected_size, || false)
+}
+
+pub(crate) fn open_verified_session_cancellable(
+    root: &Path, digest: &str, expected_size: u64, cancelled: impl Fn() -> bool,
+) -> Result<ModelSession, String> {
     let mut active = sessions().lock()
         .map_err(|_| "Nieustalona lista aktywnych modeli".to_owned())?;
     if MAINTENANCE_ACTIVE.load(Ordering::SeqCst) {
@@ -66,12 +72,13 @@ pub(crate) fn open_verified_session(
     }
     let mut file = File::open(target)
         .map_err(|_| "Nie udało się otworzyć GGUF".to_owned())?;
-    if !verify_model(&mut file, expected_size, digest)
+    if !verify_model_cancellable(&mut file, expected_size, digest, &cancelled)
         .map_err(|_| "Nie udało się sprawdzić GGUF".to_owned())? {
         return Err("GGUF nie przeszedł weryfikacji integralności".into());
     }
     file.seek(SeekFrom::Start(0))
         .map_err(|_| "Nie można ustawić początku pliku GGUF".to_owned())?;
+    if cancelled() { return Err("GGUF verification cancelled".into()); }
     let count = active.entry(digest.to_owned()).or_insert(0);
     *count = count.checked_add(1)
         .ok_or("Przekroczono licznik sesji GGUF")?;
@@ -149,6 +156,21 @@ mod tests {
         assert!(with_no_open_sessions(|| Ok(())).is_err());
         drop(session);
         assert!(with_no_open_sessions(|| Ok(())).is_ok());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn cancelled_verification_never_leaves_a_live_session() {
+        let _exclusive_test = TEST_LOCK.lock().unwrap();
+        let (root, digest, size) = fixture();
+        let checks = std::cell::Cell::new(0);
+        assert!(open_verified_session_cancellable(&root, &digest, size, || {
+            checks.set(checks.get() + 1);
+            checks.get() >= 2
+        }).is_err());
+        assert!(checks.get() >= 2);
+        assert!(begin_exclusive_update().is_ok());
+        assert!(open_verified_session(&root, &digest, size).is_ok());
         fs::remove_dir_all(root).unwrap();
     }
 

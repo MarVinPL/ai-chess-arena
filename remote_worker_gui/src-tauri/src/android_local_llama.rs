@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 
 const LOCAL_SERVER: &str = "http://127.0.0.1:8088";
 static GENERATION_ACTIVE: AtomicBool = AtomicBool::new(false);
+static NATIVE_CLEANUP_UNCERTAIN: AtomicBool = AtomicBool::new(false);
 static LOCAL_OPERATION_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 pub(crate) struct LocalOperationPermit;
@@ -27,7 +28,11 @@ pub(crate) fn acquire_local_operation() -> Result<LocalOperationPermit, String> 
     LOCAL_OPERATION_ACTIVE
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
         .map_err(|_| "Inna lokalna operacja Workera jest w toku".to_owned())?;
-    Ok(LocalOperationPermit)
+    let permit = LocalOperationPermit;
+    if NATIVE_CLEANUP_UNCERTAIN.load(Ordering::Acquire) {
+        return Err("Niepotwierdzony cleanup silnika natywnego".into());
+    }
+    Ok(permit)
 }
 
 pub(crate) struct LocalGenerationPermit {
@@ -47,6 +52,11 @@ pub(crate) fn acquire_generation() -> Result<LocalGenerationPermit, String> {
 }
 
 #[cfg(target_os = "android")]
+pub(crate) fn fence_uncertain_native_cleanup() {
+    NATIVE_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+}
+
+#[cfg(any(target_os = "android", test))]
 pub(crate) fn acquire_native_generation() -> Result<LocalGenerationPermit, String> {
     Ok(LocalGenerationPermit { _operation: acquire_local_operation()? })
 }
@@ -279,6 +289,22 @@ mod tests {
         drop(operation);
         assert!(acquire_diagnostic().is_some());
         assert!(!generation_active());
+        let native = super::acquire_native_generation().unwrap();
+        let (release, wait) = std::sync::mpsc::channel();
+        let (ready, entered) = std::sync::mpsc::channel();
+        let owner = std::thread::spawn(move || {
+            let _native = native;
+            ready.send(()).unwrap();
+            wait.recv().unwrap();
+        });
+        entered.recv().unwrap();
+        assert!(acquire_generation().is_err());
+        assert!(acquire_local_operation().is_err());
+        assert!(super::acquire_native_generation().is_err());
+        assert!(acquire_diagnostic().is_none());
+        release.send(()).unwrap();
+        owner.join().unwrap();
+        assert!(acquire_local_operation().is_ok());
     }
 
     #[test]

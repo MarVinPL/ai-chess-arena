@@ -195,7 +195,11 @@ mod android {
                 return Err("Arena lub aplikacja wstrzymała uruchomienie modelu".into());
             }
             let control = EngineControl::begin(&permit)?;
-            let signal = || control.stop();
+            let stop_latched = Arc::new(AtomicBool::new(false));
+            let signal = || {
+                stop_latched.store(true, Ordering::Release);
+                control.stop()
+            };
             let engine_base = base.clone();
             let engine_worker = worker_id.clone();
             let engine_token = token.clone();
@@ -204,16 +208,20 @@ mod android {
             let model_after = model.clone();
             let engine_runtime = runtime.clone();
             let engine_cancel = cancelled.clone();
+            let engine_stop = stop_latched.clone();
             let owner = thread::Builder::new().name("arena-llama".into())
                 .spawn(move || {
-                    let engine = load_verified_embedded_model(&model.sha256, model.size_bytes)?;
+                    let interrupted = || engine_cancel.load(Ordering::Acquire)
+                        || engine_stop.load(Ordering::Acquire) || Instant::now() >= deadline;
+                    if interrupted() { return Err("Wykonanie anulowane".into()); }
+                    let engine = load_verified_embedded_model(&model.sha256, model.size_bytes, &interrupted)?;
                     let current = engine_runtime.block_on(async {
                         tokio::time::timeout_at(deadline.into(), coordinator::fetch_my_approved_gguf(
                             &engine_base, &engine_worker, &engine_token, &engine_assignment,
                         )).await.map_err(|_| "Admission timeout".to_owned())?
                     })?;
                     same_admission(&engine_model, &current)?;
-                    if engine_cancel.load(Ordering::Acquire) || Instant::now() >= deadline {
+                    if interrupted() {
                         return Err("Wykonanie anulowane".into());
                     }
                     engine.propose_uci(&job.fen, &job.legal_moves, job.max_tokens)
