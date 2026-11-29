@@ -24,6 +24,14 @@ const root=path.resolve(__dirname,'../..');
      if(asset)return r.fulfill({contentType:asset.endsWith('.css')?'text/css':'application/javascript',body:readFileSync(path.join(root,asset))});
      let data=[];
      if(u.pathname==='/api/tournaments')data=[{id:7,name:'Test E2E',status:state,players:2,games_planned:2,completed_games:0}];
+     else if(u.pathname==='/api/tournaments/7/view'){
+      const progress={completed:0,planned:2};
+      const model={cache:'available',download_on_demand:false,blockers:[]};
+      data={tournament:{id:7,name:'Test E2E',status:state},progress:{league:progress,draft:{completed:0,planned:0},total:progress},
+        dispatch_queue:{state:'paused',pairings:[{pairing_id:10,stage:'league',source:'checkpoint',executor:null,
+          white_name:'Białe',black_name:'BardzoDługaNazwaModelu'.repeat(10),white_model:model,
+          black_model:{cache:'unavailable',download_on_demand:true,blockers:[]}}]}};
+     }
      else if(u.pathname.endsWith('/preflight'))data={ready:true,entrants:[],blocked:[]};
      else if(['/api/tournaments/start','/api/tournaments/stop'].includes(u.pathname)){
       posts++;
@@ -52,6 +60,18 @@ const root=path.resolve(__dirname,'../..');
     await page.locator('[data-view-link="tournaments"]').click();
     const card=page.locator('.tournament-card').first();
     const waitButton=async label=>{const b=card.getByRole('button',{name:label,exact:true});await b.waitFor({state:'visible',timeout:6000});return b;};
+    await page.getByRole('tab',{name:'Terminarz'}).click();
+    const queue=page.locator('#tournament-queue');
+    await queue.getByText(/Zapisany checkpoint/).waitFor();
+    assert.match(await queue.textContent(),/wstrzymany.*plik lokalny.*plik na żądanie.*brak potwierdzonego wykonawcy/);
+    const originalViewport=page.viewportSize();
+    for(const [width,height] of [[360,800],[390,844],[430,932],[844,390],[1348,926]]){
+     await page.setViewportSize({width,height});
+     const box=await queue.boundingBox();
+     assert(box && box.x>=0 && box.x+box.width<=width+1);
+     assert(await queue.evaluate(node=>node.scrollWidth<=node.clientWidth+1));
+    }
+    await page.setViewportSize(originalViewport);
     await (await waitButton('Uruchom turniej')).click();
     assert(await (await waitButton('Uruchamianie…')).isDisabled());
     assert.equal(posts,1);

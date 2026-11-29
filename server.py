@@ -1075,34 +1075,13 @@ def _validate_tournament_checkpoint(tournament_id, checkpoint, pairing, white, b
 
 def _select_tournament_pairing(tournament_id, draft_enabled):
     """Select the checkpointed pair first, whether pending or already running."""
-    checkpoint = tournament_checkpoint.load(DB, tournament_id)
     with league.connect() as c:
-        running_rows = c.execute(
-            "SELECT id,white_model_id,black_model_id,stage,status FROM tournament_pairings "
-            "WHERE tournament_id=? AND status='running' ORDER BY id",
-            (tournament_id,)).fetchall()
-        if len(running_rows) > 1:
-            raise RuntimeError('Wznowienie zablokowane: turniej ma więcej niż jedno aktywne parowanie')
-        if checkpoint:
-            saved_pairing = checkpoint.get('pairing') or {}
-            pairing_id = saved_pairing.get('id')
-            if not isinstance(pairing_id, int):
-                raise RuntimeError('Checkpoint nie wskazuje prawidłowego parowania')
-            if running_rows and int(running_rows[0]['id']) != pairing_id:
-                raise RuntimeError('Checkpoint wskazuje inne parowanie niż aktywne parowanie w bazie')
-            row = c.execute(
-                "SELECT id,white_model_id,black_model_id,stage,status FROM tournament_pairings "
-                "WHERE tournament_id=? AND id=? AND status IN ('pending','running')",
-                (tournament_id, pairing_id)).fetchone()
-            if row is None:
-                raise RuntimeError('Parowanie checkpointu nie jest oczekujące ani aktywne; wznowienie zablokowane')
-            return dict(row), checkpoint
-        if running_rows:
-            raise RuntimeError('Wykryto aktywne parowanie bez checkpointu; wznowienie zablokowane')
-        row = c.execute(
-            "SELECT id,white_model_id,black_model_id,stage,status FROM tournament_pairings "
-            "WHERE tournament_id=? AND status='pending' AND stage='league' ORDER BY id LIMIT 1",
-            (tournament_id,)).fetchone()
+        c.execute('BEGIN')
+        checkpoint = tournament_checkpoint.load_from_connection(c, tournament_id)
+        priority = league.checkpointed_pairing(c, tournament_id, checkpoint)
+        if priority is not None:
+            return dict(priority), checkpoint
+        row = league.pending_league_pairings(c, tournament_id, limit=1).fetchone()
     if row:
         return dict(row), None
     if draft_enabled:
