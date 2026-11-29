@@ -121,7 +121,7 @@ def apply_decision(connection: sqlite3.Connection, *, model_id: int, action: str
     if candidate is None:
         raise ValueError('Model nie znajduje się na jawnej allowliście.')
     current = connection.execute(
-        'SELECT status,repo_id,revision FROM model_admission_decisions WHERE model_id=?', (model_id,)
+        'SELECT status,repo_id,revision,snapshot_json FROM model_admission_decisions WHERE model_id=?', (model_id,)
     ).fetchone()
     if action == 'admit':
         if candidate['blockers'] and not candidate.get('can_restore'):
@@ -139,6 +139,10 @@ def apply_decision(connection: sqlite3.Connection, *, model_id: int, action: str
         status, event = 'revoked', 'revoked'
     now = _now()
     snapshot = json.dumps(candidate, ensure_ascii=False, sort_keys=True)
+    if action == 'revoke':
+        previous = model_allowlist._read_mapping(current['snapshot_json'], context='decyzja cofnięcia')
+        if 'artifact_pin' in previous:
+            snapshot = current['snapshot_json']
     connection.execute('''INSERT INTO model_admission_decisions
         (model_id,status,actor,decided_at,reason,repo_id,revision,snapshot_json)
         VALUES(?,?,?,?,?,?,?,?)
