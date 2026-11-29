@@ -8,6 +8,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+pub(crate) const PHONE_PROTOCOL_VERSION: u8 = 3;
 const MAX_IDLE_AGE_MS: u64 = 30_000;
 const MAX_FUTURE_SKEW_MS: u64 = 5_000;
 
@@ -128,13 +129,7 @@ fn coordinator_endpoint(base: &str, action: &str) -> Result<reqwest::Url, String
     if !matches!(action, "update-reserve" | "update-release" | "update-hold-status" | "update-pause-poll" | "update-resume-status" | "board-view" | "job-poll" | "job-result" | "ready" | "journal-init-acquire" | "journal-init-complete" | "native-stop-recovery" | "native-stop-report") {
         return Err("Nieznana operacja koordynatora".into());
     }
-    let url = reqwest::Url::parse(base).map_err(|_| "Nieprawidłowy adres HTTPS")?;
-    if url.scheme() != "https" || url.host_str().is_none()
-        || !url.username().is_empty() || url.password().is_some()
-        || url.query().is_some() || url.fragment().is_some()
-        || url.port().is_some() || url.path() != "/" {
-        return Err("Wymagany główny adres serwera HTTPS bez portu".into());
-    }
+    let url = crate::credential_vault::coordinator_url(base)?;
     url.join(&format!("api/remote-workers/{action}"))
         .map_err(|_| "Nieprawidłowy endpoint koordynatora".into())
 }
@@ -479,7 +474,7 @@ pub(crate) async fn complete_journal_init(
     base: &str, worker_id: &str,
 ) -> Result<(), String> {
     let endpoint = coordinator_endpoint(base, "journal-init-complete")?;
-    let token = crate::token_entry()?.get_password()?;
+    let token = crate::token_entry()?.get_password(base, worker_id)?;
     // This call holds the credential and journal gates only for local I/O.
     let completion = crate::credential_journal::completion(base, worker_id, &token)?;
     let response = update_http_client()?.post(endpoint)
@@ -533,6 +528,8 @@ pub(crate) async fn reconcile_journal_initialization(
     base: &str, worker_id: &str,
     expectation: &crate::credential_journal::JournalBaseline,
 ) -> Result<(), String> {
+    let _permit = crate::android_local_llama::acquire_local_operation()?;
+    let _credential_use = crate::credential_use_permit()?;
     let _operation = JournalReconciliation::start()?;
     coordinator_endpoint(base, "journal-init-acquire")?;
     if !valid_worker_id(worker_id) { return Err("Nieprawidłowy identyfikator Workera".into()); }
@@ -567,7 +564,7 @@ pub(crate) async fn reserve_update(
     // The journal MUST be recoverable before the coordinator sees the request.
     {
         let _credential_guard = crate::credential_change_gate()?;
-        if crate::token_entry()?.get_password()? != machine_token {
+        if crate::token_entry()?.get_password(base, worker_id)? != machine_token {
             return Err("Token Workera zmienił się".into());
         }
         if crate::android_update_install_journal::load()?.is_some() {
@@ -598,15 +595,13 @@ pub(crate) async fn reserve_update(
 /// Uses the secret in the native keyring; never exposes the capability to JS.
 /// Even "absent" is only server evidence, NOT proof the Android installer
 /// finished, so it must not trigger automatic release or a new assignment.
-pub(crate) async fn inspect_pending_update(machine_token: &str) -> Result<&'static str, String> {
-    if machine_token.is_empty() {
-        return Err("Brak tokenu maszyny do uzgodnienia rezerwacji".into());
-    }
+pub(crate) async fn inspect_pending_update() -> Result<&'static str, String> {
     let pending = crate::android_update_recovery::load_pending()?
         .ok_or("Brak oczekującej rezerwacji".to_string())?;
     if !valid_worker_id(&pending.worker_id) {
         return Err("Nieprawidłowa tożsamość rezerwacji".into());
     }
+    let machine_token = crate::token_entry()?.get_password(&pending.server, &pending.worker_id)?;
     let endpoint = coordinator_endpoint(&pending.server, "update-hold-status")?;
     let nonce = random_nonce()?;
     let response = update_http_client()?.post(endpoint)
@@ -635,13 +630,30 @@ pub(crate) async fn inspect_pending_update(machine_token: &str) -> Result<&'stat
     }
 }
 
+#[cfg(target_os = "android")]
+pub(crate) struct VerifiedUpdateRelease(crate::android_update_recovery::PendingHold);
+
+#[cfg(target_os = "android")]
+impl VerifiedUpdateRelease {
+    pub(crate) fn hold(&self) -> &crate::android_update_recovery::PendingHold { &self.0 }
+}
+
+#[cfg(any(target_os = "android", test))]
+fn release_matches_hold(response: &Value, hold_token: &str) -> bool {
+    let digest = format!("{:x}", Sha256::digest(hold_token.as_bytes()));
+    response.get("hold_sha256").and_then(Value::as_str) == Some(digest.as_str())
+        && response.get("released_at_unix_ms").and_then(Value::as_u64)
+            .is_some_and(|time| time > 0)
+}
+
 /// Explicit hold release after a cancelled/completed update transaction.
 /// Release does not mark the Worker idle; coordinator sets state=unknown.
 /// If release fails, durable coordinator hold stays in force (fail closed).
 #[allow(dead_code)]
+#[cfg(target_os = "android")]
 pub(crate) async fn release_update(
     base: &str, worker_id: &str, machine_token: &str,
-) -> Result<(), String> {
+) -> Result<VerifiedUpdateRelease, String> {
     if !valid_worker_id(worker_id) || machine_token.is_empty() {
         return Err("Nieprawidłowe dane zwolnienia rezerwacji".into());
     }
@@ -663,8 +675,8 @@ pub(crate) async fn release_update(
     }
     let body: Value = crate::bounded_json_response(response, 4096).await.map_err(|_|
         "Nieprawidłowa odpowiedź o zwolnieniu rezerwacji")?;
-    if verify_release_reply(&body, worker_id, &nonce) {
-        crate::android_update_recovery::clear_pending(&pending)
+    if verify_release_reply(&body, worker_id, &nonce) && release_matches_hold(&body, &pending.hold_token) {
+        Ok(VerifiedUpdateRelease(pending))
     } else {
         Err("Koordynator nie potwierdził zwolnienia rezerwacji".into())
     }
@@ -736,7 +748,7 @@ pub(crate) async fn announce_phone_ready(
     let response = update_http_client()?.post(endpoint)
         .json(&serde_json::json!({
             "worker_id": worker_id, "token": machine_token, "nonce": nonce,
-            "model_sha256": model_sha256, "protocol_version": 3,
+            "model_sha256": model_sha256, "protocol_version": PHONE_PROTOCOL_VERSION,
         }))
         .send().await.map_err(|_| "Arena jest niedostępna podczas zgłoszenia gotowości")?;
     if !response.status().is_success() {
@@ -1195,6 +1207,16 @@ mod tests {
         assert!(verify_reservation_reply(&response, "worker_12345678", NONCE, 1_300_001).is_err());
         assert!(verify_reservation_reply(&response, "worker_12345678", NONCE, 1_297_000).is_err());
     }
+    #[test]
+    fn release_requires_the_exact_hold_and_committed_timestamp() {
+        let hold = "a".repeat(64);
+        let digest = format!("{:x}", Sha256::digest(hold.as_bytes()));
+        assert!(!release_matches_hold(&serde_json::json!({}), &hold));
+        let receipt = serde_json::json!({"hold_sha256":digest,"released_at_unix_ms":10});
+        assert!(release_matches_hold(&receipt, &hold));
+        assert!(!release_matches_hold(&receipt, &"b".repeat(64)));
+    }
+
     #[test]
     fn release_is_never_conflated_with_idle_or_install_permission() {
         let response = json!({

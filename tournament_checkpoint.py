@@ -55,8 +55,13 @@ def save(db_path: str | Path, tournament_id: int, payload: dict) -> dict:
 
 def load(db_path: str | Path, tournament_id: int) -> dict | None:
     with sqlite3.connect(db_path, timeout=10) as db:
-        row = db.execute('SELECT schema_version,payload_json,sha256 FROM tournament_checkpoints WHERE tournament_id=?',
-                         (int(tournament_id),)).fetchone()
+        return load_from_connection(db, tournament_id)
+
+
+def load_from_connection(db: sqlite3.Connection, tournament_id: int) -> dict | None:
+    """Verify the checkpoint visible in the caller's read snapshot."""
+    row = db.execute('SELECT schema_version,payload_json,sha256 FROM tournament_checkpoints WHERE tournament_id=?',
+                     (int(tournament_id),)).fetchone()
     if row is None:
         return None
     version, encoded, digest = row

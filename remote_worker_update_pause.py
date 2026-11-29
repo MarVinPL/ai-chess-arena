@@ -384,6 +384,7 @@ class WorkerUpdatePause:
             db.execute("BEGIN IMMEDIATE")
             now = self.clock()
             self.jobs._reject_update_hold(db, worker_id)
+            self.jobs._reject_released_update_hold(db, worker_id, hold_token)
             if db.execute(
                 "SELECT 1 FROM worker_update_resume WHERE worker_id=?", (worker_id,)
             ).fetchone():

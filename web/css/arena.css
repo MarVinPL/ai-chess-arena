@@ -149,3 +149,8 @@ button.stop{background:#744b4b;border-color:#986363}
 .piece-inventory-item{display:inline-block;white-space:nowrap}
 .piece-inventory-item--zero{color:#ff9b9b;text-decoration:line-through;text-decoration-thickness:2px}
 #zero-piece-mode{max-width:100%;display:block;margin:8px 0}
+
+#live-worker-resources{overflow-wrap:anywhere}
+#tournament-queue{overflow-wrap:anywhere}
+
+#tournament-statistics-list{overflow-wrap:anywhere}

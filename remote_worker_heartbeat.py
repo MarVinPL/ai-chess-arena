@@ -9,6 +9,8 @@ import time
 from remote_worker_tokens import WorkerTokenStore
 from remote_worker_assignment import record_liveness
 
+HEARTBEAT_MAX_AGE_SECONDS = 30
+
 
 class WorkerHeartbeatStore:
     def __init__(self, db_path, *, clock=time.time):
@@ -33,7 +35,7 @@ class WorkerHeartbeatStore:
                 (worker_id, now))
             record_liveness(db, worker_id, token, 'heartbeat')
 
-    def recent(self, worker_id, *, max_age=30):
+    def recent(self, worker_id, *, max_age=HEARTBEAT_MAX_AGE_SECONDS):
         WorkerTokenStore._worker(worker_id)
         if not 0 < max_age <= 300:
             raise ValueError('Invalid heartbeat age')

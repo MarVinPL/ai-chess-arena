@@ -167,6 +167,31 @@ shows zero data until actual remote jobs are integrated. CPU/GPU time requires
 trusted coordinator-side measurement; do not accept self-reported values from
 untrusted workers as authoritative. No production deployment was performed.
 
+### Worker credential bound to its coordinator (fresh registration)
+
+Android registration verifies the supplied credential over HTTPS and stores
+one encrypted record with the token, canonical HTTPS origin, exact Worker ID
+and a credential generation. The existing Android Keystore key and storage
+slot protect the entire record. A successful write includes a native readback.
+
+Native requests use the address and Worker ID captured for the operation.
+They must match the bound record before the token is loaded for HTTPS.
+Requests may share the credential concurrently. A local credential mutation
+requires exclusive access while those requests are using it. Redirects
+remain disabled. The WebView receives status and public errors only.
+
+An explicit Android registration with a different token can replace a
+credential for the same origin and Worker ID when the coordinator authenticates
+it and local STOP, installation, reservation and journal-initialization
+checks allow the change. This creates a new generation. Reconfirming the
+same token preserves its generation. Pending or uncertain state keeps the
+current credential and journals in place.
+
+This path is intended for a fresh registration. A token-only record is
+rejected before network use. It is preserved for separate recovery if
+encountered. Verified recovery during an outstanding operation requires
+the coordinator and journal protocol for that operation.
+
 ### Session lifecycle metric integration
 
 `WorkerSessions(metrics=WorkerMetrics(path))` now writes a successful move only
@@ -201,3 +226,58 @@ This verifies credentials only: it does **not** start inference or connect to
 the tournament scheduler. Android credential storage and Android builds remain
 future work. Do not expose the server endpoint publicly until rate limiting,
 TLS proxy checks and HTTP integration tests are complete.
+
+### Worker version report (schema 1)
+
+After a successful explicit HTTPS check, Android sends a version observation
+in the background. The backend accepts reports over `POST /api/remote-workers/version-report`.
+Use the existing Worker credentials and a fresh lowercase hexadecimal
+32-character `nonce` for each request:
+
+```json
+{
+  "worker_id": "worker_example",
+  "token": "<saved Worker token>",
+  "nonce": "00000000000000000000000000000001",
+  "report": {
+    "schema_version": 1,
+    "report_id": "00000000000000000000000000000002",
+    "app_version": "0.1.3",
+    "installed_version_code": 1003,
+    "selected_channel": "pre-release",
+    "protocol_version": 4,
+    "evidence_kind": "package_manager",
+    "observed_at": 1795920000
+  }
+}
+```
+
+Use a randomly generated `report_id` for each observation. Keep the report
+and its ID identical on retry. Times use integer Unix seconds. Version codes
+and protocol versions are nullable. `selected_channel` is `latest`,
+`pre-release`, or null. `evidence_kind` is `declared` or `package_manager`.
+A Package Manager observation requires a version code. Evidence is reported
+by the client. The channel describes the selection in the app.
+
+On commit the coordinator returns HTTP 200, `authenticated`, `source`,
+`worker_id`, `nonce`, `report_id`, `received_at`, and `status` of
+`accepted` or `duplicate`. A duplicate returns the original receive time.
+A reused ID with different contents and a new report older than or equal to
+the latest observation return 409. A new observation may be up to five
+minutes ahead of the server clock and must be less than 24 hours old.
+Session cookies authenticate only the web read. The write
+authenticates the Worker token inside the SQLite transaction.
+
+`GET /api/remote-workers/versions` uses the Arena web session. It returns
+`observed_at` (the server snapshot time) and `versions` (the latest
+report per registered Worker with a retained report). Consumers join this
+list to the registry by `worker_id`. Missing rows mean unknown version.
+The read includes the report fields, `worker_id`, `received_at`, and
+`stale`. The installed release identity is null while release provenance
+is unavailable. Reports at least 24 hours old are stale. Reports are
+visible for 90 days from receipt. Startup and new accepted reports prune
+expired rows in bounded batches.
+
+Android takes the installed version code from Package Manager when available.
+The application version string comes from the build. A network retry reuses
+the report within the current process. Update history is tracked in #375.

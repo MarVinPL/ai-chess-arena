@@ -83,9 +83,9 @@ def test_isolated_server_boot_invalidates_real_sqlite_before_listener(tmp_path):
 
     class FakeThread:
         def __init__(self, **kwargs):
-            pass
+            self.name = kwargs['name']
         def start(self):
-            executed.append('thread')
+            executed.append(self.name)
 
     class FakeHTTPServer:
         def __init__(self, *_):
@@ -113,7 +113,7 @@ def test_isolated_server_boot_invalidates_real_sqlite_before_listener(tmp_path):
     finally:
         if '_coordinator_lock' in globals_for_boot:
             globals_for_boot['_coordinator_lock'].close()
-    assert executed == ['db_init', 'thread', 'listener']
+    assert executed == ['db_init', 'worker-telemetry-cleanup', 'hf-download-planner', 'listener']
     assert registry.state(worker) == 'unknown'
 
 

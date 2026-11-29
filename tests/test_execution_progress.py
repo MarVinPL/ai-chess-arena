@@ -92,3 +92,46 @@ class GameLifecycleTests(unittest.TestCase):
         self.assertEqual(state['executor'], 'local')
         self.assertEqual(state['remote_worker_status'], 'unavailable')
         self.assertEqual(state['local_resources']['cpu_load_1m'], 1.5)
+
+
+class LocalResourceSampleTests(unittest.TestCase):
+    def test_host_cpu_uses_two_snapshots_and_ignores_guest_ticks(self):
+        before = (100, 0, 10, 500, 0, 0, 0, 0)
+        after = (120, 0, 20, 560, 10, 0, 0, 0)
+        self.assertEqual(server._host_cpu_percent(before, after), 30.0)
+        self.assertIsNone(server._host_cpu_percent(after, before))
+        self.assertIsNone(server._host_cpu_percent(after, after))
+        self.assertIsNone(server._host_cpu_percent(None, after))
+
+    def test_snapshot_is_shared_for_five_seconds_and_preserves_zero_and_unknown(self):
+        memory = {'MemTotal': 8 * 1048576, 'MemAvailable': 2 * 1048576,
+                  'SwapTotal': 0, 'SwapFree': 0}
+        cpu = (10, 0, 10, 70, 10, 0, 0, 0)
+        next_cpu = (20, 0, 30, 130, 20, 0, 0, 0)
+        with (
+            patch.object(server, '_local_resource_measurement', None),
+            patch.object(server.time, 'monotonic', side_effect=[10, 14.9, 15]),
+            patch.object(server.time, 'time', side_effect=[100, 105]),
+            patch.object(server.time, 'process_time', side_effect=[20, 26]),
+            patch.object(server, '_read_host_cpu', side_effect=[cpu, next_cpu]) as read_cpu,
+            patch.object(server, '_read_host_memory', side_effect=[memory, {}]),
+            patch.object(server.shutil, 'disk_usage', side_effect=OSError) as usage,
+        ):
+            first = server._local_execution_resources()
+            self.assertIsNone(first['host_cpu_percent'])
+            self.assertEqual(first['memory_used_mib'], 6)
+            self.assertEqual(first['swap_used_bytes'], 0)
+            self.assertIsNone(first['model_disk_free_bytes'])
+            first['observed_at'] = -1
+            cached = server._local_execution_resources()
+            self.assertEqual(cached['observed_at'], 100)
+            last = server._local_execution_resources()
+        self.assertEqual(last['observed_at'], 105)
+        self.assertEqual(last['sample_window_seconds'], 5)
+        self.assertEqual(last['host_cpu_percent'], 30)
+        self.assertEqual(last['panel_process_cpu_percent'], 120)
+        self.assertIsNone(last['memory_available_mib'])
+        self.assertIsNone(last['swap_total_bytes'])
+        self.assertEqual(read_cpu.call_count, 2)
+        self.assertEqual(usage.call_count, 2)
+        usage.assert_called_with(server.MODEL_DIR)
