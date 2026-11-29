@@ -17,10 +17,22 @@ const workerPage = path.resolve(__dirname, '../../remote_worker_gui/public/index
           route.fulfill({ path: workerPage }) : route.abort());
         await page.addInitScript(() => {
           window.profileReads = 0;
-          window.__TAURI__ = { core: { invoke: async command => {
+          window.resourceReads = 0;
+          window.resourceEnabled = false;
+          window.__TAURI__ = { core: { invoke: async (command, args) => {
             if (command === 'phone_inference_supported') return true;
             if (command === 'worker_status') return { connected: false, running: false };
             if (command === 'inspect_phone_local_model') return { status: 'unavailable' };
+            if (command === 'set_local_resource_monitoring') {
+              window.resourceEnabled = args.enabled;
+              return null;
+            }
+            if (command === 'inspect_android_resource_snapshot') {
+              if (!window.resourceEnabled) throw Error('No opt-in');
+              window.resourceReads++;
+              return { schema_version: 1, sample_id: 'fixture-' + window.resourceReads,
+                observed_at_ms: Date.now(), battery_percent: 0, charging: false, app_storage_available_bytes: 0 };
+            }
             if (command === 'inspect_android_hardware_profile') {
               const attempt = ++window.profileReads;
               if (attempt > 1) throw Error('Unavailable');
@@ -40,7 +52,7 @@ const workerPage = path.resolve(__dirname, '../../remote_worker_gui/public/index
         const button = panel.getByRole('button', { name: 'Odczytaj profil sprzętowy' });
         await button.focus();
         await page.keyboard.press('Enter');
-        const values = panel.locator('dl');
+        const values = panel.locator('#hardwareProfileValues');
         await values.waitFor();
         assert.match(await values.textContent(), /Model SoCBrak danych/);
         assert.match(await values.textContent(), /RAM dostępny dla systemu8 GiB/);
@@ -51,8 +63,36 @@ const workerPage = path.resolve(__dirname, '../../remote_worker_gui/public/index
         assert.ok(await button.evaluate(node => node === document.activeElement));
         await page.keyboard.press('Enter');
         await values.waitFor({ state: 'hidden' });
-        assert.match(await panel.getByRole('status').textContent(), /Nie można odczytać/);
+        assert.match(await panel.locator('#hardwareProfileStatus').textContent(), /Nie można odczytać/);
         assert.equal(await page.evaluate(() => window.profileReads), 2);
+        const consent = panel.getByLabel('Pokazuj bieżące zasoby na tym urządzeniu');
+        assert.equal(await consent.isChecked(), false);
+        assert.equal(await page.evaluate(() => window.resourceReads), 0);
+        await consent.check();
+        const readings = panel.locator('#resourceSnapshotValues');
+        await readings.waitFor();
+        assert.match(await readings.textContent(), /CPU urządzeniaBrak danych/);
+        assert.match(await readings.textContent(), /Bateria0%/);
+        assert.match(await readings.textContent(), /ŁadowanieNie/);
+        await page.reload();
+        await readings.waitFor();
+        assert.equal(await consent.isChecked(), true);
+        await page.evaluate(() => {
+          Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+          document.dispatchEvent(new Event('visibilitychange'));
+        });
+        await readings.waitFor({ state: 'hidden' });
+        await page.waitForFunction(() => window.resourceEnabled === false);
+        await page.evaluate(() => {
+          Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+          document.dispatchEvent(new Event('visibilitychange'));
+        });
+        await readings.waitFor();
+        await consent.uncheck();
+        await readings.waitFor({ state: 'hidden' });
+        await page.waitForFunction(() => window.resourceEnabled === false);
+        assert.equal(await page.evaluate(() =>
+          localStorage.getItem('arena-worker-local-resource-monitoring-v1')), null);
         console.log(width + '×' + height + ' · ręczny odczyt, brak danych, fokus i błąd PASS');
       } finally {
         await page.context().close();
