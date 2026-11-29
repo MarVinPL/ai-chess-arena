@@ -42,6 +42,14 @@ async function run() {
             assert.equal(route.request().method(), 'GET');
             return route.fulfill({status: registryStatus, json: {observed_at: now, workers}});
           }
+          if (pathname === '/api/remote-workers/versions') {
+            return route.fulfill({json: {versions: [
+              {worker_id: workers[0].worker_id, app_version: '0.1.3', installed_version_code: 1003,
+                selected_channel: 'latest', evidence_kind: 'package_manager', received_at: now - 5},
+              {worker_id: 'worker_stale', app_version: '0.1.2', stale: true,
+                selected_channel: 'pre-release', evidence_kind: 'declared', received_at: now - 90000},
+            ]}});
+          }
           if (pathname === '/api/remote-workers/metrics') {
             return route.fulfill({json: {workers: [{
               worker_id: 'worker_stale', tasks: 2, successes: 2, errors: 0, cancelled: 0,
@@ -54,6 +62,9 @@ async function run() {
         await page.getByText('worker_without_tasks', {exact: true}).waitFor();
         await page.locator('#rows').getByText('worker_stale', {exact: true}).waitFor();
         assert.equal(await page.getByRole('listitem').count(), 4);
+        assert(await page.getByText('0.1.3', {exact: true}).isVisible());
+        assert(await page.getByText('0.1.2 (nieświeży raport)', {exact: true}).isVisible());
+        assert(await page.getByText('1003', {exact: true}).isVisible());
         for (const label of ['Online', 'Sygnał nieświeży', 'Offline', 'Brak sygnału', 'Cofnięte', 'job_12345678']) {
           assert(await page.getByText(label, {exact: true}).isVisible());
         }
