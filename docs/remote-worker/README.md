@@ -167,6 +167,31 @@ shows zero data until actual remote jobs are integrated. CPU/GPU time requires
 trusted coordinator-side measurement; do not accept self-reported values from
 untrusted workers as authoritative. No production deployment was performed.
 
+### Worker credential bound to its coordinator (fresh registration)
+
+Android registration verifies the supplied credential over HTTPS and stores
+one encrypted record with the token, canonical HTTPS origin, exact Worker ID
+and a credential generation. The existing Android Keystore key and storage
+slot protect the entire record. A successful write includes a native readback.
+
+Native requests use the address and Worker ID captured for the operation.
+They must match the bound record before the token is loaded for HTTPS.
+Requests may share the credential concurrently. A local credential mutation
+requires exclusive access while those requests are using it. Redirects
+remain disabled. The WebView receives status and public errors only.
+
+An explicit Android registration with a different token can replace a
+credential for the same origin and Worker ID when the coordinator authenticates
+it and local STOP, installation, reservation and journal-initialization
+checks allow the change. This creates a new generation. Reconfirming the
+same token preserves its generation. Pending or uncertain state keeps the
+current credential and journals in place.
+
+This path is intended for a fresh registration. A token-only record is
+rejected before network use. It is preserved for separate recovery if
+encountered. Verified recovery during an outstanding operation requires
+the coordinator and journal protocol for that operation.
+
 ### Session lifecycle metric integration
 
 `WorkerSessions(metrics=WorkerMetrics(path))` now writes a successful move only
