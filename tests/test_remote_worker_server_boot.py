@@ -31,9 +31,9 @@ def test_server_startup_invalidates_jobs_before_listener(tmp_path):
 
     class FakeThread:
         def __init__(self, **kwargs):
-            pass
+            self.name = kwargs['name']
         def start(self):
-            started.append('thread')
+            started.append(self.name)
 
     class FakeServer:
         def __init__(self, address, handler):
@@ -60,6 +60,7 @@ def test_server_startup_invalidates_jobs_before_listener(tmp_path):
         'LOG_DIR': tmp_path / 'logs',
         '_serve_http_until_shutdown': lambda http, event: http.serve_forever(),
         '_hf_download_planner_loop': lambda: None,
+        '_worker_telemetry_cleanup_loop': lambda event: None,
         'hf_candidate_queue': SimpleNamespace(start_background_workers=lambda: started.append('queue')),
         'hf_candidate_runtime': SimpleNamespace(start_background_planner=lambda: started.append('planner')),
         '_prune_jsonl': lambda *args: None,
@@ -73,7 +74,9 @@ def test_server_startup_invalidates_jobs_before_listener(tmp_path):
     finally:
         if '_coordinator_lock' in ns:
             ns['_coordinator_lock'].close()
-    assert started == ['db_init', 'thread', 'queue', 'planner', 'listener', 'serve']
+    assert started == [
+        'db_init', 'worker-telemetry-cleanup', 'hf-download-planner', 'queue', 'planner', 'listener', 'serve',
+    ]
 
 
 def test_server_boot_fails_closed_when_recovery_fails(tmp_path):
