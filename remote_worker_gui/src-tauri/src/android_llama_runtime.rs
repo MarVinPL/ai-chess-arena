@@ -332,10 +332,16 @@ pub(crate) async fn run_reserved_benchmark(base: String, worker: String)
         let owner_cancel = cancelled.clone();
         let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel::<()>(1);
         let (go_tx, go_rx) = std::sync::mpsc::sync_channel::<()>(1);
+        let observations = crate::android_model_lifecycle::OwnerObservations::default();
+        let _observation_scope = crate::android_model_lifecycle::LocalOwnerObservationScope(observations.clone());
+        let owner_observations = observations.clone();
         let owner = std::thread::Builder::new().name("arena-benchmark".into()).spawn(move || {
             let interrupted = || owner_stop.load(Ordering::Acquire)
                 || owner_cancel.load(Ordering::Acquire) || Instant::now() >= deadline;
+            let load_started = Instant::now();
             let engine = load_verified_embedded_model(&model.sha256, model.size_bytes, interrupted)?;
+            owner_observations.loaded(load_started);
+            let engine = crate::android_model_lifecycle::ObservedOwner::new(engine, owner_observations.clone());
             if interrupted() { return Err("Benchmark cancelled".into()); }
             ready_tx.send(()).map_err(|_| "Benchmark supervisor gone")?;
             loop {
@@ -348,14 +354,19 @@ pub(crate) async fn run_reserved_benchmark(base: String, worker: String)
             }
             if interrupted() { return Err("Benchmark cancelled".into()); }
             let session = crate::android_model_lifecycle::MeasurementSession::new(&model)?;
-            session.sample("chess_fixed_v1", 32, engine.benchmark()?)
+            let metrics = engine.benchmark()?;
+            let resources = crate::android_resource_snapshot::sample(true, true).ok().flatten();
+            drop(engine);
+            let mut sample = session.sample("chess_fixed_v1", 32, metrics)?;
+            sample.observe_owner(owner_observations.snapshot(), resources);
+            Ok::<_, String>(sample)
         }).map_err(|_| "Cannot start benchmark owner")?;
         let signal = || {
             stop.store(true, Ordering::Release);
             control.stop()
         };
         let mut authorized = false;
-        let joined = crate::android_native_executor::join_resource_owner(owner, &signal, || {
+        let joined = crate::android_native_executor::join_resource_owner(owner, &observations, &signal, || {
                 if !authorized && ready_rx.try_recv().is_ok() {
                     check(true)?;
                     go_tx.send(()).map_err(|_| "Benchmark owner gone")?;

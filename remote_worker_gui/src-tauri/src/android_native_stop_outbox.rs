@@ -274,13 +274,26 @@ impl StopOutbox {
 /// generation permit throughout this call, even if the async waiter is dropped.
 /// Never invoke persistence for a panic, a failed STOP signal, or an invalid
 /// STOP instruction. A failed write cannot produce a successful STOP identity.
+#[cfg(test)]
 pub(crate) fn complete_joined_stop<T>(
     engine: std::thread::JoinHandle<T>,
     signal: std::result::Result<(), String>,
     stop: std::result::Result<String, String>,
     persist: impl FnOnce(&str) -> Result<()>,
 ) -> std::result::Result<String, String> {
-    engine.join().map_err(|_| "Błąd wątku llama.cpp".to_owned())?;
+    complete_joined_stop_observed(engine, signal, stop, || {}, persist)
+}
+
+pub(crate) fn complete_joined_stop_observed<T>(
+    engine: std::thread::JoinHandle<T>,
+    signal: std::result::Result<(), String>,
+    stop: std::result::Result<String, String>,
+    observe_join: impl FnOnce(),
+    persist: impl FnOnce(&str) -> Result<()>,
+) -> std::result::Result<String, String> {
+    let joined = engine.join();
+    observe_join();
+    joined.map_err(|_| "Błąd wątku llama.cpp".to_owned())?;
     signal?;
     let request_id = stop?;
     persist(&request_id).map_err(|_| "Nie zapisano trwałego raportu STOP".to_owned())?;
@@ -345,9 +358,11 @@ impl StopOutbox {
         engine: std::thread::JoinHandle<T>,
         signal: std::result::Result<(), String>,
         stop: std::result::Result<String, String>,
+        started: std::time::Instant,
+        observations: &crate::android_model_lifecycle::OwnerObservations,
         base: &str, worker_id: &str, job_id: &str, lease_token: &str,
     ) -> std::result::Result<String, String> {
-        complete_joined_stop(engine, signal, stop, |request_id| {
+        complete_joined_stop_observed(engine, signal, stop, || observations.cancelled_and_joined(started), |request_id| {
             Self::persist_quiesced_stop(control, base, worker_id, job_id, request_id, lease_token)
                 .map_err(|_| OutboxError::Storage)
         })
@@ -715,4 +730,24 @@ mod receipt_tests {
         assert!(VerifiedStopReceipt::validate(ORIGIN,WORKER,NONCE,&report(),duplicate.as_bytes()).is_err());
         assert!(VerifiedStopReceipt::validate(ORIGIN,WORKER,NONCE,&report(),&vec![b' ';4097]).is_err());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn stop_observation_follows_join_and_precedes_persistence() {
+    use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+    let done = Arc::new(AtomicBool::new(false));
+    let owner_done = done.clone();
+    let owner = std::thread::spawn(move || owner_done.store(true, Ordering::Release));
+    let observed = AtomicBool::new(false);
+    let result = complete_joined_stop_observed(owner, Ok(()), Ok("a".repeat(32)),
+        || {
+            assert!(done.load(Ordering::Acquire));
+            observed.store(true, Ordering::Release);
+        },
+        |_| {
+            assert!(observed.load(Ordering::Acquire));
+            Ok(())
+        });
+    assert!(result.is_ok());
 }

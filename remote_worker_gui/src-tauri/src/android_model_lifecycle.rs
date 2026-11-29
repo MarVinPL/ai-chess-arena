@@ -611,6 +611,8 @@ pub(crate) struct MeasurementSample {
     workload: &'static str,
     runtime: RuntimeParameters,
     measurements: NativeMeasurements,
+    lifecycle: LifecycleMeasurements,
+    resources: Option<crate::android_resource_snapshot::ResourceSnapshot>,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -647,7 +649,7 @@ impl MeasurementSession {
                 backend: "llama.cpp-cpu", context_tokens: 2048, batch_tokens: 1024,
                 micro_batch_tokens: 1024, threads: 2, batch_threads: 2, gpu_layers: 0,
                 sampling: "greedy", max_tokens,
-            }, measurements,
+            }, measurements, lifecycle: LifecycleMeasurements::default(), resources: None,
         })
     }
 }
@@ -671,8 +673,99 @@ fn measurement_samples_preserve_admission_and_unique_identity() {
     assert_eq!(a["sha256"], model.sha256);
     assert_eq!(a["runtime"]["max_tokens"], 16);
     assert_eq!(a["measurements"]["generated_tokens"], 2);
+    assert!(a["resources"].is_null());
+    for key in ["load_ns", "cleanup_ns", "cancel_to_join_ns"] { assert!(a["lifecycle"][key].is_null()); }
     assert!(session.sample("inference", 1, metrics()).is_err());
     let mut invalid = model;
     invalid.decision_id = 0;
     assert!(MeasurementSession::new(&invalid).is_err());
+}
+
+// Observations only: never a release or quiescence proof.
+#[derive(Clone, Debug, Default, serde::Serialize)]
+pub(crate) struct LifecycleMeasurements {
+    pub(crate) load_ns: Option<u64>,
+    pub(crate) cleanup_ns: Option<u64>,
+    pub(crate) cancel_to_join_ns: Option<u64>,
+}
+pub(crate) fn elapsed_ns(start: std::time::Instant) -> Option<u64> {
+    u64::try_from(start.elapsed().as_nanos()).ok()
+}
+impl MeasurementSample {
+    pub(crate) fn observe_owner(&mut self, lifecycle: LifecycleMeasurements,
+        resources: Option<crate::android_resource_snapshot::ResourceSnapshot>) {
+        self.lifecycle = lifecycle;
+        self.resources = resources;
+    }
+}
+
+// A per-owner observation sink, not a proof of successful native cleanup.
+#[derive(Clone, Default)]
+pub(crate) struct OwnerObservations(std::sync::Arc<std::sync::Mutex<LifecycleMeasurements>>);
+impl OwnerObservations {
+    pub(crate) fn snapshot(&self) -> LifecycleMeasurements {
+        self.0.lock().map(|value| value.clone()).unwrap_or_default()
+    }
+    pub(crate) fn loaded(&self, started: std::time::Instant) {
+        if let Ok(mut value) = self.0.lock() { value.load_ns = elapsed_ns(started); }
+    }
+    pub(crate) fn cleaned(&self, started: std::time::Instant) {
+        if let Ok(mut value) = self.0.lock() { value.cleanup_ns = elapsed_ns(started); }
+    }
+    pub(crate) fn cancelled_and_joined(&self, started: std::time::Instant) {
+        if let Ok(mut value) = self.0.lock() { value.cancel_to_join_ns = elapsed_ns(started); }
+    }
+}
+
+#[cfg(any(target_os = "android", test))]
+pub(crate) struct ObservedOwner<T> {
+    value: Option<T>,
+    observations: OwnerObservations,
+}
+#[cfg(any(target_os = "android", test))]
+impl<T> ObservedOwner<T> {
+    pub(crate) fn new(value: T, observations: OwnerObservations) -> Self {
+        Self { value: Some(value), observations }
+    }
+}
+#[cfg(any(target_os = "android", test))]
+impl<T> std::ops::Deref for ObservedOwner<T> {
+    type Target = T;
+    fn deref(&self) -> &T { self.value.as_ref().expect("live observed owner") }
+}
+#[cfg(any(target_os = "android", test))]
+impl<T> Drop for ObservedOwner<T> {
+    fn drop(&mut self) {
+        let started = std::time::Instant::now();
+        drop(self.value.take());
+        self.observations.cleaned(started);
+    }
+}
+
+#[cfg(target_os = "android")]
+static LAST_OWNER_OBSERVATIONS: std::sync::Mutex<Option<LifecycleMeasurements>> = std::sync::Mutex::new(None);
+#[cfg(target_os = "android")]
+pub(crate) struct LocalOwnerObservationScope(pub(crate) OwnerObservations);
+#[cfg(target_os = "android")]
+impl Drop for LocalOwnerObservationScope {
+    fn drop(&mut self) {
+        if let Ok(mut last) = LAST_OWNER_OBSERVATIONS.lock() {
+            *last = Some(self.0.snapshot());
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn lifecycle_error_path_records_cleanup_without_inventing_cancel_or_load() {
+    let obs = OwnerObservations::default();
+    let fail = || -> Result<(), ()> {
+        let _owner = ObservedOwner::new((), obs.clone());
+        Err(())
+    };
+    assert!(fail().is_err());
+    let sample = serde_json::to_value(obs.snapshot()).unwrap();
+    assert!(sample["cleanup_ns"].is_u64());
+    assert!(sample["load_ns"].is_null());
+    assert!(sample["cancel_to_join_ns"].is_null());
 }

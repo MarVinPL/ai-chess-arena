@@ -79,22 +79,26 @@ fn stop_for_lease(
 struct EngineThread<'a, T, S: Fn() -> Result<(), String>> {
     owner: Option<JoinHandle<T>>,
     signal: &'a S,
+    observations: &'a crate::android_model_lifecycle::OwnerObservations,
 }
 
 impl<T, S: Fn() -> Result<(), String>> Drop for EngineThread<'_, T, S> {
     fn drop(&mut self) {
         if let Some(owner) = self.owner.take() {
+            let started = Instant::now();
             let _ = (self.signal)();
             let _ = owner.join();
+            self.observations.cancelled_and_joined(started);
         }
     }
 }
 
 // Same panic-safe ownership guard as inference; resource operations never ACK STOP.
 pub(crate) fn join_resource_owner<T>(owner: JoinHandle<T>,
+    observations: &crate::android_model_lifecycle::OwnerObservations,
     signal: &impl Fn() -> Result<(), String>, mut check: impl FnMut() -> Result<(), String>,
 ) -> Result<T, String> {
-    let mut engine = EngineThread { owner: Some(owner), signal };
+    let mut engine = EngineThread { owner: Some(owner), signal, observations };
     while !engine.owner.as_ref().is_some_and(JoinHandle::is_finished) {
         check()?;
         thread::sleep(Duration::from_millis(50));
@@ -104,15 +108,16 @@ pub(crate) fn join_resource_owner<T>(owner: JoinHandle<T>,
 
 fn supervise<T>(
     owner: JoinHandle<T>,
+    observations: &crate::android_model_lifecycle::OwnerObservations,
     signal: &impl Fn() -> Result<(), String>,
     cancelled: &AtomicBool,
     deadline: Instant,
     mut poll: impl FnMut() -> Result<StopInstruction, String>,
     job_id: &str,
     lease_token: &str,
-    on_stop: impl FnOnce(JoinHandle<T>, Result<(), String>, String) -> Result<String, String>,
+    on_stop: impl FnOnce(JoinHandle<T>, Result<(), String>, String, Instant) -> Result<String, String>,
 ) -> Result<Supervised<T>, String> {
-    let mut engine = EngineThread { owner: Some(owner), signal };
+    let mut engine = EngineThread { owner: Some(owner), signal, observations };
     let digest = format!("{:x}", Sha256::digest(lease_token.as_bytes()));
     let completion = loop {
         if cancelled.load(Ordering::Acquire) || Instant::now() >= deadline {
@@ -140,9 +145,10 @@ fn supervise<T>(
                 .map_err(|_| "Błąd wątku llama.cpp".into())
         }
         Completion::Stop(id) => {
+            let started = Instant::now();
             let sent = signal();
             let owner = engine.owner.take().expect("supervisor owns the engine");
-            on_stop(owner, sent, id).map(|_| Supervised::StopRecorded)
+            on_stop(owner, sent, id, started).map(|_| Supervised::StopRecorded)
         }
     }
 }
@@ -326,12 +332,18 @@ mod android {
             let engine_runtime = runtime.clone();
             let engine_cancel = cancelled.clone();
             let engine_stop = stop_latched.clone();
+            let observations = crate::android_model_lifecycle::OwnerObservations::default();
+            let _observation_scope = crate::android_model_lifecycle::LocalOwnerObservationScope(observations.clone());
+            let owner_observations = observations.clone();
             let owner = thread::Builder::new().name("arena-llama".into())
                 .spawn(move || -> Result<(String, crate::android_model_lifecycle::MeasurementSample), String> {
                     let interrupted = || engine_cancel.load(Ordering::Acquire)
                         || engine_stop.load(Ordering::Acquire) || Instant::now() >= deadline;
                     if interrupted() { return Err("Wykonanie anulowane".into()); }
+                    let load_started = Instant::now();
                     let engine = load_verified_embedded_model(&model.sha256, model.size_bytes, &interrupted)?;
+                    owner_observations.loaded(load_started);
+                    let engine = crate::android_model_lifecycle::ObservedOwner::new(engine, owner_observations.clone());
                     let current = engine_runtime.block_on(async {
                         tokio::time::timeout_at(deadline.into(), coordinator::fetch_my_approved_gguf(
                             &engine_base, &engine_worker, &engine_token, &engine_assignment,
@@ -343,13 +355,17 @@ mod android {
                     }
                     let session = crate::android_model_lifecycle::MeasurementSession::new(&current)?;
                     let (uci, metrics) = engine.propose_uci(&job.fen, &job.legal_moves, job.max_tokens)?;
-                    Ok((uci, session.sample("inference", job.max_tokens.min(16), metrics)?))
+                    let resources = crate::android_resource_snapshot::sample(true, true).ok().flatten();
+                    drop(engine);
+                    let mut sample = session.sample("inference", job.max_tokens.min(16), metrics)?;
+                    sample.observe_owner(owner_observations.snapshot(), resources);
+                    Ok((uci, sample))
                 }).map_err(|_| "Nie można uruchomić wątku llama.cpp")?;
             let result = supervise(
-                owner, &signal, &cancelled, deadline, &read_pause,
+                owner, &observations, &signal, &cancelled, deadline, &read_pause,
                 &job.job_id, &job.lease_token,
-                |engine, sent, request| StopOutbox::persist_after_join(
-                    &mut permit, &control, engine, sent, Ok(request), &base, &worker_id,
+                |engine, sent, request, started| StopOutbox::persist_after_join(
+                    &mut permit, &control, engine, sent, Ok(request), started, &observations, &base, &worker_id,
                     &job.job_id, &job.lease_token,
                 ),
             )?;
@@ -442,12 +458,13 @@ mod tests {
     fn joined_owner() -> JoinedOwner {
         match supervise(
             thread::spawn(|| "move"),
+            &crate::android_model_lifecycle::OwnerObservations::default(),
             &|| Ok(()),
             &AtomicBool::new(false),
             Instant::now() + Duration::from_secs(3),
             || Ok(StopInstruction::None),
             "game_12345678", &"a".repeat(64),
-            |_, _, _| panic!("unexpected STOP"),
+            |_, _, _, _| panic!("unexpected STOP"),
         ).unwrap() {
             Supervised::Finished(_, joined) => joined,
             Supervised::StopRecorded => panic!("unexpected STOP"),
@@ -622,10 +639,10 @@ mod tests {
             "unsubmitted move"
         });
         let outcome = supervise(
-            owner, &|| stop.send(()).map_err(|_| "missing owner".into()),
+            owner, &crate::android_model_lifecycle::OwnerObservations::default(), &|| stop.send(()).map_err(|_| "missing owner".into()),
             &AtomicBool::new(false), Instant::now() + Duration::from_secs(3),
             || Ok(instruction(&lease)), "game_12345678", &lease,
-            |engine, sent, request| complete_joined_stop(engine, sent, Ok(request), |id| {
+            |engine, sent, request, _started| complete_joined_stop(engine, sent, Ok(request), |id| {
                 assert!(cleaned.load(Ordering::Acquire));
                 assert_eq!(id, "b".repeat(32));
                 Ok(())
@@ -664,10 +681,10 @@ mod tests {
                 done.send(()).unwrap();
             });
             let outcome = supervise(
-                owner, &|| stop.send(()).map_err(|_| "missing owner".into()),
+                owner, &crate::android_model_lifecycle::OwnerObservations::default(), &|| stop.send(()).map_err(|_| "missing owner".into()),
                 &AtomicBool::new(cancelled), Instant::now() + Duration::from_secs(3),
                 || Ok(instruction(&"c".repeat(64))), "game_12345678", &"a".repeat(64),
-                |_, _, _| panic!("must not persist an unproven STOP"),
+                |_, _, _, _| panic!("must not persist an unproven STOP"),
             );
             assert!(outcome.is_err());
             assert!(finished.try_recv().is_ok());
@@ -677,10 +694,10 @@ mod tests {
     #[test]
     fn completed_move_is_discarded_on_coordinator_error() {
         let outcome = supervise(
-            thread::spawn(|| "unsubmitted move"), &|| Ok(()),
+            thread::spawn(|| "unsubmitted move"), &crate::android_model_lifecycle::OwnerObservations::default(), &|| Ok(()),
             &AtomicBool::new(false), Instant::now() + Duration::from_secs(3),
             || Err("coordinator unavailable".into()), "game_12345678", &"a".repeat(64),
-            |_, _, _| panic!("must not persist an unproven STOP"),
+            |_, _, _, _| panic!("must not persist an unproven STOP"),
         );
         assert!(outcome.is_err());
     }
@@ -699,11 +716,36 @@ fn resource_owner_is_stopped_and_joined_on_denial_or_panic() {
             d.store(true, Ordering::Release);
         });
         let signal = || { stop.store(true, Ordering::Release); Ok(()) };
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| join_resource_owner(owner, &signal, || {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| join_resource_owner(owner, &crate::android_model_lifecycle::OwnerObservations::default(), &signal, || {
             if panic { panic!("synthetic supervisor panic"); }
             Err("denied".into())
         })));
         assert!(done.load(Ordering::Acquire));
         if panic { assert!(result.is_err()); } else { assert!(result.unwrap().is_err()); }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn cancel_observation_is_recorded_only_after_owner_cleanup_and_join() {
+    use crate::android_model_lifecycle::{OwnerObservations, ObservedOwner};
+    use std::sync::mpsc;
+    let observations = OwnerObservations::default();
+    let owner_observations = observations.clone();
+    let (tx, rx) = mpsc::channel();
+    let owner = thread::spawn(move || {
+        owner_observations.loaded(Instant::now());
+        let _owned = ObservedOwner::new((), owner_observations.clone());
+        rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(owner_observations.snapshot().cancel_to_join_ns.is_none());
+    });
+    let signal = || {
+        assert!(observations.snapshot().cancel_to_join_ns.is_none());
+        tx.send(()).map_err(|_| "missing owner".into())
+    };
+    assert!(join_resource_owner(owner, &observations, &signal, || Err("denied".into())).is_err());
+    let result = observations.snapshot();
+    assert!(result.load_ns.is_some());
+    assert!(result.cleanup_ns.is_some());
+    assert!(result.cancel_to_join_ns.is_some());
 }

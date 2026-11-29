@@ -238,3 +238,17 @@ def test_measurement_runtime_parameters_match_native_bridge():
         assert value and actual and value.group(1) == actual.group(1), (native, sample)
     assert 'sampling: "greedy"' in lifecycle
     assert "llama_sampler_init_greedy()" in bridge
+
+def test_native_owner_observation_uses_existing_opt_in_foreground_and_cadence():
+    src = ROOT / "remote_worker_gui/src-tauri/src"
+    collector = (src / "android_resource_snapshot.rs").read_text()
+    for name in ("android_native_executor.rs", "android_llama_runtime.rs"):
+        owner = (src / name).read_text()
+        assert "android_resource_snapshot::sample(true, true).ok().flatten()" in owner
+        assert "ObservedOwner::new(engine" in owner
+        assert "sample.observe_owner(owner_observations.snapshot(), resources)" in owner
+    assert "opted_in: false" in collector
+    assert "if !state.opted_in || !foreground" in collector
+    assert "in_foreground(env) != Some(true)" in collector
+    assert "sample_is_fresh(active," in collector
+    assert "15_000" in collector and "60_000" in collector
