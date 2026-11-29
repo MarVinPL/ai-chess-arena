@@ -52,3 +52,9 @@
 .piece-style-cell:nth-child(even){background:#537f7d}
 .piece-style-cell[data-piece-color="black"]{color:#182b31}
 .piece-style-cell .piece-svg{width:90%;height:90%}
+
+/* Keep both Unicode preview glyphs legible on alternating tiles. */
+.piece-style-cell[data-piece-color="white"]{background:#355d5b}
+.piece-style-cell[data-piece-color="white"]:nth-child(even){background:#284846}
+.piece-style-cell[data-piece-color="black"]{background:#a9c4c1}
+.piece-style-cell[data-piece-color="black"]:nth-child(even){background:#86aaa6}
