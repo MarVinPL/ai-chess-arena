@@ -8,6 +8,8 @@ import time
 
 from remote_worker_tokens import WorkerTokenStore
 
+HEARTBEAT_MAX_AGE_SECONDS = 30
+
 
 class WorkerHeartbeatStore:
     def __init__(self, db_path, *, clock=time.time):
@@ -37,7 +39,7 @@ class WorkerHeartbeatStore:
                 ON CONFLICT(worker_id) DO UPDATE SET observed_at=excluded.observed_at''',
                 (worker_id, self.clock()))
 
-    def recent(self, worker_id, *, max_age=30):
+    def recent(self, worker_id, *, max_age=HEARTBEAT_MAX_AGE_SECONDS):
         WorkerTokenStore._worker(worker_id)
         if not 0 < max_age <= 300:
             raise ValueError('Invalid heartbeat age')
