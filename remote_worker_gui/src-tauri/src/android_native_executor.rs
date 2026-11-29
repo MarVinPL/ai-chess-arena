@@ -89,13 +89,34 @@ fn supervise<T>(
     }
 }
 
+/// Compare the complete assignment, not only its job ID or model digest.
+fn exact_v4_job(reply: &serde_json::Value, expected: Option<&serde_json::Value>)
+    -> Result<serde_json::Value, String> {
+    let job = reply.get("job").filter(|_| reply.get("state").and_then(|v| v.as_str()) == Some("assigned"))
+        .filter(|j| j.get("version").and_then(|v| v.as_u64()) == Some(4))
+        .filter(|j| j.get("lease_token").and_then(|v| v.as_str())
+            .is_some_and(crate::android_model_cache::valid_digest))
+        .ok_or("Brak aktywnego przydziału v4")?;
+    if expected.is_some_and(|previous| previous != job) {
+        return Err("Przydział v4 zmienił się".into());
+    }
+    Ok(job.clone())
+}
+
+fn same_admission(a: &crate::android_model_source::ApprovedGguf,
+                  b: &crate::android_model_source::ApprovedGguf) -> Result<(), String> {
+    if a.sha256 != b.sha256 || a.size_bytes != b.size_bytes || a.source_url != b.source_url {
+        return Err("Admission GGUF zmieniło się".into());
+    }
+    Ok(())
+}
+
 #[cfg(target_os = "android")]
 mod android {
     use super::*;
     use crate::android_llama_runtime::{load_verified_embedded_model, EngineControl};
     use crate::android_model_source::{bind_approved_model_to_job, ApprovedGguf};
     use crate::android_native_stop_outbox::StopOutbox;
-    use std::future::Future;
     use std::sync::Arc;
 
     #[derive(serde::Deserialize)]
@@ -122,22 +143,19 @@ mod android {
         }
     }
 
-    /// Called only after bound coordinator authentication and v4 admission.
-    /// The caller supplies the already-verified server assignment, approved
-    /// metadata and a nonce-bound STOP poll for the same credential/origin.
-    /// The outcome never sends a result, acknowledges STOP or grants readiness.
-    pub(crate) async fn run<P, F>(
-        base: String,
-        worker_id: String,
-        assignment: serde_json::Value,
-        model: ApprovedGguf,
-        mut poll: P,
-    ) -> Result<Outcome, String>
-    where
-        P: FnMut() -> F + Send + 'static,
-        F: Future<Output = Result<StopInstruction, String>>,
-    {
-        let job: Job = serde_json::from_value(assignment)
+    /// Native-only entry: fetch authority directly, never accept IPC job/model/token.
+    /// No result submission or dispatch registration in this stage.
+    pub(crate) async fn run(
+        base: String, worker_id: String,
+    ) -> Result<Outcome, String> {
+        use crate::android_update_coordinator as coordinator;
+        let mut permit = crate::android_local_llama::acquire_native_generation()?;
+        let credential = crate::credential_use_permit()?;
+        let token = crate::token_entry()?.get_password(&base, &worker_id)?;
+        let assignment = exact_v4_job(
+            &coordinator::fetch_native_inference_job(&base, &worker_id, &token).await?, None)?;
+        let model = coordinator::fetch_my_approved_gguf(&base, &worker_id, &token, &assignment).await?;
+        let job: Job = serde_json::from_value(assignment.clone())
             .map_err(|_| "Nieprawidłowy przydział wykonawcy v4")?;
         if job.version != 4 || !crate::android_model_cache::valid_digest(&job.lease_token)
             || !(1..=600).contains(&job.timeout_seconds) || !(1..=1024).contains(&job.max_tokens)
@@ -145,7 +163,6 @@ mod android {
             return Err("Nieprawidłowa dzierżawa lub limity v4".into());
         }
         bind_approved_model_to_job(&job.model_sha256, &model)?;
-        let mut permit = crate::android_local_llama::acquire_native_generation()?;
         if StopOutbox.load().map_err(|_| "Dziennik STOP niedostępny")?.is_some()
             || crate::android_update_recovery::load_pending()?.is_some()
             || crate::android_update_install_journal::load()?.is_some()
@@ -157,11 +174,18 @@ mod android {
         let _waiter = CancelWaiter(Arc::clone(&cancelled));
         let runtime = tokio::runtime::Handle::current();
         tauri::async_runtime::spawn_blocking(move || {
+            let _credential = credential;
             let deadline = Instant::now() + Duration::from_secs(job.timeout_seconds);
-            let mut read_pause = || {
+            let read_pause = || {
                 let poll_deadline = deadline.min(Instant::now() + Duration::from_secs(5));
                 runtime.block_on(async {
-                    tokio::time::timeout_at(poll_deadline.into(), poll()).await
+                    tokio::time::timeout_at(poll_deadline.into(), async {
+                        let stop = coordinator::poll_pause_instruction(&base, &worker_id, &token).await?;
+                        if matches!(stop, StopInstruction::None) {
+                            exact_v4_job(&coordinator::fetch_native_inference_job(&base, &worker_id, &token).await?, Some(&assignment))?;
+                        }
+                        Ok(stop)
+                    }).await
                         .map_err(|_| "Przekroczono czas odczytu polecenia STOP".to_owned())?
                 })
             };
@@ -172,9 +196,26 @@ mod android {
             }
             let control = EngineControl::begin(&permit)?;
             let signal = || control.stop();
+            let engine_base = base.clone();
+            let engine_worker = worker_id.clone();
+            let engine_token = token.clone();
+            let engine_assignment = assignment.clone();
+            let engine_model = model.clone();
+            let model_after = model.clone();
+            let engine_runtime = runtime.clone();
+            let engine_cancel = cancelled.clone();
             let owner = thread::Builder::new().name("arena-llama".into())
                 .spawn(move || {
                     let engine = load_verified_embedded_model(&model.sha256, model.size_bytes)?;
+                    let current = engine_runtime.block_on(async {
+                        tokio::time::timeout_at(deadline.into(), coordinator::fetch_my_approved_gguf(
+                            &engine_base, &engine_worker, &engine_token, &engine_assignment,
+                        )).await.map_err(|_| "Admission timeout".to_owned())?
+                    })?;
+                    same_admission(&engine_model, &current)?;
+                    if engine_cancel.load(Ordering::Acquire) || Instant::now() >= deadline {
+                        return Err("Wykonanie anulowane".into());
+                    }
                     engine.propose_uci(&job.fen, &job.legal_moves, job.max_tokens)
                 }).map_err(|_| "Nie można uruchomić wątku llama.cpp")?;
             let result = supervise(
@@ -186,7 +227,19 @@ mod android {
                 ),
             )?;
             match result {
-                Supervised::Finished(move_result) => move_result.map(Outcome::Move),
+                Supervised::Finished(move_result) => {
+                    let uci = move_result?;
+                    let current = runtime.block_on(async {
+                        tokio::time::timeout_at(deadline.into(), coordinator::fetch_my_approved_gguf(
+                            &base, &worker_id, &token, &assignment,
+                        )).await.map_err(|_| "Admission timeout".to_owned())?
+                    })?;
+                    same_admission(&model_after, &current)?;
+                    if cancelled.load(Ordering::Acquire) || Instant::now() >= deadline {
+                        return Err("Wykonanie anulowane".into());
+                    }
+                    Ok(Outcome::Move(uci))
+                },
                 Supervised::StopRecorded => Ok(Outcome::StopRecorded),
             }
         }).await.map_err(|_| "Błąd nadzorcy natywnego silnika".to_owned())?
@@ -207,6 +260,33 @@ mod tests {
             request_id: "b".repeat(32),
             lease_token_sha256: format!("{:x}", Sha256::digest(lease.as_bytes())),
         }
+    }
+
+    #[test]
+    fn exact_v4_assignment_rejects_replaced_lease_and_nonactive_jobs() {
+        let job = serde_json::json!({"version":4,"job_id":"game_12345678","lease_token":"a".repeat(64),"model_sha256":"b".repeat(64)});
+        let mut reply = serde_json::json!({"state":"assigned","job":job});
+        assert_eq!(exact_v4_job(&reply, Some(&job)).unwrap(), job);
+        reply["job"]["lease_token"] = serde_json::json!("c".repeat(64));
+        assert!(exact_v4_job(&reply, Some(&job)).is_err());
+        reply["job"]["version"] = serde_json::json!(3);
+        assert!(exact_v4_job(&reply, None).is_err());
+        reply["job"] = job.clone();
+        reply["state"] = serde_json::json!("expired");
+        assert!(exact_v4_job(&reply, None).is_err());
+    }
+
+    #[test]
+    fn admission_revalidation_covers_digest_size_and_source() {
+        use crate::android_model_source::ApprovedGguf;
+        let model = ApprovedGguf {sha256:"a".repeat(64),size_bytes:42,source_url:"pinned".into()};
+        assert!(same_admission(&model,&model).is_ok());
+        let mut changed = model.clone(); changed.size_bytes += 1;
+        assert!(same_admission(&model,&changed).is_err());
+        changed = model.clone(); changed.source_url.push('x');
+        assert!(same_admission(&model,&changed).is_err());
+        changed = model.clone(); changed.sha256 = "b".repeat(64);
+        assert!(same_admission(&model,&changed).is_err());
     }
 
     #[test]

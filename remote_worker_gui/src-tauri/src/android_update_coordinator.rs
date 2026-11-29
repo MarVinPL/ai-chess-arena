@@ -838,7 +838,7 @@ pub(crate) async fn fetch_my_inference_job(
     Ok(reply)
 }
 
-async fn fetch_native_inference_job(
+pub(crate) async fn fetch_native_inference_job(
     base: &str, worker_id: &str, machine_token: &str,
 ) -> Result<Value, String> {
     if !valid_worker_id(worker_id) || machine_token.is_empty() {
