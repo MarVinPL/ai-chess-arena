@@ -36,6 +36,14 @@ PROFILE_DECLARED = {
 PROFILE_DETECTED = {'process_logical_processors', 'cpu_features', 'kernel_memory_total_bytes', 'gpu_model'}
 
 
+class TelemetryConflict(ValueError):
+    """The supplied report or consent generation conflicts with current state."""
+
+
+class TelemetryConsentDenied(PermissionError):
+    """The authenticated worker does not have consent for this generation."""
+
+
 def _json(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False)
 
@@ -233,7 +241,7 @@ class WorkerTelemetryStore:
             previous_epoch = previous['epoch'] if previous else None
             unchanged = previous is not None and bool(previous['enabled']) == enabled
             if enabled and not unchanged and expected_epoch != previous_epoch:
-                raise ValueError('Telemetry consent has changed')
+                raise TelemetryConflict('Telemetry consent has changed')
             epoch = previous_epoch if unchanged else secrets.token_hex(16)
             db.execute("""INSERT INTO worker_telemetry_preferences VALUES(?,?,?)
                 ON CONFLICT(worker_id) DO UPDATE SET epoch=excluded.epoch, enabled=excluded.enabled
@@ -272,7 +280,7 @@ class WorkerTelemetryStore:
             preference = db.execute("""SELECT 1 FROM worker_telemetry_preferences
                 WHERE worker_id=? AND epoch=? AND enabled=1""", key[:2]).fetchone()
             if not preference:
-                raise PermissionError('Telemetry consent unavailable')
+                raise TelemetryConsentDenied('Telemetry consent unavailable')
             receipts = db.execute("""SELECT sequence,sample_id,digest,received_at_ms FROM worker_telemetry_receipts
                 WHERE worker_id=? AND epoch=? AND kind=? AND (sequence=? OR sample_id=?)
             """, (*key, report.sequence, report.sample_id)).fetchall()
@@ -280,11 +288,11 @@ class WorkerTelemetryStore:
                 if (len(receipts) == 1 and receipts[0]['digest'] == digest
                         and receipts[0]['received_at_ms'] >= now - self.raw_ms):
                     return {'sample_id': report.sample_id, 'received_at_ms': receipts[0]['received_at_ms']}
-                raise ValueError('Conflicting telemetry identity')
+                raise TelemetryConflict('Conflicting telemetry identity')
             high = db.execute("""SELECT high_water FROM worker_telemetry_cursors
                 WHERE worker_id=? AND epoch=? AND kind=?""", key).fetchone()
             if high and report.sequence <= high['high_water']:
-                raise ValueError('Telemetry replay outside receipt window')
+                raise TelemetryConflict('Telemetry replay outside receipt window')
             if not now - self.raw_ms <= report.observed_at_ms <= now + 300_000:
                 raise ValueError('Observation outside accepted time window')
 
