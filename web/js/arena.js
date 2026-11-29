@@ -528,10 +528,44 @@ function renderTournamentRosterCounts(counts){
  const remainingValue=document.createElement('strong');remainingValue.textContent=String(counts.remaining??0);remaining.appendChild(remainingValue);
  host.append(eliminated,remaining);
 }
+function renderTournamentQueue(queue){
+ const host=$('tournament-queue');
+ let title='Nie można odczytać kolejki.';
+ if(queue){
+   title=queue.state==='blocked'?queue.blocker:queue.state==='paused'?'Turniej wstrzymany.':
+     queue.pairings.length?'Kolejność oczekujących par.':'Brak zapisanych par oczekujących.';
+ }
+ const lines=queue?.pairings.map(pair=>{
+   const phase=pair.stage==='draft'?'Puchar':'Liga';
+   const state=pair.source==='checkpoint'?'Zapisany checkpoint':'Zaplanowana';
+   const executor=pair.executor==='local'?'lokalny VPS':'brak potwierdzonego wykonawcy';
+   const model=(name,info)=>{
+     if(!info)return name+' (brak danych o modelu)';
+     const cache=info.cache==='available'?'plik lokalny':info.download_on_demand?'plik na żądanie':'brak pliku lokalnego';
+     return name+' ('+[cache,...info.blockers].join(', ')+')';
+   };
+   return phase+' · para #'+pair.pairing_id+' · '+model(pair.white_name,pair.white_model)+' — '+
+     model(pair.black_name,pair.black_model)+' · '+state+' · '+executor;
+ })||[];
+ const signature=JSON.stringify([title,lines]);
+ if(host.dataset.signature===signature)return;
+ host.dataset.signature=signature;
+ const summary=document.createElement('p');summary.textContent=title;
+ host.replaceChildren(summary);
+ if(lines.length){
+   const list=document.createElement('ol');
+   for(const line of lines){
+     const item=document.createElement('li');item.textContent=line;list.append(item);
+   }
+   host.append(list);
+ }
+}
+
 async function loadTournamentView(id){
  const requestedId=Number(id),request=++tournamentViewRequest;
  if(selectedTournamentId!==requestedId){
   selectTournamentTab('standings');
+  renderTournamentQueue(null);
   for(const key of ['standings','fixtures','bracket','game-previews','champion','progress'])$('tournament-'+key).textContent='';
  }
  selectedTournamentId=requestedId;
@@ -549,6 +583,7 @@ async function loadTournamentView(id){
   const standings=tournamentStandingRows(d);
   $('tournament-heading-standings').textContent=standings.ranked?'Klasyfikacja ligowa':'Uczestnicy — jeszcze bez klasyfikacji';
   tableRows('tournament-standings',standings.rows,standings.headers);
+  renderTournamentQueue(d.dispatch_queue);
   renderTournamentFixtures(d.fixtures||[]);
   renderTournamentBracket(d);
   const championHost=$('tournament-champion');
@@ -595,7 +630,12 @@ async function loadTournamentView(id){
    }
    if((admission.results||[]).length){const title=document.createElement('strong');title.textContent='Historia kwalifikacji nowych zawodników';title.dataset.icon='history';championHost.appendChild(title);const list=document.createElement('div');list.className='notice';(admission.results||[]).forEach(item=>{const line=document.createElement('div');line.textContent='#'+item.rank+' '+item.name+' · '+item.points+' pkt · W '+item.wins+' · R '+item.draws+' · '+({qualified:'dopuszczony',not_qualified:'nie spełnił kryterium',capacity_exhausted:'brak miejsca w limicie'}[item.outcome]||item.outcome);list.appendChild(line)});championHost.appendChild(list)}
   }
- }catch(e){if(request===tournamentViewRequest)$('tournament-detail-title').textContent='Nie udało się odczytać turnieju: '+e}
+ }catch(e){
+  if(request===tournamentViewRequest){
+   renderTournamentQueue(null);
+   $('tournament-detail-title').textContent='Nie udało się odczytać turnieju: '+e;
+  }
+ }
 }
 function tournamentCardProgress(t){
  const completed=Number(t.completed_games??0),planned=Number(t.total_games_planned??t.games_planned??0);
