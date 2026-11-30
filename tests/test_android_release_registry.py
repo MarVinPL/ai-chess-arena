@@ -1,4 +1,5 @@
 import json
+from hashlib import sha256
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier, Lock
 
@@ -22,8 +23,11 @@ class FakeGitHub:
         self.tags = {}
         self.releases = []
         self.worker_tags = []
+        self.published_refs = {}
+        self.published_assets = {}
         self.lock = Lock()
         self.create_barrier = None
+        self.lose_receipt_response = False
 
     def __call__(self, route, *, body=None, pages=False):
         if route == "rulesets/42":
@@ -35,6 +39,20 @@ class FakeGitHub:
             return [{"ref": f"refs/tags/{tag}"} for tag in self.worker_tags]
         if route == "releases?per_page=100":
             return self.releases
+        if route.startswith("git/ref/tags/"):
+            tag = route.removeprefix("git/ref/tags/")
+            if tag not in self.published_refs:
+                raise registry.RegistryError("release tag missing")
+            return self.published_refs[tag]
+        if route.startswith("releases/tags/"):
+            tag = route.removeprefix("releases/tags/")
+            for release in self.releases:
+                if release["tag_name"] == tag:
+                    return release
+            raise registry.RegistryError("release missing")
+        if route == "releases/81/assets?per_page=100":
+            assert pages
+            return self.published_assets[81]
         if route.startswith("git/tags/"):
             return self.tags[route.rsplit("/", 1)[1]]
         if route == "git/tags":
@@ -51,6 +69,8 @@ class FakeGitHub:
                     raise registry.RegistryError("ref exists")
                 ref = {"ref": body["ref"], "object": {"type": "tag", "sha": body["sha"]}}
                 self.refs[body["ref"]] = ref
+                if self.lose_receipt_response and "/published-" in body["ref"]:
+                    raise registry.RegistryError("receipt response lost")
                 return ref
         raise AssertionError(route)
 
@@ -109,6 +129,78 @@ def test_publication_claim_survives_deleted_or_missing_release():
     assert registry.process_release(api, request("7"), reserve=True) == 1005
 
 
+@pytest.fixture
+def claimed_release(tmp_path):
+    api = initialized()
+    operation = request()
+    code = registry.process_release(api, operation, reserve=True)
+    contents = {name: name.encode() for name in registry.expected_names(operation)}
+    for name, data in contents.items():
+        (tmp_path / name).write_bytes(data)
+    signed = sha256(contents[registry.apk_name(operation)]).hexdigest()
+    with pytest.raises(registry.RegistryError, match="claim assets differ"):
+        registry.claim_publication(api, operation, code, "0" * 64, tmp_path)
+    registry.claim_publication(api, operation, code, signed, tmp_path)
+    tag = operation["release_tag"]
+    api.published_refs[tag] = {"ref": f"refs/tags/{tag}",
+                               "object": {"type": "commit", "sha": SOURCE}}
+    api.releases.append({"id": 81, "tag_name": tag, "draft": False, "prerelease": True})
+    api.published_assets[81] = [
+        {"id": 10 + index, "name": name, "state": "uploaded", "size": len(data),
+         "digest": "sha256:" + sha256(data).hexdigest()}
+        for index, (name, data) in enumerate(sorted(contents.items()))
+    ]
+    return api, operation, code
+
+
+def test_reconcile_after_lost_release_and_receipt_responses(claimed_release):
+    api, operation, code = claimed_release
+    # An earlier publish committed the release but a later attempt only sees the claim.
+    with pytest.raises(registry.RegistryError, match="already exists"):
+        registry.process_release(api, operation, reserve=False, expected=code)
+    api.lose_receipt_response = True
+    with pytest.raises(registry.RegistryError, match="response lost"):
+        registry.reconcile_publication(api, operation, code)
+    receipt = registry.reconcile_publication(api, operation, code)
+    assert receipt["release_id"] == 81
+    assert receipt["assets"][registry.apk_name(operation)]["id"] in (10, 11, 12)
+    assert registry.read_registry(api)[3][code][0] == receipt
+    api.published_assets[81][0]["id"] = 99
+    with pytest.raises(registry.RegistryError, match="IDs changed"):
+        registry.reconcile_publication(api, operation, code)
+
+
+@pytest.mark.parametrize("fault", ["missing tag", "wrong source", "missing release",
+                                  "draft", "wrong channel", "missing asset", "missing digest",
+                                  "wrong digest", "wrong size", "duplicate asset"])
+def test_reconcile_rejects_conflicts_or_partial_publication(claimed_release, fault):
+    api, operation, code = claimed_release
+    tag = operation["release_tag"]
+    if fault == "missing tag":
+        api.published_refs.clear()
+    elif fault == "wrong source":
+        api.published_refs[tag]["object"]["sha"] = "c" * 40
+    elif fault == "missing release":
+        api.releases.clear()
+    elif fault == "draft":
+        api.releases[0]["draft"] = True
+    elif fault == "wrong channel":
+        api.releases[0]["prerelease"] = False
+    elif fault == "missing asset":
+        api.published_assets[81].pop()
+    elif fault == "missing digest":
+        api.published_assets[81][0].pop("digest")
+    elif fault == "wrong digest":
+        api.published_assets[81][0]["digest"] = "sha256:" + "0" * 64
+    elif fault == "wrong size":
+        api.published_assets[81][0]["size"] += 1
+    elif fault == "duplicate asset":
+        api.published_assets[81].append(api.published_assets[81][0])
+    with pytest.raises(registry.RegistryError):
+        registry.reconcile_publication(api, operation, code)
+    assert registry.read_registry(api)[3] == {}
+
+
 def test_incomplete_history_malformed_registry_and_limit_fail_closed():
     api = FakeGitHub()
     with pytest.raises(registry.RegistryError, match="initialize"):
@@ -162,7 +254,8 @@ def test_workflow_gates_at_each_trust_boundary():
     assert 'android_release_registry.py" reserve' in reservation
     assert "secrets." not in reservation
     build, trusted = release.split("\n  sign:\n")
-    sign, publish = trusted.split("\n  publish:\n")
+    sign, publication = trusted.split("\n  publish:\n")
+    publish, reconcile = publication.split("\n  reconcile:\n")
     for job in (build, sign, publish):
         assert "inputs.operation == 'release'" in job
         assert "tools/android_release_registry.py?ref=$GITHUB_SHA" in job
@@ -171,6 +264,11 @@ def test_workflow_gates_at_each_trust_boundary():
     assert sign.index('android_release_registry.py" verify') < sign.index("KEYSTORE_B64:")
     assert publish.index('test "$signed_sha256" = "$SIGNED_SHA256"') < publish.index("claim-publication")
     assert publish.index("claim-publication") < publish.index("gh release create")
+    assert publish.index("gh release create") < publish.index("reconcile-publication")
+    assert "inputs.operation == 'reconcile'" in reconcile
+    assert 'android_release_registry.py" reconcile-publication' in reconcile
+    assert "inputs.reservation_workflow_sha" in reconcile
+    assert "gh release create" not in reconcile and "secrets." not in reconcile
     for legacy in workflows.glob("worker-android-*release.yml"):
         if legacy.name != "worker-android-trusted-release.yml":
             job_guards = [line for line in legacy.read_text().splitlines() if line.startswith("    if:")]

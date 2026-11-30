@@ -2,6 +2,7 @@
 """Reserve and verify Android release codes using create-only protected Git refs."""
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -19,6 +20,7 @@ HISTORICAL_CODES = {
 }
 LIMIT = 999_999_999
 SHA = r"[0-9a-f]{40}"
+SHA256 = r"[0-9a-f]{64}"
 NUMBER = r"[1-9][0-9]{0,8}"
 VERSION = r"(?:0|[1-9][0-9]{0,2})(?:\.(?:0|[1-9][0-9]{0,2})){2}"
 
@@ -97,11 +99,62 @@ def code_ok(code):
     return type(code) is int and 0 < code <= LIMIT
 
 
+def apk_name(request):
+    suffix = f"-test{request['sequence']}" if request["channel"] == "Pre-release" else ""
+    return f"ai-chess-arena-worker-v{request['version']}{suffix}-arm64.apk"
+
+
+def expected_names(request):
+    return {apk_name(request), "SHA256SUMS", "PROVENANCE.txt"}
+
+
+def positive_integer(value):
+    return type(value) is int and value > 0
+
+
+def verify_asset_evidence(assets, *, include_ids=False):
+    fields = {"sha256", "size", "id"} if include_ids else {"sha256", "size"}
+    require(isinstance(assets, dict) and len(assets) == 3, "invalid asset evidence")
+    for asset in assets.values():
+        require(asset.keys() == fields and positive_integer(asset["size"])
+                and re.fullmatch(SHA256, asset["sha256"]), "invalid asset evidence")
+    if include_ids:
+        ids = [asset["id"] for asset in assets.values()]
+        require(all(positive_integer(asset_id) for asset_id in ids) and len(set(ids)) == len(ids),
+                "invalid release asset IDs")
+
+
+def verify_claim(claim, request):
+    require(claim["release_tag"] == request["release_tag"]
+            and re.fullmatch(SHA256, claim["signed_sha256"]), "publication claim identity differs")
+    fields = {"schema", "version_code", "release_tag", "signed_sha256"}
+    if claim["schema"] == 2:
+        fields = fields | {"assets"}
+        verify_asset_evidence(claim["assets"])
+        require(claim["assets"].keys() == expected_names(request)
+                and claim["assets"][apk_name(request)]["sha256"] == claim["signed_sha256"],
+                "publication claim assets differ")
+    require(claim.keys() == fields, "invalid publication claim")
+
+
+def verify_receipt(receipt, claim, request):
+    require(receipt.keys() == {"schema", "version_code", "release_tag", "release_id", "assets"}
+            and receipt["schema"] == 2 and claim["schema"] == 2
+            and receipt["release_tag"] == request["release_tag"]
+            and positive_integer(receipt["release_id"]), "invalid publication receipt")
+    assets = receipt["assets"]
+    verify_asset_evidence(assets, include_ids=True)
+    require(claim["assets"] == {
+        name: {"size": item["size"], "sha256": item["sha256"]} for name, item in assets.items()
+    }, "publication receipt does not match the claim")
+
+
 def read_registry(api):
     records = {}
     baseline = None
     tags = set()
     claims = {}
+    receipts = {}
     refs = api(f"git/matching-refs/tags/{NAMESPACE}/", pages=True)
     for ref in refs:
         name, obj = ref["ref"], ref["object"]
@@ -112,22 +165,25 @@ def read_registry(api):
         record = json.loads(tag["message"])
         target = tag["object"]
         require(tag["tag"] == f"{NAMESPACE}/{key}" and target["type"] == "commit"
-                and record["schema"] == 1, "invalid reservation tag object")
+                and type(record["schema"]) is int and record["schema"] in (1, 2),
+                "invalid reservation tag object")
         code = record["version_code"]
         require(code_ok(code), "invalid registry code")
         if key == "baseline":
-            require(baseline is None and set(record) == {"schema", "version_code", "evidence_sha"}
+            require(baseline is None and record["schema"] == 1
+                    and set(record) == {"schema", "version_code", "evidence_sha"}
                     and code >= max(HISTORICAL_CODES.values())
                     and re.fullmatch(SHA, record["evidence_sha"])
                     and target["sha"] == record["evidence_sha"], "invalid historical baseline")
             baseline = code
             continue
         if key == f"publish-{code}":
-            require(code not in claims
-                    and set(record) == {"schema", "version_code", "release_tag", "signed_sha256"}
-                    and re.fullmatch(r"[0-9a-f]{64}", record["signed_sha256"]),
-                    "invalid publication claim")
-            claims[code] = (record["release_tag"], target["sha"])
+            require(code not in claims, "duplicate publication claim")
+            claims[code] = (record, target["sha"])
+            continue
+        if key == f"published-{code}":
+            require(code not in receipts, "duplicate publication receipt")
+            receipts[code] = (record, target["sha"])
             continue
         identity = release_identity(record["pr"], record["source_sha"], record["workflow_sha"],
                                     record["version"], record["channel"], record["sequence"])
@@ -142,9 +198,15 @@ def read_registry(api):
     if baseline is not None:
         require(sorted(records) == list(range(baseline + 1, baseline + 1 + len(records))),
                 "registry history is not contiguous")
-    require(all(code in records and claim == (records[code]["release_tag"], records[code]["source_sha"])
-                for code, claim in claims.items()), "publication claim has no matching reservation")
-    return baseline, records, claims
+    for code, (claim, sha) in claims.items():
+        require(code in records and sha == records[code]["source_sha"],
+                "publication claim has no matching reservation")
+        verify_claim(claim, records[code])
+    for code, (receipt, sha) in receipts.items():
+        require(code in claims and sha == records[code]["source_sha"],
+                "publication receipt has no matching claim")
+        verify_receipt(receipt, claims[code][0], records[code])
+    return baseline, records, claims, receipts
 
 
 def check_release_history(api, records):
@@ -173,7 +235,7 @@ def create_record(api, key, target, record):
 
 
 def initialize(api, baseline_code, evidence):
-    baseline, records, _ = read_registry(api)
+    baseline, records, _, _ = read_registry(api)
     require(baseline is None, "registry already initialized")
     check_release_history(api, records)
     require(code_ok(baseline_code) and baseline_code >= max(HISTORICAL_CODES.values())
@@ -183,7 +245,7 @@ def initialize(api, baseline_code, evidence):
 
 
 def process_release(api, request, *, reserve, expected=None):
-    baseline, records, claims = read_registry(api)
+    baseline, records, claims, _ = read_registry(api)
     require(baseline is not None, "review and initialize historical baseline first")
     published = check_release_history(api, records)
     require(request["release_tag"] not in published, "release tag already exists")
@@ -195,12 +257,68 @@ def process_release(api, request, *, reserve, expected=None):
         high += 1
         create_record(api, str(high), request["source_sha"],
                       {"schema": 1, "version_code": high, **request})
-        _, records, claims = read_registry(api)
+        _, records, claims, _ = read_registry(api)
     require(records.get(high) == request and high == max(records, default=baseline),
             "release inputs do not match the highest reservation")
     require(high not in claims, "publication already claimed; reconcile the existing operation")
     require(reserve or expected == high, "requested versionCode does not match reservation")
     return high
+
+
+def claim_publication(api, request, code, signed_sha256, directory):
+    assets = {}
+    for name in expected_names(request):
+        path = directory / name
+        require(path.is_file() and not path.is_symlink(), "missing or unsafe release file")
+        with path.open("rb") as stream:
+            assets[name] = {"size": path.stat().st_size,
+                            "sha256": hashlib.file_digest(stream, "sha256").hexdigest()}
+    claim = {"schema": 2, "version_code": code, "release_tag": request["release_tag"],
+             "signed_sha256": signed_sha256, "assets": assets}
+    verify_claim(claim, request)
+    create_record(api, f"publish-{code}", request["source_sha"], claim)
+
+
+def reconcile_publication(api, request, code):
+    _, records, claims, receipts = read_registry(api)
+    require(records.get(code) == request, "release inputs do not match reservation")
+    require(code in claims and claims[code][0]["schema"] == 2,
+            "publication claim with complete asset evidence is required")
+    claim = claims[code][0]
+    tag = request["release_tag"]
+    ref = api(f"git/ref/tags/{tag}")
+    require(ref["ref"] == f"refs/tags/{tag}", "release tag identity differs")
+    target = ref["object"]
+    if target["type"] == "tag":
+        tag_object = api(f"git/tags/{target['sha']}")
+        require(tag_object["tag"] == tag, "annotated release tag identity differs")
+        target = tag_object["object"]
+    require(target["type"] == "commit" and target["sha"] == request["source_sha"],
+            "release tag does not point to the reserved source")
+    release = api(f"releases/tags/{tag}")
+    release_id = release["id"]
+    require(positive_integer(release_id) and release["tag_name"] == tag
+            and release["draft"] is False
+            and release["prerelease"] is (request["channel"] == "Pre-release"),
+            "published release identity differs")
+    assets = {}
+    for asset in api(f"releases/{release_id}/assets?per_page=100", pages=True):
+        name = asset["name"]
+        require(name in claim["assets"] and name not in assets
+                and asset["state"] == "uploaded", "unexpected or incomplete release asset")
+        pinned = claim["assets"][name]
+        require(asset.get("digest") == f"sha256:{pinned['sha256']}"
+                and positive_integer(asset.get("size")) and asset["size"] == pinned["size"],
+                "release asset does not match pinned size and SHA-256")
+        assets[name] = {**pinned, "id": asset["id"]}
+    receipt = {"schema": 2, "version_code": code, "release_tag": tag,
+               "release_id": release_id, "assets": assets}
+    verify_receipt(receipt, claim, request)
+    if code in receipts:
+        require(receipts[code][0] == receipt, "published release or asset IDs changed")
+    else:
+        create_record(api, f"published-{code}", request["source_sha"], receipt)
+    return receipt
 
 
 def configure(path, code):
@@ -213,12 +331,15 @@ def configure(path, code):
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("operation", choices=["initialize", "reserve", "verify", "configure", "claim-publication"])
+    cli.add_argument("operation", choices=[
+        "initialize", "reserve", "verify", "configure", "claim-publication", "reconcile-publication",
+    ])
     cli.add_argument("--historical-max", type=int)
     cli.add_argument("--evidence-sha")
     cli.add_argument("--config", type=Path)
     cli.add_argument("--code", type=int)
     cli.add_argument("--signed-sha256")
+    cli.add_argument("--assets-dir", type=Path)
     args = cli.parse_args()
     try:
         if args.operation == "configure":
@@ -231,20 +352,21 @@ def main():
         if args.operation == "initialize":
             initialize(api, args.historical_max, args.evidence_sha or "")
             return
+        workflow_key = ("RESERVATION_WORKFLOW_SHA" if args.operation == "reconcile-publication"
+                        else "GITHUB_SHA")
         request = release_identity(*(os.environ[key] for key in (
-            "PR_NUMBER", "SOURCE_SHA", "GITHUB_SHA", "APP_VERSION", "RELEASE_CHANNEL",
-            "TEST_NUMBER",
+            "PR_NUMBER", "SOURCE_SHA", workflow_key, "APP_VERSION", "RELEASE_CHANNEL", "TEST_NUMBER",
         )))
         reserve = args.operation == "reserve"
         expected = None if reserve else int(os.environ["VERSION_CODE"])
+        if args.operation == "reconcile-publication":
+            print(json.dumps(reconcile_publication(api, request, expected), sort_keys=True))
+            return
         code = process_release(api, request, reserve=reserve, expected=expected)
         if args.operation == "claim-publication":
-            require(re.fullmatch(r"[0-9a-f]{64}", args.signed_sha256 or ""),
-                    "invalid signed APK digest")
-            create_record(api, f"publish-{code}", request["source_sha"], {
-                "schema": 1, "version_code": code, "release_tag": request["release_tag"],
-                "signed_sha256": args.signed_sha256,
-            })
+            require(args.assets_dir is not None and re.fullmatch(SHA256, args.signed_sha256 or ""),
+                    "assets directory and valid signed APK digest are required")
+            claim_publication(api, request, code, args.signed_sha256, args.assets_dir)
         print(code)
     except (RegistryError, OSError, ValueError, KeyError, TypeError) as error:
         cli.exit(1, f"Android release registry: {error}\n")
