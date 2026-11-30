@@ -218,3 +218,26 @@ def collect_build_inputs(root, *, source, workflow_sha, workflow_file,
                 "toolchain": collect_toolchain(worker, sdk), "files": groups}
     build_fingerprint(evidence)
     return evidence
+
+def verify_build_evidence(path, *, expected, source_sha, source_tree, workflow_sha,
+                          workflow_file, version_code, version_name):
+    """Validate untrusted evidence as data against trusted release identity."""
+    path = Path(path)
+    require(path.is_file() and not path.is_symlink() and 0 < path.stat().st_size <= 1048576,
+            "missing or unsafe build evidence")
+    def unique_pairs(pairs):
+        result = {}
+        for key, value in pairs:
+            require(key not in result, "duplicate evidence key")
+            result[key] = value
+        return result
+    evidence = json.loads(path.read_text(), object_pairs_hook=unique_pairs)
+    digest = build_fingerprint(evidence)
+    require(valid_hex(expected, DIGEST) and digest == expected, "build fingerprint differs")
+    require((evidence["source"]["sha"], evidence["source"]["tree"], evidence["workflow_sha"],
+             evidence["version_code"], evidence["version_name"]) ==
+            (source_sha, source_tree, workflow_sha, version_code, version_name),
+            "build evidence identity differs")
+    require(evidence["files"]["workflow"] == {"trusted-release.yml": file_digest(workflow_file)},
+            "trusted workflow digest differs")
+    return digest

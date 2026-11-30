@@ -153,3 +153,65 @@ def test_collect_toolchain_reads_actual_revisions(tmp_path, monkeypatch):
     (tmp_path / "ndk/27.2.12479018/source.properties").write_text("Pkg.Revision=unknown")
     with pytest.raises(fp.FingerprintError):
         fp.collect_toolchain(tmp_path, tmp_path)
+
+
+@pytest.mark.parametrize("fault", [None, "missing", "symlink", "duplicate", "digest",
+                                   "source", "tree", "workflow", "version", "code", "workflow_file"])
+def test_verify_build_evidence_boundary(tmp_path, fault):
+    import json
+    value = evidence()
+    workflow = tmp_path / "workflow.yml"
+    workflow.write_text("trusted workflow")
+    value["files"]["workflow"] = {"trusted-release.yml": fp.file_digest(workflow)}
+    expected = fp.build_fingerprint(value)
+    path = tmp_path / "BUILD-EVIDENCE.json"
+    kwargs = dict(expected=expected, source_sha=value["source"]["sha"],
+                  source_tree=value["source"]["tree"], workflow_sha=value["workflow_sha"],
+                  workflow_file=workflow, version_code=value["version_code"],
+                  version_name=value["version_name"])
+    path.write_text(json.dumps(value))
+    if fault == "missing":
+        path.unlink()
+    elif fault == "symlink":
+        target = tmp_path / "other.json"
+        path.rename(target)
+        path.symlink_to(target)
+    elif fault == "duplicate":
+        path.write_text('{"schema":1,' + json.dumps(value)[1:])
+    elif fault == "digest":
+        kwargs["expected"] = "0" * 64
+    elif fault in ("source", "tree", "workflow"):
+        kwargs[{"source": "source_sha", "tree": "source_tree", "workflow": "workflow_sha"}[fault]] = "0" * 40
+    elif fault == "version":
+        kwargs["version_name"] = "0.1.5"
+    elif fault == "code":
+        kwargs["version_code"] += 1
+    elif fault == "workflow_file":
+        workflow.write_text("substituted workflow")
+    if fault is None:
+        assert fp.verify_build_evidence(path, **kwargs) == expected
+    else:
+        with pytest.raises(fp.FingerprintError):
+            fp.verify_build_evidence(path, **kwargs)
+
+
+def test_workflow_build_evidence_isolation_and_handoff():
+    from pathlib import Path
+    workflow = (Path(__file__).resolve().parents[1] /
+                ".github/workflows/worker-android-trusted-release.yml").read_text()
+    build = workflow.split("\n  build:\n")[1].split("\n  attest:\n")[0]
+    attest = workflow.split("\n  attest:\n")[1].split("\n  sign:\n")[0]
+    sign = workflow.split("\n  sign:\n")[1].split("\n  publish:\n")[0]
+    publish = workflow.split("\n  publish:\n")[1].split("\n  reconcile:\n")[0]
+    assert build.index("source_snapshot(") < build.index("configure \\") < build.index("collect_build_inputs(")
+    assert "BUILD-EVIDENCE.json" in build and "BUILD-EVIDENCE.json" in attest
+    assert "ref=$GITHUB_SHA" in build and "ref=$GITHUB_SHA" in attest
+    assert attest.index("verify_build_evidence(") < attest.index(" attest --unsigned-sha256")
+    assert sign.index("verify-attestation") < sign.index("KEYSTORE_B64:")
+    assert publish.index("record-signed") < publish.index("claim-publication")
+    for job in (attest, sign, publish):
+        assert '--build-fingerprint "$BUILD_FINGERPRINT"' in job
+        assert "actions/checkout" not in job
+    for job in (build, attest, publish):
+        assert "secrets." not in job
+    assert "Build fingerprint: $BUILD_FINGERPRINT" in sign
