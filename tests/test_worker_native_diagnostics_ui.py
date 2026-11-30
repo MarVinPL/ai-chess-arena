@@ -252,3 +252,41 @@ def test_native_owner_observation_uses_existing_opt_in_foreground_and_cadence():
     assert "in_foreground(env) != Some(true)" in collector
     assert "sample_is_fresh(active," in collector
     assert "15_000" in collector and "60_000" in collector
+
+
+def test_manual_benchmark_ipc_and_native_entry_fail_closed_before_side_effects():
+    src = ROOT / "remote_worker_gui/src-tauri/src"
+    lib = (src / "lib.rs").read_text()
+    runtime = (src / "android_llama_runtime.rs").read_text()
+    assert "const MANUAL_NATIVE_BENCHMARK_ENABLED: bool = false;" in lib
+    gate = lib.split("fn require_manual_native_benchmark()", 1)[1].split("// Explicit manual command", 1)[0]
+    assert "if !MANUAL_NATIVE_BENCHMARK_ENABLED" in gate
+    assert 'Err("Benchmark natywny wyłączony".into())' in gate
+    assert "NATIVE_DISPATCH_ENABLED" not in gate
+    command = lib.split("async fn benchmark_reserved_phone_gguf(", 1)[1].split("#[tauri::command]", 1)[0]
+    assert command.split("{", 1)[1].lstrip().startswith("require_manual_native_benchmark()?;")
+    assert command.index("require_manual_native_benchmark()?;") < command.index("run_reserved_benchmark(")
+    entry = runtime.split("pub(crate) async fn run_reserved_benchmark(", 1)[1]
+    assert entry.split("{", 1)[1].lstrip().startswith("crate::require_manual_native_benchmark()?;")
+    for effect in ("acquire_native_generation()", "fetch_resource_reservation(&base", "load_verified_embedded_model("):
+        assert entry.index("require_manual_native_benchmark()?;") < entry.index(effect)
+    assert lib.count("android_llama_runtime::run_reserved_benchmark(") == 1
+
+
+def test_preparation_keeps_separate_reservation_and_retains_hold():
+    src = ROOT / "remote_worker_gui/src-tauri/src"
+    lib = (src / "lib.rs").read_text()
+    quic = (src / "android_model_quic.rs").read_text()
+    command = lib.split("async fn prepare_reserved_phone_gguf(", 1)[1].split("const MANUAL_NATIVE_BENCHMARK_ENABLED", 1)[0]
+    assert "download_reserved_preparation(" in command
+    assert "prepared_local_hold_retained" in command
+    entry = quic.split("pub(crate) async fn download_reserved_preparation", 1)[1].split("pub(crate) fn probe_protocol", 1)[0]
+    assert entry.index("acquire_local_operation()?") < entry.index("fetch_resource_reservation(")
+    assert entry.index("credential_use_permit()?") < entry.index("fetch_resource_reservation(")
+    assert 'reserved_operation_gate("prepare_gguf"' in entry
+    assert "check_local_resource_clearance()?" in entry
+    assert "authorization.check_reserved(" in entry
+    assert "begin_exclusive_update()?" in entry
+    assert "after_joined_success(" in entry
+    assert "load_verified_embedded_model(" not in entry
+    assert "reconcile(" not in entry

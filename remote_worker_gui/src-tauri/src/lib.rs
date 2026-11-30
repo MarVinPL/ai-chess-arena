@@ -383,9 +383,20 @@ async fn prepare_reserved_phone_gguf(server: String, worker_id: String) -> Resul
     }
 }
 
+// Independent of native inference dispatch; #395/#398 must enforce resource limits.
+const MANUAL_NATIVE_BENCHMARK_ENABLED: bool = false;
+
+fn require_manual_native_benchmark() -> Result<(), String> {
+    if !MANUAL_NATIVE_BENCHMARK_ENABLED {
+        return Err("Benchmark natywny wyłączony".into());
+    }
+    Ok(())
+}
+
 // Explicit manual command, never invoked by polling or automatic dispatch.
 #[tauri::command]
 async fn benchmark_reserved_phone_gguf(server: String, worker_id: String) -> Result<serde_json::Value, String> {
+    require_manual_native_benchmark()?;
     #[cfg(target_os = "android")]
     { android_llama_runtime::run_reserved_benchmark(server, worker_id).await }
     #[cfg(not(target_os = "android"))]
@@ -1458,4 +1469,16 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![worker_version, worker_status, inspect_phone_model_storage, inspect_embedded_llama_engine, prepare_reserved_phone_gguf, benchmark_reserved_phone_gguf, inspect_phone_quic_protocol, inspect_phone_local_model, inspect_android_hardware_profile, set_local_resource_monitoring, inspect_android_resource_snapshot, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, report_worker_version, preview_worker_job, check_worker_release, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, execute_phone_inference_once, phone_inference_supported, reconcile_idle_phone_after_update])
         .run(tauri::generate_context!())
         .expect("failed to run remote worker GUI");
+}
+
+#[cfg(test)]
+mod manual_benchmark_gate_tests {
+    #[test]
+    fn direct_command_denies_before_any_resource_or_engine_work() {
+        assert!(!super::MANUAL_NATIVE_BENCHMARK_ENABLED);
+        let result = tauri::async_runtime::block_on(
+            super::benchmark_reserved_phone_gguf("invalid-origin".into(), "invalid-worker".into())
+        );
+        assert_eq!(result.unwrap_err(), "Benchmark natywny wyłączony");
+    }
 }

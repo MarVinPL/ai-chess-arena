@@ -290,6 +290,7 @@ pub(crate) fn load_verified_embedded_model(
 // Manual resource operation only. No inference dispatch, receipt or hold release.
 pub(crate) async fn run_reserved_benchmark(base: String, worker: String)
     -> Result<serde_json::Value, String> {
+    crate::require_manual_native_benchmark()?;
     use crate::android_model_lifecycle::PreparationReauthorization;
     use crate::android_update_coordinator::{fetch_resource_reservation, system_unix_ms};
     use crate::android_model_quic::check_local_resource_clearance;
