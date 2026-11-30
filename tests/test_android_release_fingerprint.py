@@ -1,0 +1,95 @@
+import copy
+import subprocess
+
+import pytest
+
+from tools import android_release_fingerprint as fp
+
+
+def evidence():
+    return {
+        "schema": 1,
+        "source": {"sha": "a" * 40, "tree": "b" * 40, "gitlinks": {"vendor/llama": "c" * 40}},
+        "workflow_sha": "d" * 40, "version_code": 1005, "version_name": "0.1.4",
+        "package": fp.PACKAGE, "abi": "arm64-v8a", "mode": "debug",
+        "toolchain": {name: "1.2.3" for name in fp.TOOLCHAIN},
+        "files": {name: {"input": "e" * 64} for name in fp.FILE_GROUPS},
+    }
+
+
+def test_canonical_order():
+    original = evidence()
+    reversed_keys = dict(reversed(list(original.items())))
+    assert fp.build_fingerprint(original) == fp.build_fingerprint(reversed_keys)
+
+
+@pytest.mark.parametrize("field", ["version_code", "version_name", "workflow_sha",
+                                   "source", "toolchain", "files"])
+def test_changed_input_changes_fingerprint(field):
+    original = evidence()
+    changed = copy.deepcopy(original)
+    if field == "version_code":
+        changed[field] += 1
+    elif field == "version_name":
+        changed[field] = "0.1.5"
+    elif field == "workflow_sha":
+        changed[field] = "f" * 40
+    elif field == "source":
+        changed[field]["gitlinks"]["vendor/llama"] = "f" * 40
+    elif field == "toolchain":
+        changed[field]["rustc"] = "1.2.4"
+    else:
+        changed[field]["generated_manifest"]["input"] = "f" * 64
+    assert fp.build_fingerprint(original) != fp.build_fingerprint(changed)
+
+
+@pytest.mark.parametrize("fault", ["missing", "unknown", "missing_tool", "missing_group",
+                                   "empty_group", "bad_digest", "wrong_abi", "bool_code"])
+def test_incomplete_evidence_fails_closed(fault):
+    value = evidence()
+    if fault == "missing":
+        del value["source"]
+    elif fault == "unknown":
+        value["toolchain"]["rustc"] = "stable"
+    elif fault == "missing_tool":
+        del value["toolchain"]["node"]
+    elif fault == "missing_group":
+        del value["files"]["generator"]
+    elif fault == "empty_group":
+        value["files"]["workflow"] = {}
+    elif fault == "bad_digest":
+        value["files"]["workflow"]["input"] = "x"
+    elif fault == "wrong_abi":
+        value["abi"] = "x86_64"
+    else:
+        value["version_code"] = True
+    with pytest.raises(fp.FingerprintError):
+        fp.build_fingerprint(value)
+
+
+def test_file_digest_and_symlink(tmp_path):
+    path = tmp_path / "input"
+    path.write_text("first")
+    before = fp.file_digest(path)
+    path.write_text("second")
+    assert before != fp.file_digest(path)
+    link = tmp_path / "link"
+    link.symlink_to(path)
+    with pytest.raises(fp.FingerprintError):
+        fp.file_digest(link)
+
+
+def test_actual_checkout_and_dirty_source(tmp_path):
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(tmp_path), *args]).decode().strip()
+    git("init", "-q")
+    (tmp_path / "source").write_text("first")
+    git("add", "source")
+    git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "test")
+    sha = git("rev-parse", "HEAD")
+    assert fp.source_snapshot(tmp_path, sha)["tree"] == git("rev-parse", "HEAD^{tree}")
+    with pytest.raises(fp.FingerprintError):
+        fp.source_snapshot(tmp_path, "0" * 40)
+    (tmp_path / "source").write_text("changed")
+    with pytest.raises(fp.FingerprintError, match="dirty"):
+        fp.source_snapshot(tmp_path, sha)
