@@ -153,21 +153,21 @@ STAGES = ("built", "verified", "signed")
 
 
 def validate_stage(record, request, code, stage, previous):
-    fields = {"schema", "version_code", "stage", "release_tag", "fingerprint", "unsigned_sha256"}
+    fields = {"schema", "version_code", "stage", "release_tag", "fingerprint", "build_fingerprint", "unsigned_sha256"}
     if stage == "signed":
         fields |= {"signed_sha256", "provenance_sha256"}
     require(record.keys() == fields and record["schema"] == 2
             and record["version_code"] == code and record["stage"] == stage
             and record["release_tag"] == request["release_tag"],
             "invalid lifecycle identity")
-    for field in fields & {"fingerprint", "unsigned_sha256", "signed_sha256", "provenance_sha256"}:
+    for field in fields & {"fingerprint", "build_fingerprint", "unsigned_sha256", "signed_sha256", "provenance_sha256"}:
         require(isinstance(record[field], str) and re.fullmatch(SHA256, record[field]),
                 "invalid lifecycle digest")
     if stage != "built":
         require(previous is not None, "missing preceding lifecycle stage")
-        require(all(record[key] == previous[key] for key in ("fingerprint", "unsigned_sha256")),
+        require(all(record[key] == previous[key] for key in ("fingerprint", "build_fingerprint", "unsigned_sha256")),
                 "lifecycle evidence changed")
-    require(record["fingerprint"] == fingerprint_for(request, code, record["unsigned_sha256"]),
+    require(record["fingerprint"] == fingerprint_for(request, code, record["unsigned_sha256"], record["build_fingerprint"]),
             "invalid lifecycle fingerprint")
 
 
@@ -254,7 +254,7 @@ def read_registry(api, *, include_lifecycle=False):
     return (*result, lifecycle) if include_lifecycle else result
 
 
-def record_stage(api, request, code, stage, *, fingerprint, unsigned_sha256,
+def record_stage(api, request, code, stage, *, fingerprint, unsigned_sha256, build_fingerprint,
                  signed_sha256=None, provenance_sha256=None):
     """Append a create-only stage; exact retries are idempotent."""
     require(stage in STAGES, "unknown lifecycle stage")
@@ -264,7 +264,7 @@ def record_stage(api, request, code, stage, *, fingerprint, unsigned_sha256,
     require(code not in claims, "publication already claimed")
     record = {"schema": 2, "version_code": code, "stage": stage,
               "release_tag": request["release_tag"], "fingerprint": fingerprint,
-              "unsigned_sha256": unsigned_sha256}
+              "unsigned_sha256": unsigned_sha256, "build_fingerprint": build_fingerprint}
     if stage == "signed":
         record.update(signed_sha256=signed_sha256, provenance_sha256=provenance_sha256)
     else:
@@ -406,19 +406,23 @@ def configure(path, code):
     path.write_text(json.dumps(config, indent=2) + "\n")
 
 
-def fingerprint_for(request, code, unsigned_sha256):
+def fingerprint_for(request, code, unsigned_sha256, build_fingerprint):
     require(re.fullmatch(SHA256, unsigned_sha256 or ""), "invalid unsigned digest")
+    require(isinstance(build_fingerprint, str) and re.fullmatch(SHA256, build_fingerprint),
+            "invalid build fingerprint")
     return hashlib.sha256(json.dumps(
-        {"request": request, "version_code": code, "unsigned_sha256": unsigned_sha256},
+        {"request": request, "version_code": code, "unsigned_sha256": unsigned_sha256,
+         "build_fingerprint": build_fingerprint},
         sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def verify_stage(api, request, code, stage, unsigned_sha256):
+def verify_stage(api, request, code, stage, unsigned_sha256, build_fingerprint):
     _, records, claims, _, lifecycle = read_registry(api, include_lifecycle=True)
     require(records.get(code) == request and code not in claims, "invalid lifecycle reservation")
     record = lifecycle.get(code, {}).get(stage)
     require(record is not None and record[0]["unsigned_sha256"] == unsigned_sha256
-            and record[0]["fingerprint"] == fingerprint_for(request, code, unsigned_sha256),
+            and record[0]["build_fingerprint"] == build_fingerprint
+            and record[0]["fingerprint"] == fingerprint_for(request, code, unsigned_sha256, build_fingerprint),
             "missing or mismatched lifecycle evidence")
     return record[0]
 
@@ -435,6 +439,7 @@ def main():
     cli.add_argument("--signed-sha256")
     cli.add_argument("--assets-dir", type=Path)
     cli.add_argument("--unsigned-sha256")
+    cli.add_argument("--build-fingerprint")
     cli.add_argument("--provenance-sha256")
     args = cli.parse_args()
     try:
@@ -461,16 +466,16 @@ def main():
         code = process_release(api, request, reserve=reserve, expected=expected)
         if args.operation in ("attest", "verify-attestation", "record-signed"):
             digest = args.unsigned_sha256
-            fingerprint = fingerprint_for(request, code, digest)
+            fingerprint = fingerprint_for(request, code, digest, args.build_fingerprint)
             if args.operation == "attest":
                 for stage in ("built", "verified"):
                     record_stage(api, request, code, stage, fingerprint=fingerprint,
-                                 unsigned_sha256=digest)
+                                 unsigned_sha256=digest, build_fingerprint=args.build_fingerprint)
             else:
-                verify_stage(api, request, code, "verified", digest)
+                verify_stage(api, request, code, "verified", digest, args.build_fingerprint)
                 if args.operation == "record-signed":
                     record_stage(api, request, code, "signed", fingerprint=fingerprint,
-                                 unsigned_sha256=digest, signed_sha256=args.signed_sha256,
+                                 unsigned_sha256=digest, build_fingerprint=args.build_fingerprint, signed_sha256=args.signed_sha256,
                                  provenance_sha256=args.provenance_sha256)
             print(fingerprint)
             return

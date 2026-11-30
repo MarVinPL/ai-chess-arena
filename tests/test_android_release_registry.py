@@ -9,6 +9,7 @@ from tools import android_release_registry as registry
 
 SOURCE = "a" * 40
 WORKFLOW = "b" * 40
+BUILD = "1" * 64
 RULESET = {
     "id": 42, "target": "tag", "enforcement": "active",
     "conditions": {"ref_name": {"include": [registry.PREFIX + "*"], "exclude": []}},
@@ -141,8 +142,8 @@ def claimed_release(tmp_path):
     with pytest.raises(registry.RegistryError, match="signed lifecycle"):
         registry.claim_publication(api, operation, code, signed, tmp_path)
     unsigned = "b" * 64
-    evidence = dict(fingerprint=registry.fingerprint_for(operation, code, unsigned),
-                    unsigned_sha256=unsigned)
+    evidence = dict(fingerprint=registry.fingerprint_for(operation, code, unsigned, BUILD),
+                    unsigned_sha256=unsigned, build_fingerprint=BUILD)
     for stage in ("built", "verified"):
         registry.record_stage(api, operation, code, stage, **evidence)
     registry.record_stage(api, operation, code, "signed", **evidence,
@@ -287,8 +288,8 @@ def test_lifecycle_create_only_order_and_digest_binding():
     api = initialized(1004)
     operation = request()
     code = registry.process_release(api, operation, reserve=True)
-    evidence = dict(fingerprint=registry.fingerprint_for(operation, code, "b" * 64),
-                    unsigned_sha256="b" * 64)
+    evidence = dict(fingerprint=registry.fingerprint_for(operation, code, "b" * 64, BUILD),
+                    unsigned_sha256="b" * 64, build_fingerprint=BUILD)
     def stage(name, **changes):
         return registry.record_stage(api, operation, code, name, **(evidence | changes))
     with pytest.raises(registry.RegistryError, match="preceding"):
@@ -297,7 +298,7 @@ def test_lifecycle_create_only_order_and_digest_binding():
     assert stage("built") == first
     with pytest.raises(registry.RegistryError, match="immutable"):
         stage("built", unsigned_sha256="c" * 64,
-              fingerprint=registry.fingerprint_for(operation, code, "c" * 64))
+              fingerprint=registry.fingerprint_for(operation, code, "c" * 64, BUILD))
     with pytest.raises(registry.RegistryError, match="changed"):
         stage("verified", fingerprint="c" * 64)
     stage("verified")
@@ -311,8 +312,8 @@ def test_lifecycle_blocks_mismatched_publication(tmp_path):
     api = initialized(1004)
     operation = request()
     code = registry.process_release(api, operation, reserve=True)
-    evidence = dict(fingerprint=registry.fingerprint_for(operation, code, "b" * 64),
-                    unsigned_sha256="b" * 64)
+    evidence = dict(fingerprint=registry.fingerprint_for(operation, code, "b" * 64, BUILD),
+                    unsigned_sha256="b" * 64, build_fingerprint=BUILD)
     registry.record_stage(api, operation, code, "built", **evidence)
     for name in registry.expected_names(operation):
         (tmp_path / name).write_bytes(name.encode())
@@ -332,15 +333,15 @@ def test_verify_attestation_rejects_missing_or_swapped_evidence():
     operation = request()
     code = registry.process_release(api, operation, reserve=True)
     unsigned = "b" * 64
-    fingerprint = registry.fingerprint_for(operation, code, unsigned)
+    fingerprint = registry.fingerprint_for(operation, code, unsigned, BUILD)
     with pytest.raises(registry.RegistryError, match="lifecycle evidence"):
-        registry.verify_stage(api, operation, code, "verified", unsigned)
+        registry.verify_stage(api, operation, code, "verified", unsigned, BUILD)
     for stage in ("built", "verified"):
         registry.record_stage(api, operation, code, stage, fingerprint=fingerprint,
-                              unsigned_sha256=unsigned)
-    assert registry.verify_stage(api, operation, code, "verified", unsigned)["fingerprint"] == fingerprint
+                              unsigned_sha256=unsigned, build_fingerprint=BUILD)
+    assert registry.verify_stage(api, operation, code, "verified", unsigned, BUILD)["fingerprint"] == fingerprint
     with pytest.raises(registry.RegistryError, match="lifecycle evidence"):
-        registry.verify_stage(api, operation, code, "verified", "c" * 64)
+        registry.verify_stage(api, operation, code, "verified", "c" * 64, BUILD)
 
 @pytest.mark.parametrize("missing", [("built", "verified", "signed"), ("signed",), ("verified",), ("built",)])
 def test_claim_read_and_reconcile_require_complete_lifecycle(claimed_release, missing):
@@ -379,3 +380,53 @@ def test_legacy_claim_without_lifecycle_fails_closed():
         registry.read_registry(api)
     with pytest.raises(registry.RegistryError, match="signed lifecycle"):
         registry.reconcile_publication(api, operation, code)
+
+@pytest.mark.parametrize("bad", [None, "", "A" * 64, "0" * 63, 42])
+def test_invalid_build_fingerprint_rejected(bad):
+    api = initialized()
+    operation = request()
+    code = registry.process_release(api, operation, reserve=True)
+    with pytest.raises(registry.RegistryError, match="build fingerprint"):
+        registry.fingerprint_for(operation, code, "b" * 64, bad)
+    with pytest.raises(registry.RegistryError):
+        registry.record_stage(api, operation, code, "built", fingerprint="0" * 64,
+                              unsigned_sha256="b" * 64, build_fingerprint=bad)
+    assert not registry.read_registry(api, include_lifecycle=True)[4]
+
+
+def test_build_fingerprint_bound_and_immutable():
+    api = initialized()
+    operation = request()
+    code = registry.process_release(api, operation, reserve=True)
+    unsigned = "b" * 64
+    def evidence(build):
+        return dict(fingerprint=registry.fingerprint_for(operation, code, unsigned, build),
+                    unsigned_sha256=unsigned, build_fingerprint=build)
+    assert evidence(BUILD)["fingerprint"] != evidence("2" * 64)["fingerprint"]
+    registry.record_stage(api, operation, code, "built", **evidence(BUILD))
+    with pytest.raises(registry.RegistryError, match="immutable"):
+        registry.record_stage(api, operation, code, "built", **evidence("2" * 64))
+    with pytest.raises(registry.RegistryError, match="changed"):
+        registry.record_stage(api, operation, code, "verified", **evidence("2" * 64))
+    registry.record_stage(api, operation, code, "verified", **evidence(BUILD))
+    with pytest.raises(registry.RegistryError, match="mismatched"):
+        registry.verify_stage(api, operation, code, "verified", unsigned, "2" * 64)
+    with pytest.raises(registry.RegistryError, match="changed"):
+        registry.record_stage(api, operation, code, "signed", **evidence("2" * 64),
+                              signed_sha256="d" * 64, provenance_sha256="e" * 64)
+
+
+@pytest.mark.parametrize("fault", ["missing", "swapped"])
+@pytest.mark.parametrize("stage", registry.STAGES)
+def test_registry_rejects_tampered_build_fingerprint(claimed_release, fault, stage):
+    api, operation, code = claimed_release
+    ref = api.refs[f"{registry.PREFIX}{stage}-{code}"]
+    tag = api.tags[ref["object"]["sha"]]
+    record = json.loads(tag["message"])
+    if fault == "missing":
+        del record["build_fingerprint"]
+    else:
+        record["build_fingerprint"] = "2" * 64
+    tag["message"] = json.dumps(record)
+    with pytest.raises(registry.RegistryError):
+        registry.read_registry(api)
