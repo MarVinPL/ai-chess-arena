@@ -124,13 +124,15 @@ pub(crate) fn with_no_open_sessions<T>(
 }
 
 #[cfg(test)]
+pub(crate) static MODEL_RUNTIME_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use sha2::{Digest, Sha256};
     use std::io::Write;
     use std::sync::{Arc, Barrier};
     use std::thread;
-    static TEST_LOCK: Mutex<()> = Mutex::new(());
 
     fn fixture() -> (std::path::PathBuf, String, u64) {
         static N: std::sync::atomic::AtomicUsize =
@@ -148,7 +150,7 @@ mod tests {
 
     #[test]
     fn open_file_prevents_maintenance_until_guard_is_dropped() {
-        let _exclusive_test = TEST_LOCK.lock().unwrap();
+        let _exclusive_test = MODEL_RUNTIME_TEST_LOCK.lock().unwrap();
         let (root, digest, size) = fixture();
         let mut session = open_verified_session(&root, &digest, size).unwrap();
         assert!(session.file.metadata().is_ok());
@@ -161,7 +163,7 @@ mod tests {
 
     #[test]
     fn retirement_cannot_unlink_a_live_model_session() {
-        let _exclusive_test = TEST_LOCK.lock().unwrap();
+        let _exclusive_test = MODEL_RUNTIME_TEST_LOCK.lock().unwrap();
         let (root, digest, size) = fixture();
         let target = model_path(&root, &digest).unwrap();
         let session = open_verified_session(&root, &digest, size).unwrap();
@@ -175,7 +177,7 @@ mod tests {
 
     #[test]
     fn cancelled_verification_never_leaves_a_live_session() {
-        let _exclusive_test = TEST_LOCK.lock().unwrap();
+        let _exclusive_test = MODEL_RUNTIME_TEST_LOCK.lock().unwrap();
         let (root, digest, size) = fixture();
         let checks = std::cell::Cell::new(0);
         assert!(open_verified_session_cancellable(&root, &digest, size, || {
@@ -190,7 +192,7 @@ mod tests {
 
     #[test]
     fn open_rejects_tampering_or_symlink() {
-        let _exclusive_test = TEST_LOCK.lock().unwrap();
+        let _exclusive_test = MODEL_RUNTIME_TEST_LOCK.lock().unwrap();
         let (root, digest, size) = fixture();
         assert!(open_verified_session(&root, &digest, size+1).is_err());
         fs::write(root.join(format!("{digest}.gguf")), b"GGUFwrong-bytes").unwrap();
@@ -208,7 +210,7 @@ mod tests {
 
     #[test]
     fn update_gate_rejects_live_model_then_blocks_new_opens_until_drop() {
-        let _exclusive_test = TEST_LOCK.lock().unwrap();
+        let _exclusive_test = MODEL_RUNTIME_TEST_LOCK.lock().unwrap();
         let (root, digest, size) = fixture();
         let live = open_verified_session(&root, &digest, size).unwrap();
         assert!(begin_exclusive_update().is_err());
@@ -223,7 +225,7 @@ mod tests {
 
     #[test]
     fn exclusive_maintenance_prevents_concurrent_managed_opens() {
-        let _exclusive_test = TEST_LOCK.lock().unwrap();
+        let _exclusive_test = MODEL_RUNTIME_TEST_LOCK.lock().unwrap();
         let (root, digest, size) = fixture();
         let barrier = Arc::new(Barrier::new(2));
         let barrier_for_thread = barrier.clone();
