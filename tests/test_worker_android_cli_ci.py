@@ -18,4 +18,4 @@ def test_android_worker_uses_verified_android_cli_without_sdkmanager():
     assert 'targets: aarch64-linux-android' in workflow
     assert 'npx tauri android init --ci --skip-targets-install' in workflow
     assert 'python3 ../scripts/retry_http_429.py npx --no-install tauri android build --apk --target aarch64 --ci --debug' in workflow
-    assert 'WORKER_ANDROID_DEBUG_KEYSTORE_B64' in workflow
+    assert 'WORKER_ANDROID_DEBUG_KEYSTORE_B64' not in workflow
