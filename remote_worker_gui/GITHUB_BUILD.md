@@ -33,6 +33,29 @@ Issue #461 also records a historical VPS APK with code 1000. Preserve these hist
 
 The source version for candidate worker-v0.1.4-test.6 is 0.1.4. Its release code comes from the protected registry.
 
+### Audit the two registry tag rulesets
+
+For the Arena Release Registry App migration, use two independent tag rulesets
+with the same exact include `refs/tags/android-release-code/*` and no excludes.
+The immutable ruleset (`28413459`) uses Restrict updates and Restrict deletions
+with an empty bypass list. The creation ruleset uses only Restrict creations,
+with Always allow for the Arena Release Registry App (App ID `5999577`).
+
+After separately authorizing and activating the creation ruleset, run the
+read-only audit with a repository administrator's authenticated GitHub CLI.
+GitHub omits the bypass list from the API response for readers without write
+access to the ruleset.
+
+```bash
+GITHUB_REPOSITORY=MarVinPL/ai-chess-arena \
+ANDROID_RELEASE_RULESET_ID=28413459 \
+ANDROID_RELEASE_CREATION_RULESET_ID="$CREATION_RULESET_ID" \
+python3 tools/android_release_registry.py verify-rulesets
+```
+
+Activate the creation ruleset only after every registry writer uses the
+dedicated App and the writer integration has passed its tests.
+
 ### Enable the protected registry
 
 1. Review the high-water mark across releases, VPS APKs, unpublished builds and previous allocations. Commit the evidence and pin its SHA.

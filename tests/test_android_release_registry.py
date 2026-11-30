@@ -251,6 +251,55 @@ def test_ruleset_protection_required():
             registry.verify_protection(lambda route: RULESET | override, "42", writing=True)
 
 
+CREATION_RULESET = RULESET | {
+    "id": 43,
+    "rules": [{"type": "creation"}],
+    "bypass_actors": [
+        {"actor_id": 5999577, "actor_type": "Integration", "bypass_mode": "always"},
+    ],
+}
+
+
+def test_verify_registry_rulesets_cli_uses_only_two_reads(monkeypatch, capsys):
+    requests = []
+
+    def api(route):
+        requests.append(route)
+        return {"rulesets/42": RULESET, "rulesets/43": CREATION_RULESET}[route]
+
+    monkeypatch.setattr(registry.GitHub, "api", lambda self, route: api(route))
+    monkeypatch.setattr("sys.argv", ["android_release_registry.py", "verify-rulesets"])
+    monkeypatch.setenv("GITHUB_REPOSITORY", registry.REPOSITORY)
+    monkeypatch.setenv("ANDROID_RELEASE_RULESET_ID", "42")
+    monkeypatch.setenv("ANDROID_RELEASE_CREATION_RULESET_ID", "43")
+    registry.main()
+
+    assert requests == ["rulesets/42", "rulesets/43"]
+    assert capsys.readouterr().out == "Registry rulesets verified.\n"
+
+
+@pytest.mark.parametrize(("immutable", "creation", "creation_id"), [
+    (RULESET, CREATION_RULESET, "42"),
+    ({k: v for k, v in RULESET.items() if k != "bypass_actors"}, CREATION_RULESET, "43"),
+    (RULESET | {"rules": RULESET["rules"] + [{"type": "creation"}]}, CREATION_RULESET, "43"),
+    (RULESET, CREATION_RULESET | {"enforcement": "disabled"}, "43"),
+    (RULESET, CREATION_RULESET | {"target": "branch"}, "43"),
+    (RULESET, CREATION_RULESET | {"conditions": {"ref_name": {"include": ["~ALL"], "exclude": []}}}, "43"),
+    (RULESET, CREATION_RULESET | {"rules": [{"type": "creation"}, {"type": "update"}]}, "43"),
+    (RULESET, {k: v for k, v in CREATION_RULESET.items() if k != "bypass_actors"}, "43"),
+    (RULESET, CREATION_RULESET | {"bypass_actors": []}, "43"),
+    (RULESET, CREATION_RULESET | {"bypass_actors": [{"actor_id": 187647091, "actor_type": "Integration", "bypass_mode": "always"}]}, "43"),
+    (RULESET, CREATION_RULESET | {"bypass_actors": CREATION_RULESET["bypass_actors"] + [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}]}, "43"),
+    (RULESET, CREATION_RULESET | {"bypass_actors": [CREATION_RULESET["bypass_actors"][0] | {"bypass_mode": "pull_request"}]}, "43"),
+])
+def test_verify_registry_rulesets_rejects_configuration_drift(immutable, creation, creation_id):
+    def api(route):
+        return {"rulesets/42": immutable, "rulesets/43": creation}[route]
+
+    with pytest.raises(registry.RegistryError):
+        registry.verify_registry_rulesets(api, "42", creation_id)
+
+
 def test_configure_generator_overrides_automatic_code(tmp_path):
     path = tmp_path / "tauri.conf.json"
     path.write_text(json.dumps({"version": "0.1.4", "bundle": {

@@ -20,6 +20,7 @@ HISTORICAL_CODES = {
 }
 LIMIT = 999_999_999
 REPOSITORY = "MarVinPL/ai-chess-arena"
+REGISTRY_APP_ID = 5999577
 CERTIFICATE = "3f0449ec3a2399ec669cce2dcbd6aa7262671345dfb983c33e2cadf4d1b0da12"
 PACKAGE = "pl.marvin.aichessarena.worker"
 
@@ -85,19 +86,37 @@ class GitHub:
         return items
 
 
-def verify_protection(api, ruleset_id, *, writing):
-    require(re.fullmatch(NUMBER, ruleset_id), "configure ANDROID_RELEASE_RULESET_ID")
+def read_registry_ruleset(api, ruleset_id, variable):
+    require(re.fullmatch(NUMBER, ruleset_id), f"configure {variable}")
     rule = api(f"rulesets/{ruleset_id}")
     require(rule.get("id") == int(ruleset_id) and rule.get("target") == "tag"
             and rule.get("enforcement") == "active"
             and rule.get("conditions", {}).get("ref_name") ==
-            {"include": [PREFIX + "*"], "exclude": []}
-            and {"update", "deletion"} <= {item["type"] for item in rule.get("rules", [])},
+            {"include": [PREFIX + "*"], "exclude": []},
+            f"{variable} must identify an active tag ruleset for {PREFIX}*")
+    return rule
+
+
+def verify_protection(api, ruleset_id, *, writing, exact=False):
+    rule = read_registry_ruleset(api, ruleset_id, "ANDROID_RELEASE_RULESET_ID")
+    rules = [item["type"] for item in rule.get("rules", [])]
+    require({"update", "deletion"} <= set(rules) and (not exact or len(rules) == 2),
             "reservation tag protection is missing or incomplete")
     # GitHub omits bypass actors from the response for readers of a ruleset.
     # Require the administrative view when bootstrapping the registry.
     require(rule.get("bypass_actors", None if writing else []) == [],
             "reservation ruleset must have no bypass actors")
+
+
+def verify_registry_rulesets(api, immutable_id, creation_id):
+    require(immutable_id != creation_id, "registry rulesets must be distinct")
+    verify_protection(api, immutable_id, writing=True, exact=True)
+    rule = read_registry_ruleset(api, creation_id, "ANDROID_RELEASE_CREATION_RULESET_ID")
+    require(rule.get("rules") == [{"type": "creation"}],
+            "creation ruleset must restrict only tag creation")
+    require(rule.get("bypass_actors") == [
+        {"actor_id": REGISTRY_APP_ID, "actor_type": "Integration", "bypass_mode": "always"},
+    ], "creation ruleset must grant bypass only to the registry GitHub App")
 
 
 def release_identity(pr, source, workflow, version, channel, sequence):
@@ -687,7 +706,7 @@ def verify_stage(api, request, code, stage, unsigned_sha256, build_fingerprint, 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("operation", choices=[
-        "initialize", "reserve", "verify", "configure", "claim-publication", "reconcile-publication", "attest", "verify-attestation", "record-signed", "abandon", "recovery-status", "verify-recovered-signed", "claim-recovered-publication", "metadata",
+        "initialize", "reserve", "verify", "verify-rulesets", "configure", "claim-publication", "reconcile-publication", "attest", "verify-attestation", "record-signed", "abandon", "recovery-status", "verify-recovered-signed", "claim-recovered-publication", "metadata",
     ])
     cli.add_argument("--sign-origin")
     cli.add_argument("--reason", choices=sorted(ABANDON_REASONS))
@@ -706,7 +725,14 @@ def main():
             require(args.config is not None, "--config is required")
             configure(args.config, args.code)
             return
-        api = GitHub(os.environ["GITHUB_REPOSITORY"]).api
+        repository = os.environ["GITHUB_REPOSITORY"]
+        api = GitHub(repository).api
+        if args.operation == "verify-rulesets":
+            require(repository == REPOSITORY, "unexpected registry repository")
+            verify_registry_rulesets(api, os.environ["ANDROID_RELEASE_RULESET_ID"],
+                                     os.environ["ANDROID_RELEASE_CREATION_RULESET_ID"])
+            print("Registry rulesets verified.")
+            return
         verify_protection(api, os.environ["ANDROID_RELEASE_RULESET_ID"],
                           writing=args.operation == "initialize")
         if args.operation == "initialize":
