@@ -57,11 +57,17 @@ def strict_json(text):
 
 
 class GitHub:
-    def __init__(self, repo):
+    def __init__(self, repo, *, app_writer=None):
         require(re.fullmatch(r"[\w.-]+/[\w.-]+", repo), "invalid repository")
         self.prefix = f"repos/{repo}/"
+        self.app_writer = app_writer
 
     def api(self, route, *, body=None, pages=False):
+        if body is not None and self.app_writer is not None:
+            try:
+                return self.app_writer.write(route, body)
+            except (OSError, ValueError) as error:
+                raise RegistryError(str(error)) from None
         command = ["gh", "api", self.prefix + route]
         if pages:
             command += ["--paginate"]
@@ -708,6 +714,8 @@ def main():
     cli.add_argument("operation", choices=[
         "initialize", "reserve", "verify", "verify-rulesets", "configure", "claim-publication", "reconcile-publication", "attest", "verify-attestation", "record-signed", "abandon", "recovery-status", "verify-recovered-signed", "claim-recovered-publication", "metadata",
     ])
+    cli.add_argument("--app-writes", action="store_true",
+                     help="use the local VPS registry App for tag writes")
     cli.add_argument("--sign-origin")
     cli.add_argument("--reason", choices=sorted(ABANDON_REASONS))
     cli.add_argument("--historical-max", type=int)
@@ -726,15 +734,23 @@ def main():
             configure(args.config, args.code)
             return
         repository = os.environ["GITHUB_REPOSITORY"]
-        api = GitHub(repository).api
-        if args.operation == "verify-rulesets":
+        if args.app_writes:
+            require(repository == REPOSITORY, "unexpected registry repository")
+            from android_release_registry_app import RegistryAppWriter
+
+            api = GitHub(repository, app_writer=RegistryAppWriter(REGISTRY_APP_ID)).api
+        else:
+            api = GitHub(repository).api
+        if args.app_writes or args.operation == "verify-rulesets":
             require(repository == REPOSITORY, "unexpected registry repository")
             verify_registry_rulesets(api, os.environ["ANDROID_RELEASE_RULESET_ID"],
                                      os.environ["ANDROID_RELEASE_CREATION_RULESET_ID"])
-            print("Registry rulesets verified.")
-            return
-        verify_protection(api, os.environ["ANDROID_RELEASE_RULESET_ID"],
-                          writing=args.operation == "initialize")
+            if args.operation == "verify-rulesets":
+                print("Registry rulesets verified.")
+                return
+        else:
+            verify_protection(api, os.environ["ANDROID_RELEASE_RULESET_ID"],
+                              writing=args.operation == "initialize")
         if args.operation == "initialize":
             initialize(api, args.historical_max, args.evidence_sha or "")
             return

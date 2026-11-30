@@ -56,6 +56,14 @@ python3 tools/android_release_registry.py verify-rulesets
 Activate the creation ruleset only after every registry writer uses the
 dedicated App and the writer integration has passed its tests.
 
+The local VPS CLI can select the dedicated App for registry writes with
+`--app-writes`. This mode checks both active rulesets using the operator's
+GitHub CLI credentials before any write. The App credential stays in the VPS
+process. Its token is limited to this repository and is used only to create
+paired annotated tags and references under `android-release-code/`. A failed
+App write does not fall back to the operator's credentials. The Actions
+workflow is still pending integration with the VPS writer.
+
 ### Enable the protected registry
 
 1. Review the high-water mark across releases, VPS APKs, unpublished builds and previous allocations. Commit the evidence and pin its SHA.
