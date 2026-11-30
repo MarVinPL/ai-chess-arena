@@ -6,14 +6,19 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "remote_worker_gui/scripts"))
-from build_preflight import Profile, Snapshot, Filesystem, evaluate, GIB, REQUIRED_CONTROLLERS
+from build_preflight import (
+    BackupClearance, Filesystem, GIB, MIB, Profile, REQUIRED_CONTROLLERS,
+    Snapshot, WRITE_ROOTS, collect, evaluate,
+)
 
 NOW = datetime(2026, 11, 30, tzinfo=timezone.utc)
 P = Profile()
 GOOD = Snapshot(P.available_ram, P.free_swap, REQUIRED_CONTROLLERS, True, 0, 0,
-                (Filesystem(1, 11*GIB, 2000, P.disk_min),
-                 Filesystem(2, 2*GIB, 2000, P.tmp_min)),
-                NOW + timedelta(hours=3), 2, 0.0, 0.0)
+                (Filesystem(1, 11*GIB, 2000, P.disk_min, True, MIB),
+                 Filesystem(2, 2*GIB, 2000, P.tmp_min, False, MIB)),
+                BackupClearance(NOW, NOW + timedelta(hours=3), True),
+                2, 0.0, 0.0, 0.0, 0.0)
+DISK_BUDGETS = dict.fromkeys(WRITE_ROOTS, MIB)
 
 
 def test_accept():
@@ -29,11 +34,11 @@ def test_accept():
     ({"free_swap": 0}, "swap"),
     ({"memory_psi": float("nan")}, "memory_psi"),
     ({"io_psi": 10}, "io_psi"),
-    ({"backup_safe_until": None}, "backup_window"),
-    ({"backup_safe_until": NOW + timedelta(hours=1)}, "backup_window"),
+    ({"backup": None}, "backup_window"),
+    ({"backup": replace(GOOD.backup, clear_until=NOW + timedelta(hours=1))}, "backup_window"),
     ({"filesystems": ()}, "filesystems_unknown"),
-    ({"filesystems": (Filesystem(1, 8*GIB, 2000, P.disk_min),)}, "filesystem:1"),
-    ({"filesystems": GOOD.filesystems + (Filesystem(2, 0, 2000, P.tmp_min),)}, "filesystem:2"),
+    ({"filesystems": (Filesystem(1, 8*GIB, 2000, P.disk_min, True, MIB),)}, "filesystem:1"),
+    ({"filesystems": GOOD.filesystems + (Filesystem(2, 0, 2000, P.tmp_min, False, MIB),)}, "filesystem:2"),
 ])
 def test_refusal(changes, reason):
     assert reason in evaluate(P, replace(GOOD, **changes), NOW)
@@ -49,7 +54,6 @@ def test_profile_invalid(changes):
 
 
 def fixture_host(tmp_path):
-    from build_preflight import WRITE_ROOTS
     proc, cg = tmp_path / "proc", tmp_path / "cgroup"
     for path in (proc / "self", proc / "pressure", cg / "system.slice"):
         path.mkdir(parents=True)
@@ -57,7 +61,10 @@ def fixture_host(tmp_path):
     (proc / "self/cgroup").write_text("0::/test\n")
     (proc / "loadavg").write_text("0.00 0.00 0.00 1/100 1\n")
     for kind in ("memory", "io", "cpu"):
-        (proc / "pressure" / kind).write_text("some avg10=0.00 avg60=0.00 avg300=0.00 total=0\n")
+        lines = ["some avg10=0.00 avg60=0.00 avg300=0.00 total=0\n"]
+        if kind != "cpu":
+            lines.append("full avg10=0.00 avg60=0.00 avg300=0.00 total=0\n")
+        (proc / "pressure" / kind).write_text("".join(lines))
     for path in (cg / "cgroup.controllers", cg / "cgroup.subtree_control",
                  cg / "system.slice/cgroup.controllers"):
         path.write_text("cpu memory io pids\n")
@@ -66,40 +73,51 @@ def fixture_host(tmp_path):
 
 
 def test_collect_fixture_and_missing_io(tmp_path):
-    from build_preflight import collect
     proc, cg, roots = fixture_host(tmp_path)
-    s = collect(P, roots, GOOD.backup_safe_until, proc=proc, cgroup=cg)
+    s = collect(P, roots, GOOD.backup, disk_budgets=DISK_BUDGETS, proc=proc, cgroup=cg)
     assert s.controllers == REQUIRED_CONTROLLERS
     assert len(s.filesystems) == len(roots)
+    assert sum(fs.primary for fs in s.filesystems) == 1
+    assert all(fs.budget == MIB for fs in s.filesystems)
     (cg / "cgroup.subtree_control").write_text("cpu memory pids")
-    s = collect(P, roots, GOOD.backup_safe_until, proc=proc, cgroup=cg)
+    s = collect(P, roots, GOOD.backup, disk_budgets=DISK_BUDGETS, proc=proc, cgroup=cg)
     assert "cgroup_controllers" in evaluate(P, s, NOW)
 
 
 def test_collect_missing_root(tmp_path):
-    from build_preflight import collect
     proc, cg, roots = fixture_host(tmp_path)
     del roots["tmp"]
     with pytest.raises(ValueError):
-        collect(P, roots, GOOD.backup_safe_until, proc=proc, cgroup=cg)
+        collect(P, roots, GOOD.backup, disk_budgets=DISK_BUDGETS, proc=proc, cgroup=cg)
 
 
-@pytest.mark.parametrize("data", ["", "some avg10=nan", "some avg10=0 avg10=1"])
+@pytest.mark.parametrize("budgets", [
+    None, {}, {**DISK_BUDGETS, "tmp": 0}, {**DISK_BUDGETS, "sdk": True},
+])
+def test_collect_denies_missing_or_invalid_disk_budgets(tmp_path, budgets):
+    proc, cg, roots = fixture_host(tmp_path)
+    with pytest.raises(ValueError, match="positive byte budget"):
+        collect(P, roots, GOOD.backup, disk_budgets=budgets, proc=proc, cgroup=cg)
+
+
+@pytest.mark.parametrize("data", [
+    "", "some avg10=nan\nfull avg10=0", "some avg10=0 avg10=1\nfull avg10=0",
+    "some avg10=0", "some avg10=0\nfull avg10=nan",
+])
 def test_collect_invalid_psi(tmp_path, data):
-    from build_preflight import collect
     proc, cg, roots = fixture_host(tmp_path)
     (proc / "pressure/memory").write_text(data)
     with pytest.raises(ValueError):
-        collect(P, roots, GOOD.backup_safe_until, proc=proc, cgroup=cg)
+        collect(P, roots, GOOD.backup, disk_budgets=DISK_BUDGETS, proc=proc, cgroup=cg)
 
 
 def test_same_device_strictest_floor():
     s = replace(GOOD, filesystems=(
-        Filesystem(1, 10*GIB, 2000, P.disk_min),
-        Filesystem(1, 10*GIB, 2000, P.tmp_min),
+        Filesystem(1, 10*GIB, 2000, P.disk_min, True, MIB),
+        Filesystem(1, 10*GIB, 2000, P.tmp_min, False, MIB),
     ))
     assert evaluate(P, s, NOW) == ()
 
 
 def test_naive_backup_confirmation():
-    assert "backup_window" in evaluate(P, replace(GOOD, backup_safe_until=NOW.replace(tzinfo=None)), NOW)
+    assert "backup_window" in evaluate(P, replace(GOOD, backup=replace(GOOD.backup, clear_until=NOW.replace(tzinfo=None))), NOW)

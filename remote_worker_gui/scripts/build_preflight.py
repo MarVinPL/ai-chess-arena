@@ -1,7 +1,6 @@
 """Read-only resource policy for the local Android build launcher."""
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from math import isfinite
 from pathlib import Path
 import os
 import json
@@ -9,6 +8,8 @@ import argparse
 
 GIB = 1024**3
 MIB = 1024**2
+STOP_GRACE_SECONDS = 20
+BACKUP_MAX_AGE = timedelta(minutes=5)
 REQUIRED_CONTROLLERS = frozenset({"cpu", "memory", "io", "pids"})
 
 
@@ -29,24 +30,34 @@ class Profile:
     psi_max: float = 1.0
     cpu_min: int = 2
     load_max: float = 1.0
+    workers: int = 1
+    jvm_heap: int = 768 * MIB
+    jvm_metaspace: int = 384 * MIB
+    emergency_tmp: int = 512 * MIB
 
     def __post_init__(self):
         for name, value in vars(self).items():
             if name in {"psi_max", "load_max"}:
-                if type(value) not in (int, float) or not isfinite(value) or not 0 <= value <= 100:
+                if type(value) not in (int, float) or not 0 <= value <= 1:
                     raise ValueError(name)
-            elif type(value) is not int or value <= 0:
+            elif type(value) is not int or value < 0 or (name != "swap_max" and value == 0):
                 raise ValueError(name)
-        if not (self.disk_min >= 10 * GIB > self.emergency_disk >= 3 * GIB
-                and self.memory_high <= self.memory_max <= 2 * GIB
-                and self.available_ram >= self.memory_max + 512 * MIB
+        if not (10 * GIB <= self.disk_min <= 1024 * GIB
+                and 3 * GIB <= self.emergency_disk < 10 * GIB
                 and GIB <= self.tmp_min < self.disk_min
+                and 512 * MIB <= self.emergency_tmp < self.tmp_min
+                and 128 * MIB <= self.jvm_heap <= 768 * MIB
+                and 64 * MIB <= self.jvm_metaspace <= 384 * MIB
+                and self.jvm_heap + self.jvm_metaspace < self.memory_high
+                and 256 * MIB <= self.memory_high <= min(self.memory_max, 1536 * MIB)
+                and self.memory_max <= 2 * GIB
+                and max(2560 * MIB, self.memory_max + 512 * MIB)
+                <= self.available_ram <= 1024 * GIB
                 and self.cpu_min >= 2
                 and self.swap_max <= 1536 * MIB
-                and self.free_swap >= self.swap_max + 512 * MIB
+                and max(2 * GIB, self.swap_max + 512 * MIB) <= self.free_swap <= 1024 * GIB
                 and self.cpu_percent <= 100 and self.io_weight <= 25
-                and self.tasks_max <= 256 and self.psi_max <= 1.0
-                and self.load_max <= 1.0
+                and self.tasks_max <= 256 and self.workers == 1
                 and self.runtime_seconds <= 7200):
             raise ValueError("unsafe resource profile")
 
@@ -57,6 +68,27 @@ class Filesystem:
     available: int
     inodes: int
     required: int
+    primary: bool
+    budget: int
+
+
+@dataclass(frozen=True)
+class BackupClearance:
+    checked_at: datetime
+    clear_until: datetime
+    confirmed: bool
+
+    @classmethod
+    def from_operator(cls, checked_at: str, clear_until: str):
+        return cls(datetime.fromisoformat(checked_at), datetime.fromisoformat(clear_until), True)
+
+    def covers(self, now: datetime, runtime_seconds: int) -> bool:
+        times = (now, self.checked_at, self.clear_until)
+        return (self.confirmed is True
+                and all(isinstance(value, datetime) and value.utcoffset() is not None
+                        for value in times)
+                and timedelta(0) <= now - self.checked_at <= BACKUP_MAX_AGE
+                and self.clear_until - now >= timedelta(seconds=runtime_seconds + STOP_GRACE_SECONDS))
 
 
 @dataclass(frozen=True)
@@ -68,33 +100,38 @@ class Snapshot:
     memory_psi: float
     io_psi: float
     filesystems: tuple[Filesystem, ...]
-    backup_safe_until: datetime | None
+    backup: BackupClearance | None
     cpu_count: int = 0
     load_one: float = float('inf')
     cpu_psi: float = float('inf')
+    memory_psi_full: float = float('inf')
+    io_psi_full: float = float('inf')
 
 
 def filesystem_failures(profile, filesystems, *, emergency=False):
-    """Deduplicate devices and apply primary or auxiliary capacity floors."""
+    """Apply floors and account for all write reservations on each device."""
     failures = []
     grouped = {}
     if not isinstance(filesystems, (tuple, list)) or not filesystems:
         return ("filesystems_unknown",)
     for fs in filesystems:
-        if (not isinstance(fs, Filesystem) or
-                any(type(x) is not int or x < 0 for x in vars(fs).values()) or
-                fs.required < profile.tmp_min):
+        if (not isinstance(fs, Filesystem) or type(fs.primary) is not bool
+                or any(type(x) is not int or x < 0
+                       for x in (fs.device, fs.available, fs.inodes, fs.required, fs.budget))
+                or fs.budget == 0
+                or fs.required < (profile.disk_min if fs.primary else profile.tmp_min)):
             failures.append("filesystem_invalid")
             continue
-        old = grouped.get(fs.device, fs)
-        grouped[fs.device] = Filesystem(fs.device, min(fs.available, old.available),
-                                       min(fs.inodes, old.inodes), max(fs.required, old.required))
-    if not any(fs.required >= profile.disk_min for fs in grouped.values()):
+        old = grouped.get(fs.device)
+        grouped[fs.device] = fs if old is None else Filesystem(
+            fs.device, min(fs.available, old.available), min(fs.inodes, old.inodes),
+            max(fs.required, old.required), fs.primary or old.primary, fs.budget + old.budget,
+        )
+    if sum(fs.primary for fs in grouped.values()) != 1:
         failures.append("project_filesystem_unknown")
     for fs in grouped.values():
-        floor = fs.required
-        if emergency:
-            floor = profile.emergency_disk if fs.required == profile.disk_min else 512 * MIB
+        reserve = profile.emergency_disk if fs.primary else profile.emergency_tmp
+        floor = reserve if emergency else max(fs.required, fs.budget + reserve)
         if fs.available < floor or fs.inodes < 1024:
             failures.append(f"filesystem:{fs.device}")
     return tuple(failures)
@@ -103,7 +140,8 @@ def filesystem_failures(profile, filesystems, *, emergency=False):
 def evaluate(profile: Profile, snapshot: Snapshot, now: datetime) -> tuple[str, ...]:
     """Return all refusal reasons. No side effects or launch authorization."""
     failures = []
-    if snapshot.unified is not True or not REQUIRED_CONTROLLERS <= snapshot.controllers:
+    if (snapshot.unified is not True or not isinstance(snapshot.controllers, frozenset)
+            or not REQUIRED_CONTROLLERS <= snapshot.controllers):
         failures.append("cgroup_controllers")
     for value, minimum, name in (
         (snapshot.available_ram, profile.available_ram, "ram"),
@@ -111,26 +149,23 @@ def evaluate(profile: Profile, snapshot: Snapshot, now: datetime) -> tuple[str, 
     ):
         if type(value) is not int or value < minimum:
             failures.append(name)
-    for value, name in ((snapshot.memory_psi, "memory_psi"), (snapshot.io_psi, "io_psi"), (snapshot.cpu_psi, "cpu_psi")):
-        if type(value) not in (int, float) or not isfinite(value) or not 0 <= value <= profile.psi_max:
+    for name in ("memory_psi", "memory_psi_full", "io_psi", "io_psi_full", "cpu_psi"):
+        value = getattr(snapshot, name)
+        if type(value) not in (int, float) or not 0 <= value <= profile.psi_max:
             failures.append(name)
     if type(snapshot.cpu_count) is not int or snapshot.cpu_count < profile.cpu_min:
         failures.append("cpu")
     if (type(snapshot.load_one) not in (int, float)
-            or not isfinite(snapshot.load_one) or not 0 <= snapshot.load_one <= profile.load_max):
+            or not 0 <= snapshot.load_one <= profile.load_max):
         failures.append("load")
     failures.extend(filesystem_failures(profile, snapshot.filesystems))
-    until = snapshot.backup_safe_until
-    if (not isinstance(now, datetime) or not isinstance(until, datetime)
-            or now.tzinfo is None or now.utcoffset() is None or until is None
-            or until.tzinfo is None or until.utcoffset() is None
-            or until < now + timedelta(seconds=profile.runtime_seconds + 20)):
+    if (not isinstance(snapshot.backup, BackupClearance)
+            or not snapshot.backup.covers(now, profile.runtime_seconds)):
         failures.append("backup_window")
     return tuple(failures)
 
 
-# These are minimum free-space floors, not predicted byte allocations.
-# The same filesystem is checked once at its strictest floor; no double counting.
+# Every root needs a byte budget even when multiple roots share a device.
 WRITE_ROOTS = frozenset({
     "worktree", "sdk", "gradle", "cargo", "npm", "rustup",
     "android_home", "tmp", "logs", "target",
@@ -151,30 +186,37 @@ def _meminfo(path: Path) -> dict[str, int]:
     return result
 
 
-def _psi(path: Path) -> float:
-    # "some" measures the proportion of time at least one task was stalled.
-    lines = [line.split() for line in path.read_text().splitlines() if line.startswith("some ")]
-    if len(lines) != 1:
-        raise ValueError("missing PSI some")
-    fields = [x.partition("=")[2] for x in lines[0][1:] if x.startswith("avg10=")]
-    if len(fields) != 1:
-        raise ValueError("missing PSI avg10")
-    value = float(fields[0])
-    if not isfinite(value) or not 0 <= value <= 100:
-        raise ValueError("invalid PSI")
-    return value
+def _psi(path: Path, *levels: str) -> tuple[float, ...]:
+    lines = [line.split() for line in path.read_text().splitlines() if line.strip()]
+    values = []
+    for level in levels:
+        matching = [line for line in lines if line[0] == level]
+        if len(matching) != 1:
+            raise ValueError(f"missing or duplicate PSI {level}")
+        fields = [word.partition("=")[2] for word in matching[0][1:] if word.startswith("avg10=")]
+        if len(fields) != 1:
+            raise ValueError("missing or duplicate PSI avg10")
+        value = float(fields[0])
+        if not 0 <= value <= 100:
+            raise ValueError("invalid PSI")
+        values.append(value)
+    return tuple(values)
 
 
-def collect(profile: Profile, paths: dict[str, str], backup_safe_until: datetime | None,
-            *, proc: Path = Path("/proc"), cgroup: Path = Path("/sys/fs/cgroup"),
+def collect(profile: Profile, paths: dict[str, str], backup: BackupClearance | None,
+            *, disk_budgets: dict[str, int] | None,
+            proc: Path = Path("/proc"), cgroup: Path = Path("/sys/fs/cgroup"),
             slice_name: str = "system.slice") -> Snapshot:
     """Collect live host data; unavailable or malformed inputs raise and deny start.
 
     Paths must name existing directories. The later launcher must bind these
     exact roots and recheck effective unit properties before executing a build.
     """
-    if set(paths) != WRITE_ROOTS or slice_name != "system.slice":
+    if not isinstance(paths, dict) or set(paths) != WRITE_ROOTS or slice_name != "system.slice":
         raise ValueError("incomplete or unsupported write roots/slice")
+    if (not isinstance(disk_budgets, dict) or set(disk_budgets) != WRITE_ROOTS
+            or any(type(value) is not int or value <= 0 for value in disk_budgets.values())):
+        raise ValueError("each build write root needs a positive byte budget")
     mem = _meminfo(proc / "meminfo")
     membership = (proc / "self/cgroup").read_text().splitlines()
     unified = len(membership) == 1 and membership[0].startswith("0::/")
@@ -191,29 +233,39 @@ def collect(profile: Profile, paths: dict[str, str], backup_safe_until: datetime
             raise ValueError("write root is not a directory")
         st = path.stat()
         vfs = os.statvfs(path)
-        # Worktree floor includes the existing conservative 10 GiB gate.
-        # All other roots have at least the configurable auxiliary floor.
-        floor = profile.disk_min if name == "worktree" else profile.tmp_min
+        primary = name == "worktree"
+        floor = profile.disk_min if primary else profile.tmp_min
         filesystems.append(Filesystem(st.st_dev, vfs.f_bavail * vfs.f_frsize,
-                                      vfs.f_favail, floor))
-    return Snapshot(mem["MemAvailable"], mem["SwapFree"], root & parent & target,
-                    unified, _psi(proc / "pressure/memory"), _psi(proc / "pressure/io"),
-                    tuple(filesystems), backup_safe_until, len(os.sched_getaffinity(0)),
-                    float((proc / "loadavg").read_text().split()[0]),
-                    _psi(proc / "pressure/cpu"))
+                                      vfs.f_favail, floor, primary, disk_budgets[name]))
+    memory_some, memory_full = _psi(proc / "pressure/memory", "some", "full")
+    io_some, io_full = _psi(proc / "pressure/io", "some", "full")
+    (cpu_some,) = _psi(proc / "pressure/cpu", "some")
+    return Snapshot(
+        available_ram=mem["MemAvailable"], free_swap=mem["SwapFree"],
+        controllers=root & parent & target, unified=unified, memory_psi=memory_some,
+        io_psi=io_some, filesystems=tuple(filesystems), backup=backup,
+        cpu_count=len(os.sched_getaffinity(0)),
+        load_one=float((proc / "loadavg").read_text().split()[0]),
+        cpu_psi=cpu_some, memory_psi_full=memory_full, io_psi_full=io_full,
+    )
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--paths-json", required=True, help="JSON file of all named write roots")
+    parser.add_argument("--disk-budgets-json", type=Path, help="JSON mapping of all write roots to byte budgets")
     parser.add_argument("--profile-json", help="optional JSON resource profile")
-    parser.add_argument("--backup-safe-until", help="explicit operator-confirmed end of backup-free window (ISO 8601 with offset)")
+    parser.add_argument("--backup-checked-at", help="time the operator checked the OVH window (ISO 8601 with offset)")
+    parser.add_argument("--backup-safe-until", help="operator-confirmed end of backup-free window (ISO 8601 with offset)")
     args = parser.parse_args()
     try:
         profile = Profile(**json.loads(Path(args.profile_json).read_text())) if args.profile_json else Profile()
         paths = json.loads(Path(args.paths_json).read_text())
-        until = datetime.fromisoformat(args.backup_safe_until) if args.backup_safe_until else None
-        reasons = evaluate(profile, collect(profile, paths, until), datetime.now(timezone.utc))
+        budgets = json.loads(args.disk_budgets_json.read_text()) if args.disk_budgets_json else None
+        backup = (BackupClearance.from_operator(args.backup_checked_at, args.backup_safe_until)
+                  if args.backup_checked_at and args.backup_safe_until else None)
+        snapshot = collect(profile, paths, backup, disk_budgets=budgets)
+        reasons = evaluate(profile, snapshot, datetime.now(timezone.utc))
     except (OSError, ValueError, TypeError, AttributeError, IndexError, KeyError, OverflowError) as exc:
         print(json.dumps({"allowed": False, "reasons": ["snapshot_unavailable"], "detail": str(exc)}))
         return 2

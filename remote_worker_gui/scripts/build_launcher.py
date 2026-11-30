@@ -14,7 +14,7 @@ import tempfile
 import subprocess
 import uuid
 
-from build_preflight import Profile, collect, evaluate
+from build_preflight import STOP_GRACE_SECONDS, Profile, collect, evaluate
 
 TERMINAL = frozenset({"SUCCESS", "FAILED", "CANCELLED", "OOM", "TIMEOUT",
                       "PREFLIGHT_DENIED"})
@@ -45,7 +45,7 @@ def unit_spec(profile: Profile, attempt: str, worktree: Path, sha: str):
         "MemoryHigh": str(profile.memory_high), "MemoryMax": str(profile.memory_max),
         "MemorySwapMax": str(profile.swap_max), "IOWeight": str(profile.io_weight),
         "TasksMax": str(profile.tasks_max), "RuntimeMaxSec": str(profile.runtime_seconds),
-        "TimeoutStopSec": "20", "KillMode": "control-group", "OOMPolicy": "stop",
+        "TimeoutStopSec": str(STOP_GRACE_SECONDS), "KillMode": "control-group", "OOMPolicy": "stop",
         "Restart": "no", "Nice": "10",
     }.items()), ("/usr/bin/python3", str(entry), "--attempt", attempt, "--sha", sha))
 
@@ -137,7 +137,7 @@ class Launcher:
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.source_check = source_check or verify_source
 
-    def reserve(self, profile, paths, until, sha):
+    def reserve(self, profile, paths, backup, sha, *, disk_budgets=None):
         def action():
             old = self.store.read()
             if old and old.get("state") not in TERMINAL:
@@ -149,7 +149,8 @@ class Launcher:
             self.store.write(record)
             try:
                 self.source_check(Path(paths["worktree"]), sha)
-                reasons = evaluate(profile, self.collector(profile, paths, until), self.clock())
+                snapshot = self.collector(profile, paths, backup, disk_budgets=disk_budgets)
+                reasons = evaluate(profile, snapshot, self.clock())
             except Exception:
                 reasons = ("snapshot_unavailable",)
             if reasons:

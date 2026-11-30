@@ -2,14 +2,14 @@
 from dataclasses import replace
 from datetime import timedelta
 import pytest
-from test_android_build_preflight import P, GOOD, NOW, evaluate, GIB, Filesystem
+from test_android_build_preflight import P, GOOD, NOW, evaluate, GIB, MIB, Filesystem
 
 @pytest.mark.parametrize("changes,reason", [
     ({"cpu_psi": float("nan")}, "cpu_psi"),
     ({"cpu_psi": 1.1}, "cpu_psi"),
     ({"available_ram": None}, "ram"),
-    ({"backup_safe_until": NOW + timedelta(seconds=P.runtime_seconds)}, "backup_window"),
-    ({"filesystems": GOOD.filesystems + (Filesystem(3, GIB, 500, 2*GIB),)}, "filesystem:3"),
+    ({"backup": replace(GOOD.backup, clear_until=NOW + timedelta(seconds=P.runtime_seconds))}, "backup_window"),
+    ({"filesystems": GOOD.filesystems + (Filesystem(3, GIB, 500, 2*GIB, False, MIB),)}, "filesystem:3"),
 ])
 def test_additional_refusals(changes, reason):
     assert reason in evaluate(P, replace(GOOD, **changes), NOW)

@@ -46,7 +46,7 @@ def test_live_disabled(tmp_path):
 
 
 def sample(**changes):
-    data=dict(now=1,filesystems=(Filesystem(1,12*GIB,5000,P.disk_min),),
+    data=dict(now=1,filesystems=(Filesystem(1,12*GIB,5000, P.disk_min, True, MIB),),
               memory_psi=0,io_psi=0,available_ram=1024**3,free_swap=1024**3,oom_delta=0)
     data.update(changes)
     return data
@@ -54,7 +54,7 @@ def sample(**changes):
 
 @pytest.mark.parametrize("changes,reason",[
     ({"oom_delta":1},"oom"),({"now":7200},"timeout"),
-    ({"filesystems":(Filesystem(1,0,5000,P.disk_min),)},"disk"),({"memory_psi":float("nan")},"snapshot_unavailable")])
+    ({"filesystems":(Filesystem(1,0,5000, P.disk_min, True, MIB),)},"disk"),({"memory_psi":float("nan")},"snapshot_unavailable")])
 def test_watchdog(changes,reason):
     assert Watchdog(P,0).check(**sample(**changes))==reason
 
@@ -67,7 +67,7 @@ def test_pressure():
 
 def test_cancel_waits_for_empty(setup):
     launcher,store,backend,paths=setup
-    record=launcher.reserve(P,paths,GOOD.backup_safe_until,SHA)
+    record=launcher.reserve(P,paths,GOOD.backup,SHA)
     backend.stop=lambda unit,inv: None
     assert launcher.cancel(record["attempt"])["state"]=="STOPPING"
     backend.observation=dict(unit=record["unit"],invocation=INV,active=False,empty=False,result="signal",exit=15)
@@ -99,7 +99,7 @@ def test_wrong_invocation_never_stops(tmp_path):
 @pytest.mark.parametrize("result,code,expected",[("oom-kill",9,"OOM"),("timeout",15,"TIMEOUT"),("exit-code",1,"FAILED")])
 def test_terminal_status(setup,result,code,expected):
     launcher,store,backend,paths=setup
-    record=launcher.reserve(P,paths,GOOD.backup_safe_until,SHA)
+    record=launcher.reserve(P,paths,GOOD.backup,SHA)
     backend.observation=dict(unit=record["unit"],invocation=INV,active=False,empty=True,result=result,exit=code)
     final=launcher.recover()
     assert final["state"]==expected and final["exit"]==code
@@ -108,19 +108,27 @@ def test_terminal_status(setup,result,code,expected):
 
 def test_separate_tmpfs_watchdog():
     w = Watchdog(P, 0)
-    primary = Filesystem(1, 4*GIB, 5000, P.disk_min)
-    tmp = Filesystem(2, GIB, 5000, P.tmp_min)
+    primary = Filesystem(1, 4*GIB, 5000, P.disk_min, True, MIB)
+    tmp = Filesystem(2, GIB, 5000, P.tmp_min, False, MIB)
     assert w.check(**sample(filesystems=(primary, tmp))) is None
-    assert w.check(**sample(filesystems=(primary, Filesystem(2, 511*MIB, 5000, P.tmp_min)))) == "disk"
+    assert w.check(**sample(filesystems=(primary, Filesystem(2, 511*MIB, 5000, P.tmp_min, False, MIB)))) == "disk"
 
 
 def test_shared_device_strictest_emergency_floor():
-    roots = (Filesystem(1, 4*GIB, 5000, P.disk_min),
-             Filesystem(1, 2*GIB, 5000, P.tmp_min))
+    roots = (Filesystem(1, 4*GIB, 5000, P.disk_min, True, MIB),
+             Filesystem(1, 2*GIB, 5000, P.tmp_min, False, MIB))
     assert Watchdog(P, 0).check(**sample(filesystems=roots)) == "disk"
 
 
-@pytest.mark.parametrize("roots", [(), (Filesystem(2,GIB,5000,P.tmp_min),),
-                                  (None,), (Filesystem(1,4*GIB,5000,0),)])
+def test_higher_start_floor_keeps_primary_emergency_floor():
+    roots = (Filesystem(1, 2*GIB, 5000, 12*GIB, True, MIB),
+             Filesystem(2, 512*MIB, 5000, 13*GIB, False, MIB))
+    assert Watchdog(P, 0).check(**sample(filesystems=roots)) == "disk"
+    roots = (Filesystem(1, 3*GIB, 5000, 12*GIB, True, MIB), roots[1])
+    assert Watchdog(P, 0).check(**sample(filesystems=roots)) is None
+
+
+@pytest.mark.parametrize("roots", [(), (Filesystem(2,GIB,5000, P.tmp_min, False, MIB),),
+                                  (None,), (Filesystem(1, 4*GIB, 5000, 0, True, MIB),)])
 def test_missing_or_invalid_filesystem_evidence(roots):
     assert Watchdog(P, 0).check(**sample(filesystems=roots)) == "snapshot_unavailable"

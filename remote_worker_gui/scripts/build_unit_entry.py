@@ -5,7 +5,7 @@ No build command is enabled until the trusted configuration handoff is tested.
 import math
 from pathlib import Path
 from build_systemd import verify_limits
-from build_preflight import filesystem_failures
+from build_preflight import STOP_GRACE_SECONDS, filesystem_failures
 
 
 def gate(profile, attempt, membership, root=Path("/sys/fs/cgroup")):
@@ -33,7 +33,7 @@ class Watchdog:
             return "snapshot_unavailable"
         if oom_delta:
             return "oom"
-        if now - self.start >= self.profile.runtime_seconds - 20:
+        if now - self.start >= self.profile.runtime_seconds - STOP_GRACE_SECONDS:
             return "timeout"
         failures = filesystem_failures(self.profile, filesystems, emergency=True)
         if failures:
