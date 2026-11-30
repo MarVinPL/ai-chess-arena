@@ -40,7 +40,7 @@ class Profile:
         if not (self.disk_min >= 10 * GIB > self.emergency_disk >= 3 * GIB
                 and self.memory_high <= self.memory_max <= 2 * GIB
                 and self.available_ram >= self.memory_max + 512 * MIB
-                and self.tmp_min >= GIB
+                and GIB <= self.tmp_min < self.disk_min
                 and self.cpu_min >= 2
                 and self.swap_max <= 1536 * MIB
                 and self.free_swap >= self.swap_max + 512 * MIB
@@ -74,6 +74,32 @@ class Snapshot:
     cpu_psi: float = float('inf')
 
 
+def filesystem_failures(profile, filesystems, *, emergency=False):
+    """Deduplicate devices and apply primary or auxiliary capacity floors."""
+    failures = []
+    grouped = {}
+    if not isinstance(filesystems, (tuple, list)) or not filesystems:
+        return ("filesystems_unknown",)
+    for fs in filesystems:
+        if (not isinstance(fs, Filesystem) or
+                any(type(x) is not int or x < 0 for x in vars(fs).values()) or
+                fs.required not in {profile.disk_min, profile.tmp_min}):
+            failures.append("filesystem_invalid")
+            continue
+        old = grouped.get(fs.device, fs)
+        grouped[fs.device] = Filesystem(fs.device, min(fs.available, old.available),
+                                       min(fs.inodes, old.inodes), max(fs.required, old.required))
+    if not any(fs.required == profile.disk_min for fs in grouped.values()):
+        failures.append("project_filesystem_unknown")
+    for fs in grouped.values():
+        floor = fs.required
+        if emergency:
+            floor = profile.emergency_disk if fs.required == profile.disk_min else 512 * MIB
+        if fs.available < floor or fs.inodes < 1024:
+            failures.append(f"filesystem:{fs.device}")
+    return tuple(failures)
+
+
 def evaluate(profile: Profile, snapshot: Snapshot, now: datetime) -> tuple[str, ...]:
     """Return all refusal reasons. No side effects or launch authorization."""
     failures = []
@@ -93,25 +119,7 @@ def evaluate(profile: Profile, snapshot: Snapshot, now: datetime) -> tuple[str, 
     if (type(snapshot.load_one) not in (int, float)
             or not isfinite(snapshot.load_one) or not 0 <= snapshot.load_one <= profile.load_max):
         failures.append("load")
-    if not snapshot.filesystems:
-        failures.append("filesystems_unknown")
-    grouped = {}
-    for fs in snapshot.filesystems:
-        if any(type(x) is not int or x < 0 for x in vars(fs).values()) or fs.required == 0:
-            failures.append("filesystem_invalid")
-            continue
-        previous = grouped.get(fs.device)
-        if previous is None:
-            grouped[fs.device] = fs
-        else:
-            grouped[fs.device] = Filesystem(fs.device, min(fs.available, previous.available),
-                                             min(fs.inodes, previous.inodes),
-                                             max(fs.required, previous.required))
-    if not any(fs.required >= profile.disk_min for fs in grouped.values()):
-        failures.append("project_filesystem_unknown")
-    for fs in grouped.values():
-        if fs.available < fs.required or fs.inodes < 1024:
-            failures.append(f"filesystem:{fs.device}")
+    failures.extend(filesystem_failures(profile, snapshot.filesystems))
     until = snapshot.backup_safe_until
     if (not isinstance(now, datetime) or not isinstance(until, datetime)
             or now.tzinfo is None or now.utcoffset() is None or until is None
