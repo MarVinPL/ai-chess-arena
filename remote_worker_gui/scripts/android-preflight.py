@@ -6,6 +6,15 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import argparse
+from datetime import datetime
+from android_build_profile import BuildProfile, assess, read_snapshot
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--profile", type=Path, help="JSON resource profile")
+parser.add_argument("--write-roots", type=Path, help="JSON mapping of all build write roots")
+parser.add_argument("--backup-clear-until", help="Operator-confirmed OVH clearance, ISO 8601 with offset")
+args = parser.parse_args()
 
 ROOT = Path(__file__).resolve().parents[1]
 config = json.loads((ROOT / 'src-tauri' / 'tauri.conf.json').read_text())
@@ -29,7 +38,7 @@ if shutil.which('rustup'):
                             capture_output=True, text=True, timeout=10, check=False)
     checks['Rust Android target'] = result.returncode == 0 and any(
         target in result.stdout.splitlines() for target in
-        ('aarch64-linux-android', 'armv7-linux-androideabi', 'x86_64-linux-android'))
+        ('aarch64-linux-android',))
 for name, ready in checks.items():
     print(f'{name}: {"OK" if ready else "MISSING"}')
 free_gib = shutil.disk_usage(ROOT).free / (1024 ** 3)
@@ -41,4 +50,19 @@ if free_gib < 10:
 if not all(checks.values()):
     print('NOT READY: missing free Android build dependencies; no APK built')
     sys.exit(2)
-print('Preflight passed; APK build and signing still require separate verification')
+try:
+    if not args.write_roots or not args.backup_clear_until:
+        raise ValueError("explicit write roots and backup clearance required")
+    profile = BuildProfile(**json.loads(args.profile.read_text())) if args.profile else BuildProfile()
+    roots = json.loads(args.write_roots.read_text())
+    if Path(roots["project"]).resolve(strict=True) != ROOT.resolve(strict=True):
+        raise ValueError("project write root mismatch")
+    clearance = datetime.fromisoformat(args.backup_clear_until)
+    errors = assess(profile, read_snapshot(roots, clearance))
+except (OSError, ValueError, TypeError, KeyError, StopIteration, OverflowError) as exc:
+    print("BLOCKED: missing or invalid admission evidence:", type(exc).__name__)
+    sys.exit(3)
+if errors:
+    print("BLOCKED:", ", ".join(errors))
+    sys.exit(3)
+print("Preflight passed; launcher must recheck effective unit limits before build")
