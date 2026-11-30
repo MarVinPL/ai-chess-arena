@@ -7,8 +7,8 @@ import shutil
 import subprocess
 import sys
 import argparse
-from datetime import datetime
-from android_build_profile import BuildProfile, assess, read_snapshot
+from datetime import datetime, timezone
+from build_preflight import Profile, collect, evaluate
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--profile", type=Path, help="JSON resource profile")
@@ -53,12 +53,12 @@ if not all(checks.values()):
 try:
     if not args.write_roots or not args.backup_clear_until:
         raise ValueError("explicit write roots and backup clearance required")
-    profile = BuildProfile(**json.loads(args.profile.read_text())) if args.profile else BuildProfile()
+    profile = Profile(**json.loads(args.profile.read_text())) if args.profile else Profile()
     roots = json.loads(args.write_roots.read_text())
-    if Path(roots["project"]).resolve(strict=True) != ROOT.resolve(strict=True):
+    if Path(roots["worktree"]).resolve(strict=True) != ROOT.parent.resolve(strict=True):
         raise ValueError("project write root mismatch")
     clearance = datetime.fromisoformat(args.backup_clear_until)
-    errors = assess(profile, read_snapshot(roots, clearance))
+    errors = evaluate(profile, collect(profile, roots, clearance), datetime.now(timezone.utc))
 except (OSError, ValueError, TypeError, KeyError, StopIteration, OverflowError) as exc:
     print("BLOCKED: missing or invalid admission evidence:", type(exc).__name__)
     sys.exit(3)
