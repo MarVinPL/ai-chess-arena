@@ -31,13 +31,23 @@ The five published Android releases currently retain an ARM64 APK, SHA256SUMS an
 
 Issue #461 also records a historical VPS APK with code 1000. Preserve these historical assignments. The repository-wide high-water mark must include unpublished and abandoned reservations. Published release provenance alone cannot establish it.
 
-The source version for candidate worker-v0.1.4-test.6 is 0.1.4. The candidate has no reserved release code yet. The trusted release workflow currently validates the expected code against the APK. Complete durable allocation and enforcement before dispatching the next signed release. Build and test the candidate through pull request CI while the allocation work is pending.
+The source version for candidate worker-v0.1.4-test.6 is 0.1.4. Its release code comes from the protected registry.
+
+### Enable the protected registry
+
+1. Review the high-water mark across releases, VPS APKs, unpublished builds and previous allocations. Commit the evidence and pin its SHA.
+2. Create an active GitHub tag ruleset for the exact pattern `refs/tags/android-release-code/*`, with no excludes or bypass actors. Enable Restrict updates and Restrict deletions. Leave creation available to the authorized operator and the trusted publisher. Set the repository Actions variable `ANDROID_RELEASE_RULESET_ID`.
+3. From a trusted checkout authenticated as a repository administrator, export `GITHUB_REPOSITORY=MarVinPL/ai-chess-arena` and `ANDROID_RELEASE_RULESET_ID`. Initialize once with `python3 tools/android_release_registry.py initialize --historical-max "$REVIEWED_MAX" --evidence-sha "$EVIDENCE_SHA"`.
+4. Dispatch the trusted workflow on main with operation `reserve` and the approved source inputs. Read the numeric code from the job summary. Reservation and release share the same workflow concurrency group. Use this workflow as the only operational writer for reservations. Changes to the source or main workflow SHA require a new operation and release tag.
+5. Dispatch the trusted workflow on the same main SHA with operation `release` and the reserved inputs. Build applies the reserved code to Tauri before generation. Build and sign check the actual APK versionCode. Publish compares the signed APK with the sign job's digest and records a durable publication claim before sending the release request.
+
+The highest reservation is the only one eligible for publication. A concurrent allocation conflict can be retried for the same identity. After a publication claim, reconcile the GitHub tag, release, asset and signed digest if the release command fails. Never reuse the code or delete the claim. Historical releases and workflow runs remain available. All jobs in the four historical publishing workflows are disabled in current source.
 
 ## Evidence and remaining work
 
 The trusted release workflow completed build/sign/publish in [run 46068713039](https://github.com/MarVinPL/ai-chess-arena/actions/runs/46068713039), producing [0.1.3-test.5](https://github.com/MarVinPL/ai-chess-arena/releases/tag/worker-v0.1.3-test.5). This proves the tested Pre-release publication path, not a physical active-game update or a completed Latest release.
 
-- #243: shared guided updater for both channels and monotonically increasing versionCode; the current workflow accepts an expected versionCode but does not yet enforce a global release sequence.
+- #243: shared guided updater for both channels and monotonically increasing versionCode; the trusted workflow requires a protected reservation from the same sequence for both channels.
 - #342: Gradle dependency cache and offline validation; evaluate the official Android CLI initialization separately from Tauri initialization.
 - #311: final physical Android integration, including STOP/ACK, checkpoint, installation and resume.
 

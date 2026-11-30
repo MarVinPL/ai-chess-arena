@@ -4,6 +4,14 @@ name: Android Worker trusted signing and release
 on:
   workflow_dispatch:
     inputs:
+      operation:
+        description: Reserve a code or build, sign and publish with an existing reservation
+        required: true
+        type: choice
+        options:
+          - reserve
+          - release
+        default: reserve
       pr_number:
         description: Source pull request number
         required: true
@@ -17,8 +25,8 @@ on:
         required: true
         type: string
       version_code:
-        description: Expected Android versionCode
-        required: true
+        description: Reserved Android versionCode (required for release)
+        required: false
         type: string
       channel:
         description: Release channel
@@ -36,6 +44,7 @@ on:
 
 permissions: {}
 env:
+  ANDROID_RELEASE_RULESET_ID: ${{ vars.ANDROID_RELEASE_RULESET_ID }}
   SOURCE_SHA: ${{ inputs.source_sha }}
   PR_NUMBER: ${{ inputs.pr_number }}
   APP_VERSION: ${{ inputs.version }}
@@ -48,10 +57,42 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  reserve:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.operation == 'reserve'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - name: Reserve an Android versionCode for the exact source
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$PR_NUMBER" =~ ^[1-9][0-9]{0,8}$ ]]
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          pr="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")"
+          if [[ "$RELEASE_CHANNEL" == Pre-release ]]; then
+            jq -e --arg sha "$SOURCE_SHA" --arg repo "$GITHUB_REPOSITORY" '.state == "open" and .head.sha == $sha and .head.repo.full_name == $repo and .base.ref == "main"' <<< "$pr" >/dev/null
+          elif [[ "$RELEASE_CHANNEL" == Latest ]]; then
+            jq -e --arg sha "$SOURCE_SHA" '.merged == true and .merge_commit_sha == $sha and .base.ref == "main"' <<< "$pr" >/dev/null
+          else
+            exit 1
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/contents/tools/android_release_registry.py?ref=$GITHUB_SHA" \
+            --jq '.content' | base64 --decode > "$RUNNER_TEMP/android_release_registry.py"
+          test -s "$RUNNER_TEMP/android_release_registry.py"
+          code="$(python3 "$RUNNER_TEMP/android_release_registry.py" reserve)"
+          printf 'Reserved Android versionCode: %s\n' "$code" >> "$GITHUB_STEP_SUMMARY"
+
   build:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.operation == 'release'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    outputs:
+      unsigned_sha256: ${{ steps.verify_unsigned.outputs.sha256 }}
     permissions:
       contents: read
       pull-requests: read
@@ -106,6 +147,17 @@ jobs:
           gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -es --arg tag "$tag" 'all(.[][]; .tag_name != $tag)' >/dev/null
           refs="$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" --jq '.[] | .ref')"
           if grep -Fxq "refs/tags/$tag" <<< "$refs"; then exit 1; fi
+      - name: Verify protected Android versionCode reservation
+        working-directory: .
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/contents/tools/android_release_registry.py?ref=$GITHUB_SHA" \
+            --jq '.content' | base64 --decode > "$RUNNER_TEMP/android_release_registry.py"
+          test -s "$RUNNER_TEMP/android_release_registry.py"
+          python3 "$RUNNER_TEMP/android_release_registry.py" verify
       - uses: actions/checkout@v6
         with:
           ref: ${{ inputs.source_sha }}
@@ -168,6 +220,12 @@ jobs:
         with:
           workspaces: remote_worker_gui/src-tauri
           key: android-arm64-trusted-release
+      - name: Apply reserved versionCode before Android generation
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 "$RUNNER_TEMP/android_release_registry.py" configure \
+            --config src-tauri/tauri.conf.json --code "$VERSION_CODE"
       - name: Compile Android Worker in an untrusted job WITHOUT secrets
         run: |
           set -euo pipefail
@@ -179,6 +237,7 @@ jobs:
           bash android/install_pawn_icons.sh
           npx tauri android build --apk --target aarch64 --ci --debug
       - name: Verify unsigned-by-original APK identity and make content-addressed artifact
+        id: verify_unsigned
         shell: bash
         run: |
           set -euo pipefail
@@ -200,6 +259,8 @@ jobs:
           cp "$apk" dist-original-key/worker-untrusted-debug.apk
           (cd dist-original-key && sha256sum worker-untrusted-debug.apk > SHA256SUMS)
           (cd dist-original-key && sha256sum --check SHA256SUMS)
+          read -r unsigned_sha256 _ < dist-original-key/SHA256SUMS
+          printf 'sha256=%s\n' "$unsigned_sha256" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v6
         with:
           name: worker-release-untrusted-build
@@ -209,10 +270,12 @@ jobs:
 
   sign:
     needs: build
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.operation == 'release'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     environment: android-signing
+    outputs:
+      signed_sha256: ${{ steps.verify_signed.outputs.sha256 }}
     permissions:
       contents: read
     steps:
@@ -248,6 +311,8 @@ jobs:
           test -x "$ANDROID_HOME/build-tools/36.0.0/zipalign"
       - name: Reject invalid or swapped APK before loading the original keystore
         shell: bash
+        env:
+          UNSIGNED_SHA256: ${{ needs.build.outputs.unsigned_sha256 }}
         run: |
           set -euo pipefail
           test -f input/worker-untrusted-debug.apk
@@ -257,6 +322,8 @@ jobs:
           test "$(awk '{print $2}' input/SHA256SUMS)" = worker-untrusted-debug.apk
           (cd input && sha256sum --check SHA256SUMS)
           apk=input/worker-untrusted-debug.apk
+          [[ "$UNSIGNED_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          test "$(sha256sum "$apk" | cut -d ' ' -f 1)" = "$UNSIGNED_SHA256"
           test "$(stat -c %s "$apk")" -gt 1024
           test "$(stat -c %s "$apk")" -lt 209715200
           tools="$ANDROID_HOME/build-tools/36.0.0"
@@ -269,6 +336,17 @@ jobs:
           for name in llama ggml ggml-base ggml-cpu arena_llama_bridge; do
             grep -Fxq "lib/arm64-v8a/lib${name}.so" <<< "$entries"
           done
+      - name: Verify protected Android versionCode reservation
+        working-directory: .
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/contents/tools/android_release_registry.py?ref=$GITHUB_SHA" \
+            --jq '.content' | base64 --decode > "$RUNNER_TEMP/android_release_registry.py"
+          test -s "$RUNNER_TEMP/android_release_registry.py"
+          python3 "$RUNNER_TEMP/android_release_registry.py" verify
       - name: Re-sign APK using original debug cert in isolated trusted job
         shell: bash
         env:
@@ -297,7 +375,10 @@ jobs:
             --out dist/worker-arm64.apk \
             input/worker-untrusted-debug.apk
       - name: Independently verify original signature, version and provenance
+        id: verify_signed
         shell: bash
+        env:
+          UNSIGNED_SHA256: ${{ needs.build.outputs.unsigned_sha256 }}
         run: |
           set -euo pipefail
           tools="$ANDROID_HOME/build-tools/36.0.0"
@@ -316,10 +397,13 @@ jobs:
             grep -Fxq "lib/arm64-v8a/lib${name}.so" <<< "$entries"
           done
           (cd dist && sha256sum worker-arm64.apk > SHA256SUMS)
+          read -r signed_sha256 _ < dist/SHA256SUMS
+          printf 'sha256=%s\n' "$signed_sha256" >> "$GITHUB_OUTPUT"
           printf '%s\n' \
             "Source PR: $PR_NUMBER" "Source SHA: $SOURCE_SHA" \
             "Version: $APP_VERSION ($VERSION_CODE)" "Channel: $RELEASE_CHANNEL" \
-            "Certificate SHA-256: $cert" "ABI: arm64-v8a" \
+            "Certificate SHA-256: $cert" \
+            "Unsigned APK SHA-256: $UNSIGNED_SHA256" "Signed APK SHA-256: $signed_sha256" "ABI: arm64-v8a" \
             "Workflow run: $GITHUB_RUN_ID" > dist/PROVENANCE.txt
           (cd dist && sha256sum --check SHA256SUMS)
       - uses: actions/upload-artifact@v6
@@ -331,7 +415,7 @@ jobs:
 
   publish:
     needs: sign
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.operation == 'release'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -341,10 +425,22 @@ jobs:
         with:
           name: worker-release-original-key-verified
           path: dist
+      - name: Verify protected Android versionCode reservation
+        working-directory: .
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/contents/tools/android_release_registry.py?ref=$GITHUB_SHA" \
+            --jq '.content' | base64 --decode > "$RUNNER_TEMP/android_release_registry.py"
+          test -s "$RUNNER_TEMP/android_release_registry.py"
+          python3 "$RUNNER_TEMP/android_release_registry.py" verify
       - name: Publish verified release without overwrite
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          SIGNED_SHA256: ${{ needs.sign.outputs.signed_sha256 }}
         run: |
           set -euo pipefail
           test -f dist/PROVENANCE.txt
@@ -368,11 +464,17 @@ jobs:
           else
             name="ai-chess-arena-worker-v$APP_VERSION-arm64.apk"
           fi
+          test -f dist/worker-arm64.apk && test ! -L dist/worker-arm64.apk
+          signed_sha256="$(sha256sum dist/worker-arm64.apk | cut -d ' ' -f 1)"
+          [[ "$SIGNED_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          test "$signed_sha256" = "$SIGNED_SHA256"
           mv dist/worker-arm64.apk "dist/$name"
           (cd dist && sha256sum "$name" > SHA256SUMS && sha256sum --check SHA256SUMS)
           printf '%s\n' "Android Worker $APP_VERSION — $RELEASE_CHANNEL" \
             "Source: PR #$PR_NUMBER, $SOURCE_SHA" \
             "Original certificate verified. Physical Android testing is separate." > release-notes.md
+          python3 "$RUNNER_TEMP/android_release_registry.py" claim-publication \
+            --signed-sha256 "$signed_sha256"
           gh release create "$tag" "dist/$name" dist/SHA256SUMS dist/PROVENANCE.txt \
             --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" "${flags[@]}" \
             --title "AI Chess Arena Worker $APP_VERSION ($RELEASE_CHANNEL)" --notes-file release-notes.md
