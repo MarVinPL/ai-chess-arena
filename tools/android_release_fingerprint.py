@@ -105,3 +105,116 @@ def build_fingerprint(evidence):
             isinstance(k, str) and k and valid_hex(v, DIGEST) for k, v in group.items()),
             "invalid file evidence")
     return canonical_digest(evidence)
+
+
+def command_version(cwd, *command):
+    """Capture the actual installed tool version, never a requested alias."""
+    result = subprocess.run(command, cwd=cwd, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True, check=True, timeout=60)
+    value = result.stdout.strip()
+    require(bool(value) and len(value) <= 16384, "missing or excessive tool version")
+    return value
+
+
+def collect_toolchain(worker, sdk):
+    worker, sdk = Path(worker), Path(sdk)
+    android = worker / "src-tauri/gen/android"
+    def revision(path):
+        lines = path.read_text().splitlines()
+        values = [line.split("=", 1)[1].strip() for line in lines
+                  if line.split("=", 1)[0].strip() == "Pkg.Revision" and "=" in line]
+        require(len(values) == 1 and re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", values[0]),
+                "missing or ambiguous SDK package revision")
+        return values[0]
+    return {
+        "sdk": revision(sdk / "platforms/android-37.0/source.properties"),
+        "ndk": revision(sdk / "ndk/27.2.12479018/source.properties"),
+        "build_tools": revision(sdk / "build-tools/36.0.0/source.properties"),
+        "java": command_version(worker, "java", "-version"),
+        "node": command_version(worker, "node", "--version"),
+        "npm": command_version(worker, "npm", "--version"),
+        "rustc": command_version(worker, "rustc", "-vV"),
+        "cargo": command_version(worker, "cargo", "--version"),
+        "gradle": command_version(android, "./gradlew", "--version"),
+        "tauri": command_version(worker, "./node_modules/.bin/tauri", "--version"),
+        "cmake": command_version(worker, "cmake", "--version"),
+        "ninja": command_version(worker, "ninja", "--version"),
+    }
+
+
+def collect_files(root, paths):
+    """Hash explicitly enumerated files with stable relative names."""
+    root = Path(root).resolve()
+    result = {}
+    for item in paths:
+        path = Path(item)
+        require(not path.is_absolute() and ".." not in path.parts,
+                "unsafe evidence path")
+        full = root / path
+        require(full.resolve().is_relative_to(root), "evidence path escapes root")
+        require(not any((root / Path(*path.parts[:i])).is_symlink()
+                        for i in range(1, len(path.parts) + 1)), "symlink in evidence path")
+        name = path.as_posix()
+        require(name not in result, "duplicate evidence path")
+        result[name] = file_digest(full)
+    require(bool(result), "empty evidence file group")
+    return result
+
+
+def collect_build_inputs(root, *, source, workflow_sha, workflow_file,
+                         sdk, native_source, native_sha, dependency_files,
+                         version_code, version_name):
+    """Collect prepared build inputs; source must be captured before generation.
+
+    dependency_files must name actual resolution evidence produced by the build,
+    in addition to the checked-in lockfiles. The trusted workflow file is supplied
+    separately because the release workflow and source checkout can differ.
+    """
+    root = Path(root).resolve()
+    worker = root / "remote_worker_gui"
+    android = worker / "src-tauri/gen/android"
+    require(git(root, "rev-parse", "HEAD").decode().strip() == source["sha"],
+            "checkout changed since snapshot")
+    require(git(root, "rev-parse", "HEAD^{tree}").decode().strip() == source["tree"],
+            "source tree changed since snapshot")
+    config_path = worker / "src-tauri/tauri.conf.json"
+    config = json.loads(config_path.read_text())
+    effective = config["bundle"]["android"]
+    require(type(effective.get("versionCode")) is int and
+            effective["versionCode"] == version_code and
+            effective.get("autoIncrementVersionCode") is False and
+            config["version"] == version_name and config["identifier"] == PACKAGE,
+            "effective Android configuration differs")
+    native = source_snapshot(native_source, native_sha)
+    def relative(path):
+        return path.relative_to(root)
+    def existing_globs(base, patterns):
+        return sorted({relative(p) for pattern in patterns for p in base.glob(pattern)
+                       if p.is_file()})
+    generated_gradle = existing_globs(android, ("*.gradle*", "app/*.gradle*",
+                                               "gradle/wrapper/*", "gradle/*.toml",
+                                               "gradle.properties"))
+    require(any(p.name == "gradle-wrapper.properties" for p in generated_gradle),
+            "missing Gradle wrapper configuration")
+    manifest = relative(android / "app/src/main/AndroidManifest.xml")
+    require(bool(dependency_files), "missing resolved dependency evidence")
+    groups = {
+        "effective_config": collect_files(root, [relative(config_path)]),
+        "generated_manifest": collect_files(root, [manifest]),
+        "generated_gradle": collect_files(root, generated_gradle),
+        "dependency_resolution": collect_files(root, [
+            relative(worker / "package-lock.json"), relative(worker / "src-tauri/Cargo.lock"),
+            *dependency_files]),
+        "workflow": {"trusted-release.yml": file_digest(workflow_file)},
+        "generator": collect_files(root, existing_globs(worker, (
+            "android/*.py", "android/*.sh", "android/*.kt", "src-tauri/build.rs",
+            "src-tauri/icons/*", "package.json", "src-tauri/Cargo.toml"))),
+        "native_sources": {"llama-source": canonical_digest(native),
+                           **collect_files(root, [relative(worker / "android/arena_llama_bridge.cpp")])},
+    }
+    evidence = {"schema": 1, "source": source, "workflow_sha": workflow_sha,
+                "version_code": version_code, "version_name": version_name,
+                "package": PACKAGE, "abi": "arm64-v8a", "mode": "debug",
+                "toolchain": collect_toolchain(worker, sdk), "files": groups}
+    build_fingerprint(evidence)
+    return evidence

@@ -93,3 +93,63 @@ def test_actual_checkout_and_dirty_source(tmp_path):
     (tmp_path / "source").write_text("changed")
     with pytest.raises(fp.FingerprintError, match="dirty"):
         fp.source_snapshot(tmp_path, sha)
+
+
+def test_collect_files_rejects_escape_duplicate_and_missing(tmp_path):
+    (tmp_path / "input").write_text("data")
+    assert set(fp.collect_files(tmp_path, ["input"])) == {"input"}
+    for paths in (["../input"], ["input", "input"], ["missing"], []):
+        with pytest.raises(fp.FingerprintError):
+            fp.collect_files(tmp_path, paths)
+
+
+def test_collect_prepared_inputs(tmp_path, monkeypatch):
+    import json
+    root = tmp_path / "repo"
+    worker = root / "remote_worker_gui"
+    def write(path, content="data"):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+        return path
+    config = worker / "src-tauri/tauri.conf.json"
+    write(config, json.dumps({"identifier": fp.PACKAGE, "version": "0.1.4",
+                              "bundle": {"android": {"versionCode": 1005,
+                                                     "autoIncrementVersionCode": False}}}))
+    for path in ("package-lock.json", "src-tauri/Cargo.lock", "android/arena_llama_bridge.cpp",
+                 "android/build_embedded_llama.sh",
+                 "src-tauri/gen/android/app/src/main/AndroidManifest.xml",
+                 "src-tauri/gen/android/gradle/wrapper/gradle-wrapper.properties"):
+        write(worker / path)
+    write(root / "resolved.txt")
+    workflow = write(tmp_path / "workflow.yml")
+    source = evidence()["source"]
+    monkeypatch.setattr(fp, "git", lambda root, *args:
+                        (source["tree"] if args[-1] == "HEAD^{tree}" else source["sha"]).encode())
+    monkeypatch.setattr(fp, "source_snapshot", lambda *args: source)
+    monkeypatch.setattr(fp, "collect_toolchain", lambda *args: evidence()["toolchain"])
+    kwargs = dict(source=source, workflow_sha="d" * 40, workflow_file=workflow,
+                  sdk=tmp_path, native_source=tmp_path, native_sha="a" * 40,
+                  dependency_files=["resolved.txt"], version_code=1005, version_name="0.1.4")
+    first = fp.collect_build_inputs(root, **kwargs)
+    write(root / "resolved.txt", "changed")
+    second = fp.collect_build_inputs(root, **kwargs)
+    assert fp.build_fingerprint(first) != fp.build_fingerprint(second)
+    with pytest.raises(fp.FingerprintError, match="effective"):
+        fp.collect_build_inputs(root, **(kwargs | {"version_code": 1006}))
+    with pytest.raises(fp.FingerprintError, match="dependency"):
+        fp.collect_build_inputs(root, **(kwargs | {"dependency_files": []}))
+
+
+def test_collect_toolchain_reads_actual_revisions(tmp_path, monkeypatch):
+    for package in ("platforms/android-37.0", "ndk/27.2.12479018", "build-tools/36.0.0"):
+        path = tmp_path / package / "source.properties"
+        path.parent.mkdir(parents=True)
+        path.write_text("Pkg.Revision=1.2.3\n")
+    monkeypatch.setattr(fp, "command_version", lambda cwd, *args: " ".join(args) + " 1.2.3")
+    result = fp.collect_toolchain(tmp_path, tmp_path)
+    assert set(result) == fp.TOOLCHAIN
+    assert result["ndk"] == "1.2.3"
+    assert result["gradle"].startswith("./gradlew")
+    (tmp_path / "ndk/27.2.12479018/source.properties").write_text("Pkg.Revision=unknown")
+    with pytest.raises(fp.FingerprintError):
+        fp.collect_toolchain(tmp_path, tmp_path)
