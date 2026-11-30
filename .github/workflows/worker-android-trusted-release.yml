@@ -264,9 +264,8 @@ jobs:
           for kind in Compile Runtime; do
             config="universalDebug${kind}Classpath"
             report=".release-inputs/gradle-${kind}.txt"
-            (cd src-tauri/gen/android && ./gradlew --no-daemon --console=plain -PabiList=arm64-v8a -ParchList=arm64 -PtargetList=aarch64 :app:dependencies --configuration "$config") > "$report"
-            grep -Eq "^${config}([[:space:]]|$)" "$report"
-            if grep -Eq 'FAILED|Could not resolve|No dependencies' "$report"; then exit 1; fi
+            (cd src-tauri/gen/android && ./gradlew --no-daemon --console=plain -PabiList=arm64-v8a -ParchList=arm64 -PtargetList=aarch64 :app:dependencies --configuration "$config") > "$RUNNER_TEMP/gradle-${kind}.raw"
+            python3 -I -c 'import os, sys; from pathlib import Path; sys.path.insert(0, os.environ["RUNNER_TEMP"]); from android_release_fingerprint import normalize_gradle_report; print(normalize_gradle_report(Path(sys.argv[1]).read_text(), sys.argv[2]), end="")' "$RUNNER_TEMP/gradle-${kind}.raw" "$config" > "$report"
           done
       - name: Verify unsigned-by-original APK identity and make content-addressed artifact
         id: verify_unsigned

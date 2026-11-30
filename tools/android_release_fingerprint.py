@@ -258,3 +258,23 @@ def verify_build_evidence(path, *, expected, source_sha, source_tree, workflow_s
     require(evidence["files"]["workflow"] == {"trusted-release.yml": file_digest(workflow_file)},
             "trusted workflow digest differs")
     return digest
+
+def normalize_gradle_report(report, configuration):
+    """Keep the resolved graph, not the volatile Gradle console envelope."""
+    require(configuration in {"universalDebugCompileClasspath", "universalDebugRuntimeClasspath"},
+            "unexpected Gradle configuration")
+    lines = report.splitlines()
+    headers = [i for i, line in enumerate(lines) if line.startswith(configuration + " - ")]
+    require(len(headers) == 1, "missing or ambiguous Gradle configuration")
+    require(any(line.startswith("BUILD SUCCESSFUL") for line in lines), "incomplete Gradle report")
+    require(not any(re.search(r"FAILED|Could not resolve|No dependencies", line) for line in lines),
+            "unresolved Gradle dependencies")
+    graph = []
+    for line in lines[headers[0] + 1:]:
+        if not line.strip():
+            break
+        require(re.match(r"^(?:[| ]{5})*(?:[+\\]---) ", line) is not None,
+                "unexpected Gradle dependency report line")
+        graph.append(line.rstrip())
+    require(bool(graph), "empty Gradle dependency graph")
+    return configuration + "\n" + "\n".join(graph) + "\n"

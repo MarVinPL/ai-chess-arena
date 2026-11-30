@@ -224,3 +224,18 @@ def test_workflow_build_evidence_isolation_and_handoff():
     for job in (build, attest, publish):
         assert "secrets." not in job
     assert "Build fingerprint: $BUILD_FINGERPRINT" in sign
+
+
+def test_gradle_report_normalization_removes_volatile_console_output():
+    from tools.android_release_fingerprint import normalize_gradle_report
+    config = "universalDebugRuntimeClasspath"
+    graph = config + " - Runtime classpath\n+--- one:two:3\n|    \\--- three:four:5\n\\--- project ':tauri-android'\n\n"
+    first = normalize_gradle_report("warning\n" + graph + "BUILD SUCCESSFUL in 23s\n", config)
+    second = normalize_gradle_report(graph + "BUILD SUCCESSFUL in 39s\n", config)
+    assert first == second
+    assert "one:two:3" in first
+    assert first != normalize_gradle_report(graph.replace("one:two:3", "one:two:4") + "BUILD SUCCESSFUL in 23s\n", config)
+    for broken in (graph, graph + "FAILED\nBUILD SUCCESSFUL in 1s\n",
+                   graph + graph + "BUILD SUCCESSFUL in 1s\n"):
+        with pytest.raises(fp.FingerprintError):
+            normalize_gradle_report(broken, config)
