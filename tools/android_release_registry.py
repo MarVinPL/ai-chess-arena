@@ -149,12 +149,33 @@ def verify_receipt(receipt, claim, request):
     }, "publication receipt does not match the claim")
 
 
-def read_registry(api):
+STAGES = ("built", "verified", "signed")
+
+
+def validate_stage(record, request, code, stage, previous):
+    fields = {"schema", "version_code", "stage", "release_tag", "fingerprint", "unsigned_sha256"}
+    if stage == "signed":
+        fields |= {"signed_sha256", "provenance_sha256"}
+    require(record.keys() == fields and record["schema"] == 2
+            and record["version_code"] == code and record["stage"] == stage
+            and record["release_tag"] == request["release_tag"],
+            "invalid lifecycle identity")
+    for field in fields & {"fingerprint", "unsigned_sha256", "signed_sha256", "provenance_sha256"}:
+        require(isinstance(record[field], str) and re.fullmatch(SHA256, record[field]),
+                "invalid lifecycle digest")
+    if stage != "built":
+        require(previous is not None, "missing preceding lifecycle stage")
+        require(all(record[key] == previous[key] for key in ("fingerprint", "unsigned_sha256")),
+                "lifecycle evidence changed")
+
+
+def read_registry(api, *, include_lifecycle=False):
     records = {}
     baseline = None
     tags = set()
     claims = {}
     receipts = {}
+    lifecycle = {}
     refs = api(f"git/matching-refs/tags/{NAMESPACE}/", pages=True)
     for ref in refs:
         name, obj = ref["ref"], ref["object"]
@@ -177,6 +198,11 @@ def read_registry(api):
                     and target["sha"] == record["evidence_sha"], "invalid historical baseline")
             baseline = code
             continue
+        stage = next((stage for stage in STAGES if key == f"{stage}-{code}"), None)
+        if stage:
+            require(stage not in lifecycle.setdefault(code, {}), "duplicate lifecycle stage")
+            lifecycle[code][stage] = (record, target["sha"])
+            continue
         if key == f"publish-{code}":
             require(code not in claims, "duplicate publication claim")
             claims[code] = (record, target["sha"])
@@ -198,15 +224,59 @@ def read_registry(api):
     if baseline is not None:
         require(sorted(records) == list(range(baseline + 1, baseline + 1 + len(records))),
                 "registry history is not contiguous")
+    for code, stages in lifecycle.items():
+        require(code in records, "lifecycle has no matching reservation")
+        previous = None
+        for stage in STAGES:
+            if stage not in stages:
+                previous = None
+                continue
+            record, sha = stages[stage]
+            require(sha == records[code]["source_sha"], "lifecycle source differs")
+            validate_stage(record, records[code], code, stage, previous)
+            previous = record
     for code, (claim, sha) in claims.items():
         require(code in records and sha == records[code]["source_sha"],
                 "publication claim has no matching reservation")
         verify_claim(claim, records[code])
+        if code in lifecycle:
+            signed = lifecycle[code].get("signed")
+            require(signed is not None and claim["schema"] == 2
+                    and claim["signed_sha256"] == signed[0]["signed_sha256"]
+                    and claim["assets"]["PROVENANCE.txt"]["sha256"] == signed[0]["provenance_sha256"],
+                    "publication claim differs from signed lifecycle")
     for code, (receipt, sha) in receipts.items():
         require(code in claims and sha == records[code]["source_sha"],
                 "publication receipt has no matching claim")
         verify_receipt(receipt, claims[code][0], records[code])
-    return baseline, records, claims, receipts
+    result = (baseline, records, claims, receipts)
+    return (*result, lifecycle) if include_lifecycle else result
+
+
+def record_stage(api, request, code, stage, *, fingerprint, unsigned_sha256,
+                 signed_sha256=None, provenance_sha256=None):
+    """Append a create-only stage; exact retries are idempotent."""
+    require(stage in STAGES, "unknown lifecycle stage")
+    baseline, records, claims, _, lifecycle = read_registry(api, include_lifecycle=True)
+    require(baseline is not None and records.get(code) == request
+            and code == max(records, default=baseline), "lifecycle reservation is not current")
+    require(code not in claims, "publication already claimed")
+    record = {"schema": 2, "version_code": code, "stage": stage,
+              "release_tag": request["release_tag"], "fingerprint": fingerprint,
+              "unsigned_sha256": unsigned_sha256}
+    if stage == "signed":
+        record.update(signed_sha256=signed_sha256, provenance_sha256=provenance_sha256)
+    else:
+        require(signed_sha256 is None and provenance_sha256 is None, "unexpected signing evidence")
+    stages = lifecycle.get(code, {})
+    index = STAGES.index(stage)
+    previous = stages.get(STAGES[index - 1], (None, None))[0] if index else None
+    validate_stage(record, request, code, stage, previous)
+    if stage in stages:
+        require(stages[stage][0] == record, "immutable lifecycle evidence changed")
+        return record
+    create_record(api, f"{stage}-{code}", request["source_sha"], record)
+    return record
 
 
 def check_release_history(api, records):
@@ -276,6 +346,13 @@ def claim_publication(api, request, code, signed_sha256, directory):
     claim = {"schema": 2, "version_code": code, "release_tag": request["release_tag"],
              "signed_sha256": signed_sha256, "assets": assets}
     verify_claim(claim, request)
+    _, records, _, _, lifecycle = read_registry(api, include_lifecycle=True)
+    require(records.get(code) == request, "publication reservation differs")
+    if code in lifecycle:
+        signed = lifecycle[code].get("signed")
+        require(signed is not None and signed[0]["signed_sha256"] == signed_sha256
+                and signed[0]["provenance_sha256"] == assets["PROVENANCE.txt"]["sha256"],
+                "publication claim differs from signed lifecycle")
     create_record(api, f"publish-{code}", request["source_sha"], claim)
 
 

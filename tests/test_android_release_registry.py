@@ -273,3 +273,44 @@ def test_workflow_gates_at_each_trust_boundary():
         if legacy.name != "worker-android-trusted-release.yml":
             job_guards = [line for line in legacy.read_text().splitlines() if line.startswith("    if:")]
             assert job_guards and all(line.startswith("    if: false &&") for line in job_guards)
+
+
+def test_lifecycle_create_only_order_and_digest_binding():
+    api = initialized(1004)
+    operation = request()
+    code = registry.process_release(api, operation, reserve=True)
+    evidence = dict(fingerprint="a" * 64, unsigned_sha256="b" * 64)
+    def stage(name, **changes):
+        return registry.record_stage(api, operation, code, name, **(evidence | changes))
+    with pytest.raises(registry.RegistryError, match="preceding"):
+        stage("verified")
+    first = stage("built")
+    assert stage("built") == first
+    with pytest.raises(registry.RegistryError, match="immutable"):
+        stage("built", unsigned_sha256="c" * 64)
+    with pytest.raises(registry.RegistryError, match="changed"):
+        stage("verified", fingerprint="c" * 64)
+    stage("verified")
+    stage("signed", signed_sha256="d" * 64, provenance_sha256="e" * 64)
+    with pytest.raises(registry.RegistryError, match="immutable"):
+        stage("signed", signed_sha256="f" * 64, provenance_sha256="e" * 64)
+    assert set(registry.read_registry(api, include_lifecycle=True)[4][code]) == set(registry.STAGES)
+
+
+def test_lifecycle_blocks_mismatched_publication(tmp_path):
+    api = initialized(1004)
+    operation = request()
+    code = registry.process_release(api, operation, reserve=True)
+    evidence = dict(fingerprint="a" * 64, unsigned_sha256="b" * 64)
+    registry.record_stage(api, operation, code, "built", **evidence)
+    for name in registry.expected_names(operation):
+        (tmp_path / name).write_bytes(name.encode())
+    signed = sha256(registry.apk_name(operation).encode()).hexdigest()
+    with pytest.raises(registry.RegistryError, match="signed lifecycle"):
+        registry.claim_publication(api, operation, code, signed, tmp_path)
+    registry.record_stage(api, operation, code, "verified", **evidence)
+    registry.record_stage(api, operation, code, "signed", **evidence,
+                          signed_sha256=signed, provenance_sha256="e" * 64)
+    with pytest.raises(registry.RegistryError, match="signed lifecycle"):
+        registry.claim_publication(api, operation, code, signed, tmp_path)
+    assert not registry.read_registry(api)[2]
