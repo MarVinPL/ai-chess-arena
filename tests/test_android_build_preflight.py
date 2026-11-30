@@ -72,14 +72,21 @@ def fixture_host(tmp_path):
     return proc, cg, roots
 
 
-def test_collect_fixture_and_missing_io(tmp_path):
+def test_collect_accepts_available_io_before_systemd_enables_it(tmp_path):
     proc, cg, roots = fixture_host(tmp_path)
+    (cg / "cgroup.subtree_control").write_text("cpu memory pids")
+    (cg / "system.slice/cgroup.controllers").write_text("cpu memory pids")
     s = collect(P, roots, GOOD.backup, disk_budgets=DISK_BUDGETS, proc=proc, cgroup=cg)
     assert s.controllers == REQUIRED_CONTROLLERS
+    assert "cgroup_controllers" not in evaluate(P, s, NOW)
     assert len(s.filesystems) == len(roots)
     assert sum(fs.primary for fs in s.filesystems) == 1
     assert all(fs.budget == MIB for fs in s.filesystems)
-    (cg / "cgroup.subtree_control").write_text("cpu memory pids")
+
+
+def test_collect_denies_io_unavailable_at_cgroup_root(tmp_path):
+    proc, cg, roots = fixture_host(tmp_path)
+    (cg / "cgroup.controllers").write_text("cpu memory pids")
     s = collect(P, roots, GOOD.backup, disk_budgets=DISK_BUDGETS, proc=proc, cgroup=cg)
     assert "cgroup_controllers" in evaluate(P, s, NOW)
 

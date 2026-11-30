@@ -96,7 +96,11 @@ data before running the fixed build commands. It creates private home, Gradle,
 and temporary directories for each attempt. Cargo and Gradle use one worker.
 The existing pinned llama.cpp helper still passes two jobs explicitly to
 CMake. Both jobs run under the unit's CPU quota and other cgroup limits.
-`IOWeight` governs relative I/O priority.
+`IOWeight` governs relative I/O priority. Preflight checks that the cgroup v2
+controllers are available at the root. Systemd can enable them for
+`system.slice` when it creates the service. The service entry checks the
+effective kernel limits and refuses to run the build if any are missing or
+incorrect.
 
 The unit keeps running across an MCP disconnect. Use `recover` from a new
 session to recover its systemd invocation and result. A successful retained
@@ -105,4 +109,12 @@ confirm teardown when the bound unit has stopped. Incomplete evidence leaves
 `UNKNOWN` and blocks a new attempt. The per-attempt status lives in
 `attempt-<id>.json` in the state directory and command output in
 `<logs>/<id>.log`. Retain both for diagnosis. The systemd configuration and
-resource floors still need live acceptance before a cold or warm APK build.
+resource floors must pass preflight before a cold or warm APK build.
+
+On Debian with systemd 257, a test using short `sleep` processes verified
+that systemd enabled I/O accounting for the transient service when the
+controller was idle. The service verified the kernel limits and child cgroup
+membership. Recovery in a fresh process recorded `SUCCESS`, a simulated disk
+watchdog failure, and `CANCELLED`, each with an empty or removed cgroup.
+The live preflight separately denied launch with insufficient disk space and
+an expired test backup window. No APK was compiled during this check.

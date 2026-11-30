@@ -220,9 +220,10 @@ def collect(profile: Profile, paths: dict[str, str], backup: BackupClearance | N
     mem = _meminfo(proc / "meminfo")
     membership = (proc / "self/cgroup").read_text().splitlines()
     unified = len(membership) == 1 and membership[0].startswith("0::/")
-    root = frozenset((cgroup / "cgroup.controllers").read_text().split())
-    parent = frozenset((cgroup / "cgroup.subtree_control").read_text().split())
-    target = frozenset((cgroup / slice_name / "cgroup.controllers").read_text().split())
+    # systemd can enable available controllers when it creates the service.
+    # The entry checks the actual limits before running any build command.
+    controllers = frozenset((cgroup / "cgroup.controllers").read_text().split())
+    (cgroup / slice_name / "cgroup.controllers").stat()
     filesystems = []
     for name, value in sorted(paths.items()):
         path = Path(value)
@@ -242,7 +243,7 @@ def collect(profile: Profile, paths: dict[str, str], backup: BackupClearance | N
     (cpu_some,) = _psi(proc / "pressure/cpu", "some")
     return Snapshot(
         available_ram=mem["MemAvailable"], free_swap=mem["SwapFree"],
-        controllers=root & parent & target, unified=unified, memory_psi=memory_some,
+        controllers=controllers, unified=unified, memory_psi=memory_some,
         io_psi=io_some, filesystems=tuple(filesystems), backup=backup,
         cpu_count=len(os.sched_getaffinity(0)),
         load_one=float((proc / "loadavg").read_text().split()[0]),
