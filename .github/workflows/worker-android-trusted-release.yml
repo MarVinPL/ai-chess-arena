@@ -253,13 +253,21 @@ jobs:
           python3 android/force_extracted_native_libs.py
           bash android/build_embedded_llama.sh
           bash android/install_pawn_icons.sh
+          npx tauri android build --apk --target aarch64 --ci --debug
+      - name: Capture resolved dependencies from generated Android project
+        shell: bash
+        run: |
+          set -euo pipefail
           mkdir -p .release-inputs
           npm ls --all --json > .release-inputs/npm.json
           cargo metadata --locked --format-version 1 --manifest-path src-tauri/Cargo.toml --filter-platform aarch64-linux-android > .release-inputs/cargo.json
-          (cd src-tauri/gen/android && ./gradlew --no-daemon :app:dependencies --configuration universalDebugRuntimeClasspath) > .release-inputs/gradle.txt
-          test -s .release-inputs/gradle.txt
-          if grep -Eq 'FAILED|Could not resolve' .release-inputs/gradle.txt; then exit 1; fi
-          npx tauri android build --apk --target aarch64 --ci --debug
+          for kind in Compile Runtime; do
+            config="universalDebug${kind}Classpath"
+            report=".release-inputs/gradle-${kind}.txt"
+            (cd src-tauri/gen/android && ./gradlew --no-daemon --console=plain -PabiList=arm64-v8a -ParchList=arm64 -PtargetList=aarch64 :app:dependencies --configuration "$config") > "$report"
+            grep -Eq "^${config}([[:space:]]|$)" "$report"
+            if grep -Eq 'FAILED|Could not resolve|No dependencies' "$report"; then exit 1; fi
+          done
       - name: Verify unsigned-by-original APK identity and make content-addressed artifact
         id: verify_unsigned
         shell: bash
@@ -297,7 +305,7 @@ jobs:
               native_source=temp / "arena-llama-android/source",
               native_sha="b1b770d90d94cad9e9ea5b993bdbc383a522fb28",
               dependency_files=["remote_worker_gui/.release-inputs/" + name
-                                for name in ("npm.json", "cargo.json", "gradle.txt")],
+                                for name in ("npm.json", "cargo.json", "gradle-Compile.txt", "gradle-Runtime.txt")],
               version_code=int(os.environ["VERSION_CODE"]), version_name=os.environ["APP_VERSION"])
           Path("dist-original-key/BUILD-EVIDENCE.json").write_text(json.dumps(evidence, sort_keys=True))
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
@@ -406,15 +414,17 @@ jobs:
             test -s "$RUNNER_TEMP/${file##*/}"
           done
           SOURCE_TREE="$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$SOURCE_SHA" --jq '.tree.sha')"
+          gh api "repos/$GITHUB_REPOSITORY/git/trees/$SOURCE_TREE?recursive=1" > "$RUNNER_TEMP/source-tree.json"
           export SOURCE_TREE
           python3 -I - <<'PYCODE'
-          import os, sys
+          import json, os, sys
           sys.path.insert(0, os.environ["RUNNER_TEMP"])
           from pathlib import Path
           from android_release_fingerprint import verify_build_evidence
           verify_build_evidence(Path("input/BUILD-EVIDENCE.json"),
               expected=os.environ["BUILD_FINGERPRINT"], source_sha=os.environ["SOURCE_SHA"],
-              source_tree=os.environ["SOURCE_TREE"], workflow_sha=os.environ["GITHUB_SHA"],
+              source_tree=os.environ["SOURCE_TREE"],
+              source_tree_response=json.loads((Path(os.environ["RUNNER_TEMP"]) / "source-tree.json").read_text()), workflow_sha=os.environ["GITHUB_SHA"],
               workflow_file=Path(os.environ["RUNNER_TEMP"]) / "worker-android-trusted-release.yml",
               version_code=int(os.environ["VERSION_CODE"]), version_name=os.environ["APP_VERSION"])
           PYCODE

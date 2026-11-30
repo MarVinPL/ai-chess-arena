@@ -193,9 +193,20 @@ def collect_build_inputs(root, *, source, workflow_sha, workflow_file,
                        if p.is_file()})
     generated_gradle = existing_globs(android, ("*.gradle*", "app/*.gradle*",
                                                "gradle/wrapper/*", "gradle/*.toml",
-                                               "gradle.properties"))
+                                               "gradle.properties", "gradlew", "app/tauri.properties",
+                                               "app/*.pro", "buildSrc/*.gradle*", "buildSrc/src/**/*.kt"))
     require(any(p.name == "gradle-wrapper.properties" for p in generated_gradle),
             "missing Gradle wrapper configuration")
+    props = android / "app/tauri.properties"
+    actual = {}
+    for line in props.read_text().splitlines():
+        if line.startswith("tauri.android.version"):
+            key, value = line.split("=", 1)
+            require(key not in actual, "duplicate generated version property")
+            actual[key] = value
+    require(actual == {"tauri.android.versionCode": str(version_code),
+                       "tauri.android.versionName": version_name},
+            "generated Android version differs")
     manifest = relative(android / "app/src/main/AndroidManifest.xml")
     require(bool(dependency_files), "missing resolved dependency evidence")
     groups = {
@@ -220,7 +231,7 @@ def collect_build_inputs(root, *, source, workflow_sha, workflow_file,
     return evidence
 
 def verify_build_evidence(path, *, expected, source_sha, source_tree, workflow_sha,
-                          workflow_file, version_code, version_name):
+                          workflow_file, version_code, version_name, source_tree_response):
     """Validate untrusted evidence as data against trusted release identity."""
     path = Path(path)
     require(path.is_file() and not path.is_symlink() and 0 < path.stat().st_size <= 1048576,
@@ -238,6 +249,12 @@ def verify_build_evidence(path, *, expected, source_sha, source_tree, workflow_s
              evidence["version_code"], evidence["version_name"]) ==
             (source_sha, source_tree, workflow_sha, version_code, version_name),
             "build evidence identity differs")
+    require(source_tree_response.get("sha") == source_tree and
+            source_tree_response.get("truncated") is False and
+            isinstance(source_tree_response.get("tree"), list), "incomplete trusted source tree")
+    gitlinks = {entry["path"]: entry["sha"] for entry in source_tree_response["tree"]
+                if entry.get("mode") == "160000" and entry.get("type") == "commit"}
+    require(evidence["source"]["gitlinks"] == gitlinks, "source gitlinks differ")
     require(evidence["files"]["workflow"] == {"trusted-release.yml": file_digest(workflow_file)},
             "trusted workflow digest differs")
     return digest

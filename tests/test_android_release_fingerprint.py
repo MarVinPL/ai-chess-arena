@@ -120,7 +120,9 @@ def test_collect_prepared_inputs(tmp_path, monkeypatch):
                  "src-tauri/gen/android/app/src/main/AndroidManifest.xml",
                  "src-tauri/gen/android/gradle/wrapper/gradle-wrapper.properties"):
         write(worker / path)
-    write(root / "resolved.txt")
+    write(worker / "src-tauri/gen/android/app/tauri.properties",
+          "tauri.android.versionCode=1005\ntauri.android.versionName=0.1.4")
+    write(root / "resolved.txt", "resolution")
     workflow = write(tmp_path / "workflow.yml")
     source = evidence()["source"]
     monkeypatch.setattr(fp, "git", lambda root, *args:
@@ -156,7 +158,7 @@ def test_collect_toolchain_reads_actual_revisions(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("fault", [None, "missing", "symlink", "duplicate", "digest",
-                                   "source", "tree", "workflow", "version", "code", "workflow_file"])
+                                   "source", "tree", "workflow", "version", "code", "workflow_file", "gitlinks", "truncated"])
 def test_verify_build_evidence_boundary(tmp_path, fault):
     import json
     value = evidence()
@@ -167,7 +169,9 @@ def test_verify_build_evidence_boundary(tmp_path, fault):
     path = tmp_path / "BUILD-EVIDENCE.json"
     kwargs = dict(expected=expected, source_sha=value["source"]["sha"],
                   source_tree=value["source"]["tree"], workflow_sha=value["workflow_sha"],
-                  workflow_file=workflow, version_code=value["version_code"],
+                  workflow_file=workflow, source_tree_response={"sha": value["source"]["tree"],
+                      "truncated": False, "tree": [{"path": k, "sha": v, "mode": "160000", "type": "commit"}
+                          for k, v in value["source"]["gitlinks"].items()]}, version_code=value["version_code"],
                   version_name=value["version_name"])
     path.write_text(json.dumps(value))
     if fault == "missing":
@@ -186,6 +190,10 @@ def test_verify_build_evidence_boundary(tmp_path, fault):
         kwargs["version_name"] = "0.1.5"
     elif fault == "code":
         kwargs["version_code"] += 1
+    elif fault == "gitlinks":
+        kwargs["source_tree_response"]["tree"] = []
+    elif fault == "truncated":
+        kwargs["source_tree_response"]["truncated"] = True
     elif fault == "workflow_file":
         workflow.write_text("substituted workflow")
     if fault is None:
@@ -204,6 +212,7 @@ def test_workflow_build_evidence_isolation_and_handoff():
     sign = workflow.split("\n  sign:\n")[1].split("\n  publish:\n")[0]
     publish = workflow.split("\n  publish:\n")[1].split("\n  reconcile:\n")[0]
     assert build.index("source_snapshot(") < build.index("configure \\") < build.index("collect_build_inputs(")
+    assert build.index("tauri android build") < build.index(":app:dependencies") < build.index("collect_build_inputs(")
     assert "BUILD-EVIDENCE.json" in build and "BUILD-EVIDENCE.json" in attest
     assert "ref=$GITHUB_SHA" in build and "ref=$GITHUB_SHA" in attest
     assert attest.index("verify_build_evidence(") < attest.index(" attest --unsigned-sha256")
