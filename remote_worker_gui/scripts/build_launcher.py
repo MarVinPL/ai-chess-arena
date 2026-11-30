@@ -81,7 +81,7 @@ class Store:
             raise ValueError("invalid durable status")
         if value.get("unit") != "arena-android-build-" + value["attempt"] + ".service":
             raise ValueError("invalid unit binding")
-        if (value.get("state") not in TERMINAL | {"RESERVED", "STARTING", "RUNNING", "UNKNOWN"}
+        if (value.get("state") not in TERMINAL | {"RESERVED", "STARTING", "RUNNING", "STOPPING", "UNKNOWN"}
                 or not isinstance(value.get("sha"), str) or not SHA.fullmatch(value["sha"])
                 or (value.get("invocation") is not None
                     and (not isinstance(value["invocation"], str)
@@ -145,7 +145,7 @@ class Launcher:
             attempt = uuid.uuid4().hex
             spec = unit_spec(profile, attempt, Path(paths["worktree"]), sha)
             record = dict(attempt=attempt, unit=spec.name, sha=sha,
-                          state="RESERVED", invocation=None)
+                          state="RESERVED", invocation=None, created_at=self.clock().isoformat())
             self.store.write(record)
             try:
                 self.source_check(Path(paths["worktree"]), sha)
@@ -170,6 +170,23 @@ class Launcher:
             return record
         return self.store.transaction(action)
 
+    def cancel(self, attempt):
+        def action():
+            record = self.store.read()
+            if not record or record["attempt"] != attempt or record["state"] in TERMINAL:
+                raise ValueError("wrong or terminal attempt")
+            if not record.get("invocation"):
+                raise RuntimeError("unconfirmed invocation")
+            record.update(state="STOPPING", cancel_requested=True)
+            self.store.write(record)
+            try:
+                self.backend.stop(record["unit"], record["invocation"])
+            except Exception:
+                record["state"] = "UNKNOWN"
+                self.store.write(record)
+            return record
+        return self.store.transaction(action)
+
     def recover(self):
         def action():
             record = self.store.read()
@@ -181,13 +198,18 @@ class Launcher:
                          and observation["invocation"] == record["invocation"]
                          and observation["unit"] == record["unit"])
                 if exact and observation["active"] is True:
-                    record["state"] = "RUNNING"
+                    record["state"] = "STOPPING" if record.get("cancel_requested") else "RUNNING"
                 elif exact and observation["active"] is False and observation["empty"] is True:
                     result, code = observation["result"], observation["exit"]
-                    record["state"] = (
+                    state = (
                         "SUCCESS" if result == "success" and type(code) is int and code == 0
-                        else {"oom-kill":"OOM", "timeout":"TIMEOUT",
-                              "signal":"FAILED", "exit-code":"FAILED"}.get(result, "UNKNOWN"))
+                        else {"oom-kill": "OOM", "timeout": "TIMEOUT",
+                              "signal": "FAILED", "exit-code": "FAILED"}.get(result, "UNKNOWN"))
+                    if result == "signal" and record.get("cancel_requested") is True and type(code) is int and code in (9, 15):
+                        state = "CANCELLED"
+                    record.update(state=state, result=result, exit=code)
+                    if state in TERMINAL:
+                        record["finished_at"] = self.clock().isoformat()
                 else:
                     record["state"] = "UNKNOWN"
             except Exception:
