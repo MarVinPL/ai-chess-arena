@@ -1,4 +1,5 @@
 """Authenticated coordinator-side result intake; no HTTP endpoint exposed."""
+from contextlib import closing
 import hashlib
 import json
 
@@ -25,7 +26,7 @@ class AuthenticatedResultIngest:
             raise ValueError('Invalid result')
         job_id = result.get('job_id')
         self.jobs._id(job_id)
-        with self.jobs._db() as db:
+        with closing(self.jobs._db()) as db, db:
             db.execute('BEGIN IMMEDIATE')
             binding = db.execute('''SELECT worker_id,tournament_id,pairing_id,checkpoint_sha256,fen
                 FROM remote_job_binding WHERE job_id=?''', (job_id,)).fetchone()

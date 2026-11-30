@@ -3,14 +3,22 @@
 //! transport, checkpoint ACK or permission to install an update is granted here.
 #![cfg(unix)]
 
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::fs::{self, File};
+#[cfg(all(test, not(target_os = "android")))]
+use std::fs::OpenOptions;
+use std::io;
+#[cfg(all(test, not(target_os = "android")))]
+use std::io::{Read, Write};
+use std::os::unix::fs::PermissionsExt;
+#[cfg(all(test, not(target_os = "android")))]
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+#[cfg(all(test, not(target_os = "android")))]
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const LIMIT: usize = 512;
 const PENDING: &str = "pending.v1";
+#[cfg(all(test, not(target_os = "android")))]
 static SERIAL: AtomicU64 = AtomicU64::new(0);
 
 // Deliberately no Debug or Serialize: lease_token is a bearer secret.
@@ -266,17 +274,39 @@ impl StopOutbox {
 /// generation permit throughout this call, even if the async waiter is dropped.
 /// Never invoke persistence for a panic, a failed STOP signal, or an invalid
 /// STOP instruction. A failed write cannot produce a successful STOP identity.
+#[cfg(test)]
 pub(crate) fn complete_joined_stop<T>(
     engine: std::thread::JoinHandle<T>,
     signal: std::result::Result<(), String>,
     stop: std::result::Result<String, String>,
     persist: impl FnOnce(&str) -> Result<()>,
 ) -> std::result::Result<String, String> {
-    engine.join().map_err(|_| "Błąd wątku llama.cpp".to_owned())?;
+    complete_joined_stop_observed(engine, signal, stop, || {}, persist)
+}
+
+pub(crate) fn complete_joined_stop_observed<T>(
+    engine: std::thread::JoinHandle<T>,
+    signal: std::result::Result<(), String>,
+    stop: std::result::Result<String, String>,
+    observe_join: impl FnOnce(),
+    persist: impl FnOnce(&str) -> Result<()>,
+) -> std::result::Result<String, String> {
+    let joined = engine.join();
+    observe_join();
+    joined.map_err(|_| "Błąd wątku llama.cpp".to_owned())?;
     signal?;
     let request_id = stop?;
     persist(&request_id).map_err(|_| "Nie zapisano trwałego raportu STOP".to_owned())?;
     Ok(request_id)
+}
+
+// Keep the native quiescence test on the durable write path itself.
+pub(crate) fn persist_only_if_quiesced(
+    confirm: impl FnOnce() -> std::result::Result<(), String>,
+    persist: impl FnOnce() -> std::result::Result<(), String>,
+) -> std::result::Result<(), String> {
+    confirm()?;
+    persist()
 }
 
 // Private constructor: only the joined-engine path can mint this proof.
@@ -324,15 +354,41 @@ impl StopOutbox {
     // must retain its generation permit, and validate STOP identity beforehand.
     pub(crate) fn persist_after_join<T>(
         _permit: &mut crate::android_local_llama::LocalGenerationPermit,
+        control: &crate::android_llama_runtime::EngineControl,
         engine: std::thread::JoinHandle<T>,
         signal: std::result::Result<(), String>,
         stop: std::result::Result<String, String>,
+        started: std::time::Instant,
+        observations: &crate::android_model_lifecycle::OwnerObservations,
         base: &str, worker_id: &str, job_id: &str, lease_token: &str,
     ) -> std::result::Result<String, String> {
-        complete_joined_stop(engine, signal, stop, |request_id| {
-            let report = StopReport::bound(base, worker_id, job_id, request_id, lease_token)?;
-            let proof = JoinedStop(report);
-            crate::credential_journal::native_stop_insert(&proof)
+        complete_joined_stop_observed(engine, signal, stop, || observations.cancelled_and_joined(started), |request_id| {
+            Self::persist_quiesced_stop(control, base, worker_id, job_id, request_id, lease_token)
+                .map_err(|_| OutboxError::Storage)
+        })
+    }
+
+    // A late STOP may only use this entry after an actual successful join.
+    pub(crate) fn persist_after_finished(
+        _permit: &mut crate::android_local_llama::LocalGenerationPermit,
+        _joined: &crate::android_native_executor::JoinedOwner,
+        control: &crate::android_llama_runtime::EngineControl,
+        base: &str, worker_id: &str, job_id: &str, request_id: &str, lease_token: &str,
+    ) -> std::result::Result<(), String> {
+        Self::persist_quiesced_stop(control, base, worker_id, job_id, request_id, lease_token)
+    }
+
+    // Both entry points prove join before this private constructor can
+    // reach CredentialVault. A bridge error must not mint STOP evidence.
+    fn persist_quiesced_stop(
+        control: &crate::android_llama_runtime::EngineControl,
+        base: &str, worker_id: &str, job_id: &str, request_id: &str, lease_token: &str,
+    ) -> std::result::Result<(), String> {
+        persist_only_if_quiesced(|| control.confirm_quiescence(), || {
+            let report = StopReport::bound(base, worker_id, job_id, request_id, lease_token)
+                .map_err(|_| "Nieprawidłowy raport STOP")?;
+            crate::credential_journal::native_stop_insert(&JoinedStop(report))
+                .map_err(|_| "Nie zapisano trwałego raportu STOP".into())
         })
     }
 }
@@ -674,4 +730,24 @@ mod receipt_tests {
         assert!(VerifiedStopReceipt::validate(ORIGIN,WORKER,NONCE,&report(),duplicate.as_bytes()).is_err());
         assert!(VerifiedStopReceipt::validate(ORIGIN,WORKER,NONCE,&report(),&vec![b' ';4097]).is_err());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn stop_observation_follows_join_and_precedes_persistence() {
+    use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+    let done = Arc::new(AtomicBool::new(false));
+    let owner_done = done.clone();
+    let owner = std::thread::spawn(move || owner_done.store(true, Ordering::Release));
+    let observed = AtomicBool::new(false);
+    let result = complete_joined_stop_observed(owner, Ok(()), Ok("a".repeat(32)),
+        || {
+            assert!(done.load(Ordering::Acquire));
+            observed.store(true, Ordering::Release);
+        },
+        |_| {
+            assert!(observed.load(Ordering::Acquire));
+            Ok(())
+        });
+    assert!(result.is_ok());
 }

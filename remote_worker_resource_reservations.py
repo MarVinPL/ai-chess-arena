@@ -1,6 +1,6 @@
 """Coordinator-only durable exclusion for preparation and manual benchmark.
 
-No HTTP endpoint or scheduler activation. The trusted admission resolver must
+Coordinator issues holds; HTTP may only read and revalidate an existing hold. The trusted admission resolver must
 read the same SQLite transaction and return the exact current #460 decision.
 A missing resolver denies operation. A reservation is not proof of GGUF bytes,
 local quiescence, STOP/ACK, or permission to mutate a tournament checkpoint.
@@ -49,6 +49,58 @@ class WorkerResourceReservations:
         self.clock = clock
         self.resolve_admission = resolve_admission
 
+    @staticmethod
+    def _cleanup_sealed(db, reservation_id):
+        return table_exists(db, 'worker_resource_cleanup_evidence') and db.execute(
+            'SELECT 1 FROM worker_resource_cleanup_evidence WHERE reservation_id=?',
+            (reservation_id,),
+        ).fetchone() is not None
+
+    def record_verified_cleanup(self, worker_id, reservation_id, *, observe_cleanup):
+        """Coordinator-only adapter for an independent trusted observer.
+
+        The observer must independently establish joined transport, clean staging
+        and a terminal fence preventing restart for this reservation. A Worker
+        report, expiry or identity comparison alone is NOT such an observation.
+        No HTTP route or default observer is provided.
+        """
+        self.jobs._id(worker_id)
+        if not callable(observe_cleanup):
+            raise ValueError('Independent cleanup observer unavailable')
+        with closing(self.jobs._db()) as db, db:
+            db.execute('PRAGMA synchronous=FULL')
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute(
+                'SELECT reservation_id,purpose,admission_json,token_digest,created_at,expires_at '
+                'FROM worker_resource_reservations WHERE worker_id=?', (worker_id,),
+            ).fetchone()
+            if not row or row[0] != reservation_id or self._cleanup_sealed(db, reservation_id):
+                raise ValueError('Reservation absent or already sealed')
+            artifact = json.loads(row[2])
+            binding = dict(worker_id=worker_id, reservation_id=reservation_id,
+                           purpose=row[1], artifact=artifact,
+                           created_at=row[4], expires_at=row[5])
+            # The observer supplies an independently verified, unique observation
+            # identifier and exact binding; no bare boolean is accepted.
+            observed = observe_cleanup(db, json.loads(json.dumps(binding)))
+            if (not isinstance(observed, dict)
+                    or set(observed) != {'observation_id', 'binding', 'joined', 'partial_absent', 'terminal_fenced'}
+                    or observed['binding'] != binding
+                    or any(observed[key] is not True for key in ('joined', 'partial_absent', 'terminal_fenced'))
+                    or not isinstance(observed['observation_id'], str)
+                    or not re.fullmatch(r'[a-f0-9]{64}', observed['observation_id'])):
+                raise ValueError('Independent cleanup not verified')
+            try:
+                db.execute(
+                    'INSERT INTO worker_resource_cleanup_evidence '
+                    '(reservation_id,worker_id,purpose,admission_json,token_digest,created_at,expires_at,'
+                    'observation_id,verified_at,consumed_at) VALUES (?,?,?,?,?,?,?,?,?,NULL)',
+                    (reservation_id, worker_id, row[1], row[2], row[3], row[4], row[5],
+                     observed['observation_id'], self.clock()),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise ValueError('Cleanup observation already recorded') from exc
+
     def _admission(self, db, worker_id, purpose, artifact):
         expected = canonical_admission(artifact)
         if self.resolve_admission is None:
@@ -91,13 +143,50 @@ class WorkerResourceReservations:
                              'FROM worker_resource_reservations WHERE worker_id=?', (worker_id,)).fetchone()
             if not row or row[:3] != (reservation_id, purpose, WorkerTokenStore._digest(machine_token)) or not row[4] <= now < row[5]:
                 raise ValueError('Reservation absent, stale or mismatched')
+            if self._cleanup_sealed(db, row[0]):
+                raise ValueError('Reservation sealed for cleanup')
             check_assignment(db, worker_id, now, resource_owner=True)
             if row[3] != self._admission(db, worker_id, purpose, artifact):
                 raise ValueError('Reserved artifact mismatch')
             return True
 
-    def reconcile(self, worker_id, reservation_id, *, verify_cleanup):
-        """Trusted coordinator only; verifier must check bound join/cleanup evidence.
+    def transport_snapshot(self, worker_id, *, machine_token, reservation_id=None, purpose=None):
+        """Read only: deliver an existing coordinator-issued hold, not a new one."""
+        self.jobs._id(worker_id)
+        with closing(self.jobs._db()) as db, db:
+            db.execute('BEGIN')
+            now = self.clock()
+            if not WorkerTokenStore.authenticate_in_snapshot(db, worker_id, machine_token, clock=lambda: now):
+                raise PermissionError('Worker authentication failed')
+            row = db.execute('SELECT reservation_id,purpose,token_digest,admission_json,created_at,expires_at '
+                             'FROM worker_resource_reservations WHERE worker_id=?', (worker_id,)).fetchone()
+            if row is None and reservation_id is None:
+                return {'state': 'no_reservation'}
+            if (not row or row[2] != WorkerTokenStore._digest(machine_token)
+                    or not row[4] <= now < row[5]
+                    or (reservation_id is not None and (reservation_id,purpose) != row[:2])):
+                raise ValueError('Reservation absent, stale or mismatched')
+            if self._cleanup_sealed(db, row[0]):
+                raise ValueError('Reservation sealed for cleanup')
+            check_assignment(db, worker_id, now, resource_owner=True)
+            artifact = json.loads(row[3])
+            if self._admission(db, worker_id, row[1], artifact) != row[3]:
+                raise ValueError('Admission changed')
+            # The current native client only understands single, flat GGUF assets.
+            from remote_worker_model_registry import _NAME, _MAX_BYTES
+            if (artifact['scope'] != 'PURE_AI' or not _NAME.fullmatch(artifact['source_path'])
+                    or not 4 <= artifact['size_bytes'] <= _MAX_BYTES):
+                raise ValueError('Unsupported native resource artifact')
+            version = db.execute("SELECT draft_filename FROM model_versions WHERE id=?", (artifact['version_id'],)).fetchone()
+            if version is None or version[0]:
+                raise ValueError('Native companion GGUF not supported')
+            return {'state': 'resource_reserved', 'reservation_id': row[0],
+                    'purpose': row[1], 'artifact': artifact,
+                    'checked_at_unix_ms': int(now * 1000),
+                    'expires_at_unix_ms': int(row[5] * 1000)}
+
+    def reconcile(self, worker_id, reservation_id):
+        """Trusted coordinator only; consume a previously verified terminal observation.
 
         No default verifier, no worker-supplied boolean, no expiry-based release.
         Revocation/rotation may require coordinator reconciliation; never grant idle.
@@ -105,14 +194,20 @@ class WorkerResourceReservations:
         with closing(self.jobs._db()) as db, db:
             db.execute('PRAGMA synchronous=FULL')
             db.execute('BEGIN IMMEDIATE')
-            row = db.execute('SELECT reservation_id,purpose,admission_json FROM worker_resource_reservations '
+            row = db.execute('SELECT reservation_id,purpose,admission_json,token_digest,created_at,expires_at FROM worker_resource_reservations '
                              'WHERE worker_id=?', (worker_id,)).fetchone()
             if not row or row[0] != reservation_id:
                 raise ValueError('Reservation mismatch')
             state = db.execute('SELECT state,job_id,deadline FROM worker_job_safety WHERE worker_id=?', (worker_id,)).fetchone()
             if state not in (('idle_confirmed', None, None), ('unknown', None, None)):
                 raise ValueError('Worker state requires reconciliation')
-            if verify_cleanup(db, worker_id, reservation_id, row[1], json.loads(row[2])) is not True:
+            consumed = db.execute(
+                'UPDATE worker_resource_cleanup_evidence SET consumed_at=? '
+                'WHERE reservation_id=? AND worker_id=? AND purpose=? AND admission_json=? '
+                'AND token_digest=? AND created_at=? AND expires_at=? AND consumed_at IS NULL',
+                (self.clock(), reservation_id, worker_id, row[1], row[2], row[3], row[4], row[5]),
+            )
+            if consumed.rowcount != 1:
                 raise ValueError('Cleanup not verified')
             updated = db.execute("UPDATE worker_job_safety SET state='unknown',job_id=NULL,deadline=NULL,updated_at=? "
                        "WHERE worker_id=? AND state IN ('idle_confirmed','unknown') AND job_id IS NULL AND deadline IS NULL",

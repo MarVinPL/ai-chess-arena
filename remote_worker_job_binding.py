@@ -1,4 +1,5 @@
 """Durable coordinator-only binding of remote jobs to an exact chess position."""
+from contextlib import closing
 import hashlib
 import json
 import sqlite3
@@ -14,7 +15,7 @@ class BoundWorkerResults(WorkerResultJournal):
             super().__init__(path)
         else:
             super().__init__(path, clock=clock)
-        with self._db() as db:
+        with closing(self._db()) as db, db:
             db.execute('''CREATE TABLE IF NOT EXISTS remote_job_network_admissions (
                 job_id TEXT PRIMARY KEY)''')
             db.execute('''CREATE TABLE IF NOT EXISTS remote_job_binding (
@@ -46,7 +47,7 @@ class BoundWorkerResults(WorkerResultJournal):
                 raise ValueError('Invalid model SHA-256')
             if type(max_tokens) is not int or not 1 <= max_tokens <= 1024:
                 raise ValueError('Invalid inference token budget')
-        with self._db() as db:
+        with closing(self._db()) as db, db:
             db.execute('BEGIN IMMEDIATE')
             now = self.clock()
             if type(heartbeat_max_age) not in (int, float) or not 0 < heartbeat_max_age <= 300:
@@ -104,7 +105,7 @@ class BoundWorkerResults(WorkerResultJournal):
         self._id(worker_id)
         if operator_confirmed is not True or worker_reconnected is not True:
             raise ValueError('Independent operator and worker confirmation required')
-        with self._db() as db:
+        with closing(self._db()) as db, db:
             db.execute('BEGIN IMMEDIATE')
             reject_resource_reservation(db, worker_id)
             if self._journal_init_fenced(db, worker_id):
@@ -121,7 +122,7 @@ class BoundWorkerResults(WorkerResultJournal):
     def apply_bound(self, job_id, checkpoint):
         """Only apply to the exact position and pairing reserved at assignment."""
         self._id(job_id)
-        with self._db() as db:
+        with closing(self._db()) as db, db:
             row = db.execute('SELECT worker_id,tournament_id,pairing_id,checkpoint_sha256,fen FROM remote_job_binding WHERE job_id=?', (job_id,)).fetchone()
         if not row:
             raise ValueError('Missing durable job binding')

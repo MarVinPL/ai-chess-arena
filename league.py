@@ -1,6 +1,6 @@
 import hashlib,json,re,shutil,sqlite3,time,math
 from model_exclusions import is_excluded_model_identity
-from contextlib import nullcontext
+from contextlib import nullcontext, closing
 from pathlib import Path
 import model_allowlist
 import tournament_checkpoint
@@ -11,7 +11,7 @@ INITIAL_ELO=1200.0
 def connect():
  c=sqlite3.connect(DB,timeout=10); c.row_factory=sqlite3.Row; c.execute('PRAGMA foreign_keys=ON'); return c
 def init():
- with connect() as c:
+ with closing(connect()) as c, c:
   c.executescript("""
   CREATE TABLE IF NOT EXISTS league_models(id INTEGER PRIMARY KEY,name TEXT NOT NULL UNIQUE,format TEXT NOT NULL DEFAULT 'PURE_AI',active INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,notes TEXT NOT NULL DEFAULT '');
   CREATE TABLE IF NOT EXISTS model_admission_decisions(model_id INTEGER PRIMARY KEY,status TEXT NOT NULL CHECK(status IN ('admitted','revoked')),actor TEXT NOT NULL,decided_at TEXT NOT NULL,reason TEXT NOT NULL DEFAULT '',repo_id TEXT NOT NULL,revision TEXT NOT NULL,snapshot_json TEXT NOT NULL);

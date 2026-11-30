@@ -54,6 +54,7 @@ pub(crate) fn load() -> Result<Option<PendingInstall>, String> {
 
 /// Must be called before Session.commit(). Never overwrite an uncertain
 /// previous installation; both the journal and hold survive process death.
+#[cfg(target_os = "android")]
 pub(crate) fn save(p: &PendingInstall) -> Result<(), String> {
     let _credential_guard = crate::credential_change_gate()?;
     #[cfg(target_os = "android")]

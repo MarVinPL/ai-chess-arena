@@ -3,6 +3,7 @@
 Heartbeat records are observational only: they never mark workers idle or
 reconcile unknown jobs after a coordinator restart.
 """
+from contextlib import closing
 import sqlite3
 import time
 
@@ -17,7 +18,7 @@ class WorkerHeartbeatStore:
         self.path = str(db_path)
         self.clock = clock
         self.tokens = WorkerTokenStore(db_path, clock=clock)
-        with self._db() as db:
+        with closing(self._db()) as db, db:
             db.execute('''CREATE TABLE IF NOT EXISTS worker_heartbeats (
                 worker_id TEXT PRIMARY KEY, observed_at REAL NOT NULL)''')
 
@@ -25,7 +26,7 @@ class WorkerHeartbeatStore:
         return sqlite3.connect(self.path, timeout=10)
 
     def record(self, worker_id, token):
-        with self._db() as db:
+        with closing(self._db()) as db, db:
             db.execute('BEGIN IMMEDIATE')
             now = self.clock()
             if not self.tokens.authenticate_in_snapshot(db, worker_id, token, clock=lambda: now):
@@ -39,7 +40,7 @@ class WorkerHeartbeatStore:
         WorkerTokenStore._worker(worker_id)
         if not 0 < max_age <= 300:
             raise ValueError('Invalid heartbeat age')
-        with self._db() as db:
+        with closing(self._db()) as db, db:
             row = db.execute('SELECT observed_at FROM worker_heartbeats WHERE worker_id=?',
                              (worker_id,)).fetchone()
         now = self.clock()

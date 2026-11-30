@@ -21,7 +21,7 @@ class DurableWorkerJobs:
     def __init__(self, path, *, clock=time.time):
         self.path = str(path)
         self.clock = clock
-        with self._db() as db:
+        with closing(self._db()) as db, db:
             db.execute('''CREATE TABLE IF NOT EXISTS worker_job_safety (
                 worker_id TEXT PRIMARY KEY, job_id TEXT, state TEXT NOT NULL
                 CHECK(state IN ('running','idle_confirmed','unknown')),
@@ -33,10 +33,23 @@ class DurableWorkerJobs:
                 token_digest BLOB NOT NULL, admission_json TEXT NOT NULL,
                 created_at REAL NOT NULL, expires_at REAL NOT NULL)''')
 
+            db.execute('''CREATE TABLE IF NOT EXISTS worker_resource_cleanup_evidence (
+                reservation_id TEXT PRIMARY KEY, worker_id TEXT NOT NULL,
+                purpose TEXT NOT NULL, admission_json TEXT NOT NULL, token_digest BLOB NOT NULL,
+                created_at REAL NOT NULL, expires_at REAL NOT NULL,
+                observation_id TEXT NOT NULL UNIQUE, verified_at REAL NOT NULL,
+                consumed_at REAL)''')
+
             db.execute('''CREATE TABLE IF NOT EXISTS worker_update_holds (
                 worker_id TEXT PRIMARY KEY, hold_token TEXT NOT NULL,
                 created_at REAL NOT NULL, expires_at REAL NOT NULL)''')
 
+            # Model-cache maintenance reservation: blocks *new* assignments
+            # while a trusted coordinator reconciles the local runtime.
+            # This reservation is NOT permission to delete a GGUF file.
+            db.execute('''CREATE TABLE IF NOT EXISTS worker_model_maintenance_holds (
+                worker_id TEXT PRIMARY KEY, hold_token TEXT NOT NULL,
+                created_at REAL NOT NULL, expires_at REAL NOT NULL)''')
             db.execute("""CREATE TABLE IF NOT EXISTS worker_update_release_receipts (
                 worker_id TEXT NOT NULL, hold_sha256 TEXT NOT NULL,
                 released_at_unix_ms INTEGER NOT NULL,
@@ -135,15 +148,20 @@ class DurableWorkerJobs:
             raise ValueError('Worker pause for update pending; assignment blocked')
 
     @staticmethod
-    def _reject_update_hold(db, worker_id, *, resource_owner=False):
-        from remote_worker_assignment import reject_resource_reservation
-        if not resource_owner:
-            reject_resource_reservation(db, worker_id)
-        from remote_worker_assignment import table_exists
-        if table_exists(db, 'worker_model_maintenance_holds') and db.execute(
-            'SELECT 1 FROM worker_model_maintenance_holds WHERE worker_id=?', (worker_id,),
+    def _reject_model_maintenance_hold(db, worker_id):
+        # Expiry alone NEVER releases a model-maintenance reservation.
+        if db.execute(
+            'SELECT 1 FROM worker_model_maintenance_holds WHERE worker_id=?',
+            (worker_id,),
         ).fetchone():
             raise ValueError('Worker model maintenance requires reconciliation')
+
+    @staticmethod
+    def _reject_update_hold(db, worker_id, *, resource_owner=False):
+        from remote_worker_assignment import reject_resource_reservation
+
+        if not resource_owner:
+            reject_resource_reservation(db, worker_id)
         if DurableWorkerJobs._journal_init_fenced(db, worker_id):
             raise ValueError('Worker journal initialization fenced')
         # HOLD IS DURABLE AND FAIL-CLOSED: even an expired hold continues
@@ -152,6 +170,116 @@ class DurableWorkerJobs:
         if db.execute('SELECT 1 FROM worker_update_holds WHERE worker_id=?',
                       (worker_id,)).fetchone():
             raise ValueError('Worker reserved for update; assignment blocked')
+        DurableWorkerJobs._reject_model_maintenance_hold(db, worker_id)
+
+    def reserve_model_maintenance(self, worker_id, *, ttl_seconds=300):
+        """Coordinator-only, atomically fence out new work for cache inspection.
+
+        Requires a fresh idle row and no outstanding inference, update, STOP
+        or resume state. A successful hold is only a durable EXCLUSION LOCK.
+        It cannot prove Android has closed its GGUF descriptors or authorize
+        deletion. Do not expose this method through worker-facing HTTP.
+        """
+        self._id(worker_id)
+        if type(ttl_seconds) is not int or not 30 <= ttl_seconds <= 900:
+            raise ValueError('Invalid maintenance TTL')
+        from remote_worker_assignment import check_assignment
+        token = secrets.token_hex(32)
+        with closing(self._db()) as db, db:
+            db.execute('PRAGMA synchronous=FULL')
+            db.execute('BEGIN IMMEDIATE')
+            now = self.clock()
+            check_assignment(db, worker_id, now)
+            state = db.execute(
+                'SELECT updated_at FROM worker_job_safety WHERE worker_id=?',
+                (worker_id,),
+            ).fetchone()
+            if not state or not 0 <= now - state[0] <= 30:
+                raise ValueError('Worker has no fresh terminal idle confirmation')
+            db.execute(
+                'INSERT INTO worker_model_maintenance_holds VALUES (?,?,?,?)',
+                (worker_id, token, now, now + ttl_seconds),
+            )
+        return token
+
+    def release_model_maintenance(self, worker_id, token, *, observer=None, envelope=None):
+        """Trusted coordinator reconciliation, never an HTTP boolean or idle proof.
+
+        Verifier must establish bound local join/cleanup for this exact hold.
+        Expiry and credential revocation never release a hold on their own.
+        Without an installed trusted verifier, release fails closed.
+        """
+        from remote_worker_assignment import table_exists
+        from remote_worker_cleanup_observer import TrustedCleanupObserver
+        self._id(worker_id)
+        if not isinstance(token, str) or not re.fullmatch(r'[0-9a-f]{64}', token):
+            raise ValueError('Invalid maintenance token')
+        with closing(self._db()) as db, db:
+            db.execute('PRAGMA synchronous=FULL')
+            db.execute('BEGIN IMMEDIATE')
+            hold = db.execute(
+                'SELECT hold_token,created_at,expires_at FROM worker_model_maintenance_holds WHERE worker_id=?',
+                (worker_id,),
+            ).fetchone()
+            if not hold or not secrets.compare_digest(hold[0], token):
+                raise ValueError('Maintenance hold mismatch')
+            state = db.execute(
+                'SELECT state,job_id,deadline FROM worker_job_safety WHERE worker_id=?',
+                (worker_id,),
+            ).fetchone()
+            if state not in (('idle_confirmed', None, None), ('unknown', None, None)):
+                raise ValueError('Worker state requires reconciliation')
+            # Reuse the independently authenticated terminal observation contract.
+            # Bind to this exact hold, not a worker-supplied boolean or reusable proof.
+            binding = dict(worker_id=worker_id, purpose='model_maintenance',
+                           reservation_id=hashlib.sha256(token.encode('ascii')).hexdigest(),
+                           created_at=hold[1], expires_at=hold[2])
+            if type(observer) is not TrustedCleanupObserver:
+                raise ValueError('Maintenance cleanup not verified')
+            observed = observer.verify(envelope, binding, clock=self.clock)
+            # Other outstanding states must not be silently erased by reconciliation.
+            for table in ('worker_update_holds', 'worker_update_pause_requests',
+                          'worker_update_resume', 'worker_idle_update_recovery',
+                          'worker_inference_assignments', 'worker_journal_init_fences',
+                          'worker_resource_reservations'):
+                if table_exists(db, table) and db.execute(
+                    f'SELECT 1 FROM {table} WHERE worker_id=?', (worker_id,),
+                ).fetchone():
+                    raise ValueError('Maintenance reconciliation has conflicting state')
+            if table_exists(db, 'worker_result_journal') and db.execute(
+                "SELECT 1 FROM worker_result_journal WHERE worker_id=? AND state='pending_application'",
+                (worker_id,),
+            ).fetchone():
+                raise ValueError('Maintenance reconciliation has unapplied result')
+            # Reuse the cleanup ledger; the maintenance observation is consumed
+            # in the same transaction as the hold release. No raw capability is stored.
+            try:
+                db.execute(
+                    'INSERT INTO worker_resource_cleanup_evidence '
+                    '(reservation_id,worker_id,purpose,admission_json,token_digest,created_at,expires_at,'
+                    'observation_id,verified_at,consumed_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+                    (binding['reservation_id'], worker_id, binding['purpose'], '{}',
+                     bytes.fromhex(binding['reservation_id']), hold[1], hold[2],
+                     observed['observation_id'], self.clock(), self.clock()),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise ValueError('Maintenance cleanup observation already consumed') from exc
+            changed = db.execute(
+                "UPDATE worker_job_safety SET state='unknown',updated_at=? "
+                "WHERE worker_id=? AND state IN ('idle_confirmed','unknown') AND job_id IS NULL AND deadline IS NULL",
+                (self.clock(), worker_id),
+            )
+            if changed.rowcount != 1:
+                raise ValueError('Worker state changed')
+            for table in ('worker_assignment_liveness', 'worker_heartbeats', 'worker_inference_capabilities'):
+                if table_exists(db, table):
+                    db.execute(f'DELETE FROM {table} WHERE worker_id=?', (worker_id,))
+            deleted = db.execute(
+                'DELETE FROM worker_model_maintenance_holds WHERE worker_id=? AND hold_token=?',
+                (worker_id, token),
+            )
+            if deleted.rowcount != 1:
+                raise ValueError('Maintenance hold changed')
 
     def _reject_released_update_hold(self, db, worker_id, token):
         digest = hashlib.sha256(token.encode('ascii')).hexdigest()
@@ -189,7 +317,7 @@ class DurableWorkerJobs:
             raise ValueError('Invalid client-generated update hold token')
         else:
             token = hold_token
-        with self._db() as db:
+        with closing(self._db()) as db, db:
             db.execute('BEGIN IMMEDIATE')
             self._authenticate_update_worker(db, worker_id, machine_token)
             now = self.clock()
@@ -218,7 +346,7 @@ class DurableWorkerJobs:
         self._id(worker_id)
         if not isinstance(token, str) or not re.fullmatch(r'[0-9a-f]{64}', token):
             return False
-        with self._db() as db:
+        with closing(self._db()) as db, db:
             row = db.execute('''SELECT hold_token,expires_at FROM worker_update_holds
                                 WHERE worker_id=?''', (worker_id,)).fetchone()
         return bool(row and secrets.compare_digest(row[0], token)
@@ -234,7 +362,7 @@ class DurableWorkerJobs:
         self._id(worker_id)
         if not isinstance(token, str) or not re.fullmatch(r'[0-9a-f]{64}', token):
             raise ValueError('Invalid update reservation capability')
-        with self._db() as db:
+        with closing(self._db()) as db, db:
             db.execute('BEGIN')
             self._authenticate_update_worker(db, worker_id, machine_token)
             row = db.execute(
@@ -257,7 +385,7 @@ class DurableWorkerJobs:
         if not isinstance(token, str) or not re.fullmatch(r'[0-9a-f]{64}', token):
             raise ValueError('Invalid update reservation')
         hold_sha256 = hashlib.sha256(token.encode('ascii')).hexdigest()
-        with self._db() as db:
+        with closing(self._db()) as db, db:
             db.execute('PRAGMA synchronous=FULL')
             db.execute('BEGIN IMMEDIATE')
             self._authenticate_update_worker(db, worker_id, machine_token)
@@ -323,7 +451,7 @@ class DurableWorkerJobs:
         self._id(job_id)
         if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= 86400:
             raise ValueError('Invalid timeout')
-        with self._db() as db:
+        with closing(self._db()) as db, db:
             db.execute('BEGIN IMMEDIATE')
             now = self.clock()
             check_assignment(db, worker_id, now, offline=True)
@@ -336,7 +464,7 @@ class DurableWorkerJobs:
         """Only after coordinator validates and commits terminal result."""
         self._id(worker_id)
         self._id(job_id)
-        with self._db() as db:
+        with closing(self._db()) as db, db:
             db.execute('BEGIN IMMEDIATE')
             self._reject_update_hold(db, worker_id)
             self._reject_pending_pause(db, worker_id)
@@ -359,7 +487,7 @@ class DurableWorkerJobs:
 
     def state(self, worker_id):
         self._id(worker_id)
-        with self._db() as db:
+        with closing(self._db()) as db, db:
             row = db.execute('SELECT state,deadline FROM worker_job_safety WHERE worker_id=?', (worker_id,)).fetchone()
             from remote_worker_assignment import resource_reserved
             if resource_reserved(db, worker_id):
@@ -379,7 +507,7 @@ class DurableWorkerJobs:
         self._id(worker_id)
         if type(max_idle_age_seconds) not in (int, float) or not 0 < max_idle_age_seconds <= 30:
             raise ValueError('Invalid idle evidence lifetime')
-        with self._db() as db:
+        with closing(self._db()) as db, db:
             db.execute('BEGIN')
             row = db.execute(
                 'SELECT state,deadline,updated_at FROM worker_job_safety WHERE worker_id=?',
@@ -392,6 +520,7 @@ class DurableWorkerJobs:
                 'SELECT 1 FROM worker_update_holds WHERE worker_id=?',
                 (worker_id,)
             ).fetchone()
+            maintenance = db.execute('SELECT 1 FROM worker_model_maintenance_holds WHERE worker_id=?', (worker_id,)).fetchone()
             pause = db.execute(
                 'SELECT 1 FROM worker_update_pause_requests WHERE worker_id=?',
                 (worker_id,)
@@ -403,7 +532,7 @@ class DurableWorkerJobs:
         now = self.clock()
         # An in-flight stop request is never fresh idle evidence, even if
         # another process has just committed a terminal job result.
-        if not row or fenced or hold or pause or resume:
+        if not row or fenced or hold or maintenance or pause or resume:
             return 'unknown', None
         state, deadline, updated_at = row
         if state == 'running':
@@ -496,7 +625,7 @@ class DurableWorkerJobs:
             reject_resource_reservation(db, worker_id)
             for table in ('worker_update_holds', 'worker_update_pause_requests',
                           'worker_update_resume', 'worker_inference_assignments',
-                          'worker_idle_update_recovery'):
+                          'worker_idle_update_recovery', 'worker_model_maintenance_holds'):
                 if db.execute(f'SELECT 1 FROM {table} WHERE worker_id=?', (worker_id,)).fetchone():
                     raise ValueError('Unresolved worker state')
             if db.execute(
@@ -512,7 +641,7 @@ class DurableWorkerJobs:
             )
             for table in ('worker_update_holds', 'worker_update_pause_requests',
                           'worker_update_resume', 'worker_idle_update_recovery',
-                          'worker_inference_assignments', 'worker_inference_capabilities'):
+                          'worker_inference_assignments', 'worker_inference_capabilities', 'worker_model_maintenance_holds'):
                 self._guard_journal_init_writes(db, table)
             now = self.clock()
             if not WorkerTokenStore.authenticate_in_snapshot(db, worker_id, token, clock=lambda: now):
@@ -630,7 +759,7 @@ class DurableWorkerJobs:
             # Missing schema is uncertainty, not evidence of an empty registry.
             tables = ('worker_update_holds', 'worker_update_pause_requests',
                       'worker_update_resume', 'worker_inference_assignments',
-                      'worker_idle_update_recovery', 'worker_journal_init_fences')
+                      'worker_idle_update_recovery', 'worker_journal_init_fences', 'worker_model_maintenance_holds')
             flags = {}
             for table in tables:
                 exists = db.execute(
@@ -671,7 +800,7 @@ class DurableWorkerJobs:
         Call before accepting new worker traffic. A fresh coordinator must
         explicitly reconcile jobs before any worker can be declared idle.
         """
-        with self._db() as db:
+        with closing(self._db()) as db, db:
             db.execute('BEGIN IMMEDIATE')
             db.execute("""UPDATE worker_job_safety SET state='unknown',
                 job_id=NULL, deadline=NULL, updated_at=?""", (self.clock(),))
@@ -679,7 +808,7 @@ class DurableWorkerJobs:
     def invalidate(self, worker_id):
         """Coordinator restart/revocation/uncertain state: never infer idle."""
         self._id(worker_id)
-        with self._db() as db:
+        with closing(self._db()) as db, db:
             db.execute('''INSERT INTO worker_job_safety VALUES (?,NULL,'unknown',NULL,?)
                 ON CONFLICT(worker_id) DO UPDATE SET job_id=NULL,state='unknown',
                 deadline=NULL,updated_at=excluded.updated_at''', (worker_id, self.clock()))

@@ -4,6 +4,7 @@ Tokens are only returned once at issuance. Never expose this module directly as
 an unauthenticated HTTP endpoint. SQLite file access must be restricted to VPS.
 """
 from __future__ import annotations
+from contextlib import closing
 
 import hashlib
 import hmac
@@ -24,7 +25,7 @@ class WorkerTokenStore:
     def __init__(self, path: str | Path, *, clock=time.time):
         self.path = str(path)
         self.clock = clock
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             db.execute('''CREATE TABLE IF NOT EXISTS worker_tokens (
                 worker_id TEXT PRIMARY KEY, token_digest BLOB NOT NULL,
                 expires_at INTEGER NOT NULL, revoked_at INTEGER)''')
@@ -53,7 +54,7 @@ class WorkerTokenStore:
             raise WorkerTokenError('Invalid token TTL')
         token = secrets.token_urlsafe(32)
         digest = self._digest(token)
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             db.execute('''INSERT INTO worker_tokens VALUES (?, ?, ?, NULL)
                 ON CONFLICT(worker_id) DO UPDATE SET
                 token_digest=excluded.token_digest,
@@ -62,7 +63,7 @@ class WorkerTokenStore:
         return token
 
     def authenticate(self, worker_id: str, token: str) -> bool:
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             return self.authenticate_in_snapshot(db, worker_id, token, clock=self.clock)
 
     @staticmethod
@@ -80,6 +81,6 @@ class WorkerTokenStore:
     def revoke(self, worker_id: str) -> None:
         """Admin-only operation: immediately invalidates existing token."""
         self._worker(worker_id)
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             db.execute('UPDATE worker_tokens SET revoked_at=? WHERE worker_id=?',
                        (int(self.clock()), worker_id))

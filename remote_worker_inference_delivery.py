@@ -4,6 +4,7 @@ Arena retains sole ownership of chess positions, legal-move validation and
 checkpoints. This module gives an authenticated worker a read-only copy of a
 specifically assigned inference request; it never runs an LLM or moves pieces.
 """
+from contextlib import closing
 import json
 import secrets
 import sqlite3
@@ -25,7 +26,7 @@ class WorkerInferenceDelivery:
         self.jobs = DurableWorkerJobs(path, clock=clock)
         self.path = str(path)
         self.clock = clock
-        with self.jobs._db() as db:
+        with closing(self.jobs._db()) as db, db:
             db.execute("""CREATE TABLE IF NOT EXISTS worker_inference_assignments (
                 worker_id TEXT PRIMARY KEY,
                 job_id TEXT NOT NULL UNIQUE,
@@ -63,7 +64,7 @@ class WorkerInferenceDelivery:
             raise ValueError("Invalid model digest")
         if type(protocol_version) is not int or protocol_version not in (2, 3, 4):
             raise ValueError("Unsupported Worker protocol")
-        with self.jobs._db() as db:
+        with closing(self.jobs._db()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             now = self.clock()
             if not table_exists(db, 'worker_tokens') or not WorkerTokenStore.authenticate_in_snapshot(
@@ -139,7 +140,7 @@ class WorkerInferenceDelivery:
         ):
             raise ValueError("Invalid requested model")
         now = self.clock()
-        with self.jobs._db() as db:
+        with closing(self.jobs._db()) as db, db:
             db.execute("BEGIN")
             candidates = db.execute(
                 """SELECT worker_id FROM worker_inference_capabilities
@@ -173,7 +174,7 @@ class WorkerInferenceDelivery:
         if len(encoded.encode("utf-8")) > MAX_JOB_BYTES:
             raise ValueError("Inference job is too large")
         timeout = validated["timeout_seconds"]
-        with self.jobs._db() as db:
+        with closing(self.jobs._db()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             now = self.clock()
             check_assignment(db, worker_id, now, phone_job=validated)
@@ -195,27 +196,32 @@ class WorkerInferenceDelivery:
     def poll_assigned_job(self, worker_id):
         """Read-only. Never starts, retries, extends or revives an expired job."""
         self.jobs._id(worker_id)
-        now = self.clock()
-        with self.jobs._db() as db:
+        with closing(self.jobs._db()) as db, db:
             db.execute("BEGIN")
-            row = db.execute(
-                "SELECT job_id,job_json FROM worker_inference_assignments WHERE worker_id=?",
-                (worker_id,),
-            ).fetchone()
-            lease = db.execute(
-                "SELECT job_id,state,deadline FROM worker_job_safety WHERE worker_id=?",
-                (worker_id,),
-            ).fetchone()
-            completed = db.execute(
-                "SELECT 1 FROM worker_inference_results WHERE worker_id=? AND job_id=?",
-                (worker_id, row[0] if row else ""),
-            ).fetchone()
-            barriers = resource_reserved(db, worker_id) or any(db.execute(
-                f"SELECT 1 FROM {table} WHERE worker_id=?", (worker_id,),
-            ).fetchone() for table in (
-                "worker_update_holds", "worker_update_pause_requests",
-                "worker_update_resume", "worker_journal_init_fences"
-            ))
+            return self.poll_assigned_job_in_snapshot(db, worker_id, self.clock())
+
+    @staticmethod
+    def poll_assigned_job_in_snapshot(db, worker_id, now):
+        if not db.in_transaction:
+            raise ValueError("Assignment read requires an active SQLite snapshot")
+        row = db.execute(
+            "SELECT job_id,job_json FROM worker_inference_assignments WHERE worker_id=?",
+            (worker_id,),
+        ).fetchone()
+        lease = db.execute(
+            "SELECT job_id,state,deadline FROM worker_job_safety WHERE worker_id=?",
+            (worker_id,),
+        ).fetchone()
+        completed = db.execute(
+            "SELECT 1 FROM worker_inference_results WHERE worker_id=? AND job_id=?",
+            (worker_id, row[0] if row else ""),
+        ).fetchone()
+        barriers = resource_reserved(db, worker_id) or any(db.execute(
+            f"SELECT 1 FROM {table} WHERE worker_id=?", (worker_id,),
+        ).fetchone() for table in (
+            "worker_update_holds", "worker_update_pause_requests",
+            "worker_update_resume", "worker_model_maintenance_holds", "worker_journal_init_fences"
+        ))
         if barriers:
             return {"state": "blocked"}
         if row is None:
@@ -242,12 +248,12 @@ class WorkerInferenceDelivery:
         """Trusted coordinator consumer. Read result without applying chess."""
         self.jobs._id(worker_id)
         self.jobs._id(job_id)
-        with self.jobs._db() as db:
+        with closing(self.jobs._db()) as db, db:
             db.execute("BEGIN")
             blocked = resource_reserved(db, worker_id) or any(db.execute(
                 f"SELECT 1 FROM {table} WHERE worker_id=?", (worker_id,),
             ).fetchone() for table in (
-                "worker_update_holds", "worker_update_pause_requests", "worker_update_resume",
+                "worker_update_holds", "worker_update_pause_requests", "worker_update_resume", "worker_model_maintenance_holds", "worker_journal_init_fences",
             ))
             row = db.execute(
                 "SELECT job_json FROM worker_inference_assignments WHERE worker_id=? AND job_id=?",
@@ -297,7 +303,7 @@ class WorkerInferenceDelivery:
         ):
             raise ValueError("Invalid next Arena checkpoint")
         now = self.clock()
-        with self.jobs._db() as db:
+        with closing(self.jobs._db()) as db, db:
             db.execute("PRAGMA synchronous=FULL")
             db.execute("BEGIN IMMEDIATE")
             self.jobs._reject_update_hold(db, worker_id)
@@ -411,7 +417,7 @@ class WorkerInferenceDelivery:
         if not isinstance(result, dict):
             raise ValueError("Invalid inference result")
         now = self.clock()
-        with self.jobs._db() as db:
+        with closing(self.jobs._db()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             self.jobs._reject_update_hold(db, worker_id)
             self.jobs._reject_pending_pause(db, worker_id)
