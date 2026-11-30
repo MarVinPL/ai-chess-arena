@@ -71,6 +71,7 @@ class Snapshot:
     backup_safe_until: datetime | None
     cpu_count: int = 0
     load_one: float = float('inf')
+    cpu_psi: float = float('inf')
 
 
 def evaluate(profile: Profile, snapshot: Snapshot, now: datetime) -> tuple[str, ...]:
@@ -84,7 +85,7 @@ def evaluate(profile: Profile, snapshot: Snapshot, now: datetime) -> tuple[str, 
     ):
         if type(value) is not int or value < minimum:
             failures.append(name)
-    for value, name in ((snapshot.memory_psi, "memory_psi"), (snapshot.io_psi, "io_psi")):
+    for value, name in ((snapshot.memory_psi, "memory_psi"), (snapshot.io_psi, "io_psi"), (snapshot.cpu_psi, "cpu_psi")):
         if type(value) not in (int, float) or not isfinite(value) or not 0 <= value <= profile.psi_max:
             failures.append(name)
     if type(snapshot.cpu_count) is not int or snapshot.cpu_count < profile.cpu_min:
@@ -190,7 +191,8 @@ def collect(profile: Profile, paths: dict[str, str], backup_safe_until: datetime
     return Snapshot(mem["MemAvailable"], mem["SwapFree"], root & parent & target,
                     unified, _psi(proc / "pressure/memory"), _psi(proc / "pressure/io"),
                     tuple(filesystems), backup_safe_until, len(os.sched_getaffinity(0)),
-                    float((proc / "loadavg").read_text().split()[0]))
+                    float((proc / "loadavg").read_text().split()[0]),
+                    _psi(proc / "pressure/cpu"))
 
 
 def main() -> int:
