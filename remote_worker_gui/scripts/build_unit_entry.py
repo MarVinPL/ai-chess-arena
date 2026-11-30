@@ -1,21 +1,30 @@
-"""Fail-closed unit-side admission and watchdog primitives.
-
-No build command is enabled until the trusted configuration handoff is tested.
-"""
+"""Transient service entry, admission gate and Android build watchdog."""
+import argparse
+from datetime import datetime, timezone
 import math
+import os
+import signal
+import subprocess
+import time
 from pathlib import Path
+from build_handoff import ATTEMPT, CREDENTIAL, Handoff
+from build_launcher import verify_source
 from build_systemd import verify_limits
-from build_preflight import STOP_GRACE_SECONDS, filesystem_failures
+from build_preflight import MIB, STOP_GRACE_SECONDS, collect, evaluate, filesystem_failures
+
+POLL_SECONDS = 2
+CGROUP = Path("/sys/fs/cgroup")
 
 
 def gate(profile, attempt, membership, root=Path("/sys/fs/cgroup")):
-    from build_launcher import ATTEMPT
     if not ATTEMPT.fullmatch(attempt):
         raise ValueError("invalid attempt")
     expected = "/system.slice/arena-android-build-" + attempt + ".service"
     if membership.strip() != "0::" + expected:
         raise ValueError("wrong cgroup")
-    verify_limits(profile, root / expected.lstrip("/"))
+    directory = root / expected.lstrip("/")
+    verify_limits(profile, directory)
+    return directory
 
 
 class Watchdog:
@@ -47,5 +56,152 @@ class Watchdog:
         return "pressure" if self.streak >= 2 else None
 
 
+def build_plan(config, attempt):
+    paths = config.paths
+    home = Path(paths["android_home"]) / ("home-" + attempt)
+    gradle = Path(paths["gradle"]) / ("gradle-" + attempt)
+    tmp = Path(paths["tmp"]) / ("tmp-" + attempt)
+    for directory in (home, gradle, tmp):
+        directory.mkdir(mode=0o700)
+    profile = config.profile
+    jvm = f"-Xmx{profile.jvm_heap // MIB}m -XX:MaxMetaspaceSize={profile.jvm_metaspace // MIB}m"
+    (gradle / "gradle.properties").write_text(
+        "org.gradle.daemon=false\norg.gradle.parallel=false\n"
+        "org.gradle.configuration-cache=false\n"
+        f"org.gradle.workers.max={profile.workers}\norg.gradle.jvmargs={jvm}\n"
+    )
+    sdk = Path(paths["sdk"])
+    ndk = sdk / "ndk/27.2.12479018"
+    if not (ndk / "build/cmake/android.toolchain.cmake").is_file():
+        raise ValueError("pinned Android NDK unavailable")
+    if not (Path(config.java_home) / "bin/javac").is_file():
+        raise ValueError("JDK unavailable")
+    env = {
+        "PATH": f'{config.java_home}/bin:{paths["cargo"]}/bin:/usr/local/bin:/usr/bin:/bin',
+        "LANG": "C.UTF-8", "CI": "true", "HOME": str(home),
+        "TMPDIR": str(tmp), "TMP": str(tmp), "TEMP": str(tmp), "RUNNER_TEMP": str(tmp),
+        "ANDROID_USER_HOME": str(home / ".android"),
+        "ANDROID_HOME": str(sdk), "ANDROID_SDK_ROOT": str(sdk), "NDK_HOME": str(ndk),
+        "JAVA_HOME": config.java_home, "GRADLE_USER_HOME": str(gradle),
+        "CARGO_HOME": paths["cargo"], "RUSTUP_HOME": paths["rustup"],
+        "npm_config_cache": paths["npm"], "CARGO_TARGET_DIR": paths["target"],
+        "CARGO_BUILD_JOBS": str(profile.workers),
+        "CMAKE_BUILD_PARALLEL_LEVEL": str(profile.workers),
+        "JAVA_TOOL_OPTIONS": jvm + f" -Djava.io.tmpdir={tmp} -Duser.home={home}",
+    }
+    tauri = "./node_modules/.bin/tauri"
+    return env, (
+        ("npm", "ci", "--no-audit", "--no-fund"),
+        (tauri, "android", "init", "--ci", "--skip-targets-install"),
+        ("/usr/bin/python3", "android/inject_package_installer.py"),
+        ("/usr/bin/python3", "android/force_extracted_native_libs.py"),
+        ("/usr/bin/bash", "android/build_embedded_llama.sh"),
+        (tauri, "android", "build", "--apk", "--target", "aarch64", "--ci", "--debug"),
+    )
+
+
+def oom_events(directory):
+    lines = [line.split() for line in (directory / "memory.events").read_text().splitlines()]
+    counts = [fields[1:] for fields in lines if fields[:1] == ["oom"]]
+    if len(counts) != 1 or len(counts[0]) != 1 or not counts[0][0].isdigit():
+        raise ValueError("missing cgroup OOM counter")
+    return int(counts[0][0])
+
+
+def monitor(commands, *, root, env, check, output=None, spawn=subprocess.Popen, sleep=time.sleep):
+    """A nonzero supervisor exit makes systemd stop the whole service cgroup."""
+    exit_codes = {"pressure": 71, "disk": 72, "timeout": 73,
+                  "oom": 74, "snapshot_unavailable": 75}
+    for argv in commands:
+        if reason := check():
+            return exit_codes[reason]
+        child = spawn(argv, cwd=root, env=env, stdin=subprocess.DEVNULL,
+                      stdout=output, stderr=subprocess.STDOUT)
+        while True:
+            if reason := check():
+                return exit_codes[reason]
+            result = child.poll()
+            if result is not None:
+                if result:
+                    return 1
+                break
+            sleep(POLL_SECONDS)
+    return 0
+
+
+def run(config, attempt, sha, directory, start):
+    worktree = Path(config.paths["worktree"])
+    verify_source(worktree, sha)
+    snapshot = collect(config.profile, config.paths, config.backup, disk_budgets=config.budgets)
+    reasons = evaluate(config.profile, snapshot, datetime.now(timezone.utc))
+    if reasons:
+        print("Build admission denied:", ", ".join(reasons), flush=True)
+        return 70
+    watchdog = Watchdog(config.profile, start)
+
+    next_sample = start
+
+    def check():
+        nonlocal next_sample
+        now = time.monotonic()
+        if now < next_sample:
+            return None
+        next_sample = now + POLL_SECONDS
+        try:
+            oom = oom_events(directory)
+            if oom:
+                return "oom"
+            data = collect(config.profile, config.paths, config.backup, disk_budgets=config.budgets)
+            return watchdog.check(
+                now=now, filesystems=data.filesystems,
+                memory_psi=max(data.memory_psi, data.memory_psi_full),
+                io_psi=max(data.io_psi, data.io_psi_full), available_ram=data.available_ram,
+                free_swap=data.free_swap, oom_delta=oom,
+            )
+        except (OSError, ValueError, KeyError, IndexError):
+            return "snapshot_unavailable"
+
+    env, commands = build_plan(config, attempt)
+    try:
+        log = Path(config.paths["logs"]) / (attempt + ".log")
+        with log.open("xb", buffering=0) as output:
+            status = monitor(commands, root=worktree / "remote_worker_gui", env=env,
+                             check=check, output=output)
+    except OSError:
+        return 1
+    if status == 0:
+        # A retained successful unit must contain no toolchain processes.
+        # Any leftovers make the supervisor fail so KillMode tears them down.
+        members = set((directory / "cgroup.procs").read_text().split())
+        if members != {str(os.getpid())}:
+            return 1
+    return status
+
+
+def cancelled(signum, frame):
+    raise SystemExit(76)
+
+
+def main():
+    signal.signal(signal.SIGUSR1, cancelled)
+    start = time.monotonic()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--attempt", required=True)
+    parser.add_argument("--sha", required=True)
+    parser.add_argument("--digest", required=True)
+    args = parser.parse_args()
+    try:
+        credentials = Path(os.environ["CREDENTIALS_DIRECTORY"])
+        with (credentials / CREDENTIAL).open("rb") as stream:
+            config = Handoff.decode(stream.read(16385), args.attempt, args.sha, args.digest)
+        if os.geteuid() == 0 or Path.cwd() != Path(config.paths["worktree"]):
+            raise ValueError("unexpected build identity or working directory")
+        directory = gate(config.profile, args.attempt, Path("/proc/self/cgroup").read_text(), CGROUP)
+        return run(config, args.attempt, args.sha, directory, start)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, subprocess.SubprocessError) as exc:
+        print("Build entry failed:", type(exc).__name__, flush=True)
+        return 70
+
+
 if __name__ == "__main__":
-    raise SystemExit("Build entry disabled: trusted handoff not yet validated")
+    raise SystemExit(main())

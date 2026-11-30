@@ -1,25 +1,25 @@
-"""Local Android build coordination. No live privileged backend is enabled.
-
-A backend must gate execution on effective cgroup verification; the next stage
-supplies that gate and watchdog. This module never invokes systemd itself.
-"""
+"""Durable local coordination for Android builds."""
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from hashlib import sha256
 from pathlib import Path
 import fcntl
 import json
 import os
+import pwd
 import re
 import tempfile
 import subprocess
 import uuid
 
+from build_handoff import ATTEMPT, SHA, CREDENTIAL
 from build_preflight import STOP_GRACE_SECONDS, Profile, collect, evaluate
 
+HANDOFF_DIGEST = re.compile(r"[0-9a-f]{64}")
+WATCHDOG_EXITS = {70: "admission", 71: "pressure", 72: "disk", 73: "timeout",
+                  74: "oom", 75: "snapshot_unavailable"}
 TERMINAL = frozenset({"SUCCESS", "FAILED", "CANCELLED", "OOM", "TIMEOUT",
                       "PREFLIGHT_DENIED"})
-ATTEMPT = re.compile(r"[0-9a-f]{32}")
-SHA = re.compile(r"[0-9a-f]{40}")
 
 
 @dataclass(frozen=True)
@@ -29,14 +29,14 @@ class UnitSpec:
     argv: tuple
 
 
-def unit_spec(profile: Profile, attempt: str, worktree: Path, sha: str):
+def unit_spec(profile: Profile, attempt: str, worktree: Path, sha: str, *,
+              handoff=None, credential=None):
     if not ATTEMPT.fullmatch(attempt) or not SHA.fullmatch(sha):
         raise ValueError("invalid attempt or SHA")
     if not worktree.is_absolute() or worktree.resolve(strict=True) != worktree:
         raise ValueError("noncanonical worktree")
-    # Reserved entry point; no live backend until the effective-limit gate exists.
     entry = worktree / "remote_worker_gui/scripts/build_unit_entry.py"
-    return UnitSpec("arena-android-build-" + attempt + ".service", tuple({
+    properties = {
         "Type": "exec", "Slice": "system.slice", "User": "debian",
         "Group": "debian", "WorkingDirectory": str(worktree),
         "NoNewPrivileges": "yes", "Delegate": "no",
@@ -47,7 +47,20 @@ def unit_spec(profile: Profile, attempt: str, worktree: Path, sha: str):
         "TasksMax": str(profile.tasks_max), "RuntimeMaxSec": str(profile.runtime_seconds),
         "TimeoutStopSec": str(STOP_GRACE_SECONDS), "KillMode": "control-group", "OOMPolicy": "stop",
         "Restart": "no", "Nice": "10",
-    }.items()), ("/usr/bin/python3", str(entry), "--attempt", attempt, "--sha", sha))
+    }
+    argv = ("/usr/bin/python3", "-E", "-s", "-B", str(entry), "--attempt", attempt, "--sha", sha)
+    if handoff is not None:
+        digest = sha256(handoff.encode(attempt, sha)).hexdigest()
+        properties.update({
+            "Description": "Arena Android build " + digest,
+            "LoadCredential": f"{CREDENTIAL}:{credential}",
+            "RemainAfterExit": "yes", "CollectMode": "inactive",
+            "ProtectSystem": "strict",
+            "ReadWritePaths": " ".join(sorted(set(handoff.paths.values()))),
+            "StandardInput": "null", "StandardOutput": "journal", "StandardError": "journal",
+        })
+        argv += ("--digest", digest)
+    return UnitSpec("arena-android-build-" + attempt + ".service", tuple(properties.items()), argv)
 
 
 class Store:
@@ -87,28 +100,35 @@ class Store:
                     and (not isinstance(value["invocation"], str)
                          or not ATTEMPT.fullmatch(value["invocation"])))):
             raise ValueError("invalid state binding")
+        handoff = value.get("handoff")
+        if handoff is not None and (not isinstance(handoff, str) or not HANDOFF_DIGEST.fullmatch(handoff)):
+            raise ValueError("invalid handoff binding")
+        if "completion_pending" in value and (
+                value["completion_pending"] is not True or not handoff or not value["invocation"]):
+            raise ValueError("invalid completion evidence")
         return value
 
+    def credential_path(self, attempt):
+        if not ATTEMPT.fullmatch(attempt):
+            raise ValueError("invalid attempt")
+        return self.directory / ("config-" + attempt + ".json")
+
+    def write_handoff(self, attempt, data):
+        self._replace(self.credential_path(attempt), data)
+
     def write(self, record):
-        fd, name = tempfile.mkstemp(prefix=".state-", dir=self.directory)
+        data = json.dumps(record, sort_keys=True).encode()
+        self._replace(self.directory / ("attempt-" + record["attempt"] + ".json"), data)
+        self._replace(self.path, data)
+
+    def _replace(self, destination, data):
+        fd, name = tempfile.mkstemp(prefix=".write-", dir=self.directory)
         try:
-            with os.fdopen(fd, "w") as stream:
-                json.dump(record, stream, sort_keys=True)
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(data)
                 stream.flush()
                 os.fsync(stream.fileno())
-            # Keep per-attempt status history outside the replaceable active slot.
-            history = self.directory / ("attempt-" + record["attempt"] + ".json")
-            hfd, hname = tempfile.mkstemp(prefix=".attempt-", dir=self.directory)
-            try:
-                with os.fdopen(hfd, "w") as stream:
-                    json.dump(record, stream, sort_keys=True)
-                    stream.flush()
-                    os.fsync(stream.fileno())
-                os.replace(hname, history)
-            finally:
-                if os.path.exists(hname):
-                    os.unlink(hname)
-            os.replace(name, self.path)
+            os.replace(name, destination)
             dfd = os.open(self.directory, os.O_DIRECTORY)
             try:
                 os.fsync(dfd)
@@ -120,10 +140,20 @@ class Store:
 
 
 def verify_source(worktree: Path, sha: str):
+    identity = {}
+    if os.geteuid() == 0:
+        account = pwd.getpwnam("debian")
+        identity = dict(user=account.pw_uid, group=account.pw_gid, extra_groups=())
+
     def git(*args):
-        return subprocess.run(["git", "-C", str(worktree), *args],
+        return subprocess.run(["/usr/bin/git", "-c", "core.fsmonitor=false",
+                               "-C", str(worktree), *args],
                               check=True, capture_output=True, text=True,
-                              timeout=10).stdout.strip()
+                              timeout=10, env={"PATH": "/usr/bin:/bin",
+                                               "GIT_CONFIG_NOSYSTEM": "1",
+                                               "GIT_CONFIG_GLOBAL": "/dev/null",
+                                               "GIT_OPTIONAL_LOCKS": "0"},
+                              **identity).stdout.strip()
     if (git("rev-parse", "--show-toplevel") != str(worktree)
             or git("rev-parse", "HEAD") != sha
             or git("status", "--porcelain", "--untracked-files=normal")):
@@ -131,19 +161,27 @@ def verify_source(worktree: Path, sha: str):
 
 
 class Launcher:
-    """Backend contract is injectable; production launch remains disabled."""
+    """Serialize build admission, cancellation and recovery across client sessions."""
     def __init__(self, store, backend, collector=collect, clock=None, source_check=None):
         self.store, self.backend, self.collector = store, backend, collector
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.source_check = source_check or verify_source
 
-    def reserve(self, profile, paths, backup, sha, *, disk_budgets=None):
+    def reserve(self, profile, paths, backup, sha, *, disk_budgets=None, handoff=None):
         def action():
             old = self.store.read()
             if old and old.get("state") not in TERMINAL:
                 raise RuntimeError("unresolved build attempt")
             attempt = uuid.uuid4().hex
-            spec = unit_spec(profile, attempt, Path(paths["worktree"]), sha)
+            credential = self.store.credential_path(attempt)
+            encoded = None
+            if handoff is not None:
+                if (profile, paths, disk_budgets, backup) != (
+                        handoff.profile, handoff.paths, handoff.budgets, handoff.backup):
+                    raise ValueError("preflight and build configuration differ")
+                encoded = handoff.encode(attempt, sha)
+            spec = unit_spec(profile, attempt, Path(paths["worktree"]), sha,
+                             handoff=handoff, credential=credential)
             record = dict(attempt=attempt, unit=spec.name, sha=sha,
                           state="RESERVED", invocation=None, created_at=self.clock().isoformat())
             self.store.write(record)
@@ -157,6 +195,9 @@ class Launcher:
                 record.update(state="PREFLIGHT_DENIED", reasons=list(reasons))
                 self.store.write(record)
                 return record
+            if encoded is not None:
+                self.store.write_handoff(attempt, encoded)
+                record["handoff"] = sha256(encoded).hexdigest()
             record["state"] = "STARTING"
             self.store.write(record)
             try:
@@ -176,12 +217,14 @@ class Launcher:
             record = self.store.read()
             if not record or record["attempt"] != attempt or record["state"] in TERMINAL:
                 raise ValueError("wrong or terminal attempt")
+            if record.get("completion_pending"):
+                raise RuntimeError("build already exited; use recover")
             if not record.get("invocation"):
                 raise RuntimeError("unconfirmed invocation")
             record.update(state="STOPPING", cancel_requested=True)
             self.store.write(record)
             try:
-                self.backend.stop(record["unit"], record["invocation"])
+                self.backend.cancel(record["unit"], record["invocation"])
             except Exception:
                 record["state"] = "UNKNOWN"
                 self.store.write(record)
@@ -193,28 +236,82 @@ class Launcher:
             record = self.store.read()
             if not record or record["state"] in TERMINAL:
                 return record
-            try:
-                observation = self.backend.inspect(record["unit"])
-                exact = (record["invocation"] is not None
-                         and observation["invocation"] == record["invocation"]
-                         and observation["unit"] == record["unit"])
-                if exact and observation["active"] is True:
-                    record["state"] = "STOPPING" if record.get("cancel_requested") else "RUNNING"
-                elif exact and observation["active"] is False and observation["empty"] is True:
-                    result, code = observation["result"], observation["exit"]
-                    state = (
-                        "SUCCESS" if result == "success" and type(code) is int and code == 0
-                        else {"oom-kill": "OOM", "timeout": "TIMEOUT",
-                              "signal": "FAILED", "exit-code": "FAILED"}.get(result, "UNKNOWN"))
-                    if result == "signal" and record.get("cancel_requested") is True and type(code) is int and code in (9, 15):
-                        state = "CANCELLED"
-                    record.update(state=state, result=result, exit=code)
-                    if state in TERMINAL:
-                        record["finished_at"] = self.clock().isoformat()
-                else:
+            if record["state"] == "RESERVED":
+                record.update(state="FAILED", result="interrupted_before_start", exit=None)
+            else:
+                try:
+                    self.reconcile(record)
+                except (OSError, ValueError, RuntimeError, KeyError, subprocess.SubprocessError):
                     record["state"] = "UNKNOWN"
-            except Exception:
-                record["state"] = "UNKNOWN"
+            if record["state"] in TERMINAL:
+                record["finished_at"] = self.clock().isoformat()
             self.store.write(record)
             return record
         return self.store.transaction(action)
+
+    def reconcile(self, record):
+        unit = record["unit"]
+        observed = self.backend.inspect(unit)
+        if (record.get("completion_pending") is True and observed.get("absent") is True
+                and observed.get("unit") == unit):
+            record.update(state="SUCCESS", result="success", exit=0)
+            return
+
+        invocation = observed.get("invocation")
+        handoff = record.get("handoff")
+        if (observed.get("unit") != unit or not isinstance(invocation, str)
+                or not ATTEMPT.fullmatch(invocation)
+                or (handoff and observed.get("binding") != "Arena Android build " + handoff)
+                or (record.get("invocation") is None and not handoff)
+                or record.get("invocation") not in (None, invocation)):
+            record["state"] = "UNKNOWN"
+            return
+        record["invocation"] = invocation
+        if observed["active"] is True:
+            if record.get("cancel_requested") is True:
+                record["state"] = "STOPPING"
+                self.store.write(record)
+                self.backend.cancel(unit, invocation)
+            else:
+                record["state"] = "RUNNING"
+            return
+        result, code = observed["result"], observed["exit"]
+        clean_exit = result == "success" and type(code) is int and code == 0
+        clean_exit = clean_exit and observed.get("exit_kind", 1) == 1
+        if observed.get("retained") is True:
+            if not clean_exit:
+                record["state"] = "UNKNOWN"
+                return
+            # Persist authenticated exit evidence before stopping a successful
+            # retained unit, which may be garbage-collected as soon as it stops.
+            record.update(state="STOPPING", completion_pending=True)
+            self.store.write(record)
+            self.backend.stop(unit, invocation)
+            observed = self.backend.inspect(unit)
+            if observed.get("absent") is True and observed.get("unit") == unit:
+                record.update(state="SUCCESS", result="success", exit=0)
+                return
+            if (observed.get("invocation") != invocation or observed.get("binding") !=
+                    "Arena Android build " + handoff or observed.get("retained") is not False
+                    or observed.get("active") is not False):
+                record["state"] = "UNKNOWN"
+                return
+            result, code = observed["result"], observed["exit"]
+        if observed["empty"] is not True:
+            record["state"] = "UNKNOWN"
+            return
+        state = {
+            "oom-kill": "OOM", "timeout": "TIMEOUT", "signal": "FAILED",
+            "exit-code": "FAILED", "core-dump": "FAILED", "resources": "FAILED",
+        }.get(result, "UNKNOWN")
+        if result == "success" and (clean_exit or record.get("completion_pending") is True):
+            state = "SUCCESS"
+        if result == "signal" and record.get("cancel_requested") is True and code in (9, 10, 15):
+            state = "CANCELLED"
+        if result == "exit-code":
+            state = {70: "PREFLIGHT_DENIED", 73: "TIMEOUT", 74: "OOM"}.get(code, "FAILED")
+            if code == 76 and record.get("cancel_requested") is True:
+                state = "CANCELLED"
+        record.update(state=state, result=result, exit=code)
+        if result == "exit-code" and code in WATCHDOG_EXITS:
+            record["reason"] = WATCHDOG_EXITS[code]

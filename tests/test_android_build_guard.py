@@ -84,7 +84,8 @@ def test_wrong_invocation_never_stops(tmp_path):
     unit="arena-android-build-"+"a"*32+".service"
     def runner(argv,timeout):
         calls.append(argv)
-        data=dict(Id=unit,InvocationID=INV,ActiveState="active",
+        data=dict(Id=unit,InvocationID=INV,ActiveState="active",SubState="running",
+                  LoadState="loaded",Transient="yes",Description="fixture",ExecMainCode="0",
                   ControlGroup="/system.slice/"+unit,Result="success",
                   ExecMainStatus="0",User="debian",KillMode="control-group",Delegate="no")
         return SimpleNamespace(returncode=0,stdout="\n".join(k+"="+v for k,v in data.items()))

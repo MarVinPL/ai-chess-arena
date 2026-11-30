@@ -65,3 +65,44 @@ preflight exits with status 3 and does **not** install SDK/NDK. The Debian
 platform/NDK versions required by Tauri 2. No existing build caches or other
 project files have been deleted. Prefer a separate free build environment or
 approved additional disk capacity rather than risking production disk space.
+
+## Guarded local ARM64 debug build
+
+Use the administrator-owned launcher and its sibling Python modules from a
+reviewed checkout. Run the launcher as root from that trusted location. Keep
+the fixed state directory `/var/lib/arena-android-build` root-owned with mode
+`0700`. The transient build process runs as `debian` in the admitted worktree.
+
+The JSON files map every named write root to a canonical absolute directory
+and every root to a positive reservation in bytes. The required keys are
+`worktree`, `sdk`, `gradle`, `cargo`, `npm`, `rustup`, `android_home`,
+`tmp`, `logs`, and `target`. Use dedicated directories writable by
+`debian`, with an existing SDK, JDK, NDK 27.2.12479018, Node, and Rust Android
+target. The optional profile uses the same schema as the read-only preflight.
+
+```sh
+python3 android-build-guard.py start --sha "$BUILD_SHA" \
+  --write-roots "$WRITE_ROOTS_JSON" --disk-budgets-json "$DISK_BUDGETS_JSON" \
+  --java-home "$JAVA_HOME" --backup-checked-at "$CHECKED_AT" \
+  --backup-clear-until "$CLEAR_UNTIL"
+python3 android-build-guard.py recover
+python3 android-build-guard.py cancel "$ATTEMPT"
+```
+
+The launcher writes the attempt and configuration before submitting the unit.
+Systemd supplies a private credential to the service. The entry checks its
+digest, the checked-out SHA, the kernel cgroup limits, and fresh preflight
+data before running the fixed build commands. It creates private home, Gradle,
+and temporary directories for each attempt. Cargo and Gradle use one worker.
+The existing pinned llama.cpp helper still passes two jobs explicitly to
+CMake. Both jobs run under the unit's CPU quota and other cgroup limits.
+`IOWeight` governs relative I/O priority.
+
+The unit keeps running across an MCP disconnect. Use `recover` from a new
+session to recover its systemd invocation and result. A successful retained
+unit is drained before the launcher records `SUCCESS`. An absent cgroup can
+confirm teardown when the bound unit has stopped. Incomplete evidence leaves
+`UNKNOWN` and blocks a new attempt. The per-attempt status lives in
+`attempt-<id>.json` in the state directory and command output in
+`<logs>/<id>.log`. Retain both for diagnosis. The systemd configuration and
+resource floors still need live acceptance before a cold or warm APK build.

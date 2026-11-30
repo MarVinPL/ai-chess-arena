@@ -15,6 +15,8 @@ class Fake:
     def start(self, spec):
         self.starts.append(spec)
         return INV
+    def cancel(self, unit, invocation):
+        self.stop(unit, invocation)
     def inspect(self, unit):
         return self.observation
 
