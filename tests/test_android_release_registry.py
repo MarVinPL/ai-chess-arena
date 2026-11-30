@@ -29,8 +29,17 @@ class FakeGitHub:
         self.lock = Lock()
         self.create_barrier = None
         self.lose_receipt_response = False
+        self.ci_fault = None
 
     def __call__(self, route, *, body=None, pages=False):
+        if route.startswith("actions/workflows/"):
+            from urllib.parse import parse_qs, urlsplit
+            q = parse_qs(urlsplit(route).query)
+            return {"workflow_runs": [{"head_sha": q["head_sha"][0] if self.ci_fault != "sha" else "0" * 40,
+                    "event": q["event"][0], "status": "completed", "conclusion": "failure" if self.ci_fault == "run" else "success", "id": 1}]}
+        if route.startswith("actions/runs/"):
+            return {"jobs": [{"name": job, "conclusion": "skipped" if self.ci_fault == "job" else "success"}
+                             for job in ("tests", "android / apk", "android_main / apk")]}
         if route == "rulesets/42":
             return RULESET.copy()
         if route == "git/matching-refs/tags/android-release-code/":
@@ -93,6 +102,7 @@ def test_reservation_resume_and_latest_share_one_sequence():
     assert registry.process_release(api, request(), reserve=False, expected=1004) == 1004
     with pytest.raises(registry.RegistryError, match="different inputs"):
         registry.process_release(api, request(source="c" * 40), reserve=True)
+    registry.abandon_release(api, request(), 1004, "operator-cancelled")
     latest = request(source=WORKFLOW, channel="Latest")
     assert registry.process_release(api, latest, reserve=True) == 1005
     with pytest.raises(registry.RegistryError, match="highest reservation"):
@@ -125,7 +135,8 @@ def test_publication_claim_survives_deleted_or_missing_release(claimed_release):
         registry.process_release(api, operation, reserve=True)
     with pytest.raises(registry.RegistryError, match="publication already claimed"):
         registry.process_release(api, operation, reserve=False, expected=code)
-    assert registry.process_release(api, request("7"), reserve=True) == code + 1
+    with pytest.raises(registry.RegistryError, match="unreconciled publication"):
+        registry.process_release(api, request("7"), reserve=True)
 
 
 @pytest.fixture
@@ -430,3 +441,82 @@ def test_registry_rejects_tampered_build_fingerprint(claimed_release, fault, sta
     tag["message"] = json.dumps(record)
     with pytest.raises(registry.RegistryError):
         registry.read_registry(api)
+
+@pytest.mark.parametrize("fault", ["sha", "run", "job"])
+def test_failed_ci_never_reserves(fault):
+    api = initialized()
+    api.ci_fault = fault
+    before = dict(api.refs)
+    with pytest.raises(registry.RegistryError, match="CI"):
+        registry.process_release(api, request(), reserve=True)
+    assert api.refs == before
+
+
+def test_abandonment_terminal_and_monotonic():
+    api = initialized()
+    operation = request()
+    code = registry.process_release(api, operation, reserve=True)
+    assert registry.recovery_status(api, operation, code)["state"] == "RESERVED"
+    with pytest.raises(registry.RegistryError, match="active reservation"):
+        registry.process_release(api, request("7"), reserve=True)
+    decision = registry.abandon_release(api, operation, code, "artifact-unrecoverable")
+    assert registry.abandon_release(api, operation, code, "artifact-unrecoverable") == decision
+    assert registry.recovery_status(api, operation, code)["state"] == "ABANDONED"
+    with pytest.raises(registry.RegistryError, match="immutable"):
+        registry.abandon_release(api, operation, code, "operator-cancelled")
+    with pytest.raises(registry.RegistryError, match="abandoned"):
+        registry.process_release(api, operation, reserve=False, expected=code)
+    assert registry.process_release(api, request("7"), reserve=True) == code + 1
+
+
+def test_abandonment_and_claim_share_atomic_ref(tmp_path):
+    api = initialized()
+    operation = request()
+    code = registry.process_release(api, operation, reserve=True)
+    for name in registry.expected_names(operation):
+        (tmp_path / name).write_bytes(name.encode())
+    signed = sha256(registry.apk_name(operation).encode()).hexdigest()
+    evidence = dict(fingerprint=registry.fingerprint_for(operation, code, BUILD, BUILD),
+                    unsigned_sha256=BUILD, build_fingerprint=BUILD)
+    for stage in ("built", "verified"):
+        registry.record_stage(api, operation, code, stage, **evidence)
+    registry.record_stage(api, operation, code, "signed", **evidence,
+                          signed_sha256=signed, provenance_sha256=sha256(b"PROVENANCE.txt").hexdigest())
+    api.create_barrier = Barrier(2)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(registry.abandon_release, api, operation, code, "operator-cancelled"),
+                   pool.submit(registry.claim_publication, api, operation, code, signed, tmp_path)]
+        successes = 0
+        for future in futures:
+            try:
+                future.result()
+                successes += 1
+            except registry.RegistryError:
+                pass
+    assert successes == 1
+    _, _, claims, _, abandoned = registry.read_registry(api, include_abandoned=True)
+    assert (code in claims) != (code in abandoned)
+
+
+def test_lost_stage_response_and_exact_rebuild():
+    api = initialized()
+    operation = request()
+    code = registry.process_release(api, operation, reserve=True)
+    original = api.__class__.__call__
+    class LostResponse(FakeGitHub):
+        def __call__(self, route, **kwargs):
+            result = original(self, route, **kwargs)
+            if route == "git/refs" and "/built-" in kwargs["body"]["ref"]:
+                raise registry.RegistryError("response lost")
+            return result
+    api.__class__ = LostResponse
+    evidence = dict(fingerprint=registry.fingerprint_for(operation, code, BUILD, BUILD),
+                    unsigned_sha256=BUILD, build_fingerprint=BUILD)
+    first = registry.record_stage(api, operation, code, "built", **evidence)
+    assert registry.recovery_status(api, operation, code)["evidence"] == first
+    assert registry.record_stage(api, operation, code, "built", **evidence) == first
+    changed = "2" * 64
+    with pytest.raises(registry.RegistryError, match="immutable"):
+        registry.record_stage(api, operation, code, "built", unsigned_sha256=changed,
+                              build_fingerprint=BUILD,
+                              fingerprint=registry.fingerprint_for(operation, code, changed, BUILD))

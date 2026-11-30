@@ -12,7 +12,17 @@ on:
           - reserve
           - release
           - reconcile
+          - abandon
+          - recovery-status
         default: reserve
+      abandonment_reason:
+        description: Explicit reason for terminal abandonment
+        required: false
+        type: choice
+        options:
+          - artifact-unrecoverable
+          - evidence-conflict
+          - operator-cancelled
       pr_number:
         description: Source pull request number
         required: true
@@ -69,6 +79,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: read
+      actions: read
     steps:
       - name: Reserve an Android versionCode for the exact source
         shell: bash
@@ -692,3 +703,40 @@ jobs:
             --jq '.content' | base64 --decode > "$RUNNER_TEMP/android_release_registry.py"
           test -s "$RUNNER_TEMP/android_release_registry.py"
           python3 "$RUNNER_TEMP/android_release_registry.py" reconcile-publication
+
+  recovery:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.operation == 'recovery-status'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Inspect immutable release recovery state
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESERVATION_WORKFLOW_SHA: ${{ inputs.reservation_workflow_sha }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/contents/tools/android_release_registry.py?ref=$GITHUB_SHA" --jq '.content' | base64 --decode > "$RUNNER_TEMP/android_release_registry.py"
+          test -s "$RUNNER_TEMP/android_release_registry.py"
+          python3 "$RUNNER_TEMP/android_release_registry.py" recovery-status
+
+  abandon:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.operation == 'abandon'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Explicitly abandon an unrecoverable reservation
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESERVATION_WORKFLOW_SHA: ${{ inputs.reservation_workflow_sha }}
+          ABANDONMENT_REASON: ${{ inputs.abandonment_reason }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/contents/tools/android_release_registry.py?ref=$GITHUB_SHA" --jq '.content' | base64 --decode > "$RUNNER_TEMP/android_release_registry.py"
+          test -s "$RUNNER_TEMP/android_release_registry.py"
+          python3 "$RUNNER_TEMP/android_release_registry.py" abandon --reason "$ABANDONMENT_REASON"
