@@ -17,6 +17,22 @@ Use [worker-android-trusted-release.yml](../.github/workflows/worker-android-tru
 - Build runs without original signing secrets; the separate sign job uses the protected android-signing environment and checks the package, ARM64 ABI, versionCode and original certificate. Publication is a separate job using the verified artifact; existing releases/tags must not be overwritten. APK, SHA256SUMS and PROVENANCE.txt are published together.
 - Never commit the keystore or expose signing secrets. Do not instruct users to uninstall an existing Worker merely to bypass a signature mismatch. A successful CI build, signed release, installation, physical test and production deployment are separate events.
 
+## Android versionCode inventory (#461)
+
+The five published Android releases currently retain an ARM64 APK, SHA256SUMS and PROVENANCE.txt. The release provenance records these codes:
+
+| GitHub release tag | versionCode |
+| --- | ---: |
+| worker-v0.1.0-test.1 | 1000 |
+| worker-v0.1.0-test.2 | 1000 |
+| worker-v0.1.1-test.3 | 1001 |
+| worker-v0.1.2-test.4 | 1002 |
+| worker-v0.1.3-test.5 | 1003 |
+
+Issue #461 also records a historical VPS APK with code 1000. Preserve these historical assignments. The repository-wide high-water mark must include unpublished and abandoned reservations. Published release provenance alone cannot establish it.
+
+The source version for candidate worker-v0.1.4-test.6 is 0.1.4. The candidate has no reserved release code yet. The trusted release workflow currently validates the expected code against the APK. Complete durable allocation and enforcement before dispatching the next signed release. Build and test the candidate through pull request CI while the allocation work is pending.
+
 ## Evidence and remaining work
 
 The trusted release workflow completed build/sign/publish in [run 46068713039](https://github.com/MarVinPL/ai-chess-arena/actions/runs/46068713039), producing [0.1.3-test.5](https://github.com/MarVinPL/ai-chess-arena/releases/tag/worker-v0.1.3-test.5). This proves the tested Pre-release publication path, not a physical active-game update or a completed Latest release.
