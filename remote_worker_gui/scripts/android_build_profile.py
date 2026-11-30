@@ -1,125 +1,140 @@
-"""Read-only admission policy for a local Android build; no process launch."""
-from dataclasses import dataclass, fields
-from datetime import datetime, timedelta, timezone
-from pathlib import Path
-import math
-import os
-import re
+"""Pure, fail-closed resource admission for local Android builds.
 
-GIB = 1024**3
-MIB = 1024**2
-REQUIRED_CONTROLLERS = frozenset(("cpu", "memory", "io", "pids"))
-REQUIRED_ROOTS = frozenset(("project", "sdk", "gradle", "cargo", "rustup", "npm", "tmp", "logs", "android_user"))
+No build or systemd operation is performed here. The launcher must repeat
+admission inside its unit and verify effective cgroup limits before spawning.
+"""
+from dataclasses import dataclass
+from datetime import datetime, timezone, timedelta
+import math
+
+GIB = 1024 ** 3
+MIB = 1024 ** 2
 
 @dataclass(frozen=True)
 class BuildProfile:
     cpu_percent: int = 100
-    memory_high: int = 1536*MIB
-    memory_max: int = 2*GIB
-    swap_max: int = 1536*MIB
+    memory_high: int = 1536 * MIB
+    memory_max: int = 2 * GIB
+    swap_max: int = 1536 * MIB
     io_weight: int = 25
     tasks_max: int = 256
-    jobs: int = 1
-    jvm_heap: int = 768*MIB
-    jvm_metaspace: int = 384*MIB
     runtime_seconds: int = 7200
-    host_available: int = 2560*MIB
-    host_swap_free: int = 2*GIB
-    project_free: int = 10*GIB
-    other_fs_free: int = 512*MIB
-    emergency_free: int = 3*GIB
-    min_inodes: int = 10000
-    psi_max_avg10: int = 5
+    workers: int = 1
+    jvm_heap: int = 768 * MIB
+    jvm_metaspace: int = 384 * MIB
+    disk_start: int = 10 * GIB
+    disk_stop: int = 3 * GIB
+    host_available: int = 2560 * MIB
+    host_swap_free: int = 2 * GIB
+    psi_max_avg10: float = 1.0
 
     def __post_init__(self):
-        if any(type(getattr(self, f.name)) is not int or getattr(self, f.name) <= 0 for f in fields(self)):
-            raise ValueError("profile requires positive integers")
-        if not (self.project_free >= 10*GIB and self.project_free > self.emergency_free >= 3*GIB
-                and self.memory_high <= self.memory_max < self.host_available
-                and self.jvm_heap + self.jvm_metaspace < self.memory_high
-                and self.swap_max <= self.host_swap_free
-                and 1 <= self.io_weight <= 10000 and self.cpu_percent <= 100
-                and self.jobs == 1 and self.runtime_seconds <= 7200
-                and self.psi_max_avg10 <= 100):
-            raise ValueError("unsafe or inconsistent profile")
+        bounds = {
+            "cpu_percent": (1, 100), "memory_high": (256*MIB, 1536*MIB),
+            "memory_max": (256*MIB, 2*GIB), "swap_max": (0, 1536*MIB),
+            "io_weight": (1, 25), "tasks_max": (1, 256),
+            "runtime_seconds": (1, 7200), "workers": (1, 1),
+            "jvm_heap": (128*MIB, 768*MIB), "jvm_metaspace": (64*MIB, 384*MIB),
+            "disk_start": (10*GIB, 1024*GIB), "disk_stop": (3*GIB, 1024*GIB),
+            "host_available": (2560*MIB, 1024*GIB),
+            "host_swap_free": (2*GIB, 1024*GIB),
+        }
+        for name, (lo, hi) in bounds.items():
+            value = getattr(self, name)
+            if type(value) is not int or not lo <= value <= hi:
+                raise ValueError(name)
+        if not (self.jvm_heap + self.jvm_metaspace < self.memory_high
+                <= self.memory_max < self.host_available
+                and self.disk_stop < self.disk_start):
+            raise ValueError("inconsistent resource profile")
+        if (type(self.psi_max_avg10) not in (int, float)
+                or not math.isfinite(self.psi_max_avg10)
+                or not 0 <= self.psi_max_avg10 <= 1):
+            raise ValueError("psi_max_avg10")
 
 @dataclass(frozen=True)
 class Filesystem:
     device: int
-    free: int
-    inodes: int
+    available: int
+    free_inodes: int
+
+@dataclass(frozen=True)
+class WriteRoot:
+    path: str
+    filesystem: Filesystem
+    budget: int
+
+@dataclass(frozen=True)
+class BackupClearance:
+    checked_at: datetime
+    clear_until: datetime
+    confirmed: bool
 
 @dataclass(frozen=True)
 class Snapshot:
-    available: int
-    swap_free: int
-    memory_psi: float
-    io_psi: float
+    prerequisites_ok: bool
+    unified_cgroup: bool
     controllers: frozenset
-    filesystems: dict
-    now: datetime
-    backup_clear_until: datetime
+    available_ram: int
+    free_swap: int
+    psi: dict
+    roots: tuple
+    backup: BackupClearance | None
 
-def assess(profile, snapshot):
-    """Pure fail-closed check. Backup clearance is an explicit operator claim."""
-    errors = []
-    if type(snapshot.available) is not int or snapshot.available < profile.host_available:
-        errors.append("host memory")
-    if type(snapshot.swap_free) is not int or snapshot.swap_free < profile.host_swap_free:
-        errors.append("host swap")
-    for name in ("memory_psi", "io_psi"):
-        value = getattr(snapshot, name)
-        if type(value) not in (int, float) or not math.isfinite(value) or not 0 <= value <= profile.psi_max_avg10:
-            errors.append(name)
-    if not isinstance(snapshot.controllers, frozenset) or not REQUIRED_CONTROLLERS <= snapshot.controllers:
-        errors.append("cgroup controllers")
-    if not isinstance(snapshot.filesystems, dict):
-        return errors + ["filesystem inventory"]
-    if set(snapshot.filesystems) != REQUIRED_ROOTS:
-        errors.append("filesystem inventory")
-    budgets = {}
-    for role, fs in snapshot.filesystems.items():
-        if not isinstance(fs, Filesystem) or any(type(v) is not int or v < 0 for v in (fs.device, fs.free, fs.inodes)):
-            errors.append("invalid filesystem")
+REQUIRED_ROOTS = frozenset(("worktree", "sdk", "gradle", "cargo", "tmp", "logs"))
+REQUIRED_CONTROLLERS = frozenset(("cpu", "memory", "io", "pids"))
+REQUIRED_PSI = frozenset(("memory_some", "memory_full", "io_some", "io_full"))
+
+def evaluate(profile: BuildProfile, snapshot: Snapshot, now: datetime) -> tuple[str, ...]:
+    """Return all denial reasons; empty means admission, never authorization."""
+    denied = []
+    if snapshot.prerequisites_ok is not True:
+        denied.append("prerequisites")
+    if (snapshot.unified_cgroup is not True
+            or not isinstance(snapshot.controllers, frozenset)
+            or not REQUIRED_CONTROLLERS <= snapshot.controllers):
+        denied.append("cgroup_controllers")
+    for value, minimum, name in (
+        (snapshot.available_ram, profile.host_available, "ram"),
+        (snapshot.free_swap, profile.host_swap_free, "swap"),
+    ):
+        if type(value) is not int or value < minimum:
+            denied.append(name)
+    if not isinstance(snapshot.psi, dict) or any(
+        type(snapshot.psi.get(key)) not in (int, float)
+        or not math.isfinite(snapshot.psi[key])
+        or not 0 <= snapshot.psi[key] <= profile.psi_max_avg10
+        for key in REQUIRED_PSI
+    ):
+        denied.append("psi")
+    devices = {}
+    seen = set()
+    for name, root in snapshot.roots:
+        if name in seen or name not in REQUIRED_ROOTS:
+            denied.append("root_identity")
+        seen.add(name)
+        f = root.filesystem
+        if (not root.path.startswith("/") or type(root.budget) is not int
+                or root.budget <= 0 or any(type(v) is not int or v < 0
+                    for v in (f.device, f.available, f.free_inodes))):
+            denied.append("filesystem_invalid")
             continue
-        required = profile.project_free if role == "project" else profile.other_fs_free
-        old = budgets.get(fs.device, (0, fs.free, fs.inodes))
-        budgets[fs.device] = (max(old[0], required), min(old[1], fs.free), min(old[2], fs.inodes))
-    for device, (required, free, inodes) in budgets.items():
-        if free < required or inodes < profile.min_inodes:
-            errors.append(f"filesystem {device}")
-    try:
-        if (snapshot.now.utcoffset() is None or snapshot.backup_clear_until.utcoffset() is None
-                or snapshot.backup_clear_until < snapshot.now + timedelta(seconds=profile.runtime_seconds)):
-            errors.append("backup window")
-    except (AttributeError, TypeError, OverflowError):
-        errors.append("backup window")
-    return errors
-
-def read_snapshot(roots, backup_clear_until, *, proc=Path("/proc"),
-                  cgroup=Path("/sys/fs/cgroup/system.slice")):
-    """Collect actual evidence; missing paths/fields raise instead of assuming zero."""
-    mem = {}
-    for line in (proc/"meminfo").read_text().splitlines():
-        match = re.fullmatch(r"(MemAvailable|SwapFree):\s+(\d+) kB", line)
-        if match:
-            mem[match[1]] = int(match[2])*1024
-    def pressure(name):
-        lines = (proc/"pressure"/name).read_text().splitlines()
-        values = []
-        for kind in ("some", "full"):
-            line = next(line for line in lines if line.startswith(kind+" "))
-            values.append(float(next(x.split("=")[1] for x in line.split() if x.startswith("avg10="))))
-        if not all(math.isfinite(x) and 0 <= x <= 100 for x in values):
-            raise ValueError("invalid PSI")
-        return max(values)
-    controllers = frozenset((cgroup/"cgroup.controllers").read_text().split())
-    filesystems = {}
-    for role, path in roots.items():
-        path = Path(path).resolve(strict=True)
-        if not path.is_dir():
-            raise ValueError("write root is not a directory")
-        st, sv = path.stat(), os.statvfs(path)
-        filesystems[role] = Filesystem(st.st_dev, sv.f_bavail*sv.f_frsize, sv.f_favail)
-    return Snapshot(mem["MemAvailable"], mem["SwapFree"], pressure("memory"), pressure("io"),
-                    controllers, filesystems, datetime.now(timezone.utc), backup_clear_until)
+        old, budget, primary = devices.get(f.device, (f, 0, False))
+        # Same device measured repeatedly: retain the most conservative reading.
+        merged = Filesystem(f.device, min(old.available, f.available),
+                            min(old.free_inodes, f.free_inodes))
+        devices[f.device] = merged, budget + root.budget, primary or name == "worktree"
+    if seen != REQUIRED_ROOTS:
+        denied.append("missing_roots")
+    for device, (f, budget, primary) in devices.items():
+        minimum = max(profile.disk_start if primary else 0,
+                      budget + (profile.disk_stop if primary else 0))
+        if f.available < minimum or f.free_inodes < 1024:
+            denied.append(f"filesystem:{device}")
+    b = snapshot.backup
+    if (b is None or b.confirmed is not True or now.tzinfo is None
+            or b.checked_at.tzinfo is None or b.clear_until.tzinfo is None
+            or not timedelta(0) <= now - b.checked_at <= timedelta(minutes=5)
+            or b.clear_until < now + timedelta(seconds=profile.runtime_seconds + 20)):
+        denied.append("backup_clearance")
+    return tuple(denied)
