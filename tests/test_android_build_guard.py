@@ -5,6 +5,7 @@ from test_android_build_launcher import setup, INV, SHA
 from build_systemd import Backend, verify_limits
 from build_unit_entry import gate, Watchdog
 from build_launcher import unit_spec
+from build_preflight import Filesystem, GIB, MIB
 
 
 def limits(tmp_path):
@@ -45,7 +46,7 @@ def test_live_disabled(tmp_path):
 
 
 def sample(**changes):
-    data=dict(now=1,free_bytes=[12*1024**3],free_inodes=[5000],
+    data=dict(now=1,filesystems=(Filesystem(1,12*GIB,5000,P.disk_min),),
               memory_psi=0,io_psi=0,available_ram=1024**3,free_swap=1024**3,oom_delta=0)
     data.update(changes)
     return data
@@ -53,7 +54,7 @@ def sample(**changes):
 
 @pytest.mark.parametrize("changes,reason",[
     ({"oom_delta":1},"oom"),({"now":7200},"timeout"),
-    ({"free_bytes":[0]},"disk"),({"memory_psi":float("nan")},"snapshot_unavailable")])
+    ({"filesystems":(Filesystem(1,0,5000,P.disk_min),)},"disk"),({"memory_psi":float("nan")},"snapshot_unavailable")])
 def test_watchdog(changes,reason):
     assert Watchdog(P,0).check(**sample(**changes))==reason
 
@@ -103,3 +104,23 @@ def test_terminal_status(setup,result,code,expected):
     final=launcher.recover()
     assert final["state"]==expected and final["exit"]==code
     assert final["finished_at"] and store.read()==final
+
+
+def test_separate_tmpfs_watchdog():
+    w = Watchdog(P, 0)
+    primary = Filesystem(1, 4*GIB, 5000, P.disk_min)
+    tmp = Filesystem(2, GIB, 5000, P.tmp_min)
+    assert w.check(**sample(filesystems=(primary, tmp))) is None
+    assert w.check(**sample(filesystems=(primary, Filesystem(2, 511*MIB, 5000, P.tmp_min)))) == "disk"
+
+
+def test_shared_device_strictest_emergency_floor():
+    roots = (Filesystem(1, 4*GIB, 5000, P.disk_min),
+             Filesystem(1, 2*GIB, 5000, P.tmp_min))
+    assert Watchdog(P, 0).check(**sample(filesystems=roots)) == "disk"
+
+
+@pytest.mark.parametrize("roots", [(), (Filesystem(2,GIB,5000,P.tmp_min),),
+                                  (None,), (Filesystem(1,4*GIB,5000,0),)])
+def test_missing_or_invalid_filesystem_evidence(roots):
+    assert Watchdog(P, 0).check(**sample(filesystems=roots)) == "snapshot_unavailable"
