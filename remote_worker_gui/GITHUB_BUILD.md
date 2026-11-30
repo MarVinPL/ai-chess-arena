@@ -61,14 +61,34 @@ The local VPS CLI can select the dedicated App for registry writes with
 GitHub CLI credentials before any write. The App credential stays in the VPS
 process. Its token is limited to this repository and is used only to create
 paired annotated tags and references under `android-release-code/`. A failed
-App write does not fall back to the operator's credentials. The Actions
-workflow is still pending integration with the VPS writer.
+App write does not fall back to the operator's credentials.
+
+### Route workflow writes to the VPS
+
+The six registry-writing jobs send one record per HTTPS POST to
+`/android-release-registry/v1/records`. Configure
+`ANDROID_RELEASE_REGISTRY_WRITER_URL` as a repository Actions variable after
+the VPS service is ready. Each request uses a GitHub Actions OIDC token with an
+audience derived from the exact JSON request. The VPS checks the token against
+GitHub's signing keys and requires a GitHub-hosted manual run of the reviewed
+trusted release workflow on main. Set
+`ANDROID_RELEASE_WRITER_WORKFLOW_SHA` to the approved main commit on the VPS.
+Update the pin only after reviewing the workflow on the new commit.
+
+The WSGI factory is `android_release_registry_service:create_app()` with
+`tools` on the Python import path. Use the isolated
+`tools/android_release_registry_service.requirements.txt` environment and
+bind the WSGI server to loopback behind HTTPS. Run one worker process to keep
+create-only tag requests serialized. Only the VPS service needs access to the
+App key. It checks both rulesets with the operator credentials available to
+`gh` on the VPS before each write. Publish and recovered-publish jobs continue
+to use their own GitHub credential for the ordinary release itself.
 
 ### Enable the protected registry
 
 1. Review the high-water mark across releases, VPS APKs, unpublished builds and previous allocations. Commit the evidence and pin its SHA.
-2. Create an active GitHub tag ruleset for the exact pattern `refs/tags/android-release-code/*`, with no excludes or bypass actors. Enable Restrict updates and Restrict deletions. Leave creation available to the authorized operator and the trusted publisher. Set the repository Actions variable `ANDROID_RELEASE_RULESET_ID`.
-3. From a trusted checkout authenticated as a repository administrator, export `GITHUB_REPOSITORY=MarVinPL/ai-chess-arena` and `ANDROID_RELEASE_RULESET_ID`. Initialize once with `python3 tools/android_release_registry.py initialize --historical-max "$REVIEWED_MAX" --evidence-sha "$EVIDENCE_SHA"`.
+2. Create an active GitHub tag ruleset for the exact pattern `refs/tags/android-release-code/*`, with no excludes or bypass actors. Enable Restrict updates and Restrict deletions. Set the repository Actions variable `ANDROID_RELEASE_RULESET_ID`. Activate the separate App-only creation ruleset after the writer is deployed and reviewed.
+3. From a trusted checkout authenticated as a repository administrator, export `GITHUB_REPOSITORY=MarVinPL/ai-chess-arena`, `ANDROID_RELEASE_RULESET_ID` and `ANDROID_RELEASE_CREATION_RULESET_ID`. Initialize once on the VPS with `python3 tools/android_release_registry.py initialize --app-writes --historical-max "$REVIEWED_MAX" --evidence-sha "$EVIDENCE_SHA"`.
 4. Dispatch the trusted workflow on main with operation `reserve` and the approved source inputs. Read the numeric code from the job summary. Reservation and release share the same workflow concurrency group. Use this workflow as the only operational writer for reservations. Changes to the source or main workflow SHA require a new operation and release tag.
 5. Dispatch the trusted workflow on the same main SHA with operation `release` and the reserved inputs. Build applies the reserved code to Tauri before generation. Build and sign check the actual APK versionCode. Publish compares the signed APK with the sign job's digest and records a durable publication claim before sending the release request.
 

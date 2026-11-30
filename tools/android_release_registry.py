@@ -375,6 +375,7 @@ def create_record(api, key, target, record):
     ref = api("git/refs", body={"ref": PREFIX + key, "sha": obj["sha"]})
     require(ref["ref"] == PREFIX + key and ref["object"]["sha"] == obj["sha"],
             "unexpected reference response")
+    return obj, ref
 
 
 def create_or_confirm(api, key, target, record):
@@ -714,8 +715,11 @@ def main():
     cli.add_argument("operation", choices=[
         "initialize", "reserve", "verify", "verify-rulesets", "configure", "claim-publication", "reconcile-publication", "attest", "verify-attestation", "record-signed", "abandon", "recovery-status", "verify-recovered-signed", "claim-recovered-publication", "metadata",
     ])
-    cli.add_argument("--app-writes", action="store_true",
-                     help="use the local VPS registry App for tag writes")
+    writers = cli.add_mutually_exclusive_group()
+    writers.add_argument("--app-writes", action="store_true",
+                         help="use the local VPS registry App for tag writes")
+    writers.add_argument("--remote-writes", action="store_true",
+                         help="authenticate tag writes to the VPS registry with GitHub Actions OIDC")
     cli.add_argument("--sign-origin")
     cli.add_argument("--reason", choices=sorted(ABANDON_REASONS))
     cli.add_argument("--historical-max", type=int)
@@ -739,6 +743,12 @@ def main():
             from android_release_registry_app import RegistryAppWriter
 
             api = GitHub(repository, app_writer=RegistryAppWriter(REGISTRY_APP_ID)).api
+        elif args.remote_writes:
+            require(repository == REPOSITORY, "unexpected registry repository")
+            from android_release_registry_remote import RemoteRegistryWriter
+
+            remote_writer = RemoteRegistryWriter(os.environ["ANDROID_RELEASE_REGISTRY_WRITER_URL"])
+            api = GitHub(repository, app_writer=remote_writer).api
         else:
             api = GitHub(repository).api
         if args.app_writes or args.operation == "verify-rulesets":
