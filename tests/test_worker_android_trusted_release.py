@@ -62,7 +62,7 @@ elif any('/actions/workflows/' in x for x in a):
     event=next(x.split('=',1)[1] for x in a if x.startswith('event='))
     result={'workflow_runs':[{'head_sha':'b'*40 if c=='wrong_ci_sha' else sha,'event':event,'status':'completed','conclusion':'failure' if c=='failed_ci' else 'success','id':1}]}
 elif any('/actions/runs/' in x for x in a):
-    result={'jobs':[{'name':j,'conclusion':'skipped' if c=='skipped_job' else 'success'} for j in ('tests','android / apk','android_signed / apk')]}
+    result={'jobs':[{'name':j,'conclusion':'skipped' if c=='skipped_job' else 'success'} for j in ('tests','android / apk','android_main / apk')]}
 elif any('/releases?' in x for x in a):
     if c=='api_error': sys.exit(1)
     result=[{'tag_name':'worker-v0.1.3-test.5'}] if c=='existing_release' else []

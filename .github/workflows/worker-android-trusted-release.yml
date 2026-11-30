@@ -131,7 +131,7 @@ jobs:
             jq -e --arg sha "$SOURCE_SHA" '.merged == true and .merge_commit_sha == $sha and .base.ref == "main"' <<< "$pr" >/dev/null
             test "$SOURCE_SHA" = "$GITHUB_SHA"
             event=push
-            android_job='android_signed / apk'
+            android_job='android_main / apk'
             tag="worker-v$APP_VERSION"
           else
             exit 1

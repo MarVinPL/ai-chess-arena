@@ -6,7 +6,7 @@
 - [android-worker-apk.yml](../.github/workflows/android-worker-apk.yml) is a reusable workflow (workflow_call), not a manually dispatchable build. Android ARM64 compilation runs on GitHub-hosted Ubuntu 24.04, not the VPS.
 - The build uses the checksum-verified Android CLI, API 36, NDK 27.2.12479018, Rust aarch64-linux-android, npm ci and Tauri Android initialization. It injects the version-controlled native installer receiver and generates the pawn launcher resources.
 - npm and Rust caches, pinned setup-action source caches, the Gradle wrapper cache and fingerprinted Gradle modules cache reduce repeated downloads. A cache restore does not prove offline compilation; full cold/warm/offline validation remains in #342.
-- PR builds do not receive the original signing key and do not upload the Android APK artifact. Their debug signature is not suitable for updating an existing installation. On trusted main pushes the reusable workflow uses the existing original debug signing key, verifies the pinned certificate and SHA-256, and uploads a 90-day Actions artifact named ai-chess-arena-worker-arm64-debug. The APK filename includes the actual versionName and pre/run number. This artifact is not a published release.
+- PR and main CI builds never receive the original signing key. Main uploads a 90-day ephemeral debug artifact named `ai-chess-arena-worker-arm64-ci-debug`; PR does not upload APKs. Neither CI build is an authorized update. Only trusted release signs with the original certificate after reservation, for both channels.
 
 ## Authorized GitHub Releases
 
