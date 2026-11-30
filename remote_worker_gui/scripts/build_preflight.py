@@ -83,13 +83,13 @@ def filesystem_failures(profile, filesystems, *, emergency=False):
     for fs in filesystems:
         if (not isinstance(fs, Filesystem) or
                 any(type(x) is not int or x < 0 for x in vars(fs).values()) or
-                fs.required not in {profile.disk_min, profile.tmp_min}):
+                fs.required < profile.tmp_min):
             failures.append("filesystem_invalid")
             continue
         old = grouped.get(fs.device, fs)
         grouped[fs.device] = Filesystem(fs.device, min(fs.available, old.available),
                                        min(fs.inodes, old.inodes), max(fs.required, old.required))
-    if not any(fs.required == profile.disk_min for fs in grouped.values()):
+    if not any(fs.required >= profile.disk_min for fs in grouped.values()):
         failures.append("project_filesystem_unknown")
     for fs in grouped.values():
         floor = fs.required
