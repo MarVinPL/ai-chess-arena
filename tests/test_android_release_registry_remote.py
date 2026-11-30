@@ -42,6 +42,8 @@ def test_authenticated_workflow_can_write_only_the_bound_record(monkeypatch, mod
                         lambda *args, **kwargs: Mock(get_signing_key_from_jwt=Mock(return_value=key)))
     audit = Mock()
     monkeypatch.setattr(service, "verify_registry_rulesets", audit)
+    monkeypatch.setattr(service, "service_credential", lambda name: Path(name))
+    monkeypatch.setattr(service, "ruleset_reader", lambda path: Mock())
     recorded = Mock(return_value=({"tag": "android-release-code/1005", "sha": TAG_SHA},
                                   {"ref": "refs/tags/android-release-code/1005", "object": {"sha": TAG_SHA}}))
     monkeypatch.setattr(service, "create_record", recorded)
@@ -93,6 +95,35 @@ def test_authenticated_workflow_can_write_only_the_bound_record(monkeypatch, mod
     assert status == "201 Created"
     assert payload["ref"]["object"]["sha"] == TAG_SHA
     assert recorded.call_args.args[1:] == ("1005", TARGET, record)
+
+
+
+def test_operator_credential_is_only_used_to_read_rulesets(monkeypatch, modules, tmp_path):
+    service, _ = modules
+    secret = tmp_path / "audit"
+    secret.write_text("synthetic-token\n")
+    run = Mock(return_value=SimpleNamespace(stdout='{"id":42}'))
+    monkeypatch.setattr(service.subprocess, "run", run)
+    read = service.ruleset_reader(secret)
+    with pytest.raises(service.RegistryError, match="audit route"):
+        read("git/refs")
+    run.assert_not_called()
+    assert read("rulesets/42") == {"id": 42}
+    assert run.call_args.args[0] == [
+        "/usr/bin/gh", "api", "--method", "GET",
+        f"repos/{service.REPOSITORY}/rulesets/42",
+    ]
+    assert run.call_args.kwargs["env"]["GH_TOKEN"] == "synthetic-token"
+
+
+def test_service_refuses_to_start_without_systemd_credentials(monkeypatch, modules):
+    service, _ = modules
+    monkeypatch.setenv("ANDROID_RELEASE_WRITER_WORKFLOW_SHA", PIN)
+    monkeypatch.setenv("ANDROID_RELEASE_RULESET_ID", "42")
+    monkeypatch.setenv("ANDROID_RELEASE_CREATION_RULESET_ID", "43")
+    monkeypatch.delenv("CREDENTIALS_DIRECTORY", raising=False)
+    with pytest.raises(KeyError, match="CREDENTIALS_DIRECTORY"):
+        service.create_app()
 
 
 def test_registry_client_uses_one_request_for_a_tag_pair(monkeypatch, modules):

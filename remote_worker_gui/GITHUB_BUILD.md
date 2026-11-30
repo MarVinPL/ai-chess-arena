@@ -75,14 +75,28 @@ trusted release workflow on main. Set
 `ANDROID_RELEASE_WRITER_WORKFLOW_SHA` to the approved main commit on the VPS.
 Update the pin only after reviewing the workflow on the new commit.
 
-The WSGI factory is `android_release_registry_service:create_app()` with
-`tools` on the Python import path. Use the isolated
-`tools/android_release_registry_service.requirements.txt` environment and
-bind the WSGI server to loopback behind HTTPS. Run one worker process to keep
-create-only tag requests serialized. Only the VPS service needs access to the
-App key. It checks both rulesets with the operator credentials available to
-`gh` on the VPS before each write. Publish and recovered-publish jobs continue
-to use their own GitHub credential for the ordinary release itself.
+The deployment files are [the systemd unit](../deploy/systemd/arena-release-registry.service),
+[the settings example](../deploy/systemd/arena-release-registry.env.example),
+and [the Caddy site](../deploy/caddy/arena-release-registry.caddy). The unit runs
+one unprivileged Gunicorn worker on `127.0.0.1:8962`. Caddy exposes only the POST
+route on the separate registry hostname and limits requests to 16 KiB.
+
+After approving deployment, install the four `tools/android_release_registry*.py`
+modules and the isolated Python environment under root-owned
+`/opt/arena-release-registry`. Install the environment from
+`tools/android_release_registry_service.requirements.txt`. Place the configured
+settings at `/etc/arena-release-registry/writer.env` and install the unit in
+`/etc/systemd/system`. Use `systemd-analyze verify`, then reload systemd before
+starting the unit. Validate and reload Caddy with the host's normal service
+configuration after adding the dedicated site.
+
+Systemd loads the existing App key from `/etc/arena-release-registry/github-app.pem`
+and a separate repository-scoped audit credential from
+`/etc/arena-release-registry/ruleset-audit-token`. Keep both source files
+`root:root` and `0600`. The process uses the audit credential only for ruleset
+GET requests. GitHub requires write access to the ruleset to return the complete
+bypass list. The App credential creates registry tags. Publish and recovered-publish
+jobs use their own GitHub credential for the ordinary release itself.
 
 ### Enable the protected registry
 

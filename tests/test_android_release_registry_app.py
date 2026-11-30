@@ -44,7 +44,7 @@ def test_registry_record_uses_app_for_both_writes(github):
     _, post, signer = github
     api = registry.GitHub(app.REPOSITORY, app_writer=app.RegistryAppWriter(5999577)).api
     registry.create_record(api, "baseline", SOURCE, {"schema": 1})
-    signer.assert_called_once_with(5999577)
+    signer.assert_called_once_with(5999577, None)
     assert [entry.args[0] for entry in post.call_args_list] == [INSTALLATION_PATH, TAG_PATH, REF_PATH]
     assert post.call_args.args[2] == {"ref": "refs/tags/android-release-code/baseline", "sha": TAG_SHA}
 

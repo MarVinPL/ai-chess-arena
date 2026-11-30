@@ -53,14 +53,16 @@ def _github_post(path, bearer, body):
     return payload
 
 
-def _app_jwt(app_id):
-    for path, kind, mode in ((KEY_PATH.parent, stat.S_IFDIR, 0o700),
-                             (KEY_PATH, stat.S_IFREG, 0o600)):
-        info = path.lstat()
-        if (stat.S_IFMT(info.st_mode), stat.S_IMODE(info.st_mode), info.st_uid, info.st_gid) != (
-            kind, mode, 0, 0
-        ):
-            raise ValueError("unsafe registry App key path")
+def _app_jwt(app_id, key_path=None):
+    if key_path is None:
+        key_path = KEY_PATH
+        for path, kind, mode in ((key_path.parent, stat.S_IFDIR, 0o700),
+                                 (key_path, stat.S_IFREG, 0o600)):
+            info = path.lstat()
+            if (stat.S_IFMT(info.st_mode), stat.S_IMODE(info.st_mode), info.st_uid, info.st_gid) != (
+                kind, mode, 0, 0
+            ):
+                raise ValueError("unsafe registry App key path")
 
     def encode(data):
         return base64.urlsafe_b64encode(data).rstrip(b"=")
@@ -71,7 +73,7 @@ def _app_jwt(app_id):
     payload = encode(header) + b"." + encode(claims)
     try:
         signature = subprocess.run(
-            ["/usr/bin/openssl", "dgst", "-sha256", "-sign", str(KEY_PATH)],
+            ["/usr/bin/openssl", "dgst", "-sha256", "-sign", str(key_path)],
             input=payload, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             check=True, timeout=10,
         ).stdout
@@ -83,14 +85,15 @@ def _app_jwt(app_id):
 class RegistryAppWriter:
     """Send only paired annotated tag and reference creations for this registry."""
 
-    def __init__(self, app_id):
+    def __init__(self, app_id, *, key_path=None):
         self.app_id = app_id
+        self.key_path = key_path
         self._pending_ref = None
 
     def _installation_token(self):
         grant = _github_post(
             f"app/installations/{INSTALLATION_ID}/access_tokens",
-            _app_jwt(self.app_id),
+            _app_jwt(self.app_id, self.key_path),
             {"repository_ids": [REPOSITORY_ID], "permissions": PERMISSIONS},
         )
         repositories = grant.get("repositories")

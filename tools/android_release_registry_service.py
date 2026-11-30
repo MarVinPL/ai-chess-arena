@@ -2,14 +2,17 @@
 
 import json
 import os
+from pathlib import Path
 import re
+import stat
+import subprocess
 from threading import Lock
 
 import jwt
 from jwt import PyJWKClient
 
 from android_release_registry import (
-    GitHub, REGISTRY_APP_ID, RegistryError, create_record, strict_json,
+    NUMBER, REGISTRY_APP_ID, RegistryError, create_record, strict_json,
     verify_registry_rulesets,
 )
 from android_release_registry_app import REPOSITORY, REPOSITORY_ID, SHA, TAG, TAG_PREFIX, RegistryAppWriter
@@ -55,15 +58,51 @@ def parse_record(body):
     return key, target, record
 
 
+def service_credential(name):
+    path = Path(os.environ["CREDENTIALS_DIRECTORY"]) / name
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or stat.S_IMODE(info.st_mode) not in (0o400, 0o440):
+        raise ValueError("unsafe systemd registry credential")
+    return path
+
+
+def ruleset_reader(path):
+    token = path.read_text(encoding="ascii").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,1024}", token):
+        raise ValueError("invalid ruleset audit credential")
+
+    def read(route):
+        if not re.fullmatch(r"rulesets/" + NUMBER, route):
+            raise RegistryError("unexpected ruleset audit route")
+        try:
+            result = subprocess.run(
+                ["/usr/bin/gh", "api", "--method", "GET", f"repos/{REPOSITORY}/{route}"],
+                env={"GH_TOKEN": token, "GH_PROMPT_DISABLED": "1", "HOME": "/nonexistent",
+                     "PATH": "/usr/bin:/bin"},
+                capture_output=True, text=True, timeout=8, check=True,
+            )
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            raise RegistryError("GitHub ruleset audit failed") from None
+        payload = strict_json(result.stdout)
+        if not isinstance(payload, dict):
+            raise RegistryError("invalid ruleset audit response")
+        return payload
+
+    return read
+
+
 def create_app():
     workflow_sha = os.environ["ANDROID_RELEASE_WRITER_WORKFLOW_SHA"]
     immutable_id = os.environ["ANDROID_RELEASE_RULESET_ID"]
     creation_id = os.environ["ANDROID_RELEASE_CREATION_RULESET_ID"]
     if not SHA.fullmatch(workflow_sha):
         raise ValueError("configure the reviewed trusted release workflow SHA")
+    if immutable_id == creation_id or not all(re.fullmatch(NUMBER, value) for value in (immutable_id, creation_id)):
+        raise ValueError("configure both registry ruleset IDs")
+    key_path = service_credential("github-app.pem")
+    reader = ruleset_reader(service_credential("ruleset-audit-token"))
     jwks = PyJWKClient(ISSUER + "/.well-known/jwks", timeout=5)
     lock = Lock()
-    reader = GitHub(REPOSITORY).api
 
     def response(start_response, status, value):
         data = json.dumps(value, separators=(",", ":")).encode("utf-8")
@@ -97,7 +136,7 @@ def create_app():
         with lock:
             try:
                 verify_registry_rulesets(reader, immutable_id, creation_id)
-                writer = RegistryAppWriter(REGISTRY_APP_ID)
+                writer = RegistryAppWriter(REGISTRY_APP_ID, key_path=key_path)
                 tag, ref = create_record(writer.write, key, target, record)
             except (RegistryError, ValueError, KeyError, TypeError, OSError):
                 return response(start_response, "502 Bad Gateway", {})
