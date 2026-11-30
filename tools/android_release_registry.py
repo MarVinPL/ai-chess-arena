@@ -259,6 +259,8 @@ def read_registry(api, *, include_lifecycle=False, include_abandoned=False):
         require(code in claims and sha == records[code]["source_sha"],
                 "publication receipt has no matching claim")
         verify_receipt(receipt, claims[code][0], records[code])
+    require(all(code in abandoned or code in receipts for code in sorted(records)[:-1]),
+            "older reservation remains unresolved")
     result = (baseline, records, claims, receipts)
     if include_lifecycle:
         result = (*result, lifecycle)
@@ -289,8 +291,8 @@ def record_stage(api, request, code, stage, *, fingerprint, unsigned_sha256, bui
     validate_stage(record, request, code, stage, previous)
     if stage in stages:
         require(stages[stage][0] == record, "immutable lifecycle evidence changed")
-        return record
-    create_or_confirm(api, f"{stage}-{code}", request["source_sha"], record)
+    else:
+        create_or_confirm(api, f"{stage}-{code}", request["source_sha"], record)
     # A concurrent terminal decision must not authorize further work.
     _, current, claims, _, abandoned = read_registry(api, include_abandoned=True)
     require(code == max(current) and code not in claims and code not in abandoned,
@@ -502,6 +504,8 @@ def recovery_status(api, request, code):
         api, include_lifecycle=True, include_abandoned=True)
     require(records.get(code) == request, "recovery reservation differs")
     if code in abandoned:
+        require(request["release_tag"] not in check_release_history(api, records),
+                "abandoned release unexpectedly exists")
         return {"state": "ABANDONED", "action": "none"}
     if code in receipts:
         return {"state": "PUBLISHED", "action": "reconcile-only"}
@@ -513,7 +517,31 @@ def recovery_status(api, request, code):
     stages = lifecycle.get(code, {})
     last = next((stage for stage in reversed(STAGES) if stage in stages), None)
     return {"state": last.upper() if last else "RESERVED",
-            "action": "exact-retry", "evidence": stages[last][0] if last else None}
+            "action": "recover-original-signed-artifact" if last == "signed" else "exact-retry",
+            "evidence": stages[last][0] if last else None}
+
+
+def verify_recovered_signed(api, request, code, directory):
+    """Only original pinned bytes may resume a SIGNED operation."""
+    status = recovery_status(api, request, code)
+    require(status["state"] == "SIGNED", "recovery requires active SIGNED operation")
+    evidence = status["evidence"]
+    require(directory.is_dir() and not directory.is_symlink(), "unsafe recovery directory")
+    require({p.name for p in directory.iterdir()} ==
+            {"worker-arm64.apk", "PROVENANCE.txt", "SHA256SUMS"}, "unexpected recovery files")
+    for name, field in (("worker-arm64.apk", "signed_sha256"),
+                        ("PROVENANCE.txt", "provenance_sha256")):
+        path = directory / name
+        require(path.is_file() and not path.is_symlink(), "missing or unsafe recovery file")
+        with path.open("rb") as stream:
+            require(hashlib.file_digest(stream, "sha256").hexdigest() == evidence[field],
+                    "recovered artifact digest differs")
+    sums = directory / "SHA256SUMS"
+    require(sums.is_file() and not sums.is_symlink() and sums.stat().st_size <= 256,
+            "unsafe recovery checksum file")
+    require(sums.read_text() == evidence["signed_sha256"] + "  worker-arm64.apk\n",
+            "recovered checksum differs")
+    return evidence
 
 
 def configure(path, code):
@@ -534,10 +562,12 @@ def fingerprint_for(request, code, unsigned_sha256, build_fingerprint):
         sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def verify_stage(api, request, code, stage, unsigned_sha256, build_fingerprint):
+def verify_stage(api, request, code, stage, unsigned_sha256, build_fingerprint, *, before_sign=False):
     baseline, records, claims, _, lifecycle, abandoned = read_registry(api, include_lifecycle=True, include_abandoned=True)
     require(records.get(code) == request and code == max(records, default=baseline)
             and code not in claims and code not in abandoned, "invalid lifecycle reservation")
+    require(not before_sign or "signed" not in lifecycle.get(code, {}),
+            "already signed; recover original artifact without signing")
     record = lifecycle.get(code, {}).get(stage)
     require(record is not None and record[0]["unsigned_sha256"] == unsigned_sha256
             and record[0]["build_fingerprint"] == build_fingerprint
@@ -549,7 +579,7 @@ def verify_stage(api, request, code, stage, unsigned_sha256, build_fingerprint):
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("operation", choices=[
-        "initialize", "reserve", "verify", "configure", "claim-publication", "reconcile-publication", "attest", "verify-attestation", "record-signed", "abandon", "recovery-status",
+        "initialize", "reserve", "verify", "configure", "claim-publication", "reconcile-publication", "attest", "verify-attestation", "record-signed", "abandon", "recovery-status", "verify-recovered-signed", "claim-recovered-publication",
     ])
     cli.add_argument("--reason", choices=sorted(ABANDON_REASONS))
     cli.add_argument("--historical-max", type=int)
@@ -573,7 +603,7 @@ def main():
         if args.operation == "initialize":
             initialize(api, args.historical_max, args.evidence_sha or "")
             return
-        workflow_key = ("RESERVATION_WORKFLOW_SHA" if args.operation in ("reconcile-publication", "abandon", "recovery-status")
+        workflow_key = ("RESERVATION_WORKFLOW_SHA" if args.operation in ("reconcile-publication", "abandon", "recovery-status", "verify-recovered-signed", "claim-recovered-publication")
                         else "GITHUB_SHA")
         request = release_identity(*(os.environ[key] for key in (
             "PR_NUMBER", "SOURCE_SHA", workflow_key, "APP_VERSION", "RELEASE_CHANNEL", "TEST_NUMBER",
@@ -589,6 +619,10 @@ def main():
         if args.operation == "recovery-status":
             print(json.dumps(recovery_status(api, request, expected), sort_keys=True))
             return
+        if args.operation == "verify-recovered-signed":
+            require(args.assets_dir is not None, "recovery directory required")
+            print(json.dumps(verify_recovered_signed(api, request, expected, args.assets_dir), sort_keys=True))
+            return
         code = process_release(api, request, reserve=reserve, expected=expected)
         if args.operation in ("attest", "verify-attestation", "record-signed"):
             digest = args.unsigned_sha256
@@ -598,14 +632,15 @@ def main():
                     record_stage(api, request, code, stage, fingerprint=fingerprint,
                                  unsigned_sha256=digest, build_fingerprint=args.build_fingerprint)
             else:
-                verify_stage(api, request, code, "verified", digest, args.build_fingerprint)
+                verify_stage(api, request, code, "verified", digest, args.build_fingerprint,
+                             before_sign=args.operation == "verify-attestation")
                 if args.operation == "record-signed":
                     record_stage(api, request, code, "signed", fingerprint=fingerprint,
                                  unsigned_sha256=digest, build_fingerprint=args.build_fingerprint, signed_sha256=args.signed_sha256,
                                  provenance_sha256=args.provenance_sha256)
             print(fingerprint)
             return
-        if args.operation == "claim-publication":
+        if args.operation in ("claim-publication", "claim-recovered-publication"):
             require(args.assets_dir is not None and re.fullmatch(SHA256, args.signed_sha256 or ""),
                     "assets directory and valid signed APK digest are required")
             claim_publication(api, request, code, args.signed_sha256, args.assets_dir)

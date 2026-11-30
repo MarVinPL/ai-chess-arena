@@ -276,6 +276,7 @@ def test_workflow_gates_at_each_trust_boundary():
     build, trusted = release.split("\n  sign:\n")
     sign, publication = trusted.split("\n  publish:\n")
     publish, reconcile = publication.split("\n  reconcile:\n")
+    reconcile = reconcile.split("\n  recovery:\n")[0]
     for job in (build, sign, publish):
         assert "inputs.operation == 'release'" in job
         assert "tools/android_release_registry.py?ref=$GITHUB_SHA" in job
@@ -520,3 +521,96 @@ def test_lost_stage_response_and_exact_rebuild():
         registry.record_stage(api, operation, code, "built", unsigned_sha256=changed,
                               build_fingerprint=BUILD,
                               fingerprint=registry.fingerprint_for(operation, code, changed, BUILD))
+
+
+def test_signed_recovery_requires_original_artifact(tmp_path):
+    api = initialized()
+    operation = request()
+    code = registry.process_release(api, operation, reserve=True)
+    evidence = dict(fingerprint=registry.fingerprint_for(operation, code, BUILD, BUILD),
+                    unsigned_sha256=BUILD, build_fingerprint=BUILD)
+    for stage in ("built", "verified"):
+        registry.record_stage(api, operation, code, stage, **evidence)
+    assert registry.verify_stage(api, operation, code, "verified", BUILD, BUILD, before_sign=True)
+    for name in registry.expected_names(operation):
+        (tmp_path / name).write_bytes(name.encode())
+    apk = tmp_path / registry.apk_name(operation)
+    signed = sha256(apk.read_bytes()).hexdigest()
+    registry.record_stage(api, operation, code, "signed", **evidence,
+                          signed_sha256=signed, provenance_sha256=sha256(b"PROVENANCE.txt").hexdigest())
+    assert registry.recovery_status(api, operation, code)["action"] == "recover-original-signed-artifact"
+    with pytest.raises(registry.RegistryError, match="already signed"):
+        registry.verify_stage(api, operation, code, "verified", BUILD, BUILD, before_sign=True)
+    apk.unlink()
+    with pytest.raises(registry.RegistryError, match="missing or unsafe"):
+        registry.claim_publication(api, operation, code, signed, tmp_path)
+    apk.write_bytes(b"replacement")
+    with pytest.raises(registry.RegistryError):
+        registry.claim_publication(api, operation, code, signed, tmp_path)
+    apk.write_bytes(apk.name.encode())
+    registry.claim_publication(api, operation, code, signed, tmp_path)
+    assert registry.recovery_status(api, operation, code)["action"] == "reconcile-only"
+
+
+def test_abandoned_external_release_is_conflict():
+    api = initialized()
+    operation = request()
+    code = registry.process_release(api, operation, reserve=True)
+    registry.abandon_release(api, operation, code, "operator-cancelled")
+    api.releases.append({"tag_name": operation["release_tag"]})
+    with pytest.raises(registry.RegistryError, match="unexpectedly exists"):
+        registry.recovery_status(api, operation, code)
+
+
+def test_recovery_workflow_has_no_signing_and_claims_before_publish():
+    from pathlib import Path
+    workflow = (Path(__file__).resolve().parents[1] /
+                ".github/workflows/worker-android-trusted-release.yml").read_text()
+    recovery = workflow.split("\n  recover_signed:\n")[1]
+    assert "inputs.operation == 'recover-signed'" in recovery
+    assert "secrets." not in recovery and "actions/checkout" not in recovery
+    assert "apksigner" not in recovery and "environment: android-signing" not in recovery
+    assert recovery.index("recovery-status") < recovery.index("download-artifact")
+    assert recovery.index("verify-recovered-signed") < recovery.index("claim-recovered-publication")
+    assert recovery.index("claim-recovered-publication") < recovery.index("gh release create")
+    assert recovery.index("gh release create") < recovery.index("reconcile-publication")
+
+
+@pytest.mark.parametrize("fault", [None, "apk", "provenance", "checksum", "missing", "extra", "symlink", "abandoned"])
+def test_verify_recovered_signed_bytes(tmp_path, fault):
+    api = initialized()
+    operation = request()
+    code = registry.process_release(api, operation, reserve=True)
+    evidence = dict(fingerprint=registry.fingerprint_for(operation, code, BUILD, BUILD),
+                    unsigned_sha256=BUILD, build_fingerprint=BUILD)
+    for stage in ("built", "verified"):
+        registry.record_stage(api, operation, code, stage, **evidence)
+    apk = tmp_path / "worker-arm64.apk"
+    provenance = tmp_path / "PROVENANCE.txt"
+    sums = tmp_path / "SHA256SUMS"
+    apk.write_bytes(b"original")
+    provenance.write_bytes(b"provenance")
+    signed = sha256(apk.read_bytes()).hexdigest()
+    sums.write_text(signed + "  worker-arm64.apk\n")
+    pinned = registry.record_stage(api, operation, code, "signed", **evidence,
+                                    signed_sha256=signed, provenance_sha256=sha256(provenance.read_bytes()).hexdigest())
+    if fault == "apk":
+        apk.write_bytes(b"replacement")
+    elif fault == "provenance":
+        provenance.write_bytes(b"replacement")
+    elif fault == "checksum":
+        sums.write_text("invalid")
+    elif fault == "missing":
+        apk.unlink()
+    elif fault == "extra":
+        (tmp_path / "extra").write_text("extra")
+    elif fault == "symlink":
+        apk.unlink()
+        apk.symlink_to(provenance)
+    elif fault == "abandoned":
+        registry.abandon_release(api, operation, code, "operator-cancelled")
+    if fault is None:
+        assert registry.verify_recovered_signed(api, operation, code, tmp_path) == pinned
+    else:
+        with pytest.raises(registry.RegistryError):
+            registry.verify_recovered_signed(api, operation, code, tmp_path)

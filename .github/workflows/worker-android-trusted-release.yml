@@ -14,6 +14,7 @@ on:
           - reconcile
           - abandon
           - recovery-status
+          - recover-signed
         default: reserve
       abandonment_reason:
         description: Explicit reason for terminal abandonment
@@ -41,6 +42,10 @@ on:
         type: string
       reservation_workflow_sha:
         description: Original workflow commit from the reservation (required for reconcile)
+        required: false
+        type: string
+      recovery_run_id:
+        description: Original trusted release run ID for signed artifact recovery
         required: false
         type: string
       channel:
@@ -740,3 +745,59 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/contents/tools/android_release_registry.py?ref=$GITHUB_SHA" --jq '.content' | base64 --decode > "$RUNNER_TEMP/android_release_registry.py"
           test -s "$RUNNER_TEMP/android_release_registry.py"
           python3 "$RUNNER_TEMP/android_release_registry.py" abandon --reason "$ABANDONMENT_REASON"
+
+  recover_signed:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.operation == 'recover-signed'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    env:
+      RESERVATION_WORKFLOW_SHA: ${{ inputs.reservation_workflow_sha }}
+    steps:
+      - name: Validate recovery run identity and active signed record
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECOVERY_RUN_ID: ${{ inputs.recovery_run_id }}
+        run: |
+          set -euo pipefail
+          [[ "$RECOVERY_RUN_ID" =~ ^[1-9][0-9]{0,18}$ ]]
+          [[ "$RESERVATION_WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RECOVERY_RUN_ID" | jq -e --arg sha "$RESERVATION_WORKFLOW_SHA" --arg repo "$GITHUB_REPOSITORY" '.head_sha == $sha and .head_branch == "main" and .event == "workflow_dispatch" and .path == ".github/workflows/worker-android-trusted-release.yml" and .repository.full_name == $repo and .status == "completed"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/contents/tools/android_release_registry.py?ref=$GITHUB_SHA" --jq '.content' | base64 --decode > "$RUNNER_TEMP/android_release_registry.py"
+          test -s "$RUNNER_TEMP/android_release_registry.py"
+          python3 "$RUNNER_TEMP/android_release_registry.py" recovery-status | jq -e '.state == "SIGNED"' >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          name: worker-release-original-key-verified
+          path: recovered
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.recovery_run_id }}
+      - name: Recover original signed artifact without signing or overwrite
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          evidence="$(python3 "$RUNNER_TEMP/android_release_registry.py" verify-recovered-signed --assets-dir recovered)"
+          signed_sha256="$(jq -er '.signed_sha256' <<< "$evidence")"
+          if [[ "$RELEASE_CHANNEL" == Pre-release ]]; then
+            tag="worker-v$APP_VERSION-test.$TEST_NUMBER"
+            name="ai-chess-arena-worker-v$APP_VERSION-test$TEST_NUMBER-arm64.apk"
+            flags=(--prerelease --latest=false)
+          elif [[ "$RELEASE_CHANNEL" == Latest ]]; then
+            tag="worker-v$APP_VERSION"
+            name="ai-chess-arena-worker-v$APP_VERSION-arm64.apk"
+            flags=(--latest=true)
+          else
+            exit 1
+          fi
+          mv recovered/worker-arm64.apk "recovered/$name"
+          (cd recovered && sha256sum "$name" > SHA256SUMS)
+          python3 "$RUNNER_TEMP/android_release_registry.py" claim-recovered-publication --signed-sha256 "$signed_sha256" --assets-dir recovered
+          if ! gh release create "$tag" "recovered/$name" recovered/SHA256SUMS recovered/PROVENANCE.txt --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" "${flags[@]}" --title "AI Chess Arena Worker $APP_VERSION ($RELEASE_CHANNEL)" --notes "Recovered original verified signed APK."; then
+            echo "Release request failed; reconcile existing publication only."
+          fi
+          python3 "$RUNNER_TEMP/android_release_registry.py" reconcile-publication
