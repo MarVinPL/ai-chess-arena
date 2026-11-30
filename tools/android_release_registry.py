@@ -167,6 +167,8 @@ def validate_stage(record, request, code, stage, previous):
         require(previous is not None, "missing preceding lifecycle stage")
         require(all(record[key] == previous[key] for key in ("fingerprint", "unsigned_sha256")),
                 "lifecycle evidence changed")
+    require(record["fingerprint"] == fingerprint_for(request, code, record["unsigned_sha256"]),
+            "invalid lifecycle fingerprint")
 
 
 def read_registry(api, *, include_lifecycle=False):
@@ -239,12 +241,11 @@ def read_registry(api, *, include_lifecycle=False):
         require(code in records and sha == records[code]["source_sha"],
                 "publication claim has no matching reservation")
         verify_claim(claim, records[code])
-        if code in lifecycle:
-            signed = lifecycle[code].get("signed")
-            require(signed is not None and claim["schema"] == 2
-                    and claim["signed_sha256"] == signed[0]["signed_sha256"]
-                    and claim["assets"]["PROVENANCE.txt"]["sha256"] == signed[0]["provenance_sha256"],
-                    "publication claim differs from signed lifecycle")
+        signed = lifecycle.get(code, {}).get("signed")
+        require(signed is not None and claim["schema"] == 2
+                and claim["signed_sha256"] == signed[0]["signed_sha256"]
+                and claim["assets"]["PROVENANCE.txt"]["sha256"] == signed[0]["provenance_sha256"],
+                "publication claim differs from signed lifecycle")
     for code, (receipt, sha) in receipts.items():
         require(code in claims and sha == records[code]["source_sha"],
                 "publication receipt has no matching claim")

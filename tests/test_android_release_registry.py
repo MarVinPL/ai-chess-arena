@@ -116,17 +116,15 @@ def test_concurrent_reservations_create_one_reference():
     assert list(registry.read_registry(api)[1]) == [1004]
 
 
-def test_publication_claim_survives_deleted_or_missing_release():
-    api = initialized()
-    code = registry.process_release(api, request(), reserve=True)
-    claim = {"schema": 1, "version_code": code, "release_tag": request()["release_tag"],
-             "signed_sha256": "1" * 64}
-    registry.create_record(api, f"publish-{code}", SOURCE, claim)
+def test_publication_claim_survives_deleted_or_missing_release(claimed_release):
+    api, operation, code = claimed_release
+    api.releases.clear()
+    api.published_refs.clear()
     with pytest.raises(registry.RegistryError, match="publication already claimed"):
-        registry.process_release(api, request(), reserve=True)
+        registry.process_release(api, operation, reserve=True)
     with pytest.raises(registry.RegistryError, match="publication already claimed"):
-        registry.process_release(api, request(), reserve=False, expected=code)
-    assert registry.process_release(api, request("7"), reserve=True) == 1005
+        registry.process_release(api, operation, reserve=False, expected=code)
+    assert registry.process_release(api, request("7"), reserve=True) == code + 1
 
 
 @pytest.fixture
@@ -289,7 +287,8 @@ def test_lifecycle_create_only_order_and_digest_binding():
     api = initialized(1004)
     operation = request()
     code = registry.process_release(api, operation, reserve=True)
-    evidence = dict(fingerprint="a" * 64, unsigned_sha256="b" * 64)
+    evidence = dict(fingerprint=registry.fingerprint_for(operation, code, "b" * 64),
+                    unsigned_sha256="b" * 64)
     def stage(name, **changes):
         return registry.record_stage(api, operation, code, name, **(evidence | changes))
     with pytest.raises(registry.RegistryError, match="preceding"):
@@ -297,7 +296,8 @@ def test_lifecycle_create_only_order_and_digest_binding():
     first = stage("built")
     assert stage("built") == first
     with pytest.raises(registry.RegistryError, match="immutable"):
-        stage("built", unsigned_sha256="c" * 64)
+        stage("built", unsigned_sha256="c" * 64,
+              fingerprint=registry.fingerprint_for(operation, code, "c" * 64))
     with pytest.raises(registry.RegistryError, match="changed"):
         stage("verified", fingerprint="c" * 64)
     stage("verified")
@@ -311,7 +311,8 @@ def test_lifecycle_blocks_mismatched_publication(tmp_path):
     api = initialized(1004)
     operation = request()
     code = registry.process_release(api, operation, reserve=True)
-    evidence = dict(fingerprint="a" * 64, unsigned_sha256="b" * 64)
+    evidence = dict(fingerprint=registry.fingerprint_for(operation, code, "b" * 64),
+                    unsigned_sha256="b" * 64)
     registry.record_stage(api, operation, code, "built", **evidence)
     for name in registry.expected_names(operation):
         (tmp_path / name).write_bytes(name.encode())
@@ -340,3 +341,41 @@ def test_verify_attestation_rejects_missing_or_swapped_evidence():
     assert registry.verify_stage(api, operation, code, "verified", unsigned)["fingerprint"] == fingerprint
     with pytest.raises(registry.RegistryError, match="lifecycle evidence"):
         registry.verify_stage(api, operation, code, "verified", "c" * 64)
+
+@pytest.mark.parametrize("missing", [("built", "verified", "signed"), ("signed",), ("verified",), ("built",)])
+def test_claim_read_and_reconcile_require_complete_lifecycle(claimed_release, missing):
+    api, operation, code = claimed_release
+    for stage in missing:
+        del api.refs[f"{registry.PREFIX}{stage}-{code}"]
+    for action in (lambda: registry.read_registry(api),
+                   lambda: registry.reconcile_publication(api, operation, code)):
+        with pytest.raises(registry.RegistryError, match="signed lifecycle|preceding"):
+            action()
+    assert f"{registry.PREFIX}published-{code}" not in api.refs
+
+
+def test_consistent_but_forged_fingerprint_rejected(claimed_release):
+    api, operation, code = claimed_release
+    for stage in registry.STAGES:
+        ref = api.refs[f"{registry.PREFIX}{stage}-{code}"]
+        tag = api.tags[ref["object"]["sha"]]
+        record = json.loads(tag["message"])
+        record["fingerprint"] = "0" * 64
+        tag["message"] = json.dumps(record)
+    with pytest.raises(registry.RegistryError, match="invalid lifecycle fingerprint"):
+        registry.read_registry(api)
+    with pytest.raises(registry.RegistryError, match="invalid lifecycle fingerprint"):
+        registry.reconcile_publication(api, operation, code)
+
+
+def test_legacy_claim_without_lifecycle_fails_closed():
+    api = initialized()
+    operation = request()
+    code = registry.process_release(api, operation, reserve=True)
+    registry.create_record(api, f"publish-{code}", SOURCE,
+                           {"schema": 1, "version_code": code,
+                            "release_tag": operation["release_tag"], "signed_sha256": "1" * 64})
+    with pytest.raises(registry.RegistryError, match="signed lifecycle"):
+        registry.read_registry(api)
+    with pytest.raises(registry.RegistryError, match="signed lifecycle"):
+        registry.reconcile_publication(api, operation, code)
