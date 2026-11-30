@@ -19,6 +19,17 @@ HISTORICAL_CODES = {
     "worker-v0.1.3-test.5": 1003,
 }
 LIMIT = 999_999_999
+REPOSITORY = "MarVinPL/ai-chess-arena"
+CERTIFICATE = "3f0449ec3a2399ec669cce2dcbd6aa7262671345dfb983c33e2cadf4d1b0da12"
+PACKAGE = "pl.marvin.aichessarena.worker"
+
+
+def validate_sign_origin(origin):
+    require(isinstance(origin, dict) and origin.keys() ==
+            {"repository", "run_id", "run_attempt", "job_id", "artifact_id"}
+            and origin["repository"] == REPOSITORY
+            and all(positive_integer(origin[k]) for k in ("run_id", "run_attempt", "job_id", "artifact_id")),
+            "invalid signing origin")
 SHA = r"[0-9a-f]{40}"
 SHA256 = r"[0-9a-f]{64}"
 NUMBER = r"[1-9][0-9]{0,8}"
@@ -156,6 +167,9 @@ def validate_stage(record, request, code, stage, previous):
     fields = {"schema", "version_code", "stage", "release_tag", "fingerprint", "build_fingerprint", "unsigned_sha256"}
     if stage == "signed":
         fields |= {"signed_sha256", "provenance_sha256"}
+        if "sign_origin" in record:
+            fields.add("sign_origin")
+            validate_sign_origin(record["sign_origin"])
     require(record.keys() == fields and record["schema"] == 2
             and record["version_code"] == code and record["stage"] == stage
             and record["release_tag"] == request["release_tag"],
@@ -270,7 +284,7 @@ def read_registry(api, *, include_lifecycle=False, include_abandoned=False):
 
 
 def record_stage(api, request, code, stage, *, fingerprint, unsigned_sha256, build_fingerprint,
-                 signed_sha256=None, provenance_sha256=None):
+                 signed_sha256=None, provenance_sha256=None, sign_origin=None):
     """Append a create-only stage; exact retries are idempotent."""
     require(stage in STAGES, "unknown lifecycle stage")
     baseline, records, claims, _, lifecycle, abandoned = read_registry(api, include_lifecycle=True, include_abandoned=True)
@@ -283,8 +297,11 @@ def record_stage(api, request, code, stage, *, fingerprint, unsigned_sha256, bui
               "unsigned_sha256": unsigned_sha256, "build_fingerprint": build_fingerprint}
     if stage == "signed":
         record.update(signed_sha256=signed_sha256, provenance_sha256=provenance_sha256)
+        if sign_origin is not None:
+            validate_sign_origin(sign_origin)
+            record["sign_origin"] = sign_origin
     else:
-        require(signed_sha256 is None and provenance_sha256 is None, "unexpected signing evidence")
+        require(signed_sha256 is None and provenance_sha256 is None and sign_origin is None, "unexpected signing evidence")
     stages = lifecycle.get(code, {})
     index = STAGES.index(stage)
     previous = stages.get(STAGES[index - 1], (None, None))[0] if index else None
@@ -457,7 +474,7 @@ def claim_publication(api, request, code, signed_sha256, directory):
             "publication decision not confirmed")
 
 
-def reconcile_publication(api, request, code):
+def reconcile_publication(api, request, code, *, read_only=False):
     _, records, claims, receipts = read_registry(api)
     require(records.get(code) == request, "release inputs do not match reservation")
     require(code in claims and claims[code][0]["schema"] == 2,
@@ -495,8 +512,72 @@ def reconcile_publication(api, request, code):
     if code in receipts:
         require(receipts[code][0] == receipt, "published release or asset IDs changed")
     else:
+        require(not read_only, "published receipt required")
         create_record(api, f"published-{code}", request["source_sha"], receipt)
     return receipt
+
+
+def release_metadata(api, code):
+    """Read-only projection of an immutable receipt plus live GitHub release."""
+    baseline, records, claims, receipts, lifecycle = read_registry(api, include_lifecycle=True)
+    require(code_ok(code) and code in records and code in receipts, "published receipt required")
+    request = records[code]
+    signed = lifecycle[code]["signed"][0]
+    origin = signed.get("sign_origin")
+    validate_sign_origin(origin)
+    receipt = reconcile_publication(api, request, code, read_only=True)
+    asset = receipt["assets"][apk_name(request)]
+    operation_id = hashlib.sha256(json.dumps(
+        {"repository": REPOSITORY, "version_code": code, "request": request},
+        sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    result = {"schema_version": 1, "state": "PUBLISHED", "release_operation_id": operation_id,
+              "repository": REPOSITORY, "version_code": code, "version_name": request["version"],
+              "channel": request["channel"], "release_tag": request["release_tag"],
+              "release_id": receipt["release_id"], "asset_id": asset["id"],
+              "asset_name": apk_name(request), "asset_size": asset["size"],
+              "signed_apk_sha256": asset["sha256"], "unsigned_apk_sha256": signed["unsigned_sha256"],
+              "certificate_sha256": CERTIFICATE, "package_id": PACKAGE, "abi": "arm64-v8a",
+              "source_sha": request["source_sha"], "workflow_sha": request["workflow_sha"],
+              "build_fingerprint": signed["build_fingerprint"],
+              "provenance_sha256": signed["provenance_sha256"],
+              "provenance_asset_id": receipt["assets"]["PROVENANCE.txt"]["id"],
+              "checksum_asset_id": receipt["assets"]["SHA256SUMS"]["id"],
+              "run_id": origin["run_id"], "run_attempt": origin["run_attempt"],
+              "job_id": origin["job_id"], "artifact_id": origin["artifact_id"]}
+    validate_release_metadata(result)
+    return result
+
+
+def validate_release_metadata(row):
+    strings = {"release_operation_id": SHA256, "signed_apk_sha256": SHA256,
+               "unsigned_apk_sha256": SHA256, "build_fingerprint": SHA256,
+               "provenance_sha256": SHA256, "source_sha": SHA, "workflow_sha": SHA,
+               "version_name": VERSION}
+    ints = {"release_id", "asset_id", "asset_size", "provenance_asset_id", "checksum_asset_id",
+            "run_id", "run_attempt", "job_id", "artifact_id"}
+    constants = {"schema_version": 1, "state": "PUBLISHED", "repository": REPOSITORY,
+                 "certificate_sha256": CERTIFICATE, "package_id": PACKAGE, "abi": "arm64-v8a"}
+    require(isinstance(row, dict) and row.keys() == set(strings) | ints | set(constants) |
+            {"version_code", "channel", "release_tag", "asset_name"}, "invalid metadata fields")
+    require(all(type(row[k]) is type(v) and row[k] == v for k, v in constants.items())
+            and all(isinstance(row[k], str) and re.fullmatch(pattern, row[k]) for k, pattern in strings.items())
+            and all(positive_integer(row[k]) for k in ints) and code_ok(row["version_code"]),
+            "invalid metadata value")
+    require(row["asset_size"] < 209715200, "APK size exceeds trusted release limit")
+    require(len({row["asset_id"], row["provenance_asset_id"], row["checksum_asset_id"]}) == 3,
+            "duplicate release asset IDs")
+    version = row["version_name"]
+    require(isinstance(row["release_tag"], str) and isinstance(row["asset_name"], str), "invalid asset identity")
+    if row["channel"] == "Pre-release":
+        match = re.fullmatch(r"worker-v" + re.escape(version) + r"-test\.([1-9][0-9]{0,5})", row["release_tag"])
+        require(match is not None, "invalid pre-release tag")
+        expected = f"ai-chess-arena-worker-v{version}-test{match[1]}-arm64.apk"
+    else:
+        require(row["channel"] == "Latest" and row["release_tag"] == f"worker-v{version}"
+                and row["source_sha"] == row["workflow_sha"], "invalid latest identity")
+        expected = f"ai-chess-arena-worker-v{version}-arm64.apk"
+    require(row["asset_name"] == expected, "invalid APK asset name")
+    return row
 
 
 def recovery_status(api, request, code):
@@ -579,8 +660,9 @@ def verify_stage(api, request, code, stage, unsigned_sha256, build_fingerprint, 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("operation", choices=[
-        "initialize", "reserve", "verify", "configure", "claim-publication", "reconcile-publication", "attest", "verify-attestation", "record-signed", "abandon", "recovery-status", "verify-recovered-signed", "claim-recovered-publication",
+        "initialize", "reserve", "verify", "configure", "claim-publication", "reconcile-publication", "attest", "verify-attestation", "record-signed", "abandon", "recovery-status", "verify-recovered-signed", "claim-recovered-publication", "metadata",
     ])
+    cli.add_argument("--sign-origin")
     cli.add_argument("--reason", choices=sorted(ABANDON_REASONS))
     cli.add_argument("--historical-max", type=int)
     cli.add_argument("--evidence-sha")
@@ -602,6 +684,10 @@ def main():
                           writing=args.operation == "initialize")
         if args.operation == "initialize":
             initialize(api, args.historical_max, args.evidence_sha or "")
+            return
+        if args.operation == "metadata":
+            require(os.environ["GITHUB_REPOSITORY"] == REPOSITORY, "unexpected metadata repository")
+            print(json.dumps(release_metadata(api, args.code), sort_keys=True))
             return
         workflow_key = ("RESERVATION_WORKFLOW_SHA" if args.operation in ("reconcile-publication", "abandon", "recovery-status", "verify-recovered-signed", "claim-recovered-publication")
                         else "GITHUB_SHA")
@@ -635,9 +721,11 @@ def main():
                 verify_stage(api, request, code, "verified", digest, args.build_fingerprint,
                              before_sign=args.operation == "verify-attestation")
                 if args.operation == "record-signed":
+                    require(args.sign_origin is not None, "signing origin required")
                     record_stage(api, request, code, "signed", fingerprint=fingerprint,
                                  unsigned_sha256=digest, build_fingerprint=args.build_fingerprint, signed_sha256=args.signed_sha256,
-                                 provenance_sha256=args.provenance_sha256)
+                                 provenance_sha256=args.provenance_sha256,
+                                 sign_origin=json.loads(args.sign_origin) if args.sign_origin else None)
             print(fingerprint)
             return
         if args.operation in ("claim-publication", "claim-recovered-publication"):

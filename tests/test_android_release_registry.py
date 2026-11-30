@@ -159,7 +159,9 @@ def claimed_release(tmp_path):
         registry.record_stage(api, operation, code, stage, **evidence)
     registry.record_stage(api, operation, code, "signed", **evidence,
                           signed_sha256=signed,
-                          provenance_sha256=sha256(contents["PROVENANCE.txt"]).hexdigest())
+                          provenance_sha256=sha256(contents["PROVENANCE.txt"]).hexdigest(),
+                          sign_origin={"repository": registry.REPOSITORY, "run_id": 41,
+                                       "run_attempt": 2, "job_id": 51, "artifact_id": 61})
     registry.claim_publication(api, operation, code, signed, tmp_path)
     tag = operation["release_tag"]
     api.published_refs[tag] = {"ref": f"refs/tags/{tag}",
@@ -614,3 +616,117 @@ def test_verify_recovered_signed_bytes(tmp_path, fault):
     else:
         with pytest.raises(registry.RegistryError):
             registry.verify_recovered_signed(api, operation, code, tmp_path)
+
+
+def test_release_metadata_is_read_only_and_bound_to_receipt(claimed_release):
+    api, operation, code = claimed_release
+    before = dict(api.refs)
+    with pytest.raises(registry.RegistryError, match="receipt"):
+        registry.release_metadata(api, code)
+    assert api.refs == before
+    receipt = registry.reconcile_publication(api, operation, code)
+    before = dict(api.refs)
+    row = registry.release_metadata(api, code)
+    assert registry.validate_release_metadata(row) == row
+    assert row == registry.release_metadata(api, code)
+    assert row["schema_version"] == 1 and row["state"] == "PUBLISHED"
+    assert row["version_code"] == code
+    assert row["version_name"] == operation["version"]
+    assert row["release_id"] == receipt["release_id"]
+    assert row["asset_id"] == receipt["assets"][registry.apk_name(operation)]["id"]
+    assert row["signed_apk_sha256"] == receipt["assets"][registry.apk_name(operation)]["sha256"]
+    assert row["source_sha"] == operation["source_sha"]
+    assert row["build_fingerprint"] == BUILD
+    assert (row["run_id"], row["run_attempt"], row["job_id"], row["artifact_id"]) == (41, 2, 51, 61)
+    assert api.refs == before
+
+
+@pytest.mark.parametrize("key,value", [
+    ("schema_version", 2), ("schema_version", True), ("state", "SIGNED"),
+    ("version_code", 0), ("version_code", True), ("version_code", 1000000000),
+    ("asset_id", False), ("asset_size", 209715200), ("release_id", "81"),
+    ("artifact_id", 0), ("run_attempt", 0), ("run_id", -1), ("job_id", None),
+    ("channel", "Unknown"), ("channel", "Latest"), ("release_tag", "worker-v0.1.4-test.0"),
+    ("asset_name", "../evil.apk"), ("package_id", "other"), ("abi", "x86"),
+    ("certificate_sha256", "0" * 64), ("repository", "other/repo"),
+    ("build_fingerprint", "bad"), ("provenance_sha256", "bad"),
+    ("signed_apk_sha256", "A" * 64), ("source_sha", "bad")
+])
+def test_release_metadata_rejects_bad_fields(claimed_release, key, value):
+    api, operation, code = claimed_release
+    registry.reconcile_publication(api, operation, code)
+    row = registry.release_metadata(api, code)
+    row[key] = value
+    with pytest.raises(registry.RegistryError):
+        registry.validate_release_metadata(row)
+
+
+@pytest.mark.parametrize("fault", ["missing", "extra", "duplicate-id", "changed-asset", "deleted-release", "changed-tag", "missing-origin"])
+def test_release_metadata_fails_closed(claimed_release, fault):
+    api, operation, code = claimed_release
+    registry.reconcile_publication(api, operation, code)
+    row = registry.release_metadata(api, code)
+    if fault == "missing":
+        del row["asset_id"]
+    elif fault == "extra":
+        row["unexpected"] = True
+    elif fault == "duplicate-id":
+        row["provenance_asset_id"] = row["asset_id"]
+    elif fault == "changed-asset":
+        api.published_assets[81][0]["id"] += 500
+    elif fault == "deleted-release":
+        api.releases.clear()
+    elif fault == "changed-tag":
+        api.published_refs[operation["release_tag"]]["object"]["sha"] = "c" * 40
+    elif fault == "missing-origin":
+        ref = api.refs[registry.PREFIX + f"signed-{code}"]
+        tag = api.tags[ref["object"]["sha"]]
+        record = json.loads(tag["message"])
+        del record["sign_origin"]
+        tag["message"] = json.dumps(record)
+    before = dict(api.refs)
+    with pytest.raises(registry.RegistryError):
+        if fault in ("missing", "extra", "duplicate-id"):
+            registry.validate_release_metadata(row)
+        else:
+            registry.release_metadata(api, code)
+    assert api.refs == before
+
+
+def test_recovery_download_is_pinned_to_signed_origin():
+    from pathlib import Path
+    workflow = (Path(__file__).resolve().parents[1] /
+                ".github/workflows/worker-android-trusted-release.yml").read_text()
+    recovery = workflow.split("\n  recover_signed:\n")[1]
+    assert ".evidence.sign_origin" in recovery
+    assert ".run_id == $run" in recovery
+    assert "actions/jobs/$job_id" in recovery
+    assert "actions/artifacts/$artifact_id" in recovery
+    assert "artifact-ids: ${{ steps.recovery_origin.outputs.artifact_id }}" in recovery
+    assert "name: worker-release-original-key-verified" not in recovery
+    publish = workflow.split("\n  publish:\n")[1].split("\n  reconcile:\n")[0]
+    assert "artifact-ids: ${{ needs.sign.outputs.artifact_id }}" in publish
+    assert '--sign-origin "$sign_origin"' in publish
+
+
+def test_release_metadata_latest_shape(claimed_release):
+    api, operation, code = claimed_release
+    registry.reconcile_publication(api, operation, code)
+    row = registry.release_metadata(api, code)
+    row.update(channel="Latest", release_tag="worker-v0.1.4",
+               asset_name="ai-chess-arena-worker-v0.1.4-arm64.apk",
+               source_sha=row["workflow_sha"])
+    assert registry.validate_release_metadata(row) == row
+
+
+def test_metadata_rejects_reserved_and_abandoned():
+    api = initialized()
+    operation = request()
+    code = registry.process_release(api, operation, reserve=True)
+    for abandoned in (False, True):
+        if abandoned:
+            registry.abandon_release(api, operation, code, "operator-cancelled")
+        before = dict(api.refs)
+        with pytest.raises(registry.RegistryError, match="receipt"):
+            registry.release_metadata(api, code)
+        assert before == api.refs

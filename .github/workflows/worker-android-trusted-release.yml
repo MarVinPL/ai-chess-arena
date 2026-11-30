@@ -456,6 +456,8 @@ jobs:
     outputs:
       signed_sha256: ${{ steps.verify_signed.outputs.sha256 }}
       provenance_sha256: ${{ steps.verify_signed.outputs.provenance_sha256 }}
+      artifact_id: ${{ steps.upload_signed.outputs.artifact-id }}
+      run_attempt: ${{ steps.verify_signed.outputs.run_attempt }}
     permissions:
       contents: read
     steps:
@@ -600,9 +602,11 @@ jobs:
             "Certificate SHA-256: $cert" \
             "Unsigned APK SHA-256: $UNSIGNED_SHA256" "Signed APK SHA-256: $signed_sha256" "ABI: arm64-v8a" \
             "Workflow run: $GITHUB_RUN_ID" "Workflow SHA: $GITHUB_SHA" "Fingerprint: $FINGERPRINT" "Build fingerprint: $BUILD_FINGERPRINT" > dist/PROVENANCE.txt
+          printf 'run_attempt=%s\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
           printf 'provenance_sha256=%s\n' "$(sha256sum dist/PROVENANCE.txt | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
           (cd dist && sha256sum --check SHA256SUMS)
       - uses: actions/upload-artifact@v6
+        id: upload_signed
         with:
           name: worker-release-original-key-verified
           path: dist/
@@ -616,10 +620,11 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: worker-release-original-key-verified
+          artifact-ids: ${{ needs.sign.outputs.artifact_id }}
           path: dist
       - name: Verify protected Android versionCode reservation
         working-directory: .
@@ -636,6 +641,8 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          SIGN_ARTIFACT_ID: ${{ needs.sign.outputs.artifact_id }}
+          SIGN_RUN_ATTEMPT: ${{ needs.sign.outputs.run_attempt }}
           SIGNED_SHA256: ${{ needs.sign.outputs.signed_sha256 }}
           PROVENANCE_SHA256: ${{ needs.sign.outputs.provenance_sha256 }}
           UNSIGNED_SHA256: ${{ needs.attest.outputs.unsigned_sha256 }}
@@ -674,7 +681,13 @@ jobs:
           test "$(sha256sum dist/PROVENANCE.txt | cut -d ' ' -f 1)" = "$PROVENANCE_SHA256"
           [[ "$FINGERPRINT" =~ ^[0-9a-f]{64}$ ]]
           [[ "$BUILD_FINGERPRINT" =~ ^[0-9a-f]{64}$ ]]
-          actual_fingerprint="$(python3 "$RUNNER_TEMP/android_release_registry.py" record-signed --unsigned-sha256 "$UNSIGNED_SHA256" --build-fingerprint "$BUILD_FINGERPRINT" --signed-sha256 "$SIGNED_SHA256" --provenance-sha256 "$PROVENANCE_SHA256")"
+          [[ "$SIGN_ARTIFACT_ID" =~ ^[1-9][0-9]{0,18}$ ]]
+          [[ "$SIGN_RUN_ATTEMPT" =~ ^[1-9][0-9]{0,8}$ ]]
+          job_id="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$SIGN_RUN_ATTEMPT/jobs?per_page=100" | jq -es '[.[].jobs[] | select(.name == "sign" and .conclusion == "success") | .id] | if length == 1 then .[0] else error("ambiguous signing job") end')"
+          [[ "$job_id" =~ ^[1-9][0-9]{0,18}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$SIGN_ARTIFACT_ID" | jq -e --argjson run "$GITHUB_RUN_ID" '.name == "worker-release-original-key-verified" and .expired == false and .workflow_run.id == $run' >/dev/null
+          sign_origin="$(jq -cn --arg repo "$GITHUB_REPOSITORY" --argjson run "$GITHUB_RUN_ID" --argjson attempt "$SIGN_RUN_ATTEMPT" --argjson job "$job_id" --argjson artifact "$SIGN_ARTIFACT_ID" '{repository:$repo,run_id:$run,run_attempt:$attempt,job_id:$job,artifact_id:$artifact}')"
+          actual_fingerprint="$(python3 "$RUNNER_TEMP/android_release_registry.py" record-signed --unsigned-sha256 "$UNSIGNED_SHA256" --build-fingerprint "$BUILD_FINGERPRINT" --signed-sha256 "$SIGNED_SHA256" --provenance-sha256 "$PROVENANCE_SHA256" --sign-origin "$sign_origin")"
           test "$actual_fingerprint" = "$FINGERPRINT"
           mv dist/worker-arm64.apk "dist/$name"
           (cd dist && sha256sum "$name" > SHA256SUMS && sha256sum --check SHA256SUMS)
@@ -757,6 +770,7 @@ jobs:
       RESERVATION_WORKFLOW_SHA: ${{ inputs.reservation_workflow_sha }}
     steps:
       - name: Validate recovery run identity and active signed record
+        id: recovery_origin
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -768,10 +782,18 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RECOVERY_RUN_ID" | jq -e --arg sha "$RESERVATION_WORKFLOW_SHA" --arg repo "$GITHUB_REPOSITORY" '.head_sha == $sha and .head_branch == "main" and .event == "workflow_dispatch" and .path == ".github/workflows/worker-android-trusted-release.yml" and .repository.full_name == $repo and .status == "completed"' >/dev/null
           gh api "repos/$GITHUB_REPOSITORY/contents/tools/android_release_registry.py?ref=$GITHUB_SHA" --jq '.content' | base64 --decode > "$RUNNER_TEMP/android_release_registry.py"
           test -s "$RUNNER_TEMP/android_release_registry.py"
-          python3 "$RUNNER_TEMP/android_release_registry.py" recovery-status | jq -e '.state == "SIGNED"' >/dev/null
+          status="$(python3 "$RUNNER_TEMP/android_release_registry.py" recovery-status)"
+          origin="$(jq -ce --arg repo "$GITHUB_REPOSITORY" --argjson run "$RECOVERY_RUN_ID" 'select(.state == "SIGNED") | .evidence.sign_origin | select(.repository == $repo and .run_id == $run)' <<< "$status")"
+          artifact_id="$(jq -er '.artifact_id' <<< "$origin")"
+          attempt="$(jq -er '.run_attempt' <<< "$origin")"
+          job_id="$(jq -er '.job_id' <<< "$origin")"
+          [[ "$artifact_id" =~ ^[1-9][0-9]{0,18}$ && "$attempt" =~ ^[1-9][0-9]{0,8}$ && "$job_id" =~ ^[1-9][0-9]{0,18}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$job_id" | jq -e --argjson id "$job_id" --argjson run "$RECOVERY_RUN_ID" --argjson attempt "$attempt" '.id == $id and .run_id == $run and .run_attempt == $attempt and .name == "sign" and .conclusion == "success"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact_id" | jq -e --argjson id "$artifact_id" --argjson run "$RECOVERY_RUN_ID" '.id == $id and .name == "worker-release-original-key-verified" and .expired == false and .workflow_run.id == $run' >/dev/null
+          printf 'artifact_id=%s\n' "$artifact_id" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
         with:
-          name: worker-release-original-key-verified
+          artifact-ids: ${{ steps.recovery_origin.outputs.artifact_id }}
           path: recovered
           github-token: ${{ github.token }}
           run-id: ${{ inputs.recovery_run_id }}
