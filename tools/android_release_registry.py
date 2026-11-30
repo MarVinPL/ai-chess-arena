@@ -348,11 +348,10 @@ def claim_publication(api, request, code, signed_sha256, directory):
     verify_claim(claim, request)
     _, records, _, _, lifecycle = read_registry(api, include_lifecycle=True)
     require(records.get(code) == request, "publication reservation differs")
-    if code in lifecycle:
-        signed = lifecycle[code].get("signed")
-        require(signed is not None and signed[0]["signed_sha256"] == signed_sha256
-                and signed[0]["provenance_sha256"] == assets["PROVENANCE.txt"]["sha256"],
-                "publication claim differs from signed lifecycle")
+    signed = lifecycle.get(code, {}).get("signed")
+    require(signed is not None and signed[0]["signed_sha256"] == signed_sha256
+            and signed[0]["provenance_sha256"] == assets["PROVENANCE.txt"]["sha256"],
+            "publication claim differs from signed lifecycle")
     create_record(api, f"publish-{code}", request["source_sha"], claim)
 
 
@@ -406,10 +405,27 @@ def configure(path, code):
     path.write_text(json.dumps(config, indent=2) + "\n")
 
 
+def fingerprint_for(request, code, unsigned_sha256):
+    require(re.fullmatch(SHA256, unsigned_sha256 or ""), "invalid unsigned digest")
+    return hashlib.sha256(json.dumps(
+        {"request": request, "version_code": code, "unsigned_sha256": unsigned_sha256},
+        sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def verify_stage(api, request, code, stage, unsigned_sha256):
+    _, records, claims, _, lifecycle = read_registry(api, include_lifecycle=True)
+    require(records.get(code) == request and code not in claims, "invalid lifecycle reservation")
+    record = lifecycle.get(code, {}).get(stage)
+    require(record is not None and record[0]["unsigned_sha256"] == unsigned_sha256
+            and record[0]["fingerprint"] == fingerprint_for(request, code, unsigned_sha256),
+            "missing or mismatched lifecycle evidence")
+    return record[0]
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("operation", choices=[
-        "initialize", "reserve", "verify", "configure", "claim-publication", "reconcile-publication",
+        "initialize", "reserve", "verify", "configure", "claim-publication", "reconcile-publication", "attest", "verify-attestation", "record-signed",
     ])
     cli.add_argument("--historical-max", type=int)
     cli.add_argument("--evidence-sha")
@@ -417,6 +433,8 @@ def main():
     cli.add_argument("--code", type=int)
     cli.add_argument("--signed-sha256")
     cli.add_argument("--assets-dir", type=Path)
+    cli.add_argument("--unsigned-sha256")
+    cli.add_argument("--provenance-sha256")
     args = cli.parse_args()
     try:
         if args.operation == "configure":
@@ -440,6 +458,21 @@ def main():
             print(json.dumps(reconcile_publication(api, request, expected), sort_keys=True))
             return
         code = process_release(api, request, reserve=reserve, expected=expected)
+        if args.operation in ("attest", "verify-attestation", "record-signed"):
+            digest = args.unsigned_sha256
+            fingerprint = fingerprint_for(request, code, digest)
+            if args.operation == "attest":
+                for stage in ("built", "verified"):
+                    record_stage(api, request, code, stage, fingerprint=fingerprint,
+                                 unsigned_sha256=digest)
+            else:
+                verify_stage(api, request, code, "verified", digest)
+                if args.operation == "record-signed":
+                    record_stage(api, request, code, "signed", fingerprint=fingerprint,
+                                 unsigned_sha256=digest, signed_sha256=args.signed_sha256,
+                                 provenance_sha256=args.provenance_sha256)
+            print(fingerprint)
+            return
         if args.operation == "claim-publication":
             require(args.assets_dir is not None and re.fullmatch(SHA256, args.signed_sha256 or ""),
                     "assets directory and valid signed APK digest are required")

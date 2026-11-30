@@ -140,6 +140,16 @@ def claimed_release(tmp_path):
     signed = sha256(contents[registry.apk_name(operation)]).hexdigest()
     with pytest.raises(registry.RegistryError, match="claim assets differ"):
         registry.claim_publication(api, operation, code, "0" * 64, tmp_path)
+    with pytest.raises(registry.RegistryError, match="signed lifecycle"):
+        registry.claim_publication(api, operation, code, signed, tmp_path)
+    unsigned = "b" * 64
+    evidence = dict(fingerprint=registry.fingerprint_for(operation, code, unsigned),
+                    unsigned_sha256=unsigned)
+    for stage in ("built", "verified"):
+        registry.record_stage(api, operation, code, stage, **evidence)
+    registry.record_stage(api, operation, code, "signed", **evidence,
+                          signed_sha256=signed,
+                          provenance_sha256=sha256(contents["PROVENANCE.txt"]).hexdigest())
     registry.claim_publication(api, operation, code, signed, tmp_path)
     tag = operation["release_tag"]
     api.published_refs[tag] = {"ref": f"refs/tags/{tag}",
@@ -314,3 +324,19 @@ def test_lifecycle_blocks_mismatched_publication(tmp_path):
     with pytest.raises(registry.RegistryError, match="signed lifecycle"):
         registry.claim_publication(api, operation, code, signed, tmp_path)
     assert not registry.read_registry(api)[2]
+
+
+def test_verify_attestation_rejects_missing_or_swapped_evidence():
+    api = initialized(1004)
+    operation = request()
+    code = registry.process_release(api, operation, reserve=True)
+    unsigned = "b" * 64
+    fingerprint = registry.fingerprint_for(operation, code, unsigned)
+    with pytest.raises(registry.RegistryError, match="lifecycle evidence"):
+        registry.verify_stage(api, operation, code, "verified", unsigned)
+    for stage in ("built", "verified"):
+        registry.record_stage(api, operation, code, stage, fingerprint=fingerprint,
+                              unsigned_sha256=unsigned)
+    assert registry.verify_stage(api, operation, code, "verified", unsigned)["fingerprint"] == fingerprint
+    with pytest.raises(registry.RegistryError, match="lifecycle evidence"):
+        registry.verify_stage(api, operation, code, "verified", "c" * 64)

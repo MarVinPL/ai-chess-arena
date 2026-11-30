@@ -273,18 +273,17 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
-  sign:
+  attest:
     needs: build
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.operation == 'release'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
-    environment: android-signing
-    outputs:
-      signed_sha256: ${{ steps.verify_signed.outputs.sha256 }}
     permissions:
-      contents: read
+      contents: write
+    outputs:
+      unsigned_sha256: ${{ steps.attest.outputs.sha256 }}
+      fingerprint: ${{ steps.attest.outputs.fingerprint }}
     steps:
-      # This is a NEW trusted runner: never checkout/run source code here.
       - uses: actions/download-artifact@v4
         with:
           name: worker-release-untrusted-build
@@ -314,7 +313,7 @@ jobs:
           test -x "$ANDROID_HOME/build-tools/36.0.0/apksigner"
           test -x "$ANDROID_HOME/build-tools/36.0.0/aapt"
           test -x "$ANDROID_HOME/build-tools/36.0.0/zipalign"
-      - name: Reject invalid or swapped APK before loading the original keystore
+      - name: Independently verify build APK before attestation
         shell: bash
         env:
           UNSIGNED_SHA256: ${{ needs.build.outputs.unsigned_sha256 }}
@@ -352,6 +351,107 @@ jobs:
             --jq '.content' | base64 --decode > "$RUNNER_TEMP/android_release_registry.py"
           test -s "$RUNNER_TEMP/android_release_registry.py"
           python3 "$RUNNER_TEMP/android_release_registry.py" verify
+      - name: Record independently verified build evidence
+        id: attest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UNSIGNED_SHA256: ${{ needs.build.outputs.unsigned_sha256 }}
+        run: |
+          set -euo pipefail
+          test "$(sha256sum input/worker-untrusted-debug.apk | cut -d ' ' -f 1)" = "$UNSIGNED_SHA256"
+          fingerprint="$(python3 "$RUNNER_TEMP/android_release_registry.py" attest --unsigned-sha256 "$UNSIGNED_SHA256")"
+          printf 'sha256=%s\nfingerprint=%s\n' "$UNSIGNED_SHA256" "$fingerprint" >> "$GITHUB_OUTPUT"
+
+  sign:
+    needs: attest
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.operation == 'release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: android-signing
+    outputs:
+      signed_sha256: ${{ steps.verify_signed.outputs.sha256 }}
+      provenance_sha256: ${{ steps.verify_signed.outputs.provenance_sha256 }}
+    permissions:
+      contents: read
+    steps:
+      # This is a NEW trusted runner: never checkout/run source code here.
+      - uses: actions/download-artifact@v4
+        with:
+          name: worker-release-untrusted-build
+          path: input
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install pinned Android CLI and signing tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/android-commandline-tools.zip"
+          staging="$(mktemp -d "$RUNNER_TEMP/android-cli.XXXXXX")"
+          curl --fail --location --retry 3 --silent --show-error \
+            https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip \
+            --output "$archive"
+          echo "4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583  $archive" | sha256sum --check -
+          unzip -q "$archive" -d "$staging"
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
+          test ! -e "$ANDROID_HOME/cmdline-tools/22.0"
+          mv "$staging/cmdline-tools" "$ANDROID_HOME/cmdline-tools/22.0"
+          android="$ANDROID_HOME/cmdline-tools/22.0/bin/android"
+          set +o pipefail
+          yes | "$android" --sdk="$ANDROID_HOME" sdk install build-tools/36.0.0
+          set -o pipefail
+          test -x "$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          test -x "$ANDROID_HOME/build-tools/36.0.0/aapt"
+          test -x "$ANDROID_HOME/build-tools/36.0.0/zipalign"
+      - name: Reject invalid or swapped APK before loading the original keystore
+        shell: bash
+        env:
+          UNSIGNED_SHA256: ${{ needs.attest.outputs.unsigned_sha256 }}
+        run: |
+          set -euo pipefail
+          test -f input/worker-untrusted-debug.apk
+          test ! -L input/worker-untrusted-debug.apk
+          test -f input/SHA256SUMS && test ! -L input/SHA256SUMS
+          test "$(wc -l < input/SHA256SUMS)" -eq 1
+          test "$(awk '{print $2}' input/SHA256SUMS)" = worker-untrusted-debug.apk
+          (cd input && sha256sum --check SHA256SUMS)
+          apk=input/worker-untrusted-debug.apk
+          [[ "$UNSIGNED_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          test "$(sha256sum "$apk" | cut -d ' ' -f 1)" = "$UNSIGNED_SHA256"
+          test "$(stat -c %s "$apk")" -gt 1024
+          test "$(stat -c %s "$apk")" -lt 209715200
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          "$tools/apksigner" verify --verbose "$apk"
+          "$tools/zipalign" -c -p 4 "$apk"
+          badging="$("$tools/aapt" dump badging "$apk")"
+          grep -Fq "package: name='pl.marvin.aichessarena.worker' versionCode='$VERSION_CODE' versionName='$APP_VERSION'" <<< "$badging"
+          grep -Fq "native-code: 'arm64-v8a'" <<< "$badging"
+          entries="$(unzip -Z1 "$apk")"
+          for name in llama ggml ggml-base ggml-cpu arena_llama_bridge; do
+            grep -Fxq "lib/arm64-v8a/lib${name}.so" <<< "$entries"
+          done
+      - name: Verify protected Android versionCode reservation
+        working-directory: .
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/contents/tools/android_release_registry.py?ref=$GITHUB_SHA" \
+            --jq '.content' | base64 --decode > "$RUNNER_TEMP/android_release_registry.py"
+          test -s "$RUNNER_TEMP/android_release_registry.py"
+          python3 "$RUNNER_TEMP/android_release_registry.py" verify
+      - name: Verify immutable attestation before accessing signing secrets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UNSIGNED_SHA256: ${{ needs.attest.outputs.unsigned_sha256 }}
+          FINGERPRINT: ${{ needs.attest.outputs.fingerprint }}
+        run: |
+          set -euo pipefail
+          test "$(python3 "$RUNNER_TEMP/android_release_registry.py" verify-attestation --unsigned-sha256 "$UNSIGNED_SHA256")" = "$FINGERPRINT"
       - name: Re-sign APK using original debug cert in isolated trusted job
         shell: bash
         env:
@@ -383,7 +483,8 @@ jobs:
         id: verify_signed
         shell: bash
         env:
-          UNSIGNED_SHA256: ${{ needs.build.outputs.unsigned_sha256 }}
+          UNSIGNED_SHA256: ${{ needs.attest.outputs.unsigned_sha256 }}
+          FINGERPRINT: ${{ needs.attest.outputs.fingerprint }}
         run: |
           set -euo pipefail
           tools="$ANDROID_HOME/build-tools/36.0.0"
@@ -409,7 +510,8 @@ jobs:
             "Version: $APP_VERSION ($VERSION_CODE)" "Channel: $RELEASE_CHANNEL" \
             "Certificate SHA-256: $cert" \
             "Unsigned APK SHA-256: $UNSIGNED_SHA256" "Signed APK SHA-256: $signed_sha256" "ABI: arm64-v8a" \
-            "Workflow run: $GITHUB_RUN_ID" > dist/PROVENANCE.txt
+            "Workflow run: $GITHUB_RUN_ID" "Workflow SHA: $GITHUB_SHA" "Fingerprint: $FINGERPRINT" > dist/PROVENANCE.txt
+          printf 'provenance_sha256=%s\n' "$(sha256sum dist/PROVENANCE.txt | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
           (cd dist && sha256sum --check SHA256SUMS)
       - uses: actions/upload-artifact@v6
         with:
@@ -419,7 +521,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: sign
+    needs: [attest, sign]
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.operation == 'release'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -446,6 +548,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SIGNED_SHA256: ${{ needs.sign.outputs.signed_sha256 }}
+          PROVENANCE_SHA256: ${{ needs.sign.outputs.provenance_sha256 }}
+          UNSIGNED_SHA256: ${{ needs.attest.outputs.unsigned_sha256 }}
+          FINGERPRINT: ${{ needs.attest.outputs.fingerprint }}
           RESERVATION_WORKFLOW_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
@@ -474,6 +579,10 @@ jobs:
           signed_sha256="$(sha256sum dist/worker-arm64.apk | cut -d ' ' -f 1)"
           [[ "$SIGNED_SHA256" =~ ^[0-9a-f]{64}$ ]]
           test "$signed_sha256" = "$SIGNED_SHA256"
+          test ! -L dist/PROVENANCE.txt
+          [[ "$PROVENANCE_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          test "$(sha256sum dist/PROVENANCE.txt | cut -d ' ' -f 1)" = "$PROVENANCE_SHA256"
+          test "$(python3 "$RUNNER_TEMP/android_release_registry.py" record-signed --unsigned-sha256 "$UNSIGNED_SHA256" --signed-sha256 "$SIGNED_SHA256" --provenance-sha256 "$PROVENANCE_SHA256")" = "$FINGERPRINT"
           mv dist/worker-arm64.apk "dist/$name"
           (cd dist && sha256sum "$name" > SHA256SUMS && sha256sum --check SHA256SUMS)
           printf '%s\n' "Android Worker $APP_VERSION — $RELEASE_CHANNEL" \

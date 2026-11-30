@@ -10,7 +10,8 @@ import textwrap
 
 WF = Path(__file__).resolve().parents[1] / ".github/workflows/worker-android-trusted-release.yml"
 SOURCE = WF.read_text()
-BUILD = SOURCE.split("\n  build:",1)[1].split("\n  sign:",1)[0]
+BUILD = SOURCE.split("\n  build:",1)[1].split("\n  attest:",1)[0]
+ATTEST = SOURCE.split("\n  attest:",1)[1].split("\n  sign:",1)[0]
 SIGN = SOURCE.split("\n  sign:",1)[1].split("\n  publish:",1)[0]
 PUBLISH = SOURCE.split("\n  publish:",1)[1]
 def scripts(section):
@@ -22,15 +23,21 @@ def test_trust_boundaries():
     assert "\n  workflow_dispatch:" in SOURCE
     assert not re.search(r"^  (push|pull_request|pull_request_target):", SOURCE, re.M)
     assert "\npermissions: {}" in SOURCE
-    for job in (BUILD,SIGN,PUBLISH):
+    for job in (BUILD,ATTEST,SIGN,PUBLISH):
         assert "refs/heads/main" in job
         assert "runs-on: ubuntu-24.04" in job
         assert scripts(job)
         for script in scripts(job):
             subprocess.run(["bash", "-n"], input=script, text=True, check=True)
     assert "environment: android-signing" in SIGN
-    assert "needs: build" in SIGN
-    assert "needs: sign" in PUBLISH
+    assert "needs: build" in ATTEST
+    assert "needs: attest" in SIGN
+    assert "needs: [attest, sign]" in PUBLISH
+    assert "secrets." not in ATTEST
+    assert "contents: read" in SIGN
+    assert "actions/checkout" not in ATTEST
+    assert SIGN.index("verify-attestation") < SIGN.index("secrets.")
+    assert PUBLISH.index("record-signed") < PUBLISH.index("claim-publication")
     assert "secrets." not in BUILD and "secrets." not in PUBLISH
     assert "actions/checkout" not in SIGN and "actions/checkout" not in PUBLISH
     assert "contents: write" in PUBLISH
