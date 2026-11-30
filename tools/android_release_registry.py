@@ -45,6 +45,16 @@ def require(condition, message):
         raise RegistryError(message)
 
 
+def strict_json(text):
+    def unique_pairs(pairs):
+        result = {}
+        for key, value in pairs:
+            require(key not in result, "duplicate JSON key")
+            result[key] = value
+        return result
+    return json.loads(text, object_pairs_hook=unique_pairs)
+
+
 class GitHub:
     def __init__(self, repo):
         require(re.fullmatch(r"[\w.-]+/[\w.-]+", repo), "invalid repository")
@@ -200,7 +210,7 @@ def read_registry(api, *, include_lifecycle=False, include_abandoned=False):
                 and re.fullmatch(SHA, obj["sha"]), "invalid reservation reference")
         key = name.removeprefix(PREFIX)
         tag = api(f"git/tags/{obj['sha']}")
-        record = json.loads(tag["message"])
+        record = strict_json(tag["message"])
         target = tag["object"]
         require(tag["tag"] == f"{NAMESPACE}/{key}" and target["type"] == "commit"
                 and type(record["schema"]) is int and record["schema"] in (1, 2),
@@ -355,7 +365,7 @@ def create_or_confirm(api, key, target, record):
             tag = api(f"git/tags/{matches[0]['object']['sha']}")
             require(tag["tag"] == f"{NAMESPACE}/{key}"
                     and tag["object"] == {"type": "commit", "sha": target}
-                    and json.loads(tag["message"]) == record, "conflicting recovery record")
+                    and strict_json(tag["message"]) == record, "conflicting recovery record")
         except (RegistryError, KeyError, TypeError, ValueError):
             raise original
 
@@ -517,21 +527,27 @@ def reconcile_publication(api, request, code, *, read_only=False):
     return receipt
 
 
+def release_operation_id(request, code):
+    return hashlib.sha256(json.dumps(
+        {"repository": REPOSITORY, "version_code": code, "request": request},
+        sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
 def release_metadata(api, code):
     """Read-only projection of an immutable receipt plus live GitHub release."""
     baseline, records, claims, receipts, lifecycle = read_registry(api, include_lifecycle=True)
     require(code_ok(code) and code in records and code in receipts, "published receipt required")
+    check_release_history(api, records)
     request = records[code]
     signed = lifecycle[code]["signed"][0]
     origin = signed.get("sign_origin")
     validate_sign_origin(origin)
     receipt = reconcile_publication(api, request, code, read_only=True)
     asset = receipt["assets"][apk_name(request)]
-    operation_id = hashlib.sha256(json.dumps(
-        {"repository": REPOSITORY, "version_code": code, "request": request},
-        sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    operation_id = release_operation_id(request, code)
     result = {"schema_version": 1, "state": "PUBLISHED", "release_operation_id": operation_id,
               "repository": REPOSITORY, "version_code": code, "version_name": request["version"],
+              "source_pr": int(request["pr"]), "sequence": int(request["sequence"]),
               "channel": request["channel"], "release_tag": request["release_tag"],
               "release_id": receipt["release_id"], "asset_id": asset["id"],
               "asset_name": apk_name(request), "asset_size": asset["size"],
@@ -542,6 +558,9 @@ def release_metadata(api, code):
               "provenance_sha256": signed["provenance_sha256"],
               "provenance_asset_id": receipt["assets"]["PROVENANCE.txt"]["id"],
               "checksum_asset_id": receipt["assets"]["SHA256SUMS"]["id"],
+              "checksum_sha256": receipt["assets"]["SHA256SUMS"]["sha256"],
+              "checksum_size": receipt["assets"]["SHA256SUMS"]["size"],
+              "provenance_size": receipt["assets"]["PROVENANCE.txt"]["size"],
               "run_id": origin["run_id"], "run_attempt": origin["run_attempt"],
               "job_id": origin["job_id"], "artifact_id": origin["artifact_id"]}
     validate_release_metadata(result)
@@ -551,10 +570,12 @@ def release_metadata(api, code):
 def validate_release_metadata(row):
     strings = {"release_operation_id": SHA256, "signed_apk_sha256": SHA256,
                "unsigned_apk_sha256": SHA256, "build_fingerprint": SHA256,
-               "provenance_sha256": SHA256, "source_sha": SHA, "workflow_sha": SHA,
+               "provenance_sha256": SHA256, "checksum_sha256": SHA256,
+               "source_sha": SHA, "workflow_sha": SHA,
                "version_name": VERSION}
     ints = {"release_id", "asset_id", "asset_size", "provenance_asset_id", "checksum_asset_id",
-            "run_id", "run_attempt", "job_id", "artifact_id"}
+            "run_id", "run_attempt", "job_id", "artifact_id", "source_pr", "sequence",
+            "checksum_size", "provenance_size"}
     constants = {"schema_version": 1, "state": "PUBLISHED", "repository": REPOSITORY,
                  "certificate_sha256": CERTIFICATE, "package_id": PACKAGE, "abi": "arm64-v8a"}
     require(isinstance(row, dict) and row.keys() == set(strings) | ints | set(constants) |
@@ -564,6 +585,7 @@ def validate_release_metadata(row):
             and all(positive_integer(row[k]) for k in ints) and code_ok(row["version_code"]),
             "invalid metadata value")
     require(row["asset_size"] < 209715200, "APK size exceeds trusted release limit")
+    require(row["source_pr"] <= LIMIT and row["sequence"] <= 999999, "invalid source identity")
     require(len({row["asset_id"], row["provenance_asset_id"], row["checksum_asset_id"]}) == 3,
             "duplicate release asset IDs")
     version = row["version_name"]
@@ -577,6 +599,11 @@ def validate_release_metadata(row):
                 and row["source_sha"] == row["workflow_sha"], "invalid latest identity")
         expected = f"ai-chess-arena-worker-v{version}-arm64.apk"
     require(row["asset_name"] == expected, "invalid APK asset name")
+    request = release_identity(str(row["source_pr"]), row["source_sha"], row["workflow_sha"],
+                               version, row["channel"], str(row["sequence"]))
+    require(row["release_tag"] == request["release_tag"] and
+            row["release_operation_id"] == release_operation_id(request, row["version_code"]),
+            "release operation identity differs")
     return row
 
 
@@ -725,7 +752,7 @@ def main():
                     record_stage(api, request, code, "signed", fingerprint=fingerprint,
                                  unsigned_sha256=digest, build_fingerprint=args.build_fingerprint, signed_sha256=args.signed_sha256,
                                  provenance_sha256=args.provenance_sha256,
-                                 sign_origin=json.loads(args.sign_origin) if args.sign_origin else None)
+                                 sign_origin=strict_json(args.sign_origin) if args.sign_origin else None)
             print(fingerprint)
             return
         if args.operation in ("claim-publication", "claim-recovered-publication"):

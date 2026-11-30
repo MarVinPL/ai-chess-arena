@@ -716,6 +716,7 @@ def test_release_metadata_latest_shape(claimed_release):
     row.update(channel="Latest", release_tag="worker-v0.1.4",
                asset_name="ai-chess-arena-worker-v0.1.4-arm64.apk",
                source_sha=row["workflow_sha"])
+    row["release_operation_id"] = registry.release_operation_id(request(source=WORKFLOW, channel="Latest"), code)
     assert registry.validate_release_metadata(row) == row
 
 
@@ -730,3 +731,34 @@ def test_metadata_rejects_reserved_and_abandoned():
         with pytest.raises(registry.RegistryError, match="receipt"):
             registry.release_metadata(api, code)
         assert before == api.refs
+
+
+@pytest.mark.parametrize("field,value", [
+    ("release_operation_id", "f" * 64), ("source_pr", 512), ("sequence", 7),
+    ("version_code", 1005), ("source_sha", "c" * 40), ("workflow_sha", "c" * 40),
+    ("checksum_sha256", "invalid"), ("checksum_size", False), ("provenance_size", 0)
+])
+def test_metadata_identity_and_companion_evidence(claimed_release, field, value):
+    api, operation, code = claimed_release
+    receipt = registry.reconcile_publication(api, operation, code)
+    row = registry.release_metadata(api, code)
+    assert row["checksum_sha256"] == receipt["assets"]["SHA256SUMS"]["sha256"]
+    assert row["checksum_size"] == receipt["assets"]["SHA256SUMS"]["size"]
+    assert row["provenance_size"] == receipt["assets"]["PROVENANCE.txt"]["size"]
+    row[field] = value
+    with pytest.raises(registry.RegistryError):
+        registry.validate_release_metadata(row)
+
+
+def test_metadata_rejects_unaccounted_release_and_duplicate_record(claimed_release):
+    api, operation, code = claimed_release
+    registry.reconcile_publication(api, operation, code)
+    api.releases.append({"tag_name": "worker-v9.9.9"})
+    with pytest.raises(registry.RegistryError, match="unaccounted"):
+        registry.release_metadata(api, code)
+    api.releases.pop()
+    ref = api.refs[registry.PREFIX + f"signed-{code}"]
+    tag = api.tags[ref["object"]["sha"]]
+    tag["message"] = tag["message"].replace('"schema": 2', '"schema": 2, "schema": 2')
+    with pytest.raises(registry.RegistryError, match="duplicate JSON key"):
+        registry.release_metadata(api, code)

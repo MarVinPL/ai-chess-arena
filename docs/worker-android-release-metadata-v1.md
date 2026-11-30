@@ -36,6 +36,8 @@ integer IDs; consumers must not round them through floating point.
 | repository | string, exactly MarVinPL/ai-chess-arena |
 | release_operation_id | 64 hex; SHA-256 of canonical JSON of repository, version_code and reservation request |
 | version_code | integer 1..999999999; global across channels |
+| source_pr | integer 1..999999999, source pull request |
+| sequence | integer 1..999999, reserved sequence (also retained for Latest) |
 | version_name | canonical X.Y.Z; each component 0..999, no leading zeros |
 | channel | Latest or Pre-release |
 | release_tag | worker-vX.Y.Z (Latest) or worker-vX.Y.Z-test.N (Pre-release), N 1..999999 |
@@ -54,6 +56,9 @@ integer IDs; consumers must not round them through floating point.
 | provenance_sha256 | 64 hex, exact published PROVENANCE.txt |
 | provenance_asset_id | positive integer, published PROVENANCE.txt ID |
 | checksum_asset_id | positive integer, published SHA256SUMS ID |
+| checksum_sha256 | 64 hex, exact published SHA256SUMS |
+| checksum_size | positive integer bytes, SHA256SUMS |
+| provenance_size | positive integer bytes, PROVENANCE.txt |
 | run_id | positive integer, original trusted signing workflow run |
 | run_attempt | positive integer, original signing attempt |
 | job_id | positive integer, original successful sign job |
@@ -63,8 +68,10 @@ The three Release asset IDs must be distinct. Actions artifact_id is a separate
 namespace, not a Release asset_id. The operation ID is stable across retry:
 the producer uses UTF-8 JSON with sorted keys and separators comma/colon,
 including the exact reservation request (pr, source_sha, workflow_sha,
-version, channel, sequence, release_tag). Treat it as opaque on consumers;
-do not reconstruct it from version_name or channel alone.
+version, channel, sequence, release_tag). Convert source_pr and sequence to
+canonical decimal strings for reservation pr and sequence; map version_name
+to version. Validate the resulting operation ID on consumers; never derive
+it from version_name or channel alone.
 
 The signing origin is captured from the trusted signing job and its upload
 output, checked against GitHub Actions, and stored in the immutable SIGNED
