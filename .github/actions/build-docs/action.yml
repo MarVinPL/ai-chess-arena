@@ -35,4 +35,17 @@ runs:
       shell: bash
       env:
         CHROME_PATH: ${{ steps.chrome.outputs.chrome-path }}
-      run: PYTHONPATH="$RUNNER_TEMP/arena-docs-py" python3 docs/book/build.py --chrome "$CHROME_PATH"
+      run: |
+        # Use the runner's already installed, root-owned Chrome sandbox helper
+        # for CfT on Ubuntu 24.04. No sudo, chmod, sysctl or AppArmor changes.
+        # See Chromium docs/security/apparmor-userns-restrictions.md.
+        helper=/opt/google/chrome/chrome-sandbox
+        if [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_OS:-}" == Linux && -f "$helper" ]]; then
+          if [[ -L "$helper" || "$(stat -c '%u:%a' "$helper")" != "0:4755" ]]; then
+            echo "Unexpected Chrome sandbox helper ownership/mode" >&2
+            exit 1
+          fi
+          export CHROME_DEVEL_SANDBOX="$helper"
+          echo "Using preinstalled root-owned Chrome sandbox helper"
+        fi
+        PYTHONPATH="$RUNNER_TEMP/arena-docs-py" python3 docs/book/build.py --chrome "$CHROME_PATH"

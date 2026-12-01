@@ -188,12 +188,17 @@ def main():
         check_links(site)
         headings, print_input = print_toc(site / "print.html")
         pdf = site / PDF
-        run(args.chrome, "--headless", "--disable-gpu",
-            "--disable-background-networking", "--disable-extensions",
-            "--no-first-run", "--no-default-browser-check",
-            "--host-resolver-rules=MAP * ~NOTFOUND", "--no-pdf-header-footer",
-            "--user-data-dir=" + str(temp / "profile"), "--print-to-pdf=" + str(pdf),
-            print_input.as_uri(), capture_output=True)
+        try:
+            run(args.chrome, "--headless", "--disable-gpu",
+                "--disable-background-networking", "--disable-extensions",
+                "--no-first-run", "--no-default-browser-check",
+                "--host-resolver-rules=MAP * ~NOTFOUND", "--no-pdf-header-footer",
+                "--user-data-dir=" + str(temp / "profile"), "--print-to-pdf=" + str(pdf),
+                print_input.as_uri(), capture_output=True)
+        except subprocess.CalledProcessError as exc:
+            # Escape untrusted stderr instead of emitting workflow commands.
+            print("Chrome renderer stderr:", repr((exc.stderr or "")[-4000:]))
+            raise
         print_input.unlink()
         verify_pdf(pdf, headings, sha)
         # Expose the PDF on the HTML landing page, not in the PDF itself.
