@@ -116,6 +116,11 @@ public final class StopProbeTest extends Instrumentation {
                 check(modelSha256.equals(assignment.modelSha256), "Arena assigned a different GGUF");
                 execution = assignment.execution;
                 transport.register(execution);
+                check(transport.poll(execution) == null, "STOP pending before loading assignment");
+                long deadline = SystemClock.elapsedRealtime() + assignment.workload.timeoutSeconds * 1000L;
+                check(supervisor.openAssignedModel(descriptor, digest, assignment.workload),
+                    "llama.cpp could not load assigned GGUF");
+                return exerciseObserverTransport(supervisor, transport, execution, deadline);
             }
             check(supervisor.openModel(descriptor, digest, true), "llama.cpp could not load verified GGUF");
             long deadline = SystemClock.elapsedRealtime() + 60_000;
@@ -124,9 +129,6 @@ public final class StopProbeTest extends Instrumentation {
                 Thread.sleep(25);
             }
             check(decode == 1, "isolated executor did not decode the prompt");
-            if (transport != null) {
-                return exerciseObserverTransport(supervisor, transport, execution);
-            }
             check(supervisor.stop(), "could not submit STOP to llama.cpp executor");
             await(supervisor, ExecutionObservation.Phase.TERMINATED);
             return "PASS: isolated llama.cpp decode and STOP\n";
@@ -148,17 +150,20 @@ public final class StopProbeTest extends Instrumentation {
     }
 
     private static String exerciseObserverTransport(
-            Supervisor supervisor, ObserverTransport transport, StopObservation execution) throws Exception {
-        long deadline = SystemClock.elapsedRealtime() + 60_000;
+            Supervisor supervisor, ObserverTransport transport, StopObservation execution,
+            long deadline) throws Exception {
+        // Poll while the one-shot workload executes, rather than waiting for its result.
         String request = null;
         while (request == null && SystemClock.elapsedRealtime() < deadline) {
             check(supervisor.phase() == ExecutionObservation.Phase.READY, "Executor was lost before STOP");
+            check(supervisor.decodeStatus() >= 0, "Assigned inference failed");
             request = transport.poll(execution);
             if (request == null) {
                 Thread.sleep(2000);
             }
         }
-        check(request != null, "Arena did not request STOP within the probe window");
+        check(request != null && SystemClock.elapsedRealtime() < deadline,
+            "Arena did not request STOP within the assignment budget");
         check(supervisor.stop(), "could not submit Arena STOP to the registered executor");
         await(supervisor, ExecutionObservation.Phase.TERMINATED);
         String digest = transport.reportTermination(execution, request);

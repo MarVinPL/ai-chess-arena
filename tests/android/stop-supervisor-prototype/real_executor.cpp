@@ -11,10 +11,7 @@ extern "C" void arena_llama_model_close() noexcept;
 
 namespace {
 std::atomic<int> decode_status{0};
-constexpr char prompt[] =
-    "You are playing chess. Output only ONE move from the legal list in UCI notation. "
-    "FEN: rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1\n"
-    "Legal UCI moves: e2e4, d2d4\nUCI:";
+// No fixed prompt in native code; the typed workload crosses Binder.
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
@@ -25,19 +22,32 @@ Java_pl_arena_stopprobe_ProbeExecutorService_openLlama(JNIEnv *, jclass, jint ve
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_pl_arena_stopprobe_ProbeExecutorService_runLlama(JNIEnv *, jclass) {
-    // The test workload uses the production greedy generation and metrics ABI.
-    // The output is not submitted to Arena; exact Binder death is the STOP proof.
-    for (;;) {
-        char output[128] = {};
-        uint64_t metrics[9] = {};
-        const int result = arena_llama_generate_measured_v1(
-            prompt, sizeof(prompt) - 1, 16, output, sizeof(output), metrics, 9);
-        if (result < 0 || metrics[0] == 0) break;
-        decode_status.store(1, std::memory_order_release);
+Java_pl_arena_stopprobe_ProbeExecutorService_runLlama(
+        JNIEnv * env, jclass, jstring input, jint max_tokens, jboolean repeat) {
+    if (input == nullptr || max_tokens < 1 || max_tokens > 16) {
+        arena_llama_model_close();
+        decode_status.store(-1, std::memory_order_release);
+        return;
     }
+    const jsize length = env->GetStringUTFLength(input);
+    const char * prompt = length > 0 && length <= 8192
+        ? env->GetStringUTFChars(input, nullptr) : nullptr;
+    bool ok = false;
+    if (prompt != nullptr) {
+        do {
+            char output[128] = {};
+            uint64_t metrics[9] = {};
+            const int result = arena_llama_generate_measured_v1(
+                prompt, length, max_tokens, output, sizeof(output), metrics, 9);
+            ok = result >= 0 && metrics[0] != 0;
+            if (ok) decode_status.store(1, std::memory_order_release);
+        } while (ok && repeat == JNI_TRUE);
+        env->ReleaseStringUTFChars(input, prompt);
+    }
+    // A real assignment is executed once, never a repeated synthetic workload.
+    // The output stays private and is discarded; only Binder death proves STOP.
     arena_llama_model_close();
-    decode_status.store(-1, std::memory_order_release);
+    decode_status.store(ok ? 1 : -1, std::memory_order_release);
 }
 
 extern "C" JNIEXPORT jint JNICALL

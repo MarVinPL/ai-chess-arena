@@ -15,6 +15,9 @@ import java.security.PrivateKey;
 import java.security.Signature;
 import java.security.spec.ECGenParameterSpec;
 import java.util.Map;
+import java.util.ArrayList;
+import java.util.List;
+import org.json.JSONArray;
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLException;
 import org.json.JSONObject;
@@ -24,6 +27,7 @@ final class ObserverTransport {
     private static final String PATH = "/api/remote-stop-observer/v1/stop-observations";
     private static final int TIMEOUT_MS = 4_000;
     private static final int BODY_LIMIT = 1024;
+    private static final int ASSIGNMENT_BODY_LIMIT = 8192;
 
     private final URI destination;
     private final PrivateKey key;
@@ -65,10 +69,12 @@ final class ObserverTransport {
     static final class Assignment {
         final StopObservation execution;
         final String modelSha256;
+        final AssignmentWorkload workload;
 
-        Assignment(StopObservation execution, String modelSha256) {
+        Assignment(StopObservation execution, String modelSha256, AssignmentWorkload workload) {
             this.execution = execution;
             this.modelSha256 = modelSha256;
+            this.workload = workload;
         }
     }
 
@@ -81,13 +87,48 @@ final class ObserverTransport {
             requireState(reply, "waiting", 2);
             return null;
         }
-        requireState(reply, "assigned", 5);
+        requireState(reply, "assigned", 6);
         String model = reply.getString("model_sha256");
         if (!StopObservation.DIGEST.matcher(model).matches()) {
             throw new IOException("Malformed assigned model digest");
         }
+        JSONObject job = reply.getJSONObject("workload");
+        if (job.length() != 6) {
+            throw new IOException("Unexpected observer workload fields");
+        }
+        JSONArray list = job.getJSONArray("legal_moves");
+        if (list.length() < 1 || list.length() > 256) {
+            throw new IOException("Invalid legal move count");
+        }
+        List<String> moves = new ArrayList<>();
+        for (int i = 0; i < list.length(); i++) {
+            Object value = list.get(i);
+            if (!(value instanceof String)) {
+                throw new IOException("Invalid legal move type");
+            }
+            moves.add((String) value);
+        }
+        AssignmentWorkload workload = new AssignmentWorkload(
+            exactInt(job, "version"), exactString(job, "variant"), exactString(job, "fen"),
+            moves, exactInt(job, "max_tokens"), exactInt(job, "timeout_seconds"));
         return new Assignment(new StopObservation(worker, reply.getString("job_id"),
-            reply.getString("lease_sha256"), instance), model);
+            reply.getString("lease_sha256"), instance), model, workload);
+    }
+
+    private static int exactInt(JSONObject job, String field) throws Exception {
+        Object value = job.get(field);
+        if (!(value instanceof Integer)) {
+            throw new IOException("Invalid workload integer");
+        }
+        return (Integer) value;
+    }
+
+    private static String exactString(JSONObject job, String field) throws Exception {
+        Object value = job.get(field);
+        if (!(value instanceof String)) {
+            throw new IOException("Invalid workload string");
+        }
+        return (String) value;
     }
 
     void register(StopObservation execution) throws Exception {
@@ -139,7 +180,7 @@ final class ObserverTransport {
         long deadline = SystemClock.elapsedRealtime() + (waitForReceipt ? 45_000 : 10_000);
         while (true) {
             try {
-                return exchange(body, waitForReceipt);
+                return exchange(body, waitForReceipt, "assignment".equals(event) ? ASSIGNMENT_BODY_LIMIT : BODY_LIMIT);
             } catch (SSLException | RejectedObservation e) {
                 throw e;
             } catch (IOException e) {
@@ -151,7 +192,7 @@ final class ObserverTransport {
         }
     }
 
-    private JSONObject exchange(byte[] body, boolean waitForReceipt) throws Exception {
+    private JSONObject exchange(byte[] body, boolean waitForReceipt, int bodyLimit) throws Exception {
         HttpsURLConnection connection = (HttpsURLConnection) destination.toURL().openConnection();
         try {
             connection.setInstanceFollowRedirects(false);
@@ -176,7 +217,7 @@ final class ObserverTransport {
                 byte[] buffer = new byte[256];
                 int read;
                 while ((read = in.read(buffer)) != -1) {
-                    if (response.size() + read > BODY_LIMIT) {
+                    if (response.size() + read > bodyLimit) {
                         throw new RejectedObservation("STOP observer response too large");
                     }
                     response.write(buffer, 0, read);

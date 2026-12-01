@@ -32,9 +32,15 @@ public final class ProbeExecutorService extends Service {
             String name = data.readString();
             if (code == OPEN) {
                 byte[] digest = data.createByteArray();
-                boolean useLlama = data.readInt() == 1;
+                int mode = data.readInt();
+                if (mode < 0 || mode > 2) {
+                    throw new IllegalArgumentException("Unknown executor mode");
+                }
+                AssignmentWorkload workload = mode == 0 ? null : new AssignmentWorkload(
+                    data.readInt(), data.readString(), data.readString(),
+                    data.createStringArrayList(), data.readInt(), data.readInt());
                 ParcelFileDescriptor fd = ParcelFileDescriptor.CREATOR.createFromParcel(data);
-                boolean verified = verify(name, digest, useLlama, fd);
+                boolean verified = verify(name, digest, workload, mode == 2, fd);
                 reply.writeNoException();
                 reply.writeInt(verified ? 1 : 0);
             } else if (code == EXIT) {
@@ -53,12 +59,27 @@ public final class ProbeExecutorService extends Service {
     }
 
     private synchronized boolean verify(
-            String name, byte[] digest, boolean useLlama, ParcelFileDescriptor fd) {
+            String name, byte[] digest, AssignmentWorkload workload,
+            boolean assigned, ParcelFileDescriptor fd) {
         boolean pinned = false;
+        Thread watchdog = null;
         try (ParcelFileDescriptor.AutoCloseInputStream input =
                  new ParcelFileDescriptor.AutoCloseInputStream(fd)) {
             if (instance != null || name == null || digest == null || digest.length != 32) {
                 return false;
+            }
+            // The assignment's local budget includes hashing and model load.
+            // Expiry kills only this isolated process; it never signs STOP proof.
+            if (assigned) {
+                watchdog = new Thread(() -> {
+                    try {
+                        Thread.sleep(workload.timeoutSeconds * 1000L);
+                        Process.killProcess(Process.myPid());
+                    } catch (InterruptedException cancelled) {
+                        Thread.currentThread().interrupt();
+                    }
+                }, "assigned-executor-deadline");
+                watchdog.start();
             }
             long remaining = fd.getStatSize();
             if (remaining < 4) {
@@ -82,21 +103,27 @@ public final class ProbeExecutorService extends Service {
                 return false;
             }
             pinned = true;
-            if (useLlama) {
+            if (workload != null) {
                 System.loadLibrary("arena_stop_probe_llama");
                 if (!openLlama(fd.getFd())) {
                     return false;
                 }
                 realModel = true;
-                new Thread(ProbeExecutorService::runLlama, "stop-probe-llama").start();
+                new Thread(() -> runLlama(workload.prompt, workload.generationTokens(), !assigned),
+                    "stop-probe-llama").start();
             }
             instance = name;
             return true;
         } catch (IOException | NoSuchAlgorithmException | UnsatisfiedLinkError e) {
             return false;
         } finally {
-            if (pinned && instance == null) {
-                unpinGgufHeader();
+            if (instance == null) {
+                if (watchdog != null) {
+                    watchdog.interrupt();
+                }
+                if (pinned) {
+                    unpinGgufHeader();
+                }
             }
         }
     }
@@ -108,12 +135,12 @@ public final class ProbeExecutorService extends Service {
     }
 
     private synchronized int status(String name) {
-        return realModel && instance.equals(name) ? decodeStatus() : -1;
+        return realModel && instance != null && instance.equals(name) ? decodeStatus() : -1;
     }
 
     private static native boolean pinGgufHeader(int fd);
     private static native void unpinGgufHeader();
     private static native boolean openLlama(int fd);
-    private static native void runLlama();
+    private static native void runLlama(String prompt, int maxTokens, boolean repeat);
     private static native int decodeStatus();
 }

@@ -441,8 +441,19 @@ class WorkerUpdatePause:
             ).fetchone()
             if existing is not None and existing != (instance_id,):
                 raise ValueError("STOP handoff already claimed")
+            # Project the validated workload from the same authoritative snapshot.
+            # The observer never receives the raw lease or Worker credentials.
+            from remote_worker_protocol import validate_job
+
+            validated = validate_job(job)
+            if validated["variant"] != "standard":
+                raise ValueError("STOP observer workload requires standard chess")
+            workload = {key: validated[key] for key in (
+                "version", "variant", "fen", "legal_moves", "max_tokens", "timeout_seconds",
+            )}
             return {"state": "assigned", "instance_id": instance_id, "job_id": handoff[0],
-                    "lease_sha256": handoff[1], "model_sha256": job["model_sha256"]}
+                    "lease_sha256": handoff[1], "model_sha256": job["model_sha256"],
+                    "workload": workload}
 
     def register_native_stop_execution(self, evidence, signature, *, admit=lambda: None):
         """Record a supervisor-observed start against the already active Arena lease."""

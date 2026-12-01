@@ -850,8 +850,14 @@ def test_authoritative_arena_history_is_bound_to_trusted_native_stop(sandbox, mo
     assert post("native-stop-handoff", offer) == offered
     expected_assignment = {"state": "assigned", "instance_id": lookup["instance_id"],
                            "job_id": job_id, "model_sha256": MODEL_SHA,
-                           "lease_sha256": started["lease_sha256"]}
+                           "lease_sha256": started["lease_sha256"],
+                           "workload": {key: job[key] for key in (
+                               "version", "variant", "fen", "legal_moves", "max_tokens", "timeout_seconds",
+                           )}}
     assert post(ROUTE, query) == (200, expected_assignment)
+    assert lease_token not in repr(expected_assignment)
+    assert token not in repr(expected_assignment)
+    assert expected_assignment["workload"]["fen"] == board.fen()
     assert post(ROUTE, envelope("assignment", lookup, key=other_signer))[0] == 401
     assert post("job-result", {**who, "result": {
         "version": 2, "job_id": job_id, "uci": "e7e5", "lease_token": lease_token,

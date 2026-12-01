@@ -49,9 +49,9 @@ With CMake and Ninja installed, the same build command packages a CPU-only
 llama.cpp build and the JNI executor. The isolated executor calls the Worker’s shared `arena_llama_bridge.cpp`
 through its read-only descriptor ABI `arena_llama_model_open_fd`. Both
 path-based and descriptor-based opens use one model lifecycle, and the probe
-uses the same measured greedy generation loop as the Worker with a fixed
-chess prompt. The descriptor is duplicated and retained until model cleanup.
-This remains an instrumentation adapter, not production assignment routing. The optional
+uses the same measured greedy generation loop as the Worker. Only the standalone
+case repeats a synthetic chess prompt. The descriptor is duplicated and retained
+until model cleanup. This remains an instrumentation adapter, not production assignment routing. The optional
 instrumentation case waits for a successful decode, sends STOP, and checks
 for death of the exact executor Binder.
 
@@ -84,7 +84,17 @@ Arena-bound v4 assignment with the expected model. The Worker harness offers
 that exact lease through `native-stop-handoff` using its machine identity.
 The supervisor fetches the assignment over its signed channel using only the
 Worker ID and the supervisor instance ID. It checks the returned model digest
-against the expected GGUF and registers before loading it.
+against the expected GGUF and registers before loading it. Arena provides the
+validated v4 FEN, sorted legal moves, variant, and token/time budgets from the
+same authoritative assignment snapshot. The observer validates the typed
+workload, passes it through Binder, and the isolated service reconstructs and
+validates it independently. The assignment response alone has an 8 KiB bound;
+other observer responses retain their 1 KiB bound. The real assignment is
+generated once using the production prompt and token cap, without publishing
+a result. The isolated deadline includes hashing/loading; a timeout or
+unexpected death is not a STOP acknowledgement. The observer polls during
+generation after the synchronous model-open call; STOP during loading and
+normal result delivery still require production integration and physical tests.
 
 ```sh
 adb shell am instrument -w \

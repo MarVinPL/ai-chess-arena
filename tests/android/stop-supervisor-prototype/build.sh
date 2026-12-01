@@ -20,11 +20,12 @@ trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/host" "$stage/classes" "$stage/lib/arm64-v8a"
 
 "${jdk}javac" -Xlint:all -Werror -d "$stage/host" \
-    ExecutionObservation.java ObservationTest.java StopObservation.java StopObservationTest.java
+    ExecutionObservation.java ObservationTest.java StopObservation.java StopObservationTest.java AssignmentWorkload.java AssignmentWorkloadTest.java
 "${jdk}java" -cp "$stage/host" pl.arena.stopprobe.ObservationTest
 "${jdk}java" -cp "$stage/host" pl.arena.stopprobe.StopObservationTest
+"${jdk}java" -cp "$stage/host" pl.arena.stopprobe.AssignmentWorkloadTest
 "${jdk}javac" --release 11 -Xlint:all -Werror -classpath "$android_jar" -d "$stage/classes" \
-    ExecutionObservation.java ObserverTransport.java ProbeExecutorService.java StopObservation.java StopProbeTest.java Supervisor.java
+    ExecutionObservation.java ObserverTransport.java ProbeExecutorService.java StopObservation.java StopProbeTest.java Supervisor.java AssignmentWorkload.java
 jar --create --file "$stage/classes.jar" -C "$stage/classes" .
 "$build_tools/d8" --min-api 31 --lib "$android_jar" --output "$stage" "$stage/classes.jar"
 

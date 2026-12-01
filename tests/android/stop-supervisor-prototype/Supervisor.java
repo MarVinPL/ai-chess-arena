@@ -75,6 +75,20 @@ final class Supervisor implements AutoCloseable, ServiceConnection {
 
     boolean openModel(ParcelFileDescriptor readOnlyModel, byte[] sha256, boolean useLlama)
             throws RemoteException {
+        return openModel(readOnlyModel, sha256, useLlama ? AssignmentWorkload.standaloneProbe() : null,
+            useLlama ? 1 : 0);
+    }
+
+    boolean openAssignedModel(ParcelFileDescriptor readOnlyModel, byte[] sha256,
+                              AssignmentWorkload workload) throws RemoteException {
+        if (workload == null) {
+            throw new IllegalArgumentException("Missing Arena workload");
+        }
+        return openModel(readOnlyModel, sha256, workload, 2);
+    }
+
+    private boolean openModel(ParcelFileDescriptor readOnlyModel, byte[] sha256,
+                              AssignmentWorkload workload, int mode) throws RemoteException {
         IBinder binder;
         synchronized (this) {
             if (phase() != ExecutionObservation.Phase.CONNECTED) {
@@ -88,7 +102,15 @@ final class Supervisor implements AutoCloseable, ServiceConnection {
             data.writeInterfaceToken(ProbeExecutorService.DESCRIPTOR);
             data.writeString(instance);
             data.writeByteArray(sha256);
-            data.writeInt(useLlama ? 1 : 0);
+            data.writeInt(mode);
+            if (workload != null) {
+                data.writeInt(workload.version);
+                data.writeString(workload.variant);
+                data.writeString(workload.fen);
+                data.writeStringList(workload.moves);
+                data.writeInt(workload.maxTokens);
+                data.writeInt(workload.timeoutSeconds);
+            }
             readOnlyModel.writeToParcel(data, 0);
             if (!binder.transact(ProbeExecutorService.OPEN, data, reply, 0)) {
                 return false;
