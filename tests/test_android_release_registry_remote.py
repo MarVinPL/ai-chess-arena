@@ -32,7 +32,7 @@ def signing_key():
     return rsa.generate_private_key(public_exponent=65537, key_size=2048)
 
 
-def test_authenticated_workflow_can_write_only_the_bound_record(monkeypatch, modules, signing_key):
+def test_authenticated_workflow_can_write_only_the_bound_record(monkeypatch, modules, signing_key, caplog):
     service, remote = modules
     monkeypatch.setenv("ANDROID_RELEASE_WRITER_WORKFLOW_SHA", PIN)
     monkeypatch.setenv("ANDROID_RELEASE_RULESET_ID", "42")
@@ -119,6 +119,25 @@ def test_authenticated_workflow_can_write_only_the_bound_record(monkeypatch, mod
                                       {"schema": 2, "version_code": 1006, "evidence_sha": PIN})
     clearance_token = jwt.encode(claims | {"aud": remote.audience(clearance)}, signing_key, algorithm="RS256")
     assert request(clearance, clearance_token)[0] == "400 Bad Request"
+
+    for kind, fields in (
+        ("publish", {"recovery": {"source_sha": TARGET, "workflow_sha": PIN, "tag_sha": TARGET}}),
+        ("published", {"recovery_workflow_sha": PIN}),
+    ):
+        key = f"op-{'d' * 64}-{kind}-1006"
+        anchored = {"schema": 2, "version_code": 1006, **fields}
+        good = remote.encode_record(key, PIN, anchored)
+        good_token = jwt.encode(claims | {"aud": remote.audience(good)}, signing_key, algorithm="RS256")
+        assert request(good, good_token)[0] == "201 Created"
+        foreign = {"recovery": fields["recovery"] | {"workflow_sha": TARGET}} if kind == "publish" else {
+            "recovery_workflow_sha": TARGET}
+        bad = remote.encode_record(key, TARGET, anchored | foreign)
+        bad_token = jwt.encode(claims | {"aud": remote.audience(bad)}, signing_key, algorithm="RS256")
+        assert request(bad, bad_token)[0] == "401 Unauthorized"
+
+    recorded.side_effect = service.RegistryGitHubHTTPError("repos/owner/repo/git/refs", 403)
+    assert request(body, token)[0] == "502 Bad Gateway"
+    assert "create-reference failed: GitHub HTTP 403" in caplog.text
 
 
 def test_operator_credential_is_only_used_to_read_rulesets(monkeypatch, modules, tmp_path):
