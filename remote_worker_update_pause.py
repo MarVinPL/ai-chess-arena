@@ -37,8 +37,6 @@ class WorkerUpdatePause:
                 db.execute("ALTER TABLE worker_update_pause_requests ADD COLUMN stop_lease_sha256 TEXT")
             if "ack_checkpoint_sha256" not in pause_columns:
                 db.execute("ALTER TABLE worker_update_pause_requests ADD COLUMN ack_checkpoint_sha256 TEXT")
-            if "ack_operator_uid" not in pause_columns:
-                db.execute("ALTER TABLE worker_update_pause_requests ADD COLUMN ack_operator_uid INTEGER")
             db.execute("""CREATE TABLE IF NOT EXISTS worker_native_stop_reports (
                 worker_id TEXT PRIMARY KEY, job_id TEXT NOT NULL,
                 request_id TEXT NOT NULL, lease_sha256 TEXT NOT NULL, received_at REAL NOT NULL
@@ -309,7 +307,7 @@ class WorkerUpdatePause:
 
     def acknowledge_native_stop_from_arena(
         self, worker_id, job_id, request_id, *, lease_token_sha256,
-        worker_stopped_verified, operator_uid=None,
+        worker_stopped_verified,
     ):
         """Bridge a verified native STOP to Arena's persisted chess history.
 
@@ -319,8 +317,6 @@ class WorkerUpdatePause:
         self._validate_ack_identity(worker_id, job_id, request_id)
         if worker_stopped_verified is not True:
             raise ValueError("Trusted STOP verification is required")
-        if operator_uid is not None and (type(operator_uid) is not int or operator_uid < 0):
-            raise ValueError("Invalid local operator identity")
         with closing(self.jobs._db()) as db, db:
             db.execute("PRAGMA synchronous=FULL")
             db.execute("BEGIN IMMEDIATE")
@@ -330,7 +326,6 @@ class WorkerUpdatePause:
             digest = hashlib.sha256(self._canonical_checkpoint(checkpoint).encode("utf-8")).hexdigest()
             self._acknowledge_in_transaction(
                 db, worker_id, job_id, request_id, lease_token_sha256, digest,
-                operator_uid=operator_uid,
             )
         return checkpoint
 
@@ -370,10 +365,10 @@ class WorkerUpdatePause:
             raise ValueError("Invalid pause request")
 
     def _acknowledge_in_transaction(self, db, worker_id, job_id, request_id,
-                                    lease_token_sha256, checkpoint_sha256, *, operator_uid=None):
+                                    lease_token_sha256, checkpoint_sha256):
         self.jobs._reject_update_hold(db, worker_id)
         row = db.execute(
-            """SELECT job_id,request_id,phase,stop_lease_sha256,ack_checkpoint_sha256,ack_operator_uid
+            """SELECT job_id,request_id,phase,stop_lease_sha256,ack_checkpoint_sha256
             FROM worker_update_pause_requests WHERE worker_id=?""",
             (worker_id,),
         ).fetchone()
@@ -405,8 +400,6 @@ class WorkerUpdatePause:
             if row[2] == "acknowledged":
                 if row[4] != checkpoint_sha256:
                     raise ValueError("STOP acknowledgment checkpoint digest differs")
-                if operator_uid is not None and row[5] != operator_uid:
-                    raise ValueError("STOP acknowledgment was recorded under a different authority")
                 return
         elif lease_token_sha256 is not None:
             raise ValueError("STOP acknowledgment lease does not match the job protocol")
@@ -416,9 +409,9 @@ class WorkerUpdatePause:
             raise ValueError("Stale pause acknowledgment")
         db.execute(
             """UPDATE worker_update_pause_requests
-            SET phase='acknowledged',acknowledged_at=?,ack_checkpoint_sha256=?,ack_operator_uid=?
+            SET phase='acknowledged',acknowledged_at=?,ack_checkpoint_sha256=?
             WHERE worker_id=?""",
-            (self.clock(), checkpoint_sha256, operator_uid, worker_id),
+            (self.clock(), checkpoint_sha256, worker_id),
         )
 
     @staticmethod

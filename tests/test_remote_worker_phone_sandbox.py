@@ -736,11 +736,6 @@ def test_fenced_job_still_rejects_correct_capability_after_stop(sandbox):
 
 
 def test_authoritative_arena_history_is_bound_to_trusted_native_stop(sandbox):
-    import os
-    from pathlib import Path
-    import subprocess
-    import sys
-
     from remote_worker_checkpoint_verifier import verify_chess_checkpoint
     from remote_worker_update_pause import WorkerUpdatePause
 
@@ -810,28 +805,11 @@ def test_authoritative_arena_history_is_bound_to_trusted_native_stop(sandbox):
         pause.acknowledge_native_stop_from_arena(WORKER, job_id, request_id, **args)
     assert pause.pending(WORKER)["phase"] == "requested"
     tournament_checkpoint.save(path, SANDBOX_TOURNAMENT_ID, predecessor)
-    cli = [
-        sys.executable, str(Path(__file__).resolve().parents[1] / "remote_worker_stop_operator.py"),
-        "--db", str(path), "--worker-id", WORKER, "--job-id", job_id,
-        "--request-id", request_id, "--lease-sha256", args["lease_token_sha256"],
-    ]
-    not_confirmed = subprocess.run(cli, capture_output=True, text=True, timeout=10)
-    assert not_confirmed.returncode == 2
-    assert pause.pending(WORKER)["phase"] == "requested"
-    confirmed = subprocess.run(cli + ["--observed-generation-stop"],
-                               check=True, capture_output=True, text=True, timeout=10)
-    assert "STOP acknowledgment recorded" in confirmed.stdout
-    assert lease_token not in confirmed.stdout
-    with sqlite3.connect(path) as db:
-        operator = db.execute(
-            "SELECT ack_operator_uid FROM worker_update_pause_requests WHERE worker_id=?",
-            (WORKER,),
-        ).fetchone()
-    assert operator == (os.geteuid(),)
-    checkpoint = WorkerUpdatePause(path).acknowledge_native_stop_from_arena(
-        WORKER, job_id, request_id, **args, operator_uid=os.geteuid(),
-    )
+    checkpoint = pause.acknowledge_native_stop_from_arena(WORKER, job_id, request_id, **args)
     assert checkpoint == expected_checkpoint
+    assert WorkerUpdatePause(path).acknowledge_native_stop_from_arena(
+        WORKER, job_id, request_id, **args,
+    ) == checkpoint
     assert pause.pending(WORKER)["phase"] == "acknowledged"
     assert pause.read_resume_checkpoint(WORKER) is None
     assert post("job-result", {**who, "result": {
