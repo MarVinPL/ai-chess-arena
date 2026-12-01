@@ -40,10 +40,11 @@ def test_native_channel_filter_and_only_verified_worker_links():
     assert 'Command::new' not in RUST
 
 
-def test_equal_version_test_release_not_misrepresented_as_upgrade():
-    assert 'same base version' in RUST
-    assert 'update_available: latest > installed' in RUST
-    assert 'Ten sam numer wersji podstawowej nie oznacza nowszego APK' in HTML
+def test_android_newer_version_uses_package_manager_code():
+    android = RUST.split("async fn check_android_worker_release(", 1)[1].split("\n}", 1)[0]
+    assert "inspect_installed_worker_identity()?" in android
+    assert "is_upgrade(row, installed.long_version_code)" in android
+    assert "nie ma wyższego versionCode" in HTML
     assert 'Instalacja tylko ręczna' in HTML
     assert 'nie pobiera ani nie instaluje APK' in HTML
 

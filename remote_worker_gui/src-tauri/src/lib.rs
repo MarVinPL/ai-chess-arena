@@ -11,6 +11,8 @@ mod credential_journal;
 // verified APK bytes, signing certificate, package and coordinator idle checks.
 #[allow(dead_code)]
 mod android_update_asset;
+#[cfg(any(target_os = "android", test))]
+mod android_release_candidate;
 #[allow(dead_code)]
 mod android_update_download;
 // Pure policy gate; native Android PackageManager evidence is not wired yet.
@@ -687,6 +689,7 @@ async fn check_update_safety(server: String, worker_id: String) -> Result<String
 #[derive(Serialize)]
 struct ReleaseInfo {
     current_version: String,
+    installed_version_code: Option<u64>,
     latest_version: Option<String>,
     update_available: bool,
     release_notes_url: Option<String>,
@@ -772,12 +775,67 @@ async fn fetch_worker_releases() -> Result<Vec<serde_json::Value>, String> {
 #[tauri::command]
 async fn check_worker_release(channel: String) -> Result<ReleaseInfo, String> {
     let channel = WorkerReleaseChannel::parse(&channel)?;
+    #[cfg(target_os = "android")]
+    return check_android_worker_release(channel).await;
+    #[cfg(not(target_os = "android"))]
+    return check_desktop_worker_release(channel).await;
+}
+
+#[cfg(target_os = "android")]
+async fn fetch_android_release_candidates() -> Result<android_release_candidate::CandidateFeed, String> {
+    // Official release evidence is independent of the configurable game coordinator.
+    const CANDIDATE_FEED_URL: &str =
+        "https://arena.148-113-182-137.sslip.io/api/android-worker/release-candidates/v1";
+    let client = reqwest::Client::builder()
+        .https_only(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(28))
+        .build().map_err(|_| "Błąd klienta HTTPS")?;
+    let response = client.get(CANDIDATE_FEED_URL).send().await
+        .map_err(|_| "Nie udało się odczytać rejestru wydań Workera")?;
+    if response.status() != reqwest::StatusCode::OK {
+        return Err("Rejestr wydań Workera jest niedostępny".into());
+    }
+    bounded_json_response(response, 256 * 1024).await
+}
+
+#[cfg(target_os = "android")]
+async fn check_android_worker_release(channel: WorkerReleaseChannel) -> Result<ReleaseInfo, String> {
+    use android_update_identity::{WORKER_PACKAGE_ID, WORKER_SIGNING_CERT_SHA256};
+    let installed = android_update_package_manager::inspect_installed_worker_identity()?;
+    if installed.package_name != WORKER_PACKAGE_ID || installed.long_version_code == 0
+        || !installed.platform_signing_verified || installed.current_signer_count != 1
+        || installed.certificate_sha256 != WORKER_SIGNING_CERT_SHA256
+    {
+        return Err("Nie można potwierdzić zainstalowanego APK Workera".into());
+    }
+    let feed = fetch_android_release_candidates().await?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| "Nieprawidłowy zegar urządzenia")?.as_secs();
+    let candidate = feed.select(channel, now)?;
+    Ok(ReleaseInfo {
+        current_version: env!("CARGO_PKG_VERSION").to_owned(),
+        installed_version_code: Some(installed.long_version_code),
+        latest_version: candidate.map(|row| row.release_tag.clone()),
+        update_available: candidate.is_some_and(|row| {
+            android_release_candidate::is_upgrade(row, installed.long_version_code)
+        }),
+        release_notes_url: candidate.map(|row| {
+            format!("https://github.com/MarVinPL/ai-chess-arena/releases/tag/{}", row.release_tag)
+        }),
+        // Pending the next step wiring the pinned candidate into the APK commands.
+        apk_asset_available: false,
+    })
+}
+
+#[cfg(not(target_os = "android"))]
+async fn check_desktop_worker_release(channel: WorkerReleaseChannel) -> Result<ReleaseInfo, String> {
     let current = env!("CARGO_PKG_VERSION").to_string();
     let releases = fetch_worker_releases().await?;
     let installed = numeric_version(&current).ok_or("Nieprawidłowa wersja aplikacji")?;
     let candidate = newest_worker_release(&releases, channel);
     let Some((latest, tag, data)) = candidate else {
-        return Ok(ReleaseInfo { current_version: current, latest_version: None, update_available: false, release_notes_url: None, apk_asset_available: false });
+        return Ok(ReleaseInfo { current_version: current, installed_version_code: None, latest_version: None, update_available: false, release_notes_url: None, apk_asset_available: false });
     };
     let expected_path = format!("/MarVinPL/ai-chess-arena/releases/tag/{tag}");
     let notes = data.get("html_url").and_then(|v| v.as_str())
@@ -788,12 +846,10 @@ async fn check_worker_release(channel: String) -> Result<ReleaseInfo, String> {
             && url.fragment().is_none()
             && url.username().is_empty() && url.password().is_none())
         .map(|url| url.to_string());
-    // A prerelease with the same base version is never a newer installable APK.
-    // The update candidate selector is now used in the native release-check
-    // path. This is metadata only, never a download/install authorization.
+    // Preserve the desktop informational comparison. APK operations are Android-only.
     let apk_asset_available = latest > installed
         && android_update_asset::select_apk_candidate(data, tag).is_some();
-    Ok(ReleaseInfo { current_version: current, latest_version: Some(tag.to_owned()), update_available: latest > installed, release_notes_url: notes, apk_asset_available })
+    Ok(ReleaseInfo { current_version: current, installed_version_code: None, latest_version: Some(tag.to_owned()), update_available: latest > installed, release_notes_url: notes, apk_asset_available })
 }
 
 // Only Android may stage a private APK. Re-query the trusted release feed

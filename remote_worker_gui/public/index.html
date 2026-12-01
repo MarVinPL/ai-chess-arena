@@ -590,7 +590,7 @@ async function checkForWorkerUpdate(){
  checkingUpdate=true;
  button.disabled=true;
  hideReleaseLink();
- status.textContent='Sprawdzanie wydań GitHub — '+(channel==='latest'?'Latest':'Pre-release')+'…';
+ status.textContent='Sprawdzanie wydań Workera — '+(channel==='latest'?'Latest':'Pre-release')+'…';
  try{
   const info=await invoke('check_worker_release',{channel});
   if(revision!==updateChannelRevision)return;
@@ -599,7 +599,12 @@ async function checkForWorkerUpdate(){
   download.hidden=!(channel==='latest' && info.update_available===true && info.apk_asset_available===true);
   download.disabled=download.hidden||downloadingWorkerApk;
   const tag=info?.latest_version;
-  if(!tag){
+  if(Number.isSafeInteger(info.installed_version_code)){
+   const current=info.current_version+' (versionCode '+info.installed_version_code+')';
+   status.textContent=!tag?'Brak zweryfikowanych wydań w wybranym kanale. Zainstalowana: '+current+'.':
+    (info.update_available?'Dostępne zweryfikowane wydanie '+tag+'. Zainstalowana: '+current+'.':
+     'Zainstalowana: '+current+'. Wydanie '+tag+' nie ma wyższego versionCode.');
+  }else if(!tag){
    status.textContent='Brak opublikowanych wydań Workera w kanale '+(channel==='latest'?'Latest':'Pre-release')+'. Zainstalowana: '+info.current_version+'.';
   }else if(info.update_available){
    status.textContent='W kanale '+(channel==='latest'?'Latest':'Pre-release')+' dostępne wydanie '+tag+' (zainstalowana: '+info.current_version+'). '+(channel==='latest'?(info.apk_asset_available===true?'Dostępny APK ARM64 do zweryfikowania.':'Brak kwalifikującego się pliku APK ARM64')+'. Instalacja pozostaje wyłączona.':'Instalacja tylko ręczna.');

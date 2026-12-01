@@ -73,10 +73,11 @@ def test_native_release_checker_actually_uses_candidate_gate_and_displays_result
     start = lib.index("async fn check_worker_release(channel: String)")
     end = lib.index("// Fail closed: a missing coordinator confirmation", start)
     release_command = lib[start:end]
-    assert "android_update_asset::select_apk_candidate(data, tag).is_some()" in release_command
     assert "apk_asset_available: bool" in lib
-    assert "let apk_asset_available = latest > installed" in release_command
-    assert "apk_asset_available: false" in release_command
+    android = release_command.split("async fn check_android_worker_release(", 1)[1].split("\n}", 1)[0]
+    assert "feed.select(channel, now)?" in android
+    assert "installed_version_code: Some(installed.long_version_code)" in android
+    assert "apk_asset_available: false" in android
     fetch_start = lib.index("async fn fetch_worker_releases()")
     fetch_end = lib.index("async fn check_worker_release(channel: String)", fetch_start)
     fetch = lib[fetch_start:fetch_end]

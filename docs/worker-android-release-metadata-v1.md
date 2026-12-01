@@ -117,6 +117,13 @@ of APK configuration, client headers and the endpoint response.
 
 ## #462 — native Android consumer
 
+Android discovery reads this endpoint from the fixed official Arena origin
+`https://arena.148-113-182-137.sslip.io`. It validates the V1 response and
+compares each channel's highest versionCode with the installed package read
+through PackageManager. An unavailable or stale snapshot produces a
+check failure. Equal or lower versionCode is ineligible, even if the
+release tag is newer by SemVer.
+
 Keep the existing selector and native updater. Obtain metadata only from
 an authoritative registry-backed source, not a JSON object supplied by an
 untrusted caller. Validate the entire schema and official source; match the
