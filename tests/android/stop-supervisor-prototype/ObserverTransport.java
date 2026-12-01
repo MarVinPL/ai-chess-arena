@@ -14,6 +14,7 @@ import java.security.KeyStore;
 import java.security.PrivateKey;
 import java.security.Signature;
 import java.security.spec.ECGenParameterSpec;
+import java.util.Map;
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLException;
 import org.json.JSONObject;
@@ -61,13 +62,41 @@ final class ObserverTransport {
         return store;
     }
 
+    static final class Assignment {
+        final StopObservation execution;
+        final String modelSha256;
+
+        Assignment(StopObservation execution, String modelSha256) {
+            this.execution = execution;
+            this.modelSha256 = modelSha256;
+        }
+    }
+
+    Assignment fetchAssignment(String worker, String instance) throws Exception {
+        JSONObject reply = post("assignment", StopObservation.assignmentFields(worker, instance), false);
+        if (!instance.equals(reply.getString("instance_id"))) {
+            throw new IOException("Assignment belongs to another supervisor instance");
+        }
+        if ("waiting".equals(reply.getString("state"))) {
+            requireState(reply, "waiting", 2);
+            return null;
+        }
+        requireState(reply, "assigned", 5);
+        String model = reply.getString("model_sha256");
+        if (!StopObservation.DIGEST.matcher(model).matches()) {
+            throw new IOException("Malformed assigned model digest");
+        }
+        return new Assignment(new StopObservation(worker, reply.getString("job_id"),
+            reply.getString("lease_sha256"), instance), model);
+    }
+
     void register(StopObservation execution) throws Exception {
-        JSONObject reply = post(execution, "started", null, false);
+        JSONObject reply = post("started", execution.fields("started", null), false);
         requireState(reply, "registered", 1);
     }
 
     String poll(StopObservation execution) throws Exception {
-        JSONObject reply = post(execution, "poll", null, false);
+        JSONObject reply = post("poll", execution.fields("poll", null), false);
         if ("waiting".equals(reply.getString("state"))) {
             requireState(reply, "waiting", 1);
             return null;
@@ -81,7 +110,7 @@ final class ObserverTransport {
     }
 
     String reportTermination(StopObservation execution, String request) throws Exception {
-        JSONObject reply = post(execution, "terminated", request, true);
+        JSONObject reply = post("terminated", execution.fields("terminated", request), true);
         requireState(reply, "acknowledged", 2);
         String digest = reply.getString("checkpoint_sha256");
         if (!StopObservation.DIGEST.matcher(digest).matches()) {
@@ -96,14 +125,14 @@ final class ObserverTransport {
         }
     }
 
-    private JSONObject post(StopObservation execution, String event, String request,
+    private JSONObject post(String event, Map<String, String> evidence,
                             boolean waitForReceipt) throws Exception {
         Signature signer = Signature.getInstance("SHA256withECDSA");
         signer.initSign(key);
-        signer.update(execution.signedBytes(event, request));
+        signer.update(StopObservation.signedBytes(event, evidence));
         JSONObject envelope = new JSONObject()
             .put("event", event)
-            .put("evidence", new JSONObject(execution.fields(event, request)))
+            .put("evidence", new JSONObject(evidence))
             .put("signature", hex(signer.sign()));
         byte[] body = envelope.toString().getBytes(StandardCharsets.UTF_8);
 

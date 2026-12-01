@@ -5,6 +5,7 @@ checkpoints. This module gives an authenticated worker a read-only copy of a
 specifically assigned inference request; it never runs an LLM or moves pieces.
 """
 from contextlib import closing
+import hashlib
 import json
 import secrets
 import sqlite3
@@ -464,6 +465,11 @@ class WorkerInferenceDelivery:
             job = validate_job(json.loads(row[1]))
             if job["job_id"] != row[0]:
                 raise ValueError("Inference job was changed")
+            if job["version"] == 4 and table_exists(db, "worker_native_stop_handoffs") and db.execute(
+                "SELECT 1 FROM worker_native_stop_handoffs WHERE worker_id=? AND job_id=? AND lease_sha256=?",
+                (worker_id, job["job_id"], hashlib.sha256(job["lease_token"].encode("ascii")).hexdigest()),
+            ).fetchone():
+                raise ValueError("Inference was handed off to the STOP supervisor")
             move = validate_result(result, job, board_for_variant(job["fen"], job.get("variant", "standard")))
             receipt = {"version": 1, "job_id": job["job_id"], "uci": move.uci()}
             if job["version"] == 4:

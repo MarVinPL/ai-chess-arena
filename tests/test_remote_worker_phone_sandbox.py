@@ -737,6 +737,7 @@ def test_fenced_job_still_rejects_correct_capability_after_stop(sandbox):
 
 
 @pytest.mark.parametrize(("event", "expected"), [
+    ("assignment", "f1170e12653b249b642b1feddeef4dd34cf773a80f994c54049df11bca1dbb91"),
     ("started", "9a46c1f099b1d0043e76f2717e427f8fc4f3f3a446d3c0dd79717d3367a579e6"),
     ("poll", "30cf00c586e90a83871f9a46d3acbe6af134608c8d3963132c5b1d68e14cbe68"),
     ("terminated", "979cdd26ce1095e96ff184abd1be24e72affbfb40f7565dbe72c26d63095ecc5"),
@@ -746,7 +747,9 @@ def test_stop_observer_wire_matches_android_vectors(event, expected):
 
     evidence = {"worker_id": "worker_demo", "job_id": "job_demo_1",
                 "lease_sha256": "a" * 64, "instance_id": "b" * 32}
-    if event == "terminated":
+    if event == "assignment":
+        evidence = {key: evidence[key] for key in ("worker_id", "instance_id")}
+    elif event == "terminated":
         evidence["request_id"] = "c" * 32
     assert hashlib.sha256(observation_bytes(event, evidence)).hexdigest() == expected
 
@@ -827,6 +830,31 @@ def test_authoritative_arena_history_is_bound_to_trusted_native_stop(sandbox, mo
     with pytest.raises(ValueError, match="no matching Arena lease"):
         pause.register_native_stop_execution(wrong_lease, sign("started", wrong_lease))
 
+    lookup = {name: started[name] for name in ("worker_id", "instance_id")}
+    query = envelope("assignment", lookup)
+    waiting = (200, {"state": "waiting", "instance_id": lookup["instance_id"]})
+    assert post(ROUTE, query) == waiting
+    assert post(ROUTE, envelope("started", started))[0] == 409
+    offer = {**who, "job_id": job_id, "lease_token": lease_token}
+    assert post("native-stop-handoff", {**offer, "token": "invalid"})[0] == 401
+    assert post("native-stop-handoff", {**offer, "lease_token": "0" * 64})[0] == 409
+    assert post(ROUTE, query) == waiting
+    tournament_checkpoint.save(path, SANDBOX_TOURNAMENT_ID, changed)
+    assert post("native-stop-handoff", offer)[0] == 409
+    tournament_checkpoint.save(path, SANDBOX_TOURNAMENT_ID, predecessor)
+    offered = post("native-stop-handoff", offer)
+    assert offered == (200, {"state": "handoff_offered", "job_id": job_id,
+                             "lease_sha256": started["lease_sha256"], "authenticated": True,
+                             "source": "coordinator", "worker_id": WORKER, "nonce": NONCE})
+    assert post("native-stop-handoff", offer) == offered
+    expected_assignment = {"state": "assigned", "instance_id": lookup["instance_id"],
+                           "job_id": job_id, "model_sha256": MODEL_SHA,
+                           "lease_sha256": started["lease_sha256"]}
+    assert post(ROUTE, query) == (200, expected_assignment)
+    assert post(ROUTE, envelope("assignment", lookup, key=other_signer))[0] == 401
+    assert post("job-result", {**who, "result": {
+        "version": 2, "job_id": job_id, "uci": "e7e5", "lease_token": lease_token,
+    }})[0] == 409
     assert post(ROUTE, envelope("poll", started))[0] == 409
     assert post(ROUTE, envelope("started", started, key=other_signer))[0] == 401
     with monkeypatch.context() as disabled_worker_api:
@@ -836,11 +864,16 @@ def test_authoritative_arena_history_is_bound_to_trusted_native_stop(sandbox, mo
     assert post(ROUTE, envelope("poll", started)) == (200, {"state": "waiting"})
     assert post(ROUTE, {"event": "poll", "evidence": started, "signature": start_signature.hex()})[0] == 401
     replacement = dict(started, instance_id="2" * 32)
+    replacement_lookup = dict(lookup, instance_id="2" * 32)
+    assert post(ROUTE, envelope("assignment", replacement_lookup))[0] == 409
+    assert post(ROUTE, query) == (200, expected_assignment)
     with pytest.raises(ValueError, match="cannot replace"):
         pause.register_native_stop_execution(replacement, sign("started", replacement))
 
     request_id = pause.request(WORKER, job_id)
     terminated = dict(started, request_id=request_id)
+    assert post("native-stop-handoff", offer)[0] == 409
+    assert post(ROUTE, query) == waiting
     assert post(ROUTE, envelope("poll", started)) == (200, {"state": "stop_requested", "request_id": request_id})
     assert post(ROUTE, envelope("poll", replacement))[0] == 409
     assert post(ROUTE, envelope("started", started)) == (200, {"state": "registered"})

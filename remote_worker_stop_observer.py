@@ -33,7 +33,9 @@ def load_observer_key(public_key_der):
 
 def observation_bytes(event, evidence):
     fields = {**_FIELDS, "request_id": _HEX_128} if event == "terminated" else _FIELDS
-    if event not in ("started", "poll", "terminated") or not isinstance(evidence, dict) or set(evidence) != set(fields):
+    if event == "assignment":
+        fields = {"worker_id": _IDENT, "instance_id": _HEX_128}
+    if event not in ("assignment", "started", "poll", "terminated") or not isinstance(evidence, dict) or set(evidence) != set(fields):
         raise ValueError("Invalid STOP supervisor observation fields")
     if any(not isinstance(evidence[name], str) or not pattern.fullmatch(evidence[name])
            for name, pattern in fields.items()):

@@ -8,6 +8,7 @@ import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.security.MessageDigest;
 
 public final class StopProbeTest extends Instrumentation {
@@ -110,9 +111,10 @@ public final class StopProbeTest extends Instrumentation {
             StopObservation execution = null;
             if (origin != null) {
                 transport = new ObserverTransport(origin);
-                execution = new StopObservation(options.getString("observer_worker_id"),
-                    options.getString("observer_job_id"), options.getString("observer_lease_sha256"),
-                    supervisor.instanceId());
+                ObserverTransport.Assignment assignment = awaitAssignment(
+                    supervisor, transport, options.getString("observer_worker_id"));
+                check(modelSha256.equals(assignment.modelSha256), "Arena assigned a different GGUF");
+                execution = assignment.execution;
                 transport.register(execution);
             }
             check(supervisor.openModel(descriptor, digest, true), "llama.cpp could not load verified GGUF");
@@ -129,6 +131,20 @@ public final class StopProbeTest extends Instrumentation {
             await(supervisor, ExecutionObservation.Phase.TERMINATED);
             return "PASS: isolated llama.cpp decode and STOP\n";
         }
+    }
+
+    private static ObserverTransport.Assignment awaitAssignment(
+            Supervisor supervisor, ObserverTransport transport, String worker) throws Exception {
+        long deadline = SystemClock.elapsedRealtime() + 60_000;
+        while (SystemClock.elapsedRealtime() < deadline) {
+            check(supervisor.phase() == ExecutionObservation.Phase.CONNECTED, "Executor was lost before assignment");
+            ObserverTransport.Assignment assignment = transport.fetchAssignment(worker, supervisor.instanceId());
+            if (assignment != null) {
+                return assignment;
+            }
+            Thread.sleep(2000);
+        }
+        throw new IOException("Worker did not offer an active assignment");
     }
 
     private static String exerciseObserverTransport(

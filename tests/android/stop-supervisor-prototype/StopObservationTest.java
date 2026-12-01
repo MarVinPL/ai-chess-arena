@@ -7,13 +7,15 @@ final class StopObservationTest {
     public static void main(String[] args) throws Exception {
         StopObservation execution = new StopObservation("worker_demo", "job_demo_1",
             "a".repeat(64), "b".repeat(32));
-        check(execution.signedBytes("started", null),
+        check(StopObservation.signedBytes("assignment", StopObservation.assignmentFields("worker_demo", "b".repeat(32))),
+            "f1170e12653b249b642b1feddeef4dd34cf773a80f994c54049df11bca1dbb91");
+        check(StopObservation.signedBytes("started", execution.fields("started", null)),
             "9a46c1f099b1d0043e76f2717e427f8fc4f3f3a446d3c0dd79717d3367a579e6");
-        check(execution.signedBytes("poll", null),
+        check(StopObservation.signedBytes("poll", execution.fields("poll", null)),
             "30cf00c586e90a83871f9a46d3acbe6af134608c8d3963132c5b1d68e14cbe68");
-        check(execution.signedBytes("terminated", "c".repeat(32)),
+        check(StopObservation.signedBytes("terminated", execution.fields("terminated", "c".repeat(32))),
             "979cdd26ce1095e96ff184abd1be24e72affbfb40f7565dbe72c26d63095ecc5");
-        System.out.println("PASS: 3 Android/Arena STOP observation vectors");
+        System.out.println("PASS: 4 Android/Arena STOP observation vectors");
     }
 
     private static void check(byte[] bytes, String expected) throws Exception {

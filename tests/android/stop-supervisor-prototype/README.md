@@ -77,16 +77,17 @@ Pin the exported DER hex as bytes using
 `WorkerUpdatePause(sandbox_db).pin_native_stop_observer(worker_id, public_der)`.
 Enable `ARENA_ANDROID_STOP_OBSERVER_API_ENABLED=1` on that coordinator and
 expose it behind HTTPS with a certificate trusted by Android. Use an active
-Arena-bound v4 assignment with the expected model. Pass the SHA-256 of the
-ASCII lease token, keeping the raw token on the Worker side.
+Arena-bound v4 assignment with the expected model. The Worker harness offers
+that exact lease through `native-stop-handoff` using its machine identity.
+The supervisor fetches the assignment over its signed channel using only the
+Worker ID and the supervisor instance ID. It checks the returned model digest
+against the expected GGUF and registers before loading it.
 
 ```sh
 adb shell am instrument -w \
   -e model_sha256 "$EXPECTED_GGUF_SHA256" \
   -e observer_origin "$SANDBOX_HTTPS_ORIGIN" \
   -e observer_worker_id "$WORKER_ID" \
-  -e observer_job_id "$JOB_ID" \
-  -e observer_lease_sha256 "$LEASE_SHA256" \
   pl.arena.stopprobe/.StopProbeTest
 ```
 
@@ -100,6 +101,8 @@ The expected result includes
 
 The signed transport uses the default Android TLS validation, a fixed route,
 and no redirects. A fresh instrumentation run creates a fresh instance.
-The harness supplies the assignment identity for this probe. Production Worker
-handoff, signing-key provisioning and physical acceptance are tracked
-separately.
+The supervisor receives the job ID and lease digest directly from Arena.
+The Worker token and raw lease stay on the Worker side. The Worker build can
+offer from its native v4 path behind a closed compile-time gate. The sandbox
+harness exercises the route while production supervised execution and local
+STOP receipt integration are developed.

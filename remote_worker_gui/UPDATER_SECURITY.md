@@ -984,5 +984,15 @@ wymaga `ARENA_ANDROID_STOP_OBSERVER_API_ENABLED=1`. Zaufanie wynika z
 przypiętego klucza nadzorcy. Klucz Workera i sesje panelu nie autoryzują
 tej ścieżki. Testowy nadzorca Androida podpisuje obserwacje kluczem
 Android Keystore i wysyła je na skonfigurowany adres HTTPS.
-Integracja z produkcyjnym Workerem i zaufane przekazanie tożsamości
-przydziału do nadzorcy pozostają odrębnymi krokami.
+
+Przekazanie przydziału zaczyna się w istniejącej ścieżce natywnej Workera,
+po potwierdzeniu tożsamości zadania i dopuszczenia modelu. Żądanie
+`native-stop-handoff` uwierzytelnia token Workera w tej samej transakcji,
+w której sprawdza aktualny przydział v4, stan blokad i checkpoint. Arena
+zapisuje wyłącznie digest dzierżawy. Podpisane `assignment` zawiera
+`event`, `worker_id` i `instance_id`. Odpowiedź oddaje nadzorcy
+identyfikator zadania oraz digest dzierżawy i modelu. Pierwsze zgodne
+`started` wiąże tę dzierżawę z jedną instancją. Worker nie uruchamia
+własnego executora w gałęzi przekazania. Arena odrzuca standardową
+ścieżkę wyniku dla przekazanej dzierżawy. Gałąź kompilacyjna jest domyślnie
+zamknięta do czasu integracji wykonania nadzorowanego i lokalnego raportu STOP.

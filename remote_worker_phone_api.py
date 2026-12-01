@@ -5,6 +5,7 @@ complete, or create an Arena checkpoint. Only the trusted tournament
 coordinator can do so. Live phone inference remains DISABLED independently.
 """
 import json
+import os
 import re
 
 from remote_worker_tokens import WorkerTokenStore
@@ -16,6 +17,7 @@ ROUTES = frozenset({
     "/api/remote-workers/ready",
     "/api/remote-workers/job-result",
     "/api/remote-workers/update-pause-poll",
+    "/api/remote-workers/native-stop-handoff",
     "/api/remote-workers/native-stop-report",
     "/api/remote-workers/native-stop-recovery",
     "/api/remote-workers/board-view",
@@ -41,6 +43,8 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
             if path.endswith("/resource-validate") else
             {"worker_id", "token", "nonce", "result"}
             if path.endswith("/job-result") else
+            {"worker_id", "token", "nonce", "job_id", "lease_token"}
+            if path.endswith("/native-stop-handoff") else
             {"worker_id", "token", "nonce", "job_id", "request_id", "lease_token"}
             if path.endswith(("/native-stop-report", "/native-stop-recovery")) else
             {"worker_id", "token", "nonce"}
@@ -55,11 +59,21 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
         handler.send_json({"error": "Nieprawidłowe żądanie Workera"}, 400)
         return True
 
-    if path.endswith(("/native-stop-recovery", "/native-stop-report")):
+    if path.endswith(("/native-stop-handoff", "/native-stop-recovery", "/native-stop-report")):
         from remote_worker_update_pause import WorkerUpdatePause
         try:
-            args = (worker_id, payload["job_id"], payload["request_id"], payload["lease_token"], token)
             admit = lambda: admit_identity(path, worker_id)
+            if path.endswith("/native-stop-handoff"):
+                if os.environ.get("ARENA_ANDROID_STOP_OBSERVER_API_ENABLED") != "1":
+                    handler.send_json({"error": "STOP observer unavailable"}, 503)
+                    return True
+                result = WorkerUpdatePause(db).offer_native_stop_handoff(
+                    worker_id, payload["job_id"], payload["lease_token"], token, admit=admit,
+                )
+                handler.send_json(dict(result, authenticated=True, source="coordinator",
+                                       worker_id=worker_id, nonce=nonce))
+                return True
+            args = (worker_id, payload["job_id"], payload["request_id"], payload["lease_token"], token)
             if path.endswith("/native-stop-recovery"):
                 result = WorkerUpdatePause.validate_native_stop(db, *args, admit=admit)
             else:

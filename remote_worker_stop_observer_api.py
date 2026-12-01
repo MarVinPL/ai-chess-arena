@@ -28,7 +28,9 @@ def handle_stop_observer(handler, db, payload, *, admit_identity):
     admit = lambda: admit_identity(ROUTE, evidence["worker_id"])
     try:
         pause = WorkerUpdatePause(db)
-        if event == "started":
+        if event == "assignment":
+            reply = pause.read_native_stop_handoff(evidence, signature, admit=admit)
+        elif event == "started":
             pause.register_native_stop_execution(evidence, signature, admit=admit)
             reply = {"state": "registered"}
         elif event == "poll":

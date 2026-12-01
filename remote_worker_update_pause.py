@@ -59,6 +59,9 @@ class WorkerUpdatePause:
             db.execute("""CREATE TABLE IF NOT EXISTS worker_native_stop_observers (
                 worker_id TEXT PRIMARY KEY, public_key_der BLOB NOT NULL UNIQUE
             )""")
+            db.execute("""CREATE TABLE IF NOT EXISTS worker_native_stop_handoffs (
+                worker_id TEXT PRIMARY KEY, job_id TEXT NOT NULL, lease_sha256 TEXT NOT NULL
+            )""")
             db.execute("""CREATE TABLE IF NOT EXISTS worker_native_stop_executions (
                 lease_sha256 TEXT PRIMARY KEY,
                 worker_id TEXT NOT NULL, job_id TEXT NOT NULL, instance_id TEXT NOT NULL,
@@ -349,6 +352,86 @@ class WorkerUpdatePause:
             raise StopObserverAuthenticationError("No pinned STOP supervisor for Worker")
         verify_observation(observer[0], message, signature)
 
+    def _active_supervisor_job(self, db, worker_id, now):
+        from remote_worker_inference_delivery import WorkerInferenceDelivery
+
+        if not db.execute(
+            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='worker_inference_assignments'"
+        ).fetchone():
+            return None
+        snapshot = WorkerInferenceDelivery.poll_assigned_job_in_snapshot(db, worker_id, now)
+        job = snapshot.get("job")
+        if snapshot["state"] != "assigned" or job["version"] != 4:
+            return None
+        if self._bound_arena_checkpoint(db, worker_id, job["job_id"]) is None:
+            return None
+        return job
+
+    def offer_native_stop_handoff(self, worker_id, job_id, lease_token, token, *, admit=lambda: None):
+        """Authorize only the Worker token holder to offer its exact active generation."""
+        from remote_worker_tokens import WorkerTokenStore
+
+        self.jobs._id(worker_id)
+        self.jobs._id(job_id)
+        if not isinstance(lease_token, str) or len(lease_token) != 64 or any(
+            c not in "0123456789abcdef" for c in lease_token
+        ):
+            raise ValueError("Invalid handoff lease")
+        with closing(self.jobs._db()) as db, db:
+            db.execute("PRAGMA synchronous=FULL")
+            db.execute("BEGIN IMMEDIATE")
+            now = self.clock()
+            if not WorkerTokenStore.authenticate_in_snapshot(db, worker_id, token, clock=lambda: now):
+                raise PermissionError("Worker authentication failed")
+            admit()
+            job = self._active_supervisor_job(db, worker_id, now)
+            if job is None or job["job_id"] != job_id or not secrets.compare_digest(job["lease_token"], lease_token):
+                raise ValueError("STOP handoff has no matching active Arena lease")
+            if not db.execute(
+                "SELECT 1 FROM worker_native_stop_observers WHERE worker_id=?", (worker_id,),
+            ).fetchone():
+                raise ValueError("STOP handoff requires a pinned supervisor")
+            digest = hashlib.sha256(lease_token.encode("ascii")).hexdigest()
+            db.execute(
+                "INSERT INTO worker_native_stop_handoffs VALUES (?,?,?) "
+                "ON CONFLICT(worker_id) DO UPDATE SET job_id=excluded.job_id, lease_sha256=excluded.lease_sha256 "
+                "WHERE job_id!=excluded.job_id OR lease_sha256!=excluded.lease_sha256",
+                (worker_id, job_id, digest),
+            )
+        return {"state": "handoff_offered", "job_id": job_id, "lease_sha256": digest}
+
+    @staticmethod
+    def _native_stop_handoff(db, worker_id):
+        return db.execute(
+            "SELECT job_id,lease_sha256 FROM worker_native_stop_handoffs WHERE worker_id=?",
+            (worker_id,),
+        ).fetchone()
+
+    def read_native_stop_handoff(self, evidence, signature, *, admit=lambda: None):
+        """Let the pinned supervisor discover the Worker-authorized assignment."""
+        from remote_worker_stop_observer import observation_bytes
+
+        evidence = evidence.copy() if type(evidence) is dict else None
+        message = observation_bytes("assignment", evidence)
+        worker_id, instance_id = evidence["worker_id"], evidence["instance_id"]
+        with closing(self.jobs._db()) as db, db:
+            db.execute("BEGIN")
+            self._verify_native_stop_observation(db, worker_id, message, signature)
+            admit()
+            handoff = self._native_stop_handoff(db, worker_id)
+            if handoff is None:
+                return {"state": "waiting", "instance_id": instance_id}
+            job = self._active_supervisor_job(db, worker_id, self.clock())
+            if job is None or handoff != (job["job_id"], hashlib.sha256(job["lease_token"].encode("ascii")).hexdigest()):
+                return {"state": "waiting", "instance_id": instance_id}
+            existing = db.execute(
+                "SELECT instance_id FROM worker_native_stop_executions WHERE lease_sha256=?", (handoff[1],),
+            ).fetchone()
+            if existing is not None and existing != (instance_id,):
+                raise ValueError("STOP handoff already claimed")
+            return {"state": "assigned", "instance_id": instance_id, "job_id": handoff[0],
+                    "lease_sha256": handoff[1], "model_sha256": job["model_sha256"]}
+
     def register_native_stop_execution(self, evidence, signature, *, admit=lambda: None):
         """Record a supervisor-observed start against the already active Arena lease."""
         from remote_worker_stop_observer import observation_bytes
@@ -376,6 +459,8 @@ class WorkerUpdatePause:
                 "SELECT worker_id,job_id,instance_id FROM worker_native_stop_executions "
                 "WHERE lease_sha256=?", (lease_digest,),
             ).fetchone()
+            if self._native_stop_handoff(db, worker_id) != (job_id, lease_digest):
+                raise ValueError("STOP execution requires an exact Worker handoff")
             if execution == (worker_id, job_id, instance_id):
                 return
             if db.execute(
@@ -385,6 +470,8 @@ class WorkerUpdatePause:
                 raise ValueError("STOP supervisor cannot register after STOP was requested")
             if execution is not None:
                 raise ValueError("STOP supervisor cannot replace the registered execution")
+            if self._active_supervisor_job(db, worker_id, self.clock()) is None:
+                raise ValueError("STOP handoff is no longer active")
             inserted = db.execute(
                 "INSERT INTO worker_native_stop_executions "
                 "(lease_sha256,worker_id,job_id,instance_id,started_signature) VALUES (?,?,?,?,?) "
@@ -417,7 +504,8 @@ class WorkerUpdatePause:
                 "AND state='running' AND deadline>?",
                 (worker_id, job_id, self.clock()),
             ).fetchone()
-            if not execution or not active or self._stop_lease_digest(db, worker_id, job_id) != lease_digest:
+            if (not execution or not active or self._stop_lease_digest(db, worker_id, job_id) != lease_digest
+                    or self._native_stop_handoff(db, worker_id) != (job_id, lease_digest)):
                 raise ValueError("STOP supervisor poll has no matching active execution")
             instruction = self._poll_stop_instruction(db, worker_id)
             if instruction["action"] == "none":
@@ -452,6 +540,8 @@ class WorkerUpdatePause:
                     raise ValueError("STOP supervisor request differs from the accepted termination")
                 # Historical retry returns only the digest committed by the original CAS.
                 return execution[4]
+            if self._native_stop_handoff(db, worker_id) != (job_id, lease_digest):
+                raise ValueError("STOP termination requires an exact Worker handoff")
             checkpoint = self._bound_arena_checkpoint(db, worker_id, job_id)
             if checkpoint is None:
                 raise ValueError("Stopped assignment has no Arena checkpoint binding")

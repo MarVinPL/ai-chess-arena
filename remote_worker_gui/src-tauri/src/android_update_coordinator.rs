@@ -126,7 +126,7 @@ pub(crate) fn verify_release_reply(
 /// Never follow cross-origin/HTTP redirects with the machine credential.
 #[allow(dead_code)]
 fn coordinator_endpoint(base: &str, action: &str) -> Result<reqwest::Url, String> {
-    if !matches!(action, "update-reserve" | "update-release" | "update-hold-status" | "update-pause-poll" | "update-resume-status" | "board-view" | "job-poll" | "job-result" | "ready" | "model-source" | "resource-poll" | "resource-validate" | "native-stop-report" | "native-stop-recovery" | "journal-init-acquire" | "journal-init-complete") {
+    if !matches!(action, "update-reserve" | "update-release" | "update-hold-status" | "update-pause-poll" | "update-resume-status" | "board-view" | "job-poll" | "job-result" | "ready" | "model-source" | "resource-poll" | "resource-validate" | "native-stop-handoff" | "native-stop-report" | "native-stop-recovery" | "journal-init-acquire" | "journal-init-complete") {
         return Err("Nieznana operacja koordynatora".into());
     }
     let url = crate::credential_vault::coordinator_url(base)?;
@@ -844,6 +844,40 @@ pub(crate) async fn fetch_my_inference_job(
         return Ok(serde_json::json!({"state": "blocked"}));
     }
     Ok(reply)
+}
+
+#[cfg(target_os = "android")]
+pub(crate) async fn offer_supervisor_handoff(
+    base: &str, worker_id: &str, machine_token: &str, job_id: &str, lease_token: &str,
+) -> Result<(), String> {
+    use sha2::{Digest, Sha256};
+    if !valid_worker_id(worker_id) || !valid_worker_id(job_id) || machine_token.is_empty()
+        || !crate::android_model_cache::valid_digest(lease_token)
+    {
+        return Err("Nieprawidłowa tożsamość przekazania zadania".into());
+    }
+    let endpoint = coordinator_endpoint(base, "native-stop-handoff")?;
+    let nonce = random_nonce()?;
+    let lease_sha256 = format!("{:x}", Sha256::digest(lease_token.as_bytes()));
+    let response = update_http_client()?.post(endpoint)
+        .json(&serde_json::json!({
+            "worker_id": worker_id, "token": machine_token, "nonce": nonce,
+            "job_id": job_id, "lease_token": lease_token,
+        }))
+        .send().await.map_err(|_| "Brak potwierdzenia przekazania zadania")?;
+    if response.status() != reqwest::StatusCode::OK {
+        return Err("Arena odmówiła przekazania zadania nadzorcy".into());
+    }
+    let body: Value = crate::bounded_json_response(response, 4096).await
+        .map_err(|_| "Nieprawidłowe potwierdzenie przekazania zadania".to_owned())?;
+    if body != serde_json::json!({
+        "authenticated": true, "source": "coordinator", "worker_id": worker_id,
+        "nonce": nonce, "state": "handoff_offered", "job_id": job_id,
+        "lease_sha256": lease_sha256,
+    }) {
+        return Err("Potwierdzenie przekazania nie należy do tej dzierżawy".into());
+    }
+    Ok(())
 }
 
 pub(crate) async fn fetch_native_inference_job(

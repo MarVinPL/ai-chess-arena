@@ -64,6 +64,7 @@ def test_all_native_coordinator_json_replies_are_bounded():
         "release_update": "4096",
         "announce_phone_ready": "4096",
         "submit_bound_inference_move": "4096",
+        "offer_supervisor_handoff": "4096",
         "fetch_native_inference_job": "32 * 1024",
         "fetch_my_approved_gguf": "4096",
         "fetch_resource_reservation": "8192",

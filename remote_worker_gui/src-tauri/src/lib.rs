@@ -1139,6 +1139,7 @@ async fn execute_phone_inference_once(
             DispatchRoute::NativeV4 => {
                 // A native error returns directly. No Termux fallback.
                 return match android_native_executor::run(server, worker_id, permit, _credential_use, assignment).await? {
+                    android_native_executor::Outcome::AwaitingSupervisor => Ok(serde_json::json!({"state": "awaiting_supervisor"})),
                     android_native_executor::Outcome::MoveReceived(state) => Ok(serde_json::json!({"state": state})),
                     android_native_executor::Outcome::StopReportDelivered => Ok(serde_json::json!({"state": "stop_report_delivered"})),
                 };

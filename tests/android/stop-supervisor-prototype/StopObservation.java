@@ -37,8 +37,12 @@ final class StopObservation {
         return fields;
     }
 
-    byte[] signedBytes(String event, String request) {
-        Map<String, String> fields = fields(event, request);
+    static Map<String, String> assignmentFields(String worker, String instance) {
+        return Map.of("worker_id", require(IDENT, worker), "instance_id", require(ID, instance));
+    }
+
+    static byte[] signedBytes(String event, Map<String, String> evidence) {
+        Map<String, String> fields = new TreeMap<>(evidence);
         fields.put("event", event);
         StringBuilder json = new StringBuilder(DOMAIN).append('{');
         String delimiter = "";

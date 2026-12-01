@@ -240,7 +240,11 @@ mod android {
         timeout_seconds: u64,
     }
 
+    // Activation depends on the supervised execution and receipt path.
+    const SUPERVISOR_HANDOFF_ENABLED: bool = false;
+
     pub(crate) enum Outcome {
+        AwaitingSupervisor,
         MoveReceived(&'static str),
         StopReportDelivered,
     }
@@ -291,6 +295,13 @@ mod android {
             || crate::android_update_install_journal::load()?.is_some()
         {
             return Err("Worker wymaga uzgodnienia przed rozpoczęciem inferencji".into());
+        }
+
+        if SUPERVISOR_HANDOFF_ENABLED {
+            coordinator::offer_supervisor_handoff(
+                &base, &worker_id, &token, &job.job_id, &job.lease_token,
+            ).await?;
+            return Ok(Outcome::AwaitingSupervisor);
         }
 
         let cancelled = Arc::new(AtomicBool::new(false));
