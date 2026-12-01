@@ -292,13 +292,15 @@ class WorkerUpdatePause:
         the running job remains running until the real worker's execution
         lease and saved checkpoint are integrated with atomic assignment.
         For v4, the trusted caller must match the stopped execution lease.
-        A v4 retry must also match the canonical checkpoint digest.
+        Use the Arena-bound ACK path when the assignment has a saved predecessor.
         """
         self._validate_ack_identity(worker_id, job_id, request_id)
         if worker_stopped is not True or checkpoint_verified is not True:
             raise ValueError("Worker has not stopped with verified checkpoint")
         with closing(self.jobs._db()) as db, db:
             db.execute("BEGIN IMMEDIATE")
+            if self._arena_checkpoint_binding(db, worker_id, job_id) is not None:
+                raise ValueError("Arena-bound STOP requires coordinator checkpoint verification")
             self._acknowledge_in_transaction(
                 db, worker_id, job_id, request_id, lease_token_sha256, checkpoint_sha256,
             )
@@ -328,7 +330,7 @@ class WorkerUpdatePause:
         return checkpoint
 
     @staticmethod
-    def _bound_arena_checkpoint(db, worker_id, job_id):
+    def _arena_checkpoint_binding(db, worker_id, job_id):
         # Older databases and v4 assignments without tournament context
         # can still be fenced, but cannot produce an Arena-bound STOP ACK.
         columns = {row[1] for row in db.execute("PRAGMA table_info(worker_inference_assignments)")}
@@ -340,6 +342,12 @@ class WorkerUpdatePause:
             (worker_id, job_id),
         ).fetchone()
         if row is None or all(field is None for field in row[1:]):
+            return None
+        return row
+
+    def _bound_arena_checkpoint(self, db, worker_id, job_id):
+        row = self._arena_checkpoint_binding(db, worker_id, job_id)
+        if row is None:
             return None
         from remote_worker_checkpoint_verifier import native_stop_checkpoint_from_arena
 

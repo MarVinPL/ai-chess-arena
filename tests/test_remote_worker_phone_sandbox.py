@@ -781,6 +781,19 @@ def test_authoritative_arena_history_is_bound_to_trusted_native_stop(sandbox):
                                       "lease_token": lease_token})[0] == 200
     assert pause.pending(WORKER)["phase"] == "requested"
     assert pause.read_resume_checkpoint(WORKER) is None
+    expected_checkpoint = {
+        "schema_version": 1, "job_id": job_id, "resume_mode": "resume",
+        "payload": {"initial_fen": chess.STARTING_FEN, "moves_uci": ["e2e4"],
+                    "current_fen": board.fen()},
+    }
+    digest = hashlib.sha256(json.dumps(expected_checkpoint, sort_keys=True, ensure_ascii=False,
+                                      separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+    with pytest.raises(ValueError, match="Arena-bound STOP requires coordinator checkpoint verification"):
+        pause.acknowledge(WORKER, job_id, request_id, worker_stopped=True,
+                          checkpoint_verified=True, checkpoint_sha256=digest,
+                          lease_token_sha256=args["lease_token_sha256"])
+    assert pause.pending(WORKER)["phase"] == "requested"
+
     for changes, match in (
         ({"worker_stopped_verified": False}, "Trusted STOP verification"),
         ({"lease_token_sha256": "0" * 64}, "stale or missing lease"),
@@ -793,7 +806,7 @@ def test_authoritative_arena_history_is_bound_to_trusted_native_stop(sandbox):
     assert pause.pending(WORKER)["phase"] == "requested"
     tournament_checkpoint.save(path, SANDBOX_TOURNAMENT_ID, predecessor)
     checkpoint = pause.acknowledge_native_stop_from_arena(WORKER, job_id, request_id, **args)
-    assert checkpoint["payload"]["moves_uci"] == ["e2e4"]
+    assert checkpoint == expected_checkpoint
     assert WorkerUpdatePause(path).acknowledge_native_stop_from_arena(
         WORKER, job_id, request_id, **args,
     ) == checkpoint
