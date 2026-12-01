@@ -954,10 +954,12 @@ transakcji zapisującej checkpoint i rezerwację. Starszy ACK v4 bez digestu
 wymaga uzgodnienia. HTTP STOP receipt pozostaje wyłącznie dowodem odbioru
 raportu. Mechanizm nie zmienia protokołów v1–v3.
 
-Wewnętrzne `acknowledge_native_stop_from_arena` przyjmuje od właściciela
-turnieju identyfikatory turnieju i parowania oraz digest checkpointu
-sprzed przypisania. Pod blokadą zapisu potwierdza checkpoint i FEN aktywnego
-przydziału v4, odtwarza legalne ruchy standardowych szachów i wiąże ACK z
-wynikowym checkpointem wznowienia. Wywołujący musi osobno potwierdzić
-rzeczywiste zatrzymanie generacji. Komunikat HTTP o odbiorze raportu
-pozostaje odseparowany od tej ścieżki.
+Przydział v4 może zapisać identyfikatory turnieju i parowania oraz digest
+checkpointu Areny w tej samej transakcji co dzierżawa. Koordynator przekazuje
+je do `assign_from_arena(..., stop_checkpoint=(tournament_id, pairing_id, digest))`.
+Dane wiązania pozostają w SQLite. Wewnętrzne `acknowledge_native_stop_from_arena`
+odczytuje to wiązanie i potwierdza FEN przydziału, odtwarza legalne ruchy
+standardowych szachów oraz zapisuje digest wynikowego checkpointu wznowienia.
+Finalizacja ponownie sprawdza poprzednika przed zapisaniem checkpointu i
+rezerwacji. Wywołujący osobno potwierdza rzeczywiste zatrzymanie generacji.
+Komunikat HTTP o odbiorze raportu pozostaje odseparowany od tej ścieżki.

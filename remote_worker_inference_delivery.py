@@ -50,6 +50,17 @@ class WorkerInferenceDelivery:
             if 'protocol_version' not in {row[1] for row in db.execute('PRAGMA table_info(worker_inference_capabilities)')}:
                 db.execute('ALTER TABLE worker_inference_capabilities ADD COLUMN protocol_version INTEGER NOT NULL DEFAULT 2')
 
+            assignment_columns = {
+                row[1] for row in db.execute('PRAGMA table_info(worker_inference_assignments)')
+            }
+            for name, sql_type in (
+                ('stop_tournament_id', 'INTEGER'),
+                ('stop_pairing_id', 'INTEGER'),
+                ('stop_predecessor_sha256', 'TEXT'),
+            ):
+                if name not in assignment_columns:
+                    db.execute(f'ALTER TABLE worker_inference_assignments ADD COLUMN {name} {sql_type}')
+
     def register_local_ready(self, worker_id, model_sha256, protocol_version=2, *, machine_token):
         """Machine-token authenticated, fail-closed readiness from a phone.
 
@@ -157,11 +168,13 @@ class WorkerInferenceDelivery:
                 return worker_id
         return None
 
-    def assign_from_arena(self, worker_id, job):
+    def assign_from_arena(self, worker_id, job, *, stop_checkpoint=None):
         """Trusted Arena-only transaction; NOT exposed as a worker HTTP method.
 
         Insert the payload and execution lease in ONE SQLite transaction,
         guarded by all of the existing update/pause/resume barriers.
+        A STOP-capable v4 caller supplies its trusted tournament ID, pairing
+        ID and predecessor digest. Those values stay off the Worker wire.
         """
         self.jobs._id(worker_id)
         if isinstance(job, dict) and job.get("version") == 4:
@@ -178,9 +191,23 @@ class WorkerInferenceDelivery:
             db.execute("BEGIN IMMEDIATE")
             now = self.clock()
             check_assignment(db, worker_id, now, phone_job=validated)
+            binding = (None, None, None)
+            if stop_checkpoint is not None:
+                from remote_worker_checkpoint_verifier import native_stop_checkpoint_from_arena
+
+                if not isinstance(stop_checkpoint, tuple) or len(stop_checkpoint) != 3:
+                    raise ValueError("Invalid Arena STOP checkpoint binding")
+                tournament_id, pairing_id, predecessor_sha256 = stop_checkpoint
+                native_stop_checkpoint_from_arena(
+                    db, validated, tournament_id=tournament_id,
+                    pairing_id=pairing_id, predecessor_sha256=predecessor_sha256,
+                )
+                binding = stop_checkpoint
             db.execute(
-                "INSERT INTO worker_inference_assignments VALUES (?,?,?,?)",
-                (worker_id, validated["job_id"], encoded, now),
+                """INSERT INTO worker_inference_assignments
+                (worker_id,job_id,job_json,created_at,stop_tournament_id,
+                 stop_pairing_id,stop_predecessor_sha256) VALUES (?,?,?,?,?,?,?)""",
+                (worker_id, validated["job_id"], encoded, now, *binding),
             )
             result = db.execute(
                 """UPDATE worker_job_safety

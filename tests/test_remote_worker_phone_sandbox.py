@@ -749,22 +749,31 @@ def test_authoritative_arena_history_is_bound_to_trusted_native_stop(sandbox):
     predecessor.update(moves=[{"uci": "e2e4", "fen": board.fen()}], move_times=[0.1],
                        fen=board.fen(), side_to_move="black")
     saved_sha = tournament_checkpoint.save(path, SANDBOX_TOURNAMENT_ID, predecessor)["sha256"]
-    WorkerInferenceDelivery(path).assign_from_arena(WORKER, {
+    job = {
         "version": 4, "variant": "standard", "job_id": job_id, "fen": board.fen(),
         "model_sha256": MODEL_SHA,
         "legal_moves": sorted(move.uci() for move in board.legal_moves),
         "max_tokens": 32, "timeout_seconds": 600,
-    })
+    }
+    delivery = WorkerInferenceDelivery(path)
+    binding = (SANDBOX_TOURNAMENT_ID, predecessor["pairing"]["id"], saved_sha)
+    with pytest.raises(ValueError, match="does not match"):
+        delivery.assign_from_arena(WORKER, job, stop_checkpoint=(binding[0], binding[1] + 1, saved_sha))
+    changed = dict(predecessor, moves=[{"uci": "e2e5", "fen": board.fen()}])
+    changed_sha = tournament_checkpoint.save(path, SANDBOX_TOURNAMENT_ID, changed)["sha256"]
+    with pytest.raises(ValueError, match="invalid move history"):
+        delivery.assign_from_arena(WORKER, job, stop_checkpoint=(binding[0], binding[1], changed_sha))
+    assert post("job-poll", who)[1]["state"] != "assigned"
+    tournament_checkpoint.save(path, SANDBOX_TOURNAMENT_ID, predecessor)
+    delivery.assign_from_arena(WORKER, job, stop_checkpoint=binding)
     assigned = post("job-poll", who)[1]["job"]
+    assert {key: value for key, value in assigned.items() if key != "lease_token"} == job
     lease_token = assigned["lease_token"]
     pause = WorkerUpdatePause(path)
     request_id = pause.request(WORKER, job_id)
     args = {
         "worker_stopped_verified": True,
         "lease_token_sha256": hashlib.sha256(lease_token.encode("ascii")).hexdigest(),
-        "tournament_id": SANDBOX_TOURNAMENT_ID,
-        "pairing_id": predecessor["pairing"]["id"],
-        "predecessor_sha256": saved_sha,
     }
     with pytest.raises(ValueError, match="native STOP report"):
         pause.acknowledge_native_stop_from_arena(WORKER, job_id, request_id, **args)
@@ -774,19 +783,13 @@ def test_authoritative_arena_history_is_bound_to_trusted_native_stop(sandbox):
     assert pause.read_resume_checkpoint(WORKER) is None
     for changes, match in (
         ({"worker_stopped_verified": False}, "Trusted STOP verification"),
-        ({"pairing_id": args["pairing_id"] + 1}, "does not match"),
         ({"lease_token_sha256": "0" * 64}, "stale or missing lease"),
     ):
         with pytest.raises(ValueError, match=match):
             pause.acknowledge_native_stop_from_arena(WORKER, job_id, request_id, **(args | changes))
-    changed = dict(predecessor, moves=[{"uci": "e2e5", "fen": board.fen()}])
-    changed_sha = tournament_checkpoint.save(path, SANDBOX_TOURNAMENT_ID, changed)["sha256"]
+    tournament_checkpoint.save(path, SANDBOX_TOURNAMENT_ID, changed)
     with pytest.raises(ValueError, match="predecessor changed"):
         pause.acknowledge_native_stop_from_arena(WORKER, job_id, request_id, **args)
-    with pytest.raises(ValueError, match="invalid move history"):
-        pause.acknowledge_native_stop_from_arena(
-            WORKER, job_id, request_id, **(args | {"predecessor_sha256": changed_sha}),
-        )
     assert pause.pending(WORKER)["phase"] == "requested"
     tournament_checkpoint.save(path, SANDBOX_TOURNAMENT_ID, predecessor)
     checkpoint = pause.acknowledge_native_stop_from_arena(WORKER, job_id, request_id, **args)
@@ -799,10 +802,17 @@ def test_authoritative_arena_history_is_bound_to_trusted_native_stop(sandbox):
     assert post("job-result", {**who, "result": {
         "version": 2, "job_id": job_id, "uci": "e7e5", "lease_token": lease_token,
     }})[0] == 409
-    final = pause.finalize_verified_pause(
-        WORKER, job_id, request_id, hold_token="c" * 64, checkpoint=checkpoint,
-        worker_stopped_verified=True, checkpoint_verifier=verify_chess_checkpoint,
-    )
+    finalize_args = {
+        "hold_token": "c" * 64, "checkpoint": checkpoint,
+        "worker_stopped_verified": True, "checkpoint_verifier": verify_chess_checkpoint,
+    }
+    tournament_checkpoint.save(path, SANDBOX_TOURNAMENT_ID, dict(predecessor, annotation="changed"))
+    with pytest.raises(ValueError, match="predecessor changed"):
+        pause.finalize_verified_pause(WORKER, job_id, request_id, **finalize_args)
+    assert pause.read_resume_checkpoint(WORKER) is None
+    assert not pause.jobs.validate_update_hold(WORKER, "c" * 64)
+    tournament_checkpoint.save(path, SANDBOX_TOURNAMENT_ID, predecessor)
+    final = pause.finalize_verified_pause(WORKER, job_id, request_id, **finalize_args)
     assert pause.read_resume_checkpoint(WORKER)["sha256"] == final["sha256"]
     assert pause.jobs.validate_update_hold(WORKER, "c" * 64)
     assert tournament_checkpoint.load(path, SANDBOX_TOURNAMENT_ID) == predecessor

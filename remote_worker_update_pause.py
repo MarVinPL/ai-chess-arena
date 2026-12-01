@@ -305,30 +305,48 @@ class WorkerUpdatePause:
 
     def acknowledge_native_stop_from_arena(
         self, worker_id, job_id, request_id, *, lease_token_sha256,
-        worker_stopped_verified, tournament_id, pairing_id, predecessor_sha256,
+        worker_stopped_verified,
     ):
         """Bridge a verified native STOP to Arena's persisted chess history.
 
         Internal coordinator API. The caller establishes actual quiescence.
         An HTTP receipt alone never invokes this path or establishes STOP.
         """
-        from remote_worker_checkpoint_verifier import native_stop_checkpoint_from_arena
-
         self._validate_ack_identity(worker_id, job_id, request_id)
         if worker_stopped_verified is not True:
             raise ValueError("Trusted STOP verification is required")
         with closing(self.jobs._db()) as db, db:
             db.execute("PRAGMA synchronous=FULL")
             db.execute("BEGIN IMMEDIATE")
-            checkpoint = native_stop_checkpoint_from_arena(
-                db, worker_id, job_id, tournament_id=tournament_id,
-                pairing_id=pairing_id, predecessor_sha256=predecessor_sha256,
-            )
+            checkpoint = self._bound_arena_checkpoint(db, worker_id, job_id)
+            if checkpoint is None:
+                raise ValueError("Stopped assignment has no Arena checkpoint binding")
             digest = hashlib.sha256(self._canonical_checkpoint(checkpoint).encode("utf-8")).hexdigest()
             self._acknowledge_in_transaction(
                 db, worker_id, job_id, request_id, lease_token_sha256, digest,
             )
         return checkpoint
+
+    @staticmethod
+    def _bound_arena_checkpoint(db, worker_id, job_id):
+        # Older databases and v4 assignments without tournament context
+        # can still be fenced, but cannot produce an Arena-bound STOP ACK.
+        columns = {row[1] for row in db.execute("PRAGMA table_info(worker_inference_assignments)")}
+        if "stop_predecessor_sha256" not in columns:
+            return None
+        row = db.execute(
+            "SELECT job_json, stop_tournament_id, stop_pairing_id, stop_predecessor_sha256 "
+            "FROM worker_inference_assignments WHERE worker_id=? AND job_id=?",
+            (worker_id, job_id),
+        ).fetchone()
+        if row is None or all(field is None for field in row[1:]):
+            return None
+        from remote_worker_checkpoint_verifier import native_stop_checkpoint_from_arena
+
+        return native_stop_checkpoint_from_arena(
+            db, json.loads(row[0]), tournament_id=row[1],
+            pairing_id=row[2], predecessor_sha256=row[3],
+        )
 
     def _validate_ack_identity(self, worker_id, job_id, request_id):
         self.jobs._id(worker_id)
@@ -466,6 +484,9 @@ class WorkerUpdatePause:
                     raise ValueError("Missing or mismatched native STOP report")
                 if pause[4] != sha256:
                     raise ValueError("Final checkpoint does not match the v4 STOP acknowledgment")
+                predecessor = self._bound_arena_checkpoint(db, worker_id, job_id)
+                if predecessor is not None and predecessor != checkpoint:
+                    raise ValueError("Final checkpoint no longer matches the Arena assignment")
             db.execute(
                 """INSERT INTO worker_update_resume
                 (worker_id,job_id,request_id,checkpoint_json,checkpoint_sha256,created_at)

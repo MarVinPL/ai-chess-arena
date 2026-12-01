@@ -57,13 +57,13 @@ def verify_chess_checkpoint(checkpoint):
     return board.fen() == payload["current_fen"]
 
 
-def native_stop_checkpoint_from_arena(db, worker_id, job_id, *, tournament_id,
+def native_stop_checkpoint_from_arena(db, job, *, tournament_id,
                                       pairing_id, predecessor_sha256):
-    """Build the resume checkpoint from the trusted Arena predecessor only."""
+    """Verify the assigned Arena predecessor and replay its committed moves."""
     from tournament_checkpoint import load_from_connection
 
     if not db.in_transaction:
-        raise ValueError("Arena checkpoint must be read in the STOP transaction")
+        raise ValueError("Arena checkpoint must be read in the coordinator transaction")
     if type(tournament_id) is not int or tournament_id <= 0 or (
         type(pairing_id) is not int or pairing_id <= 0
     ):
@@ -74,16 +74,11 @@ def native_stop_checkpoint_from_arena(db, worker_id, job_id, *, tournament_id,
     if not persisted or persisted[0] != predecessor_sha256:
         raise ValueError("Arena predecessor changed before STOP acknowledgment")
     predecessor = load_from_connection(db, tournament_id)
-    row = db.execute(
-        "SELECT job_json FROM worker_inference_assignments WHERE worker_id=? AND job_id=?",
-        (worker_id, job_id),
-    ).fetchone()
-    job = json.loads(row[0]) if row else None
     pairing = predecessor.get("pairing")
     moves = predecessor.get("moves")
     if (
         not isinstance(job, dict) or job.get("version") != 4
-        or job.get("job_id") != job_id or job.get("variant") != "standard"
+        or job.get("variant") != "standard"
         or predecessor.get("variant", "standard") != "standard"
         or predecessor.get("phase") != "game"
         or not isinstance(pairing, dict) or pairing.get("id") != pairing_id
@@ -94,7 +89,7 @@ def native_stop_checkpoint_from_arena(db, worker_id, job_id, *, tournament_id,
         raise ValueError("Arena predecessor does not match the stopped assignment")
     checkpoint = {
         "schema_version": 1,
-        "job_id": job_id,
+        "job_id": job["job_id"],
         "resume_mode": "resume",
         "payload": {
             "initial_fen": chess.STARTING_FEN,
