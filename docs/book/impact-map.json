@@ -1,0 +1,149 @@
+{
+  "schema": 1,
+  "exempt": [
+    "docs/**",
+    "tests/**",
+    ".gitignore"
+  ],
+  "rules": [
+    {
+      "paths": [
+        "README.md",
+        "CONTRIBUTING.md"
+      ],
+      "chapters": [
+        "wprowadzenie.md",
+        "utrzymanie.md"
+      ]
+    },
+    {
+      "paths": [
+        "LEAGUE.md",
+        "adjudication.py",
+        "arbiter.py",
+        "elimination_chess.py",
+        "engine_runner.py",
+        "passkey_test.py",
+        "league.py",
+        "tournament_*.py",
+        "model_*.py",
+        "hf_*.py",
+        "existing_model_metadata_check.py",
+        "manifests/**",
+        "datasets/**",
+        "upstream_llama_runtime.py"
+      ],
+      "chapters": [
+        "modele-turnieje.md"
+      ]
+    },
+    {
+      "paths": [
+        "league.py",
+        "remote_worker_*registry.py",
+        "remote_worker_*journal.py",
+        "remote_worker_jobs.py",
+        "runtime_*database*.py",
+        "runtime_deployment.py"
+      ],
+      "chapters": [
+        "architektura.md"
+      ]
+    },
+    {
+      "paths": [
+        "server.py",
+        "remote_worker_*.py",
+        "runtime_*ipc.py",
+        "runtime_*client.py",
+        "runtime_*handlers.py",
+        "runtime_api_worker.py"
+      ],
+      "chapters": [
+        "api.md"
+      ]
+    },
+    {
+      "paths": [
+        "index.html",
+        "login.html",
+        "remote_workers.html",
+        "web/**",
+        "server.py"
+      ],
+      "chapters": [
+        "panel.md"
+      ]
+    },
+    {
+      "paths": [
+        "remote_worker_gui/**",
+        "remote_worker_*.py",
+        "runtime_*.py",
+        "worker_telemetry.py",
+        "android_*.py",
+        "upstream_llama_runtime.py"
+      ],
+      "chapters": [
+        "workery.md"
+      ]
+    },
+    {
+      "paths": [
+        "arena_auth.py",
+        "remote_worker_*token*.py",
+        "remote_worker_*auth*.py",
+        "remote_worker_*validation*.py",
+        "remote_worker_*protocol.py",
+        "remote_worker_*pairing.py",
+        "remote_worker_*lock.py",
+        "runtime_*authority.py",
+        "runtime_*handoff.py",
+        "runtime_*policy.py",
+        "model_permissions.py",
+        "model_admission.py",
+        "model_allowlist.py",
+        "login.html"
+      ],
+      "chapters": [
+        "bezpieczenstwo.md"
+      ]
+    },
+    {
+      "paths": [
+        "caddy/**",
+        "deploy/**",
+        "systemd/**",
+        "runtime-*.env.example",
+        "runtime_systemd*.py",
+        "runtime_deployment.py",
+        "runtime_process_config.py",
+        "runtime_startup.py",
+        "runtime_upgrade_plan.py",
+        "requirements*.txt"
+      ],
+      "chapters": [
+        "infrastruktura.md"
+      ]
+    },
+    {
+      "paths": [
+        ".github/**",
+        ".gitmodules",
+        "scripts/**",
+        "tools/**",
+        "requirements*.txt",
+        "remote_worker_gui/**/Cargo.toml",
+        "remote_worker_gui/**/Cargo.lock",
+        "remote_worker_gui/**/build.rs",
+        "remote_worker_gui/**/tauri.conf.json",
+        "remote_worker_gui/**/package*.json",
+        "remote_worker_gui/**/gradle*",
+        "android_release_feed.py"
+      ],
+      "chapters": [
+        "ci-cd.md"
+      ]
+    }
+  ]
+}

@@ -2,6 +2,19 @@
 
 Zmiana funkcjonalności, kontraktu, konfiguracji lub procedury powinna uwzględniać odpowiedni rozdział dokumentacji albo uzasadnienie braku wpływu w PR. Zgodność opisu z kodem wymaga przeglądu; sama zmiana pliku Markdown nie jest dowodem aktualności.
 
-Planowana automatyczna kontrola w ramach #530 ma wskazywać rozdziały na podstawie ścieżek zmienionych w PR, wykrywać nieznane obszary i sprawdzać generowane fragmenty kontraktów, jeśli istnieje źródło maszynowe. Mechanizm nie jest jeszcze wdrożony.
+## Kontrola wpływu zmian
 
-HTML i PDF mają powstawać z tych samych zatwierdzonych źródeł. Publikacja wymaga zgody właściciela na zakres publiczny i konfigurację Pages.
+Workflow `docs-check.yml` analizuje różnicę między wspólnym przodkiem bazy PR i jego HEAD a HEAD. Uwzględnia obie ścieżki zmiany nazwy, usunięcia oraz nowe pliki. Mapa `docs/book/impact-map.json` wskazuje rozdziały; zmiana mapy nie usuwa obowiązku wynikającego z poprzedniej mapy. Historyczne materiały w `docs/` i testy są jawnie wyłączone, ale reguły domenowe mają pierwszeństwo. Tylko rzeczywista zmiana właściwego rozdziału lub dokładne uzasadnienie spełnia kontrolę mechaniczną.
+
+Przykłady wpisów w opisie PR:
+
+```text
+Docs-no-impact: panel.md | Zmieniono wyłącznie formatowanie kodu, bez zmiany zachowania interfejsu.
+Docs-unclassified: new_tool.py | Narzędzie pomocnicze do testów nie wpływa na udokumentowane zachowanie.
+```
+
+Uzasadnienia dotyczą dokładnie jednego rozdziału lub ścieżki i wymagają przeglądu. Dla nowego obszaru preferować rozbudowę mapy. Nie używać ogólnych wyłączeń. Wynik automatyczny nie stanowi dowodu aktualności semantycznej ani zgody recenzenta.
+
+Fragment limitu komunikatu w API jest porównywany z kodem źródłowym bez uruchamiania aplikacji. Po zmianie parametru wykonać `python3 docs/book/contracts.py --update`, przejrzeć różnicę i odpowiednio zaktualizować pozostałe rozdziały.
+
+HTML i PDF powstają z tych samych zatwierdzonych źródeł. Cięższa kompilacja jest uruchamiana tylko przy zmianach infrastruktury dokumentacji lub książki. Publikacja wymaga zgody właściciela na zakres publiczny i konfigurację Pages.
