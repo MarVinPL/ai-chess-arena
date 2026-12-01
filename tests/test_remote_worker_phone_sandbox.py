@@ -741,6 +741,7 @@ def test_fenced_job_still_rejects_correct_capability_after_stop(sandbox):
     ("started", "9a46c1f099b1d0043e76f2717e427f8fc4f3f3a446d3c0dd79717d3367a579e6"),
     ("poll", "30cf00c586e90a83871f9a46d3acbe6af134608c8d3963132c5b1d68e14cbe68"),
     ("terminated", "979cdd26ce1095e96ff184abd1be24e72affbfb40f7565dbe72c26d63095ecc5"),
+    ("completed", "256730fd4eec5c2258f442085c2fee58c60bf2205ca8658f5a2d9fa765964efc"),
 ])
 def test_stop_observer_wire_matches_android_vectors(event, expected):
     from remote_worker_stop_observer import observation_bytes
@@ -751,6 +752,8 @@ def test_stop_observer_wire_matches_android_vectors(event, expected):
         evidence = {key: evidence[key] for key in ("worker_id", "instance_id")}
     elif event == "terminated":
         evidence["request_id"] = "c" * 32
+    elif event == "completed":
+        evidence["uci"] = "e2e4"
     assert hashlib.sha256(observation_bytes(event, evidence)).hexdigest() == expected
 
 
@@ -993,6 +996,129 @@ def test_authoritative_arena_history_is_bound_to_trusted_native_stop(sandbox, mo
     wrong_request = dict(terminated, request_id="2" * 32)
     with pytest.raises(ValueError, match="request differs"):
         pause.acknowledge_native_stop_from_arena(wrong_request, sign("terminated", wrong_request))
+
+
+
+@pytest.mark.parametrize("stop_phase", ["before_receipt", "after_receipt", "apply", "corrupt_completion", "corrupt_pending"])
+def test_supervised_result_requires_exact_observer_and_preserves_stop_fence(sandbox, monkeypatch, stop_phase):
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from remote_worker_stop_observer import observation_bytes
+    from remote_worker_stop_observer_api import ROUTE
+    from remote_worker_update_pause import WorkerUpdatePause
+
+    path, token, post = sandbox
+    who = auth(token)
+    monkeypatch.setenv("ARENA_ANDROID_STOP_OBSERVER_API_ENABLED", "1")
+    assert post("ready", {**who, "model_sha256": MODEL_SHA, "protocol_version": 4})[0] == 200
+    previous = tournament_checkpoint.load(path, SANDBOX_TOURNAMENT_ID)
+    digest = tournament_checkpoint.save(path, SANDBOX_TOURNAMENT_ID, previous)["sha256"]
+    board = chess.Board(previous["fen"])
+    job = {
+        "version": 4, "variant": "standard", "job_id": "supervised_result_123456",
+        "fen": board.fen(), "model_sha256": MODEL_SHA,
+        "legal_moves": sorted(move.uci() for move in board.legal_moves),
+        "max_tokens": 16, "timeout_seconds": 600,
+    }
+    delivery = WorkerInferenceDelivery(path)
+    delivery.assign_from_arena(WORKER, job, stop_checkpoint=(
+        SANDBOX_TOURNAMENT_ID, previous["pairing"]["id"], digest,
+    ))
+    assigned = post("job-poll", who)[1]["job"]
+    lease = assigned["lease_token"]
+    pause = WorkerUpdatePause(path)
+    signer = ec.generate_private_key(ec.SECP256R1())
+    wrong_signer = ec.generate_private_key(ec.SECP256R1())
+    pause.pin_native_stop_observer(WORKER, signer.public_key().public_bytes(
+        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo,
+    ))
+    identity = {"worker_id": WORKER, "job_id": job["job_id"], "instance_id": "3" * 32,
+                "lease_sha256": hashlib.sha256(lease.encode("ascii")).hexdigest()}
+    completed = {**identity, "uci": "e2e4"}
+
+    def send(event, evidence, *, key=signer):
+        signature = key.sign(observation_bytes(event, evidence), ec.ECDSA(hashes.SHA256()))
+        return post(ROUTE, {"event": event, "evidence": evidence, "signature": signature.hex()})
+
+    assert post("native-stop-handoff", {**who, "job_id": job["job_id"], "lease_token": lease})[0] == 200
+    assert send("completed", completed)[0] == 409
+    assert send("started", identity)[0] == 200
+    assert send("completed", completed, key=wrong_signer)[0] == 401
+    assert send("completed", {**completed, "instance_id": "4" * 32})[0] == 409
+    assert send("completed", {**completed, "lease_sha256": "0" * 64})[0] == 409
+    assert send("completed", {**completed, "uci": "e2e5"})[0] == 409
+    assert post("job-result", {**who, "result": {
+        "version": 2, "job_id": job["job_id"], "uci": "e2e4", "lease_token": lease,
+    }})[0] == 409
+    changed = dict(previous, annotation="changed after assignment")
+    tournament_checkpoint.save(path, SANDBOX_TOURNAMENT_ID, changed)
+    assert send("completed", completed)[0] == 409
+    tournament_checkpoint.save(path, SANDBOX_TOURNAMENT_ID, previous)
+    if stop_phase == "before_receipt":
+        pause.request(WORKER, job["job_id"])
+        assert send("completed", completed)[0] == 409
+        with sqlite3.connect(path) as db:
+            assert db.execute("SELECT COUNT(*) FROM worker_inference_results").fetchone() == (0,)
+            assert db.execute("SELECT COUNT(*) FROM worker_native_stop_completed_results").fetchone() == (0,)
+    else:
+        assert send("completed", completed) == (200, {"state": "received_not_applied", "job_id": job["job_id"]})
+        assert send("completed", completed) == (200, {"state": "already_received", "job_id": job["job_id"]})
+        assert send("completed", {**completed, "uci": "d2d4"})[0] == 409
+        assert delivery.read_arena_result(WORKER, job["job_id"]) == "e2e4"
+        with sqlite3.connect(path) as db:
+            assert db.execute("SELECT uci FROM worker_native_stop_completed_results").fetchone() == ("e2e4",)
+            assert db.execute("SELECT state FROM worker_job_safety WHERE worker_id=?", (WORKER,)).fetchone() == ("running",)
+        assert tournament_checkpoint.load(path, SANDBOX_TOURNAMENT_ID) == previous
+        if stop_phase == "apply":
+            assert finalize_one_result(path, WORKER) == "e2e4"
+            assert send("completed", completed)[0] == 409
+            return
+        if stop_phase == "corrupt_completion":
+            with sqlite3.connect(path) as db:
+                db.execute("UPDATE worker_native_stop_completed_results SET signature=?", (b"invalid!",))
+        request_id = pause.request(WORKER, job["job_id"])
+        assert send("completed", completed)[0] == 409
+        with pytest.raises(ValueError, match="fenced"):
+            delivery.read_arena_result(WORKER, job["job_id"])
+        # The supervisor may already be gone. A durable, valid planned-exit
+        # signature is independently sufficient termination evidence, but
+        # cannot fabricate the request-specific Worker receipt.
+        assert pause.pending(WORKER)["phase"] == "requested"
+        proof = post("native-stop-proof-poll", who)
+        assert proof[0] == 200
+        if stop_phase == "corrupt_completion":
+            assert proof[1]["state"] == "no_supervised_stop_proof"
+        else:
+            assert proof[1]["state"] == "supervised_stop_verified"
+            assert proof[1]["request_id"] == request_id
+            assert proof[1]["lease_sha256"] == identity["lease_sha256"]
+            with sqlite3.connect(path) as db:
+                assert db.execute("SELECT evidence_event FROM worker_native_stop_pending_proofs").fetchone() == ("completed",)
+        if stop_phase == "corrupt_pending":
+            with sqlite3.connect(path) as db:
+                db.execute("UPDATE worker_native_stop_pending_proofs SET signature=?", (b"invalid!",))
+            assert post("native-stop-proof-poll", who)[0] == 409
+        # Reconstruct the coordinator after committing the request; no live
+        # supervisor process or new execution is required for this recovery.
+        pause = WorkerUpdatePause(path)
+        assert pause.request(WORKER, job["job_id"]) == request_id
+        report = {**who, "job_id": job["job_id"], "request_id": request_id, "lease_token": lease}
+        assert post("native-stop-report", report)[0] == 200
+        assert post("native-stop-report", report)[0] == 200
+        if stop_phase == "after_receipt":
+            assert pause.pending(WORKER)["phase"] == "acknowledged"
+            with sqlite3.connect(path) as db:
+                assert db.execute(
+                    "SELECT termination_evidence_event,request_id FROM worker_native_stop_executions"
+                ).fetchone() == ("completed", request_id)
+                assert db.execute("SELECT COUNT(*) FROM worker_native_stop_pending_proofs").fetchone() == (0,)
+            assert pause.read_resume_checkpoint(WORKER) is None
+            assert tournament_checkpoint.load(path, SANDBOX_TOURNAMENT_ID) == previous
+            return
+    # No valid evidence means no ACK, even after an ordinary Worker receipt.
+    assert pause.pending(WORKER)["phase"] == "requested"
+    assert pause.read_resume_checkpoint(WORKER) is None
+    assert tournament_checkpoint.load(path, SANDBOX_TOURNAMENT_ID) == previous
 
 
 def test_stop_poll_works_before_inference_schema_exists(sandbox, tmp_path, monkeypatch):

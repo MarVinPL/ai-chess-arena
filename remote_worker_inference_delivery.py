@@ -354,6 +354,18 @@ class WorkerInferenceDelivery:
             ):
                 raise ValueError("No live remote result to finalize")
             job = validate_job(json.loads(row[0]))
+            if job["version"] == 4:
+                binding = db.execute(
+                    "SELECT stop_tournament_id,stop_pairing_id,stop_predecessor_sha256 "
+                    "FROM worker_inference_assignments WHERE worker_id=? AND job_id=?",
+                    (worker_id, job_id),
+                ).fetchone()
+                if binding is not None and any(value is not None for value in binding):
+                    from remote_worker_checkpoint_verifier import native_stop_checkpoint_from_arena
+                    if binding[0] != tournament_id:
+                        raise ValueError("Arena result belongs to another tournament")
+                    native_stop_checkpoint_from_arena(db, job, tournament_id=binding[0],
+                        pairing_id=binding[1], predecessor_sha256=binding[2])
             before_board = board_for_variant(job["fen"], job.get("variant", "standard"))
             move = validate_result(json.loads(received[0]), job, before_board)
             if move.uci() != uci:
@@ -470,24 +482,31 @@ class WorkerInferenceDelivery:
                 (worker_id, job["job_id"], hashlib.sha256(job["lease_token"].encode("ascii")).hexdigest()),
             ).fetchone():
                 raise ValueError("Inference was handed off to the STOP supervisor")
-            move = validate_result(result, job, board_for_variant(job["fen"], job.get("variant", "standard")))
-            receipt = {"version": 1, "job_id": job["job_id"], "uci": move.uci()}
-            if job["version"] == 4:
-                receipt.update(version=2, lease_token=job["lease_token"])
-            canonical = json.dumps(
-                receipt,
-                sort_keys=True, separators=(",", ":"), allow_nan=False,
-            )
-            existing = db.execute(
-                "SELECT worker_id,result_json FROM worker_inference_results WHERE job_id=?",
-                (job["job_id"],),
-            ).fetchone()
-            if existing:
-                if existing != (worker_id, canonical):
-                    raise ValueError("Conflicting inference result for same job")
-                return {"state": "already_received", "job_id": job["job_id"]}
-            db.execute(
-                "INSERT INTO worker_inference_results VALUES (?,?,?,?)",
-                (worker_id, job["job_id"], canonical, now),
-            )
+            return self._store_result_in_snapshot(db, worker_id, job, result, now)
+
+    @staticmethod
+    def _store_result_in_snapshot(db, worker_id, job, result, now):
+        """Shared legal-UCI receipt write after caller's active lease/auth checks."""
+        if not db.in_transaction:
+            raise ValueError("Result requires an active coordinator transaction")
+        move = validate_result(result, job, board_for_variant(job["fen"], job.get("variant", "standard")))
+        receipt = {"version": 1, "job_id": job["job_id"], "uci": move.uci()}
+        if job["version"] == 4:
+            receipt.update(version=2, lease_token=job["lease_token"])
+        canonical = json.dumps(
+            receipt,
+            sort_keys=True, separators=(",", ":"), allow_nan=False,
+        )
+        existing = db.execute(
+            "SELECT worker_id,result_json FROM worker_inference_results WHERE job_id=?",
+            (job["job_id"],),
+        ).fetchone()
+        if existing:
+            if existing != (worker_id, canonical):
+                raise ValueError("Conflicting inference result for same job")
+            return {"state": "already_received", "job_id": job["job_id"]}
+        db.execute(
+            "INSERT INTO worker_inference_results VALUES (?,?,?,?)",
+            (worker_id, job["job_id"], canonical, now),
+        )
         return {"state": "received_not_applied", "job_id": job["job_id"]}

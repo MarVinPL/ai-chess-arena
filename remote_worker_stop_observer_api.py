@@ -35,6 +35,8 @@ def handle_stop_observer(handler, db, payload, *, admit_identity):
             reply = {"state": "registered"}
         elif event == "poll":
             reply = pause.poll_native_stop_execution(evidence, signature, admit=admit)
+        elif event == "completed":
+            reply = pause.record_supervised_completion(evidence, signature, admit=admit)
         else:
             digest = pause.acknowledge_native_stop_from_arena(evidence, signature, admit=admit)
             if digest is None:

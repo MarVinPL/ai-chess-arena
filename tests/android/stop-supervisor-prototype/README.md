@@ -90,11 +90,34 @@ same authoritative assignment snapshot. The observer validates the typed
 workload, passes it through Binder, and the isolated service reconstructs and
 validates it independently. The assignment response alone has an 8 KiB bound;
 other observer responses retain their 1 KiB bound. The real assignment is
-generated once using the production prompt and token cap, without publishing
-a result. The isolated deadline includes hashing/loading; a timeout or
-unexpected death is not a STOP acknowledgement. The observer polls during
-generation after the synchronous model-open call; STOP during loading and
-normal result delivery still require production integration and physical tests.
+generated once using the production prompt and token cap. The default STOP
+probe does not send its move. Optional instrumentation argument
+`observer_result=1` uses the independently signed completion contract: the
+native owner closes the model before returning bounded bytes, the isolated
+service accepts one legal UCI from the assigned list, and the supervisor
+reads it from the exact Binder, requests planned exit and observes that same
+Binder's death before sending a signed `completed` observation. The Arena
+validates the active v4 lease, registered instance, pinned key, predecessor,
+credential and legal UCI in one transaction. The response is receipt only;
+the existing Arena checkpoint CAS applies the move. A STOP arriving before
+or after the receipt still fences application. If a valid signed completion
+has already been committed, Arena binds its durable evidence to the newly
+requested STOP and canonical checkpoint in the same transaction. The exact
+Worker STOP2 receipt is still mandatory. The proof provenance distinguishes
+a request-specific signed termination from a previously signed planned exit;
+a corrupt or mismatched completion cannot authorize ACK. If the observer
+disappears before sending any valid death evidence, recovery remains blocked.
+Production handoff, descriptor lifetime and restart recovery still require
+integration of the separate trusted supervisor with the Worker. The isolated
+deadline includes hashing/loading; a timeout or unexpected death is not a STOP
+acknowledgement. The supervisor claims the exact Binder before registering it
+with Arena.
+A pending STOP before model open terminates that claimed instance without
+starting the model. Assigned OPEN schedules a sole owner and immediately
+returns; the observer polls during hashing, model loading and decode, and
+EXIT does not acquire the engine or owner lock. A death observed after the
+supervisor deadline is rejected. Physical STOP during loading, normal result
+delivery and production packaging still require separate acceptance.
 
 ```sh
 adb shell am instrument -w \

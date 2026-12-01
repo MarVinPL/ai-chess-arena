@@ -79,6 +79,22 @@ final class Supervisor implements AutoCloseable, ServiceConnection {
             useLlama ? 1 : 0);
     }
 
+    synchronized boolean claimAssigned() throws RemoteException {
+        if (phase() != ExecutionObservation.Phase.CONNECTED) return false;
+        Parcel data = Parcel.obtain();
+        Parcel reply = Parcel.obtain();
+        try {
+            data.writeInterfaceToken(ProbeExecutorService.DESCRIPTOR);
+            data.writeString(instance);
+            if (!executor.transact(ProbeExecutorService.CLAIM, data, reply, 0)) return false;
+            reply.readException();
+            return reply.readInt() == 1 && observation.claimed(executor);
+        } finally {
+            reply.recycle();
+            data.recycle();
+        }
+    }
+
     boolean openAssignedModel(ParcelFileDescriptor readOnlyModel, byte[] sha256,
                               AssignmentWorkload workload) throws RemoteException {
         if (workload == null) {
@@ -91,7 +107,8 @@ final class Supervisor implements AutoCloseable, ServiceConnection {
                               AssignmentWorkload workload, int mode) throws RemoteException {
         IBinder binder;
         synchronized (this) {
-            if (phase() != ExecutionObservation.Phase.CONNECTED) {
+            if (phase() != (mode == 2 ? ExecutionObservation.Phase.CLAIMED
+                    : ExecutionObservation.Phase.CONNECTED)) {
                 return false;
             }
             binder = executor;
@@ -116,7 +133,7 @@ final class Supervisor implements AutoCloseable, ServiceConnection {
                 return false;
             }
             reply.readException();
-            return reply.readInt() == 1 && observation.ready(binder);
+            return reply.readInt() == 1 && (mode == 2 ? observation.loading(binder) : observation.ready(binder));
         } finally {
             reply.recycle();
             data.recycle();
@@ -126,7 +143,8 @@ final class Supervisor implements AutoCloseable, ServiceConnection {
     int decodeStatus() throws RemoteException {
         IBinder binder;
         synchronized (this) {
-            if (phase() != ExecutionObservation.Phase.READY) {
+            if (phase() != ExecutionObservation.Phase.READY
+                    && phase() != ExecutionObservation.Phase.LOADING) {
                 return -1;
             }
             binder = executor;
@@ -147,10 +165,40 @@ final class Supervisor implements AutoCloseable, ServiceConnection {
         }
     }
 
+    synchronized String readResult() throws RemoteException {
+        if (phase() != ExecutionObservation.Phase.LOADING) return null;
+        Parcel data = Parcel.obtain();
+        Parcel reply = Parcel.obtain();
+        try {
+            data.writeInterfaceToken(ProbeExecutorService.DESCRIPTOR);
+            data.writeString(instance);
+            if (!executor.transact(ProbeExecutorService.RESULT, data, reply, 0)) return null;
+            reply.readException();
+            return reply.readString();
+        } finally {
+            reply.recycle();
+            data.recycle();
+        }
+    }
+
+    synchronized boolean finishResult() throws RemoteException {
+        synchronized (observation) {
+            if (phase() != ExecutionObservation.Phase.LOADING) return false;
+            try {
+                if (requestExit()) return observation.finishing(executor);
+            } catch (RemoteException e) {
+                observation.abandon();
+                throw e;
+            }
+            observation.abandon();
+            return false;
+        }
+    }
+
     synchronized boolean stop() throws RemoteException {
         // Serialize the death callback with submission of the one-way transaction.
         synchronized (observation) {
-            if (phase() != ExecutionObservation.Phase.READY) {
+            if (!observation.canStop()) {
                 return false;
             }
             try {

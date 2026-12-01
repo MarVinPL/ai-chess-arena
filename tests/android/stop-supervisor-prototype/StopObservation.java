@@ -23,6 +23,8 @@ final class StopObservation {
         this.instance = require(ID, instance);
     }
 
+    String jobId() { return job; }
+
     Map<String, String> fields(String event, String request) {
         Map<String, String> fields = new TreeMap<>();
         fields.put("worker_id", worker);
@@ -31,6 +33,8 @@ final class StopObservation {
         fields.put("instance_id", instance);
         if ("terminated".equals(event)) {
             fields.put("request_id", require(ID, request));
+        } else if ("completed".equals(event)) {
+            fields.put("uci", require(Pattern.compile("[a-h][1-8][a-h][1-8][qrbn]?"), request));
         } else if (request != null || !("started".equals(event) || "poll".equals(event))) {
             throw new IllegalArgumentException("Invalid STOP observation");
         }

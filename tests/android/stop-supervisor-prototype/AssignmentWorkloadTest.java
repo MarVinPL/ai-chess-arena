@@ -1,5 +1,6 @@
 package pl.arena.stopprobe;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -33,6 +34,13 @@ public final class AssignmentWorkloadTest {
         reject(() -> new AssignmentWorkload(4, "standard", FEN, List.of("e7e5"), 0, 1));
         reject(() -> new AssignmentWorkload(4, "standard", FEN, List.of("e7e5"), 1, 601));
         reject(() -> new AssignmentWorkload(4, "standard", FEN, List.of("e7e5", "d7d5"), 1, 1));
-        System.out.println("PASS: exact v4 observer workload");
+        if (!"e7e5".equals(workload.legalResult(" e7e5\n".getBytes(StandardCharsets.US_ASCII)))
+                || workload.legalResult("e7e4".getBytes(StandardCharsets.US_ASCII)) != null
+                || workload.legalResult("e7e5 d7d5".getBytes(StandardCharsets.US_ASCII)) != null
+                || workload.legalResult(new byte[]{'e','7','e','5',0}) != null
+                || workload.legalResult(new byte[]{'e','7','e','5',(byte)255}) != null) {
+            throw new AssertionError("Invalid generated UCI admitted");
+        }
+        System.out.println("PASS: exact v4 observer workload and legal result");
     }
 }

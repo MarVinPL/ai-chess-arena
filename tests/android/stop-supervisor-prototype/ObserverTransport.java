@@ -150,6 +150,16 @@ final class ObserverTransport {
         return request;
     }
 
+    String reportCompletion(StopObservation execution, String uci) throws Exception {
+        JSONObject reply = post("completed", execution.fields("completed", uci), false);
+        String state = reply.getString("state");
+        if (reply.length() != 2 || !execution.jobId().equals(reply.getString("job_id"))
+                || !("received_not_applied".equals(state) || "already_received".equals(state))) {
+            throw new IOException("Unexpected supervisor result receipt");
+        }
+        return state;
+    }
+
     String reportTermination(StopObservation execution, String request) throws Exception {
         JSONObject reply = post("terminated", execution.fields("terminated", request), true);
         requireState(reply, "acknowledged", 2);

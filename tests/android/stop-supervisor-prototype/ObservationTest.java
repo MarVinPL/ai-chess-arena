@@ -38,7 +38,49 @@ final class ObservationTest {
         check(restarted.stopping(second));
         restarted.died(second);
         check(restarted.phase() == ExecutionObservation.Phase.TERMINATED);
-        System.out.println("PASS: 5 STOP supervisor state scenarios");
+        ExecutionObservation beforeLoad = new ExecutionObservation();
+        check(beforeLoad.connected(first));
+        check(!beforeLoad.canStop());
+        check(beforeLoad.claimed(first));
+        check(!beforeLoad.loading(second));
+        check(beforeLoad.stopping(first));
+        check(!beforeLoad.loading(first));
+        beforeLoad.died(first);
+        check(beforeLoad.phase() == ExecutionObservation.Phase.TERMINATED);
+
+        ExecutionObservation loading = new ExecutionObservation();
+        check(loading.connected(first));
+        check(loading.claimed(first));
+        check(loading.loading(first));
+        check(!loading.ready(first));
+        check(loading.stopping(first));
+        loading.died(second);
+        check(loading.phase() == ExecutionObservation.Phase.STOP_SENT);
+        loading.died(first);
+        check(loading.phase() == ExecutionObservation.Phase.TERMINATED);
+
+        ExecutionObservation expired = new ExecutionObservation();
+        check(expired.connected(first));
+        check(expired.claimed(first));
+        check(expired.loading(first));
+        expired.abandon();
+        expired.died(first);
+        check(expired.phase() == ExecutionObservation.Phase.UNAVAILABLE);
+
+        ExecutionObservation normal = new ExecutionObservation();
+        check(normal.connected(first));
+        check(normal.claimed(first));
+        check(normal.loading(first));
+        check(!normal.finishing(second));
+        check(normal.finishing(first));
+        check(!normal.stopping(first));
+        normal.died(second);
+        check(normal.phase() == ExecutionObservation.Phase.RESULT_EXIT_SENT);
+        normal.died(first);
+        check(normal.phase() == ExecutionObservation.Phase.COMPLETED);
+        normal.abandon();
+        check(normal.phase() == ExecutionObservation.Phase.COMPLETED);
+        System.out.println("PASS: 9 STOP supervisor state scenarios");
     }
 
     private static ExecutionObservation ready(Object executor) {

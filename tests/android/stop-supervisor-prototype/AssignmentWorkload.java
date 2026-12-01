@@ -1,5 +1,8 @@
 package pl.arena.stopprobe;
 
+import java.nio.charset.StandardCharsets;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -43,6 +46,15 @@ final class AssignmentWorkload {
         if (prompt.length() > 8192) {
             throw new IllegalArgumentException("Observer prompt too large");
         }
+    }
+
+    // Accept exactly one legal ASCII UCI after the native owner closed its model.
+    String legalResult(byte[] raw) {
+        if (raw == null || raw.length == 0 || raw.length > 127) return null;
+        for (byte value : raw) if (value < 0) return null;
+        Matcher match = Pattern.compile("\\s*([a-h][1-8][a-h][1-8][qrbn]?)\\s*")
+            .matcher(new String(raw, StandardCharsets.US_ASCII));
+        return match.matches() && moves.contains(match.group(1)) ? match.group(1) : null;
     }
 
     int generationTokens() {

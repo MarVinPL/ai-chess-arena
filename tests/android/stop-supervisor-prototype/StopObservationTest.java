@@ -15,7 +15,9 @@ final class StopObservationTest {
             "30cf00c586e90a83871f9a46d3acbe6af134608c8d3963132c5b1d68e14cbe68");
         check(StopObservation.signedBytes("terminated", execution.fields("terminated", "c".repeat(32))),
             "979cdd26ce1095e96ff184abd1be24e72affbfb40f7565dbe72c26d63095ecc5");
-        System.out.println("PASS: 4 Android/Arena STOP observation vectors");
+        check(StopObservation.signedBytes("completed", execution.fields("completed", "e2e4")),
+            "256730fd4eec5c2258f442085c2fee58c60bf2205ca8658f5a2d9fa765964efc");
+        System.out.println("PASS: 5 Android/Arena STOP observation vectors");
     }
 
     private static void check(byte[] bytes, String expected) throws Exception {

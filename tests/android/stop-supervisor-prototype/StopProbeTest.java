@@ -83,6 +83,15 @@ public final class StopProbeTest extends Instrumentation {
                 check(second.exitWithoutStop(), "could not exercise unexpected exit");
                 await(second, ExecutionObservation.Phase.UNAVAILABLE);
             }
+            try (Supervisor claimed = new Supervisor(getTargetContext())) {
+                launch(claimed);
+                check(claimed.claimAssigned(), "isolated claim refused");
+                check(!claimed.claimAssigned(), "duplicate claim accepted");
+                check(claimed.phase() == ExecutionObservation.Phase.CLAIMED,
+                    "claim was not associated with the exact Binder");
+                check(claimed.stop(), "STOP before model open was rejected");
+                await(claimed, ExecutionObservation.Phase.TERMINATED);
+            }
             try (Supervisor restarted = new Supervisor(getTargetContext())) {
                 launch(restarted);
                 check(open(restarted, file, sha256, ParcelFileDescriptor.MODE_READ_ONLY),
@@ -115,12 +124,17 @@ public final class StopProbeTest extends Instrumentation {
                     supervisor, transport, options.getString("observer_worker_id"));
                 check(modelSha256.equals(assignment.modelSha256), "Arena assigned a different GGUF");
                 execution = assignment.execution;
-                transport.register(execution);
-                check(transport.poll(execution) == null, "STOP pending before loading assignment");
                 long deadline = SystemClock.elapsedRealtime() + assignment.workload.timeoutSeconds * 1000L;
-                check(supervisor.openAssignedModel(descriptor, digest, assignment.workload),
-                    "llama.cpp could not load assigned GGUF");
-                return exerciseObserverTransport(supervisor, transport, execution, deadline);
+                check(supervisor.claimAssigned(), "isolated executor refused assignment claim");
+                transport.register(execution);
+                String request = transport.poll(execution);
+                check(SystemClock.elapsedRealtime() < deadline, "Assignment expired before model open");
+                if (request == null) {
+                    check(supervisor.openAssignedModel(descriptor, digest, assignment.workload),
+                        "isolated executor refused assigned GGUF");
+                }
+                return exerciseObserverTransport(supervisor, transport, execution, assignment.workload,
+                    deadline, request, "1".equals(options.getString("observer_result")));
             }
             check(supervisor.openModel(descriptor, digest, true), "llama.cpp could not load verified GGUF");
             long deadline = SystemClock.elapsedRealtime() + 60_000;
@@ -151,21 +165,50 @@ public final class StopProbeTest extends Instrumentation {
 
     private static String exerciseObserverTransport(
             Supervisor supervisor, ObserverTransport transport, StopObservation execution,
-            long deadline) throws Exception {
-        // Poll while the one-shot workload executes, rather than waiting for its result.
-        String request = null;
+            AssignmentWorkload workload, long deadline, String request, boolean resultMode) throws Exception {
+        // Poll during hashing/loading and generation; no synchronous model-open wait.
         while (request == null && SystemClock.elapsedRealtime() < deadline) {
-            check(supervisor.phase() == ExecutionObservation.Phase.READY, "Executor was lost before STOP");
-            check(supervisor.decodeStatus() >= 0, "Assigned inference failed");
+            check(supervisor.phase() == ExecutionObservation.Phase.LOADING, "Executor was lost before STOP");
             request = transport.poll(execution);
-            if (request == null) {
-                Thread.sleep(2000);
+            if (request != null) break;
+            int status = supervisor.decodeStatus();
+            check(status >= 0, "Assigned inference failed");
+            if (resultMode && status == 2) throw new IOException("No legal assigned UCI");
+            if (resultMode && status == 1) {
+                String uci = supervisor.readResult();
+                check(uci != null && workload.moves.contains(uci), "Illegal assigned UCI");
+                request = transport.poll(execution);
+                if (request != null) break;
+                check(SystemClock.elapsedRealtime() < deadline, "Assignment expired before result exit");
+                check(supervisor.finishResult(), "could not exit completed executor");
+                await(supervisor, ExecutionObservation.Phase.COMPLETED);
+                check(SystemClock.elapsedRealtime() < deadline, "Completion death observed too late");
+                request = transport.poll(execution);
+                if (request == null) {
+                    try {
+                        String state = transport.reportCompletion(execution, uci);
+                        return "PASS: supervised result receipt " + state + "\n";
+                    } catch (IOException rejected) {
+                        // STOP may have won the transaction race. A different
+                        // rejection is not authorization to send a STOP proof.
+                        request = transport.poll(execution);
+                        if (request == null) throw rejected;
+                    }
+                }
+                check(SystemClock.elapsedRealtime() < deadline, "STOP after completion expired");
+                // Planned exit already proved that this exact generation is dead.
+                // Sign only the exact STOP request newly read from Arena.
+                String digest = transport.reportTermination(execution, request);
+                return "PASS: isolated completed executor STOP acknowledged for checkpoint " + digest + "\n";
             }
+            Thread.sleep(2000);
         }
         check(request != null && SystemClock.elapsedRealtime() < deadline,
             "Arena did not request STOP within the assignment budget");
         check(supervisor.stop(), "could not submit Arena STOP to the registered executor");
         await(supervisor, ExecutionObservation.Phase.TERMINATED);
+        // Reject late death: an isolated watchdog or expired Arena lease is not proof.
+        check(SystemClock.elapsedRealtime() < deadline, "Termination not observed within assignment budget");
         String digest = transport.reportTermination(execution, request);
         return "PASS: isolated llama.cpp STOP acknowledged for checkpoint " + digest + "\n";
     }
