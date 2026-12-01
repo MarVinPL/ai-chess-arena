@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "files": [
+    "SUMMARY.md",
+    "api.md",
+    "architektura.md",
+    "bezpieczenstwo.md",
+    "ci-cd.md",
+    "infrastruktura.md",
+    "modele-turnieje.md",
+    "panel.md",
+    "utrzymanie.md",
+    "workery.md",
+    "wprowadzenie.md"
+  ]
+}

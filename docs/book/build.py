@@ -12,6 +12,8 @@ import tempfile
 import tomllib
 from urllib.parse import unquote, urlsplit
 
+import public_scope
+
 ROOT = Path(__file__).resolve().parent
 
 
@@ -123,9 +125,7 @@ def main():
                 capture_output=True).stdout
     if dirty:
         raise ValueError("Documentation source must be a clean checkout")
-    for p in (ROOT / "src").rglob("*"):
-        if p.is_symlink():
-            raise ValueError(f"Symlink not allowed in book source: {p}")
+    public_scope.validate_sources(ROOT)
     with tempfile.TemporaryDirectory(prefix=".arena-docs-", dir=output.parent) as temp:
         temp = Path(temp)
         source = temp / "source"
@@ -141,6 +141,7 @@ def main():
         run(args.mdbook, "build", str(source))
         site = source / "book"
         validate_output(site, sha)
+        public_scope.validate_site(site)
         os.replace(site, output)
     print(f"HTML PASS: {output}")
 
