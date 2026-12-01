@@ -84,6 +84,37 @@ signing, not a fresh inspection of the binary by this read-only projection.
 Historical releases lacking a complete receipt or signing origin do not
 qualify for V1; do not fabricate provenance or rewrite historical tags.
 
+## #462 — release candidate endpoint
+
+The Arena API exposes `GET /api/android-worker/release-candidates/v1` on
+the official Arena HTTPS origin. It accepts a GET with an exact path and
+requires no Worker token or Arena session. The response is JSON with
+`schema_version: 1`, `state`, `candidates`, `verified_at` and `expires_at`.
+A successful response is HTTP 200 with `state: "verified"`, the complete
+set of validated V1 candidates for both channels in ascending versionCode
+order, and Unix timestamps in whole seconds. A verified empty list means no
+publication qualified. Historical releases listed in the registry's fixed
+baseline mapping are outside the V1 candidate set.
+
+HTTP 503 with `state: "unknown"`, an empty list and null timestamps indicates
+an unavailable answer, including a disabled feed, refresh in progress,
+incomplete GitHub listing, missing receipt for a visible new Worker release,
+changed publication evidence or refresh failure. Responses use
+`Cache-Control: no-store`. The process shares one refresh across requests,
+reuses verified results for up to 30 minutes and retries a failed refresh
+after a five-minute cooldown. The native client must check freshness and
+validate the chosen record before using it.
+
+The endpoint is opt-in via `ARENA_ANDROID_RELEASE_FEED_ENABLED=1`. Operators
+set `ANDROID_RELEASE_RULESET_ID` and
+`ANDROID_RELEASE_CREATION_RULESET_ID` to the reviewed active rulesets.
+Before activation, check both rulesets with the existing administrative
+registry verification. GitHub's public ruleset view omits bypass actors.
+The feed uses a read-only GitHub request path. If needed for the request
+budget, `ARENA_ANDROID_RELEASE_FEED_GITHUB_TOKEN` accepts a server-side
+read-only credential scoped to the public repository. Keep the token out
+of APK configuration, client headers and the endpoint response.
+
 ## #462 — native Android consumer
 
 Keep the existing selector and native updater. Obtain metadata only from

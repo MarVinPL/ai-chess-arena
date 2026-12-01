@@ -50,6 +50,7 @@ from remote_worker_http_validation import read_worker_json, WorkerRequestError
 from remote_worker_rate_policy import WorkerRatePolicy
 import remote_worker_jobs
 import remote_worker_version_reports
+import android_release_feed
 
 def _route_path(request_target):
     """Return the URL path without its query string for HTTP route matching."""
@@ -74,6 +75,7 @@ league.DB = DB
 hf_candidate_downloads.DB_PATH = DB
 LOG_DIR = resolve_log_directory(root=ROOT)
 _worker_rate_policy = WorkerRatePolicy()
+_android_release_feed = android_release_feed.ReleaseCandidateFeed()
 MODEL_RESPONSES_LOG = LOG_DIR / 'model-responses.jsonl'
 LIVE_EVENTS_LOG = LOG_DIR / 'recent-events.jsonl'
 MODEL_RESPONSE_RETENTION_SECONDS = 3 * 24 * 60 * 60
@@ -1836,6 +1838,16 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         raw_path = self.path
         path = _route_path(raw_path)
+        if path == android_release_feed.ROUTE:
+            if raw_path != path:
+                self.send_json({"error": "Unsupported release feed query"}, 400)
+                return
+            if os.environ.get("ARENA_ANDROID_RELEASE_FEED_ENABLED") != "1":
+                self.send_json(android_release_feed.unknown_snapshot(), 503)
+                return
+            snapshot = _android_release_feed.read()
+            self.send_json(snapshot, 200 if snapshot["state"] == "verified" else 503)
+            return
         user = self.authenticated_user()
         if path == '/api/auth/status':
             self.send_json({'authenticated': bool(user), 'username': user})
