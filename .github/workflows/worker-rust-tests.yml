@@ -7,6 +7,8 @@ on:
       - '.github/workflows/worker-rust-tests.yml'
       - 'scripts/rust_ci_apt.py'
       - 'tests/test_rust_ci_apt.py'
+      - 'scripts/rust_ci_apt_cache.py'
+      - 'tests/test_rust_ci_apt_cache.py'
   workflow_dispatch:
 permissions:
   contents: read
@@ -17,17 +19,38 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Test APT planner (offline)
-        run: python3 tests/test_rust_ci_apt.py
+        run: |
+          python3 tests/test_rust_ci_apt.py
+          python3 tests/test_rust_ci_apt_cache.py
       - name: Check installed host dependencies
         run: python3 scripts/rust_ci_apt.py preflight --plan "$RUNNER_TEMP/rust-apt-plan.json"
       - name: Update APT indexes
         run: python3 scripts/rust_ci_apt.py update --plan "$RUNNER_TEMP/rust-apt-plan.json"
       - name: Plan missing packages and upgrades
         run: python3 scripts/rust_ci_apt.py plan --plan "$RUNNER_TEMP/rust-apt-plan.json"
-      - name: Download host test dependencies
-        run: python3 scripts/rust_ci_apt.py download --plan "$RUNNER_TEMP/rust-apt-plan.json"
+      - name: Resolve authenticated archive manifest
+        id: apt-manifest
+        run: timeout 60s python3 scripts/rust_ci_apt_cache.py manifest --plan "$RUNNER_TEMP/rust-apt-plan.json" --manifest "$RUNNER_TEMP/rust-apt-manifest.json" --cache "$RUNNER_TEMP/rust-deb-cache"
+      - name: Restore archive cache candidates
+        if: steps.apt-manifest.outputs.needed == 'true'
+        id: apt-cache
+        continue-on-error: true
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: ${{ runner.temp }}/rust-deb-cache
+          key: rust-host-debs-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.apt-manifest.outputs.digest }}
+          restore-keys: rust-host-debs-v1-${{ runner.os }}-${{ runner.arch }}-
+      - name: Download missing verified archives
+        run: timeout --kill-after=15s 480s python3 scripts/rust_ci_apt_cache.py download --plan "$RUNNER_TEMP/rust-apt-plan.json" --manifest "$RUNNER_TEMP/rust-apt-manifest.json" --cache "$RUNNER_TEMP/rust-deb-cache"
       - name: Install or upgrade host test dependencies
-        run: python3 scripts/rust_ci_apt.py install --plan "$RUNNER_TEMP/rust-apt-plan.json"
+        run: python3 scripts/rust_ci_apt_cache.py install --plan "$RUNNER_TEMP/rust-apt-plan.json" --manifest "$RUNNER_TEMP/rust-apt-manifest.json" --cache "$RUNNER_TEMP/rust-deb-cache"
+      - name: Save verified archive cache
+        if: steps.apt-manifest.outputs.needed == 'true' && steps.apt-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: ${{ runner.temp }}/rust-deb-cache
+          key: rust-host-debs-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.apt-manifest.outputs.digest }}
       - name: Verify host test dependencies
         run: python3 scripts/rust_ci_apt.py verify --plan "$RUNNER_TEMP/rust-apt-plan.json"
       - name: Run Rust library tests (no desktop packaging)
