@@ -4,6 +4,26 @@ name: Android Worker trusted signing and release
 on:
   workflow_dispatch:
     inputs:
+      operation:
+        description: Reserve a code, publish with a reservation, or reconcile a publication
+        required: true
+        type: choice
+        options:
+          - reserve
+          - release
+          - reconcile
+          - abandon
+          - recovery-status
+          - recover-signed
+        default: reserve
+      abandonment_reason:
+        description: Explicit reason for terminal abandonment
+        required: false
+        type: choice
+        options:
+          - artifact-unrecoverable
+          - evidence-conflict
+          - operator-cancelled
       pr_number:
         description: Source pull request number
         required: true
@@ -17,8 +37,16 @@ on:
         required: true
         type: string
       version_code:
-        description: Expected Android versionCode
-        required: true
+        description: Reserved Android versionCode (required for release and reconcile)
+        required: false
+        type: string
+      reservation_workflow_sha:
+        description: Original workflow commit from the reservation (required for reconcile)
+        required: false
+        type: string
+      recovery_run_id:
+        description: Original trusted release run ID for signed artifact recovery
+        required: false
         type: string
       channel:
         description: Release channel
@@ -36,6 +64,8 @@ on:
 
 permissions: {}
 env:
+  ANDROID_RELEASE_REGISTRY_WRITER_URL: ${{ vars.ANDROID_RELEASE_REGISTRY_WRITER_URL }}
+  ANDROID_RELEASE_RULESET_ID: ${{ vars.ANDROID_RELEASE_RULESET_ID }}
   SOURCE_SHA: ${{ inputs.source_sha }}
   PR_NUMBER: ${{ inputs.pr_number }}
   APP_VERSION: ${{ inputs.version }}
@@ -48,10 +78,48 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  reserve:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.operation == 'reserve'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      id-token: write
+      contents: read
+      pull-requests: read
+      actions: read
+    steps:
+      - name: Reserve an Android versionCode for the exact source
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$PR_NUMBER" =~ ^[1-9][0-9]{0,8}$ ]]
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          pr="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")"
+          if [[ "$RELEASE_CHANNEL" == Pre-release ]]; then
+            jq -e --arg sha "$SOURCE_SHA" --arg repo "$GITHUB_REPOSITORY" '.state == "open" and .head.sha == $sha and .head.repo.full_name == $repo and .base.ref == "main"' <<< "$pr" >/dev/null
+          elif [[ "$RELEASE_CHANNEL" == Latest ]]; then
+            jq -e --arg sha "$SOURCE_SHA" '.merged == true and .merge_commit_sha == $sha and .base.ref == "main"' <<< "$pr" >/dev/null
+          else
+            exit 1
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/contents/tools/android_release_registry.py?ref=$GITHUB_SHA" \
+            --jq '.content' | base64 --decode > "$RUNNER_TEMP/android_release_registry.py"
+          test -s "$RUNNER_TEMP/android_release_registry.py"
+          gh api "repos/$GITHUB_REPOSITORY/contents/tools/android_release_registry_remote.py?ref=$GITHUB_SHA" \
+            --jq '.content' | base64 --decode > "$RUNNER_TEMP/android_release_registry_remote.py"
+          test -s "$RUNNER_TEMP/android_release_registry_remote.py"
+          code="$(python3 "$RUNNER_TEMP/android_release_registry.py" reserve --remote-writes)"
+          printf 'Reserved Android versionCode: %s\n' "$code" >> "$GITHUB_STEP_SUMMARY"
+
   build:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.operation == 'release'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    outputs:
+      unsigned_sha256: ${{ steps.verify_unsigned.outputs.sha256 }}
+      build_fingerprint: ${{ steps.verify_unsigned.outputs.build_fingerprint }}
     permissions:
       contents: read
       pull-requests: read
@@ -85,7 +153,7 @@ jobs:
             jq -e --arg sha "$SOURCE_SHA" '.merged == true and .merge_commit_sha == $sha and .base.ref == "main"' <<< "$pr" >/dev/null
             test "$SOURCE_SHA" = "$GITHUB_SHA"
             event=push
-            android_job='android_signed / apk'
+            android_job='android_main / apk'
             tag="worker-v$APP_VERSION"
           else
             exit 1
@@ -106,10 +174,33 @@ jobs:
           gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -es --arg tag "$tag" 'all(.[][]; .tag_name != $tag)' >/dev/null
           refs="$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" --jq '.[] | .ref')"
           if grep -Fxq "refs/tags/$tag" <<< "$refs"; then exit 1; fi
+      - name: Verify protected Android versionCode reservation
+        working-directory: .
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/contents/tools/android_release_registry.py?ref=$GITHUB_SHA" \
+            --jq '.content' | base64 --decode > "$RUNNER_TEMP/android_release_registry.py"
+          test -s "$RUNNER_TEMP/android_release_registry.py"
+          python3 "$RUNNER_TEMP/android_release_registry.py" verify
       - uses: actions/checkout@v6
         with:
           ref: ${{ inputs.source_sha }}
           persist-credentials: false
+          submodules: recursive
+      - name: Capture clean source and trusted collector
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for file in tools/android_release_fingerprint.py .github/workflows/worker-android-trusted-release.yml; do
+            gh api "repos/$GITHUB_REPOSITORY/contents/$file?ref=$GITHUB_SHA" --jq '.content' | base64 --decode > "$RUNNER_TEMP/${file##*/}"
+            test -s "$RUNNER_TEMP/${file##*/}"
+          done
+          python3 -I -c 'import json, os, sys; sys.path.insert(0, os.environ["RUNNER_TEMP"]); from android_release_fingerprint import source_snapshot; print(json.dumps(source_snapshot(".", os.environ["SOURCE_SHA"])))' > "$RUNNER_TEMP/source-snapshot.json"
       - name: Confirm exact code and application version
         shell: bash
         run: |
@@ -168,6 +259,12 @@ jobs:
         with:
           workspaces: remote_worker_gui/src-tauri
           key: android-arm64-trusted-release
+      - name: Apply reserved versionCode before Android generation
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 "$RUNNER_TEMP/android_release_registry.py" configure \
+            --config src-tauri/tauri.conf.json --code "$VERSION_CODE"
       - name: Compile Android Worker in an untrusted job WITHOUT secrets
         run: |
           set -euo pipefail
@@ -178,7 +275,21 @@ jobs:
           bash android/build_embedded_llama.sh
           bash android/install_pawn_icons.sh
           npx tauri android build --apk --target aarch64 --ci --debug
+      - name: Capture resolved dependencies from generated Android project
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .release-inputs
+          npm ls --all --json > .release-inputs/npm.json
+          cargo metadata --locked --format-version 1 --manifest-path src-tauri/Cargo.toml --filter-platform aarch64-linux-android > .release-inputs/cargo.json
+          for kind in Compile Runtime; do
+            config="universalDebug${kind}Classpath"
+            report=".release-inputs/gradle-${kind}.txt"
+            (cd src-tauri/gen/android && ./gradlew --no-daemon --console=plain -PabiList=arm64-v8a -ParchList=arm64 -PtargetList=aarch64 :app:dependencies --configuration "$config") > "$RUNNER_TEMP/gradle-${kind}.raw"
+            python3 -I -c 'import os, sys; from pathlib import Path; sys.path.insert(0, os.environ["RUNNER_TEMP"]); from android_release_fingerprint import normalize_gradle_report; print(normalize_gradle_report(Path(sys.argv[1]).read_text(), sys.argv[2]), end="")' "$RUNNER_TEMP/gradle-${kind}.raw" "$config" > "$report"
+          done
       - name: Verify unsigned-by-original APK identity and make content-addressed artifact
+        id: verify_unsigned
         shell: bash
         run: |
           set -euo pipefail
@@ -200,6 +311,28 @@ jobs:
           cp "$apk" dist-original-key/worker-untrusted-debug.apk
           (cd dist-original-key && sha256sum worker-untrusted-debug.apk > SHA256SUMS)
           (cd dist-original-key && sha256sum --check SHA256SUMS)
+          python3 -I - <<'PYCODE'
+          import json, os, sys
+          sys.path.insert(0, os.environ["RUNNER_TEMP"])
+          from pathlib import Path
+          from android_release_fingerprint import collect_build_inputs, build_fingerprint
+          temp = Path(os.environ["RUNNER_TEMP"])
+          evidence = collect_build_inputs(Path.cwd().parent,
+              source=json.loads((temp / "source-snapshot.json").read_text()),
+              workflow_sha=os.environ["GITHUB_SHA"],
+              workflow_file=temp / "worker-android-trusted-release.yml",
+              sdk=os.environ["ANDROID_HOME"],
+              native_source=temp / "arena-llama-android/source",
+              native_sha="b1b770d90d94cad9e9ea5b993bdbc383a522fb28",
+              dependency_files=["remote_worker_gui/.release-inputs/" + name
+                                for name in ("npm.json", "cargo.json", "gradle-Compile.txt", "gradle-Runtime.txt")],
+              version_code=int(os.environ["VERSION_CODE"]), version_name=os.environ["APP_VERSION"])
+          Path("dist-original-key/BUILD-EVIDENCE.json").write_text(json.dumps(evidence, sort_keys=True))
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print("build_fingerprint=" + build_fingerprint(evidence), file=out)
+          PYCODE
+          read -r unsigned_sha256 _ < dist-original-key/SHA256SUMS
+          printf 'sha256=%s\n' "$unsigned_sha256" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v6
         with:
           name: worker-release-untrusted-build
@@ -207,12 +340,133 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
-  sign:
+  attest:
     needs: build
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.operation == 'release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      id-token: write
+      contents: read
+    outputs:
+      unsigned_sha256: ${{ steps.attest.outputs.sha256 }}
+      fingerprint: ${{ steps.attest.outputs.fingerprint }}
+      build_fingerprint: ${{ steps.attest.outputs.build_fingerprint }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: worker-release-untrusted-build
+          path: input
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install pinned Android CLI and signing tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/android-commandline-tools.zip"
+          staging="$(mktemp -d "$RUNNER_TEMP/android-cli.XXXXXX")"
+          curl --fail --location --retry 3 --silent --show-error \
+            https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip \
+            --output "$archive"
+          echo "4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583  $archive" | sha256sum --check -
+          unzip -q "$archive" -d "$staging"
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
+          test ! -e "$ANDROID_HOME/cmdline-tools/22.0"
+          mv "$staging/cmdline-tools" "$ANDROID_HOME/cmdline-tools/22.0"
+          android="$ANDROID_HOME/cmdline-tools/22.0/bin/android"
+          set +o pipefail
+          yes | "$android" --sdk="$ANDROID_HOME" sdk install build-tools/36.0.0
+          set -o pipefail
+          test -x "$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          test -x "$ANDROID_HOME/build-tools/36.0.0/aapt"
+          test -x "$ANDROID_HOME/build-tools/36.0.0/zipalign"
+      - name: Independently verify build APK before attestation
+        shell: bash
+        env:
+          UNSIGNED_SHA256: ${{ needs.build.outputs.unsigned_sha256 }}
+        run: |
+          set -euo pipefail
+          test -f input/worker-untrusted-debug.apk
+          test ! -L input/worker-untrusted-debug.apk
+          test -f input/SHA256SUMS && test ! -L input/SHA256SUMS
+          test "$(wc -l < input/SHA256SUMS)" -eq 1
+          test "$(awk '{print $2}' input/SHA256SUMS)" = worker-untrusted-debug.apk
+          (cd input && sha256sum --check SHA256SUMS)
+          apk=input/worker-untrusted-debug.apk
+          [[ "$UNSIGNED_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          test "$(sha256sum "$apk" | cut -d ' ' -f 1)" = "$UNSIGNED_SHA256"
+          test "$(stat -c %s "$apk")" -gt 1024
+          test "$(stat -c %s "$apk")" -lt 209715200
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          "$tools/apksigner" verify --verbose "$apk"
+          "$tools/zipalign" -c -p 4 "$apk"
+          badging="$("$tools/aapt" dump badging "$apk")"
+          grep -Fq "package: name='pl.marvin.aichessarena.worker' versionCode='$VERSION_CODE' versionName='$APP_VERSION'" <<< "$badging"
+          grep -Fq "native-code: 'arm64-v8a'" <<< "$badging"
+          entries="$(unzip -Z1 "$apk")"
+          for name in llama ggml ggml-base ggml-cpu arena_llama_bridge; do
+            grep -Fxq "lib/arm64-v8a/lib${name}.so" <<< "$entries"
+          done
+      - name: Verify protected Android versionCode reservation
+        working-directory: .
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/contents/tools/android_release_registry.py?ref=$GITHUB_SHA" \
+            --jq '.content' | base64 --decode > "$RUNNER_TEMP/android_release_registry.py"
+          test -s "$RUNNER_TEMP/android_release_registry.py"
+          python3 "$RUNNER_TEMP/android_release_registry.py" verify
+      - name: Record independently verified build evidence
+        id: attest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UNSIGNED_SHA256: ${{ needs.build.outputs.unsigned_sha256 }}
+          BUILD_FINGERPRINT: ${{ needs.build.outputs.build_fingerprint }}
+        run: |
+          set -euo pipefail
+          test "$(sha256sum input/worker-untrusted-debug.apk | cut -d ' ' -f 1)" = "$UNSIGNED_SHA256"
+          for file in tools/android_release_fingerprint.py .github/workflows/worker-android-trusted-release.yml; do
+            gh api "repos/$GITHUB_REPOSITORY/contents/$file?ref=$GITHUB_SHA" --jq '.content' | base64 --decode > "$RUNNER_TEMP/${file##*/}"
+            test -s "$RUNNER_TEMP/${file##*/}"
+          done
+          SOURCE_TREE="$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$SOURCE_SHA" --jq '.tree.sha')"
+          gh api "repos/$GITHUB_REPOSITORY/git/trees/$SOURCE_TREE?recursive=1" > "$RUNNER_TEMP/source-tree.json"
+          export SOURCE_TREE
+          python3 -I - <<'PYCODE'
+          import json, os, sys
+          sys.path.insert(0, os.environ["RUNNER_TEMP"])
+          from pathlib import Path
+          from android_release_fingerprint import verify_build_evidence
+          verify_build_evidence(Path("input/BUILD-EVIDENCE.json"),
+              expected=os.environ["BUILD_FINGERPRINT"], source_sha=os.environ["SOURCE_SHA"],
+              source_tree=os.environ["SOURCE_TREE"],
+              source_tree_response=json.loads((Path(os.environ["RUNNER_TEMP"]) / "source-tree.json").read_text()), workflow_sha=os.environ["GITHUB_SHA"],
+              workflow_file=Path(os.environ["RUNNER_TEMP"]) / "worker-android-trusted-release.yml",
+              version_code=int(os.environ["VERSION_CODE"]), version_name=os.environ["APP_VERSION"])
+          PYCODE
+          gh api "repos/$GITHUB_REPOSITORY/contents/tools/android_release_registry_remote.py?ref=$GITHUB_SHA" \
+            --jq '.content' | base64 --decode > "$RUNNER_TEMP/android_release_registry_remote.py"
+          test -s "$RUNNER_TEMP/android_release_registry_remote.py"
+          fingerprint="$(python3 "$RUNNER_TEMP/android_release_registry.py" attest --remote-writes --unsigned-sha256 "$UNSIGNED_SHA256" --build-fingerprint "$BUILD_FINGERPRINT")"
+          printf 'build_fingerprint=%s\n' "$BUILD_FINGERPRINT" >> "$GITHUB_OUTPUT"
+          printf 'sha256=%s\nfingerprint=%s\n' "$UNSIGNED_SHA256" "$fingerprint" >> "$GITHUB_OUTPUT"
+
+  sign:
+    needs: attest
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.operation == 'release'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     environment: android-signing
+    outputs:
+      signed_sha256: ${{ steps.verify_signed.outputs.sha256 }}
+      provenance_sha256: ${{ steps.verify_signed.outputs.provenance_sha256 }}
+      artifact_id: ${{ steps.upload_signed.outputs.artifact-id }}
+      run_attempt: ${{ steps.verify_signed.outputs.run_attempt }}
     permissions:
       contents: read
     steps:
@@ -248,6 +502,8 @@ jobs:
           test -x "$ANDROID_HOME/build-tools/36.0.0/zipalign"
       - name: Reject invalid or swapped APK before loading the original keystore
         shell: bash
+        env:
+          UNSIGNED_SHA256: ${{ needs.attest.outputs.unsigned_sha256 }}
         run: |
           set -euo pipefail
           test -f input/worker-untrusted-debug.apk
@@ -257,6 +513,8 @@ jobs:
           test "$(awk '{print $2}' input/SHA256SUMS)" = worker-untrusted-debug.apk
           (cd input && sha256sum --check SHA256SUMS)
           apk=input/worker-untrusted-debug.apk
+          [[ "$UNSIGNED_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          test "$(sha256sum "$apk" | cut -d ' ' -f 1)" = "$UNSIGNED_SHA256"
           test "$(stat -c %s "$apk")" -gt 1024
           test "$(stat -c %s "$apk")" -lt 209715200
           tools="$ANDROID_HOME/build-tools/36.0.0"
@@ -269,6 +527,30 @@ jobs:
           for name in llama ggml ggml-base ggml-cpu arena_llama_bridge; do
             grep -Fxq "lib/arm64-v8a/lib${name}.so" <<< "$entries"
           done
+      - name: Verify protected Android versionCode reservation
+        working-directory: .
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/contents/tools/android_release_registry.py?ref=$GITHUB_SHA" \
+            --jq '.content' | base64 --decode > "$RUNNER_TEMP/android_release_registry.py"
+          test -s "$RUNNER_TEMP/android_release_registry.py"
+          python3 "$RUNNER_TEMP/android_release_registry.py" verify
+      - name: Verify immutable attestation before accessing signing secrets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UNSIGNED_SHA256: ${{ needs.attest.outputs.unsigned_sha256 }}
+          FINGERPRINT: ${{ needs.attest.outputs.fingerprint }}
+          BUILD_FINGERPRINT: ${{ needs.attest.outputs.build_fingerprint }}
+        run: |
+          set -euo pipefail
+          [[ "$FINGERPRINT" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$BUILD_FINGERPRINT" =~ ^[0-9a-f]{64}$ ]]
+          actual_fingerprint="$(python3 "$RUNNER_TEMP/android_release_registry.py" verify-attestation --unsigned-sha256 "$UNSIGNED_SHA256" --build-fingerprint "$BUILD_FINGERPRINT")"
+          test "$actual_fingerprint" = "$FINGERPRINT"
       - name: Re-sign APK using original debug cert in isolated trusted job
         shell: bash
         env:
@@ -297,7 +579,12 @@ jobs:
             --out dist/worker-arm64.apk \
             input/worker-untrusted-debug.apk
       - name: Independently verify original signature, version and provenance
+        id: verify_signed
         shell: bash
+        env:
+          UNSIGNED_SHA256: ${{ needs.attest.outputs.unsigned_sha256 }}
+          FINGERPRINT: ${{ needs.attest.outputs.fingerprint }}
+          BUILD_FINGERPRINT: ${{ needs.attest.outputs.build_fingerprint }}
         run: |
           set -euo pipefail
           tools="$ANDROID_HOME/build-tools/36.0.0"
@@ -316,13 +603,19 @@ jobs:
             grep -Fxq "lib/arm64-v8a/lib${name}.so" <<< "$entries"
           done
           (cd dist && sha256sum worker-arm64.apk > SHA256SUMS)
+          read -r signed_sha256 _ < dist/SHA256SUMS
+          printf 'sha256=%s\n' "$signed_sha256" >> "$GITHUB_OUTPUT"
           printf '%s\n' \
             "Source PR: $PR_NUMBER" "Source SHA: $SOURCE_SHA" \
             "Version: $APP_VERSION ($VERSION_CODE)" "Channel: $RELEASE_CHANNEL" \
-            "Certificate SHA-256: $cert" "ABI: arm64-v8a" \
-            "Workflow run: $GITHUB_RUN_ID" > dist/PROVENANCE.txt
+            "Certificate SHA-256: $cert" \
+            "Unsigned APK SHA-256: $UNSIGNED_SHA256" "Signed APK SHA-256: $signed_sha256" "ABI: arm64-v8a" \
+            "Workflow run: $GITHUB_RUN_ID" "Workflow SHA: $GITHUB_SHA" "Fingerprint: $FINGERPRINT" "Build fingerprint: $BUILD_FINGERPRINT" > dist/PROVENANCE.txt
+          printf 'run_attempt=%s\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          printf 'provenance_sha256=%s\n' "$(sha256sum dist/PROVENANCE.txt | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
           (cd dist && sha256sum --check SHA256SUMS)
       - uses: actions/upload-artifact@v6
+        id: upload_signed
         with:
           name: worker-release-original-key-verified
           path: dist/
@@ -330,21 +623,42 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: sign
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: [attest, sign]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.operation == 'release'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
+      id-token: write
       contents: write
+      actions: read
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: worker-release-original-key-verified
+          artifact-ids: ${{ needs.sign.outputs.artifact_id }}
           path: dist
+      - name: Verify protected Android versionCode reservation
+        working-directory: .
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/contents/tools/android_release_registry.py?ref=$GITHUB_SHA" \
+            --jq '.content' | base64 --decode > "$RUNNER_TEMP/android_release_registry.py"
+          test -s "$RUNNER_TEMP/android_release_registry.py"
+          python3 "$RUNNER_TEMP/android_release_registry.py" verify
       - name: Publish verified release without overwrite
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          SIGN_ARTIFACT_ID: ${{ needs.sign.outputs.artifact_id }}
+          SIGN_RUN_ATTEMPT: ${{ needs.sign.outputs.run_attempt }}
+          SIGNED_SHA256: ${{ needs.sign.outputs.signed_sha256 }}
+          PROVENANCE_SHA256: ${{ needs.sign.outputs.provenance_sha256 }}
+          UNSIGNED_SHA256: ${{ needs.attest.outputs.unsigned_sha256 }}
+          FINGERPRINT: ${{ needs.attest.outputs.fingerprint }}
+          BUILD_FINGERPRINT: ${{ needs.attest.outputs.build_fingerprint }}
+          RESERVATION_WORKFLOW_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           test -f dist/PROVENANCE.txt
@@ -368,11 +682,169 @@ jobs:
           else
             name="ai-chess-arena-worker-v$APP_VERSION-arm64.apk"
           fi
+          test -f dist/worker-arm64.apk && test ! -L dist/worker-arm64.apk
+          signed_sha256="$(sha256sum dist/worker-arm64.apk | cut -d ' ' -f 1)"
+          [[ "$SIGNED_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          test "$signed_sha256" = "$SIGNED_SHA256"
+          test ! -L dist/PROVENANCE.txt
+          [[ "$PROVENANCE_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          test "$(sha256sum dist/PROVENANCE.txt | cut -d ' ' -f 1)" = "$PROVENANCE_SHA256"
+          [[ "$FINGERPRINT" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$BUILD_FINGERPRINT" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$SIGN_ARTIFACT_ID" =~ ^[1-9][0-9]{0,18}$ ]]
+          [[ "$SIGN_RUN_ATTEMPT" =~ ^[1-9][0-9]{0,8}$ ]]
+          job_id="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$SIGN_RUN_ATTEMPT/jobs?per_page=100" | jq -es '[.[].jobs[] | select(.name == "sign" and .conclusion == "success") | .id] | if length == 1 then .[0] else error("ambiguous signing job") end')"
+          [[ "$job_id" =~ ^[1-9][0-9]{0,18}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$SIGN_ARTIFACT_ID" | jq -e --argjson run "$GITHUB_RUN_ID" '.name == "worker-release-original-key-verified" and .expired == false and .workflow_run.id == $run' >/dev/null
+          sign_origin="$(jq -cn --arg repo "$GITHUB_REPOSITORY" --argjson run "$GITHUB_RUN_ID" --argjson attempt "$SIGN_RUN_ATTEMPT" --argjson job "$job_id" --argjson artifact "$SIGN_ARTIFACT_ID" '{repository:$repo,run_id:$run,run_attempt:$attempt,job_id:$job,artifact_id:$artifact}')"
+          gh api "repos/$GITHUB_REPOSITORY/contents/tools/android_release_registry_remote.py?ref=$GITHUB_SHA" \
+            --jq '.content' | base64 --decode > "$RUNNER_TEMP/android_release_registry_remote.py"
+          test -s "$RUNNER_TEMP/android_release_registry_remote.py"
+          actual_fingerprint="$(python3 "$RUNNER_TEMP/android_release_registry.py" record-signed --remote-writes --unsigned-sha256 "$UNSIGNED_SHA256" --build-fingerprint "$BUILD_FINGERPRINT" --signed-sha256 "$SIGNED_SHA256" --provenance-sha256 "$PROVENANCE_SHA256" --sign-origin "$sign_origin")"
+          test "$actual_fingerprint" = "$FINGERPRINT"
           mv dist/worker-arm64.apk "dist/$name"
           (cd dist && sha256sum "$name" > SHA256SUMS && sha256sum --check SHA256SUMS)
           printf '%s\n' "Android Worker $APP_VERSION — $RELEASE_CHANNEL" \
             "Source: PR #$PR_NUMBER, $SOURCE_SHA" \
             "Original certificate verified. Physical Android testing is separate." > release-notes.md
-          gh release create "$tag" "dist/$name" dist/SHA256SUMS dist/PROVENANCE.txt \
+          python3 "$RUNNER_TEMP/android_release_registry.py" claim-publication --remote-writes \
+            --signed-sha256 "$signed_sha256" --assets-dir dist
+          if ! gh release create "$tag" "dist/$name" dist/SHA256SUMS dist/PROVENANCE.txt \
             --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" "${flags[@]}" \
-            --title "AI Chess Arena Worker $APP_VERSION ($RELEASE_CHANNEL)" --notes-file release-notes.md
+            --title "AI Chess Arena Worker $APP_VERSION ($RELEASE_CHANNEL)" --notes-file release-notes.md; then
+            echo "Release request failed. Checking GitHub for a complete publication."
+          fi
+          python3 "$RUNNER_TEMP/android_release_registry.py" reconcile-publication --remote-writes
+
+  reconcile:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.operation == 'reconcile'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Reconcile release and record a verified receipt
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESERVATION_WORKFLOW_SHA: ${{ inputs.reservation_workflow_sha }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/contents/tools/android_release_registry.py?ref=$GITHUB_SHA" \
+            --jq '.content' | base64 --decode > "$RUNNER_TEMP/android_release_registry.py"
+          test -s "$RUNNER_TEMP/android_release_registry.py"
+          gh api "repos/$GITHUB_REPOSITORY/contents/tools/android_release_registry_remote.py?ref=$GITHUB_SHA" \
+            --jq '.content' | base64 --decode > "$RUNNER_TEMP/android_release_registry_remote.py"
+          test -s "$RUNNER_TEMP/android_release_registry_remote.py"
+          python3 "$RUNNER_TEMP/android_release_registry.py" reconcile-publication --remote-writes
+
+  recovery:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.operation == 'recovery-status'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Inspect immutable release recovery state
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESERVATION_WORKFLOW_SHA: ${{ inputs.reservation_workflow_sha }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/contents/tools/android_release_registry.py?ref=$GITHUB_SHA" --jq '.content' | base64 --decode > "$RUNNER_TEMP/android_release_registry.py"
+          test -s "$RUNNER_TEMP/android_release_registry.py"
+          python3 "$RUNNER_TEMP/android_release_registry.py" recovery-status
+
+  abandon:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.operation == 'abandon'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Explicitly abandon an unrecoverable reservation
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESERVATION_WORKFLOW_SHA: ${{ inputs.reservation_workflow_sha }}
+          ABANDONMENT_REASON: ${{ inputs.abandonment_reason }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/contents/tools/android_release_registry.py?ref=$GITHUB_SHA" --jq '.content' | base64 --decode > "$RUNNER_TEMP/android_release_registry.py"
+          test -s "$RUNNER_TEMP/android_release_registry.py"
+          gh api "repos/$GITHUB_REPOSITORY/contents/tools/android_release_registry_remote.py?ref=$GITHUB_SHA" \
+            --jq '.content' | base64 --decode > "$RUNNER_TEMP/android_release_registry_remote.py"
+          test -s "$RUNNER_TEMP/android_release_registry_remote.py"
+          python3 "$RUNNER_TEMP/android_release_registry.py" abandon --remote-writes --reason "$ABANDONMENT_REASON"
+
+  recover_signed:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.operation == 'recover-signed'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      contents: write
+      actions: read
+    env:
+      RESERVATION_WORKFLOW_SHA: ${{ inputs.reservation_workflow_sha }}
+    steps:
+      - name: Validate recovery run identity and active signed record
+        id: recovery_origin
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECOVERY_RUN_ID: ${{ inputs.recovery_run_id }}
+        run: |
+          set -euo pipefail
+          [[ "$RECOVERY_RUN_ID" =~ ^[1-9][0-9]{0,18}$ ]]
+          [[ "$RESERVATION_WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RECOVERY_RUN_ID" | jq -e --arg sha "$RESERVATION_WORKFLOW_SHA" --arg repo "$GITHUB_REPOSITORY" '.head_sha == $sha and .head_branch == "main" and .event == "workflow_dispatch" and .path == ".github/workflows/worker-android-trusted-release.yml" and .repository.full_name == $repo and .status == "completed"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/contents/tools/android_release_registry.py?ref=$GITHUB_SHA" --jq '.content' | base64 --decode > "$RUNNER_TEMP/android_release_registry.py"
+          test -s "$RUNNER_TEMP/android_release_registry.py"
+          status="$(python3 "$RUNNER_TEMP/android_release_registry.py" recovery-status)"
+          origin="$(jq -ce --arg repo "$GITHUB_REPOSITORY" --argjson run "$RECOVERY_RUN_ID" 'select(.state == "SIGNED") | .evidence.sign_origin | select(.repository == $repo and .run_id == $run)' <<< "$status")"
+          artifact_id="$(jq -er '.artifact_id' <<< "$origin")"
+          attempt="$(jq -er '.run_attempt' <<< "$origin")"
+          job_id="$(jq -er '.job_id' <<< "$origin")"
+          [[ "$artifact_id" =~ ^[1-9][0-9]{0,18}$ && "$attempt" =~ ^[1-9][0-9]{0,8}$ && "$job_id" =~ ^[1-9][0-9]{0,18}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$job_id" | jq -e --argjson id "$job_id" --argjson run "$RECOVERY_RUN_ID" --argjson attempt "$attempt" '.id == $id and .run_id == $run and .run_attempt == $attempt and .name == "sign" and .conclusion == "success"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact_id" | jq -e --argjson id "$artifact_id" --argjson run "$RECOVERY_RUN_ID" '.id == $id and .name == "worker-release-original-key-verified" and .expired == false and .workflow_run.id == $run' >/dev/null
+          printf 'artifact_id=%s\n' "$artifact_id" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ steps.recovery_origin.outputs.artifact_id }}
+          path: recovered
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.recovery_run_id }}
+      - name: Recover original signed artifact without signing or overwrite
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          evidence="$(python3 "$RUNNER_TEMP/android_release_registry.py" verify-recovered-signed --assets-dir recovered)"
+          signed_sha256="$(jq -er '.signed_sha256' <<< "$evidence")"
+          if [[ "$RELEASE_CHANNEL" == Pre-release ]]; then
+            tag="worker-v$APP_VERSION-test.$TEST_NUMBER"
+            name="ai-chess-arena-worker-v$APP_VERSION-test$TEST_NUMBER-arm64.apk"
+            flags=(--prerelease --latest=false)
+          elif [[ "$RELEASE_CHANNEL" == Latest ]]; then
+            tag="worker-v$APP_VERSION"
+            name="ai-chess-arena-worker-v$APP_VERSION-arm64.apk"
+            flags=(--latest=true)
+          else
+            exit 1
+          fi
+          mv recovered/worker-arm64.apk "recovered/$name"
+          (cd recovered && sha256sum "$name" > SHA256SUMS)
+          gh api "repos/$GITHUB_REPOSITORY/contents/tools/android_release_registry_remote.py?ref=$GITHUB_SHA" \
+            --jq '.content' | base64 --decode > "$RUNNER_TEMP/android_release_registry_remote.py"
+          test -s "$RUNNER_TEMP/android_release_registry_remote.py"
+          python3 "$RUNNER_TEMP/android_release_registry.py" claim-recovered-publication --remote-writes --signed-sha256 "$signed_sha256" --assets-dir recovered
+          if ! gh release create "$tag" "recovered/$name" recovered/SHA256SUMS recovered/PROVENANCE.txt --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" "${flags[@]}" --title "AI Chess Arena Worker $APP_VERSION ($RELEASE_CHANNEL)" --notes "Recovered original verified signed APK."; then
+            echo "Release request failed; reconcile existing publication only."
+          fi
+          python3 "$RUNNER_TEMP/android_release_registry.py" reconcile-publication --remote-writes
