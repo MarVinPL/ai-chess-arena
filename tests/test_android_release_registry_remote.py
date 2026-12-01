@@ -49,7 +49,7 @@ def test_authenticated_workflow_can_write_only_the_bound_record(monkeypatch, mod
     monkeypatch.setattr(service, "create_record", recorded)
     app = service.create_app()
     record = {"schema": 1, "version_code": 1005}
-    body = remote.encode_record("1005", TARGET, record)
+    body = remote.encode_record("built-1005", TARGET, record)
     now = int(time.time())
     claims = {
         "iss": service.ISSUER, "aud": remote.audience(body),
@@ -80,7 +80,7 @@ def test_authenticated_workflow_can_write_only_the_bound_record(monkeypatch, mod
         assert request(body, rejected)[0] == "401 Unauthorized"
     unsigned = jwt.encode(claims, key="", algorithm="none")
     assert request(body, unsigned)[0] == "401 Unauthorized"
-    for invalid_key in ("baseline", "windows-release-code/1005", "published-1006"):
+    for invalid_key in ("baseline", "1005", "windows-release-code/1005", "published-1006"):
         bad_body = remote.encode_record(invalid_key, TARGET, record)
         signed = jwt.encode(claims | {"aud": remote.audience(bad_body)}, signing_key, algorithm="RS256")
         assert request(bad_body, signed)[0] == "400 Bad Request"
@@ -94,7 +94,7 @@ def test_authenticated_workflow_can_write_only_the_bound_record(monkeypatch, mod
     status, payload = request(body, token)
     assert status == "201 Created"
     assert payload["ref"]["object"]["sha"] == TAG_SHA
-    assert recorded.call_args.args[1:] == ("1005", TARGET, record)
+    assert recorded.call_args.args[1:] == ("built-1005", TARGET, record)
 
     intent = remote.encode_record("sign-intent-123-1005", TARGET,
                                   {"schema": 2, "version_code": 1005, "run_id": "123",
@@ -107,6 +107,18 @@ def test_authenticated_workflow_can_write_only_the_bound_record(monkeypatch, mod
     same_run = jwt.encode(intent_claims | {"run_id": "123"}, signing_key, algorithm="RS256")
     assert request(intent, same_run)[0] == "201 Created"
     assert recorded.call_args.args[1] == "sign-intent-123-1005"
+
+    identity = {"pr": "42", "source_sha": TARGET, "workflow_sha": PIN, "version": "0.1.4",
+                "channel": "Pre-release", "sequence": "6", "release_tag": "worker-v0.1.4-test.6"}
+    allocation = remote.encode_record("allocation-1", TARGET,
+                                       {"schema": 2, "version_code": 1006, "revision": 1, **identity})
+    allocation_token = jwt.encode(claims | {"aud": remote.audience(allocation)}, signing_key, algorithm="RS256")
+    assert request(allocation, allocation_token)[0] == "201 Created"
+    assert recorded.call_args.args[1] == "allocation-1"
+    clearance = remote.encode_record(f"op-{'d' * 64}-reusable-1006", TARGET,
+                                      {"schema": 2, "version_code": 1006, "evidence_sha": PIN})
+    clearance_token = jwt.encode(claims | {"aud": remote.audience(clearance)}, signing_key, algorithm="RS256")
+    assert request(clearance, clearance_token)[0] == "400 Bad Request"
 
 
 def test_operator_credential_is_only_used_to_read_rulesets(monkeypatch, modules, tmp_path):

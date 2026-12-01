@@ -17,8 +17,11 @@ REPOSITORY = "MarVinPL/ai-chess-arena"
 KEY_PATH = Path("/etc/arena-release-registry/github-app.pem")
 TAG_PREFIX = "android-release-code/"
 SHA = re.compile(r"[0-9a-f]{40}")
-TAG = re.compile(TAG_PREFIX + r"(?:baseline|(?:(?:built|verified|signed|publish|published)-"
-                 r"|sign-intent-[1-9][0-9]{0,19}-)?[1-9][0-9]{0,8})")
+CODE = r"[1-9][0-9]{0,8}"
+OPERATION_KEY = r"op-([0-9a-f]{64})-(.+)"
+LIFECYCLE_KEY = rf"(?:built|verified|signed|publish|published|sign-intent-[1-9][0-9]{{0,19}})-{CODE}"
+TAG = re.compile(TAG_PREFIX + rf"(?:baseline|(?:allocation-)?{CODE}|{LIFECYCLE_KEY}|"
+                 rf"op-[0-9a-f]{{64}}-(?:{LIFECYCLE_KEY}|reusable-{CODE}))")
 PERMISSIONS = {"contents": "write", "metadata": "read"}
 
 
@@ -113,6 +116,7 @@ class RegistryAppWriter:
             self._pending_ref = None
             if (set(body) != {"tag", "message", "object", "type"}
                     or not isinstance(body["tag"], str) or not TAG.fullmatch(body["tag"])
+                    or (self.key_path is not None and "-reusable-" in body["tag"])
                     or not isinstance(body["message"], str)
                     or not isinstance(body["object"], str) or not SHA.fullmatch(body["object"])
                     or body["type"] != "commit"):

@@ -840,3 +840,145 @@ def test_metadata_rejects_unaccounted_release_and_duplicate_record(claimed_relea
     tag["message"] = tag["message"].replace('"schema": 2', '"schema": 2, "schema": 2')
     with pytest.raises(registry.RegistryError, match="duplicate JSON key"):
         registry.release_metadata(api, code)
+
+
+def reviewed_withdrawal(api, operation, code, *, signing="not-signed", status="completed",
+                       artifacts=(), signing_result="skipped"):
+    import base64
+
+    evidence = "f" * 40
+    op_id = registry.release_operation_id(operation, code)
+    path = f"contents/docs/release-withdrawals/{op_id}.json?ref={evidence}"
+    review = {"schema": 1, "operation_id": op_id, "version_code": code,
+              "distribution": "none", "signing": signing}
+
+    def audited_api(route, **kwargs):
+        if route == path:
+            return {"encoding": "base64", "content": base64.b64encode(json.dumps(review).encode()).decode()}
+        if route == "actions/runs/123":
+            return {"id": 123, "status": status, "head_sha": operation["workflow_sha"]}
+        if route == "actions/runs/123/artifacts?per_page=100":
+            return {"total_count": len(artifacts), "artifacts": artifacts}
+        if route == "actions/runs/123/jobs?filter=all&per_page=100":
+            step = {"name": registry.SIGNING_STEP, "conclusion": signing_result}
+            return {"total_count": 1, "jobs": [{"name": "sign", "status": "completed",
+                    "conclusion": "failure", "steps": [step]}]}
+        return api(route, **kwargs)
+
+    return registry.clear_abandoned_code(audited_api, operation, code, evidence)
+
+
+def test_allocation_journal_reuses_independent_codes_and_fences_old_operations():
+    api = initialized(1004)
+    legacy = request("1")
+    assert registry.process_release(api, legacy, reserve=True) == 1005
+    registry.abandon_release(api, legacy, 1005, "operator-cancelled")
+    with pytest.raises(registry.RegistryError, match="not eligible for reuse clearance"):
+        reviewed_withdrawal(api, legacy, 1005)
+
+    for number, sequence in ((1006, "2"), (1007, "3")):
+        old = request(sequence)
+        assert registry.process_release(api, old, reserve=True, journal=True) == number
+        registry.abandon_release(api, old, number, "operator-cancelled")
+        with pytest.raises(registry.RegistryError, match="not eligible for reuse"):
+            registry.process_release(api, request("9"), reserve=True, journal=True, reuse_code=number)
+        reviewed_withdrawal(api, old, number)
+
+    for number, previous, sequence in ((1006, "2", "4"), (1007, "3", "5")):
+        operation = request(sequence)
+        assert registry.process_release(api, operation, reserve=True, journal=True, reuse_code=number) == number
+        assert registry.process_release(api, operation, reserve=False, expected=number) == number
+        with pytest.raises(registry.RegistryError, match="highest reservation"):
+            registry.process_release(api, request(previous), reserve=False, expected=number)
+        with pytest.raises(registry.RegistryError, match="not current"):
+            registry.record_stage(api, request(previous), number, "built",
+                                  fingerprint="0" * 64, unsigned_sha256="b" * 64, build_fingerprint=BUILD)
+        registry.abandon_release(api, operation, number, "operator-cancelled")
+
+    assert registry.process_release(api, request("6"), reserve=True, journal=True) == 1008
+    for revision in range(1, 6):
+        assert f"{registry.PREFIX}allocation-{revision}" in api.refs
+
+
+@pytest.mark.parametrize("both_reuse", [True, False])
+def test_new_and_reused_allocations_share_one_atomic_revision(both_reuse):
+    api = initialized(1004)
+    old = request("1")
+    assert registry.process_release(api, old, reserve=True, journal=True) == 1005
+    registry.abandon_release(api, old, 1005, "operator-cancelled")
+    reviewed_withdrawal(api, old, 1005)
+    api.create_barrier = Barrier(2)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(registry.process_release, api, request("2"), reserve=True, journal=True, reuse_code=1005)
+        second = pool.submit(registry.process_release, api, request("3"), reserve=True, journal=True,
+                             reuse_code=1005 if both_reuse else None)
+        successes = [job.result() for job in (first, second) if job.exception() is None]
+        assert len(successes) == 1
+        assert any(isinstance(job.exception(), registry.RegistryError) for job in (first, second))
+    records = registry.read_registry(api)[1]
+    assert records.revision == 2 and records.current_code == successes[0]
+
+
+def test_withdrawal_reconciles_signing_before_releasing_number():
+    api = initialized(1004)
+    old = request("1")
+    code = registry.process_release(api, old, reserve=True, journal=True)
+    digest = "b" * 64
+    fingerprint = registry.fingerprint_for(old, code, digest, BUILD)
+    for stage in ("built", "verified"):
+        registry.record_stage(api, old, code, stage, fingerprint=fingerprint,
+                              unsigned_sha256=digest, build_fingerprint=BUILD)
+    registry.authorize_signing(api, old, code, digest, BUILD, "123")
+    registry.abandon_release(api, old, code, "operator-cancelled")
+    with pytest.raises(registry.RegistryError, match="run is not reconciled"):
+        reviewed_withdrawal(api, old, code, status="in_progress")
+    with pytest.raises(registry.RegistryError, match="artifact has not been retired"):
+        reviewed_withdrawal(api, old, code, signing="artifact-withdrawn",
+                            artifacts=[{"name": registry.SIGNED_ARTIFACT}])
+    with pytest.raises(registry.RegistryError, match="requires artifact withdrawal"):
+        reviewed_withdrawal(api, old, code, signing_result="success")
+    reviewed_withdrawal(api, old, code, signing="artifact-withdrawn", signing_result="success")
+    assert registry.process_release(api, request("2"), reserve=True, journal=True, reuse_code=code) == code
+
+
+def test_publication_journal_keeps_a_deleted_release_above_the_reuse_floor(tmp_path):
+    api = initialized(1004)
+    old, newer, third = (request(sequence) for sequence in ("1", "2", "3"))
+    assert registry.process_release(api, old, reserve=True, journal=True) == 1005
+    registry.abandon_release(api, old, 1005, "artifact-unrecoverable")
+    reviewed_withdrawal(api, old, 1005)
+    code = registry.process_release(api, newer, reserve=True, journal=True)
+    assert code == 1006
+    contents = {name: name.encode() for name in registry.expected_names(newer)}
+    for name, data in contents.items():
+        (tmp_path / name).write_bytes(data)
+    digest = "b" * 64
+    evidence = {"fingerprint": registry.fingerprint_for(newer, code, digest, BUILD),
+                "unsigned_sha256": digest, "build_fingerprint": BUILD}
+    for stage in ("built", "verified"):
+        registry.record_stage(api, newer, code, stage, **evidence)
+    registry.authorize_signing(api, newer, code, digest, BUILD, "123")
+    signed = sha256(contents[registry.apk_name(newer)]).hexdigest()
+    registry.record_stage(api, newer, code, "signed", **evidence, signed_sha256=signed,
+                          provenance_sha256=sha256(contents["PROVENANCE.txt"]).hexdigest(),
+                          sign_origin={"repository": registry.REPOSITORY, "run_id": 123,
+                                       "run_attempt": 1, "job_id": 51, "artifact_id": 61})
+    registry.claim_publication(api, newer, code, signed, tmp_path)
+    with pytest.raises(registry.RegistryError, match="unreconciled publication"):
+        registry.process_release(api, third, reserve=True, journal=True, reuse_code=1005)
+    tag = newer["release_tag"]
+    api.published_refs[tag] = {"ref": f"refs/tags/{tag}", "object": {"type": "commit", "sha": SOURCE}}
+    api.releases = [{"id": 81, "tag_name": tag, "draft": False, "prerelease": True}]
+    api.published_assets[81] = [
+        {"id": 10 + i, "name": name, "state": "uploaded", "size": len(data),
+         "digest": "sha256:" + sha256(data).hexdigest()}
+        for i, (name, data) in enumerate(sorted(contents.items()))
+    ]
+    registry.reconcile_publication(api, newer, code)
+    assert registry.release_metadata(api, code)["release_operation_id"] == registry.release_operation_id(newer, code)
+    api.releases.clear()
+    api.published_refs.clear()
+    for retired_code in (1005, 1006):
+        with pytest.raises(registry.RegistryError, match="not eligible for reuse"):
+            registry.process_release(api, third, reserve=True, journal=True, reuse_code=retired_code)
+    assert registry.process_release(api, third, reserve=True, journal=True) == 1007
