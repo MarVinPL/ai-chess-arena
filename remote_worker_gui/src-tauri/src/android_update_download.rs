@@ -37,6 +37,19 @@ fn official_asset_redirect(url: &Url) -> bool {
             Some("release-assets.githubusercontent.com" | "objects.githubusercontent.com"))
 }
 
+fn official_asset_api_url(url: &Url) -> bool {
+    url.scheme() == "https"
+        && url.host_str() == Some("api.github.com")
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none()
+        && url.path().strip_prefix("/repos/MarVinPL/ai-chess-arena/releases/assets/")
+            .is_some_and(|id| id.bytes().all(|byte| byte.is_ascii_digit())
+                && id.parse::<u64>().is_ok_and(|value| value > 0))
+}
+
 fn download_client() -> Result<Client, String> {
     Client::builder()
         .redirect(redirect::Policy::custom(|attempt| {
@@ -59,26 +72,21 @@ pub(crate) async fn download_apk_to_private_dir<F: FnMut(u64, u64)>(
     target: &Path,
     mut progress: F,
 ) -> Result<(), String> {
-    // Only fully validated metadata candidates may reach this function.
-    // The caller must obtain them via select_apk_candidate from GitHub, never
-    // accept an arbitrary URL/path sent by JavaScript.
     let url = Url::parse(&candidate.download_url)
         .map_err(|_| "Nieprawidłowy adres APK")?;
-    if url.scheme() != "https" || url.host_str() != Some("github.com")
-        || url.port().is_some() || url.username() != ""
-        || url.password().is_some() || url.query().is_some()
-        || url.fragment().is_some() || !url.path().starts_with(
-            "/MarVinPL/ai-chess-arena/releases/download/worker-v") {
+    if !official_asset_api_url(&url) {
         return Err("Nieoficjalny adres APK".into());
     }
     if candidate.size < 1024 || candidate.size > 200 * 1024 * 1024 {
         return Err("Nieprawidłowy rozmiar APK".into());
     }
 
-    let mut response = client.get(url)
+    let mut response = client.get(url.clone())
         .header(reqwest::header::USER_AGENT, "ai-chess-arena-worker-apk-staging")
+        .header(reqwest::header::ACCEPT, "application/octet-stream")
         .send().await.map_err(|_| "Nie udało się pobrać APK")?;
-    if !response.status().is_success() || !official_asset_redirect(response.url()) {
+    if response.status() != reqwest::StatusCode::OK
+        || !(response.url() == &url || official_asset_redirect(response.url())) {
         return Err("Nieprawidłowa odpowiedź serwera APK".into());
     }
     if response.content_length().map(|n| n != candidate.size).unwrap_or(false) {
@@ -124,17 +132,28 @@ pub(crate) async fn download_apk_to_private_dir<F: FnMut(u64, u64)>(
     result
 }
 
+pub(crate) fn staged_apk_path(
+    app: &tauri::AppHandle, operation_id: &str,
+) -> Result<std::path::PathBuf, String> {
+    if operation_id.len() != 64 || !operation_id.bytes().all(|b| {
+        b.is_ascii_digit() || (b'a'..=b'f').contains(&b)
+    }) {
+        return Err("Nieprawidłowy identyfikator aktualizacji APK".into());
+    }
+    Ok(app.path().app_cache_dir()
+        .map_err(|_| "Brak prywatnego katalogu aktualizacji")?
+        .join("worker-apk-updates").join(format!("{operation_id}.apk")))
+}
+
 pub(crate) async fn stage_candidate(
     app: &tauri::AppHandle,
     candidate: ApkCandidate,
-    tag: &str,
+    operation_id: &str,
 ) -> Result<(), String> {
     let _download_slot = DownloadSlot::acquire()?;
-    let root = app.path().app_cache_dir()
-        .map_err(|_| "Brak prywatnego katalogu aktualizacji")?
-        .join("worker-apk-updates");
-    fs::create_dir_all(&root).map_err(|_| "Nie można przygotować katalogu APK")?;
-    let target = root.join(format!("{tag}.apk"));
+    let target = staged_apk_path(app, operation_id)?;
+    let root = target.parent().ok_or("Brak katalogu APK")?;
+    fs::create_dir_all(root).map_err(|_| "Nie można przygotować katalogu APK")?;
     // A previously verified download is reusable; corrupted or stale cache
     // is removed before retry. A symlink is never accepted as a staged APK.
     if let Ok(metadata) = fs::symlink_metadata(&target) {
@@ -167,6 +186,17 @@ pub(crate) async fn stage_candidate(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_official_numeric_asset_urls_are_accepted() {
+        let prefix = "https://api.github.com/repos/MarVinPL/ai-chess-arena/releases/assets/";
+        assert!(official_asset_api_url(&Url::parse(&format!("{prefix}815635420")).unwrap()));
+        for tail in ["0", "", "1?asset=2", "1#", "1/2", "18446744073709551616"] {
+            assert!(!official_asset_api_url(&Url::parse(&format!("{prefix}{tail}")).unwrap()));
+        }
+        let other_repo = "https://api.github.com/repos/other/ai-chess-arena/releases/assets/815635420";
+        assert!(!official_asset_api_url(&Url::parse(other_repo).unwrap()));
+    }
+
     #[test]
     fn only_one_staging_transfer_can_hold_the_lock() {
         let first = DownloadSlot::acquire().unwrap();

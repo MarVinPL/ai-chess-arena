@@ -43,11 +43,14 @@ def test_worker_release_metadata_json_is_bounded():
     source = SOURCE.read_text(encoding="utf-8")
     body = _function_body(source, "check_worker_release")
     fetch = _function_body(source, "fetch_worker_releases")
+    android = _function_body(source, "fetch_android_release_candidates")
     assert "bounded_json_response(response, 1024 * 1024).await" in fetch
-    assert "fetch_worker_releases().await?" in body
+    assert "bounded_json_response(response, 256 * 1024).await" in android
+    assert "https_only(true)" in android
+    assert "Policy::none()" in android
+    assert "check_android_worker_release(channel).await" in body
+    assert ".json().await" not in android
     assert ".json().await" not in fetch
-    assert ".json().await" not in body
-    assert "newest_worker_release(&releases, channel)" in body
 
 
 def test_all_native_coordinator_json_replies_are_bounded():

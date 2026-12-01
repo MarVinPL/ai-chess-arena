@@ -60,9 +60,9 @@ class FakeGitHub:
                 if release["tag_name"] == tag:
                     return release
             raise registry.RegistryError("release missing")
-        if route == "releases/81/assets?per_page=100":
+        if route.startswith("releases/") and route.endswith("/assets?per_page=100"):
             assert pages
-            return self.published_assets[81]
+            return self.published_assets[int(route.split("/")[1])]
         if route.startswith("git/tags/"):
             return self.tags[route.rsplit("/", 1)[1]]
         if route == "git/tags":
@@ -141,8 +141,11 @@ def test_publication_claim_survives_deleted_or_missing_release(claimed_release):
 
 @pytest.fixture
 def claimed_release(tmp_path):
-    api = initialized()
-    operation = request()
+    api, operation = initialized(), request()
+    return api, operation, prepare_claimed_release(api, operation, tmp_path)
+
+
+def prepare_claimed_release(api, operation, tmp_path, release_id=81):
     code = registry.process_release(api, operation, reserve=True)
     contents = {name: name.encode() for name in registry.expected_names(operation)}
     for name, data in contents.items():
@@ -165,14 +168,15 @@ def claimed_release(tmp_path):
     registry.claim_publication(api, operation, code, signed, tmp_path)
     tag = operation["release_tag"]
     api.published_refs[tag] = {"ref": f"refs/tags/{tag}",
-                               "object": {"type": "commit", "sha": SOURCE}}
-    api.releases.append({"id": 81, "tag_name": tag, "draft": False, "prerelease": True})
-    api.published_assets[81] = [
-        {"id": 10 + index, "name": name, "state": "uploaded", "size": len(data),
+                               "object": {"type": "commit", "sha": operation["source_sha"]}}
+    api.releases.append({"id": release_id, "tag_name": tag, "draft": False,
+                         "prerelease": operation["channel"] == "Pre-release"})
+    api.published_assets[release_id] = [
+        {"id": 10 + index + 10 * (release_id - 81), "name": name, "state": "uploaded", "size": len(data),
          "digest": "sha256:" + sha256(data).hexdigest()}
         for index, (name, data) in enumerate(sorted(contents.items()))
     ]
-    return api, operation, code
+    return code
 
 
 def test_reconcile_after_lost_release_and_receipt_responses(claimed_release):
@@ -721,6 +725,60 @@ def test_release_metadata_is_read_only_and_bound_to_receipt(claimed_release):
     assert row["build_fingerprint"] == BUILD
     assert (row["run_id"], row["run_attempt"], row["job_id"], row["artifact_id"]) == (41, 2, 51, 61)
     assert api.refs == before
+
+
+def test_release_candidates_share_snapshot_and_ignore_historical_releases(claimed_release):
+    api, operation, code = claimed_release
+    registry.reconcile_publication(api, operation, code)
+    expected = registry.release_metadata(api, code)
+    api.releases += [
+        {"tag_name": "worker-v0.1.3-test.5", "draft": False, "prerelease": True},
+        {"tag_name": "arena-v2.0.0", "draft": False, "prerelease": False},
+    ]
+    routes = []
+
+    def read_only(route, *, pages=False):
+        routes.append(route)
+        return api(route, pages=pages)
+
+    assert registry.release_candidates(read_only) == [expected]
+    assert routes.count("git/matching-refs/tags/android-release-code/") == 1
+    assert routes.count("releases?per_page=100") == 1
+
+
+def test_release_candidates_include_both_channels_at_same_base_version(tmp_path, claimed_release):
+    api, pre, pre_code = claimed_release
+    registry.reconcile_publication(api, pre, pre_code)
+    latest = request(source=WORKFLOW, channel="Latest")
+    latest_code = prepare_claimed_release(api, latest, tmp_path, release_id=82)
+    registry.reconcile_publication(api, latest, latest_code)
+    rows = registry.release_candidates(api)
+    assert [(row["channel"], row["version_code"], row["version_name"]) for row in rows] == [
+        ("Pre-release", pre_code, "0.1.4"), ("Latest", latest_code, "0.1.4"),
+    ]
+
+
+@pytest.mark.parametrize("fault", ["not-reconciled", "missing", "duplicate", "changed-asset", "changed-tag"])
+def test_release_candidates_reject_incomplete_publications(claimed_release, fault):
+    api, operation, code = claimed_release
+    if fault != "not-reconciled":
+        registry.reconcile_publication(api, operation, code)
+    if fault == "missing":
+        api.releases.clear()
+    elif fault == "duplicate":
+        api.releases.append(dict(api.releases[0]))
+    elif fault == "changed-asset":
+        api.published_assets[81][0]["id"] += 500
+    elif fault == "changed-tag":
+        api.published_refs[operation["release_tag"]]["object"]["sha"] = "0" * 40
+    with pytest.raises(registry.RegistryError):
+        registry.release_candidates(api)
+
+
+def test_release_candidates_allow_empty_only_after_registry_read():
+    assert registry.release_candidates(initialized()) == []
+    with pytest.raises(registry.RegistryError, match="not initialized"):
+        registry.release_candidates(FakeGitHub())
 
 
 @pytest.mark.parametrize("key,value", [

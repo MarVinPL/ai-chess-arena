@@ -84,7 +84,45 @@ signing, not a fresh inspection of the binary by this read-only projection.
 Historical releases lacking a complete receipt or signing origin do not
 qualify for V1; do not fabricate provenance or rewrite historical tags.
 
+## #462 — release candidate endpoint
+
+The Arena API exposes `GET /api/android-worker/release-candidates/v1` on
+the official Arena HTTPS origin. It accepts a GET with an exact path and
+requires no Worker token or Arena session. The response is JSON with
+`schema_version: 1`, `state`, `candidates`, `verified_at` and `expires_at`.
+A successful response is HTTP 200 with `state: "verified"`, the complete
+set of validated V1 candidates for both channels in ascending versionCode
+order, and Unix timestamps in whole seconds. A verified empty list means no
+publication qualified. Historical releases listed in the registry's fixed
+baseline mapping are outside the V1 candidate set.
+
+HTTP 503 with `state: "unknown"`, an empty list and null timestamps indicates
+an unavailable answer, including a disabled feed, refresh in progress,
+incomplete GitHub listing, missing receipt for a visible new Worker release,
+changed publication evidence or refresh failure. Responses use
+`Cache-Control: no-store`. The process shares one refresh across requests,
+reuses verified results for up to 30 minutes and retries a failed refresh
+after a five-minute cooldown. The native client must check freshness and
+validate the chosen record before using it.
+
+The endpoint is opt-in via `ARENA_ANDROID_RELEASE_FEED_ENABLED=1`. Operators
+set `ANDROID_RELEASE_RULESET_ID` and
+`ANDROID_RELEASE_CREATION_RULESET_ID` to the reviewed active rulesets.
+Before activation, check both rulesets with the existing administrative
+registry verification. GitHub's public ruleset view omits bypass actors.
+The feed uses a read-only GitHub request path. If needed for the request
+budget, `ARENA_ANDROID_RELEASE_FEED_GITHUB_TOKEN` accepts a server-side
+read-only credential scoped to the public repository. Keep the token out
+of APK configuration, client headers and the endpoint response.
+
 ## #462 — native Android consumer
+
+Android discovery reads this endpoint from the fixed official Arena origin
+`https://arena.148-113-182-137.sslip.io`. It validates the V1 response and
+compares each channel's highest versionCode with the installed package read
+through PackageManager. An unavailable or stale snapshot produces a
+check failure. Equal or lower versionCode is ineligible, even if the
+release tag is newer by SemVer.
 
 Keep the existing selector and native updater. Obtain metadata only from
 an authoritative registry-backed source, not a JSON object supplied by an
@@ -99,6 +137,16 @@ historical certificate and actual versionCode before PackageInstaller.
 Existing consent, CredentialVault, PendingHold/PendingInstall, STOP/ACK,
 fencing and checkpoint protections remain unchanged. V1 is not installation
 authorization, nor proof that a device installed the APK.
+
+An eligible selection receives an opaque in-memory ID. A new check supersedes
+the previous selection. Download, verify and install accept this ID and
+revalidate the entire pinned record against the current channel result. They
+never switch to a different candidate. The APK is requested by GitHub asset
+ID and staged under the release operation ID. The installer checks the same
+size and digest, reads the Android package, signer and both versionCodes,
+and verifies the bytes again while copying them into its session.
+A restart requires a fresh selection. Existing persisted installation and
+hold journals still govern recovery across restarts.
 
 ## #375 — Arena informational consumer
 

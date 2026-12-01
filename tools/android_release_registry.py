@@ -455,11 +455,13 @@ def record_stage(api, request, code, stage, *, fingerprint, unsigned_sha256, bui
     return record
 
 
-def check_release_history(api, records, *, prepared_tag=None):
+def check_release_history(api, records, *, prepared_tag=None, release_list=None):
     allowed = set(HISTORICAL_CODES) | {entry["release_tag"] for entry in records.values()}
     refs = api("git/matching-refs/tags/worker-", pages=True)
     tags = {ref["ref"].removeprefix("refs/tags/") for ref in refs}
-    releases = {entry["tag_name"] for entry in api("releases?per_page=100", pages=True)}
+    if release_list is None:
+        release_list = api("releases?per_page=100", pages=True)
+    releases = {entry["tag_name"] for entry in release_list}
     worker = tags | {tag for tag in releases if tag.startswith("worker-")}
     require(worker <= allowed, "unaccounted Worker tag or release")
     if prepared_tag is not None and prepared_tag not in releases:
@@ -740,6 +742,25 @@ def reconcile_publication(api, request, code, *, read_only=False, recovery_workf
         release = matches[0]
     else:
         release = api(f"releases/tags/{tag}")
+    receipt = publication_receipt(api, request, code, claim, release,
+                                  recovery_workflow_sha=(receipts[code][0]["recovery_workflow_sha"]
+                                                         if recovery and code in receipts
+                                                         else recovery_workflow_sha),
+                                  verify_draft=verify_draft)
+    if verify_draft:
+        return receipt
+    if code in receipts:
+        require(receipts[code][0] == receipt, "published release or asset IDs changed")
+    else:
+        require(not read_only, "published receipt required")
+        create_record(api, records.evidence_key("published", code),
+                      receipt.get("recovery_workflow_sha", request["source_sha"]), receipt)
+    return receipt
+
+
+def publication_receipt(api, request, code, claim, release, *, recovery_workflow_sha=None,
+                        verify_draft=False):
+    tag = request["release_tag"]
     release_id = release["id"]
     require(positive_integer(release_id) and release["tag_name"] == tag
             and release["draft"] is verify_draft
@@ -760,16 +781,9 @@ def reconcile_publication(api, request, code, *, read_only=False, recovery_workf
     if verify_draft:
         require(assets.keys() == claim["assets"].keys(), "draft release assets do not match the claim")
         return receipt
-    if recovery:
-        receipt["recovery_workflow_sha"] = (receipts[code][0]["recovery_workflow_sha"] if code in receipts
-                                            else recovery_workflow_sha)
+    if claim.get("recovery"):
+        receipt["recovery_workflow_sha"] = recovery_workflow_sha
     verify_receipt(receipt, claim, request)
-    if code in receipts:
-        require(receipts[code][0] == receipt, "published release or asset IDs changed")
-    else:
-        require(not read_only, "published receipt required")
-        create_record(api, records.evidence_key("published", code),
-                      receipt.get("recovery_workflow_sha", request["source_sha"]), receipt)
     return receipt
 
 
@@ -781,14 +795,53 @@ def release_operation_id(request, code):
 
 def release_metadata(api, code):
     """Read-only projection of an immutable receipt plus live GitHub release."""
-    baseline, records, claims, receipts, lifecycle = read_registry(api, include_lifecycle=True)
+    _, records, claims, receipts, lifecycle = read_registry(api, include_lifecycle=True)
     require(code_ok(code) and code in records and code in receipts, "published receipt required")
     check_release_history(api, records)
     request = records[code]
-    signed = lifecycle[code]["signed"][0]
+    receipt = reconcile_publication(api, request, code, read_only=True)
+    return project_release_metadata(request, code, lifecycle[code]["signed"][0], receipt)
+
+
+def release_candidates(api):
+    """Project all current V1 publications from one validated registry snapshot."""
+    baseline, records, claims, receipts, lifecycle = read_registry(api, include_lifecycle=True)
+    require(baseline is not None, "release registry is not initialized")
+    releases = api("releases?per_page=100", pages=True)
+    check_release_history(api, records, release_list=releases)
+    published = {}
+    for release in releases:
+        tag = release["tag_name"]
+        if not tag.startswith("worker-") or tag in HISTORICAL_CODES:
+            continue
+        require(type(release["draft"]) is bool, "invalid draft flag")
+        if release["draft"]:
+            continue
+        require(tag not in published, "duplicate Worker publication")
+        published[tag] = release
+    expected = {records[code]["release_tag"] for code in receipts}
+    require(expected == published.keys(), "incomplete Worker publications")
+
+    candidates = []
+    for code in sorted(receipts):
+        request = records[code]
+        claim = claims[code][0]
+        require(claim["schema"] == 2, "complete publication claim required")
+        tag_sha = release_tag_sha(api, request)
+        recovery = claim.get("recovery")
+        if recovery:
+            require(tag_sha == recovery["tag_sha"], "prepared release tag changed after claim")
+        pinned = receipts[code][0]
+        receipt = publication_receipt(api, request, code, claim, published[request["release_tag"]],
+                                      recovery_workflow_sha=pinned.get("recovery_workflow_sha"))
+        require(pinned == receipt, "published release or asset IDs changed")
+        candidates.append(project_release_metadata(request, code, lifecycle[code]["signed"][0], receipt))
+    return candidates
+
+
+def project_release_metadata(request, code, signed, receipt):
     origin = signed.get("sign_origin")
     validate_sign_origin(origin)
-    receipt = reconcile_publication(api, request, code, read_only=True)
     asset = receipt["assets"][apk_name(request)]
     operation_id = release_operation_id(request, code)
     result = {"schema_version": 1, "state": "PUBLISHED", "release_operation_id": operation_id,
