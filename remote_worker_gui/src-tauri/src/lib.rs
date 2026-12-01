@@ -870,7 +870,7 @@ async fn refresh_pinned_candidate(id: &str) -> Result<(android_release_candidate
 #[cfg(target_os = "android")]
 fn inspect_pinned_apk(
     apk: &std::path::Path,
-    candidate: &android_release_asset::ApkCandidate,
+    candidate: &android_update_asset::ApkCandidate,
     expected_code: u64,
 ) -> Result<(u64, u64), String> {
     let metadata = std::fs::symlink_metadata(apk).map_err(|_| "Najpierw pobierz APK")?;
