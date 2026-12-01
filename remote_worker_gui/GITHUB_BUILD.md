@@ -74,6 +74,40 @@ GitHub's signing keys and requires a GitHub-hosted manual run of the reviewed
 trusted release workflow on main. Set
 `ANDROID_RELEASE_WRITER_WORKFLOW_SHA` to the approved main commit on the VPS.
 Update the pin only after reviewing the workflow on the new commit.
+Update registry readers and the VPS writer before enabling a workflow that
+records signing intent. Attestation records an immutable authorization tied to
+the release operation, build evidence and GitHub run ID. The isolated signing
+job verifies this record before opening the keystore. An authorization is
+evidence that signing could have occurred, regardless of publication status.
+
+### Reuse an abandoned versionCode
+
+Before the first allocation with the new workflow, finish any pending release
+runs and update all readers and writers to the reviewed revision. Update the
+VPS pin after the rollout. Once journal records are present, rollback requires
+a reader that understands them. The original reservations remain readable.
+
+From the local VPS operator CLI, use `recovery-status` to confirm that the
+old operation was explicitly abandoned. Review all signing runs, signed
+copies and distribution channels for that operation. Commit the reviewed
+evidence at `docs/release-withdrawals/<operation-id>.json` with
+`schema: 1`, the exact `operation_id` and `version_code`,
+`distribution: "none"`, and `signing: "not-signed"` or
+`signing: "artifact-withdrawn"`. For a signed APK, positively verify that
+no copy was distributed and retire all copies that could be published or
+downloaded. An absent release, an expired artifact or a failed job alone
+cannot establish that evidence.
+
+Set the original reservation environment including `RESERVATION_WORKFLOW_SHA`
+and `VERSION_CODE`, then use `python3 tools/android_release_registry.py
+clear-abandoned-code --app-writes --evidence-sha <evidence-commit>`.
+The command checks the committed evidence, release state and signing runs.
+It only makes the code eligible. A different authorized release tag can then
+request the number using the `version_code` input for the trusted workflow's
+`reserve` operation. Omitting that input allocates the next unused code. A
+completed release or a higher abandoned code pending withdrawal review can
+block reuse. Earlier reservations made outside the allocation journal retain
+their original accounting, including the abandoned code 1005.
 
 The deployment files are [the systemd unit](../deploy/systemd/arena-release-registry.service),
 [the settings example](../deploy/systemd/arena-release-registry.env.example),

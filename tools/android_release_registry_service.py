@@ -12,10 +12,11 @@ import jwt
 from jwt import PyJWKClient
 
 from android_release_registry import (
-    NUMBER, REGISTRY_APP_ID, RegistryError, create_record, strict_json,
+    NUMBER, REGISTRY_APP_ID, SHA256, SIGN_INTENT_KEY, RegistryError, create_record,
+    reservation_identity, strict_json,
     verify_registry_rulesets,
 )
-from android_release_registry_app import REPOSITORY, REPOSITORY_ID, SHA, TAG, TAG_PREFIX, RegistryAppWriter
+from android_release_registry_app import OPERATION_KEY, REPOSITORY, REPOSITORY_ID, SHA, TAG, TAG_PREFIX, RegistryAppWriter
 from android_release_registry_remote import MAX_BODY_BYTES, WRITE_PATH, audience
 
 
@@ -42,6 +43,7 @@ def verify_identity(token, body, workflow_sha, jwks):
     }
     if any(claims.get(name) != value for name, value in expected.items()):
         raise ValueError("OIDC token does not describe the approved workflow")
+    return claims
 
 
 def parse_record(body):
@@ -49,12 +51,31 @@ def parse_record(body):
     if not isinstance(payload, dict) or set(payload) != {"key", "target", "record"}:
         raise ValueError("invalid registry record envelope")
     key, target, record = (payload[field] for field in ("key", "target", "record"))
-    if (not isinstance(key, str) or key == "baseline" or not TAG.fullmatch(TAG_PREFIX + key)
+    if (not isinstance(key, str) or key == "baseline" or re.fullmatch(NUMBER, key)
+            or not TAG.fullmatch(TAG_PREFIX + key)
             or not isinstance(target, str) or not SHA.fullmatch(target)
             or not isinstance(record, dict) or type(record.get("schema")) is not int
             or record["schema"] not in (1, 2) or type(record.get("version_code")) is not int
-            or key.rsplit("-", 1)[-1] != str(record["version_code"])):
+            or "-reusable-" in key):
         raise ValueError("invalid registry record")
+    if key.startswith("allocation-"):
+        revision = int(key.removeprefix("allocation-"))
+        identity = reservation_identity(record)
+        if (record != {"schema": 2, "version_code": record["version_code"], "revision": revision, **identity}
+                or type(record["revision"]) is not int or target != identity["source_sha"]
+                or not re.fullmatch(NUMBER, str(record["version_code"]))):
+            raise ValueError("invalid allocation record")
+        return key, target, record
+    if key.rsplit("-", 1)[-1] != str(record["version_code"]):
+        raise ValueError("invalid registry record code")
+    operation = re.fullmatch(OPERATION_KEY, key)
+    intent = re.fullmatch(SIGN_INTENT_KEY, operation[2] if operation else key)
+    if intent and (record.keys() != {"schema", "version_code", "run_id", "operation_id", "fingerprint"}
+                   or record["schema"] != 2 or record["run_id"] != intent[1]
+                   or (operation and record["operation_id"] != operation[1])
+                   or not all(isinstance(record[k], str) and re.fullmatch(SHA256, record[k])
+                              for k in ("operation_id", "fingerprint"))):
+        raise ValueError("invalid signing intent")
     return key, target, record
 
 
@@ -126,13 +147,18 @@ def create_app():
         if len(body) != int(length):
             return response(start_response, "400 Bad Request", {})
         try:
-            verify_identity(authorization.removeprefix("Bearer "), body, workflow_sha, jwks)
+            claims = verify_identity(authorization.removeprefix("Bearer "), body, workflow_sha, jwks)
         except (jwt.PyJWTError, ValueError, OSError):
             return response(start_response, "401 Unauthorized", {})
         try:
             key, target, record = parse_record(body)
-        except (RegistryError, ValueError, RecursionError):
+        except (RegistryError, ValueError, KeyError, TypeError, RecursionError):
             return response(start_response, "400 Bad Request", {})
+        if key.startswith("allocation-") and record["workflow_sha"] != claims["workflow_sha"]:
+            return response(start_response, "401 Unauthorized", {})
+        operation = re.fullmatch(OPERATION_KEY, key)
+        if re.fullmatch(SIGN_INTENT_KEY, operation[2] if operation else key) and claims.get("run_id") != record["run_id"]:
+            return response(start_response, "401 Unauthorized", {})
         with lock:
             try:
                 verify_registry_rulesets(reader, immutable_id, creation_id)
