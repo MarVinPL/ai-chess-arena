@@ -780,10 +780,14 @@ def test_recovery_download_is_pinned_to_signed_origin():
     assert ".run_id == $run" in recovery
     assert "actions/jobs/$job_id" in recovery
     assert "actions/artifacts/$artifact_id" in recovery
-    assert "artifact-ids: ${{ steps.recovery_origin.outputs.artifact_id }}" in recovery
+    assert ("artifact-ids: ${{ steps.recovery_origin.outputs.artifact_id }}\n"
+            "          path: recovered\n"
+            "          merge-multiple: true") in recovery
     assert "name: worker-release-original-key-verified" not in recovery
     publish = workflow.split("\n  publish:\n")[1].split("\n  reconcile:\n")[0]
-    assert "artifact-ids: ${{ needs.sign.outputs.artifact_id }}" in publish
+    assert ("artifact-ids: ${{ needs.sign.outputs.artifact_id }}\n"
+            "          path: dist\n"
+            "          merge-multiple: true") in publish
     assert '--sign-origin "$sign_origin"' in publish
 
 
