@@ -1,0 +1,38 @@
+name: Build AI Chess Arena documentation
+description: Build and verify mdBook HTML and PDF; no deployment
+runs:
+  using: composite
+  steps:
+    - name: Read pinned versions
+      id: tools
+      shell: bash
+      run: |
+        python3 - <<'PY' >> "$GITHUB_OUTPUT"
+        import tomllib
+        with open("docs/book/toolchain.toml", "rb") as f:
+            tools = tomllib.load(f)
+        print("mdbook=" + tools["mdbook"]["version"])
+        print("chrome=" + tools["chrome"]["version"])
+        PY
+    - name: Install mdBook
+      uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+      with:
+        tool: mdbook@${{ steps.tools.outputs.mdbook }}
+        checksum: 'true'
+        fallback: none
+    - name: Install pinned Chrome
+      id: chrome
+      uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4 # v2.2.0
+      with:
+        chrome-version: ${{ steps.tools.outputs.chrome }}
+        install-dependencies: 'false'
+        install-chromedriver: 'false'
+        no-sudo: 'true'
+    - name: Install PDF verifier into runner temp
+      shell: bash
+      run: python3 -m pip install --no-deps --require-hashes --target "$RUNNER_TEMP/arena-docs-py" -r docs/book/requirements-pdf.txt
+    - name: Build and verify both formats
+      shell: bash
+      env:
+        CHROME_PATH: ${{ steps.chrome.outputs.chrome-path }}
+      run: PYTHONPATH="$RUNNER_TEMP/arena-docs-py" python3 docs/book/build.py --chrome "$CHROME_PATH"
