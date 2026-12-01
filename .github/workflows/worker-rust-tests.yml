@@ -5,6 +5,8 @@ on:
     paths:
       - 'remote_worker_gui/src-tauri/**'
       - '.github/workflows/worker-rust-tests.yml'
+      - 'scripts/rust_ci_apt.py'
+      - 'tests/test_rust_ci_apt.py'
   workflow_dispatch:
 permissions:
   contents: read
@@ -14,10 +16,20 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - name: Install host test dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev librsvg2-dev libayatana-appindicator3-dev
+      - name: Test APT planner (offline)
+        run: python3 tests/test_rust_ci_apt.py
+      - name: Check installed host dependencies
+        run: python3 scripts/rust_ci_apt.py preflight --plan "$RUNNER_TEMP/rust-apt-plan.json"
+      - name: Update APT indexes
+        run: python3 scripts/rust_ci_apt.py update --plan "$RUNNER_TEMP/rust-apt-plan.json"
+      - name: Plan missing packages and upgrades
+        run: python3 scripts/rust_ci_apt.py plan --plan "$RUNNER_TEMP/rust-apt-plan.json"
+      - name: Download host test dependencies
+        run: python3 scripts/rust_ci_apt.py download --plan "$RUNNER_TEMP/rust-apt-plan.json"
+      - name: Install or upgrade host test dependencies
+        run: python3 scripts/rust_ci_apt.py install --plan "$RUNNER_TEMP/rust-apt-plan.json"
+      - name: Verify host test dependencies
+        run: python3 scripts/rust_ci_apt.py verify --plan "$RUNNER_TEMP/rust-apt-plan.json"
       - name: Run Rust library tests (no desktop packaging)
         working-directory: remote_worker_gui/src-tauri
         env:
