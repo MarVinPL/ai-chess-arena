@@ -957,9 +957,25 @@ raportu. Mechanizm nie zmienia protokołów v1–v3.
 Przydział v4 może zapisać identyfikatory turnieju i parowania oraz digest
 checkpointu Areny w tej samej transakcji co dzierżawa. Koordynator przekazuje
 je do `assign_from_arena(..., stop_checkpoint=(tournament_id, pairing_id, digest))`.
-Dane wiązania pozostają w SQLite. Wewnętrzne `acknowledge_native_stop_from_arena`
-odczytuje to wiązanie i potwierdza FEN przydziału, odtwarza legalne ruchy
-standardowych szachów oraz zapisuje digest wynikowego checkpointu wznowienia.
-Finalizacja ponownie sprawdza poprzednika przed zapisaniem checkpointu i
-rezerwacji. Wywołujący osobno potwierdza rzeczywiste zatrzymanie generacji.
-Komunikat HTTP o odbiorze raportu pozostaje odseparowany od tej ścieżki.
+Dane wiązania pozostają w SQLite. Arena przypina osobny publiczny klucz
+ECDSA P-256 do konkretnego Workera. Wewnętrzne
+`register_native_stop_execution` przyjmuje podpisaną obserwację startu
+dla aktywnej dzierżawy i zapisuje identyfikator obserwowanej instancji.
+Ponowny start tej samej generacji z innym identyfikatorem zostaje odrzucony.
+
+Podpis obejmuje prefiks bajtowy `arena-native-stop-observer-v1\x00`
+i ASCII JSON z kluczami posortowanymi leksykograficznie, bez spacji.
+Obserwacja `started` zawiera `event`, `worker_id`, `job_id`,
+`lease_sha256` i `instance_id`. Obserwacja `terminated` zawiera
+również `request_id`. Identyfikator instancji to 128 bitów zapisanych
+w postaci 32 małych znaków hex. Klucz publiczny ma format DER SPKI,
+a podpis format DER ECDSA z SHA-256.
+
+`acknowledge_native_stop_from_arena` sprawdza podpis, instancję,
+żądanie i dzierżawę, odtwarza legalne ruchy ze sprawdzonego
+checkpointu Areny i łączy digest checkpointu wznowienia z dowodem
+oraz ACK w jednej transakcji. Powtórzenie przyjętego dowodu zwraca
+ten sam digest. Finalizacja ponownie sprawdza poprzednika przed zapisaniem
+checkpointu i rezerwacji. HTTP STOP receipt pozostaje dowodem doręczenia.
+Wystawianie i transport podpisanych obserwacji z Androida pozostają
+oddzielnym krokiem integracji.

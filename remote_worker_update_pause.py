@@ -2,8 +2,8 @@
 
 This module does NOT run or stop remote inference. A request is only an
 instruction pending delivery, never proof that the Worker stopped. The
-existing scheduler must send the request and obtain a verified checkpoint
-ACK from a real worker transport before it can enter the installer path.
+scheduler must obtain independent termination evidence and verify the
+checkpoint before it can enter the installer path.
 """
 from contextlib import closing
 import hashlib
@@ -56,6 +56,18 @@ class WorkerUpdatePause:
                 db.execute("""INSERT INTO worker_native_stop_receipts
                     SELECT worker_id, job_id, request_id, lease_sha256, received_at
                     FROM worker_native_stop_reports""")
+            db.execute("""CREATE TABLE IF NOT EXISTS worker_native_stop_observers (
+                worker_id TEXT PRIMARY KEY, public_key_der BLOB NOT NULL UNIQUE
+            )""")
+            db.execute("""CREATE TABLE IF NOT EXISTS worker_native_stop_executions (
+                lease_sha256 TEXT PRIMARY KEY,
+                worker_id TEXT NOT NULL, job_id TEXT NOT NULL, instance_id TEXT NOT NULL,
+                started_signature BLOB NOT NULL, request_id TEXT,
+                checkpoint_sha256 TEXT, terminated_signature BLOB,
+                UNIQUE (worker_id, instance_id),
+                CHECK ((request_id IS NULL AND checkpoint_sha256 IS NULL AND terminated_signature IS NULL)
+                    OR (request_id IS NOT NULL AND checkpoint_sha256 IS NOT NULL AND terminated_signature IS NOT NULL))
+            )""")
             db.execute("""CREATE TABLE IF NOT EXISTS worker_update_resume (
                 worker_id TEXT PRIMARY KEY,
                 job_id TEXT NOT NULL,
@@ -305,29 +317,119 @@ class WorkerUpdatePause:
                 db, worker_id, job_id, request_id, lease_token_sha256, checkpoint_sha256,
             )
 
-    def acknowledge_native_stop_from_arena(
-        self, worker_id, job_id, request_id, *, lease_token_sha256,
-        worker_stopped_verified,
-    ):
-        """Bridge a verified native STOP to Arena's persisted chess history.
+    def pin_native_stop_observer(self, worker_id, public_key_der):
+        """Arena provisioning only. The Worker transport has no key enrollment API."""
+        from remote_worker_stop_observer import load_observer_key
 
-        Internal coordinator API. The caller establishes actual quiescence.
-        An HTTP receipt alone never invokes this path or establishes STOP.
-        """
-        self._validate_ack_identity(worker_id, job_id, request_id)
-        if worker_stopped_verified is not True:
-            raise ValueError("Trusted STOP verification is required")
+        self.jobs._id(worker_id)
+        load_observer_key(public_key_der)
+        with closing(self.jobs._db()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("INSERT INTO worker_native_stop_observers VALUES (?,?) ON CONFLICT DO NOTHING",
+                       (worker_id, public_key_der))
+            pinned = db.execute(
+                "SELECT public_key_der FROM worker_native_stop_observers WHERE worker_id=?",
+                (worker_id,),
+            ).fetchone()
+            if pinned != (public_key_der,):
+                raise ValueError("STOP supervisor key is already pinned")
+
+    @staticmethod
+    def _verify_native_stop_observation(db, worker_id, message, signature):
+        from remote_worker_stop_observer import verify_observation
+
+        observer = db.execute(
+            "SELECT public_key_der FROM worker_native_stop_observers WHERE worker_id=?",
+            (worker_id,),
+        ).fetchone()
+        if observer is None:
+            raise ValueError("No pinned STOP supervisor for Worker")
+        verify_observation(observer[0], message, signature)
+
+    def register_native_stop_execution(self, evidence, signature):
+        """Record a supervisor-observed start against the already active Arena lease."""
+        from remote_worker_stop_observer import observation_bytes
+
+        evidence = evidence.copy() if type(evidence) is dict else None
+        message = observation_bytes("started", evidence)
+        worker_id, job_id, lease_digest, instance_id = (
+            evidence[name] for name in ("worker_id", "job_id", "lease_sha256", "instance_id")
+        )
         with closing(self.jobs._db()) as db, db:
             db.execute("PRAGMA synchronous=FULL")
             db.execute("BEGIN IMMEDIATE")
+            self._verify_native_stop_observation(db, worker_id, message, signature)
+            self.jobs._reject_update_hold(db, worker_id)
+            active = db.execute(
+                "SELECT 1 FROM worker_job_safety WHERE worker_id=? AND job_id=? "
+                "AND state='running' AND deadline>?",
+                (worker_id, job_id, self.clock()),
+            ).fetchone()
+            if (not active or self._arena_checkpoint_binding(db, worker_id, job_id) is None
+                    or self._stop_lease_digest(db, worker_id, job_id) != lease_digest):
+                raise ValueError("STOP supervisor start has no matching Arena lease")
+            execution = db.execute(
+                "SELECT worker_id,job_id,instance_id FROM worker_native_stop_executions "
+                "WHERE lease_sha256=?", (lease_digest,),
+            ).fetchone()
+            if db.execute(
+                "SELECT 1 FROM worker_update_pause_requests WHERE worker_id=?",
+                (worker_id,),
+            ).fetchone():
+                raise ValueError("STOP supervisor cannot register after STOP was requested")
+            if execution == (worker_id, job_id, instance_id):
+                return
+            if execution is not None:
+                raise ValueError("STOP supervisor cannot replace the registered execution")
+            inserted = db.execute(
+                "INSERT INTO worker_native_stop_executions "
+                "(lease_sha256,worker_id,job_id,instance_id,started_signature) VALUES (?,?,?,?,?) "
+                "ON CONFLICT DO NOTHING",
+                (lease_digest, worker_id, job_id, instance_id, signature),
+            )
+            if inserted.rowcount != 1:
+                raise ValueError("STOP supervisor instance was already used")
+
+    def acknowledge_native_stop_from_arena(self, evidence, signature):
+        """Verify the supervisor, then commit a receipt-bound ACK and its evidence."""
+        from remote_worker_stop_observer import observation_bytes
+
+        evidence = evidence.copy() if type(evidence) is dict else None
+        message = observation_bytes("terminated", evidence)
+        worker_id, job_id, lease_digest, instance_id, request_id = (
+            evidence[name] for name in ("worker_id", "job_id", "lease_sha256", "instance_id", "request_id")
+        )
+        with closing(self.jobs._db()) as db, db:
+            db.execute("PRAGMA synchronous=FULL")
+            db.execute("BEGIN IMMEDIATE")
+            self._verify_native_stop_observation(db, worker_id, message, signature)
+            execution = db.execute(
+                "SELECT worker_id,job_id,instance_id,request_id,checkpoint_sha256 "
+                "FROM worker_native_stop_executions WHERE lease_sha256=?", (lease_digest,),
+            ).fetchone()
+            if execution is None or execution[:3] != (worker_id, job_id, instance_id):
+                raise ValueError("STOP supervisor termination has no matching execution")
+            if execution[3] is not None:
+                if execution[3] != request_id:
+                    raise ValueError("STOP supervisor request differs from the accepted termination")
+                # Historical retry returns only the digest committed by the original CAS.
+                return execution[4]
             checkpoint = self._bound_arena_checkpoint(db, worker_id, job_id)
             if checkpoint is None:
                 raise ValueError("Stopped assignment has no Arena checkpoint binding")
             digest = hashlib.sha256(self._canonical_checkpoint(checkpoint).encode("utf-8")).hexdigest()
-            self._acknowledge_in_transaction(
-                db, worker_id, job_id, request_id, lease_token_sha256, digest,
+            saved = db.execute(
+                "UPDATE worker_native_stop_executions "
+                "SET request_id=?,checkpoint_sha256=?,terminated_signature=? "
+                "WHERE lease_sha256=? AND request_id IS NULL",
+                (request_id, digest, signature, lease_digest),
             )
-        return checkpoint
+            if saved.rowcount != 1:
+                raise ValueError("STOP supervisor evidence changed concurrently")
+            self._acknowledge_in_transaction(
+                db, worker_id, job_id, request_id, lease_digest, digest,
+            )
+        return digest
 
     @staticmethod
     def _arena_checkpoint_binding(db, worker_id, job_id):
@@ -407,12 +509,15 @@ class WorkerUpdatePause:
             raise ValueError("STOP acknowledgment checkpoint digest requires v4")
         if row[2] != "requested":
             raise ValueError("Stale pause acknowledgment")
-        db.execute(
+        changed = db.execute(
             """UPDATE worker_update_pause_requests
             SET phase='acknowledged',acknowledged_at=?,ack_checkpoint_sha256=?
-            WHERE worker_id=?""",
-            (self.clock(), checkpoint_sha256, worker_id),
+            WHERE worker_id=? AND job_id=? AND request_id=? AND phase='requested'
+            AND stop_lease_sha256 IS ?""",
+            (self.clock(), checkpoint_sha256, worker_id, job_id, request_id, lease_digest),
         )
+        if changed.rowcount != 1:
+            raise ValueError("Pause acknowledgment changed concurrently")
 
     @staticmethod
     def _canonical_checkpoint(checkpoint):

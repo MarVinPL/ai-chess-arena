@@ -69,7 +69,8 @@ final class Supervisor implements AutoCloseable, ServiceConnection {
         return observation.phase();
     }
 
-    boolean openModel(ParcelFileDescriptor readOnlyModel, byte[] sha256) throws RemoteException {
+    boolean openModel(ParcelFileDescriptor readOnlyModel, byte[] sha256, boolean useLlama)
+            throws RemoteException {
         IBinder binder;
         synchronized (this) {
             if (phase() != ExecutionObservation.Phase.CONNECTED) {
@@ -83,12 +84,37 @@ final class Supervisor implements AutoCloseable, ServiceConnection {
             data.writeInterfaceToken(ProbeExecutorService.DESCRIPTOR);
             data.writeString(instance);
             data.writeByteArray(sha256);
+            data.writeInt(useLlama ? 1 : 0);
             readOnlyModel.writeToParcel(data, 0);
             if (!binder.transact(ProbeExecutorService.OPEN, data, reply, 0)) {
                 return false;
             }
             reply.readException();
             return reply.readInt() == 1 && observation.ready(binder);
+        } finally {
+            reply.recycle();
+            data.recycle();
+        }
+    }
+
+    int decodeStatus() throws RemoteException {
+        IBinder binder;
+        synchronized (this) {
+            if (phase() != ExecutionObservation.Phase.READY) {
+                return -1;
+            }
+            binder = executor;
+        }
+        Parcel data = Parcel.obtain();
+        Parcel reply = Parcel.obtain();
+        try {
+            data.writeInterfaceToken(ProbeExecutorService.DESCRIPTOR);
+            data.writeString(instance);
+            if (!binder.transact(ProbeExecutorService.DECODE_STATUS, data, reply, 0)) {
+                return -1;
+            }
+            reply.readException();
+            return reply.readInt();
         } finally {
             reply.recycle();
             data.recycle();

@@ -4,11 +4,13 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 
+static void * pinned_header;
+static const size_t header_size = 4;
+
 JNIEXPORT jboolean JNICALL Java_pl_arena_stopprobe_ProbeExecutorService_pinGgufHeader(
     JNIEnv *env, jclass type, jint fd) {
     (void)env;
     (void)type;
-    const size_t header_size = 4;
     struct stat info;
     int flags = fcntl(fd, F_GETFL);
     if (flags == -1 || (flags & O_ACCMODE) != O_RDONLY ||
@@ -25,5 +27,14 @@ JNIEXPORT jboolean JNICALL Java_pl_arena_stopprobe_ProbeExecutorService_pinGgufH
         return JNI_FALSE;
     }
     // A verified mapping belongs to this single-use process until OS teardown.
+    pinned_header = header;
     return JNI_TRUE;
+}
+
+JNIEXPORT void JNICALL Java_pl_arena_stopprobe_ProbeExecutorService_unpinGgufHeader(
+    JNIEnv *env, jclass type) {
+    (void)env;
+    (void)type;
+    munmap(pinned_header, header_size);
+    pinned_header = NULL;
 }

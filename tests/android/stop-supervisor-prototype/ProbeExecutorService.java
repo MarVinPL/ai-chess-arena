@@ -16,26 +16,32 @@ public final class ProbeExecutorService extends Service {
     static final String DESCRIPTOR = "pl.arena.stopprobe.Executor";
     static final int OPEN = IBinder.FIRST_CALL_TRANSACTION;
     static final int EXIT = OPEN + 1;
+    static final int DECODE_STATUS = OPEN + 2;
 
     private String instance;
+    private boolean realModel;
 
     private final Binder endpoint = new Binder() {
         @Override
         protected boolean onTransact(int code, Parcel data, Parcel reply, int flags)
                 throws RemoteException {
-            if (code != OPEN && code != EXIT) {
+            if (code != OPEN && code != EXIT && code != DECODE_STATUS) {
                 return super.onTransact(code, data, reply, flags);
             }
             data.enforceInterface(DESCRIPTOR);
             String name = data.readString();
             if (code == OPEN) {
                 byte[] digest = data.createByteArray();
+                boolean useLlama = data.readInt() == 1;
                 ParcelFileDescriptor fd = ParcelFileDescriptor.CREATOR.createFromParcel(data);
-                boolean verified = verify(name, digest, fd);
+                boolean verified = verify(name, digest, useLlama, fd);
                 reply.writeNoException();
                 reply.writeInt(verified ? 1 : 0);
-            } else {
+            } else if (code == EXIT) {
                 exit(name);
+            } else {
+                reply.writeNoException();
+                reply.writeInt(status(name));
             }
             return true;
         }
@@ -46,7 +52,9 @@ public final class ProbeExecutorService extends Service {
         return endpoint;
     }
 
-    private synchronized boolean verify(String name, byte[] digest, ParcelFileDescriptor fd) {
+    private synchronized boolean verify(
+            String name, byte[] digest, boolean useLlama, ParcelFileDescriptor fd) {
+        boolean pinned = false;
         try (ParcelFileDescriptor.AutoCloseInputStream input =
                  new ParcelFileDescriptor.AutoCloseInputStream(fd)) {
             if (instance != null || name == null || digest == null || digest.length != 32) {
@@ -73,10 +81,23 @@ public final class ProbeExecutorService extends Service {
             if (!pinGgufHeader(fd.getFd())) {
                 return false;
             }
+            pinned = true;
+            if (useLlama) {
+                System.loadLibrary("arena_stop_probe_llama");
+                if (!openLlama(fd.getFd())) {
+                    return false;
+                }
+                realModel = true;
+                new Thread(ProbeExecutorService::runLlama, "stop-probe-llama").start();
+            }
             instance = name;
             return true;
         } catch (IOException | NoSuchAlgorithmException | UnsatisfiedLinkError e) {
             return false;
+        } finally {
+            if (pinned && instance == null) {
+                unpinGgufHeader();
+            }
         }
     }
 
@@ -86,5 +107,13 @@ public final class ProbeExecutorService extends Service {
         }
     }
 
+    private synchronized int status(String name) {
+        return realModel && instance.equals(name) ? decodeStatus() : -1;
+    }
+
     private static native boolean pinGgufHeader(int fd);
+    private static native void unpinGgufHeader();
+    private static native boolean openLlama(int fd);
+    private static native void runLlama();
+    private static native int decodeStatus();
 }

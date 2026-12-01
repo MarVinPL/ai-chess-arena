@@ -735,7 +735,11 @@ def test_fenced_job_still_rejects_correct_capability_after_stop(sandbox):
     assert tournament_checkpoint.load(path, SANDBOX_TOURNAMENT_ID) == original
 
 
-def test_authoritative_arena_history_is_bound_to_trusted_native_stop(sandbox):
+def test_authoritative_arena_history_is_bound_to_trusted_native_stop(sandbox, monkeypatch):
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    from remote_worker_stop_observer import observation_bytes
     from remote_worker_checkpoint_verifier import verify_chess_checkpoint
     from remote_worker_update_pause import WorkerUpdatePause
 
@@ -770,13 +774,47 @@ def test_authoritative_arena_history_is_bound_to_trusted_native_stop(sandbox):
     assert {key: value for key, value in assigned.items() if key != "lease_token"} == job
     lease_token = assigned["lease_token"]
     pause = WorkerUpdatePause(path)
-    request_id = pause.request(WORKER, job_id)
-    args = {
-        "worker_stopped_verified": True,
-        "lease_token_sha256": hashlib.sha256(lease_token.encode("ascii")).hexdigest(),
+    signer = ec.generate_private_key(ec.SECP256R1())
+    other_signer = ec.generate_private_key(ec.SECP256R1())
+
+    def pin(key):
+        return key.public_key().public_bytes(
+            serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+
+    def sign(event, evidence, *, key=signer):
+        return key.sign(observation_bytes(event, evidence), ec.ECDSA(hashes.SHA256()))
+
+    started = {
+        "worker_id": WORKER, "job_id": job_id, "instance_id": "1" * 32,
+        "lease_sha256": hashlib.sha256(lease_token.encode("ascii")).hexdigest(),
     }
+    start_signature = sign("started", started)
+    with pytest.raises(ValueError, match="No pinned STOP supervisor"):
+        pause.register_native_stop_execution(started, start_signature)
+    pause.pin_native_stop_observer(WORKER, pin(signer))
+    pause.pin_native_stop_observer(WORKER, pin(signer))
+    with pytest.raises(ValueError, match="already pinned"):
+        pause.pin_native_stop_observer(WORKER, pin(other_signer))
+    with pytest.raises(ValueError, match="signature mismatch"):
+        pause.register_native_stop_execution(started, sign("started", started, key=other_signer))
+    wrong_lease = dict(started, lease_sha256="0" * 64)
+    with pytest.raises(ValueError, match="no matching Arena lease"):
+        pause.register_native_stop_execution(wrong_lease, sign("started", wrong_lease))
+
+    pause.register_native_stop_execution(started, start_signature)
+    pause.register_native_stop_execution(started, sign("started", started))
+    replacement = dict(started, instance_id="2" * 32)
+    with pytest.raises(ValueError, match="cannot replace"):
+        pause.register_native_stop_execution(replacement, sign("started", replacement))
+
+    request_id = pause.request(WORKER, job_id)
+    terminated = dict(started, request_id=request_id)
+    with pytest.raises(ValueError, match="cannot register after STOP"):
+        pause.register_native_stop_execution(started, start_signature)
+    stop_signature = sign("terminated", terminated)
     with pytest.raises(ValueError, match="native STOP report"):
-        pause.acknowledge_native_stop_from_arena(WORKER, job_id, request_id, **args)
+        pause.acknowledge_native_stop_from_arena(terminated, stop_signature)
     assert post("native-stop-report", {**who, "job_id": job_id, "request_id": request_id,
                                       "lease_token": lease_token})[0] == 200
     assert pause.pending(WORKER)["phase"] == "requested"
@@ -791,32 +829,52 @@ def test_authoritative_arena_history_is_bound_to_trusted_native_stop(sandbox):
     with pytest.raises(ValueError, match="Arena-bound STOP requires coordinator checkpoint verification"):
         pause.acknowledge(WORKER, job_id, request_id, worker_stopped=True,
                           checkpoint_verified=True, checkpoint_sha256=digest,
-                          lease_token_sha256=args["lease_token_sha256"])
+                          lease_token_sha256=started["lease_sha256"])
     assert pause.pending(WORKER)["phase"] == "requested"
 
-    for changes, match in (
-        ({"worker_stopped_verified": False}, "Trusted STOP verification"),
-        ({"lease_token_sha256": "0" * 64}, "stale or missing lease"),
-    ):
-        with pytest.raises(ValueError, match=match):
-            pause.acknowledge_native_stop_from_arena(WORKER, job_id, request_id, **(args | changes))
+    for changes in ({"lease_sha256": "0" * 64}, {"instance_id": replacement["instance_id"]},
+                    {"job_id": "wrong_job_id"}, {"request_id": "2" * 32}):
+        bad = terminated | changes
+        with pytest.raises(ValueError, match="no matching execution|Stale pause acknowledgment"):
+            pause.acknowledge_native_stop_from_arena(bad, sign("terminated", bad))
+    with pytest.raises(ValueError, match="signature mismatch"):
+        pause.acknowledge_native_stop_from_arena(terminated, sign("terminated", terminated, key=other_signer))
+    with pytest.raises(ValueError, match="signature mismatch"):
+        pause.acknowledge_native_stop_from_arena(terminated, start_signature)
+
     tournament_checkpoint.save(path, SANDBOX_TOURNAMENT_ID, changed)
     with pytest.raises(ValueError, match="predecessor changed"):
-        pause.acknowledge_native_stop_from_arena(WORKER, job_id, request_id, **args)
+        pause.acknowledge_native_stop_from_arena(terminated, stop_signature)
     assert pause.pending(WORKER)["phase"] == "requested"
     tournament_checkpoint.save(path, SANDBOX_TOURNAMENT_ID, predecessor)
-    checkpoint = pause.acknowledge_native_stop_from_arena(WORKER, job_id, request_id, **args)
-    assert checkpoint == expected_checkpoint
+
+    def simulate_failure_after_evidence_write(db, *_):
+        assert db.execute("SELECT request_id FROM worker_native_stop_executions").fetchone() == (request_id,)
+        raise RuntimeError("interruption before ACK")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pause, "_acknowledge_in_transaction", simulate_failure_after_evidence_write)
+        with pytest.raises(RuntimeError, match="interruption before ACK"):
+            pause.acknowledge_native_stop_from_arena(terminated, stop_signature)
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT request_id,terminated_signature FROM worker_native_stop_executions").fetchone() == (None, None)
+    assert pause.pending(WORKER)["phase"] == "requested"
+
+    assert pause.acknowledge_native_stop_from_arena(terminated, stop_signature) == digest
     assert WorkerUpdatePause(path).acknowledge_native_stop_from_arena(
-        WORKER, job_id, request_id, **args,
-    ) == checkpoint
+        terminated, sign("terminated", terminated),
+    ) == digest
+    with sqlite3.connect(path) as db:
+        assert db.execute(
+            "SELECT request_id,checkpoint_sha256,terminated_signature FROM worker_native_stop_executions"
+        ).fetchone() == (request_id, digest, stop_signature)
     assert pause.pending(WORKER)["phase"] == "acknowledged"
     assert pause.read_resume_checkpoint(WORKER) is None
     assert post("job-result", {**who, "result": {
         "version": 2, "job_id": job_id, "uci": "e7e5", "lease_token": lease_token,
     }})[0] == 409
     finalize_args = {
-        "hold_token": "c" * 64, "checkpoint": checkpoint,
+        "hold_token": "c" * 64, "checkpoint": expected_checkpoint,
         "worker_stopped_verified": True, "checkpoint_verifier": verify_chess_checkpoint,
     }
     tournament_checkpoint.save(path, SANDBOX_TOURNAMENT_ID, dict(predecessor, annotation="changed"))
@@ -829,6 +887,10 @@ def test_authoritative_arena_history_is_bound_to_trusted_native_stop(sandbox):
     assert pause.read_resume_checkpoint(WORKER)["sha256"] == final["sha256"]
     assert pause.jobs.validate_update_hold(WORKER, "c" * 64)
     assert tournament_checkpoint.load(path, SANDBOX_TOURNAMENT_ID) == predecessor
+    assert WorkerUpdatePause(path).acknowledge_native_stop_from_arena(terminated, stop_signature) == digest
+    wrong_request = dict(terminated, request_id="2" * 32)
+    with pytest.raises(ValueError, match="request differs"):
+        pause.acknowledge_native_stop_from_arena(wrong_request, sign("terminated", wrong_request))
 
 
 def test_stop_poll_works_before_inference_schema_exists(sandbox, tmp_path, monkeypatch):

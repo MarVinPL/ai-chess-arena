@@ -11,9 +11,12 @@ import java.io.FileOutputStream;
 import java.security.MessageDigest;
 
 public final class StopProbeTest extends Instrumentation {
+    private String modelSha256;
+
     @Override
     public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
+        modelSha256 = arguments == null ? null : arguments.getString("model_sha256");
         start();
     }
 
@@ -23,7 +26,11 @@ public final class StopProbeTest extends Instrumentation {
         int status = Activity.RESULT_CANCELED;
         try {
             exerciseIsolation();
-            result.putString("stream", "PASS: isolated GGUF descriptor and STOP supervisor\n");
+            if (modelSha256 != null) {
+                exerciseRealExecutor();
+            }
+            String message = modelSha256 == null ? "" : "PASS: isolated llama.cpp decode and STOP\n";
+            result.putString("stream", "PASS: isolated GGUF descriptor and STOP supervisor\n" + message);
             status = Activity.RESULT_OK;
         } catch (Exception | AssertionError e) {
             result.putString("stream", android.util.Log.getStackTraceString(e));
@@ -82,6 +89,28 @@ public final class StopProbeTest extends Instrumentation {
         }
     }
 
+    private void exerciseRealExecutor() throws Exception {
+        check(modelSha256.matches("[a-f0-9]{64}"), "invalid expected model SHA-256");
+        byte[] digest = new byte[32];
+        for (int i = 0; i < digest.length; i++) {
+            digest[i] = (byte) Integer.parseInt(modelSha256.substring(2 * i, 2 * i + 2), 16);
+        }
+        File model = new File(getTargetContext().getFilesDir(), "probe-model.gguf");
+        try (Supervisor supervisor = new Supervisor(getTargetContext());
+             ParcelFileDescriptor descriptor = ParcelFileDescriptor.open(model, ParcelFileDescriptor.MODE_READ_ONLY)) {
+            launch(supervisor);
+            check(supervisor.openModel(descriptor, digest, true), "llama.cpp could not load verified GGUF");
+            long deadline = SystemClock.elapsedRealtime() + 60_000;
+            int decode;
+            while ((decode = supervisor.decodeStatus()) == 0 && SystemClock.elapsedRealtime() < deadline) {
+                Thread.sleep(25);
+            }
+            check(decode == 1, "isolated executor did not decode the prompt");
+            check(supervisor.stop(), "could not submit STOP to llama.cpp executor");
+            await(supervisor, ExecutionObservation.Phase.TERMINATED);
+        }
+    }
+
     private static void writeFixture(File file, byte[] bytes) throws Exception {
         try (FileOutputStream stream = new FileOutputStream(file)) {
             stream.write(bytes);
@@ -91,7 +120,7 @@ public final class StopProbeTest extends Instrumentation {
     private static boolean open(Supervisor supervisor, File file, byte[] digest, int mode)
             throws Exception {
         try (ParcelFileDescriptor descriptor = ParcelFileDescriptor.open(file, mode)) {
-            return supervisor.openModel(descriptor, digest);
+            return supervisor.openModel(descriptor, digest, false);
         }
     }
 
