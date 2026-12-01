@@ -811,3 +811,67 @@ def test_metadata_rejects_unaccounted_release_and_duplicate_record(claimed_relea
     tag["message"] = tag["message"].replace('"schema": 2', '"schema": 2, "schema": 2')
     with pytest.raises(registry.RegistryError, match="duplicate JSON key"):
         registry.release_metadata(api, code)
+
+
+@pytest.fixture
+def migration_registry():
+    api = FakeGitHub()
+    original_sha = registry.MIGRATION_BASELINE_SOURCE
+    registry.initialize(api, 1004, original_sha)
+    previous = registry.release_identity("511", original_sha, original_sha, "0.1.4", "Latest", "1")
+    assert registry.process_release(api, previous, reserve=True) == 1005
+    return api, previous
+
+
+def test_migration_1004_preserves_history_and_does_not_authorize_release(migration_registry):
+    api, previous = migration_registry
+    assert registry.read_registry(api, include_migration=True)[-1] is None
+    with pytest.raises(registry.RegistryError, match="matching historical evidence"):
+        registry.assign_migration_1004(api)
+    abandoned = registry.abandon_release(api, previous, 1005, "operator-cancelled")
+    original_refs = dict(api.refs)
+    assigned = registry.assign_migration_1004(api)
+    assert assigned["version_code"] == 1004
+    assert assigned["source_sha"] == registry.MIGRATION_SOURCE
+    assert all(api.refs[key] == value for key, value in original_refs.items())
+
+    target_sha = assigned["source_sha"]
+    target = registry.release_identity("475", target_sha, target_sha, "0.1.4", "Latest", "1")
+    with pytest.raises(registry.RegistryError, match="highest reservation"):
+        registry.process_release(api, target, reserve=False, expected=1004)
+    with pytest.raises(registry.RegistryError, match="different inputs"):
+        registry.process_release(api, target, reserve=True)
+
+    assert registry.process_release(api, request(), reserve=True) == 1006
+    refs = dict(api.refs)
+    assert registry.assign_migration_1004(api) == assigned
+    assert api.refs == refs
+    assert registry.recovery_status(api, previous, 1005)["state"] == "ABANDONED"
+    assert registry.read_registry(api, include_abandoned=True)[-1][1005][0] == abandoned
+
+
+@pytest.mark.parametrize("conflict", ["source", "release", "newer"])
+def test_migration_1004_rejects_conflicting_state(migration_registry, conflict):
+    api, previous = migration_registry
+    registry.abandon_release(api, previous, 1005, "operator-cancelled")
+    if conflict == "source":
+        registry.create_record(api, registry.MIGRATION_KEY, SOURCE, registry.migration_record())
+        error = "invalid versionCode 1004 migration"
+    elif conflict == "release":
+        api.worker_tags.append(previous["release_tag"])
+        error = "existing release"
+    else:
+        assert registry.process_release(api, request(), reserve=True) == 1006
+        error = "newer reservation"
+    with pytest.raises(registry.RegistryError, match=error):
+        registry.assign_migration_1004(api)
+
+
+def test_concurrent_migration_repeats_same_assignment(migration_registry):
+    api, previous = migration_registry
+    registry.abandon_release(api, previous, 1005, "operator-cancelled")
+    api.create_barrier = Barrier(2)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(registry.assign_migration_1004, (api, api)))
+    assert results == [registry.migration_record()] * 2
+    assert len(api.refs) == 4

@@ -106,3 +106,20 @@ def test_app_mode_preserves_operator_credentials_for_reads(monkeypatch, github):
     assert api("rulesets/42") == {"id": 42}
     assert run.call_args.args[0] == ["gh", "api", f"repos/{app.REPOSITORY}/rulesets/42"]
     post.assert_not_called()
+
+
+def test_migration_ref_is_available_only_to_local_app_writer(github):
+    _, post, _ = github
+    key = registry.MIGRATION_KEY
+    source = registry.MIGRATION_SOURCE
+    body = {"tag": app.TAG_PREFIX + key, "object": source,
+            "message": "{}", "type": "commit"}
+    service_writer = app.RegistryAppWriter(5999577, key_path="/run/example/github-app.pem")
+    with pytest.raises(ValueError, match="invalid annotated registry tag"):
+        service_writer.write("git/tags", body)
+    post.assert_not_called()
+
+    local_writer = app.RegistryAppWriter(5999577)
+    api = registry.GitHub(app.REPOSITORY, app_writer=local_writer).api
+    registry.create_record(api, key, source, registry.migration_record())
+    assert post.call_args.args[2] == {"ref": registry.PREFIX + key, "sha": TAG_SHA}

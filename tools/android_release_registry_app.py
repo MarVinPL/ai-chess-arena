@@ -18,6 +18,7 @@ KEY_PATH = Path("/etc/arena-release-registry/github-app.pem")
 TAG_PREFIX = "android-release-code/"
 SHA = re.compile(r"[0-9a-f]{40}")
 TAG = re.compile(TAG_PREFIX + r"(?:baseline|(?:(?:built|verified|signed|publish|published)-)?[1-9][0-9]{0,8})")
+LOCAL_MIGRATION_TAG = TAG_PREFIX + "migration-1004"
 PERMISSIONS = {"contents": "write", "metadata": "read"}
 
 
@@ -110,8 +111,10 @@ class RegistryAppWriter:
     def write(self, route, body):
         if route == "git/tags":
             self._pending_ref = None
+            tag = body.get("tag")
+            local_migration = self.key_path is None and tag == LOCAL_MIGRATION_TAG
             if (set(body) != {"tag", "message", "object", "type"}
-                    or not isinstance(body["tag"], str) or not TAG.fullmatch(body["tag"])
+                    or not isinstance(tag, str) or not (TAG.fullmatch(tag) or local_migration)
                     or not isinstance(body["message"], str)
                     or not isinstance(body["object"], str) or not SHA.fullmatch(body["object"])
                     or body["type"] != "commit"):

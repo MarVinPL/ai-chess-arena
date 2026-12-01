@@ -24,6 +24,14 @@ REGISTRY_APP_ID = 5999577
 CERTIFICATE = "3f0449ec3a2399ec669cce2dcbd6aa7262671345dfb983c33e2cadf4d1b0da12"
 PACKAGE = "pl.marvin.aichessarena.worker"
 
+# Exact inputs authorized in issue #513. The assignment is an audit record,
+# separate from the reservations that authorize building and signing.
+MIGRATION_KEY = "migration-1004"
+MIGRATION_CODE = 1004
+MIGRATION_SOURCE = "6ae00e8a4068a9f21ae1f0981d6b76e205239b73"
+MIGRATION_BASELINE_SOURCE = "56715a4dfa001c0fdd5b3547f9a5a5b85ee5b752"
+MIGRATION_CANCELLED_CODE = 1005
+
 
 def validate_sign_origin(origin):
     require(isinstance(origin, dict) and origin.keys() ==
@@ -220,9 +228,29 @@ def validate_stage(record, request, code, stage, previous):
             "invalid lifecycle fingerprint")
 
 
-def read_registry(api, *, include_lifecycle=False, include_abandoned=False):
+def migration_record():
+    return {"schema": 1, "version_code": MIGRATION_CODE, "source_sha": MIGRATION_SOURCE,
+            "baseline_evidence_sha": MIGRATION_BASELINE_SOURCE,
+            "cancelled_version_code": MIGRATION_CANCELLED_CODE}
+
+
+def validate_migration_history(baseline, evidence_sha, records, lifecycle, abandoned):
+    previous = release_identity("511", MIGRATION_BASELINE_SOURCE, MIGRATION_BASELINE_SOURCE,
+                                "0.1.4", "Latest", "1")
+    require(baseline == MIGRATION_CODE and evidence_sha == MIGRATION_BASELINE_SOURCE
+            and records.get(MIGRATION_CANCELLED_CODE) == previous
+            and abandoned.get(MIGRATION_CANCELLED_CODE, (None,))[0]
+            == abandonment_record(previous, MIGRATION_CANCELLED_CODE, "operator-cancelled")
+            and MIGRATION_CANCELLED_CODE not in lifecycle,
+            "versionCode 1004 migration has no matching historical evidence")
+
+
+def read_registry(api, *, include_lifecycle=False, include_abandoned=False, include_migration=False,
+                  check_pending_migration=False):
     records = {}
     baseline = None
+    baseline_evidence = None
+    migration = None
     tags = set()
     claims = {}
     receipts = {}
@@ -249,6 +277,12 @@ def read_registry(api, *, include_lifecycle=False, include_abandoned=False):
                     and re.fullmatch(SHA, record["evidence_sha"])
                     and target["sha"] == record["evidence_sha"], "invalid historical baseline")
             baseline = code
+            baseline_evidence = record["evidence_sha"]
+            continue
+        if key == MIGRATION_KEY:
+            require(migration is None and record == migration_record()
+                    and target["sha"] == MIGRATION_SOURCE, "invalid versionCode 1004 migration")
+            migration = record
             continue
         stage = next((stage for stage in STAGES if key == f"{stage}-{code}"), None)
         if stage:
@@ -310,11 +344,15 @@ def read_registry(api, *, include_lifecycle=False, include_abandoned=False):
         verify_receipt(receipt, claims[code][0], records[code])
     require(all(code in abandoned or code in receipts for code in sorted(records)[:-1]),
             "older reservation remains unresolved")
+    if migration is not None or check_pending_migration:
+        validate_migration_history(baseline, baseline_evidence, records, lifecycle, abandoned)
     result = (baseline, records, claims, receipts)
     if include_lifecycle:
         result = (*result, lifecycle)
     if include_abandoned:
         result = (*result, abandoned)
+    if include_migration:
+        result = (*result, migration)
     return result
 
 
@@ -452,6 +490,23 @@ def initialize(api, baseline_code, evidence):
             and re.fullmatch(SHA, evidence), "invalid reviewed historical baseline")
     create_record(api, "baseline", evidence,
                   {"schema": 1, "version_code": baseline_code, "evidence_sha": evidence})
+
+
+def assign_migration_1004(api):
+    """Record the exact administrative assignment without granting release authority."""
+    _, records, _, _, existing = read_registry(api, include_migration=True, check_pending_migration=True)
+    if existing is not None:
+        return existing
+    require(set(records) == {MIGRATION_CANCELLED_CODE},
+            "newer reservation prevents versionCode 1004 migration")
+    previous = records[MIGRATION_CANCELLED_CODE]
+    require(previous["release_tag"] not in check_release_history(api, records),
+            "existing release prevents versionCode 1004 migration")
+    record = migration_record()
+    create_or_confirm(api, MIGRATION_KEY, MIGRATION_SOURCE, record)
+    require(read_registry(api, include_migration=True)[-1] == record,
+            "versionCode 1004 migration not confirmed")
+    return record
 
 
 def process_release(api, request, *, reserve, expected=None):
@@ -713,7 +768,7 @@ def verify_stage(api, request, code, stage, unsigned_sha256, build_fingerprint, 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("operation", choices=[
-        "initialize", "reserve", "verify", "verify-rulesets", "configure", "claim-publication", "reconcile-publication", "attest", "verify-attestation", "record-signed", "abandon", "recovery-status", "verify-recovered-signed", "claim-recovered-publication", "metadata",
+        "initialize", "assign-migration-1004", "migration-status", "reserve", "verify", "verify-rulesets", "configure", "claim-publication", "reconcile-publication", "attest", "verify-attestation", "record-signed", "abandon", "recovery-status", "verify-recovered-signed", "claim-recovered-publication", "metadata",
     ])
     writers = cli.add_mutually_exclusive_group()
     writers.add_argument("--app-writes", action="store_true",
@@ -738,6 +793,8 @@ def main():
             configure(args.config, args.code)
             return
         repository = os.environ["GITHUB_REPOSITORY"]
+        if args.operation == "assign-migration-1004":
+            require(args.app_writes, "migration requires the local registry App writer")
         if args.app_writes:
             require(repository == REPOSITORY, "unexpected registry repository")
             from android_release_registry_app import RegistryAppWriter
@@ -763,6 +820,14 @@ def main():
                               writing=args.operation == "initialize")
         if args.operation == "initialize":
             initialize(api, args.historical_max, args.evidence_sha or "")
+            return
+        if args.operation in ("assign-migration-1004", "migration-status"):
+            require(repository == REPOSITORY, "unexpected registry repository")
+            if args.operation == "assign-migration-1004":
+                result = assign_migration_1004(api)
+            else:
+                result = read_registry(api, include_migration=True)[-1]
+            print(json.dumps(result, sort_keys=True))
             return
         if args.operation == "metadata":
             require(os.environ["GITHUB_REPOSITORY"] == REPOSITORY, "unexpected metadata repository")

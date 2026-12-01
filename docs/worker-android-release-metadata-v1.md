@@ -119,3 +119,22 @@ parsing/selection and Arena SQLite/API/cache integration belong to #462 and
 #375 respectively. Their implementations must enforce equivalent validation.
 Real release, ruleset initialization and physical Worker verification remain
 separate approval gates.
+
+## Jednorazowe przypisanie versionCode 1004 (#513)
+
+Decyzja #461 przypisuje 1004 do dokładnego commita
+`6ae00e8a4068a9f21ae1f0981d6b76e205239b73`
+z main. Lokalny administrator rejestru używa
+`android_release_registry.py assign-migration-1004 --app-writes`
+w przerwie między operacjami wydawniczymi, z tym samym dostępem audytowym do
+reguł GitHuba co przy inicjalizacji rejestru. Wcześniej wszystkie aktywne
+czytniki rejestru muszą obsługiwać nowy wpis. Odczyt
+`android_release_registry.py migration-status`
+zwraca przypisanie lub `null`.
+
+Wpis `android-release-code/migration-1004` zachowuje baseline oraz anulowanie
+1005. Kolejna zwykła rezerwacja to 1006. Przypisanie ewidencyjne 1004 nie
+uprawnia do kompilacji, podpisania ani publikacji. Dotychczasowy tag
+`worker-v0.1.4` pozostaje powiązany z anulowaną operacją. Urządzenie
+z zainstalowanym kodem 1004 potrzebuje wyższego kodu, aby wybór aktualizacji
+oparty na porównaniu versionCode uznał APK za nowszy.
