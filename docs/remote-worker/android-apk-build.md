@@ -2,7 +2,7 @@
 
 ## Trusted release approval
 
-Open the run under [Trusted Android release](https://github.com/MarVinPL/ai-chess-arena/actions/workflows/worker-android-trusted-release.yml) in GitHub Actions for the intended version, channel and source commit. A normal release goes through `build → attest → sign → publish`. After `attest` succeeds, the `sign` job waits for review of the `android-signing` environment. In **Review deployments**, select that environment after checking the run and its release inputs. The GitHub Actions [review instructions](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/review-deployments) describe the screen.
+Open the run under [Android Worker trusted signing and release](https://github.com/MarVinPL/ai-chess-arena/actions/workflows/worker-android-trusted-release.yml) in GitHub Actions for the intended version, channel and source commit. A normal release goes through `build → attest → sign → publish`. After `attest` succeeds, the `sign` job waits for review of the `android-signing` environment. In **Review deployments**, select that environment after checking the run and its release inputs. The GitHub Actions [review instructions](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/review-deployments) describe the screen.
 
 A workflow-level **Pending** status can indicate that it is behind another run in the same concurrency group. Check the workflow and environment names. The **Runtime artifact provenance** workflow uses the separate `runtime-release` environment. A signing request for the APK appears on the trusted Android release run under `android-signing`.
 
