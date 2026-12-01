@@ -74,6 +74,11 @@ GitHub's signing keys and requires a GitHub-hosted manual run of the reviewed
 trusted release workflow on main. Set
 `ANDROID_RELEASE_WRITER_WORKFLOW_SHA` to the approved main commit on the VPS.
 Update the pin only after reviewing the workflow on the new commit.
+Update registry readers and the VPS writer before enabling a workflow that
+records signing intent. Attestation records an immutable authorization tied to
+the release operation, build evidence and GitHub run ID. The isolated signing
+job verifies this record before opening the keystore. An authorization is
+evidence that signing could have occurred, regardless of publication status.
 
 The deployment files are [the systemd unit](../deploy/systemd/arena-release-registry.service),
 [the settings example](../deploy/systemd/arena-release-registry.env.example),

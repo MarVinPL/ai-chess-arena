@@ -96,6 +96,17 @@ def test_authenticated_workflow_can_write_only_the_bound_record(monkeypatch, mod
     assert payload["ref"]["object"]["sha"] == TAG_SHA
     assert recorded.call_args.args[1:] == ("1005", TARGET, record)
 
+    intent = remote.encode_record("sign-intent-123-1005", TARGET,
+                                  {"schema": 2, "version_code": 1005, "run_id": "123",
+                                   "operation_id": "d" * 64, "fingerprint": "e" * 64})
+    intent_claims = claims | {"aud": remote.audience(intent)}
+    recorded.reset_mock()
+    wrong_run = jwt.encode(intent_claims | {"run_id": "456"}, signing_key, algorithm="RS256")
+    assert request(intent, wrong_run)[0] == "401 Unauthorized"
+    recorded.assert_not_called()
+    same_run = jwt.encode(intent_claims | {"run_id": "123"}, signing_key, algorithm="RS256")
+    assert request(intent, same_run)[0] == "201 Created"
+    assert recorded.call_args.args[1] == "sign-intent-123-1005"
 
 
 def test_operator_credential_is_only_used_to_read_rulesets(monkeypatch, modules, tmp_path):
@@ -157,4 +168,6 @@ def test_workflow_uses_oidc_for_every_write_but_not_build_sign_or_readback():
     calls = re.findall(r'android_release_registry\.py" ' + writes + r'[^\n]*', workflow)
     assert len(calls) == 9
     assert all(" --remote-writes" in call for call in calls)
+    assert "attest --remote-writes --record-signing-intent" in jobs["attest"]
+    assert jobs["sign"].index("verify-attestation --require-signing-intent") < jobs["sign"].index("KEYSTORE_B64:")
     assert {name for name, job in jobs.items() if "contents: write" in job} == {"publish", "recover_signed"}

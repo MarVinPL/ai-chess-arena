@@ -371,6 +371,35 @@ def test_lifecycle_create_only_order_and_digest_binding():
     assert set(registry.read_registry(api, include_lifecycle=True)[4][code]) == set(registry.STAGES)
 
 
+def test_signing_intent_is_bound_to_the_run_and_is_retained_on_abandonment():
+    api = initialized(1004)
+    operation = request()
+    code = registry.process_release(api, operation, reserve=True)
+    digest = "b" * 64
+    fingerprint = registry.fingerprint_for(operation, code, digest, BUILD)
+    for stage in ("built", "verified"):
+        registry.record_stage(api, operation, code, stage, fingerprint=fingerprint,
+                              unsigned_sha256=digest, build_fingerprint=BUILD)
+
+    def verify(run):
+        return registry.verify_stage(api, operation, code, "verified", digest, BUILD,
+                                     before_sign=True, signing_run_id=run)
+
+    with pytest.raises(registry.RegistryError, match="missing signing intent"):
+        verify("123")
+    registry.authorize_signing(api, operation, code, digest, BUILD, "123")
+    refs = dict(api.refs)
+    registry.authorize_signing(api, operation, code, digest, BUILD, "123")
+    assert api.refs == refs
+    assert verify("123")["fingerprint"] == fingerprint
+    with pytest.raises(registry.RegistryError, match="missing signing intent"):
+        verify("456")
+    registry.abandon_release(api, operation, code, "operator-cancelled")
+    with pytest.raises(registry.RegistryError, match="invalid lifecycle reservation"):
+        verify("123")
+    assert registry.read_registry(api, include_sign_intents=True)[-1][code, "123"][0]["fingerprint"] == fingerprint
+
+
 def test_lifecycle_blocks_mismatched_publication(tmp_path):
     api = initialized(1004)
     operation = request()

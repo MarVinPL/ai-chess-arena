@@ -34,6 +34,8 @@ def validate_sign_origin(origin):
 SHA = r"[0-9a-f]{40}"
 SHA256 = r"[0-9a-f]{64}"
 NUMBER = r"[1-9][0-9]{0,8}"
+RUN_NUMBER = r"[1-9][0-9]{0,19}"
+SIGN_INTENT_KEY = rf"sign-intent-({RUN_NUMBER})-({NUMBER})"
 VERSION = r"(?:0|[1-9][0-9]{0,2})(?:\.(?:0|[1-9][0-9]{0,2})){2}"
 
 
@@ -220,7 +222,16 @@ def validate_stage(record, request, code, stage, previous):
             "invalid lifecycle fingerprint")
 
 
-def read_registry(api, *, include_lifecycle=False, include_abandoned=False):
+def sign_intent_record(request, code, run_id, fingerprint):
+    require(isinstance(run_id, str) and re.fullmatch(RUN_NUMBER, run_id), "invalid signing run ID")
+    require(isinstance(fingerprint, str) and re.fullmatch(SHA256, fingerprint),
+            "invalid signing intent fingerprint")
+    return {"schema": 2, "version_code": code, "run_id": run_id,
+            "operation_id": release_operation_id(request, code), "fingerprint": fingerprint}
+
+
+def read_registry(api, *, include_lifecycle=False, include_abandoned=False,
+                  include_sign_intents=False):
     records = {}
     baseline = None
     tags = set()
@@ -228,6 +239,7 @@ def read_registry(api, *, include_lifecycle=False, include_abandoned=False):
     receipts = {}
     abandoned = {}
     lifecycle = {}
+    sign_intents = {}
     refs = api(f"git/matching-refs/tags/{NAMESPACE}/", pages=True)
     for ref in refs:
         name, obj = ref["ref"], ref["object"]
@@ -249,6 +261,13 @@ def read_registry(api, *, include_lifecycle=False, include_abandoned=False):
                     and re.fullmatch(SHA, record["evidence_sha"])
                     and target["sha"] == record["evidence_sha"], "invalid historical baseline")
             baseline = code
+            continue
+        intent_key = re.fullmatch(SIGN_INTENT_KEY, key)
+        if intent_key:
+            run_id, ref_code = intent_key.groups()
+            require(ref_code == str(code) and (code, run_id) not in sign_intents,
+                    "invalid or duplicate signing intent")
+            sign_intents[code, run_id] = (record, target["sha"])
             continue
         stage = next((stage for stage in STAGES if key == f"{stage}-{code}"), None)
         if stage:
@@ -295,6 +314,11 @@ def read_registry(api, *, include_lifecycle=False, include_abandoned=False):
         require(code in records and sha == records[code]["source_sha"]
                 and decision == abandonment_record(records[code], code, decision.get("reason")),
                 "invalid abandonment evidence")
+    for (code, run_id), (intent, sha) in sign_intents.items():
+        verified = lifecycle.get(code, {}).get("verified")
+        require(verified is not None and sha == records[code]["source_sha"]
+                and intent == sign_intent_record(records[code], code, run_id, verified[0]["fingerprint"]),
+                "signing intent differs from verified reservation")
     for code, (claim, sha) in claims.items():
         require(code in records and sha == records[code]["source_sha"],
                 "publication claim has no matching reservation")
@@ -315,6 +339,8 @@ def read_registry(api, *, include_lifecycle=False, include_abandoned=False):
         result = (*result, lifecycle)
     if include_abandoned:
         result = (*result, abandoned)
+    if include_sign_intents:
+        result = (*result, sign_intents)
     return result
 
 
@@ -696,8 +722,11 @@ def fingerprint_for(request, code, unsigned_sha256, build_fingerprint):
         sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def verify_stage(api, request, code, stage, unsigned_sha256, build_fingerprint, *, before_sign=False):
-    baseline, records, claims, _, lifecycle, abandoned = read_registry(api, include_lifecycle=True, include_abandoned=True)
+def verify_stage(api, request, code, stage, unsigned_sha256, build_fingerprint, *, before_sign=False,
+                 signing_run_id=None):
+    baseline, records, claims, _, lifecycle, abandoned, intents = read_registry(
+        api, include_lifecycle=True, include_abandoned=True, include_sign_intents=True,
+    )
     require(records.get(code) == request and code == max(records, default=baseline)
             and code not in claims and code not in abandoned, "invalid lifecycle reservation")
     require(not before_sign or "signed" not in lifecycle.get(code, {}),
@@ -707,7 +736,18 @@ def verify_stage(api, request, code, stage, unsigned_sha256, build_fingerprint, 
             and record[0]["build_fingerprint"] == build_fingerprint
             and record[0]["fingerprint"] == fingerprint_for(request, code, unsigned_sha256, build_fingerprint),
             "missing or mismatched lifecycle evidence")
+    if signing_run_id is not None:
+        require((code, signing_run_id) in intents, "missing signing intent for this workflow run")
     return record[0]
+
+
+def authorize_signing(api, request, code, unsigned_sha256, build_fingerprint, run_id):
+    verified = verify_stage(api, request, code, "verified", unsigned_sha256, build_fingerprint,
+                            before_sign=True)
+    intent = sign_intent_record(request, code, run_id, verified["fingerprint"])
+    create_or_confirm(api, f"sign-intent-{run_id}-{code}", request["source_sha"], intent)
+    verify_stage(api, request, code, "verified", unsigned_sha256, build_fingerprint,
+                 before_sign=True, signing_run_id=run_id)
 
 
 def main():
@@ -721,6 +761,8 @@ def main():
     writers.add_argument("--remote-writes", action="store_true",
                          help="authenticate tag writes to the VPS registry with GitHub Actions OIDC")
     cli.add_argument("--sign-origin")
+    cli.add_argument("--record-signing-intent", action="store_true")
+    cli.add_argument("--require-signing-intent", action="store_true")
     cli.add_argument("--reason", choices=sorted(ABANDON_REASONS))
     cli.add_argument("--historical-max", type=int)
     cli.add_argument("--evidence-sha")
@@ -733,6 +775,10 @@ def main():
     cli.add_argument("--provenance-sha256")
     args = cli.parse_args()
     try:
+        require(not args.record_signing_intent or (args.operation == "attest" and args.remote_writes),
+                "signing intent requires remote attestation")
+        require(not args.require_signing_intent or args.operation == "verify-attestation",
+                "signing intent check requires verification")
         if args.operation == "configure":
             require(args.config is not None, "--config is required")
             configure(args.config, args.code)
@@ -796,9 +842,13 @@ def main():
                 for stage in ("built", "verified"):
                     record_stage(api, request, code, stage, fingerprint=fingerprint,
                                  unsigned_sha256=digest, build_fingerprint=args.build_fingerprint)
+                if args.record_signing_intent:
+                    authorize_signing(api, request, code, digest, args.build_fingerprint,
+                                      os.environ["GITHUB_RUN_ID"])
             else:
                 verify_stage(api, request, code, "verified", digest, args.build_fingerprint,
-                             before_sign=args.operation == "verify-attestation")
+                             before_sign=args.operation == "verify-attestation",
+                             signing_run_id=os.environ["GITHUB_RUN_ID"] if args.require_signing_intent else None)
                 if args.operation == "record-signed":
                     require(args.sign_origin is not None, "signing origin required")
                     record_stage(api, request, code, "signed", fingerprint=fingerprint,

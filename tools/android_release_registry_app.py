@@ -17,7 +17,8 @@ REPOSITORY = "MarVinPL/ai-chess-arena"
 KEY_PATH = Path("/etc/arena-release-registry/github-app.pem")
 TAG_PREFIX = "android-release-code/"
 SHA = re.compile(r"[0-9a-f]{40}")
-TAG = re.compile(TAG_PREFIX + r"(?:baseline|(?:(?:built|verified|signed|publish|published)-)?[1-9][0-9]{0,8})")
+TAG = re.compile(TAG_PREFIX + r"(?:baseline|(?:(?:built|verified|signed|publish|published)-"
+                 r"|sign-intent-[1-9][0-9]{0,19}-)?[1-9][0-9]{0,8})")
 PERMISSIONS = {"contents": "write", "metadata": "read"}
 
 

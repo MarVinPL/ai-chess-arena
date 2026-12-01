@@ -12,7 +12,7 @@ import jwt
 from jwt import PyJWKClient
 
 from android_release_registry import (
-    NUMBER, REGISTRY_APP_ID, RegistryError, create_record, strict_json,
+    NUMBER, REGISTRY_APP_ID, SHA256, SIGN_INTENT_KEY, RegistryError, create_record, strict_json,
     verify_registry_rulesets,
 )
 from android_release_registry_app import REPOSITORY, REPOSITORY_ID, SHA, TAG, TAG_PREFIX, RegistryAppWriter
@@ -42,6 +42,7 @@ def verify_identity(token, body, workflow_sha, jwks):
     }
     if any(claims.get(name) != value for name, value in expected.items()):
         raise ValueError("OIDC token does not describe the approved workflow")
+    return claims
 
 
 def parse_record(body):
@@ -55,6 +56,12 @@ def parse_record(body):
             or record["schema"] not in (1, 2) or type(record.get("version_code")) is not int
             or key.rsplit("-", 1)[-1] != str(record["version_code"])):
         raise ValueError("invalid registry record")
+    intent = re.fullmatch(SIGN_INTENT_KEY, key)
+    if intent and (record.keys() != {"schema", "version_code", "run_id", "operation_id", "fingerprint"}
+                   or record["schema"] != 2 or record["run_id"] != intent[1]
+                   or not all(isinstance(record[k], str) and re.fullmatch(SHA256, record[k])
+                              for k in ("operation_id", "fingerprint"))):
+        raise ValueError("invalid signing intent")
     return key, target, record
 
 
@@ -126,13 +133,15 @@ def create_app():
         if len(body) != int(length):
             return response(start_response, "400 Bad Request", {})
         try:
-            verify_identity(authorization.removeprefix("Bearer "), body, workflow_sha, jwks)
+            claims = verify_identity(authorization.removeprefix("Bearer "), body, workflow_sha, jwks)
         except (jwt.PyJWTError, ValueError, OSError):
             return response(start_response, "401 Unauthorized", {})
         try:
             key, target, record = parse_record(body)
         except (RegistryError, ValueError, RecursionError):
             return response(start_response, "400 Bad Request", {})
+        if re.fullmatch(SIGN_INTENT_KEY, key) and claims.get("run_id") != record["run_id"]:
+            return response(start_response, "401 Unauthorized", {})
         with lock:
             try:
                 verify_registry_rulesets(reader, immutable_id, creation_id)

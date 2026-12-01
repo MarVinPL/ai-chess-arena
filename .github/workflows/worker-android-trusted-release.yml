@@ -452,7 +452,7 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/contents/tools/android_release_registry_remote.py?ref=$GITHUB_SHA" \
             --jq '.content' | base64 --decode > "$RUNNER_TEMP/android_release_registry_remote.py"
           test -s "$RUNNER_TEMP/android_release_registry_remote.py"
-          fingerprint="$(python3 "$RUNNER_TEMP/android_release_registry.py" attest --remote-writes --unsigned-sha256 "$UNSIGNED_SHA256" --build-fingerprint "$BUILD_FINGERPRINT")"
+          fingerprint="$(python3 "$RUNNER_TEMP/android_release_registry.py" attest --remote-writes --record-signing-intent --unsigned-sha256 "$UNSIGNED_SHA256" --build-fingerprint "$BUILD_FINGERPRINT")"
           printf 'build_fingerprint=%s\n' "$BUILD_FINGERPRINT" >> "$GITHUB_OUTPUT"
           printf 'sha256=%s\nfingerprint=%s\n' "$UNSIGNED_SHA256" "$fingerprint" >> "$GITHUB_OUTPUT"
 
@@ -549,7 +549,7 @@ jobs:
           set -euo pipefail
           [[ "$FINGERPRINT" =~ ^[0-9a-f]{64}$ ]]
           [[ "$BUILD_FINGERPRINT" =~ ^[0-9a-f]{64}$ ]]
-          actual_fingerprint="$(python3 "$RUNNER_TEMP/android_release_registry.py" verify-attestation --unsigned-sha256 "$UNSIGNED_SHA256" --build-fingerprint "$BUILD_FINGERPRINT")"
+          actual_fingerprint="$(python3 "$RUNNER_TEMP/android_release_registry.py" verify-attestation --require-signing-intent --unsigned-sha256 "$UNSIGNED_SHA256" --build-fingerprint "$BUILD_FINGERPRINT")"
           test "$actual_fingerprint" = "$FINGERPRINT"
       - name: Re-sign APK using original debug cert in isolated trusted job
         shell: bash
