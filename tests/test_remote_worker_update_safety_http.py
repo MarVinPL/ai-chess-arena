@@ -495,6 +495,8 @@ def test_journal_evidence_blocks_each_unresolved_record(endpoint, table, values,
     db, token, post = endpoint
     journal_idle(db)
     with sqlite3.connect(db) as conn:
+        if table == "worker_inference_assignments":
+            table += " (worker_id,job_id,job_json,created_at)"
         conn.execute(f"INSERT INTO {table} VALUES ({','.join('?' for _ in range(len(values)+1))})",
                      (WORKER_ID, *values))
     status, data = post(request_data(token), route="update-journal-evidence")
