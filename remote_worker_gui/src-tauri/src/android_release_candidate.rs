@@ -1,4 +1,4 @@
-//! Native V1 validation for the read-only Android release selector.
+//! Native V1 validation and operation binding for Android updates.
 use crate::android_update_identity::{WORKER_PACKAGE_ID, WORKER_SIGNING_CERT_SHA256};
 use crate::WorkerReleaseChannel;
 use serde::Deserialize;
@@ -20,13 +20,13 @@ pub(crate) struct CandidateFeed {
     candidates: Vec<ReleaseCandidate>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ReleaseCandidate {
     schema_version: u32,
     state: String,
     repository: String,
-    release_operation_id: String,
+    pub(crate) release_operation_id: String,
     pub(crate) version_code: u64,
     version_name: String,
     source_pr: u64,
@@ -77,7 +77,7 @@ fn canonical_version(value: &str) -> bool {
 }
 
 impl ReleaseCandidate {
-    fn channel(&self) -> Result<WorkerReleaseChannel, &'static str> {
+    pub(crate) fn channel(&self) -> Result<WorkerReleaseChannel, &'static str> {
         match self.channel.as_str() {
             "Latest" => Ok(WorkerReleaseChannel::Latest),
             "Pre-release" => Ok(WorkerReleaseChannel::PreRelease),
@@ -173,7 +173,67 @@ impl ReleaseCandidate {
     }
 }
 
+#[cfg(target_os = "android")]
+impl ReleaseCandidate {
+    pub(crate) fn apk(&self) -> crate::android_update_asset::ApkCandidate {
+        crate::android_update_asset::ApkCandidate {
+            name: self.asset_name.clone(),
+            download_url: format!(
+                "https://api.github.com/repos/{REPOSITORY}/releases/assets/{}",
+                self.asset_id
+            ),
+            size: self.asset_size,
+            expected_sha256: self.signed_apk_sha256.clone(),
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct ReleaseSelection {
+    active_id: Option<String>,
+    candidate: Option<ReleaseCandidate>,
+}
+
+impl ReleaseSelection {
+    pub(crate) fn begin(&mut self, id: String) {
+        self.active_id = Some(id);
+        self.candidate = None;
+    }
+
+    pub(crate) fn finish(
+        &mut self,
+        id: &str,
+        candidate: Option<ReleaseCandidate>,
+    ) -> Result<(), &'static str> {
+        if self.active_id.as_deref() != Some(id) {
+            return Err("Sprawdzenie wydania zostało zastąpione");
+        }
+        self.candidate = candidate;
+        Ok(())
+    }
+
+    pub(crate) fn require(&self, id: &str) -> Result<&ReleaseCandidate, &'static str> {
+        if self.active_id.as_deref() == Some(id) {
+            if let Some(candidate) = &self.candidate {
+                return Ok(candidate);
+            }
+        }
+        Err("Sprawdź ponownie wybrany kanał aktualizacji")
+    }
+
+    pub(crate) fn invalidate(&mut self, id: &str) {
+        if self.active_id.as_deref() == Some(id) {
+            *self = Self::default();
+        }
+    }
+}
+
 impl CandidateFeed {
+    #[cfg(target_os = "android")]
+    pub(crate) fn expires_at(&self) -> Option<u64> {
+        self.expires_at
+    }
+
     /// Validate the complete snapshot before returning a candidate.
     pub(crate) fn select(
         &self,
@@ -330,6 +390,35 @@ mod tests {
         }
         let raw = latest.to_string().replacen('{', "{\"asset_id\":11,", 1);
         assert!(serde_json::from_str::<ReleaseCandidate>(&raw).is_err());
+    }
+
+    #[test]
+    fn replacement_check_revokes_old_selection_and_late_results() {
+        let candidate: ReleaseCandidate = serde_json::from_value(row(1006, "Latest", 1)).unwrap();
+        let mut selection = ReleaseSelection::default();
+        selection.begin("first".into());
+        selection.finish("first", Some(candidate.clone())).unwrap();
+        assert_eq!(selection.require("first"), Ok(&candidate));
+        selection.begin("second".into());
+        assert!(selection.require("first").is_err());
+        assert!(selection.finish("first", Some(candidate.clone())).is_err());
+        selection.finish("second", Some(candidate.clone())).unwrap();
+        selection.invalidate("first");
+        assert_eq!(selection.require("second"), Ok(&candidate));
+        selection.invalidate("second");
+        assert!(selection.require("second").is_err());
+    }
+
+    #[test]
+    fn equality_binds_asset_and_source_evidence_beyond_operation_id() {
+        let original = row(1006, "Latest", 1);
+        let pinned: ReleaseCandidate = serde_json::from_value(original.clone()).unwrap();
+        let mut changed = original;
+        changed["asset_id"] = json!(999);
+        let replacement: ReleaseCandidate = serde_json::from_value(changed).unwrap();
+        assert_eq!(pinned.operation_id(), replacement.operation_id());
+        assert!(replacement.validate().is_ok());
+        assert_ne!(pinned, replacement);
     }
 
     #[test]

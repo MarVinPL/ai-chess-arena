@@ -75,9 +75,9 @@ def test_native_release_checker_actually_uses_candidate_gate_and_displays_result
     release_command = lib[start:end]
     assert "apk_asset_available: bool" in lib
     android = release_command.split("async fn check_android_worker_release(", 1)[1].split("\n}", 1)[0]
-    assert "feed.select(channel, now)?" in android
+    assert "feed.select(channel, release_clock()?)?" in android
     assert "installed_version_code: Some(installed.long_version_code)" in android
-    assert "apk_asset_available: false" in android
+    assert "apk_asset_available: upgrade.is_some()" in android
     fetch_start = lib.index("async fn fetch_worker_releases()")
     fetch_end = lib.index("async fn check_worker_release(channel: String)", fetch_start)
     fetch = lib[fetch_start:fetch_end]
@@ -92,7 +92,7 @@ def test_native_release_checker_actually_uses_candidate_gate_and_displays_result
     assert "info.apk_asset_available===true" in ui
     assert "Brak kwalifikującego się pliku APK ARM64" in ui
     assert "Instalacja pozostaje wyłączona." in ui
-    assert "invoke('download_worker_apk')" in ui
+    assert "invoke('download_worker_apk',{selectionId})" in ui
     assert "invoke('install_update')" not in ui
     assert "invoke('check_worker_release',{channel})" in ui
     assert "invoke('download_update')" not in ui
@@ -109,9 +109,11 @@ def test_download_is_real_native_command_with_private_verified_staging():
     handler = lib.split("tauri::generate_handler![", 1)[1].split("]", 1)[0]
     for command_name in ("download_worker_apk", "verify_downloaded_worker_apk", "check_update_safety"):
         assert command_name in handler
-    assert "let releases = fetch_worker_releases().await?" in command
-    assert "android_update_asset::select_apk_candidate(release, tag)" in command
-    assert "android_update_download::stage_candidate(&app, candidate, tag).await" in command
+    download = command.split("\n}", 1)[0]
+    assert "refresh_pinned_candidate(&selection_id).await?" in download
+    assert "candidate.apk(), &candidate.release_operation_id" in download
+    assert "release_selection()?.require(&selection_id)?" in download
+    assert "fetch_worker_releases" not in download
     assert '#[cfg(target_os = "android")]' in command
     assert "async fn download_apk_to_private_dir" in source
     assert "app.path().app_cache_dir()" in source
@@ -170,16 +172,15 @@ def test_android_packagemanager_verifies_real_downloaded_apk_before_reporting_su
     start = lib.index("async fn verify_downloaded_worker_apk(")
     end = lib.index("// Fail closed: a missing coordinator confirmation", start)
     command = lib[start:end]
-    for required in (
-        "fetch_worker_releases().await?",
-        "select_apk_candidate(release, tag)",
-        "app.path().app_cache_dir()",
-        "std::fs::symlink_metadata(&apk)",
-        "verify_apk_stream(&mut file, &candidate)",
-        "inspect_staged_worker_apk(&apk)",
-        "identity == android_update_identity::IdentityCheck::Verified",
-    ):
-        assert required in command
+    verify = command.split("\n}", 1)[0]
+    inspect = lib.split("fn inspect_pinned_apk(", 1)[1].split("\n}", 1)[0]
+    assert "refresh_pinned_candidate(&selection_id).await?" in verify
+    assert "staged_apk_path(&app, &candidate.release_operation_id)" in verify
+    assert "inspect_pinned_apk(&apk, &candidate.apk(), candidate.version_code)?" in verify
+    assert "std::fs::symlink_metadata(apk)" in inspect
+    assert "verify_apk_stream(&mut file, candidate)" in inspect
+    assert "inspect_staged_worker_apk_details(apk)" in inspect
+    assert "target != expected_code" in inspect
     assert 'getPackageManager' in bridge
     assert 'getPackageInfo' in bridge
     assert 'getPackageArchiveInfo' in bridge
@@ -188,7 +189,7 @@ def test_android_packagemanager_verifies_real_downloaded_apk_before_reporting_su
     assert 'hasMultipleSigners' in bridge
     assert 'GET_SIGNING_CERTIFICATES: i32 = 0x08000000' in bridge
     assert 'check_platform_apk_identity(&installed_identity, &candidate_identity)' in bridge
-    assert "invoke('verify_downloaded_worker_apk')" in ui
+    assert "invoke('verify_downloaded_worker_apk',{selectionId})" in ui
     assert "Instalacja nadal wyłączona" in ui
     assert "install_update" not in bridge
     assert "PackageInstaller" not in bridge

@@ -138,6 +138,16 @@ Existing consent, CredentialVault, PendingHold/PendingInstall, STOP/ACK,
 fencing and checkpoint protections remain unchanged. V1 is not installation
 authorization, nor proof that a device installed the APK.
 
+An eligible selection receives an opaque in-memory ID. A new check supersedes
+the previous selection. Download, verify and install accept this ID and
+revalidate the entire pinned record against the current channel result. They
+never switch to a different candidate. The APK is requested by GitHub asset
+ID and staged under the release operation ID. The installer checks the same
+size and digest, reads the Android package, signer and both versionCodes,
+and verifies the bytes again while copying them into its session.
+A restart requires a fresh selection. Existing persisted installation and
+hold journals still govern recovery across restarts.
+
 ## #375 — Arena informational consumer
 
 Use the same producer and schema in the existing server-side cache. Cache

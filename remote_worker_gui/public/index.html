@@ -556,7 +556,9 @@ function saveUpdateChannel(channel){
  if(channel!=='latest'&&channel!=='pre-release')return false;
  try{localStorage.setItem(updateChannelKey,channel);return true;}catch(_){return false;}
 }
+let currentUpdateSelection=null, installingWorkerApk=false;
 function hideReleaseLink(){
+ currentUpdateSelection=null;
  const manual=document.getElementById('manualWorkerUpdate');
  manual.hidden=true;manual.style.display='none';manual.removeAttribute('href');
  const download=document.getElementById('downloadWorkerApk');
@@ -581,8 +583,9 @@ updateToggle.addEventListener('change',()=>{
 });
 let checkingUpdate=false, channelChangedDuringCheck=false, updateChannelRevision=0;
 async function checkForWorkerUpdate(){
+ if(installingWorkerApk)return;
  if(checkingUpdate){channelChangedDuringCheck=true;return;}
- const channel=releaseChannel.value, revision=updateChannelRevision;
+ const channel=releaseChannel.value, revision=++updateChannelRevision;
  const status=document.getElementById('updateStatus');
  const button=document.getElementById('checkUpdate');
  const invoke=window.__TAURI__?.core?.invoke;
@@ -596,7 +599,9 @@ async function checkForWorkerUpdate(){
   if(revision!==updateChannelRevision)return;
   if(channel!==releaseChannel.value)return; // Never show results from the old channel.
   const download=document.getElementById('downloadWorkerApk');
-  download.hidden=!(channel==='latest' && info.update_available===true && info.apk_asset_available===true);
+  currentUpdateSelection=typeof info.selection_id==='string' && info.update_available===true
+   && info.apk_asset_available===true?info.selection_id:null;
+  download.hidden=!currentUpdateSelection;
   download.disabled=download.hidden||downloadingWorkerApk;
   const tag=info?.latest_version;
   if(Number.isSafeInteger(info.installed_version_code)){
@@ -672,7 +677,8 @@ if(window.__TAURI__?.event?.listen){
  }).catch(()=>{if(downloadingWorkerApk&&downloadRevision===updateChannelRevision)apkStatus.textContent='Nie można odczytać postępu pobierania.';});
 }
 downloadApkButton.addEventListener('click',async()=>{
- if(releaseChannel.value!=='latest'||downloadingWorkerApk || downloadApkButton.disabled)return;
+ const selectionId=currentUpdateSelection;
+ if(!selectionId||downloadingWorkerApk||installingWorkerApk||downloadApkButton.disabled)return;
  const invoke=window.__TAURI__?.core?.invoke;
  if(!invoke){apkStatus.textContent='Pobieranie wymaga aplikacji Android.';return;}
  installApkButton.hidden=true;installApkButton.disabled=true;
@@ -680,13 +686,13 @@ downloadApkButton.addEventListener('click',async()=>{
  downloadRevision=revision;downloadingWorkerApk=true;downloadApkButton.disabled=true;apkProgress.hidden=false;apkProgress.value=0;
  apkStatus.textContent='Pobieranie i weryfikacja SHA-256 APK…';
  try{
-  await invoke('download_worker_apk');
+  await invoke('download_worker_apk',{selectionId});
   if(revision!==updateChannelRevision)return;
   apkProgress.value=100;
   apkStatus.textContent='APK pobrany. Sprawdzanie certyfikatu i wersji przez Android…';
-  const identity=await invoke('verify_downloaded_worker_apk');
+  const identity=await invoke('verify_downloaded_worker_apk',{selectionId});
   if(revision!==updateChannelRevision)return;
-  if(releaseChannel.value==='latest' && identity?.verified===true && identity.installer_permission===true){
+  if(selectionId===currentUpdateSelection && identity?.verified===true && identity.installer_permission===true){
    installApkButton.hidden=false;installApkButton.disabled=false;
   }
   apkStatus.textContent=identity?.verified===true
@@ -698,18 +704,23 @@ downloadApkButton.addEventListener('click',async()=>{
   if(revision!==updateChannelRevision)return;
   installApkButton.hidden=true;installApkButton.disabled=true;
   apkStatus.textContent='Nie udało się bezpiecznie pobrać APK. Żadna instalacja nie została uruchomiona.';
- }finally{downloadRevision=null;downloadingWorkerApk=false;downloadApkButton.disabled=downloadApkButton.hidden||releaseChannel.value!=='latest';}
+ }finally{downloadRevision=null;downloadingWorkerApk=false;downloadApkButton.disabled=downloadApkButton.hidden||!currentUpdateSelection;}
 });
 // The native command rechecks coordinator state, SHA-256 and signer
 // immediately before the OS PackageInstaller transaction.
 installApkButton.addEventListener('click',async()=>{
- if(releaseChannel.value!=='latest'||installApkButton.disabled)return;
+ const selectionId=currentUpdateSelection;
+ if(!selectionId||installingWorkerApk||installApkButton.disabled)return;
  const invoke=window.__TAURI__?.core?.invoke;
  if(!invoke){apkStatus.textContent='Instalacja wymaga Workera na Androidzie.';return;}
+ installingWorkerApk=true;
  installApkButton.disabled=true;
+ releaseChannel.disabled=true;
+ document.getElementById('checkUpdate').disabled=true;
  apkStatus.textContent='Weryfikowanie APK i rezerwowanie instalacji…';
  try{
   const result=await invoke('install_downloaded_worker_apk',{
+   selectionId,
    server:document.getElementById('server').value.trim(),
    workerId:document.getElementById('workerId').value.trim()
   });
@@ -720,6 +731,11 @@ installApkButton.addEventListener('click',async()=>{
   apkStatus.textContent='Nie można rozpocząć instalacji: '+String(error||'nieznany błąd')+
    '. Przy niepewnym stanie nie próbuj ponownie bez uzgodnienia rezerwacji.';
   await refreshUpdateRecoveryStatus();
+ }finally{
+  installingWorkerApk=false;
+  releaseChannel.disabled=false;
+  document.getElementById('checkUpdate').disabled=false;
+  hideReleaseLink();
  }
 });
 async function reconcileInstalledApkAtStartup(){
