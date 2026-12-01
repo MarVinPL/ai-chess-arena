@@ -65,7 +65,7 @@ test -x "$CXX"
 NM="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
 READELF="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
 "$NM" -D --defined-only "$LIB_DIR/libllama.so" > "$STAGING/llama-symbols.txt"
-for sym in llama_backend_init llama_model_load_from_file llama_init_from_model llama_decode llama_sampler_init_greedy; do
+for sym in llama_backend_init llama_model_load_from_file llama_model_load_from_file_ptr llama_init_from_model llama_decode llama_sampler_init_greedy; do
   # Read the complete symbols file; with pipefail, grep -q on a live nm/awk
   # pipe could SIGPIPE the producer and incorrectly report a missing symbol.
   awk -v expected="$sym" '$NF == expected { found=1 } END { exit !found }' \
@@ -75,7 +75,7 @@ for sym in llama_backend_init llama_model_load_from_file llama_init_from_model l
   }
 done
 "$NM" -D --defined-only "$LIB_DIR/libarena_llama_bridge.so" > "$STAGING/bridge-symbols.txt"
-for sym in arena_llama_begin_session arena_llama_model_open arena_llama_model_close arena_llama_model_is_open arena_llama_generate_greedy arena_llama_benchmark arena_llama_benchmark_v1 arena_llama_generate_measured_v1 arena_llama_request_stop arena_llama_inference_quiesced arena_llama_runtime_phase; do
+for sym in arena_llama_begin_session arena_llama_model_open arena_llama_model_open_fd arena_llama_model_close arena_llama_model_is_open arena_llama_generate_greedy arena_llama_benchmark arena_llama_benchmark_v1 arena_llama_generate_measured_v1 arena_llama_request_stop arena_llama_inference_quiesced arena_llama_runtime_phase; do
   awk -v expected="$sym" '$NF == expected { found=1 } END { exit !found }' \
     "$STAGING/bridge-symbols.txt" || {
     echo "Missing native bridge symbol $sym" >&2; exit 1

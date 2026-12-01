@@ -46,9 +46,12 @@ The expected result includes
 Set `LLAMA_SOURCE_DIR` to an absolute path for a clean checkout of the exact
 llama.cpp revision in `remote_worker_gui/android/build_embedded_llama.sh`.
 With CMake and Ninja installed, the same build command packages a CPU-only
-llama.cpp build and the JNI executor. The executor loads a single GGUF
-directly from the verified descriptor with `llama_model_load_from_file_ptr`.
-It repeatedly decodes a fixed prompt in the isolated process. The optional
+llama.cpp build and the JNI executor. The isolated executor calls the Worker’s shared `arena_llama_bridge.cpp`
+through its read-only descriptor ABI `arena_llama_model_open_fd`. Both
+path-based and descriptor-based opens use one model lifecycle, and the probe
+uses the same measured greedy generation loop as the Worker with a fixed
+chess prompt. The descriptor is duplicated and retained until model cleanup.
+This remains an instrumentation adapter, not production assignment routing. The optional
 instrumentation case waits for a successful decode, sends STOP, and checks
 for death of the exact executor Binder.
 

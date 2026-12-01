@@ -54,7 +54,7 @@ if [[ -n "${LLAMA_SOURCE_DIR:-}" ]]; then
     done
     "${compiler}++" -std=c++17 -Wall -Wextra -Werror -O2 -shared -fPIC -static-libstdc++ \
         -I"$LLAMA_SOURCE_DIR/include" -I"$LLAMA_SOURCE_DIR/ggml/include" \
-        real_executor.cpp "$libs/libllama.so" -Wl,-rpath,'$ORIGIN' -Wl,-z,defs \
+        real_executor.cpp ../../../remote_worker_gui/android/arena_llama_bridge.cpp "$libs/libllama.so" -Wl,-rpath,'$ORIGIN' -Wl,-z,defs \
         -Wl,-z,max-page-size=16384 -o "$libs/libarena_stop_probe_llama.so"
 fi
 
