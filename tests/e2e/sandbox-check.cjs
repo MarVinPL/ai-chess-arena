@@ -25,6 +25,8 @@ async function probe() {
     executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE,
     headless: true,
     chromiumSandbox: true,
+    // CDP Browser.getBrowserCommandLine requires automation mode; this does not disable sandboxing.
+    args: ['--enable-automation'],
     timeout: 30000
   });
   try {
