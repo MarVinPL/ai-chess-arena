@@ -8,7 +8,7 @@ def test_worker_readiness_requires_fresh_liveness_and_idle(tmp_path):
     path, jobs, _, digest = setup_game(tmp_path)
     worker = 'worker_12345678'
     tokens = WorkerTokenStore(path)
-    tokens.issue(worker, ttl_seconds=600)
+    token = tokens.issue(worker, ttl_seconds=600)
     with pytest.raises(WorkerNotReady, match='liveness'):
         assert_worker_eligible(path, worker)
     with pytest.raises(WorkerNotReady, match='idle'):
@@ -16,6 +16,8 @@ def test_worker_readiness_requires_fresh_liveness_and_idle(tmp_path):
     with jobs._db() as db:
         db.execute("INSERT INTO worker_job_safety VALUES (?,NULL,'idle_confirmed',NULL,0)", (worker,))
     assert assert_worker_eligible(path, worker, liveness_verified=True)
+    from remote_worker_heartbeat import WorkerHeartbeatStore
+    WorkerHeartbeatStore(path, clock=jobs.clock).record(worker, token)
     jobs.assign_bound(worker, 'job_12345678', tournament_id=1, pairing_id=7,
                       expected_sha256=digest, timeout_seconds=90)
     with pytest.raises(WorkerNotReady, match='idle'):

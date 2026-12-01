@@ -78,6 +78,17 @@ def _text_list(items):
     return [_text(item) for item in items]
 
 
+def resource_sample_is_fresh(sample, now_ms):
+    """Apply the resources stream freshness window to a snapshot view."""
+    if not isinstance(sample, dict) or not isinstance(sample.get('payload'), dict):
+        return False
+    observed, received = sample.get('observed_at_ms'), sample.get('received_at_ms')
+    if type(observed) is not int or type(received) is not int:
+        return False
+    freshness = 15_000 if sample['payload'].get('active') is True else 60_000
+    return 0 <= now_ms - min(observed, received) <= freshness
+
+
 def _resource_values(payload):
     _exact_subset(payload, RESOURCE_LIMITS.keys() | {'charging', 'active'})
     values = {}
@@ -379,7 +390,6 @@ class WorkerTelemetryStore:
             view = dict(row)
             view['payload'] = json.loads(view['payload'])
             if key == 'resources':
-                freshness = 15_000 if view['payload'].get('active') is True else 60_000
-                view['fresh'] = 0 <= now - min(view['observed_at_ms'], view['received_at_ms']) <= freshness
+                view['fresh'] = resource_sample_is_fresh(view, now)
             result[key] = view
         return result

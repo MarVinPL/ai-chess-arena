@@ -1,6 +1,9 @@
 #[cfg(any(target_os = "android", all(test, unix)))]
 #[allow(dead_code)]
 mod android_native_stop_outbox;
+#[cfg(any(target_os = "android", test))]
+#[allow(dead_code, unused_imports)]
+mod android_native_executor;
 #[cfg(any(target_os = "android", all(test, unix)))]
 #[allow(dead_code)]
 mod credential_journal;
@@ -25,6 +28,26 @@ mod android_update_coordinator;
 mod android_version_report;
 mod android_update_recovery;
 mod android_update_install_journal;
+#[allow(dead_code)]
+mod android_embedded_llama;
+#[allow(dead_code)]
+mod android_model_cache;
+#[allow(dead_code)]
+mod android_model_download;
+#[allow(dead_code)]
+mod android_model_lifecycle;
+#[allow(dead_code)]
+mod android_model_preflight;
+#[allow(dead_code)]
+mod android_model_source;
+#[cfg(target_os = "android")]
+#[allow(dead_code)]
+mod android_model_quic;
+#[allow(dead_code)]
+mod android_model_runtime_guard;
+#[cfg(target_os = "android")]
+#[allow(dead_code)]
+mod android_llama_runtime;
 mod android_local_llama;
 mod android_hardware_profile;
 mod android_resource_snapshot;
@@ -204,7 +227,7 @@ async fn poll_worker_update_pause(server: String, worker_id: String) -> Result<&
         &server, &worker_id, &token,
     ).await? {
         StopInstruction::None => Ok("none"),
-        StopInstruction::StopCheckpoint { .. } => Ok("stop_checkpoint"),
+        StopInstruction::StopCheckpoint { .. } | StopInstruction::NativeStopCheckpoint { .. } => Ok("stop_checkpoint"),
         StopInstruction::AwaitReconciliation => Ok("await_reconciliation"),
         StopInstruction::Blocked => Ok("blocked"),
     }
@@ -330,6 +353,89 @@ async fn inspect_phone_local_model() -> serde_json::Value {
     {
         serde_json::json!({"state": "unsupported"})
     }
+}
+
+#[tauri::command]
+async fn inspect_phone_model_storage() -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "android")]
+    {
+        tauri::async_runtime::spawn_blocking(|| {
+            let root = android_model_quic::android_gguf_cache_root()?;
+            let inventory = android_model_cache::inspect_model_cache(&root)?;
+            let free = android_model_cache::android_private_free_bytes()?;
+            let reserve = android_model_cache::DEFAULT_FREE_RESERVE_BYTES;
+            Ok(serde_json::json!({"free_bytes": free, "reserve_bytes": reserve,
+                "available_for_models_bytes": free.saturating_sub(reserve),
+                "cached_models": inventory.model_count, "cached_bytes": inventory.occupied_bytes}))
+        }).await.map_err(|_| "Diagnostyka pamięci przerwana")?
+    }
+    #[cfg(not(target_os = "android"))]
+    Err("Diagnostyka dostępna tylko na Androidzie".into())
+}
+
+#[tauri::command]
+async fn inspect_embedded_llama_engine() -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "android")]
+    {
+        tauri::async_runtime::spawn_blocking(|| {
+            android_embedded_llama::probe_embedded_llama_library()?;
+            Ok(serde_json::json!({"abi_available": true,
+                "native_dispatch_enabled": android_native_executor::NATIVE_DISPATCH_ENABLED,
+                "native_runtime_phase": android_llama_runtime::observed_runtime_phase().unwrap_or("unknown"),
+                "legacy_generation_active": android_local_llama::generation_active()}))
+        }).await.map_err(|_| "Diagnostyka silnika przerwana")?
+    }
+    #[cfg(not(target_os = "android"))]
+    Err("Diagnostyka dostępna tylko na Androidzie".into())
+}
+
+// Explicit manual command, never called by polling or automatic dispatch.
+// Only a coordinator-issued preparation reservation can authorize transfer.
+#[tauri::command]
+async fn prepare_reserved_phone_gguf(server: String, worker_id: String) -> Result<&'static str, String> {
+    #[cfg(target_os = "android")]
+    {
+        let (_path, _protocol, _local_proof) =
+            android_model_quic::download_reserved_preparation(server, worker_id, |_, _| {}).await?;
+        // Local success is not independent cleanup evidence or a release.
+        Ok("prepared_local_hold_retained")
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (server, worker_id);
+        Err("Android required".into())
+    }
+}
+
+// Independent of native inference dispatch; #395/#398 must enforce resource limits.
+const MANUAL_NATIVE_BENCHMARK_ENABLED: bool = false;
+
+fn require_manual_native_benchmark() -> Result<(), String> {
+    if !MANUAL_NATIVE_BENCHMARK_ENABLED {
+        return Err("Benchmark natywny wyłączony".into());
+    }
+    Ok(())
+}
+
+// Explicit manual command, never invoked by polling or automatic dispatch.
+#[tauri::command]
+async fn benchmark_reserved_phone_gguf(server: String, worker_id: String) -> Result<serde_json::Value, String> {
+    require_manual_native_benchmark()?;
+    #[cfg(target_os = "android")]
+    { android_llama_runtime::run_reserved_benchmark(server, worker_id).await }
+    #[cfg(not(target_os = "android"))]
+    { let _ = (server, worker_id); Err("Android required".into()) }
+}
+
+#[tauri::command]
+async fn inspect_phone_quic_protocol() -> Result<String, String> {
+    #[cfg(target_os = "android")]
+    {
+        tauri::async_runtime::spawn_blocking(android_model_quic::probe_protocol)
+            .await.map_err(|_| "Diagnostyka QUIC przerwana")?
+    }
+    #[cfg(not(target_os = "android"))]
+    Err("Diagnostyka dostępna tylko na Androidzie".into())
 }
 
 // The desktop app connects outbound only. Never pass the token into JS or a URL.
@@ -828,6 +934,7 @@ async fn install_downloaded_worker_apk(
             || android_update_install_journal::load()?.is_some() {
             return Err("Wcześniejsza instalacja wymaga uzgodnienia".into());
         }
+        let _gguf_gate = android_model_runtime_guard::begin_exclusive_update()?;
         // Never turn a failed/unknown coordinator response into an idle state.
         // The server's reserve transaction rechecks state atomically.
         let state = check_update_safety(server.clone(), worker_id.clone()).await?;
@@ -930,7 +1037,7 @@ async fn check_phone_stop_gate(
                 Err("Arena zażądała STOP. Telefon nie wyśle ruchu; wymagane uzgodnienie checkpointu przez Arenę".into())
             }
         }
-        StopInstruction::AwaitReconciliation | StopInstruction::Blocked => {
+        StopInstruction::NativeStopCheckpoint { .. } | StopInstruction::AwaitReconciliation | StopInstruction::Blocked => {
             Err("Arena blokuje inferencję do uzgodnienia zatrzymania".into())
         }
     }
@@ -951,7 +1058,14 @@ async fn execute_phone_inference_once(
     }
     #[cfg(target_os = "android")]
     {
-        let permit = android_local_llama::acquire_generation()?;
+        // The default path preserves legacy behavior. If a reviewed future
+        // build opens the gate, route only the authenticated v4 assignment
+        // to the native executor while retaining local and credential permits.
+        let mut permit = if android_native_executor::NATIVE_DISPATCH_ENABLED {
+            android_local_llama::acquire_native_generation()?
+        } else {
+            android_local_llama::acquire_generation()?
+        };
         let _credential_use = credential_use_permit()?;
         let token = token_entry()?.get_password(&server, &worker_id)?;
         if android_native_stop_outbox::StopOutbox
@@ -962,9 +1076,23 @@ async fn execute_phone_inference_once(
             || android_update_install_journal::load()?.is_some() {
             return Err("Trwa aktualizacja APK — inferencja zablokowana".into());
         }
-        let assignment = android_update_coordinator::fetch_my_inference_job(
-            &server, &worker_id, &token,
-        ).await?;
+        let assignment = if android_native_executor::NATIVE_DISPATCH_ENABLED {
+            android_update_coordinator::fetch_native_inference_job(&server, &worker_id, &token).await?
+        } else {
+            android_update_coordinator::fetch_my_inference_job(&server, &worker_id, &token).await?
+        };
+        use android_native_executor::DispatchRoute;
+        match android_native_executor::dispatch_route(android_native_executor::NATIVE_DISPATCH_ENABLED, &assignment)? {
+            DispatchRoute::NativeV4 => {
+                // A native error returns directly. No Termux fallback.
+                return match android_native_executor::run(server, worker_id, permit, _credential_use, assignment).await? {
+                    android_native_executor::Outcome::MoveReceived(state) => Ok(serde_json::json!({"state": state})),
+                    android_native_executor::Outcome::StopReportDelivered => Ok(serde_json::json!({"state": "stop_report_delivered"})),
+                };
+            }
+            DispatchRoute::Blocked => return Ok(serde_json::json!({"state": "blocked"})),
+            DispatchRoute::Legacy => permit.mark_legacy_generation(),
+        }
         let state = assignment.get("state").and_then(serde_json::Value::as_str)
             .ok_or("Brak stanu przydziału Areny")?;
         if state == "none" {
@@ -1362,7 +1490,19 @@ mod version_tests {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![worker_version, worker_status, inspect_phone_local_model, inspect_android_hardware_profile, set_local_resource_monitoring, inspect_android_resource_snapshot, set_worker_telemetry_sharing, sync_worker_telemetry, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, report_worker_version, preview_worker_job, check_worker_release, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, execute_phone_inference_once, phone_inference_supported, reconcile_idle_phone_after_update])
+        .invoke_handler(tauri::generate_handler![worker_version, worker_status, inspect_phone_model_storage, inspect_embedded_llama_engine, prepare_reserved_phone_gguf, benchmark_reserved_phone_gguf, inspect_phone_quic_protocol, inspect_phone_local_model, inspect_android_hardware_profile, set_local_resource_monitoring, inspect_android_resource_snapshot, set_worker_telemetry_sharing, sync_worker_telemetry, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, report_worker_version, preview_worker_job, check_worker_release, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, execute_phone_inference_once, phone_inference_supported, reconcile_idle_phone_after_update])
         .run(tauri::generate_context!())
         .expect("failed to run remote worker GUI");
+}
+
+#[cfg(test)]
+mod manual_benchmark_gate_tests {
+    #[test]
+    fn direct_command_denies_before_any_resource_or_engine_work() {
+        assert!(!super::MANUAL_NATIVE_BENCHMARK_ENABLED);
+        let result = tauri::async_runtime::block_on(
+            super::benchmark_reserved_phone_gguf("invalid-origin".into(), "invalid-worker".into())
+        );
+        assert_eq!(result.unwrap_err(), "Benchmark natywny wyłączony");
+    }
 }

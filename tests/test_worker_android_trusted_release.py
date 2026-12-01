@@ -10,7 +10,8 @@ import textwrap
 
 WF = Path(__file__).resolve().parents[1] / ".github/workflows/worker-android-trusted-release.yml"
 SOURCE = WF.read_text()
-BUILD = SOURCE.split("\n  build:",1)[1].split("\n  sign:",1)[0]
+BUILD = SOURCE.split("\n  build:",1)[1].split("\n  attest:",1)[0]
+ATTEST = SOURCE.split("\n  attest:",1)[1].split("\n  sign:",1)[0]
 SIGN = SOURCE.split("\n  sign:",1)[1].split("\n  publish:",1)[0]
 PUBLISH = SOURCE.split("\n  publish:",1)[1]
 def scripts(section):
@@ -22,15 +23,21 @@ def test_trust_boundaries():
     assert "\n  workflow_dispatch:" in SOURCE
     assert not re.search(r"^  (push|pull_request|pull_request_target):", SOURCE, re.M)
     assert "\npermissions: {}" in SOURCE
-    for job in (BUILD,SIGN,PUBLISH):
+    for job in (BUILD,ATTEST,SIGN,PUBLISH):
         assert "refs/heads/main" in job
         assert "runs-on: ubuntu-24.04" in job
         assert scripts(job)
         for script in scripts(job):
             subprocess.run(["bash", "-n"], input=script, text=True, check=True)
     assert "environment: android-signing" in SIGN
-    assert "needs: build" in SIGN
-    assert "needs: sign" in PUBLISH
+    assert "needs: build" in ATTEST
+    assert "needs: attest" in SIGN
+    assert "needs: [attest, sign]" in PUBLISH
+    assert "secrets." not in ATTEST
+    assert "contents: read" in SIGN
+    assert "actions/checkout" not in ATTEST
+    assert SIGN.index("verify-attestation") < SIGN.index("secrets.")
+    assert PUBLISH.index("record-signed") < PUBLISH.index("claim-publication")
     assert "secrets." not in BUILD and "secrets." not in PUBLISH
     assert "actions/checkout" not in SIGN and "actions/checkout" not in PUBLISH
     assert "contents: write" in PUBLISH
@@ -62,7 +69,7 @@ elif any('/actions/workflows/' in x for x in a):
     event=next(x.split('=',1)[1] for x in a if x.startswith('event='))
     result={'workflow_runs':[{'head_sha':'b'*40 if c=='wrong_ci_sha' else sha,'event':event,'status':'completed','conclusion':'failure' if c=='failed_ci' else 'success','id':1}]}
 elif any('/actions/runs/' in x for x in a):
-    result={'jobs':[{'name':j,'conclusion':'skipped' if c=='skipped_job' else 'success'} for j in ('tests','android / apk','android_signed / apk')]}
+    result={'jobs':[{'name':j,'conclusion':'skipped' if c=='skipped_job' else 'success'} for j in ('tests','android / apk','android_main / apk')]}
 elif any('/releases?' in x for x in a):
     if c=='api_error': sys.exit(1)
     result=[{'tag_name':'worker-v0.1.3-test.5'}] if c=='existing_release' else []

@@ -1,0 +1,813 @@
+import json
+from hashlib import sha256
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier, Lock
+
+import pytest
+
+from tools import android_release_registry as registry
+
+SOURCE = "a" * 40
+WORKFLOW = "b" * 40
+BUILD = "1" * 64
+RULESET = {
+    "id": 42, "target": "tag", "enforcement": "active",
+    "conditions": {"ref_name": {"include": [registry.PREFIX + "*"], "exclude": []}},
+    "rules": [{"type": "update"}, {"type": "deletion"}],
+    "bypass_actors": [],
+}
+
+
+class FakeGitHub:
+    def __init__(self):
+        self.refs = {}
+        self.tags = {}
+        self.releases = []
+        self.worker_tags = []
+        self.published_refs = {}
+        self.published_assets = {}
+        self.lock = Lock()
+        self.create_barrier = None
+        self.lose_receipt_response = False
+        self.ci_fault = None
+
+    def __call__(self, route, *, body=None, pages=False):
+        if route.startswith("actions/workflows/"):
+            from urllib.parse import parse_qs, urlsplit
+            q = parse_qs(urlsplit(route).query)
+            return {"workflow_runs": [{"head_sha": q["head_sha"][0] if self.ci_fault != "sha" else "0" * 40,
+                    "event": q["event"][0], "status": "completed", "conclusion": "failure" if self.ci_fault == "run" else "success", "id": 1}]}
+        if route.startswith("actions/runs/"):
+            return {"jobs": [{"name": job, "conclusion": "skipped" if self.ci_fault == "job" else "success"}
+                             for job in ("tests", "android / apk", "android_main / apk")]}
+        if route == "rulesets/42":
+            return RULESET.copy()
+        if route == "git/matching-refs/tags/android-release-code/":
+            with self.lock:
+                return list(self.refs.values())
+        if route == "git/matching-refs/tags/worker-":
+            return [{"ref": f"refs/tags/{tag}"} for tag in self.worker_tags]
+        if route == "releases?per_page=100":
+            return self.releases
+        if route.startswith("git/ref/tags/"):
+            tag = route.removeprefix("git/ref/tags/")
+            if tag not in self.published_refs:
+                raise registry.RegistryError("release tag missing")
+            return self.published_refs[tag]
+        if route.startswith("releases/tags/"):
+            tag = route.removeprefix("releases/tags/")
+            for release in self.releases:
+                if release["tag_name"] == tag:
+                    return release
+            raise registry.RegistryError("release missing")
+        if route == "releases/81/assets?per_page=100":
+            assert pages
+            return self.published_assets[81]
+        if route.startswith("git/tags/"):
+            return self.tags[route.rsplit("/", 1)[1]]
+        if route == "git/tags":
+            with self.lock:
+                sha = f"{len(self.tags) + 1:040x}"
+                tag = {**body, "sha": sha, "object": {"sha": body["object"], "type": "commit"}}
+                self.tags[sha] = tag
+                return tag
+        if route == "git/refs":
+            if self.create_barrier:
+                self.create_barrier.wait(timeout=2)
+            with self.lock:
+                if body["ref"] in self.refs:
+                    raise registry.RegistryError("ref exists")
+                ref = {"ref": body["ref"], "object": {"type": "tag", "sha": body["sha"]}}
+                self.refs[body["ref"]] = ref
+                if self.lose_receipt_response and "/published-" in body["ref"]:
+                    raise registry.RegistryError("receipt response lost")
+                return ref
+        raise AssertionError(route)
+
+
+def request(sequence="6", source=SOURCE, channel="Pre-release"):
+    return registry.release_identity("511", source, WORKFLOW, "0.1.4", channel, sequence)
+
+
+def initialized(maximum=1003):
+    api = FakeGitHub()
+    registry.initialize(api, maximum, WORKFLOW)
+    return api
+
+
+def test_reservation_resume_and_latest_share_one_sequence():
+    api = initialized()
+    assert registry.process_release(api, request(), reserve=True) == 1004
+    assert registry.process_release(api, request(), reserve=True) == 1004
+    assert registry.process_release(api, request(), reserve=False, expected=1004) == 1004
+    with pytest.raises(registry.RegistryError, match="different inputs"):
+        registry.process_release(api, request(source="c" * 40), reserve=True)
+    registry.abandon_release(api, request(), 1004, "operator-cancelled")
+    latest = request(source=WORKFLOW, channel="Latest")
+    assert registry.process_release(api, latest, reserve=True) == 1005
+    with pytest.raises(registry.RegistryError, match="highest reservation"):
+        registry.process_release(api, request(), reserve=False, expected=1004)
+    with pytest.raises(registry.RegistryError, match="does not match reservation"):
+        registry.process_release(api, latest, reserve=False, expected=1004)
+
+
+def test_concurrent_reservations_create_one_reference():
+    api = initialized()
+    api.create_barrier = Barrier(2)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        attempts = [pool.submit(registry.process_release, api, request(str(n)), reserve=True)
+                    for n in (6, 7)]
+    results = []
+    for attempt in attempts:
+        try:
+            results.append(attempt.result())
+        except registry.RegistryError as error:
+            assert str(error) == "ref exists"
+    assert results == [1004]
+    assert list(registry.read_registry(api)[1]) == [1004]
+
+
+def test_publication_claim_survives_deleted_or_missing_release(claimed_release):
+    api, operation, code = claimed_release
+    api.releases.clear()
+    api.published_refs.clear()
+    with pytest.raises(registry.RegistryError, match="publication already claimed"):
+        registry.process_release(api, operation, reserve=True)
+    with pytest.raises(registry.RegistryError, match="publication already claimed"):
+        registry.process_release(api, operation, reserve=False, expected=code)
+    with pytest.raises(registry.RegistryError, match="unreconciled publication"):
+        registry.process_release(api, request("7"), reserve=True)
+
+
+@pytest.fixture
+def claimed_release(tmp_path):
+    api = initialized()
+    operation = request()
+    code = registry.process_release(api, operation, reserve=True)
+    contents = {name: name.encode() for name in registry.expected_names(operation)}
+    for name, data in contents.items():
+        (tmp_path / name).write_bytes(data)
+    signed = sha256(contents[registry.apk_name(operation)]).hexdigest()
+    with pytest.raises(registry.RegistryError, match="claim assets differ"):
+        registry.claim_publication(api, operation, code, "0" * 64, tmp_path)
+    with pytest.raises(registry.RegistryError, match="signed lifecycle"):
+        registry.claim_publication(api, operation, code, signed, tmp_path)
+    unsigned = "b" * 64
+    evidence = dict(fingerprint=registry.fingerprint_for(operation, code, unsigned, BUILD),
+                    unsigned_sha256=unsigned, build_fingerprint=BUILD)
+    for stage in ("built", "verified"):
+        registry.record_stage(api, operation, code, stage, **evidence)
+    registry.record_stage(api, operation, code, "signed", **evidence,
+                          signed_sha256=signed,
+                          provenance_sha256=sha256(contents["PROVENANCE.txt"]).hexdigest(),
+                          sign_origin={"repository": registry.REPOSITORY, "run_id": 41,
+                                       "run_attempt": 2, "job_id": 51, "artifact_id": 61})
+    registry.claim_publication(api, operation, code, signed, tmp_path)
+    tag = operation["release_tag"]
+    api.published_refs[tag] = {"ref": f"refs/tags/{tag}",
+                               "object": {"type": "commit", "sha": SOURCE}}
+    api.releases.append({"id": 81, "tag_name": tag, "draft": False, "prerelease": True})
+    api.published_assets[81] = [
+        {"id": 10 + index, "name": name, "state": "uploaded", "size": len(data),
+         "digest": "sha256:" + sha256(data).hexdigest()}
+        for index, (name, data) in enumerate(sorted(contents.items()))
+    ]
+    return api, operation, code
+
+
+def test_reconcile_after_lost_release_and_receipt_responses(claimed_release):
+    api, operation, code = claimed_release
+    # An earlier publish committed the release but a later attempt only sees the claim.
+    with pytest.raises(registry.RegistryError, match="already exists"):
+        registry.process_release(api, operation, reserve=False, expected=code)
+    api.lose_receipt_response = True
+    with pytest.raises(registry.RegistryError, match="response lost"):
+        registry.reconcile_publication(api, operation, code)
+    receipt = registry.reconcile_publication(api, operation, code)
+    assert receipt["release_id"] == 81
+    assert receipt["assets"][registry.apk_name(operation)]["id"] in (10, 11, 12)
+    assert registry.read_registry(api)[3][code][0] == receipt
+    api.published_assets[81][0]["id"] = 99
+    with pytest.raises(registry.RegistryError, match="IDs changed"):
+        registry.reconcile_publication(api, operation, code)
+
+
+@pytest.mark.parametrize("fault", ["missing tag", "wrong source", "missing release",
+                                  "draft", "wrong channel", "missing asset", "missing digest",
+                                  "wrong digest", "wrong size", "duplicate asset"])
+def test_reconcile_rejects_conflicts_or_partial_publication(claimed_release, fault):
+    api, operation, code = claimed_release
+    tag = operation["release_tag"]
+    if fault == "missing tag":
+        api.published_refs.clear()
+    elif fault == "wrong source":
+        api.published_refs[tag]["object"]["sha"] = "c" * 40
+    elif fault == "missing release":
+        api.releases.clear()
+    elif fault == "draft":
+        api.releases[0]["draft"] = True
+    elif fault == "wrong channel":
+        api.releases[0]["prerelease"] = False
+    elif fault == "missing asset":
+        api.published_assets[81].pop()
+    elif fault == "missing digest":
+        api.published_assets[81][0].pop("digest")
+    elif fault == "wrong digest":
+        api.published_assets[81][0]["digest"] = "sha256:" + "0" * 64
+    elif fault == "wrong size":
+        api.published_assets[81][0]["size"] += 1
+    elif fault == "duplicate asset":
+        api.published_assets[81].append(api.published_assets[81][0])
+    with pytest.raises(registry.RegistryError):
+        registry.reconcile_publication(api, operation, code)
+    assert registry.read_registry(api)[3] == {}
+
+
+def test_incomplete_history_malformed_registry_and_limit_fail_closed():
+    api = FakeGitHub()
+    with pytest.raises(registry.RegistryError, match="initialize"):
+        registry.process_release(api, request(), reserve=True)
+    api.worker_tags.append("worker-v0.1.4-test.6")
+    with pytest.raises(registry.RegistryError, match="unaccounted"):
+        registry.initialize(api, 1003, WORKFLOW)
+    api = initialized(registry.LIMIT)
+    with pytest.raises(registry.RegistryError, match="limit"):
+        registry.process_release(api, request(), reserve=True)
+    api = initialized()
+    registry.create_record(api, "1005", SOURCE, {"schema": 1, "version_code": 1005, **request()})
+    with pytest.raises(registry.RegistryError, match="not contiguous"):
+        registry.read_registry(api)
+
+
+def test_ruleset_protection_required():
+    registry.verify_protection(FakeGitHub(), "42", writing=True)
+    reader_rule = {key: value for key, value in RULESET.items() if key != "bypass_actors"}
+    registry.verify_protection(lambda route: reader_rule, "42", writing=False)
+    with pytest.raises(registry.RegistryError, match="bypass"):
+        registry.verify_protection(lambda route: reader_rule, "42", writing=True)
+    for override in ({"enforcement": "disabled"}, {"rules": [{"type": "deletion"}]},
+                     {"bypass_actors": [{"actor_id": 1}]}):
+        with pytest.raises(registry.RegistryError):
+            registry.verify_protection(lambda route: RULESET | override, "42", writing=True)
+
+
+CREATION_RULESET = RULESET | {
+    "id": 43,
+    "rules": [{"type": "creation"}],
+    "bypass_actors": [
+        {"actor_id": 5999577, "actor_type": "Integration", "bypass_mode": "always"},
+    ],
+}
+
+
+def test_verify_registry_rulesets_cli_uses_only_two_reads(monkeypatch, capsys):
+    requests = []
+
+    def api(route):
+        requests.append(route)
+        return {"rulesets/42": RULESET, "rulesets/43": CREATION_RULESET}[route]
+
+    monkeypatch.setattr(registry.GitHub, "api", lambda self, route: api(route))
+    monkeypatch.setattr("sys.argv", ["android_release_registry.py", "verify-rulesets"])
+    monkeypatch.setenv("GITHUB_REPOSITORY", registry.REPOSITORY)
+    monkeypatch.setenv("ANDROID_RELEASE_RULESET_ID", "42")
+    monkeypatch.setenv("ANDROID_RELEASE_CREATION_RULESET_ID", "43")
+    registry.main()
+
+    assert requests == ["rulesets/42", "rulesets/43"]
+    assert capsys.readouterr().out == "Registry rulesets verified.\n"
+
+
+@pytest.mark.parametrize(("immutable", "creation", "creation_id"), [
+    (RULESET, CREATION_RULESET, "42"),
+    ({k: v for k, v in RULESET.items() if k != "bypass_actors"}, CREATION_RULESET, "43"),
+    (RULESET | {"rules": RULESET["rules"] + [{"type": "creation"}]}, CREATION_RULESET, "43"),
+    (RULESET, CREATION_RULESET | {"enforcement": "disabled"}, "43"),
+    (RULESET, CREATION_RULESET | {"target": "branch"}, "43"),
+    (RULESET, CREATION_RULESET | {"conditions": {"ref_name": {"include": ["~ALL"], "exclude": []}}}, "43"),
+    (RULESET, CREATION_RULESET | {"rules": [{"type": "creation"}, {"type": "update"}]}, "43"),
+    (RULESET, {k: v for k, v in CREATION_RULESET.items() if k != "bypass_actors"}, "43"),
+    (RULESET, CREATION_RULESET | {"bypass_actors": []}, "43"),
+    (RULESET, CREATION_RULESET | {"bypass_actors": [{"actor_id": 187647091, "actor_type": "Integration", "bypass_mode": "always"}]}, "43"),
+    (RULESET, CREATION_RULESET | {"bypass_actors": CREATION_RULESET["bypass_actors"] + [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}]}, "43"),
+    (RULESET, CREATION_RULESET | {"bypass_actors": [CREATION_RULESET["bypass_actors"][0] | {"bypass_mode": "pull_request"}]}, "43"),
+])
+def test_verify_registry_rulesets_rejects_configuration_drift(immutable, creation, creation_id):
+    def api(route):
+        return {"rulesets/42": immutable, "rulesets/43": creation}[route]
+
+    with pytest.raises(registry.RegistryError):
+        registry.verify_registry_rulesets(api, "42", creation_id)
+
+
+def test_configure_generator_overrides_automatic_code(tmp_path):
+    path = tmp_path / "tauri.conf.json"
+    path.write_text(json.dumps({"version": "0.1.4", "bundle": {
+        "android": {"minSdkVersion": 24, "autoIncrementVersionCode": True}
+    }}))
+    registry.configure(path, 1004)
+    config = json.loads(path.read_text())
+    assert config["version"] == "0.1.4"
+    assert config["bundle"]["android"] == {
+        "minSdkVersion": 24, "autoIncrementVersionCode": False, "versionCode": 1004
+    }
+
+
+def test_workflow_gates_at_each_trust_boundary():
+    from pathlib import Path
+
+    workflows = Path(__file__).resolve().parents[1] / ".github/workflows"
+    workflow = (workflows / "worker-android-trusted-release.yml").read_text()
+    reservation, release = workflow.split("\n  build:\n", 1)
+    assert "group: worker-android-trusted-release" in reservation
+    assert "cancel-in-progress: false" in reservation
+    assert "inputs.operation == 'reserve'" in reservation
+    assert 'android_release_registry.py" reserve' in reservation
+    assert "secrets." not in reservation
+    build, trusted = release.split("\n  sign:\n")
+    sign, publication = trusted.split("\n  publish:\n")
+    publish, reconcile = publication.split("\n  reconcile:\n")
+    reconcile = reconcile.split("\n  recovery:\n")[0]
+    for job in (build, sign, publish):
+        assert "inputs.operation == 'release'" in job
+        assert "tools/android_release_registry.py?ref=$GITHUB_SHA" in job
+        assert 'android_release_registry.py" verify' in job
+    assert build.index('android_release_registry.py" configure') < build.index("tauri android init")
+    assert sign.index('android_release_registry.py" verify') < sign.index("KEYSTORE_B64:")
+    assert publish.index('test "$signed_sha256" = "$SIGNED_SHA256"') < publish.index("claim-publication")
+    assert publish.index("claim-publication") < publish.index("gh release create")
+    assert publish.index("gh release create") < publish.index("reconcile-publication")
+    assert "inputs.operation == 'reconcile'" in reconcile
+    assert 'android_release_registry.py" reconcile-publication' in reconcile
+    assert "inputs.reservation_workflow_sha" in reconcile
+    assert "gh release create" not in reconcile and "secrets." not in reconcile
+    for legacy in workflows.glob("worker-android-*release.yml"):
+        if legacy.name != "worker-android-trusted-release.yml":
+            job_guards = [line for line in legacy.read_text().splitlines() if line.startswith("    if:")]
+            assert job_guards and all(line.startswith("    if: false &&") for line in job_guards)
+
+
+def test_lifecycle_create_only_order_and_digest_binding():
+    api = initialized(1004)
+    operation = request()
+    code = registry.process_release(api, operation, reserve=True)
+    evidence = dict(fingerprint=registry.fingerprint_for(operation, code, "b" * 64, BUILD),
+                    unsigned_sha256="b" * 64, build_fingerprint=BUILD)
+    def stage(name, **changes):
+        return registry.record_stage(api, operation, code, name, **(evidence | changes))
+    with pytest.raises(registry.RegistryError, match="preceding"):
+        stage("verified")
+    first = stage("built")
+    assert stage("built") == first
+    with pytest.raises(registry.RegistryError, match="immutable"):
+        stage("built", unsigned_sha256="c" * 64,
+              fingerprint=registry.fingerprint_for(operation, code, "c" * 64, BUILD))
+    with pytest.raises(registry.RegistryError, match="changed"):
+        stage("verified", fingerprint="c" * 64)
+    stage("verified")
+    stage("signed", signed_sha256="d" * 64, provenance_sha256="e" * 64)
+    with pytest.raises(registry.RegistryError, match="immutable"):
+        stage("signed", signed_sha256="f" * 64, provenance_sha256="e" * 64)
+    assert set(registry.read_registry(api, include_lifecycle=True)[4][code]) == set(registry.STAGES)
+
+
+def test_lifecycle_blocks_mismatched_publication(tmp_path):
+    api = initialized(1004)
+    operation = request()
+    code = registry.process_release(api, operation, reserve=True)
+    evidence = dict(fingerprint=registry.fingerprint_for(operation, code, "b" * 64, BUILD),
+                    unsigned_sha256="b" * 64, build_fingerprint=BUILD)
+    registry.record_stage(api, operation, code, "built", **evidence)
+    for name in registry.expected_names(operation):
+        (tmp_path / name).write_bytes(name.encode())
+    signed = sha256(registry.apk_name(operation).encode()).hexdigest()
+    with pytest.raises(registry.RegistryError, match="signed lifecycle"):
+        registry.claim_publication(api, operation, code, signed, tmp_path)
+    registry.record_stage(api, operation, code, "verified", **evidence)
+    registry.record_stage(api, operation, code, "signed", **evidence,
+                          signed_sha256=signed, provenance_sha256="e" * 64)
+    with pytest.raises(registry.RegistryError, match="signed lifecycle"):
+        registry.claim_publication(api, operation, code, signed, tmp_path)
+    assert not registry.read_registry(api)[2]
+
+
+def test_verify_attestation_rejects_missing_or_swapped_evidence():
+    api = initialized(1004)
+    operation = request()
+    code = registry.process_release(api, operation, reserve=True)
+    unsigned = "b" * 64
+    fingerprint = registry.fingerprint_for(operation, code, unsigned, BUILD)
+    with pytest.raises(registry.RegistryError, match="lifecycle evidence"):
+        registry.verify_stage(api, operation, code, "verified", unsigned, BUILD)
+    for stage in ("built", "verified"):
+        registry.record_stage(api, operation, code, stage, fingerprint=fingerprint,
+                              unsigned_sha256=unsigned, build_fingerprint=BUILD)
+    assert registry.verify_stage(api, operation, code, "verified", unsigned, BUILD)["fingerprint"] == fingerprint
+    with pytest.raises(registry.RegistryError, match="lifecycle evidence"):
+        registry.verify_stage(api, operation, code, "verified", "c" * 64, BUILD)
+
+@pytest.mark.parametrize("missing", [("built", "verified", "signed"), ("signed",), ("verified",), ("built",)])
+def test_claim_read_and_reconcile_require_complete_lifecycle(claimed_release, missing):
+    api, operation, code = claimed_release
+    for stage in missing:
+        del api.refs[f"{registry.PREFIX}{stage}-{code}"]
+    for action in (lambda: registry.read_registry(api),
+                   lambda: registry.reconcile_publication(api, operation, code)):
+        with pytest.raises(registry.RegistryError, match="signed lifecycle|preceding"):
+            action()
+    assert f"{registry.PREFIX}published-{code}" not in api.refs
+
+
+def test_consistent_but_forged_fingerprint_rejected(claimed_release):
+    api, operation, code = claimed_release
+    for stage in registry.STAGES:
+        ref = api.refs[f"{registry.PREFIX}{stage}-{code}"]
+        tag = api.tags[ref["object"]["sha"]]
+        record = json.loads(tag["message"])
+        record["fingerprint"] = "0" * 64
+        tag["message"] = json.dumps(record)
+    with pytest.raises(registry.RegistryError, match="invalid lifecycle fingerprint"):
+        registry.read_registry(api)
+    with pytest.raises(registry.RegistryError, match="invalid lifecycle fingerprint"):
+        registry.reconcile_publication(api, operation, code)
+
+
+def test_legacy_claim_without_lifecycle_fails_closed():
+    api = initialized()
+    operation = request()
+    code = registry.process_release(api, operation, reserve=True)
+    registry.create_record(api, f"publish-{code}", SOURCE,
+                           {"schema": 1, "version_code": code,
+                            "release_tag": operation["release_tag"], "signed_sha256": "1" * 64})
+    with pytest.raises(registry.RegistryError, match="signed lifecycle"):
+        registry.read_registry(api)
+    with pytest.raises(registry.RegistryError, match="signed lifecycle"):
+        registry.reconcile_publication(api, operation, code)
+
+@pytest.mark.parametrize("bad", [None, "", "A" * 64, "0" * 63, 42])
+def test_invalid_build_fingerprint_rejected(bad):
+    api = initialized()
+    operation = request()
+    code = registry.process_release(api, operation, reserve=True)
+    with pytest.raises(registry.RegistryError, match="build fingerprint"):
+        registry.fingerprint_for(operation, code, "b" * 64, bad)
+    with pytest.raises(registry.RegistryError):
+        registry.record_stage(api, operation, code, "built", fingerprint="0" * 64,
+                              unsigned_sha256="b" * 64, build_fingerprint=bad)
+    assert not registry.read_registry(api, include_lifecycle=True)[4]
+
+
+def test_build_fingerprint_bound_and_immutable():
+    api = initialized()
+    operation = request()
+    code = registry.process_release(api, operation, reserve=True)
+    unsigned = "b" * 64
+    def evidence(build):
+        return dict(fingerprint=registry.fingerprint_for(operation, code, unsigned, build),
+                    unsigned_sha256=unsigned, build_fingerprint=build)
+    assert evidence(BUILD)["fingerprint"] != evidence("2" * 64)["fingerprint"]
+    registry.record_stage(api, operation, code, "built", **evidence(BUILD))
+    with pytest.raises(registry.RegistryError, match="immutable"):
+        registry.record_stage(api, operation, code, "built", **evidence("2" * 64))
+    with pytest.raises(registry.RegistryError, match="changed"):
+        registry.record_stage(api, operation, code, "verified", **evidence("2" * 64))
+    registry.record_stage(api, operation, code, "verified", **evidence(BUILD))
+    with pytest.raises(registry.RegistryError, match="mismatched"):
+        registry.verify_stage(api, operation, code, "verified", unsigned, "2" * 64)
+    with pytest.raises(registry.RegistryError, match="changed"):
+        registry.record_stage(api, operation, code, "signed", **evidence("2" * 64),
+                              signed_sha256="d" * 64, provenance_sha256="e" * 64)
+
+
+@pytest.mark.parametrize("fault", ["missing", "swapped"])
+@pytest.mark.parametrize("stage", registry.STAGES)
+def test_registry_rejects_tampered_build_fingerprint(claimed_release, fault, stage):
+    api, operation, code = claimed_release
+    ref = api.refs[f"{registry.PREFIX}{stage}-{code}"]
+    tag = api.tags[ref["object"]["sha"]]
+    record = json.loads(tag["message"])
+    if fault == "missing":
+        del record["build_fingerprint"]
+    else:
+        record["build_fingerprint"] = "2" * 64
+    tag["message"] = json.dumps(record)
+    with pytest.raises(registry.RegistryError):
+        registry.read_registry(api)
+
+@pytest.mark.parametrize("fault", ["sha", "run", "job"])
+def test_failed_ci_never_reserves(fault):
+    api = initialized()
+    api.ci_fault = fault
+    before = dict(api.refs)
+    with pytest.raises(registry.RegistryError, match="CI"):
+        registry.process_release(api, request(), reserve=True)
+    assert api.refs == before
+
+
+def test_abandonment_terminal_and_monotonic():
+    api = initialized()
+    operation = request()
+    code = registry.process_release(api, operation, reserve=True)
+    assert registry.recovery_status(api, operation, code)["state"] == "RESERVED"
+    with pytest.raises(registry.RegistryError, match="active reservation"):
+        registry.process_release(api, request("7"), reserve=True)
+    decision = registry.abandon_release(api, operation, code, "artifact-unrecoverable")
+    assert registry.abandon_release(api, operation, code, "artifact-unrecoverable") == decision
+    assert registry.recovery_status(api, operation, code)["state"] == "ABANDONED"
+    with pytest.raises(registry.RegistryError, match="immutable"):
+        registry.abandon_release(api, operation, code, "operator-cancelled")
+    with pytest.raises(registry.RegistryError, match="abandoned"):
+        registry.process_release(api, operation, reserve=False, expected=code)
+    assert registry.process_release(api, request("7"), reserve=True) == code + 1
+
+
+def test_abandonment_and_claim_share_atomic_ref(tmp_path):
+    api = initialized()
+    operation = request()
+    code = registry.process_release(api, operation, reserve=True)
+    for name in registry.expected_names(operation):
+        (tmp_path / name).write_bytes(name.encode())
+    signed = sha256(registry.apk_name(operation).encode()).hexdigest()
+    evidence = dict(fingerprint=registry.fingerprint_for(operation, code, BUILD, BUILD),
+                    unsigned_sha256=BUILD, build_fingerprint=BUILD)
+    for stage in ("built", "verified"):
+        registry.record_stage(api, operation, code, stage, **evidence)
+    registry.record_stage(api, operation, code, "signed", **evidence,
+                          signed_sha256=signed, provenance_sha256=sha256(b"PROVENANCE.txt").hexdigest())
+    api.create_barrier = Barrier(2)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(registry.abandon_release, api, operation, code, "operator-cancelled"),
+                   pool.submit(registry.claim_publication, api, operation, code, signed, tmp_path)]
+        successes = 0
+        for future in futures:
+            try:
+                future.result()
+                successes += 1
+            except registry.RegistryError:
+                pass
+    assert successes == 1
+    _, _, claims, _, abandoned = registry.read_registry(api, include_abandoned=True)
+    assert (code in claims) != (code in abandoned)
+
+
+def test_lost_stage_response_and_exact_rebuild():
+    api = initialized()
+    operation = request()
+    code = registry.process_release(api, operation, reserve=True)
+    original = api.__class__.__call__
+    class LostResponse(FakeGitHub):
+        def __call__(self, route, **kwargs):
+            result = original(self, route, **kwargs)
+            if route == "git/refs" and "/built-" in kwargs["body"]["ref"]:
+                raise registry.RegistryError("response lost")
+            return result
+    api.__class__ = LostResponse
+    evidence = dict(fingerprint=registry.fingerprint_for(operation, code, BUILD, BUILD),
+                    unsigned_sha256=BUILD, build_fingerprint=BUILD)
+    first = registry.record_stage(api, operation, code, "built", **evidence)
+    assert registry.recovery_status(api, operation, code)["evidence"] == first
+    assert registry.record_stage(api, operation, code, "built", **evidence) == first
+    changed = "2" * 64
+    with pytest.raises(registry.RegistryError, match="immutable"):
+        registry.record_stage(api, operation, code, "built", unsigned_sha256=changed,
+                              build_fingerprint=BUILD,
+                              fingerprint=registry.fingerprint_for(operation, code, changed, BUILD))
+
+
+def test_signed_recovery_requires_original_artifact(tmp_path):
+    api = initialized()
+    operation = request()
+    code = registry.process_release(api, operation, reserve=True)
+    evidence = dict(fingerprint=registry.fingerprint_for(operation, code, BUILD, BUILD),
+                    unsigned_sha256=BUILD, build_fingerprint=BUILD)
+    for stage in ("built", "verified"):
+        registry.record_stage(api, operation, code, stage, **evidence)
+    assert registry.verify_stage(api, operation, code, "verified", BUILD, BUILD, before_sign=True)
+    for name in registry.expected_names(operation):
+        (tmp_path / name).write_bytes(name.encode())
+    apk = tmp_path / registry.apk_name(operation)
+    signed = sha256(apk.read_bytes()).hexdigest()
+    registry.record_stage(api, operation, code, "signed", **evidence,
+                          signed_sha256=signed, provenance_sha256=sha256(b"PROVENANCE.txt").hexdigest())
+    assert registry.recovery_status(api, operation, code)["action"] == "recover-original-signed-artifact"
+    with pytest.raises(registry.RegistryError, match="already signed"):
+        registry.verify_stage(api, operation, code, "verified", BUILD, BUILD, before_sign=True)
+    apk.unlink()
+    with pytest.raises(registry.RegistryError, match="missing or unsafe"):
+        registry.claim_publication(api, operation, code, signed, tmp_path)
+    apk.write_bytes(b"replacement")
+    with pytest.raises(registry.RegistryError):
+        registry.claim_publication(api, operation, code, signed, tmp_path)
+    apk.write_bytes(apk.name.encode())
+    registry.claim_publication(api, operation, code, signed, tmp_path)
+    assert registry.recovery_status(api, operation, code)["action"] == "reconcile-only"
+
+
+def test_abandoned_external_release_is_conflict():
+    api = initialized()
+    operation = request()
+    code = registry.process_release(api, operation, reserve=True)
+    registry.abandon_release(api, operation, code, "operator-cancelled")
+    api.releases.append({"tag_name": operation["release_tag"]})
+    with pytest.raises(registry.RegistryError, match="unexpectedly exists"):
+        registry.recovery_status(api, operation, code)
+
+
+def test_recovery_workflow_has_no_signing_and_claims_before_publish():
+    from pathlib import Path
+    workflow = (Path(__file__).resolve().parents[1] /
+                ".github/workflows/worker-android-trusted-release.yml").read_text()
+    recovery = workflow.split("\n  recover_signed:\n")[1]
+    assert "inputs.operation == 'recover-signed'" in recovery
+    assert "secrets." not in recovery and "actions/checkout" not in recovery
+    assert "apksigner" not in recovery and "environment: android-signing" not in recovery
+    assert recovery.index("recovery-status") < recovery.index("download-artifact")
+    assert recovery.index("verify-recovered-signed") < recovery.index("claim-recovered-publication")
+    assert recovery.index("claim-recovered-publication") < recovery.index("gh release create")
+    assert recovery.index("gh release create") < recovery.index("reconcile-publication")
+
+
+@pytest.mark.parametrize("fault", [None, "apk", "provenance", "checksum", "missing", "extra", "symlink", "abandoned"])
+def test_verify_recovered_signed_bytes(tmp_path, fault):
+    api = initialized()
+    operation = request()
+    code = registry.process_release(api, operation, reserve=True)
+    evidence = dict(fingerprint=registry.fingerprint_for(operation, code, BUILD, BUILD),
+                    unsigned_sha256=BUILD, build_fingerprint=BUILD)
+    for stage in ("built", "verified"):
+        registry.record_stage(api, operation, code, stage, **evidence)
+    apk = tmp_path / "worker-arm64.apk"
+    provenance = tmp_path / "PROVENANCE.txt"
+    sums = tmp_path / "SHA256SUMS"
+    apk.write_bytes(b"original")
+    provenance.write_bytes(b"provenance")
+    signed = sha256(apk.read_bytes()).hexdigest()
+    sums.write_text(signed + "  worker-arm64.apk\n")
+    pinned = registry.record_stage(api, operation, code, "signed", **evidence,
+                                    signed_sha256=signed, provenance_sha256=sha256(provenance.read_bytes()).hexdigest())
+    if fault == "apk":
+        apk.write_bytes(b"replacement")
+    elif fault == "provenance":
+        provenance.write_bytes(b"replacement")
+    elif fault == "checksum":
+        sums.write_text("invalid")
+    elif fault == "missing":
+        apk.unlink()
+    elif fault == "extra":
+        (tmp_path / "extra").write_text("extra")
+    elif fault == "symlink":
+        apk.unlink()
+        apk.symlink_to(provenance)
+    elif fault == "abandoned":
+        registry.abandon_release(api, operation, code, "operator-cancelled")
+    if fault is None:
+        assert registry.verify_recovered_signed(api, operation, code, tmp_path) == pinned
+    else:
+        with pytest.raises(registry.RegistryError):
+            registry.verify_recovered_signed(api, operation, code, tmp_path)
+
+
+def test_release_metadata_is_read_only_and_bound_to_receipt(claimed_release):
+    api, operation, code = claimed_release
+    before = dict(api.refs)
+    with pytest.raises(registry.RegistryError, match="receipt"):
+        registry.release_metadata(api, code)
+    assert api.refs == before
+    receipt = registry.reconcile_publication(api, operation, code)
+    before = dict(api.refs)
+    row = registry.release_metadata(api, code)
+    assert registry.validate_release_metadata(row) == row
+    assert row == registry.release_metadata(api, code)
+    assert row["schema_version"] == 1 and row["state"] == "PUBLISHED"
+    assert row["version_code"] == code
+    assert row["version_name"] == operation["version"]
+    assert row["release_id"] == receipt["release_id"]
+    assert row["asset_id"] == receipt["assets"][registry.apk_name(operation)]["id"]
+    assert row["signed_apk_sha256"] == receipt["assets"][registry.apk_name(operation)]["sha256"]
+    assert row["source_sha"] == operation["source_sha"]
+    assert row["build_fingerprint"] == BUILD
+    assert (row["run_id"], row["run_attempt"], row["job_id"], row["artifact_id"]) == (41, 2, 51, 61)
+    assert api.refs == before
+
+
+@pytest.mark.parametrize("key,value", [
+    ("schema_version", 2), ("schema_version", True), ("state", "SIGNED"),
+    ("version_code", 0), ("version_code", True), ("version_code", 1000000000),
+    ("asset_id", False), ("asset_size", 209715200), ("release_id", "81"),
+    ("artifact_id", 0), ("run_attempt", 0), ("run_id", -1), ("job_id", None),
+    ("channel", "Unknown"), ("channel", "Latest"), ("release_tag", "worker-v0.1.4-test.0"),
+    ("asset_name", "../evil.apk"), ("package_id", "other"), ("abi", "x86"),
+    ("certificate_sha256", "0" * 64), ("repository", "other/repo"),
+    ("build_fingerprint", "bad"), ("provenance_sha256", "bad"),
+    ("signed_apk_sha256", "A" * 64), ("source_sha", "bad")
+])
+def test_release_metadata_rejects_bad_fields(claimed_release, key, value):
+    api, operation, code = claimed_release
+    registry.reconcile_publication(api, operation, code)
+    row = registry.release_metadata(api, code)
+    row[key] = value
+    with pytest.raises(registry.RegistryError):
+        registry.validate_release_metadata(row)
+
+
+@pytest.mark.parametrize("fault", ["missing", "extra", "duplicate-id", "changed-asset", "deleted-release", "changed-tag", "missing-origin"])
+def test_release_metadata_fails_closed(claimed_release, fault):
+    api, operation, code = claimed_release
+    registry.reconcile_publication(api, operation, code)
+    row = registry.release_metadata(api, code)
+    if fault == "missing":
+        del row["asset_id"]
+    elif fault == "extra":
+        row["unexpected"] = True
+    elif fault == "duplicate-id":
+        row["provenance_asset_id"] = row["asset_id"]
+    elif fault == "changed-asset":
+        api.published_assets[81][0]["id"] += 500
+    elif fault == "deleted-release":
+        api.releases.clear()
+    elif fault == "changed-tag":
+        api.published_refs[operation["release_tag"]]["object"]["sha"] = "c" * 40
+    elif fault == "missing-origin":
+        ref = api.refs[registry.PREFIX + f"signed-{code}"]
+        tag = api.tags[ref["object"]["sha"]]
+        record = json.loads(tag["message"])
+        del record["sign_origin"]
+        tag["message"] = json.dumps(record)
+    before = dict(api.refs)
+    with pytest.raises(registry.RegistryError):
+        if fault in ("missing", "extra", "duplicate-id"):
+            registry.validate_release_metadata(row)
+        else:
+            registry.release_metadata(api, code)
+    assert api.refs == before
+
+
+def test_recovery_download_is_pinned_to_signed_origin():
+    from pathlib import Path
+    workflow = (Path(__file__).resolve().parents[1] /
+                ".github/workflows/worker-android-trusted-release.yml").read_text()
+    recovery = workflow.split("\n  recover_signed:\n")[1]
+    assert ".evidence.sign_origin" in recovery
+    assert ".run_id == $run" in recovery
+    assert "actions/jobs/$job_id" in recovery
+    assert "actions/artifacts/$artifact_id" in recovery
+    assert "artifact-ids: ${{ steps.recovery_origin.outputs.artifact_id }}" in recovery
+    assert "name: worker-release-original-key-verified" not in recovery
+    publish = workflow.split("\n  publish:\n")[1].split("\n  reconcile:\n")[0]
+    assert "artifact-ids: ${{ needs.sign.outputs.artifact_id }}" in publish
+    assert '--sign-origin "$sign_origin"' in publish
+
+
+def test_release_metadata_latest_shape(claimed_release):
+    api, operation, code = claimed_release
+    registry.reconcile_publication(api, operation, code)
+    row = registry.release_metadata(api, code)
+    row.update(channel="Latest", release_tag="worker-v0.1.4",
+               asset_name="ai-chess-arena-worker-v0.1.4-arm64.apk",
+               source_sha=row["workflow_sha"])
+    row["release_operation_id"] = registry.release_operation_id(request(source=WORKFLOW, channel="Latest"), code)
+    assert registry.validate_release_metadata(row) == row
+
+
+def test_metadata_rejects_reserved_and_abandoned():
+    api = initialized()
+    operation = request()
+    code = registry.process_release(api, operation, reserve=True)
+    for abandoned in (False, True):
+        if abandoned:
+            registry.abandon_release(api, operation, code, "operator-cancelled")
+        before = dict(api.refs)
+        with pytest.raises(registry.RegistryError, match="receipt"):
+            registry.release_metadata(api, code)
+        assert before == api.refs
+
+
+@pytest.mark.parametrize("field,value", [
+    ("release_operation_id", "f" * 64), ("source_pr", 512), ("sequence", 7),
+    ("version_code", 1005), ("source_sha", "c" * 40), ("workflow_sha", "c" * 40),
+    ("checksum_sha256", "invalid"), ("checksum_size", False), ("provenance_size", 0)
+])
+def test_metadata_identity_and_companion_evidence(claimed_release, field, value):
+    api, operation, code = claimed_release
+    receipt = registry.reconcile_publication(api, operation, code)
+    row = registry.release_metadata(api, code)
+    assert row["checksum_sha256"] == receipt["assets"]["SHA256SUMS"]["sha256"]
+    assert row["checksum_size"] == receipt["assets"]["SHA256SUMS"]["size"]
+    assert row["provenance_size"] == receipt["assets"]["PROVENANCE.txt"]["size"]
+    row[field] = value
+    with pytest.raises(registry.RegistryError):
+        registry.validate_release_metadata(row)
+
+
+def test_metadata_rejects_unaccounted_release_and_duplicate_record(claimed_release):
+    api, operation, code = claimed_release
+    registry.reconcile_publication(api, operation, code)
+    api.releases.append({"tag_name": "worker-v9.9.9"})
+    with pytest.raises(registry.RegistryError, match="unaccounted"):
+        registry.release_metadata(api, code)
+    api.releases.pop()
+    ref = api.refs[registry.PREFIX + f"signed-{code}"]
+    tag = api.tags[ref["object"]["sha"]]
+    tag["message"] = tag["message"].replace('"schema": 2', '"schema": 2, "schema": 2')
+    with pytest.raises(registry.RegistryError, match="duplicate JSON key"):
+        registry.release_metadata(api, code)

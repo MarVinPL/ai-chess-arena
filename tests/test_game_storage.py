@@ -1,3 +1,4 @@
+from admission_fixture import pin_fixture_models
 import hashlib
 import tempfile
 import unittest
@@ -31,6 +32,7 @@ class PerGameStorageTests(unittest.TestCase):
                     (index, digest, filename, digest, len(payload), f'https://example.test/{filename}',
                      'Apache-2.0', 'catalogued', 0, 1, 'now'))
             self.players.append({'name': name, 'version_id': index})
+        pin_fixture_models()
         self.old_download = model_store.download_version
 
     def tearDown(self):
@@ -73,6 +75,7 @@ class PerGameStorageTests(unittest.TestCase):
         self.assertEqual([r['filename'] for r in rows], ['alpha.gguf', 'beta.gguf', 'unused.gguf'])
         self.assertTrue(all(r['status'] == 'catalogued' and r['managed_copy'] == 0 for r in rows))
         # Removing the local cache never removes tournament eligibility.
+        pin_fixture_models()
         tournament = league.create_round_robin('After cache cleanup')
         with league.connect() as c:
             entries = c.execute('SELECT COUNT(*) FROM tournament_entries WHERE tournament_id=?', (tournament['id'],)).fetchone()[0]
@@ -97,6 +100,7 @@ class PerGameStorageTests(unittest.TestCase):
                 'revision':'a'*40,'source_path':'alpha-pair.gguf','download_url':'https://huggingface.co/example/alpha/resolve/'+'a'*40+'/alpha-pair.gguf',
                 'draft_model':{'filename':'alpha-draft.gguf','sha256':draft_sha,'size_bytes':len(draft_payload),
                     'download_url':'https://huggingface.co/example/alpha/resolve/'+'a'*40+'/alpha-draft.gguf','source_path':'alpha-draft.gguf'}})
+        pin_fixture_models()
         player={'name':'Alpha + MTP','version_id':paired['versions'][0]['id']}
         def fake_target(version_id,url,filename,sha,size,approved):
             self.assertEqual((sha,size),(target_sha,len(target_payload)))

@@ -3,6 +3,7 @@
 An idle claim in SQLite is necessary but insufficient for actual dispatch:
 the caller must additionally verify current worker liveness out-of-band.
 """
+from contextlib import closing
 from remote_worker_job_binding import BoundWorkerResults
 from remote_worker_tokens import WorkerTokenStore
 
@@ -16,7 +17,7 @@ def assert_worker_eligible(db_path, worker_id, *, liveness_verified=False):
         raise WorkerNotReady('Fresh worker liveness verification required')
     WorkerTokenStore._worker(worker_id)
     jobs = BoundWorkerResults(db_path)
-    with jobs._db() as db:
+    with closing(jobs._db()) as db, db:
         db.execute('BEGIN IMMEDIATE')
         if jobs._journal_init_fenced(db, worker_id):
             raise WorkerNotReady('Worker journal initialization fenced')

@@ -4,6 +4,7 @@ No second board, move history or checkpoint is stored here. A global /api/live
 event must never be shown as belonging to a particular Android Worker unless
 the coordinator's current assignment AND the live event explicitly agree.
 """
+from contextlib import closing
 import re
 import sqlite3
 import time
@@ -22,7 +23,7 @@ def worker_board_snapshot(db_path, worker_id, live, *, now=None):
     if not isinstance(worker_id, str) or not _WORKER_ID.fullmatch(worker_id):
         raise ValueError("Invalid worker identity")
     now = time.time() if now is None else now
-    with sqlite3.connect(str(db_path), timeout=10) as db:
+    with closing(sqlite3.connect(str(db_path), timeout=10)) as db, db:
         assignment = db.execute(
             "SELECT job_id,state,deadline FROM worker_job_safety WHERE worker_id=?",
             (worker_id,),

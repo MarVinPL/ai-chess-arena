@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub(crate) struct ResourceSnapshot {
     schema_version: u32,
     sample_id: String,

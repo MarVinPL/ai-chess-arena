@@ -4,6 +4,7 @@ The bridge stages validated inference results, then commits the runner's exact
 move record and checkpoint in one transaction. Caller must ensure that only
 this bridge writes the active checkpoint while a remote job is in flight.
 """
+from contextlib import closing
 import secrets
 import chess
 from elimination_chess import EliminationBoard
@@ -32,7 +33,7 @@ class RemoteRunnerBridge:
         if (checkpoint is None or checkpoint.get('fen') != board.fen()
                 or checkpoint.get('variant', 'standard') != ('elimination' if isinstance(board, EliminationBoard) else 'standard')):
             raise ValueError('Runner and durable checkpoint disagree')
-        with self.journal._db() as db:
+        with closing(self.journal._db()) as db, db:
             digest = db.execute('SELECT sha256 FROM tournament_checkpoints WHERE tournament_id=?', (self.tournament_id,)).fetchone()[0]
         job_id = 'job_' + secrets.token_hex(12)
         self.journal.assign_bound(self.worker_id, job_id, tournament_id=self.tournament_id,

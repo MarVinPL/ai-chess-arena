@@ -7,12 +7,17 @@
 //! check, NOT cryptographic verification of actual GGUF bytes. Production
 //! acceptance still needs an app-owned verified model/runtime.
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(target_os = "android")]
 use std::time::Duration;
 
-use serde_json::{json, Value};
+use serde_json::Value;
+#[cfg(target_os = "android")]
+use serde_json::json;
 
+#[cfg(target_os = "android")]
 const LOCAL_SERVER: &str = "http://127.0.0.1:8088";
 static GENERATION_ACTIVE: AtomicBool = AtomicBool::new(false);
+static NATIVE_CLEANUP_UNCERTAIN: AtomicBool = AtomicBool::new(false);
 static LOCAL_OPERATION_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 pub(crate) struct LocalOperationPermit;
@@ -27,11 +32,24 @@ pub(crate) fn acquire_local_operation() -> Result<LocalOperationPermit, String> 
     LOCAL_OPERATION_ACTIVE
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
         .map_err(|_| "Inna lokalna operacja Workera jest w toku".to_owned())?;
-    Ok(LocalOperationPermit)
+    let permit = LocalOperationPermit;
+    if NATIVE_CLEANUP_UNCERTAIN.load(Ordering::Acquire) {
+        return Err("Niepotwierdzony cleanup silnika natywnego".into());
+    }
+    Ok(permit)
 }
 
 pub(crate) struct LocalGenerationPermit {
     _operation: LocalOperationPermit,
+}
+
+impl LocalGenerationPermit {
+    // When the controlled dispatcher selects v1-v3, preserve the legacy
+    // generation diagnostic without releasing the common operation permit.
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn mark_legacy_generation(&mut self) {
+        GENERATION_ACTIVE.store(true, Ordering::SeqCst);
+    }
 }
 
 impl Drop for LocalGenerationPermit {
@@ -44,6 +62,16 @@ pub(crate) fn acquire_generation() -> Result<LocalGenerationPermit, String> {
     let operation = acquire_local_operation()?;
     GENERATION_ACTIVE.store(true, Ordering::SeqCst);
     Ok(LocalGenerationPermit { _operation: operation })
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn fence_uncertain_native_cleanup() {
+    NATIVE_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+}
+
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn acquire_native_generation() -> Result<LocalGenerationPermit, String> {
+    Ok(LocalGenerationPermit { _operation: acquire_local_operation()? })
 }
 
 pub(crate) fn generation_active() -> bool {
@@ -69,11 +97,13 @@ fn model_alias_matches(models: &Value, expected: &str) -> bool {
 
 /// Advertise local readiness only if one llama.cpp model has a strict SHA
 /// alias. The alias is not a cryptographic hash attestation of GGUF bytes.
+#[cfg(target_os = "android")]
 pub(crate) async fn probe_local_model_alias() -> Result<String, String> {
     inspect_model_alias().await.map_err(|(message, _)| message.to_owned())
 }
 
 // The diagnostic and readiness probe share a bounded, loopback-only reader.
+#[cfg(target_os = "android")]
 async fn inspect_model_alias() -> Result<String, (&'static str, &'static str)> {
     let client = reqwest::Client::builder()
         .no_proxy()
@@ -151,6 +181,7 @@ pub(crate) fn parse_exact_uci_answer(content: &str) -> Result<String, String> {
     Ok(answer.to_owned())
 }
 
+#[cfg(target_os = "android")]
 pub(crate) async fn infer_local_uci(job: &Value) -> Result<String, String> {
     let validated: crate::PendingWorkerJob = serde_json::from_value(job.clone())
         .map_err(|_| "Nieprawidłowa struktura zadania")?;
@@ -274,6 +305,32 @@ mod tests {
         drop(operation);
         assert!(acquire_diagnostic().is_some());
         assert!(!generation_active());
+        let native = super::acquire_native_generation().unwrap();
+        let (release, wait) = std::sync::mpsc::channel();
+        let (ready, entered) = std::sync::mpsc::channel();
+        let owner = std::thread::spawn(move || {
+            let _native = native;
+            ready.send(()).unwrap();
+            wait.recv().unwrap();
+        });
+        entered.recv().unwrap();
+        assert!(acquire_generation().is_err());
+        assert!(acquire_local_operation().is_err());
+        assert!(super::acquire_native_generation().is_err());
+        assert!(acquire_diagnostic().is_none());
+        release.send(()).unwrap();
+        owner.join().unwrap();
+        assert!(acquire_local_operation().is_ok());
+
+        let mut routed = super::acquire_native_generation().unwrap();
+        assert!(!generation_active());
+        routed.mark_legacy_generation();
+        assert!(generation_active());
+        assert!(acquire_local_operation().is_err());
+        assert!(acquire_diagnostic().is_none());
+        drop(routed);
+        assert!(!generation_active());
+        assert!(acquire_local_operation().is_ok());
     }
 
     #[test]
