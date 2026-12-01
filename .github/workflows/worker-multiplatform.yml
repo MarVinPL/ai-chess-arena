@@ -15,6 +15,9 @@ on:
       - 'remote_worker_gui/src-tauri/src/**'
       - 'remote_worker_gui/src-tauri/capabilities/**'
       - 'remote_worker_gui/src-tauri/icons/icon.png'
+      - 'remote_worker_gui/src-tauri/icons/icon.ico'
+      - 'remote_worker_gui/src-tauri/gen/windows/**'
+      - 'remote_worker_gui/src-tauri/windows/**'
       - 'remote_worker_gui/src-tauri/icons/android-pawn.svg'
       - 'remote_worker_gui/src-tauri/tauri.conf.json'
       - 'remote_worker_gui/src-tauri/gen/android/**'
@@ -32,6 +35,9 @@ on:
       - 'remote_worker_gui/src-tauri/src/**'
       - 'remote_worker_gui/src-tauri/capabilities/**'
       - 'remote_worker_gui/src-tauri/icons/icon.png'
+      - 'remote_worker_gui/src-tauri/icons/icon.ico'
+      - 'remote_worker_gui/src-tauri/gen/windows/**'
+      - 'remote_worker_gui/src-tauri/windows/**'
       - 'remote_worker_gui/src-tauri/icons/android-pawn.svg'
       - 'remote_worker_gui/src-tauri/tauri.conf.json'
       - 'remote_worker_gui/src-tauri/gen/android/**'
@@ -188,9 +194,8 @@ jobs:
 
   windows:
     needs: detect
-    # Temporarily paused by Issue #225. Keep the complete job for later review.
-    # To resume: remove 'false &&' in a dedicated PR.
-    if: ${{ false && needs.detect.outputs.windows == 'true' }}
+    # Issue #381: only real Windows/shared source changes; Linux stays paused.
+    if: needs.detect.outputs.worker_source == 'true' && needs.detect.outputs.windows == 'true'
     runs-on: windows-2022
     timeout-minutes: 70
     defaults:
