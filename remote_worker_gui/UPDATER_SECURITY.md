@@ -943,3 +943,13 @@ połączenie serwerowego tournament runnera z zaufanym przydziałem
 zatrzymaniu lokalnych obliczeń oraz ręczne `Wznów`. Na tym etapie
 API nie jest automatycznie włączone w istniejącym turnieju;
 `select_game_runner('local', ...)` pozostaje bez zmian.
+
+## STOP/ACK v4 i checkpoint (#291)
+
+Zaufany koordynator przekazuje do ACK SHA-256 kanonicznego checkpointu,
+który przeszedł weryfikację aplikacyjną. ACK wiąże go z tożsamością żądania
+STOP i dzierżawą wykonania. Ponowienie ACK dla innego digestu jest odrzucane.
+Finalizacja porównuje rzeczywiste kanoniczne bajty checkpointu z ACK w
+transakcji zapisującej checkpoint i rezerwację. Starszy ACK v4 bez digestu
+wymaga uzgodnienia. HTTP STOP receipt pozostaje wyłącznie dowodem odbioru
+raportu. Mechanizm nie zmienia protokołów v1–v3.

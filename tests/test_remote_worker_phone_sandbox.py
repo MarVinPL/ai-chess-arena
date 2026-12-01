@@ -541,7 +541,9 @@ def test_opt_in_fenced_job_rejects_stale_lease_and_protocol_downgrade(sandbox):
 
 def test_fenced_job_still_rejects_correct_capability_after_stop(sandbox):
     """A matching v4 lease capability never overrides the durable STOP gate."""
+    import json
     import secrets
+    from remote_worker_checkpoint_verifier import verify_chess_checkpoint
     from remote_worker_update_pause import WorkerUpdatePause
 
     path, token, post = sandbox
@@ -576,10 +578,16 @@ def test_fenced_job_still_rejects_correct_capability_after_stop(sandbox):
     assert instruction["request_id"] == request_id
     lease_digest = instruction["lease_token_sha256"]
 
+    checkpoint = {"schema_version": 1, "job_id": job_id,
+                  "resume_mode": "restart", "payload": {}}
+    digest = hashlib.sha256(json.dumps(
+        checkpoint, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False,
+    ).encode("utf-8")).hexdigest()
     pause = WorkerUpdatePause(path)
     with pytest.raises(ValueError, match="native STOP report"):
         pause.acknowledge(WORKER, job_id, request_id, worker_stopped=True,
-                          checkpoint_verified=True, lease_token_sha256=lease_digest)
+                          checkpoint_verified=True, lease_token_sha256=lease_digest,
+                          checkpoint_sha256=digest)
     assert pause.pending(WORKER)["phase"] == "requested"
     report = {**who, "job_id": job_id, "request_id": request_id, "lease_token": job["lease_token"]}
     for wrong in ({"request_id": "wrong"}, {"lease_token": lease_digest}):
@@ -608,7 +616,8 @@ def test_fenced_job_still_rejects_correct_capability_after_stop(sandbox):
                        (wrong, WORKER))
         with pytest.raises(ValueError, match="native STOP report"):
             pause.acknowledge(WORKER, job_id, request_id, worker_stopped=True,
-                              checkpoint_verified=True, lease_token_sha256=lease_digest)
+                              checkpoint_verified=True, lease_token_sha256=lease_digest,
+                          checkpoint_sha256=digest)
         assert pause.pending(WORKER)["phase"] == "requested"
         with sqlite3.connect(path) as db:
             db.execute(f"UPDATE worker_native_stop_reports SET {column}=? WHERE worker_id=?",
@@ -616,18 +625,24 @@ def test_fenced_job_still_rejects_correct_capability_after_stop(sandbox):
     for evidence in (None, "0" * 64, job["lease_token"]):
         with pytest.raises(ValueError, match="stale or missing lease"):
             pause.acknowledge(WORKER, job_id, request_id, worker_stopped=True,
-                              checkpoint_verified=True, lease_token_sha256=evidence)
+                              checkpoint_verified=True, lease_token_sha256=evidence,
+                              checkpoint_sha256=digest)
     with pytest.raises(ValueError, match="has not stopped"):
         pause.acknowledge(WORKER, job_id, request_id, worker_stopped=False,
-                          checkpoint_verified=True, lease_token_sha256=lease_digest)
+                          checkpoint_verified=True, lease_token_sha256=lease_digest,
+                          checkpoint_sha256=digest)
     assert post("update-pause-ack", {
         **who, "job_id": job_id, "request_id": request_id,
         "lease_token_sha256": lease_digest,
     })[0] == 404
     assert pause.pending(WORKER)["phase"] == "requested"
+    with pytest.raises(ValueError, match="canonical checkpoint digest"):
+        pause.acknowledge(WORKER, job_id, request_id, worker_stopped=True,
+                          checkpoint_verified=True, lease_token_sha256=lease_digest)
 
     pause.acknowledge(WORKER, job_id, request_id, worker_stopped=True,
-                      checkpoint_verified=True, lease_token_sha256=lease_digest)
+                      checkpoint_verified=True, lease_token_sha256=lease_digest,
+                          checkpoint_sha256=digest)
     with sqlite3.connect(path) as db:
         before_retry = db.execute(
             "SELECT phase, acknowledged_at FROM worker_update_pause_requests WHERE worker_id=?",
@@ -636,7 +651,8 @@ def test_fenced_job_still_rejects_correct_capability_after_stop(sandbox):
         assert before_retry[0] == "acknowledged"
         retry = WorkerUpdatePause(path, clock=lambda: before_retry[1] + 1)
         retry.acknowledge(WORKER, job_id, request_id, worker_stopped=True,
-                          checkpoint_verified=True, lease_token_sha256=lease_digest)
+                          checkpoint_verified=True, lease_token_sha256=lease_digest,
+                          checkpoint_sha256=digest)
         assert db.execute(
             "SELECT phase, acknowledged_at FROM worker_update_pause_requests WHERE worker_id=?",
             (WORKER,),
@@ -646,9 +662,8 @@ def test_fenced_job_still_rejects_correct_capability_after_stop(sandbox):
 
     params = dict(
         hold_token="a" * 64,
-        checkpoint={"schema_version": 1, "job_id": job_id,
-                    "resume_mode": "resume", "payload": {"fen": chess.STARTING_FEN}},
-        worker_stopped_verified=True, checkpoint_verifier=lambda _: True,
+        checkpoint=checkpoint,
+        worker_stopped_verified=True, checkpoint_verifier=verify_chess_checkpoint,
     )
 
     def assert_blocked(pattern):
@@ -660,6 +675,18 @@ def test_fenced_job_still_rejects_correct_capability_after_stop(sandbox):
             assert db.execute("SELECT state,job_id FROM worker_job_safety WHERE worker_id=?",
                               (WORKER,)).fetchone() == ("running", job_id)
             assert db.execute("SELECT count(*) FROM worker_update_holds").fetchone()[0] == 0
+
+    with pytest.raises(ValueError, match="checkpoint digest differs"):
+        pause.acknowledge(WORKER, job_id, request_id, worker_stopped=True,
+                          checkpoint_verified=True, lease_token_sha256=lease_digest,
+                          checkpoint_sha256="b" * 64)
+    changed_checkpoint = dict(checkpoint, resume_mode="resume",
+                              payload={"initial_fen": chess.STARTING_FEN,
+                                       "moves_uci": [], "current_fen": chess.STARTING_FEN})
+    assert verify_chess_checkpoint(changed_checkpoint)
+    params["checkpoint"] = changed_checkpoint
+    assert_blocked("does not match the v4 STOP acknowledgment")
+    params["checkpoint"] = checkpoint
 
     with sqlite3.connect(path) as db:
         db.execute("DELETE FROM worker_native_stop_reports WHERE worker_id=?", (WORKER,))
@@ -675,7 +702,6 @@ def test_fenced_job_still_rejects_correct_capability_after_stop(sandbox):
         old_json = db.execute("SELECT job_json FROM worker_inference_assignments WHERE worker_id=?",
                               (WORKER,)).fetchone()[0]
         changed = dict(job, lease_token="f" * 64 if job["lease_token"] != "f" * 64 else "e" * 64)
-        import json
         db.execute("UPDATE worker_inference_assignments SET job_json=? WHERE worker_id=?",
                    (json.dumps(changed), WORKER))
     assert_blocked("stale or missing lease")
@@ -844,7 +870,8 @@ def test_native_stop_recovery_read_only(sandbox):
         assert post(endpoint, dict(report, worker_id=other, token=other_token))[0] == 409
         assert post(endpoint, dict(report, token="invalid"))[0] == 401
     pause.acknowledge(WORKER, job_id, report["request_id"], worker_stopped=True,
-                      checkpoint_verified=True, lease_token_sha256=receipt["lease_sha256"])
+                      checkpoint_verified=True, lease_token_sha256=receipt["lease_sha256"],
+                      checkpoint_sha256="a" * 64)
     acknowledged = snapshot()
     assert post("native-stop-report", report) == (200, receipt)
     assert post(route, report) == (200, receipt)

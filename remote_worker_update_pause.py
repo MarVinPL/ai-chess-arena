@@ -30,10 +30,13 @@ class WorkerUpdatePause:
                 created_at REAL NOT NULL,
                 acknowledged_at REAL
             )""")
-            if "stop_lease_sha256" not in {
+            pause_columns = {
                 row[1] for row in db.execute("PRAGMA table_info(worker_update_pause_requests)")
-            }:
+            }
+            if "stop_lease_sha256" not in pause_columns:
                 db.execute("ALTER TABLE worker_update_pause_requests ADD COLUMN stop_lease_sha256 TEXT")
+            if "ack_checkpoint_sha256" not in pause_columns:
+                db.execute("ALTER TABLE worker_update_pause_requests ADD COLUMN ack_checkpoint_sha256 TEXT")
             db.execute("""CREATE TABLE IF NOT EXISTS worker_native_stop_reports (
                 worker_id TEXT PRIMARY KEY, job_id TEXT NOT NULL,
                 request_id TEXT NOT NULL, lease_sha256 TEXT NOT NULL, received_at REAL NOT NULL
@@ -281,14 +284,15 @@ class WorkerUpdatePause:
         return self._receipt(identity)
 
     def acknowledge(self, worker_id, job_id, request_id, *,
-                    worker_stopped, checkpoint_verified, lease_token_sha256=None):
+                    worker_stopped, checkpoint_verified, lease_token_sha256=None,
+                    checkpoint_sha256=None):
         """Only coordinator-validated worker ACK+checkpoint can mark pause.
 
         This is a bookkeeping marker, NOT a scheduler idle transition:
         the running job remains running until the real worker's execution
         lease and saved checkpoint are integrated with atomic assignment.
         For v4, the trusted caller must match the stopped execution lease.
-        A retry for that same live lease leaves the original ACK intact.
+        A v4 retry must also match the canonical checkpoint digest.
         """
         self.jobs._id(worker_id)
         self.jobs._id(job_id)
@@ -302,7 +306,7 @@ class WorkerUpdatePause:
             db.execute("BEGIN IMMEDIATE")
             self.jobs._reject_update_hold(db, worker_id)
             row = db.execute(
-                """SELECT job_id,request_id,phase,stop_lease_sha256
+                """SELECT job_id,request_id,phase,stop_lease_sha256,ack_checkpoint_sha256
                 FROM worker_update_pause_requests WHERE worker_id=?""",
                 (worker_id,),
             ).fetchone()
@@ -328,17 +332,24 @@ class WorkerUpdatePause:
                 ).fetchone()
                 if report != (job_id, request_id, lease_digest):
                     raise ValueError("Missing or mismatched native STOP report")
+                if (not isinstance(checkpoint_sha256, str) or len(checkpoint_sha256) != 64
+                        or not all(ch in "0123456789abcdef" for ch in checkpoint_sha256)):
+                    raise ValueError("A canonical checkpoint digest is required for v4 STOP acknowledgment")
                 if row[2] == "acknowledged":
+                    if row[4] != checkpoint_sha256:
+                        raise ValueError("STOP acknowledgment checkpoint digest differs")
                     return
             elif lease_token_sha256 is not None:
                 raise ValueError("STOP acknowledgment lease does not match the job protocol")
+            elif checkpoint_sha256 is not None:
+                raise ValueError("STOP acknowledgment checkpoint digest requires v4")
             if row[2] != "requested":
                 raise ValueError("Stale pause acknowledgment")
             db.execute(
                 """UPDATE worker_update_pause_requests
-                SET phase='acknowledged',acknowledged_at=?
+                SET phase='acknowledged',acknowledged_at=?,ack_checkpoint_sha256=?
                 WHERE worker_id=?""",
-                (self.clock(), worker_id),
+                (self.clock(), checkpoint_sha256, worker_id),
             )
 
     def finalize_verified_pause(self, worker_id, job_id, request_id, *,
@@ -391,7 +402,7 @@ class WorkerUpdatePause:
             ).fetchone():
                 raise ValueError("Existing resume checkpoint must be reconciled")
             pause = db.execute(
-                "SELECT job_id,request_id,phase,stop_lease_sha256 FROM worker_update_pause_requests "
+                "SELECT job_id,request_id,phase,stop_lease_sha256,ack_checkpoint_sha256 FROM worker_update_pause_requests "
                 "WHERE worker_id=?", (worker_id,)
             ).fetchone()
             job = db.execute(
@@ -413,6 +424,8 @@ class WorkerUpdatePause:
                 ).fetchone()
                 if report != (job_id, request_id, lease_digest):
                     raise ValueError("Missing or mismatched native STOP report")
+                if pause[4] != sha256:
+                    raise ValueError("Final checkpoint does not match the v4 STOP acknowledgment")
             db.execute(
                 """INSERT INTO worker_update_resume
                 (worker_id,job_id,request_id,checkpoint_json,checkpoint_sha256,created_at)
