@@ -161,10 +161,14 @@ Dispatch `recover-signed` for the original reservation with its original
 `reservation_workflow_sha` and `recovery_run_id`. The current workflow checks
 the prepared tag and the original signed bytes. It writes the publication
 claim on the authenticated workflow commit while binding the original source
-and exact tag. It then uses the existing tag to publish the APK. The receipt
-records the workflow that verified the final assets. A claim present after an
-ambiguous result requires `reconcile`. This procedure uses the original
-signature and the repo-scoped credentials defined above.
+and exact tag. It then uses the existing tag to upload the files to a draft.
+Run `verify-recovered-draft` with the original reservation environment to
+confirm the draft, its asset IDs, sizes and digests before publishing with an
+operator credential authorized for the exact tag. Dispatch `reconcile` after
+publishing. The receipt records the workflow that verified the final assets.
+A claim present after an ambiguous result stops a new publish attempt. This
+procedure uses the original signature and the repo-scoped credentials
+defined above.
 
 ## Evidence and remaining work
 

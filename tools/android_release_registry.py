@@ -720,7 +720,8 @@ def claim_publication(api, request, code, signed_sha256, directory, *, recovery_
                 "prepared release tag changed after claim")
 
 
-def reconcile_publication(api, request, code, *, read_only=False, recovery_workflow_sha=None):
+def reconcile_publication(api, request, code, *, read_only=False, recovery_workflow_sha=None,
+                          verify_draft=False):
     _, records, claims, receipts = read_registry(api)
     require(records.get(code) == request, "release inputs do not match reservation")
     require(code in claims and claims[code][0]["schema"] == 2,
@@ -731,10 +732,17 @@ def reconcile_publication(api, request, code, *, read_only=False, recovery_workf
     recovery = claim.get("recovery")
     if recovery:
         require(tag_sha == recovery["tag_sha"], "prepared release tag changed after claim")
-    release = api(f"releases/tags/{tag}")
+    if verify_draft:
+        require(recovery and code not in receipts, "a pending recovery claim is required")
+        matches = [release for release in api("releases?per_page=100", pages=True)
+                   if release["tag_name"] == tag]
+        require(len(matches) == 1, "expected exactly one recovery draft")
+        release = matches[0]
+    else:
+        release = api(f"releases/tags/{tag}")
     release_id = release["id"]
     require(positive_integer(release_id) and release["tag_name"] == tag
-            and release["draft"] is False
+            and release["draft"] is verify_draft
             and release["prerelease"] is (request["channel"] == "Pre-release"),
             "published release identity differs")
     assets = {}
@@ -749,6 +757,9 @@ def reconcile_publication(api, request, code, *, read_only=False, recovery_workf
         assets[name] = {**pinned, "id": asset["id"]}
     receipt = {"schema": 2, "version_code": code, "release_tag": tag,
                "release_id": release_id, "assets": assets}
+    if verify_draft:
+        require(assets.keys() == claim["assets"].keys(), "draft release assets do not match the claim")
+        return receipt
     if recovery:
         receipt["recovery_workflow_sha"] = (receipts[code][0]["recovery_workflow_sha"] if code in receipts
                                             else recovery_workflow_sha)
@@ -946,7 +957,7 @@ def authorize_signing(api, request, code, unsigned_sha256, build_fingerprint, ru
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("operation", choices=[
-        "initialize", "reserve", "verify", "verify-rulesets", "configure", "claim-publication", "reconcile-publication", "attest", "verify-attestation", "record-signed", "abandon", "clear-abandoned-code", "recovery-status", "verify-recovered-signed", "claim-recovered-publication", "metadata",
+        "initialize", "reserve", "verify", "verify-rulesets", "configure", "claim-publication", "reconcile-publication", "attest", "verify-attestation", "record-signed", "abandon", "clear-abandoned-code", "recovery-status", "verify-recovered-signed", "verify-recovered-draft", "claim-recovered-publication", "metadata",
     ])
     writers = cli.add_mutually_exclusive_group()
     writers.add_argument("--app-writes", action="store_true",
@@ -1018,7 +1029,7 @@ def main():
             require(os.environ["GITHUB_REPOSITORY"] == REPOSITORY, "unexpected metadata repository")
             print(json.dumps(release_metadata(api, args.code), sort_keys=True))
             return
-        workflow_key = ("RESERVATION_WORKFLOW_SHA" if args.operation in ("reconcile-publication", "abandon", "clear-abandoned-code", "recovery-status", "verify-recovered-signed", "claim-recovered-publication")
+        workflow_key = ("RESERVATION_WORKFLOW_SHA" if args.operation in ("reconcile-publication", "abandon", "clear-abandoned-code", "recovery-status", "verify-recovered-signed", "verify-recovered-draft", "claim-recovered-publication")
                         else "GITHUB_SHA")
         request = release_identity(*(os.environ[key] for key in (
             "PR_NUMBER", "SOURCE_SHA", workflow_key, "APP_VERSION", "RELEASE_CHANNEL", "TEST_NUMBER",
@@ -1029,6 +1040,10 @@ def main():
             anchor = os.environ.get("GITHUB_SHA") if args.remote_writes else None
             print(json.dumps(reconcile_publication(api, request, expected, recovery_workflow_sha=anchor),
                              sort_keys=True))
+            return
+        if args.operation == "verify-recovered-draft":
+            require(not (args.app_writes or args.remote_writes), "draft verification is read-only")
+            print(json.dumps(reconcile_publication(api, request, expected, verify_draft=True), sort_keys=True))
             return
         if args.operation == "abandon":
             print(json.dumps(abandon_release(api, request, expected, args.reason), sort_keys=True))

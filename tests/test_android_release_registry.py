@@ -655,7 +655,8 @@ def test_recovery_workflow_has_no_signing_and_claims_before_publish():
     assert recovery.index("claim-recovered-publication") < recovery.index("gh release create")
     assert recovery.index("gh release create") < recovery.index("reconcile-publication")
     assert '[[ "$RESERVATION_WORKFLOW_SHA" != "$GITHUB_SHA" ]]' in recovery
-    assert "release_target=(--verify-tag)" in recovery
+    assert "release_target=(--verify-tag --draft)" in recovery
+    assert recovery.index("gh release create") < recovery.index("verify-recovered-draft")
     assert 'repo "$GITHUB_REPOSITORY" "${release_target[@]}"' in recovery
 
 
@@ -1034,7 +1035,17 @@ def test_prepared_recovery_preserves_original_source_with_new_workflow_anchor(pr
         registry.claim_publication(api, operation, code, signed, directory, recovery_workflow_sha=anchor)
     with pytest.raises(registry.RegistryError, match="release missing"):
         registry.reconcile_publication(api, operation, code, recovery_workflow_sha=anchor)
-    api.releases.append({"id": 81, "tag_name": tag, "draft": False, "prerelease": False})
+    api.releases.append({"id": 81, "tag_name": tag, "draft": True, "prerelease": False})
+    before = dict(api.refs)
+    last_asset = api.published_assets[81].pop()
+    with pytest.raises(registry.RegistryError, match="draft release assets"):
+        registry.reconcile_publication(api, operation, code, verify_draft=True)
+    api.published_assets[81].append(last_asset)
+    assert registry.reconcile_publication(api, operation, code, verify_draft=True)["release_id"] == 81
+    assert api.refs == before
+    with pytest.raises(registry.RegistryError, match="published release identity"):
+        registry.reconcile_publication(api, operation, code, recovery_workflow_sha=anchor)
+    api.releases[0]["draft"] = False
     receipt = registry.reconcile_publication(api, operation, code, recovery_workflow_sha=receipt_anchor)
     assert registry.read_registry(api)[3][code] == (receipt, receipt_anchor)
     assert registry.release_metadata(api, code)["source_sha"] == WORKFLOW
