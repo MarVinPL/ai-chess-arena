@@ -641,6 +641,7 @@ jobs:
         with:
           artifact-ids: ${{ needs.sign.outputs.artifact_id }}
           path: dist
+          merge-multiple: true
       - name: Verify protected Android versionCode reservation
         working-directory: .
         shell: bash
@@ -822,6 +823,7 @@ jobs:
         with:
           artifact-ids: ${{ steps.recovery_origin.outputs.artifact_id }}
           path: recovered
+          merge-multiple: true
           github-token: ${{ github.token }}
           run-id: ${{ inputs.recovery_run_id }}
       - name: Recover original signed artifact without signing or overwrite
