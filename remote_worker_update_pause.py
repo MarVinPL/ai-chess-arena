@@ -294,63 +294,107 @@ class WorkerUpdatePause:
         For v4, the trusted caller must match the stopped execution lease.
         A v4 retry must also match the canonical checkpoint digest.
         """
+        self._validate_ack_identity(worker_id, job_id, request_id)
+        if worker_stopped is not True or checkpoint_verified is not True:
+            raise ValueError("Worker has not stopped with verified checkpoint")
+        with closing(self.jobs._db()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            self._acknowledge_in_transaction(
+                db, worker_id, job_id, request_id, lease_token_sha256, checkpoint_sha256,
+            )
+
+    def acknowledge_native_stop_from_arena(
+        self, worker_id, job_id, request_id, *, lease_token_sha256,
+        worker_stopped_verified, tournament_id, pairing_id, predecessor_sha256,
+    ):
+        """Bridge a verified native STOP to Arena's persisted chess history.
+
+        Internal coordinator API. The caller establishes actual quiescence.
+        An HTTP receipt alone never invokes this path or establishes STOP.
+        """
+        from remote_worker_checkpoint_verifier import native_stop_checkpoint_from_arena
+
+        self._validate_ack_identity(worker_id, job_id, request_id)
+        if worker_stopped_verified is not True:
+            raise ValueError("Trusted STOP verification is required")
+        with closing(self.jobs._db()) as db, db:
+            db.execute("PRAGMA synchronous=FULL")
+            db.execute("BEGIN IMMEDIATE")
+            checkpoint = native_stop_checkpoint_from_arena(
+                db, worker_id, job_id, tournament_id=tournament_id,
+                pairing_id=pairing_id, predecessor_sha256=predecessor_sha256,
+            )
+            digest = hashlib.sha256(self._canonical_checkpoint(checkpoint).encode("utf-8")).hexdigest()
+            self._acknowledge_in_transaction(
+                db, worker_id, job_id, request_id, lease_token_sha256, digest,
+            )
+        return checkpoint
+
+    def _validate_ack_identity(self, worker_id, job_id, request_id):
         self.jobs._id(worker_id)
         self.jobs._id(job_id)
         if not isinstance(request_id, str) or len(request_id) != 32 or (
             not all(ch in "0123456789abcdef" for ch in request_id)
         ):
             raise ValueError("Invalid pause request")
-        if worker_stopped is not True or checkpoint_verified is not True:
-            raise ValueError("Worker has not stopped with verified checkpoint")
-        with closing(self.jobs._db()) as db, db:
-            db.execute("BEGIN IMMEDIATE")
-            self.jobs._reject_update_hold(db, worker_id)
-            row = db.execute(
-                """SELECT job_id,request_id,phase,stop_lease_sha256,ack_checkpoint_sha256
-                FROM worker_update_pause_requests WHERE worker_id=?""",
-                (worker_id,),
-            ).fetchone()
-            active = db.execute(
-                """SELECT job_id,state,deadline FROM worker_job_safety WHERE worker_id=?""",
-                (worker_id,),
-            ).fetchone()
-            if (not row or row[:2] != (job_id, request_id)
-                    or not active or active[:2] != (job_id, "running")
-                    or active[2] is None or active[2] <= self.clock()):
-                raise ValueError("Stale pause acknowledgment")
-            lease_digest = self._stop_lease_digest(db, worker_id, job_id)
-            if lease_digest != row[3]:
+
+    def _acknowledge_in_transaction(self, db, worker_id, job_id, request_id,
+                                    lease_token_sha256, checkpoint_sha256):
+        self.jobs._reject_update_hold(db, worker_id)
+        row = db.execute(
+            """SELECT job_id,request_id,phase,stop_lease_sha256,ack_checkpoint_sha256
+            FROM worker_update_pause_requests WHERE worker_id=?""",
+            (worker_id,),
+        ).fetchone()
+        active = db.execute(
+            """SELECT job_id,state,deadline FROM worker_job_safety WHERE worker_id=?""",
+            (worker_id,),
+        ).fetchone()
+        if (not row or row[:2] != (job_id, request_id)
+                or not active or active[:2] != (job_id, "running")
+                or active[2] is None or active[2] <= self.clock()):
+            raise ValueError("Stale pause acknowledgment")
+        lease_digest = self._stop_lease_digest(db, worker_id, job_id)
+        if lease_digest != row[3]:
+            raise ValueError("STOP acknowledgment has a stale or missing lease")
+        if lease_digest is not None:
+            if (not isinstance(lease_token_sha256, str)
+                    or len(lease_token_sha256) != 64 or not lease_token_sha256.isascii()
+                    or not secrets.compare_digest(lease_digest, lease_token_sha256)):
                 raise ValueError("STOP acknowledgment has a stale or missing lease")
-            if lease_digest is not None:
-                if (not isinstance(lease_token_sha256, str)
-                        or len(lease_token_sha256) != 64 or not lease_token_sha256.isascii()
-                        or not secrets.compare_digest(lease_digest, lease_token_sha256)):
-                    raise ValueError("STOP acknowledgment has a stale or missing lease")
-                report = db.execute(
-                    "SELECT job_id,request_id,lease_sha256 FROM worker_native_stop_reports "
-                    "WHERE worker_id=?", (worker_id,),
-                ).fetchone()
-                if report != (job_id, request_id, lease_digest):
-                    raise ValueError("Missing or mismatched native STOP report")
-                if (not isinstance(checkpoint_sha256, str) or len(checkpoint_sha256) != 64
-                        or not all(ch in "0123456789abcdef" for ch in checkpoint_sha256)):
-                    raise ValueError("A canonical checkpoint digest is required for v4 STOP acknowledgment")
-                if row[2] == "acknowledged":
-                    if row[4] != checkpoint_sha256:
-                        raise ValueError("STOP acknowledgment checkpoint digest differs")
-                    return
-            elif lease_token_sha256 is not None:
-                raise ValueError("STOP acknowledgment lease does not match the job protocol")
-            elif checkpoint_sha256 is not None:
-                raise ValueError("STOP acknowledgment checkpoint digest requires v4")
-            if row[2] != "requested":
-                raise ValueError("Stale pause acknowledgment")
-            db.execute(
-                """UPDATE worker_update_pause_requests
-                SET phase='acknowledged',acknowledged_at=?,ack_checkpoint_sha256=?
-                WHERE worker_id=?""",
-                (self.clock(), checkpoint_sha256, worker_id),
-            )
+            report = db.execute(
+                "SELECT job_id,request_id,lease_sha256 FROM worker_native_stop_reports "
+                "WHERE worker_id=?", (worker_id,),
+            ).fetchone()
+            if report != (job_id, request_id, lease_digest):
+                raise ValueError("Missing or mismatched native STOP report")
+            if (not isinstance(checkpoint_sha256, str) or len(checkpoint_sha256) != 64
+                    or not all(ch in "0123456789abcdef" for ch in checkpoint_sha256)):
+                raise ValueError("A canonical checkpoint digest is required for v4 STOP acknowledgment")
+            if row[2] == "acknowledged":
+                if row[4] != checkpoint_sha256:
+                    raise ValueError("STOP acknowledgment checkpoint digest differs")
+                return
+        elif lease_token_sha256 is not None:
+            raise ValueError("STOP acknowledgment lease does not match the job protocol")
+        elif checkpoint_sha256 is not None:
+            raise ValueError("STOP acknowledgment checkpoint digest requires v4")
+        if row[2] != "requested":
+            raise ValueError("Stale pause acknowledgment")
+        db.execute(
+            """UPDATE worker_update_pause_requests
+            SET phase='acknowledged',acknowledged_at=?,ack_checkpoint_sha256=?
+            WHERE worker_id=?""",
+            (self.clock(), checkpoint_sha256, worker_id),
+        )
+
+    @staticmethod
+    def _canonical_checkpoint(checkpoint):
+        try:
+            return json.dumps(checkpoint, sort_keys=True, ensure_ascii=False,
+                              separators=(",", ":"), allow_nan=False)
+        except (TypeError, ValueError) as error:
+            raise ValueError("Checkpoint cannot be serialized safely") from error
 
     def finalize_verified_pause(self, worker_id, job_id, request_id, *,
                                 hold_token, checkpoint, worker_stopped_verified,
@@ -383,11 +427,7 @@ class WorkerUpdatePause:
             raise ValueError("Invalid resume checkpoint")
         if not callable(checkpoint_verifier) or checkpoint_verifier(checkpoint) is not True:
             raise ValueError("Checkpoint not verified by coordinator")
-        try:
-            canonical = json.dumps(checkpoint, sort_keys=True, ensure_ascii=False,
-                                   separators=(",", ":"), allow_nan=False)
-        except (TypeError, ValueError) as error:
-            raise ValueError("Checkpoint cannot be serialized safely") from error
+        canonical = self._canonical_checkpoint(checkpoint)
         if not 0 < len(canonical.encode("utf-8")) <= 1024 * 1024:
             raise ValueError("Checkpoint exceeds safe limit")
         sha256 = hashlib.sha256(canonical.encode("utf-8")).hexdigest()

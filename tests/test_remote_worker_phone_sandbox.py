@@ -735,6 +735,79 @@ def test_fenced_job_still_rejects_correct_capability_after_stop(sandbox):
     assert tournament_checkpoint.load(path, SANDBOX_TOURNAMENT_ID) == original
 
 
+def test_authoritative_arena_history_is_bound_to_trusted_native_stop(sandbox):
+    from remote_worker_checkpoint_verifier import verify_chess_checkpoint
+    from remote_worker_update_pause import WorkerUpdatePause
+
+    path, token, post = sandbox
+    who = auth(token)
+    assert post("ready", {**who, "model_sha256": MODEL_SHA, "protocol_version": 4})[0] == 200
+    job_id = "native_arena_stop_123456"
+    board = chess.Board()
+    board.push_uci("e2e4")
+    predecessor = tournament_checkpoint.load(path, SANDBOX_TOURNAMENT_ID)
+    predecessor.update(moves=[{"uci": "e2e4", "fen": board.fen()}], move_times=[0.1],
+                       fen=board.fen(), side_to_move="black")
+    saved_sha = tournament_checkpoint.save(path, SANDBOX_TOURNAMENT_ID, predecessor)["sha256"]
+    WorkerInferenceDelivery(path).assign_from_arena(WORKER, {
+        "version": 4, "variant": "standard", "job_id": job_id, "fen": board.fen(),
+        "model_sha256": MODEL_SHA,
+        "legal_moves": sorted(move.uci() for move in board.legal_moves),
+        "max_tokens": 32, "timeout_seconds": 600,
+    })
+    assigned = post("job-poll", who)[1]["job"]
+    lease_token = assigned["lease_token"]
+    pause = WorkerUpdatePause(path)
+    request_id = pause.request(WORKER, job_id)
+    args = {
+        "worker_stopped_verified": True,
+        "lease_token_sha256": hashlib.sha256(lease_token.encode("ascii")).hexdigest(),
+        "tournament_id": SANDBOX_TOURNAMENT_ID,
+        "pairing_id": predecessor["pairing"]["id"],
+        "predecessor_sha256": saved_sha,
+    }
+    with pytest.raises(ValueError, match="native STOP report"):
+        pause.acknowledge_native_stop_from_arena(WORKER, job_id, request_id, **args)
+    assert post("native-stop-report", {**who, "job_id": job_id, "request_id": request_id,
+                                      "lease_token": lease_token})[0] == 200
+    assert pause.pending(WORKER)["phase"] == "requested"
+    assert pause.read_resume_checkpoint(WORKER) is None
+    for changes, match in (
+        ({"worker_stopped_verified": False}, "Trusted STOP verification"),
+        ({"pairing_id": args["pairing_id"] + 1}, "does not match"),
+        ({"lease_token_sha256": "0" * 64}, "stale or missing lease"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            pause.acknowledge_native_stop_from_arena(WORKER, job_id, request_id, **(args | changes))
+    changed = dict(predecessor, moves=[{"uci": "e2e5", "fen": board.fen()}])
+    changed_sha = tournament_checkpoint.save(path, SANDBOX_TOURNAMENT_ID, changed)["sha256"]
+    with pytest.raises(ValueError, match="predecessor changed"):
+        pause.acknowledge_native_stop_from_arena(WORKER, job_id, request_id, **args)
+    with pytest.raises(ValueError, match="invalid move history"):
+        pause.acknowledge_native_stop_from_arena(
+            WORKER, job_id, request_id, **(args | {"predecessor_sha256": changed_sha}),
+        )
+    assert pause.pending(WORKER)["phase"] == "requested"
+    tournament_checkpoint.save(path, SANDBOX_TOURNAMENT_ID, predecessor)
+    checkpoint = pause.acknowledge_native_stop_from_arena(WORKER, job_id, request_id, **args)
+    assert checkpoint["payload"]["moves_uci"] == ["e2e4"]
+    assert WorkerUpdatePause(path).acknowledge_native_stop_from_arena(
+        WORKER, job_id, request_id, **args,
+    ) == checkpoint
+    assert pause.pending(WORKER)["phase"] == "acknowledged"
+    assert pause.read_resume_checkpoint(WORKER) is None
+    assert post("job-result", {**who, "result": {
+        "version": 2, "job_id": job_id, "uci": "e7e5", "lease_token": lease_token,
+    }})[0] == 409
+    final = pause.finalize_verified_pause(
+        WORKER, job_id, request_id, hold_token="c" * 64, checkpoint=checkpoint,
+        worker_stopped_verified=True, checkpoint_verifier=verify_chess_checkpoint,
+    )
+    assert pause.read_resume_checkpoint(WORKER)["sha256"] == final["sha256"]
+    assert pause.jobs.validate_update_hold(WORKER, "c" * 64)
+    assert tournament_checkpoint.load(path, SANDBOX_TOURNAMENT_ID) == predecessor
+
+
 def test_stop_poll_works_before_inference_schema_exists(sandbox, tmp_path, monkeypatch):
     from remote_worker_jobs import DurableWorkerJobs
     from remote_worker_update_pause import WorkerUpdatePause

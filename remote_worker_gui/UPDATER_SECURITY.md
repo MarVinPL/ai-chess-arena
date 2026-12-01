@@ -953,3 +953,11 @@ Finalizacja porównuje rzeczywiste kanoniczne bajty checkpointu z ACK w
 transakcji zapisującej checkpoint i rezerwację. Starszy ACK v4 bez digestu
 wymaga uzgodnienia. HTTP STOP receipt pozostaje wyłącznie dowodem odbioru
 raportu. Mechanizm nie zmienia protokołów v1–v3.
+
+Wewnętrzne `acknowledge_native_stop_from_arena` przyjmuje od właściciela
+turnieju identyfikatory turnieju i parowania oraz digest checkpointu
+sprzed przypisania. Pod blokadą zapisu potwierdza checkpoint i FEN aktywnego
+przydziału v4, odtwarza legalne ruchy standardowych szachów i wiąże ACK z
+wynikowym checkpointem wznowienia. Wywołujący musi osobno potwierdzić
+rzeczywiste zatrzymanie generacji. Komunikat HTTP o odbiorze raportu
+pozostaje odseparowany od tej ścieżki.
