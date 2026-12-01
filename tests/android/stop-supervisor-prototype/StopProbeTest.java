@@ -12,11 +12,13 @@ import java.security.MessageDigest;
 
 public final class StopProbeTest extends Instrumentation {
     private String modelSha256;
+    private Bundle options;
 
     @Override
     public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
-        modelSha256 = arguments == null ? null : arguments.getString("model_sha256");
+        options = arguments == null ? new Bundle() : arguments;
+        modelSha256 = options.getString("model_sha256");
         start();
     }
 
@@ -25,12 +27,16 @@ public final class StopProbeTest extends Instrumentation {
         Bundle result = new Bundle();
         int status = Activity.RESULT_CANCELED;
         try {
-            exerciseIsolation();
-            if (modelSha256 != null) {
-                exerciseRealExecutor();
+            if ("1".equals(options.getString("observer_provision"))) {
+                result.putString("stream", "STOP observer public key (DER hex): "
+                    + ObserverTransport.provisionPublicKey() + "\n");
+            } else {
+                exerciseIsolation();
+                check(modelSha256 != null || !options.containsKey("observer_origin"),
+                    "Observer transport requires a real GGUF");
+                String message = modelSha256 == null ? "" : exerciseRealExecutor();
+                result.putString("stream", "PASS: isolated GGUF descriptor and STOP supervisor\n" + message);
             }
-            String message = modelSha256 == null ? "" : "PASS: isolated llama.cpp decode and STOP\n";
-            result.putString("stream", "PASS: isolated GGUF descriptor and STOP supervisor\n" + message);
             status = Activity.RESULT_OK;
         } catch (Exception | AssertionError e) {
             result.putString("stream", android.util.Log.getStackTraceString(e));
@@ -89,7 +95,7 @@ public final class StopProbeTest extends Instrumentation {
         }
     }
 
-    private void exerciseRealExecutor() throws Exception {
+    private String exerciseRealExecutor() throws Exception {
         check(modelSha256.matches("[a-f0-9]{64}"), "invalid expected model SHA-256");
         byte[] digest = new byte[32];
         for (int i = 0; i < digest.length; i++) {
@@ -99,6 +105,16 @@ public final class StopProbeTest extends Instrumentation {
         try (Supervisor supervisor = new Supervisor(getTargetContext());
              ParcelFileDescriptor descriptor = ParcelFileDescriptor.open(model, ParcelFileDescriptor.MODE_READ_ONLY)) {
             launch(supervisor);
+            String origin = options.getString("observer_origin");
+            ObserverTransport transport = null;
+            StopObservation execution = null;
+            if (origin != null) {
+                transport = new ObserverTransport(origin);
+                execution = new StopObservation(options.getString("observer_worker_id"),
+                    options.getString("observer_job_id"), options.getString("observer_lease_sha256"),
+                    supervisor.instanceId());
+                transport.register(execution);
+            }
             check(supervisor.openModel(descriptor, digest, true), "llama.cpp could not load verified GGUF");
             long deadline = SystemClock.elapsedRealtime() + 60_000;
             int decode;
@@ -106,9 +122,31 @@ public final class StopProbeTest extends Instrumentation {
                 Thread.sleep(25);
             }
             check(decode == 1, "isolated executor did not decode the prompt");
+            if (transport != null) {
+                return exerciseObserverTransport(supervisor, transport, execution);
+            }
             check(supervisor.stop(), "could not submit STOP to llama.cpp executor");
             await(supervisor, ExecutionObservation.Phase.TERMINATED);
+            return "PASS: isolated llama.cpp decode and STOP\n";
         }
+    }
+
+    private static String exerciseObserverTransport(
+            Supervisor supervisor, ObserverTransport transport, StopObservation execution) throws Exception {
+        long deadline = SystemClock.elapsedRealtime() + 60_000;
+        String request = null;
+        while (request == null && SystemClock.elapsedRealtime() < deadline) {
+            check(supervisor.phase() == ExecutionObservation.Phase.READY, "Executor was lost before STOP");
+            request = transport.poll(execution);
+            if (request == null) {
+                Thread.sleep(2000);
+            }
+        }
+        check(request != null, "Arena did not request STOP within the probe window");
+        check(supervisor.stop(), "could not submit Arena STOP to the registered executor");
+        await(supervisor, ExecutionObservation.Phase.TERMINATED);
+        String digest = transport.reportTermination(execution, request);
+        return "PASS: isolated llama.cpp STOP acknowledged for checkpoint " + digest + "\n";
     }
 
     private static void writeFixture(File file, byte[] bytes) throws Exception {

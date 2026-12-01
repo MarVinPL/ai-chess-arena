@@ -15,7 +15,8 @@ map the GGUF magic bytes through that descriptor. The mapping remains owned
 by the service process until exit. The fixture stays immutable during the
 probe. This checks descriptor access and native mmap through the isolation
 boundary. The optional real-model case below exercises native decode in the
-same isolation model. The probe has no Arena transport or signing identity.
+same isolation model. The signed transport is available in the separate sandbox
+instrumentation case below.
 
 Build with a Linux x86-64 host, JDK 21, Android SDK Platform 36, Build Tools
 36.0.0, NDK 27.2.12479018 and `zip`. The build runs the host-side observation
@@ -62,3 +63,43 @@ adb uninstall pl.arena.stopprobe
 ```
 
 The real-model case also prints `PASS: isolated llama.cpp decode and STOP`.
+
+## Signed STOP in an Arena sandbox
+
+The debug APK and its key are for an isolated test coordinator. Use the same
+installed APK for public-key export and the run.
+
+```sh
+adb shell am instrument -w -e observer_provision 1 pl.arena.stopprobe/.StopProbeTest
+```
+
+Pin the exported DER hex as bytes using
+`WorkerUpdatePause(sandbox_db).pin_native_stop_observer(worker_id, public_der)`.
+Enable `ARENA_ANDROID_STOP_OBSERVER_API_ENABLED=1` on that coordinator and
+expose it behind HTTPS with a certificate trusted by Android. Use an active
+Arena-bound v4 assignment with the expected model. Pass the SHA-256 of the
+ASCII lease token, keeping the raw token on the Worker side.
+
+```sh
+adb shell am instrument -w \
+  -e model_sha256 "$EXPECTED_GGUF_SHA256" \
+  -e observer_origin "$SANDBOX_HTTPS_ORIGIN" \
+  -e observer_worker_id "$WORKER_ID" \
+  -e observer_job_id "$JOB_ID" \
+  -e observer_lease_sha256 "$LEASE_SHA256" \
+  pl.arena.stopprobe/.StopProbeTest
+```
+
+After the sandbox records the start, queue STOP through the Arena coordinator.
+The sandbox Worker harness delivers the existing `native-stop-report`
+receipt for that request and lease. The Android supervisor signs termination
+only after observing death of its registered Binder. It retries the same
+signed observation while waiting for the receipt or after a lost response.
+The expected result includes
+`PASS: isolated llama.cpp STOP acknowledged for checkpoint` and the digest.
+
+The signed transport uses the default Android TLS validation, a fixed route,
+and no redirects. A fresh instrumentation run creates a fresh instance.
+The harness supplies the assignment identity for this probe. Production Worker
+handoff, signing-key provisioning and physical acceptance are tracked
+separately.

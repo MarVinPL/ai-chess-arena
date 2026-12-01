@@ -12,7 +12,7 @@ import java.util.UUID;
 
 final class Supervisor implements AutoCloseable, ServiceConnection {
     private final Context context;
-    private final String instance = UUID.randomUUID().toString().replace('-', '_');
+    private final String instance = UUID.randomUUID().toString().replace("-", "");
     private final ExecutionObservation observation = new ExecutionObservation();
     private boolean bound;
     private IBinder executor;
@@ -67,6 +67,10 @@ final class Supervisor implements AutoCloseable, ServiceConnection {
 
     ExecutionObservation.Phase phase() {
         return observation.phase();
+    }
+
+    String instanceId() {
+        return instance;
     }
 
     boolean openModel(ParcelFileDescriptor readOnlyModel, byte[] sha256, boolean useLlama)

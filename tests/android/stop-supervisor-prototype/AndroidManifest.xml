@@ -1,7 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="pl.arena.stopprobe">
     <uses-sdk android:minSdkVersion="31" android:targetSdkVersion="36" />
-    <application android:allowBackup="false" android:debuggable="true"
+    <uses-permission android:name="android.permission.INTERNET" />
+    <application android:usesCleartextTraffic="false" android:allowBackup="false" android:debuggable="true"
         android:hasCode="true" android:extractNativeLibs="true" android:label="Arena STOP supervisor probe">
         <service android:name=".ProbeExecutorService" android:exported="false"
             android:isolatedProcess="true" />

@@ -43,8 +43,9 @@ def sandbox(tmp_path, monkeypatch):
     thread.start()
 
     def post(route, data):
+        path = route if route.startswith("/") else f"/api/remote-workers/{route}"
         req = request.Request(
-            f"http://127.0.0.1:{api.server_port}/api/remote-workers/{route}",
+            f"http://127.0.0.1:{api.server_port}{path}",
             json.dumps(data).encode(),
             {"Content-Type": "application/json"}, method="POST"
         )
@@ -735,11 +736,27 @@ def test_fenced_job_still_rejects_correct_capability_after_stop(sandbox):
     assert tournament_checkpoint.load(path, SANDBOX_TOURNAMENT_ID) == original
 
 
+@pytest.mark.parametrize(("event", "expected"), [
+    ("started", "9a46c1f099b1d0043e76f2717e427f8fc4f3f3a446d3c0dd79717d3367a579e6"),
+    ("poll", "30cf00c586e90a83871f9a46d3acbe6af134608c8d3963132c5b1d68e14cbe68"),
+    ("terminated", "979cdd26ce1095e96ff184abd1be24e72affbfb40f7565dbe72c26d63095ecc5"),
+])
+def test_stop_observer_wire_matches_android_vectors(event, expected):
+    from remote_worker_stop_observer import observation_bytes
+
+    evidence = {"worker_id": "worker_demo", "job_id": "job_demo_1",
+                "lease_sha256": "a" * 64, "instance_id": "b" * 32}
+    if event == "terminated":
+        evidence["request_id"] = "c" * 32
+    assert hashlib.sha256(observation_bytes(event, evidence)).hexdigest() == expected
+
+
 def test_authoritative_arena_history_is_bound_to_trusted_native_stop(sandbox, monkeypatch):
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import ec
 
     from remote_worker_stop_observer import observation_bytes
+    from remote_worker_stop_observer_api import ROUTE
     from remote_worker_checkpoint_verifier import verify_chess_checkpoint
     from remote_worker_update_pause import WorkerUpdatePause
 
@@ -789,7 +806,15 @@ def test_authoritative_arena_history_is_bound_to_trusted_native_stop(sandbox, mo
         "worker_id": WORKER, "job_id": job_id, "instance_id": "1" * 32,
         "lease_sha256": hashlib.sha256(lease_token.encode("ascii")).hexdigest(),
     }
+    def envelope(event, evidence, *, key=signer):
+        return {"event": event, "evidence": evidence, "signature": sign(event, evidence, key=key).hex()}
+
     start_signature = sign("started", started)
+    monkeypatch.delenv("ARENA_ANDROID_STOP_OBSERVER_API_ENABLED", raising=False)
+    assert post(ROUTE, envelope("started", started))[0] == 503
+    monkeypatch.setenv("ARENA_ANDROID_STOP_OBSERVER_API_ENABLED", "1")
+    assert post(ROUTE, who)[0] == 400
+    assert post(ROUTE, envelope("started", started))[0] == 401
     with pytest.raises(ValueError, match="No pinned STOP supervisor"):
         pause.register_native_stop_execution(started, start_signature)
     pause.pin_native_stop_observer(WORKER, pin(signer))
@@ -802,17 +827,28 @@ def test_authoritative_arena_history_is_bound_to_trusted_native_stop(sandbox, mo
     with pytest.raises(ValueError, match="no matching Arena lease"):
         pause.register_native_stop_execution(wrong_lease, sign("started", wrong_lease))
 
-    pause.register_native_stop_execution(started, start_signature)
+    assert post(ROUTE, envelope("poll", started))[0] == 409
+    assert post(ROUTE, envelope("started", started, key=other_signer))[0] == 401
+    with monkeypatch.context() as disabled_worker_api:
+        disabled_worker_api.setenv("ARENA_PHONE_WORKER_API_ENABLED", "0")
+        assert post(ROUTE, envelope("started", started)) == (200, {"state": "registered"})
     pause.register_native_stop_execution(started, sign("started", started))
+    assert post(ROUTE, envelope("poll", started)) == (200, {"state": "waiting"})
+    assert post(ROUTE, {"event": "poll", "evidence": started, "signature": start_signature.hex()})[0] == 401
     replacement = dict(started, instance_id="2" * 32)
     with pytest.raises(ValueError, match="cannot replace"):
         pause.register_native_stop_execution(replacement, sign("started", replacement))
 
     request_id = pause.request(WORKER, job_id)
     terminated = dict(started, request_id=request_id)
+    assert post(ROUTE, envelope("poll", started)) == (200, {"state": "stop_requested", "request_id": request_id})
+    assert post(ROUTE, envelope("poll", replacement))[0] == 409
+    assert post(ROUTE, envelope("started", started)) == (200, {"state": "registered"})
     with pytest.raises(ValueError, match="cannot register after STOP"):
-        pause.register_native_stop_execution(started, start_signature)
+        pause.register_native_stop_execution(replacement, sign("started", replacement))
     stop_signature = sign("terminated", terminated)
+    stop_envelope = {"event": "terminated", "evidence": terminated, "signature": stop_signature.hex()}
+    assert post(ROUTE, stop_envelope)[0] == 409
     with pytest.raises(ValueError, match="native STOP report"):
         pause.acknowledge_native_stop_from_arena(terminated, stop_signature)
     assert post("native-stop-report", {**who, "job_id": job_id, "request_id": request_id,
@@ -860,7 +896,11 @@ def test_authoritative_arena_history_is_bound_to_trusted_native_stop(sandbox, mo
         assert db.execute("SELECT request_id,terminated_signature FROM worker_native_stop_executions").fetchone() == (None, None)
     assert pause.pending(WORKER)["phase"] == "requested"
 
-    assert pause.acknowledge_native_stop_from_arena(terminated, stop_signature) == digest
+    assert post(ROUTE, envelope("terminated", terminated, key=other_signer))[0] == 401
+    expected_ack = (200, {"state": "acknowledged", "checkpoint_sha256": digest})
+    assert post(ROUTE, stop_envelope) == expected_ack
+    assert post(ROUTE, stop_envelope) == expected_ack
+    assert post(ROUTE, envelope("poll", started))[0] == 409
     assert WorkerUpdatePause(path).acknowledge_native_stop_from_arena(
         terminated, sign("terminated", terminated),
     ) == digest
@@ -887,7 +927,7 @@ def test_authoritative_arena_history_is_bound_to_trusted_native_stop(sandbox, mo
     assert pause.read_resume_checkpoint(WORKER)["sha256"] == final["sha256"]
     assert pause.jobs.validate_update_hold(WORKER, "c" * 64)
     assert tournament_checkpoint.load(path, SANDBOX_TOURNAMENT_ID) == predecessor
-    assert WorkerUpdatePause(path).acknowledge_native_stop_from_arena(terminated, stop_signature) == digest
+    assert post(ROUTE, stop_envelope) == expected_ack
     wrong_request = dict(terminated, request_id="2" * 32)
     with pytest.raises(ValueError, match="request differs"):
         pause.acknowledge_native_stop_from_arena(wrong_request, sign("terminated", wrong_request))

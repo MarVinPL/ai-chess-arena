@@ -16,6 +16,10 @@ _FIELDS = {
 }
 
 
+class StopObserverAuthenticationError(ValueError):
+    """The observation was not authenticated by the pinned supervisor."""
+
+
 def load_observer_key(public_key_der):
     if type(public_key_der) is not bytes or not 1 <= len(public_key_der) <= 128:
         raise ValueError("Invalid STOP supervisor public key")
@@ -28,8 +32,8 @@ def load_observer_key(public_key_der):
 
 
 def observation_bytes(event, evidence):
-    fields = _FIELDS if event == "started" else {**_FIELDS, "request_id": _HEX_128}
-    if event not in ("started", "terminated") or not isinstance(evidence, dict) or set(evidence) != set(fields):
+    fields = {**_FIELDS, "request_id": _HEX_128} if event == "terminated" else _FIELDS
+    if event not in ("started", "poll", "terminated") or not isinstance(evidence, dict) or set(evidence) != set(fields):
         raise ValueError("Invalid STOP supervisor observation fields")
     if any(not isinstance(evidence[name], str) or not pattern.fullmatch(evidence[name])
            for name, pattern in fields.items()):
@@ -45,4 +49,4 @@ def verify_observation(public_key_der, message, signature):
     try:
         load_observer_key(public_key_der).verify(signature, message, ec.ECDSA(hashes.SHA256()))
     except InvalidSignature as exc:
-        raise ValueError("STOP supervisor signature mismatch") from exc
+        raise StopObserverAuthenticationError("STOP supervisor signature mismatch") from exc

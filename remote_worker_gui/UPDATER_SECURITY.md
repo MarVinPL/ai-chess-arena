@@ -966,7 +966,9 @@ Ponowny start tej samej generacji z innym identyfikatorem zostaje odrzucony.
 Podpis obejmuje prefiks bajtowy `arena-native-stop-observer-v1\x00`
 i ASCII JSON z kluczami posortowanymi leksykograficznie, bez spacji.
 Obserwacja `started` zawiera `event`, `worker_id`, `job_id`,
-`lease_sha256` i `instance_id`. Obserwacja `terminated` zawiera
+`lease_sha256` i `instance_id`. Zapytanie `poll` podpisuje te same pola
+z własną wartością `event` i odczytuje instrukcję dla zarejestrowanej
+instancji w jednym snapshocie SQLite. Obserwacja `terminated` zawiera
 również `request_id`. Identyfikator instancji to 128 bitów zapisanych
 w postaci 32 małych znaków hex. Klucz publiczny ma format DER SPKI,
 a podpis format DER ECDSA z SHA-256.
@@ -977,5 +979,10 @@ checkpointu Areny i łączy digest checkpointu wznowienia z dowodem
 oraz ACK w jednej transakcji. Powtórzenie przyjętego dowodu zwraca
 ten sam digest. Finalizacja ponownie sprawdza poprzednika przed zapisaniem
 checkpointu i rezerwacji. HTTP STOP receipt pozostaje dowodem doręczenia.
-Wystawianie i transport podpisanych obserwacji z Androida pozostają
-oddzielnym krokiem integracji.
+Dedykowany endpoint `POST /api/remote-stop-observer/v1/stop-observations`
+wymaga `ARENA_ANDROID_STOP_OBSERVER_API_ENABLED=1`. Zaufanie wynika z
+przypiętego klucza nadzorcy. Klucz Workera i sesje panelu nie autoryzują
+tej ścieżki. Testowy nadzorca Androida podpisuje obserwacje kluczem
+Android Keystore i wysyła je na skonfigurowany adres HTTPS.
+Integracja z produkcyjnym Workerem i zaufane przekazanie tożsamości
+przydziału do nadzorcy pozostają odrębnymi krokami.

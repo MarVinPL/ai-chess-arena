@@ -138,31 +138,34 @@ class WorkerUpdatePause:
             # during concurrent coordinator reconciliation. Polling stays
             # read-only and is never an acknowledgment of model termination.
             db.execute("BEGIN")
-            pause = db.execute(
-                "SELECT job_id,request_id,phase,stop_lease_sha256 FROM worker_update_pause_requests "
-                "WHERE worker_id=?", (worker_id,)
-            ).fetchone()
-            active = db.execute(
-                "SELECT job_id,state,deadline FROM worker_job_safety "
-                "WHERE worker_id=?", (worker_id,)
-            ).fetchone()
-            if pause is None:
-                return {"action": "none"}
-            job_id, request_id, phase, bound_digest = pause
-            if phase == "acknowledged":
-                return {"action": "await_reconciliation"}
-            if phase != "requested" or not active or (
-                active[0] != job_id or active[1] != "running" or
-                active[2] is None or active[2] <= self.clock()
-            ):
-                return {"action": "blocked"}
+            return self._poll_stop_instruction(db, worker_id)
 
-            try:
-                lease_digest = self._stop_lease_digest(db, worker_id, job_id)
-                if lease_digest != bound_digest:
-                    return {"action": "blocked"}
-            except ValueError:
+    def _poll_stop_instruction(self, db, worker_id):
+        pause = db.execute(
+            "SELECT job_id,request_id,phase,stop_lease_sha256 FROM worker_update_pause_requests "
+            "WHERE worker_id=?", (worker_id,)
+        ).fetchone()
+        active = db.execute(
+            "SELECT job_id,state,deadline FROM worker_job_safety "
+            "WHERE worker_id=?", (worker_id,)
+        ).fetchone()
+        if pause is None:
+            return {"action": "none"}
+        job_id, request_id, phase, bound_digest = pause
+        if phase == "acknowledged":
+            return {"action": "await_reconciliation"}
+        if phase != "requested" or not active or (
+            active[0] != job_id or active[1] != "running" or
+            active[2] is None or active[2] <= self.clock()
+        ):
+            return {"action": "blocked"}
+
+        try:
+            lease_digest = self._stop_lease_digest(db, worker_id, job_id)
+            if lease_digest != bound_digest:
                 return {"action": "blocked"}
+        except ValueError:
+            return {"action": "blocked"}
         instruction = {
             "action": "stop_checkpoint",
             "job_id": job_id, "request_id": request_id,
@@ -336,17 +339,17 @@ class WorkerUpdatePause:
 
     @staticmethod
     def _verify_native_stop_observation(db, worker_id, message, signature):
-        from remote_worker_stop_observer import verify_observation
+        from remote_worker_stop_observer import StopObserverAuthenticationError, verify_observation
 
         observer = db.execute(
             "SELECT public_key_der FROM worker_native_stop_observers WHERE worker_id=?",
             (worker_id,),
         ).fetchone()
         if observer is None:
-            raise ValueError("No pinned STOP supervisor for Worker")
+            raise StopObserverAuthenticationError("No pinned STOP supervisor for Worker")
         verify_observation(observer[0], message, signature)
 
-    def register_native_stop_execution(self, evidence, signature):
+    def register_native_stop_execution(self, evidence, signature, *, admit=lambda: None):
         """Record a supervisor-observed start against the already active Arena lease."""
         from remote_worker_stop_observer import observation_bytes
 
@@ -359,6 +362,7 @@ class WorkerUpdatePause:
             db.execute("PRAGMA synchronous=FULL")
             db.execute("BEGIN IMMEDIATE")
             self._verify_native_stop_observation(db, worker_id, message, signature)
+            admit()
             self.jobs._reject_update_hold(db, worker_id)
             active = db.execute(
                 "SELECT 1 FROM worker_job_safety WHERE worker_id=? AND job_id=? "
@@ -372,13 +376,13 @@ class WorkerUpdatePause:
                 "SELECT worker_id,job_id,instance_id FROM worker_native_stop_executions "
                 "WHERE lease_sha256=?", (lease_digest,),
             ).fetchone()
+            if execution == (worker_id, job_id, instance_id):
+                return
             if db.execute(
                 "SELECT 1 FROM worker_update_pause_requests WHERE worker_id=?",
                 (worker_id,),
             ).fetchone():
                 raise ValueError("STOP supervisor cannot register after STOP was requested")
-            if execution == (worker_id, job_id, instance_id):
-                return
             if execution is not None:
                 raise ValueError("STOP supervisor cannot replace the registered execution")
             inserted = db.execute(
@@ -390,7 +394,40 @@ class WorkerUpdatePause:
             if inserted.rowcount != 1:
                 raise ValueError("STOP supervisor instance was already used")
 
-    def acknowledge_native_stop_from_arena(self, evidence, signature):
+    def poll_native_stop_execution(self, evidence, signature, *, admit=lambda: None):
+        """Read a STOP instruction for the exact registered and active executor."""
+        from remote_worker_stop_observer import observation_bytes
+
+        evidence = evidence.copy() if type(evidence) is dict else None
+        message = observation_bytes("poll", evidence)
+        worker_id, job_id, lease_digest, instance_id = (
+            evidence[name] for name in ("worker_id", "job_id", "lease_sha256", "instance_id")
+        )
+        with closing(self.jobs._db()) as db, db:
+            db.execute("BEGIN")
+            self._verify_native_stop_observation(db, worker_id, message, signature)
+            admit()
+            execution = db.execute(
+                "SELECT 1 FROM worker_native_stop_executions "
+                "WHERE lease_sha256=? AND worker_id=? AND job_id=? AND instance_id=? AND request_id IS NULL",
+                (lease_digest, worker_id, job_id, instance_id),
+            ).fetchone()
+            active = db.execute(
+                "SELECT 1 FROM worker_job_safety WHERE worker_id=? AND job_id=? "
+                "AND state='running' AND deadline>?",
+                (worker_id, job_id, self.clock()),
+            ).fetchone()
+            if not execution or not active or self._stop_lease_digest(db, worker_id, job_id) != lease_digest:
+                raise ValueError("STOP supervisor poll has no matching active execution")
+            instruction = self._poll_stop_instruction(db, worker_id)
+            if instruction["action"] == "none":
+                return {"state": "waiting"}
+            if (instruction["action"] != "stop_checkpoint" or instruction["job_id"] != job_id
+                    or instruction.get("lease_token_sha256") != lease_digest):
+                raise ValueError("STOP supervisor instruction does not match the execution")
+            return {"state": "stop_requested", "request_id": instruction["request_id"]}
+
+    def acknowledge_native_stop_from_arena(self, evidence, signature, *, admit=lambda: None):
         """Verify the supervisor, then commit a receipt-bound ACK and its evidence."""
         from remote_worker_stop_observer import observation_bytes
 
@@ -403,6 +440,7 @@ class WorkerUpdatePause:
             db.execute("PRAGMA synchronous=FULL")
             db.execute("BEGIN IMMEDIATE")
             self._verify_native_stop_observation(db, worker_id, message, signature)
+            admit()
             execution = db.execute(
                 "SELECT worker_id,job_id,instance_id,request_id,checkpoint_sha256 "
                 "FROM worker_native_stop_executions WHERE lease_sha256=?", (lease_digest,),
