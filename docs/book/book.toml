@@ -1,0 +1,8 @@
+[book]
+title = "AI Chess Arena — dokumentacja"
+language = "pl"
+src = "src"
+
+[build]
+build-dir = "book"
+create-missing = false
