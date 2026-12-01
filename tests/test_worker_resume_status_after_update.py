@@ -53,6 +53,12 @@ def test_saved_checkpoint_never_becomes_runnable_without_executor(tmp_path):
     assert "checkpoint" not in status
     assert "request_id" not in status
     with pause.jobs._db() as db:
+        db.execute("UPDATE worker_update_pause_requests SET request_id=?", ("d" * 32,))
+    assert pause.resume_status("worker_12345678")["state"] == "blocked"
+    with pause.jobs._db() as db:
+        db.execute("UPDATE worker_update_pause_requests SET request_id=?", ("a" * 32,))
+
+    with pause.jobs._db() as db:
         db.execute("DELETE FROM worker_update_holds WHERE worker_id=?",
                    ("worker_12345678",))
     status = pause.resume_status("worker_12345678")
@@ -73,7 +79,7 @@ def test_machine_authenticated_resume_status_has_no_unsafe_dispatch():
         "if path == '/api/remote-workers/update-pause-poll':", 1
     )[0]
     assert "WorkerTokenStore(DB).authenticate(worker_id, token)" in section
-    assert "WorkerUpdatePause(DB).resume_status(worker_id)" in section
+    assert "WorkerUpdatePause(DB).resume_status(worker_id, machine_token=token)" in section
     assert "'resume_available': False" in section
     assert "reconcile_resume(" not in section
     assert "checkpoint_json" not in section

@@ -2472,7 +2472,7 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 self._admit_worker_identity(path, worker_id)
                 from remote_worker_update_pause import WorkerUpdatePause
-                snapshot = WorkerUpdatePause(DB).resume_status(worker_id)
+                snapshot = WorkerUpdatePause(DB).resume_status(worker_id, machine_token=token)
                 self.send_json({
                     'authenticated': True, 'source': 'coordinator',
                     'worker_id': worker_id, 'nonce': nonce,
@@ -2481,6 +2481,8 @@ class Handler(BaseHTTPRequestHandler):
                 })
             except WorkerRequestError as exc:
                 self._reject_worker_request(exc)
+            except PermissionError:
+                self.send_json({'error': 'Brak autoryzacji'}, 401)
             except (ValueError, UnicodeError, json.JSONDecodeError):
                 self.send_json({'error': 'Nieprawidłowe żądanie wznowienia'}, 400)
             except Exception:

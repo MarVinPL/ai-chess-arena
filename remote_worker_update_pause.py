@@ -453,6 +453,10 @@ class WorkerUpdatePause:
                 "SELECT job_id,request_id,checkpoint_json,checkpoint_sha256 "
                 "FROM worker_update_resume WHERE worker_id=?", (worker_id,)
             ).fetchone()
+        return self._decode_resume_checkpoint(row)
+
+    @staticmethod
+    def _decode_resume_checkpoint(row):
         if row is None:
             return None
         job_id, request_id, raw, digest = row
@@ -470,20 +474,20 @@ class WorkerUpdatePause:
         return {"job_id": job_id, "request_id": request_id,
                 "checkpoint": checkpoint, "sha256": digest}
 
-    def resume_status(self, worker_id):
-        """Read-only coordinator status for the post-install Resume UI.
-
-        Never exposes checkpoint payload, request ID or hold capability.
-        A verified checkpoint without a dispatcher is NOT runnable; this
-        remains blocked until actual inference acceptance is wired.
-        """
+    def resume_status(self, worker_id, *, machine_token=None):
+        """Read checkpoint, task and reservation evidence in one authorized snapshot."""
         self.jobs._id(worker_id)
-        saved = self.read_resume_checkpoint(worker_id)
-        if saved is None:
-            return {"state": "no_checkpoint", "resume_available": False}
         with closing(self.jobs._db()) as db, db:
+            db.execute("BEGIN")
+            self.jobs._authenticate_update_worker(db, worker_id, machine_token)
+            saved = self._decode_resume_checkpoint(db.execute(
+                "SELECT job_id,request_id,checkpoint_json,checkpoint_sha256 "
+                "FROM worker_update_resume WHERE worker_id=?", (worker_id,),
+            ).fetchone())
+            if saved is None:
+                return {"state": "no_checkpoint", "resume_available": False}
             worker = db.execute(
-                "SELECT state,job_id FROM worker_job_safety WHERE worker_id=?",
+                "SELECT state,job_id,deadline FROM worker_job_safety WHERE worker_id=?",
                 (worker_id,),
             ).fetchone()
             hold = db.execute(
@@ -491,13 +495,14 @@ class WorkerUpdatePause:
                 (worker_id,),
             ).fetchone()
             pause = db.execute(
-                "SELECT phase FROM worker_update_pause_requests WHERE worker_id=?",
-                (worker_id,),
+                "SELECT job_id,request_id,phase,acknowledged_at FROM worker_update_pause_requests "
+                "WHERE worker_id=?", (worker_id,),
             ).fetchone()
-        if hold:
-            state = "waiting_update_reconciliation"
-        elif worker != ("unknown", None) or pause != ("acknowledged",):
+        if (worker != ("unknown", None, None) or not pause or pause[3] is None
+                or pause[:3] != (saved["job_id"], saved["request_id"], "acknowledged")):
             state = "blocked"
+        elif hold:
+            state = "waiting_update_reconciliation"
         else:
             state = "awaiting_local_engine"
         return {
