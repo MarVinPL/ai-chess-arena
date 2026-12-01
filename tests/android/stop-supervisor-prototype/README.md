@@ -92,10 +92,13 @@ adb shell am instrument -w \
 ```
 
 After the sandbox records the start, queue STOP through the Arena coordinator.
-The sandbox Worker harness delivers the existing `native-stop-report`
-receipt for that request and lease. The Android supervisor signs termination
-only after observing death of its registered Binder. It retries the same
-signed observation while waiting for the receipt or after a lost response.
+The supervisor signs termination only after observing death of its
+registered Binder. On HTTP 202 it retries the same signed observation.
+The authenticated Worker harness can now read the exact STOP2 identity
+through `native-stop-proof-poll` and deliver it using `native-stop-report`.
+The native supervised Worker path uses the same endpoints and persists the
+report to the existing outbox before delivery. Only the exact verified
+termination and receipt together acknowledge the checkpoint.
 The expected result includes
 `PASS: isolated llama.cpp STOP acknowledged for checkpoint` and the digest.
 
@@ -104,5 +107,4 @@ and no redirects. A fresh instrumentation run creates a fresh instance.
 The supervisor receives the job ID and lease digest directly from Arena.
 The Worker token and raw lease stay on the Worker side. The Worker build can
 offer from its native v4 path behind a closed compile-time gate. The sandbox
-harness exercises the route while production supervised execution and local
-STOP receipt integration are developed.
+harness exercises the route before activating production supervised execution.

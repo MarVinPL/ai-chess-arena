@@ -37,6 +37,9 @@ def handle_stop_observer(handler, db, payload, *, admit_identity):
             reply = pause.poll_native_stop_execution(evidence, signature, admit=admit)
         else:
             digest = pause.acknowledge_native_stop_from_arena(evidence, signature, admit=admit)
+            if digest is None:
+                handler.send_json({"state": "proof_received"}, 202)
+                return
             reply = {"state": "acknowledged", "checkpoint_sha256": digest}
         handler.send_json(reply)
     except StopObserverAuthenticationError:

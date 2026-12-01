@@ -165,7 +165,7 @@ final class ObserverTransport {
                 out.write(body);
             }
             int code = connection.getResponseCode();
-            if ((waitForReceipt && code == 409) || code == 429 || code >= 500) {
+            if ((waitForReceipt && code == 202) || code == 429 || code >= 500) {
                 throw new IOException("STOP observer retryable response " + code);
             }
             if (code != 200) {

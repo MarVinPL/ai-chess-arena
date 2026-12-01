@@ -1129,6 +1129,20 @@ async fn execute_phone_inference_once(
             || android_update_install_journal::load()?.is_some() {
             return Err("Trwa aktualizacja APK — inferencja zablokowana".into());
         }
+        if android_native_executor::NATIVE_DISPATCH_ENABLED
+            && android_native_executor::SUPERVISOR_HANDOFF_ENABLED
+        {
+            if let Some(proof) = android_update_coordinator::fetch_supervised_stop_proof(
+                &server, &worker_id, &token,
+            ).await? {
+                let outbox = android_native_stop_outbox::StopOutbox;
+                outbox.persist_supervised_stop(&permit, proof)?;
+                if outbox.drain_pending(&permit, &server, &worker_id, &token).await? {
+                    return Ok(serde_json::json!({"state": "stop_report_delivered"}));
+                }
+                return Err("Brak trwałego raportu nadzorowanego STOP".into());
+            }
+        }
         let assignment = if android_native_executor::NATIVE_DISPATCH_ENABLED {
             android_update_coordinator::fetch_native_inference_job(&server, &worker_id, &token).await?
         } else {

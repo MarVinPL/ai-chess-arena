@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 
 // Deliberate source-level opt-in; no IPC or remote switch.
 pub(crate) const NATIVE_DISPATCH_ENABLED: bool = false;
+// Activation requires a production supervisor that owns the actual executor.
+pub(crate) const SUPERVISOR_HANDOFF_ENABLED: bool = false;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum DispatchRoute {
@@ -239,9 +241,6 @@ mod android {
         max_tokens: u64,
         timeout_seconds: u64,
     }
-
-    // Activation depends on the supervised execution and receipt path.
-    const SUPERVISOR_HANDOFF_ENABLED: bool = false;
 
     pub(crate) enum Outcome {
         AwaitingSupervisor,

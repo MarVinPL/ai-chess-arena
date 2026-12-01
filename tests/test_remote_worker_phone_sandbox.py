@@ -754,7 +754,8 @@ def test_stop_observer_wire_matches_android_vectors(event, expected):
     assert hashlib.sha256(observation_bytes(event, evidence)).hexdigest() == expected
 
 
-def test_authoritative_arena_history_is_bound_to_trusted_native_stop(sandbox, monkeypatch):
+@pytest.mark.parametrize("proof_first", [False, True])
+def test_authoritative_arena_history_is_bound_to_trusted_native_stop(sandbox, monkeypatch, proof_first):
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import ec
 
@@ -881,11 +882,17 @@ def test_authoritative_arena_history_is_bound_to_trusted_native_stop(sandbox, mo
         pause.register_native_stop_execution(replacement, sign("started", replacement))
     stop_signature = sign("terminated", terminated)
     stop_envelope = {"event": "terminated", "evidence": terminated, "signature": stop_signature.hex()}
-    assert post(ROUTE, stop_envelope)[0] == 409
-    with pytest.raises(ValueError, match="native STOP report"):
-        pause.acknowledge_native_stop_from_arena(terminated, stop_signature)
-    assert post("native-stop-report", {**who, "job_id": job_id, "request_id": request_id,
-                                      "lease_token": lease_token})[0] == 200
+    report = {**who, "job_id": job_id, "request_id": request_id, "lease_token": lease_token}
+    no_proof = {"state": "no_supervised_stop_proof", "authenticated": True,
+                "source": "coordinator", "worker_id": WORKER, "nonce": NONCE}
+    assert post("native-stop-proof-poll", who) == (200, no_proof)
+    assert post("native-stop-proof-poll", {**who, "token": "invalid"})[0] == 401
+    if proof_first:
+        assert post(ROUTE, stop_envelope) == (202, {"state": "proof_received"})
+        assert post(ROUTE, stop_envelope) == (202, {"state": "proof_received"})
+    else:
+        assert post("native-stop-report", report)[0] == 200
+        assert post("native-stop-proof-poll", who) == (200, no_proof)
     assert pause.pending(WORKER)["phase"] == "requested"
     assert pause.read_resume_checkpoint(WORKER) is None
     expected_checkpoint = {
@@ -912,6 +919,8 @@ def test_authoritative_arena_history_is_bound_to_trusted_native_stop(sandbox, mo
         pause.acknowledge_native_stop_from_arena(terminated, start_signature)
 
     tournament_checkpoint.save(path, SANDBOX_TOURNAMENT_ID, changed)
+    if proof_first:
+        assert post("native-stop-proof-poll", who)[0] == 409
     with pytest.raises(ValueError, match="predecessor changed"):
         pause.acknowledge_native_stop_from_arena(terminated, stop_signature)
     assert pause.pending(WORKER)["phase"] == "requested"
@@ -924,13 +933,27 @@ def test_authoritative_arena_history_is_bound_to_trusted_native_stop(sandbox, mo
     with monkeypatch.context() as patch:
         patch.setattr(pause, "_acknowledge_in_transaction", simulate_failure_after_evidence_write)
         with pytest.raises(RuntimeError, match="interruption before ACK"):
-            pause.acknowledge_native_stop_from_arena(terminated, stop_signature)
+            if proof_first:
+                pause.record_native_stop(WORKER, job_id, request_id, lease_token, token)
+            else:
+                pause.acknowledge_native_stop_from_arena(terminated, stop_signature)
     with sqlite3.connect(path) as db:
         assert db.execute("SELECT request_id,terminated_signature FROM worker_native_stop_executions").fetchone() == (None, None)
+        assert db.execute("SELECT COUNT(*) FROM worker_native_stop_receipts").fetchone() == (int(not proof_first),)
+        assert db.execute("SELECT COUNT(*) FROM worker_native_stop_pending_proofs").fetchone() == (int(proof_first),)
     assert pause.pending(WORKER)["phase"] == "requested"
 
     assert post(ROUTE, envelope("terminated", terminated, key=other_signer))[0] == 401
     expected_ack = (200, {"state": "acknowledged", "checkpoint_sha256": digest})
+    if proof_first:
+        assert post("native-stop-proof-poll", who) == (200, {
+            **no_proof, "state": "supervised_stop_verified", "job_id": job_id,
+            "request_id": request_id, "lease_token": lease_token,
+            "lease_sha256": started["lease_sha256"], "checkpoint_sha256": digest,
+        })
+        assert post("native-stop-report", report)[0] == 200
+        assert pause.pending(WORKER)["phase"] == "acknowledged"
+        assert post("native-stop-proof-poll", who) == (200, no_proof)
     assert post(ROUTE, stop_envelope) == expected_ack
     assert post(ROUTE, stop_envelope) == expected_ack
     assert post(ROUTE, envelope("poll", started))[0] == 409

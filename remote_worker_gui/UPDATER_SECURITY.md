@@ -976,8 +976,10 @@ a podpis format DER ECDSA z SHA-256.
 `acknowledge_native_stop_from_arena` sprawdza podpis, instancję,
 żądanie i dzierżawę, odtwarza legalne ruchy ze sprawdzonego
 checkpointu Areny i łączy digest checkpointu wznowienia z dowodem
-oraz ACK w jednej transakcji. Powtórzenie przyjętego dowodu zwraca
-ten sam digest. Finalizacja ponownie sprawdza poprzednika przed zapisaniem
+oraz ACK w jednej transakcji, gdy dostępne są dowód i raport. Jeśli
+podpisana obserwacja dotrze pierwsza, Arena trwale zapisuje oczekujący
+dowód, pozostawia STOP w fazie `requested` i odpowiada HTTP 202.
+Powtórzenie przyjętego ACK zwraca ten sam digest. Finalizacja ponownie sprawdza poprzednika przed zapisaniem
 checkpointu i rezerwacji. HTTP STOP receipt pozostaje dowodem doręczenia.
 Dedykowany endpoint `POST /api/remote-stop-observer/v1/stop-observations`
 wymaga `ARENA_ANDROID_STOP_OBSERVER_API_ENABLED=1`. Zaufanie wynika z
@@ -995,4 +997,16 @@ identyfikator zadania oraz digest dzierżawy i modelu. Pierwsze zgodne
 `started` wiąże tę dzierżawę z jedną instancją. Worker nie uruchamia
 własnego executora w gałęzi przekazania. Arena odrzuca standardową
 ścieżkę wyniku dla przekazanej dzierżawy. Gałąź kompilacyjna jest domyślnie
-zamknięta do czasu integracji wykonania nadzorowanego i lokalnego raportu STOP.
+zamknięta do czasu podłączenia właściwego nadzorcy Androida.
+
+W natywnej gałęzi nadzorowanej Worker odczytuje polecenie STOP i pobiera
+zweryfikowany dowód przez `native-stop-proof-poll`. Arena uwierzytelnia
+Workera w tym samym snapshocie co odczyt dowodu, ponownie sprawdza
+checkpoint oraz zwraca surową dzierżawę wyłącznie Workerowi, do którego
+należy dany raport STOP2. Worker sprawdza nonce, tożsamość zgłoszenia i
+digest dzierżawy względem polecenia STOP. Zapisuje raport w istniejącym
+CredentialVault pod tym samym pozwoleniem na lokalną operację, po czym
+dostarcza go istniejącą ścieżką i usuwa dopiero po zweryfikowanym receipt.
+Jeśli raport dotrze drugi, jego transakcja potwierdza wciąż aktualny
+checkpoint i atomowo zapisuje ACK. Raport doręczenia pozostaje
+odrębnym etapem od rezerwacji aktualizacji.

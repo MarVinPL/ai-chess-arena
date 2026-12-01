@@ -18,6 +18,7 @@ ROUTES = frozenset({
     "/api/remote-workers/job-result",
     "/api/remote-workers/update-pause-poll",
     "/api/remote-workers/native-stop-handoff",
+    "/api/remote-workers/native-stop-proof-poll",
     "/api/remote-workers/native-stop-report",
     "/api/remote-workers/native-stop-recovery",
     "/api/remote-workers/board-view",
@@ -59,7 +60,7 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
         handler.send_json({"error": "Nieprawidłowe żądanie Workera"}, 400)
         return True
 
-    if path.endswith(("/native-stop-handoff", "/native-stop-recovery", "/native-stop-report")):
+    if path.endswith(("/native-stop-handoff", "/native-stop-proof-poll", "/native-stop-recovery", "/native-stop-report")):
         from remote_worker_update_pause import WorkerUpdatePause
         try:
             admit = lambda: admit_identity(path, worker_id)
@@ -70,6 +71,14 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
                 result = WorkerUpdatePause(db).offer_native_stop_handoff(
                     worker_id, payload["job_id"], payload["lease_token"], token, admit=admit,
                 )
+                handler.send_json(dict(result, authenticated=True, source="coordinator",
+                                       worker_id=worker_id, nonce=nonce))
+                return True
+            if path.endswith("/native-stop-proof-poll"):
+                if os.environ.get("ARENA_ANDROID_STOP_OBSERVER_API_ENABLED") != "1":
+                    handler.send_json({"error": "STOP observer unavailable"}, 503)
+                    return True
+                result = WorkerUpdatePause(db).read_supervised_stop_for_worker(worker_id, token, admit=admit)
                 handler.send_json(dict(result, authenticated=True, source="coordinator",
                                        worker_id=worker_id, nonce=nonce))
                 return True
