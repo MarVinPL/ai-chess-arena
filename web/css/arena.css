@@ -43,7 +43,7 @@ body{background:radial-gradient(ellipse at 50% -18%,#1d3941 0%,var(--arena-bg) 5
 .last-white{box-shadow:inset 0 0 0 3px var(--arena-accent)}
 .last-black{box-shadow:inset 0 0 0 3px #e9b55f}
 .controls{gap:9px}
-button{background:linear-gradient(135deg,#238d84,#176b68);border:1px solid #3eb9ad;color:#f1fffc;box-shadow:0 5px 14px #061c1b55;transition:filter .15s ease,transform .15s ease}
+button{background:linear-gradient(135deg,#1b746d,#176b68);border:1px solid #3eb9ad;color:#f1fffc;box-shadow:0 5px 14px #061c1b55;transition:filter .15s ease,transform .15s ease}
 button:hover:not(:disabled){filter:brightness(1.12);transform:translateY(-1px)}
 button.secondary{background:#293d49;border-color:#405967}
 button.stop{background:#744b4b;border-color:#986363}
