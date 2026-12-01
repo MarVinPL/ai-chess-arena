@@ -926,6 +926,48 @@ async fn check_desktop_worker_release(channel: WorkerReleaseChannel) -> Result<R
     Ok(ReleaseInfo { current_version: current, installed_version_code: None, selection_id: None, candidate_details: None, latest_version: Some(tag.to_owned()), update_available: latest > installed, release_notes_url: notes, apk_asset_available })
 }
 
+// Release notes are optional display text, independent of APK authorization.
+#[tauri::command]
+async fn read_worker_release_notes(selection_id: String) -> Result<Option<String>, String> {
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = selection_id;
+        Ok(None)
+    }
+    #[cfg(target_os = "android")]
+    {
+        #[derive(Deserialize)]
+        struct Notes {
+            id: u64,
+            tag_name: String,
+            draft: bool,
+            prerelease: bool,
+            body: Option<String>,
+        }
+        let candidate = release_selection()?.require(&selection_id)?.clone();
+        let client = reqwest::Client::builder()
+            .https_only(true)
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(8))
+            .build().map_err(|_| "Błąd klienta HTTPS")?;
+        let url = format!("https://api.github.com/repos/MarVinPL/ai-chess-arena/releases/{}", candidate.release_id());
+        let response = client.get(url)
+            .header(reqwest::header::USER_AGENT, "ai-chess-arena-worker-release-notes")
+            .send().await.map_err(|_| "Nie udało się odczytać opisu wydania")?;
+        if response.status() != reqwest::StatusCode::OK {
+            return Err("Opis wydania jest niedostępny".into());
+        }
+        let notes: Notes = bounded_json_response(response, 128 * 1024).await?;
+        if notes.id != candidate.release_id() || notes.tag_name != candidate.release_tag
+            || notes.draft || notes.prerelease != (candidate.channel()? == WorkerReleaseChannel::PreRelease)
+        {
+            return Err("Opis dotyczy innego wydania".into());
+        }
+        release_selection()?.require(&selection_id)?;
+        Ok(notes.body.map(|body| body.trim().chars().take(4096).collect()))
+    }
+}
+
 // The WebView supplies only the opaque ID issued for the native selection.
 #[tauri::command]
 async fn download_worker_apk(app: tauri::AppHandle, selection_id: String) -> Result<(), String> {
@@ -1554,7 +1596,7 @@ mod version_tests {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![worker_version, worker_status, inspect_phone_model_storage, inspect_embedded_llama_engine, prepare_reserved_phone_gguf, benchmark_reserved_phone_gguf, inspect_phone_quic_protocol, inspect_phone_local_model, inspect_android_hardware_profile, set_local_resource_monitoring, inspect_android_resource_snapshot, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, report_worker_version, preview_worker_job, check_worker_release, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, execute_phone_inference_once, phone_inference_supported, reconcile_idle_phone_after_update])
+        .invoke_handler(tauri::generate_handler![worker_version, worker_status, inspect_phone_model_storage, inspect_embedded_llama_engine, prepare_reserved_phone_gguf, benchmark_reserved_phone_gguf, inspect_phone_quic_protocol, inspect_phone_local_model, inspect_android_hardware_profile, set_local_resource_monitoring, inspect_android_resource_snapshot, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, report_worker_version, preview_worker_job, check_worker_release, read_worker_release_notes, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, execute_phone_inference_once, phone_inference_supported, reconcile_idle_phone_after_update])
         .run(tauri::generate_context!())
         .expect("failed to run remote worker GUI");
 }

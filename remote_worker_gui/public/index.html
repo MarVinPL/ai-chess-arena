@@ -30,14 +30,34 @@ button[data-icon]::before{content:attr(data-icon);display:inline-block;margin-in
 <label><input id="localResourceMonitoring" type="checkbox"> Pokazuj bieżące zasoby na tym urządzeniu</label>
 <p id="localResourceStatus" class="muted" role="status">Pomiary lokalne wyłączone.</p>
 <dl id="resourceSnapshotValues" hidden></dl>
-</section></section></div><section class="panel" style="margin-top:16px" aria-labelledby="updateTitle"><h2 id="updateTitle">Aktualizacje aplikacji</h2><label for="updateChannel">Kanał aktualizacji</label><select id="updateChannel" aria-describedby="updateChannelHelp"><option value="latest">Latest — stabilne</option><option value="pre-release">Pre-release — testowe</option></select><p class="muted" id="updateChannelHelp">Kanał określa, które wydania zobaczysz. Sam wybór nie pobiera ani nie instaluje APK.</p><a id="workerReleaseLink" href="#" rel="noopener noreferrer" target="_blank" hidden>Otwórz wydanie na GitHub</a><a id="updateNow" class="release-action" rel="noopener noreferrer" target="_blank" aria-describedby="updateManualHelp" hidden>Aktualizuj</a><p class="muted" id="updateManualHelp">Przycisk Aktualizuj otwiera oficjalną stronę wydania na GitHub do ręcznej aktualizacji. Nie pobiera ani nie instaluje APK.</p><p class="muted" id="updateStatus" role="status">Sprawdź dostępne wydanie. Po pobraniu i weryfikacji APK możesz osobno rozpocząć instalację.</p>
+</section></section></div><section class="panel" style="margin-top:16px" aria-labelledby="updateTitle"><h2 id="updateTitle">Aktualizacje aplikacji</h2><label for="updateChannel">Kanał aktualizacji</label><select id="updateChannel" aria-describedby="updateChannelHelp"><option value="latest">Latest — stabilne</option><option value="pre-release">Pre-release — testowe</option></select><p class="muted" id="updateChannelHelp">Kanał określa, które wydania zobaczysz. Sam wybór nie pobiera ani nie instaluje APK.</p><p class="muted" id="updateStatus" role="status">Sprawdź dostępne wydanie. Po pobraniu i weryfikacji APK możesz osobno rozpocząć instalację.</p>
 <dl id="updateCandidateDetails" hidden aria-label="Szczegóły sprawdzonego wydania">
  <dt>Wydanie</dt><dd id="updateCandidateTag"></dd>
  <dt>versionCode</dt><dd id="updateCandidateCode"></dd>
  <dt>Rozmiar APK</dt><dd id="updateCandidateSize"></dd>
 </dl>
 <label for="autoUpdateCheck"><input id="autoUpdateCheck" type="checkbox" checked> Automatycznie sprawdzaj dostępność nowych wersji (maksymalnie raz na 24 godziny przy uruchomieniu aplikacji)</label>
-<button id="checkUpdate" type="button" class="secondary">Sprawdź aktualizacje</button><a id="manualWorkerUpdate" href="#" target="_blank" rel="noopener noreferrer" hidden style="display:none;margin-left:10px;color:#b9c6ff">Otwórz wydanie APK w przeglądarce</a><button id="downloadWorkerApk" type="button" class="secondary" hidden disabled>Pobierz APK</button><button id="installWorkerApk" type="button" hidden disabled>Zainstaluj aktualizację</button><button id="resumeWorkerGame" type="button" disabled title="Wznowienie wymaga lokalnego silnika obliczeń na tym telefonie">Wznów</button><p class="muted" id="resumeWorkerStatus" role="status" aria-live="polite">Sprawdzanie możliwości wznowienia…</p><progress id="apkDownloadProgress" max="100" value="0" hidden aria-label="Postęp pobierania APK"></progress><p class="muted" id="apkDownloadStatus" role="status">Instalacja APK pozostaje wyłączona do czasu weryfikacji certyfikatu i stanu zadań.</p><button id="checkUpdateSafety" type="button" class="secondary">Sprawdź stan zadań</button><p class="muted" id="updateSafetyStatus" role="status">Instalacja aktualizacji jest wyłączona.</p><button id="checkCoordinatorStop" type="button" class="secondary">Sprawdź polecenie STOP z Areny</button><p class="muted" id="coordinatorStopStatus" role="status" aria-live="polite">Odczyt poleceń nie wstrzymuje obliczeń ani nie zezwala na instalację.</p><p class="muted" id="updateRecoveryStatus" role="status" aria-live="polite">Sprawdzanie lokalnej rezerwacji aktualizacji…</p><button id="initializeUpdateJournals" type="button" class="secondary" hidden>Uzgodnij dzienniki aktualizacji</button><p id="journalInitializationStatus" class="muted" role="status" aria-live="polite"></p><button id="inspectUpdateHold" type="button" class="secondary" hidden disabled>Sprawdź rezerwację na serwerze</button><p class="muted" id="updateHoldRemoteStatus" role="status" aria-live="polite"></p><button id="inspectAndroidSessions" type="button" class="secondary" hidden disabled>Sprawdź sesje instalatora Android</button><p class="muted" id="androidSessionsStatus" role="status" aria-live="polite"></p></section>
+<div class="buttons">
+ <button id="checkUpdate" type="button" class="secondary">Sprawdź aktualizacje</button>
+ <button id="readUpdateNotes" type="button" class="secondary" hidden>Sprawdź opis wydania</button>
+ <button id="downloadWorkerApk" type="button" class="secondary" hidden disabled>Pobierz APK</button>
+ <button id="installWorkerApk" type="button" hidden disabled>Zainstaluj aktualizację</button>
+</div>
+<p class="muted" id="updateReleaseNotes" role="status" hidden style="white-space:pre-wrap;overflow-wrap:anywhere"></p>
+<fieldset id="updateConfirmation" hidden>
+ <legend id="updateConfirmationTitle"></legend>
+ <p id="updateConfirmationMessage"></p>
+ <div class="buttons">
+  <button id="confirmUpdateStep" type="button"></button>
+  <button id="cancelUpdateStep" type="button" class="secondary">Anuluj</button>
+ </div>
+</fieldset>
+<details id="updateFallback" hidden>
+ <summary>Opcja awaryjna</summary>
+ <p class="muted" id="updateManualHelp">Otwórz oficjalne wydanie w przeglądarce, jeśli aktualizacja w aplikacji jest niedostępna.</p>
+ <a id="updateNow" class="release-action" rel="noopener noreferrer" target="_blank" aria-describedby="updateManualHelp" hidden>Otwórz wydanie na GitHub</a>
+</details>
+<button id="resumeWorkerGame" type="button" disabled title="Wznowienie wymaga lokalnego silnika obliczeń na tym telefonie">Wznów</button><p class="muted" id="resumeWorkerStatus" role="status" aria-live="polite">Sprawdzanie możliwości wznowienia…</p><progress id="apkDownloadProgress" max="100" value="0" hidden aria-label="Postęp pobierania APK"></progress><p class="muted" id="apkDownloadStatus" role="status">Instalacja APK pozostaje wyłączona do czasu weryfikacji certyfikatu i stanu zadań.</p><button id="checkUpdateSafety" type="button" class="secondary">Sprawdź stan zadań</button><p class="muted" id="updateSafetyStatus" role="status">Instalacja aktualizacji jest wyłączona.</p><button id="checkCoordinatorStop" type="button" class="secondary">Sprawdź polecenie STOP z Areny</button><p class="muted" id="coordinatorStopStatus" role="status" aria-live="polite">Odczyt poleceń nie wstrzymuje obliczeń ani nie zezwala na instalację.</p><p class="muted" id="updateRecoveryStatus" role="status" aria-live="polite">Sprawdzanie lokalnej rezerwacji aktualizacji…</p><button id="initializeUpdateJournals" type="button" class="secondary" hidden>Uzgodnij dzienniki aktualizacji</button><p id="journalInitializationStatus" class="muted" role="status" aria-live="polite"></p><button id="inspectUpdateHold" type="button" class="secondary" hidden disabled>Sprawdź rezerwację na serwerze</button><p class="muted" id="updateHoldRemoteStatus" role="status" aria-live="polite"></p><button id="inspectAndroidSessions" type="button" class="secondary" hidden disabled>Sprawdź sesje instalatora Android</button><p class="muted" id="androidSessionsStatus" role="status" aria-live="polite"></p></section>
 <aside class="notice" role="status"><span id="backendStatus">Sprawdzanie lokalnego backendu…</span> Token można zapisać i usunąć lokalnie. Weryfikacja tokenu przez VPS jest dostępna po kliknięciu „Sprawdź połączenie HTTPS”. Obliczenia nie są jeszcze podłączone, a przyciski sterowania pozostają nieaktywne.</aside></main><script>
 'use strict';
 // Persist the actual registered Worker ID (including user-chosen IDs like
@@ -546,7 +566,6 @@ checkLocalBackend();
 })();
 const updateToggle=document.getElementById('autoUpdateCheck');
 const releaseChannel=document.getElementById('updateChannel');
-const workerReleaseLink=document.getElementById('workerReleaseLink');
 const updateNow=document.getElementById('updateNow');
 const updatePrefKey='arena-worker-auto-update-check-v1';
 const updateChannelKey='arena-worker-release-channel-v1';
@@ -572,18 +591,50 @@ function renderUpdateCandidate(info){
  document.getElementById('updateCandidateSize').textContent=updateCandidateDetails.hidden?'':
   new Intl.NumberFormat('pl-PL',{maximumFractionDigits:2}).format(details.size_bytes/(1024*1024))+' MiB';
 }
-let currentUpdateSelection=null, installingWorkerApk=false;
+let currentUpdateSelection=null, installingWorkerApk=false, pendingUpdateConfirmation=null;
+const updateConfirmation=document.getElementById('updateConfirmation');
+const confirmUpdateStep=document.getElementById('confirmUpdateStep');
+const updateFallback=document.getElementById('updateFallback');
+const readUpdateNotes=document.getElementById('readUpdateNotes');
+const updateReleaseNotes=document.getElementById('updateReleaseNotes');
+function clearUpdateConfirmation(){
+ pendingUpdateConfirmation=null;
+ updateConfirmation.hidden=true;
+}
+function confirmUpdateAction(trigger,title,message,action){
+ const selectionId=currentUpdateSelection, revision=updateChannelRevision;
+ if(!selectionId||trigger.hidden||trigger.disabled||downloadingWorkerApk||installingWorkerApk||checkingUpdate)return;
+ pendingUpdateConfirmation={selectionId,revision,trigger,action};
+ document.getElementById('updateConfirmationTitle').textContent=title;
+ document.getElementById('updateConfirmationMessage').textContent=message;
+ confirmUpdateStep.textContent=title;
+ updateConfirmation.hidden=false;
+ document.getElementById('cancelUpdateStep').focus?.();
+}
+document.getElementById('cancelUpdateStep').addEventListener('click',()=>{
+ const trigger=pendingUpdateConfirmation?.trigger;
+ clearUpdateConfirmation();
+ trigger?.focus?.();
+});
+confirmUpdateStep.addEventListener('click',()=>{
+ const pending=pendingUpdateConfirmation;
+ clearUpdateConfirmation();
+ if(pending&&pending.selectionId===currentUpdateSelection&&pending.revision===updateChannelRevision
+  &&!pending.trigger.hidden&&!pending.trigger.disabled&&!downloadingWorkerApk&&!installingWorkerApk&&!checkingUpdate){
+  return pending.action(pending.selectionId,pending.revision);
+ }
+});
 function hideReleaseLink(){
  currentUpdateSelection=null;
  renderUpdateCandidate(null);
- const manual=document.getElementById('manualWorkerUpdate');
- manual.hidden=true;manual.style.display='none';manual.removeAttribute('href');
+ clearUpdateConfirmation();
+ readUpdateNotes.hidden=true;readUpdateNotes.disabled=false;
+ updateReleaseNotes.hidden=true;updateReleaseNotes.textContent='';
  const download=document.getElementById('downloadWorkerApk');
  download.hidden=true;download.disabled=true;
  const install=document.getElementById('installWorkerApk');
  install.hidden=true;install.disabled=true;
- workerReleaseLink.hidden=true;
- workerReleaseLink.removeAttribute('href');
+ updateFallback.hidden=true;updateFallback.open=false;
  updateNow.hidden=true;
  updateNow.removeAttribute('href');
 }
@@ -609,6 +660,7 @@ async function checkForWorkerUpdate(){
  if(!invoke){status.textContent='Sprawdzanie wydań wymaga aplikacji Tauri.';return;}
  checkingUpdate=true;
  button.disabled=true;
+ if(downloadingWorkerApk){apkProgress.hidden=true;apkStatus.textContent='';}
  hideReleaseLink();
  status.textContent='Sprawdzanie wydań Workera — '+(channel==='latest'?'Latest':'Pre-release')+'…';
  try{
@@ -639,19 +691,13 @@ async function checkForWorkerUpdate(){
   const url=info.release_notes_url;
   if(typeof url==='string'&&/^https:\/\/github\.com\/MarVinPL\/ai-chess-arena\/releases\/tag\/worker-v[0-9A-Za-z.-]+$/.test(url) &&
      url==='https://github.com/MarVinPL/ai-chess-arena/releases/tag/'+tag){
-   const manual=document.getElementById('manualWorkerUpdate');
-   if(channel==='latest' && info.update_available===true && info.apk_asset_available===true){
-    manual.href=info.release_notes_url;
-    manual.hidden=false;manual.style.display='inline-block';
-   }
-   workerReleaseLink.href=url;
-   workerReleaseLink.hidden=false;
-   // Metadata-only update action: never download or install an unverified APK.
    if(info.update_available===true){
     updateNow.href=url;
     updateNow.hidden=false;
+    updateFallback.hidden=false;
    }
   }
+  readUpdateNotes.hidden=!currentUpdateSelection;
   try{localStorage.setItem(updateLastKey+'-'+channel,String(Date.now()));}catch(_){}
  }catch(_){
   if(revision===updateChannelRevision&&channel===releaseChannel.value)status.textContent='Nie udało się sprawdzić wydań w kanale '+(channel==='latest'?'Latest':'Pre-release')+'. Spróbuj później.';
@@ -679,6 +725,27 @@ releaseChannel.addEventListener('change',()=>{
  void checkForWorkerUpdate(); // An explicit channel change is a manual check.
 });
 document.getElementById('checkUpdate').addEventListener('click',checkForWorkerUpdate);
+readUpdateNotes.addEventListener('click',async()=>{
+ const selectionId=currentUpdateSelection,revision=updateChannelRevision;
+ const invoke=window.__TAURI__?.core?.invoke;
+ if(!selectionId||!invoke||readUpdateNotes.disabled||installingWorkerApk)return;
+ readUpdateNotes.disabled=true;
+ updateReleaseNotes.hidden=false;
+ updateReleaseNotes.textContent='Wczytywanie opisu wydania…';
+ try{
+  const notes=await invoke('read_worker_release_notes',{selectionId});
+  if(revision===updateChannelRevision&&selectionId===currentUpdateSelection){
+   updateReleaseNotes.textContent=typeof notes==='string'&&notes?notes:'Wydanie nie zawiera opisu.';
+  }
+ }catch(_){
+  if(revision===updateChannelRevision&&selectionId===currentUpdateSelection){
+   updateReleaseNotes.textContent='Opis wydania jest chwilowo niedostępny.';
+  }
+ }finally{
+  if(revision===updateChannelRevision&&selectionId===currentUpdateSelection)readUpdateNotes.disabled=false;
+ }
+});
+
 let downloadingWorkerApk=false, downloadRevision=null;
 const apkProgress=document.getElementById('apkDownloadProgress');
 const apkStatus=document.getElementById('apkDownloadStatus');
@@ -694,17 +761,20 @@ if(window.__TAURI__?.event?.listen){
   apkStatus.textContent=`Pobieranie APK: ${apkProgress.value}%`;
  }).catch(()=>{if(downloadingWorkerApk&&downloadRevision===updateChannelRevision)apkStatus.textContent='Nie można odczytać postępu pobierania.';});
 }
-downloadApkButton.addEventListener('click',async()=>{
- const selectionId=currentUpdateSelection;
- if(!selectionId||downloadingWorkerApk||installingWorkerApk||downloadApkButton.disabled)return;
+downloadApkButton.addEventListener('click',()=>{
+ confirmUpdateAction(downloadApkButton,'Potwierdź pobranie',
+  'Worker pobierze i sprawdzi APK wybranego wydania.',downloadSelectedWorkerApk);
+});
+async function downloadSelectedWorkerApk(selectionId,revision){
  const invoke=window.__TAURI__?.core?.invoke;
  if(!invoke){apkStatus.textContent='Pobieranie wymaga aplikacji Android.';return;}
  installApkButton.hidden=true;installApkButton.disabled=true;
- const revision=updateChannelRevision;
  downloadRevision=revision;downloadingWorkerApk=true;downloadApkButton.disabled=true;apkProgress.hidden=false;apkProgress.value=0;
  apkStatus.textContent='Pobieranie i weryfikacja SHA-256 APK…';
+ let downloaded=false;
  try{
   await invoke('download_worker_apk',{selectionId});
+  downloaded=true;
   if(revision!==updateChannelRevision)return;
   apkProgress.value=100;
   apkStatus.textContent='APK pobrany. Sprawdzanie certyfikatu i wersji przez Android…';
@@ -721,14 +791,18 @@ downloadApkButton.addEventListener('click',async()=>{
  }catch(_){
   if(revision!==updateChannelRevision)return;
   installApkButton.hidden=true;installApkButton.disabled=true;
-  apkStatus.textContent='Nie udało się bezpiecznie pobrać APK. Żadna instalacja nie została uruchomiona.';
+  apkProgress.hidden=true;
+  apkStatus.textContent=downloaded?'Weryfikacja pobranego APK nie powiodła się. Sprawdź wydanie ponownie.':
+   'Pobieranie APK nie powiodło się. Możesz spróbować ponownie.';
  }finally{downloadRevision=null;downloadingWorkerApk=false;downloadApkButton.disabled=downloadApkButton.hidden||!currentUpdateSelection;}
-});
+}
 // The native command rechecks coordinator state, SHA-256 and signer
 // immediately before the OS PackageInstaller transaction.
-installApkButton.addEventListener('click',async()=>{
- const selectionId=currentUpdateSelection;
- if(!selectionId||installingWorkerApk||installApkButton.disabled)return;
+installApkButton.addEventListener('click',()=>{
+ confirmUpdateAction(installApkButton,'Potwierdź instalację',
+  'Worker sprawdzi rezerwację, a Android poprosi o osobne potwierdzenie aktualizacji.',installSelectedWorkerApk);
+});
+async function installSelectedWorkerApk(selectionId){
  const invoke=window.__TAURI__?.core?.invoke;
  if(!invoke){apkStatus.textContent='Instalacja wymaga Workera na Androidzie.';return;}
  installingWorkerApk=true;
@@ -745,6 +819,7 @@ installApkButton.addEventListener('click',async()=>{
   apkStatus.textContent=result==='submitted'
    ?'Przekazano APK do instalatora Android. Potwierdź aktualizację w systemie. Po uruchomieniu nowej wersji nastąpi sprawdzenie.'
    :'Niepotwierdzony stan instalatora Android.';
+  await refreshUpdateRecoveryStatus();
  }catch(error){
   apkStatus.textContent='Nie można rozpocząć instalacji: '+String(error||'nieznany błąd')+
    '. Przy niepewnym stanie nie próbuj ponownie bez uzgodnienia rezerwacji.';
@@ -755,7 +830,7 @@ installApkButton.addEventListener('click',async()=>{
   document.getElementById('checkUpdate').disabled=false;
   hideReleaseLink();
  }
-});
+}
 async function reconcileInstalledApkAtStartup(){
  const invoke=window.__TAURI__?.core?.invoke;
  if(!invoke)return;

@@ -187,6 +187,10 @@ impl ReleaseCandidate {
         }
     }
 
+    pub(crate) fn release_id(&self) -> u64 {
+        self.release_id
+    }
+
     pub(crate) fn size_bytes(&self) -> u64 {
         self.asset_size
     }
