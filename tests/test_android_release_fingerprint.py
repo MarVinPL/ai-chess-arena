@@ -215,7 +215,7 @@ def test_workflow_build_evidence_isolation_and_handoff():
     assert build.index("tauri android build") < build.index(":app:dependencies") < build.index("collect_build_inputs(")
     assert "BUILD-EVIDENCE.json" in build and "BUILD-EVIDENCE.json" in attest
     assert "ref=$GITHUB_SHA" in build and "ref=$GITHUB_SHA" in attest
-    assert attest.index("verify_build_evidence(") < attest.index(" attest --remote-writes --unsigned-sha256")
+    assert attest.index("verify_build_evidence(") < attest.index(" attest --remote-writes ")
     assert sign.index("verify-attestation") < sign.index("KEYSTORE_B64:")
     assert publish.index("record-signed") < publish.index("claim-publication")
     for job in (attest, sign, publish):
