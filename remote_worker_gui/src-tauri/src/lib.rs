@@ -687,11 +687,18 @@ async fn check_update_safety(server: String, worker_id: String) -> Result<String
 // Read-only release discovery. GitHub metadata is never treated as permission
 // to install: signed Tauri artifacts and a verified idle state are required.
 #[derive(Serialize)]
+struct ReleaseCandidateDetails {
+    version_code: u64,
+    size_bytes: u64,
+}
+
+#[derive(Serialize)]
 struct ReleaseInfo {
     current_version: String,
     installed_version_code: Option<u64>,
     selection_id: Option<String>,
     latest_version: Option<String>,
+    candidate_details: Option<ReleaseCandidateDetails>,
     update_available: bool,
     release_notes_url: Option<String>,
     // Read-only indicator: candidate metadata is not an installable APK.
@@ -841,6 +848,10 @@ async fn check_android_worker_release(channel: WorkerReleaseChannel) -> Result<R
         installed_version_code: Some(installed.long_version_code),
         selection_id: upgrade.map(|_| id),
         latest_version: candidate.map(|row| row.release_tag.clone()),
+        candidate_details: candidate.map(|row| ReleaseCandidateDetails {
+            version_code: row.version_code,
+            size_bytes: row.size_bytes(),
+        }),
         update_available: upgrade.is_some(),
         release_notes_url: candidate.map(|row| {
             format!("https://github.com/MarVinPL/ai-chess-arena/releases/tag/{}", row.release_tag)
@@ -898,7 +909,7 @@ async fn check_desktop_worker_release(channel: WorkerReleaseChannel) -> Result<R
     let installed = numeric_version(&current).ok_or("Nieprawidłowa wersja aplikacji")?;
     let candidate = newest_worker_release(&releases, channel);
     let Some((latest, tag, data)) = candidate else {
-        return Ok(ReleaseInfo { current_version: current, installed_version_code: None, selection_id: None, latest_version: None, update_available: false, release_notes_url: None, apk_asset_available: false });
+        return Ok(ReleaseInfo { current_version: current, installed_version_code: None, selection_id: None, candidate_details: None, latest_version: None, update_available: false, release_notes_url: None, apk_asset_available: false });
     };
     let expected_path = format!("/MarVinPL/ai-chess-arena/releases/tag/{tag}");
     let notes = data.get("html_url").and_then(|v| v.as_str())
@@ -912,7 +923,7 @@ async fn check_desktop_worker_release(channel: WorkerReleaseChannel) -> Result<R
     // Preserve the desktop informational comparison. APK operations are Android-only.
     let apk_asset_available = latest > installed
         && android_update_asset::select_apk_candidate(data, tag).is_some();
-    Ok(ReleaseInfo { current_version: current, installed_version_code: None, selection_id: None, latest_version: Some(tag.to_owned()), update_available: latest > installed, release_notes_url: notes, apk_asset_available })
+    Ok(ReleaseInfo { current_version: current, installed_version_code: None, selection_id: None, candidate_details: None, latest_version: Some(tag.to_owned()), update_available: latest > installed, release_notes_url: notes, apk_asset_available })
 }
 
 // The WebView supplies only the opaque ID issued for the native selection.

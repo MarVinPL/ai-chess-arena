@@ -186,6 +186,10 @@ impl ReleaseCandidate {
             expected_sha256: self.signed_apk_sha256.clone(),
         }
     }
+
+    pub(crate) fn size_bytes(&self) -> u64 {
+        self.asset_size
+    }
 }
 
 #[derive(Default)]
