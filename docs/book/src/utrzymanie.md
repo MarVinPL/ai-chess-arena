@@ -17,4 +17,4 @@ Uzasadnienia dotyczą dokładnie jednego rozdziału lub ścieżki i wymagają pr
 
 Fragment limitu komunikatu w API jest porównywany z kodem źródłowym bez uruchamiania aplikacji. Po zmianie parametru wykonać `python3 docs/book/contracts.py --update`, przejrzeć różnicę i odpowiednio zaktualizować pozostałe rozdziały.
 
-HTML i PDF powstają z tych samych zatwierdzonych źródeł. Cięższa kompilacja jest uruchamiana tylko przy zmianach infrastruktury dokumentacji lub książki. Publikacja wymaga zgody właściciela na zakres publiczny i konfigurację Pages.
+HTML i natywny widok wydruku całej książki powstają z tych samych zatwierdzonych źródeł. PDF jest opcjonalny: można zapisać go ręcznie z funkcji drukowania przeglądarki; CI nie generuje plików PDF. Cięższa kompilacja jest uruchamiana tylko przy zmianach infrastruktury dokumentacji lub książki. Publikacja wymaga zgody właściciela na zakres publiczny i konfigurację Pages.

@@ -32,7 +32,7 @@ jobs:
         if: github.event_name == 'pull_request'
         id: impact
         run: python3 docs/book/impact.py --event "$GITHUB_EVENT_PATH" --output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
-      - name: Build HTML and PDF
+      - name: Build HTML and native print view
         if: github.event_name == 'push' || steps.impact.outputs.build == 'true'
         uses: ./.github/actions/build-docs
       - name: Store temporary validation artifact

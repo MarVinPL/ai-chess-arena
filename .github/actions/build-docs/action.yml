@@ -1,9 +1,9 @@
 name: Build AI Chess Arena documentation
-description: Build and verify mdBook HTML and PDF; no deployment
+description: Build and verify mdBook HTML and native print view; no deployment
 runs:
   using: composite
   steps:
-    - name: Read pinned versions
+    - name: Read pinned mdBook version
       id: tools
       shell: bash
       run: |
@@ -12,7 +12,6 @@ runs:
         with open("docs/book/toolchain.toml", "rb") as f:
             tools = tomllib.load(f)
         print("mdbook=" + tools["mdbook"]["version"])
-        print("chrome=" + tools["chrome"]["version"])
         PY
     - name: Install mdBook
       uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
@@ -20,32 +19,6 @@ runs:
         tool: mdbook@${{ steps.tools.outputs.mdbook }}
         checksum: 'true'
         fallback: none
-    - name: Install pinned Chrome
-      id: chrome
-      uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4 # v2.2.0
-      with:
-        chrome-version: ${{ steps.tools.outputs.chrome }}
-        install-dependencies: 'false'
-        install-chromedriver: 'false'
-        no-sudo: 'true'
-    - name: Install PDF verifier into runner temp
+    - name: Build and verify HTML
       shell: bash
-      run: python3 -m pip install --no-deps --require-hashes --target "$RUNNER_TEMP/arena-docs-py" -r docs/book/requirements-pdf.txt
-    - name: Build and verify both formats
-      shell: bash
-      env:
-        CHROME_PATH: ${{ steps.chrome.outputs.chrome-path }}
-      run: |
-        # Use the runner's already installed, root-owned Chrome sandbox helper
-        # for CfT on Ubuntu 24.04. No sudo, chmod, sysctl or AppArmor changes.
-        # See Chromium docs/security/apparmor-userns-restrictions.md.
-        helper=/opt/google/chrome/chrome-sandbox
-        if [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_OS:-}" == Linux && -f "$helper" ]]; then
-          if [[ -L "$helper" || "$(stat -c '%u:%a' "$helper")" != "0:4755" ]]; then
-            echo "Unexpected Chrome sandbox helper ownership/mode" >&2
-            exit 1
-          fi
-          export CHROME_DEVEL_SANDBOX="$helper"
-          echo "Using preinstalled root-owned Chrome sandbox helper"
-        fi
-        PYTHONPATH="$RUNNER_TEMP/arena-docs-py" python3 docs/book/build.py --chrome "$CHROME_PATH"
+      run: python3 docs/book/build.py

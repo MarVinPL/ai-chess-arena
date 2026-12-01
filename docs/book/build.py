@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""Build a reviewed-source mdBook and its printable PDF; never publish."""
+"""Build a reviewed-source mdBook with its native print view; never publish."""
 import argparse
 import datetime
-import html
 from html.parser import HTMLParser
 import os
 from pathlib import Path
@@ -13,10 +12,7 @@ import tempfile
 import tomllib
 from urllib.parse import unquote, urlsplit
 
-from pypdf import PdfReader
-
 ROOT = Path(__file__).resolve().parent
-PDF = "ai-chess-arena.pdf"
 
 
 def run(*args, **kwargs):
@@ -78,70 +74,34 @@ def check_links(output):
                 raise ValueError(f"Missing anchor in {path.name}: {value}")
 
 
-def print_toc(path):
-    source = path.read_text(encoding="utf-8")
-    headings = Page(source).headings
+def validate_output(output, sha):
+    index = output / "index.html"
+    printable = output / "print.html"
+    if not index.is_file() or not printable.is_file() or not any(output.glob("searchindex*")):
+        raise ValueError("Missing HTML index, native print view or search")
+    print_source = printable.read_text(encoding="utf-8")
+    headings = Page(print_source).headings
     if not headings or any(not anchor or not title.strip() for anchor, title in headings):
         raise ValueError("Missing printable chapter titles")
     if len({a for a, _ in headings}) != len(headings):
         raise ValueError("Duplicate printable chapter anchors")
-    links = "".join(f'<li><a href="#{html.escape(anchor, quote=True)}">{html.escape(title)}</a></li>'
-                    for anchor, title in headings)
-    toc = ('<section class="arena-print-toc"><h2>Spis treści</h2>'
-           f'<ol>{links}</ol></section>')
-    # No scripts or network resources are required for printing.
-    csp = ("default-src 'none'; script-src 'none'; "
-           "style-src 'self' 'unsafe-inline' file:; "
-           "font-src 'self' data: file:; img-src 'self' data: file:; "
-           "connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'")
-    security = (f'<meta http-equiv="Content-Security-Policy" content="{csp}">'
-                '<style>@media print { .arena-print-toc { break-after: page; } }</style>')
-    if source.count("<main>") != 1 or source.count("<head>") != 1:
-        raise ValueError("Unexpected mdBook print template")
-    # Keep the web print view usable; apply the restrictive policy only to the
-    # temporary browser input (the web print view still has its own scripts).
-    path.write_text(source.replace("<main>", "<main>" + toc, 1), encoding="utf-8")
-    restricted = path.with_name(".arena-print-input.html")
-    restricted.write_text(source.replace("<main>", "<main>" + toc, 1)
-                          .replace("<head>", "<head>" + security, 1), encoding="utf-8")
-    return headings, restricted
-
-
-def verify_pdf(path, headings, sha):
-    reader = PdfReader(path, strict=True)
-    if len(reader.pages) < 2:
-        raise ValueError("Expected multi-page PDF")
-    text = " ".join(" ".join((p.extract_text() or "").split()) for p in reader.pages)
-    if "Spis treści" not in text or sha not in re.sub(r"\s+", "", text):
-        raise ValueError("PDF missing contents or source SHA")
-    for _, title in headings:
-        if title not in text:
-            raise ValueError(f"PDF missing chapter: {title}")
-    internal = 0
-    external = 0
-    for page in reader.pages:
-        for ref in page.get("/Annots", []):
-            annot = ref.get_object()
-            if annot.get("/Subtype") != "/Link":
-                continue
-            action = annot.get("/A") or {}
-            if annot.get("/Dest") is not None or action.get("/S") == "/GoTo":
-                internal += 1
-            if action.get("/S") == "/URI":
-                uri = str(action.get("/URI", ""))
-                if not uri.startswith(("https://", "http://", "mailto:")):
-                    raise ValueError(f"Unsafe PDF link: {uri}")
-                external += 1
-    if internal < len(headings):
-        raise ValueError(f"PDF contents links incomplete: {internal}")
-    print(f"PDF PASS: {len(reader.pages)} pages, {len(headings)} headings, "
-          f"{internal} internal links, {external} external links")
+    if sha not in index.read_text(encoding="utf-8") or sha not in print_source:
+        raise ValueError("Missing source commit in HTML or native print view")
+    # Each chapter's headings must also be present in the complete print view.
+    printed = {title.strip() for _, title in headings}
+    for path in output.rglob("*.html"):
+        if path.name in ("index.html", "print.html", "404.html"):
+            continue
+        chapter = Page(path.read_text(encoding="utf-8"))
+        if any(title.strip() not in printed for _, title in chapter.headings):
+            raise ValueError(f"Missing chapter heading in native print view: {path.name}")
+    check_links(output)
+    print(f"Native print view PASS: {len(headings)} chapter headings")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mdbook", default="mdbook")
-    parser.add_argument("--chrome", required=True)
     parser.add_argument("--output", type=Path, default=ROOT / "book")
     args = parser.parse_args()
     output = args.output.resolve()
@@ -151,11 +111,8 @@ def main():
         raise ValueError("Output parent must exist")
     lock = tomllib.loads((ROOT / "toolchain.toml").read_text())
     mdbook = run(args.mdbook, "--version", capture_output=True).stdout.strip()
-    chrome = run(args.chrome, "--version", capture_output=True).stdout.strip()
     if mdbook != "mdbook v" + lock["mdbook"]["version"]:
         raise ValueError(f"Unexpected mdBook: {mdbook}")
-    if re.search(r"\b" + re.escape(lock["chrome"]["version"]) + r"\b", chrome) is None:
-        raise ValueError(f"Unexpected Chrome: {chrome}")
     sha = run("git", "-C", str(ROOT), "rev-parse", "HEAD", capture_output=True).stdout.strip()
     date = run("git", "-C", str(ROOT), "show", "-s", "--format=%cs", "HEAD",
                capture_output=True).stdout.strip()
@@ -183,35 +140,9 @@ def main():
                     "- Status: robocza, bez potwierdzenia wdrożenia i odbioru fizycznego.\n")
         run(args.mdbook, "build", str(source))
         site = source / "book"
-        if not (site / "index.html").is_file() or not any(site.glob("searchindex*")):
-            raise ValueError("Missing HTML index or search")
-        check_links(site)
-        headings, print_input = print_toc(site / "print.html")
-        pdf = site / PDF
-        try:
-            run(args.chrome, "--headless", "--disable-gpu",
-                "--disable-background-networking", "--disable-extensions",
-                "--no-first-run", "--no-default-browser-check",
-                "--host-resolver-rules=MAP * ~NOTFOUND", "--no-pdf-header-footer",
-                "--user-data-dir=" + str(temp / "profile"), "--print-to-pdf=" + str(pdf),
-                print_input.as_uri(), capture_output=True)
-        except subprocess.CalledProcessError as exc:
-            # Escape untrusted stderr instead of emitting workflow commands.
-            print("Chrome renderer stderr:", repr((exc.stderr or "")[-4000:]))
-            raise
-        print_input.unlink()
-        verify_pdf(pdf, headings, sha)
-        # Expose the PDF on the HTML landing page, not in the PDF itself.
-        for name in ("index.html", "wprowadzenie.html"):
-            path = site / name
-            s = path.read_text(encoding="utf-8")
-            if s.count("<main>") != 1:
-                raise ValueError(f"Unexpected page template: {name}")
-            path.write_text(s.replace("<main>", f'<main><p><a href="{PDF}">Pobierz PDF</a></p>', 1),
-                            encoding="utf-8")
-        check_links(site)
+        validate_output(site, sha)
         os.replace(site, output)
-    print(f"HTML and PDF PASS: {output}")
+    print(f"HTML PASS: {output}")
 
 
 if __name__ == "__main__":
