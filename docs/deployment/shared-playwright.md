@@ -35,3 +35,7 @@ Screenshoty smoke testu są w pamięci. Testy projektowe mają usuwać własne
 tymczasowe profile i artefakty po zakończeniu. Nie usuwać cache ani
 instalacji innych projektów. Nie uruchamiać instalatora równocześnie
 z testami korzystającymi ze wspólnego środowiska.
+
+## GitHub-hosted CI (#532, etap 1)
+
+`Browser E2E` korzysta z istniejącego Chrome na Ubuntu 24.04, bez instalowania akcji Marketplace lub drugiej przeglądarki. `npm ci --ignore-scripts` w `deploy/playwright-tools` z `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1` zachowuje istniejący lockfile. Launcher dostaje `PLAYWRIGHT_TOOLS_HOME` i `PLAYWRIGHT_CHROMIUM_EXECUTABLE` z joba. `sandbox-check.cjs` sprawdza flagi uruchomieniowe oraz rzeczywisty raport `chrome://sandbox` (PID, network namespaces, seccomp); brak dowodu kończy job błędem. Nie zmieniamy konfiguracji VPS. Pełny zestaw i axe-core są kolejnym etapem.

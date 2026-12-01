@@ -1,0 +1,68 @@
+name: Browser E2E
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: browser-e2e-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  browser-e2e:
+    name: Browser E2E
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test routing and sandbox evidence validation
+        run: |
+          python3 tests/e2e/test_ci_impact.py
+          node --test tests/e2e/sandbox-check.test.cjs
+      - name: Classify PR impact
+        id: impact
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 tests/e2e/ci-impact.py
+      - name: Select preinstalled Chrome
+        if: github.event_name != 'pull_request' || steps.impact.outputs.run == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(id -u)" -ne 0
+          browser="$(command -v google-chrome)"
+          test -x "$browser"
+          printf 'Image: %s %s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
+          "$browser" --version
+          node --version
+          npm --version
+          printf 'PLAYWRIGHT_CHROMIUM_EXECUTABLE=%s\n' "$browser" >> "$GITHUB_ENV"
+          printf 'PLAYWRIGHT_TOOLS_HOME=%s\n' "$GITHUB_WORKSPACE/deploy/playwright-tools" >> "$GITHUB_ENV"
+      - name: Install locked Playwright dependencies
+        if: github.event_name != 'pull_request' || steps.impact.outputs.run == 'true'
+        working-directory: deploy/playwright-tools
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify live sandbox
+        if: github.event_name != 'pull_request' || steps.impact.outputs.run == 'true'
+        run: sh deploy/playwright-tools/run tests/e2e/sandbox-check.cjs
+      - name: Existing desktop and mobile smoke
+        if: github.event_name != 'pull_request' || steps.impact.outputs.run == 'true'
+        run: sh deploy/playwright-tools/run deploy/playwright-tools/smoke.cjs
+      - name: Record routing result
+        if: success()
+        env:
+          ROUTE: ${{ steps.impact.outputs.run }}
+        run: |
+          if [ "$ROUTE" = false ]; then
+            echo "Browser smoke: NOT APPLICABLE (documentation only or no changes)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Browser sandbox and smoke: PASS (stage 1 only; not full E2E/WCAG)" >> "$GITHUB_STEP_SUMMARY"
+          fi
