@@ -1,4 +1,14 @@
-# Android APK distribution (planned; not yet built)
+# Android APK distribution
+
+## Trusted release approval
+
+Open the run under [Trusted Android release](https://github.com/MarVinPL/ai-chess-arena/actions/workflows/worker-android-trusted-release.yml) in GitHub Actions for the intended version, channel and source commit. A normal release goes through `build → attest → sign → publish`. After `attest` succeeds, the `sign` job waits for review of the `android-signing` environment. In **Review deployments**, select that environment after checking the run and its release inputs. The GitHub Actions [review instructions](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/review-deployments) describe the screen.
+
+A workflow-level **Pending** status can indicate that it is behind another run in the same concurrency group. Check the workflow and environment names. The **Runtime artifact provenance** workflow uses the separate `runtime-release` environment. A signing request for the APK appears on the trusted Android release run under `android-signing`.
+
+In [Latest 0.1.5, versionCode 1006](https://github.com/MarVinPL/ai-chess-arena/actions/runs/46564643906), `build` completed at 03:00:32 UTC and `attest` at 03:01:23 UTC on 1 December 2026. GitHub recorded `android-signing` as waiting at 03:01:25 UTC. The `sign` job began at 03:03:05 UTC after the environment approval. The separate [Runtime artifact provenance run 46562473541](https://github.com/MarVinPL/ai-chess-arena/actions/runs/46562473541) was queued behind [run 46542947790](https://github.com/MarVinPL/ai-chess-arena/actions/runs/46542947790), which required review of `runtime-release`.
+
+## Historical local build notes (November 2026)
 
 The Android edition is a native **single `.apk`** installer with application ID
 `pl.marvin.aichessarena.worker`. It is not a PWA and does not require the
