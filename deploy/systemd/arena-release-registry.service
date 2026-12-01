@@ -1,0 +1,37 @@
+[Unit]
+Description=AI Chess Arena Android release registry writer
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=exec
+DynamicUser=yes
+User=arena-release-registry
+WorkingDirectory=/opt/arena-release-registry/tools
+EnvironmentFile=/etc/arena-release-registry/writer.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+LoadCredential=github-app.pem:/etc/arena-release-registry/github-app.pem
+LoadCredential=ruleset-audit-token:/etc/arena-release-registry/ruleset-audit-token
+ExecStart=/opt/arena-release-registry/.venv/bin/python -m gunicorn --bind 127.0.0.1:8962 --workers 1 --no-control-socket --timeout 120 --limit-request-line 2048 --limit-request-field_size 9216 android_release_registry_service:create_app()
+Restart=on-failure
+RestartSec=3s
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target

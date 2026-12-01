@@ -702,6 +702,11 @@ def _asset_progress(on_status, version, kind, stage, received=None, total=None):
 def _ensure_version_file(version_id, on_status=None):
     """Fetch a missing GGUF on demand, then verify it against the pinned manifest."""
     version = _version_record(version_id)
+    approval = model_store.read_version_admission(version_id)
+    if approval is not None and (version['sha256'], version['size_bytes']) != (
+        approval['sha256'], approval['size_bytes'],
+    ):
+        raise ValueError('Metadane GGUF zmieniły się przed weryfikacją pliku')
     expected = model_store.MANAGED_DIR / version['filename']
     if not expected.is_file():
         try:
@@ -735,12 +740,15 @@ def _ensure_version_file(version_id, on_status=None):
         raise RuntimeError('Plik GGUF nie jest oznaczoną kopią zarządzaną przez Arenę')
     _asset_progress(on_status, version, 'target', 'model_verifying')
     path = str(_version_path(version))
+    if model_store.read_version_admission(version_id) != approval:
+        raise ValueError('Decyzja dopuszczenia zmieniła się podczas weryfikacji GGUF')
     _asset_progress(on_status, version, 'target', 'model_asset_ready')
     return path
 
 
 def _ensure_version_assets(version_id, on_status=None):
     """Fetch missing target/draft files only when a game actually needs them."""
+    asset_approval = model_store.read_version_assets_admission(version_id)
     target_path = _ensure_version_file(version_id, on_status=on_status)
     version = _version_record(version_id)
     draft_path = None
@@ -776,6 +784,8 @@ def _ensure_version_assets(version_id, on_status=None):
             raise RuntimeError('Plik draft nie zgadza się z manifestem SHA-256/rozmiaru')
         draft_path = str(expected)
         _asset_progress(on_status, version, 'draft', 'model_asset_ready')
+    if model_store.read_version_assets_admission(version_id) != asset_approval:
+        raise ValueError('Decyzja lub manifest zmieniły się podczas przygotowania zestawu GGUF')
     return {'path': target_path, 'draft_path': draft_path}
 
 
@@ -901,8 +911,9 @@ class TournamentPreflightError(RuntimeError):
 
 def tournament_preflight(tournament_id):
     """Check metadata, license decision, and runtime; local weights are lazy-cached."""
-    entries = league.tournament_entry_status(tournament_id)
     with league.connect() as connection:
+        connection.execute('BEGIN')
+        entries = league.tournament_entry_status(tournament_id, db=connection)
         try:
             admission = {item['model_id']: item for item in
                          model_allowlist.load_allowlist(connection)['models']}
@@ -953,7 +964,7 @@ def tournament_preflight(tournament_id):
             reasons.append('nie można zweryfikować allowlisty: ' + allowlist_error)
         else:
             reasons.extend(model_allowlist.tournament_admission_blockers(
-                admission.get(entry['model_id']), model_id=entry['model_id'],
+                admission.get(entry['model_id']), model_id=entry['model_id'], version_id=entry.get('version_id'),
                 repo_id=entry.get('repo_id'), revision=entry.get('revision'),
                 license_name=entry.get('license'),
                 license_verified=entry.get('license_verified') is True,
@@ -2668,6 +2679,8 @@ class Handler(BaseHTTPRequestHandler):
                             c, model_id=int(payload.get('model_id', 0)),
                             action='admit' if path.endswith('/admit') else 'revoke',
                             confirm=payload.get('confirm') is True, reason=payload.get('reason', ''),
+                            version_id=payload.get('version_id'), artifact_pin=payload.get('artifact_pin'),
+                            expected_decision_id=payload.get('expected_decision_id'), draft_pin=payload.get('draft_pin'),
                         )
                 elif path == '/api/models/license-evidence':
                     version_id = int(payload.get('version_id', 0))

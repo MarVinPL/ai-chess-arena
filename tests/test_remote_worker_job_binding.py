@@ -1,4 +1,6 @@
+from contextlib import closing
 import sqlite3
+import time
 import chess
 import pytest
 import tournament_checkpoint
@@ -7,7 +9,7 @@ from remote_worker_job_binding import BoundWorkerResults
 
 def setup_game(tmp_path):
     path = tmp_path / 'arena.sqlite'
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db, db:
         db.execute('CREATE TABLE tournaments (id INTEGER PRIMARY KEY)')
         db.execute('INSERT INTO tournaments VALUES (1)')
     tournament_checkpoint.ensure_schema(path)
@@ -16,6 +18,17 @@ def setup_game(tmp_path):
     digest = tournament_checkpoint.save(path, 1, old)['sha256']
     journal = BoundWorkerResults(path, clock=lambda: 100)
     return path, journal, old, digest
+
+
+def confirm_network_readiness(path, worker_id, token, *, clock=time.time):
+    from remote_worker_heartbeat import WorkerHeartbeatStore
+
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute(
+            "INSERT OR IGNORE INTO worker_job_safety VALUES (?,NULL,'idle_confirmed',NULL,?)",
+            (worker_id, clock()),
+        )
+    WorkerHeartbeatStore(path, clock=clock).record(worker_id, token)
 
 
 def test_bound_result_survives_restart_and_applies_once(tmp_path):
@@ -128,7 +141,7 @@ def test_worker_cannot_receive_next_job_while_result_unapplied(tmp_path):
     with pytest.raises(ValueError, match='unapplied result'):
         journal.assign_bound(worker, 'job_87654321', tournament_id=1,
                              pairing_id=7, expected_sha256=digest, timeout_seconds=90)
-    with journal._db() as db:
+    with closing(journal._db()) as db, db:
         assert db.execute('SELECT count(*) FROM remote_job_binding').fetchone()[0] == 1
 
 

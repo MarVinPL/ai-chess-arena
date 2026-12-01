@@ -1,4 +1,5 @@
 """Read-only restart reconciliation inventory; never releases a worker."""
+from contextlib import closing
 import hashlib
 import json
 
@@ -8,7 +9,7 @@ from remote_worker_job_binding import BoundWorkerResults
 def inspect_unresolved_jobs(db_path):
     """List unresolved bindings without changing coordinator or worker state."""
     jobs = BoundWorkerResults(db_path)
-    with jobs._db() as db:
+    with closing(jobs._db()) as db, db:
         db.execute('BEGIN')
         rows = db.execute('''SELECT b.job_id,b.worker_id,b.tournament_id,b.pairing_id,
             b.checkpoint_sha256,b.fen,s.state,s.job_id,s.deadline,

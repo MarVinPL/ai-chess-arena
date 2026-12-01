@@ -2,7 +2,7 @@ import http.client
 import json
 import threading
 from remote_worker_http_ingest import RateLimiter, create_loopback_server
-from test_remote_worker_job_binding import setup_game
+from test_remote_worker_job_binding import confirm_network_readiness, setup_game
 from remote_worker_tokens import WorkerTokenStore
 
 
@@ -10,6 +10,7 @@ def test_loopback_http_ingest_limits_and_authenticated_result(tmp_path):
     path, journal, old, digest = setup_game(tmp_path)
     # HTTP adapter uses real time, so issue a real-time-valid token.
     token = WorkerTokenStore(path).issue('worker_12345678', ttl_seconds=600)
+    confirm_network_readiness(path, 'worker_12345678', token, clock=journal.clock)
     journal.assign_bound('worker_12345678', 'job_12345678', tournament_id=1,
                          pairing_id=7, expected_sha256=digest, timeout_seconds=90)
     # Align lease clock with HTTP adapter's real clock for this test.

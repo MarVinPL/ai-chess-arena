@@ -15,7 +15,7 @@ from remote_worker_job_binding import BoundWorkerResults
 from remote_worker_job_delivery import AuthenticatedJobDelivery
 from remote_worker_http_ingest import create_loopback_server
 from remote_worker_tokens import WorkerTokenStore
-from test_remote_worker_job_binding import setup_game
+from test_remote_worker_job_binding import confirm_network_readiness, setup_game
 
 WORKER = 'android_marvin_01'
 JOB = 'job_12345678'
@@ -26,6 +26,7 @@ def prepare(tmp_path, *, manifest):
     path, _, old, digest = setup_game(tmp_path)
     jobs = BoundWorkerResults(path)
     token = WorkerTokenStore(path).issue(WORKER, ttl_seconds=600)
+    confirm_network_readiness(path, WORKER, token, clock=jobs.clock)
     params = {'model_sha256': MODEL, 'max_tokens': 128} if manifest else {}
     jobs.assign_bound(WORKER, JOB, tournament_id=1, pairing_id=7,
                       expected_sha256=digest, timeout_seconds=300, **params)
@@ -160,6 +161,7 @@ def test_two_model_bound_remote_jobs_commit_two_moves_offline(tmp_path):
     path, _, _, _ = setup_game(tmp_path)
     jobs = BoundWorkerResults(path)
     token = WorkerTokenStore(path).issue(WORKER, ttl_seconds=600)
+    confirm_network_readiness(path, WORKER, token, clock=jobs.clock)
     server = create_loopback_server(path)
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
