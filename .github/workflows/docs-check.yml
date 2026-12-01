@@ -1,0 +1,105 @@
+name: Documentation impact and build
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+  push:
+    branches: [docs/issue-530-mdbook, main]
+    paths:
+      - 'docs/book/**'
+      - '.github/actions/build-docs/**'
+      - '.github/workflows/docs-check.yml'
+      - 'remote_worker_protocol.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: docs-check-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+jobs:
+  docs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    outputs:
+      publication_allowed: ${{ steps.gate.outputs.enabled }}
+      pages_artifact: ${{ steps.package.outputs.name }}
+      pages_artifact_id: ${{ steps.pages.outputs.artifact_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Run documentation-only regressions
+        run: python3 -m unittest discover -s docs/book -p 'test_*.py' -v
+      - name: Check generated protocol fragment
+        run: python3 docs/book/contracts.py
+      - name: Analyze PR impact
+        if: github.event_name == 'pull_request'
+        id: impact
+        run: python3 docs/book/impact.py --event "$GITHUB_EVENT_PATH" --output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
+      - name: Build HTML and native print view
+        id: build
+        if: github.event_name != 'pull_request' || steps.impact.outputs.build == 'true'
+        uses: ./.github/actions/build-docs
+      - name: Store temporary validation artifact
+        if: steps.build.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: docs-validation-${{ github.run_id }}-${{ github.run_attempt }}
+          path: docs/book/book/
+          if-no-files-found: error
+          retention-days: 1
+      - name: Decide publication gate
+        id: gate
+        env:
+          PAGES_ENABLED: ${{ vars.ARENA_DOCS_PAGES_ENABLED }}
+        run: python3 docs/book/pages_gate.py
+      - name: Name static Pages package
+        id: package
+        if: steps.build.outcome == 'success'
+        run: echo "name=docs-pages-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+      - name: Package static site for validation or deployment
+        id: pages
+        if: steps.build.outcome == 'success'
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          name: ${{ steps.package.outputs.name }}
+          path: docs/book/book/
+          retention-days: 1
+          include-hidden-files: 'false'
+  deploy:
+    needs: docs
+    if: >-
+      ${{ success() && github.repository == 'MarVinPL/ai-chess-arena' &&
+          github.ref == 'refs/heads/main' &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+          vars.ARENA_DOCS_PAGES_ENABLED == 'true' &&
+          needs.docs.outputs.publication_allowed == 'true' &&
+          needs.docs.outputs.pages_artifact != '' &&
+          needs.docs.outputs.pages_artifact_id != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Reject stale main build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          current="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+          test "$current" = "$GITHUB_SHA" || {
+            echo "Main changed; validate the current main before publishing." >&2
+            exit 1
+          }
+      - name: Deploy reviewed static artifact
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        with:
+          artifact_name: ${{ needs.docs.outputs.pages_artifact }}
+          preview: 'false'
