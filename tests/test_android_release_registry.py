@@ -654,6 +654,9 @@ def test_recovery_workflow_has_no_signing_and_claims_before_publish():
     assert recovery.index("verify-recovered-signed") < recovery.index("claim-recovered-publication")
     assert recovery.index("claim-recovered-publication") < recovery.index("gh release create")
     assert recovery.index("gh release create") < recovery.index("reconcile-publication")
+    assert '[[ "$RESERVATION_WORKFLOW_SHA" != "$GITHUB_SHA" ]]' in recovery
+    assert "release_target=(--verify-tag)" in recovery
+    assert 'repo "$GITHUB_REPOSITORY" "${release_target[@]}"' in recovery
 
 
 @pytest.mark.parametrize("fault", [None, "apk", "provenance", "checksum", "missing", "extra", "symlink", "abandoned"])
@@ -986,3 +989,100 @@ def test_publication_journal_keeps_a_deleted_release_above_the_reuse_floor(tmp_p
         with pytest.raises(registry.RegistryError, match="not eligible for reuse"):
             registry.process_release(api, third, reserve=True, journal=True, reuse_code=retired_code)
     assert registry.process_release(api, third, reserve=True, journal=True) == 1007
+
+
+@pytest.fixture
+def prepared_recovery(tmp_path):
+    api = initialized()
+    operation = request(source=WORKFLOW, channel="Latest")
+    code = registry.process_release(api, operation, reserve=True, journal=True)
+    contents = {name: name.encode() for name in registry.expected_names(operation)}
+    for name, data in contents.items():
+        (tmp_path / name).write_bytes(data)
+    signed = sha256(contents[registry.apk_name(operation)]).hexdigest()
+    evidence = dict(fingerprint=registry.fingerprint_for(operation, code, BUILD, BUILD),
+                    unsigned_sha256=BUILD, build_fingerprint=BUILD)
+    for stage in ("built", "verified"):
+        registry.record_stage(api, operation, code, stage, **evidence)
+    registry.record_stage(api, operation, code, "signed", **evidence,
+                          signed_sha256=signed, provenance_sha256=sha256(contents["PROVENANCE.txt"]).hexdigest(),
+                          sign_origin={"repository": registry.REPOSITORY, "run_id": 41,
+                                       "run_attempt": 2, "job_id": 51, "artifact_id": 61})
+    tag = operation["release_tag"]
+    api.worker_tags.append(tag)
+    api.published_refs[tag] = {"ref": f"refs/tags/{tag}", "object": {"type": "commit", "sha": WORKFLOW}}
+    api.published_assets[81] = [
+        {"id": 10 + i, "name": name, "state": "uploaded", "size": len(data),
+         "digest": "sha256:" + sha256(data).hexdigest()}
+        for i, (name, data) in enumerate(sorted(contents.items()))
+    ]
+    return api, operation, code, signed, tmp_path
+
+
+def test_prepared_recovery_preserves_original_source_with_new_workflow_anchor(prepared_recovery):
+    api, operation, code, signed, directory = prepared_recovery
+    anchor, receipt_anchor = "c" * 40, "d" * 40
+    tag = operation["release_tag"]
+    assert registry.recovery_status(api, operation, code, prepared=True)["state"] == "SIGNED"
+    with pytest.raises(registry.RegistryError, match="release tag already exists"):
+        registry.claim_publication(api, operation, code, signed, directory)
+    registry.claim_publication(api, operation, code, signed, directory, recovery_workflow_sha=anchor)
+    _, _, claims, _ = registry.read_registry(api)
+    assert claims[code][1] == anchor
+    assert claims[code][0]["recovery"] == {"source_sha": WORKFLOW, "workflow_sha": anchor, "tag_sha": WORKFLOW}
+    with pytest.raises(registry.RegistryError, match="publication already claimed"):
+        registry.claim_publication(api, operation, code, signed, directory, recovery_workflow_sha=anchor)
+    with pytest.raises(registry.RegistryError, match="release missing"):
+        registry.reconcile_publication(api, operation, code, recovery_workflow_sha=anchor)
+    api.releases.append({"id": 81, "tag_name": tag, "draft": False, "prerelease": False})
+    receipt = registry.reconcile_publication(api, operation, code, recovery_workflow_sha=receipt_anchor)
+    assert registry.read_registry(api)[3][code] == (receipt, receipt_anchor)
+    assert registry.release_metadata(api, code)["source_sha"] == WORKFLOW
+
+
+@pytest.mark.parametrize("condition", ["missing", "foreign", "existing-release", "same-workflow"])
+def test_prepared_recovery_requires_exact_unpublished_tag_and_new_workflow(prepared_recovery, condition):
+    api, operation, code, signed, directory = prepared_recovery
+    tag = operation["release_tag"]
+    if condition == "missing":
+        del api.published_refs[tag]
+    elif condition == "foreign":
+        api.published_refs[tag]["object"]["sha"] = SOURCE
+    elif condition == "existing-release":
+        api.releases.append({"tag_name": tag, "draft": True})
+    anchor = WORKFLOW if condition == "same-workflow" else "c" * 40
+    refs = dict(api.refs)
+    with pytest.raises(registry.RegistryError, match="release tag|recovery claim identity"):
+        registry.claim_publication(api, operation, code, signed, directory, recovery_workflow_sha=anchor)
+    assert api.refs == refs
+
+
+def test_prepared_recovery_rejects_moved_tag_after_claim(prepared_recovery):
+    api, operation, code, signed, directory = prepared_recovery
+    anchor = "c" * 40
+    registry.claim_publication(api, operation, code, signed, directory, recovery_workflow_sha=anchor)
+    tag = operation["release_tag"]
+    replacement = "e" * 40
+    api.tags[replacement] = {"tag": tag, "object": {"type": "commit", "sha": WORKFLOW}}
+    api.published_refs[tag]["object"] = {"type": "tag", "sha": replacement}
+    with pytest.raises(registry.RegistryError, match="tag changed after claim"):
+        registry.reconcile_publication(api, operation, code, recovery_workflow_sha=anchor)
+    assert not registry.read_registry(api)[3]
+
+
+def test_prepared_recovery_lost_claim_response_does_not_authorize_another_publish(prepared_recovery):
+    api, operation, code, signed, directory = prepared_recovery
+    anchor = "c" * 40
+
+    def loses_claim_response(route, *, body=None, pages=False):
+        response = api(route, body=body, pages=pages)
+        if route == "git/refs" and body["ref"].endswith(f"-publish-{code}"):
+            raise registry.RegistryError("claim response lost")
+        return response
+
+    with pytest.raises(registry.RegistryError, match="claim response lost"):
+        registry.claim_publication(loses_claim_response, operation, code, signed, directory,
+                                   recovery_workflow_sha=anchor)
+    assert registry.recovery_status(api, operation, code, prepared=True)["state"] == "PUBLICATION_CLAIMED"
+    with pytest.raises(registry.RegistryError, match="publication already claimed"):
+        registry.claim_publication(api, operation, code, signed, directory, recovery_workflow_sha=anchor)

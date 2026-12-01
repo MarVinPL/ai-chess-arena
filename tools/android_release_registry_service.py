@@ -1,6 +1,7 @@
 """WSGI endpoint for the isolated Android release registry writer."""
 
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -16,12 +17,16 @@ from android_release_registry import (
     reservation_identity, strict_json,
     verify_registry_rulesets,
 )
-from android_release_registry_app import OPERATION_KEY, REPOSITORY, REPOSITORY_ID, SHA, TAG, TAG_PREFIX, RegistryAppWriter
+from android_release_registry_app import (
+    OPERATION_KEY, REPOSITORY, REPOSITORY_ID, SHA, TAG, TAG_PREFIX,
+    RegistryAppWriter, RegistryGitHubHTTPError,
+)
 from android_release_registry_remote import MAX_BODY_BYTES, WRITE_PATH, audience
 
 
 ISSUER = "https://token.actions.githubusercontent.com"
 TRUSTED_WORKFLOW = f"{REPOSITORY}/.github/workflows/worker-android-trusted-release.yml@refs/heads/main"
+LOGGER = logging.getLogger(__name__)
 
 
 def verify_identity(token, body, workflow_sha, jwks):
@@ -69,6 +74,17 @@ def parse_record(body):
     if key.rsplit("-", 1)[-1] != str(record["version_code"]):
         raise ValueError("invalid registry record code")
     operation = re.fullmatch(OPERATION_KEY, key)
+    if "recovery" in record:
+        recovery = record["recovery"]
+        if (operation is None or not operation[2].startswith("publish-") or record["schema"] != 2
+                or not isinstance(recovery, dict) or recovery.keys() != {"source_sha", "workflow_sha", "tag_sha"}
+                or not all(isinstance(value, str) and SHA.fullmatch(value) for value in recovery.values())
+                or recovery["workflow_sha"] != target or "recovery_workflow_sha" in record):
+            raise ValueError("invalid anchored recovery claim")
+    if "recovery_workflow_sha" in record:
+        if (operation is None or not operation[2].startswith("published-") or record["schema"] != 2
+                or record["recovery_workflow_sha"] != target):
+            raise ValueError("invalid anchored recovery receipt")
     intent = re.fullmatch(SIGN_INTENT_KEY, operation[2] if operation else key)
     if intent and (record.keys() != {"schema", "version_code", "run_id", "operation_id", "fingerprint"}
                    or record["schema"] != 2 or record["run_id"] != intent[1]
@@ -154,17 +170,25 @@ def create_app():
             key, target, record = parse_record(body)
         except (RegistryError, ValueError, KeyError, TypeError, RecursionError):
             return response(start_response, "400 Bad Request", {})
-        if key.startswith("allocation-") and record["workflow_sha"] != claims["workflow_sha"]:
+        if ((key.startswith("allocation-") and record["workflow_sha"] != claims["workflow_sha"])
+                or (("recovery" in record or "recovery_workflow_sha" in record)
+                    and target != claims["workflow_sha"])):
             return response(start_response, "401 Unauthorized", {})
         operation = re.fullmatch(OPERATION_KEY, key)
         if re.fullmatch(SIGN_INTENT_KEY, operation[2] if operation else key) and claims.get("run_id") != record["run_id"]:
             return response(start_response, "401 Unauthorized", {})
         with lock:
+            stage = "verify-rulesets"
             try:
                 verify_registry_rulesets(reader, immutable_id, creation_id)
                 writer = RegistryAppWriter(REGISTRY_APP_ID, key_path=key_path)
+                stage = "create-record"
                 tag, ref = create_record(writer.write, key, target, record)
-            except (RegistryError, ValueError, KeyError, TypeError, OSError):
+            except RegistryGitHubHTTPError as error:
+                LOGGER.warning("Android registry %s failed: GitHub HTTP %d", error.stage, error.status)
+                return response(start_response, "502 Bad Gateway", {})
+            except (RegistryError, ValueError, KeyError, TypeError, OSError) as error:
+                LOGGER.warning("Android registry %s failed: %s", stage, type(error).__name__)
                 return response(start_response, "502 Bad Gateway", {})
         return response(start_response, "201 Created", {
             "tag": {"tag": tag["tag"], "sha": tag["sha"]},

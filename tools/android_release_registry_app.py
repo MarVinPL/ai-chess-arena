@@ -30,6 +30,14 @@ class _NoRedirect(HTTPRedirectHandler):
         return None
 
 
+class RegistryGitHubHTTPError(ValueError):
+    def __init__(self, path, status):
+        self.stage = {"git/tags": "create-tag-object", "git/refs": "create-reference"}.get(
+            "/".join(path.split("/")[-2:]), "installation-token")
+        self.status = status
+        super().__init__(f"GitHub registry {self.stage} returned HTTP {status}")
+
+
 def _github_post(path, bearer, body):
     request = Request(
         "https://api.github.com/" + path,
@@ -49,7 +57,7 @@ def _github_post(path, bearer, body):
                 raise ValueError("unexpected GitHub create response")
             payload = json.load(result)
     except HTTPError as error:
-        raise ValueError(f"GitHub registry create returned HTTP {error.code}") from None
+        raise RegistryGitHubHTTPError(path, error.code) from None
     except (URLError, TimeoutError, json.JSONDecodeError):
         raise ValueError("GitHub registry create did not return valid JSON") from None
     if not isinstance(payload, dict):

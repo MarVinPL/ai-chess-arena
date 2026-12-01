@@ -144,6 +144,28 @@ The highest reservation is the only one eligible for publication. A concurrent a
 
 If the publish job stopped after writing its claim, dispatch `reconcile` on main with the same PR, source SHA, version, code, channel, and test number. Supply the original reservation's workflow SHA in `reservation_workflow_sha`, including when main has moved. A complete release can be attested without rebuilding or signing. A missing, partial, conflicting, or changed release fails verification and requires review. Recovery writes only the receipt. Never reuse the code or delete the claim. Historical releases and workflow runs remain available. All jobs in the four historical publishing workflows are disabled in current source.
 
+### Recover a signed APK after main advances
+
+Deploy compatible registry readers and the VPS writer, then pin the reviewed
+workflow commit on main. For an active journal reservation, use
+`recovery-status` to confirm `SIGNED` and verify the original run, artifact
+ID and SHA-256. Confirm that there is no publication claim or GitHub Release.
+If the reservation workflow SHA differs from the current workflow SHA, the
+operator creates the exact reserved release tag at the original source SHA
+using their existing GitHub access. Use the create-only Git references API,
+for example `gh api --method POST "repos/$repo/git/refs" -f "ref=refs/tags/$tag"
+-f "sha=$source_sha"`. Verify the tag points at that source. Review an existing
+tag before proceeding. A tag at any other commit blocks recovery.
+
+Dispatch `recover-signed` for the original reservation with its original
+`reservation_workflow_sha` and `recovery_run_id`. The current workflow checks
+the prepared tag and the original signed bytes. It writes the publication
+claim on the authenticated workflow commit while binding the original source
+and exact tag. It then uses the existing tag to publish the APK. The receipt
+records the workflow that verified the final assets. A claim present after an
+ambiguous result requires `reconcile`. This procedure uses the original
+signature and the repo-scoped credentials defined above.
+
 ## Evidence and remaining work
 
 The trusted release workflow completed build/sign/publish in [run 46068713039](https://github.com/MarVinPL/ai-chess-arena/actions/runs/46068713039), producing [0.1.3-test.5](https://github.com/MarVinPL/ai-chess-arena/releases/tag/worker-v0.1.3-test.5). This proves the tested Pre-release publication path, not a physical active-game update or a completed Latest release.

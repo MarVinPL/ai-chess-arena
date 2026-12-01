@@ -185,11 +185,26 @@ def verify_claim(claim, request):
         require(claim["assets"].keys() == expected_names(request)
                 and claim["assets"][apk_name(request)]["sha256"] == claim["signed_sha256"],
                 "publication claim assets differ")
+    if "recovery" in claim:
+        fields |= {"recovery"}
+        recovery = claim["recovery"]
+        require(claim["schema"] == 2 and isinstance(recovery, dict)
+                and recovery.keys() == {"source_sha", "workflow_sha", "tag_sha"}
+                and all(isinstance(value, str) and re.fullmatch(SHA, value) for value in recovery.values())
+                and recovery["source_sha"] == request["source_sha"]
+                and recovery["workflow_sha"] != request["workflow_sha"],
+                "recovery claim identity differs")
     require(claim.keys() == fields, "invalid publication claim")
 
 
 def verify_receipt(receipt, claim, request):
-    require(receipt.keys() == {"schema", "version_code", "release_tag", "release_id", "assets"}
+    fields = {"schema", "version_code", "release_tag", "release_id", "assets"}
+    if "recovery" in claim:
+        fields |= {"recovery_workflow_sha"}
+        anchor = receipt.get("recovery_workflow_sha")
+        require(isinstance(anchor, str) and re.fullmatch(SHA, anchor)
+                and anchor != request["workflow_sha"], "invalid recovery receipt workflow")
+    require(receipt.keys() == fields
             and receipt["schema"] == 2 and claim["schema"] == 2
             and receipt["release_tag"] == request["release_tag"]
             and positive_integer(receipt["release_id"]), "invalid publication receipt")
@@ -356,24 +371,32 @@ def read_registry(api, *, include_lifecycle=False, include_abandoned=False,
         receipt = evidence.pop(f"{prefix}published-{code}", None)
         if decision:
             record, sha = decision
-            require(record["version_code"] == code and sha == request["source_sha"],
-                    "publication decision source differs")
+            require(record["version_code"] == code, "publication decision code differs")
             if record.get("state") == "ABANDONED":
-                require(record == abandonment_record(request, code, record.get("reason")),
+                require(sha == request["source_sha"]
+                        and record == abandonment_record(request, code, record.get("reason")),
                         "invalid abandonment evidence")
                 abandoned[code] = decision
             else:
                 verify_claim(record, request)
+                recovery = record.get("recovery")
+                require(not recovery or routed, "recovery claim requires a journal reservation")
+                require(sha == (recovery["workflow_sha"] if recovery else request["source_sha"]),
+                        "publication decision source differs")
                 signed = stages.get("signed")
                 require(signed is not None and record["schema"] == 2
                         and record["signed_sha256"] == signed[0]["signed_sha256"]
                         and record["assets"]["PROVENANCE.txt"]["sha256"] == signed[0]["provenance_sha256"],
                         "publication claim differs from signed lifecycle")
+                if recovery:
+                    validate_sign_origin(signed[0].get("sign_origin"))
                 claims[code] = decision
         if receipt:
-            require(code in claims and receipt[0]["version_code"] == code and receipt[1] == request["source_sha"],
+            require(code in claims and receipt[0]["version_code"] == code,
                     "publication receipt has no matching claim")
             verify_receipt(receipt[0], claims[code][0], request)
+            require(receipt[1] == receipt[0].get("recovery_workflow_sha", request["source_sha"]),
+                    "publication receipt source differs")
             receipts[code] = receipt
             floor = max(floor, code)
         clearance = evidence.pop(f"{prefix}reusable-{code}", None) if routed else None
@@ -432,13 +455,15 @@ def record_stage(api, request, code, stage, *, fingerprint, unsigned_sha256, bui
     return record
 
 
-def check_release_history(api, records):
+def check_release_history(api, records, *, prepared_tag=None):
     allowed = set(HISTORICAL_CODES) | {entry["release_tag"] for entry in records.values()}
     refs = api("git/matching-refs/tags/worker-", pages=True)
     tags = {ref["ref"].removeprefix("refs/tags/") for ref in refs}
     releases = {entry["tag_name"] for entry in api("releases?per_page=100", pages=True)}
     worker = tags | {tag for tag in releases if tag.startswith("worker-")}
     require(worker <= allowed, "unaccounted Worker tag or release")
+    if prepared_tag is not None and prepared_tag not in releases:
+        worker.discard(prepared_tag)
     return worker
 
 
@@ -631,7 +656,31 @@ def clear_abandoned_code(api, request, code, evidence_sha):
     return evidence
 
 
-def claim_publication(api, request, code, signed_sha256, directory):
+def release_tag_sha(api, request):
+    tag = request["release_tag"]
+    ref = api(f"git/ref/tags/{tag}")
+    require(ref["ref"] == f"refs/tags/{tag}", "release tag identity differs")
+    target = ref["object"]
+    tag_sha = target["sha"]
+    require(isinstance(tag_sha, str) and re.fullmatch(SHA, tag_sha), "invalid release tag object")
+    if target["type"] == "tag":
+        tag_object = api(f"git/tags/{tag_sha}")
+        require(tag_object["tag"] == tag, "annotated release tag identity differs")
+        target = tag_object["object"]
+    require(target["type"] == "commit" and target["sha"] == request["source_sha"],
+            "release tag does not point to the reserved source")
+    return tag_sha
+
+
+def verify_unpublished_release(api, records, request, *, prepared=False):
+    tag = request["release_tag"]
+    tag_sha = release_tag_sha(api, request) if prepared else None
+    require(tag not in check_release_history(api, records, prepared_tag=tag if prepared else None),
+            "release tag already exists" if not prepared else "prepared release tag already has a release")
+    return tag_sha
+
+
+def claim_publication(api, request, code, signed_sha256, directory, *, recovery_workflow_sha=None):
     assets = {}
     for name in expected_names(request):
         path = directory / name
@@ -641,40 +690,47 @@ def claim_publication(api, request, code, signed_sha256, directory):
                             "sha256": hashlib.file_digest(stream, "sha256").hexdigest()}
     claim = {"schema": 2, "version_code": code, "release_tag": request["release_tag"],
              "signed_sha256": signed_sha256, "assets": assets}
-    verify_claim(claim, request)
     baseline, records, claims, _, lifecycle, abandoned = read_registry(api, include_lifecycle=True, include_abandoned=True)
     require(records.get(code) == request and code == records.current_code,
             "publication reservation differs or is not current")
     require(code not in abandoned, "release is abandoned")
     require(code not in claims, "publication already claimed; reconcile instead")
-    require(request["release_tag"] not in check_release_history(api, records), "release tag already exists")
+    target = request["source_sha"]
+    if recovery_workflow_sha is not None:
+        require(code in records.operation_keys, "prepared recovery requires a journal reservation")
+        tag_sha = verify_unpublished_release(api, records, request, prepared=True)
+        claim["recovery"] = {"source_sha": target, "workflow_sha": recovery_workflow_sha, "tag_sha": tag_sha}
+        target = recovery_workflow_sha
+    else:
+        verify_unpublished_release(api, records, request)
+    verify_claim(claim, request)
     signed = lifecycle.get(code, {}).get("signed")
     require(signed is not None and signed[0]["signed_sha256"] == signed_sha256
             and signed[0]["provenance_sha256"] == assets["PROVENANCE.txt"]["sha256"],
             "publication claim differs from signed lifecycle")
+    if recovery_workflow_sha is not None:
+        validate_sign_origin(signed[0].get("sign_origin"))
     # Do NOT treat a lost/duplicate claim response as authority to publish again.
-    create_record(api, records.evidence_key("publish", code), request["source_sha"], claim)
+    create_record(api, records.evidence_key("publish", code), target, claim)
     _, current, claims, _, abandoned = read_registry(api, include_abandoned=True)
     require(code == current.current_code and code not in abandoned and claims.get(code, (None,))[0] == claim,
             "publication decision not confirmed")
+    if recovery_workflow_sha is not None:
+        require(verify_unpublished_release(api, current, request, prepared=True) == tag_sha,
+                "prepared release tag changed after claim")
 
 
-def reconcile_publication(api, request, code, *, read_only=False):
+def reconcile_publication(api, request, code, *, read_only=False, recovery_workflow_sha=None):
     _, records, claims, receipts = read_registry(api)
     require(records.get(code) == request, "release inputs do not match reservation")
     require(code in claims and claims[code][0]["schema"] == 2,
             "publication claim with complete asset evidence is required")
     claim = claims[code][0]
     tag = request["release_tag"]
-    ref = api(f"git/ref/tags/{tag}")
-    require(ref["ref"] == f"refs/tags/{tag}", "release tag identity differs")
-    target = ref["object"]
-    if target["type"] == "tag":
-        tag_object = api(f"git/tags/{target['sha']}")
-        require(tag_object["tag"] == tag, "annotated release tag identity differs")
-        target = tag_object["object"]
-    require(target["type"] == "commit" and target["sha"] == request["source_sha"],
-            "release tag does not point to the reserved source")
+    tag_sha = release_tag_sha(api, request)
+    recovery = claim.get("recovery")
+    if recovery:
+        require(tag_sha == recovery["tag_sha"], "prepared release tag changed after claim")
     release = api(f"releases/tags/{tag}")
     release_id = release["id"]
     require(positive_integer(release_id) and release["tag_name"] == tag
@@ -693,12 +749,16 @@ def reconcile_publication(api, request, code, *, read_only=False):
         assets[name] = {**pinned, "id": asset["id"]}
     receipt = {"schema": 2, "version_code": code, "release_tag": tag,
                "release_id": release_id, "assets": assets}
+    if recovery:
+        receipt["recovery_workflow_sha"] = (receipts[code][0]["recovery_workflow_sha"] if code in receipts
+                                            else recovery_workflow_sha)
     verify_receipt(receipt, claim, request)
     if code in receipts:
         require(receipts[code][0] == receipt, "published release or asset IDs changed")
     else:
         require(not read_only, "published receipt required")
-        create_record(api, records.evidence_key("published", code), request["source_sha"], receipt)
+        create_record(api, records.evidence_key("published", code),
+                      receipt.get("recovery_workflow_sha", request["source_sha"]), receipt)
     return receipt
 
 
@@ -782,7 +842,7 @@ def validate_release_metadata(row):
     return row
 
 
-def recovery_status(api, request, code):
+def recovery_status(api, request, code, *, prepared=False):
     baseline, records, claims, receipts, lifecycle, abandoned = read_registry(
         api, include_lifecycle=True, include_abandoned=True)
     require(records.get(code) == request, "recovery reservation differs")
@@ -797,8 +857,13 @@ def recovery_status(api, request, code):
         return {"state": "PUBLISHED", "action": "reconcile-only"}
     if code in claims:
         return {"state": "PUBLICATION_CLAIMED", "action": "reconcile-only"}
-    require(request["release_tag"] not in check_release_history(api, records),
-            "unclaimed release exists")
+    if prepared:
+        require(code in records.operation_keys and "signed" in lifecycle.get(code, {}),
+                "prepared recovery requires a signed journal reservation")
+        verify_unpublished_release(api, records, request, prepared=True)
+    else:
+        require(request["release_tag"] not in check_release_history(api, records),
+                "unclaimed release exists")
     require(code == records.current_code, "recovery reservation is not current")
     stages = lifecycle.get(code, {})
     last = next((stage for stage in reversed(STAGES) if stage in stages), None)
@@ -807,9 +872,9 @@ def recovery_status(api, request, code):
             "evidence": stages[last][0] if last else None}
 
 
-def verify_recovered_signed(api, request, code, directory):
+def verify_recovered_signed(api, request, code, directory, *, prepared=False):
     """Only original pinned bytes may resume a SIGNED operation."""
-    status = recovery_status(api, request, code)
+    status = recovery_status(api, request, code, prepared=prepared)
     require(status["state"] == "SIGNED", "recovery requires active SIGNED operation")
     evidence = status["evidence"]
     require(directory.is_dir() and not directory.is_symlink(), "unsafe recovery directory")
@@ -889,6 +954,7 @@ def main():
     writers.add_argument("--remote-writes", action="store_true",
                          help="authenticate tag writes to the VPS registry with GitHub Actions OIDC")
     cli.add_argument("--sign-origin")
+    cli.add_argument("--prepared-recovery", action="store_true")
     cli.add_argument("--record-signing-intent", action="store_true")
     cli.add_argument("--require-signing-intent", action="store_true")
     cli.add_argument("--reason", choices=sorted(ABANDON_REASONS))
@@ -905,6 +971,9 @@ def main():
     cli.add_argument("--provenance-sha256")
     args = cli.parse_args()
     try:
+        require(not args.prepared_recovery or args.operation in (
+            "recovery-status", "verify-recovered-signed", "claim-recovered-publication",
+        ), "prepared tag is only accepted for signed recovery")
         require(not args.record_signing_intent or (args.operation == "attest" and args.remote_writes),
                 "signing intent requires remote attestation")
         require(not args.require_signing_intent or args.operation == "verify-attestation",
@@ -957,7 +1026,9 @@ def main():
         reserve = args.operation == "reserve"
         expected = None if reserve else int(os.environ["VERSION_CODE"])
         if args.operation == "reconcile-publication":
-            print(json.dumps(reconcile_publication(api, request, expected), sort_keys=True))
+            anchor = os.environ.get("GITHUB_SHA") if args.remote_writes else None
+            print(json.dumps(reconcile_publication(api, request, expected, recovery_workflow_sha=anchor),
+                             sort_keys=True))
             return
         if args.operation == "abandon":
             print(json.dumps(abandon_release(api, request, expected, args.reason), sort_keys=True))
@@ -966,11 +1037,20 @@ def main():
             print(json.dumps(clear_abandoned_code(api, request, expected, args.evidence_sha), sort_keys=True))
             return
         if args.operation == "recovery-status":
-            print(json.dumps(recovery_status(api, request, expected), sort_keys=True))
+            print(json.dumps(recovery_status(api, request, expected, prepared=args.prepared_recovery),
+                             sort_keys=True))
             return
         if args.operation == "verify-recovered-signed":
             require(args.assets_dir is not None, "recovery directory required")
-            print(json.dumps(verify_recovered_signed(api, request, expected, args.assets_dir), sort_keys=True))
+            print(json.dumps(verify_recovered_signed(api, request, expected, args.assets_dir,
+                                                    prepared=args.prepared_recovery), sort_keys=True))
+            return
+        if args.operation == "claim-recovered-publication" and args.prepared_recovery:
+            require(args.remote_writes and args.assets_dir is not None
+                    and re.fullmatch(SHA256, args.signed_sha256 or ""), "prepared claim requires remote recovery")
+            claim_publication(api, request, expected, args.signed_sha256, args.assets_dir,
+                              recovery_workflow_sha=os.environ["GITHUB_SHA"])
+            print(expected)
             return
         code = process_release(api, request, reserve=reserve, expected=expected,
                                journal=args.allocation_journal, reuse_code=args.reuse_code)
