@@ -963,3 +963,22 @@ standardowych szachów oraz zapisuje digest wynikowego checkpointu wznowienia.
 Finalizacja ponownie sprawdza poprzednika przed zapisaniem checkpointu i
 rezerwacji. Wywołujący osobno potwierdza rzeczywiste zatrzymanie generacji.
 Komunikat HTTP o odbiorze raportu pozostaje odseparowany od tej ścieżki.
+
+### Ręczne potwierdzenie zatrzymania
+
+Operator z dostępem zapisu do bazy Areny może zapisać ACK po niezależnej
+obserwacji zatrzymania dokładnie wskazanej generacji. Komenda lokalna
+wymaga jawnego potwierdzenia obserwacji i pozwala użyć skrótu dzierżawy,
+bez podawania tokenu Workera ani surowej dzierżawy.
+
+```sh
+python3 remote_worker_stop_operator.py --db <baza-areny> \
+  --worker-id <worker> --job-id <job> --request-id <stop-request> \
+  --lease-sha256 <digest-dzierzawy> --observed-generation-stop
+```
+
+Koordynator porównuje istniejący raport STOP, żywą dzierżawę i przypięty
+checkpoint Areny. ACK zapisuje czas, UID operatora i digest checkpointu
+w jednej transakcji. Komenda jest przeznaczona do lokalnego użycia przez
+uprawnionego operatora. Finalizacja rezerwacji i checkpointu oraz ewentualne
+wznowienie korzystają z odrębnych etapów.
