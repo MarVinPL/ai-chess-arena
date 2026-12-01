@@ -255,6 +255,102 @@ mod android {
         }
     }
 
+    async fn transfer_to_supervisor(
+        base: String, worker_id: String, token: String,
+        permit: crate::android_local_llama::LocalGenerationPermit,
+        credential: tokio::sync::RwLockReadGuard<'static, ()>,
+        assignment: serde_json::Value, model: ApprovedGguf, job: Job,
+        retry: Option<crate::android_supervisor_handoff::Handoff>,
+    ) -> Result<Outcome, String> {
+        use crate::android_update_coordinator as coordinator;
+        use crate::android_supervisor_handoff::Handoff;
+        let handoff = Handoff::new(&base, &worker_id, &job.job_id, &job.lease_token, &assignment, &model)?;
+        if retry.as_ref().is_some_and(|previous| *previous != handoff) {
+            return Err("Przydział lub admission GGUF zmieniło się od przekazania".into());
+        }
+        crate::android_supervisor_bridge::check_peer()?;
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let _waiter = CancelWaiter(Arc::clone(&cancelled));
+        let runtime = tokio::runtime::Handle::current();
+        tauri::async_runtime::spawn_blocking(move || {
+            // Local and credential permits are retained through verification and IPC.
+            let _credential = credential;
+            let deadline = Instant::now() + Duration::from_secs(job.timeout_seconds);
+            let interrupted = || cancelled.load(Ordering::Acquire) || Instant::now() >= deadline;
+            let root = crate::android_model_quic::android_gguf_cache_root()?;
+            let session = if retry.is_some() {
+                crate::android_model_runtime_guard::reopen_supervised_session(
+                    &root, &model.sha256, model.size_bytes, &handoff, &permit, interrupted,
+                )?
+            } else {
+                crate::android_model_runtime_guard::open_verified_session_cancellable(
+                    &root, &model.sha256, model.size_bytes, interrupted,
+                )?
+            };
+            let current = runtime.block_on(async {
+                tokio::time::timeout_at(deadline.into(), coordinator::fetch_my_approved_gguf(
+                    &base, &worker_id, &token, &assignment,
+                )).await.map_err(|_| "Admission timeout".to_owned())?
+            })?;
+            same_admission(&model, &current)?;
+            if interrupted() { return Err("Przekazanie anulowane".into()); }
+            if retry.is_none() {
+                crate::android_supervisor_handoff::persist(&handoff)?;
+            }
+            runtime.block_on(async {
+                tokio::time::timeout_at(deadline.into(), coordinator::offer_supervisor_handoff(
+                    &base, &worker_id, &token, &job.job_id, &job.lease_token,
+                )).await.map_err(|_| "Brak potwierdzenia przekazania".to_owned())?
+            })?;
+            if interrupted() { return Err("Przekazanie wymaga uzgodnienia".into()); }
+            crate::android_supervisor_bridge::transfer(&handoff, &current, &session)?;
+            // The remote FD is now owned by the independent companion. The
+            // persistent local fence survives dropping these process-local guards.
+            drop(session);
+            drop(permit);
+            Ok(Outcome::AwaitingSupervisor)
+        }).await.map_err(|_| "Nie można przekazać zweryfikowanego GGUF".to_owned())?
+    }
+
+    /// Retry the first delivery only if Arena found no registered instance.
+    /// Full original workload/admission fingerprints and fresh auth are required;
+    /// the companion's owner guard and Arena's registration CAS arbitrate races.
+    pub(crate) async fn retry_unregistered_handoff(
+        base: String, worker_id: String, token: String,
+        permit: crate::android_local_llama::LocalGenerationPermit,
+        credential: tokio::sync::RwLockReadGuard<'static, ()>,
+        handoff: crate::android_supervisor_handoff::Handoff,
+    ) -> Result<Outcome, String> {
+        use crate::android_update_coordinator as coordinator;
+        if !NATIVE_DISPATCH_ENABLED || !SUPERVISOR_HANDOFF_ENABLED {
+            return Ok(Outcome::AwaitingSupervisor);
+        }
+        handoff.verify_binding(&base, &worker_id)?;
+        if crate::android_update_recovery::load_pending()?.is_some()
+            || crate::android_update_install_journal::load()?.is_some()
+            || StopOutbox.load().map_err(|_| "Dziennik STOP niedostępny")?.is_some() {
+            return Err("Nierozliczone dzienniki blokują przekazanie".into());
+        }
+        let reply = coordinator::fetch_native_inference_job(&base, &worker_id, &token).await?;
+        if reply.get("state").and_then(|v| v.as_str()) != Some("assigned") {
+            // No descriptor or new inference in this path. An already offered
+            // but unregistered STOP may be claimed by an empty isolated Binder.
+            let _ = tauri::async_runtime::spawn_blocking(move ||
+                crate::android_supervisor_bridge::recover(&handoff)
+            ).await.map_err(|_| "Nie można odzyskać sesji nadzorcy")??;
+            return Ok(Outcome::AwaitingSupervisor);
+        }
+        let assignment = exact_v4_job(&reply, None)?;
+        let job: Job = serde_json::from_value(assignment.clone()).map_err(|_| "Nieprawidłowy przydział v4")?;
+        if job.job_id != handoff.job_id() || format!("{:x}", Sha256::digest(job.lease_token.as_bytes())) != handoff.lease_sha256()
+            || !(1..=600).contains(&job.timeout_seconds) || !(1..=1024).contains(&job.max_tokens) {
+            return Err("Przydział nie odpowiada dziennikowi przekazania".into());
+        }
+        let model = coordinator::fetch_my_approved_gguf(&base, &worker_id, &token, &assignment).await?;
+        bind_approved_model_to_job(&job.model_sha256, &model)?;
+        transfer_to_supervisor(base, worker_id, token, permit, credential, assignment, model, job, Some(handoff)).await
+    }
+
     /// Native-only entry, reached through authenticated dispatch while retaining
     /// both permits. Never accept IPC job/model/token or release and reacquire
     /// the generation permit between routing and execution.
@@ -297,10 +393,7 @@ mod android {
         }
 
         if SUPERVISOR_HANDOFF_ENABLED {
-            coordinator::offer_supervisor_handoff(
-                &base, &worker_id, &token, &job.job_id, &job.lease_token,
-            ).await?;
-            return Ok(Outcome::AwaitingSupervisor);
+            return transfer_to_supervisor(base, worker_id, token, permit, credential, assignment, model, job, None).await;
         }
 
         let cancelled = Arc::new(AtomicBool::new(false));
@@ -450,7 +543,7 @@ mod android {
 }
 
 #[cfg(target_os = "android")]
-pub(crate) use android::{run, Outcome};
+pub(crate) use android::{run, Outcome, retry_unregistered_handoff};
 
 #[cfg(all(test, unix))]
 mod tests {

@@ -30,8 +30,9 @@ def handle_stop_observer(handler, db, payload, *, admit_identity):
         pause = WorkerUpdatePause(db)
         if event == "assignment":
             reply = pause.read_native_stop_handoff(evidence, signature, admit=admit)
-        elif event == "started":
-            pause.register_native_stop_execution(evidence, signature, admit=admit)
+        elif event in ("started", "stop_claim"):
+            pause.register_native_stop_execution(evidence, signature, admit=admit,
+                                                 stop_claim=event == "stop_claim")
             reply = {"state": "registered"}
         elif event == "poll":
             reply = pause.poll_native_stop_execution(evidence, signature, admit=admit)

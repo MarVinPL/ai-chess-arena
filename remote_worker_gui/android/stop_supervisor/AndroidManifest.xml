@@ -1,0 +1,16 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="pl.arena.stopsupervisor"
+    android:versionCode="1" android:versionName="0.1.0">
+    <uses-sdk android:minSdkVersion="31" android:targetSdkVersion="36" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <queries><package android:name="pl.marvin.aichessarena.worker" /></queries>
+    <application android:usesCleartextTraffic="false" android:allowBackup="false"
+        android:debuggable="false" android:extractNativeLibs="true" android:label="Arena STOP supervisor">
+        <activity android:name="pl.arena.stopprobe.ProvisionActivity" android:exported="true">
+            <intent-filter><action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+        </activity>
+        <service android:name="pl.arena.stopprobe.SupervisorIngressService" android:exported="true" />
+        <service android:name="pl.arena.stopprobe.ProbeExecutorService" android:exported="false"
+            android:isolatedProcess="true" />
+    </application>
+</manifest>

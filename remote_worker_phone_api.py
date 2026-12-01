@@ -18,6 +18,7 @@ ROUTES = frozenset({
     "/api/remote-workers/job-result",
     "/api/remote-workers/update-pause-poll",
     "/api/remote-workers/native-stop-handoff",
+    "/api/remote-workers/native-stop-handoff-status",
     "/api/remote-workers/native-stop-proof-poll",
     "/api/remote-workers/native-stop-report",
     "/api/remote-workers/native-stop-recovery",
@@ -46,6 +47,8 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
             if path.endswith("/job-result") else
             {"worker_id", "token", "nonce", "job_id", "lease_token"}
             if path.endswith("/native-stop-handoff") else
+            {"worker_id", "token", "nonce", "job_id", "lease_sha256"}
+            if path.endswith("/native-stop-handoff-status") else
             {"worker_id", "token", "nonce", "job_id", "request_id", "lease_token"}
             if path.endswith(("/native-stop-report", "/native-stop-recovery")) else
             {"worker_id", "token", "nonce"}
@@ -60,7 +63,7 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
         handler.send_json({"error": "Nieprawidłowe żądanie Workera"}, 400)
         return True
 
-    if path.endswith(("/native-stop-handoff", "/native-stop-proof-poll", "/native-stop-recovery", "/native-stop-report")):
+    if path.endswith(("/native-stop-handoff", "/native-stop-handoff-status", "/native-stop-proof-poll", "/native-stop-recovery", "/native-stop-report")):
         from remote_worker_update_pause import WorkerUpdatePause
         try:
             admit = lambda: admit_identity(path, worker_id)
@@ -70,6 +73,16 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
                     return True
                 result = WorkerUpdatePause(db).offer_native_stop_handoff(
                     worker_id, payload["job_id"], payload["lease_token"], token, admit=admit,
+                )
+                handler.send_json(dict(result, authenticated=True, source="coordinator",
+                                       worker_id=worker_id, nonce=nonce))
+                return True
+            if path.endswith("/native-stop-handoff-status"):
+                if os.environ.get("ARENA_ANDROID_STOP_OBSERVER_API_ENABLED") != "1":
+                    handler.send_json({"error": "STOP observer unavailable"}, 503)
+                    return True
+                result = WorkerUpdatePause(db).read_supervised_handoff_status(
+                    worker_id, payload["job_id"], payload["lease_sha256"], token, admit=admit,
                 )
                 handler.send_json(dict(result, authenticated=True, source="coordinator",
                                        worker_id=worker_id, nonce=nonce))

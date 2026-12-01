@@ -151,6 +151,12 @@ jobs:
           test -d "$ANDROID_HOME/ndk/27.2.12479018"
           test -x "$ANDROID_HOME/build-tools/36.0.0/apksigner"
           echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - name: Compile independent STOP supervisor and Worker Binder contract
+        working-directory: .
+        shell: bash
+        run: |
+          ANDROID_PLATFORM_JAR="$ANDROID_HOME/platforms/android-37.0/android.jar" \
+            bash tests/android/stop-supervisor-prototype/build.sh --check-supervisor
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android

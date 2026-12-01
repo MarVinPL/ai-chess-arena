@@ -24,6 +24,7 @@ final class StopObservation {
     }
 
     String jobId() { return job; }
+    String leaseDigest() { return lease; }
 
     Map<String, String> fields(String event, String request) {
         Map<String, String> fields = new TreeMap<>();
@@ -35,7 +36,7 @@ final class StopObservation {
             fields.put("request_id", require(ID, request));
         } else if ("completed".equals(event)) {
             fields.put("uci", require(Pattern.compile("[a-h][1-8][a-h][1-8][qrbn]?"), request));
-        } else if (request != null || !("started".equals(event) || "poll".equals(event))) {
+        } else if (request != null || !("started".equals(event) || "stop_claim".equals(event) || "poll".equals(event))) {
             throw new IllegalArgumentException("Invalid STOP observation");
         }
         return fields;

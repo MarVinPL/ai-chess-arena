@@ -126,7 +126,7 @@ pub(crate) fn verify_release_reply(
 /// Never follow cross-origin/HTTP redirects with the machine credential.
 #[allow(dead_code)]
 fn coordinator_endpoint(base: &str, action: &str) -> Result<reqwest::Url, String> {
-    if !matches!(action, "update-reserve" | "update-release" | "update-hold-status" | "update-pause-poll" | "update-resume-status" | "board-view" | "job-poll" | "job-result" | "ready" | "model-source" | "resource-poll" | "resource-validate" | "native-stop-handoff" | "native-stop-proof-poll" | "native-stop-report" | "native-stop-recovery" | "journal-init-acquire" | "journal-init-complete") {
+    if !matches!(action, "update-reserve" | "update-release" | "update-hold-status" | "update-pause-poll" | "update-resume-status" | "board-view" | "job-poll" | "job-result" | "ready" | "model-source" | "resource-poll" | "resource-validate" | "native-stop-handoff" | "native-stop-handoff-status" | "native-stop-proof-poll" | "native-stop-report" | "native-stop-recovery" | "journal-init-acquire" | "journal-init-complete") {
         return Err("Nieznana operacja koordynatora".into());
     }
     let url = crate::credential_vault::coordinator_url(base)?;
@@ -880,6 +880,28 @@ pub(crate) async fn offer_supervisor_handoff(
     Ok(())
 }
 
+#[cfg(target_os = "android")]
+pub(crate) async fn fetch_supervised_handoff_status(
+    base: &str, worker_id: &str, token: &str,
+    handoff: &crate::android_supervisor_handoff::Handoff,
+) -> Result<crate::android_supervisor_handoff::HandoffStatus, String> {
+    handoff.verify_binding(base, worker_id)?;
+    let endpoint = coordinator_endpoint(base, "native-stop-handoff-status")?;
+    let nonce = random_nonce()?;
+    let response = update_http_client()?.post(endpoint)
+        .json(&serde_json::json!({
+            "worker_id": worker_id, "token": token, "nonce": nonce,
+            "job_id": handoff.job_id(), "lease_sha256": handoff.lease_sha256(),
+        }))
+        .send().await.map_err(|_| "Brak statusu nadzorowanego zadania")?;
+    if response.status() != reqwest::StatusCode::OK {
+        return Err("Nie można uzgodnić nadzorowanego zadania".into());
+    }
+    let body = crate::bounded_json_response(response, 4096).await
+        .map_err(|_| "Nieprawidłowy status nadzorowanego zadania")?;
+    crate::android_supervisor_handoff::verify_status_reply(handoff, &nonce, &body)
+}
+
 pub(crate) async fn fetch_native_inference_job(
     base: &str, worker_id: &str, machine_token: &str,
 ) -> Result<Value, String> {
@@ -1193,6 +1215,20 @@ pub(crate) struct VerifiedSupervisedStop(crate::android_native_stop_outbox::Stop
 impl VerifiedSupervisedStop {
     pub(crate) fn into_report(self) -> crate::android_native_stop_outbox::StopReport {
         self.0
+    }
+
+    pub(crate) fn verify_handoff(
+        &self, base: &str, worker_id: &str,
+        handoff: &crate::android_supervisor_handoff::Handoff,
+    ) -> Result<(), String> {
+        use sha2::{Digest, Sha256};
+        handoff.verify_binding(base, worker_id)?;
+        let (job, _, lease) = self.0.recovery_identity(base, worker_id)
+            .map_err(|_| "Niezgodne przekazanie nadzorowanego STOP")?;
+        if job != handoff.job_id() || format!("{:x}", Sha256::digest(lease.as_bytes())) != handoff.lease_sha256() {
+            return Err("Dowód STOP dotyczy innej generacji".into());
+        }
+        Ok(())
     }
 
     fn verify(

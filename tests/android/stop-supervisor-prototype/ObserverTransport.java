@@ -1,5 +1,6 @@
 package pl.arena.stopprobe;
 
+import android.content.Context;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.os.SystemClock;
@@ -31,8 +32,12 @@ final class ObserverTransport {
 
     private final URI destination;
     private final PrivateKey key;
+    private final ProofJournal journal;
 
-    ObserverTransport(String origin) throws Exception {
+    ObserverTransport(String origin) throws Exception { this(origin, null); }
+
+    ObserverTransport(String origin, Context durableContext) throws Exception {
+        journal = durableContext == null ? null : new ProofJournal(durableContext);
         URI base = URI.create(origin);
         if (!"https".equals(base.getScheme()) || base.getHost() == null
                 || base.getRawUserInfo() != null || base.getRawQuery() != null
@@ -47,7 +52,7 @@ final class ObserverTransport {
         }
     }
 
-    static String provisionPublicKey() throws Exception {
+    static synchronized String provisionPublicKey() throws Exception {
         KeyStore store = keyStore();
         if (!store.containsAlias(ALIAS)) {
             KeyPairGenerator generator = KeyPairGenerator.getInstance(
@@ -136,6 +141,11 @@ final class ObserverTransport {
         requireState(reply, "registered", 1);
     }
 
+    void registerStopClaim(StopObservation execution) throws Exception {
+        JSONObject reply = post("stop_claim", execution.fields("stop_claim", null), false);
+        requireState(reply, "registered", 1);
+    }
+
     String poll(StopObservation execution) throws Exception {
         JSONObject reply = post("poll", execution.fields("poll", null), false);
         if ("waiting".equals(reply.getString("state"))) {
@@ -151,9 +161,18 @@ final class ObserverTransport {
     }
 
     String reportCompletion(StopObservation execution, String uci) throws Exception {
-        JSONObject reply = post("completed", execution.fields("completed", uci), false);
+        Map<String, String> evidence = execution.fields("completed", uci);
+        byte[] body = signedBody("completed", evidence);
+        if (journal != null) body = journal.persist("completed", evidence, body);
+        JSONObject reply = send(body, false, BODY_LIMIT);
+        String state = completionReceipt(reply, execution.jobId());
+        if (journal != null) journal.clear(execution.leaseDigest(), "completed", body);
+        return state;
+    }
+
+    private static String completionReceipt(JSONObject reply, String job) throws Exception {
         String state = reply.getString("state");
-        if (reply.length() != 2 || !execution.jobId().equals(reply.getString("job_id"))
+        if (reply.length() != 2 || !job.equals(reply.getString("job_id"))
                 || !("received_not_applied".equals(state) || "already_received".equals(state))) {
             throw new IOException("Unexpected supervisor result receipt");
         }
@@ -161,7 +180,16 @@ final class ObserverTransport {
     }
 
     String reportTermination(StopObservation execution, String request) throws Exception {
-        JSONObject reply = post("terminated", execution.fields("terminated", request), true);
+        Map<String, String> evidence = execution.fields("terminated", request);
+        byte[] body = signedBody("terminated", evidence);
+        if (journal != null) body = journal.persist("terminated", evidence, body);
+        JSONObject reply = send(body, true, BODY_LIMIT);
+        String digest = terminationReceipt(reply);
+        if (journal != null) journal.clear(execution.leaseDigest(), "terminated", body);
+        return digest;
+    }
+
+    private static String terminationReceipt(JSONObject reply) throws Exception {
         requireState(reply, "acknowledged", 2);
         String digest = reply.getString("checkpoint_sha256");
         if (!StopObservation.DIGEST.matcher(digest).matches()) {
@@ -176,8 +204,30 @@ final class ObserverTransport {
         }
     }
 
+    // Only replay already signed bytes. No result or STOP proof is minted by
+    // reconnecting, process death, an empty queue, or a request from the Worker.
+    boolean replay(String worker, String job, String lease) throws Exception {
+        if (journal == null) return false;
+        for (String event : new String[]{"terminated", "completed"}) {
+            byte[] body = journal.read(lease, event);
+            if (body == null) continue;
+            ProofJournal.identity(body, event, worker, job, lease);
+            JSONObject reply = send(body, "terminated".equals(event), BODY_LIMIT);
+            if ("terminated".equals(event)) terminationReceipt(reply);
+            else completionReceipt(reply, job);
+            journal.clear(lease, event, body);
+            return true;
+        }
+        return false;
+    }
+
     private JSONObject post(String event, Map<String, String> evidence,
                             boolean waitForReceipt) throws Exception {
+        return send(signedBody(event, evidence), waitForReceipt,
+            "assignment".equals(event) ? ASSIGNMENT_BODY_LIMIT : BODY_LIMIT);
+    }
+
+    private byte[] signedBody(String event, Map<String, String> evidence) throws Exception {
         Signature signer = Signature.getInstance("SHA256withECDSA");
         signer.initSign(key);
         signer.update(StopObservation.signedBytes(event, evidence));
@@ -185,12 +235,14 @@ final class ObserverTransport {
             .put("event", event)
             .put("evidence", new JSONObject(evidence))
             .put("signature", hex(signer.sign()));
-        byte[] body = envelope.toString().getBytes(StandardCharsets.UTF_8);
+        return envelope.toString().getBytes(StandardCharsets.UTF_8);
+    }
 
+    private JSONObject send(byte[] body, boolean waitForReceipt, int bodyLimit) throws Exception {
         long deadline = SystemClock.elapsedRealtime() + (waitForReceipt ? 45_000 : 10_000);
         while (true) {
             try {
-                return exchange(body, waitForReceipt, "assignment".equals(event) ? ASSIGNMENT_BODY_LIMIT : BODY_LIMIT);
+                return exchange(body, waitForReceipt, bodyLimit);
             } catch (SSLException | RejectedObservation e) {
                 throw e;
             } catch (IOException e) {

@@ -54,6 +54,27 @@ pub(crate) fn open_verified_session(
 pub(crate) fn open_verified_session_cancellable(
     root: &Path, digest: &str, expected_size: u64, cancelled: impl Fn() -> bool,
 ) -> Result<ModelSession, String> {
+    #[cfg(target_os = "android")]
+    crate::android_supervisor_handoff::require_clear()?;
+    open_verified_session_inner(root, digest, expected_size, cancelled)
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn reopen_supervised_session(
+    root: &Path, digest: &str, expected_size: u64,
+    handoff: &crate::android_supervisor_handoff::Handoff,
+    _permit: &crate::android_local_llama::LocalGenerationPermit,
+    cancelled: impl Fn() -> bool,
+) -> Result<ModelSession, String> {
+    if crate::android_supervisor_handoff::read()?.as_ref() != Some(handoff) {
+        return Err("Niezgodna generacja odzyskiwania GGUF".into());
+    }
+    open_verified_session_inner(root, digest, expected_size, cancelled)
+}
+
+fn open_verified_session_inner(
+    root: &Path, digest: &str, expected_size: u64, cancelled: impl Fn() -> bool,
+) -> Result<ModelSession, String> {
     let mut active = sessions().lock()
         .map_err(|_| "Nieustalona lista aktywnych modeli".to_owned())?;
     if MAINTENANCE_ACTIVE.load(Ordering::SeqCst) {
@@ -104,6 +125,8 @@ pub(crate) fn begin_exclusive_update() -> Result<ExclusiveUpdateGate, String> {
         false, true, Ordering::SeqCst, Ordering::SeqCst,
     ).map_err(|_| "Inna konserwacja lub instalacja GGUF już trwa".to_owned())?;
     let gate = ExclusiveUpdateGate;
+    #[cfg(target_os = "android")]
+    crate::android_supervisor_handoff::require_clear()?;
     let active = sessions().lock()
         .map_err(|_| "Nieustalony stan aktywnych plików GGUF".to_owned())?;
     if !active.is_empty() {

@@ -739,6 +739,7 @@ def test_fenced_job_still_rejects_correct_capability_after_stop(sandbox):
 @pytest.mark.parametrize(("event", "expected"), [
     ("assignment", "f1170e12653b249b642b1feddeef4dd34cf773a80f994c54049df11bca1dbb91"),
     ("started", "9a46c1f099b1d0043e76f2717e427f8fc4f3f3a446d3c0dd79717d3367a579e6"),
+    ("stop_claim", "d21590f88ca1ae73bbb4dfe99ee174847c892bc2186b415f5b0a37281b17b031"),
     ("poll", "30cf00c586e90a83871f9a46d3acbe6af134608c8d3963132c5b1d68e14cbe68"),
     ("terminated", "979cdd26ce1095e96ff184abd1be24e72affbfb40f7565dbe72c26d63095ecc5"),
     ("completed", "256730fd4eec5c2258f442085c2fee58c60bf2205ca8658f5a2d9fa765964efc"),
@@ -964,6 +965,11 @@ def test_authoritative_arena_history_is_bound_to_trusted_native_stop(sandbox, mo
         assert pause.pending(WORKER)["phase"] == "acknowledged"
         assert post("native-stop-proof-poll", who) == (200, no_proof)
     assert post(ROUTE, stop_envelope) == expected_ack
+    handoff_status = {**who, "job_id": job_id, "lease_sha256": started["lease_sha256"]}
+    termination_status = (200, {"authenticated": True, "source": "coordinator", "nonce": NONCE,
+        "worker_id": WORKER, "job_id": job_id, "lease_sha256": started["lease_sha256"],
+        "state": "handoff_terminated", "evidence_event": "terminated"})
+    assert post("native-stop-handoff-status", handoff_status) == termination_status
     assert post(ROUTE, stop_envelope) == expected_ack
     assert post(ROUTE, envelope("poll", started))[0] == 409
     assert WorkerUpdatePause(path).acknowledge_native_stop_from_arena(
@@ -992,6 +998,7 @@ def test_authoritative_arena_history_is_bound_to_trusted_native_stop(sandbox, mo
     assert pause.read_resume_checkpoint(WORKER)["sha256"] == final["sha256"]
     assert pause.jobs.validate_update_hold(WORKER, "c" * 64)
     assert tournament_checkpoint.load(path, SANDBOX_TOURNAMENT_ID) == predecessor
+    assert post("native-stop-handoff-status", handoff_status) == termination_status
     assert post(ROUTE, stop_envelope) == expected_ack
     wrong_request = dict(terminated, request_id="2" * 32)
     with pytest.raises(ValueError, match="request differs"):
@@ -999,7 +1006,7 @@ def test_authoritative_arena_history_is_bound_to_trusted_native_stop(sandbox, mo
 
 
 
-@pytest.mark.parametrize("stop_phase", ["before_receipt", "after_receipt", "apply", "corrupt_completion", "corrupt_pending"])
+@pytest.mark.parametrize("stop_phase", ["before_register", "before_receipt", "after_receipt", "apply", "corrupt_completion", "corrupt_pending"])
 def test_supervised_result_requires_exact_observer_and_preserves_stop_fence(sandbox, monkeypatch, stop_phase):
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import ec
@@ -1040,9 +1047,37 @@ def test_supervised_result_requires_exact_observer_and_preserves_stop_fence(sand
         signature = key.sign(observation_bytes(event, evidence), ec.ECDSA(hashes.SHA256()))
         return post(ROUTE, {"event": event, "evidence": evidence, "signature": signature.hex()})
 
+    status = {**who, "job_id": job["job_id"], "lease_sha256": identity["lease_sha256"]}
+    pending_status = {"authenticated": True, "source": "coordinator", "nonce": NONCE,
+                      "worker_id": WORKER, "job_id": job["job_id"],
+                      "lease_sha256": identity["lease_sha256"], "state": "handoff_pending"}
+    terminal_status = dict(pending_status, state="handoff_terminated", evidence_event="completed")
+    assert post("native-stop-handoff-status", status) == (200, pending_status)
+    assert post("native-stop-handoff-status", dict(status, token="invalid"))[0] == 401
+    assert post("native-stop-handoff-status", dict(status, lease_token=lease))[0] == 400
     assert post("native-stop-handoff", {**who, "job_id": job["job_id"], "lease_token": lease})[0] == 200
     assert send("completed", completed)[0] == 409
+    assert send("stop_claim", identity)[0] == 409
+    if stop_phase == "before_register":
+        request_id = pause.request(WORKER, job["job_id"])
+        assert send("started", identity)[0] == 409
+        assert send("stop_claim", identity, key=wrong_signer)[0] == 401
+        assert send("stop_claim", {**identity, "lease_sha256": "0"*64})[0] == 409
+        assert send("stop_claim", identity)[0] == 200
+        assert send("stop_claim", identity)[0] == 200
+        assert send("stop_claim", {**identity, "instance_id": "4"*32})[0] == 409
+        assert send("poll", identity)[1]["request_id"] == request_id
+        assert send("terminated", {**identity, "request_id": request_id})[0] == 202
+        assert post("native-stop-handoff-status", status)[1]["state"] == "handoff_registered"
+        assert post("native-stop-proof-poll", who)[1]["state"] == "supervised_stop_verified"
+        report = {**who, "job_id": job["job_id"], "request_id": request_id, "lease_token": lease}
+        assert post("native-stop-report", report)[0] == 200
+        assert pause.pending(WORKER)["phase"] == "acknowledged"
+        assert post("native-stop-handoff-status", status) == (200, dict(terminal_status, evidence_event="terminated"))
+        assert tournament_checkpoint.load(path, SANDBOX_TOURNAMENT_ID) == previous
+        return
     assert send("started", identity)[0] == 200
+    assert post("native-stop-handoff-status", status) == (200, dict(pending_status, state="handoff_registered"))
     assert send("completed", completed, key=wrong_signer)[0] == 401
     assert send("completed", {**completed, "instance_id": "4" * 32})[0] == 409
     assert send("completed", {**completed, "lease_sha256": "0" * 64})[0] == 409
@@ -1063,6 +1098,10 @@ def test_supervised_result_requires_exact_observer_and_preserves_stop_fence(sand
     else:
         assert send("completed", completed) == (200, {"state": "received_not_applied", "job_id": job["job_id"]})
         assert send("completed", completed) == (200, {"state": "already_received", "job_id": job["job_id"]})
+        assert post("native-stop-handoff-status", status) == (200, terminal_status)
+        for key, invalid in (("job_id", "wrong_job_id"), ("lease_sha256", "0" * 64)):
+            code, reply = post("native-stop-handoff-status", {**status, key: invalid})
+            assert code == 200 and reply["state"] == "handoff_pending"
         assert send("completed", {**completed, "uci": "d2d4"})[0] == 409
         assert delivery.read_arena_result(WORKER, job["job_id"]) == "e2e4"
         with sqlite3.connect(path) as db:
@@ -1072,10 +1111,14 @@ def test_supervised_result_requires_exact_observer_and_preserves_stop_fence(sand
         if stop_phase == "apply":
             assert finalize_one_result(path, WORKER) == "e2e4"
             assert send("completed", completed)[0] == 409
+            # Cleanup proof remains exact and authenticated after Arena applies
+            # the result and deletes the live assignment.
+            assert post("native-stop-handoff-status", status) == (200, terminal_status)
             return
         if stop_phase == "corrupt_completion":
             with sqlite3.connect(path) as db:
                 db.execute("UPDATE worker_native_stop_completed_results SET signature=?", (b"invalid!",))
+            assert post("native-stop-handoff-status", status)[0] == 409
         request_id = pause.request(WORKER, job["job_id"])
         assert send("completed", completed)[0] == 409
         with pytest.raises(ValueError, match="fenced"):

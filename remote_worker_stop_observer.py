@@ -37,7 +37,7 @@ def observation_bytes(event, evidence):
         fields = {"worker_id": _IDENT, "instance_id": _HEX_128}
     elif event == "completed":
         fields = {**_FIELDS, "uci": re.compile(r"(?:[a-h][1-8]){2}[qrbn]?\Z")}
-    if event not in ("assignment", "started", "poll", "terminated", "completed") or not isinstance(evidence, dict) or set(evidence) != set(fields):
+    if event not in ("assignment", "started", "stop_claim", "poll", "terminated", "completed") or not isinstance(evidence, dict) or set(evidence) != set(fields):
         raise ValueError("Invalid STOP supervisor observation fields")
     if any(not isinstance(evidence[name], str) or not pattern.fullmatch(evidence[name])
            for name, pattern in fields.items()):
