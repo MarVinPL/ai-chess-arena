@@ -15,6 +15,19 @@ def analyze(changes, updated=(), body="", old=POLICY, new=POLICY):
 
 
 class ImpactTests(unittest.TestCase):
+    def test_314_backend_modules_explicitly_mapped(self):
+        for path in ("web_panel_backend.py", "web_panel_assets.py",
+                     "web_panel_read_api.py", "web_panel_write_api.py"):
+            with self.subTest(path=path):
+                r = analyze([("A", (path,))])
+                self.assertEqual(set(r["required"]), {
+                    "architektura.md", "api.md", "panel.md", "bezpieczenstwo.md"})
+                self.assertEqual(r["unclassified"], [])
+        r = analyze([("A", ("worker_backend.py",))])
+        self.assertEqual(set(r["required"]), {
+            "architektura.md", "api.md", "bezpieczenstwo.md", "workery-wspolne.md"})
+        self.assertEqual(r["unclassified"], [])
+
     def test_api_missing(self):
         r = analyze([("M", ("remote_worker_protocol.py",))])
         self.assertEqual(set(r["missing"]), {"api.md", "workery.md", "bezpieczenstwo.md", "workery-wspolne.md"})

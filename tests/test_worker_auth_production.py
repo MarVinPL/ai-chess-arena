@@ -16,6 +16,6 @@ def test_token_issue_and_revoke(tmp_path):
     assert not store.authenticate('android_marvin_01', token)
 
 def test_server_auth_endpoint_is_present():
-    source = (Path(__file__).resolve().parents[1] / 'server.py').read_text()
+    source = (Path(__file__).resolve().parents[1] / 'worker_backend.py').read_text()
     assert "if path == '/api/remote-workers/authenticate':" in source
     assert 'WorkerTokenStore(DB).authenticate(worker_id, token)' in source

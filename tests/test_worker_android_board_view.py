@@ -92,7 +92,7 @@ def test_live_events_never_inherit_previous_worker_identity():
 
 def test_endpoint_requires_machine_token_and_matching_nonce():
     gateway = (Path(__file__).resolve().parents[1] / 'remote_worker_phone_api.py').read_text()
-    assert 'if path in ROUTES:' in SERVER
+    assert 'if path in ROUTES:' in (ROOT / "worker_backend.py").read_text(encoding="utf-8")
     assert 'WorkerTokenStore(db).authenticate(worker_id, token)' in gateway
     assert 'worker_board_snapshot(db, worker_id, live)' in gateway
     assert '"nonce": nonce' in gateway
