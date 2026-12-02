@@ -45,6 +45,8 @@ mod android_model_download;
 #[allow(dead_code)]
 mod android_model_lifecycle;
 #[allow(dead_code)]
+mod android_runtime_observation;
+#[allow(dead_code)]
 mod android_model_preflight;
 #[allow(dead_code)]
 mod android_model_source;
@@ -400,10 +402,13 @@ async fn inspect_embedded_llama_engine() -> Result<serde_json::Value, String> {
     {
         tauri::async_runtime::spawn_blocking(|| {
             android_embedded_llama::probe_embedded_llama_library()?;
+            let snapshot = android_runtime_observation::read_runtime_snapshot(
+                android_llama_runtime::observed_native_runtime);
             Ok(serde_json::json!({"abi_available": true,
                 "native_dispatch_enabled": android_native_executor::NATIVE_DISPATCH_ENABLED,
-                "native_runtime_phase": android_llama_runtime::observed_runtime_phase().unwrap_or("unknown"),
-                "legacy_generation_active": android_local_llama::generation_active()}))
+                "native_runtime_phase": snapshot.phase(),
+                "legacy_generation_active": android_local_llama::generation_active(),
+                "runtime_snapshot": snapshot}))
         }).await.map_err(|_| "Diagnostyka silnika przerwana")?
     }
     #[cfg(not(target_os = "android"))]

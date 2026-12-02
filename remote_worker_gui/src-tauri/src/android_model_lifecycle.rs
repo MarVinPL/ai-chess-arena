@@ -549,7 +549,7 @@ impl PreparationCleanupEvidence {
 
 /// Version 1 of the common native measurement ABI. All durations are nanoseconds.
 /// Generated includes sampled EOG; decoded counts successful single-token evaluations.
-#[derive(Debug, serde::Serialize)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub(crate) struct NativeMeasurements {
     schema_version: u32,
     prompt_tokens: u64,
@@ -594,12 +594,13 @@ fn native_measurements_validate_counts_and_phase_times() {
 }
 
 // Local sample envelope only; persistence and publication belong to a later stage.
+#[derive(Clone)]
 pub(crate) struct MeasurementSession {
     model: crate::android_model_source::ApprovedGguf,
     session_id: String,
 }
 
-#[derive(Debug, serde::Serialize)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub(crate) struct MeasurementSample {
     schema_version: u32,
     session_id: String,
@@ -610,12 +611,14 @@ pub(crate) struct MeasurementSample {
     sha256: String,
     workload: &'static str,
     runtime: RuntimeParameters,
+    runtime_source: &'static str,
+    native_observation: Option<crate::android_runtime_observation::NativeObservation>,
     measurements: NativeMeasurements,
     lifecycle: LifecycleMeasurements,
     resources: Option<crate::android_resource_snapshot::ResourceSnapshot>,
 }
 
-#[derive(Debug, serde::Serialize)]
+#[derive(Clone, Debug, serde::Serialize)]
 struct RuntimeParameters {
     backend: &'static str,
     context_tokens: u32,
@@ -634,6 +637,14 @@ impl MeasurementSession {
         Ok(Self { model: model.clone(), session_id: crate::android_update_coordinator::random_nonce()? })
     }
 
+    pub(crate) fn identity(&self) -> crate::android_runtime_observation::SessionIdentity {
+        crate::android_runtime_observation::SessionIdentity {
+            session_id: self.session_id.clone(), model_id: self.model.model_id,
+            version_id: self.model.version_id, decision_id: self.model.decision_id,
+            sha256: self.model.sha256.clone(), size_bytes: self.model.size_bytes,
+        }
+    }
+
     pub(crate) fn sample(&self, workload: &'static str, max_tokens: u64, measurements: NativeMeasurements)
         -> Result<MeasurementSample, String> {
         if !matches!((workload, max_tokens), ("inference", 1..=16) | ("chess_fixed_v1", 32))
@@ -649,7 +660,8 @@ impl MeasurementSession {
                 backend: "llama.cpp-cpu", context_tokens: 2048, batch_tokens: 1024,
                 micro_batch_tokens: 1024, threads: 2, batch_threads: 2, gpu_layers: 0,
                 sampling: "greedy", max_tokens,
-            }, measurements, lifecycle: LifecycleMeasurements::default(), resources: None,
+            }, runtime_source: "configured_defaults", native_observation: None,
+            measurements, lifecycle: LifecycleMeasurements::default(), resources: None,
         })
     }
 }
@@ -682,7 +694,7 @@ fn measurement_samples_preserve_admission_and_unique_identity() {
 }
 
 // Observations only: never a release or quiescence proof.
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub(crate) struct LifecycleMeasurements {
     pub(crate) load_ns: Option<u64>,
     pub(crate) cleanup_ns: Option<u64>,
@@ -692,6 +704,20 @@ pub(crate) fn elapsed_ns(start: std::time::Instant) -> Option<u64> {
     u64::try_from(start.elapsed().as_nanos()).ok()
 }
 impl MeasurementSample {
+    pub(crate) fn observe_native(&mut self, value: Option<crate::android_runtime_observation::NativeObservation>) {
+        self.native_observation = value;
+    }
+    pub(crate) fn local_observation(&self) -> Self {
+        let mut copy = self.clone();
+        // Keep resource samples solely in the existing opt-in collector.
+        copy.resources = None;
+        copy
+    }
+    pub(crate) fn belongs_to(&self, identity: &crate::android_runtime_observation::SessionIdentity) -> bool {
+        self.session_id == identity.session_id && self.model_id == identity.model_id
+            && self.version_id == identity.version_id && self.decision_id == identity.decision_id
+            && self.sha256 == identity.sha256
+    }
     pub(crate) fn observe_owner(&mut self, lifecycle: LifecycleMeasurements,
         resources: Option<crate::android_resource_snapshot::ResourceSnapshot>) {
         self.lifecycle = lifecycle;
@@ -701,7 +727,10 @@ impl MeasurementSample {
 
 // A per-owner observation sink, not a proof of successful native cleanup.
 #[derive(Clone, Default)]
-pub(crate) struct OwnerObservations(std::sync::Arc<std::sync::Mutex<LifecycleMeasurements>>);
+pub(crate) struct OwnerObservations(
+    std::sync::Arc<std::sync::Mutex<LifecycleMeasurements>>,
+    std::sync::Arc<std::sync::atomic::AtomicU8>,
+);
 impl OwnerObservations {
     pub(crate) fn snapshot(&self) -> LifecycleMeasurements {
         self.0.lock().map(|value| value.clone()).unwrap_or_default()
@@ -714,6 +743,16 @@ impl OwnerObservations {
     }
     pub(crate) fn cancelled_and_joined(&self, started: std::time::Instant) {
         if let Ok(mut value) = self.0.lock() { value.cancel_to_join_ns = elapsed_ns(started); }
+        self.1.store(3, std::sync::atomic::Ordering::Release);
+    }
+    pub(crate) fn joined(&self, success: bool) {
+        self.1.store(if success { 1 } else { 2 }, std::sync::atomic::Ordering::Release);
+    }
+    pub(crate) fn join_state(&self) -> u8 {
+        self.1.load(std::sync::atomic::Ordering::Acquire)
+    }
+    pub(crate) fn try_snapshot(&self) -> Option<LifecycleMeasurements> {
+        self.0.try_lock().ok().map(|value| value.clone())
     }
 }
 
@@ -739,19 +778,6 @@ impl<T> Drop for ObservedOwner<T> {
         let started = std::time::Instant::now();
         drop(self.value.take());
         self.observations.cleaned(started);
-    }
-}
-
-#[cfg(target_os = "android")]
-static LAST_OWNER_OBSERVATIONS: std::sync::Mutex<Option<LifecycleMeasurements>> = std::sync::Mutex::new(None);
-#[cfg(target_os = "android")]
-pub(crate) struct LocalOwnerObservationScope(pub(crate) OwnerObservations);
-#[cfg(target_os = "android")]
-impl Drop for LocalOwnerObservationScope {
-    fn drop(&mut self) {
-        if let Ok(mut last) = LAST_OWNER_OBSERVATIONS.lock() {
-            *last = Some(self.0.snapshot());
-        }
     }
 }
 

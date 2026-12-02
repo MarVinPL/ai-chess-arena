@@ -105,7 +105,9 @@ pub(crate) fn join_resource_owner<T>(owner: JoinHandle<T>,
         check()?;
         thread::sleep(Duration::from_millis(50));
     }
-    engine.owner.take().expect("resource owner").join().map_err(|_| "Resource owner panicked".into())
+    let joined = engine.owner.take().expect("resource owner").join();
+    observations.joined(joined.is_ok());
+    joined.map_err(|_| "Resource owner panicked".into())
 }
 
 fn supervise<T>(
@@ -143,7 +145,9 @@ fn supervise<T>(
     match completion {
         Completion::Move => {
             let owner = engine.owner.take().expect("supervisor owns the engine");
-            owner.join().map(|value| Supervised::Finished(value, JoinedOwner { _private: () }))
+            let joined = owner.join();
+            observations.joined(joined.is_ok());
+            joined.map(|value| Supervised::Finished(value, JoinedOwner { _private: () }))
                 .map_err(|_| "Błąd wątku llama.cpp".into())
         }
         Completion::Stop(id) => {
@@ -436,7 +440,9 @@ mod android {
             let engine_cancel = cancelled.clone();
             let engine_stop = stop_latched.clone();
             let observations = crate::android_model_lifecycle::OwnerObservations::default();
-            let _observation_scope = crate::android_model_lifecycle::LocalOwnerObservationScope(observations.clone());
+            let measurement_session = crate::android_model_lifecycle::MeasurementSession::new(&model).ok();
+            let observation_scope = crate::android_runtime_observation::LocalOwnerObservationScope::new(
+                measurement_session.as_ref(), observations.clone());
             let owner_observations = observations.clone();
             let owner = thread::Builder::new().name("arena-llama".into())
                 .spawn(move || -> Result<(String, crate::android_model_lifecycle::MeasurementSample), String> {
@@ -456,12 +462,17 @@ mod android {
                     if interrupted() {
                         return Err("Wykonanie anulowane".into());
                     }
-                    let session = crate::android_model_lifecycle::MeasurementSession::new(&current)?;
+                    let session = match measurement_session {
+                        Some(session) => session,
+                        None => crate::android_model_lifecycle::MeasurementSession::new(&current)?,
+                    };
                     let (uci, metrics) = engine.propose_uci(&job.fen, &job.legal_moves, job.max_tokens)?;
+                    let native = engine.observe_runtime();
                     let resources = crate::android_resource_snapshot::sample(true, true).ok().flatten();
                     drop(engine);
                     let mut sample = session.sample("inference", job.max_tokens.min(16), metrics)?;
                     sample.observe_owner(owner_observations.snapshot(), resources);
+                    sample.observe_native(native);
                     Ok((uci, sample))
                 }).map_err(|_| "Nie można uruchomić wątku llama.cpp")?;
             let result = supervise(
@@ -474,6 +485,8 @@ mod android {
             )?;
             match result {
                 Supervised::Finished(move_result, joined) => {
+                    // A local observation is not acceptance of the move.
+                    observation_scope.complete(move_result.as_ref().ok().map(|(_, sample)| sample));
                     // Both polls are after join. A STOP arriving during
                     // admission revalidation takes priority even when that
                     // revalidation fails. Never send the discarded move.

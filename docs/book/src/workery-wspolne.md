@@ -29,3 +29,7 @@ Przydział v4 może zostać trwale powiązany przez Arenę z konkretnym poprzedn
 ### Powiązanie zgody z poświadczeniem
 
 Transport #396 używa generacji CredentialVault razem z kanonicznym origin i Worker ID. Rzeczywista wymiana lub odwołanie tokenu zamyka aktywną epokę zgody w tej samej transakcji SQLite. Ponowna rejestracja identycznego tokenu zachowuje generację; nowa generacja nie przenosi lokalnej zgody. Brak zgodności nie zmienia gotowości, przydziałów ani recovery STOP. Zobacz [telemetrię](workery-telemetria.md#transport-i-zgoda-396).
+
+## Lokalny kontrakt snapshotu runtime (#394)
+
+Diagnostyka Androida rozszerza istniejące IPC, bez nowej trasy maszynowej i bez ingerencji w CredentialVault. Identyfikator sesji jest lokalny i losowy; gotowość koordynatora pozostaje nieznana w tym odczycie. Transport dowodów do Areny wymaga odrębnego uzgodnienia wersjonowanego kontraktu i zgody.
