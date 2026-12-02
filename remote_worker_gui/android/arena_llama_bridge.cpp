@@ -36,12 +36,14 @@ static_assert(std::atomic<uint64_t>::is_always_lock_free, "Runtime observation r
 std::atomic<uint64_t> observation_revision{0};
 std::atomic<uint64_t> context_observation[5]{};
 std::atomic<bool> context_observed{false};
+std::atomic<uint64_t> context_observed_at_ms{0};
 void observe_phase(RuntimePhase phase) {
     observation_revision.fetch_add(1); // odd: writer in progress
     if (phase == RuntimePhase::NoModel || phase == RuntimePhase::Loading ||
         phase == RuntimePhase::Generating) {
         for (auto &value : context_observation) value.store(0);
         context_observed.store(false);
+        context_observed_at_ms.store(0);
     }
     runtime_phase.store(phase);
     observation_revision.fetch_add(1); // even: complete observation
@@ -55,6 +57,9 @@ void observe_context(llama_context * ctx) {
     const bool valid = std::all_of(values, values + 5, [](uint64_t v) { return v > 0; });
     observation_revision.fetch_add(1);
     for (size_t i = 0; i < 5; ++i) context_observation[i].store(valid ? values[i] : 0);
+    const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    context_observed_at_ms.store(valid && now_ms > 0 ? static_cast<uint64_t>(now_ms) : 0);
     context_observed.store(valid);
     observation_revision.fetch_add(1);
 }
@@ -192,21 +197,23 @@ extern "C" __attribute__((visibility("default")))
 const char * arena_llama_build_identity_v1() noexcept { return ARENA_LLAMA_BUILD_ID; }
 
 // v1: phase, context-observed flag, effective ctx/batch/ubatch/threads/
-// batch-threads. Last observed context for this loaded model, not a live
+// batch-threads, original context wall-clock ms (0 unknown), revision. Last observed context for this loaded model, not a live
 // context pointer or guarantee of availability. Cleared on every new
 // generation, load and close. A racing writer yields unknown.
 extern "C" __attribute__((visibility("default")))
 int arena_llama_runtime_observation_v1(uint64_t * out, int len) noexcept {
-    if (out == nullptr || len != 7) return -1;
-    std::fill_n(out, 7, uint64_t{0});
+    if (out == nullptr || len != 9) return -1;
+    std::fill_n(out, 9, uint64_t{0});
     const auto before = observation_revision.load();
     if (before & 1) return -2;
-    uint64_t value[7] = {};
+    uint64_t value[9] = {};
     value[0] = static_cast<uint64_t>(runtime_phase.load());
     value[1] = context_observed.load() ? 1 : 0;
     if (value[1]) for (size_t i = 0; i < 5; ++i) value[i + 2] = context_observation[i].load();
+    value[7] = context_observed_at_ms.load();
+    value[8] = before;
     if (before != observation_revision.load()) return -2;
-    std::copy_n(value, 7, out);
+    std::copy_n(value, 9, out);
     return 0;
 }
 

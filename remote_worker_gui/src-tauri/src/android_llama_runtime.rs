@@ -221,7 +221,7 @@ fn native_observation(library: &NativeLibrary) -> Option<crate::android_runtime_
     let read: unsafe extern "C" fn(*mut u64, c_int) -> c_int = unsafe {
         std::mem::transmute(library.symbol(c"arena_llama_runtime_observation_v1").ok()?)
     };
-    let mut raw = [0u64; 7];
+    let mut raw = [0u64; 9];
     if unsafe { read(raw.as_mut_ptr(), raw.len() as c_int) } != 0 { return None; }
     let identity: Option<String> = (|| {
         let get: unsafe extern "C" fn() -> *const c_char = unsafe {
@@ -370,12 +370,18 @@ pub(crate) async fn run_reserved_benchmark(base: String, worker: String)
         let (go_tx, go_rx) = std::sync::mpsc::sync_channel::<()>(1);
         let observations = crate::android_model_lifecycle::OwnerObservations::default();
         let measurement_session = crate::android_model_lifecycle::MeasurementSession::new(&model).ok();
-        let observation_scope = crate::android_runtime_observation::LocalOwnerObservationScope::new(
+        let mut observation_scope = crate::android_runtime_observation::LocalOwnerObservationScope::new(
             measurement_session.as_ref(), observations.clone());
         let owner_observations = observations.clone();
         let owner = std::thread::Builder::new().name("arena-benchmark".into()).spawn(move || {
-            let interrupted = || owner_stop.load(Ordering::Acquire)
-                || owner_cancel.load(Ordering::Acquire) || Instant::now() >= deadline;
+            let interrupted = || {
+                let requested = owner_stop.load(Ordering::Acquire)
+                    || owner_cancel.load(Ordering::Acquire) || Instant::now() >= deadline;
+                if requested {
+                    owner_observations.mark_outcome(crate::android_model_lifecycle::OwnerOutcome::Cancelled);
+                }
+                requested
+            };
             let load_started = Instant::now();
             let engine = load_verified_embedded_model(&model.sha256, model.size_bytes, interrupted)?;
             owner_observations.loaded(load_started);

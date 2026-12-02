@@ -725,34 +725,66 @@ impl MeasurementSample {
     }
 }
 
-// A per-owner observation sink, not a proof of successful native cleanup.
+// Observations only. Each timing has one writer (the owner, then the
+// joiner); readers never hold a lock that can delay cleanup or STOP.
+#[derive(Default)]
+struct OwnerTiming {
+    load: std::sync::atomic::AtomicU64,
+    cleanup: std::sync::atomic::AtomicU64,
+    cancel_to_join: std::sync::atomic::AtomicU64,
+    join: std::sync::atomic::AtomicU8,
+    outcome: std::sync::atomic::AtomicU8,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum OwnerOutcome {
+    Unknown = 0, Refused = 1, Cancelled = 2,
+}
 #[derive(Clone, Default)]
-pub(crate) struct OwnerObservations(
-    std::sync::Arc<std::sync::Mutex<LifecycleMeasurements>>,
-    std::sync::Arc<std::sync::atomic::AtomicU8>,
-);
+pub(crate) struct OwnerObservations(std::sync::Arc<OwnerTiming>);
 impl OwnerObservations {
+    fn timing(slot: &std::sync::atomic::AtomicU64, started: std::time::Instant) {
+        use std::sync::atomic::Ordering::SeqCst;
+        // Zero is absent; even a measured zero-duration phase is present.
+        slot.store(elapsed_ns(started).and_then(|v| v.checked_add(1)).unwrap_or(0), SeqCst);
+    }
     pub(crate) fn snapshot(&self) -> LifecycleMeasurements {
-        self.0.lock().map(|value| value.clone()).unwrap_or_default()
+        use std::sync::atomic::Ordering::SeqCst;
+        LifecycleMeasurements {
+            load_ns: self.0.load.load(SeqCst).checked_sub(1),
+            cleanup_ns: self.0.cleanup.load(SeqCst).checked_sub(1),
+            cancel_to_join_ns: self.0.cancel_to_join.load(SeqCst).checked_sub(1),
+        }
     }
     pub(crate) fn loaded(&self, started: std::time::Instant) {
-        if let Ok(mut value) = self.0.lock() { value.load_ns = elapsed_ns(started); }
+        Self::timing(&self.0.load, started);
     }
     pub(crate) fn cleaned(&self, started: std::time::Instant) {
-        if let Ok(mut value) = self.0.lock() { value.cleanup_ns = elapsed_ns(started); }
+        Self::timing(&self.0.cleanup, started);
+    }
+    pub(crate) fn mark_outcome(&self, outcome: OwnerOutcome) {
+        // First known cause wins; a generic cleanup must not overwrite it.
+        let _ = self.0.outcome.compare_exchange(0, outcome as u8,
+            std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst);
+    }
+    pub(crate) fn outcome(&self) -> OwnerOutcome {
+        match self.0.outcome.load(std::sync::atomic::Ordering::SeqCst) {
+            1 => OwnerOutcome::Refused, 2 => OwnerOutcome::Cancelled, _ => OwnerOutcome::Unknown,
+        }
+    }
+    pub(crate) fn interrupted_and_joined(&self, started: std::time::Instant) {
+        Self::timing(&self.0.cancel_to_join, started);
+        self.0.join.store(3, std::sync::atomic::Ordering::SeqCst);
     }
     pub(crate) fn cancelled_and_joined(&self, started: std::time::Instant) {
-        if let Ok(mut value) = self.0.lock() { value.cancel_to_join_ns = elapsed_ns(started); }
-        self.1.store(3, std::sync::atomic::Ordering::Release);
+        self.mark_outcome(OwnerOutcome::Cancelled);
+        self.interrupted_and_joined(started);
     }
     pub(crate) fn joined(&self, success: bool) {
-        self.1.store(if success { 1 } else { 2 }, std::sync::atomic::Ordering::Release);
+        self.0.join.store(if success { 1 } else { 2 }, std::sync::atomic::Ordering::SeqCst);
     }
     pub(crate) fn join_state(&self) -> u8 {
-        self.1.load(std::sync::atomic::Ordering::Acquire)
-    }
-    pub(crate) fn try_snapshot(&self) -> Option<LifecycleMeasurements> {
-        self.0.try_lock().ok().map(|value| value.clone())
+        self.0.join.load(std::sync::atomic::Ordering::SeqCst)
     }
 }
 

@@ -29,3 +29,5 @@ Po admission peer i ścisłym parserze następuje uwierzytelnienie maszyny, limi
 ## Pasywne metryki nie są autoryzacją (#394)
 
 Odczyt diagnostyczny nie mintuje readiness, lease, dowodu STOP/ACK, integralności zdalnego cache ani potwierdzenia checkpointu. Weryfikacja GGUF pozostaje w istniejącym lifecycle. Czytnik zwraca unknown przy niespójnym właścicielu, bez kopiowania ścieżek, sekretów, promptów lub danych urządzenia. Obserwacja join nie jest dowodem quiescence. Odczyt mostu używa atomowej rewizji, odczyt rejestru diagnostycznego try_lock; brak blokowania engine_mutex przez czytnik. Nie zmieniono transportu ani egzekwowania blokad.
+
+Rejestracja i odczyt używają try_lock; finalizacja pojedynczego wcześniej przypisanego rekordu jest jednokrotna i nie pobiera mutexu rejestru. Timingi właściciela i stan join są atomowe; nawet ścieżka wczesnego STOP nie czeka na czytnika diagnostyki. Brak możliwości rejestracji nie blokuje wykonania ani STOP.

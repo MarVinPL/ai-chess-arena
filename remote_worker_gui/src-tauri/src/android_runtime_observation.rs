@@ -1,8 +1,9 @@
 //! Bounded local diagnostic state, sharing the executor's existing observations.
 //! No collector, network, persistent journal, permission or execution authority.
-use crate::android_model_lifecycle::{LifecycleMeasurements, MeasurementSample, OwnerObservations};
+use crate::android_model_lifecycle::{LifecycleMeasurements, MeasurementSample, OwnerObservations, OwnerOutcome};
 use serde::Serialize;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct EffectiveContext {
@@ -21,10 +22,15 @@ pub(crate) struct NativeObservation {
     configured_backend: Option<&'static str>,
     effective_context: Option<EffectiveContext>,
     effective_context_source: Option<&'static str>,
+    effective_context_observed_at_ms: Option<u64>,
+    native_revision: u64,
+    bridge_observation_abi: u32,
+    backend_source: Option<&'static str>,
 }
 
 impl NativeObservation {
-    pub(crate) fn from_bridge(raw: [u64; 7], build_identity: Option<&str>) -> Option<Self> {
+    pub(crate) fn from_bridge(raw: [u64; 9], build_identity: Option<&str>) -> Option<Self> {
+        if raw[8] & 1 != 0 { return None; }
         let phase = match raw[0] {
             0 => "no_model", 1 => "loading", 2 => "loaded",
             3 => "generating", 4 => "unloading", _ => return None,
@@ -35,9 +41,9 @@ impl NativeObservation {
                 revision.bytes().chain(hash.bytes()).all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
         }).map(str::to_owned);
         let effective_context = match raw[1] {
-            0 if raw[2..].iter().all(|v| *v == 0) => None,
+            0 if raw[2..8].iter().all(|v| *v == 0) => None,
             1 if matches!(phase, "loaded" | "generating" | "unloading")
-                && raw[2..].iter().all(|v| (1..=u32::MAX as u64).contains(v)) => Some(EffectiveContext {
+                && raw[2..7].iter().all(|v| (1..=u32::MAX as u64).contains(v)) => Some(EffectiveContext {
                     context_tokens: raw[2] as u32, batch_tokens: raw[3] as u32,
                     micro_batch_tokens: raw[4] as u32, threads: raw[5] as u32,
                     batch_threads: raw[6] as u32,
@@ -45,8 +51,11 @@ impl NativeObservation {
             _ => return None,
         };
         let effective_context_source = effective_context.as_ref().map(|_| "last_context_getters");
+        let backend_source = build_identity.as_ref().map(|_| "compiled_cpu_policy");
         Some(Self { phase, configured_backend: build_identity.as_ref().map(|_| "llama.cpp-cpu"),
-            build_identity, effective_context, effective_context_source })
+            build_identity, effective_context, effective_context_source,
+            effective_context_observed_at_ms: (raw[7] > 0).then_some(raw[7]),
+            native_revision: raw[8], bridge_observation_abi: 1, backend_source })
     }
 }
 
@@ -60,10 +69,12 @@ pub(crate) struct SessionIdentity {
     pub(crate) size_bytes: u64,
 }
 
-#[derive(Clone)]
 struct Active {
     identity: SessionIdentity,
     owner: OwnerObservations,
+    // Single supervisor writer. Readers only get(), never initialize it.
+    // None inside the completed cell means no actual join was observed.
+    finished: OnceLock<Option<Arc<LastOutcome>>>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ActiveView {
@@ -84,79 +95,132 @@ struct LastOutcome {
 #[derive(Default)]
 struct State {
     revision: u64,
-    active: Option<Active>,
-    last: Option<LastOutcome>,
+    active: Option<Arc<Active>>,
+    last: Option<Arc<LastOutcome>>,
+    last_complete: Option<Arc<LastOutcome>>,
+}
+#[derive(Default)]
+struct ObservationStore {
+    state: Mutex<State>,
+    gaps: AtomicU64,
+}
+struct View {
+    active: Option<ActiveView>,
+    last: Option<Arc<LastOutcome>>,
+    last_complete: Option<Arc<LastOutcome>>,
+    revision: u64,
+    gaps: u64,
 }
 
-#[derive(Default)]
-struct ObservationStore(Mutex<State>);
+fn fold_result(last: &mut Option<Arc<LastOutcome>>,
+               complete: &mut Option<Arc<LastOutcome>>, result: &Option<Arc<LastOutcome>>) {
+    if let Some(result) = result {
+        *last = Some(result.clone());
+        if result.measurement.is_some() {
+            *complete = Some(result.clone());
+        }
+    }
+}
 
 impl ObservationStore {
     fn begin(&self, identity: SessionIdentity, owner: OwnerObservations) -> Option<Scope<'_>> {
-        let mut state = self.0.lock().ok()?;
-        // Never replace an active owner or alter the execution permit.
-        if state.active.is_some() { return None; }
-        if state.revision >= u64::MAX - 1 { return None; }
-        state.revision += 1;
-        state.active = Some(Active { identity: identity.clone(), owner });
-        Some(Scope { store: self, identity })
+        let registration = (|| {
+            let mut state = self.state.try_lock().ok()?;
+            if state.revision == u64::MAX { return None; }
+            if let Some(active) = state.active.clone() {
+                let result = active.finished.get()?;
+                let State { last, last_complete, .. } = &mut *state;
+                fold_result(last, last_complete, result);
+            }
+            state.revision += 1;
+            let active = Arc::new(Active { identity, owner, finished: OnceLock::new() });
+            state.active = Some(active.clone());
+            Some(Scope { active, _store: self })
+        })();
+        if registration.is_none() {
+            // Diagnostics may miss an owner if registration contends; this
+            // never delays execution. Expose the gap, never invent a result.
+            self.gaps.fetch_add(1, SeqCst);
+        }
+        registration
     }
-    fn view(&self) -> Option<(Option<ActiveView>, Option<LastOutcome>, u64)> {
-        let state = self.0.try_lock().ok()?;
+    fn view(&self) -> Option<View> {
+        let state = self.state.try_lock().ok()?;
+        let mut last = state.last.clone();
+        let mut last_complete = state.last_complete.clone();
         let active = match &state.active {
-            Some(a) => Some(ActiveView { identity: a.identity.clone(),
-                lifecycle: a.owner.try_snapshot()?, join_state: a.owner.join_state() }),
+            Some(a) => match a.finished.get() {
+                Some(result) => {
+                    fold_result(&mut last, &mut last_complete, result);
+                    None
+                }
+                None => {
+                    let view = ActiveView { identity: a.identity.clone(),
+                        lifecycle: a.owner.snapshot(), join_state: a.owner.join_state() };
+                    if a.finished.get().is_some() { return None; }
+                    Some(view)
+                }
+            },
             None => None,
         };
-        Some((active, state.last.clone(), state.revision))
-    }
-    fn finish(&self, identity: &SessionIdentity, measurement: Option<&MeasurementSample>, dropping: bool) {
-        let Ok(mut state) = self.0.lock() else { return; };
-        let Some(active) = &state.active else { return; };
-        if &active.identity != identity { return; }
-        let owner = active.owner.clone();
-        let join_state = owner.join_state();
-        if join_state == 0 && !dropping { return; }
-        state.active = None;
-        state.revision = state.revision.saturating_add(1);
-        let lifecycle = owner.snapshot();
-        if join_state == 0 { return; } // no join observed, e.g. spawn failed
-        let measurement = measurement.filter(|m| join_state == 1 && m.belongs_to(identity))
-            .map(MeasurementSample::local_observation);
-        let outcome = match (join_state, measurement.is_some()) {
-            (1, true) => "local_generation_completed",
-            (3, _) => "cancelled_or_failed_after_join",
-            _ => "local_generation_failed",
-        };
-        state.last = Some(LastOutcome { identity: identity.clone(), outcome,
-            observed_at_ms: crate::android_update_coordinator::system_unix_ms().ok(),
-            lifecycle, measurement });
+        Some(View { active, last, last_complete, revision: state.revision,
+            gaps: self.gaps.load(SeqCst) })
     }
 }
 struct Scope<'a> {
-    store: &'a ObservationStore,
-    identity: SessionIdentity,
+    active: Arc<Active>,
+    _store: &'a ObservationStore,
 }
 impl Scope<'_> {
-    fn complete(&self, measurement: Option<&MeasurementSample>) {
-        self.store.finish(&self.identity, measurement, false);
+    fn finish(&mut self, measurement: Option<&MeasurementSample>, dropping: bool) {
+        if self.active.finished.get().is_some() { return; }
+        let owner = &self.active.owner;
+        let join_state = owner.join_state();
+        if join_state == 0 && !dropping { return; }
+        let result = if join_state == 0 { None } else {
+            let measurement = measurement.filter(|m| join_state == 1 && m.belongs_to(&self.active.identity))
+                .map(MeasurementSample::local_observation);
+            let outcome = match (join_state, measurement.is_some(), owner.outcome()) {
+                (1, true, _) => "local_generation_completed",
+                (2, _, _) => "local_generation_failed",
+                (_, _, OwnerOutcome::Cancelled) => "local_generation_cancelled",
+                (_, _, OwnerOutcome::Refused) => "local_generation_refused",
+                (3, _, _) => "interrupted_cause_unknown",
+                _ => "local_generation_failed",
+            };
+            Some(Arc::new(LastOutcome { identity: self.active.identity.clone(), outcome,
+                observed_at_ms: crate::android_update_coordinator::system_unix_ms().ok(),
+                lifecycle: owner.snapshot(), measurement }))
+        };
+        // Scope is owned by one supervisor. No reader holds a mutex here,
+        // including a poisoned registry or a suspended diagnostic reader.
+        let _ = self.active.finished.set(result);
+    }
+    fn complete(&mut self, measurement: Option<&MeasurementSample>) {
+        self.finish(measurement, false);
     }
 }
 impl Drop for Scope<'_> {
-    fn drop(&mut self) { self.store.finish(&self.identity, None, true); }
+    fn drop(&mut self) { self.finish(None, true); }
 }
 
-static STORE: OnceLock<ObservationStore> = OnceLock::new();
+static STORE: ObservationStore = ObservationStore {
+    state: Mutex::new(State { revision: 0, active: None, last: None, last_complete: None }),
+    gaps: AtomicU64::new(0),
+};
 static PROCESS_ID: OnceLock<Option<String>> = OnceLock::new();
 
 pub(crate) struct LocalOwnerObservationScope(Option<Scope<'static>>);
 impl LocalOwnerObservationScope {
     pub(crate) fn new(session: Option<&crate::android_model_lifecycle::MeasurementSession>,
                       owner: OwnerObservations) -> Self {
-        Self(session.and_then(|s| STORE.get_or_init(ObservationStore::default).begin(s.identity(), owner)))
+        Self(match session {
+            Some(s) => STORE.begin(s.identity(), owner),
+            None => { STORE.gaps.fetch_add(1, SeqCst); None }
+        })
     }
-    pub(crate) fn complete(&self, measurement: Option<&MeasurementSample>) {
-        if let Some(scope) = &self.0 { scope.complete(measurement); }
+    pub(crate) fn complete(&mut self, measurement: Option<&MeasurementSample>) {
+        if let Some(scope) = &mut self.0 { scope.complete(measurement); }
     }
 }
 
@@ -170,7 +234,13 @@ pub(crate) struct RuntimeSnapshot {
     configuration_generation: Option<String>,
     current_session: Option<SessionIdentity>,
     verified_digest: Option<String>,
+    verified_digest_source: Option<&'static str>,
     last_outcome: Option<LastOutcome>,
+    last_complete_measurement: Option<LastOutcome>,
+    observation_gaps: u64,
+    history_available: bool,
+    observation_id: u64,
+    scope: &'static str,
     // Never equate diagnostics with readiness or STOP proof.
     coordinator_readiness: Option<bool>,
 }
@@ -187,12 +257,13 @@ fn read(store: &ObservationStore, query: impl FnOnce() -> Option<NativeObservati
     let before = store.view();
     let mut native = query();
     let after = store.view();
-    let stable = matches!((&before, &after), (Some((a, _, ar)), Some((b, _, br))) if a == b && ar == br);
+    let stable = matches!((&before, &after), (Some(a), Some(b))
+        if a.active == b.active && a.revision == b.revision && a.gaps == b.gaps);
     let mut owner_session_id = None;
     let mut current_session = None;
     let mut verified_digest = None;
     if stable {
-        if let (Some((Some(active), _, _)), Some(n)) = (&after, &native) {
+        if let (Some(active), Some(n)) = (after.as_ref().and_then(|v| v.active.as_ref()), &native) {
             if active.join_state == 0 { owner_session_id = Some(active.identity.session_id.clone()); }
             if active.join_state == 0 && active.lifecycle.load_ns.is_some()
                 && active.lifecycle.cleanup_ns.is_none() && matches!(n.phase, "loaded" | "generating") {
@@ -203,15 +274,44 @@ fn read(store: &ObservationStore, query: impl FnOnce() -> Option<NativeObservati
     } else {
         native = None; // cannot combine phase/parameters from different owners
     }
+    static OBSERVATION_ID: AtomicU64 = AtomicU64::new(0);
     RuntimeSnapshot { schema_version: 1, process_session_id,
+        observation_id: OBSERVATION_ID.fetch_add(1, SeqCst), scope: "app_process",
+        observation_gaps: store.gaps.load(SeqCst), history_available: after.is_some(),
         observed_at_ms: crate::android_update_coordinator::system_unix_ms().ok(),
         native, configuration_generation: owner_session_id.clone(), owner_session_id,
-        current_session, verified_digest,
-        last_outcome: after.and_then(|(_, last, _)| last), coordinator_readiness: None }
+        current_session, verified_digest_source: verified_digest.as_ref().map(|_| "local_verified_owner"),
+        verified_digest,
+        last_outcome: after.as_ref().and_then(|v| v.last.as_deref().cloned()),
+        last_complete_measurement: after.as_ref().and_then(|v| v.last_complete.as_deref().cloned()),
+        coordinator_readiness: None }
 }
 pub(crate) fn read_runtime_snapshot(query: impl FnOnce() -> Option<NativeObservation>) -> RuntimeSnapshot {
-    read(STORE.get_or_init(ObservationStore::default), query,
+    read(&STORE, query,
         PROCESS_ID.get_or_init(|| crate::android_update_coordinator::random_nonce().ok()).clone())
+}
+
+#[cfg(all(test, unix))]
+pub(crate) fn with_busy_finalization_for_test(test: impl FnOnce() + Send) {
+    let store = ObservationStore::default();
+    let owner = OwnerObservations::default();
+    let id = SessionIdentity { session_id: "synthetic".into(), model_id: 1, version_id: 2,
+        decision_id: 3, sha256: "a".repeat(64), size_bytes: 4096 };
+    let mut scope = store.begin(id, owner.clone()).unwrap();
+    let lock = store.state.lock().unwrap();
+    std::thread::scope(|threads| {
+        let (done, receiver) = std::sync::mpsc::channel();
+        threads.spawn(move || {
+            owner.joined(true);
+            scope.complete(None); // previously waited on this registry lock
+            test();
+            done.send(()).unwrap();
+        });
+        let result = receiver.recv_timeout(std::time::Duration::from_secs(3));
+        drop(lock);
+        assert!(result.is_ok(), "diagnostics delayed late STOP");
+    });
+    assert_eq!(store.view().unwrap().last.unwrap().outcome, "local_generation_failed");
 }
 
 #[cfg(test)]
@@ -229,7 +329,7 @@ mod tests {
         }).unwrap()
     }
     fn native(phase: u64) -> Option<NativeObservation> {
-        NativeObservation::from_bridge([phase,0,0,0,0,0,0], None)
+        NativeObservation::from_bridge([phase,0,0,0,0,0,0,0,2], None)
     }
     fn sample(s: &MeasurementSession) -> MeasurementSample {
         s.sample("inference",16,NativeMeasurements::from_native([12,1,100,200,2,30,40,50,500],16).unwrap()).unwrap()
@@ -237,14 +337,17 @@ mod tests {
     #[test]
     fn actual_context_and_build_are_not_declared_defaults() {
         let id = format!("{}:{}", "a".repeat(40), "b".repeat(64));
-        let v = NativeObservation::from_bridge([3,1,2112,512,256,3,4],Some(&id)).unwrap();
+        let v = NativeObservation::from_bridge([3,1,2112,512,256,3,4,1234,2],Some(&id)).unwrap();
         assert_eq!(v.build_identity.as_deref(),Some(id.as_str()));
         assert_eq!(v.effective_context.unwrap().context_tokens,2112);
-        assert!(NativeObservation::from_bridge([0,1,1,1,1,1,1],None).is_none());
-        assert!(NativeObservation::from_bridge([3,1,0,1,1,1,1],None).is_none());
-        assert!(NativeObservation::from_bridge([3,0,1,0,0,0,0],None).is_none());
-        assert!(NativeObservation::from_bridge([9,0,0,0,0,0,0],None).is_none());
-        assert!(NativeObservation::from_bridge([0,0,0,0,0,0,0],Some("private/path")).unwrap().build_identity.is_none());
+        assert_eq!(v.effective_context_observed_at_ms,Some(1234));
+        assert_eq!(v.native_revision,2);
+        assert!(NativeObservation::from_bridge([0,0,0,0,0,0,0,0,1],None).is_none());
+        assert!(NativeObservation::from_bridge([0,1,1,1,1,1,1,0,2],None).is_none());
+        assert!(NativeObservation::from_bridge([3,1,0,1,1,1,1,0,2],None).is_none());
+        assert!(NativeObservation::from_bridge([3,0,1,0,0,0,0,0,2],None).is_none());
+        assert!(NativeObservation::from_bridge([9,0,0,0,0,0,0,0,2],None).is_none());
+        assert!(NativeObservation::from_bridge([0,0,0,0,0,0,0,0,2],Some("private/path")).unwrap().build_identity.is_none());
     }
     #[test]
     fn verified_identity_requires_loaded_owner_and_stable_read() {
@@ -269,33 +372,33 @@ mod tests {
         let a=session(7);
         let b=session(8);
         let o=OwnerObservations::default();
-        let scope=store.begin(a.identity(),o.clone()).unwrap();
+        let mut scope=store.begin(a.identity(),o.clone()).unwrap();
         assert!(store.begin(b.identity(),OwnerObservations::default()).is_none());
         // Completion without observed join cannot publish a sample or clear
         // the owner while its thread is still running.
         scope.complete(Some(&sample(&a)));
-        assert!(store.view().unwrap().1.is_none());
-        assert_eq!(store.view().unwrap().0.unwrap().identity,a.identity());
+        assert!(store.view().unwrap().last.is_none());
+        assert_eq!(store.view().unwrap().active.unwrap().identity,a.identity());
         o.loaded(Instant::now());
         o.cleaned(Instant::now());
         o.joined(true);
         scope.complete(Some(&sample(&a)));
-        let last=store.view().unwrap().1.unwrap();
+        let last=store.view().unwrap().last.unwrap();
         assert_eq!(last.identity,a.identity());
         assert_eq!(last.outcome,"local_generation_completed");
         assert!(last.measurement.is_some());
-        let json = serde_json::to_string(&last).unwrap();
+        let json = serde_json::to_string(last.as_ref()).unwrap();
         assert!(!json.contains("huggingface.co"));
         assert!(!json.contains("source_url"));
         assert!(!json.contains("lease_token"));
-        assert_eq!(serde_json::to_value(&last).unwrap()["measurement"]["resources"], serde_json::Value::Null);
+        assert_eq!(serde_json::to_value(last.as_ref()).unwrap()["measurement"]["resources"], serde_json::Value::Null);
         let next=OwnerObservations::default();
-        let scope_b=store.begin(b.identity(),next.clone()).unwrap();
+        let mut scope_b=store.begin(b.identity(),next.clone()).unwrap();
         drop(scope); // old scope cannot overwrite new session
-        assert_eq!(store.view().unwrap().0.unwrap().identity,b.identity());
+        assert_eq!(store.view().unwrap().active.unwrap().identity,b.identity());
         next.joined(true);
         scope_b.complete(Some(&sample(&a))); // cross-session sample rejected
-        let last=store.view().unwrap().1.unwrap();
+        let last=store.view().unwrap().last.unwrap();
         assert_eq!(last.identity,b.identity());
         assert_eq!(last.outcome,"local_generation_failed");
         assert!(last.measurement.is_none());
@@ -308,30 +411,136 @@ mod tests {
         let scope=store.begin(a.identity(),o.clone()).unwrap();
         o.cancelled_and_joined(Instant::now());
         drop(scope);
-        let last=store.view().unwrap().1.unwrap();
-        assert_eq!(last.outcome,"cancelled_or_failed_after_join");
+        let last=store.view().unwrap().last.unwrap();
+        assert_eq!(last.outcome,"local_generation_cancelled");
         assert!(last.lifecycle.cancel_to_join_ns.is_some());
         assert!(last.lifecycle.load_ns.is_none());
         assert!(last.measurement.is_none());
         let scope=store.begin(session(8).identity(),OwnerObservations::default()).unwrap();
         drop(scope); // no spawned/joined owner
-        assert_eq!(store.view().unwrap().1.unwrap().identity,a.identity());
+        assert_eq!(store.view().unwrap().last.unwrap().identity,a.identity());
         let failed=session(9);
         let o=OwnerObservations::default();
         let scope=store.begin(failed.identity(),o.clone()).unwrap();
         o.joined(false);
         drop(scope);
-        let last=store.view().unwrap().1.unwrap();
+        let last=store.view().unwrap().last.unwrap();
         assert_eq!(last.identity,failed.identity());
         assert_eq!(last.outcome,"local_generation_failed");
     }
     #[test]
     fn busy_reader_and_unknown_native_do_not_block_or_fabricate() {
         let store=ObservationStore::default();
-        let _guard=store.0.lock().unwrap();
+        let _guard=store.state.lock().unwrap();
         let v=read(&store,||native(2),None);
         assert_eq!(v.phase(),"unknown");
         assert!(v.current_session.is_none());
         assert!(v.last_outcome.is_none());
     }
+    #[test]
+    fn complete_sample_survives_error_refusal_and_cancellation() {
+        let store = ObservationStore::default();
+        for n in 1..=5 {
+            let session = session(n);
+            let owner = OwnerObservations::default();
+            let mut scope = store.begin(session.identity(),owner.clone()).unwrap();
+            match n {
+                1 | 5 => { owner.joined(true); scope.complete(Some(&sample(&session))); }
+                2 => { owner.joined(false); scope.complete(None); }
+                3 => { owner.mark_outcome(OwnerOutcome::Refused); owner.joined(true); scope.complete(None); }
+                _ => { owner.cancelled_and_joined(Instant::now()); scope.complete(None); }
+            }
+            let v=store.view().unwrap();
+            assert_eq!(v.last.unwrap().identity.model_id,n);
+            assert_eq!(v.last_complete.unwrap().identity.model_id,if n==5 {5} else {1});
+            assert!(read(&store,||native(0),None).verified_digest.is_none());
+        }
+    }
+
+    #[test]
+    fn completion_and_drop_do_not_wait_for_busy_or_poisoned_registry() {
+        for poison in [false,true] {
+            let store = ObservationStore::default();
+            let s=session(1);
+            let owner=OwnerObservations::default();
+            let mut scope=store.begin(s.identity(),owner.clone()).unwrap();
+            let guard=store.state.lock().unwrap();
+            owner.joined(true);
+            scope.complete(Some(&sample(&s)));
+            drop(scope);
+            assert!(store.begin(session(2).identity(),OwnerObservations::default()).is_none());
+            assert_eq!(store.gaps.load(SeqCst),1);
+            drop(guard);
+            if poison {
+                let _ = std::panic::catch_unwind(|| {
+                    let _held=store.state.lock().unwrap();
+                    panic!("synthetic poison");
+                });
+                assert!(store.view().is_none());
+                assert!(store.begin(session(3).identity(),OwnerObservations::default()).is_none());
+            } else {
+                assert_eq!(store.view().unwrap().last_complete.unwrap().identity,s.identity());
+            }
+        }
+        let store=ObservationStore::default();
+        let owner=OwnerObservations::default();
+        let scope=store.begin(session(3).identity(),owner.clone()).unwrap();
+        let active=scope.active.clone();
+        let _ = std::panic::catch_unwind(|| {
+            let _held=store.state.lock().unwrap();
+            panic!("synthetic poison before finalization");
+        });
+        owner.interrupted_and_joined(Instant::now());
+        drop(scope); // generic unwind cannot block on poisoned registry
+        assert_eq!(active.finished.get().unwrap().as_ref().unwrap().outcome,
+                   "interrupted_cause_unknown");
+        assert!(!read(&store,||native(0),None).history_available);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn early_stop_join_callback_persists_while_registry_is_busy() {
+        use crate::android_native_stop_outbox::complete_joined_stop_observed;
+        let store=ObservationStore::default();
+        let owner=OwnerObservations::default();
+        let scope=store.begin(session(1).identity(),owner.clone()).unwrap();
+        let lock=store.state.lock().unwrap();
+        std::thread::scope(|threads| {
+            let (done,receiver)=std::sync::mpsc::channel();
+            threads.spawn(move || {
+                let started=Instant::now();
+                let joined=std::thread::spawn(|| ());
+                let result=complete_joined_stop_observed(joined,Ok(()),Ok("exact-stop".into()),
+                    || owner.cancelled_and_joined(started), |request| {
+                        assert_eq!(request,"exact-stop");
+                        assert!(owner.snapshot().cancel_to_join_ns.is_some());
+                        Ok(())
+                    }).unwrap();
+                assert_eq!(result,"exact-stop");
+                drop(scope);
+                done.send(()).unwrap();
+            });
+            let result=receiver.recv_timeout(std::time::Duration::from_secs(3));
+            drop(lock);
+            assert!(result.is_ok(), "diagnostic callback delayed STOP persistence");
+        });
+        assert_eq!(store.view().unwrap().last.unwrap().outcome,"local_generation_cancelled");
+    }
+
+    #[test]
+    fn explicit_refusal_and_unknown_interruption_are_distinct() {
+        let store=ObservationStore::default();
+        let owner=OwnerObservations::default();
+        let mut scope=store.begin(session(1).identity(),owner.clone()).unwrap();
+        owner.mark_outcome(OwnerOutcome::Refused);
+        owner.joined(true);
+        scope.complete(None);
+        assert_eq!(store.view().unwrap().last.unwrap().outcome,"local_generation_refused");
+        let owner=OwnerObservations::default();
+        let scope=store.begin(session(2).identity(),owner.clone()).unwrap();
+        owner.interrupted_and_joined(Instant::now());
+        drop(scope);
+        assert_eq!(store.view().unwrap().last.unwrap().outcome,"interrupted_cause_unknown");
+    }
+
 }

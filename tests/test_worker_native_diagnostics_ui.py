@@ -190,12 +190,13 @@ template<class Operation> void expect_phase(int phase, Operation operation, bool
     std::thread thread(operation);
     while (!entered.load()) std::this_thread::yield();
     assert(arena_llama_runtime_phase() == phase);
-    uint64_t observation[7] = {};
-    assert(arena_llama_runtime_observation_v1(observation, 7) == 0);
+    uint64_t observation[9] = {};
+    assert(arena_llama_runtime_observation_v1(observation, 9) == 0);
     assert(observation[0] == static_cast<uint64_t>(phase));
     if (phase == 3) {
         assert(observation[1] == 1 && observation[2] == 2112 && observation[3] == 512);
         assert(observation[4] == 256 && observation[5] == 3 && observation[6] == 4);
+        assert(observation[7] > 0 && observation[8] % 2 == 0);
     }
 
     if (stop) {
@@ -206,10 +207,10 @@ template<class Operation> void expect_phase(int phase, Operation operation, bool
     thread.join();
 }
 int main() {
-    uint64_t observation[7] = {};
+    uint64_t observation[9] = {};
     assert(arena_llama_runtime_observation_v1(observation, 6) < 0);
-    assert(arena_llama_runtime_observation_v1(nullptr, 7) < 0);
-    assert(arena_llama_runtime_observation_v1(observation, 7) == 0);
+    assert(arena_llama_runtime_observation_v1(nullptr, 9) < 0);
+    assert(arena_llama_runtime_observation_v1(observation, 9) == 0);
     assert(observation[0] == 0 && observation[1] == 0);
     assert(std::strcmp(arena_llama_build_identity_v1(), "") == 0); // prototype: unknown
     assert(arena_llama_runtime_phase() == 0);
@@ -237,13 +238,18 @@ int main() {
     char measured_output[8] = {};
     assert(arena_llama_generate_measured_v1("x", 1, 1, measured_output, 8, full, 9) == 0);
     assert(full[0] == 1 && full[1] == 0 && full[4] == 1 && full[3] == 0);
-    assert(arena_llama_runtime_observation_v1(observation, 7) == 0);
+    assert(arena_llama_runtime_observation_v1(observation, 9) == 0);
     assert(observation[0] == 2 && observation[1] == 1);
+    const auto context_time = observation[7];
+    const auto context_revision = observation[8];
+    assert(context_time > 0);
+    assert(arena_llama_runtime_observation_v1(observation, 9) == 0);
+    assert(observation[7] == context_time && observation[8] == context_revision);
     fail_context.store(true);
     assert(arena_llama_generate_measured_v1("x", 1, 1, measured_output, 8, full, 9) < 0);
-    assert(arena_llama_runtime_observation_v1(observation, 7) == 0);
+    assert(arena_llama_runtime_observation_v1(observation, 9) == 0);
     assert(observation[0] == 2 && observation[1] == 0);
-    for (int i = 2; i < 7; ++i) assert(observation[i] == 0);
+    for (int i = 2; i < 8; ++i) assert(observation[i] == 0);
     for (auto v : full) assert(v == 0);
     fail_context.store(false);
     benchmark_tokens.store(true);
@@ -252,8 +258,9 @@ int main() {
     assert(arena_llama_benchmark(metrics, 4) < 0);
     assert(metrics[0] == 0 && metrics[1] == 0);
     arena_llama_model_close();
-    assert(arena_llama_runtime_observation_v1(observation, 7) == 0);
-    for (auto v : observation) assert(v == 0);
+    assert(arena_llama_runtime_observation_v1(observation, 9) == 0);
+    for (int i = 0; i < 8; ++i) assert(observation[i] == 0);
+    assert(observation[8] % 2 == 0);
     assert(arena_llama_begin_session() == 0);
     assert(arena_llama_model_open("/synthetic") == 0);
     benchmark_tokens.store(false);

@@ -90,7 +90,7 @@ impl<T, S: Fn() -> Result<(), String>> Drop for EngineThread<'_, T, S> {
             let started = Instant::now();
             let _ = (self.signal)();
             let _ = owner.join();
-            self.observations.cancelled_and_joined(started);
+            self.observations.interrupted_and_joined(started);
         }
     }
 }
@@ -125,6 +125,7 @@ fn supervise<T>(
     let digest = format!("{:x}", Sha256::digest(lease_token.as_bytes()));
     let completion = loop {
         if cancelled.load(Ordering::Acquire) || Instant::now() >= deadline {
+            observations.mark_outcome(crate::android_model_lifecycle::OwnerOutcome::Cancelled);
             return Err("Przerwano lokalne wykonanie lub upłynął jego czas".into());
         }
         // Snapshot BEFORE polling so generation finishing during a poll
@@ -135,6 +136,7 @@ fn supervise<T>(
             break Completion::Stop(id);
         }
         if cancelled.load(Ordering::Acquire) || Instant::now() >= deadline {
+            observations.mark_outcome(crate::android_model_lifecycle::OwnerOutcome::Cancelled);
             return Err("Przerwano lokalne wykonanie lub upłynął jego czas".into());
         }
         if finished {
@@ -441,13 +443,19 @@ mod android {
             let engine_stop = stop_latched.clone();
             let observations = crate::android_model_lifecycle::OwnerObservations::default();
             let measurement_session = crate::android_model_lifecycle::MeasurementSession::new(&model).ok();
-            let observation_scope = crate::android_runtime_observation::LocalOwnerObservationScope::new(
+            let mut observation_scope = crate::android_runtime_observation::LocalOwnerObservationScope::new(
                 measurement_session.as_ref(), observations.clone());
             let owner_observations = observations.clone();
             let owner = thread::Builder::new().name("arena-llama".into())
                 .spawn(move || -> Result<(String, crate::android_model_lifecycle::MeasurementSample), String> {
-                    let interrupted = || engine_cancel.load(Ordering::Acquire)
-                        || engine_stop.load(Ordering::Acquire) || Instant::now() >= deadline;
+                    let interrupted = || {
+                        let requested = engine_cancel.load(Ordering::Acquire)
+                            || engine_stop.load(Ordering::Acquire) || Instant::now() >= deadline;
+                        if requested {
+                            owner_observations.mark_outcome(crate::android_model_lifecycle::OwnerOutcome::Cancelled);
+                        }
+                        requested
+                    };
                     if interrupted() { return Err("Wykonanie anulowane".into()); }
                     let load_started = Instant::now();
                     let engine = load_verified_embedded_model(&model.sha256, model.size_bytes, &interrupted)?;
@@ -458,15 +466,22 @@ mod android {
                             &engine_base, &engine_worker, &engine_token, &engine_assignment,
                         )).await.map_err(|_| "Admission timeout".to_owned())?
                     })?;
-                    same_admission(&engine_model, &current)?;
-                    if interrupted() {
-                        return Err("Wykonanie anulowane".into());
+                    if let Err(error) = same_admission(&engine_model, &current) {
+                        owner_observations.mark_outcome(crate::android_model_lifecycle::OwnerOutcome::Refused);
+                        return Err(error);
                     }
+                    if interrupted() { return Err("Wykonanie anulowane".into()); }
                     let session = match measurement_session {
                         Some(session) => session,
                         None => crate::android_model_lifecycle::MeasurementSession::new(&current)?,
                     };
-                    let (uci, metrics) = engine.propose_uci(&job.fen, &job.legal_moves, job.max_tokens)?;
+                    let (uci, metrics) = match engine.propose_uci(&job.fen, &job.legal_moves, job.max_tokens) {
+                        Ok(value) => value,
+                        Err(error) => {
+                            let _ = interrupted(); // record a known cancellation request, if any
+                            return Err(error);
+                        }
+                    };
                     let native = engine.observe_runtime();
                     let resources = crate::android_resource_snapshot::sample(true, true).ok().flatten();
                     drop(engine);
@@ -633,6 +648,16 @@ mod tests {
             },
         ).unwrap());
         assert!(persisted.get());
+    }
+
+    #[test]
+    fn late_stop_persists_even_with_diagnostic_registry_held() {
+        let joined = joined_owner();
+        let lease = "a".repeat(64);
+        crate::android_runtime_observation::with_busy_finalization_for_test(|| {
+            assert!(post_join_stop(&joined, instruction(&lease), "game_12345678", &lease,
+                || Ok(()), |request| { assert_eq!(request, "b".repeat(32)); Ok(()) }).unwrap());
+        });
     }
 
     #[test]
