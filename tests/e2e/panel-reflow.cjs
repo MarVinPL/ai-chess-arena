@@ -117,7 +117,7 @@ async function checkContrast(page, label) {
 }
 
 async function checkViewport(browser, width, height, zoom = 1) {
-  const page = await browser.newPage({ viewport: { width, height }, hasTouch: width <= 430 });
+  const page = await browser.newPage({serviceWorkers:"block", viewport: { width, height }, hasTouch: width <= 430 });
   const label = width + '×' + height + ' zoom ' + zoom;
   const pageErrors = [];
   page.on('pageerror', error => pageErrors.push(error.message));
@@ -215,7 +215,7 @@ async function checkViewport(browser, width, height, zoom = 1) {
   }
 }
 
-(async () => {
+if (require.main === module) (async () => {
   const browser = await chromium.launch({
     executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || '/usr/bin/chromium',
     headless: true,
@@ -231,3 +231,5 @@ async function checkViewport(browser, width, height, zoom = 1) {
   console.error(error);
   process.exitCode = 1;
 });
+
+module.exports = { serveFixture, views, tabs };

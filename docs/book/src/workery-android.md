@@ -1,0 +1,23 @@
+# Android Worker
+
+Dokumentacja robocza, kod main z 02.12.2026 (`bf8bed2`). Nie jest dowodem instalacji, aktywacji ani fizycznego E2E. Odbiór końcowy: [#498](https://github.com/MarVinPL/ai-chess-arena/issues/498).
+
+[Workery — przegląd](workery.md).
+
+## Status i zakres
+
+Android ARM64 ma warunkowo aktywne joby CI dla PR i main. Publiczny release Latest worker-v0.1.5 zawiera APK ARM64; versionCode 1006 wynika z odbioru [#461](https://github.com/MarVinPL/ai-chess-arena/issues/461). To dowód wydania, nie instalacji ani zgodności każdego aktualnego commita.
+
+## Instalacja i konfiguracja
+
+Do fizycznego odbioru stosować wyłącznie zatwierdzone, właściwie podpisane wydanie i konfigurację zgodną z koordynatorem. GUI zawiera obsługę poświadczeń, wersji i stanu urządzenia. Parowanie i autoryzacja: [mechanizmy wspólne](workery-wspolne.md). Artefakt kontrolnego CI nie jest autoryzowaną aktualizacją. Końcowy zestaw APK/backend oraz instalacja wymagają odbioru [#473](https://github.com/MarVinPL/ai-chess-arena/issues/473).
+
+## Inferencja i modele
+
+W kodzie znajdują się moduły osadzonego llama.cpp, natywnego executora, cyklu życia modelu, preflight, cache, pobierania i QUIC. W analizowanym main NATIVE_DISPATCH_ENABLED ma wartość false. Według rozliczenia [#295](https://github.com/MarVinPL/ai-chess-arena/issues/295) domyślna ścieżka używa lokalnej usługi llama.cpp; działająca ścieżka bez Termux pozostaje do odbioru. Obecność modułu nie jest dowodem jego aktywacji. Zobacz [inferencję](workery-inferencja.md) i [telemetrię](workery-telemetria.md).
+
+## Aktualizacje i diagnostyka
+
+Kod rozdziela rozpoznanie kandydata, pobieranie, tożsamość pakietu, stan instalacji, dziennik i recovery. Aktualizacja wymaga właściwej weryfikacji pakietu i koordynatorowego zezwolenia; sam stan online lub deklaracja idle nie wystarcza. Podpisywanie i wydanie są odrębne od zwykłego CI (zobacz [CI/CD](ci-cd.md)). Testy feedu sprawdzają brak podawania starych kandydatów po awarii, współdzielenie odświeżenia i kontrolę paginacji, nie fizyczną instalację. Przy nierozliczonym STOP lub checkpoint obowiązuje [blokada odzyskiwania](workery-recovery.md). Lokalny trening poza Windows pozostaje odłożonym zakresem [#502](https://github.com/MarVinPL/ai-chess-arena/issues/502).
+
+Źródła kodu i testów (main): [.github/workflows/worker-multiplatform.yml](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/.github/workflows/worker-multiplatform.yml), [remote_worker_gui/src-tauri/src/android_native_executor.rs](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_gui/src-tauri/src/android_native_executor.rs), [remote_worker_gui/src-tauri/src/android_embedded_llama.rs](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_gui/src-tauri/src/android_embedded_llama.rs), [remote_worker_gui/src-tauri/src/android_model_lifecycle.rs](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_gui/src-tauri/src/android_model_lifecycle.rs), [remote_worker_gui/src-tauri/src/android_model_cache.rs](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_gui/src-tauri/src/android_model_cache.rs), [remote_worker_gui/src-tauri/src/android_model_quic.rs](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_gui/src-tauri/src/android_model_quic.rs), [remote_worker_gui/src-tauri/src/android_update_coordinator.rs](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_gui/src-tauri/src/android_update_coordinator.rs), [remote_worker_gui/src-tauri/src/android_update_identity.rs](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_gui/src-tauri/src/android_update_identity.rs), [android_release_feed.py](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/android_release_feed.py), [tests/test_android_release_feed.py](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/tests/test_android_release_feed.py), [tests/test_android_release_registry.py](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/tests/test_android_release_registry.py).

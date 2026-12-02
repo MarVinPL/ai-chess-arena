@@ -17,7 +17,7 @@ def analyze(changes, updated=(), body="", old=POLICY, new=POLICY):
 class ImpactTests(unittest.TestCase):
     def test_api_missing(self):
         r = analyze([("M", ("remote_worker_protocol.py",))])
-        self.assertEqual(set(r["missing"]), {"api.md", "workery.md", "bezpieczenstwo.md"})
+        self.assertEqual(set(r["missing"]), {"api.md", "workery.md", "bezpieczenstwo.md", "workery-wspolne.md"})
 
     def test_docs_only(self):
         r = analyze([("M", ("docs/book/src/api.md",))], ["api.md"])
