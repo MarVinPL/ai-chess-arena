@@ -232,7 +232,9 @@ def test_machine_authentication_has_one_route_and_no_browser_session_fallback(ga
     delegation = "if dispatch_worker_post(self, path, DB, live_lock, live_status):"
     assert router.count(auth_route) == 1 and dispatch.count(auth_route) == 0
     assert dispatch.count(delegation) == 1
-    assert dispatch.index(delegation) < dispatch.index("if path == '/api/auth/login':")
+    assert dispatch.index(delegation) < dispatch.index("dispatch_panel_post(")
+    panel = Path(server.__file__).with_name("web_panel_backend.py").read_text()
+    assert "if path == '/api/auth/login':" in panel
     _, token, post = gateway
     # Even a successfully authenticated browser session must not authorize
     # machine-only routes. The machine token remains independently mandatory.

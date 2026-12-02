@@ -35,9 +35,11 @@ def test_metrics_reject_invalid_and_duplicate(tmp_path):
 def test_panel_is_auth_gated_and_no_secret_exposure():
     from pathlib import Path
     root = Path(__file__).resolve().parents[1]
-    server = (root / 'server.py').read_text()
-    assert server.index("if not user:") < server.index("if path == '/api/remote-workers/metrics':")
-    assert server.index("if not user:") < server.index("if path == '/remote-workers':")
+    backend = (root / 'web_panel_backend.py').read_text()
+    reads = (root / 'web_panel_read_api.py').read_text()
+    assert backend.index("if not user:") < backend.index("dispatch_panel_read(")
+    assert "if path == '/api/remote-workers/metrics':" in reads
+    assert "if path == '/remote-workers':" in reads
     html = (root / 'remote_workers.html').read_text()
     assert '/api/remote-workers/metrics' in html
     assert 'worker_id' in html
