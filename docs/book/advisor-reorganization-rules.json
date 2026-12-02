@@ -1,0 +1,189 @@
+{
+  "schema": 1,
+  "rules": [
+    {
+      "id": "ci-documentation",
+      "revision": 1,
+      "operation": "SPLIT",
+      "title": "Podział CI/CD — dokumentacja",
+      "reason": "Oddzielić kontrolę dokumentacji i Advisor od buildów aplikacji; #548 dotyczy tego samego źródła. Ponowna analiza po rozliczeniu konfliktu.",
+      "sources": [
+        "ci-cd.md"
+      ],
+      "targets": [
+        "ci-cd.md",
+        "ci-cd-dokumentacja.md"
+      ],
+      "navigation": null,
+      "decision": "review",
+      "evidence": [
+        {
+          "path": "docs/book/src/ci-cd.md",
+          "symbol": null
+        },
+        {
+          "path": "docs/book/src/utrzymanie.md",
+          "symbol": null
+        },
+        {
+          "path": ".github/workflows/docs-check.yml",
+          "symbol": null
+        },
+        {
+          "path": ".github/workflows/docs-advisor.yml",
+          "symbol": null
+        },
+        {
+          "path": "docs/book/test_advisor_github.py",
+          "symbol": null
+        }
+      ],
+      "reviewed_blobs": {},
+      "routes": [],
+      "url_plan": {
+        "ci-cd.md": "retain"
+      },
+      "map_plan": {},
+      "generator_plan": {}
+    },
+    {
+      "id": "architecture-api",
+      "revision": 1,
+      "operation": "MERGE",
+      "title": "Scalenie API i architektury",
+      "reason": "Różne kontrakty i dwa niezależne bloki generowane. Krótka długość lub tematyczne podobieństwo nie dowodzą redundancji; zachować oba.",
+      "sources": [
+        "api.md",
+        "architektura.md"
+      ],
+      "targets": [
+        "architektura.md"
+      ],
+      "navigation": null,
+      "decision": "insufficient",
+      "evidence": [
+        {
+          "path": "docs/book/src/api.md",
+          "symbol": null
+        },
+        {
+          "path": "docs/book/src/architektura.md",
+          "symbol": null
+        },
+        {
+          "path": "docs/book/generated_facts.py",
+          "symbol": null
+        },
+        {
+          "path": "remote_worker_protocol.py",
+          "symbol": null
+        },
+        {
+          "path": "tournament_checkpoint.py",
+          "symbol": null
+        },
+        {
+          "path": "docs/book/test_generated_facts.py",
+          "symbol": null
+        }
+      ],
+      "reviewed_blobs": {},
+      "routes": [],
+      "url_plan": {
+        "api.md": "legacy-url-review",
+        "architektura.md": "retain"
+      },
+      "map_plan": {},
+      "generator_plan": {}
+    },
+    {
+      "id": "worker-platform-matrix-navigation",
+      "revision": 1,
+      "operation": "MOVE",
+      "title": "Macierz platform przed opisami platform",
+      "reason": "Macierz jest wspólnym punktem odniesienia do bramek i dowodów czterech platform; wcześniejsze umieszczenie może poprawić orientację. To wariant nawigacji, nie potwierdzona potrzeba.",
+      "sources": [
+        "workery-platformy.md"
+      ],
+      "targets": [
+        "workery-platformy.md"
+      ],
+      "navigation": {
+        "parent": "workery.md",
+        "position": "first-child"
+      },
+      "decision": "review",
+      "evidence": [
+        {
+          "path": "docs/book/src/SUMMARY.md",
+          "symbol": null
+        },
+        {
+          "path": "docs/book/src/workery-platformy.md",
+          "symbol": null
+        },
+        {
+          "path": "docs/book/src/workery.md",
+          "symbol": null
+        },
+        {
+          "path": "docs/book/generated_facts.py",
+          "symbol": null
+        },
+        {
+          "path": "docs/book/test_worker_chapters.py",
+          "symbol": null
+        }
+      ],
+      "reviewed_blobs": {},
+      "routes": [],
+      "url_plan": {
+        "workery-platformy.md": "retain"
+      },
+      "map_plan": {},
+      "generator_plan": {}
+    },
+    {
+      "id": "linux-worker",
+      "revision": 1,
+      "operation": "REMOVE",
+      "title": "Usunięcie Linux Worker",
+      "reason": "Pauza Linux nie jest trwałym wycofaniem. Rozdział zawiera unikalny opis planowanej opcjonalnej instancji #500 i ograniczeń; nie usuwać.",
+      "sources": [
+        "workery-linux.md"
+      ],
+      "targets": [],
+      "navigation": null,
+      "decision": "paused",
+      "evidence": [
+        {
+          "path": "docs/book/src/workery-linux.md",
+          "symbol": null
+        },
+        {
+          "path": "docs/book/src/workery-platformy.md",
+          "symbol": null
+        },
+        {
+          "path": ".github/workflows/worker-multiplatform.yml",
+          "symbol": null
+        },
+        {
+          "path": "runtime_systemd.py",
+          "symbol": null
+        },
+        {
+          "path": "tests/test_runtime_systemd.py",
+          "symbol": null
+        }
+      ],
+      "reviewed_blobs": {},
+      "routes": [],
+      "url_plan": {
+        "workery-linux.md": "legacy-url-review"
+      },
+      "map_plan": {},
+      "generator_plan": {}
+    }
+  ]
+}
