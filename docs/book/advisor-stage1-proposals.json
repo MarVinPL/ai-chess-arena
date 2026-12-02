@@ -1,0 +1,301 @@
+{
+  "schema": 1,
+  "source_sha": "a9755e2955f9f6da6089493d44237bd88eabd520",
+  "committer_timestamp": "2026-12-02T02:49:57+01:00",
+  "mode": "manual-reviewed-dry-run-fixture",
+  "inventory": {
+    "tracked_paths": 697,
+    "python_files": 359,
+    "python_parse_errors": 0,
+    "gitlinks": 2,
+    "book_markdown": 20,
+    "chapters": 19,
+    "unclassified_paths": 0
+  },
+  "candidates": [
+    {
+      "domain": "model-admission",
+      "kind": "subchapter",
+      "disposition": "propose",
+      "title": "Hugging Face — audyt i dopuszczanie modeli",
+      "parent": "modele-turnieje.md",
+      "target": "modele-dopuszczenie.md",
+      "reason": "Rejestr i uprawnienia są opisane, lecz brakuje osobnego przebiegu audyt → kolejka → recenzja → decyzja → zweryfikowany transfer.",
+      "scope": [
+        "Rewizja i pochodzenie metadanych",
+        "Kolejka audytów i recenzja z zatwierdzeniem",
+        "Dopuszczenie dokładnego artefaktu, uprawnienia operacyjne i transfer"
+      ],
+      "evidence": [
+        {
+          "path": "hf_candidate_audit.py",
+          "symbol": "audit_candidate"
+        },
+        {
+          "path": "hf_candidate_downloads.py",
+          "symbol": "start"
+        },
+        {
+          "path": "hf_candidate_queue.py",
+          "symbol": "refresh_queue"
+        },
+        {
+          "path": "hf_candidate_reviews.py",
+          "symbol": "apply_proposal_action"
+        },
+        {
+          "path": "model_admission.py",
+          "symbol": "apply_decision"
+        },
+        {
+          "path": "tests/test_hf_candidate_audit.py",
+          "symbol": "test_revision_mismatch_fails_closed"
+        },
+        {
+          "path": "tests/test_hf_candidate_downloads.py",
+          "symbol": "test_start_requires_exact_revision_and_sha_from_inventory"
+        },
+        {
+          "path": "tests/test_hf_candidate_review_preview.py",
+          "symbol": "test_review_requires_preview_then_separate_confirmation"
+        }
+      ],
+      "impact": [
+        "hf_candidate_*.py",
+        "model_admission.py",
+        "model_allowlist.py",
+        "model_permissions.py",
+        "model_review_submissions.py"
+      ],
+      "limit": "Nie potwierdza aktywnego automatycznego wyszukiwania, dostępności usług ani dopuszczenia konkretnego modelu.",
+      "key": "docs-advisor:v1:model-admission",
+      "public_scope": {
+        "add_on_approval": [
+          "modele-dopuszczenie.md"
+        ]
+      }
+    },
+    {
+      "domain": "android-release",
+      "kind": "subchapter",
+      "disposition": "propose",
+      "title": "Wydania Android — rejestr i podpisywanie APK",
+      "parent": "ci-cd.md",
+      "target": "ci-cd-wydania-android.md",
+      "reason": "Książka rozróżnia build i wydanie, lecz nie opisuje kompletnego cyklu rezerwacji versionCode, tożsamości buildu i chronionych przejść wydawniczych.",
+      "scope": [
+        "Rezerwacja i bezpieczne ponowienie versionCode",
+        "Fingerprint, BUILD/ATTEST/SIGN/PUBLISH",
+        "Kanały Latest/Pre-release, odzyskiwanie i dowody wydania"
+      ],
+      "evidence": [
+        {
+          "path": "tools/android_release_fingerprint.py",
+          "symbol": "build_fingerprint"
+        },
+        {
+          "path": "tools/android_release_registry.py",
+          "symbol": "release_identity"
+        },
+        {
+          "path": "tools/android_release_registry_app.py",
+          "symbol": "RegistryAppWriter"
+        },
+        {
+          "path": "android_release_feed.py",
+          "symbol": "ReleaseCandidateFeed"
+        },
+        {
+          "path": "tests/test_android_release_registry.py",
+          "symbol": "test_reservation_resume_and_latest_share_one_sequence"
+        },
+        {
+          "path": "tests/test_android_release_registry.py",
+          "symbol": "test_reconcile_after_lost_release_and_receipt_responses"
+        },
+        {
+          "path": "tests/test_android_release_fingerprint.py",
+          "symbol": "test_incomplete_evidence_fails_closed"
+        }
+      ],
+      "impact": [
+        "tools/android_release_*.py",
+        "android_release_feed.py",
+        ".github/workflows/worker-android-trusted-release.yml"
+      ],
+      "limit": "Opis mechanizmu na main; nie dokumentować sekretów, prywatnej konfiguracji rejestru, przyszłych kreatorów ani fizycznej instalacji.",
+      "key": "docs-advisor:v1:android-release",
+      "public_scope": {
+        "add_on_approval": [
+          "ci-cd-wydania-android.md"
+        ]
+      }
+    },
+    {
+      "domain": "runtime-trust",
+      "kind": "subchapter",
+      "disposition": "propose",
+      "title": "Izolacja runtime i pochodzenie artefaktów",
+      "parent": "bezpieczenstwo.md",
+      "target": "bezpieczenstwo-runtime.md",
+      "reason": "Opis granic zaufania i fabryki runtime nie obejmuje osobnego cyklu przekazania zweryfikowanych artefaktów, dzierżaw, autoryzacji i odwołania.",
+      "scope": [
+        "Autoryzacja zadania, broker dzierżaw i granica IPC",
+        "Weryfikacja artefaktu oraz dowodów pochodzenia",
+        "Odwołanie uprawnień, niezależny STOP i cleanup"
+      ],
+      "evidence": [
+        {
+          "path": "runtime_artifact_handoff.py",
+          "symbol": "prepare_artifact_handoff"
+        },
+        {
+          "path": "runtime_lease_broker.py",
+          "symbol": "RuntimeLeaseBrokerServer"
+        },
+        {
+          "path": "runtime_supervisor_authority.py",
+          "symbol": "RuntimeJobAuthority"
+        },
+        {
+          "path": "runtime_revocation_watchdog.py",
+          "symbol": "RuntimeRevocationWatchdog"
+        },
+        {
+          "path": "tools/verify_runtime_attestation.py",
+          "symbol": "verify_artifact"
+        },
+        {
+          "path": "tests/test_runtime_artifact_handoff.py",
+          "symbol": "test_hash_mismatch_fails_and_removes_partial_job_directory"
+        },
+        {
+          "path": "tests/test_runtime_lease_broker.py",
+          "symbol": "test_broker_rejects_unauthorized_peer_before_dispatch"
+        },
+        {
+          "path": "tests/test_runtime_revocation_watchdog.py",
+          "symbol": "test_authority_database_error_fails_closed_and_requests_exact_stop"
+        },
+        {
+          "path": "tests/test_runtime_attestation_verifier.py",
+          "symbol": "test_verifier_uses_exact_repository_workflow_main_ref_and_commit"
+        }
+      ],
+      "impact": [
+        "runtime_artifact_handoff.py",
+        "runtime_lease_broker.py",
+        "runtime_supervisor_authority.py",
+        "runtime_revocation_watchdog.py",
+        "runtime_socket_handoff.py",
+        "runtime_supervisor_ipc.py",
+        "tools/verify_runtime_attestation.py",
+        ".github/workflows/runtime-artifact-attestation.yml"
+      ],
+      "limit": "Nie potwierdza aktywnego wdrożenia, rzeczywistych uprawnień hosta ani fizycznego STOP; bez sekretów i konfiguracji operatorskiej.",
+      "key": "docs-advisor:v1:runtime-trust",
+      "public_scope": {
+        "add_on_approval": [
+          "bezpieczenstwo-runtime.md"
+        ]
+      }
+    },
+    {
+      "domain": "tournament-monitoring",
+      "kind": "extend",
+      "disposition": "review",
+      "title": "ETA, statystyki i powiadomienia turniejów",
+      "parent": "modele-turnieje.md",
+      "target": "modele-turnieje.md",
+      "reason": "Kod i testy istnieją, lecz trzy mniejsze domeny nie uzasadniają jeszcze samodzielnych rozdziałów. Rozszerzenie istniejącego opisu oraz odsyłacz z panel.md.",
+      "scope": [
+        "Estymacja na podstawie obserwacji",
+        "Statystyki wyników i konfiguracji",
+        "Trwałe potwierdzenia odczytu powiadomień"
+      ],
+      "evidence": [
+        {
+          "path": "tournament_eta.py",
+          "symbol": "estimate"
+        },
+        {
+          "path": "tournament_statistics.py",
+          "symbol": "read_statistics"
+        },
+        {
+          "path": "tournament_notifications.py",
+          "symbol": "read_inbox"
+        },
+        {
+          "path": "tests/test_tournament_eta.py",
+          "symbol": "test_missing_bracket_and_unrepresented_phase_do_not_emit_a_range"
+        },
+        {
+          "path": "tests/test_tournament_statistics.py",
+          "symbol": "test_linked_results_distinguish_stage_configurations_failures_and_missing_values"
+        },
+        {
+          "path": "tests/test_tournament_notifications.py",
+          "symbol": "test_receipts_are_per_user_durable_and_dont_mark_future_events"
+        }
+      ],
+      "impact": [
+        "tournament_eta.py",
+        "tournament_statistics.py",
+        "tournament_notifications.py"
+      ],
+      "limit": "Otwarte #354/#356/#357: nie deklarować pełnego odbioru UI; sprawdzić zakres w przyszłym review.",
+      "key": "docs-advisor:v1:tournament-monitoring",
+      "public_scope": {
+        "add_on_approval": []
+      }
+    },
+    {
+      "domain": "lora-training",
+      "kind": "subchapter",
+      "disposition": "deferred",
+      "title": "LoRA — przygotowanie danych i plan treningu",
+      "parent": "modele-turnieje.md",
+      "target": "modele-lora.md",
+      "reason": "Na main istnieją przygotowanie danych, preflight i dry-run, ale testy świadczą również o anulowaniu treningu i braku właściwej ewaluacji. Rozdział o działającym treningu byłby przedwczesny.",
+      "scope": [
+        "Istniejące dane i rozdzielenie zbiorów",
+        "Preflight oraz granice dry-run",
+        "Przyszłe backendy i odbiór wyłącznie po decyzjach #190/#449–#454/#502"
+      ],
+      "evidence": [
+        {
+          "path": "scripts/prepare_smol_chess_sft.py",
+          "symbol": "prepare_rows"
+        },
+        {
+          "path": "scripts/preflight_smol_chess_training.py",
+          "symbol": "run_preflight"
+        },
+        {
+          "path": "scripts/train_smol_chess_lora.py",
+          "symbol": "dry_run_report"
+        },
+        {
+          "path": "tests/test_smol_chess_training_pipeline.py",
+          "symbol": "test_training_dry_run_never_loads_model_or_starts_training"
+        },
+        {
+          "path": "tests/test_smol_chess_training_pipeline.py",
+          "symbol": "test_training_is_cancelled_even_when_execution_is_confirmed"
+        }
+      ],
+      "impact": [
+        "scripts/*smol*.py",
+        "datasets/chess_sft/**"
+      ],
+      "limit": "PLAN APPROVED / EXECUTION NOT STARTED dla pilotażu #190. Bez automatycznej propozycji Issue dopóki jawny review nie zmieni disposition; brak zgody na trening.",
+      "key": "docs-advisor:v1:lora-training",
+      "public_scope": {
+        "add_on_approval": [
+          "modele-lora.md"
+        ]
+      }
+    }
+  ]
+}
