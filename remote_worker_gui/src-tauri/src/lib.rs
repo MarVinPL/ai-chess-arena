@@ -41,9 +41,13 @@ mod android_embedded_llama;
 #[allow(dead_code)]
 mod android_model_cache;
 #[allow(dead_code)]
+mod android_cache_observation;
+#[allow(dead_code)]
 mod android_model_download;
 #[allow(dead_code)]
 mod android_model_lifecycle;
+#[allow(dead_code)]
+mod android_memory_estimate;
 #[allow(dead_code)]
 mod android_runtime_observation;
 #[allow(dead_code)]
@@ -63,6 +67,8 @@ mod android_hardware_profile;
 mod android_resource_snapshot;
 #[cfg(any(target_os = "android", all(test, unix)))]
 mod android_resource_preferences;
+#[cfg(any(target_os = "android", all(test, unix)))]
+mod android_resource_gate;
 #[cfg(any(target_os = "android", test))]
 mod android_telemetry;
 #[cfg(target_os = "android")]
@@ -462,13 +468,15 @@ async fn inspect_embedded_llama_engine() -> Result<serde_json::Value, String> {
 // Explicit manual command, never called by polling or automatic dispatch.
 // Only a coordinator-issued preparation reservation can authorize transfer.
 #[tauri::command]
-async fn prepare_reserved_phone_gguf(server: String, worker_id: String) -> Result<&'static str, String> {
+async fn prepare_reserved_phone_gguf(server: String, worker_id: String) -> Result<serde_json::Value, String> {
     #[cfg(target_os = "android")]
     {
-        let (_path, _protocol, _local_proof) =
+        let (_path, _protocol, _local_proof, memory_estimate) =
             android_model_quic::download_reserved_preparation(server, worker_id, |_, _| {}).await?;
         // Local success is not independent cleanup evidence or a release.
-        Ok("prepared_local_hold_retained")
+        // Partial payloads are not a RAM authorization or applied evidence.
+        Ok(serde_json::json!({"status":"prepared_local_hold_retained",
+            "memory_estimate":memory_estimate}))
     }
     #[cfg(not(target_os = "android"))]
     {

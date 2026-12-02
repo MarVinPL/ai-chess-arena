@@ -56,3 +56,11 @@ Etap 1 dodaje pasywny odczyt fazy, build identity i efektywnego kontekstu istnie
 ## Polityka Android CI (#441 A)
 
 Joby Android PR i main zachowują selektywne rzeczywiste buildy, ale nie udostępniają plików APK. Zmiana jednego z dwóch plików polityki selektywnego/reusable Android CI uruchamia Android także bez zmiany kodu aplikacji. Linux/Windows pozostają w dotychczasowym stanie; retencja desktopu bez zmian, kompilacja Android nie zastępuje istniejącego artefaktu. Osobny release wymaga dotychczasowej autoryzacji.
+
+## Zakres bramki zasobów Android (#295)
+
+Bramka etapu A dotyczy istniejącego natywnego wykonawcy i przygotowania modeli Android. Nie zmienia polityki Windows, Linux, macOS ani legacy Termux; nie deklaruje zastosowania limitów w tych środowiskach. Wszystkie flagi natywnego wykonania i benchmarku pozostają wyłączone.
+
+## Zakres estymatora #295
+
+Analiza jest przeznaczona dla zreviewowanej polityki natywnego Android CPU ARM64, a nie dla Termux, Windows, Linux czy macOS. Współdzielone testy hosta nie dowodzą rzeczywistych alokacji na urządzeniu.
