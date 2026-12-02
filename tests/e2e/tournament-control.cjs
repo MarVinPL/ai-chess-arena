@@ -7,7 +7,7 @@ const root=path.resolve(__dirname,'../..');
  const browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE||'/usr/bin/chromium',headless:true,chromiumSandbox:true});
  try{
   for(const [name,options] of [['mobile',devices['Pixel 7']],['desktop',{viewport:{width:1280,height:800}}]]){
-   const ctx=await browser.newContext(options);
+   const ctx=await browser.newContext({...options,serviceWorkers:"block"});
    try{
     let state='planned',posts=0,reject=false;
     const page=await ctx.newPage();
@@ -18,7 +18,7 @@ const root=path.resolve(__dirname,'../..');
     page.on('dialog',d=>d.accept());
     await ctx.route('**/*',async r=>{
      const u=new URL(r.request().url());
-     if(u.hostname!=='arena.test')return r.abort();
+     if(u.origin!=='http://arena.test')return r.abort();
      if(u.pathname==='/')return r.fulfill({contentType:'text/html',body:readFileSync(path.join(root,'index.html'))});
      const asset={'/assets/arena.js':'web/js/arena.js','/assets/navigation.js':'web/js/navigation.js','/assets/panel-icons.js':'web/js/panel-icons.js','/assets/arena.css':'web/css/arena.css','/assets/navigation.css':'web/css/navigation.css','/assets/board-redesign.css':'web/css/board-redesign.css'}[u.pathname];
      if(asset)return r.fulfill({contentType:asset.endsWith('.css')?'text/css':'application/javascript',body:readFileSync(path.join(root,asset))});

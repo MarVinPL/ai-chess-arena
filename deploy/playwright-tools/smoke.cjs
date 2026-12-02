@@ -5,9 +5,9 @@ const assert = require('node:assert/strict');
  try {
   const contexts = [];
   for (const options of [{viewport:{width:1280,height:800}}, devices['Pixel 7']]) {
-   const context = await browser.newContext(options);
+   const context = await browser.newContext({...options,serviceWorkers:"block"});
    contexts.push(context);
-   await context.route('http://e2e.test/', r => r.fulfill({contentType:'text/html',body:'<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><button onclick="this.textContent=\'OK\'">Test</button>'}));
+   await context.route('**/*', r => r.request().url() !== 'http://e2e.test/' ? r.abort() : r.fulfill({contentType:'text/html',body:'<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><button onclick="this.textContent=\'OK\'">Test</button>'}));
    const page = await context.newPage();
    await page.goto('http://e2e.test/');
    await page.getByRole('button').click();

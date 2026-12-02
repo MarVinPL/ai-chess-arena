@@ -15,7 +15,7 @@ const assets = new Map([
   });
   try {
     for (const [width, height] of [[360,800],[390,844],[430,932],[844,390],[1348,926]]) {
-      const page = await browser.newPage({ viewport: { width, height } });
+      const page = await browser.newPage({serviceWorkers:"block", viewport: { width, height } });
       const requests = [];
       try {
         await page.route('**/*', route => {

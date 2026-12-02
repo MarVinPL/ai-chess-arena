@@ -30,20 +30,28 @@ async function probe() {
     timeout: 30000
   });
   try {
-    const session = await browser.newBrowserCDPSession();
-    const { arguments: args } = await session.send('Browser.getBrowserCommandLine');
-    const page = await browser.newPage({ locale: 'en-US' });
-    await page.goto('chrome://sandbox/', { timeout: 15000 });
-    const status = await page.locator('body').innerText({ timeout: 15000 });
-    console.log(status);
-    verifySandbox(status, args);
-    console.log('Sandbox PASS; Chromium ' + browser.version());
+    await verifyBrowserSandbox(browser);
   } finally {
     await browser.close();
   }
 }
 
-module.exports = { verifySandbox };
+async function verifyBrowserSandbox(browser) {
+  const session = await browser.newBrowserCDPSession();
+  try {
+    const { arguments: args } = await session.send('Browser.getBrowserCommandLine');
+    const page = await browser.newPage({ locale: 'en-US' });
+    try {
+      await page.goto('chrome://sandbox/', { timeout: 15000 });
+      const status = await page.locator('body').innerText({ timeout: 15000 });
+      console.log(status);
+      verifySandbox(status, args);
+      console.log('Sandbox PASS; Chromium ' + browser.version());
+    } finally { await page.close(); }
+  } finally { await session.detach(); }
+}
+
+module.exports = { verifySandbox, verifyBrowserSandbox };
 if (require.main === module) probe().catch(error => {
   console.error(error);
   process.exitCode = 1;

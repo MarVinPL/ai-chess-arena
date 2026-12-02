@@ -68,7 +68,7 @@ async function check(page) {
 }
 if (require.main === module) (async()=>{
  const browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE||'/usr/bin/chromium',headless:true,chromiumSandbox:true});
- try {for(const width of [320,1280]) {const page=await browser.newPage({viewport:{width,height:800}});try{await check(page);}finally{await page.close();}}}finally{await browser.close();}
+ try {for(const width of [320,1280]) {const page=await browser.newPage({serviceWorkers:"block",viewport:{width,height:800}});try{await check(page);}finally{await page.close();}}}finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
 
 module.exports = {fixture};
