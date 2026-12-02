@@ -159,3 +159,104 @@ original capture, not a separately hosted gallery.
 
 Offline regressions: python3 -m unittest discover -s tests -p
 test_visual_preview_github.py (one command on a single line).
+
+## Storage policy and serialized preflight (6D)
+
+The storage policy is distinct from the five-entry HTML filter. The new
+read-only module tools.visual_preview_retention uses the authenticated 6C
+inventory, not an exported HTML or JSON report supplied by a caller.
+It checks the source/manifest and actual archive expiry, recomputes
+per-platform counts and candidate IDs, refuses admission at five verified
+series, and refuses admission or candidate selection on incomplete,
+unknown, expired or contradictory evidence. Android admission is disabled
+until its producer is qualified. Explicit protection IDs and source
+Actions artifact IDs are excluded from rotation. The operator must supply
+the independently reviewed evidence-protection catalog (including other
+tasks' required evidence, #223/#318); absence of a protection entry is
+not proof that an artifact is disposable. Only exact validated Visual
+Preview identities are eligible; APKs, Worker artifacts, release assets,
+unrecognized records and active/failed captures are never targets.
+
+From a trusted Linux checkout, use a single pre-existing private (0700)
+operator directory shared by all cooperating local processes:
+
+    python3 -m tools.visual_preview_retention \
+      --trust /private/approved-captures.json \
+      --lock-dir /private/visual-preview-operator
+
+This command is **dry-run only**. It takes an exclusive nonblocking flock
+on a fixed owner-controlled regular file (never remove or replace the lock
+file). It obtains and authenticates a fresh complete inventory using 6C
+under the lock. It repeats full metadata and archive verification before
+each potential candidate and again before returning the final report.
+A catalog, protected main, artifact identity, replacement, expiry or
+inventory change invalidates the plan. No partial actionable plan is
+returned after a failed recheck. The plan includes the exact candidate
+identity and archive/manifest digests, snapshot/catalog fingerprints and
+capacity for each platform. The require_capacity predicate refuses a
+changed/full/unqualified snapshot; it is intended for integration inside
+a future trusted writer transaction, not as a standalone authorization.
+Both upload_authorized and deletion_authorized are always false. The
+operator directory is not a permanent archive; temporary downloads and
+validated copies are removed. A dry-run does not alter GitHub storage.
+
+### Activation boundary — no physical enforcement yet
+
+Browser E2E has contents:read/actions:read and per-PR concurrency.
+The existing Worker prune job already has actions:write and its own
+main-only concurrency, but its artifact allowlist and build dependency
+must remain independent (#206/#437). Do not borrow its token or trigger
+Worker builds to clean up previews. GitHub's 7-day upload retention is
+already present; effective gallery validity is the earlier of capture
+expiry and GitHub expiry. Physical expiry is managed by GitHub from
+upload, so storage removal can lag capture expiry and provider cleanup
+is not an instantaneous transaction.
+
+The local flock cannot serialize independent GitHub-hosted runners.
+Before enabling physical enforcement, separately review and authorize
+the following integration, including the no-capture migration plan:
+
+1. All Visual Preview publishers and any authorized rotation executor
+   must use one trusted repository-wide concurrency group (e.g.
+   visual-preview-storage-v1, cancel-in-progress:false). Per-PR groups
+   do not suffice. The lock must span capacity/identity revalidation
+   and the mutation; do not treat a downloaded dry-run report or two
+   equal list reads as a remote lock. Account for queued/running jobs
+   using old workflow revisions; no simultaneous legacy writer.
+2. Keep PR code read-only and unprivileged. The trusted writer/gate must
+   run reviewed code from protected main, independently authenticate
+   the source and verify the completed local capture before upload.
+   Recheck complete inventory and capacity while holding the common
+   gate. Unknown/unapproved candidates or uncertain writer coverage
+   block publication. With a free slot, use the existing upload action
+   and at most seven days; verify exact identity/receipt afterward.
+   A failed capture never authorizes removal of an older series.
+3. At five stored series, fail closed: defer upload until a slot is
+   available. GitHub offers no atomic replacement of two distinct
+   Actions artifact IDs. The policy forbids deleting the old verified
+   series before a successful replacement and forbids silently
+   creating a sixth. A strict instantaneous cap plus continuous
+   replacement therefore requires an explicitly approved alternative
+   transaction policy. Existing overflow (e.g. legacy sixth upload)
+   may be assessed only after a newer complete same-platform
+   replacement has been independently verified.
+4. Any actual rotation must be separately authorized with an existing
+   trusted write-capable identity (or a separately approved narrowly
+   scoped solution), never exposed to PR code. Under the common lock,
+   re-read the independently reviewed catalog and full inventory,
+   reauthenticate and revalidate the exact candidate and replacement,
+   then perform only the individually approved removal. Confirm
+   absence of exactly that ID and preservation of the rest, update
+   the trust catalog with the confirmed removal, and start a fresh
+   complete plan before the next removal. Abort on any discrepancy,
+   API error, protection conflict or loss of serialization. No
+   batch deletion from an old plan, no retry of an ambiguous mutation,
+   no expired/unknown asset deletion based on names.
+
+No writer integration, remote DELETE client, permission change, workflow
+change or capture is part of 6D under the current approval. The
+physical_limit_enforced and global_writer_serialization_verified flags
+are deliberately false. A real repository-wide cap is an outstanding
+operational acceptance gate, not established by passing synthetic tests.
+Run only the synthetic regression suite at this stage:
+python3 -m unittest discover -s tests -p test_visual_preview_retention.py.
