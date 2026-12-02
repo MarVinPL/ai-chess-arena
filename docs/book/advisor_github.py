@@ -21,6 +21,7 @@ MARKER = re.compile(r"<!-- docs-advisor-key: (docs-advisor:v1:[a-z0-9]+(?:-[a-z0
 PAGE_SIZE = 100
 MAX_PAGES = 100
 MAX_RESPONSE = 32_000_000
+CURSOR = r"[A-Za-z0-9._~=-]{1,512}"
 ALIASES = Path(__file__).with_name("advisor-issue-aliases.json")
 
 require = advisor.require
@@ -43,7 +44,7 @@ class GitHub:
     def request(self, route, payload=None):
         if payload is None:
             allowed = (route == "/git/ref/heads/main" or
-                       re.fullmatch(r"/issues\?state=all&sort=created&direction=asc&per_page=100&page=[1-9][0-9]{0,2}", route) or
+                       re.fullmatch(r"/issues\?state=all&sort=created&direction=asc&per_page=100&page=[1-9][0-9]{0,2}(?:&after=[A-Za-z0-9._~=-]{1,512})?", route) or
                        route in {"/labels/" + label for label in LABELS})
             require(allowed, "Unsupported read route")
         else:
@@ -82,8 +83,14 @@ class GitHub:
             data, _ = self.request("/labels/" + label)
             require(data["name"] == label, "Required label unavailable")
 
-    def page(self, number):
-        return self.request("/issues?state=all&sort=created&direction=asc&per_page=100&page=" + str(number))
+    def page(self, number, after=None):
+        require(type(number) is int and 1 <= number <= MAX_PAGES, "Invalid page number")
+        require(after is None or advisor.matches(after,CURSOR,512), "Invalid pagination cursor")
+        route="/issues?state=all&sort=created&direction=asc&per_page=100&page="+str(number)
+        if after is not None:
+            # Validated opaque token, not a URL; never append arbitrary query text.
+            route+="&after="+after
+        return self.request(route)
 
     def create(self, payload):
         obj, _ = self.request("/issues", payload)
@@ -110,16 +117,22 @@ def next_page(link, page):
                 (url.path == ROOT_PATH + "/issues" or re.fullmatch(r"/repositories/[0-9]+/issues",url.path)),
                 "Unexpected pagination endpoint")
         query = urllib.parse.parse_qs(url.query, strict_parsing=True)
-        require(set(query) <= {"state","sort","direction","per_page","page"} and
+        require(set(query) <= {"state","sort","direction","per_page","page","after","before"} and
                 all(len(v) == 1 for v in query.values()) and
                 advisor.matches(query.get("page",[""])[0],r"[1-9][0-9]{0,2}"), "Invalid pagination query")
         for key,value in {"state":"all","sort":"created","direction":"asc","per_page":"100"}.items():
             require(key not in query or query[key] == [value], "Changed pagination filter")
-        relations[match[2]] = int(query["page"][0])
+        rel=match[2]
+        require(("after" not in query or rel=="next") and ("before" not in query or rel=="prev"),
+                "Unexpected cursor direction")
+        for name in ("after","before"):
+            require(name not in query or advisor.matches(query[name][0],CURSOR,512),"Invalid pagination cursor")
+        relations[rel]=(int(query["page"][0]),query.get("after",[None])[0])
     nxt=relations.get("next")
-    require(nxt is None or nxt == page+1, "Nonsequential pagination")
-    require("last" not in relations or (relations["last"] >= page and
-            ((relations["last"] > page) == (nxt is not None))), "Incomplete pagination metadata")
+    require(nxt is None or nxt[0]==page+1,"Nonsequential pagination")
+    require("prev" not in relations or relations["prev"][0]==page-1,"Invalid previous page")
+    require("last" not in relations or (relations["last"][0]>=page and
+            ((relations["last"][0]>page)==(nxt is not None))),"Incomplete pagination metadata")
     return nxt
 
 
@@ -164,10 +177,11 @@ def history(api, rules, aliases):
             require(title not in title_keys or title_keys[title]==key, "Ambiguous rule title")
             title_keys[title]=key
     numbers, issue_numbers, normalized = set(), set(), []
-    page, expect_empty = 1, False
+    page, expect_empty, cursor = 1, False, None
+    seen_cursors=set()
     while True:
         require(page <= MAX_PAGES,"History page limit")
-        rows, link = api.page(page)
+        rows, link = api.page(page,cursor)
         require(type(rows) is list and len(rows) <= PAGE_SIZE,"Invalid issue page")
         if expect_empty:
             require(not rows and not link,"Missing pagination link")
@@ -213,11 +227,15 @@ def history(api, rules, aliases):
             normalized.append({"key":key,"number":n,"fingerprint":matches[0][1] if matches else "0"*64,
                                "state":state,"state_reason":reason,"decision":decision})
         if nxt is not None:
-            page=nxt
+            page,cursor=nxt
+            if cursor is not None:
+                require(cursor not in seen_cursors,"Repeated pagination cursor")
+                seen_cursors.add(cursor)
         elif len(rows)==PAGE_SIZE:
             # At an exact page boundary, verify the next page is empty.
             expect_empty=True
             page+=1
+            cursor=None
         else:
             break
     require(set(aliases)<=issue_numbers,"Missing reviewed manual issue alias")

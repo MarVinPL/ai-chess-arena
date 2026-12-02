@@ -30,7 +30,7 @@ class FakeAPI:
     def main(self): return self.sha
     def labels(self):
         if not self.labels_ok: raise ValueError("missing label")
-    def page(self,n):
+    def page(self,n,after=None):
         self.page_calls.append(n)
         start=(n-1)*100
         return self.rows[start:start+100],link(n+1) if start+100<len(self.rows) else ""
@@ -82,13 +82,37 @@ class HistoryTests(unittest.TestCase):
             with self.subTest(value=value),self.assertRaises(ValueError):gh.next_page(value,1)
         api=FakeAPI(rows=[ordinary(n) for n in range(1,102)])
         original=api.page
-        api.page=lambda n:(original(n)[0],"")
+        api.page=lambda n,after=None:(original(n,after)[0],"")
+        with self.assertRaises(ValueError):gh.history(api,self.rules,{})
+    def test_cursor_pagination(self):
+        rows=[ordinary(n) for n in range(1,202)]
+        api=FakeAPI(rows=rows)
+        original=api.page
+        seen=[]
+        def cursor_page(n,after=None):
+            seen.append((n,after))
+            data,header=original(n,after)
+            if header:
+                header=header.replace('>;','&after=cursor-'+str(n)+'>;')
+            if n>1:
+                previous=link(n-1,"prev").replace('>;','&before=previous-'+str(n)+'>;')
+                header=header+", "+previous if header else previous
+            return data,header
+        api.page=cursor_page
+        _,stats,_=gh.history(api,self.rules,{})
+        self.assertEqual(stats["records"],201)
+        self.assertEqual(seen,[(1,None),(2,"cursor-1"),(3,"cursor-2")])
+        for bad in (link(2).replace('>;','&after=a%26state%3Dopen>;'),
+                    link(2).replace('>;','&before=bad>;'),
+                    link(2).replace('>;','&after=a&after=b>;')):
+            with self.assertRaises(ValueError):gh.next_page(bad,1)
+        api.page=lambda n,after=None:(original(n,after)[0],link(n+1).replace('>;','&after=repeated>;'))
         with self.assertRaises(ValueError):gh.history(api,self.rules,{})
     def test_incomplete_or_changing_history(self):
         api=FakeAPI(rows=[ordinary(1)])
         old=api.page
-        def changing(n):
-            result=old(n)
+        def changing(n,after=None):
+            result=old(n,after)
             api.rows.append(ordinary(2))
             return result
         api.page=changing
