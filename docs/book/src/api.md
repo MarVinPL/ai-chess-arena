@@ -46,3 +46,7 @@ Macierz audytowa obejmuje 79 pozycji WWW (43 GET i 36 POST), 26 maszynowych POST
 ## Transport telemetrii v1 (#396)
 
 Dwa dokładne POST w Worker API: `/api/remote-workers/telemetry-consent` i `/api/remote-workers/telemetry-report`. Wspólne pola: `schema_version=1`, `worker_id`, `token`, `nonce` (32 małe cyfry hex). Akcja read nie zmienia zgody; enable wymaga `expected_epoch`, disable również `purge` (bool). Porównanie epoki CAS obowiązuje także przy powtórzeniu stanu. Raport wymaga `consent_epoch`, `stream_kind`, `sequence`, `sample_id`, `observed_at_ms`, `payload`. Odpowiedź 200 koreluje schemat, Worker ID i nonce, dodatkowo epokę oraz tożsamość raportu i pierwotny czas przyjęcia. Limity: parser 2048 B, kanoniczny payload 1400 B, 12 żądań/min na tożsamość dla każdej trasy. 401 oznacza brak autoryzacji, 403 brak bieżącej zgody dla raportu, 409 konflikt/replay, 503 błąd SQLite; pozostałe błędy zgodnie z parserem i limiterem. Nie dodano tras do loopback/sandbox ani zmieniono dotychczasowych limitów. Szczegóły: [telemetria](workery-telemetria.md#transport-i-zgoda-396).
+
+## Rekomendacje Workerów — kontrakt wewnętrzny (#400)
+
+Rekomendacje nie mają odrębnej trasy HTTP. Polityka v2 przyjmuje dowody wybranej już pary i bieżącej konfiguracji, zgody oraz poświadczenia z tego samego odczytu. Zwraca stan, przyczyny, ranking, czas oceny i górną granicę ważności. Ten wynik nie przyznaje prawa do zadania. Integracja odczytu koordynatora i konsumentów WWW pozostaje w kolejnych etapach #400/#353/#359.

@@ -25,3 +25,7 @@ Rozpoznane operacje maszynowe i niezależnie podpisany obserwator STOP są obsł
 ## Zgoda i odwołanie telemetrii (#396)
 
 Po admission peer i ścisłym parserze następuje uwierzytelnienie maszyny, limit tożsamości i ponowna autoryzacja w transakcji. Sesja WWW nie zastępuje tokenu. Zgoda ma losową epokę, CAS blokuje nieaktualne zmiany, a replay identycznego raportu nie odświeża czasu przyjęcia. Rotacja tokenu i odwołanie zamykają aktywną epokę bez automatycznego kasowania historii. Klient Android nie zapisuje tokenu w dzienniku telemetrii ani nie zwraca go przez IPC; wiąże zgody z origin, Worker ID i generacją poświadczenia. Niepewny zapis, restart lub konflikt oznaczają brak automatycznego wznowienia. Wyłączenie lokalne nie gwarantuje natychmiastowego odwołania na serwerze bez łączności.
+
+## Ważność dowodów rekomendacji (#400)
+
+Brak aktualnego poświadczenia, zgody lub pomiarów bieżącej epoki nie daje pozytywnej rekomendacji. Zakończenie ważności tokenu ogranicza również ważność rekomendacji. Migawki odczytane przed rotacją albo odwołaniem nie mogą być używane do następnej oceny, nawet gdy zegar zwraca tę samą milisekundę. Odczyt w trwającej transakcji może widzieć wcześniejszy spójny stan; termin ważności nie gwarantuje jego niezmienności. Każdy rzeczywisty przydział nadal wymaga dotychczasowej autorytatywnej walidacji w transakcji zapisu. Sekret i jego digest nie należą do kontraktu rekomendacji.

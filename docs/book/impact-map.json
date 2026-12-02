@@ -364,6 +364,16 @@
         "workery-telemetria.md",
         "bezpieczenstwo.md"
       ]
+    },
+    {
+      "paths": [
+        "remote_worker_recommendations.py"
+      ],
+      "chapters": [
+        "architektura.md",
+        "bezpieczenstwo.md",
+        "workery-telemetria.md"
+      ]
     }
   ]
 }

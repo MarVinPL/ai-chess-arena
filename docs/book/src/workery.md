@@ -46,3 +46,7 @@ Kod przygotowuje oddzielny pakiet nadzorcy z izolowanym executorem oraz wzajemn�
 ## Dobrowolny transport telemetrii (#396)
 
 Android ma odrębną zgodę na transmisję profilu i lokalnych pomiarów. Transport korzysta z istniejącego kolektora, trwałego outboxa oraz osobnych operacji Worker API. Nie uruchamia obliczeń i nie jest dowodem gotowości. [Kontrakt i ograniczenia telemetrii](workery-telemetria.md#transport-i-zgoda-396).
+
+## Rekomendacje przydziałów (#400)
+
+Polityka v2 porządkuje wyłącznie kandydatów z kompletem aktualnych dowodów. Znana blokada oznacza `unavailable`, brak wystarczających dowodów `unknown`; remis rekomendowanych kandydatów rozstrzyga Worker ID, nie szacowana wydajność. Odbiór kontraktu telemetrii nie uruchamia dispatchu, nie zmienia kolejki i nie oznacza jeszcze integracji z rzeczywistym wyborem pary ani widokiem WWW.
