@@ -98,7 +98,7 @@ def test_registry_reads_telemetry_consent_and_freshness_separately_from_presence
     assert token not in str(later)
     assert epoch not in str(later)
 
-    store.set_consent(worker, token, enabled=False)
+    store.set_consent(worker, token, enabled=False, expected_epoch=epoch)
     disabled, = registry_snapshot(path, clock=lambda: now + 16)['workers']
     assert not disabled['telemetry_ref']['enabled']
     assert disabled['telemetry_ref']['resources'] is None

@@ -4,6 +4,7 @@ Integrity at rest is checked separately in WorkerUpdatePause. This validator
 replays verified UCI moves to reject impossible positions; it is NOT an
 authentication or STOP-acknowledgement mechanism.
 """
+import json
 import re
 
 import chess
@@ -54,6 +55,51 @@ def verify_chess_checkpoint(checkpoint):
     except (ValueError, AssertionError):
         return False
     return board.fen() == payload["current_fen"]
+
+
+def native_stop_checkpoint_from_arena(db, job, *, tournament_id,
+                                      pairing_id, predecessor_sha256):
+    """Verify the assigned Arena predecessor and replay its committed moves."""
+    from tournament_checkpoint import load_from_connection
+
+    if not db.in_transaction:
+        raise ValueError("Arena checkpoint must be read in the coordinator transaction")
+    if type(tournament_id) is not int or tournament_id <= 0 or (
+        type(pairing_id) is not int or pairing_id <= 0
+    ):
+        raise ValueError("Invalid Arena tournament or pairing identity")
+    persisted = db.execute(
+        "SELECT sha256 FROM tournament_checkpoints WHERE tournament_id=?", (tournament_id,),
+    ).fetchone()
+    if not persisted or persisted[0] != predecessor_sha256:
+        raise ValueError("Arena predecessor changed before STOP acknowledgment")
+    predecessor = load_from_connection(db, tournament_id)
+    pairing = predecessor.get("pairing")
+    moves = predecessor.get("moves")
+    if (
+        not isinstance(job, dict) or job.get("version") != 4
+        or job.get("variant") != "standard"
+        or predecessor.get("variant", "standard") != "standard"
+        or predecessor.get("phase") != "game"
+        or not isinstance(pairing, dict) or pairing.get("id") != pairing_id
+        or predecessor.get("fen") != job.get("fen")
+        or not isinstance(moves, list) or len(moves) > _MAX_PLIES
+        or not all(isinstance(move, dict) and isinstance(move.get("uci"), str) for move in moves)
+    ):
+        raise ValueError("Arena predecessor does not match the stopped assignment")
+    checkpoint = {
+        "schema_version": 1,
+        "job_id": job["job_id"],
+        "resume_mode": "resume",
+        "payload": {
+            "initial_fen": chess.STARTING_FEN,
+            "moves_uci": [move["uci"] for move in moves],
+            "current_fen": predecessor["fen"],
+        },
+    }
+    if not verify_chess_checkpoint(checkpoint):
+        raise ValueError("Arena predecessor has an invalid move history")
+    return checkpoint
 
 
 def choose_interrupted_game_checkpoint(job_id, last_saved_checkpoint):

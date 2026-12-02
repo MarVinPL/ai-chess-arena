@@ -3,7 +3,7 @@ from pathlib import Path
 from remote_worker_update_pause import WorkerUpdatePause
 
 ROOT = Path(__file__).resolve().parents[1]
-SERVER = (ROOT / "server.py").read_text(encoding="utf-8")
+SERVER = (ROOT / "worker_backend.py").read_text(encoding="utf-8")
 COORDINATOR = (ROOT / "remote_worker_gui/src-tauri/src/android_update_coordinator.rs").read_text(encoding="utf-8")
 NATIVE = (ROOT / "remote_worker_gui/src-tauri/src/lib.rs").read_text(encoding="utf-8")
 GUI = (ROOT / "remote_worker_gui/public/index.html").read_text(encoding="utf-8")
@@ -76,7 +76,7 @@ def test_saved_checkpoint_never_becomes_runnable_without_executor(tmp_path):
 
 def test_machine_authenticated_resume_status_has_no_unsafe_dispatch():
     section = SERVER.split("if path == '/api/remote-workers/update-resume-status':", 1)[1].split(
-        "if path == '/api/remote-workers/update-pause-poll':", 1
+        "if path in ('/api/remote-workers/update-reserve',", 1
     )[0]
     assert "WorkerTokenStore(DB).authenticate(worker_id, token)" in section
     assert "WorkerUpdatePause(DB).resume_status(worker_id, machine_token=token)" in section

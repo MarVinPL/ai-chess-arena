@@ -158,7 +158,7 @@ pub(crate) fn journal_mutate(method: &str, slot: &str, raw: &str) -> Result<(), 
     }
     journal_mutate_inner(method, slot, raw)
 }
-pub(crate) fn stop_insert(proof: &crate::android_native_stop_outbox::JoinedStop) -> Result<(), String> {
+pub(crate) fn stop_insert(proof: &crate::android_native_stop_outbox::ReportableStop) -> Result<(), String> {
     let bytes = proof.encoded();
     let raw = std::str::from_utf8(&bytes).map_err(|_| "Nieprawidłowy raport STOP")?;
     journal_mutate_inner("journalInsert", "native-stop-v1", raw)

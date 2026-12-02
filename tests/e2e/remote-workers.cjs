@@ -34,11 +34,13 @@ async function run() {
   });
   try {
     for (const [width, height] of [[360, 780], [390, 844], [430, 932], [844, 390], [1348, 900]]) {
-      const page = await browser.newPage({viewport: {width, height}});
+      const page = await browser.newPage({serviceWorkers:"block",viewport: {width, height}});
       try {
         let registryStatus = 200;
-        await page.route('http://arena.test/**', route => {
-          const pathname = new URL(route.request().url()).pathname;
+        await page.route('**/*', route => {
+          const url = new URL(route.request().url());
+          if (url.origin !== 'http://arena.test') return route.abort();
+          const pathname = url.pathname;
           if (pathname in assets) {
             const [filename, contentType] = assets[pathname];
             return route.fulfill({contentType, body: readFileSync(path.join(root, filename))});

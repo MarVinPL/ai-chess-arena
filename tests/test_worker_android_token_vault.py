@@ -78,6 +78,13 @@ def test_generated_android_project_copies_the_token_vault(tmp_path, monkeypatch)
     mod.install()
     assert (dest / "WorkerCredentialVault.kt").read_text() == KOTLIN
     assert (dest / "WorkerInstallStatusReceiver.kt").is_file()
+    assert (dest / "StopPeer.java").is_file()
+    assert (dest / "WorkerSupervisorBridge.java").is_file()
+    assert not (dest / "SupervisorIngressService.java").exists()
+    mod.install()
+    namespace = "{http://schemas.android.com/apk/res/android}"
+    queries = ET.parse(main / "AndroidManifest.xml").findall("./queries/package")
+    assert [q.get(namespace + "name") for q in queries].count("pl.arena.stopsupervisor") == 1
     tree = ET.parse(main / "AndroidManifest.xml")
     names = [r.attrib.get("{http://schemas.android.com/apk/res/android}name")
              for r in tree.findall("./application/receiver")]

@@ -125,7 +125,7 @@ def test_atomic_maintenance_reservation_loses_to_unresolved_assignment(tmp_path)
     # Simulate a racing coordinator already committing an assignment.
     with sqlite3.connect(path) as db:
         db.execute(
-            "INSERT INTO worker_inference_assignments VALUES (?,?,?,?)",
+            "INSERT INTO worker_inference_assignments (worker_id,job_id,job_json,created_at) VALUES (?,?,?,?)",
             (WORKER, "game_12345678", "{}", 1000)
         )
     with pytest.raises(ValueError, match="inference assignment remains unresolved"):

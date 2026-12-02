@@ -309,11 +309,11 @@ pub(crate) fn persist_only_if_quiesced(
     persist()
 }
 
-// Private constructor: only the joined-engine path can mint this proof.
+// Private constructor: only a local join or verified supervisor proof may authorize the report.
 #[cfg(target_os = "android")]
-pub(crate) struct JoinedStop(StopReport);
+pub(crate) struct ReportableStop(StopReport);
 #[cfg(target_os = "android")]
-impl JoinedStop {
+impl ReportableStop {
     pub(crate) fn encoded(&self) -> Vec<u8> { self.0.encode() }
 }
 
@@ -348,6 +348,14 @@ impl StopOutbox {
             .await.map_err(|_| "Nie potwierdzono trwałego odbioru STOP")?;
         self.delete_received(&report, &receipt).map_err(|_| "Nie opróżniono dziennika STOP")?;
         Ok(true)
+    }
+
+    pub(crate) fn persist_supervised_stop(
+        &self, _permit: &crate::android_local_llama::LocalGenerationPermit,
+        proof: crate::android_update_coordinator::VerifiedSupervisedStop,
+    ) -> std::result::Result<(), String> {
+        crate::credential_journal::native_stop_insert(&ReportableStop(proof.into_report()))
+            .map_err(|_| "Nie zapisano trwałego raportu nadzorowanego STOP".into())
     }
 
     // Keep join and durable persistence in one blocking operation. The caller
@@ -387,7 +395,7 @@ impl StopOutbox {
         persist_only_if_quiesced(|| control.confirm_quiescence(), || {
             let report = StopReport::bound(base, worker_id, job_id, request_id, lease_token)
                 .map_err(|_| "Nieprawidłowy raport STOP")?;
-            crate::credential_journal::native_stop_insert(&JoinedStop(report))
+            crate::credential_journal::native_stop_insert(&ReportableStop(report))
                 .map_err(|_| "Nie zapisano trwałego raportu STOP".into())
         })
     }

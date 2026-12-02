@@ -5,6 +5,7 @@ use serde::Serialize;
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct ResourceSnapshot {
     schema_version: u32,
+    active: Option<bool>,
     sample_id: String,
     observed_at_ms: u64,
     sample_window_ms: Option<u64>,
@@ -151,9 +152,13 @@ mod platform {
         })
     }
 
+    pub(super) fn foreground_now() -> Result<bool, String> {
+        with_android_context(|env, _| Ok(in_foreground(env) == Some(true)))
+    }
+
     pub(super) fn sample(
         foreground: bool,
-        active: bool,
+        active: Option<bool>,
     ) -> Result<Option<ResourceSnapshot>, String> {
         let mut state = STATE.lock().map_err(|_| "Stan pomiarów niedostępny.")?;
         if !state.opted_in || !foreground {
@@ -169,7 +174,7 @@ mod platform {
         let cached = state
             .last
             .as_ref()
-            .is_some_and(|last| sample_is_fresh(active, observed_at_ms, last.value.observed_at_ms));
+            .is_some_and(|last| sample_is_fresh(active.unwrap_or(false), observed_at_ms, last.value.observed_at_ms));
         let sample_id = if cached {
             String::new()
         } else {
@@ -281,6 +286,7 @@ mod platform {
             .flatten();
             let value = ResourceSnapshot {
                 schema_version: 1,
+                active,
                 sample_id,
                 observed_at_ms,
                 sample_window_ms: window_ms,
@@ -316,7 +322,13 @@ pub(crate) fn set_enabled(enabled: bool) -> Result<(), String> {
     }
 }
 
+// Preserve native executor call sites; the one collector/cache owns all observations.
+#[cfg(target_os = "android")]
 pub(crate) fn sample(foreground: bool, active: bool) -> Result<Option<ResourceSnapshot>, String> {
+    sample_with_activity(foreground, Some(active))
+}
+
+pub(crate) fn sample_with_activity(foreground: bool, active: Option<bool>) -> Result<Option<ResourceSnapshot>, String> {
     #[cfg(target_os = "android")]
     return platform::sample(foreground, active);
     #[cfg(not(target_os = "android"))]
@@ -324,6 +336,21 @@ pub(crate) fn sample(foreground: bool, active: bool) -> Result<Option<ResourceSn
         let _ = (foreground, active);
         Err("Pomiary są dostępne tylko na Androidzie.".into())
     }
+}
+
+pub(crate) fn activity_now() -> Option<bool> {
+    #[cfg(target_os = "android")]
+    {
+        if crate::android_local_llama::generation_active() { return Some(true); }
+        crate::android_llama_runtime::observed_runtime_phase().ok().map(|phase| phase == "generating")
+    }
+    #[cfg(not(target_os = "android"))]
+    None
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn foreground_now() -> Result<bool, String> {
+    platform::foreground_now()
 }
 
 #[cfg(test)]

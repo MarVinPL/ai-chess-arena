@@ -26,6 +26,7 @@ import server
 import tournament_checkpoint
 from remote_worker_inference_delivery import WorkerInferenceDelivery
 from remote_worker_phone_api import ROUTES
+from remote_worker_stop_observer_api import ROUTE as STOP_OBSERVER_ROUTE
 
 SANDBOX_TOURNAMENT_ID = 1
 SANDBOX_PAIRING_ID = 1
@@ -130,7 +131,7 @@ class SandboxHandler(server.Handler):
         self.send_error(404)
 
     def do_POST(self):
-        if urlsplit(self.path).path not in ROUTES | {"/api/remote-workers/authenticate"}:
+        if urlsplit(self.path).path not in ROUTES | {"/api/remote-workers/authenticate", STOP_OBSERVER_ROUTE}:
             self.send_error(404)
             return
         super().do_POST()

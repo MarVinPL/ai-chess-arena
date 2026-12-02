@@ -9,12 +9,38 @@ button[data-icon]::before{content:attr(data-icon);display:inline-block;margin-in
 #hardwareProfileValues dt,#resourceSnapshotValues dt{color:#aab7ca;margin-top:8px}
 #hardwareProfileValues dd,#resourceSnapshotValues dd{margin:2px 0 0}
 #readHardwareProfile:focus-visible{outline:3px solid #a5b4fc;outline-offset:3px}
-</style></head><body><main class="shell"><header class="top"><div><div class="eyebrow">AI CHESS ARENA · REMOTE WORKER</div><h1>Udostępnij moc komputera</h1><p>Ty decydujesz, kiedy i ile zasobów udostępniasz.</p></div><span class="pill" id="version">Wersja: sprawdzanie…</span><span class="pill" id="status">● Niepołączony</span></header><div class="grid"><section class="panel"><h2>Połącz z Areną</h2><label for="server">Adres serwera HTTPS</label><input id="server" type="text" value="https://arena.148-113-182-137.sslip.io" placeholder="https://arena.148-113-182-137.sslip.io" autocomplete="off"><label for="workerId">Identyfikator komputera</label><input id="workerId" type="text" placeholder="np. komputer_domowy_01" autocomplete="off"><label for="code">Token dostępu</label><input id="code" type="password" placeholder="Token wygenerowany w panelu Areny" autocomplete="off"><label><input id="rememberToken" type="checkbox" checked> Zapamiętaj token bezpiecznie na tym komputerze</label><div class="buttons"><button id="saveToken" type="button">Zapisz token</button><button id="pair" type="button" aria-describedby="connectionFeedback">Sprawdź połączenie HTTPS</button><div id="connectionFeedback" class="connection-feedback" role="status" aria-live="polite" aria-atomic="true" data-state="idle"><span id="connectionFeedbackIcon" aria-hidden="true">ⓘ</span><span id="connectionFeedbackText">Nie sprawdzono jeszcze połączenia.</span></div><button id="previewJob" type="button" class="secondary" disabled>Sprawdź przydzielone zadanie</button><button class="secondary" id="forgetToken" type="button">Usuń zapisany token</button><button class="secondary" id="disconnect" disabled>Odłącz</button></div><p class="muted" id="jobFeedback" role="status" aria-live="polite">Podgląd zadania wymaga zaakceptowanego tokenu. Nie uruchamia obliczeń.</p><p class="muted">Token musi zostać wcześniej wygenerowany przez administratora Areny.</p></section><section class="panel"><h2>Limity zasobów</h2><label for="cpu">CPU: <strong id="cpuValue">50%</strong></label><input id="cpu" type="range" min="10" max="90" step="10" value="50"><label for="ram">RAM: <strong id="ramValue">2048 MB</strong></label><input id="ram" type="range" min="512" max="8192" step="512" value="2048"><label for="gpu">GPU: <strong id="gpuValue">Wyłączone</strong></label><input id="gpu" type="checkbox"><div class="buttons"><button id="start" disabled>Start lokalnie</button><button id="pause" class="secondary" disabled>Pauza po ruchu</button><button id="stop" class="secondary" disabled>Stop po ruchu</button></div><div id="localModelDiagnostics" hidden><div class="buttons"><button id="checkLocalModel" type="button" class="secondary">Sprawdź model lokalny</button></div><p id="localModelStatus" class="muted" role="status" aria-live="polite">Model niesprawdzony.</p><p class="muted">Alias SHA-256 nie potwierdza integralności pliku GGUF.</p></div><div id="nativeDiagnostics" hidden>
+
+#nativePreferencesPanel,#preferencesFields{min-width:0;overflow-wrap:anywhere}
+#preferencesFields{border:1px solid #53627b;border-radius:8px;padding:10px;margin:12px 0}
+#preferenceInputs label{margin-top:12px}
+#preferenceInputs input[type=text],#preferenceInputs select{min-width:0;max-width:100%}
+#preferenceInputs [aria-invalid=true]{border:2px solid #fca5a5}
+#preferenceInputs input:focus-visible,#preferenceInputs select:focus-visible{outline:2px solid #c7d2fe;outline-offset:2px}
+#runtimeSnapshotValues,#runtimeLastMeasurement{overflow-wrap:anywhere;margin:12px 0}
+#runtimeSnapshotValues dt,#runtimeLastMeasurement dt{color:#aab7ca;margin-top:8px}
+#runtimeSnapshotValues dd,#runtimeLastMeasurement dd{margin:2px 0}
+.grid>*,.panel{min-width:0}
+</style></head><body><main class="shell"><header class="top"><div><div class="eyebrow">AI CHESS ARENA · REMOTE WORKER</div><h1>Udostępnij moc komputera</h1><p>Ty decydujesz, kiedy i ile zasobów udostępniasz.</p></div><span class="pill" id="version">Wersja: sprawdzanie…</span><span class="pill" id="status">● Niepołączony</span></header><div class="grid"><section class="panel"><h2>Połącz z Areną</h2><label for="server">Adres serwera HTTPS</label><input id="server" type="text" value="https://arena.148-113-182-137.sslip.io" placeholder="https://arena.148-113-182-137.sslip.io" autocomplete="off"><label for="workerId">Identyfikator komputera</label><input id="workerId" type="text" placeholder="np. komputer_domowy_01" autocomplete="off"><label for="code">Token dostępu</label><input id="code" type="password" placeholder="Token wygenerowany w panelu Areny" autocomplete="off"><label><input id="rememberToken" type="checkbox" checked> Zapamiętaj token bezpiecznie na tym komputerze</label><div class="buttons"><button id="saveToken" type="button">Zapisz token</button><button id="pair" type="button" aria-describedby="connectionFeedback">Sprawdź połączenie HTTPS</button><div id="connectionFeedback" class="connection-feedback" role="status" aria-live="polite" aria-atomic="true" data-state="idle"><span id="connectionFeedbackIcon" aria-hidden="true">ⓘ</span><span id="connectionFeedbackText">Nie sprawdzono jeszcze połączenia.</span></div><button id="previewJob" type="button" class="secondary" disabled>Sprawdź przydzielone zadanie</button><button class="secondary" id="forgetToken" type="button">Usuń zapisany token</button><button class="secondary" id="disconnect" disabled>Odłącz</button></div><p class="muted" id="jobFeedback" role="status" aria-live="polite">Podgląd zadania wymaga zaakceptowanego tokenu. Nie uruchamia obliczeń.</p><p class="muted">Token musi zostać wcześniej wygenerowany przez administratora Areny.</p></section><section class="panel"><h2>Limity zasobów</h2><div id="legacyResourceControls"><p class="muted">Ustawienia poglądowe — nie potwierdzają egzekwowania limitów.</p><label for="cpu">CPU: <strong id="cpuValue">50%</strong></label><input id="cpu" type="range" min="10" max="90" step="10" value="50"><label for="ram">RAM: <strong id="ramValue">2048 MB</strong></label><input id="ram" type="range" min="512" max="8192" step="512" value="2048"><label for="gpu">GPU: <strong id="gpuValue">Wyłączone</strong></label><input id="gpu" type="checkbox"></div>
+<section id="nativePreferencesPanel" aria-labelledby="nativePreferencesTitle" hidden>
+<h3 id="nativePreferencesTitle">Preferencje operatora Android</h3>
+<p class="muted" id="preferencesHelp">Zapis lokalny, także offline. Limity nie są jeszcze egzekwowane przez runtime (#295). Nieznane to nie to samo co świadomie nieskonfigurowane. Zero bajtów maksymalnej pamięci wyklucza dodatnie zapotrzebowanie.</p>
+<p id="preferencesStatus" role="status" aria-live="polite" class="muted">Odczyt preferencji…</p>
+<p id="preferencesApplied" class="muted">Zastosowane limity: niezweryfikowane.</p>
+<p id="preferencesRevision" class="muted">Rewizja: nieznana.</p>
+<fieldset id="preferencesFields" disabled aria-describedby="preferencesHelp"><legend>Żądane limity</legend><div id="preferenceInputs"></div></fieldset>
+<div class="buttons"><button id="savePreferences" type="button" disabled>Zapisz limity</button><button id="reloadPreferences" type="button" class="secondary">Odczytaj zapisane preferencje</button></div>
+<p class="muted">Raportowanie w tle: wyłączone (nieobsługiwane). Zapis limitów nie włącza udostępniania Arenie ani nie rozpoczyna obliczeń.</p>
+</section><div class="buttons"><button id="start" disabled>Start lokalnie</button><button id="pause" class="secondary" disabled>Pauza po ruchu</button><button id="stop" class="secondary" disabled>Stop po ruchu</button></div><div id="localModelDiagnostics" hidden><div class="buttons"><button id="checkLocalModel" type="button" class="secondary">Sprawdź model lokalny</button></div><p id="localModelStatus" class="muted" role="status" aria-live="polite">Model niesprawdzony.</p><p class="muted">Alias SHA-256 nie potwierdza integralności pliku GGUF.</p></div><div id="nativeDiagnostics" hidden>
 <h3>Diagnostyka natywna Android</h3>
 <p class="muted">Tylko odczyt. Wbudowana inferencja v4 pozostaje nieaktywna.</p>
 <div class="metric"><span>Biblioteki llama.cpp</span><strong id="embeddedEngineStatus">Nie sprawdzono</strong></div>
 <div class="metric"><span>Stan wykonawcy lokalnego</span><strong id="nativeRuntimeStatus">Nie sprawdzono</strong></div>
-<div class="metric"><span>Wolne miejsce</span><strong id="ggufFree">—</strong></div>
+<div id="runtimeSnapshotDetails">
+<p class="muted" id="runtimeObservationStatus">Migawka runtime: nie odczytano.</p>
+<dl id="runtimeSnapshotValues" hidden></dl>
+<h4>Ostatni wynik lokalny</h4><p id="runtimeLastOutcome" class="muted">Brak danych.</p>
+<h4>Ostatni kompletny pomiar (historyczny)</h4><dl id="runtimeLastMeasurement" hidden></dl><p id="runtimeMeasurementStatus" class="muted">Brak danych.</p>
+</div><div class="metric"><span>Wolne miejsce</span><strong id="ggufFree">—</strong></div>
 <div class="metric"><span>Rezerwa systemowa</span><strong id="ggufReserve">—</strong></div>
 <div class="metric"><span>Dostępne dla modeli</span><strong id="ggufAvailable">—</strong></div>
 <div class="metric"><span>Cache GGUF</span><strong id="ggufInventory">—</strong></div>
@@ -27,9 +53,18 @@ button[data-icon]::before{content:attr(data-icon);display:inline-block;margin-in
 <h3 id="androidHardwareTitle">Sprzęt Androida</h3>
 <button id="readHardwareProfile" type="button" class="secondary">Odczytaj profil sprzętowy</button>
 <p id="hardwareProfileStatus" class="muted" role="status"></p><dl id="hardwareProfileValues" hidden></dl>
-<label><input id="localResourceMonitoring" type="checkbox"> Pokazuj bieżące zasoby na tym urządzeniu</label>
+<label><input id="localResourceMonitoring" type="checkbox" disabled aria-describedby="localResourceStatus"> Pokazuj bieżące zasoby na tym urządzeniu</label>
 <p id="localResourceStatus" class="muted" role="status">Pomiary lokalne wyłączone.</p>
 <dl id="resourceSnapshotValues" hidden></dl>
+<div id="telemetrySharingPanel" role="group" aria-labelledby="telemetrySharingTitle">
+<h4 id="telemetrySharingTitle">Udostępnianie telemetrii Arenie</h4>
+<p class="muted">Dobrowolne wysyłanie profilu sprzętu i pomiarów do powiązanej Areny, tylko na pierwszym planie. Domyślnie wyłączone.</p><p class="muted" id="localMonitoringHelp">Wyłączenie lokalnych pomiarów zatrzymuje nowe próbki zasobów, ale nie odwołuje zgody na udostępnianie. Przy aktywnej zgodzie profil i wcześniej przygotowany, nieprzeterminowany raport mogą nadal być wysyłane lub ponawiane.</p><p class="muted" id="telemetrySharingHelp">Przycisk „Wyłącz udostępnianie” zatrzymuje nowe raporty i ich ponowienia lokalnie. Odwołanie zgody na serwerze może oczekiwać na połączenie. Żądania już odebranego przez serwer nie można cofnąć.</p>
+<div class="buttons"><button id="enableTelemetrySharing" type="button" class="secondary">Włącz udostępnianie</button>
+<button id="disableTelemetrySharing" type="button" class="secondary">Wyłącz udostępnianie</button>
+<button id="reconcileTelemetrySharing" type="button" class="secondary">Uzgodnij i wyłącz zgodę na bieżącym połączeniu</button></div>
+<p class="muted">Uzgodnienie nie włącza udostępniania. W razie zmiany powiązania poprzednia zgoda na serwerze może pozostać niepotwierdzona.</p>
+<p id="telemetrySharingStatus" class="muted" role="status" aria-live="polite">Udostępnianie wyłączone lokalnie; stan Areny nieznany.</p>
+</div>
 </section></section></div><section class="panel" style="margin-top:16px" aria-labelledby="updateTitle"><h2 id="updateTitle">Aktualizacje aplikacji</h2><label for="updateChannel">Kanał aktualizacji</label><select id="updateChannel" aria-describedby="updateChannelHelp"><option value="latest">Latest — stabilne</option><option value="pre-release">Pre-release — testowe</option></select><p class="muted" id="updateChannelHelp">Kanał określa, które wydania zobaczysz. Sam wybór nie pobiera ani nie instaluje APK.</p><p class="muted" id="updateStatus" role="status">Sprawdź dostępne wydanie. Po pobraniu i weryfikacji APK możesz osobno rozpocząć instalację.</p>
 <dl id="updateCandidateDetails" hidden aria-label="Szczegóły sprawdzonego wydania">
  <dt>Wydanie</dt><dd id="updateCandidateTag"></dd>
@@ -150,19 +185,75 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)void check
 void checkPhoneLocalModel();
 const diagnosticText=(id,text)=>{document.getElementById(id).textContent=text;};
 function gib(bytes){return Number.isSafeInteger(bytes)&&bytes>=0?(bytes/1073741824).toFixed(2)+' GiB':'Nieznane';}
+const runtimePhases={no_model:'Brak załadowanego modelu',loading:'Ładowanie modelu',
+ loaded:'Model załadowany',generating:'Natywne obliczenia aktywne',unloading:'Zwalnianie modelu'};
+const runtimeOutcomes={local_generation_completed:'Zakończono lokalnie',local_generation_failed:'Błąd lokalny',
+ local_generation_refused:'Odmowa admission',local_generation_cancelled:'Anulowano',interrupted_cause_unknown:'Przerwano — przyczyna nieznana'};
+const evidenceNumber=value=>Number.isSafeInteger(value)&&value>=0?String(value):'Brak danych';
+const evidenceText=value=>typeof value==='string'&&value.length<=128&&value.length?value:'Brak danych';
+const evidenceTime=value=>Number.isSafeInteger(value)&&value>0&&value<=Date.now()?new Date(value).toLocaleString('pl-PL'):'Brak danych';
+function renderEvidenceRows(id,rows){
+ const node=document.getElementById(id);
+ node.replaceChildren(...rows.flatMap(([label,value])=>{
+  const term=document.createElement('dt'),detail=document.createElement('dd');
+  term.textContent=label;detail.textContent=value;return [term,detail];
+ }));
+ node.hidden=!rows.length;
+}
+function renderRuntimeSnapshot(snapshot){
+ const available=snapshot?.schema_version===1&&snapshot.scope==='app_process';
+ const n=available?snapshot.native:null,c=n?.effective_context_source==='last_context_getters'?n.effective_context:null;
+ const session=available?snapshot.current_session:null;
+ const last=available&&snapshot.history_available===true?snapshot.last_outcome:null;
+ const complete=available&&snapshot.history_available===true?snapshot.last_complete_measurement:null;
+ const measurement=complete?.measurement?.measurements;
+ diagnosticText('runtimeObservationStatus',available?
+  'Migawka procesu aplikacji, odczyt: '+evidenceTime(snapshot.observed_at_ms)+'. Nie jest dowodem gotowości Areny.':
+  'Migawka runtime niedostępna.');
+ renderEvidenceRows('runtimeSnapshotValues',available?[
+  ['Faza w chwili odczytu',runtimePhases[n?.phase]||'Nieznana'],
+  ['Identyfikator obserwacji',evidenceNumber(snapshot.observation_id)],
+  ['Generacja konfiguracji',evidenceText(snapshot.configuration_generation)],
+  ['Rewizja mostu',evidenceNumber(n?.native_revision)],
+  ['Build (rewizja i hash wejść)',evidenceText(n?.build_identity)],
+  ['Backend — deklaracja kompilacji',n?.backend_source==='compiled_cpu_policy'&&n.configured_backend==='llama.cpp-cpu'?'CPU (polityka builda)':'Brak danych'],
+  ['Ostatnie gettery kontekstu',n?.effective_context_source==='last_context_getters'?evidenceTime(n.effective_context_observed_at_ms):'Brak danych'],
+  ['Kontekst / batch / micro-batch',[c?.context_tokens,c?.batch_tokens,c?.micro_batch_tokens].map(evidenceNumber).join(' / ')],
+  ['Wątki / batch',[c?.threads,c?.batch_threads].map(evidenceNumber).join(' / ')],
+  ['Sesja właściciela',evidenceText(snapshot.owner_session_id)],
+  ['Model / wersja / decyzja',session?[session.model_id,session.version_id,session.decision_id].map(evidenceNumber).join(' / '):'Brak danych'],
+  ['Lokalnie zweryfikowany digest',session&&snapshot.verified_digest_source==='local_verified_owner'&&/^[a-f0-9]{64}$/.test(snapshot.verified_digest||'')?snapshot.verified_digest:'Brak danych'],
+  ['Luki obserwacji',evidenceNumber(snapshot.observation_gaps)]
+ ]:[]);
+ diagnosticText('runtimeLastOutcome',last?(runtimeOutcomes[last.outcome]||'Nieznany')+' · '+evidenceTime(last.observed_at_ms)+' · sesja '+evidenceText(last.identity?.session_id):'Brak danych.');
+ diagnosticText('runtimeMeasurementStatus',measurement?.schema_version===1?
+  'Pomiar historyczny z '+evidenceTime(complete.observed_at_ms)+'. Nie potwierdza bieżącej konfiguracji ani zaakceptowania ruchu.':
+  available&&snapshot.history_available!==true?'Historia niedostępna.':'Brak kompletnego pomiaru.');
+ const duration=value=>Number.isSafeInteger(value)&&value>=0?(value/1e6).toFixed(3)+' ms':'Brak danych';
+ renderEvidenceRows('runtimeLastMeasurement',measurement?.schema_version===1?[
+  ['Sesja pomiaru',evidenceText(complete.identity?.session_id)],
+  ['Model / wersja / decyzja pomiaru',[complete.identity?.model_id,complete.identity?.version_id,complete.identity?.decision_id].map(evidenceNumber).join(' / ')],
+  ['Prompt / wygenerowane / dekodowane tokeny',[measurement.prompt_tokens,measurement.generated_tokens,measurement.decoded_tokens].map(evidenceNumber).join(' / ')],
+  ['Tokenizacja',duration(measurement.tokenize_ns)],['Inicjalizacja kontekstu',duration(measurement.context_init_ns)],
+  ['Prompt',duration(measurement.prompt_ns)],['Decode',duration(measurement.decode_ns)],['Sampling',duration(measurement.sampling_ns)],
+  ['Generacja łącznie',duration(measurement.generation_total_ns)],
+  ['Load',duration(complete.lifecycle?.load_ns)],['Cleanup',duration(complete.lifecycle?.cleanup_ns)],
+  ['Cancel do join',duration(complete.lifecycle?.cancel_to_join_ns)]
+ ]:[]);
+}
 async function inspectNativeDiagnostics(){
  const invoke=window.__TAURI__?.core?.invoke;
  const button=document.getElementById('checkNativeDiagnostics');
  if(typeof invoke!=='function'||button.disabled)return;
  button.disabled=true;
+ renderRuntimeSnapshot(null);
  for(const id of ['ggufFree','ggufReserve','ggufAvailable','ggufInventory','embeddedEngineStatus','nativeRuntimeStatus'])diagnosticText(id,'Sprawdzanie…');
  try{
   const [engine,storage]=await Promise.allSettled([invoke('inspect_embedded_llama_engine'),invoke('inspect_phone_model_storage')]);
   const e=engine.status==='fulfilled'?engine.value:null;
   diagnosticText('embeddedEngineStatus',e?.abi_available===true?'Biblioteki ABI dostępne':'Niedostępne / błąd diagnostyki');
-  const nativePhases={no_model:'Brak załadowanego modelu',loading:'Ładowanie modelu',
-   loaded:'Model załadowany',generating:'Natywne obliczenia aktywne',unloading:'Zwalnianie modelu'};
-  diagnosticText('nativeRuntimeStatus',nativePhases[e?.native_runtime_phase]||'Nieznany');
+  diagnosticText('nativeRuntimeStatus',runtimePhases[e?.native_runtime_phase]||'Nieznany');
+  renderRuntimeSnapshot(e?.runtime_snapshot);
   const v=storage.status==='fulfilled'?storage.value:null;
   diagnosticText('ggufFree',gib(v?.free_bytes));
   diagnosticText('ggufReserve',gib(v?.reserve_bytes));
@@ -212,6 +303,10 @@ async function processOnePhoneMove(){
    phoneInferenceStatus.textContent='Arena potwierdziła odbiór raportu STOP. Odbieranie kolejnych zadań jest wstrzymane.';
   }else if(result?.state==='received_not_applied'||result?.state==='already_received'){
    phoneInferenceStatus.textContent='Telefon wykonał obliczenie. Ruch przekazany Arenie; zatwierdzenie partii należy do Areny.';
+  }else if(result?.state==='awaiting_supervisor'){
+   phoneInferenceStatus.textContent='Arena przekazała przydział. Worker czeka na nadzorcę wykonania.';
+  }else if(result?.state==='supervisor_reconciled'){
+   phoneInferenceStatus.textContent='Zakończenie generacji nadzorcy zweryfikowane. Stan zadania i możliwość aktualizacji rozlicza Arena.';
   }else if(result?.state==='awaiting_arena'){
    phoneInferenceStatus.textContent='Wynik oczekuje na zatwierdzenie przez Arenę.';
   }else if(result?.state==='ready'){
@@ -376,6 +471,8 @@ async function setupAndroidHardwarePanel(){
  try{
   if(await invoke('phone_inference_supported')===true){
    document.getElementById('androidHardwarePanel').hidden=false;
+   document.getElementById('legacyResourceControls').hidden=true;
+   document.getElementById('nativePreferencesPanel').hidden=false;
    await setupLocalResourceMonitoring(invoke);
   }
  }catch(_error){
@@ -461,7 +558,7 @@ function renderResourceSnapshot(snapshot){
    return;
  }
  const age=Date.now()-snapshot.observed_at_ms;
- if(age<0||age>75000){
+ if(age<0||age>=(snapshot.active===true?15000:60000)){
    clearResourceSnapshot('Próbka nieaktualna.');
    return;
  }
@@ -489,50 +586,264 @@ function renderResourceSnapshot(snapshot){
  }));
  resourceSnapshotValues.hidden=false;
  resourceSampleId=snapshot.sample_id;
- localResourceStatus.textContent='Próbka lokalna: '+new Date(snapshot.observed_at_ms).toLocaleTimeString('pl-PL');
+ localResourceStatus.textContent='Próbka lokalna: '+new Date(snapshot.observed_at_ms).toLocaleTimeString('pl-PL')+' · aktywność: '+(snapshot.active===true?'aktywna':snapshot.active===false?'nieaktywna':'nieznana')+' · lokalne okno '+(snapshot.active===true?'15':'60')+' s';
 }
 
-async function setupLocalResourceMonitoring(invoke){
- try{localResourceMonitoring.checked=localStorage.getItem(localResourceKey)==='1';}
- catch(_error){localResourceMonitoring.checked=false;}
+// The native journal is the consent authority. No localStorage sharing flag.
+function setupTelemetrySharing(invoke){
+ const status=document.getElementById('telemetrySharingStatus');
+ const enable=document.getElementById('enableTelemetrySharing');
+ const disable=document.getElementById('disableTelemetrySharing');
+ const reconcile=document.getElementById('reconcileTelemetrySharing');
+ let revision=0, polling=false, changing=false;
+ const messages={
+  off_local:'Udostępnianie wyłączone lokalnie; stan Areny nieznany.',
+  off_confirmed:'Udostępnianie wyłączone — Arena potwierdziła stan.',
+  on:'Udostępnianie włączone na pierwszym planie.',
+  retry:'Raport oczekuje na potwierdzenie; ponowienia ograniczone.',
+  revoke_pending:'Udostępnianie wyłączone lokalnie; odwołanie oczekuje na Arenę.',
+  uncertain:'Raportowanie wstrzymane. Uzgodnij stan zgody przed ponownym włączeniem.',
+  binding_changed:'Powiązanie poświadczenia zmienione. Raportowanie wstrzymane; uzgodnij zgodę.',
+  paused:'Raportowanie wstrzymane.',
+  expired:'Przeterminowany raport odrzucony; jego identyfikator nie zostanie ponownie użyty.'
+ };
+ function render(result){
+  if(result?.state==='busy')return;
+  status.textContent=messages[result?.state]||messages.uncertain;
+  if(result?.previous_binding_unresolved===true)status.textContent+=' Stan poprzedniego powiązania pozostaje niepotwierdzony.';
+ }
+ async function refresh(){
+  if(document.hidden||polling||changing)return;
+  polling=true;
+  const snapshot=connectionSnapshot(), current=revision;
+  try{
+   const result=await invoke('sync_worker_telemetry',{server:snapshot.server,workerId:snapshot.workerId,foreground:true});
+   if(current===revision&&connectionIsCurrent(snapshot)&&!document.hidden)render(result);
+  }catch(_){if(current===revision&&connectionIsCurrent(snapshot))render({state:'uncertain'});}
+  finally{polling=false;}
+ }
+ async function change(command,enabled){
+  // Disable stays available while an enable/retry is outstanding.
+  if(document.hidden||(changing&&enabled!==false))return;
+  const current=++revision,snapshot=connectionSnapshot();
+  changing=true;enable.disabled=true;reconcile.disabled=true;
+  if(enabled===false)status.textContent=messages.revoke_pending;
+  else status.textContent='Uzgadnianie zgody…';
+  try{
+   const args={server:snapshot.server,workerId:snapshot.workerId};
+   if(command==='set_telemetry_sharing')args.enabled=enabled;
+   const result=await invoke(command,args);
+   if(current===revision&&connectionIsCurrent(snapshot))render(result);
+  }catch(_){if(current===revision)render({state:'uncertain'});}
+  finally{
+   if(current===revision){changing=false;enable.disabled=false;reconcile.disabled=false;}
+  }
+ }
+ enable.addEventListener('click',()=>void change('set_telemetry_sharing',true));
+ disable.addEventListener('click',()=>void change('set_telemetry_sharing',false));
+ reconcile.addEventListener('click',()=>void change('reconcile_telemetry_consent'));
+ function fence(){
+  revision++;changing=false;enable.disabled=false;reconcile.disabled=false;
+  render({state:'binding_changed'});
+  void invoke('pause_worker_telemetry').catch(()=>render({state:'uncertain'}));
+ }
+ for(const field of ['server','workerId'])document.getElementById(field).addEventListener('input',fence);
+ // Forget and disconnect are explicit local stops. Actual credential mutation
+ // remains in the existing native lifecycle; a same-token registration does
+ // not change the credential generation.
+ for(const id of ['forgetToken','disconnect'])document.getElementById(id).addEventListener('click',fence);
+ document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){
+   revision++;changing=false;enable.disabled=false;reconcile.disabled=false;
+   const snapshot=connectionSnapshot();
+   void invoke('sync_worker_telemetry',{server:snapshot.server,workerId:snapshot.workerId,foreground:false}).catch(()=>{});
+   render({state:'paused'});
+  }
+ });
+ return refresh;
+}
 
+// One editor and one native revision; no fallback to legacy values on error.
+const preferenceDefinitions=[
+ ['ram_reserve_bytes','Rezerwa RAM (bajty)',Number.MAX_SAFE_INTEGER,0],
+ ['disk_reserve_bytes','Rezerwa dysku (bajty)',Number.MAX_SAFE_INTEGER,0],
+ ['max_execution_ram_bytes','Maksymalna pamięć wykonania (bajty)',Number.MAX_SAFE_INTEGER,0],
+ ['max_context_size','Maksymalny kontekst (tokeny)',2147483647,1],
+ ['max_threads','Maksymalna liczba wątków',2147483647,1],
+ ['min_battery_percent','Minimalna bateria (%)',100,0],
+ ['max_thermal_status','Maksymalny stan termiczny (0–6)',6,0],
+ ['require_charging','Wymagane ładowanie',null,null]
+];
+function validPreferenceValue(value,max,min){
+ return max===null?typeof value==='boolean':Number.isSafeInteger(value)&&value>=min&&value<=max;
+}
+function checkedPreferenceRecord(view){
+ const r=view?.record;
+ if(view?.state!=='saved'||view.background_supported!==false||view.enforcement!=='not_verified'||
+  r?.schema_version!==1||r.legacy_monitoring_migration_complete!==true||r.background_enabled!==false||
+  typeof r.preferences_revision!=='string'||!/^[a-f0-9]{32}$/.test(r.preferences_revision)||
+  typeof r.desired?.local_monitoring!=='boolean')throw Error('invalid preference record');
+ const limits={};
+ for(const [key,,max,min] of preferenceDefinitions){
+  const v=r.desired.limits?.[key];
+  if(v?.state==='configured'&&validPreferenceValue(v.value,max,min))limits[key]={state:v.state,value:v.value};
+  else if((v?.state==='unknown'||v?.state==='not_configured')&&!Object.prototype.hasOwnProperty.call(v,'value'))limits[key]={state:v.state};
+  else throw Error('invalid limit');
+ }
+ return {revision:r.preferences_revision,desired:{local_monitoring:r.desired.local_monitoring,limits}};
+}
+function buildPreferenceEditor(){
+ const host=document.getElementById('preferenceInputs'),controls=[];
+ for(const [key,label,max,min] of preferenceDefinitions){
+  const prefix='pref-'+key;
+  const stateLabel=document.createElement('label'),state=document.createElement('select');
+  stateLabel.htmlFor=prefix+'-state';stateLabel.textContent=label+' — stan';state.id=stateLabel.htmlFor;
+  for(const [value,text] of [['unknown','Nieznany'],['not_configured','Świadomie nieskonfigurowany'],['configured','Skonfigurowany']]){
+   const option=document.createElement('option');option.value=value;option.textContent=text;state.append(option);
+  }
+  const valueLabel=document.createElement('label');valueLabel.htmlFor=prefix+'-value';valueLabel.textContent=label+' — wartość';
+  const input=document.createElement(max===null?'select':'input');input.id=valueLabel.htmlFor;
+  if(max===null){
+   for(const [value,text] of [['','Wybierz'],['true','Tak'],['false','Nie']]){
+    const option=document.createElement('option');option.value=value;option.textContent=text;input.append(option);
+   }
+  }else{input.type='text';input.inputMode='numeric';input.autocomplete='off';input.maxLength=16;}
+  const saved=document.createElement('p');saved.className='muted';saved.id=prefix+'-saved';
+  input.setAttribute('aria-describedby',saved.id);state.setAttribute('aria-describedby',saved.id);
+  function toggle(){input.disabled=state.value!=='configured';input.removeAttribute('aria-invalid');}
+  state.addEventListener('change',toggle);input.addEventListener('input',()=>input.removeAttribute('aria-invalid'));
+  host.append(stateLabel,state,valueLabel,input,saved);
+  controls.push({key,label,max,min,state,input,saved,toggle});
+ }
+ return {
+  render(limits,reset){
+   for(const c of controls){
+    const value=limits?.[c.key];
+    c.saved.textContent='Zapisane: '+(value?.state==='configured'?String(value.value):value?.state==='not_configured'?'świadomie nieskonfigurowane':'nieznane')+'. Zastosowane: niezweryfikowane.';
+    if(reset){c.state.value=value?.state||'unknown';c.input.value=value?.state==='configured'?String(value.value):'';c.toggle();}
+   }
+  },
+  read(){
+   const limits={};
+   for(const c of controls){
+    const state=c.state.value;
+    if(state!=='configured'){limits[c.key]={state};continue;}
+    const raw=c.input.value;
+    const value=c.max===null?(raw==='true'?true:raw==='false'?false:null):/^(0|[1-9][0-9]*)$/.test(raw)?Number(raw):NaN;
+    if(!validPreferenceValue(value,c.max,c.min)){
+     c.input.setAttribute('aria-invalid','true');c.input.focus();throw Error('Nieprawidłowa wartość: '+c.label);
+    }
+    limits[c.key]={state,value};
+   }
+   return limits;
+  }
+ };
+}
+async function setupLocalResourceMonitoring(invoke){
+ const refreshTelemetry=setupTelemetrySharing(invoke);
+ const editor=buildPreferenceEditor();
+ const status=document.getElementById('preferencesStatus'),fields=document.getElementById('preferencesFields');
+ const saveButton=document.getElementById('savePreferences'),reloadButton=document.getElementById('reloadPreferences');
+ let record=null,busy=false,monitoringConfirmed=false;
+ function controls(){
+  fields.disabled=busy||!record;saveButton.disabled=busy||!record;reloadButton.disabled=busy;
+  localResourceMonitoring.disabled=busy||!record;
+ }
+ function showRecord(reset=true){
+  localResourceMonitoring.checked=record?.desired.local_monitoring===true;
+  diagnosticText('preferencesRevision','Rewizja: '+(record?.revision||'nieznana'));
+  editor.render(record?.desired.limits,reset);
+ }
  async function refresh(epoch){
-   if(epoch!==resourceEpoch||!localResourceMonitoring.checked||document.hidden)return;
-   try{
-     const snapshot=await invoke('inspect_android_resource_snapshot',{foreground:true});
-     if(epoch===resourceEpoch&&!document.hidden)renderResourceSnapshot(snapshot);
-   }catch(_error){
-     if(epoch===resourceEpoch)clearResourceSnapshot('Pomiary chwilowo niedostępne.');
-   }finally{
-     if(epoch===resourceEpoch&&!document.hidden){
-       resourceTimer=setTimeout(()=>void refresh(epoch),15000);
-     }
+  if(epoch!==resourceEpoch||document.hidden)return;
+  void refreshTelemetry(); // same cadence, independent consent state
+  try{
+   if(monitoringConfirmed&&record?.desired.local_monitoring===true&&!busy){
+    const snapshot=await invoke('inspect_android_resource_snapshot',{foreground:true});
+    if(epoch===resourceEpoch&&!document.hidden)renderResourceSnapshot(snapshot);
    }
+  }catch(_error){if(epoch===resourceEpoch)clearResourceSnapshot('Pomiary chwilowo niedostępne.');}
+  finally{
+   if(epoch===resourceEpoch&&!document.hidden)resourceTimer=setTimeout(()=>void refresh(epoch),15000);
+  }
  }
- function apply(persist){
-   const epoch=++resourceEpoch;
-   const enabled=localResourceMonitoring.checked;
-   clearTimeout(resourceTimer);
-   clearResourceSnapshot(!enabled?'Pomiary lokalne wyłączone.':
-     document.hidden?'Pomiary wstrzymane w tle.':'Oczekiwanie na próbkę lokalną…');
-   if(persist){
-     try{if(enabled)localStorage.setItem(localResourceKey,'1');else localStorage.removeItem(localResourceKey);}
-     catch(_error){localResourceStatus.textContent='Nie można zachować ustawienia po restarcie.';}
+ function apply(forceOff=false){
+  const epoch=++resourceEpoch,revision=record?.revision;
+  const enabled=!forceOff&&!busy&&record?.desired.local_monitoring===true&&!document.hidden;
+  monitoringConfirmed=false;
+  clearTimeout(resourceTimer);
+  clearResourceSnapshot(!enabled?'Wstrzymywanie pomiarów…':'Oczekiwanie na potwierdzenie pomiarów…');
+  // Serialize transitions; enabling requires the exact durable revision.
+  resourceConfig=resourceConfig.then(async()=>{
+   if(epoch!==resourceEpoch&&enabled)return;
+   try{await invoke('set_local_resource_monitoring',{enabled,expectedRevision:enabled?revision:null});}
+   catch(_error){
+    if(epoch===resourceEpoch){
+     clearResourceSnapshot('Nie można potwierdzić stanu pomiarów.');
+     if(enabled){record=null;showRecord();controls();status.textContent='Nie można potwierdzić zapisanej rewizji. Odczytaj preferencje ponownie.';}
+     // Best-effort explicit disable; no subsequent sampling on error.
+     try{await invoke('set_local_resource_monitoring',{enabled:false,expectedRevision:null});}catch(_){}
+    }
+    if(epoch===resourceEpoch&&!document.hidden)void refresh(epoch);
+    return false;
    }
-   resourceConfig=resourceConfig.then(async()=>{
-     if(epoch!==resourceEpoch)return;
-     try{
-       await invoke('set_local_resource_monitoring',{enabled:enabled&&!document.hidden});
-     }catch(_error){
-       if(epoch===resourceEpoch)clearResourceSnapshot('Nie można zmienić stanu pomiarów.');
-       return;
-     }
-     if(epoch===resourceEpoch&&enabled&&!document.hidden)void refresh(epoch);
-   });
+   if(epoch===resourceEpoch){
+    monitoringConfirmed=enabled;
+    clearResourceSnapshot(enabled?'Oczekiwanie na próbkę lokalną…':document.hidden?'Pomiary wstrzymane w tle.':'Pomiary lokalne wyłączone.');
+    if(!document.hidden)void refresh(epoch);
+   }
+   return true;
+  });
+  return resourceConfig;
  }
- localResourceMonitoring.addEventListener('change',()=>apply(true));
- document.addEventListener('visibilitychange',()=>apply(false));
- apply(false);
+ async function confirmed(view){
+  const candidate=checkedPreferenceRecord(view);
+  const readback=checkedPreferenceRecord(await invoke('read_local_resource_preferences'));
+  if(JSON.stringify(candidate)!==JSON.stringify(readback))throw Error('revision changed');
+  return readback;
+ }
+ async function load(){
+  if(busy)return;
+  busy=true;controls();record=null;showRecord();status.textContent='Odczyt preferencji…';
+  try{
+   if(!await apply(true))throw Error('monitoring disable unconfirmed');
+   let view=await invoke('read_local_resource_preferences');
+   if(view?.state==='uninitialized'&&view.record===null){
+    let legacy=null;
+    try{legacy=localStorage.getItem(localResourceKey)==='1'?'1':null;}catch(_){}
+    view=await invoke('initialize_local_resource_preferences',{legacyMonitoring:legacy});
+   }
+   record=await confirmed(view);showRecord();
+   // Only delete the legacy key after native durable readback. Never write it.
+   try{localStorage.removeItem(localResourceKey);}catch(_){}
+   status.textContent='Odczytano zapisane preferencje lokalne.';
+  }catch(_){record=null;showRecord();status.textContent='Preferencje niedostępne lub zapis niepewny. Odczytaj ponownie; stan pomiarów poniżej.';}
+  finally{busy=false;controls();void apply();}
+ }
+ async function save(desired,reset){
+  if(busy||!record)return;
+  const expected=record.revision;
+  busy=true;controls();status.textContent='Zapisywanie preferencji…';
+  try{
+   if(!await apply(true))throw Error('monitoring disable unconfirmed');
+   const saved=await confirmed(await invoke('save_local_resource_preferences',{expectedRevision:expected,document:JSON.stringify(desired)}));
+   if(saved.revision===expected||JSON.stringify(saved.desired)!==JSON.stringify(desired))throw Error('save not verified');
+   record=saved;showRecord(reset);status.textContent='Zapis potwierdzony lokalnie. Limity zastosowane: niezweryfikowane.';
+  }catch(_){record=null;showRecord();status.textContent='Zapis niepotwierdzony lub konflikt rewizji. Odczytaj preferencje ponownie; stan pomiarów poniżej.';}
+  finally{busy=false;controls();void apply();}
+ }
+ saveButton.addEventListener('click',()=>{
+  if(!record||busy)return;
+  try{void save({local_monitoring:record.desired.local_monitoring,limits:editor.read()},true);}
+  catch(error){status.textContent=error.message;}
+ });
+ reloadButton.addEventListener('click',()=>void load());
+ localResourceMonitoring.addEventListener('change',()=>{
+  if(!record||busy){showRecord(false);return;}
+  void save({local_monitoring:localResourceMonitoring.checked,limits:record.desired.limits},false);
+ });
+ document.addEventListener('visibilitychange',()=>void apply());
+ await load();
 }
 
 void setupAndroidHardwarePanel();

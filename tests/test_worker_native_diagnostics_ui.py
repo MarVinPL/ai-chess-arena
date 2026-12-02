@@ -28,10 +28,10 @@ const b = html.indexOf('const phoneStartButton=', a);
 assert.ok(a >= 0 && b > a);
 const elements = new Map(), pending = [], calls = [];
 const get = id => {
- if (!elements.has(id)) elements.set(id,{textContent:'',disabled:false,addEventListener(){}});
+ if (!elements.has(id)) elements.set(id,{textContent:'',disabled:false,addEventListener(){},replaceChildren(...nodes){this.children=nodes;}});
  return elements.get(id);
 };
-const ctx = vm.createContext({document:{getElementById:get},window:{__TAURI__:{core:{invoke(name){
+const ctx = vm.createContext({document:{getElementById:get,createElement(){return {textContent:''};}},window:{__TAURI__:{core:{invoke(name){
  calls.push(name); return new Promise((resolve,reject)=>pending.push({resolve,reject}));
 }}}}});
 vm.runInContext(html.slice(a,b),ctx);
@@ -85,6 +85,8 @@ def test_bridge_phase_can_be_read_while_the_engine_mutex_is_held(tmp_path):
 #pragma once
 #include <atomic>
 #include <cstring>
+#include <cstdio>
+#include <cstdlib>
 #include <thread>
 struct llama_model {};
 struct llama_context {};
@@ -114,10 +116,37 @@ inline llama_model * llama_model_load_from_file(const char *path, llama_model_pa
     if (!params.progress_callback(0.5f, nullptr)) return nullptr;
     return std::strcmp(path, "/invalid") == 0 ? nullptr : &model;
 }
-inline void llama_model_free(llama_model *) {pause_when(4);}
+inline FILE * borrowed_stream = nullptr;
+inline llama_model * llama_model_load_from_file_ptr(FILE *file, llama_model_params params) {
+    pause_when(1);
+    if (!params.progress_callback(0.5f, nullptr)) return nullptr;
+    if (std::fgetc(file) != 'G') return nullptr;
+    borrowed_stream = file;
+    return &model;
+}
+inline void llama_model_free(llama_model *) {
+    pause_when(4);
+    if (borrowed_stream) {
+        // The stream must still be valid when the model is destroyed.
+        if (std::fseek(borrowed_stream, 0, SEEK_SET) != 0 ||
+            std::fgetc(borrowed_stream) != 'G') std::abort();
+        borrowed_stream = nullptr;
+    }
+}
 inline llama_context_params llama_context_default_params() {return {};}
-inline llama_context * llama_init_from_model(llama_model *, llama_context_params) {return &context;}
+inline std::atomic<bool> fail_context{false};
+inline llama_context * llama_init_from_model(llama_model *, llama_context_params) {
+    return fail_context.load() ? nullptr : &context;
+}
 inline void llama_free(llama_context *) {}
+// Deliberately different effective values: prove the bridge reads getters
+// rather than echoing the configured defaults.
+inline uint32_t llama_n_ctx(const llama_context *) { return 2112; }
+inline uint32_t llama_n_batch(const llama_context *) { return 512; }
+inline uint32_t llama_n_ubatch(const llama_context *) { return 256; }
+inline int32_t llama_n_threads(llama_context *) { return 3; }
+inline int32_t llama_n_threads_batch(llama_context *) { return 4; }
+
 inline const llama_vocab * llama_model_get_vocab(llama_model *) {return &vocab;}
 inline int llama_tokenize(const llama_vocab *, const char *, int, llama_token *out, int, bool, bool) {
     *out = 1;
@@ -136,11 +165,18 @@ inline int llama_token_to_piece(const llama_vocab *, llama_token, char *, int, i
     program.write_text(r'''
 #include <cassert>
 #include <cstdint>
+#include <cerrno>
+#include <fcntl.h>
+#include <unistd.h>
 #include "llama.h"
 extern "C" int arena_llama_begin_session() noexcept;
 extern "C" int arena_llama_model_open(const char *) noexcept;
+extern "C" int arena_llama_model_open_fd(int) noexcept;
 extern "C" void arena_llama_model_close() noexcept;
 extern "C" int arena_llama_runtime_phase() noexcept;
+extern "C" int arena_llama_runtime_observation_v1(uint64_t *, int) noexcept;
+extern "C" const char * arena_llama_build_identity_v1() noexcept;
+
 extern "C" int arena_llama_request_stop() noexcept;
 extern "C" int arena_llama_inference_quiesced() noexcept;
 extern "C" int arena_llama_generate_greedy(const char *, int, int, char *, int) noexcept;
@@ -154,6 +190,15 @@ template<class Operation> void expect_phase(int phase, Operation operation, bool
     std::thread thread(operation);
     while (!entered.load()) std::this_thread::yield();
     assert(arena_llama_runtime_phase() == phase);
+    uint64_t observation[9] = {};
+    assert(arena_llama_runtime_observation_v1(observation, 9) == 0);
+    assert(observation[0] == static_cast<uint64_t>(phase));
+    if (phase == 3) {
+        assert(observation[1] == 1 && observation[2] == 2112 && observation[3] == 512);
+        assert(observation[4] == 256 && observation[5] == 3 && observation[6] == 4);
+        assert(observation[7] > 0 && observation[8] % 2 == 0);
+    }
+
     if (stop) {
         assert(arena_llama_request_stop() == 0);
         assert(arena_llama_inference_quiesced() == 0);
@@ -162,6 +207,12 @@ template<class Operation> void expect_phase(int phase, Operation operation, bool
     thread.join();
 }
 int main() {
+    uint64_t observation[9] = {};
+    assert(arena_llama_runtime_observation_v1(observation, 6) < 0);
+    assert(arena_llama_runtime_observation_v1(nullptr, 9) < 0);
+    assert(arena_llama_runtime_observation_v1(observation, 9) == 0);
+    assert(observation[0] == 0 && observation[1] == 0);
+    assert(std::strcmp(arena_llama_build_identity_v1(), "") == 0); // prototype: unknown
     assert(arena_llama_runtime_phase() == 0);
     assert(arena_llama_begin_session() == 0);
     assert(arena_llama_request_stop() == 0);
@@ -187,12 +238,29 @@ int main() {
     char measured_output[8] = {};
     assert(arena_llama_generate_measured_v1("x", 1, 1, measured_output, 8, full, 9) == 0);
     assert(full[0] == 1 && full[1] == 0 && full[4] == 1 && full[3] == 0);
+    assert(arena_llama_runtime_observation_v1(observation, 9) == 0);
+    assert(observation[0] == 2 && observation[1] == 1);
+    const auto context_time = observation[7];
+    const auto context_revision = observation[8];
+    assert(context_time > 0);
+    assert(arena_llama_runtime_observation_v1(observation, 9) == 0);
+    assert(observation[7] == context_time && observation[8] == context_revision);
+    fail_context.store(true);
+    assert(arena_llama_generate_measured_v1("x", 1, 1, measured_output, 8, full, 9) < 0);
+    assert(arena_llama_runtime_observation_v1(observation, 9) == 0);
+    assert(observation[0] == 2 && observation[1] == 0);
+    for (int i = 2; i < 8; ++i) assert(observation[i] == 0);
+    for (auto v : full) assert(v == 0);
+    fail_context.store(false);
     benchmark_tokens.store(true);
     expect_phase(3, [&]{ assert(arena_llama_benchmark_v1(full, 9) < 0); }, true);
     for (auto value : full) assert(value == 0);
     assert(arena_llama_benchmark(metrics, 4) < 0);
     assert(metrics[0] == 0 && metrics[1] == 0);
     arena_llama_model_close();
+    assert(arena_llama_runtime_observation_v1(observation, 9) == 0);
+    for (int i = 0; i < 8; ++i) assert(observation[i] == 0);
+    assert(observation[8] % 2 == 0);
     assert(arena_llama_begin_session() == 0);
     assert(arena_llama_model_open("/synthetic") == 0);
     benchmark_tokens.store(false);
@@ -214,6 +282,49 @@ int main() {
     assert(arena_llama_begin_session() == 0);
     assert(arena_llama_model_open("/synthetic") == 0);
     arena_llama_model_close();
+
+    // The descriptor route must share the same sticky STOP and owner gates.
+    char path[] = "/tmp/arena-bridge-fd-XXXXXX";
+    int writable = mkstemp(path);
+    assert(writable >= 0);
+    assert(write(writable, "GGUF", 4) == 4);
+    int readonly = open(path, O_RDONLY | O_CLOEXEC);
+    assert(readonly >= 0);
+    assert(unlink(path) == 0); // isolated executor cannot reopen the path
+    int pipefd[2];
+    assert(pipe(pipefd) == 0);
+    assert(arena_llama_begin_session() == 0);
+    assert(arena_llama_model_open_fd(-1) < 0);
+    assert(arena_llama_model_open_fd(writable) < 0);
+    assert(arena_llama_model_open_fd(pipefd[0]) < 0);
+    close(pipefd[0]);
+    close(pipefd[1]);
+    close(writable);
+    assert(lseek(readonly, 4, SEEK_SET) == 4);
+    expect_phase(1, [&]{ assert(arena_llama_model_open_fd(readonly) < 0); }, true);
+    assert(arena_llama_inference_quiesced() == 1);
+    assert(arena_llama_model_open_fd(readonly) < 0);
+    assert(arena_llama_begin_session() == 0);
+    assert(arena_llama_model_open_fd(readonly) == 0);
+    const auto offset = lseek(readonly, 0, SEEK_CUR);
+    assert(arena_llama_model_open_fd(readonly) < 0);
+    assert(lseek(readonly, 0, SEEK_CUR) == offset);
+    assert(arena_llama_model_open("/synthetic") < 0);
+    assert(arena_llama_begin_session() < 0);
+    int held = fileno(borrowed_stream);
+    assert(held != readonly);
+    assert((fcntl(held, F_GETFD) & FD_CLOEXEC) != 0);
+    close(readonly);
+    assert(fcntl(held, F_GETFD) >= 0);
+    char output[128] = {};
+    assert(arena_llama_generate_measured_v1("x", 1, 1, output, sizeof(output), full, 9) == 0);
+    assert(arena_llama_request_stop() == 0);
+    assert(arena_llama_generate_measured_v1("x", 1, 1, output, sizeof(output), full, 9) < 0);
+    arena_llama_model_close();
+    assert(arena_llama_inference_quiesced() == 1);
+    assert(fcntl(held, F_GETFD) == -1 && errno == EBADF);
+    assert(arena_llama_begin_session() == 0);
+    assert(arena_llama_model_open_fd(held) < 0);
 }
 ''')
     binary = tmp_path / "bridge_test"
@@ -250,7 +361,11 @@ def test_native_owner_observation_uses_existing_opt_in_foreground_and_cadence():
     assert "opted_in: false" in collector
     assert "if !state.opted_in || !foreground" in collector
     assert "in_foreground(env) != Some(true)" in collector
-    assert "sample_is_fresh(active," in collector
+    assert "sample_is_fresh(active.unwrap_or(false)," in collector
+    assert "active: Option<bool>" in collector
+    assert "sample_with_activity(foreground, Some(active))" in collector
+    assert "observed_runtime_phase().ok().map" in collector
+    assert "active," in collector
     assert "15_000" in collector and "60_000" in collector
 
 
