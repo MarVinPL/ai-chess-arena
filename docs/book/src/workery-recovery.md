@@ -27,3 +27,7 @@ Trwała oferta przypina dokładny przydział i dzierżawę, a niezależny obserw
 Rejestr diagnostyczny wiąże pomiary z właścicielem sesji i zachowuje ostatni wynik po join. Wynik błędu/anulowania nie zawiera wymyślonych pomiarów. To nie jest nowy dowód STOP, quiescence ani potwierdzenie zastosowania ruchu: dotychczasowe bramki i trwały outbox STOP są niezależne i niezmienione.
 
 Wynik lokalny odróżnia sukces pomiaru, znaną odmowę, znane anulowanie/przekroczenie czasu i błąd; dla wymuszonego join bez rozpoznanej przyczyny pozostaje interrupted_cause_unknown. Nie klasyfikuje przyczyny przez analizę tekstu błędu ani nie opisuje potwierdzenia ruchu/STOP przez serwer.
+
+## Zmiana preferencji a odzyskiwanie (#295)
+
+Odmowa bramki zasobów lub zmiana rewizji preferencji nie oznacza potwierdzenia STOP, idle, ACK checkpointu ani zwolnienia hold. Zachowano dotychczasowe ścieżki join, cleanup, fencing i recovery, w tym odrębne odzyskiwanie istniejącego nadzorcy. Nowa transmisja modelu do nadzorcy nie omija bramki.

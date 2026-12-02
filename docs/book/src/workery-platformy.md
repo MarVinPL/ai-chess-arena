@@ -52,3 +52,7 @@ Oprócz generowanej powyżej bramki NATIVE_DISPATCH_ENABLED kod Android zawiera 
 ## Diagnostyka natywnego Androida (#394)
 
 Etap 1 dodaje pasywny odczyt fazy, build identity i efektywnego kontekstu istniejącego mostu. Nie zmienia macierzy platform, flag dispatchu, ręcznego benchmarku ani przekazania do nadzorcy. Kontrolna kompilacja nie jest testem fizycznym ani wydaniem APK.
+
+## Zakres bramki zasobów Android (#295)
+
+Bramka etapu A dotyczy istniejącego natywnego wykonawcy i przygotowania modeli Android. Nie zmienia polityki Windows, Linux, macOS ani legacy Termux; nie deklaruje zastosowania limitów w tych środowiskach. Wszystkie flagi natywnego wykonania i benchmarku pozostają wyłączone.
