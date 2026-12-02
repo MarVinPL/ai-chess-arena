@@ -11,6 +11,18 @@ def relevant(paths):
             return True
     return False
 
+def preview_relevant(paths):
+    # Capture on demand or UI/producer changes only, not every unrelated PR.
+    exact = {"index.html", "remote_workers.html", ".github/workflows/browser-e2e.yml",
+             "tests/e2e/visual-preview.cjs", "tests/e2e/visual-preview.test.cjs",
+             "tests/e2e/panel-reflow.cjs", "tests/e2e/sandbox-check.cjs",
+             "tests/e2e/ci-impact.py", "tests/e2e/test_ci_impact.py",
+             "tools/www_visual_preview.py", "tools/visual_preview.py",
+             "tools/android_release_fingerprint.py", "tools/android_release_registry.py",
+             "tests/test_www_visual_preview.py", "tests/test_visual_preview.py"}
+    return any(p in exact or p.startswith(("web/", "deploy/playwright-tools/")) for p in paths)
+
+
 def changed(base, head):
     merge_base = subprocess.check_output(["git", "merge-base", base, head]).strip().decode("ascii")
     raw = subprocess.check_output(["git", "diff", "--no-renames", "--name-only", "-z", merge_base, head, "--"])
@@ -21,4 +33,5 @@ if __name__ == "__main__":
     run = relevant(paths)
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
         print(f"run={'true' if run else 'false'}", file=output)
+        print(f"preview={'true' if preview_relevant(paths) else 'false'}", file=output)
     print(f"Browser impact: {'test' if run else 'documentation only / no changes'} ({len(paths)} paths)")
