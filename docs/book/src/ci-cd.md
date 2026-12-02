@@ -16,8 +16,17 @@ Workflow `docs-check.yml` używa standardowego runnera GitHub-hosted Linux, bez 
 | worker-rust-tests.yml | Testy Rust na GitHub-hosted, z przygotowaniem zależności hosta |
 | worker-multiplatform.yml | Selektywne buildy po zmianach źródeł aplikacji Worker |
 | docs-check.yml | Regresje dokumentacji, kontrola wpływu, statyczny build i odrębna publikacja Pages |
+| auto-label.yml (#564) | Addytywne etykietowanie nowych Issue i PR do main; bez kompilacji i publikacji |
 
 Samo zakończenie joba kompilacji nie dowodzi podpisania, udostępnienia APK ani fizycznego uruchomienia. Stan konkretnych platform i kanałów odczytuje się z ich zatwierdzonych przebiegów i rejestru wydania. Nie uruchamiamy workflow wydaniowego w ramach dokumentacji.
+
+## Automatyczne etykietowanie GitHub (#564)
+
+Projektowany workflow auto-label.yml uruchamia się wyłącznie dla zdarzeń otwarcia Issue i PR kierowanego do main. Dobiera etykiety tematyczne na podstawie tytułu, a dla PR także ścieżek plików odczytanych z API GitHub. EPIC jest rozpoznawany tylko po jawnym prefiksie tytułu Issue. Skrypt dodaje wyłącznie brakujące etykiety z listy dozwolonej; nie zastępuje istniejących oznaczeń. Priorytety, decyzje dokumentacyjne, odłożenie zadań, testy fizyczne oraz decyzje o bezpieczeństwie pozostają ręczne. Nierozpoznane tematy wymagają ręcznej klasyfikacji; błędy API i potencjalnie obcięta lista plików zatrzymują przebieg.
+
+Workflow korzysta ze standardowego runnera GitHub-hosted Ubuntu 24.04, przypiętego pełnego SHA akcji checkout, biblioteki standardowej Python i dostępnego na runnerze CLI gh. Nie wymaga nowych sekretów ani rozszerzenia polityki Actions. Token ma uprawnienia contents: read, issues: write oraz pull-requests: write. Dla pull_request_target checkout wskazuje zaufany commit bazowy, nie HEAD PR/forka; tytuły i ścieżki są wyłącznie danymi, bez interpolacji do poleceń powłoki. Nie wykonuje się kodu z PR w kontekście zapisu. Brak cyklicznych uruchomień, automatycznego etykietowania przy edycjach i zmianach HEAD oraz zmian kolejności kolejki. Ręczne korekty są zachowywane przy późniejszych edycjach; ponowienie pierwotnego przebiegu może ponownie dodać usuniętą etykietę tematyczną.
+
+Testy jednostkowe: python3 -m unittest discover -s tests -p test_github_labeler.py -v. Przed scaleniem definicja nowych zdarzeń nie jest aktywna na main. Rzeczywisty odbiór zdarzeń Issue i PR wymaga odrębnej weryfikacji po scaleniu. Etykietowanie nie zatwierdza ani nie scala PR, nie zamyka Issue, nie uruchamia buildów Workerów i nie publikuje APK. Obowiązuje dotychczasowy proces Issue → branch → PR.
 
 ## Deterministyczne fragmenty
 
@@ -46,3 +55,9 @@ Istniejąca selektywna kompilacja Android uruchamia kontrolę Java, DEX, manifes
 ## Android CI compile-only (#441 A)
 
 Automatyczne joby android / apk (PR do main) i android_main / apk (push main) wykonują pełną kompilację ARM64 debug, kontrolę niezależnego STOP supervisora, przypięty llama.cpp/JNI, zasoby launchera, backup, rzeczywisty versionName, podpis i SHA-256. APK pozostaje w efemerycznym workspace; wynik kontroli, wersja i digest pozostają w logu, bez upload-artifact, kopii dist ani manifestu do REUSE. Cache Rust jest restore-only (save-if false); automatyczny npm post-save wyłączono w tym reusable workflow. Zachowane są weryfikowane źródła akcji zapisywane przed buildem oraz restore wrappera i modules-2; oddzielne warmup zapisują tylko zależności/źródła akcji, nie workspace APK. Dwa konkretne pliki polityki Android CI uruchamiają również rzeczywisty build i testy Rust PR, bez szerokiego triggera YAML lub wznowienia desktopu. Compile-only nie uprawnia do prune Android (#206/#437); wcześniejsze artefakty zachowują własną retencję. Pełne dowody provenance/fingerprint i BUILD/REUSE pozostają późniejszym zakresem #439/#440/#442. Trusted Release #461 pozostaje osobnym autoryzowanym procesem z niezmienioną bramką sukcesu właściwego joba.
+
+## Kontrakt Visual Preview (#565 / #566)
+
+Walidator v1 przyjmuje niezależnie zweryfikowaną tożsamość źródła i kontekstu przechwytywania. Obsługuje WWW i Android ARM64, sprawdza manifest, SHA-256 pakietu i PNG, strukturę PNG, ścieżki oraz retencję do siedmiu dni. APK compile-only może być użyty wyłącznie w tym samym jobie, bez publikacji; alternatywą jest istniejące zweryfikowane wydanie z rejestru. Brak dowodu lub pakietu oznacza niedostępność podglądu, nie zlecenie ponownej kompilacji. Galeria może walidować przechwycone dowody na podstawie niezależnie przypiętego digestu manifestu, bez pobierania APK.
+
+Ten kontrakt nie uruchamia emulatora, panelu WWW, kompilacji ani uploadu, nie zastępuje walidatora BUILD/REUSE (#223/#439–442) i sam nie potwierdza autentyczności pochodzenia lub redakcji obrazów. Integracja rzeczywistych zrzutów i ustawienia retencji artefaktów pozostają w #567–569; Windows, Linux, macOS i iOS pozostają poza aktywnym zakresem. Szczegóły kontraktu i testów syntetycznych: pliki repozytorium tools/visual_preview.py, tests/test_visual_preview.py i docs/visual-preview-contract.md. Bez zmian polityki wydań i fizycznego odbioru.
