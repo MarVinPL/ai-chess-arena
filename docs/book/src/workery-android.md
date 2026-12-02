@@ -43,3 +43,7 @@ Etap A udostępnia natywne IPC `read_local_resource_preferences`, `initialize_lo
 ## Integracja preferencji z panelem (#398, etap B)
 
 Panel Android zastępuje poglądowe suwaki osiem razy wersjonowanymi stanami limitów, z etykietami i jednostkami. Wartości żądane w edytorze, zapisane w natywnym rekordzie oraz niezweryfikowane zastosowanie przez runtime są rozdzielone. Walidacja UI nie zastępuje zamkniętego schematu Rust; błędna wartość wskazuje pole i przenosi fokus. Zapis działa offline. Konflikt CAS lub brak potwierdzenia nie nadpisuje nowszej rewizji ani nie odtwarza poprzednich deklaracji; wymagany jest ponowny odczyt. Wczytanie natywnych preferencji obejmuje potwierdzony odczyt zwrotny przed usunięciem jedynego migrowanego klucza localStorage; awaria pozostawia stary klucz, ale nie uruchamia pomiarów. Brak pliku oznacza inicjalizację z unknown limitami. Nie migrujemy suwaków ani zgody raportowania. Background nadal nieobsługiwany.
+
+## Automatyczna kompilacja bez dystrybucji (#441 A)
+
+PR i main wykonują pełne kontrolne buildy Android ARM64, z podpisem debug, kontrolą historycznego certyfikatu, wersji i sumy SHA-256, bez publikacji APK. Wynik compile-only nie stanowi wydania, autoryzacji instalacji ani dowodu fizycznego działania Workera. Autoryzowany Trusted Release nadal odrębny; nie zmienia się wersjonowanie, rejestr ani chronione klucze.

@@ -13,14 +13,16 @@ def test_version_is_read_from_compiled_android_apk():
     assert r'[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]' in WORKFLOW
 
 
-def test_filename_is_versioned_and_marked_pre_not_test():
-    assert 'name="ai-chess-arena-worker-v${version}-pre${GITHUB_RUN_NUMBER}-arm64.apk"' in WORKFLOW
-    assert 'cp "$apk" "dist/$name"' in WORKFLOW
-    assert 'sha256sum "$name" > SHA256SUMS' in WORKFLOW
-    assert "sha256sum --check SHA256SUMS" in WORKFLOW
-    assert 'dist/ai-chess-arena-worker-arm64-debug.apk' not in WORKFLOW
+def test_compile_only_keeps_actual_version_and_digest_not_release_filename():
+    assert 'sha256sum -- "$apk" > "$checksum"' in WORKFLOW
+    assert 'sha256sum --check "$checksum"' in WORKFLOW
+    assert "verified versionName=%s" in WORKFLOW
+    assert 'cat "$checksum"' in WORKFLOW
+    assert 'cp "$apk"' not in WORKFLOW
+    assert "mkdir -p dist" not in WORKFLOW
 
 
-def test_ci_artifact_is_separate_from_historical_signed_artifact():
+def test_ci_has_no_apk_artifact_or_historical_signing_key():
     assert "WORKER_ANDROID_DEBUG_KEYSTORE_B64" not in WORKFLOW
-    assert "name: ai-chess-arena-worker-arm64-ci-debug" in WORKFLOW
+    assert "actions/upload-artifact" not in WORKFLOW
+    assert "ai-chess-arena-worker-arm64-ci-debug" not in WORKFLOW
