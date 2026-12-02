@@ -50,6 +50,36 @@ pub(crate) struct DesiredPreferences {
     local_monitoring: bool,
     limits: Limits,
 }
+// Serde structs also accept positional sequences. Require the exact object
+// shapes before typed decoding; decode the ORIGINAL JSON afterwards so that
+// duplicate keys are rejected rather than collapsed by this shape check.
+fn exact_keys(value: &serde_json::Value, keys: &[&str]) -> bool {
+    value
+        .as_object()
+        .is_some_and(|obj| obj.len() == keys.len() && keys.iter().all(|key| obj.contains_key(*key)))
+}
+const LIMIT_KEYS: &[&str] = &[
+    "ram_reserve_bytes",
+    "disk_reserve_bytes",
+    "max_execution_ram_bytes",
+    "max_context_size",
+    "max_threads",
+    "min_battery_percent",
+    "max_thermal_status",
+    "require_charging",
+];
+fn desired_shape(value: &serde_json::Value) -> bool {
+    exact_keys(value, &["local_monitoring", "limits"])
+        && exact_keys(&value["limits"], LIMIT_KEYS)
+        && LIMIT_KEYS.iter().all(|key| {
+            let item = &value["limits"][*key];
+            match item.get("state").and_then(serde_json::Value::as_str) {
+                Some("configured") => exact_keys(item, &["state", "value"]),
+                Some("not_configured" | "unknown") => exact_keys(item, &["state"]),
+                _ => false,
+            }
+        })
+}
 impl DesiredPreferences {
     fn validate(&self) -> Result<(), String> {
         use Preference::Configured;
@@ -80,7 +110,11 @@ impl DesiredPreferences {
         if document.len() > MAX_DOCUMENT {
             return Err(INVALID.into());
         }
-        // Parse the original string, not a Value that can collapse duplicate keys.
+        let shape: serde_json::Value = serde_json::from_str(document).map_err(|_| INVALID)?;
+        if !desired_shape(&shape) {
+            return Err(INVALID.into());
+        }
+        // Decode the original string, not a Value that can collapse duplicate keys.
         let value: Self = serde_json::from_str(document).map_err(|_| INVALID)?;
         value.validate()?;
         Ok(value)
@@ -206,6 +240,20 @@ fn read_record(path: &Path) -> Result<Option<LocalResourcePreferences>, String> 
     if bytes.len() > MAX_DOCUMENT {
         return Err(UNAVAILABLE.into());
     }
+    let shape: serde_json::Value = serde_json::from_slice(&bytes).map_err(unavailable)?;
+    if !exact_keys(
+        &shape,
+        &[
+            "schema_version",
+            "preferences_revision",
+            "legacy_monitoring_migration_complete",
+            "background_enabled",
+            "desired",
+        ],
+    ) || !desired_shape(&shape["desired"])
+    {
+        return Err(UNAVAILABLE.into());
+    }
     let record: LocalResourcePreferences = serde_json::from_slice(&bytes).map_err(unavailable)?;
     record.validate().map_err(unavailable)?;
     Ok(Some(record))
@@ -295,6 +343,14 @@ impl Store {
         path: &Path,
         legacy_monitoring: Option<&str>,
     ) -> Result<PreferencesView, String> {
+        self.initialize_with(path, legacy_monitoring, |_| Ok(()))
+    }
+    fn initialize_with(
+        &self,
+        path: &Path,
+        legacy_monitoring: Option<&str>,
+        before: impl FnMut(Point) -> Result<(), String>,
+    ) -> Result<PreferencesView, String> {
         let mut guard = self.uncertain.lock().map_err(unavailable)?;
         if *guard {
             return Err(UNAVAILABLE.into());
@@ -308,7 +364,7 @@ impl Store {
             limits: Limits::default(),
         };
         let record = LocalResourcePreferences::new(desired)?;
-        if let Err(error) = commit(path, &record, |_| Ok(())) {
+        if let Err(error) = commit(path, &record, before) {
             *guard = true;
             return Err(error);
         }
@@ -588,6 +644,10 @@ mod tests {
             ),
             format!("{} ", " ".repeat(MAX_DOCUMENT)),
             format!("{valid}null"),
+            valid.replace("\"max_threads\":{\"state\":\"configured\",\"value\":2}", "\"max_threads\":{\"state\":\"unknown\",\"value\":null}"),
+            valid.replace("\"max_threads\":{\"state\":\"configured\",\"value\":2}", "\"max_threads\":{\"state\":\"configured\"}"),
+            valid.replace("\"max_threads\":{\"state\":\"configured\",\"value\":2}", "\"max_threads\":{\"state\":\"not_configured\",\"state\":\"configured\",\"value\":2}"),
+            format!("[true,{}]",serde_json::to_string(&example().limits).unwrap()),
         ];
         for invalid in malformed {
             assert_ne!(invalid, valid);
@@ -733,5 +793,60 @@ mod tests {
                 )
                 .is_err());
         }
+    }
+    #[test]
+    fn failed_first_migration_never_returns_saved_or_reapplies_ambiguous_intent() {
+        for point in [
+            Point::IntentCreate,
+            Point::StageWrite,
+            Point::Rename,
+            Point::Readback,
+            Point::FinalSync,
+        ] {
+            let dir = Dir::new();
+            let path = dir.path();
+            let store = Store::new();
+            assert!(store
+                .initialize_with(&path, Some("1"), |p| if p == point {
+                    Err("injected migration failure".into())
+                } else {
+                    Ok(())
+                })
+                .is_err());
+            assert!(store.read(&path).is_err());
+            let reopened = Store::new();
+            match point {
+                Point::IntentCreate => assert!(reopened.read(&path).unwrap().record.is_none()),
+                Point::FinalSync => {
+                    let record = reopened.initialize(&path, None).unwrap().record.unwrap();
+                    assert!(record.desired.local_monitoring);
+                    assert_eq!(record.desired.limits, Limits::default());
+                }
+                _ => {
+                    assert!(reopened.read(&path).is_err());
+                    assert!(reopened.initialize(&path, None).is_err());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn simultaneous_initialization_commits_one_migration() {
+        let dir = Dir::new();
+        let path = dir.path();
+        let store = Store::new();
+        let barrier = Barrier::new(3);
+        let results = std::thread::scope(|s| {
+            let run = |legacy| {
+                barrier.wait();
+                store.initialize(&path, legacy).unwrap().record.unwrap()
+            };
+            let a = s.spawn(move || run(Some("1")));
+            let b = s.spawn(move || run(None));
+            barrier.wait();
+            (a.join().unwrap(), b.join().unwrap())
+        });
+        assert_eq!(results.0, results.1);
+        assert_eq!(Store::new().read(&path).unwrap().record, Some(results.0));
     }
 }
