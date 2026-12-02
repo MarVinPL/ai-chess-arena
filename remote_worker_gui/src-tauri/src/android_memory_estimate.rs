@@ -816,6 +816,14 @@ pub(crate) mod tests {
         f.push(("tokenizer.too_many".into(), 9, arr));
         assert_eq!(
             parse(&fixture(&f, &tensors(), 864)),
+            Err(Unknown::ArithmeticOverflow)
+        );
+        let mut arr = 8u32.to_le_bytes().to_vec();
+        arr.extend(MAX_ARRAY_ELEMENTS.to_le_bytes());
+        let mut f = fields();
+        f.push(("tokenizer.too_many".into(), 9, arr));
+        assert_eq!(
+            parse(&fixture(&f, &tensors(), 864)),
             Err(Unknown::ParserBudgetExceeded)
         );
         let mut nested = 9u32.to_le_bytes().to_vec();
