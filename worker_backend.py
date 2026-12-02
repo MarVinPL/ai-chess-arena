@@ -14,6 +14,7 @@ import remote_worker_job_delivery
 import remote_worker_job_registry
 import remote_worker_tokens
 import remote_worker_version_reports
+import worker_telemetry_http
 from remote_worker_http_validation import WorkerRequestError
 from remote_worker_stop_observer_api import ROUTE as STOP_OBSERVER_ROUTE, handle_stop_observer
 
@@ -30,6 +31,25 @@ def dispatch_worker_post(self, path, DB, live_lock, live_status):
             handle_stop_observer(self, DB, payload, admit_identity=self._admit_worker_identity)
         except WorkerRequestError as exc:
             self._reject_worker_request(exc)
+        return True
+    if path in ('/api/remote-workers/telemetry-consent', '/api/remote-workers/telemetry-report'):
+        try:
+            payload = self._read_worker_request(path)
+            response = worker_telemetry_http.handle(path, payload, DB,
+                admit_identity=lambda worker_id: self._admit_worker_identity(path, worker_id))
+            self.send_json(response)
+        except WorkerRequestError as exc:
+            self._reject_worker_request(exc)
+        except worker_telemetry_http.TelemetryConsentDenied:
+            self.send_json({'error': 'Brak aktualnej zgody na telemetrię'}, 403)
+        except PermissionError:
+            self.send_json({'error': 'Brak autoryzacji Workera'}, 401)
+        except worker_telemetry_http.TelemetryConflict:
+            self.send_json({'error': 'Konflikt telemetrii'}, 409)
+        except (ValueError, TypeError, UnicodeError):
+            self.send_json({'error': 'Nieprawidłowa telemetria'}, 400)
+        except sqlite3.Error:
+            self.send_json({'error': 'Telemetria chwilowo niedostępna'}, 503)
         return True
     if path == '/api/remote-workers/authenticate':
         # Token-only authentication; issuance is admin-only and offline.

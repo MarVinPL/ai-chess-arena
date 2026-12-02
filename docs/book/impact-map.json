@@ -342,6 +342,28 @@
         "bezpieczenstwo.md",
         "workery-wspolne.md"
       ]
+    },
+    {
+      "paths": [
+        "worker_telemetry_http.py"
+      ],
+      "chapters": [
+        "api.md",
+        "bezpieczenstwo.md",
+        "workery.md",
+        "workery-telemetria.md"
+      ]
+    },
+    {
+      "paths": [
+        "remote_worker_gui/src-tauri/src/android_telemetry.rs",
+        "remote_worker_gui/src-tauri/src/android_telemetry/**"
+      ],
+      "chapters": [
+        "workery-android.md",
+        "workery-telemetria.md",
+        "bezpieczenstwo.md"
+      ]
     }
   ]
 }

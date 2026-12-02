@@ -21,3 +21,7 @@ Nie kopiować sekretów, wartości środowiskowych, danych urządzeń ani surowy
 ## Rozdzielenie autoryzacji (#314)
 
 Rozpoznane operacje maszynowe i niezależnie podpisany obserwator STOP są obsługiwane przed kontrolą sesji panelu. Token Workera nie uprawnia do WWW; sesja WWW i Origin nie zastępują poświadczeń maszyny. Login/logout zachowują własne bramki, pozostałe mutacje WWW wymagają sesji i sprawdzenia Origin. Publiczny feed wydań jest wyłącznie informacyjny i nie jest zgodą na instalację. Zachowano wspólny ścisły parser i rate policy, reautoryzację, fencing i checkpointy; loopback nie jest częścią publicznej tablicy tras. Refaktoryzacja nie włącza dispatchu, nie zmienia kluczy ani konfiguracji produkcyjnej.
+
+## Zgoda i odwołanie telemetrii (#396)
+
+Po admission peer i ścisłym parserze następuje uwierzytelnienie maszyny, limit tożsamości i ponowna autoryzacja w transakcji. Sesja WWW nie zastępuje tokenu. Zgoda ma losową epokę, CAS blokuje nieaktualne zmiany, a replay identycznego raportu nie odświeża czasu przyjęcia. Rotacja tokenu i odwołanie zamykają aktywną epokę bez automatycznego kasowania historii. Klient Android nie zapisuje tokenu w dzienniku telemetrii ani nie zwraca go przez IPC; wiąże zgody z origin, Worker ID i generacją poświadczenia. Niepewny zapis, restart lub konflikt oznaczają brak automatycznego wznowienia. Wyłączenie lokalne nie gwarantuje natychmiastowego odwołania na serwerze bez łączności.

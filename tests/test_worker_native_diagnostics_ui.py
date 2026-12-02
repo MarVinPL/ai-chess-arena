@@ -315,7 +315,11 @@ def test_native_owner_observation_uses_existing_opt_in_foreground_and_cadence():
     assert "opted_in: false" in collector
     assert "if !state.opted_in || !foreground" in collector
     assert "in_foreground(env) != Some(true)" in collector
-    assert "sample_is_fresh(active," in collector
+    assert "sample_is_fresh(active.unwrap_or(false)," in collector
+    assert "active: Option<bool>" in collector
+    assert "sample_with_activity(foreground, Some(active))" in collector
+    assert "observed_runtime_phase().ok().map" in collector
+    assert "active," in collector
     assert "15_000" in collector and "60_000" in collector
 
 

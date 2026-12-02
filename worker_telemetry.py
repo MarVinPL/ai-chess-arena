@@ -122,6 +122,32 @@ def _profile_values(payload):
     } for section, fields in payload.items()}
 
 
+
+class TelemetryConflict(ValueError):
+    """Stale consent generation or incompatible report identity."""
+
+
+class TelemetryConsentDenied(PermissionError):
+    """Authenticated Worker has no current consent for this report."""
+
+
+def invalidate_consent_in_transaction(db, worker_id):
+    """Fence telemetry on token replacement/revocation in the caller's write transaction.
+
+    Token-only databases need no telemetry schema. Never create or purge it here.
+    """
+    if not db.in_transaction:
+        raise ValueError('Telemetry invalidation requires a transaction')
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='worker_telemetry_preferences'").fetchone():
+        return
+    row = db.execute('SELECT enabled FROM worker_telemetry_preferences WHERE worker_id=?', (worker_id,)).fetchone()
+    if row and row[0]:
+        db.execute('UPDATE worker_telemetry_preferences SET epoch=?, enabled=0 WHERE worker_id=?',
+                   (secrets.token_hex(16), worker_id))
+        for table in ('worker_telemetry_cursors', 'worker_telemetry_receipts'):
+            db.execute(f'DELETE FROM {table} WHERE worker_id=?', (worker_id,))
+
+
 @dataclass(frozen=True)
 class TelemetryReport:
     schema_version: int
@@ -243,8 +269,8 @@ class WorkerTelemetryStore:
             ).fetchone()
             previous_epoch = previous['epoch'] if previous else None
             unchanged = previous is not None and bool(previous['enabled']) == enabled
-            if enabled and not unchanged and expected_epoch != previous_epoch:
-                raise ValueError('Telemetry consent has changed')
+            if expected_epoch != previous_epoch:
+                raise TelemetryConflict('Telemetry consent has changed')
             epoch = previous_epoch if unchanged else secrets.token_hex(16)
             db.execute("""INSERT INTO worker_telemetry_preferences VALUES(?,?,?)
                 ON CONFLICT(worker_id) DO UPDATE SET epoch=excluded.epoch, enabled=excluded.enabled
@@ -283,7 +309,7 @@ class WorkerTelemetryStore:
             preference = db.execute("""SELECT 1 FROM worker_telemetry_preferences
                 WHERE worker_id=? AND epoch=? AND enabled=1""", key[:2]).fetchone()
             if not preference:
-                raise PermissionError('Telemetry consent unavailable')
+                raise TelemetryConsentDenied('Telemetry consent unavailable')
             receipts = db.execute("""SELECT sequence,sample_id,digest,received_at_ms FROM worker_telemetry_receipts
                 WHERE worker_id=? AND epoch=? AND kind=? AND (sequence=? OR sample_id=?)
             """, (*key, report.sequence, report.sample_id)).fetchall()
@@ -291,11 +317,11 @@ class WorkerTelemetryStore:
                 if (len(receipts) == 1 and receipts[0]['digest'] == digest
                         and receipts[0]['received_at_ms'] >= now - self.raw_ms):
                     return {'sample_id': report.sample_id, 'received_at_ms': receipts[0]['received_at_ms']}
-                raise ValueError('Conflicting telemetry identity')
+                raise TelemetryConflict('Conflicting telemetry identity')
             high = db.execute("""SELECT high_water FROM worker_telemetry_cursors
                 WHERE worker_id=? AND epoch=? AND kind=?""", key).fetchone()
             if high and report.sequence <= high['high_water']:
-                raise ValueError('Telemetry replay outside receipt window')
+                raise TelemetryConflict('Telemetry replay outside receipt window')
             if not now - self.raw_ms <= report.observed_at_ms <= now + 300_000:
                 raise ValueError('Observation outside accepted time window')
 

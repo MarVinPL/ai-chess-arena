@@ -59,6 +59,8 @@ mod android_llama_runtime;
 mod android_local_llama;
 mod android_hardware_profile;
 mod android_resource_snapshot;
+#[cfg(any(target_os = "android", test))]
+mod android_telemetry;
 #[cfg(target_os = "android")]
 mod android_worker_token_store;
 mod credential_vault;
@@ -83,8 +85,41 @@ fn set_local_resource_monitoring(enabled: bool) -> Result<(), String> {
 #[tauri::command]
 async fn inspect_android_resource_snapshot(foreground: bool) -> Result<Option<android_resource_snapshot::ResourceSnapshot>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        android_resource_snapshot::sample(foreground, android_local_llama::generation_active())
+        android_resource_snapshot::sample_with_activity(foreground, android_resource_snapshot::activity_now())
     }).await.map_err(|_| "Nie można odczytać pomiaru Androida.".to_owned())?
+}
+
+#[tauri::command]
+async fn set_telemetry_sharing(server: String, worker_id: String, enabled: bool) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "android")]
+    return serde_json::to_value(android_telemetry::set_sharing(server, worker_id, enabled).await?)
+        .map_err(|_| "Stan telemetrii niedostępny".into());
+    #[cfg(not(target_os = "android"))]
+    { let _ = (server, worker_id, enabled); Err("Telemetria dostępna tylko na Androidzie".into()) }
+}
+
+#[tauri::command]
+async fn sync_worker_telemetry(server: String, worker_id: String, foreground: bool) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "android")]
+    return serde_json::to_value(android_telemetry::sync(server, worker_id, foreground).await?)
+        .map_err(|_| "Stan telemetrii niedostępny".into());
+    #[cfg(not(target_os = "android"))]
+    { let _ = (server, worker_id, foreground); Err("Telemetria dostępna tylko na Androidzie".into()) }
+}
+
+#[tauri::command]
+async fn reconcile_telemetry_consent(server: String, worker_id: String) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "android")]
+    return serde_json::to_value(android_telemetry::reconcile(server, worker_id).await?)
+        .map_err(|_| "Stan telemetrii niedostępny".into());
+    #[cfg(not(target_os = "android"))]
+    { let _ = (server, worker_id); Err("Telemetria dostępna tylko na Androidzie".into()) }
+}
+
+#[tauri::command]
+fn pause_worker_telemetry() {
+    #[cfg(target_os = "android")]
+    android_telemetry::pause();
 }
 
 // A native request takes a shared permit before loading a bound token.
@@ -1603,7 +1638,7 @@ mod version_tests {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![worker_version, worker_status, inspect_phone_model_storage, inspect_embedded_llama_engine, prepare_reserved_phone_gguf, benchmark_reserved_phone_gguf, inspect_phone_quic_protocol, inspect_phone_local_model, inspect_android_hardware_profile, set_local_resource_monitoring, inspect_android_resource_snapshot, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, report_worker_version, preview_worker_job, check_worker_release, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, execute_phone_inference_once, phone_inference_supported, reconcile_idle_phone_after_update])
+        .invoke_handler(tauri::generate_handler![worker_version, worker_status, inspect_phone_model_storage, inspect_embedded_llama_engine, prepare_reserved_phone_gguf, benchmark_reserved_phone_gguf, inspect_phone_quic_protocol, inspect_phone_local_model, inspect_android_hardware_profile, set_local_resource_monitoring, inspect_android_resource_snapshot, set_telemetry_sharing, sync_worker_telemetry, reconcile_telemetry_consent, pause_worker_telemetry, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, report_worker_version, preview_worker_job, check_worker_release, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, execute_phone_inference_once, phone_inference_supported, reconcile_idle_phone_after_update])
         .run(tauri::generate_context!())
         .expect("failed to run remote worker GUI");
 }

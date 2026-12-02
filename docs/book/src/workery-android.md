@@ -25,3 +25,7 @@ Kod rozdziela rozpoznanie kandydata, pobieranie, tożsamość pakietu, stan inst
 ## Niezależny nadzorca STOP (#291)
 
 Ścieżka nadzorowana wykorzystuje osobny pakiet Android z izolowanym executorem, wzajemną weryfikacją certyfikatów i UID oraz przekazaniem zweryfikowanego deskryptora GGUF przez Binder. Obie bramki wykonania są domyślnie wyłączone. Brak przypiętych produkcyjnych certyfikatów, niepodpisany nadzorca i nieodebrane fizycznie wykonanie nie pozwalają uznać tej ścieżki za gotową do instalacji lub dispatchu. Odbiór fizyczny pozostaje w #473; szczegóły w [recovery](workery-recovery.md#nadzorowany-stop-i-recovery-291).
+
+## Udostępnianie telemetrii (#396)
+
+Pomiary lokalne i transmisja do Areny mają odrębne kontrolki. Włączenie raportowania wymaga jawnego działania, potwierdzonej epoki i trwałego zapisu sesji. Raporty tylko na pierwszym planie, bez dodatkowego kolektora. Wyłączenie zatrzymuje lokalne próby przed uzgodnieniem z serwerem; status rozróżnia stan lokalny, potwierdzenie Areny i niepewność. Po restarcie procesu lub zmianie powiązania należy jawnie uzgodnić stan i ponownie wyrazić zgodę. Nie resetować danych aplikacji w celu obejścia niepewnego dziennika. [Telemetria](workery-telemetria.md#transport-i-zgoda-396) nie zastępuje STOP, ACK ani rezerwacji aktualizatora.

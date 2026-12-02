@@ -24,4 +24,8 @@ Przydział v4 może zostać trwale powiązany przez Arenę z konkretnym poprzedn
 
 ## Granica koordynatora HTTP (#314)
 
-`worker_backend.py` konsumuje 24 znane operacje maszynowe i osobną operację podpisanego obserwatora STOP. Korzysta z dotychczasowego Handlera, parsera, limitera i autorytatywnej bazy oraz stanu koordynatora. Wspólne moduły domenowe nie są przenoszone do pakietów wykonawczych. Odmienne flagi Phone API, obserwatora, inferencji i informacyjnego feedu wydań pozostają niezależne. Nie zmieniono klienta Android ani zakresu izolowanych pakietów runtime.
+`worker_backend.py` konsumuje 26 znanych operacji maszynowych i osobną operację podpisanego obserwatora STOP. Korzysta z dotychczasowego Handlera, parsera, limitera i autorytatywnej bazy oraz stanu koordynatora. Wspólne moduły domenowe nie są przenoszone do pakietów wykonawczych. Odmienne flagi Phone API, obserwatora, inferencji i informacyjnego feedu wydań pozostają niezależne. Refaktoryzacja #314 nie zmieniała klienta Android. #396 dodaje natywny transport telemetrii bez rozszerzenia izolowanych pakietów runtime.
+
+### Powiązanie zgody z poświadczeniem
+
+Transport #396 używa generacji CredentialVault razem z kanonicznym origin i Worker ID. Rzeczywista wymiana lub odwołanie tokenu zamyka aktywną epokę zgody w tej samej transakcji SQLite. Ponowna rejestracja identycznego tokenu zachowuje generację; nowa generacja nie przenosi lokalnej zgody. Brak zgodności nie zmienia gotowości, przydziałów ani recovery STOP. Zobacz [telemetrię](workery-telemetria.md#transport-i-zgoda-396).
