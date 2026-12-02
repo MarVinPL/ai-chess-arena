@@ -41,3 +41,7 @@ Natywne IPC zwraca wersję, rewizję, żądane preferencje i jawne enforcement=n
 ## Status preferencji w panelu (#398)
 
 Edytor Android działa offline i pokazuje zapisany stan oraz niezweryfikowany applied. Zmiana preferencji nie modyfikuje zadań, autoryzacji ani egzekwowania #295. Dotychczasowe poglądowe suwaki pozostają wyłącznie w widoku innych platform.
+
+## Wybór wydania i potwierdzenia (#463)
+
+Przypięty wybór Androida ma opcjonalne candidate_details z version_code i size_bytes. Desktop nie dostaje tych danych ani możliwości instalacji APK przez natywne IPC Android. Ręczne odczytanie opisu i osobne potwierdzenia operacji nie zmieniają startup-only 24h na kanał ani polityki dystrybucji.

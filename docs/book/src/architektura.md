@@ -39,3 +39,7 @@ Wersja schematu checkpointu w kodzie: **1**.
 ## Transport telemetrii (#396)
 
 Adapter `worker_telemetry_http.py` jest wywoływany wyłącznie z granicy Worker API, przed sesją WWW. Współdzieli parser, rate policy oraz autorytatywną SQLite z magazynem `worker_telemetry.py`. Ponowna autoryzacja i CAS odbywają się wewnątrz transakcji domenowej. Rotacja tokenu i zamknięcie epoki zgody są atomowe. Nie powstaje dodatkowy listener, proces, baza ani powiązanie z aktywacją inferencji.
+
+## Kreator aktualizacji (#463)
+
+Kreator korzysta z istniejącego selektora natywnego, downloadera i instalatora. Odczyt stanu wznowienia delegowany przez server.py do worker_backend.py pozostaje w jednej granicy Worker API; nie powstaje dodatkowy listener ani baza. Odczyt 4A używa WorkerUpdatePause i istniejącego magazynu rezerwacji.

@@ -27,3 +27,7 @@ Trwała oferta przypina dokładny przydział i dzierżawę, a niezależny obserw
 Rejestr diagnostyczny wiąże pomiary z właścicielem sesji i zachowuje ostatni wynik po join. Wynik błędu/anulowania nie zawiera wymyślonych pomiarów. To nie jest nowy dowód STOP, quiescence ani potwierdzenie zastosowania ruchu: dotychczasowe bramki i trwały outbox STOP są niezależne i niezmienione.
 
 Wynik lokalny odróżnia sukces pomiaru, znaną odmowę, znane anulowanie/przekroczenie czasu i błąd; dla wymuszonego join bez rozpoznanej przyczyny pozostaje interrupted_cause_unknown. Nie klasyfikuje przyczyny przez analizę tekstu błędu ani nie opisuje potwierdzenia ruchu/STOP przez serwer.
+
+## Odczyt przerwanej aktualizacji (#463, 4A)
+
+Istniejący odczyt resume_status sprawdza integralność zapisanych bajtów checkpointu oraz zgodność worker/job/request i fazy ACK w jednym snapshot z zadaniem oraz hold. Stan unknown bez aktywnego zadania, zgodny ACK i zachowany hold mogą dać waiting_update_reconciliation; niezgodność daje blocked. Brak hold przy zgodnych pozostałych dowodach daje awaiting_local_engine. Żaden wynik nie uruchamia zadania, nie konsumuje checkpointu ani nie przekazuje hold do instalatora. Brak checkpointu nie dowodzi sukcesu instalacji.

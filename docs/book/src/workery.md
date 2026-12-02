@@ -58,3 +58,7 @@ Etap A udostępnia natywny magazyn żądanych limitów z wersjonowaniem i atomow
 ## Panel lokalny preferencji (#398, etap B)
 
 Używa istniejącego natywnego magazynu i jednego kolektora. Wyświetla rzeczywistą lokalną migawkę #394 oraz osobną historię pomiarów. Brak dowodu zastosowanych limitów pozostaje nieznany; #295 i transport dowodów do #400 są oddzielnymi zadaniami.
+
+## Wspólny kreator aktualizacji (#463)
+
+Kreator rozróżnia wybór wydania, pobranie, weryfikację, przekazanie do systemowego instalatora oraz stan rezerwacji i checkpointu. Nie deklaruje wznowienia na podstawie samego odczytu. Przekazanie hold po przerwanym zadaniu i zaufane wznowienie pozostają późniejszym zakresem; fizyczny odbiór w #473.

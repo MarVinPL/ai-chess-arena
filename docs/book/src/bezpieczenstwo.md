@@ -39,3 +39,7 @@ Natywny magazyn app-private ogranicza dokument do 4096 B, waliduje zamknięty sc
 ## Bramka opt-in lokalnego monitoringu (#398)
 
 Włączenie istniejącego kolektora przez IPC wymaga exact revision trwałych preferencji, local_monitoring=true i natywnego foreground. Brak rewizji, zły CAS lub niepewny magazyn nie zezwala na włączenie. Wyłączenie nie wymaga rewizji, sieci ani zgody Areny. Zapis nowej rewizji serializuje się z autoryzacją monitoringu i najpierw wyłącza próbkowanie, także przed potencjalną awarią zapisu. UI jawnie odróżnia niepotwierdzoną zmianę od potwierdzonego wyłączenia. Nie zmienia to autorytatywnych ścieżek STOP/ACK, zgody zdalnej ani bramek wykonawczych.
+
+## Granica autoryzacji aktualizacji (#463)
+
+Opis wydania nie autoryzuje instalacji: natywne IPC odczytuje ograniczony JSON HTTPS bez przekierowań z przypiętego release ID, sprawdza tag, kanał i aktualny wybór, a UI wyświetla wyłącznie tekst. Zgody pobrania i instalacji są osobne. Ponowna autoryzacja odczytu stanu wznowienia w snapshot SQLite nie zmienia bramek STOP, podpisu, PackageInstaller ani rezerwacji.
