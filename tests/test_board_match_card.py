@@ -69,13 +69,19 @@ if(nodes['last-move-note'].textContent!=='Ostatni ruch: brak')throw Error('empty
 """)
 
     def test_svg_arrows_and_square_colors_for_both_sides(self):
-        src = JS[JS.index("function draw(fen,moves=[])"):
-                 JS.index("async function post(path)")]
+        names = re.search(r"^const inventoryNames=.*;$", JS, re.M).group()
+        src = names + "\n" + JS[JS.index("function draw(fen,moves=[])"):
+                                  JS.index("async function post(path)")]
         self.run_node(r"""
 const pieces={K:'♔',Q:'♕',R:'♖',B:'♗',N:'♘',P:'♙',k:'♚',q:'♛',r:'♜',b:'♝',n:'♞',p:'♟'};
 let lastBoardFen,lastBoardMoves;
 const pieceMarkup=p=>pieces[p]||'';
-const nodes={board:{innerHTML:''}};
+const attrs=new Map();
+let labelUpdates=0;
+const nodes={board:{innerHTML:'',
+ getAttribute:key=>attrs.get(key)??null,
+ setAttribute:(key,value)=>{attrs.set(key,value);if(key==='aria-label')labelUpdates++;}
+}};
 const $=id=>nodes[id];
 """ + src + r"""
 draw('4k3/8/8/8/8/8/4P3/3QK3 w - - 0 1',[
@@ -88,6 +94,14 @@ if(!markup.includes('id="arrow-white"')||!markup.includes('id="arrow-black"'))th
 if(!markup.includes('pointer-events:none')&&!markup.includes('class="board-arrows"'))throw Error('overlay missing');
 if(!markup.includes('marker-end="url(#arrow-white)"'))throw Error('white arrow missing');
 if(!markup.includes('marker-end="url(#arrow-black)"'))throw Error('black arrow missing');
+const expected='Szachownica z aktualną pozycją. Białe: Pionek e2, Hetman d1, Król e1. Czarne: Król e8.';
+if(attrs.get('aria-label')!==expected)throw Error('board description wrong: '+attrs.get('aria-label'));
+if(markup.includes('aria-label='))throw Error('invalid square label');
+draw('4k3/8/8/8/8/8/4P3/3QK3 w - - 0 1');
+if(labelUpdates!==1)throw Error('unchanged position should not rewrite accessible name');
+draw('8/8/8/8/8/8/8/8 w - - 0 1');
+if(attrs.get('aria-label')!=='Szachownica z aktualną pozycją. Białe: brak bierek. Czarne: brak bierek.')throw Error('empty board description wrong');
+if(labelUpdates!==2)throw Error('changed position should update accessible name');
 """)
 
     def test_layout_has_square_board_and_desktop_height_constraint(self):

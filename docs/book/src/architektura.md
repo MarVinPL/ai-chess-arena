@@ -1,5 +1,33 @@
 # Architektura i dane
 
-Status: do opracowania i weryfikacji.
+Status: dokumentacja robocza, zweryfikowana względem analizowanego kodu i testów; końcowy odbiór pozostaje w #498. Nie potwierdza wdrożenia ani fizycznego E2E.
 
 Zakres: komponenty systemu, granice odpowiedzialności, przepływy danych, schematy, migracje i źródła prawdy.
+
+## Podział odpowiedzialności
+
+| Warstwa | Odpowiedzialność widoczna w kodzie |
+| --- | --- |
+| Panel WWW | HTML oraz moduły JS/CSS; prezentacja stanu i operacje operatorskie |
+| Koordynator | Routing HTTP, stan turnieju i obsługa wyników |
+| Liga i rejestr | SQLite: modele, wersje, uczestnicy, pary, decyzje dopuszczenia |
+| Worker | Wykonanie zadania inferencji; komunikat wyniku podlega walidacji |
+| Runtime | Fabryka wyboru implementacji inferencji; nie jest to dowód konfiguracji produkcji |
+
+W `league.init` tworzone są tabele rejestru modeli i wersji, turniejów, uczestników, par, decyzji dopuszczenia oraz profili budżetu tokenów; migracje uzupełniają brakujące kolumny. Powiązanie uczestnika z wersją modelu pozwala oddzielić tożsamość modelu od konkretnego artefaktu. Źródłem reguł jest kod, nie nazwa wyświetlana w panelu.
+
+## Trwałość i odtwarzanie
+
+`tournament_checkpoint.save` serializuje stan do kanonicznego JSON, oblicza SHA-256 i zapisuje checkpoint w transakcji SQLite. Odczyt sprawdza integralność oraz identyfikator turnieju. `save_in_transaction` wymaga transakcji wywołującego i oczekiwanego hasha; odrzuca nieaktualny lub uszkodzony checkpoint. Kontrakt tej funkcji zakłada wspólną transakcję z zatwierdzonym wynikiem zdalnym i zwolnieniem dzierżawy. Sam opis nie dowodzi wykonania wszystkich ścieżek STOP na sprzęcie.
+
+<!-- BEGIN generated: checkpoint-schema -->
+
+Wersja schematu checkpointu w kodzie: **1**.
+
+<!-- END generated: checkpoint-schema -->
+
+## Runtime
+
+`create_runtime` wybiera domyślnie llamafile; jawne wybranie llama-server wymaga dodatkowego opt-in. Nie ma automatycznego fallbacku po błędzie wybranego upstream runtime. Jest to stan fabryki w analizowanym kodzie, nie deklaracja aktywnego silnika na VPS.
+
+Źródła i testy: [league.py](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/league.py), [runtime_factory.py](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/runtime_factory.py), [tournament_checkpoint.py](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/tournament_checkpoint.py), [tests/test_tournament_checkpoint.py](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/tests/test_tournament_checkpoint.py).
