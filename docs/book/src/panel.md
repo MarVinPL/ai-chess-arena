@@ -33,3 +33,7 @@ Karty zawodników i grupy akcji turniejowych zachowują dostępne nazwy oraz pot
 ## Status nadzorowanego zadania
 
 GUI Workera rozróżnia oczekiwanie na nadzorcę od potwierdzonego uzgodnienia przekazania. Uzgodnienie dokładnej dzierżawy oznacza zwolnienie lokalnej blokady, nie gotowość Areny do instalacji, zatwierdzenie ruchu ani zmianę stanu turnieju. Brak dowodu pozostawia zadanie w stanie oczekiwania lub błędu; interfejs nie zastępuje decyzji koordynatora.
+
+## Backend panelu (#314)
+
+Obsługa sesji i Origin znajduje się w `web_panel_backend.py`, odczyty i eksporty w `web_panel_read_api.py`, operacje zapisu w `web_panel_write_api.py`. Pliki panelu są wydawane przez `web_panel_assets.py` z dotychczasową ścisłą allowlistą 8 CSS/JS i 48 SVG, bez interpolowania ścieżki wejściowej. Zachowano typy MIME, długości, no-store i nosniff, dotychczasową treść HTML i eksportów oraz stan turniejów i przycisków. Nie zmieniono HTML, CSS ani JS; regresje panelu i dostępności pozostają częścią odbioru zintegrowanego kodu.

@@ -21,3 +21,7 @@ Protokół akceptuje określone pola i weryfikuje korelację wyniku oraz legalno
 ## Granice zaufania nadzorowanego zadania (#291)
 
 Przydział v4 może zostać trwale powiązany przez Arenę z konkretnym poprzednikiem checkpointu. Worker i niezależny obserwator mają odrębne granice zaufania; token Workera nie zastępuje podpisu obserwatora ani nie jest przekazywany do izolowanego executora. Nierozliczone przekazanie blokuje zwykłą zmianę poświadczeń i kolejną lokalną operację. Uwierzytelniony odczyt statusu dokładnej dzierżawy nie zatwierdza ruchu, nie zwalnia dzierżawy Areny i nie stanowi zgody na instalację. Zobacz [API](api.md#nadzorowana-inferencja-android-v4) i [recovery](workery-recovery.md#nadzorowany-stop-i-recovery-291).
+
+## Granica koordynatora HTTP (#314)
+
+`worker_backend.py` konsumuje 24 znane operacje maszynowe i osobną operację podpisanego obserwatora STOP. Korzysta z dotychczasowego Handlera, parsera, limitera i autorytatywnej bazy oraz stanu koordynatora. Wspólne moduły domenowe nie są przenoszone do pakietów wykonawczych. Odmienne flagi Phone API, obserwatora, inferencji i informacyjnego feedu wydań pozostają niezależne. Nie zmieniono klienta Android ani zakresu izolowanych pakietów runtime.

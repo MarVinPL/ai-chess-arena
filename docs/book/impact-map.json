@@ -317,6 +317,31 @@
       "chapters": [
         "workery-platformy.md"
       ]
+    },
+    {
+      "paths": [
+        "web_panel_backend.py",
+        "web_panel_assets.py",
+        "web_panel_read_api.py",
+        "web_panel_write_api.py"
+      ],
+      "chapters": [
+        "architektura.md",
+        "api.md",
+        "panel.md",
+        "bezpieczenstwo.md"
+      ]
+    },
+    {
+      "paths": [
+        "worker_backend.py"
+      ],
+      "chapters": [
+        "architektura.md",
+        "api.md",
+        "bezpieczenstwo.md",
+        "workery-wspolne.md"
+      ]
     }
   ]
 }
