@@ -117,8 +117,15 @@ async fn save_local_resource_preferences(expected_revision: String, document: St
 }
 
 #[tauri::command]
-fn set_local_resource_monitoring(enabled: bool) -> Result<(), String> {
-    android_resource_snapshot::set_enabled(enabled)
+async fn set_local_resource_monitoring(enabled: bool, expected_revision: Option<String>) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    return tauri::async_runtime::spawn_blocking(move || {
+        if !enabled { return android_resource_snapshot::set_enabled(false); }
+        android_resource_preferences::enable_monitoring(
+            expected_revision.as_deref().ok_or("Brak rewizji preferencji")?)
+    }).await.map_err(|_| "Zmiana monitoringu przerwana".to_owned())?;
+    #[cfg(not(target_os = "android"))]
+    { let _ = expected_revision; android_resource_snapshot::set_enabled(enabled) }
 }
 
 #[tauri::command]

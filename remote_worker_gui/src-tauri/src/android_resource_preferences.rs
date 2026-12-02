@@ -370,12 +370,24 @@ impl Store {
         }
         Ok(PreferencesView::new(Some(record)))
     }
+    #[cfg(test)]
     fn save(
         &self,
         path: &Path,
         expected: &str,
         document: &str,
         before: impl FnMut(Point) -> Result<(), String>,
+    ) -> Result<PreferencesView, String> {
+        self.save_with(path, expected, document, before, || Ok(()))
+    }
+
+    fn save_with(
+        &self,
+        path: &Path,
+        expected: &str,
+        document: &str,
+        before: impl FnMut(Point) -> Result<(), String>,
+        disarm: impl FnOnce() -> Result<(), String>,
     ) -> Result<PreferencesView, String> {
         if !valid_revision(expected) {
             return Err(INVALID.into());
@@ -393,11 +405,31 @@ impl Store {
         if record.preferences_revision == current.preferences_revision {
             return Err(UNAVAILABLE.into());
         }
+        // Same lock as monitoring authorization: a new saved revision
+        // cannot leave an older revision's monitoring permit active.
+        disarm()?;
         if let Err(error) = commit(path, &record, before) {
             *guard = true;
             return Err(error);
         }
         Ok(PreferencesView::new(Some(record)))
+    }
+
+    fn authorize_monitoring(
+        &self,
+        path: &Path,
+        expected: &str,
+        enable: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
+        let guard = self.uncertain.lock().map_err(unavailable)?;
+        if *guard {
+            return Err(UNAVAILABLE.into());
+        }
+        let current = read_clean(path)?.ok_or(CONFLICT)?;
+        if current.preferences_revision != expected || !current.desired.local_monitoring {
+            return Err(CONFLICT.into());
+        }
+        enable()
     }
 }
 
@@ -416,11 +448,26 @@ mod platform {
         STORE.initialize(&path()?, legacy)
     }
     pub(crate) fn save(expected: &str, document: &str) -> Result<PreferencesView, String> {
-        STORE.save(&path()?, expected, document, |_| Ok(()))
+        STORE.save_with(
+            &path()?,
+            expected,
+            document,
+            |_| Ok(()),
+            || crate::android_resource_snapshot::set_enabled(false),
+        )
+    }
+    pub(crate) fn enable_monitoring(expected: &str) -> Result<(), String> {
+        STORE.authorize_monitoring(&path()?, expected, || {
+            // Foreground is rechecked natively by the collector on sampling.
+            if !crate::android_resource_snapshot::foreground_now()? {
+                return Err("Pomiary w tle niedostępne".into());
+            }
+            crate::android_resource_snapshot::set_enabled(true)
+        })
     }
 }
 #[cfg(target_os = "android")]
-pub(crate) use platform::{initialize, read, save};
+pub(crate) use platform::{enable_monitoring, initialize, read, save};
 
 #[cfg(test)]
 mod tests {
@@ -848,5 +895,122 @@ mod tests {
         });
         assert_eq!(results.0, results.1);
         assert_eq!(Store::new().read(&path).unwrap().record, Some(results.0));
+    }
+    #[test]
+    fn monitoring_requires_current_saved_opt_in_and_disarms_before_commit() {
+        let dir = Dir::new();
+        let path = dir.path();
+        let store = Store::new();
+        let initial = init(&store, &path);
+        let enabled = std::cell::Cell::new(false);
+        let arm = || {
+            enabled.set(true);
+            Ok(())
+        };
+        assert!(store
+            .authorize_monitoring(&path, &initial.preferences_revision, arm)
+            .is_err());
+        assert!(!enabled.get());
+        let next = store
+            .save(
+                &path,
+                &initial.preferences_revision,
+                &document(&example()),
+                |_| Ok(()),
+            )
+            .unwrap()
+            .record
+            .unwrap();
+        assert!(store
+            .authorize_monitoring(&path, &initial.preferences_revision, arm)
+            .is_err());
+        store
+            .authorize_monitoring(&path, &next.preferences_revision, arm)
+            .unwrap();
+        assert!(enabled.get());
+        let mut desired = example();
+        desired.local_monitoring = false;
+        assert!(store
+            .save_with(
+                &path,
+                &next.preferences_revision,
+                &document(&desired),
+                |point| {
+                    assert!(!enabled.get());
+                    if point == Point::Rename {
+                        Err("fault".into())
+                    } else {
+                        Ok(())
+                    }
+                },
+                || {
+                    enabled.set(false);
+                    Ok(())
+                }
+            )
+            .is_err());
+        assert!(!enabled.get());
+        assert!(store
+            .authorize_monitoring(&path, &next.preferences_revision, arm)
+            .is_err());
+        assert!(!enabled.get());
+    }
+    #[test]
+    fn concurrent_enable_and_commit_leave_new_revision_disarmed() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let dir = Dir::new();
+        let path = dir.path();
+        let store = Store::new();
+        let initial = init(&store, &path);
+        let prior = store
+            .save(
+                &path,
+                &initial.preferences_revision,
+                &document(&example()),
+                |_| Ok(()),
+            )
+            .unwrap()
+            .record
+            .unwrap();
+        let enabled = AtomicBool::new(false);
+        let barrier = Barrier::new(2);
+        let revision = &prior.preferences_revision;
+        let mut desired = example();
+        desired.local_monitoring = false;
+        let new = std::thread::scope(|threads| {
+            let activate = threads.spawn(|| {
+                store.authorize_monitoring(&path, revision, || {
+                    enabled.store(true, Ordering::SeqCst);
+                    barrier.wait();
+                    Ok(())
+                })
+            });
+            barrier.wait();
+            let saved = store
+                .save_with(
+                    &path,
+                    revision,
+                    &document(&desired),
+                    |_| Ok(()),
+                    || {
+                        enabled.store(false, Ordering::SeqCst);
+                        Ok(())
+                    },
+                )
+                .unwrap();
+            activate.join().unwrap().unwrap();
+            saved.record.unwrap()
+        });
+        assert!(!enabled.load(Ordering::SeqCst));
+        assert_ne!(new.preferences_revision, *revision);
+        for stale in [revision, &new.preferences_revision] {
+            assert!(store
+                .authorize_monitoring(&path, stale, || {
+                    enabled.store(true, Ordering::SeqCst);
+                    Ok(())
+                })
+                .is_err());
+        }
+        assert!(!enabled.load(Ordering::SeqCst));
     }
 }

@@ -37,3 +37,7 @@ Diagnostyka Androida rozszerza istniejące IPC, bez nowej trasy maszynowej i bez
 ## Kontrakt lokalnych preferencji Android (#398)
 
 Natywne IPC zwraca wersję, rewizję, żądane preferencje i jawne enforcement=not_verified/background_supported=false. Nie ma zdalnej zmiany ustawień, nie jest to potwierdzenie zastosowania limitów przez wykonawcę. Desktop zwraca brak obsługi; istniejąca ścieżka UI jest nietknięta do etapu B.
+
+## Status preferencji w panelu (#398)
+
+Edytor Android działa offline i pokazuje zapisany stan oraz niezweryfikowany applied. Zmiana preferencji nie modyfikuje zadań, autoryzacji ani egzekwowania #295. Dotychczasowe poglądowe suwaki pozostają wyłącznie w widoku innych platform.

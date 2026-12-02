@@ -54,3 +54,7 @@ Lokalna diagnostyka Androida udostępnia spójny snapshot oraz ostatnią obserwa
 ## Trwałe preferencje lokalne Android (#398)
 
 Etap A udostępnia natywny magazyn żądanych limitów z wersjonowaniem i atomową aktualizacją CAS. Nie zmienia aktywacji Workerów, UI, zgody raportowania, gotowości ani egzekwowania limitów przez wykonawcę. Integracja panelu i zastosowanie limitów mają odrębne etapy.
+
+## Panel lokalny preferencji (#398, etap B)
+
+Używa istniejącego natywnego magazynu i jednego kolektora. Wyświetla rzeczywistą lokalną migawkę #394 oraz osobną historię pomiarów. Brak dowodu zastosowanych limitów pozostaje nieznany; #295 i transport dowodów do #400 są oddzielnymi zadaniami.
