@@ -134,7 +134,10 @@ inline void llama_model_free(llama_model *) {
     }
 }
 inline llama_context_params llama_context_default_params() {return {};}
-inline llama_context * llama_init_from_model(llama_model *, llama_context_params) {return &context;}
+inline std::atomic<bool> fail_context{false};
+inline llama_context * llama_init_from_model(llama_model *, llama_context_params) {
+    return fail_context.load() ? nullptr : &context;
+}
 inline void llama_free(llama_context *) {}
 // Deliberately different effective values: prove the bridge reads getters
 // rather than echoing the configured defaults.
@@ -234,6 +237,15 @@ int main() {
     char measured_output[8] = {};
     assert(arena_llama_generate_measured_v1("x", 1, 1, measured_output, 8, full, 9) == 0);
     assert(full[0] == 1 && full[1] == 0 && full[4] == 1 && full[3] == 0);
+    assert(arena_llama_runtime_observation_v1(observation, 7) == 0);
+    assert(observation[0] == 2 && observation[1] == 1);
+    fail_context.store(true);
+    assert(arena_llama_generate_measured_v1("x", 1, 1, measured_output, 8, full, 9) < 0);
+    assert(arena_llama_runtime_observation_v1(observation, 7) == 0);
+    assert(observation[0] == 2 && observation[1] == 0);
+    for (int i = 2; i < 7; ++i) assert(observation[i] == 0);
+    for (auto v : full) assert(v == 0);
+    fail_context.store(false);
     benchmark_tokens.store(true);
     expect_phase(3, [&]{ assert(arena_llama_benchmark_v1(full, 9) < 0); }, true);
     for (auto value : full) assert(value == 0);

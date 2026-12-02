@@ -110,15 +110,16 @@ impl ObservationStore {
         };
         Some((active, state.last.clone(), state.revision))
     }
-    fn finish(&self, identity: &SessionIdentity, measurement: Option<&MeasurementSample>) {
+    fn finish(&self, identity: &SessionIdentity, measurement: Option<&MeasurementSample>, dropping: bool) {
         let Ok(mut state) = self.0.lock() else { return; };
         let Some(active) = &state.active else { return; };
         if &active.identity != identity { return; }
         let owner = active.owner.clone();
+        let join_state = owner.join_state();
+        if join_state == 0 && !dropping { return; }
         state.active = None;
         state.revision = state.revision.saturating_add(1);
         let lifecycle = owner.snapshot();
-        let join_state = owner.join_state();
         if join_state == 0 { return; } // no join observed, e.g. spawn failed
         let measurement = measurement.filter(|m| join_state == 1 && m.belongs_to(identity))
             .map(MeasurementSample::local_observation);
@@ -138,11 +139,11 @@ struct Scope<'a> {
 }
 impl Scope<'_> {
     fn complete(&self, measurement: Option<&MeasurementSample>) {
-        self.store.finish(&self.identity, measurement);
+        self.store.finish(&self.identity, measurement, false);
     }
 }
 impl Drop for Scope<'_> {
-    fn drop(&mut self) { self.complete(None); }
+    fn drop(&mut self) { self.store.finish(&self.identity, None, true); }
 }
 
 static STORE: OnceLock<ObservationStore> = OnceLock::new();
@@ -270,8 +271,11 @@ mod tests {
         let o=OwnerObservations::default();
         let scope=store.begin(a.identity(),o.clone()).unwrap();
         assert!(store.begin(b.identity(),OwnerObservations::default()).is_none());
-        // Completion without observed join cannot publish a sample.
+        // Completion without observed join cannot publish a sample or clear
+        // the owner while its thread is still running.
+        scope.complete(Some(&sample(&a)));
         assert!(store.view().unwrap().1.is_none());
+        assert_eq!(store.view().unwrap().0.unwrap().identity,a.identity());
         o.loaded(Instant::now());
         o.cleaned(Instant::now());
         o.joined(true);
@@ -280,6 +284,11 @@ mod tests {
         assert_eq!(last.identity,a.identity());
         assert_eq!(last.outcome,"local_generation_completed");
         assert!(last.measurement.is_some());
+        let json = serde_json::to_string(&last).unwrap();
+        assert!(!json.contains("huggingface.co"));
+        assert!(!json.contains("source_url"));
+        assert!(!json.contains("lease_token"));
+        assert_eq!(serde_json::to_value(&last).unwrap()["measurement"]["resources"], serde_json::Value::Null);
         let next=OwnerObservations::default();
         let scope_b=store.begin(b.identity(),next.clone()).unwrap();
         drop(scope); // old scope cannot overwrite new session
