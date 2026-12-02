@@ -1,0 +1,23 @@
+name: Documentation Advisor (dry-run)
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: docs-advisor-main
+  cancel-in-progress: false
+jobs:
+  advisor:
+    if: github.repository == 'MarVinPL/ai-chess-arena' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Produce read-only proposal summary
+        run: python3 docs/book/advisor.py --ref "$GITHUB_SHA" --format summary >> "$GITHUB_STEP_SUMMARY"
