@@ -18,6 +18,7 @@ from tools import visual_preview_gallery as gallery
 from tools import visual_preview_github as gh
 from tools import visual_preview_retention as retention
 from tools import www_visual_preview as www
+from tools import visual_preview_workflows as wf
 from tools.android_release_fingerprint import canonical_digest
 
 STATUSES = ("in_progress", "queued", "requested", "waiting", "pending")
@@ -38,6 +39,8 @@ def context(api, env):
                and env.get("GITHUB_RUN_ATTEMPT") == "1"
                and env.get("GITHUB_JOB") == "browser-e2e",
                "preview writer is not an enabled first-attempt protected main dispatch")
+    successor_id = wf.env_successor(env)
+    wf.registry(api,successor_id,publishing=True)
     branch = api.get("branches/main")
     vp.require(branch.get("protected") is True and branch.get("commit",{}).get("sha") == sha,
                "protected main moved or unavailable")
@@ -45,11 +48,11 @@ def context(api, env):
     vp.require(run.get("id") == rid and run.get("head_sha") == sha
                and run.get("run_attempt") == 1 and run.get("event") == "workflow_dispatch"
                and run.get("head_branch") == "main" and run.get("path") == gh.WORKFLOW
-               and run.get("status") == "in_progress"
+               and run.get("workflow_id") == successor_id and run.get("status") == "in_progress"
                and run.get("repository",{}).get("full_name") == vp.REPOSITORY
                and run.get("head_repository",{}).get("full_name") == vp.REPOSITORY,
                "current writer identity differs")
-    return sha, rid
+    return sha, rid, successor_id
 
 
 def refuse_other_runs(api, rid):
@@ -60,6 +63,9 @@ def refuse_other_runs(api, rid):
     """
     seen = set()
     for status in STATUSES:
+        old=api.get(f"actions/workflows/{wf.LEGACY_ID}/runs?status={status}&per_page=100&page=1")
+        vp.require(type(old.get("total_count")) is int and old["total_count"] == 0
+                   and old.get("workflow_runs")==[], "legacy workflow has nonterminal runs")
         data = api.get(f"actions/workflows/{gh.WORKFLOW_NAME}/runs?status={status}&per_page=100&page=1")
         rows = data.get("workflow_runs")
         vp.require(type(rows) is list and type(data.get("total_count")) is int
@@ -120,7 +126,8 @@ def validate_candidate(api, root, bundle, metadata, env, now, workspace):
 
 
 def gate(api, catalog, root, bundle, metadata, workspace, env, *, clock=lambda:datetime.now(timezone.utc)):
-    sha,rid=context(api,env)
+    sha,rid,successor_id=context(api,env)
+    vp.require(catalog.get("successor_workflow_id")==successor_id,"trust catalog successor ID differs")
     refuse_other_runs(api,rid)
     initial=retention.observe(api,catalog,workspace,clock())
     vp.require(initial["observed_main"]==sha,"initial inventory is not current main")
@@ -131,13 +138,13 @@ def gate(api, catalog, root, bundle, metadata, workspace, env, *, clock=lambda:d
     proof=retention.require_capacity(initial,fresh,"www",clock())
     vp.require(validate_candidate(api,root,bundle,metadata,env,clock(),workspace)==pin,
                "candidate changed after inventory validation")
-    vp.require(context(api,env)==(sha,rid),"writer context changed")
+    vp.require(context(api,env)==(sha,rid,successor_id),"writer context changed")
     refuse_other_runs(api,rid)
     # A new candidate must not duplicate an existing run/job identity.
     vp.require(all(r["artifact_name"]!=env["PREVIEW_ARTIFACT_NAME"]
                    for r in fresh["receipt_inventory"]["receipts"]),"duplicate candidate")
     return {"schema":1,"group":GROUP,"source_sha":sha,"run_id":rid,
-            "manifest_sha256":pin,"observation_sha256":proof["observation_sha256"],
+            "successor_workflow_id":successor_id,"manifest_sha256":pin,"observation_sha256":proof["observation_sha256"],
             "catalog_sha256":canonical_digest(catalog),"verified_count":len(
                 [r for r in fresh["receipt_inventory"]["receipts"] if r["capture"]["platform"]=="www"]),
             "deletion_authorized":False}
@@ -145,13 +152,23 @@ def gate(api, catalog, root, bundle, metadata, workspace, env, *, clock=lambda:d
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bundle",type=Path,required=True)
-    parser.add_argument("--metadata",type=Path,required=True)
+    parser.add_argument("--bundle",type=Path)
+    parser.add_argument("--metadata",type=Path)
+    parser.add_argument("--preflight",action="store_true")
     args=parser.parse_args()
     # JSON is a dispatch input delivered as data, not interpolated into shell.
     raw=os.environ.get("PREVIEW_TRUST_JSON","")
     vp.require(0<len(raw.encode())<=65535,"missing or oversized independent trust catalog")
     catalog=json.loads(raw,object_pairs_hook=vp._unique_pairs,parse_constant=vp._reject_constant)
+    if args.preflight:
+        api=gh.GitHub()
+        sha,rid,sid=context(api,os.environ)
+        vp.require(catalog.get("successor_workflow_id")==sid,"trust catalog successor ID differs")
+        gh.validate_catalog(catalog)
+        refuse_other_runs(api,rid)
+        print("Successor identity and legacy retirement preflight PASS")
+        return
+    vp.require(args.bundle is not None and args.metadata is not None,"bundle and metadata required")
     with tempfile.TemporaryDirectory(prefix="preview-gate-",dir=os.environ["RUNNER_TEMP"]) as tmp:
         result=gate(gh.GitHub(),catalog,Path(__file__).resolve().parents[1],args.bundle,args.metadata,Path(tmp),os.environ)
     print("Visual Preview capacity gate PASS: "+json.dumps(result,sort_keys=True))

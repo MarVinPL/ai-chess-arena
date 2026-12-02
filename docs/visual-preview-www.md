@@ -77,3 +77,17 @@ Pages, trigger another build or authorize reuse across different SHAs.
 
 Physical/production acceptance remains separate (#303/#473), and Android
 capture is #568. No new dependency or paid service is required.
+
+### Successor migration (#569, 6J)
+
+New captures use browser-e2e-v2.yml, not the retired browser-e2e.yml.
+The old path is an inert marker; its GitHub workflow ID must be disabled
+separately. The producer accepts only the new path, approved successor ID,
+first-attempt protected-main dispatch, exact workflow SHA and hosted job.
+The input fingerprint now includes the successor workflow and shared
+identity/gate/adapter sources. Existing v1 receipts retain their original
+fingerprints and are not rewritten. Before capture, the read-only preflight
+requires the old ID disabled and drained and the new ID active and
+independently approved; the capacity gate repeats those checks before
+upload. Both activation and successor ID variables remain unset during
+source migration. Ordinary PRs run regressions without new preview capture.

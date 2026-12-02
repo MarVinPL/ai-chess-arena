@@ -8,7 +8,7 @@ WF = ROOT / ".github/workflows"
 RUST = "rustup toolchain install 1.100.1 --profile minimal --no-self-update"
 NODE_WORKFLOWS = {
     "android-worker-apk.yml": 1,
-    "browser-e2e.yml": 1,
+    "browser-e2e-v2.yml": 1,
     "gradle-dependencies-warmup.yml": 2,
     "setup-node-source-cache.yml": 3,
     "worker-android-trusted-release.yml": 1,
