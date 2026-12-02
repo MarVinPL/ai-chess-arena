@@ -11,22 +11,26 @@ python3 docs/book/build.py
 mdbook serve docs/book --hostname 127.0.0.1
 ```
 
-Pierwsze polecenie buduje i waliduje HTML, wraz z SHA, datą commita źródłowego i statusem roboczym. Nie nadpisuje istniejącego katalogu wyniku; można użyć `--output` wskazując nowy katalog. Drugie pozwala obejrzeć lokalnie wersję roboczą źródeł (bez dodatkowej metadanej buildu). Wynik `docs/book/book/` jest ignorowany przez Git.
+Pierwsze polecenie buduje i waliduje HTML, wraz z SHA, datą i dokładnym czasem commita źródłowego (Git committer timestamp, `%cI`, sekundy i offset strefy `Europe/Warsaw`; nie czas wykonania CI) i statusem roboczym. Nie nadpisuje istniejącego katalogu wyniku; można użyć `--output` wskazując nowy katalog. Drugie pozwala obejrzeć lokalnie wersję roboczą źródeł (bez dodatkowej metadanej buildu). Wynik `docs/book/book/` jest ignorowany przez Git.
 
 mdBook natywnie tworzy `index.html`, nawigację, wyszukiwarkę i `print.html` z pełną książką. Opcjonalny ręczny PDF: otworzyć `print.html`, wybrać drukowanie i zapis jako PDF w przeglądarce użytkownika. Nie generujemy pliku PDF w CI. Nie ma podwójnego źródła dokumentacji.
 
 ## Kontrola i publikacja
 
-`docs-check.yml` na GitHub-hosted sprawdza regresje, wpływ zmian w PR i generowany fragment protokołu. Buduje HTML tylko przy zmianach książki, jej akcji lub workflow. Kontrola sprawdza lokalne odnośniki i kotwice, obecność wyszukiwania, rozdziałów w widoku wydruku oraz SHA źródłowego. Błąd nie pozostawia nowego katalogu wynikowego. Dostępność zewnętrznych linków i finalny przegląd publicznych treści pozostają elementami odbioru.
+`docs-check.yml` na GitHub-hosted sprawdza regresje, wpływ zmian w PR i generowany fragment protokołu. Buduje HTML tylko przy zmianach książki, jej akcji lub workflow. Kontrola sprawdza lokalne odnośniki i kotwice, obecność wyszukiwania, rozdziałów w widoku wydruku oraz SHA i znacznika czasu commita źródłowego. Błąd nie pozostawia nowego katalogu wynikowego. Dostępność zewnętrznych linków i finalny przegląd publicznych treści pozostają elementami odbioru.
 
-Krok publikacji jest przygotowany, lecz domyślnie zamknięty. Pierwsze uruchomienie GitHub Pages i zakres publiczny wymagają osobnej zgody właściciela. Końcowy odbiór #498 pozostaje po wymaganych testach fizycznych.
+GitHub Pages jest aktywne po osobnej zgodzie właściciela (#530). Bramka publikacji pozostaje fail-closed, jeśli zmienna aktywacyjna nie ma wartości true lub warunki publikacji nie są spełnione. Końcowy odbiór #498 pozostaje po wymaganych testach fizycznych.
 
 ## Historia decyzji
 
 Etap 1: mdBook v0.5.4 i SHA-256 archiwum zweryfikowane, 10 rozdziałów, indeks, wyszukiwarka i print.html; brak rozdziału powodował błąd. W etapie 2 sprawdzono również eksperymentalny automatyczny eksport PDF, następnie wycofany decyzją właściciela. Historyczne dowody w #530 pozostają ważne jako zapis prób, ale nie są bieżącym zakresem akceptacji. Nie zmieniano zabezpieczeń systemowych w celu obejścia problemu renderera.
 
-## GitHub Pages — przygotowanie, domyślnie OFF
+## GitHub Pages — zasady publikacji i historyczna aktywacja
 
 Workflow `docs-check.yml` buduje i waliduje książkę na GitHub-hosted, a oficjalna akcja `actions/upload-pages-artifact` (pełny SHA) pakuje wyłącznie `docs/book/book/`. Pakowanie nie jest publikacją. Repozytorium i wszystkie źródła poza jawną listą `public-scope.json` nie są częścią pakietu. Bramka `pages_gate.py` wymaga dokładnie `ARENA_DOCS_PAGES_ENABLED=true`, repozytorium MarVinPL/ai-chess-arena, main i zdarzenia push lub ręcznego workflow_dispatch. PR, tagi i inne gałęzie nie publikują. Job deploy wymaga powodzenia całego joba docs, identyfikatora pakietu oraz ponownej kontroli bramki i aktualnego SHA main; nie wykonuje checkoutu. Używa oficjalnego `actions/deploy-pages` z pełnym SHA, bez trybu preview, tylko z contents: read, pages: write i id-token: write. Nie konfiguruje samodzielnie Pages. Brak lub błąd walidacji nie uruchamia deploy. Przebiegi main są serializowane, bez anulowania aktywnej publikacji przez nowszy push. Odrzucony nieaktualny build można ponowić przez workflow_dispatch na bieżącym main.
 
-Po osobnej zgodzie właściciela i dopiero po scaleniu #531: sprawdzić ostateczny zakres publiczny, skonfigurować Settings → Pages → Source: GitHub Actions, środowisko github-pages z ograniczeniem wdrożeń wyłącznie do main, ustawić zmienną repozytorium ARENA_DOCS_PAGES_ENABLED na true i uruchomić workflow na main. Do czasu zgody zmienna nie jest tworzona, Pages i środowisko nie są konfigurowane. Wyłączenie zmiennej zatrzymuje nowe publikacje, nie usuwa już opublikowanej strony. Nie stosować automatycznego deploy z PR ani gh-pages branch. Linki zewnętrzne i kompletność treści nadal wymagają końcowego review #498.
+Historyczna procedura pierwszej aktywacji (wykonana po zgodzie właściciela i scaleniu #531): sprawdzić ostateczny zakres publiczny, skonfigurować Settings → Pages → Source: GitHub Actions, środowisko github-pages z ograniczeniem wdrożeń wyłącznie do main, ustawić zmienną repozytorium ARENA_DOCS_PAGES_ENABLED na true i uruchomić workflow na main. Do czasu zgody zmienna nie jest tworzona, Pages i środowisko nie są konfigurowane. Wyłączenie zmiennej zatrzymuje nowe publikacje, nie usuwa już opublikowanej strony. Nie stosować automatycznego deploy z PR ani gh-pages branch. Linki zewnętrzne i kompletność treści nadal wymagają końcowego review #498.
+
+## Generowane fragmenty (#538)
+
+`python3 docs/book/generated_facts.py` sprawdza trzy jawnie dopuszczone bloki. `--patch` generuje diff bez zapisu, `--update` uzupełnia bloki bez nadpisywania otaczającej treści. CI przy niezgodności odrzuca PR i, o ile źródła i znaczniki są poprawne, udostępnia patch przez jeden dzień. Zastosować patch lub `--update` w tym samym branchu i przejrzeć zmiany; nie ma automatycznego commita, PR ani publikacji. Nie generować opisów semantycznych z nazw symboli. Wersje manifestów nie są wersjami zainstalowanych aplikacji. Main push obejmuje źródła wszystkich trzech fragmentów. GitHub Pages jest już włączone decyzją właściciela (#530); powyższe historyczne instrukcje aktywacji pozostają zapisem warunków pierwszej publikacji.
