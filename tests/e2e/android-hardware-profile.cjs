@@ -11,7 +11,7 @@ const workerPage = path.resolve(__dirname, '../../remote_worker_gui/public/index
   });
   try {
     for (const [width, height] of [[360,800],[390,844],[430,932],[844,390],[1348,926]]) {
-      const page = await browser.newPage({ viewport: { width, height } });
+      const page = await browser.newPage({serviceWorkers:"block", viewport: { width, height } });
       try {
         await page.route('**/*', route => route.request().url() === 'http://worker.test/' ?
           route.fulfill({ path: workerPage }) : route.abort());
