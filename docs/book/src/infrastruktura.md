@@ -25,3 +25,7 @@ Dokumenty deploymentowe przewidują bramkę instalacji, walidację, rollback i k
 ## Izolowane środowisko testów WWW
 
 Wspólny manifest i lockfile w `deploy/playwright-tools` przypinają Playwright 1.65.1 i axe-core 4.14.1 (MPL-2.0, bez dodatkowych zależności wykonawczych). Instalacja używa `npm ci --ignore-scripts` bez pobierania przeglądarki. GitHub-hosted CI wykorzystuje istniejący Chrome z obrazu Ubuntu 24.04 oraz Xvfb do natywnego zoomu. Testy korzystają z syntetycznych fixture i izolowanego backendu loopback; nie korzystają z produkcji. Konfiguracja działającego środowiska VPS nie jest zmieniana przez ten workflow.
+
+## Granica wykonania nadzorowanego
+
+Nie dodano usługi VPS, portu ani kontenera. Ścieżka v4 używa istniejącego HTTPS Areny i osobnego pakietu Android; wewnątrz urządzenia przekazywanie następuje przez Binder. Obserwator i Worker nie współdzielą UID ani prywatnych kluczy. Konfiguracja wdrożeniowa (nieobjęta bieżącym PR) musi wskazywać zaufane publiczne certyfikaty pakietów i przypiąć niezależny publiczny klucz obserwatora.

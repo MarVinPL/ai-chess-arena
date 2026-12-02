@@ -29,3 +29,7 @@ W panelu przewidziano operacje następnego ruchu, autoplay, stop i rozpoczęcia 
 Cztery pola wyboru formatu turnieju, formatu zawodnika, trybu rozumowania i zakresu uprawnienia modelu mają jednoznaczne polskie dostępne nazwy. Szachownica pozostaje pojedynczym obiektem graficznym (role=img); jej dostępna nazwa opisuje kolor, rodzaj i współrzędne wszystkich bierek na podstawie renderowanej pozycji, również przy braku bierek. Pola zachowują współrzędne w atrybutach data i wygląd, bez odrębnych nieprawidłowych nazw ARIA. Nie oznacza to pełnego odbioru WCAG ani testu fizycznego czytnika ekranu.
 
 Karty zawodników i grupy akcji turniejowych zachowują dostępne nazwy oraz potomne treści i przyciski dzięki semantyce nazwanej grupy. Każdy symbol inwentarza ma alternatywę tekstową rodzaju i liczby bierek, również dla zera i króla; podgląd stylu opisuje aktualny styl oraz oba zestawy figur jako jedną grafikę. Dotyczy SVG, Unicode i fallbacku; wygląd, kontrast i działanie kontrolek nie zmieniają się.
+
+## Status nadzorowanego zadania
+
+GUI Workera rozróżnia oczekiwanie na nadzorcę od potwierdzonego uzgodnienia przekazania. Uzgodnienie dokładnej dzierżawy oznacza zwolnienie lokalnej blokady, nie gotowość Areny do instalacji, zatwierdzenie ruchu ani zmianę stanu turnieju. Brak dowodu pozostawia zadanie w stanie oczekiwania lub błędu; interfejs nie zastępuje decyzji koordynatora.

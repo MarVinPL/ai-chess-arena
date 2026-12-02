@@ -48,6 +48,7 @@ import remote_worker_job_registry
 import remote_worker_job_delivery
 from remote_worker_http_validation import read_worker_json, WorkerRequestError
 from remote_worker_rate_policy import WorkerRatePolicy
+from remote_worker_stop_observer_api import ROUTE as STOP_OBSERVER_ROUTE, handle_stop_observer
 import remote_worker_jobs
 import remote_worker_version_reports
 import android_release_feed
@@ -2229,6 +2230,17 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         path = _route_path(self.path)
         global board, moves, timings, illegal_moves, running, started_at, last_error, last_move
+        if path == STOP_OBSERVER_ROUTE:
+            if os.environ.get('ARENA_ANDROID_STOP_OBSERVER_API_ENABLED') != '1':
+                self.close_connection = True
+                self.send_json({'error': 'STOP observer unavailable'}, 503)
+                return
+            try:
+                payload = self._read_worker_request(path)
+                handle_stop_observer(self, DB, payload, admit_identity=self._admit_worker_identity)
+            except WorkerRequestError as exc:
+                self._reject_worker_request(exc)
+            return
         if path == '/api/remote-workers/authenticate':
             # Token-only authentication; issuance is admin-only and offline.
             try:

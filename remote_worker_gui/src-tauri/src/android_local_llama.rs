@@ -29,6 +29,13 @@ impl Drop for LocalOperationPermit {
 }
 
 pub(crate) fn acquire_local_operation() -> Result<LocalOperationPermit, String> {
+    let permit = acquire_operation_inner()?;
+    #[cfg(target_os = "android")]
+    crate::android_supervisor_handoff::require_clear()?;
+    Ok(permit)
+}
+
+fn acquire_operation_inner() -> Result<LocalOperationPermit, String> {
     LOCAL_OPERATION_ACTIVE
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
         .map_err(|_| "Inna lokalna operacja Workera jest w toku".to_owned())?;
@@ -67,6 +74,11 @@ pub(crate) fn acquire_generation() -> Result<LocalGenerationPermit, String> {
 #[cfg(target_os = "android")]
 pub(crate) fn fence_uncertain_native_cleanup() {
     NATIVE_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn acquire_supervisor_recovery() -> Result<LocalGenerationPermit, String> {
+    Ok(LocalGenerationPermit { _operation: acquire_operation_inner()? })
 }
 
 #[cfg(any(target_os = "android", test))]

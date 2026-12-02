@@ -481,7 +481,7 @@ pub(crate) mod journals {
     pub(crate) fn stop_read() -> Result<Option<String>, String> {
         native::journal_read("native-stop-v1")
     }
-    pub(crate) fn stop_insert(proof: &crate::android_native_stop_outbox::JoinedStop) -> Result<(), String> {
+    pub(crate) fn stop_insert(proof: &crate::android_native_stop_outbox::ReportableStop) -> Result<(), String> {
         native::stop_insert(proof)
     }
     pub(crate) fn stop_delete(

@@ -38,3 +38,7 @@ Walidacja telemetrii i zasobów jest wspólna dla mechanizmów koordynatora; zob
 
 
 Źródła kodu i testów (main): [remote_worker_gui/package.json](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_gui/package.json), [remote_worker_gui/src-tauri/Cargo.toml](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_gui/src-tauri/Cargo.toml), [remote_worker_gui/src-tauri/tauri.conf.json](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_gui/src-tauri/tauri.conf.json), [.github/workflows/worker-multiplatform.yml](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/.github/workflows/worker-multiplatform.yml).
+
+## Niezależny nadzorca Android
+
+Kod przygotowuje oddzielny pakiet nadzorcy z izolowanym executorem oraz wzajemną weryfikacją bieżących certyfikatów i UID. Worker przekazuje tylko zweryfikowany deskryptor GGUF i identyfikatory przydziału. Dziennik utrwalony przed ofertą blokuje nowe wykonanie, zmianę poświadczeń i konserwację zasobów do uzyskania dokładnego dowodu zakończenia. Po restarcie można ponowić identyczną ofertę przed rejestracją albo odtworzyć zapisany podpisany dowód. Utrata dowodu przed jego trwałym zapisem pozostawia blokadę. Brak przypiętych certyfikatów i wyłączone bramki nie pozwalają uruchomić tej ścieżki domyślnie. Testy na fizycznym urządzeniu pozostają osobnym odbiorem.

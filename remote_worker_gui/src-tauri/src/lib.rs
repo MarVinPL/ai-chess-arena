@@ -4,6 +4,12 @@ mod android_native_stop_outbox;
 #[cfg(any(target_os = "android", test))]
 #[allow(dead_code, unused_imports)]
 mod android_native_executor;
+#[cfg(any(target_os = "android", test))]
+#[allow(dead_code)]
+mod android_supervisor_handoff;
+#[cfg(target_os = "android")]
+#[allow(dead_code)]
+mod android_supervisor_bridge;
 #[cfg(any(target_os = "android", all(test, unix)))]
 #[allow(dead_code)]
 mod credential_journal;
@@ -102,6 +108,8 @@ pub(crate) fn credential_change_gate() -> Result<std::sync::MutexGuard<'static, 
 // A pending coordinator hold requires the *original* machine token for
 // explicit authenticated release. Never let webview rotation/deletion orphan it.
 fn ensure_no_pending_update() -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    android_supervisor_handoff::require_clear()?;
     #[cfg(target_os = "android")]
     if android_native_stop_outbox::StopOutbox.load().map_err(|_| "Dziennik STOP niedostępny")?.is_some() {
         return Err("Nierozliczony raport STOP".into());
@@ -1114,13 +1122,50 @@ async fn execute_phone_inference_once(
         // The default path preserves legacy behavior. If a reviewed future
         // build opens the gate, route only the authenticated v4 assignment
         // to the native executor while retaining local and credential permits.
-        let mut permit = if android_native_executor::NATIVE_DISPATCH_ENABLED {
-            android_local_llama::acquire_native_generation()?
-        } else {
-            android_local_llama::acquire_generation()?
-        };
+        // This entry alone may recover a pending handoff. No new generation,
+        // credential change or maintenance may use the recovery permit.
+        let mut permit = android_local_llama::acquire_supervisor_recovery()?;
         let _credential_use = credential_use_permit()?;
         let token = token_entry()?.get_password(&server, &worker_id)?;
+        if let Some(handoff) = android_supervisor_handoff::read()? {
+            handoff.verify_binding(&server, &worker_id)?;
+            let outbox = android_native_stop_outbox::StopOutbox;
+            outbox.drain_pending(&permit, &server, &worker_id, &token).await?;
+            if let Some(proof) = android_update_coordinator::fetch_supervised_stop_proof(
+                &server, &worker_id, &token,
+            ).await? {
+                // The recovered STOP must belong to this exact journaled generation.
+                proof.verify_handoff(&server, &worker_id, &handoff)?;
+                outbox.persist_supervised_stop(&permit, proof)?;
+                outbox.drain_pending(&permit, &server, &worker_id, &token).await?;
+            }
+            use android_supervisor_handoff::HandoffStatus;
+            match android_update_coordinator::fetch_supervised_handoff_status(
+                &server, &worker_id, &token, &handoff,
+            ).await? {
+                HandoffStatus::Terminated(proof) => {
+                    // Local Binder reply is never a termination proof.
+                    android_supervisor_bridge::release(&handoff)?;
+                    android_supervisor_handoff::clear(proof)?;
+                    return Ok(serde_json::json!({"state": "supervisor_reconciled"}));
+                }
+                HandoffStatus::Registered => {
+                    // Replay already signed evidence, never launch a replacement.
+                    let _ = tauri::async_runtime::spawn_blocking(move ||
+                        android_supervisor_bridge::recover(&handoff)
+                    ).await.map_err(|_| "Nie można odzyskać sesji nadzorcy")??;
+                }
+                HandoffStatus::Pending => {
+                    android_native_executor::retry_unregistered_handoff(
+                        server, worker_id, token, permit, _credential_use, handoff,
+                    ).await?;
+                }
+            }
+            return Ok(serde_json::json!({"state": "awaiting_supervisor"}));
+        }
+        if !android_native_executor::NATIVE_DISPATCH_ENABLED {
+            permit.mark_legacy_generation();
+        }
         if android_native_stop_outbox::StopOutbox
             .drain_pending(&permit, &server, &worker_id, &token).await? {
             return Ok(serde_json::json!({"state": "stop_report_delivered"}));
@@ -1128,6 +1173,20 @@ async fn execute_phone_inference_once(
         if android_update_recovery::load_pending()?.is_some()
             || android_update_install_journal::load()?.is_some() {
             return Err("Trwa aktualizacja APK — inferencja zablokowana".into());
+        }
+        if android_native_executor::NATIVE_DISPATCH_ENABLED
+            && android_native_executor::SUPERVISOR_HANDOFF_ENABLED
+        {
+            if let Some(proof) = android_update_coordinator::fetch_supervised_stop_proof(
+                &server, &worker_id, &token,
+            ).await? {
+                let outbox = android_native_stop_outbox::StopOutbox;
+                outbox.persist_supervised_stop(&permit, proof)?;
+                if outbox.drain_pending(&permit, &server, &worker_id, &token).await? {
+                    return Ok(serde_json::json!({"state": "stop_report_delivered"}));
+                }
+                return Err("Brak trwałego raportu nadzorowanego STOP".into());
+            }
         }
         let assignment = if android_native_executor::NATIVE_DISPATCH_ENABLED {
             android_update_coordinator::fetch_native_inference_job(&server, &worker_id, &token).await?
@@ -1139,6 +1198,7 @@ async fn execute_phone_inference_once(
             DispatchRoute::NativeV4 => {
                 // A native error returns directly. No Termux fallback.
                 return match android_native_executor::run(server, worker_id, permit, _credential_use, assignment).await? {
+                    android_native_executor::Outcome::AwaitingSupervisor => Ok(serde_json::json!({"state": "awaiting_supervisor"})),
                     android_native_executor::Outcome::MoveReceived(state) => Ok(serde_json::json!({"state": state})),
                     android_native_executor::Outcome::StopReportDelivered => Ok(serde_json::json!({"state": "stop_report_delivered"})),
                 };

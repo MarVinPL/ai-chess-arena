@@ -1,8 +1,8 @@
 // App-private bridge to the exact pinned llama.cpp ABI used by CI.
 //
 // This library exports no user-controlled HTTP, UI or scheduling interface.
-// Only the Rust coordinator may call it after independently verifying the
-// GGUF bytes and holding a counted native model-session guard. The bridge
+// Only the trusted executor may call it after independently verifying the
+// GGUF bytes and acquiring its exclusive model-session ownership. The bridge
 // supports exactly one model at a time. A return code is NOT lease approval.
 // Rust owns the execution lifetime and validates the resulting chess move.
 #include "llama.h"
@@ -14,10 +14,15 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 namespace {
 std::mutex engine_mutex;
 llama_model * loaded_model = nullptr;
+FILE * loaded_file = nullptr; // Own the duplicate until model destruction.
 bool backend_initialized = false;
 // STOP may be raised while generation holds engine_mutex. It remains sticky
 // until the old model is destroyed; a new invocation must not clear it.
@@ -36,13 +41,14 @@ int arena_llama_begin_session() noexcept {
     return 0;
 }
 
-extern "C" __attribute__((visibility("default")))
-int arena_llama_model_open(const char * private_gguf_path) noexcept {
-    if (private_gguf_path == nullptr || private_gguf_path[0] != '/') return -1;
-    if (std::strlen(private_gguf_path) > 4096) return -1;
+// Both entry points share exactly the same model lifecycle and generation loop.
+// A supplied descriptor must already have been verified by the trusted caller.
+static int open_model(const char * path, FILE * file) noexcept {
     std::lock_guard<std::mutex> guard(engine_mutex);
     if (loaded_model != nullptr) return -2;
     if (stop_requested.load(std::memory_order_acquire)) return -4;
+    // Do not touch the shared file offset when an existing owner rejects us.
+    if (file != nullptr && fseeko(file, 0, SEEK_SET) != 0) return -1;
     runtime_phase.store(RuntimePhase::Loading, std::memory_order_release);
     if (!backend_initialized) {
         llama_backend_init();
@@ -53,7 +59,9 @@ int arena_llama_model_open(const char * private_gguf_path) noexcept {
     params.progress_callback = [](float, void *) {
         return !stop_requested.load(std::memory_order_acquire);
     };
-    llama_model *model = llama_model_load_from_file(private_gguf_path, params);
+    llama_model *model = file != nullptr
+        ? llama_model_load_from_file_ptr(file, params)
+        : llama_model_load_from_file(path, params);
     if (model != nullptr && stop_requested.load(std::memory_order_acquire)) {
         llama_model_free(model);
         model = nullptr;
@@ -63,8 +71,41 @@ int arena_llama_model_open(const char * private_gguf_path) noexcept {
         return -3;
     }
     loaded_model = model;
+    loaded_file = file;
     runtime_phase.store(RuntimePhase::Loaded, std::memory_order_release);
     return 0;
+}
+
+extern "C" __attribute__((visibility("default")))
+int arena_llama_model_open(const char * private_gguf_path) noexcept {
+    if (private_gguf_path == nullptr || private_gguf_path[0] != '/') return -1;
+    if (std::strlen(private_gguf_path) > 4096) return -1;
+    return open_model(private_gguf_path, nullptr);
+}
+
+// Borrow a read-only regular-file descriptor. No path reopening is needed in
+// an isolated Android service. The caller must not seek or mutate the backing
+// file during this exclusive session; dup shares the original file offset.
+extern "C" __attribute__((visibility("default")))
+int arena_llama_model_open_fd(int verified_fd) noexcept {
+    if (verified_fd < 0) return -1;
+    const int fd = fcntl(verified_fd, F_DUPFD_CLOEXEC, 0);
+    if (fd < 0) return -1;
+    const int flags = fcntl(fd, F_GETFL);
+    struct stat info {};
+    if (flags < 0 || (flags & O_ACCMODE) != O_RDONLY ||
+        fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size < 4) {
+        close(fd);
+        return -1;
+    }
+    FILE * file = fdopen(fd, "rb");
+    if (file == nullptr) {
+        close(fd);
+        return -1;
+    }
+    const int result = open_model(nullptr, file);
+    if (result != 0) fclose(file);
+    return result;
 }
 
 extern "C" __attribute__((visibility("default")))
@@ -76,6 +117,10 @@ void arena_llama_model_close() noexcept {
         runtime_phase.store(RuntimePhase::Unloading, std::memory_order_release);
         llama_model_free(loaded_model);
         loaded_model = nullptr;
+    }
+    if (loaded_file != nullptr) {
+        fclose(loaded_file);
+        loaded_file = nullptr;
     }
     runtime_phase.store(RuntimePhase::NoModel, std::memory_order_release);
 }
