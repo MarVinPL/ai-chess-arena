@@ -6,7 +6,7 @@ Dokumentacja robocza, kod main z 02.12.2026 (`bf8bed2`). Nie jest dowodem instal
 
 ## Status
 
-Platforma pozostaje planowana i wstrzymana do osobnej zgody. W analizowanym workflow multiplatform nie ma joba macOS. Wspólne manifesty Tauri/Rust stanowią punkt wyjścia, lecz nie dowodzą, że aplikacja działa na Apple Silicon.
+Platforma pozostaje planowana i wstrzymana do osobnej zgody. Stan jobów multiplatform podaje [generowana macierz](workery-platformy.md#bramki-z-kodu). Wspólne manifesty Tauri/Rust stanowią punkt wyjścia, lecz nie dowodzą, że aplikacja działa na Apple Silicon.
 
 ## Zakres planowany (nie implementacja)
 

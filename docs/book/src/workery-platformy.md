@@ -4,16 +4,34 @@ Dokumentacja robocza, kod main z 02.12.2026 (`bf8bed2`). Nie jest dowodem instal
 
 [Workery — przegląd](workery.md).
 
-## Snapshot stanu
+## Bramki z kodu
 
-Stan kodu i decyzji z 02.12.2026. Nie jest to dynamiczny monitoring ani potwierdzenie instalacji.
+Poniższy blok jest deterministycznie sprawdzany względem źródeł bieżącego commita. Rozpoznaje wyłącznie jawnie obsługiwane warunki jobów, nie przewiduje wyniku CI ani nie potwierdza dostępności platformy. Wersje manifestów: [rozdział nadrzędny](workery.md#aplikacja-i-kontrakt).
 
-| Platforma | CI w main | Wydanie / odbiór |
-| --- | --- | --- |
-| [Android ARM64](workery-android.md) | Selektywny CI dla PR i main; natywny dispatch wyłączony | Latest worker-v0.1.5 ARM64; versionCode 1006 według [#461](https://github.com/MarVinPL/ai-chess-arena/issues/461); [#295](https://github.com/MarVinPL/ai-chess-arena/issues/295) i [#473](https://github.com/MarVinPL/ai-chess-arena/issues/473) otwarte |
-| [Windows](workery-windows.md) | Job z literalnym false | [#381](https://github.com/MarVinPL/ai-chess-arena/issues/381): 3/5 kontroli, kontrolny EXE i końcowy odbiór oczekują |
+<!-- BEGIN generated: worker-ci-gates -->
+
+| Job / platforma | Bramka w kodzie |
+| --- | --- |
+| Linux | Blokada literalna false |
+| Windows | Blokada literalna false |
+| Android — PR | Warunkowa selekcja |
+| Android — main | Warunkowa selekcja |
+| macOS Apple Silicon | Brak osobnego joba w tym workflow |
+
+Stała źródłowa `NATIVE_DISPATCH_ENABLED`: **false**.
+
+<!-- END generated: worker-ci-gates -->
+
+## Snapshot wydania i odbioru
+
+Stan decyzji i dowodów z 02.12.2026. Nie jest to dynamiczny monitoring ani potwierdzenie instalacji.
+
+| Platforma | Wydanie / odbiór |
+| --- | --- |
+| [Android ARM64](workery-android.md) | Latest worker-v0.1.5 ARM64; versionCode 1006 według [#461](https://github.com/MarVinPL/ai-chess-arena/issues/461); [#295](https://github.com/MarVinPL/ai-chess-arena/issues/295) i [#473](https://github.com/MarVinPL/ai-chess-arena/issues/473) otwarte |
+| [Windows](workery-windows.md) | [#381](https://github.com/MarVinPL/ai-chess-arena/issues/381): 3/5 kontroli, kontrolny EXE i końcowy odbiór oczekują |
 | [Linux](workery-linux.md) | Job z literalnym false | Wstrzymany; brak dowodu aktualnego wydania i instalacji |
-| [macOS Apple Silicon ARM64](workery-macos.md) | Brak joba macOS w sprawdzonym multiplatform | Planowany, pauza [#382](https://github.com/MarVinPL/ai-chess-arena/issues/382), fizyczny [#390](https://github.com/MarVinPL/ai-chess-arena/issues/390) NOT VERIFIED |
+| [macOS Apple Silicon ARM64](workery-macos.md) | Planowany, pauza [#382](https://github.com/MarVinPL/ai-chess-arena/issues/382), fizyczny [#390](https://github.com/MarVinPL/ai-chess-arena/issues/390) NOT VERIFIED |
 
 ## Jak interpretować dowody
 

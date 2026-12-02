@@ -6,7 +6,7 @@ Dokumentacja robocza, kod main z 02.12.2026 (`bf8bed2`). Nie jest dowodem instal
 
 ## Status
 
-W analizowanym main job Windows istnieje, ale jego warunek zawiera literalne false. Wznowienie kompilacji to odrębne zadanie [#381](https://github.com/MarVinPL/ai-chess-arena/issues/381) (3/5 kontroli według obowiązującego zapisu). [PR #533](https://github.com/MarVinPL/ai-chess-arena/pull/533) jest niescalonym projektem zmiany; nie jest częścią main ani dowodem aktywacji.
+Aktualny warunek joba Windows: [generowana macierz](workery-platformy.md#bramki-z-kodu). Wznowienie kompilacji to odrębne zadanie [#381](https://github.com/MarVinPL/ai-chess-arena/issues/381) (3/5 kontroli według obowiązującego zapisu). [PR #533](https://github.com/MarVinPL/ai-chess-arena/pull/533) jest niescalonym projektem zmiany; nie jest częścią main ani dowodem aktywacji.
 
 ## Kod i wymagania
 

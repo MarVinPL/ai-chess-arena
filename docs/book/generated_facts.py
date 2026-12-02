@@ -10,6 +10,7 @@ import sys
 import tomllib
 
 import contracts
+import worker_facts
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -68,6 +69,7 @@ def proposals(root):
         ("api.md", "remote-worker-message-limit", contracts.fragment(read("remote_worker_protocol.py"))),
         ("architektura.md", "checkpoint-schema", marked("checkpoint-schema", f"Wersja schematu checkpointu w kodzie: **{schema}**.")),
         ("workery.md", "worker-manifest-versions", marked("worker-manifest-versions", table)),
+        ("workery-platformy.md", "worker-ci-gates", marked("worker-ci-gates", worker_facts.fragment(read(worker_facts.WORKFLOW), read(worker_facts.NATIVE)))),
     )
     changes = {}
     for chapter, name, expected in specs:

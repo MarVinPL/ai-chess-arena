@@ -6,7 +6,7 @@ Dokumentacja robocza, kod main z 02.12.2026 (`bf8bed2`). Nie jest dowodem instal
 
 ## Status i zakres
 
-Android ARM64 ma warunkowo aktywne joby CI dla PR i main. Publiczny release Latest worker-v0.1.5 zawiera APK ARM64; versionCode 1006 wynika z odbioru [#461](https://github.com/MarVinPL/ai-chess-arena/issues/461). To dowód wydania, nie instalacji ani zgodności każdego aktualnego commita.
+Bramki jobów Android ARM64 dla PR i main: [generowana macierz](workery-platformy.md#bramki-z-kodu). Publiczny release Latest worker-v0.1.5 zawiera APK ARM64; versionCode 1006 wynika z odbioru [#461](https://github.com/MarVinPL/ai-chess-arena/issues/461). To dowód wydania, nie instalacji ani zgodności każdego aktualnego commita.
 
 ## Instalacja i konfiguracja
 
@@ -14,7 +14,7 @@ Do fizycznego odbioru stosować wyłącznie zatwierdzone, właściwie podpisane 
 
 ## Inferencja i modele
 
-W kodzie znajdują się moduły osadzonego llama.cpp, natywnego executora, cyklu życia modelu, preflight, cache, pobierania i QUIC. W analizowanym main NATIVE_DISPATCH_ENABLED ma wartość false. Według rozliczenia [#295](https://github.com/MarVinPL/ai-chess-arena/issues/295) domyślna ścieżka używa lokalnej usługi llama.cpp; działająca ścieżka bez Termux pozostaje do odbioru. Obecność modułu nie jest dowodem jego aktywacji. Zobacz [inferencję](workery-inferencja.md) i [telemetrię](workery-telemetria.md).
+W kodzie znajdują się moduły osadzonego llama.cpp, natywnego executora, cyklu życia modelu, preflight, cache, pobierania i QUIC. Aktualną wartość źródłowej bramki natywnego dispatchu podaje [generowana macierz](workery-platformy.md#bramki-z-kodu). Według rozliczenia [#295](https://github.com/MarVinPL/ai-chess-arena/issues/295) domyślna ścieżka używa lokalnej usługi llama.cpp; działająca ścieżka bez Termux pozostaje do odbioru. Obecność modułu nie jest dowodem jego aktywacji. Zobacz [inferencję](workery-inferencja.md) i [telemetrię](workery-telemetria.md).
 
 ## Aktualizacje i diagnostyka
 

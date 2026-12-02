@@ -6,7 +6,7 @@ Dokumentacja robocza, kod main z 02.12.2026 (`bf8bed2`). Nie jest dowodem instal
 
 ## Status
 
-Job Linux jest obecny w workflow, ale warunek zawiera literalne false. Platforma jest wstrzymana do osobnej decyzji; nie potwierdzono aktualnej kompilacji, wydania ani instalacji. Zasady pauzy: [#381](https://github.com/MarVinPL/ai-chess-arena/issues/381) i [#382](https://github.com/MarVinPL/ai-chess-arena/issues/382).
+Aktualny warunek joba Linux: [generowana macierz](workery-platformy.md#bramki-z-kodu). Platforma jest wstrzymana do osobnej decyzji; nie potwierdzono aktualnej kompilacji, wydania ani instalacji. Zasady pauzy: [#381](https://github.com/MarVinPL/ai-chess-arena/issues/381) i [#382](https://github.com/MarVinPL/ai-chess-arena/issues/382).
 
 ## Kod i granice
 
