@@ -1,50 +1,67 @@
-name: Temporary #578 read-only token proof
+name: Documentation Advisor
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
-permissions: {}
+permissions:
+  contents: read
+  issues: read
 concurrency:
-  group: issue-578-token-proof
+  group: docs-advisor-main
   cancel-in-progress: false
 jobs:
-  proof:
-    if: github.repository == 'MarVinPL/ai-chess-arena' && github.ref == 'refs/heads/ci/issue-578-cache-maintenance' && github.event_name == 'workflow_dispatch'
+  advisor:
+    if: github.repository == 'MarVinPL/ai-chess-arena' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
-      actions: read
-      pull-requests: read
+      issues: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
-      - name: Verify controller and token
+      - name: Install pinned mdBook
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: mdbook@0.5.4
+          checksum: 'true'
+          fallback: none
+      - name: Produce read-only proposal summary
         env:
           GH_TOKEN: ${{ github.token }}
-          PYTHONDONTWRITEBYTECODE: '1'
-        run: |
-          set -euo pipefail
-          env -u GITHUB_ACTIONS python3 -m unittest discover -s tests -p test_github_cache_maintenance.py
-          python3 - <<'PY'
-          from pathlib import Path
-          import os, json, types
-          source = Path("scripts/github_cache_maintenance.py").read_text()
-          # Adapt only expected identity in memory; no production source change.
-          old_path = 'current.get("path") != ".github/workflows/github-cache-maintenance.yml"'
-          old_branch = 'current.get("head_branch") != "main"'
-          assert source.count(old_path) == source.count(old_branch) == 1
-          source = source.replace(old_path, 'current.get("path") != ".github/workflows/docs-advisor.yml"').replace(old_branch, 'current.get("head_branch") != "ci/issue-578-cache-maintenance"')
-          module = types.ModuleType("proof")
-          exec(compile(source, "controller-adapted-in-memory", "exec"), module.__dict__)
-          api = module.GitHub(os.environ["GITHUB_REPOSITORY"])
-          own = int(os.environ["GITHUB_RUN_ID"])
-          pr = api.get("pulls/579")
-          assert pr["number"] == 579 and pr["state"] == "open"
-          result = module.report(api)
-          assert result["deletion_enabled"] is False
-          assert own not in result["possible_writer_run_ids"]
-          assert all(module.PR_REF.fullmatch(x["ref"]) for x in result["candidates"])
-          assert len(result["candidates"]) + len(result["protected"]) == result["count"]
-          print(json.dumps({"proof":"PASS","run_id":own,"sha":os.environ["GITHUB_SHA"],"pr_read":"PASS","self_identity":"PASS","count":result["count"],"bytes":result["bytes"],"usage_consistent":result["usage_consistent"],"candidate_count":len(result["candidates"]),"protected_count":len(result["protected"]),"possible_writer_run_ids":result["possible_writer_run_ids"],"deletion_enabled":False}))
-          PY
+          ADVISOR_ISSUES_ENABLED: ${{ vars.ARENA_DOCS_ADVISOR_ISSUES_ENABLED }}
+          ADVISOR_REORGANIZATION_ENABLED: ${{ vars.ARENA_DOCS_ADVISOR_REORGANIZATION_ENABLED }}
+        run: python3 docs/book/advisor_github.py --ref "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+  writer:
+    needs: advisor
+    if: >-
+      ${{ success() && github.repository == 'MarVinPL/ai-chess-arena' &&
+          github.ref == 'refs/heads/main' &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+          vars.ARENA_DOCS_ADVISOR_ISSUES_ENABLED == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install pinned mdBook
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: mdbook@0.5.4
+          checksum: 'true'
+          fallback: none
+      - name: Create reviewed-scope proposal issues only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ADVISOR_ISSUES_ENABLED: ${{ vars.ARENA_DOCS_ADVISOR_ISSUES_ENABLED }}
+          ADVISOR_REORGANIZATION_ENABLED: ${{ vars.ARENA_DOCS_ADVISOR_REORGANIZATION_ENABLED }}
+        run: python3 docs/book/advisor_github.py --ref "$GITHUB_SHA" --write >> "$GITHUB_STEP_SUMMARY"
