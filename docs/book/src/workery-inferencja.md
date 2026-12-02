@@ -31,3 +31,7 @@ Czas ostatnich getterów nie jest odświeżany przez kolejne odczyty. Snapshot m
 ## Lokalna prezentacja runtime (#398)
 
 Istniejąca ręczna diagnostyka wyświetla snapshot #394: fazę w chwili odczytu, identyfikator obserwacji, generację konfiguracji, rewizję mostu, politykę builda, czas rzeczywistych getterów, kontekst/batch/wątki i lokalnie zweryfikowane powiązanie modelu. Ostatni wynik i kompletny pomiar historyczny pozostają osobne (tożsamość sesji, liczniki, czasy faz). Nie ma nowego cyklu próbkowania runtime, pobrania modelu, inferencji, benchmarku ani autoryzacji przydziału. Snapshot procesu aplikacji nie dowodzi zastosowania preferencji operatora lub gotowości Areny.
+
+## Admission zasobów przed natywnym wykonaniem (#295, etap A)
+
+Natywny executor w istniejącym ownerze, ładowanie modelu i ręczny benchmark korzystają ze wspólnej bramki preferencji; przed inicjalizacją llama.cpp i generacją sprawdzają tę samą rewizję, istniejące uprawnienia oraz zasoby. Bez wiarygodnej estymacji dodatkowego szczytu pamięci zwracają odmowę przed load, bez sztucznych kosztów, bez pobierania lub benchmarku dla uzyskania estymacji. Zachowano legalne UCI, konfigurację mostu, join, cleanup, STOP/ACK, istniejący lease i brak aktywacji dispatchu/benchmarku/nadzorcy. Odrębny etap dostarczy estymator i applied evidence.

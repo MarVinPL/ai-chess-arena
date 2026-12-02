@@ -63,6 +63,8 @@ mod android_hardware_profile;
 mod android_resource_snapshot;
 #[cfg(any(target_os = "android", all(test, unix)))]
 mod android_resource_preferences;
+#[cfg(any(target_os = "android", all(test, unix)))]
+mod android_resource_gate;
 #[cfg(any(target_os = "android", test))]
 mod android_telemetry;
 #[cfg(target_os = "android")]

@@ -41,3 +41,7 @@ Natywne IPC zwraca wersję, rewizję, żądane preferencje i jawne enforcement=n
 ## Status preferencji w panelu (#398)
 
 Edytor Android działa offline i pokazuje zapisany stan oraz niezweryfikowany applied. Zmiana preferencji nie modyfikuje zadań, autoryzacji ani egzekwowania #295. Dotychczasowe poglądowe suwaki pozostają wyłącznie w widoku innych platform.
+
+## Natywne bramki zasobów (#295, etap A)
+
+Zapisane limity #398 są konsumowane przez bramkę przygotowania, cache i natywnego wykonania. Niezależne źródła bezpieczeństwa nie wymagają zgody na raportowanie. Nie ma jeszcze pozytywnej autoryzacji pamięci ani applied revision; pozostają kolejne etapy. Istniejące kontrakty admission, rezerwacji i STOP/ACK są nadrzędne.

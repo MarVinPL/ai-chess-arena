@@ -5,7 +5,8 @@
 //! refuses to trust protocol or filename as proof of model integrity.
 #![cfg(target_os = "android")]
 
-use crate::android_model_cache::{model_path, verify_model, DEFAULT_FREE_RESERVE_BYTES};
+use crate::android_model_cache::{model_path, verify_model};
+use crate::android_resource_gate::{Operation, platform::Gate};
 use crate::android_model_source::{validate_model_source, ApprovedGguf};
 use jni::objects::{JClass, JObject, JString, JValue};
 use jni::{JavaVM, NativeMethod};
@@ -97,6 +98,7 @@ pub(crate) fn android_gguf_cache_root() -> Result<PathBuf, String> {
 fn download_verified_gguf_via_http3(
     approved: &ApprovedGguf,
     check: Arc<Mutex<PreparationCheck>>,
+    reserve_bytes: u64,
 ) -> Result<(PathBuf, String), String> {
     validate_model_source(approved)?;
     let _scope = PreparationScope::enter(check)?;
@@ -135,7 +137,7 @@ fn download_verified_gguf_via_http3(
                 JValue::Object(&JObject::from(sha)),
                 JValue::Long(i64::try_from(approved.size_bytes)
                     .map_err(|_| "GGUF przekracza limit Android")?),
-                JValue::Long(i64::try_from(DEFAULT_FREE_RESERVE_BYTES)
+                JValue::Long(i64::try_from(reserve_bytes)
                     .map_err(|_| "Nieprawidłowa rezerwa pamięci")?),
             ],
         ).map_err(|_| "Android HttpEngine przerwał pobieranie GGUF")?
@@ -170,6 +172,7 @@ fn download_verified_gguf_via_http3(
 #[allow(dead_code)]
 async fn download_with_controlled_fallback<P, L>(
     approved: &ApprovedGguf, progress: P, mut check_preparation_lease: L,
+    reserve_bytes: u64,
 ) -> Result<(PathBuf, String), String>
 where P: FnMut(u64, u64), L: FnMut(bool) -> Result<(), String> + Send + 'static {
     validate_model_source(approved)?;
@@ -192,7 +195,7 @@ where P: FnMut(u64, u64), L: FnMut(bool) -> Result<(), String> + Send + 'static 
         })));
         // Caller must execute on a background worker; no automatic retry
         // after any HttpEngine failure (including revoked lease or bad bytes).
-        let result = download_verified_gguf_via_http3(approved, check.clone())?;
+        let result = download_verified_gguf_via_http3(approved, check.clone(), reserve_bytes)?;
         check.lock().map_err(|_| "Nieustalona dzierżawa GGUF")?(true)?;
         return Ok(result);
     }
@@ -203,7 +206,7 @@ where P: FnMut(u64, u64), L: FnMut(bool) -> Result<(), String> + Send + 'static 
         Err(_) => return Err("Nie można utworzyć cache GGUF".into()),
     }
     let path = crate::android_model_download::download_approved_model(
-        &root, approved, DEFAULT_FREE_RESERVE_BYTES,
+        &root, approved, reserve_bytes,
         crate::android_model_cache::android_private_free_bytes, progress,
         |force| {
             if crate::android_update_recovery::load_pending()?.is_some()
@@ -247,6 +250,18 @@ where
         .ok_or("Missing preparation reservation")?;
     check_local_resource_clearance()?;
     let approved = hold.reserved_operation_gate("prepare_gguf", system_unix_ms()?, true)?;
+    let mut gate = Gate::new()?;
+    let reserve_bytes = gate.reserve()?;
+    let target = model_path(&android_gguf_cache_root()?, &approved.sha256)?;
+    let operation = match fs::symlink_metadata(&target) {
+        Ok(meta) if meta.file_type().is_file() => Operation::Reuse,
+        Ok(_) => return Err("Invalid cache target".into()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Operation::Prepare,
+        Err(_) => return Err("Cache target unavailable".into()),
+    };
+    gate.verify(operation, true)?;
+    // Existing verified-cache reuse is only possible on the Rust HTTPS path.
+    // HttpEngine still refuses an existing target; never overwrite it.
     let mut authorization = PreparationReauthorization::new(hold.clone());
     let handle = tokio::runtime::Handle::try_current()
         .map_err(|_| "Missing native async runtime")?;
@@ -263,7 +278,10 @@ where
                         .ok_or_else(|| "Preparation reservation absent".to_owned())
                 })).join().map_err(|_| "Preparation authorization thread failed".to_owned())?
             }),
-            check_local_resource_clearance,
+            || {
+                check_local_resource_clearance()?;
+                gate.verify(operation, force)
+            },
             system_unix_ms,
         )
     };
@@ -273,10 +291,18 @@ where
         let _operation = _operation;
         let _credential = _credential;
         let _gate = crate::android_model_runtime_guard::begin_exclusive_update()?;
-        let (path, protocol) = handle.block_on(download_with_controlled_fallback(&approved, progress, check))?;
+        let check = Arc::new(Mutex::new(check));
+        let transfer_check = check.clone();
+        let (path, protocol) = handle.block_on(download_with_controlled_fallback(&approved, progress,
+            move |force| transfer_check.lock().map_err(|_| "Preparation gate unavailable")?(force),
+            reserve_bytes))?;
         let root = android_gguf_cache_root()?;
         let proof = crate::android_model_lifecycle::PreparationCleanupEvidence::after_joined_success(&hold, &root)?;
         if !proof.matches(&hold) { return Err("Cleanup binding mismatch".into()); }
+        if crate::android_model_cache::android_private_free_bytes()? < reserve_bytes {
+            return Err("insufficient_storage: operator reserve".into());
+        }
+        check.lock().map_err(|_| "Preparation gate unavailable")?(true)?;
         Ok((path, protocol, proof))
     }).await.map_err(|_| "Preparation transport task failed".to_owned())?
 }

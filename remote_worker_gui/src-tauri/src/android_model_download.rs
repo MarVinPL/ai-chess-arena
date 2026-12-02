@@ -125,11 +125,17 @@ where
     match fs::symlink_metadata(&target) {
         Ok(meta) if meta.file_type().is_file() => {
             if meta.len() == approved.size_bytes {
+                if free_space()? < reserve_bytes {
+                    return Err("insufficient_storage: Rezerwa miejsca dla cache".into());
+                }
                 let mut existing = File::open(&target)
                     .map_err(|_| "Nie można odczytać cache GGUF")?;
                 if verify_model(&mut existing, approved.size_bytes, &approved.sha256)
                     .map_err(|_| "Błąd sprawdzania cache GGUF")? {
                     check_active_lease(true)?;
+                    if free_space()? < reserve_bytes {
+                        return Err("insufficient_storage: Rezerwa miejsca dla cache".into());
+                    }
                     return Ok(target);
                 }
             }
@@ -308,4 +314,33 @@ mod tests {
         drop(first);
         assert!(TransferGuard::new().is_ok());
     }
+    #[test]
+    fn verified_reuse_enforces_reserve_before_and_after_hash_without_network() {
+        let _serial=TEST_MUTEX.lock().unwrap();
+        use sha2::{Digest,Sha256};
+        let root=std::env::temp_dir().join(format!("arena-reuse-reserve-{}-{}",std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        fs::create_dir(&root).unwrap();
+        let data=b"GGUFcache";
+        let approved=ApprovedGguf {
+            model_id:1,version_id:2,decision_id:3,
+            sha256:format!("{:x}",Sha256::digest(data)),size_bytes:data.len() as u64,
+            source_url:format!("https://huggingface.co/owner/repo/resolve/{}/model.gguf","1".repeat(40)),
+        };
+        let path=model_path(&root,&approved.sha256).unwrap();
+        fs::write(&path,data).unwrap();
+        // Non-network path: exercise existing async function on a local fixture.
+        let runtime=tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let reserve=12*1024*1024*1024u64;
+        for (spaces,allowed) in [([reserve-1,reserve],false),([reserve,reserve-1],false),([reserve,reserve],true)] {
+            let mut values=spaces.into_iter();
+            let result=runtime.block_on(download_approved_model(&root,&approved,reserve,
+                || Ok(values.next().expect("bounded storage reads")), |_,_| panic!("unexpected download"),
+                |_| Ok(())));
+            assert_eq!(result.is_ok(),allowed);
+            assert_eq!(fs::read(&path).unwrap(),data);
+        }
+        fs::remove_dir_all(&root).unwrap();
+    }
+
 }

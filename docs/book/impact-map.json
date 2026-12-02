@@ -385,6 +385,17 @@
         "workery-telemetria.md",
         "bezpieczenstwo.md"
       ]
+    },
+    {
+      "paths": [
+        "remote_worker_gui/src-tauri/src/android_resource_gate.rs"
+      ],
+      "chapters": [
+        "workery-android.md",
+        "workery-telemetria.md",
+        "workery-inferencja.md",
+        "bezpieczenstwo.md"
+      ]
     }
   ]
 }
