@@ -12,6 +12,7 @@ ATTEMPT = re.compile(r"[0-9a-f]{32}")
 SHA = re.compile(r"[0-9a-f]{40}")
 CREDENTIAL = "arena-build.json"
 STATE_DIRECTORY = Path("/var/lib/arena-android-build")
+PUBLICATION_ROOT = Path("/run/arena-build-admission")
 # These paths are also used in systemd properties with list/specifier syntax.
 SAFE_PATH = re.compile(r"/[A-Za-z0-9_./+-]+")
 
@@ -44,7 +45,9 @@ class Handoff:
         forbidden = (Path("/etc"), Path("/usr"), Path("/var"), Path("/home"),
                      Path("/home/debian"), Path("/run"))
         if any(root in forbidden or root.is_relative_to(STATE_DIRECTORY)
-               or STATE_DIRECTORY.is_relative_to(root) for root in roots):
+               or STATE_DIRECTORY.is_relative_to(root)
+               or root.is_relative_to(PUBLICATION_ROOT)
+               or PUBLICATION_ROOT.is_relative_to(root) for root in roots):
             raise ValueError("overbroad build write root")
         checked_path(self.java_home)
         if (self.backup.confirmed is not True

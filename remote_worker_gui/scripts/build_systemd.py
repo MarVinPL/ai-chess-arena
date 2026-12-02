@@ -1,9 +1,12 @@
 """Bounded systemd adapter; no service is installed or started on import."""
 from pathlib import Path
 import re
+import os
+import stat
 import subprocess
 from hashlib import sha256
 from build_handoff import Handoff
+from build_admission import identity
 from build_launcher import ATTEMPT, unit_spec
 
 UNIT = re.compile(r"arena-android-build-([0-9a-f]{32})\.service")
@@ -13,6 +16,27 @@ def checked_unit(name):
     if not isinstance(name, str) or not UNIT.fullmatch(name):
         raise ValueError("invalid build unit")
     return name
+
+
+def trusted_entry():
+    """The already reviewed administrator launcher tree supplies unit code."""
+    entry = Path(__file__).absolute().with_name("build_unit_entry.py")
+    if entry.resolve(strict=True) != entry:
+        raise ValueError("Noncanonical controller entry")
+    for parent in entry.parents:
+        st = parent.lstat()
+        if (not stat.S_ISDIR(st.st_mode) or st.st_uid != 0
+                or st.st_gid != 0 or st.st_mode & 0o022):
+            raise ValueError("Unprotected controller directory")
+    for name in ("build_unit_entry.py","build_launcher.py","build_admission.py",
+                 "build_handoff.py","build_preflight.py","build_systemd.py"):
+        st = (entry.parent/name).lstat()
+        if (not stat.S_ISREG(st.st_mode) or st.st_uid != 0
+                or st.st_gid != 0 or st.st_mode & 0o022 or st.st_nlink != 1):
+            raise ValueError("Unprotected controller source")
+    if os.path.lexists(entry.parent/"__pycache__"):
+        raise ValueError("Controller bytecode cache requires review")
+    return entry
 
 
 def verify_limits(profile, directory):
@@ -125,6 +149,13 @@ class Backend:
                     exit=int(data["ExecMainStatus"]), exit_kind=int(data["ExecMainCode"]))
 
     def start(self, spec):
+        # The former unshared production path is disabled. Fake backends
+        # can still exercise the legacy local contract in unit tests.
+        if self.store is None:
+            raise RuntimeError("build credential store is required")
+        raise ValueError("Shared admission required; direct start refused")
+
+    def start_parked(self, spec):
         attempt = UNIT.fullmatch(checked_unit(spec.name)).group(1)
         if self.store is None:
             raise RuntimeError("build credential store is required")
@@ -135,11 +166,29 @@ class Backend:
         if spec != unit_spec(self.profile, attempt, self.worktree, self.sha,
                              handoff=handoff, credential=credential):
             raise ValueError("spec differs from policy")
+        if spec.argv[4] != str(trusted_entry()):
+            raise ValueError("Unexpected trusted controller entry")
+        # Caller holds the existing local transaction. No authority RPC here.
+        record = self.store.read()
+        if (not record or record["attempt"] != attempt or record["unit"] != spec.name
+                or record["state"] != "STARTING" or record["handoff"] != digest):
+            raise ValueError("No exact parked launch intent")
+        shared = record.get("shared_admission", {})
+        lease = shared.get("lease") or {}
+        if (shared.get("phase") != "ACTIVE"
+                or shared.get("identity") != identity(handoff,attempt,self.sha)
+                or shared.get("pending",{}).get("inflight") is not False
+                or shared["pending"]["operation"] != "checkpoint"
+                or lease.get("state") != "RESERVED" or lease.get("revision",0) < 2):
+            raise ValueError("No exact reserved checkpoint")
         argv = ["/usr/bin/systemd-run", "--no-ask-password", "--expand-environment=no",
                 "--unit=" + spec.name, "--description=" + dict(spec.properties)["Description"]]
         argv.extend("--property=" + key + "=" + value
                     for key, value in spec.properties if key != "Description")
-        self.call([*argv, "--", *spec.argv])
+        self.call([*argv, "--", *spec.argv,
+                   "--reservation-id", lease["reservation_id"],
+                   "--generation", str(lease["fencing_generation"]),
+                   "--reserved-revision", str(lease["revision"])])
         observed = self.show(spec.name)
         if observed is None or observed["Description"] != "Arena Android build " + digest:
             raise ValueError("unconfirmed launch binding")

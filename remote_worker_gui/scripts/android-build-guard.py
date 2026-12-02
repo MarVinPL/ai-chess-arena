@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 
 from build_handoff import Handoff, STATE_DIRECTORY
+from build_admission import Adapter
 from build_launcher import Launcher, Store
 from build_preflight import BackupClearance, Profile
 from build_systemd import Backend
@@ -15,7 +16,7 @@ def read_json(path):
     return json.loads(path.read_text())
 
 
-def main():
+def main(*, adapter=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     start = commands.add_parser("start")
@@ -30,6 +31,8 @@ def main():
     commands.add_parser("cancel").add_argument("attempt")
     args = parser.parse_args()
     try:
+        if args.command == "start" and type(adapter) is not Adapter:
+            raise ValueError("Operational shared authority not supplied; standalone start disabled")
         if os.geteuid() != 0 or STATE_DIRECTORY.resolve(strict=True) != STATE_DIRECTORY:
             raise ValueError("a root-administered state directory is required")
         if STATE_DIRECTORY.stat().st_uid != 0:
@@ -43,8 +46,8 @@ def main():
             backup = BackupClearance.from_operator(args.backup_checked_at, args.backup_clear_until)
             handoff = Handoff(profile, paths, budgets, backup, args.java_home)
             backend.profile, backend.worktree, backend.sha = profile, Path(paths["worktree"]), args.sha
-            record = launcher.reserve(profile, paths, backup, args.sha,
-                                      disk_budgets=budgets, handoff=handoff)
+            record = launcher.reserve_shared(profile, paths, backup, args.sha,
+                                      disk_budgets=budgets, handoff=handoff, adapter=adapter)
         elif args.command == "cancel":
             record = launcher.cancel(args.attempt)
         else:

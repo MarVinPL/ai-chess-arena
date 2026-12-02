@@ -1,17 +1,22 @@
 """ADM-B: narrow synthetic client of the frozen host admission v1 contract.
 
 No transport installation, privileged commands, host ledger or release API.
-The injected transport is a test seam, not an authenticated production client.
+The injected transport is not an authenticated production client by itself.
+The reviewed external controller supplies it; standalone execution has no
+operational transport. The unit consumes only protected checkpoint records.
 """
 from dataclasses import asdict
 from hashlib import sha256
 import json
 import math
+import os
+from pathlib import Path
+import stat
 import re
 import time
 import uuid
 
-from build_handoff import ATTEMPT, SHA, Handoff
+from build_handoff import ATTEMPT, SHA, Handoff, PUBLICATION_ROOT
 from build_preflight import GIB, WRITE_ROOTS, Filesystem, filesystem_failures
 
 CONTRACT_COMMIT = "c1949b102cddf9a6bbb8769585b5f8bb3a61f09d"
@@ -267,3 +272,147 @@ def validate_local(record):
     elif "receipt" in shared:
         raise ValueError("Unexpected release receipt")
     return shared
+
+
+# Same checkpoint fields as Admin Tools #16 (805b9c5), plus the exact
+# Arena systemd invocation ID. This is a read-only publication, not a ledger.
+PUBLISHED_FIELDS = {"schema","identity_sha256","grant_sha256","boot_id",
+                    "sampled_ns","valid_until_ns","reservation_id",
+                    "fencing_generation","revision","state","invocation_id"}
+MAX_AGE_NS = 5_000_000_000
+PARK_NS = 10_000_000_000
+
+
+def unique_pairs(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate publication key")
+        result[key] = value
+    return result
+
+
+def read_publication(attempt):
+    """Fixed root-owned, read-only path. No socket, RPC or writer."""
+    if type(attempt) is not str or not ATTEMPT.fullmatch(attempt):
+        raise ValueError("Invalid publication identity")
+    path = PUBLICATION_ROOT / (attempt + ".json")
+    for parent in path.parents:
+        info = parent.lstat()
+        if (not stat.S_ISDIR(info.st_mode) or info.st_uid != 0
+                or info.st_gid != 0 or info.st_mode & 0o022):
+            raise ValueError("Unprotected publication directory")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
+    with os.fdopen(fd,"rb") as stream:
+        info = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0
+                or info.st_gid != 0 or info.st_mode & 0o022
+                or info.st_nlink != 1 or info.st_size > 65536):
+            raise ValueError("Unprotected publication")
+        raw = stream.read(65537)
+    if len(raw) > 65536:
+        raise ValueError("Publication exceeds bound")
+    return json.loads(raw, object_pairs_hook=unique_pairs)
+
+
+class PublishedGate:
+    """Park before build allocation; require fresh fenced observations.
+
+    The external #4 controller publishes committed observations and enforces
+    stop independently. Loss of publication, expiry or fence change latches
+    refusal. This consumer never calls the authority or updates Store.
+    """
+    def __init__(self, ident, reservation, generation, reserved_revision,
+                 boot, invocation, *, read=read_publication,
+                 clock=time.monotonic_ns, sleep=time.sleep):
+        self.ident = validate_identity(ident)
+        self.identity_sha = sha256(canonical(ident)).hexdigest()
+        self.reservation, self.generation = reservation, generation
+        self.revision = reserved_revision
+        self.boot, self.invocation = boot, invocation
+        if (not all(type(v) is str and ATTEMPT.fullmatch(v) and v != "0"*32
+                    for v in (reservation,boot,invocation))
+                or not all(type(v) is int and 1 <= v < 2**63
+                           for v in (generation,reserved_revision))
+                or reserved_revision < 2):
+            raise ValueError("Invalid parked binding")
+        self.read,self.clock,self.sleep = read,clock,sleep
+        self.opened = self.clock()
+        self.last_clock = self.opened
+        self.last = None
+        self.seen = None
+        self.failed = False
+
+    def _checked(self, p, now):
+        if (type(p) is not dict or set(p) != PUBLISHED_FIELDS
+                or type(p["schema"]) is not int or p["schema"] != 1
+                or p["identity_sha256"] != self.identity_sha
+                or p["reservation_id"] != self.reservation
+                or type(p["fencing_generation"]) is not int
+                or p["fencing_generation"] != self.generation
+                or p["boot_id"] != self.boot or p["invocation_id"] != self.invocation
+                or p["state"] != "RUNNING"
+                or type(p["grant_sha256"]) is not str or not DIGEST.fullmatch(p["grant_sha256"])
+                or not all(type(p[k]) is int and 0 <= p[k] < 2**63
+                           for k in ("revision","sampled_ns","valid_until_ns"))
+                or (p["revision"] <= self.revision and p != self.last)
+                or not p["sampled_ns"] <= now < p["valid_until_ns"]
+                           <= p["sampled_ns"]+MAX_AGE_NS+1):
+            raise ValueError("Checkpoint binding or freshness refused")
+        if self.seen is not None and (
+                p["grant_sha256"] != self.seen["grant_sha256"]
+                or p["sampled_ns"] < self.seen["sampled_ns"]
+                or p["revision"] < self.seen["revision"]
+                or (p["revision"] == self.seen["revision"] and p != self.seen)):
+            raise ValueError("Checkpoint stream changed")
+        self.seen = dict(p)
+        return p
+
+    def valid(self):
+        """Check cached expiry and protected publication on every monitor poll."""
+        if self.failed or self.last is None:
+            return False
+        try:
+            p = self.read(self.ident["attempt_id"])
+            now = self.clock()
+            if not self.last_clock <= now < self.last["valid_until_ns"]:
+                raise ValueError("Cached checkpoint expired")
+            self._checked(p,now)
+            self.last_clock = now
+            return True
+        except Exception:
+            self.failed = True
+            return False
+
+    def check(self):
+        if self.failed:
+            return False
+        # First call parks for at most 10s; after bind, each call must see
+        # a newer revision within the still-valid previous permit.
+        try:
+            end = (self.opened+PARK_NS if self.last is None else
+                   min(self.last["valid_until_ns"],self.clock()+4_000_000_000))
+            for _ in range(102):
+                now = self.clock()
+                if not self.last_clock <= now < end:
+                    raise ValueError("Checkpoint deadline")
+                try:
+                    p = self.read(self.ident["attempt_id"])
+                except FileNotFoundError:
+                    if self.last is not None:
+                        raise
+                    p = None
+                now = self.clock()
+                if not self.last_clock <= now < end:
+                    raise ValueError("Checkpoint read expired")
+                self.last_clock = now
+                if p is not None:
+                    p = self._checked(p,now)
+                    if p["revision"] > self.revision:
+                        self.revision,self.last = p["revision"],dict(p)
+                        return True
+                self.sleep(min(0.1,(end-now)/1_000_000_000))
+            raise ValueError("No newer checkpoint")
+        except Exception:
+            self.failed = True
+            return False

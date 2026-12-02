@@ -8,7 +8,7 @@ import subprocess
 import time
 from pathlib import Path
 from build_handoff import ATTEMPT, CREDENTIAL, Handoff
-from build_admission import CheckpointCadence, resource_failures
+from build_admission import CheckpointCadence, PublishedGate, identity, resource_failures
 from build_launcher import verify_source
 from build_systemd import verify_limits
 from build_preflight import MIB, STOP_GRACE_SECONDS, collect, evaluate, filesystem_failures
@@ -110,18 +110,21 @@ def oom_events(directory):
 
 
 def monitor(commands, *, root, env, check, output=None, spawn=subprocess.Popen, sleep=time.sleep,
-            admission_check=None, checkpoint_clock=time.monotonic):
+            admission_check=None, checkpoint_clock=time.monotonic, admission_valid=None):
     """A nonzero supervisor exit makes systemd stop the whole service cgroup."""
     exit_codes = {"pressure": 71, "disk": 72, "timeout": 73,
                   "oom": 74, "snapshot_unavailable": 75}
     cadence = None if admission_check is None else CheckpointCadence(admission_check, checkpoint_clock)
     def allowed(force=False):
-        return cadence is None or cadence.allowed(force=force)
+        return ((cadence is None or cadence.allowed(force=force))
+                and (admission_valid is None or admission_valid() is True))
     for argv in commands:
         if not allowed(force=True):
             return 70
         if reason := check():
             return exit_codes[reason]
+        if admission_valid is not None and admission_valid() is not True:
+            return 70
         child = spawn(argv, cwd=root, env=env, stdin=subprocess.DEVNULL,
                       stdout=output, stderr=subprocess.STDOUT)
         while True:
@@ -138,7 +141,7 @@ def monitor(commands, *, root, env, check, output=None, spawn=subprocess.Popen, 
     return 0
 
 
-def run(config, attempt, sha, directory, start, *, admission_check=None):
+def run(config, attempt, sha, directory, start, *, admission_check=None, admission_valid=None):
     worktree = Path(config.paths["worktree"])
     verify_source(worktree, sha)
     snapshot = collect(config.profile, config.paths, config.backup, disk_budgets=config.budgets)
@@ -179,7 +182,8 @@ def run(config, attempt, sha, directory, start, *, admission_check=None):
 
     if admission_check is not None:
         try:
-            if admission_check() is not True:
+            if (admission_check() is not True or
+                    (admission_valid is not None and admission_valid() is not True)):
                 return 70
         except Exception:
             return 70
@@ -188,7 +192,8 @@ def run(config, attempt, sha, directory, start, *, admission_check=None):
         log = Path(config.paths["logs"]) / (attempt + ".log")
         with log.open("xb", buffering=0) as output:
             status = monitor(commands, root=worktree / "remote_worker_gui", env=env,
-                             check=check, output=output, admission_check=admission_check)
+                             check=check, output=output, admission_check=admission_check,
+                             admission_valid=admission_valid)
     except OSError:
         return 1
     if status == 0:
@@ -211,6 +216,9 @@ def main():
     parser.add_argument("--attempt", required=True)
     parser.add_argument("--sha", required=True)
     parser.add_argument("--digest", required=True)
+    parser.add_argument("--reservation-id", required=True)
+    parser.add_argument("--generation", type=int, required=True)
+    parser.add_argument("--reserved-revision", type=int, required=True)
     args = parser.parse_args()
     try:
         credentials = Path(os.environ["CREDENTIALS_DIRECTORY"])
@@ -219,7 +227,16 @@ def main():
         if os.geteuid() == 0 or Path.cwd() != Path(config.paths["worktree"]):
             raise ValueError("unexpected build identity or working directory")
         directory = gate(config.profile, args.attempt, Path("/proc/self/cgroup").read_text(), CGROUP)
-        return run(config, args.attempt, args.sha, directory, start)
+        admission = PublishedGate(identity(config,args.attempt,args.sha),
+            args.reservation_id,args.generation,args.reserved_revision,
+            Path("/proc/sys/kernel/random/boot_id").read_text().strip().replace("-",""),
+            os.environ["INVOCATION_ID"])
+        # Park before any preflight work or plan allocation. The initial
+        # bind checkpoint must come from the independent controller.
+        if not admission.check():
+            return 70
+        return run(config, args.attempt, args.sha, directory, start,
+                   admission_check=admission.check, admission_valid=admission.valid)
     except (OSError, ValueError, TypeError, KeyError, AttributeError, subprocess.SubprocessError) as exc:
         print("Build entry failed:", type(exc).__name__, flush=True)
         return 70

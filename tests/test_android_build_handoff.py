@@ -9,7 +9,9 @@ from test_android_build_launcher import INV, SHA
 from test_android_build_preflight import GOOD, NOW, P
 from build_handoff import Handoff, CREDENTIAL
 from build_launcher import Launcher, Store, unit_spec
-from build_preflight import WRITE_ROOTS
+from build_preflight import WRITE_ROOTS, Filesystem, GIB
+from build_admission import Adapter
+from test_android_shared_admission import Wire
 from build_systemd import Backend
 from build_unit_entry import monitor, build_plan
 
@@ -102,21 +104,29 @@ class Manager:
 
 
 @pytest.fixture
-def guarded(config, tmp_path):
+def guarded(config, tmp_path, monkeypatch):
     state = tmp_path / "state"
     state.mkdir(mode=0o700)
     cgroups = tmp_path / "cgroups"
     store = Store(state)
     manager = Manager(cgroups)
+    # Test the real Backend argument/record checks without using root paths.
+    import build_systemd
+    monkeypatch.setattr(build_systemd,"trusted_entry",
+        lambda: Path(build_systemd.__file__).absolute().with_name("build_unit_entry.py"))
     backend = Backend(P, Path(config.paths["worktree"]), SHA, manager, cgroups, store=store)
 
+    wire = Wire()
+    adapter = Adapter(wire)
+    snapshot=replace(GOOD, filesystems=(Filesystem(1,12*GIB,500000,P.disk_min,True,
+                                               sum(config.budgets.values())),))
     def client():
-        return Launcher(Store(state), backend, lambda *a, **kw: GOOD,
+        return Launcher(Store(state), backend, lambda *a, **kw: snapshot,
                         clock=lambda: NOW, source_check=lambda *a: None)
 
     def start():
-        return client().reserve(P, config.paths, config.backup, SHA,
-                                disk_budgets=config.budgets, handoff=config)
+        return client().reserve_shared(P, config.paths, config.backup, SHA,
+                                disk_budgets=config.budgets, handoff=config, adapter=adapter)
     return client, start, manager, backend
 
 
@@ -131,6 +141,9 @@ def test_ambiguous_start_is_adopted_from_exact_handoff(guarded):
     assert "--expand-environment=no" in argv
     assert "--property=RemainAfterExit=yes" in argv
     assert "--property=KillMode=control-group" in argv
+    assert str(backend.worktree / "remote_worker_gui/scripts/build_unit_entry.py") not in argv
+    assert argv[-6:] == ["--reservation-id","c"*32,"--generation","1","--reserved-revision","2"]
+    assert record["shared_admission"]["phase"] == "HOLD"
     assert f"--property=LoadCredential={CREDENTIAL}:{backend.store.credential_path(record['attempt'])}" in argv
     manager.properties["Description"] = "wrong"
     assert client().recover()["state"] == "UNKNOWN"
@@ -148,7 +161,7 @@ def test_forged_unit_spec_is_never_started(guarded, config):
     spec = unit_spec(P, attempt, backend.worktree, SHA, handoff=config,
                      credential=backend.store.credential_path(attempt))
     with pytest.raises(ValueError):
-        backend.start(replace(spec, argv=("/bin/sh",)))
+        backend.start_parked(replace(spec, argv=("/bin/sh",)))
     assert not manager.calls
 
 

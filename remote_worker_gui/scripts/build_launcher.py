@@ -36,7 +36,9 @@ def unit_spec(profile: Profile, attempt: str, worktree: Path, sha: str, *,
         raise ValueError("invalid attempt or SHA")
     if not worktree.is_absolute() or worktree.resolve(strict=True) != worktree:
         raise ValueError("noncanonical worktree")
-    entry = worktree / "remote_worker_gui/scripts/build_unit_entry.py"
+    # The administrator-reviewed controller, not mutable target source,
+    # supplies the admission gate. Backend verifies its protected location.
+    entry = Path(__file__).absolute().with_name("build_unit_entry.py")
     properties = {
         "Type": "exec", "Slice": "system.slice", "User": "debian",
         "Group": "debian", "WorkingDirectory": str(worktree),
@@ -282,14 +284,14 @@ class Launcher:
         return self._shared_update(record, apply)
 
     def reserve_shared(self, profile, paths, backup, sha, *, disk_budgets, handoff, adapter):
-        """Synthetic-only path: backend must park before executing any build phase.
+        """Shared path: backend must park before executing any build phase.
 
         Durable local intent precedes the outer RPC (no heavy allocations).
         Outer lease acquired before the local launch transaction. No nested
         locks; unknown responses remain blocked for independent reconciliation.
         """
         if type(adapter) is not Adapter or not callable(getattr(self.backend, "start_parked", None)):
-            raise ValueError("ADM-B fixture backend required")
+            raise ValueError("Shared adapter and parked backend required")
         record, spec, encoded = self.store.transaction(
             lambda: self._prepare(profile, paths, backup, sha, disk_budgets, handoff, adapter))
         if record["state"] != "RESERVED":

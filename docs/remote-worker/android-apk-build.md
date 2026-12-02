@@ -38,7 +38,8 @@ npx tauri android init
 npx tauri android build --apk
 ```
 
-These are **future build commands**, not evidence of a completed build. Android
+These are **future build commands for a separate, approved build host**, not
+a permitted direct build path on the production VPS or evidence of a completed build. Android
 Tauri support may require adjustments to native dependencies, especially the
 current desktop-oriented `keyring` backend. Use Android Keystore-backed
 credential storage; never embed worker tokens in the APK, logs, JavaScript,
@@ -78,8 +79,10 @@ approved additional disk capacity rather than risking production disk space.
 
 ## Guarded local ARM64 debug build
 
+Historical command reference below; direct VPS start is now intentionally
+blocked until the ADM-D.4 controller supplies the authenticated adapter.
 Use the administrator-owned launcher and its sibling Python modules from a
-reviewed checkout. Run the launcher as root from that trusted location. Keep
+reviewed, protected controller checkout. Run the launcher as root from that trusted location. Keep
 the fixed state directory `/var/lib/arena-android-build` root-owned with mode
 `0700`. The transient build process runs as `debian` in the admitted worktree.
 
@@ -151,8 +154,8 @@ intent and pending request identity before a synthetic RPC, with no
 heavy allocation. Local preflight and outer reserve/checkpoint must
 succeed before the existing launch routine can call an injected
 `start_parked` backend. No transport call takes place under Store.lock.
-The production Backend has no start_parked operation; the existing CLI
-does not select this fixture path. Bind the parked unit before allowing
+At ADM-B the production Backend had no start_parked operation and the CLI
+did not select this fixture path. See ADM-D.3 below for the superseding source changes. Bind the parked unit before allowing
 any phase to run. The optional unit-entry gate is checked before build
 plan allocation, before spawning each command and during its execution;
 the test fixture never invokes real systemd or a compiler. On refusal or
@@ -223,7 +226,7 @@ ledger migration preserving consumed identities and receipts is required
 before production. Actual authenticated transport, observer discovery
 of all post-job writers and mounts, enforcement on all heavyweight
 entrypoints, and operational containment remain ADM-D/#509 gates.
-The production CLI/backend remain unchanged.
+The production CLI/backend were unchanged at ADM-C; ADM-D.3 supersedes this source status.
 
 Final affected tests: 37 authority cases, 88 Arena cases, and 3 joint
 interoperability cases using exact verified external source blobs. To
@@ -233,3 +236,72 @@ pytest tests/test_android_shared_interop.py; without the explicit
 reference the module skips. No external authority code is vendored.
 No live services, compiler, heavy build, production runner changes,
 merge or release. Native CI deferred to avoid automatic VPS workloads.
+
+
+### ADM-D.3 — Arena entrypoint coverage (#506 / #509)
+
+Reviewed external controller: VPS Admin Tools #4 / PR #16, commit
+`805b9c527620a548e24a043b78e22eee44a1fceb`, authority Git blob
+`13b0e78322c3b63e52f024651776ebfba6ba3f0f`. This extends the existing
+Launcher/Store/Backend; no second controller, local global ledger, installer,
+service activation or privileged worker was added.
+
+* Standalone `android-build-guard.py start` now refuses before touching the
+  registry or launching a unit. The reviewed external controller must
+  supply the authenticated Adapter to the existing main entrypoint.
+  No environment switch, unauthenticated fixture socket or legacy fallback
+  can enable this path. Production transport is not yet available.
+* The existing systemd Backend validates the durable RESERVED checkpoint,
+  then parks the exact unit before build work. Direct Backend.start is
+  refused. The gate runs from the reviewed administrator-owned controller
+  tree, not the mutable target worktree; the protected module files and
+  parent directories are checked. The transient unit retains its existing
+  cgroup limits and credential binding.
+* The unit checks a protected read-only publication for its exact attempt
+  under `/run/arena-build-admission/<attempt>.json`. Its fields follow the
+  PR #16 checkpoint schema, extended by the exact systemd invocation ID.
+  This path is a required future publication location, not a provisioned
+  resource. The protected external publisher must derive it from a committed
+  RUNNING authority lease and independent observation. The unit checks
+  identity digest, reservation, generation, grant digest, boot, invocation,
+  revision, sample and earliest expiry. A parked unit waits at most 10s for
+  its initial bind observation; a newer revision is required at subsequent
+  checkpoint boundaries. Cached expiry and publication loss are checked at
+  each existing watchdog poll and before spawn; observed revisions cannot
+  roll back. Refusal is sticky. The local process exit still relies on
+  systemd KillMode for its own tree, and does not replace the required
+  independent external stop actuator.
+* Both Android workflows (`android-worker-apk.yml` and
+  `worker-android-trusted-release.yml`) already use standard GitHub-hosted
+  runners and are byte-for-byte unchanged. Their signing, publishing,
+  attestation and test boundaries are not modified. The only other local
+  Actions routing in the audited 18 workflows was the Python idle-runner
+  selector. Python CI now uses the standard hosted Ubuntu runner on this
+  public repository, retaining job ID tests, triggers, setup, dependencies
+  and full pytest suite. No workflow was dispatched; native CI is not
+  asserted PASS.
+* Scope limits: no automated heavy checkout is initiated by the local guard;
+  it expects an existing reviewed worktree. Heavy preparation/checkout and
+  manually invoked toolchain commands outside the launcher are not
+  protected by this source change. No automatic discovery or stopping of
+  arbitrary processes. Existing #507 evidence and #318 cleanup boundaries
+  remain separate. Existing finalize_shared/reconcile_shared_release use the
+  trusted authority receipt path; no fake receipt or manual digest is
+  accepted as a substitute for independent operational evidence.
+
+Acceptance is **source-only**: 35 affected/new tests plus one new joint
+fixture against exact PR #16 authority/controller/reference test blobs.
+Use ADM_D3_REFERENCE pointing to a private directory with the three pinned
+files to run test_android_admission_current_contract.py; without the
+reference it intentionally skips. Older unaffected ADM-A/B/C and 13D/E
+tests were not repeated. The exact current contract test uses a synthetic
+projection of committed authority observations, not a deployed publisher.
+
+Remaining operational gate: authenticated authority/observer and real
+publication/stop enforcement, review of actual protected controller tree,
+preallocation of any heavy checkout and proof of no other heavy entrypoint
+during the approved test window. The existing Agent Browser and Arenas
+production API are unchanged. No operational GO or whole #506/#509 closure;
+cold/warm APK acceptance, trusted release acceptance and physical worker
+tests remain outside this task. No build, CI dispatch, new installation,
+activation, runner setting change, merge, publishing, or paid service.
