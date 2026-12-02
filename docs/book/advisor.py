@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CATALOG = Path(__file__).with_name("advisor-rules.json")
 REPO = "MarVinPL/ai-chess-arena"
 PREFIX = "docs-advisor:v1:"
+KEY_PATTERN = r"docs-advisor:(?:v1:|v2:(?:split|merge|move|remove):)[a-z0-9]+(?:-[a-z0-9]+)*"
 SRC = "docs/book/src/"
 MAX = 2_000_000
 LIMIT = 3
@@ -171,7 +172,7 @@ def book(s):
     for n in parents:
         content=s.read(SRC+n).decode()
         require(content.strip(),"Empty chapter")
-        marks=re.findall(r"^<!-- docs-advisor-covered: (docs-advisor:v1:[a-z0-9-]+) -->$",content,re.M)
+        marks=re.findall(r"^<!-- docs-advisor-covered: ("+KEY_PATTERN+r") -->$",content,re.M)
         require(content.count("docs-advisor-covered:")==len(marks),"Ambiguous coverage")
         for key in marks:
             require(key not in coverage,"Duplicate coverage")
@@ -201,7 +202,7 @@ def load_history(raw):
     for row in array(h["issues"],0,5000):
         fields(row,"key number fingerprint state state_reason decision")
         key=row["key"]
-        require(matches(key,r"docs-advisor:v1:[a-z0-9]+(?:-[a-z0-9]+)*",len(PREFIX)+64) and key not in result,"Duplicate/invalid key")
+        require(matches(key,KEY_PATTERN,90) and key not in result,"Duplicate/invalid key")
         n=row["number"]
         require(type(n) is int and 0<n<2**31 and n not in numbers,"Duplicate/invalid number")
         numbers.add(n)

@@ -297,7 +297,7 @@ def outside_references(snapshot, chapters):
                        "file_bytes": advisor.MAX}}
 
 
-def assess(snapshot, rules, anchors, edges, legacy_rules=(), history=None):
+def assess(snapshot, rules, anchors, edges, legacy_rules=(), history=None, check_plan_conflicts=True):
     parents, policy, coverage = advisor.book(snapshot)
     require(set(anchors) == set(parents), "Inventory mismatch")
     generated = markers(snapshot, parents)
@@ -432,7 +432,7 @@ def assess(snapshot, rules, anchors, edges, legacy_rules=(), history=None):
         peers = sorted(b["key"] for b in results if b is not a and set(a["resources"]) & set(b["resources"]))
         a["overlapping_plans"] = peers
         a["conflicting_plans"] = [key for key in peers if key in viable]
-        if a["key"] in viable and a["conflicting_plans"]:
+        if check_plan_conflicts and a["key"] in viable and a["conflicting_plans"]:
             a["status"]="blocked-conflict"
     return {"schema":1,"mode":"review-only","source_sha":snapshot.sha,"chapters":len(parents),
             "rendered_anchors":sum(map(len,anchors.values())),"distinct_cross_page_links":len(edges),
@@ -456,7 +456,7 @@ def render(snapshot, mdbook):
         for n in ["SUMMARY.md",*parents]:
             (root/"src"/n).write_bytes(snapshot.read(advisor.SRC+n))
         public_scope.validate_sources(root)
-        env={k:v for k,v in os.environ.items() if not k.startswith("MDBOOK_")}
+        env={k:v for k,v in os.environ.items() if k in {"PATH","HOME","LANG","LC_ALL","LC_CTYPE","TZ","TMPDIR"}}
         subprocess.run([str(mdbook),"build",str(root)],check=True,timeout=60,env=env,capture_output=True)
         site=root/"book"
         build.check_links(site)
