@@ -15,6 +15,16 @@ class BrowserImpactTests(unittest.TestCase):
                 self.assertTrue(impact.relevant(["README.md", path]))
     def test_deleted_or_renamed_source(self):
         self.assertTrue(impact.relevant(["web/old.js", "docs/old.md"]))
+    def test_preview_routing(self):
+        for path in ["web/js/arena.js", "index.html", "remote_workers.html",
+                     "tests/e2e/visual-preview.cjs", "tools/www_visual_preview.py",
+                     ".github/workflows/browser-e2e.yml", "deploy/playwright-tools/package-lock.json"]:
+            self.assertTrue(impact.preview_relevant([path]), path)
+        for path in ["docs/book/src/ci-cd.md", "server.py", "remote_worker_jobs.py",
+                     "tests/test_worker_https_json_limits.py"]:
+            self.assertFalse(impact.preview_relevant([path]), path)
+        self.assertFalse(impact.preview_relevant([]))
+
     def test_empty(self):
         self.assertFalse(impact.relevant([]))
 
