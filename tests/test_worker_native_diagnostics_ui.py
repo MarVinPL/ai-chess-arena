@@ -28,10 +28,10 @@ const b = html.indexOf('const phoneStartButton=', a);
 assert.ok(a >= 0 && b > a);
 const elements = new Map(), pending = [], calls = [];
 const get = id => {
- if (!elements.has(id)) elements.set(id,{textContent:'',disabled:false,addEventListener(){}});
+ if (!elements.has(id)) elements.set(id,{textContent:'',disabled:false,addEventListener(){},replaceChildren(...nodes){this.children=nodes;}});
  return elements.get(id);
 };
-const ctx = vm.createContext({document:{getElementById:get},window:{__TAURI__:{core:{invoke(name){
+const ctx = vm.createContext({document:{getElementById:get,createElement(){return {textContent:''};}},window:{__TAURI__:{core:{invoke(name){
  calls.push(name); return new Promise((resolve,reject)=>pending.push({resolve,reject}));
 }}}}});
 vm.runInContext(html.slice(a,b),ctx);
