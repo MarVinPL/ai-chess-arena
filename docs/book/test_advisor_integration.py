@@ -118,3 +118,44 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(wf.count("tool: mdbook@0.5.4"),2)
         self.assertEqual(wf.count("issues: write"),1)
         self.assertNotIn("pull_request_target",wf)
+
+    def test_mixed_cap_two_v1_two_v2(self):
+        legacy=self.f.f.rules(*(test_advisor.rule("domain-"+x,parent="wprowadzenie.md",target=x+"-new.md",title="Title "+x) for x in "ab"))
+        rules=self.f.rules(tr.rule(),tr.rule(id="second-move",title="Second move",sources=["b.md"],targets=["b.md"],
+                          url_plan={"b.md":"retain"},evidence=[{"path":"docs/book/src/b.md","symbol":None}]))
+        api=tg.FakeAPI(self.snap.sha)
+        report,created=self.run_api(api,legacy=legacy,reorg=rules)
+        self.assertEqual(len(created),3)
+        keys=[gh.MARKER.findall(x["body"])[0][0] for x in api.writes]
+        self.assertEqual(keys,[advisor.PREFIX+"domain-a",advisor.PREFIX+"domain-b",self.key])
+        self.assertEqual(sum(c["status"]=="review-limit" for c in report["candidates"]),1)
+        self.assertEqual(len(self.run_api(api,legacy=legacy,reorg=rules)[1]),1)
+        self.assertEqual(self.run_api(api,legacy=legacy,reorg=rules)[1],[])
+
+    def test_rejected_equivalent_effect_across_operations(self):
+        remove=self.f.reviewed("REMOVE",["b.md"])
+        merge=self.f.reviewed("MERGE",["b.md"])
+        merge.update(id="merge",title="Merge example")
+        rules=self.f.rules(remove,merge)
+        key=next(r["key"] for r in rules if r["operation"]=="REMOVE")
+        row=tg.issue(key=key,title="Docs proposal: Review example",state="closed",reason="not_planned",
+                     labels=("docs-rejected",),fingerprint="f"*64)
+        api=tg.FakeAPI(self.snap.sha,[row])
+        report,created=self.run_api(api,legacy=[],reorg=rules)
+        self.assertEqual(created,[])
+        c=next(c for c in report["candidates"] if c["operation"]=="MERGE")
+        self.assertEqual(c["status"],"blocked-conflict")
+        self.assertEqual(c["rejected_effect_issues"],[1])
+        self.assertTrue(next(c for c in report["candidates"] if c["operation"]=="REMOVE")["changed_evidence"])
+
+    def test_existing_v2_blocks_v2_after_rule_becomes_invalid(self):
+        remove=tr.rule("REMOVE",id="remove",title="Removal example",targets=[],navigation=None,
+                       decision="paused",url_plan={})
+        rules=self.f.rules(tr.rule(),remove)
+        key=next(r["key"] for r in rules if r["operation"]=="REMOVE")
+        api=tg.FakeAPI(self.snap.sha,[tg.issue(key=key,title="Docs proposal: Removal example")])
+        report,created=self.run_api(api,legacy=[],reorg=rules)
+        self.assertEqual(created,[])
+        c=next(c for c in report["candidates"] if c["operation"]=="MOVE")
+        self.assertEqual(c["status"],"blocked-conflict")
+        self.assertEqual(c["conflicting_issues"],[1])
