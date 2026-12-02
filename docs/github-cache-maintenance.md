@@ -17,9 +17,12 @@ Candidates are exact refs/pull/N/merge whose PR state is closed; other refs are
 protected. Potential duplicate IDs share a key and version, not proven bytes.
 The report double-checks inventory and PR states, rejects incomplete pagination,
 and exposes delayed usage counters. Any active run is a conservative blocker,
-including the maintenance run itself. This deliberately does not claim that a
+except the current maintenance run after validating its run ID, workflow path,
+event, main branch, SHA and status against the API. All other active run IDs
+are conservatively treated as possible writers, including other maintenance runs.
+The controller samples active runs twice. This deliberately does not claim that a
 candidate is safe to delete. Future activation must distinguish the maintenance
-run from possible writers, verify current jobs/ref state and IDs immediately
+run from possible writers using the verified identity contract, verify current jobs/ref state and IDs immediately
 before deletion, handle partial failure/reconciliation, and document the residual
 non-atomic reopen/delete race. No automatic pruning of main or other branches.
 
@@ -36,3 +39,21 @@ Repository Actions enabled, selected action policy, default write permissions;
 the new workflow explicitly requests only read permissions. Actual workflow
 token access and administrative quota remain unverified.
 No heavy builds, no CI dispatch, no actual cleanup, no release modifications.
+
+
+## Stage 2D.6 — security review
+
+Administrative GET actions/cache/storage-limit returned HTTP 402 (payment
+method required); no billing or quota changes made. The 10 GiB value remains
+a planning assumption. Explicit read permissions are consistent with the
+intended GET-only workflow; actual GITHUB_TOKEN access remains untested.
+The existing auto-label run 46992105552 failed before job creation:
+zero jobs, zero check runs, logs unavailable. Root cause unconfirmed;
+no changes to unrelated workflow.
+
+GET transport now explicitly targets github.com. Output JSON is single-line
+and ASCII-escaped to avoid interpreting untrusted metadata as workflow commands.
+Active runs are paginated, deduplicated and sampled twice; only the current
+API-verified maintenance run is excluded. No DELETE transport or activation.
+21 local unittest tests PASS; live inventory 35 entries / 5519282716 bytes,
+aggregate usage consistent, possible writers detected. No CI dispatch.

@@ -3,6 +3,7 @@ import argparse
 from collections import defaultdict
 from datetime import datetime, timezone
 import json
+import os
 import re
 import subprocess
 import sys
@@ -25,10 +26,10 @@ class GitHub:
     def get(self, path, **params):
         endpoint = self.base + "/" + path
         if params:
-            endpoint += "?" + urlencode(params)
+            endpoint += ("&" if "?" in endpoint else "?") + urlencode(params)
         try:
             result = subprocess.run(
-                ["gh", "api", "--method", "GET", endpoint],
+                ["gh", "api", "--method", "GET", "--hostname", "github.com", endpoint],
                 capture_output=True, text=True, timeout=30, check=True,
             )
             return json.loads(result.stdout)
@@ -90,6 +91,16 @@ def family(key):
     return "other"
 
 
+def active_runs(api):
+    runs = {}
+    for status in ("queued", "in_progress", "requested", "waiting", "pending"):
+        for run in api.pages("actions/runs?status=" + status, "workflow_runs"):
+            if type(run["id"]) is not int or run["id"] <= 0:
+                raise AuditError("Invalid run ID")
+            runs[run["id"]] = run
+    return runs
+
+
 def report(api, limit_gib=None):
     if limit_gib is not None and not 0 < limit_gib <= 10:
         raise AuditError("Planning limit must be within free budget")
@@ -129,22 +140,34 @@ def report(api, limit_gib=None):
                 continue
         item["reason"] = "protected reference"
         protected.append(item)
-    # Conservative global guard: even an unrelated active run may write cache.
-    # This includes the maintenance workflow itself if invoked on Actions.
-    active = []
-    for status in ("queued", "in_progress", "requested", "waiting", "pending"):
-        data = api.get("actions/runs", status=status, per_page=1)
-        count = data["total_count"]
-        if type(count) is not int or count < 0:
-            raise AuditError("Invalid run count")
-        if count:
-            active.append(status)
+    # Treat every other active run as a possible writer, regardless of workflow name.
+    # Exclude only the current, verified manual maintenance run.
+    def writers():
+        runs = active_runs(api)
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            own = os.environ.get("GITHUB_RUN_ID", "")
+            if not own.isdecimal():
+                raise AuditError("Missing current run identity")
+            own_id = int(own)
+            current = api.get("actions/runs/" + own)
+            if (current.get("id") != own_id
+                    or current.get("path") != ".github/workflows/github-cache-maintenance.yml"
+                    or current.get("event") != "workflow_dispatch"
+                    or current.get("head_branch") != "main"
+                    or current.get("head_sha") != os.environ.get("GITHUB_SHA")
+                    or current.get("status") != "in_progress"):
+                raise AuditError("Unverified maintenance run identity")
+            runs.pop(own_id, None)
+        return sorted(runs)
+
+    active_before = writers()
     if signature(inventory(api)) != signature(entries):
         raise AuditError("Cache inventory changed; retry audit")
     for number, state in states.items():
         pr = api.get("pulls/" + str(number))
         if pr.get("number") != number or pr.get("state") != state:
             raise AuditError("PR state changed; retry audit")
+    active = sorted(set(active_before) | set(writers()))
     # No deletion path exists in this revision.
     consistent = (usage["active_caches_count"] == len(entries)
                   and usage["active_caches_size_in_bytes"] == total)
@@ -160,7 +183,7 @@ def report(api, limit_gib=None):
             "potential_duplicate_ids": [v for v in duplicates.values() if len(v) > 1],
             "candidates": candidates, "protected": protected,
             "candidate_bytes": sum(x["size_in_bytes"] for x in candidates),
-            "active_run_statuses": active,
+            "possible_writer_run_ids": active,
             "blocked": ["deletion not implemented", "administrative limit unverified"]
                        + (["active workflow runs"] if active else [])
                        + (["usage discrepancy"] if not consistent else [])}
@@ -183,7 +206,7 @@ def main():
                            f"bytes: {result['candidate_bytes']}; deleted: 0.\n\n")
                 file.write("Usage consistent: " + str(result["usage_consistent"]) + "\n\n")
                 file.write("Blocked: " + "; ".join(result["blocked"]) + "\n")
-        print(json.dumps(result, ensure_ascii=True, indent=2))
+        print(json.dumps(result, ensure_ascii=True))
     except (AuditError, KeyError, TypeError, ValueError, OSError) as exc:
         print("Audit failed; no deletion performed: " + type(exc).__name__, file=sys.stderr)
         return 1

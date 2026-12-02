@@ -1,6 +1,7 @@
 import importlib.util
 from pathlib import Path
 import subprocess
+import os
 import unittest
 from unittest.mock import patch
 
@@ -31,6 +32,8 @@ class Fake:
 
     def pages(self, path, field):
         self.calls.append(path)
+        if path.startswith("actions/runs?"):
+            return [{"id": 99}] if self.active else []
         self.inventory_calls += 1
         return self.entries + ([entry(7, "refs/pull/42/merge")] if
                                self.change and self.inventory_calls > 1 else [])
@@ -40,8 +43,10 @@ class Fake:
         if path == "actions/cache/usage":
             return {"active_caches_count": 7 if self.stale else 6,
                     "active_caches_size_in_bytes": 600}
-        if path == "actions/runs":
-            return {"total_count": int(self.active)}
+        if path == "actions/runs/99":
+            return {"id": 99, "path": ".github/workflows/github-cache-maintenance.yml",
+                    "event": "workflow_dispatch", "head_branch": "main",
+                    "head_sha": "abc", "status": "in_progress"}
         if path.startswith("pulls/"):
             n = int(path.split("/")[1])
             state = "open" if self.reopen and n == 42 and self.calls.count(path) > 1 else self.states[n]
@@ -75,6 +80,33 @@ class TestPlan(unittest.TestCase):
         f.active = True
         r = mod.report(f)
         self.assertIn("active workflow runs", r["blocked"])
+
+    def test_verified_self_exclusion(self):
+        f = Fake()
+        f.active = True
+        with patch.dict(os.environ, {"GITHUB_ACTIONS": "true", "GITHUB_RUN_ID": "99",
+                                     "GITHUB_SHA": "abc"}):
+            self.assertEqual(mod.report(f)["possible_writer_run_ids"], [])
+
+    def test_other_runs_remain_blocked(self):
+        f = Fake()
+        original = f.pages
+        def pages(path, field):
+            if path.startswith("actions/runs?"):
+                return [{"id": 99}, {"id": 100}]
+            return original(path, field)
+        f.pages = pages
+        with patch.dict(os.environ, {"GITHUB_ACTIONS": "true", "GITHUB_RUN_ID": "99",
+                                     "GITHUB_SHA": "abc"}):
+            self.assertEqual(mod.report(f)["possible_writer_run_ids"], [100])
+
+    def test_unverified_self_fails_closed(self):
+        f = Fake()
+        f.active = True
+        with patch.dict(os.environ, {"GITHUB_ACTIONS": "true", "GITHUB_RUN_ID": "99",
+                                     "GITHUB_SHA": "wrong"}):
+            with self.assertRaises(mod.AuditError):
+                mod.report(f)
 
     def test_reopen(self):
         f = Fake()
@@ -127,6 +159,14 @@ class TestTransport(unittest.TestCase):
             run.return_value.stdout = "{}"
             mod.GitHub("owner/repo").get("actions/caches", page=2)
             self.assertEqual(run.call_args.args[0][:4], ["gh", "api", "--method", "GET"])
+
+    def test_query_and_hostname(self):
+        with patch.object(mod.subprocess, "run") as run:
+            run.return_value.stdout = "{}"
+            mod.GitHub("owner/repo").get("actions/runs?status=queued", page=2)
+            args = run.call_args.args[0]
+            self.assertEqual(args[4:6], ["--hostname", "github.com"])
+            self.assertEqual(args[-1], "repos/owner/repo/actions/runs?status=queued&page=2")
 
     def test_pagination(self):
         api = mod.GitHub("owner/repo")
