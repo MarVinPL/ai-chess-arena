@@ -20,7 +20,7 @@ EXPECTED = {"/api/remote-workers/" + suffix for suffix in (
     "board-view", "model-source", "resource-poll", "resource-validate",
     "journal-init-acquire", "journal-init-complete", "update-journal-evidence",
     "update-safety", "update-resume-status", "update-reserve", "update-release",
-    "update-hold-status",
+    "update-hold-status", "telemetry-consent", "telemetry-report",
 )} | {OBSERVER}
 
 
@@ -44,7 +44,7 @@ def test_exact_route_inventory_matches_authoritative_rate_policy():
         else:
             assert comparator.id == "STOP_OBSERVER_ROUTE"
             routes.append(OBSERVER)
-    assert len(routes) == len(set(routes)) == 25
+    assert len(routes) == len(set(routes)) == 27
     assert set(routes) == EXPECTED
     assert {route.rsplit("/", 1)[1] for route in routes} == set(ROUTE_LIMITS)
 
@@ -84,7 +84,7 @@ def endpoint(tmp_path, monkeypatch):
         thread.join(timeout=4)
 
 
-def test_all_25_routes_fail_closed_before_www_when_enabled(endpoint, monkeypatch):
+def test_all_27_routes_fail_closed_before_www_when_enabled(endpoint, monkeypatch):
     monkeypatch.setenv("ARENA_PHONE_WORKER_API_ENABLED", "1")
     monkeypatch.setenv("ARENA_ANDROID_STOP_OBSERVER_API_ENABLED", "1")
     for route in sorted(EXPECTED):
@@ -97,7 +97,7 @@ def test_all_25_routes_fail_closed_before_www_when_enabled(endpoint, monkeypatch
         assert "login_url" not in reply
 
 
-def test_all_25_routes_preserve_independent_default_off_gates(endpoint, monkeypatch):
+def test_all_27_routes_preserve_independent_default_off_gates(endpoint, monkeypatch):
     monkeypatch.delenv("ARENA_PHONE_WORKER_API_ENABLED", raising=False)
     monkeypatch.delenv("ARENA_ANDROID_STOP_OBSERVER_API_ENABLED", raising=False)
     for route in sorted(EXPECTED):
