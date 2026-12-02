@@ -30,6 +30,15 @@ button[data-icon]::before{content:attr(data-icon);display:inline-block;margin-in
 <label><input id="localResourceMonitoring" type="checkbox"> Pokazuj bieżące zasoby na tym urządzeniu</label>
 <p id="localResourceStatus" class="muted" role="status">Pomiary lokalne wyłączone.</p>
 <dl id="resourceSnapshotValues" hidden></dl>
+<div id="telemetrySharingPanel" aria-labelledby="telemetrySharingTitle">
+<h4 id="telemetrySharingTitle">Udostępnianie telemetrii Arenie</h4>
+<p class="muted">Dobrowolne wysyłanie profilu sprzętu i lokalnych pomiarów do powiązanej Areny, tylko na pierwszym planie. Domyślnie wyłączone. Wyłączenie zatrzymuje lokalne raporty; potwierdzenie serwera może wymagać połączenia.</p>
+<div class="buttons"><button id="enableTelemetrySharing" type="button" class="secondary">Włącz udostępnianie</button>
+<button id="disableTelemetrySharing" type="button" class="secondary">Wyłącz udostępnianie</button>
+<button id="reconcileTelemetrySharing" type="button" class="secondary">Uzgodnij i wyłącz zgodę na bieżącym połączeniu</button></div>
+<p class="muted">Uzgodnienie nie włącza udostępniania. W razie zmiany powiązania poprzednia zgoda na serwerze może pozostać niepotwierdzona.</p>
+<p id="telemetrySharingStatus" class="muted" role="status" aria-live="polite">Udostępnianie wyłączone lokalnie; stan Areny nieznany.</p>
+</div>
 </section></section></div><section class="panel" style="margin-top:16px" aria-labelledby="updateTitle"><h2 id="updateTitle">Aktualizacje aplikacji</h2><label for="updateChannel">Kanał aktualizacji</label><select id="updateChannel" aria-describedby="updateChannelHelp"><option value="latest">Latest — stabilne</option><option value="pre-release">Pre-release — testowe</option></select><p class="muted" id="updateChannelHelp">Wybór kanału zmienia tylko sprawdzanie wydań na GitHub; nie pobiera ani nie instaluje APK.</p><a id="workerReleaseLink" href="#" rel="noopener noreferrer" target="_blank" hidden>Otwórz wydanie na GitHub</a><a id="updateNow" class="release-action" rel="noopener noreferrer" target="_blank" aria-describedby="updateManualHelp" hidden>Aktualizuj</a><p class="muted" id="updateManualHelp">Przycisk Aktualizuj otwiera oficjalną stronę wydania na GitHub do ręcznej aktualizacji. Nie pobiera ani nie instaluje APK.</p><p class="muted" id="updateStatus" role="status">Sprawdź, czy dostępna jest nowa wersja. Stabilne APK można zweryfikować i zainstalować po rezerwacji koordynatora i potwierdzeniu Androida.</p><label for="autoUpdateCheck"><input id="autoUpdateCheck" type="checkbox" checked> Automatycznie sprawdzaj dostępność nowych wersji (maksymalnie raz na 24 godziny przy uruchomieniu aplikacji)</label>
 <button id="checkUpdate" type="button" class="secondary">Sprawdź aktualizacje</button><a id="manualWorkerUpdate" href="#" target="_blank" rel="noopener noreferrer" hidden style="display:none;margin-left:10px;color:#b9c6ff">Otwórz wydanie APK w przeglądarce</a><button id="downloadWorkerApk" type="button" class="secondary" hidden disabled>Pobierz APK</button><button id="installWorkerApk" type="button" hidden disabled>Zainstaluj aktualizację</button><button id="resumeWorkerGame" type="button" disabled title="Wznowienie wymaga lokalnego silnika obliczeń na tym telefonie">Wznów</button><p class="muted" id="resumeWorkerStatus" role="status" aria-live="polite">Sprawdzanie możliwości wznowienia…</p><progress id="apkDownloadProgress" max="100" value="0" hidden aria-label="Postęp pobierania APK"></progress><p class="muted" id="apkDownloadStatus" role="status">Instalacja APK pozostaje wyłączona do czasu weryfikacji certyfikatu i stanu zadań.</p><button id="checkUpdateSafety" type="button" class="secondary">Sprawdź stan zadań</button><p class="muted" id="updateSafetyStatus" role="status">Instalacja aktualizacji jest wyłączona.</p><button id="checkCoordinatorStop" type="button" class="secondary">Sprawdź polecenie STOP z Areny</button><p class="muted" id="coordinatorStopStatus" role="status" aria-live="polite">Odczyt poleceń nie wstrzymuje obliczeń ani nie zezwala na instalację.</p><p class="muted" id="updateRecoveryStatus" role="status" aria-live="polite">Sprawdzanie lokalnej rezerwacji aktualizacji…</p><button id="initializeUpdateJournals" type="button" class="secondary" hidden>Uzgodnij dzienniki aktualizacji</button><p id="journalInitializationStatus" class="muted" role="status" aria-live="polite"></p><button id="inspectUpdateHold" type="button" class="secondary" hidden disabled>Sprawdź rezerwację na serwerze</button><p class="muted" id="updateHoldRemoteStatus" role="status" aria-live="polite"></p><button id="inspectAndroidSessions" type="button" class="secondary" hidden disabled>Sprawdź sesje instalatora Android</button><p class="muted" id="androidSessionsStatus" role="status" aria-live="polite"></p></section>
 <aside class="notice" role="status"><span id="backendStatus">Sprawdzanie lokalnego backendu…</span> Token można zapisać i usunąć lokalnie. Weryfikacja tokenu przez VPS jest dostępna po kliknięciu „Sprawdź połączenie HTTPS”. Obliczenia nie są jeszcze podłączone, a przyciski sterowania pozostają nieaktywne.</aside></main><script>
@@ -470,15 +479,93 @@ function renderResourceSnapshot(snapshot){
  localResourceStatus.textContent='Próbka lokalna: '+new Date(snapshot.observed_at_ms).toLocaleTimeString('pl-PL');
 }
 
+// The native journal is the consent authority. No localStorage sharing flag.
+function setupTelemetrySharing(invoke){
+ const status=document.getElementById('telemetrySharingStatus');
+ const enable=document.getElementById('enableTelemetrySharing');
+ const disable=document.getElementById('disableTelemetrySharing');
+ const reconcile=document.getElementById('reconcileTelemetrySharing');
+ let revision=0, polling=false, changing=false;
+ const messages={
+  off_local:'Udostępnianie wyłączone lokalnie; stan Areny nieznany.',
+  off_confirmed:'Udostępnianie wyłączone — Arena potwierdziła stan.',
+  on:'Udostępnianie włączone na pierwszym planie.',
+  retry:'Raport oczekuje na potwierdzenie; ponowienia ograniczone.',
+  revoke_pending:'Udostępnianie wyłączone lokalnie; odwołanie oczekuje na Arenę.',
+  uncertain:'Raportowanie wstrzymane. Uzgodnij stan zgody przed ponownym włączeniem.',
+  binding_changed:'Powiązanie poświadczenia zmienione. Raportowanie wstrzymane; uzgodnij zgodę.',
+  paused:'Raportowanie wstrzymane.',
+  expired:'Przeterminowany raport odrzucony; jego identyfikator nie zostanie ponownie użyty.'
+ };
+ function render(result){
+  if(result?.state==='busy')return;
+  status.textContent=messages[result?.state]||messages.uncertain;
+  if(result?.previous_binding_unresolved===true)status.textContent+=' Stan poprzedniego powiązania pozostaje niepotwierdzony.';
+ }
+ async function refresh(){
+  if(document.hidden||polling||changing)return;
+  polling=true;
+  const snapshot=connectionSnapshot(), current=revision;
+  try{
+   const result=await invoke('sync_worker_telemetry',{server:snapshot.server,workerId:snapshot.workerId,foreground:true});
+   if(current===revision&&connectionIsCurrent(snapshot)&&!document.hidden)render(result);
+  }catch(_){if(current===revision&&connectionIsCurrent(snapshot))render({state:'uncertain'});}
+  finally{polling=false;}
+ }
+ async function change(command,enabled){
+  // Disable stays available while an enable/retry is outstanding.
+  if(document.hidden||(changing&&enabled!==false))return;
+  const current=++revision,snapshot=connectionSnapshot();
+  changing=true;enable.disabled=true;reconcile.disabled=true;
+  if(enabled===false)status.textContent=messages.revoke_pending;
+  else status.textContent='Uzgadnianie zgody…';
+  try{
+   const args={server:snapshot.server,workerId:snapshot.workerId};
+   if(command==='set_telemetry_sharing')args.enabled=enabled;
+   const result=await invoke(command,args);
+   if(current===revision&&connectionIsCurrent(snapshot))render(result);
+  }catch(_){if(current===revision)render({state:'uncertain'});}
+  finally{
+   if(current===revision){changing=false;enable.disabled=false;reconcile.disabled=false;}
+  }
+ }
+ enable.addEventListener('click',()=>void change('set_telemetry_sharing',true));
+ disable.addEventListener('click',()=>void change('set_telemetry_sharing',false));
+ reconcile.addEventListener('click',()=>void change('reconcile_telemetry_consent'));
+ function fence(){
+  revision++;changing=false;enable.disabled=false;reconcile.disabled=false;
+  render({state:'binding_changed'});
+  void invoke('pause_worker_telemetry').catch(()=>render({state:'uncertain'}));
+ }
+ for(const field of ['server','workerId'])document.getElementById(field).addEventListener('input',fence);
+ // Forget and disconnect are explicit local stops. Actual credential mutation
+ // remains in the existing native lifecycle; a same-token registration does
+ // not change the credential generation.
+ for(const id of ['forgetToken','disconnect'])document.getElementById(id).addEventListener('click',fence);
+ document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){
+   revision++;changing=false;enable.disabled=false;reconcile.disabled=false;
+   const snapshot=connectionSnapshot();
+   void invoke('sync_worker_telemetry',{server:snapshot.server,workerId:snapshot.workerId,foreground:false}).catch(()=>{});
+   render({state:'paused'});
+  }
+ });
+ return refresh;
+}
+
 async function setupLocalResourceMonitoring(invoke){
  try{localResourceMonitoring.checked=localStorage.getItem(localResourceKey)==='1';}
  catch(_error){localResourceMonitoring.checked=false;}
+ const refreshTelemetry=setupTelemetrySharing(invoke);
 
  async function refresh(epoch){
-   if(epoch!==resourceEpoch||!localResourceMonitoring.checked||document.hidden)return;
+   if(epoch!==resourceEpoch||document.hidden)return;
+   void refreshTelemetry(); // same cadence; native collector/cache is shared
    try{
-     const snapshot=await invoke('inspect_android_resource_snapshot',{foreground:true});
-     if(epoch===resourceEpoch&&!document.hidden)renderResourceSnapshot(snapshot);
+     if(localResourceMonitoring.checked){
+       const snapshot=await invoke('inspect_android_resource_snapshot',{foreground:true});
+       if(epoch===resourceEpoch&&!document.hidden)renderResourceSnapshot(snapshot);
+     }
    }catch(_error){
      if(epoch===resourceEpoch)clearResourceSnapshot('Pomiary chwilowo niedostępne.');
    }finally{
@@ -505,7 +592,7 @@ async function setupLocalResourceMonitoring(invoke){
        if(epoch===resourceEpoch)clearResourceSnapshot('Nie można zmienić stanu pomiarów.');
        return;
      }
-     if(epoch===resourceEpoch&&enabled&&!document.hidden)void refresh(epoch);
+     if(epoch===resourceEpoch&&!document.hidden)void refresh(epoch);
    });
  }
  localResourceMonitoring.addEventListener('change',()=>apply(true));

@@ -54,3 +54,37 @@ Peer admission poprzedza parser; identity admission następuje po auth
 i przed transakcyjną reautoryzacją. Limity 12/min na tożsamość dla
 każdej nowej trasy. Nie rozszerzono sandboxa ani loopback. Zgoda
 na telemetrię nie jest zgodą na inferencję ani stanem gotowości.
+
+## Klient Android — zgoda i trwały outbox
+
+Raportowanie jest domyślnie wyłączone. Natywny dziennik w app-private
+no-backup przechowuje jedną oczekującą próbkę (bez tokenu), jej epokę,
+sekwencję i tożsamość oraz generację istniejącego CredentialVault.
+Przed pierwszym raportem trwale zapisuje intencję włączenia i marker
+sesji procesu. Każdy zapis wymaga atomowego replace, fsync pliku i
+katalogu oraz zgodnego odczytu. Niepewny zapis blokuje dalsze wysyłki.
+Po restarcie nie przejmuje się dawnej sesji ani nie przywraca zgody.
+Jawne uzgodnienie wyłącza aktualną zgodę przez CAS, a świeże włączenie
+tworzy nową epokę. Nieznany/uszkodzony dziennik można przy jawnej
+rekoncyliacji zachować w ograniczonym prywatnym archiwum; nie odtwarza
+to zgody. Drugie uszkodzenie przy zajętym archiwum wymaga interwencji.
+
+Wyłączenie lokalne natychmiast blokuje nowe próby, a trwałe
+revoke_pending zachowuje znaną epokę do potwierdzenia przez Arenę.
+Odczyt może potwierdzić stan OFF po utraconym ACK; inna aktywna
+epoka wymaga jawnego uzgodnienia, nie automatycznego odwołania.
+Zmiana poświadczeń nie przenosi zgody; poprzednie nierozliczone
+powiązanie jest sygnalizowane bez wysyłania do niego nowego tokenu.
+Nie obiecuje się cofnięcia żądania już odebranego przez Arenę.
+
+Profil i próbki korzystają z istniejących źródeł; ten sam kolektor
+i cache próbek pozostają współdzielone z lokalnym panelem. Próbki
+dynamiczne wymagają lokalnych pomiarów, a każdy raport jawnej zgody,
+zgodnego binding i rzeczywistego pierwszego planu Androida. Nie ma
+usługi tła. Przed każdą próbą sprawdza się bramki; klient wysyła
+niezmienny raport ze świeżym nonce, maksymalnie trzy próby na cykl,
+z ograniczonym backoff i Retry-After (delta-seconds do 60 s).
+Po 24 h porzuca tożsamość oczekującej próbki bez ponownego użycia,
+a nieprawidłowa odpowiedź, cofnięcie zegara lub konflikt zatrzymują
+raportowanie do uzgodnienia. Potwierdzenie raportu nie oznacza
+gotowości do zadań, zgody na instalację ani uruchomienia obliczeń.
