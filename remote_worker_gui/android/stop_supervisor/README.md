@@ -39,7 +39,13 @@ cannot receive a replacement execution. A STOP between offer and registration
 can use a separately signed empty Binder claim; this path never loads a model.
 
 The companion persists signed terminal evidence before submitting it. After
-restart it may replay that exact evidence. The Worker clears its fence only
+restart it may replay that exact evidence. If STOP wins before a signed
+`completed` observation reaches Arena, Arena records it as STOP-only
+evidence for the exact pending request and canonical checkpoint, never as
+an inference result. The typed `stop_proof_recorded` receipt is durable
+and idempotent, including after finalization. It is not STOP ACK: the
+separate STOP2 Worker receipt is still mandatory. A STOP-only proof cannot
+release the local handoff fence before ACK. The Worker clears its fence only
 after an authenticated nonce-bound coordinator response confirms independently
 verified death of its exact lease. STOP still requires the separate durable
 Worker receipt and the coordinator checkpoint transaction. Expiry, missing

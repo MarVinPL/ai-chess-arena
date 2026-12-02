@@ -1006,7 +1006,10 @@ def test_authoritative_arena_history_is_bound_to_trusted_native_stop(sandbox, mo
 
 
 
-@pytest.mark.parametrize("stop_phase", ["before_register", "before_receipt", "after_receipt", "apply", "corrupt_completion", "corrupt_pending"])
+@pytest.mark.parametrize("stop_phase", [
+    "before_register", "before_receipt", "stop2_first", "stop_only_corrupt",
+    "after_receipt", "apply", "corrupt_completion", "corrupt_pending",
+])
 def test_supervised_result_requires_exact_observer_and_preserves_stop_fence(sandbox, monkeypatch, stop_phase):
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import ec
@@ -1089,12 +1092,89 @@ def test_supervised_result_requires_exact_observer_and_preserves_stop_fence(sand
     tournament_checkpoint.save(path, SANDBOX_TOURNAMENT_ID, changed)
     assert send("completed", completed)[0] == 409
     tournament_checkpoint.save(path, SANDBOX_TOURNAMENT_ID, previous)
-    if stop_phase == "before_receipt":
-        pause.request(WORKER, job["job_id"])
-        assert send("completed", completed)[0] == 409
+    if stop_phase in ("before_receipt", "stop2_first", "stop_only_corrupt"):
+        # Simulate the companion's fsynced journal before STOP, then restart.
+        # Replay the exact original signed envelope, not a newly invented proof.
+        envelope = {"event": "completed", "evidence": completed,
+                    "signature": signer.sign(observation_bytes("completed", completed),
+                                             ec.ECDSA(hashes.SHA256())).hex()}
+        journal = path.parent / "completed-proof.json"
+        journal.write_text(json.dumps(envelope))
+        request_id = pause.request(WORKER, job["job_id"])
+        pause = WorkerUpdatePause(path)
+        assert pause.request(WORKER, job["job_id"]) == request_id
+        report = {**who, "job_id": job["job_id"], "request_id": request_id, "lease_token": lease}
+        if stop_phase == "stop2_first":
+            assert post("native-stop-report", report)[0] == 200
+        assert pause.pending(WORKER)["phase"] == "requested"
+        assert send("completed", completed, key=wrong_signer)[0] == 401
+        assert send("completed", {**completed, "instance_id": "4"*32})[0] == 409
+        assert send("completed", {**completed, "lease_sha256": "0"*64})[0] == 409
+        assert send("completed", {**completed, "uci": "e2e5"})[0] == 409
+        tournament_checkpoint.save(path, SANDBOX_TOURNAMENT_ID, changed)
+        assert post(ROUTE, json.loads(journal.read_text()))[0] == 409
+        tournament_checkpoint.save(path, SANDBOX_TOURNAMENT_ID, previous)
+        code, reply = post(ROUTE, json.loads(journal.read_text()))
+        assert code == 200
+        assert reply == {"state": "stop_proof_recorded", "job_id": job["job_id"],
+                         "lease_sha256": identity["lease_sha256"], "request_id": request_id,
+                         "checkpoint_sha256": reply["checkpoint_sha256"]}
+        assert len(reply["checkpoint_sha256"]) == 64
+        pause = WorkerUpdatePause(path)
+        assert post(ROUTE, json.loads(journal.read_text())) == (200, reply)
+        assert send("completed", {**completed, "uci": "d2d4"})[0] == 409
+        assert post("job-result", {**who, "result": {
+            "version": 2, "job_id": job["job_id"], "uci": "e2e4", "lease_token": lease,
+        }})[0] == 409
         with sqlite3.connect(path) as db:
             assert db.execute("SELECT COUNT(*) FROM worker_inference_results").fetchone() == (0,)
-            assert db.execute("SELECT COUNT(*) FROM worker_native_stop_completed_results").fetchone() == (0,)
+            assert db.execute("SELECT uci,signature,stop_only_request_id FROM worker_native_stop_completed_results"
+                              ).fetchone() == ("e2e4", bytes.fromhex(envelope["signature"]), request_id)
+        if stop_phase != "stop2_first":
+            assert pause.pending(WORKER)["phase"] == "requested"
+            assert post("native-stop-handoff-status", status)[1]["state"] == "handoff_registered"
+            proof = post("native-stop-proof-poll", who)
+            assert proof[0] == 200 and proof[1]["state"] == "supervised_stop_verified"
+            assert proof[1]["checkpoint_sha256"] == reply["checkpoint_sha256"]
+            if stop_phase == "stop_only_corrupt":
+                with sqlite3.connect(path) as db:
+                    db.execute("UPDATE worker_native_stop_completed_results SET signature=?", (b"invalid!",))
+                assert post("native-stop-proof-poll", who)[0] == 409
+                assert post(ROUTE, json.loads(journal.read_text()))[0] == 409
+                assert post("native-stop-report", report)[0] == 200
+                assert pause.pending(WORKER)["phase"] == "requested"
+                return
+            assert post("native-stop-report", report)[0] == 200
+        assert post("native-stop-report", report)[0] == 200
+        assert pause.pending(WORKER)["phase"] == "acknowledged"
+        assert post(ROUTE, json.loads(journal.read_text())) == (200, reply)
+        assert post("native-stop-handoff-status", status) == (200, terminal_status)
+        with sqlite3.connect(path) as db:
+            assert db.execute("SELECT COUNT(*) FROM worker_inference_results").fetchone() == (0,)
+            assert db.execute("SELECT COUNT(*) FROM worker_native_stop_pending_proofs").fetchone() == (0,)
+            assert db.execute("SELECT termination_evidence_event,request_id FROM worker_native_stop_executions"
+                              ).fetchone() == ("completed", request_id)
+        assert pause.read_resume_checkpoint(WORKER) is None
+        assert tournament_checkpoint.load(path, SANDBOX_TOURNAMENT_ID) == previous
+        from remote_worker_checkpoint_verifier import verify_chess_checkpoint
+        with sqlite3.connect(path) as db:
+            db.execute("BEGIN")
+            checkpoint = pause._bound_arena_checkpoint(db, WORKER, job["job_id"])
+        args = dict(hold_token="c"*64, checkpoint=checkpoint, worker_stopped_verified=True,
+                    checkpoint_verifier=verify_chess_checkpoint)
+        tournament_checkpoint.save(path, SANDBOX_TOURNAMENT_ID, changed)
+        with pytest.raises(ValueError, match="predecessor changed"):
+            pause.finalize_verified_pause(WORKER, job["job_id"], request_id, **args)
+        assert pause.read_resume_checkpoint(WORKER) is None
+        tournament_checkpoint.save(path, SANDBOX_TOURNAMENT_ID, previous)
+        final = pause.finalize_verified_pause(WORKER, job["job_id"], request_id, **args)
+        assert final["sha256"] == reply["checkpoint_sha256"]
+        assert post(ROUTE, json.loads(journal.read_text())) == (200, reply)
+        assert post("native-stop-handoff-status", status) == (200, terminal_status)
+        assert tournament_checkpoint.load(path, SANDBOX_TOURNAMENT_ID) == previous
+        WorkerTokenStore(path).revoke(WORKER)
+        assert post(ROUTE, json.loads(journal.read_text()))[0] == 409
+        return
     else:
         assert send("completed", completed) == (200, {"state": "received_not_applied", "job_id": job["job_id"]})
         assert send("completed", completed) == (200, {"state": "already_received", "job_id": job["job_id"]})
@@ -1120,7 +1200,12 @@ def test_supervised_result_requires_exact_observer_and_preserves_stop_fence(sand
                 db.execute("UPDATE worker_native_stop_completed_results SET signature=?", (b"invalid!",))
             assert post("native-stop-handoff-status", status)[0] == 409
         request_id = pause.request(WORKER, job["job_id"])
-        assert send("completed", completed)[0] == 409
+        replay_code, replay = send("completed", completed)
+        if stop_phase == "corrupt_completion":
+            assert replay_code == 409
+        else:
+            assert replay_code == 200 and replay["state"] == "stop_proof_recorded"
+            assert replay["request_id"] == request_id
         with pytest.raises(ValueError, match="fenced"):
             delivery.read_arena_result(WORKER, job["job_id"])
         # The supervisor may already be gone. A durable, valid planned-exit

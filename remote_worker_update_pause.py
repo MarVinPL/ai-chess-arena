@@ -82,6 +82,11 @@ class WorkerUpdatePause:
             db.execute("""CREATE TABLE IF NOT EXISTS worker_native_stop_completed_results (
                 lease_sha256 TEXT PRIMARY KEY, uci TEXT NOT NULL, signature BLOB NOT NULL
             )""")
+            completed_columns = {row[1] for row in db.execute(
+                "PRAGMA table_info(worker_native_stop_completed_results)"
+            )}
+            if "stop_only_request_id" not in completed_columns:
+                db.execute("ALTER TABLE worker_native_stop_completed_results ADD COLUMN stop_only_request_id TEXT")
             db.execute("""CREATE TABLE IF NOT EXISTS worker_native_stop_pending_proofs (
                 lease_sha256 TEXT PRIMARY KEY, request_id TEXT NOT NULL,
                 checkpoint_sha256 TEXT NOT NULL, signature BLOB NOT NULL
@@ -472,7 +477,7 @@ class WorkerUpdatePause:
             evidence = {"worker_id": worker_id, "job_id": job_id, "lease_sha256": lease_digest,
                         "instance_id": execution[2]}
             completed = db.execute(
-                "SELECT uci,signature FROM worker_native_stop_completed_results WHERE lease_sha256=?",
+                "SELECT uci,signature,stop_only_request_id FROM worker_native_stop_completed_results WHERE lease_sha256=?",
                 (lease_digest,),
             ).fetchone()
             if completed is not None:
@@ -480,6 +485,13 @@ class WorkerUpdatePause:
                     db, worker_id, observation_bytes("completed", {**evidence, "uci": completed[0]}),
                     completed[1],
                 )
+                if completed[2] is not None:
+                    if execution[3] is None:
+                        return dict(reply, state="handoff_registered")
+                    if (execution[3] != completed[2] or execution[6] != "completed"
+                            or execution[4] is None or execution[5] != completed[1]
+                            or not self._receipt_exists(db, (worker_id, job_id, execution[3], lease_digest))):
+                        raise ValueError("Missing historical STOP-only completion evidence")
                 return dict(reply, state="handoff_terminated", evidence_event="completed")
             if execution[3] is None:
                 return dict(reply, state="handoff_registered")
@@ -661,15 +673,33 @@ class WorkerUpdatePause:
             credential = credential_for_worker(db, worker_id)
             if credential is None or credential[2] is not None or not credential[1] > now:
                 raise ValueError("Worker credential not current")
-            self.jobs._reject_update_hold(db, worker_id)
-            self.jobs._reject_pending_pause(db, worker_id)
-            self.jobs._reject_pending_resume(db, worker_id)
             registered = db.execute(
-                "SELECT worker_id,job_id,instance_id,request_id FROM worker_native_stop_executions "
+                "SELECT worker_id,job_id,instance_id,request_id,checkpoint_sha256,"
+                "terminated_signature,termination_evidence_event FROM worker_native_stop_executions "
                 "WHERE lease_sha256=?", (lease_digest,),
             ).fetchone()
-            if registered != (worker_id, job_id, instance_id, None):
+            if registered is None or registered[:3] != (worker_id, job_id, instance_id):
                 raise ValueError("Completion requires the exact registered execution")
+            prior = db.execute(
+                "SELECT uci,signature,stop_only_request_id FROM worker_native_stop_completed_results WHERE lease_sha256=?",
+                (lease_digest,),
+            ).fetchone()
+            if prior is not None:
+                if prior[0] != uci:
+                    raise ValueError("Conflicting supervised result")
+                try:
+                    self._verify_native_stop_observation(db, worker_id, message, prior[1])
+                except ValueError as exc:
+                    raise ValueError("Stored completion evidence is invalid") from exc
+            if registered[3] is not None:
+                # Read-only retry after the exact STOP ACK, even after finalization.
+                if (prior is None or registered[6] != "completed" or registered[5] != prior[1]
+                        or registered[4] is None or prior[2] not in (None, registered[3])
+                        or not self._receipt_exists(db, (worker_id, job_id, registered[3], lease_digest))):
+                    raise ValueError("Completion conflicts with historical STOP")
+                return self._completion_stop_receipt(job_id, lease_digest, registered[3], registered[4])
+            self.jobs._reject_update_hold(db, worker_id)
+            self.jobs._reject_pending_resume(db, worker_id)
             if self._native_stop_handoff(db, worker_id) != (job_id, lease_digest):
                 raise ValueError("Completion requires the exact Worker handoff")
             active = db.execute(
@@ -683,24 +713,64 @@ class WorkerUpdatePause:
             if (job["version"] != 4 or job["variant"] != "standard" or job["job_id"] != job_id
                     or hashlib.sha256(job["lease_token"].encode("ascii")).hexdigest() != lease_digest):
                 raise ValueError("Completion lease differs from assignment")
-            prior = db.execute(
-                "SELECT uci FROM worker_native_stop_completed_results WHERE lease_sha256=?",
-                (lease_digest,),
-            ).fetchone()
-            if prior is not None and prior != (uci,):
-                raise ValueError("Conflicting supervised result")
             result = {"version": 2, "job_id": job_id, "lease_token": job["lease_token"], "uci": uci}
+            instruction = self._poll_stop_instruction(db, worker_id)
+            if instruction["action"] != "none":
+                if (instruction["action"] != "stop_checkpoint" or instruction["job_id"] != job_id
+                        or instruction.get("lease_token_sha256") != lease_digest):
+                    raise ValueError("Completion has no matching pending STOP")
+                # A completed observation proves death, not permission to commit UCI.
+                # Preserve the signed bytes even when STOP won before first delivery.
+                from remote_worker_protocol import validate_result
+                from elimination_chess import board_for_variant
+                validate_result(result, job, board_for_variant(job["fen"], job["variant"]))
+                request_id = instruction["request_id"]
+                digest = self._supervised_checkpoint_digest(db, worker_id, job_id)
+                if prior is None:
+                    if db.execute("SELECT 1 FROM worker_inference_results WHERE job_id=?", (job_id,)).fetchone():
+                        raise ValueError("Existing result has no supervisor evidence")
+                    db.execute(
+                        "INSERT INTO worker_native_stop_completed_results "
+                        "(lease_sha256,uci,signature,stop_only_request_id) VALUES (?,?,?,?)",
+                        (lease_digest, uci, signature, request_id),
+                    )
+                saved_signature = self._completed_generation_evidence(db, worker_id, job_id, lease_digest, instance_id)
+                if saved_signature is None:
+                    raise ValueError("Missing completed STOP proof")
+                proof = self._pending_supervisor_proof(db, lease_digest, request_id)
+                if proof is not None:
+                    if proof != (digest, saved_signature, "completed"):
+                        raise ValueError("Conflicting pending STOP evidence")
+                    self._verify_pending_supervisor_proof(db, worker_id, job_id, request_id, lease_digest, proof)
+                if self._receipt_exists(db, (worker_id, job_id, request_id, lease_digest)):
+                    self._commit_supervisor_ack(db, worker_id, job_id, request_id, lease_digest,
+                                                digest, saved_signature, "completed")
+                elif proof is None:
+                    db.execute(
+                        "INSERT INTO worker_native_stop_pending_proofs "
+                        "(lease_sha256,request_id,checkpoint_sha256,signature,evidence_event) VALUES (?,?,?,?,?)",
+                        (lease_digest, request_id, digest, saved_signature, "completed"),
+                    )
+                return self._completion_stop_receipt(job_id, lease_digest, request_id, digest)
+            self.jobs._reject_pending_pause(db, worker_id)
+            if prior is not None and prior[2] is not None:
+                raise ValueError("STOP-only completion cannot become a result")
             receipt = WorkerInferenceDelivery._store_result_in_snapshot(db, worker_id, job, result, now)
             if prior is None:
                 if receipt["state"] != "received_not_applied":
                     raise ValueError("Existing result has no supervisor evidence")
                 db.execute(
-                    "INSERT INTO worker_native_stop_completed_results VALUES (?,?,?)",
+                    "INSERT INTO worker_native_stop_completed_results (lease_sha256,uci,signature) VALUES (?,?,?)",
                     (lease_digest, uci, signature),
                 )
             elif receipt["state"] != "already_received":
                 raise ValueError("Supervised result receipt is missing")
             return receipt
+
+    @staticmethod
+    def _completion_stop_receipt(job_id, lease_digest, request_id, digest):
+        return {"state": "stop_proof_recorded", "job_id": job_id, "lease_sha256": lease_digest,
+                "request_id": request_id, "checkpoint_sha256": digest}
 
     def acknowledge_native_stop_from_arena(self, evidence, signature, *, admit=lambda: None):
         """Verify the supervisor, then commit a receipt-bound ACK and its evidence."""
@@ -766,12 +836,12 @@ class WorkerUpdatePause:
         from elimination_chess import board_for_variant
 
         completed = db.execute(
-            "SELECT uci,signature FROM worker_native_stop_completed_results WHERE lease_sha256=?",
+            "SELECT uci,signature,stop_only_request_id FROM worker_native_stop_completed_results WHERE lease_sha256=?",
             (lease_digest,),
         ).fetchone()
         if completed is None:
             return None
-        uci, signature = completed
+        uci, signature, stop_only_request = completed
         evidence = {"worker_id": worker_id, "job_id": job_id, "lease_sha256": lease_digest,
                     "instance_id": instance_id, "uci": uci}
         self._verify_native_stop_observation(db, worker_id, observation_bytes("completed", evidence), signature)
@@ -786,6 +856,14 @@ class WorkerUpdatePause:
             "SELECT result_json FROM worker_inference_results WHERE worker_id=? AND job_id=?",
             (worker_id, job_id),
         ).fetchone()
+        if stop_only_request is not None:
+            instruction = self._poll_stop_instruction(db, worker_id)
+            if (receipt is not None or instruction != {"action": "stop_checkpoint", "job_id": job_id,
+                    "request_id": stop_only_request, "lease_token_sha256": lease_digest}):
+                raise ValueError("STOP-only completed proof has no exact pending STOP")
+            validate_result({"version": 2, "job_id": job_id, "lease_token": job["lease_token"], "uci": uci},
+                            job, board_for_variant(job["fen"], job["variant"]))
+            return signature
         if receipt is None:
             raise ValueError("Completed generation result receipt missing")
         result = validate_result(json.loads(receipt[0]), job,

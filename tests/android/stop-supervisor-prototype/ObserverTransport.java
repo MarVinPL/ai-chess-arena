@@ -165,13 +165,22 @@ final class ObserverTransport {
         byte[] body = signedBody("completed", evidence);
         if (journal != null) body = journal.persist("completed", evidence, body);
         JSONObject reply = send(body, false, BODY_LIMIT);
-        String state = completionReceipt(reply, execution.jobId());
+        String state = completionReceipt(reply, execution.jobId(), execution.leaseDigest());
         if (journal != null) journal.clear(execution.leaseDigest(), "completed", body);
         return state;
     }
 
-    private static String completionReceipt(JSONObject reply, String job) throws Exception {
+    private static String completionReceipt(JSONObject reply, String job, String lease) throws Exception {
         String state = reply.getString("state");
+        if ("stop_proof_recorded".equals(state)) {
+            if (reply.length() != 5 || !job.equals(reply.getString("job_id"))
+                    || !lease.equals(reply.getString("lease_sha256"))
+                    || !StopObservation.ID.matcher(reply.getString("request_id")).matches()
+                    || !StopObservation.DIGEST.matcher(reply.getString("checkpoint_sha256")).matches()) {
+                throw new IOException("Unexpected completed STOP proof receipt");
+            }
+            return state; // Durable proof delivery only; not STOP ACK or accepted UCI.
+        }
         if (reply.length() != 2 || !job.equals(reply.getString("job_id"))
                 || !("received_not_applied".equals(state) || "already_received".equals(state))) {
             throw new IOException("Unexpected supervisor result receipt");
@@ -214,7 +223,7 @@ final class ObserverTransport {
             ProofJournal.identity(body, event, worker, job, lease);
             JSONObject reply = send(body, "terminated".equals(event), BODY_LIMIT);
             if ("terminated".equals(event)) terminationReceipt(reply);
-            else completionReceipt(reply, job);
+            else completionReceipt(reply, job, lease);
             journal.clear(lease, event, body);
             return true;
         }
