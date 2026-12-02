@@ -32,6 +32,13 @@ pub(crate) struct CacheObservation {
 }
 
 impl CacheObservation {
+    // Diagnostic serialization only; never join this proof to a runtime
+    // owner or infer a fresh authorization from the same digest.
+    pub(crate) fn valid_at_wall(&self, now: u64) -> bool {
+        self.verified_at_ms <= now
+            && now < self.valid_until_ms
+            && self.valid_until_ms.checked_sub(self.verified_at_ms) == Some(VALID_MS)
+    }
     pub(crate) fn matches(&self, approved: &ApprovedGguf) -> bool {
         self.model_id == approved.model_id
             && self.version_id == approved.version_id
@@ -536,7 +543,7 @@ pub(crate) fn verify_joined_readback(
 ) -> Result<Option<Candidate<'static>>, String> {
     CACHE.verify_readback(window, root, approved, file, before)
 }
-// Local diagnostic reader for C3; no IPC/telemetry/fit consumer in C1.
+// Local diagnostic reader; no transport/fit consumer.
 pub(crate) fn latest(root: &Path) -> Option<CacheObservation> {
     let Some(wall) = system_unix_ms().ok() else {
         CACHE.invalidate();
@@ -975,5 +982,46 @@ mod tests {
             Watch(OwnedFd::from(File::open("/dev/null").unwrap()));
         assert!(f.read(&r).is_none());
         assert!(f.read(&r).is_none());
+    }
+    #[test]
+    fn c3_snapshot_uses_original_cache_evidence_and_drops_expired_or_mutated() {
+        let f = Fixture::new();
+        let r = Registry::new();
+        let original = f.publish(&r);
+        let now = system_unix_ms().unwrap();
+        let render = |proof, wall| {
+            crate::android_runtime_observation::synthetic_cache_projection(proof, wall)
+        };
+        let json = render(f.read(&r), Some(now));
+        assert_eq!(
+            json["cache_observation"],
+            serde_json::to_value(&original).unwrap()
+        );
+        assert_eq!(json["cache_observed_at_ms"], now);
+        assert!(json["current_session"].is_null());
+        assert!(json["verified_digest"].is_null());
+        assert!(json["coordinator_readiness"].is_null());
+        assert!(json["resource_revisions"]["applied_revision"].is_null());
+        for time in [
+            None,
+            Some(original.verified_at_ms - 1),
+            Some(original.valid_until_ms),
+        ] {
+            assert!(render(Some(original.clone()), time)["cache_observation"].is_null());
+        }
+        let entered = Barrier::new(2);
+        let release = Barrier::new(2);
+        std::thread::scope(|threads| {
+            threads.spawn(|| {
+                let _gc = r.begin();
+                entered.wait();
+                release.wait();
+            });
+            entered.wait();
+            let json = render(f.read(&r), Some(system_unix_ms().unwrap()));
+            release.wait();
+            assert!(json["cache_observation"].is_null());
+        });
+        assert!(render(f.read(&r), Some(system_unix_ms().unwrap()))["cache_observation"].is_null());
     }
 }

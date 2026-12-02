@@ -39,3 +39,7 @@ Częściowy wynik pamięci nie zmienia istniejącej tożsamości local cleanup e
 ## CacheObservation po restarcie i cleanup (#295, C1)
 
 Stan dowodu nie jest zapisywany na dysku. Restart oznacza pusty wpis i nowy losowy identyfikator sesji przy następnej weryfikacji; odzyskana ścieżka, inventory, zapisany partial ani stary cleanup receipt nie przywracają dowodu. Reconcile i konserwacja unieważniają stan przed mutacją. Częściowy dowód nie potwierdza STOP, ACK, idle, gotowości nadzorcy ani niezależnego zakończenia operacji. Bez zmian mechanizmu hold/recovery i właściciela sesji.
+
+## Diagnostyka po invalidation (#295, C3)
+
+Po restarcie, mutacji lub braku zaufanego dowodu cache_observation jest null; kolejne ręczne odczytanie usuwa poprzedni widok. Poprawne historyczne sprawdzenie przygotowania może pozostać odrębnym dowodem z oryginalnym czasem, lecz nie odtwarza cache, applied revision, readiness, lease ani uprawnień do cleanup. Fizyczna obsługa watch Android nadal wymaga testów końcowych.

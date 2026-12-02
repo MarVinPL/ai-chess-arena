@@ -314,6 +314,10 @@ pub(crate) struct RuntimeSnapshot {
     coordinator_readiness: Option<bool>,
     #[cfg(any(target_os = "android", all(test, unix)))]
     resource_revisions: crate::android_resource_gate::RevisionView,
+    #[cfg(any(target_os = "android", all(test, unix)))]
+    cache_observation: Option<crate::android_cache_observation::CacheObservation>,
+    #[cfg(any(target_os = "android", all(test, unix)))]
+    cache_observed_at_ms: Option<u64>,
 }
 impl RuntimeSnapshot {
     pub(crate) fn phase(&self) -> &'static str {
@@ -357,8 +361,32 @@ fn read(store: &ObservationStore, query: impl FnOnce() -> Option<NativeObservati
         last_complete_measurement: after.as_ref().and_then(|v| v.last_complete.as_deref().cloned()),
         coordinator_readiness: None,
         #[cfg(any(target_os = "android", all(test, unix)))]
-        resource_revisions: crate::android_resource_gate::RevisionView::unknown() }
+        resource_revisions: crate::android_resource_gate::RevisionView::unknown(),
+        #[cfg(any(target_os = "android", all(test, unix)))]
+        cache_observation: None,
+        #[cfg(any(target_os = "android", all(test, unix)))]
+        cache_observed_at_ms: None }
 }
+#[cfg(any(target_os = "android", all(test, unix)))]
+fn attach_cache_observation(snapshot: &mut RuntimeSnapshot,
+        observation: Option<crate::android_cache_observation::CacheObservation>, now: Option<u64>) {
+    // Separate point-in-time read, not atomic with the engine/Store view.
+    // The registry has already checked monotonic age, watch and generation.
+    // Do not renew verification time or attach it to the active engine.
+    snapshot.cache_observed_at_ms = now;
+    snapshot.cache_observation = observation.filter(|proof|
+        now.is_some_and(|time| proof.valid_at_wall(time)));
+
+}
+#[cfg(all(test, any(target_os = "linux", target_os = "android")))]
+pub(crate) fn synthetic_cache_projection(proof: Option<crate::android_cache_observation::CacheObservation>,
+    wall: Option<u64>) -> serde_json::Value {
+    let store=ObservationStore::default();
+    let mut snapshot=read(&store,||None,None);
+    attach_cache_observation(&mut snapshot,proof,wall);
+    serde_json::to_value(snapshot).unwrap()
+}
+
 pub(crate) fn read_runtime_snapshot(query: impl FnOnce() -> Option<NativeObservation>) -> RuntimeSnapshot {
     let snapshot=read(&STORE, query,
         PROCESS_ID.get_or_init(|| crate::android_update_coordinator::random_nonce().ok()).clone());
@@ -371,6 +399,10 @@ pub(crate) fn read_runtime_snapshot(query: impl FnOnce() -> Option<NativeObserva
         // the engine's active owner or effective getters.
         snapshot.resource_revisions=STORE.resource_revisions(desired.as_ref(),
             |prefs|verify_execution(prefs,false).is_ok());
+        let cache=crate::android_model_quic::android_gguf_cache_root().ok()
+            .and_then(|root|crate::android_cache_observation::latest(&root));
+        attach_cache_observation(&mut snapshot, cache,
+            crate::android_update_coordinator::system_unix_ms().ok());
         snapshot
     }
     #[cfg(not(target_os = "android"))]

@@ -526,3 +526,118 @@ def test_resource_revisions_are_local_history_and_never_admission():
     assert 'Native memory estimate unknown' in gate
     for term in ("android_telemetry::", "release_reservation(", "send_ack("):
         assert term not in gate
+
+def test_c3_projection_uses_only_existing_manual_diagnostic_and_separate_evidence():
+    source=HTML.read_text()
+    src=ROOT / "remote_worker_gui/src-tauri/src"
+    runtime=(src / "android_runtime_observation.rs").read_text()
+    cache=(src / "android_cache_observation.rs").read_text()
+    read=runtime.split("pub(crate) fn read_runtime_snapshot(",1)[1].split("#[cfg(all(test, unix))]",1)[0]
+    attach=runtime.split("fn attach_cache_observation(",1)[1].split("#[cfg(all(test, any",1)[0]
+    assert read.count("android_cache_observation::latest(&root)")==1
+    assert "proof.valid_at_wall(time)" in attach
+    assert "snapshot.cache_observed_at_ms = now;" in attach
+    assert "current_session" not in attach and "verified_digest" not in attach
+    assert "applied_revision" not in attach and "coordinator_readiness" not in attach
+    assert "self.valid_until_ms.checked_sub(self.verified_at_ms) == Some(VALID_MS)" in cache
+    assert source.count("invoke('inspect_embedded_llama_engine')")==1
+    assert source.count("void inspectNativeDiagnostics();")==1
+    assert source.count("renderResourceEvidence(")==2
+    render=source.split("function renderResourceEvidence(",1)[1].split("function renderRuntimeSnapshot(",1)[0]
+    for forbidden in ("invoke(", "fetch(", "setTimeout(", "setInterval(", "innerHTML", "localStorage", "sessionStorage"):
+        assert forbidden not in render
+    assert "h.checked_revision===desired" in render
+    assert "r.applied_revision===null" in render
+    assert "now<c.valid_until_ms" in render
+    assert "c.valid_until_ms-c.verified_at_ms===15000" in render
+    assert "c.verified_at_ms,now" in render
+    assert "c.sha256" in render and "h.owner.sha256" in render
+    assert "snapshot.current_session" not in render
+    assert "renderEvidenceRows('runtimeCacheValues',valid?" in render
+
+def test_c3_ui_freshness_identity_and_history_boundaries():
+    subprocess.run(["node","-e",r"""
+const assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
+const html=fs.readFileSync(process.argv[1],'utf8');
+const elements=new Map(), get=id=>{
+ if(!elements.has(id))elements.set(id,{textContent:'',hidden:true,addEventListener(){},replaceChildren(...nodes){this.children=nodes;}});
+ return elements.get(id);
+};
+const now=1796216400000;
+class Clock extends Date{static now(){return now;}}
+const ctx=vm.createContext({Date:Clock,document:{getElementById:get,createElement(){return {textContent:''};}},window:{}});
+vm.runInContext(html.slice(html.indexOf('const diagnosticText='),html.indexOf('const phoneStartButton=')),ctx);
+const render=s=>{ctx.fixture=s;vm.runInContext('renderRuntimeSnapshot(fixture)',ctx);};
+const rows=id=>Object.fromEntries((get(id).children||[]).reduce((a,v,i,arr)=>i%2?a:[...a,[v.textContent,arr[i+1].textContent]],[]));
+const rev='a'.repeat(32),reserve=10737418240;
+const artifact={model_id:1,version_id:2,decision_id:3,sha256:'b'.repeat(64),size_bytes:4096};
+const configured=value=>({state:'configured',value}),limit=(state,desired,observed)=>({state,desired,observed});
+const base={schema_version:1,scope:'app_process',observed_at_ms:now,
+ resource_revisions:{schema_version:1,scope:'local_preparation_history',desired_revision:rev,checked_revision:rev,
+  checked_state:'recent_preparation_history',applied_revision:null,applied_state:'unknown',observed_at_ms:now,
+  last_preparation_check:{schema_version:1,policy_version:1,owner_kind:'preparation_operation',
+   owner:{...artifact,session_id:'c'.repeat(32)},operation:'prepare',checked_revision:rev,
+   checked_at_ms:now-1,energy_observed_at_ms:now-2,disk:{state:'checked',effective_reserve_bytes:reserve,
+   additional_bytes:0,required_bytes:reserve,usable_bytes:reserve,observed_at_ms:now-3},desired_disk_reserve_bytes:configured(0),
+   min_battery_percent:limit('checked',configured(0),0),max_thermal_status:limit('not_configured',{state:'not_configured'},null),
+   require_charging:limit('not_required',configured(false),null),ram_reserve_bytes:limit('not_applicable',configured(0),null),
+   max_execution_ram_bytes:limit('not_applicable',{state:'unknown'},null),
+   max_context_size:limit('not_applicable',{state:'not_configured'},null),max_threads:limit('not_applicable',configured(3),null)}},
+ cache_observed_at_ms:now,cache_observation:{...artifact,model_id:9,schema_version:1,state:'verified_local',
+  scope:'app_process_cache_observation',verification_method:'sha256_size_gguf_magic',verification_id:'d'.repeat(32),
+  process_session_id:'e'.repeat(32),cache_generation:1,verified_at_ms:now-14999,valid_until_ms:now+1}};
+const good=()=>structuredClone(base);
+render(good());
+assert.equal(rows('runtimeRevisionValues')['Sprawdzona (checked) przy odczycie'],rev);
+assert.equal(rows('runtimeRevisionValues')['Zastosowana (applied)'],'Nieznana — brak dowodu wykonania');
+assert.equal(rows('runtimePreparationValues')['Model / wersja / decyzja'],'1 / 2 / 3');
+assert.equal(rows('runtimeCacheValues')['Model / wersja / decyzja'],'9 / 2 / 3');
+assert.equal(rows('runtimePreparationValues').Bateria,'Sprawdzono · odczyt: 0% · żądane: 0%');
+assert.equal(rows('runtimeCacheValues')['Zweryfikowano'],new Date(now-14999).toLocaleString('pl-PL'));
+for(const mutate of [
+ s=>{s.cache_observation.verified_at_ms=now-15000;s.cache_observation.valid_until_ms=now;},
+ s=>{s.cache_observation.verified_at_ms=now+1;s.cache_observation.valid_until_ms=now+15001;},
+ s=>{s.cache_observation.valid_until_ms+=1;},
+ s=>{s.cache_observed_at_ms=now+1;},
+ s=>{s.cache_observation.cache_generation=0;},
+ s=>{s.cache_observation.decision_id=0;},
+ s=>{s.cache_observation.size_bytes=17179869185;},
+ s=>{s.cache_observation.process_session_id='bad';},
+ s=>{s.cache_observation.scope='remote_attestation';},
+ s=>{s.cache_observation.schema_version=2;}
+]){
+ const s=good();mutate(s);render(s);
+ assert.equal(get('runtimeCacheValues').hidden,true);
+ assert.match(get('runtimeCacheStatus').textContent,/Brak ważnego dowodu/);
+ assert.equal(rows('runtimeRevisionValues')['Sprawdzona (checked) przy odczycie'],rev);
+}
+for(const mutate of [
+ r=>r.checked_revision='f'.repeat(32),
+ r=>r.desired_revision='f'.repeat(32),
+ r=>r.checked_state='unknown',
+ r=>r.last_preparation_check.disk.observed_at_ms=now-15000
+]){
+ const s=good();mutate(s.resource_revisions);render(s);
+ assert.equal(rows('runtimeRevisionValues')['Sprawdzona (checked) przy odczycie'],'Nieznana / nieaktualna');
+ assert.equal(rows('runtimePreparationValues')['Rewizja historyczna'],rev);
+}
+for(const mutate of [
+ h=>h.checked_at_ms=now+1,
+ h=>h.disk.required_bytes=reserve-1,
+ h=>h.disk.usable_bytes=reserve-1,
+ h=>h.min_battery_percent.observed=101,
+ h=>h.max_threads.state='checked',
+ h=>h.owner.sha256='bad'
+]){
+ const s=good();mutate(s.resource_revisions.last_preparation_check);render(s);
+ assert.equal(get('runtimePreparationValues').hidden,true);
+ assert.equal(rows('runtimeRevisionValues')['Sprawdzona (checked) przy odczycie'],'Nieznana / nieaktualna');
+}
+const s=good();s.resource_revisions.applied_revision=rev;s.resource_revisions.applied_state='applied';render(s);
+assert.equal(get('runtimeRevisionValues').hidden,true);
+assert.equal(get('runtimePreparationValues').hidden,true);
+render(null);
+for(const id of ['runtimeRevisionValues','runtimePreparationValues','runtimeCacheValues']){
+ assert.equal(get(id).hidden,true);assert.equal(get(id).children.length,0);
+}
+""",str(HTML)],check=True)

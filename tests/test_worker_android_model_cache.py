@@ -180,6 +180,11 @@ def test_cache_observation_uses_existing_mutation_and_verification_boundaries():
     assert joined.index("begin_exclusive_update()?") < joined.index("download_with_controlled_fallback(")
     assert joined.index("after_joined_success(") < joined.rindex("?(true, disk)?") < joined.index("observation.publish(_gate.cache_mutation())")
     assert "android_cache_observation::latest(" not in LIB
+    runtime = (src / "android_runtime_observation.rs").read_text()
+    reader = runtime.split("pub(crate) fn read_runtime_snapshot(",1)[1].split("#[cfg(all(test, unix))]",1)[0]
+    assert reader.count("android_cache_observation::latest(&root)")==1
+    assert "attach_cache_observation(" in reader
+    assert runtime.count("android_cache_observation::latest(")==1
     read = obs.split("fn read_at(", 1)[1].split("pub(crate) struct Mutation", 1)[0]
     assert "verify_model(" not in read and "File::open(" not in read
     assert "s.mutations != 0" in read and "s.generation != old.observation.cache_generation" in read
