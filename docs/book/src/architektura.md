@@ -35,3 +35,7 @@ Wersja schematu checkpointu w kodzie: **1**.
 ## Granice HTTP (#314)
 
 `server.py` pozostaje composition root jednej usługi HTTP: normalizuje ścieżkę, obsługuje informacyjny odczyt wydań Androida przed sesją i przekazuje rozpoznane POST maszynowe do `worker_backend.py` przed granicą WWW. `web_panel_backend.py` kontroluje sesję oraz Origin i deleguje do `web_panel_read_api.py`, `web_panel_write_api.py`; `web_panel_assets.py` odpowiada za pliki HTML i ścisłą allowlistę zasobów. Moduły nie importują zwrotnie composition root. Koordynator przekazuje istniejące zależności i jawne callbacki, a stan gry, blokady, checkpointy, fencing, autorytatywna SQLite i rejestr modeli nie są kopiowane. Loopback ingest i sandbox zachowują odrębne granice. Zmiana jest refaktoryzacją źródeł, nie rozdzieleniem procesów ani wdrożeniem.
+
+## Transport telemetrii (#396)
+
+Adapter `worker_telemetry_http.py` jest wywoływany wyłącznie z granicy Worker API, przed sesją WWW. Współdzieli parser, rate policy oraz autorytatywną SQLite z magazynem `worker_telemetry.py`. Ponowna autoryzacja i CAS odbywają się wewnątrz transakcji domenowej. Rotacja tokenu i zamknięcie epoki zgody są atomowe. Nie powstaje dodatkowy listener, proces, baza ani powiązanie z aktywacją inferencji.
