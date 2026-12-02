@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import tomllib
 from urllib.parse import unquote, urlsplit
+from zoneinfo import ZoneInfo
 
 import public_scope
 
@@ -76,7 +77,15 @@ def check_links(output):
                 raise ValueError(f"Missing anchor in {path.name}: {value}")
 
 
-def validate_output(output, sha):
+def format_commit_timestamp(value):
+    stamp = datetime.datetime.fromisoformat(value)
+    if stamp.utcoffset() is None:
+        raise ValueError("Commit timestamp must contain a UTC offset")
+    local = stamp.astimezone(ZoneInfo("Europe/Warsaw"))
+    return local.isoformat(sep=" ", timespec="seconds") + " (Europe/Warsaw)"
+
+
+def validate_output(output, sha, timestamp):
     index = output / "index.html"
     printable = output / "print.html"
     if not index.is_file() or not printable.is_file() or not any(output.glob("searchindex*")):
@@ -89,6 +98,9 @@ def validate_output(output, sha):
         raise ValueError("Duplicate printable chapter anchors")
     if sha not in index.read_text(encoding="utf-8") or sha not in print_source:
         raise ValueError("Missing source commit in HTML or native print view")
+    for page in (index, printable, output / "wprowadzenie.html"):
+        if timestamp not in page.read_text(encoding="utf-8"):
+            raise ValueError(f"Missing source commit timestamp in {page.name}")
     # Each chapter's headings must also be present in the complete print view.
     printed = {title.strip() for _, title in headings}
     for path in output.rglob("*.html"):
@@ -116,11 +128,11 @@ def main():
     if mdbook != "mdbook v" + lock["mdbook"]["version"]:
         raise ValueError(f"Unexpected mdBook: {mdbook}")
     sha = run("git", "-C", str(ROOT), "rev-parse", "HEAD", capture_output=True).stdout.strip()
-    date = run("git", "-C", str(ROOT), "show", "-s", "--format=%cs", "HEAD",
+    date = run("git", "-C", str(ROOT), "show", "-s", "--format=%cI", sha,
                capture_output=True).stdout.strip()
     if not re.fullmatch(r"[a-f0-9]{40}", sha):
         raise ValueError("Unexpected git SHA")
-    datetime.date.fromisoformat(date)
+    timestamp = format_commit_timestamp(date)
     dirty = run("git", "-C", str(ROOT), "status", "--porcelain", "--", ".",
                 capture_output=True).stdout
     if dirty:
@@ -136,11 +148,11 @@ def main():
         with intro.open("a", encoding="utf-8") as f:
             f.write(f"\n## Identyfikacja dokumentacji\n\n"
                     f"- Commit źródłowy: `{sha}`.\n"
-                    f"- Data commita źródłowego: {date}.\n"
+                    f"- Data i czas commita źródłowego: {timestamp}.\n"
                     "- Status: robocza, bez potwierdzenia wdrożenia i odbioru fizycznego.\n")
         run(args.mdbook, "build", str(source))
         site = source / "book"
-        validate_output(site, sha)
+        validate_output(site, sha, timestamp)
         public_scope.validate_site(site)
         os.replace(site, output)
     print(f"HTML PASS: {output}")

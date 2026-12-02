@@ -11,13 +11,13 @@ python3 docs/book/build.py
 mdbook serve docs/book --hostname 127.0.0.1
 ```
 
-Pierwsze polecenie buduje i waliduje HTML, wraz z SHA, datą commita źródłowego i statusem roboczym. Nie nadpisuje istniejącego katalogu wyniku; można użyć `--output` wskazując nowy katalog. Drugie pozwala obejrzeć lokalnie wersję roboczą źródeł (bez dodatkowej metadanej buildu). Wynik `docs/book/book/` jest ignorowany przez Git.
+Pierwsze polecenie buduje i waliduje HTML, wraz z SHA, datą i dokładnym czasem commita źródłowego (Git committer timestamp, `%cI`, sekundy i offset strefy `Europe/Warsaw`; nie czas wykonania CI) i statusem roboczym. Nie nadpisuje istniejącego katalogu wyniku; można użyć `--output` wskazując nowy katalog. Drugie pozwala obejrzeć lokalnie wersję roboczą źródeł (bez dodatkowej metadanej buildu). Wynik `docs/book/book/` jest ignorowany przez Git.
 
 mdBook natywnie tworzy `index.html`, nawigację, wyszukiwarkę i `print.html` z pełną książką. Opcjonalny ręczny PDF: otworzyć `print.html`, wybrać drukowanie i zapis jako PDF w przeglądarce użytkownika. Nie generujemy pliku PDF w CI. Nie ma podwójnego źródła dokumentacji.
 
 ## Kontrola i publikacja
 
-`docs-check.yml` na GitHub-hosted sprawdza regresje, wpływ zmian w PR i generowany fragment protokołu. Buduje HTML tylko przy zmianach książki, jej akcji lub workflow. Kontrola sprawdza lokalne odnośniki i kotwice, obecność wyszukiwania, rozdziałów w widoku wydruku oraz SHA źródłowego. Błąd nie pozostawia nowego katalogu wynikowego. Dostępność zewnętrznych linków i finalny przegląd publicznych treści pozostają elementami odbioru.
+`docs-check.yml` na GitHub-hosted sprawdza regresje, wpływ zmian w PR i generowany fragment protokołu. Buduje HTML tylko przy zmianach książki, jej akcji lub workflow. Kontrola sprawdza lokalne odnośniki i kotwice, obecność wyszukiwania, rozdziałów w widoku wydruku oraz SHA i znacznika czasu commita źródłowego. Błąd nie pozostawia nowego katalogu wynikowego. Dostępność zewnętrznych linków i finalny przegląd publicznych treści pozostają elementami odbioru.
 
 Krok publikacji jest przygotowany, lecz domyślnie zamknięty. Pierwsze uruchomienie GitHub Pages i zakres publiczny wymagają osobnej zgody właściciela. Końcowy odbiór #498 pozostaje po wymaganych testach fizycznych.
 
