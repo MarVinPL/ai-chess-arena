@@ -481,13 +481,13 @@ def test_preparation_keeps_separate_reservation_and_retains_hold():
     verified = cache_observation.split("fn verify_readback", 1)[1].split("fn discard_if_same", 1)[0]
     assert verified.index("verify_model(file, approved.size_bytes, &approved.sha256)") < verified.index("let observation = CacheObservation")
     assert readback.count("verify_joined_readback(") == 1
-    assert entry.rindex("?(true)?") < entry.index("observation.publish(_gate.cache_mutation())")
+    assert entry.rindex("?(true, disk)?") < entry.index("observation.publish(_gate.cache_mutation())")
     assert "window.cache_mutation()" in readback
     assert "verify_model(" not in cache_observation.split("fn read_at", 1)[1].split("pub(crate) struct Mutation", 1)[0]
     assert 'estimate.readback_changed()' in readback
     assert "memory_estimate" in command
     assert "memory_estimate" in entry
-    assert entry.index("after_joined_success(") < entry.rindex("?(true)?")
+    assert entry.index("after_joined_success(") < entry.rindex("?(true, disk)?")
     estimator = (src / "android_memory_estimate.rs").read_text()
     for field in ("weights_bytes", "kv_cache_bytes", "runtime_overhead_bytes", "additional_peak_bytes", "resource_sample_id"):
         assert f"{field}: None" in estimator
@@ -496,3 +496,33 @@ def test_preparation_keeps_separate_reservation_and_retains_hold():
     assert "Native memory estimate unknown" in gate
     for forbidden in ("reqwest::", "llama_model_load", "llama_init_from_model", "android_telemetry::", "set_enabled("):
         assert forbidden not in estimator
+
+def test_resource_revisions_are_local_history_and_never_admission():
+    src = ROOT / "remote_worker_gui/src-tauri/src"
+    gate = (src / "android_resource_gate.rs").read_text()
+    prefs = (src / "android_resource_preferences.rs").read_text()
+    observation = (src / "android_runtime_observation.rs").read_text()
+    quic = (src / "android_model_quic.rs").read_text()
+    assert "resource_revisions: crate::android_resource_gate::RevisionView" in observation
+    assert "applied_revision: None" in gate and 'applied_state: "unknown"' in gate
+    assert "applied_revision = " not in gate
+    assert "self.revision == other.revision" in prefs and "self.generation == other.generation" in prefs
+    assert "self.forced_energy = None;" in gate
+    assert "if force && matches!(operation, Operation::Prepare | Operation::Reuse)" in gate
+    assert "let energy = self.forced_energy.take()?" in gate
+    assert "verify_execution(&self.preferences, false).ok()?" in gate
+    assert gate.count("crate::android_resource_snapshot::safety_energy()?") == 1
+    entry = quic.split("pub(crate) async fn download_reserved_preparation", 1)[1].split("pub(crate) fn probe_protocol", 1)[0]
+    assert entry.index("PreparationRevisionScope::begin(&_operation)") < entry.index("fetch_resource_reservation(")
+    assert entry.index("authorization.check_reserved(") < entry.index("gate.checked_preparation(")
+    assert "?(force, None).map(|_| ())" in entry
+    assert entry.index("after_joined_success(") < entry.index("let usable_bytes =") < entry.index("?(true, disk)?") < entry.index("preparation_revision.complete(checked)")
+    assert entry.count("android_private_free_bytes()?") == 1
+    assert 'owner_kind: "preparation_operation"' in gate
+    assert "preparation_epoch" in observation and "state.try_lock()" in observation
+    scope = observation.split("impl Scope<'_>", 1)[1].split("static STORE:", 1)[0]
+    assert "resource_revisions" not in scope and "preparation_epoch" not in scope
+    assert "state.lock()" not in scope
+    assert 'Native memory estimate unknown' in gate
+    for term in ("android_telemetry::", "release_reservation(", "send_ack("):
+        assert term not in gate

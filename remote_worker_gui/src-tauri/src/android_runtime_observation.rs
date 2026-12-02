@@ -98,11 +98,15 @@ struct State {
     active: Option<Arc<Active>>,
     last: Option<Arc<LastOutcome>>,
     last_complete: Option<Arc<LastOutcome>>,
+    #[cfg(any(target_os = "android", all(test, unix)))]
+    last_preparation: Option<(u64, Arc<crate::android_resource_gate::CheckedPreparation>)>,
 }
 #[derive(Default)]
 struct ObservationStore {
     state: Mutex<State>,
     gaps: AtomicU64,
+    #[cfg(any(target_os = "android", all(test, unix)))]
+    preparation_epoch: AtomicU64,
 }
 struct View {
     active: Option<ActiveView>,
@@ -123,6 +127,38 @@ fn fold_result(last: &mut Option<Arc<LastOutcome>>,
 }
 
 impl ObservationStore {
+    #[cfg(any(target_os = "android", all(test, unix)))]
+    fn start_preparation(&self) -> Option<u64> {
+        // Called under the existing exclusive local-operation permit.
+        // Fence the previous attempt even if the diagnostic mutex is busy
+        // or this attempt later fails. MAX is a permanent refusal sentinel.
+        let prior=self.preparation_epoch.load(SeqCst);
+        let next=prior.checked_add(1)?;
+        self.preparation_epoch.compare_exchange(prior,next,SeqCst,SeqCst).ok()?;
+        (next!=u64::MAX).then_some(next)
+    }
+    #[cfg(any(target_os = "android", all(test, unix)))]
+    fn record_preparation(&self, epoch: Option<u64>,
+        evidence: crate::android_resource_gate::CheckedPreparation) {
+        let Some(epoch)=epoch else { return; };
+        if let Ok(mut state)=self.state.try_lock() {
+            if self.preparation_epoch.load(SeqCst)==epoch {
+                state.last_preparation=Some((epoch,Arc::new(evidence)));
+            }
+        }
+    }
+    #[cfg(any(target_os = "android", all(test, unix)))]
+    fn resource_revisions(&self, desired: Option<&crate::android_resource_preferences::ExecutionPreferences>,
+        still_current: impl FnOnce(&crate::android_resource_preferences::ExecutionPreferences)->bool)
+        -> crate::android_resource_gate::RevisionView {
+        let historical=self.state.try_lock().ok().and_then(|state|state.last_preparation.clone());
+        let epoch=historical.as_ref().map(|(e,_)|*e);
+        crate::android_resource_gate::RevisionView::project(
+            historical.map(|(_,h)|(*h).clone()),
+            || epoch.is_some_and(|e| self.preparation_epoch.load(SeqCst)==e),
+            desired,still_current)
+    }
+
     fn begin(&self, identity: SessionIdentity, owner: OwnerObservations) -> Option<Scope<'_>> {
         let registration = (|| {
             let mut state = self.state.try_lock().ok()?;
@@ -205,10 +241,43 @@ impl Drop for Scope<'_> {
 }
 
 static STORE: ObservationStore = ObservationStore {
-    state: Mutex::new(State { revision: 0, active: None, last: None, last_complete: None }),
+    state: Mutex::new(State { revision: 0, active: None, last: None, last_complete: None,
+        #[cfg(any(target_os = "android", all(test, unix)))]
+        last_preparation: None }),
     gaps: AtomicU64::new(0),
+    #[cfg(any(target_os = "android", all(test, unix)))]
+    preparation_epoch: AtomicU64::new(0),
 };
 static PROCESS_ID: OnceLock<Option<String>> = OnceLock::new();
+
+// Separate from the native engine owner. Preparation has its own identity,
+// not a fabricated loaded/generating MeasurementSession or lease token.
+#[cfg(target_os = "android")]
+pub(crate) struct PreparationRevisionScope {
+    epoch: Option<u64>,
+    owner: Option<SessionIdentity>,
+}
+#[cfg(target_os = "android")]
+impl PreparationRevisionScope {
+    pub(crate) fn begin(_permit: &crate::android_local_llama::LocalOperationPermit) -> Self {
+        Self { epoch:STORE.start_preparation(), owner:None }
+    }
+    pub(crate) fn identity(&mut self, model: &crate::android_model_source::ApprovedGguf) -> Option<SessionIdentity> {
+        self.epoch?;
+        if self.owner.is_some() { return None; }
+        let owner=SessionIdentity {session_id:crate::android_update_coordinator::random_nonce().ok()?,
+            model_id:model.model_id,version_id:model.version_id,decision_id:model.decision_id,
+            sha256:model.sha256.clone(),size_bytes:model.size_bytes};
+        self.owner=Some(owner.clone());
+        Some(owner)
+    }
+    pub(crate) fn complete(self, evidence: Option<crate::android_resource_gate::CheckedPreparation>) {
+        if let Some(evidence)=evidence.filter(|proof|self.owner.as_ref().is_some_and(|id|proof.belongs_to(id))) {
+            STORE.record_preparation(self.epoch,evidence);
+        }
+    }
+}
+
 
 pub(crate) struct LocalOwnerObservationScope(Option<Scope<'static>>);
 impl LocalOwnerObservationScope {
@@ -243,6 +312,8 @@ pub(crate) struct RuntimeSnapshot {
     scope: &'static str,
     // Never equate diagnostics with readiness or STOP proof.
     coordinator_readiness: Option<bool>,
+    #[cfg(any(target_os = "android", all(test, unix)))]
+    resource_revisions: crate::android_resource_gate::RevisionView,
 }
 impl RuntimeSnapshot {
     pub(crate) fn phase(&self) -> &'static str {
@@ -284,11 +355,26 @@ fn read(store: &ObservationStore, query: impl FnOnce() -> Option<NativeObservati
         verified_digest,
         last_outcome: after.as_ref().and_then(|v| v.last.as_deref().cloned()),
         last_complete_measurement: after.as_ref().and_then(|v| v.last_complete.as_deref().cloned()),
-        coordinator_readiness: None }
+        coordinator_readiness: None,
+        #[cfg(any(target_os = "android", all(test, unix)))]
+        resource_revisions: crate::android_resource_gate::RevisionView::unknown() }
 }
 pub(crate) fn read_runtime_snapshot(query: impl FnOnce() -> Option<NativeObservation>) -> RuntimeSnapshot {
-    read(&STORE, query,
-        PROCESS_ID.get_or_init(|| crate::android_update_coordinator::random_nonce().ok()).clone())
+    let snapshot=read(&STORE, query,
+        PROCESS_ID.get_or_init(|| crate::android_update_coordinator::random_nonce().ok()).clone());
+    #[cfg(target_os = "android")]
+    {
+        use crate::android_resource_preferences::{execution_snapshot,verify_execution};
+        let mut snapshot=snapshot;
+        let desired=execution_snapshot().ok();
+        // This is a separate historical observation, not correlated with
+        // the engine's active owner or effective getters.
+        snapshot.resource_revisions=STORE.resource_revisions(desired.as_ref(),
+            |prefs|verify_execution(prefs,false).is_ok());
+        snapshot
+    }
+    #[cfg(not(target_os = "android"))]
+    snapshot
 }
 
 #[cfg(all(test, unix))]
@@ -541,6 +627,98 @@ mod tests {
         owner.interrupted_and_joined(Instant::now());
         drop(scope);
         assert_eq!(store.view().unwrap().last.unwrap().outcome,"interrupted_cause_unknown");
+    }
+
+    #[cfg(unix)]
+    fn c2_preferences()->crate::android_resource_preferences::ExecutionPreferences{
+        use crate::android_resource_preferences::{ExecutionPreferences,Limits,Preference};
+        ExecutionPreferences::synthetic("a".repeat(32),1,Limits{
+            disk_reserve_bytes:Preference::Configured(0),
+            min_battery_percent:Preference::Configured(20),
+            max_thermal_status:Preference::Configured(3),
+            require_charging:Preference::Configured(true),
+            ..Limits::default()
+        })
+    }
+    #[cfg(unix)]
+    #[test]
+    fn c2_preparation_history_is_separate_from_native_owner_and_refused_attempt(){
+        use crate::android_resource_gate::synthetic_preparation;
+        let store=ObservationStore::default();
+        let prefs=c2_preferences();
+        let prep=session(1).identity();
+        let first=store.start_preparation();
+        let proof=synthetic_preparation(&prefs,prep.clone()).unwrap();
+        store.record_preparation(first,proof.clone());
+        let view=|s:&ObservationStore|serde_json::to_value(s.resource_revisions(Some(&prefs),|_|true)).unwrap();
+        let v=view(&store);
+        assert_eq!(v["checked_revision"],prefs.revision());
+        assert_eq!(v["last_preparation_check"]["owner"]["session_id"],prep.session_id);
+        let engine=session(2);
+        let owner=OwnerObservations::default();
+        let mut scope=store.begin(engine.identity(),owner.clone()).unwrap();
+        owner.loaded(Instant::now());
+        let mut native_snapshot=read(&store,||native(3),None);
+        native_snapshot.resource_revisions=store.resource_revisions(Some(&prefs),|_|true);
+        let json=serde_json::to_value(native_snapshot).unwrap();
+        assert_eq!(json["current_session"]["model_id"],2);
+        assert_eq!(json["resource_revisions"]["last_preparation_check"]["owner"]["model_id"],1);
+        assert!(json["resource_revisions"]["applied_revision"].is_null());
+        owner.mark_outcome(OwnerOutcome::Refused);owner.joined(true);scope.complete(None);
+        assert_eq!(store.view().unwrap().last.unwrap().outcome,"local_generation_refused");
+        let second=store.start_preparation();
+        assert_ne!(first,second);
+        store.record_preparation(first,proof.clone()); // late result ignored
+        let v=view(&store);
+        assert!(v["checked_revision"].is_null());
+        assert_eq!(v["last_preparation_check"]["owner"]["session_id"],prep.session_id);
+        // No success on the second attempt; history remains historical.
+        assert!(v["applied_revision"].is_null());
+        let restarted=ObservationStore::default();
+        assert!(view(&restarted)["last_preparation_check"].is_null());
+    }
+    #[cfg(unix)]
+    #[test]
+    fn c2_attempt_fence_and_nonblocking_stop_ack_with_busy_registry(){
+        use crate::android_resource_gate::synthetic_preparation;
+        use crate::android_native_stop_outbox::complete_joined_stop_observed;
+        let store=ObservationStore::default();let prefs=c2_preferences();
+        let epoch=store.start_preparation();
+        let proof=synthetic_preparation(&prefs,session(1).identity()).unwrap();
+        store.record_preparation(epoch,proof.clone());
+        let owner=OwnerObservations::default();
+        let scope=store.begin(session(2).identity(),owner.clone()).unwrap();
+        let lock=store.state.lock().unwrap();
+        std::thread::scope(|threads|{
+            let (done,receiver)=std::sync::mpsc::channel();
+            let registry=&store;
+            let prefs=&prefs;
+            threads.spawn(move||{
+                let next=registry.start_preparation();
+                assert_ne!(next,epoch);
+                registry.record_preparation(next,proof); // busy: cannot publish
+                let v=serde_json::to_value(registry.resource_revisions(Some(prefs),|_|true)).unwrap();
+                assert!(v["checked_revision"].is_null());
+                let started=Instant::now();
+                let result=complete_joined_stop_observed(std::thread::spawn(||()),Ok(()),Ok("c2-stop".into()),
+                    ||owner.cancelled_and_joined(started),|request|{
+                        assert_eq!(request,"c2-stop");Ok(())
+                    }).unwrap();
+                assert_eq!(result,"c2-stop");
+                drop(scope);
+                done.send(()).unwrap();
+            });
+            let result=receiver.recv_timeout(std::time::Duration::from_secs(3));
+            drop(lock);
+            assert!(result.is_ok(),"C2 diagnostics delayed STOP persistence");
+        });
+        let v=serde_json::to_value(store.resource_revisions(Some(&prefs),|_|true)).unwrap();
+        assert!(v["checked_revision"].is_null());
+        assert_eq!(v["last_preparation_check"]["owner"]["model_id"],1);
+        assert_eq!(store.view().unwrap().last.unwrap().outcome,"local_generation_cancelled");
+        store.preparation_epoch.store(u64::MAX-1,SeqCst);
+        assert!(store.start_preparation().is_none());
+        assert!(store.start_preparation().is_none());
     }
 
 }

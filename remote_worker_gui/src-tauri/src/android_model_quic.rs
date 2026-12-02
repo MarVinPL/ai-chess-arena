@@ -246,11 +246,13 @@ where
     use crate::android_model_lifecycle::PreparationReauthorization;
     use crate::android_update_coordinator::{fetch_resource_reservation, system_unix_ms};
     let _operation = crate::android_local_llama::acquire_local_operation()?;
+    let mut preparation_revision = crate::android_runtime_observation::PreparationRevisionScope::begin(&_operation);
     let _credential = crate::credential_use_permit()?;
     let hold = fetch_resource_reservation(&base, &worker_id, None).await?
         .ok_or("Missing preparation reservation")?;
     check_local_resource_clearance()?;
     let approved = hold.reserved_operation_gate("prepare_gguf", system_unix_ms()?, true)?;
+    let preparation_owner = preparation_revision.identity(&approved);
     let mut gate = Gate::new()?;
     let reserve_bytes = gate.reserve()?;
     let target = model_path(&android_gguf_cache_root()?, &approved.sha256)?;
@@ -270,7 +272,7 @@ where
     // JNI callbacks and Rust HTTPS callbacks are synchronous. Execute the
     // async HTTPS authorization on a separate joined thread, avoiding nested
     // block_on in either callback. No token is captured in the callback.
-    let check = move |force| {
+    let check = move |force, disk: Option<crate::android_resource_gate::DiskCheck>| {
         authorization.check_reserved(
             "prepare_gguf", force, std::time::Instant::now(),
             |expected| std::thread::scope(|scope| {
@@ -284,7 +286,11 @@ where
                 gate.verify(operation, force)
             },
             system_unix_ms,
-        )
+        )?;
+        let evidence = if force && disk.is_some() {
+            gate.checked_preparation(operation, preparation_owner.as_ref(), disk)
+        } else { None };
+        Ok::<_, String>(evidence)
     };
     // Move permits into the blocking task so cancelling the outer future
     // cannot allow token rotation or local operations while JNI still runs.
@@ -295,15 +301,18 @@ where
         let check = Arc::new(Mutex::new(check));
         let transfer_check = check.clone();
         let (path, protocol) = handle.block_on(download_with_controlled_fallback(&approved, progress,
-            move |force| transfer_check.lock().map_err(|_| "Preparation gate unavailable")?(force),
+            move |force| transfer_check.lock().map_err(|_| "Preparation gate unavailable")?(force, None).map(|_| ()),
             reserve_bytes))?;
         let root = android_gguf_cache_root()?;
         let (proof, memory_estimate, observation) = crate::android_model_lifecycle::PreparationCleanupEvidence::after_joined_success(&hold, &root, &_gate)?;
         if !proof.matches(&hold) { return Err("Cleanup binding mismatch".into()); }
-        if crate::android_model_cache::android_private_free_bytes()? < reserve_bytes {
+        let usable_bytes = crate::android_model_cache::android_private_free_bytes()?;
+        if usable_bytes < reserve_bytes {
             return Err("insufficient_storage: operator reserve".into());
         }
-        check.lock().map_err(|_| "Preparation gate unavailable")?(true)?;
+        let disk = crate::android_resource_gate::DiskCheck::observe(usable_bytes, reserve_bytes, 0);
+        let checked = check.lock().map_err(|_| "Preparation gate unavailable")?(true, disk)?;
+        preparation_revision.complete(checked);
         // Publish only after joined readback, final resource/lease authorization
         // and while the existing exclusive mutation window is still held.
         if let Some(observation) = observation { observation.publish(_gate.cache_mutation()); }

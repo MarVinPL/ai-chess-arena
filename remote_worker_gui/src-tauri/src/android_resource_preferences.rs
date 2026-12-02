@@ -333,6 +333,27 @@ pub(crate) struct ExecutionPreferences {
     pub(crate) limits: Limits,
 }
 
+impl ExecutionPreferences {
+    pub(crate) fn revision(&self) -> &str {
+        &self.revision
+    }
+    // Local generation fences even a failed/uncertain write. It is not
+    // serialized as an unbounded JSON integer or used as runtime evidence.
+    pub(crate) fn same_revision(&self, other: &Self) -> bool {
+        self.revision == other.revision
+            && self.generation == other.generation
+            && self.limits == other.limits
+    }
+    #[cfg(test)]
+    pub(crate) fn synthetic(revision: String, generation: u64, limits: Limits) -> Self {
+        Self {
+            revision,
+            generation,
+            limits,
+        }
+    }
+}
+
 impl Store {
     const fn new() -> Self {
         Self {
@@ -1155,5 +1176,96 @@ mod tests {
             assert!(refused && read_refused);
         });
         assert!(store.verify_execution(&path, &snapshot, true).is_err());
+    }
+    #[test]
+    fn c2_durable_revision_and_busy_or_failed_writer_fence_historical_checks() {
+        use crate::android_resource_gate::{synthetic_preparation, RevisionView};
+        let dir = Dir::new();
+        let path = dir.path();
+        let store = Store::new();
+        let initial = init(&store, &path);
+        let next = store
+            .save(
+                &path,
+                &initial.preferences_revision,
+                &document(&example()),
+                |_| Ok(()),
+            )
+            .unwrap()
+            .record
+            .unwrap();
+        let checked = store.execution_snapshot(&path).unwrap();
+        let id = crate::android_runtime_observation::SessionIdentity {
+            session_id: "1".repeat(32),
+            model_id: 1,
+            version_id: 2,
+            decision_id: 3,
+            sha256: "a".repeat(64),
+            size_bytes: 4096,
+        };
+        let proof = synthetic_preparation(&checked, id).unwrap();
+        let project = |desired: Option<&ExecutionPreferences>| {
+            serde_json::to_value(RevisionView::project(
+                Some(proof.clone()),
+                || true,
+                desired,
+                |p| store.verify_execution(&path, p, false).is_ok(),
+            ))
+            .unwrap()
+        };
+        assert_eq!(
+            project(Some(&checked))["checked_revision"],
+            checked.revision()
+        );
+        let entered = Barrier::new(2);
+        let release = Barrier::new(2);
+        std::thread::scope(|s| {
+            let writer = s.spawn(|| {
+                store.save(
+                    &path,
+                    &next.preferences_revision,
+                    &document(&example()),
+                    |point| {
+                        if point == Point::StageWrite {
+                            entered.wait();
+                            release.wait();
+                        }
+                        Ok(())
+                    },
+                )
+            });
+            entered.wait();
+            let busy = project(Some(&checked));
+            let refused = store.execution_snapshot(&path).is_err();
+            release.wait();
+            writer.join().unwrap().unwrap();
+            assert!(
+                refused && busy["desired_revision"].is_null() && busy["checked_revision"].is_null()
+            );
+        });
+        let current = store.execution_snapshot(&path).unwrap();
+        let v = project(Some(&current));
+        assert_eq!(v["desired_revision"], current.revision());
+        assert!(v["checked_revision"].is_null());
+        assert_eq!(
+            v["last_preparation_check"]["checked_revision"],
+            checked.revision()
+        );
+        assert!(store
+            .save(&path, current.revision(), &document(&example()), |point| {
+                if point == Point::Rename {
+                    Err("synthetic commit failure".into())
+                } else {
+                    Ok(())
+                }
+            })
+            .is_err());
+        assert!(store.execution_snapshot(&path).is_err());
+        let failed = project(Some(&current));
+        assert!(
+            failed["desired_revision"].is_null()
+                && failed["checked_revision"].is_null()
+                && failed["applied_revision"].is_null()
+        );
     }
 }

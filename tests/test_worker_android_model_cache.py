@@ -178,7 +178,7 @@ def test_cache_observation_uses_existing_mutation_and_verification_boundaries():
     assert transfer.split("fn reconcile_partial_after_restart(", 1)[1].split("fn verify_partial_absent(", 1)[0].index("TransferGuard::new()?") < transfer.split("fn reconcile_partial_after_restart(", 1)[1].split("fn verify_partial_absent(", 1)[0].index("fs::remove_file")
     joined = quic.split("pub(crate) async fn download_reserved_preparation", 1)[1].split("pub(crate) fn probe_protocol", 1)[0]
     assert joined.index("begin_exclusive_update()?") < joined.index("download_with_controlled_fallback(")
-    assert joined.index("after_joined_success(") < joined.rindex("?(true)?") < joined.index("observation.publish(_gate.cache_mutation())")
+    assert joined.index("after_joined_success(") < joined.rindex("?(true, disk)?") < joined.index("observation.publish(_gate.cache_mutation())")
     assert "android_cache_observation::latest(" not in LIB
     read = obs.split("fn read_at(", 1)[1].split("pub(crate) struct Mutation", 1)[0]
     assert "verify_model(" not in read and "File::open(" not in read
