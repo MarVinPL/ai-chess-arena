@@ -12,6 +12,7 @@ from tools import visual_preview_github as gh
 from tools import visual_preview_publish_gate as publish
 from tools import visual_preview_retention as retention
 from tools import www_visual_preview as www
+from tools import visual_preview_workflows as wf
 from tools.android_release_fingerprint import canonical_digest
 from test_visual_preview import NOW, SHA, png
 import test_www_visual_preview as producer_fixtures
@@ -26,12 +27,20 @@ class API:
         self.active={s:[] for s in publish.STATUSES}
         self.active["in_progress"]=[{"id":run["id"],"status":"in_progress"}]
         self.incomplete=False
+        self.old={"id":wf.LEGACY_ID,"path":wf.LEGACY_PATH,"state":"disabled_manually"}
+        self.new={"id":43,"path":wf.SUCCESSOR_PATH,"state":"active"}
+        self.old_active={s:[] for s in publish.STATUSES}
 
     def get(self,route):
+        if route=="actions/workflows/"+str(wf.LEGACY_ID):return copy.deepcopy(self.old)
+        if route=="actions/workflows/"+wf.SUCCESSOR_NAME:return copy.deepcopy(self.new)
         if route=="branches/main":return copy.deepcopy(self.branch)
         if route=="actions/runs/10/attempts/1":return copy.deepcopy(self.run)
         if route=="actions/runs/10/attempts/1/jobs?per_page=100":return copy.deepcopy(self.jobs)
         for status in publish.STATUSES:
+            if route==f"actions/workflows/{wf.LEGACY_ID}/runs?status={status}&per_page=100&page=1":
+                rows=copy.deepcopy(self.old_active[status])
+                return {"total_count":len(rows),"workflow_runs":rows}
             if route==f"actions/workflows/{gh.WORKFLOW_NAME}/runs?status={status}&per_page=100&page=1":
                 rows=copy.deepcopy(self.active[status])
                 return {"total_count":len(rows)+int(self.incomplete),"workflow_runs":rows}
@@ -84,7 +93,7 @@ class PublishGateTests(unittest.TestCase):
         for _,w,h,n in www.expected_images():(raw/n).write_bytes(png(w,h))
         name,pin=www.assemble(raw,self.bundle,c,s,NOW)
         env.update(PREVIEW_MANIFEST_SHA256=pin,PREVIEW_ARTIFACT_NAME=name)
-        self.catalog={"schema":1,"approved":[],"protected_artifact_ids":[],"replacement_artifact_id":None}
+        self.catalog={"schema":1,"successor_workflow_id":43,"approved":[],"protected_artifact_ids":[],"replacement_artifact_id":None}
 
     def obs(self,count=0,**kw):
         return self.fixture.obs(self.fixture.rows[:count],**kw)
@@ -96,6 +105,33 @@ class PublishGateTests(unittest.TestCase):
                                 self.root,self.env,clock=lambda:NOW)
             self.assertEqual(read.call_count,2)
             return result
+
+    def test_legacy_active_or_running_and_unpinned_successor(self):
+        obs=self.obs()
+        self.api.old["state"]="active"
+        with self.assertRaises(vp.PreviewError):self.invoke([obs,obs])
+        self.api.old["state"]="disabled_manually"
+        self.api.old_active["queued"]=[{"id":99,"status":"queued"}]
+        with self.assertRaises(vp.PreviewError):self.invoke([obs,obs])
+        self.api.old_active["queued"]=[]
+        self.api.new["id"]=44
+        with self.assertRaises(vp.PreviewError):self.invoke([obs,obs])
+        self.api.new["id"]=43
+        self.catalog["successor_workflow_id"]=44
+        with self.assertRaises(vp.PreviewError):self.invoke([obs,obs])
+
+    def test_legacy_reenabled_during_observation(self):
+        obs=self.obs()
+        calls=0
+        def read(*args):
+            nonlocal calls
+            calls+=1
+            if calls==2:self.api.old["state"]="active"
+            return obs
+        with patch.object(retention,"observe",side_effect=read),patch.object(www,"snapshot",return_value=self.checkout):
+            with self.assertRaises(vp.PreviewError):
+                publish.gate(self.api,self.catalog,self.root,self.bundle,self.metadata,
+                             self.root,self.env,clock=lambda:NOW)
 
     def test_candidate_exact_inventory_pin_and_capacity(self):
         obs=self.obs(4)
@@ -181,8 +217,8 @@ class PublishGateTests(unittest.TestCase):
         self.api.active["in_progress"]=[]
         with self.assertRaises(vp.PreviewError):publish.refuse_other_runs(self.api,10)
         for status in publish.STATUSES:
-            self.assertTrue(gh.ROUTE.fullmatch(f"actions/workflows/browser-e2e.yml/runs?status={status}&per_page=100&page=1"))
-        self.assertFalse(gh.ROUTE.fullmatch("actions/workflows/browser-e2e.yml/runs?status=completed&per_page=100&page=1"))
+            self.assertTrue(gh.ROUTE.fullmatch(f"actions/workflows/browser-e2e-v2.yml/runs?status={status}&per_page=100&page=1"))
+        self.assertFalse(gh.ROUTE.fullmatch("actions/workflows/browser-e2e-v2.yml/runs?status=completed&per_page=100&page=1"))
 
 
 class WorkflowContractTests(unittest.TestCase):
@@ -207,6 +243,12 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("retention-days: 7",upload)
         self.assertEqual(text.count("uses: actions/upload-artifact@"),1)
         self.assertNotIn("pull_request_target",text)
+        self.assertIn("ARENA_VISUAL_PREVIEW_WORKFLOW_ID",identity)
+        self.assertIn("visual_preview_publish_gate --preflight",text)
+        old=(root/wf.LEGACY_PATH).read_text()
+        self.assertNotIn("pull_request:",old)
+        self.assertNotIn("upload-artifact",old)
+        self.assertNotIn("www_visual_preview",old)
         self.assertNotIn("gh api --method DELETE",text)
 
 

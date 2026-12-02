@@ -322,3 +322,49 @@ The dry-run report's global_writer_serialization_verified and
 physical_limit_enforced flags remain false until operational acceptance.
 
 Synthetic regression: python3 -m unittest discover -s tests -p test_visual_preview_publish_gate.py.
+
+### Workflow identity migration (6J — source only)
+
+The former Browser E2E path remains as an inert manual retirement marker.
+The new browser-e2e-v2.yml owns all existing browser regressions and the
+protected-main publication path. The historical workflow ID 437666506 must
+be disabled_manually separately after merge; the marker alone does not stop
+reruns of older workflow revisions. The new workflow is disabled for
+publication by default. Keep the activation variable absent.
+
+The optional top-level successor_workflow_id in the independently reviewed
+schema-1 trust catalog is a positive numeric ID distinct from 437666506.
+Before activation, obtain the new workflow ID from GitHub after registration
+and separately approve it against the fixed successor path and repository.
+Only then may an authorized operator set ARENA_VISUAL_PREVIEW_WORKFLOW_ID
+to that independently approved ID. The publisher requires agreement of
+the repository variable, trust catalog, run and workflow registry. Neither
+variable is created by this source PR. The unchanged historical catalog
+works without this optional field; it authenticates only the exact accepted
+legacy receipt (run 46974443492/1, job 143797861726, artifact 15655962430,
+original source/workflow/manifest/archive digests). A disabled legacy
+workflow may still be read; newly produced or rerun legacy evidence is not
+accepted. The original Visual Preview v1 manifest/fingerprint is untouched.
+A successor receipt additionally requires the first protected-main dispatch,
+the exact independently pinned new ID/path and successful capacity step/log
+bound to its manifest and run. Both registry states are rechecked with the
+inventory; any change fails closed.
+
+Before capture and again before upload, require legacy disabled_manually,
+no nonterminal legacy runs, the approved active successor, current protected
+main and first-attempt dispatch, and the same reviewed catalog. All original
+pre-upload capacity checks, two authenticated inventory reads, exact local
+candidate validation, global concurrency and seven-day upload retention
+remain in force. The old workflow's job history, logs and artifacts are not
+deleted. When existing data expires, report unavailable; no TTL renewal.
+
+Migration order: merge source only after regressions and zero preview
+capture/upload; verify distinct registered successor ID; separately authorize
+disabling the old workflow by numeric ID after draining its nonterminal runs;
+verify historical read and current inventory with both IDs; reconcile
+remaining branches (#562, #526, #577) without reintroducing old publisher
+or losing #577 toolchain changes. Only after another operational review may
+the two variables be set under separate approval. The first actual capture
+is separate. Roll back by keeping activation off and fixing the successor
+through a PR, not re-enabling the old ID. The former workflow is not disabled
+by this PR. No new permissions, no remote deletion, no new historical copy.
