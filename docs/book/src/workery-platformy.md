@@ -1,0 +1,46 @@
+# Macierz platform i dowodów
+
+Dokumentacja robocza, kod main z 02.12.2026 (`bf8bed2`). Nie jest dowodem instalacji, aktywacji ani fizycznego E2E. Odbiór końcowy: [#498](https://github.com/MarVinPL/ai-chess-arena/issues/498).
+
+[Workery — przegląd](workery.md).
+
+## Bramki z kodu
+
+Poniższy blok jest deterministycznie sprawdzany względem źródeł bieżącego commita. Rozpoznaje wyłącznie jawnie obsługiwane warunki jobów, nie przewiduje wyniku CI ani nie potwierdza dostępności platformy. Wersje manifestów: [rozdział nadrzędny](workery.md#aplikacja-i-kontrakt).
+
+<!-- BEGIN generated: worker-ci-gates -->
+
+| Job / platforma | Bramka w kodzie |
+| --- | --- |
+| Linux | Blokada literalna false |
+| Windows | Blokada literalna false |
+| Android — PR | Warunkowa selekcja |
+| Android — main | Warunkowa selekcja |
+| macOS Apple Silicon | Brak osobnego joba w tym workflow |
+
+Stała źródłowa `NATIVE_DISPATCH_ENABLED`: **false**.
+
+<!-- END generated: worker-ci-gates -->
+
+## Snapshot wydania i odbioru
+
+Stan decyzji i dowodów z 02.12.2026. Nie jest to dynamiczny monitoring ani potwierdzenie instalacji.
+
+| Platforma | Wydanie / odbiór |
+| --- | --- |
+| [Android ARM64](workery-android.md) | Latest worker-v0.1.5 ARM64; versionCode 1006 według [#461](https://github.com/MarVinPL/ai-chess-arena/issues/461); [#295](https://github.com/MarVinPL/ai-chess-arena/issues/295) i [#473](https://github.com/MarVinPL/ai-chess-arena/issues/473) otwarte |
+| [Windows](workery-windows.md) | [#381](https://github.com/MarVinPL/ai-chess-arena/issues/381): 3/5 kontroli, kontrolny EXE i końcowy odbiór oczekują |
+| [Linux](workery-linux.md) | Wstrzymany; brak dowodu aktualnego wydania i instalacji |
+| [macOS Apple Silicon ARM64](workery-macos.md) | Planowany, pauza [#382](https://github.com/MarVinPL/ai-chess-arena/issues/382), fizyczny [#390](https://github.com/MarVinPL/ai-chess-arena/issues/390) NOT VERIFIED |
+
+## Jak interpretować dowody
+
+- Manifest: wersja projektu z kodu, dostępna w [rozdziale nadrzędnym](workery.md#aplikacja-i-kontrakt).
+- CI: definicja i warunki uruchomienia joba, nie dowód zbudowania artefaktu.
+- Build: wynik dla dokładnego SHA, zidentyfikowany plik i digest; cache HIT lub skipped nie zastępują builda.
+- Wydanie: osobno zweryfikowany publiczny release i jego metadane; nie dowód instalacji.
+- Fizyczny odbiór: test na uzgodnionym urządzeniu i zestawie wersji, z wymaganymi scenariuszami.
+
+Android release zweryfikowano przez publiczne [metadane Latest](https://github.com/MarVinPL/ai-chess-arena/releases/tag/worker-v0.1.5) i dowód w [#461](https://github.com/MarVinPL/ai-chess-arena/issues/461); w etapie dokumentacji nie pobierano APK. Aktualizować snapshot wraz z zatwierdzonymi zmianami w main i osobnymi dowodami platform; nie przenosić funkcji z otwartych PR jako zrealizowanych. Wspólny proces build/release: [CI/CD](ci-cd.md).
+
+Źródła kodu i testów (main): [.github/workflows/worker-multiplatform.yml](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/.github/workflows/worker-multiplatform.yml), [.github/workflows/worker-rust-tests.yml](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/.github/workflows/worker-rust-tests.yml), [remote_worker_gui/src-tauri/src/android_native_executor.rs](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_gui/src-tauri/src/android_native_executor.rs), [android_release_feed.py](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/android_release_feed.py), [tests/test_worker_platform_icons.py](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/tests/test_worker_platform_icons.py), [tests/test_android_release_registry.py](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/tests/test_android_release_registry.py).
