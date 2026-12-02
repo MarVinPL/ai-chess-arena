@@ -25,3 +25,11 @@ Rozpoznane operacje maszynowe i niezależnie podpisany obserwator STOP są obsł
 ## Zgoda i odwołanie telemetrii (#396)
 
 Po admission peer i ścisłym parserze następuje uwierzytelnienie maszyny, limit tożsamości i ponowna autoryzacja w transakcji. Sesja WWW nie zastępuje tokenu. Zgoda ma losową epokę, CAS blokuje nieaktualne zmiany, a replay identycznego raportu nie odświeża czasu przyjęcia. Rotacja tokenu i odwołanie zamykają aktywną epokę bez automatycznego kasowania historii. Klient Android nie zapisuje tokenu w dzienniku telemetrii ani nie zwraca go przez IPC; wiąże zgody z origin, Worker ID i generacją poświadczenia. Niepewny zapis, restart lub konflikt oznaczają brak automatycznego wznowienia. Wyłączenie lokalne nie gwarantuje natychmiastowego odwołania na serwerze bez łączności.
+
+## Ważność dowodów rekomendacji (#400)
+
+Brak aktualnego poświadczenia, zgody lub pomiarów bieżącej epoki nie daje pozytywnej rekomendacji. Zakończenie ważności tokenu ogranicza również ważność rekomendacji. Migawki odczytane przed rotacją albo odwołaniem nie mogą być używane do następnej oceny, nawet gdy zegar zwraca tę samą milisekundę. Odczyt w trwającej transakcji może widzieć wcześniejszy spójny stan; termin ważności nie gwarantuje jego niezmienności. Każdy rzeczywisty przydział nadal wymaga dotychczasowej autorytatywnej walidacji w transakcji zapisu. Sekret i jego digest nie należą do kontraktu rekomendacji.
+
+## Granice odczytowej rekomendacji (#400)
+
+Adapter nie zastępuje transakcji zapisu przydziału. Bramka `check_assignment` pozostaje bez zmian: idle, aktualne poświadczenie i readiness, zgodność digestu/protokołu, blokady rezerwacji zasobów, maintenance, inicjalizacji dziennika, aktualizacji, pause/resume, nierozliczonego wykonania i wyniku. Niepełny schemat tych autorytetów nie daje pozytywnego wyniku. Odwołanie zgody lub rotacja są widoczne w następnej transakcji nawet przy identycznym czasie. Odczyt w WAL może legalnie zakończyć się na wcześniejszym spójnym stanie. Rekomendacje mają dodatkowy górny limit 5 s i krótsze terminy dowodów; nie są lease. Nie zmieniono STOP/ACK, fencing, checkpointów ani flag wykonawczych.

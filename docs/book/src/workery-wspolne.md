@@ -29,3 +29,11 @@ Przydział v4 może zostać trwale powiązany przez Arenę z konkretnym poprzedn
 ### Powiązanie zgody z poświadczeniem
 
 Transport #396 używa generacji CredentialVault razem z kanonicznym origin i Worker ID. Rzeczywista wymiana lub odwołanie tokenu zamyka aktywną epokę zgody w tej samej transakcji SQLite. Ponowna rejestracja identycznego tokenu zachowuje generację; nowa generacja nie przenosi lokalnej zgody. Brak zgodności nie zmienia gotowości, przydziałów ani recovery STOP. Zobacz [telemetrię](workery-telemetria.md#transport-i-zgoda-396).
+
+## Dowody na potrzeby rekomendacji (#400)
+
+Odczyt telemetrii dla polityki rekomendacji v2 wiąże pomiary bieżącej epoki zgody z aktualnym poświadczeniem i Worker ID, w tej samej transakcji odczytowej co pozostałe dowody koordynatora. Wygaśnięcie poświadczenia ogranicza ważność rekomendacji. Zgoda na pomiary nie jest dowodem gotowości ani zezwoleniem na przydział. Warstwa rekomendacji nie zastępuje walidacji `check_assignment` i nie tworzy rezerwacji; pozostałe dostępne dowody koordynatora są odczytywane w adapterze #400.
+
+## Wspólny odczyt gotowości (#400)
+
+Warstwa rekomendacji wywołuje istniejące `check_assignment` na tej samej transakcji, bez tworzenia instancji magazynów inicjalizujących schemat. Aktualna gotowość ogranicza deadline rekomendacji do końca okna 30 s; wymagana jest liveness związana z bieżącym poświadczeniem, nie sam heartbeat. Zgłoszenie digestu nie jest dowodem weryfikacji pliku. Zablokowany Worker nie otrzymuje rankingu nawet przy zgodnej syntetycznej ocenie zasobów; brak dowodów pełnej konfiguracji pozostaje niepotwierdzony.
