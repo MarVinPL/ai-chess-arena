@@ -50,3 +50,7 @@ Android ma odrębną zgodę na transmisję profilu i lokalnych pomiarów. Transp
 ## Metryki istniejącego runtime (#394)
 
 Lokalna diagnostyka Androida udostępnia spójny snapshot oraz ostatnią obserwację sesji, bez dodatkowego kolektora i transportu. Rzeczywista dostępność zasobów, limity operatora i koszt pamięci pozostają odrębnymi dowodami. Nie zmieniono przydziałów ani gotowości.
+
+## Trwałe preferencje lokalne Android (#398)
+
+Etap A udostępnia natywny magazyn żądanych limitów z wersjonowaniem i atomową aktualizacją CAS. Nie zmienia aktywacji Workerów, UI, zgody raportowania, gotowości ani egzekwowania limitów przez wykonawcę. Integracja panelu i zastosowanie limitów mają odrębne etapy.
