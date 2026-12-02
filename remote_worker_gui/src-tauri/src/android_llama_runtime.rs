@@ -417,7 +417,7 @@ pub(crate) async fn run_reserved_benchmark(base: String, worker: String)
                 } else { check(false)?; }
                 Ok(())
         });
-        observation_scope.complete(joined.as_ref().ok());
+        observation_scope.complete(joined.as_ref().ok().and_then(|sample| sample.as_ref().ok()));
         control.confirm_quiescence()?;
         // The model guard was retained through native destruction. Confirm no
         // managed sessions remain and block GC/open races until return.
