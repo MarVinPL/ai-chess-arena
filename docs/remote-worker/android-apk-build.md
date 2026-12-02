@@ -128,3 +128,72 @@ membership. Recovery in a fresh process recorded `SUCCESS`, a simulated disk
 watchdog failure, and `CANCELLED`, each with an empty or removed cgroup.
 The live preflight separately denied launch with insufficient disk space and
 an expired test backup window. No APK was compiled during this check.
+
+### ADM-B — shared host admission v1 (synthetic integration only)
+
+The shared VPS admission authority is owned by VPS Admin Tools #4 / PR #16.
+The frozen ADM-A reference is commit
+`6a07febf36192eb4e7001c14ec7dd2c27d757064`, module blob
+`98c5d05797b4f121bfc607d8583d3aaa7fd73883`. This step reuses Arena's
+existing Store, Launcher, Handoff, preflight, watchdog and recovery; it
+does not install a second controller or change the runner.
+
+`build_admission.Adapter` is a narrow injected synthetic wire client.
+It sends only the arena-local-build class, exact source SHA, stable
+attempt ID, SHA-256 of canonical Handoff and profile, request ID, and
+the current reservation ID, fencing generation and expected revision.
+It validates replies and rejects replayed permissions, unknown fields,
+invalid states or mismatched fences. There is no client release/reconcile
+operation, host path/command API or production authentication.
+
+`Launcher.reserve_shared()` uses the existing Store to persist local
+intent and pending request identity before a synthetic RPC, with no
+heavy allocation. Local preflight and outer reserve/checkpoint must
+succeed before the existing launch routine can call an injected
+`start_parked` backend. No transport call takes place under Store.lock.
+The production Backend has no start_parked operation; the existing CLI
+does not select this fixture path. Bind the parked unit before allowing
+any phase to run. The optional unit-entry gate is checked before build
+plan allocation, before spawning each command and during its execution;
+the test fixture never invokes real systemd or a compiler. On refusal or
+uncertainty fail closed, using the existing owned-unit cancellation or
+watchdog exit path. Recovery retains ambiguous pending requests and
+blocks local overlap; historical or absent global status cannot clear
+the local lease. Local terminal status remains authoritative for local
+outcomes; finalize_shared reports outcome and evidence digest, leaving
+release to an independent observer.
+
+The original 10 GiB minimum and stricter local profile remain in force.
+The fixture path adds 6 GiB primary free-space reserve, 200000 free
+primary inodes, 5 GiB aggregate planned byte cap and existing local
+secondary-device thresholds. A full 5 GiB primary plan requires at least
+11 GiB available. The shared authority owns actual per-device allocation,
+remaining plan and 150000 session inode budget; the local adapter does
+not infer them from free inode counts. A mismatched aggregate local plan
+refuses admission. Existing emergency 3 GiB cannot weaken the shared
+6 GiB reserve in the fixture path. RAM/swap, PSI, backup window and
+cgroup limits remain unchanged. No hard quota or production guarantee.
+
+Acceptance evidence: 76/76 final affected pytest cases (including 28 new
+adapter cases) and 2/2 separate interoperability fixtures against the
+actual frozen ADM-A module, its existing controller dependency and
+synthetic observer fixture, with exact Git blobs verified. Tests cover
+busy/refusal, concurrent role exclusion, fencing/CAS, lost response,
+parked start, phase gate, local terminal evidence, observer-only
+release and revocation/HOLD. No heavy builds, physical tests or real
+systemd launch. ADM-A source is not vendored into Arena; private external
+test reference only.
+
+Remaining ADM-C/D gates: authenticated observer receipt readback to
+reconcile local FINALIZING/HOLD with the independent outer release.
+Frozen v1 status after release returns STALE_GENERATION, which is not
+proof of release; the local Store intentionally remains blocked.
+Also cover heavy checkout before an existing worktree reaches this
+launcher, all other heavy entrypoints (#509), real bounded transport,
+safe ledger capacity and checkpoint cadence (2048 mutation limit in
+ADM-A), resource attribution and actual containment/recovery. The
+existing production CLI remains unchanged and is not authorized by
+this source fixture. Native CI deferred to avoid the current Python
+workflow selecting an idle VPS runner; the local evidence is not
+native CI PASS. No install, service activation, runner change, merge,
+APK build/publication or cost in ADM-B.

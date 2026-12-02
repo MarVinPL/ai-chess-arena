@@ -1,0 +1,182 @@
+"""ADM-B: narrow synthetic client of the frozen host admission v1 contract.
+
+No transport installation, privileged commands, host ledger or release API.
+The injected transport is a test seam, not an authenticated production client.
+"""
+from dataclasses import asdict
+from hashlib import sha256
+import json
+import re
+import uuid
+
+from build_handoff import ATTEMPT, SHA, Handoff
+from build_preflight import GIB, WRITE_ROOTS, Filesystem, filesystem_failures
+
+CONTRACT_COMMIT = "6a07febf36192eb4e7001c14ec7dd2c27d757064"
+CONTRACT_BLOB = "98c5d05797b4f121bfc607d8583d3aaa7fd73883"
+CLASS = "arena-local-build"
+DIGEST = re.compile(r"[a-f0-9]{64}")
+MAX_BUDGET = 5 * GIB
+RESERVE = 6 * GIB
+INODE_RESERVE = 200000
+INODE_BUDGET = 150000
+STATES = {"RESERVED", "RUNNING", "FINALIZING", "HOLD"}
+CODES = {"OK", "BUSY", "HOLD", "CONSUMED", "INVALID_APPROVAL",
+         "OBSERVATION_UNKNOWN", "RESOURCE_DENIED", "STALE_GENERATION",
+         "CAS_MISMATCH", "INVALID_TRANSITION"}
+
+
+def canonical(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+
+
+def identity(handoff, attempt, sha):
+    if not isinstance(handoff, Handoff):
+        raise ValueError("Exact handoff required")
+    if set(handoff.budgets) != WRITE_ROOTS or any(
+            type(n) is not int or n <= 0 for n in handoff.budgets.values()):
+        raise ValueError("Invalid shared budget")
+    if sum(handoff.budgets.values()) > MAX_BUDGET:
+        raise ValueError("Shared session budget exceeds 5 GiB")
+    return dict(source_sha=sha, attempt_id=attempt,
+                handoff_sha256=sha256(handoff.encode(attempt, sha)).hexdigest(),
+                profile_sha256=sha256(canonical(asdict(handoff.profile))).hexdigest())
+
+
+def validate_identity(value):
+    if (type(value) is not dict or set(value) != {"source_sha", "attempt_id",
+            "handoff_sha256", "profile_sha256"}
+            or any(type(v) is not str for v in value.values())
+            or not SHA.fullmatch(value["source_sha"]) or not ATTEMPT.fullmatch(value["attempt_id"])
+            or not DIGEST.fullmatch(value["handoff_sha256"])
+            or not DIGEST.fullmatch(value["profile_sha256"])):
+        raise ValueError("Invalid admission identity")
+    return value
+
+
+def resource_failures(profile, filesystems, *, emergency=False):
+    """Add shared floors, without weakening local checks or assuming actual usage."""
+    failures = list(filesystem_failures(profile, filesystems, emergency=emergency))
+    if failures and any(not x.startswith("filesystem:") for x in failures):
+        return tuple(failures)
+    grouped = {}
+    for fs in filesystems:
+        if not isinstance(fs, Filesystem):
+            return ("filesystems_unknown",)
+        old = grouped.get(fs.device)
+        grouped[fs.device] = (fs.available, fs.inodes, fs.primary, fs.budget) if old is None else (
+            min(old[0], fs.available), min(old[1], fs.inodes),
+            old[2] or fs.primary, old[3] + fs.budget)
+    if sum(v[3] for v in grouped.values()) > MAX_BUDGET:
+        failures.append("shared_budget")
+    for available, inodes, primary, budget in grouped.values():
+        if primary and (available < max(profile.emergency_disk, RESERVE) +
+                        (0 if emergency else budget) or inodes < INODE_RESERVE):
+            failures.append("shared_primary_reserve")
+    # Actual per-device allocation and planned inode use are broker observations,
+    # never manufactured from the local free-inode count.
+    return tuple(dict.fromkeys(failures))
+
+
+def validate_lease(value):
+    if (type(value) is not dict or set(value) != {"reservation_id", "fencing_generation", "revision", "state"}
+            or type(value["reservation_id"]) is not str or not ATTEMPT.fullmatch(value["reservation_id"])
+            or any(type(value[k]) is not int or not 1 <= value[k] < 2**63
+                   for k in ("fencing_generation", "revision"))
+            or type(value["state"]) is not str or value["state"] not in STATES):
+        raise ValueError("Invalid shared lease")
+    return value
+
+
+class Adapter:
+    def __init__(self, transport):
+        self.transport = transport
+
+    def request(self, operation, ident, request_id, lease=None, *, outcome=None, evidence=None):
+        validate_identity(ident)
+        if operation not in {"reserve", "checkpoint", "bind_started", "begin_finalize", "status"}:
+            raise ValueError("Client operation not allowed")
+        if type(request_id) is not str or not ATTEMPT.fullmatch(request_id):
+            raise ValueError("Invalid request id")
+        req = dict(schema=1, operation=operation, request_id=request_id,
+                   workload_class=CLASS, identity=ident)
+        if operation != "reserve":
+            validate_lease(lease)
+            req.update(reservation_id=lease["reservation_id"],
+                       fencing_generation=lease["fencing_generation"],
+                       expected_revision=lease["revision"])
+        if operation == "begin_finalize":
+            if outcome not in {"success", "failure", "cancelled", "blocked", "unknown"}:
+                raise ValueError("Invalid outcome")
+            if evidence is not None and (type(evidence) is not str or not DIGEST.fullmatch(evidence)):
+                raise ValueError("Invalid evidence digest")
+            req.update(outcome=outcome, evidence_sha256=evidence)
+        reply = self.transport(canonical(req))
+        if (type(reply) is not dict or type(reply.get("schema")) is not int or reply["schema"] != 1
+                or type(reply.get("code")) is not str or reply["code"] not in CODES):
+            raise ValueError("Malformed admission response")
+        base = {"schema", "code"} if operation == "status" else {"schema", "code", "replayed"}
+        if operation != "status" and type(reply.get("replayed")) is not bool:
+            raise ValueError("Missing replay marker")
+        fields = {"reservation_id", "fencing_generation", "revision", "state"}
+        if set(reply) not in (base, base | fields):
+            raise ValueError("Unexpected response fields")
+        observed = validate_lease({k: reply[k] for k in fields}) if fields <= set(reply) else None
+        if observed is not None and lease is not None:
+            if any(observed[k] != lease[k] for k in ("reservation_id", "fencing_generation")):
+                raise ValueError("Fence mismatch")
+        if reply["code"] == "OK":
+            if observed is None:
+                raise ValueError("Missing successful lease")
+            if operation == "reserve" and (observed["state"] != "RESERVED" or observed["revision"] != 1):
+                raise ValueError("Unexpected reserve response")
+            if operation not in {"reserve", "status"} and (
+                    observed["revision"] != lease["revision"] + 1
+                    or observed["state"] != {"checkpoint": lease["state"],
+                       "bind_started": "RUNNING", "begin_finalize": "FINALIZING"}[operation]):
+                raise ValueError("Unexpected transition")
+        return reply["code"], observed, reply.get("replayed", False)
+
+    @staticmethod
+    def request_id():
+        return uuid.uuid4().hex
+
+
+def validate_local(record):
+    shared = record["shared_admission"]
+    if (type(shared) is not dict or set(shared) != {"identity", "lease", "pending", "phase"}
+            or type(shared["phase"]) is not str
+            or shared["phase"] not in {"PENDING", "ACTIVE", "HOLD", "DENIED", "FINALIZING"}):
+        raise ValueError("Invalid local shared admission record")
+    pending = shared["pending"]
+    if (type(pending) is not dict or set(pending) != {"id", "operation", "inflight", "args"}
+            or type(pending["id"]) is not str or not ATTEMPT.fullmatch(pending["id"])
+            or type(pending["operation"]) is not str
+            or pending["operation"] not in {"reserve", "checkpoint", "bind_started", "begin_finalize"}
+            or type(pending["inflight"]) is not bool or type(pending["args"]) is not dict):
+        raise ValueError("Invalid pending admission operation")
+    if pending["operation"] == "begin_finalize":
+        args = pending["args"]
+        if (set(args) != {"outcome", "evidence"} or args["outcome"] not in
+                {"success", "failure", "cancelled", "blocked", "unknown"}
+                or (args["evidence"] is not None and
+                    (type(args["evidence"]) is not str or not DIGEST.fullmatch(args["evidence"])))):
+            raise ValueError("Invalid pending finalization")
+    elif pending["args"]:
+        raise ValueError("Unexpected pending arguments")
+    ident = validate_identity(shared["identity"])
+    if (ident["attempt_id"], ident["source_sha"]) != (record["attempt"], record["sha"]):
+        raise ValueError("Shared admission attempt mismatch")
+    if record.get("handoff") != ident["handoff_sha256"]:
+        raise ValueError("Shared admission handoff mismatch")
+    if shared["lease"] is not None:
+        validate_lease(shared["lease"])
+    elif shared["phase"] in {"ACTIVE", "FINALIZING"}:
+        raise ValueError("Missing shared lease")
+    if shared["phase"] == "DENIED" and (shared["lease"] is not None
+            or pending["inflight"] or record["state"] != "PREFLIGHT_DENIED"):
+        raise ValueError("Denied record has unresolved reservation")
+    if shared["phase"] == "FINALIZING" and (shared["lease"]["state"] != "FINALIZING"
+            or pending["inflight"] or pending["operation"] != "begin_finalize"):
+        raise ValueError("Invalid shared finalization binding")
+    return shared

@@ -13,6 +13,7 @@ import subprocess
 import uuid
 
 from build_handoff import ATTEMPT, SHA, CREDENTIAL
+from build_admission import Adapter, DIGEST, identity, resource_failures, validate_local
 from build_preflight import STOP_GRACE_SECONDS, Profile, collect, evaluate
 
 HANDOFF_DIGEST = re.compile(r"[0-9a-f]{64}")
@@ -106,6 +107,8 @@ class Store:
         if "completion_pending" in value and (
                 value["completion_pending"] is not True or not handoff or not value["invocation"]):
             raise ValueError("invalid completion evidence")
+        if "shared_admission" in value:
+            validate_local(value)
         return value
 
     def credential_path(self, attempt):
@@ -167,50 +170,171 @@ class Launcher:
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.source_check = source_check or verify_source
 
+    def _prepare(self, profile, paths, backup, sha, disk_budgets, handoff, shared=None):
+        old = self.store.read()
+        if old and (old.get("state") not in TERMINAL or
+                    ("shared_admission" in old and old["shared_admission"]["phase"] != "DENIED")):
+            raise RuntimeError("unresolved build attempt")
+        attempt = uuid.uuid4().hex
+        credential = self.store.credential_path(attempt)
+        encoded = None
+        if handoff is not None:
+            if (profile, paths, disk_budgets, backup) != (
+                    handoff.profile, handoff.paths, handoff.budgets, handoff.backup):
+                raise ValueError("preflight and build configuration differ")
+            encoded = handoff.encode(attempt, sha)
+        spec = unit_spec(profile, attempt, Path(paths["worktree"]), sha,
+                         handoff=handoff, credential=credential)
+        record = dict(attempt=attempt, unit=spec.name, sha=sha,
+                      state="RESERVED", invocation=None, created_at=self.clock().isoformat())
+        if shared is not None:
+            ident = identity(handoff, attempt, sha)
+            if (ident["handoff_sha256"] != sha256(encoded).hexdigest()
+                    or dict(spec.properties).get("Description") != "Arena Android build " + ident["handoff_sha256"]):
+                raise ValueError("Shared handoff changed during preparation")
+            record["handoff"] = ident["handoff_sha256"]
+            record["shared_admission"] = dict(identity=ident, lease=None,
+                                              pending=dict(id=shared.request_id(), operation="reserve", inflight=False, args={}),
+                                              phase="PENDING")
+        self.store.write(record)
+        try:
+            self.source_check(Path(paths["worktree"]), sha)
+            snapshot = self.collector(profile, paths, backup, disk_budgets=disk_budgets)
+            reasons = evaluate(profile, snapshot, self.clock())
+            if shared is not None:
+                reasons += resource_failures(profile, snapshot.filesystems)
+                if sum(fs.budget for fs in snapshot.filesystems) != sum(disk_budgets.values()):
+                    reasons += ("shared_plan_mismatch",)
+        except Exception:
+            reasons = ("snapshot_unavailable",)
+        if reasons:
+            record.update(state="PREFLIGHT_DENIED", reasons=list(dict.fromkeys(reasons)))
+            if shared is not None:
+                record["shared_admission"]["phase"] = "DENIED"
+            self.store.write(record)
+        return record, spec, encoded
+
+    def _launch(self, record, spec, encoded, start):
+        if encoded is not None:
+            self.store.write_handoff(record["attempt"], encoded)
+            record["handoff"] = sha256(encoded).hexdigest()
+        record["state"] = "STARTING"
+        self.store.write(record)
+        try:
+            invocation = start(spec)
+            if not isinstance(invocation, str) or not ATTEMPT.fullmatch(invocation):
+                raise ValueError("missing invocation identity")
+        except Exception:
+            record["state"] = "UNKNOWN"
+        else:
+            record.update(state="RUNNING", invocation=invocation)
+        self.store.write(record)
+        return record
+
     def reserve(self, profile, paths, backup, sha, *, disk_budgets=None, handoff=None):
         def action():
-            old = self.store.read()
-            if old and old.get("state") not in TERMINAL:
-                raise RuntimeError("unresolved build attempt")
-            attempt = uuid.uuid4().hex
-            credential = self.store.credential_path(attempt)
-            encoded = None
-            if handoff is not None:
-                if (profile, paths, disk_budgets, backup) != (
-                        handoff.profile, handoff.paths, handoff.budgets, handoff.backup):
-                    raise ValueError("preflight and build configuration differ")
-                encoded = handoff.encode(attempt, sha)
-            spec = unit_spec(profile, attempt, Path(paths["worktree"]), sha,
-                             handoff=handoff, credential=credential)
-            record = dict(attempt=attempt, unit=spec.name, sha=sha,
-                          state="RESERVED", invocation=None, created_at=self.clock().isoformat())
-            self.store.write(record)
-            try:
-                self.source_check(Path(paths["worktree"]), sha)
-                snapshot = self.collector(profile, paths, backup, disk_budgets=disk_budgets)
-                reasons = evaluate(profile, snapshot, self.clock())
-            except Exception:
-                reasons = ("snapshot_unavailable",)
-            if reasons:
-                record.update(state="PREFLIGHT_DENIED", reasons=list(reasons))
-                self.store.write(record)
+            record, spec, encoded = self._prepare(profile, paths, backup, sha, disk_budgets, handoff)
+            if record["state"] != "RESERVED":
                 return record
-            if encoded is not None:
-                self.store.write_handoff(attempt, encoded)
-                record["handoff"] = sha256(encoded).hexdigest()
-            record["state"] = "STARTING"
-            self.store.write(record)
-            try:
-                invocation = self.backend.start(spec)
-                if not isinstance(invocation, str) or not ATTEMPT.fullmatch(invocation):
-                    raise ValueError("missing invocation identity")
-            except Exception:
-                record["state"] = "UNKNOWN"
-            else:
-                record.update(state="RUNNING", invocation=invocation)
-            self.store.write(record)
-            return record
+            return self._launch(record, spec, encoded, self.backend.start)
         return self.store.transaction(action)
+
+    def _shared_update(self, expected, mutate):
+        """Short local CAS; transport is never called while holding Store.lock."""
+        def action():
+            current = self.store.read()
+            if current != expected:
+                raise RuntimeError("local admission CAS mismatch")
+            mutate(current)
+            self.store.write(current)
+            return current
+        return self.store.transaction(action)
+
+    def _shared_exchange(self, record, adapter, operation, **kwargs):
+        shared = record["shared_admission"]
+        if shared["pending"]["inflight"]:
+            raise RuntimeError("unreconciled admission request")
+        pending_id = shared["pending"]["id"] if operation == "reserve" else adapter.request_id()
+        record = self._shared_update(record, lambda r: r["shared_admission"].update(
+            pending=dict(id=pending_id, operation=operation, inflight=True, args=kwargs)))
+        shared = record["shared_admission"]
+        try:
+            code, lease, replayed = adapter.request(operation, shared["identity"],
+                pending_id, shared["lease"], **kwargs)
+        except Exception:
+            code, lease, replayed = "UNCERTAIN", None, False
+        def apply(r):
+            target = r["shared_admission"]
+            # Keep uncertain request identity for explicit recovery.
+            target["pending"]["inflight"] = code == "UNCERTAIN"
+            if lease is not None:
+                target["lease"] = lease
+            if code == "OK" and not replayed:
+                target["phase"] = "FINALIZING" if operation == "begin_finalize" else "ACTIVE"
+            elif (operation == "reserve" and lease is None and not replayed and code in
+                  {"BUSY", "HOLD", "CONSUMED", "INVALID_APPROVAL", "RESOURCE_DENIED", "OBSERVATION_UNKNOWN"}):
+                target["phase"] = "DENIED"
+                r.update(state="PREFLIGHT_DENIED", reasons=["shared_" + code.lower()])
+            else:
+                target["phase"] = "HOLD"
+                if r["state"] not in TERMINAL:
+                    r["state"] = "UNKNOWN"
+        return self._shared_update(record, apply)
+
+    def reserve_shared(self, profile, paths, backup, sha, *, disk_budgets, handoff, adapter):
+        """Synthetic-only path: backend must park before executing any build phase.
+
+        Durable local intent precedes the outer RPC (no heavy allocations).
+        Outer lease acquired before the local launch transaction. No nested
+        locks; unknown responses remain blocked for independent reconciliation.
+        """
+        if type(adapter) is not Adapter or not callable(getattr(self.backend, "start_parked", None)):
+            raise ValueError("ADM-B fixture backend required")
+        record, spec, encoded = self.store.transaction(
+            lambda: self._prepare(profile, paths, backup, sha, disk_budgets, handoff, adapter))
+        if record["state"] != "RESERVED":
+            return record
+        record = self._shared_exchange(record, adapter, "reserve")
+        if record["shared_admission"]["phase"] != "ACTIVE":
+            return record
+        record = self._shared_exchange(record, adapter, "checkpoint")
+        if record["shared_admission"]["phase"] != "ACTIVE":
+            return record
+        def launch():
+            if self.store.read() != record:
+                raise RuntimeError("local admission CAS mismatch")
+            return self._launch(record, spec, encoded, self.backend.start_parked)
+        record = self.store.transaction(launch)
+        if record["state"] != "RUNNING":
+            return self._shared_update(record, lambda r: r["shared_admission"].update(phase="HOLD"))
+        record = self._shared_exchange(record, adapter, "bind_started")
+        if record["shared_admission"]["phase"] != "ACTIVE":
+            # Never authorize compiler execution. Stop only the exact owned
+            # parked unit using the existing cancellation contract.
+            return self.cancel(record["attempt"])
+        return record
+
+    def shared_checkpoint(self, adapter, attempt):
+        record = self.store.transaction(self.store.read)
+        if (not record or record["attempt"] != attempt or record["state"] != "RUNNING"
+                or record.get("shared_admission", {}).get("phase") != "ACTIVE"
+                or record["shared_admission"]["pending"]["inflight"]
+                or record["shared_admission"]["lease"]["state"] != "RUNNING"):
+            return False
+        result = self._shared_exchange(record, adapter, "checkpoint")
+        return result["shared_admission"]["phase"] == "ACTIVE"
+
+    def finalize_shared(self, adapter, attempt, evidence=None):
+        """Report local result; only the external observer may release the slot."""
+        if evidence is not None and (type(evidence) is not str or not DIGEST.fullmatch(evidence)):
+            raise ValueError("Invalid evidence digest")
+        record = self.store.transaction(self.store.read)
+        if (not record or record["attempt"] != attempt or record["state"] not in TERMINAL
+                or record.get("shared_admission", {}).get("phase") != "ACTIVE"):
+            raise RuntimeError("shared finalization requires known local terminal result")
+        outcome = {"SUCCESS": "success", "CANCELLED": "cancelled",
+                   "PREFLIGHT_DENIED": "blocked"}.get(record["state"], "failure")
+        return self._shared_exchange(record, adapter, "begin_finalize", outcome=outcome, evidence=evidence)
 
     def cancel(self, attempt):
         def action():
@@ -234,10 +358,24 @@ class Launcher:
     def recover(self):
         def action():
             record = self.store.read()
-            if not record or record["state"] in TERMINAL:
+            if not record:
+                return record
+            if record.get("shared_admission", {}).get("pending", {}).get("inflight"):
+                record["shared_admission"]["phase"] = "HOLD"
+                if record["state"] not in TERMINAL:
+                    record["state"] = "UNKNOWN"
+                self.store.write(record)
+                return record
+            if record["state"] in TERMINAL:
                 return record
             if record["state"] == "RESERVED":
-                record.update(state="FAILED", result="interrupted_before_start", exit=None)
+                if "shared_admission" in record:
+                    # An outer grant may have committed even if the client lost
+                    # its response. Do not invent a local terminal proof.
+                    record["shared_admission"]["phase"] = "HOLD"
+                    record["state"] = "UNKNOWN"
+                else:
+                    record.update(state="FAILED", result="interrupted_before_start", exit=None)
             else:
                 try:
                     self.reconcile(record)

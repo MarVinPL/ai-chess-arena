@@ -8,6 +8,7 @@ import subprocess
 import time
 from pathlib import Path
 from build_handoff import ATTEMPT, CREDENTIAL, Handoff
+from build_admission import resource_failures
 from build_launcher import verify_source
 from build_systemd import verify_limits
 from build_preflight import MIB, STOP_GRACE_SECONDS, collect, evaluate, filesystem_failures
@@ -108,16 +109,28 @@ def oom_events(directory):
     return int(counts[0][0])
 
 
-def monitor(commands, *, root, env, check, output=None, spawn=subprocess.Popen, sleep=time.sleep):
+def monitor(commands, *, root, env, check, output=None, spawn=subprocess.Popen, sleep=time.sleep,
+            admission_check=None):
     """A nonzero supervisor exit makes systemd stop the whole service cgroup."""
     exit_codes = {"pressure": 71, "disk": 72, "timeout": 73,
                   "oom": 74, "snapshot_unavailable": 75}
+    def allowed():
+        if admission_check is None:
+            return True
+        try:
+            return admission_check() is True
+        except Exception:
+            return False
     for argv in commands:
+        if not allowed():
+            return 70
         if reason := check():
             return exit_codes[reason]
         child = spawn(argv, cwd=root, env=env, stdin=subprocess.DEVNULL,
                       stdout=output, stderr=subprocess.STDOUT)
         while True:
+            if not allowed():
+                return 70
             if reason := check():
                 return exit_codes[reason]
             result = child.poll()
@@ -129,11 +142,13 @@ def monitor(commands, *, root, env, check, output=None, spawn=subprocess.Popen, 
     return 0
 
 
-def run(config, attempt, sha, directory, start):
+def run(config, attempt, sha, directory, start, *, admission_check=None):
     worktree = Path(config.paths["worktree"])
     verify_source(worktree, sha)
     snapshot = collect(config.profile, config.paths, config.backup, disk_budgets=config.budgets)
     reasons = evaluate(config.profile, snapshot, datetime.now(timezone.utc))
+    if admission_check is not None:
+        reasons += resource_failures(config.profile, snapshot.filesystems)
     if reasons:
         print("Build admission denied:", ", ".join(reasons), flush=True)
         return 70
@@ -152,6 +167,11 @@ def run(config, attempt, sha, directory, start):
             if oom:
                 return "oom"
             data = collect(config.profile, config.paths, config.backup, disk_budgets=config.budgets)
+            if admission_check is not None:
+                shared_failures = resource_failures(config.profile, data.filesystems, emergency=True)
+                if shared_failures:
+                    return ("disk" if all(x.startswith("filesystem:") or x == "shared_primary_reserve"
+                                          for x in shared_failures) else "snapshot_unavailable")
             return watchdog.check(
                 now=now, filesystems=data.filesystems,
                 memory_psi=max(data.memory_psi, data.memory_psi_full),
@@ -161,12 +181,18 @@ def run(config, attempt, sha, directory, start):
         except (OSError, ValueError, KeyError, IndexError):
             return "snapshot_unavailable"
 
+    if admission_check is not None:
+        try:
+            if admission_check() is not True:
+                return 70
+        except Exception:
+            return 70
     env, commands = build_plan(config, attempt)
     try:
         log = Path(config.paths["logs"]) / (attempt + ".log")
         with log.open("xb", buffering=0) as output:
             status = monitor(commands, root=worktree / "remote_worker_gui", env=env,
-                             check=check, output=output)
+                             check=check, output=output, admission_check=admission_check)
     except OSError:
         return 1
     if status == 0:
