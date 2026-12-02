@@ -20,6 +20,7 @@ def job_conditions(source):
     jobs = {}
     top = set()
     section = current = None
+    property_is_block = False
     for line in source.splitlines():
         if not line.strip() or line.lstrip().startswith("#"):
             continue
@@ -39,6 +40,7 @@ def job_conditions(source):
                 raise ValueError("Unsupported or duplicate Worker job")
             current = match[1]
             jobs[current] = {}
+            property_is_block = False
         elif section == "jobs" and indent == 4:
             match = re.fullmatch(r"    ([a-z][a-z-]*):(?: (.*))?", line)
             if not match or current is None or match[1] not in JOB_KEYS or match[1] in jobs[current]:
@@ -47,7 +49,8 @@ def job_conditions(source):
             if value.startswith(("&", "*", "!", "{", ">", "|")):
                 raise ValueError("Unsupported Worker job property syntax")
             jobs[current][match[1]] = value
-        elif section == "jobs" and (indent < 6 or current is None):
+            property_is_block = not value
+        elif section == "jobs" and (indent < 6 or current is None or not property_is_block):
             raise ValueError("Unsupported Worker job indentation")
     if "jobs" not in top or not {"detect", "linux", "windows", "android", "android_main", "prune"} <= jobs.keys():
         raise ValueError("Missing reviewed Worker jobs")

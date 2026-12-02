@@ -63,7 +63,10 @@ class GeneratedFactsTests(unittest.TestCase):
                        WORKFLOW_FIXTURE + "  macos:\n    if: false\n",
                        WORKFLOW_FIXTURE.replace("  windows:", "  'windows':"),
                        WORKFLOW_FIXTURE.replace("    if: ", "    if: >-\n      ", 1),
-                       WORKFLOW_FIXTURE.replace("jobs:", "jobs: &jobs")):
+                       WORKFLOW_FIXTURE.replace("jobs:", "jobs: &jobs"),
+                       WORKFLOW_FIXTURE.replace("  windows:\n", "  windows:\n    name: Windows\n      ambiguous continuation\n"),
+                       WORKFLOW_FIXTURE.replace("  linux:", "  linux:\n    <<: *inherited"),
+                       WORKFLOW_FIXTURE.replace("  linux:", "  linux:\n    \"if\": false")):
             with self.subTest(source=source), self.assertRaises(ValueError):
                 worker_facts.gate_rows(source)
 

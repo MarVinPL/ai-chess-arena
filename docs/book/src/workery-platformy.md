@@ -30,7 +30,7 @@ Stan decyzji i dowodów z 02.12.2026. Nie jest to dynamiczny monitoring ani potw
 | --- | --- |
 | [Android ARM64](workery-android.md) | Latest worker-v0.1.5 ARM64; versionCode 1006 według [#461](https://github.com/MarVinPL/ai-chess-arena/issues/461); [#295](https://github.com/MarVinPL/ai-chess-arena/issues/295) i [#473](https://github.com/MarVinPL/ai-chess-arena/issues/473) otwarte |
 | [Windows](workery-windows.md) | [#381](https://github.com/MarVinPL/ai-chess-arena/issues/381): 3/5 kontroli, kontrolny EXE i końcowy odbiór oczekują |
-| [Linux](workery-linux.md) | Job z literalnym false | Wstrzymany; brak dowodu aktualnego wydania i instalacji |
+| [Linux](workery-linux.md) | Wstrzymany; brak dowodu aktualnego wydania i instalacji |
 | [macOS Apple Silicon ARM64](workery-macos.md) | Planowany, pauza [#382](https://github.com/MarVinPL/ai-chess-arena/issues/382), fizyczny [#390](https://github.com/MarVinPL/ai-chess-arena/issues/390) NOT VERIFIED |
 
 ## Jak interpretować dowody
