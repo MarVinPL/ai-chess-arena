@@ -34,7 +34,7 @@ enum Unknown {
 }
 type Parsed<T> = Result<T, Unknown>;
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, PartialEq, Eq, Serialize)]
 struct RequestedPolicy {
     source_commit: &'static str,
     bridge_source_sha256: &'static str,
@@ -111,6 +111,23 @@ struct Payloads {
     kv_heads: u32,
     key_head_dimension: u32,
     value_head_dimension: u32,
+    // Optional stricter metadata-only evidence; never a complete RAM bound.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dense_spm_topology: Option<DenseSpmTopology>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+struct DenseSpmTopology {
+    vocabulary_size: u64,
+    token_text_bytes: u64,
+    longest_token_bytes: u64,
+    tensor_count: u64,
+    f32_payload_bytes: u64,
+    f16_payload_bytes: u64,
+    padded_tensor_file_bytes: u64,
+    // These are logical requests/counts, not allocator or residency bounds.
+    logits_f32_payload_bytes_at_batch_ceiling: u64,
+    kv_metadata_tensor_slots_per_buffer_type: u64,
 }
 
 #[derive(Debug, Serialize)]
@@ -255,16 +272,16 @@ impl<R: Read> Budget<R> {
             _ => self.skip(scalar_width(kind)?),
         }
     }
-    fn skip_value(&mut self, kind: u32) -> Parsed<()> {
-        if kind != 9 {
-            return self.skip_scalar(kind);
-        }
+    fn array_header(&mut self) -> Parsed<(u32, u64)> {
         let element = self.u32()?;
         let n = self.u64()?;
         self.elements = add(self.elements, n)?;
         if self.elements > MAX_ARRAY_ELEMENTS {
             return Err(Unknown::ParserBudgetExceeded);
         }
+        Ok((element, n))
+    }
+    fn skip_array(&mut self, element: u32, n: u64) -> Parsed<()> {
         match element {
             7 | 8 => {
                 for _ in 0..n {
@@ -274,6 +291,13 @@ impl<R: Read> Budget<R> {
             }
             _ => self.skip(mul(n, scalar_width(element)?)?),
         }
+    }
+    fn skip_value(&mut self, kind: u32) -> Parsed<()> {
+        if kind != 9 {
+            return self.skip_scalar(kind);
+        }
+        let (element, n) = self.array_header()?;
+        self.skip_array(element, n)
     }
 }
 fn scalar_width(kind: u32) -> Parsed<u64> {
@@ -336,6 +360,307 @@ const NUMERIC_KEYS: &[&str] = &[
     "llama.vocab_size",
 ];
 
+// Strict initial planner subset. Quotas restrict support/parser storage,
+// not runtime allocations. Invalid subset data leaves B payload analysis
+// available when the original GGUF framing remains valid.
+const SPM_MAX_TOKENS: u64 = 65_536;
+const SPM_MAX_TOKEN_BYTES: u64 = 256;
+const SPM_MAX_TEXT_BYTES: u64 = 4 * 1024 * 1024;
+#[derive(Default)]
+struct Spm {
+    rejected: bool,
+    model: bool,
+    token_kinds: Option<Vec<u8>>,
+    token_types: Option<Vec<u8>>,
+    scores: Option<u64>,
+    text_bytes: u64,
+    longest: u64,
+}
+impl Spm {
+    fn read<R: Read>(&mut self, r: &mut Budget<R>, key: &str, kind: u32) -> Parsed<()> {
+        match key {
+            "tokenizer.ggml.model" | "tokenizer.ggml.pre" if kind == 8 => {
+                let n = r.u64()?;
+                if n > MAX_STRING {
+                    return Err(Unknown::ParserBudgetExceeded);
+                }
+                if n > 16 {
+                    self.rejected = true;
+                    return r.skip(n);
+                }
+                let mut b = [0; 16];
+                r.bytes(&mut b[..n as usize])?;
+                let expected: &[u8] = if key == "tokenizer.ggml.model" {
+                    b"llama"
+                } else {
+                    b"default"
+                };
+                if &b[..n as usize] != expected {
+                    self.rejected = true;
+                }
+                if key == "tokenizer.ggml.model" {
+                    self.model = &b[..n as usize] == expected;
+                }
+            }
+            "tokenizer.ggml.unknown_token_id"
+            | "tokenizer.ggml.bos_token_id"
+            | "tokenizer.ggml.eos_token_id"
+                if kind == 4 =>
+            {
+                let expected = match key {
+                    "tokenizer.ggml.unknown_token_id" => 0,
+                    "tokenizer.ggml.bos_token_id" => 1,
+                    _ => 2,
+                };
+                if r.u32()? != expected {
+                    self.rejected = true;
+                }
+            }
+            "tokenizer.ggml.add_bos_token"
+            | "tokenizer.ggml.add_eos_token"
+            | "tokenizer.ggml.add_space_prefix"
+            | "tokenizer.ggml.remove_extra_whitespaces"
+                if kind == 7 =>
+            {
+                let mut b = [0];
+                r.bytes(&mut b)?;
+                if b[0] > 1 {
+                    return Err(Unknown::MalformedMetadata);
+                }
+                let expected = u8::from(matches!(
+                    key,
+                    "tokenizer.ggml.add_bos_token" | "tokenizer.ggml.add_space_prefix"
+                ));
+                if b[0] != expected {
+                    self.rejected = true;
+                }
+            }
+            "tokenizer.ggml.tokens" | "tokenizer.ggml.scores" | "tokenizer.ggml.token_type"
+                if kind == 9 =>
+            {
+                let (element, n) = r.array_header()?;
+                let expected = match key {
+                    "tokenizer.ggml.tokens" => 8,
+                    "tokenizer.ggml.scores" => 6,
+                    _ => 5,
+                };
+                if element != expected || !(259..=SPM_MAX_TOKENS).contains(&n) {
+                    self.rejected = true;
+                    return r.skip_array(element, n);
+                }
+                match element {
+                    8 => {
+                        let mut seen = HashSet::new();
+                        let mut kinds = Vec::new();
+                        let mut byte_fallback = [false; 256];
+                        for i in 0..n {
+                            let len = r.u64()?;
+                            if len > MAX_STRING {
+                                return Err(Unknown::ParserBudgetExceeded);
+                            }
+                            self.text_bytes = add(self.text_bytes, len)?;
+                            self.longest = self.longest.max(len);
+                            if len == 0
+                                || len > SPM_MAX_TOKEN_BYTES
+                                || self.text_bytes > SPM_MAX_TEXT_BYTES
+                            {
+                                self.rejected = true;
+                                r.skip(len)?;
+                                continue;
+                            }
+                            let mut raw = vec![0; len as usize];
+                            r.bytes(&mut raw)?;
+                            let Ok(word) = String::from_utf8(raw) else {
+                                self.rejected = true;
+                                continue;
+                            };
+                            if word.chars().any(char::is_control) {
+                                self.rejected = true;
+                            }
+                            let token_type = match (i, word.as_str()) {
+                                (0, "<unk>") => 2,
+                                (1, "<s>") | (2, "</s>") => 3,
+                                (0..=2, _) => {
+                                    self.rejected = true;
+                                    0
+                                }
+                                (_, w) if w.starts_with("<0x") => {
+                                    let b = w.as_bytes();
+                                    if b.len() == 6
+                                        && b[5] == b'>'
+                                        && b[3..5].iter().all(|c| {
+                                            c.is_ascii_digit() || (b'A'..=b'F').contains(c)
+                                        })
+                                    {
+                                        let v = u8::from_str_radix(&w[3..5], 16)
+                                            .map_err(|_| Unknown::MalformedMetadata)?;
+                                        if byte_fallback[v as usize] {
+                                            self.rejected = true;
+                                        }
+                                        byte_fallback[v as usize] = true;
+                                        6
+                                    } else {
+                                        self.rejected = true;
+                                        0
+                                    }
+                                }
+                                _ => 1,
+                            };
+                            if !seen.insert(word) {
+                                self.rejected = true;
+                            }
+                            kinds.push(token_type);
+                        }
+                        if !byte_fallback.iter().all(|v| *v) || kinds.len() as u64 != n {
+                            self.rejected = true;
+                        }
+                        self.token_kinds = Some(kinds);
+                    }
+                    6 => {
+                        for _ in 0..n {
+                            if !f32::from_bits(r.u32()?).is_finite() {
+                                self.rejected = true;
+                            }
+                        }
+                        self.scores = Some(n);
+                    }
+                    5 => {
+                        let mut types = Vec::new();
+                        for _ in 0..n {
+                            let v = r.u32()?;
+                            if !matches!(v, 1 | 2 | 3 | 6) {
+                                self.rejected = true;
+                            }
+                            types.push(u8::try_from(v).unwrap_or(0));
+                        }
+                        self.token_types = Some(types);
+                    }
+                    _ => unreachable!(),
+                }
+            }
+            _ => {
+                self.rejected = true;
+                r.skip_value(kind)?;
+            }
+        }
+        Ok(())
+    }
+    fn vocabulary(&self) -> Option<u64> {
+        let kinds = self.token_kinds.as_ref()?;
+        let types = self.token_types.as_ref()?;
+        let n = kinds.len() as u64;
+        (!self.rejected && self.model && kinds == types && self.scores == Some(n)).then_some(n)
+    }
+}
+
+struct DenseCandidate {
+    expected: HashMap<String, Vec<u64>>,
+    f32_bytes: u64,
+    f16_bytes: u64,
+    vocab: u64,
+}
+impl DenseCandidate {
+    fn new(
+        nums: &HashMap<String, u32>,
+        spm: &Spm,
+        layers: u32,
+        embed: u32,
+        heads: u32,
+        kv_heads: u32,
+        key: u32,
+        value: u32,
+        rms: bool,
+        policy: &RequestedPolicy,
+    ) -> Option<Self> {
+        let vocab = spm.vocabulary()?;
+        let ff = *nums.get("llama.feed_forward_length")? as u64;
+        if nums
+            .get("llama.vocab_size")
+            .is_some_and(|v| u64::from(*v) != vocab)
+            || !rms
+            || key != embed / heads
+            || key != value
+            || key % 2 != 0
+            || nums.get("llama.rope.dimension_count") != Some(&key)
+            || RequestedPolicy::reviewed(BRIDGE, RECIPE).as_ref() != Some(policy)
+        {
+            return None;
+        }
+        let e = u64::from(embed);
+        let k = mul(u64::from(key), u64::from(kv_heads)).ok()?;
+        let mut expected = HashMap::new();
+        expected.insert("token_embd.weight".into(), vec![e, vocab]);
+        expected.insert("output.weight".into(), vec![e, vocab]);
+        expected.insert("output_norm.weight".into(), vec![e]);
+        for i in 0..layers {
+            for (name, dims) in [
+                ("attn_norm", vec![e]),
+                ("attn_q", vec![e, e]),
+                ("attn_k", vec![e, k]),
+                ("attn_v", vec![e, k]),
+                ("attn_output", vec![e, e]),
+                ("ffn_norm", vec![e]),
+                ("ffn_gate", vec![e, ff]),
+                ("ffn_down", vec![ff, e]),
+                ("ffn_up", vec![e, ff]),
+            ] {
+                expected.insert(format!("blk.{i}.{name}.weight"), dims);
+            }
+        }
+        Some(Self {
+            expected,
+            f32_bytes: 0,
+            f16_bytes: 0,
+            vocab,
+        })
+    }
+    fn tensor(&mut self, name: &str, dims: &[u64], kind: u32, bytes: u64) -> Parsed<bool> {
+        if self.expected.remove(name).as_deref() != Some(dims)
+            || !matches!(kind, 0 | 1)
+            || (dims.len() == 1 && kind != 0)
+        {
+            return Ok(false);
+        }
+        let total = if kind == 0 {
+            &mut self.f32_bytes
+        } else {
+            &mut self.f16_bytes
+        };
+        *total = add(*total, bytes)?;
+        Ok(true)
+    }
+    fn finish(
+        self,
+        spm: &Spm,
+        count: u64,
+        payload: u64,
+        padded: u64,
+        layers: u32,
+        policy: &RequestedPolicy,
+    ) -> Parsed<Option<DenseSpmTopology>> {
+        if !self.expected.is_empty() || add(self.f32_bytes, self.f16_bytes)? != payload {
+            return Ok(None);
+        }
+        // llama-context.cpp output_reserve: logits.size = vocab * outputs.
+        // Conditional request ceiling for logits-only, <= n_batch outputs.
+        // Not the backend allocation, total output buffer or peak.
+        let logits = mul(mul(self.vocab, u64::from(policy.batch_tokens))?, 4)?;
+        // llama-kv-cache.cpp ctx_for_buft: 2*(1+n_stream)*n_layer.
+        let slots = mul(4, u64::from(layers))?;
+        Ok(Some(DenseSpmTopology {
+            vocabulary_size: self.vocab,
+            token_text_bytes: spm.text_bytes,
+            longest_token_bytes: spm.longest,
+            tensor_count: count,
+            f32_payload_bytes: self.f32_bytes,
+            f16_payload_bytes: self.f16_bytes,
+            padded_tensor_file_bytes: padded,
+            logits_f32_payload_bytes_at_batch_ceiling: logits,
+            kv_metadata_tensor_slots_per_buffer_type: slots,
+        }))
+    }
+}
+
 fn inspect<R: Read>(reader: R, size: u64, policy: &RequestedPolicy) -> Parsed<Payloads> {
     let mut r = Budget::new(reader, size);
     let mut magic = [0; 4];
@@ -351,6 +676,8 @@ fn inspect<R: Read>(reader: R, size: u64, policy: &RequestedPolicy) -> Parsed<Pa
     let mut seen = HashSet::new();
     let mut nums = HashMap::new();
     let mut llama = false;
+    let mut rms = false;
+    let mut spm = Spm::default();
     for _ in 0..keys {
         let key = r.text(256)?;
         if !seen.insert(key.clone()) {
@@ -392,6 +719,9 @@ fn inspect<R: Read>(reader: R, size: u64, policy: &RequestedPolicy) -> Parsed<Pa
                 if !f.is_finite() || f <= 0.0 {
                     return Err(Unknown::MalformedMetadata);
                 }
+                if key == "llama.attention.layer_norm_rms_epsilon" {
+                    rms = true;
+                }
             }
             k if NUMERIC_KEYS.contains(&k) => {
                 // No per-layer arrays, unknown architecture keys or MoE/SWA/MTP.
@@ -418,12 +748,23 @@ fn inspect<R: Read>(reader: R, size: u64, policy: &RequestedPolicy) -> Parsed<Pa
             | "general.license.link"
             | "general.url"
             | "general.source.url"
-            | "general.source.huggingface.repository"
-            | "general.file_type"
-            | "general.quantization_version" => r.skip_value(kind)?,
-            // Tokenizer data is traversed only to reach the tensor descriptors.
-            // This does not validate tokenizer semantics or prove a loadable model.
-            k if k.starts_with("tokenizer.") => r.skip_value(kind)?,
+            | "general.source.huggingface.repository" => {
+                if kind != 8 {
+                    spm.rejected = true;
+                }
+                r.skip_value(kind)?;
+            }
+            "general.file_type" if kind == 4 => {
+                if !matches!(r.u32()?, 0 | 1) {
+                    spm.rejected = true;
+                }
+            }
+            "general.file_type" | "general.quantization_version" => {
+                spm.rejected = true;
+                r.skip_value(kind)?;
+            }
+            // The stricter candidate is independent of nominal payload support.
+            k if k.starts_with("tokenizer.") => spm.read(&mut r, k, kind)?,
             _ => return Err(Unknown::UnsupportedMetadata),
         }
     }
@@ -466,12 +807,15 @@ fn inspect<R: Read>(reader: R, size: u64, policy: &RequestedPolicy) -> Parsed<Pa
     {
         return Err(Unknown::UnsupportedMetadata);
     }
+    let mut dense = DenseCandidate::new(
+        &nums, &spm, layers, embed, heads, kv_heads, key, value, rms, policy,
+    );
     let mut names = HashSet::new();
     let mut payload = 0u64;
     let mut expected_offset = 0u64;
     for _ in 0..count {
         let name = r.text(256)?;
-        if !names.insert(name) {
+        if !names.insert(name.clone()) {
             return Err(Unknown::MalformedMetadata);
         }
         let n = r.u32()? as usize;
@@ -488,6 +832,11 @@ fn inspect<R: Read>(reader: R, size: u64, policy: &RequestedPolicy) -> Parsed<Pa
             return Err(Unknown::MalformedMetadata);
         }
         let bytes = tensor_bytes(kind, &dims[..n])?;
+        if let Some(candidate) = dense.as_mut() {
+            if !candidate.tensor(&name, &dims[..n], kind, bytes)? {
+                dense = None;
+            }
+        }
         payload = add(payload, bytes)?;
         expected_offset = add(offset, align(bytes)?)?;
         if expected_offset > size {
@@ -510,6 +859,10 @@ fn inspect<R: Read>(reader: R, size: u64, policy: &RequestedPolicy) -> Parsed<Pa
         kv_heads,
         key_head_dimension: key,
         value_head_dimension: value,
+        dense_spm_topology: match dense {
+            Some(d) => d.finish(&spm, count, payload, expected_offset, layers, policy)?,
+            None => None,
+        },
     })
 }
 
@@ -891,5 +1244,238 @@ pub(crate) mod tests {
         assert!(m.partial_payloads.is_none());
         drop(file);
         std::fs::remove_file(path).unwrap();
+    }
+    // Small synthetic dense Llama metadata; payload is zero-filled fixture,
+    // never a loadable/usable model. Independent shape/offset construction.
+    fn b3a_tokens() -> Vec<String> {
+        let mut words = vec!["<unk>".into(), "<s>".into(), "</s>".into()];
+        words.extend((0..256).map(|v| format!("<0x{v:02X}>")));
+        words.push("▁a".into());
+        words
+    }
+    fn b3a_token_field(words: &[String]) -> Entry {
+        let mut bytes = 8u32.to_le_bytes().to_vec();
+        bytes.extend((words.len() as u64).to_le_bytes());
+        for word in words {
+            bytes.extend(text(word));
+        }
+        ("tokenizer.ggml.tokens".into(), 9, bytes)
+    }
+    fn b3a_array(key: &str, ty: u32, values: &[u32]) -> Entry {
+        let mut bytes = ty.to_le_bytes().to_vec();
+        bytes.extend((values.len() as u64).to_le_bytes());
+        for value in values {
+            bytes.extend(value.to_le_bytes());
+        }
+        (key.into(), 9, bytes)
+    }
+    fn b3a_fields() -> Vec<Entry> {
+        let mut types = vec![2, 3, 3];
+        types.extend([6; 256]);
+        types.push(1);
+        vec![
+            string("general.architecture", "llama"),
+            string("general.type", "model"),
+            field("general.alignment", 32),
+            field("general.file_type", 1),
+            field("llama.context_length", 4096),
+            field("llama.embedding_length", 8),
+            field("llama.block_count", 2),
+            field("llama.attention.head_count", 2),
+            field("llama.attention.head_count_kv", 1),
+            field("llama.feed_forward_length", 16),
+            field("llama.rope.dimension_count", 4),
+            field("llama.vocab_size", 260),
+            (
+                "llama.attention.layer_norm_rms_epsilon".into(),
+                6,
+                1e-5f32.to_le_bytes().to_vec(),
+            ),
+            string("tokenizer.ggml.model", "llama"),
+            b3a_token_field(&b3a_tokens()),
+            b3a_array("tokenizer.ggml.scores", 6, &[0; 260]),
+            b3a_array("tokenizer.ggml.token_type", 5, &types),
+            field("tokenizer.ggml.unknown_token_id", 0),
+            field("tokenizer.ggml.bos_token_id", 1),
+            field("tokenizer.ggml.eos_token_id", 2),
+        ]
+    }
+    fn b3a_tensors() -> Vec<Tensor> {
+        let mut t = vec![
+            ("token_embd.weight".into(), vec![8, 260], 1, 0),
+            ("output.weight".into(), vec![8, 260], 1, 0),
+            ("output_norm.weight".into(), vec![8], 0, 0),
+        ];
+        for i in 0..2 {
+            for (name, shape, kind) in [
+                ("attn_norm", vec![8], 0),
+                ("attn_q", vec![8, 8], 1),
+                ("attn_k", vec![8, 4], 1),
+                ("attn_v", vec![8, 4], 1),
+                ("attn_output", vec![8, 8], 1),
+                ("ffn_norm", vec![8], 0),
+                ("ffn_gate", vec![8, 16], 1),
+                ("ffn_down", vec![16, 8], 1),
+                ("ffn_up", vec![8, 16], 1),
+            ] {
+                t.push((format!("blk.{i}.{name}.weight"), shape, kind, 0));
+            }
+        }
+        t
+    }
+    fn b3a_fixture(fields: &[Entry], mut tensors: Vec<Tensor>) -> Vec<u8> {
+        let mut offset = 0;
+        for t in &mut tensors {
+            t.3 = offset;
+            let bytes = t.1.iter().product::<u64>() * if t.2 == 0 { 4 } else { 2 };
+            offset += (bytes + 31) & !31;
+        }
+        fixture(fields, &tensors, offset as usize)
+    }
+    fn b3a_replace(fields: &mut Vec<Entry>, entry: Entry) {
+        fields.retain(|(k, _, _)| k != &entry.0);
+        fields.push(entry);
+    }
+    #[test]
+    fn b3a_exact_dense_spm_payload_and_logical_allocation_requests() {
+        let bytes = b3a_fixture(&b3a_fields(), b3a_tensors());
+        let p = parse(&bytes).unwrap();
+        assert_eq!(p.tensor_payload_bytes, 10_784);
+        assert_eq!(p.nominal_kv_tensor_payload_bytes, 65_536);
+        let d = p.dense_spm_topology.as_ref().unwrap();
+        assert_eq!(d.vocabulary_size, 260);
+        assert_eq!(d.tensor_count, 21);
+        assert_eq!(d.f32_payload_bytes, 160);
+        assert_eq!(d.f16_payload_bytes, 10_624);
+        assert_eq!(d.padded_tensor_file_bytes, 10_784);
+        assert_eq!(d.token_text_bytes, 1552);
+        assert_eq!(d.longest_token_bytes, 6);
+        assert_eq!(d.logits_f32_payload_bytes_at_batch_ceiling, 1_064_960);
+        assert_eq!(d.kv_metadata_tensor_slots_per_buffer_type, 8);
+        let m = MemoryEstimate::unknown(&approved(&bytes), Some(policy()), Ok(p));
+        let v = serde_json::to_value(m).unwrap();
+        assert_eq!(v["state"], "unknown");
+        assert!(v["partial_payloads"]["dense_spm_topology"].is_object());
+        for k in [
+            "weights_bytes",
+            "kv_cache_bytes",
+            "runtime_overhead_bytes",
+            "additional_peak_bytes",
+            "resource_sample_id",
+        ] {
+            assert!(v[k].is_null(), "{k}");
+        }
+        assert!(!v.to_string().contains("▁a"));
+    }
+    #[test]
+    fn b3a_rejects_missing_extra_wrong_shape_and_wrong_norm_type() {
+        for case in 0..5 {
+            let mut t = b3a_tensors();
+            match case {
+                0 => {
+                    t.remove(1);
+                } // no implicit tied output
+                1 => {
+                    t.push(("blk.0.attn_q.bias".into(), vec![8], 0, 0));
+                }
+                2 => {
+                    t[4].1 = vec![4, 8];
+                }
+                3 => {
+                    t[2].2 = 1;
+                }
+                _ => {
+                    t[4].0 = "blk.2.attn_q.weight".into();
+                }
+            }
+            let p = parse(&b3a_fixture(&b3a_fields(), t)).unwrap();
+            assert!(p.dense_spm_topology.is_none(), "{case}");
+        }
+    }
+    #[test]
+    fn b3a_rejects_noncanonical_tokenizer_arrays_ids_and_byte_fallback() {
+        let mut cases = Vec::new();
+        let mut words = b3a_tokens();
+        words[259] = words[3].clone();
+        cases.push(b3a_token_field(&words));
+        let mut words = b3a_tokens();
+        words[3] = "not a byte".into();
+        cases.push(b3a_token_field(&words));
+        let mut words = b3a_tokens();
+        words[259] = "".into();
+        cases.push(b3a_token_field(&words));
+        let mut words = b3a_tokens();
+        words[259] = "x".repeat(257);
+        cases.push(b3a_token_field(&words));
+        let mut words = b3a_tokens();
+        words[259] = "bad\0token".into();
+        cases.push(b3a_token_field(&words));
+        let mut bad_utf8 = b3a_token_field(&b3a_tokens());
+        *bad_utf8.2.last_mut().unwrap() = 255;
+        cases.push(bad_utf8);
+        cases.push(b3a_array("tokenizer.ggml.scores", 6, &[0; 259]));
+        let mut scores = [0; 260];
+        scores[0] = f32::NAN.to_bits();
+        cases.push(b3a_array("tokenizer.ggml.scores", 6, &scores));
+        cases.push(b3a_array("tokenizer.ggml.token_type", 5, &[1; 260]));
+        cases.push(field("tokenizer.ggml.bos_token_id", 260));
+        cases.push(string("tokenizer.ggml.model", "gpt2"));
+        cases.push(string("tokenizer.ggml.pre", "other"));
+        cases.push(("tokenizer.ggml.normalizer.nfc".into(), 7, vec![1]));
+        cases.push(("tokenizer.ggml.add_eos_token".into(), 7, vec![1]));
+        for entry in cases {
+            let mut f = b3a_fields();
+            let key = entry.0.clone();
+            b3a_replace(&mut f, entry);
+            assert!(
+                parse(&b3a_fixture(&f, b3a_tensors()))
+                    .unwrap()
+                    .dense_spm_topology
+                    .is_none(),
+                "{key}"
+            );
+        }
+    }
+    #[test]
+    fn b3a_rejects_incomplete_hparams_policy_drift_and_preserves_partial_b() {
+        for key in [
+            "llama.feed_forward_length",
+            "llama.rope.dimension_count",
+            "llama.attention.layer_norm_rms_epsilon",
+            "tokenizer.ggml.model",
+            "tokenizer.ggml.token_type",
+        ] {
+            let mut f = b3a_fields();
+            f.retain(|(k, _, _)| k != key);
+            assert!(
+                parse(&b3a_fixture(&f, b3a_tensors()))
+                    .unwrap()
+                    .dense_spm_topology
+                    .is_none(),
+                "{key}"
+            );
+        }
+        let mut f = b3a_fields();
+        b3a_replace(&mut f, field("llama.vocab_size", 259));
+        assert!(parse(&b3a_fixture(&f, b3a_tensors()))
+            .unwrap()
+            .dense_spm_topology
+            .is_none());
+        let mut f = b3a_fields();
+        b3a_replace(&mut f, field("general.file_type", 2));
+        assert!(parse(&b3a_fixture(&f, b3a_tensors()))
+            .unwrap()
+            .dense_spm_topology
+            .is_none());
+        let bytes = b3a_fixture(&b3a_fields(), b3a_tensors());
+        let mut changed = policy();
+        changed.threads = 3;
+        assert!(inspect(Cursor::new(&bytes), bytes.len() as u64, &changed)
+            .unwrap()
+            .dense_spm_topology
+            .is_none());
+        let old = parse(&supported_fixture()).unwrap();
+        assert_eq!(old.tensor_payload_bytes, 808);
+        assert!(old.dense_spm_topology.is_none());
     }
 }

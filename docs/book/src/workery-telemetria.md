@@ -51,3 +51,7 @@ Ten sam kod odczytu baterii, ładowania i termiki jest współdzielony z istniej
 ## Częściowy dowód rozmiaru tensorów a RAM (#295)
 
 Lokalny wynik estymatora jest osobny od próbek kolektora i historycznych metryk #394. `partial_payloads` opisuje zapisane tensory i nominalne tensory KV przy zreviewowanej polityce źródłowej. Pełny koszt dodatkowego szczytu, źródło próbki, rzeczywisty build i zastosowana konfiguracja nie są potwierdzone. Nie wolno przenosić częściowych liczb do `AndroidMemoryEstimate` #399 jako kosztów RAM. Nie zmieniono zgody #396, SQLite, outboxa, limitów wire ani kolektora.
+
+## Częściowy dowód struktury Llama (#295, B3a)
+
+W istniejącym lokalnym wyniku analizy metadanych po sprawdzeniu deskryptora może pojawić się dense_spm_topology z licznością słownika, tekstu, tensorów i nominalnymi żądaniami. Nie przechowuje treści słownika ani tokenów. Nie jest dowodem RAM, applied revision ani zmianą zakresu zgody. Pola weights_bytes, kv_cache_bytes, runtime_overhead_bytes, additional_peak_bytes i resource_sample_id pozostają null. Brak zmian transportu #396/#397 i bramki #399/#400.
