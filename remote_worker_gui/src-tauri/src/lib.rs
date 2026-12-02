@@ -41,6 +41,8 @@ mod android_embedded_llama;
 #[allow(dead_code)]
 mod android_model_cache;
 #[allow(dead_code)]
+mod android_cache_observation;
+#[allow(dead_code)]
 mod android_model_download;
 #[allow(dead_code)]
 mod android_model_lifecycle;

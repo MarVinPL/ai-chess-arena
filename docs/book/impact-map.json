@@ -407,6 +407,18 @@
         "workery-telemetria.md",
         "bezpieczenstwo.md"
       ]
+    },
+    {
+      "paths": [
+        "remote_worker_gui/src-tauri/src/android_cache_observation.rs"
+      ],
+      "chapters": [
+        "workery-android.md",
+        "workery-inferencja.md",
+        "workery-telemetria.md",
+        "bezpieczenstwo.md",
+        "workery-recovery.md"
+      ]
     }
   ]
 }

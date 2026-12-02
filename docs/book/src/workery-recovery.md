@@ -35,3 +35,7 @@ Odmowa bramki zasobów lub zmiana rewizji preferencji nie oznacza potwierdzenia 
 ## Analiza GGUF podczas końcowego readback (#295)
 
 Częściowy wynik pamięci nie zmienia istniejącej tożsamości local cleanup evidence. Gdy deskryptor zmieni się podczas odczytu, przygotowanie nie jest potwierdzane. Nie zwalniamy hold ani lease, nie odtwarzamy zadań na podstawie estymacji.
+
+## CacheObservation po restarcie i cleanup (#295, C1)
+
+Stan dowodu nie jest zapisywany na dysku. Restart oznacza pusty wpis i nowy losowy identyfikator sesji przy następnej weryfikacji; odzyskana ścieżka, inventory, zapisany partial ani stary cleanup receipt nie przywracają dowodu. Reconcile i konserwacja unieważniają stan przed mutacją. Częściowy dowód nie potwierdza STOP, ACK, idle, gotowości nadzorcy ani niezależnego zakończenia operacji. Bez zmian mechanizmu hold/recovery i właściciela sesji.

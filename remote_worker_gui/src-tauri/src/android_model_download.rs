@@ -12,13 +12,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 static ACTIVE_TRANSFER: AtomicBool = AtomicBool::new(false);
-struct TransferGuard;
+struct TransferGuard {
+    _cache_mutation: crate::android_cache_observation::Mutation<'static>,
+}
 impl TransferGuard {
     fn new() -> Result<Self, String> {
         ACTIVE_TRANSFER.compare_exchange(false, true,
             Ordering::AcqRel, Ordering::Acquire)
             .map_err(|_| "Inne pobieranie GGUF już trwa".to_string())?;
-        Ok(Self)
+        Ok(Self { _cache_mutation: crate::android_cache_observation::begin_mutation() })
     }
 }
 impl Drop for TransferGuard {

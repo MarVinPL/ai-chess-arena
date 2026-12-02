@@ -298,12 +298,15 @@ where
             move |force| transfer_check.lock().map_err(|_| "Preparation gate unavailable")?(force),
             reserve_bytes))?;
         let root = android_gguf_cache_root()?;
-        let (proof, memory_estimate) = crate::android_model_lifecycle::PreparationCleanupEvidence::after_joined_success(&hold, &root)?;
+        let (proof, memory_estimate, observation) = crate::android_model_lifecycle::PreparationCleanupEvidence::after_joined_success(&hold, &root, &_gate)?;
         if !proof.matches(&hold) { return Err("Cleanup binding mismatch".into()); }
         if crate::android_model_cache::android_private_free_bytes()? < reserve_bytes {
             return Err("insufficient_storage: operator reserve".into());
         }
         check.lock().map_err(|_| "Preparation gate unavailable")?(true)?;
+        // Publish only after joined readback, final resource/lease authorization
+        // and while the existing exclusive mutation window is still held.
+        if let Some(observation) = observation { observation.publish(_gate.cache_mutation()); }
         Ok((path, protocol, proof, memory_estimate))
     }).await.map_err(|_| "Preparation transport task failed".to_owned())?
 }

@@ -63,3 +63,7 @@ Dotychczasowy analizator B nadal podaje nominalne rozmiary danych tensorów, bez
 ## ABI metadanych syntetycznych (#295, B3b)
 
 Dwie funkcje sizing GGML są sprawdzane w dotychczas dołączanej libggml-base.so i linkowane bezpośrednio w istniejącym libarena_llama_bridge.so. Nowy symbol arena_llama_planner_metadata_v1 ma wersjonowaną, stałą długość wyniku i nie zmienia wcześniejszych ABI. Źródłowe SHA mostu i przepisu budowania zaktualizowano po przeglądzie tej ograniczonej zmiany; nie oznaczają obserwacji nowego builda na urządzeniu. Żaden produkcyjny konsument nie wywołuje nowego symbolu. Dispatch, benchmark i handoff nadal OFF.
+
+## Lokalny CacheObservation (#295, C1)
+
+Po zakończonym transferze albo reuse, istniejący readback SHA-256, dokładnego rozmiaru i sygnatury GGUF tworzy opcjonalnego kandydata dowodu w tej samej sesji wyłącznej operacji. To nie jest dodatkowe hashowanie: kandydat pochodzi z dotychczasowej pełnej weryfikacji. Oryginalny czas zapisujemy bezpośrednio po jej zakończeniu. Kandydat trzyma duplikat tego samego deskryptora przez analizę metadanych i końcową kontrolę zasobów oraz reautoryzację dzierżawy; dopiero po ich sukcesie może opublikować jeden lokalny dowód. Brak lub błąd diagnostyki nie zmienia istniejącej lokalnej procedury readback/cleanup i nie zastępuje niezależnego cleanup observera ani nie zwalnia hold. Otwieranie digest-only i recovery nadzorcy nie wystawia dowodu pełnej tożsamości admission; unieważnia stary dowód, nie zmienia dotychczasowych kontroli loadera. Wszystkie flagi wykonawcze pozostają wyłączone.

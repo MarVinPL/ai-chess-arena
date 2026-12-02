@@ -476,7 +476,14 @@ def test_preparation_keeps_separate_reservation_and_retains_hold():
     # local metadata result. It cannot grant an allocation or release hold.
     lifecycle = (src / "android_model_lifecycle.rs").read_text()
     readback = lifecycle.split("pub(crate) fn after_joined_success(", 1)[1].split("pub(crate) fn matches(", 1)[0]
-    assert readback.index("verify_model(") < readback.index("after_verified_readback(")
+    assert readback.index("verify_joined_readback(") < readback.index("after_verified_readback(")
+    cache_observation = (src / "android_cache_observation.rs").read_text()
+    verified = cache_observation.split("fn verify_readback", 1)[1].split("fn discard_if_same", 1)[0]
+    assert verified.index("verify_model(file, approved.size_bytes, &approved.sha256)") < verified.index("let observation = CacheObservation")
+    assert readback.count("verify_joined_readback(") == 1
+    assert entry.rindex("?(true)?") < entry.index("observation.publish(_gate.cache_mutation())")
+    assert "window.cache_mutation()" in readback
+    assert "verify_model(" not in cache_observation.split("fn read_at", 1)[1].split("pub(crate) struct Mutation", 1)[0]
     assert 'estimate.readback_changed()' in readback
     assert "memory_estimate" in command
     assert "memory_estimate" in entry

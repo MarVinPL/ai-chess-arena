@@ -188,6 +188,8 @@ mod tests {
 
     #[test]
     fn cleanup_evidence_requires_verified_bytes_and_absent_partial() {
+        let _serial = crate::android_model_runtime_guard::MODEL_RUNTIME_TEST_LOCK.lock().unwrap();
+        let window = crate::android_model_runtime_guard::begin_exclusive_update().unwrap();
         use sha2::{Digest, Sha256};
         let bytes = b"GGUFtest-model";
         let digest = format!("{:x}", Sha256::digest(bytes));
@@ -199,12 +201,12 @@ mod tests {
         let hold = ResourceReservation::parse(&reply, "worker1", "nonce1", NOW).unwrap().unwrap();
         let target = root.join(format!("{digest}.gguf"));
         let partial = root.join(format!("{digest}.gguf.partial"));
-        assert!(PreparationCleanupEvidence::after_joined_success(&hold, &root).is_err());
+        assert!(PreparationCleanupEvidence::after_joined_success(&hold, &root, &window).is_err());
         std::fs::write(&target, bytes).unwrap();
         std::fs::write(&partial, b"partial").unwrap();
-        assert!(PreparationCleanupEvidence::after_joined_success(&hold, &root).is_err());
+        assert!(PreparationCleanupEvidence::after_joined_success(&hold, &root, &window).is_err());
         std::fs::remove_file(&partial).unwrap();
-        let (proof, estimate) = PreparationCleanupEvidence::after_joined_success(&hold, &root).unwrap();
+        let (proof, estimate, _observation) = PreparationCleanupEvidence::after_joined_success(&hold, &root, &window).unwrap();
         let estimate=serde_json::to_value(estimate).unwrap();
         assert_eq!(estimate["state"],"unknown");
         assert!(estimate["partial_payloads"].is_null());
@@ -218,7 +220,7 @@ mod tests {
         let fixture_hold = ResourceReservation::parse(&fixture_reply, "worker1", "nonce1", NOW).unwrap().unwrap();
         let fixture_path = root.join(format!("{fixture_digest}.gguf"));
         std::fs::write(&fixture_path, fixture).unwrap();
-        let (fixture_proof, fixture_estimate) = PreparationCleanupEvidence::after_joined_success(&fixture_hold, &root).unwrap();
+        let (fixture_proof, fixture_estimate, _observation) = PreparationCleanupEvidence::after_joined_success(&fixture_hold, &root, &window).unwrap();
         assert!(fixture_proof.matches(&fixture_hold));
         assert!(!fixture_proof.matches(&hold));
         let value = serde_json::to_value(fixture_estimate).unwrap();
@@ -230,7 +232,7 @@ mod tests {
         let other = ResourceReservation::parse(&reply, "worker1", "nonce1", NOW).unwrap().unwrap();
         assert!(!proof.matches(&other));
         std::fs::write(&target, b"GGUFbad").unwrap();
-        assert!(PreparationCleanupEvidence::after_joined_success(&hold, &root).is_err());
+        assert!(PreparationCleanupEvidence::after_joined_success(&hold, &root, &window).is_err());
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -543,7 +545,9 @@ impl PreparationCleanupEvidence {
     // Called only after successful joined transport and private cache readback.
     pub(crate) fn after_joined_success(
         hold: &ResourceReservation, root: &std::path::Path,
-    ) -> Result<(Self, crate::android_memory_estimate::MemoryEstimate), String> {
+        window: &crate::android_model_runtime_guard::ExclusiveUpdateGate,
+    ) -> Result<(Self, crate::android_memory_estimate::MemoryEstimate,
+        Option<crate::android_cache_observation::Candidate<'static>>), String> {
         if hold.purpose != "prepare_gguf" { return Err("Wrong resource purpose".into()); }
         let approved = hold.approved_model()?;
         crate::android_model_download::verify_partial_absent(root, &approved.sha256)?;
@@ -553,15 +557,12 @@ impl PreparationCleanupEvidence {
         }
         let mut file = std::fs::File::open(target).map_err(|_| "GGUF readback failed")?;
         let before = file.metadata().map_err(|_| "GGUF readback metadata unavailable")?;
-        if !crate::android_model_cache::verify_model(&mut file, approved.size_bytes, &approved.sha256)
-            .map_err(|_| "GGUF verification failed")? {
-            return Err("GGUF integrity failed".into());
-        }
+        let observation = crate::android_cache_observation::verify_joined_readback(window.cache_mutation(), root, &approved, &mut file, &before)?;
         let estimate = crate::android_memory_estimate::after_verified_readback(&mut file, &before, &approved);
         if estimate.readback_changed() { return Err("GGUF changed during readback".into()); }
         // Keep cleanup identity separate from the optional memory analysis.
         Ok((Self { worker: hold.worker.clone(), reservation_id: hold.id.clone(),
-            sha256: approved.sha256, artifact: hold.artifact.clone() }, estimate))
+            sha256: approved.sha256, artifact: hold.artifact.clone() }, estimate, observation))
     }
 
     pub(crate) fn matches(&self, hold: &ResourceReservation) -> bool {
