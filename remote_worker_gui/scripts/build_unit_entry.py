@@ -8,7 +8,7 @@ import subprocess
 import time
 from pathlib import Path
 from build_handoff import ATTEMPT, CREDENTIAL, Handoff
-from build_admission import resource_failures
+from build_admission import CheckpointCadence, resource_failures
 from build_launcher import verify_source
 from build_systemd import verify_limits
 from build_preflight import MIB, STOP_GRACE_SECONDS, collect, evaluate, filesystem_failures
@@ -110,19 +110,15 @@ def oom_events(directory):
 
 
 def monitor(commands, *, root, env, check, output=None, spawn=subprocess.Popen, sleep=time.sleep,
-            admission_check=None):
+            admission_check=None, checkpoint_clock=time.monotonic):
     """A nonzero supervisor exit makes systemd stop the whole service cgroup."""
     exit_codes = {"pressure": 71, "disk": 72, "timeout": 73,
                   "oom": 74, "snapshot_unavailable": 75}
-    def allowed():
-        if admission_check is None:
-            return True
-        try:
-            return admission_check() is True
-        except Exception:
-            return False
+    cadence = None if admission_check is None else CheckpointCadence(admission_check, checkpoint_clock)
+    def allowed(force=False):
+        return cadence is None or cadence.allowed(force=force)
     for argv in commands:
-        if not allowed():
+        if not allowed(force=True):
             return 70
         if reason := check():
             return exit_codes[reason]

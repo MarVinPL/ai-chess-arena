@@ -6,20 +6,24 @@ The injected transport is a test seam, not an authenticated production client.
 from dataclasses import asdict
 from hashlib import sha256
 import json
+import math
 import re
+import time
 import uuid
 
 from build_handoff import ATTEMPT, SHA, Handoff
 from build_preflight import GIB, WRITE_ROOTS, Filesystem, filesystem_failures
 
-CONTRACT_COMMIT = "6a07febf36192eb4e7001c14ec7dd2c27d757064"
-CONTRACT_BLOB = "98c5d05797b4f121bfc607d8583d3aaa7fd73883"
+CONTRACT_COMMIT = "c1949b102cddf9a6bbb8769585b5f8bb3a61f09d"
+CONTRACT_BLOB = "ccad82d7e48eb60605c16ef83a8a10bc435bb2e9"
 CLASS = "arena-local-build"
 DIGEST = re.compile(r"[a-f0-9]{64}")
 MAX_BUDGET = 5 * GIB
 RESERVE = 6 * GIB
 INODE_RESERVE = 200000
 INODE_BUDGET = 150000
+CHECKPOINT_SECONDS = 4
+MAX_CHECKPOINT_GAP = 5
 STATES = {"RESERVED", "RUNNING", "FINALIZING", "HOLD"}
 CODES = {"OK", "BUSY", "HOLD", "CONSUMED", "INVALID_APPROVAL",
          "OBSERVATION_UNKNOWN", "RESOURCE_DENIED", "STALE_GENERATION",
@@ -88,6 +92,61 @@ def validate_lease(value):
     return value
 
 
+def validate_receipt(proof, ident, lease=None):
+    fields = {"reservation_id", "generation", "identity_sha256", "receipt_sha256",
+              "evidence_sha256", "local_outcome", "released_revision",
+              "released_boot_id", "terminal_observation_sha256"}
+    if (type(proof) is not dict or set(proof) != fields
+            or any(type(proof[k]) is not str or not DIGEST.fullmatch(proof[k])
+                   for k in ("identity_sha256", "receipt_sha256", "evidence_sha256",
+                             "terminal_observation_sha256"))
+            or any(type(proof[k]) is not str or not ATTEMPT.fullmatch(proof[k])
+                   for k in ("reservation_id", "released_boot_id"))
+            or any(type(proof[k]) is not int or not 1 <= proof[k] < 2**63
+                   for k in ("generation", "released_revision"))
+            or proof["local_outcome"] not in {"success", "failure", "cancelled", "blocked", "unknown"}
+            or proof["identity_sha256"] != sha256(canonical(validate_identity(ident))).hexdigest()):
+        raise ValueError("Invalid independent release receipt")
+    if lease is not None:
+        validate_lease(lease)
+        if (proof["reservation_id"] != lease["reservation_id"]
+                or proof["generation"] != lease["fencing_generation"]
+                or proof["released_revision"] <= lease["revision"]):
+            raise ValueError("Stale release receipt")
+    return proof
+
+
+class CheckpointCadence:
+    """Synthetic unit-side pacing; a new phase always needs a fresh CAS."""
+    def __init__(self, check, clock=time.monotonic):
+        self.check, self.clock = check, clock
+        self.last = self.seen = None
+        self.failed = False
+
+    def allowed(self, *, force=False):
+        if self.failed:
+            return False
+        try:
+            now = self.clock()
+            if (type(now) not in (int, float) or not math.isfinite(now)
+                    or (self.seen is not None and now < self.seen)
+                    or (self.last is not None and now - self.last > MAX_CHECKPOINT_GAP)):
+                raise ValueError("Checkpoint clock/gap")
+            self.seen = now
+            if force or self.last is None or now - self.last >= CHECKPOINT_SECONDS:
+                if self.check() is not True:
+                    raise ValueError("Checkpoint refused")
+                after = self.clock()
+                if (type(after) not in (int, float) or not math.isfinite(after)
+                        or not now <= after <= now + CHECKPOINT_SECONDS):
+                    raise ValueError("Checkpoint too slow")
+                self.last, self.seen = now, after
+            return True
+        except Exception:
+            self.failed = True
+            return False
+
+
 class Adapter:
     def __init__(self, transport):
         self.transport = transport
@@ -137,6 +196,21 @@ class Adapter:
                 raise ValueError("Unexpected transition")
         return reply["code"], observed, reply.get("replayed", False)
 
+    def receipt(self, ident, lease=None):
+        """Read only from the injected trusted authority channel; never release."""
+        validate_identity(ident)
+        req = dict(schema=1, operation="receipt", request_id=self.request_id(),
+                   workload_class=CLASS, identity=ident)
+        response = self.transport(canonical(req))
+        if (type(response) is not dict or type(response.get("schema")) is not int
+                or response["schema"] != 1):
+            raise ValueError("Malformed receipt response")
+        if response == {"schema": 1, "code": "STALE_GENERATION"}:
+            return None
+        if set(response) != {"schema", "code", "receipt"} or response["code"] != "RELEASED":
+            raise ValueError("No authoritative release receipt")
+        return validate_receipt(response["receipt"], ident, lease)
+
     @staticmethod
     def request_id():
         return uuid.uuid4().hex
@@ -144,9 +218,10 @@ class Adapter:
 
 def validate_local(record):
     shared = record["shared_admission"]
-    if (type(shared) is not dict or set(shared) != {"identity", "lease", "pending", "phase"}
+    if (type(shared) is not dict or set(shared) not in ({"identity", "lease", "pending", "phase"},
+                                   {"identity", "lease", "pending", "phase", "receipt"})
             or type(shared["phase"]) is not str
-            or shared["phase"] not in {"PENDING", "ACTIVE", "HOLD", "DENIED", "FINALIZING"}):
+            or shared["phase"] not in {"PENDING", "ACTIVE", "HOLD", "DENIED", "FINALIZING", "RELEASED"}):
         raise ValueError("Invalid local shared admission record")
     pending = shared["pending"]
     if (type(pending) is not dict or set(pending) != {"id", "operation", "inflight", "args"}
@@ -179,4 +254,16 @@ def validate_local(record):
     if shared["phase"] == "FINALIZING" and (shared["lease"]["state"] != "FINALIZING"
             or pending["inflight"] or pending["operation"] != "begin_finalize"):
         raise ValueError("Invalid shared finalization binding")
+    if shared["phase"] == "RELEASED":
+        if ("receipt" not in shared or pending["inflight"]
+                or record["state"] not in {"SUCCESS", "FAILED", "CANCELLED", "OOM", "TIMEOUT", "PREFLIGHT_DENIED"}):
+            raise ValueError("Invalid released local record")
+        validate_receipt(shared["receipt"], ident, shared["lease"])
+        args = pending["args"]
+        if pending["operation"] == "begin_finalize" and (
+                shared["receipt"]["local_outcome"] != args["outcome"]
+                or (args["evidence"] is not None and shared["receipt"]["evidence_sha256"] != args["evidence"])):
+            raise ValueError("Receipt does not bind terminal report")
+    elif "receipt" in shared:
+        raise ValueError("Unexpected release receipt")
     return shared

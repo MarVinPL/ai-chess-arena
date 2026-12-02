@@ -197,3 +197,39 @@ this source fixture. Native CI deferred to avoid the current Python
 workflow selecting an idle VPS runner; the local evidence is not
 native CI PASS. No install, service activation, runner change, merge,
 APK build/publication or cost in ADM-B.
+
+### ADM-C — independent receipt reconciliation and bounded checkpoints
+
+The fixture adapter now pins VPS Admin Tools contract commit
+`c1949b102cddf9a6bbb8769585b5f8bb3a61f09d`, authority blob
+`ccad82d7e48eb60605c16ef83a8a10bc435bb2e9`. The client reads an
+independent RELEASED receipt through the injected trusted authority channel.
+It verifies identity digest, reservation/generation/revision when known,
+terminal outcome/evidence binding and observer receipt fields. Mere
+STALE_GENERATION cannot clear the local Store. No client release operation
+or caller-supplied receipt. Local CAS persists RELEASED and the receipt;
+a known local terminal result is preserved, an unknown result is
+recorded FAILED with unknown exit, never fabricated success. Lost reserve
+and finalize acknowledgements remain held until authoritative evidence.
+The fixture path targets four-second checkpoints, a fresh checkpoint
+at every phase boundary, and fails closed on clock regression, excessive
+gap or slow/refused checkpoint. The existing local watchdog and all
+resource limits are preserved.
+
+Authority retains its 2048-entry/4 MiB limits with reserved recovery slots,
+lifetime-based active capacity and no automatic eviction. Unlimited
+successive builds are not supported by this bounded fixture; reviewed
+ledger migration preserving consumed identities and receipts is required
+before production. Actual authenticated transport, observer discovery
+of all post-job writers and mounts, enforcement on all heavyweight
+entrypoints, and operational containment remain ADM-D/#509 gates.
+The production CLI/backend remain unchanged.
+
+Final affected tests: 37 authority cases, 88 Arena cases, and 3 joint
+interoperability cases using exact verified external source blobs. To
+reproduce the latter, supply a private directory containing the three
+reviewed, hash-pinned ADM-C reference files via ADM_C_REFERENCE and run
+pytest tests/test_android_shared_interop.py; without the explicit
+reference the module skips. No external authority code is vendored.
+No live services, compiler, heavy build, production runner changes,
+merge or release. Native CI deferred to avoid automatic VPS workloads.

@@ -192,8 +192,10 @@ def test_midphase_hold_returns_failure_and_no_next_spawn(shared):
     def spawn(argv,**kw):
         spawned.append(argv)
         return Child()
+    tick=[0]
+    def sleep(seconds):tick[0]+=seconds
     assert monitor([("first",),("second",)],root=Path("/tmp"),env={},check=lambda:None,
-                   spawn=spawn,sleep=lambda _:None,
+                   spawn=spawn,sleep=sleep,checkpoint_clock=lambda:tick[0],
                    admission_check=lambda:launcher.shared_checkpoint(adapter,r["attempt"]))==70
     assert spawned==[("first",)]
 

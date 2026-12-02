@@ -173,7 +173,7 @@ class Launcher:
     def _prepare(self, profile, paths, backup, sha, disk_budgets, handoff, shared=None):
         old = self.store.read()
         if old and (old.get("state") not in TERMINAL or
-                    ("shared_admission" in old and old["shared_admission"]["phase"] != "DENIED")):
+                    ("shared_admission" in old and old["shared_admission"]["phase"] not in {"DENIED", "RELEASED"})):
             raise RuntimeError("unresolved build attempt")
         attempt = uuid.uuid4().hex
         credential = self.store.credential_path(attempt)
@@ -335,6 +335,39 @@ class Launcher:
         outcome = {"SUCCESS": "success", "CANCELLED": "cancelled",
                    "PREFLIGHT_DENIED": "blocked"}.get(record["state"], "failure")
         return self._shared_exchange(record, adapter, "begin_finalize", outcome=outcome, evidence=evidence)
+
+    def reconcile_shared_release(self, adapter, attempt):
+        """Apply an independent, exact receipt to the existing durable Store.
+
+        The caller cannot supply a receipt or release a host lease. An unknown
+        local outcome is never converted into success by a host receipt.
+        """
+        if type(adapter) is not Adapter:
+            raise ValueError("ADM-C fixture adapter required")
+        record = self.store.transaction(self.store.read)
+        if (not record or record["attempt"] != attempt
+                or record["state"] not in TERMINAL | {"UNKNOWN"}
+                or record.get("shared_admission", {}).get("phase") not in {"HOLD", "FINALIZING", "ACTIVE"}):
+            raise RuntimeError("No reconcilable shared attempt")
+        shared = record["shared_admission"]
+        proof = adapter.receipt(shared["identity"], shared["lease"])
+        if proof is None:
+            return record
+        pending = shared["pending"]
+        if pending["operation"] == "begin_finalize":
+            if (proof["local_outcome"] != pending["args"]["outcome"]
+                    or (pending["args"]["evidence"] is not None
+                        and proof["evidence_sha256"] != pending["args"]["evidence"])):
+                raise ValueError("Receipt does not bind terminal report")
+        def apply(r):
+            target = r["shared_admission"]
+            if r["state"] == "UNKNOWN":
+                r.update(state="FAILED", result="independent_release_local_outcome_unknown",
+                         exit=None, finished_at=self.clock().isoformat())
+            target.update(phase="RELEASED", receipt=proof)
+            target["pending"]["inflight"] = False
+            validate_local(r)
+        return self._shared_update(record, apply)
 
     def cancel(self, attempt):
         def action():
