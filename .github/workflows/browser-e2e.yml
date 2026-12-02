@@ -5,15 +5,21 @@ on:
   workflow_dispatch:
     inputs:
       visual_preview:
-        description: Capture actual WWW UI with synthetic offline data
+        description: Explicitly request protected-main WWW capture (requires storage activation)
         type: boolean
-        default: true
+        default: false
+      preview_trust:
+        description: Independently reviewed JSON trust catalog (no secrets)
+        type: string
+        required: false
+        default: ''
 permissions:
   contents: read
   actions: read # Resolve exact run/attempt/job identity; never passed to browser.
 concurrency:
-  group: browser-e2e-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: >-
+    ${{ github.event_name == 'workflow_dispatch' && inputs.visual_preview && 'visual-preview-storage-v1' || format('browser-e2e-{0}', github.event.pull_request.number || github.ref) }}
+  cancel-in-progress: ${{ !(github.event_name == 'workflow_dispatch' && inputs.visual_preview) }}
 jobs:
   browser-e2e:
     name: Browser E2E
@@ -103,9 +109,9 @@ jobs:
         id: preview-identity
         if: >-
           ${{ success() && steps.sandbox.outcome == 'success' &&
-              ((github.event_name == 'workflow_dispatch' && inputs.visual_preview) ||
-               (github.event_name == 'pull_request' && steps.impact.outputs.preview == 'true' &&
-                github.event.pull_request.head.repo.full_name == github.repository)) }}
+              github.event_name == 'workflow_dispatch' && inputs.visual_preview &&
+              github.ref == 'refs/heads/main' && github.run_attempt == 1 &&
+              vars.ARENA_VISUAL_PREVIEW_STORAGE_ENABLED == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -121,9 +127,21 @@ jobs:
           PREVIEW_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           python3 -m tools.www_visual_preview --metadata "$RUNNER_TEMP/arena-preview-identity" --output "$RUNNER_TEMP/arena-www-preview"
+      - name: Verify global storage capacity before WWW upload
+        id: preview-capacity
+        if: success() && steps.preview.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIEW_STORAGE_ENABLED: ${{ vars.ARENA_VISUAL_PREVIEW_STORAGE_ENABLED }}
+          PREVIEW_TRUST_JSON: ${{ inputs.preview_trust }}
+          PREVIEW_HEAD_SHA: ${{ github.sha }}
+          PREVIEW_MANIFEST_SHA256: ${{ steps.preview.outputs.manifest_sha256 }}
+          PREVIEW_ARTIFACT_NAME: ${{ steps.preview.outputs.artifact_name }}
+        run: |
+          python3 -m tools.visual_preview_publish_gate --metadata "$RUNNER_TEMP/arena-preview-identity" --bundle "$RUNNER_TEMP/arena-www-preview"
       - name: Store validated WWW preview candidate
         id: preview-upload
-        if: success() && steps.preview.outcome == 'success'
+        if: success() && steps.preview.outcome == 'success' && steps.preview-capacity.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ steps.preview.outputs.artifact_name }}
@@ -152,6 +170,12 @@ jobs:
             echo "Download: $ARTIFACT_URL"
             echo "Gallery history (maximum five series/platform) and authenticated reuse are owned by #569."
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Record deferred preview request
+        if: >-
+          ${{ success() && github.event_name == 'workflow_dispatch' && inputs.visual_preview &&
+              steps.preview-identity.outcome != 'success' }}
+        run: |
+          echo "Visual Preview: DEFERRED (requires enabled protected main, first attempt, successful sandbox)" >> "$GITHUB_STEP_SUMMARY"
       - name: Record routing result
         if: success()
         env:
