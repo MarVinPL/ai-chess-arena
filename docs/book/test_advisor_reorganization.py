@@ -2,6 +2,8 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from contextlib import nullcontext
+from unittest.mock import patch
 import advisor
 import advisor_reorganization as ar
 import test_advisor
@@ -34,7 +36,7 @@ class ReorganizationTests(unittest.TestCase):
         ev=[{"path":"a.py","symbol":"alpha"},{"path":"tests/test_a.py","symbol":"test_alpha"},
             {"path":"docs/book/decision.md","symbol":None}]
         src=["a.md","b.md"] if op=="MERGE" else ["a.md"]
-        pins={p:self.snap.entries[p][2] for p in [e["path"] for e in ev]+[advisor.SRC+n for n in src]}
+        pins={p:self.snap.entries[p][2] for p in [e["path"] for e in ev]+[advisor.SRC+n for n in set(src+targets)]}
         return rule(op,sources=src,targets=targets,navigation=None,decision="replacement",evidence=ev,
                     reviewed_blobs=pins,routes=[{"source":"a.md","anchor":"a","target":"b.md","target_anchor":"b"}],
                     url_plan={"a.md":"legacy-url-review"},map_plan={"a.md":["b.md"]})
@@ -136,3 +138,76 @@ class ReorganizationTests(unittest.TestCase):
         self.assertEqual(a["status"],"blocked-dependency")
         self.assertIn("incomplete-split-anchor-plan",a["blockers"])
         self.assertIn("missing-split-impact-plan",a["blockers"])
+
+    def test_outside_reference_inventory(self):
+        for name, content in (
+            ("docs/notes-one.md", "[ref]: ../book/src/a.md#a\n[a][ref]\n"),
+            ("docs/notes-two.markdown", '<a href="https://marvinpl.github.io/ai-chess-arena/%61.html#a">A</a>\n'),
+            ("README.md", "a.md and a.html, a.html again; not-a.md and ab.md\n"),
+            ("docs/notes-three.md", "not-a.md and ab.md\n"),
+        ):
+            self.f.put(name,content)
+        self.snap=advisor.Snapshot(self.f.root,self.f.commit())
+        self.f.put("untracked.md","a.html")
+        self.f.put("README.md","working tree only")
+        report=ar.assess(self.snap,self.rules(rule()),self.anchors,self.edges)
+        c=report["candidates"][0]
+        self.assertEqual(c["outside_markdown_reference_files"],{"a.md":3})
+        self.assertEqual(report["outside_markdown"]["scanned_files"],5)
+        self.assertEqual(report["outside_markdown"]["skipped_files"],0)
+        self.assertIn("review-outside-markdown-references",c["obligations"])
+        self.assertNotIn("notes-one.md",json.dumps(report))
+        self.assertNotIn("notes-two.markdown",json.dumps(report))
+        self.assertNotIn("README.md",json.dumps(report))
+
+    def test_outside_inventory_limits_and_symlink(self):
+        self.f.put("docs/other.md","a.md")
+        (self.f.root/"docs/linked.md").symlink_to("other.md")
+        self.snap=advisor.Snapshot(self.f.root,self.f.commit())
+        for limits in ({},{"OUTSIDE_MAX_FILES":1},{"OUTSIDE_MAX_BYTES":1}):
+            with self.subTest(limits=limits), (patch.multiple(ar,**limits) if limits else nullcontext()):
+                report=ar.assess(self.snap,self.rules(rule()),self.anchors,self.edges)
+                self.assertGreater(report["outside_markdown"]["skipped_files"],0)
+                c=report["candidates"][0]
+                self.assertIn("incomplete-outside-markdown-inventory",c["blockers"])
+                self.assertEqual(c["status"],"blocked-dependency")
+                self.assertEqual(report["eligible_for_write"],0)
+                self.assertNotIn("linked.md",json.dumps(report))
+
+    def test_outside_invalid_utf8(self):
+        (self.f.root/"docs"/"invalid.md").write_bytes(b"\xff")
+        self.snap=advisor.Snapshot(self.f.root,self.f.commit())
+        c=self.assess(rule())
+        self.assertIn("incomplete-outside-markdown-inventory",c["blockers"])
+
+    def test_target_pin_missing_and_stale(self):
+        r=self.reviewed("REMOVE",["b.md"])
+        before=self.assess(r)
+        self.assertEqual(before["status"],"review-only")
+        missing={**r,"reviewed_blobs":{p:v for p,v in r["reviewed_blobs"].items() if p!=advisor.SRC+"b.md"}}
+        self.assertIn("missing-or-stale-review-pins",self.assess(missing)["blockers"])
+        self.f.put("docs/book/src/b.md","# b\nChanged replacement content.\n")
+        self.snap=advisor.Snapshot(self.f.root,self.f.commit())
+        after=self.assess(r)
+        self.assertIn("missing-or-stale-review-pins",after["blockers"])
+        self.assertNotEqual(before["fingerprint"],after["fingerprint"])
+        self.assertNotEqual(before["target_blobs"],after["target_blobs"])
+
+    def test_merge_stale_target(self):
+        r=self.reviewed("MERGE",["b.md"])
+        self.assertEqual(self.assess(r)["status"],"review-only")
+        self.f.put("docs/book/src/b.md","# b\nDifferent text\n")
+        self.snap=advisor.Snapshot(self.f.root,self.f.commit())
+        self.assertIn("missing-or-stale-review-pins",self.assess(r)["blockers"])
+
+    def test_blocked_plan_does_not_reserve(self):
+        rs=self.rules(rule(),rule("REMOVE",id="remove",targets=[],navigation=None,
+                                  decision="paused",url_plan={}))
+        out=ar.assess(self.snap,rs,self.anchors,self.edges)
+        move=next(c for c in out["candidates"] if c["operation"]=="MOVE")
+        remove=next(c for c in out["candidates"] if c["operation"]=="REMOVE")
+        self.assertEqual(move["status"],"review-only")
+        self.assertEqual(move["overlapping_plans"],[remove["key"]])
+        self.assertEqual(move["conflicting_plans"],[])
+        self.assertEqual(remove["status"],"blocked-evidence")
+        self.assertEqual(out["eligible_for_write"],0)

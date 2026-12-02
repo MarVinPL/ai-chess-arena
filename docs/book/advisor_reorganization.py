@@ -3,6 +3,7 @@
 import argparse
 from contextlib import redirect_stdout
 import hashlib
+from html import unescape
 from html.parser import HTMLParser
 import json
 import os
@@ -25,6 +26,8 @@ OPS = {"SPLIT", "MERGE", "MOVE", "REMOVE"}
 PAGES_HOST = "marvinpl.github.io"
 PAGES_ROOT = "/ai-chess-arena/"
 REQUIRED = {"wprowadzenie.md"}
+OUTSIDE_MAX_FILES = 500
+OUTSIDE_MAX_BYTES = 32_000_000
 GENERATORS = {"remote-worker-message-limit": "api.md", "checkpoint-schema": "architektura.md",
               "worker-manifest-versions": "workery.md", "worker-ci-gates": "workery-platformy.md"}
 require = advisor.require
@@ -92,7 +95,7 @@ def load_rules(raw):
             ev.append(p)
         require(len(set(ev)) == len(ev), "Duplicate evidence path")
         pins = r["reviewed_blobs"]
-        require(type(pins) is dict and set(pins) <= set(ev) | {advisor.SRC+n for n in src},
+        require(type(pins) is dict and set(pins) <= set(ev) | {advisor.SRC+n for n in src+dst},
                 "Unreviewed pin location")
         require(all(advisor.matches(v, r"[a-f0-9]{40}") for v in pins.values()), "Invalid blob pin")
         seen = set()
@@ -254,10 +257,51 @@ def evidence(snapshot, rule):
     return verified
 
 
+def outside_references(snapshot, chapters):
+    """Bounded lexical inventory of committed Markdown, not a backlink crawler.
+
+    Count possible references by known public chapter basename. Plain prose,
+    examples and historical pinned links can match; review must distinguish
+    them. Never return source filenames, link text, contents or raw URLs.
+    """
+    patterns = {n: re.compile(r"(?<![\w-])" + re.escape(n.removesuffix(".md")) +
+                             r"\.(?:md|html)(?![\w-])", re.I) for n in sorted(chapters)}
+    counts = dict.fromkeys(patterns, 0)
+    scanned = skipped = attempted = total_bytes = 0
+    for p, (mode, kind, oid, size) in sorted(snapshot.entries.items()):
+        if p.startswith(advisor.SRC) or not p.lower().endswith((".md", ".markdown")):
+            continue
+        if (mode not in ("100644", "100755") or kind != "blob" or
+                size is None or not 0 <= size <= advisor.MAX or
+                attempted >= OUTSIDE_MAX_FILES or total_bytes+size > OUTSIDE_MAX_BYTES):
+            skipped += 1
+            continue
+        attempted += 1
+        total_bytes += size
+        # The path is never executed, rendered, or disclosed. Snapshot.read
+        # enforces the regular committed blob and conservative path grammar.
+        try:
+            content = snapshot.read(p).decode("utf-8")
+        except (ValueError, UnicodeError):
+            skipped += 1
+            continue
+        scanned += 1
+        # Also recognize escaped/encoded filenames in reference definitions,
+        # inline links, raw HTML hrefs and absolute URLs. No URL is fetched.
+        normalized = unquote(unescape(content))
+        for n, pattern in patterns.items():
+            counts[n] += int(bool(pattern.search(content) or pattern.search(normalized)))
+    return {"reference_files": counts, "scanned_files": scanned, "skipped_files": skipped,
+            "read_bytes": total_bytes, "mode": "bounded-lexical-review",
+            "limits": {"files": OUTSIDE_MAX_FILES, "bytes": OUTSIDE_MAX_BYTES,
+                       "file_bytes": advisor.MAX}}
+
+
 def assess(snapshot, rules, anchors, edges, legacy_rules=(), history=None):
     parents, policy, coverage = advisor.book(snapshot)
     require(set(anchors) == set(parents), "Inventory mismatch")
     generated = markers(snapshot, parents)
+    outside = outside_references(snapshot, parents)
     known = {advisor.PREFIX+r["domain"]: set([r["parent"], r["target"], *r["aliases"]]) for r in legacy_rules}
     if history is not None:
         require(set(history) <= set(known), "Unknown legacy history identity")
@@ -278,7 +322,7 @@ def assess(snapshot, rules, anchors, edges, legacy_rules=(), history=None):
                 blockers.add("no-retirement-or-replacement-decision")
             expected = dict(verified)
             expected.update({advisor.SRC+n:snapshot.entries[advisor.SRC+n][2]
-                             for n in src if advisor.SRC+n in snapshot.entries})
+                             for n in src|dst if n in parents})
             if r["reviewed_blobs"] != expected:
                 blockers.add("missing-or-stale-review-pins")
             ev = r["evidence"]
@@ -351,11 +395,19 @@ def assess(snapshot, rules, anchors, edges, legacy_rules=(), history=None):
         if conflicts:
             blockers.add("legacy-open-conflict")
         inbound = [{"source":a,"target":b,"anchor":c} for a,b,c in edges if b in src]
+        references = {n:outside["reference_files"].get(n,0) for n in sorted(src | (dst & set(parents)))}
+        if any(references.values()):
+            obligations.add("review-outside-markdown-references")
+        if outside["skipped_files"]:
+            blockers.add("incomplete-outside-markdown-inventory")
         affected_patterns = sorted({p for row in policy["rules"] if src.intersection(row["chapters"]) for p in row["paths"]})
         # The report deliberately emits no raw source/issue content.
         identity = {"key":r["key"],"revision":r["revision"],"sources":r["sources"],"targets":r["targets"],
                     "navigation":r["navigation"],"decision":r["decision"],"evidence":verified,
-                    "source_blobs":{n:snapshot.entries[advisor.SRC+n][2] for n in src if advisor.SRC+n in snapshot.entries},
+                    "source_blobs":{n:snapshot.entries[advisor.SRC+n][2] for n in sorted(src & set(parents))},
+                    "target_blobs":{n:snapshot.entries[advisor.SRC+n][2] for n in sorted(dst & set(parents))},
+                    "outside_reference_files":references,
+                    "outside_skipped_files":outside["skipped_files"],
                     "routes":sorted(r["routes"],key=lambda x:(x["source"],x["anchor"])),
                     "url_plan":r["url_plan"],"map_plan":{k:sorted(v) for k,v in r["map_plan"].items()},"generator_plan":r["generator_plan"]}
         fp = hashlib.sha256(json.dumps(identity,sort_keys=True,ensure_ascii=True,separators=(",",":")).encode()).hexdigest()
@@ -368,18 +420,25 @@ def assess(snapshot, rules, anchors, edges, legacy_rules=(), history=None):
                         "navigation":r["navigation"],"blockers":sorted(blockers),"obligations":sorted(obligations),
                         "conflicting_issues":conflicts,"resources":sorted(resources),
                         "anchors":{n:anchors[n] for n in sorted(src & set(anchors))},
-                        "inbound":inbound,"generators":affected_generators,"impact_patterns":affected_patterns,
+                        "inbound":inbound,"outside_markdown_reference_files":references,
+                        "target_blobs":identity["target_blobs"],"generators":affected_generators,"impact_patterns":affected_patterns,
                         "public_scope_add":sorted(dst-set(parents)),"public_scope_remove_review":sorted(removed),
                         "evidence":[{"path":p,"blob":b,"url":f"https://github.com/{advisor.REPO}/blob/{snapshot.sha}/{p}"} for p,b in sorted(verified.items())],
                         "routes":identity["routes"],"url_plan":r["url_plan"],"map_plan":identity["map_plan"],"generator_plan":r["generator_plan"]})
+    # Freeze eligibility before modifying any status. Invalid plans do not
+    # reserve resources, but existing open v1 issues always do (above).
+    viable = {a["key"] for a in results if a["status"]=="review-only"}
     for a in results:
         peers = sorted(b["key"] for b in results if b is not a and set(a["resources"]) & set(b["resources"]))
-        a["conflicting_plans"] = peers
-        if peers and a["status"]=="review-only":
+        a["overlapping_plans"] = peers
+        a["conflicting_plans"] = [key for key in peers if key in viable]
+        if a["key"] in viable and a["conflicting_plans"]:
             a["status"]="blocked-conflict"
     return {"schema":1,"mode":"review-only","source_sha":snapshot.sha,"chapters":len(parents),
             "rendered_anchors":sum(map(len,anchors.values())),"distinct_cross_page_links":len(edges),
-            "history":"offline-fixture" if history is not None else "not-checked","eligible_for_write":0,"candidates":results}
+            "history":"offline-fixture" if history is not None else "not-checked",
+            "outside_markdown":{k:v for k,v in outside.items() if k!="reference_files"},
+            "eligible_for_write":0,"candidates":results}
 
 
 def render(snapshot, mdbook):
