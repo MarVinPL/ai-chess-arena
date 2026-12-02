@@ -1264,9 +1264,42 @@ class WorkerUpdatePause:
             raise ValueError("Unknown committed STOP evidence provenance")
         self._verify_native_stop_observation(db, worker_id, observation_bytes(event, evidence), execution[5])
 
+    def read_interrupted_update_offer(self, worker_id, *, machine_token):
+        """Read exact eligible STOP identity, not a reservation or authorization."""
+        self.jobs._id(worker_id)
+        if not isinstance(machine_token, str) or not machine_token:
+            raise PermissionError("Current Worker credential required")
+        with closing(self.jobs._db()) as db, db:
+            db.execute("BEGIN")
+            self.jobs._authenticate_update_worker(db, worker_id, machine_token)
+            self.jobs._reject_update_hold(db, worker_id)
+            self.jobs._reject_pending_resume(db, worker_id)
+            pause = db.execute(
+                "SELECT job_id,request_id,stop_lease_sha256,ack_checkpoint_sha256 "
+                "FROM worker_update_pause_requests WHERE worker_id=? AND phase='acknowledged'",
+                (worker_id,),
+            ).fetchone()
+            if pause is None or any(value is None for value in pause):
+                raise ValueError("Exact supervised STOP ACK required")
+            job_id, request_id, lease_sha256, checkpoint_sha256 = pause
+            self._verify_committed_update_stop(db, worker_id, *pause)
+            checkpoint = self._bound_arena_checkpoint(db, worker_id, job_id)
+            active = db.execute(
+                "SELECT job_id,state,deadline FROM worker_job_safety WHERE worker_id=?",
+                (worker_id,),
+            ).fetchone()
+            if (checkpoint is None or self._stop_lease_digest(db, worker_id, job_id) != lease_sha256
+                    or hashlib.sha256(self._canonical_checkpoint(checkpoint).encode("utf-8")).hexdigest()
+                    != checkpoint_sha256 or not active or active[:2] != (job_id, "running")
+                    or active[2] is None or active[2] <= self.clock()):
+                raise ValueError("Exact Arena checkpoint or stopped lease differs")
+            self.jobs._authenticate_update_worker(db, worker_id, machine_token)
+            return {"job_id": job_id, "request_id": request_id,
+                    "lease_sha256": lease_sha256, "checkpoint_sha256": checkpoint_sha256}
+
     def finalize_supervised_update(self, worker_id, job_id, request_id, *,
                                    machine_token, origin, lease_sha256, checkpoint_sha256,
-                                   release_operation_id, hold_token):
+                                   release_operation_id, hold_token, require_existing=False):
         """Internal B1 contract, NOT an HTTP endpoint or installation authorization.
 
         The trusted coordinator caller supplies its canonical origin, never an
@@ -1278,6 +1311,8 @@ class WorkerUpdatePause:
         from urllib.parse import urlsplit
         from remote_worker_checkpoint_verifier import verify_chess_checkpoint
 
+        if type(require_existing) is not bool:
+            raise ValueError("Invalid interrupted update check mode")
         self.jobs._id(worker_id)
         self.jobs._id(job_id)
         for value, length in ((request_id, 32), (lease_sha256, 64),
@@ -1312,6 +1347,8 @@ class WorkerUpdatePause:
                 # Historical retry never reacquires a hold or refreshes its TTL.
                 created, expires = receipt[7:]
             else:
+                if require_existing:
+                    raise ValueError("Interrupted update receipt missing")
                 self._verify_committed_update_stop(
                     db, worker_id, job_id, request_id, lease_sha256, checkpoint_sha256,
                 )
@@ -1325,6 +1362,8 @@ class WorkerUpdatePause:
                     raise ValueError("Exact Arena checkpoint or stopped lease differs")
                 # Existing helper enforces current lease, ACK, hold, resource and
                 # journal fences and performs checkpoint/hold/unknown atomically.
+                self.jobs._authenticate_update_worker(db, worker_id, machine_token)
+                now = self.clock()
                 self._finalize_pause_in_transaction(
                     db, worker_id, job_id, request_id, hold_token=hold_token,
                     checkpoint=checkpoint, canonical=canonical, sha256=checkpoint_sha256, now=now,
@@ -1366,7 +1405,14 @@ class WorkerUpdatePause:
                 if (self._stop_lease_digest(db, worker_id, job_id) != lease_sha256
                         or self._bound_arena_checkpoint(db, worker_id, job_id) != saved["checkpoint"]):
                     raise ValueError("Interrupted update Arena binding changed")
+                from remote_worker_assignment import reject_resource_reservation
+                reject_resource_reservation(db, worker_id)
+                self.jobs._reject_model_maintenance_hold(db, worker_id)
+                if self.jobs._journal_init_fenced(db, worker_id):
+                    raise ValueError("Worker journal initialization fenced")
+                now = self.clock()
                 state = "reserved" if created <= now < expires else "expired"
+            self.jobs._authenticate_update_worker(db, worker_id, machine_token)
             return {"worker_id": worker_id, "job_id": job_id, "request_id": request_id,
                     "lease_sha256": lease_sha256, "checkpoint_sha256": checkpoint_sha256,
                     "release_operation_id": release_operation_id, "hold_sha256": hold_sha256,

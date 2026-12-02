@@ -1140,7 +1140,8 @@ async fn install_downloaded_worker_apk(
         // Never turn a failed/unknown coordinator response into an idle state.
         // The server's reserve transaction rechecks state atomically.
         let state = check_update_safety(server.clone(), worker_id.clone()).await?;
-        if state != "idle_confirmed" {
+        let interrupted = state != "idle_confirmed";
+        if interrupted && !android_update_coordinator::INTERRUPTED_UPDATE_ENABLED {
             return Err("Najpierw bezpiecznie przerwij zadanie Workera; brak potwierdzenia STOP".into());
         }
         let (pinned, expires_at) = refresh_pinned_candidate(&selection_id).await?;
@@ -1153,36 +1154,108 @@ async fn install_downloaded_worker_apk(
         let _credential_use = credential_use_permit()?;
         let machine_token = token_entry()?.get_password(&server, &worker_id)?;
         release_selection()?.require(&selection_id)?;
-        // reserve_update journals the random hold before any network request.
-        // The coordinator rejects running jobs and blocks further assignments.
-        android_update_coordinator::reserve_update(&server, &worker_id, &machine_token).await?;
-        // A superseded selection must never open a PackageInstaller session.
-        // This synchronous section orders commit against subsequent selections.
+        // A non-idle worker must obtain a distinct, exact B1 STOP receipt.
+        // Never reinterpret unknown as idle or call ordinary reserve_update
+        // after an interrupted reservation attempt fails.
+        let interrupted_hold = if interrupted {
+            Some(android_update_coordinator::reserve_interrupted_update(
+                &server, &worker_id, &pinned.release_operation_id,
+                &candidate.expected_sha256, previous, target,
+            ).await?)
+        } else {
+            // Existing idle path; reserve journals the hold before the request.
+            android_update_coordinator::reserve_update(&server, &worker_id, &machine_token).await?;
+            None
+        };
+        // Do not hold a synchronous selection lock across network awaits.
+        // Stage only while the exact selection, APK and active proof match.
+        let journal = {
+            let mut selection = release_selection()?;
+            selection.require(&selection_id)?;
+            if release_clock()? >= expires_at {
+                selection.invalidate(&selection_id);
+                return Err("Dowód wybranego wydania wygasł".into());
+            }
+            if let Some((pending, proof)) = &interrupted_hold {
+                proof.require_current(pending)?;
+                if android_update_recovery::load_pending()?.as_ref() != Some(pending) {
+                    return Err("Zapisana rezerwacja zmieniła się".into());
+                }
+            }
+            let (identity, installed_now, archive_code) =
+                android_update_package_manager::inspect_staged_worker_apk_details(&apk)?;
+            if identity != android_update_identity::IdentityCheck::Verified
+                || (installed_now, archive_code) != (previous, target)
+            {
+                return Err("Tożsamość zainstalowanego lub pobranego APK zmieniła się".into());
+            }
+            let session_id = android_update_package_installer::stage_verified_apk_session(
+                &apk, true, true, &candidate.expected_sha256,
+            )?;
+            let journal = android_update_install_journal::PendingInstall {
+                session_id,
+                previous_version_code: previous,
+                target_version_code: target,
+                apk_sha256: candidate.expected_sha256.clone(),
+                interrupted_hold_sha256: match &interrupted_hold {
+                    Some((pending, _)) => pending.interrupted_binding()?,
+                    None => None,
+                },
+            };
+            android_update_install_journal::save(&journal)?;
+            journal
+        };
+        // An existing exact B1 receipt, not a second reservation, is checked
+        // again after staging and durable journal write. Any uncertainty
+        // leaves both journals and the session fenced for reconciliation.
+        let checked = if let Some((pending, first)) = &interrupted_hold {
+            let checked = android_update_coordinator::recheck_interrupted_update(pending).await?;
+            if !first.same_receipt(&checked) {
+                return Err("Koordynator zwrócił inną rezerwację".into());
+            }
+            Some(checked)
+        } else {
+            None
+        };
         let mut selection = release_selection()?;
         selection.require(&selection_id)?;
         if release_clock()? >= expires_at {
             selection.invalidate(&selection_id);
             return Err("Dowód wybranego wydania wygasł".into());
         }
-        let (identity, installed_now, archive_code) =
-            android_update_package_manager::inspect_staged_worker_apk_details(&apk)?;
-        if identity != android_update_identity::IdentityCheck::Verified
-            || (installed_now, archive_code) != (previous, target)
-        {
-            return Err("Tożsamość zainstalowanego lub pobranego APK zmieniła się".into());
+        let pending = android_update_recovery::load_pending()?
+            .ok_or("Brak zapisanej rezerwacji instalacji")?;
+        android_update_install_journal::verify_hold_binding(&journal, &pending)?;
+        if android_update_install_journal::load()?.as_ref() != Some(&journal) {
+            return Err("Dziennik instalacji zmienił się".into());
         }
-        let session_id = android_update_package_installer::stage_verified_apk_session(
-            &apk, true, true, &candidate.expected_sha256,
-        )?;
-        let journal = android_update_install_journal::PendingInstall {
-            session_id,
-            previous_version_code: previous,
-            target_version_code: target,
-            apk_sha256: candidate.expected_sha256,
-        };
-        android_update_install_journal::save(&journal)?;
+        if let Some((expected, first)) = &interrupted_hold {
+            if &pending != expected {
+                return Err("Zapisana rezerwacja zmieniła się".into());
+            }
+            first.require_current(&pending)?;
+            checked.as_ref().ok_or("Brak ponownej weryfikacji rezerwacji")?
+                .require_current(&pending)?;
+            let (identity, installed_now, archive_code) =
+                android_update_package_manager::inspect_staged_worker_apk_details(&apk)?;
+            if identity != android_update_identity::IdentityCheck::Verified
+                || (installed_now, archive_code) != (previous, target)
+            {
+                return Err("Tożsamość APK zmieniła się przed zatwierdzeniem".into());
+            }
+            // Recheck the two deadlines after local I/O, immediately before
+            // the existing single OS commit. No automatic retry of a session.
+            first.require_current(&pending)?;
+            checked.as_ref().ok_or("Brak ponownej weryfikacji rezerwacji")?
+                .require_current(&pending)?;
+        }
+        if release_clock()? >= expires_at {
+            selection.invalidate(&selection_id);
+            return Err("Dowód wybranego wydania wygasł".into());
+        }
         // Success here means submitted to Android, NOT installed.
         // Consent is handled by the non-exported Kotlin receiver.
+        let session_id = journal.session_id;
         android_update_package_installer::commit_staged_session(session_id)?;
         selection.invalidate(&selection_id);
         Ok("submitted")
@@ -1512,6 +1585,7 @@ async fn reconcile_installed_worker_update() -> Result<&'static str, String> {
         };
         let pending = android_update_recovery::load_pending()?
             .ok_or("Nie ma rezerwacji koordynatora dla instalacji")?;
+        android_update_install_journal::verify_hold_binding(&journal, &pending)?;
         let installed = android_update_package_manager::inspect_installed_worker_identity()?;
         let outcome = if !android_update_identity::installed_update_matches_journal(
             &installed, journal.previous_version_code, journal.target_version_code,
@@ -1534,7 +1608,15 @@ async fn reconcile_installed_worker_update() -> Result<&'static str, String> {
         } else {
             InstallOutcome::Installed
         };
-        let machine_token = token_entry()?.get_password(&pending.server, &pending.worker_id)?;
+        let machine_token = if let Some(op) = &pending.interrupted {
+            let (token, generation) = token_entry()?.bound_password(&pending.server, &pending.worker_id)?;
+            if generation != op.credential_generation {
+                return Err("Poświadczenie zapisanej aktualizacji zmieniło się".into());
+            }
+            token
+        } else {
+            token_entry()?.get_password(&pending.server, &pending.worker_id)?
+        };
         let receipt = android_update_coordinator::release_update(
             &pending.server, &pending.worker_id, &machine_token,
         ).await?;

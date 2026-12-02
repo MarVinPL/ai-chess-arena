@@ -62,3 +62,7 @@ Używa istniejącego natywnego magazynu i jednego kolektora. Wyświetla rzeczywi
 ## Wspólny kreator aktualizacji (#463)
 
 Kreator rozróżnia wybór wydania, pobranie, weryfikację, przekazanie do systemowego instalatora oraz stan rezerwacji i checkpointu. Nie deklaruje wznowienia na podstawie samego odczytu. Przekazanie hold po przerwanym zadaniu i zaufane wznowienie pozostają późniejszym zakresem; fizyczny odbiór w #473.
+
+## Granica gotowości kreatora (#463, 4B2)
+
+Integracja źródłowa łączy dokładne potwierdzenie B1 z jednym instalatorem i istniejącymi dziennikami; bramka uruchomienia przerwanej aktualizacji pozostaje zamknięta. Przed aktywacją rozliczyć B3, pozostałe kontrakty bezpieczeństwa i uzgodniony odbiór #473. Wyniki compile-only nie stanowią publikacji APK ani dowodu fizycznej aktualizacji.

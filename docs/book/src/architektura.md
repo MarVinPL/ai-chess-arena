@@ -43,3 +43,7 @@ Adapter `worker_telemetry_http.py` jest wywoływany wyłącznie z granicy Worker
 ## Kreator aktualizacji (#463)
 
 Kreator korzysta z istniejącego selektora natywnego, downloadera i instalatora. Odczyt stanu wznowienia delegowany przez server.py do worker_backend.py pozostaje w jednej granicy Worker API; nie powstaje dodatkowy listener ani baza. Odczyt 4A używa WorkerUpdatePause i istniejącego magazynu rezerwacji.
+
+## Integracja B1 z natywnym instalatorem (#463, 4B2)
+
+WorkerUpdatePause pozostaje jedynym koordynatorem atomowej finalizacji przerwanego zadania. worker_backend.py jedynie waliduje rozłączne formaty w istniejących trasach, przekazuje zaufany origin i mapuje odpowiedź z oryginalnym czasem rezerwacji. Natywny klient korzysta z jednego PackageInstaller, dwóch istniejących szyfrowanych slotów dziennika i wspólnego CredentialVault. Nie powstaje dodatkowy scheduler, magazyn, trasa, IPC ani proces. Włączenie ścieżki przerwanej aktualizacji wymaga osobnego odbioru B3 i decyzji właściciela.

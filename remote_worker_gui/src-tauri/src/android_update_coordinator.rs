@@ -550,6 +550,7 @@ pub(crate) async fn reserve_update(
     let hold_token: String = secret.iter().map(|b| format!("{b:02x}")).collect();
     let pending = crate::android_update_recovery::PendingHold {
         server: base.to_owned(), worker_id: worker_id.to_owned(), hold_token,
+        interrupted: None,
     };
     // The journal MUST be recoverable before the coordinator sees the request.
     {
@@ -580,6 +581,324 @@ pub(crate) async fn reserve_update(
     }
     Ok(verified)
 }
+
+// Source integration only; B3 and explicit approval are required before
+// enabling this path. No new IPC command or background operation.
+#[cfg(target_os = "android")]
+pub(crate) const INTERRUPTED_UPDATE_ENABLED: bool = false;
+
+#[cfg(any(target_os = "android", test))]
+mod interrupted_update {
+    use super::*;
+    use crate::android_update_recovery::{InterruptedStopIdentity, PendingHold};
+    #[cfg(target_os = "android")]
+    use crate::android_update_recovery::InterruptedUpdate;
+    use std::time::{Duration, Instant};
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Offer {
+        authenticated: bool,
+        source: String,
+        nonce: String,
+        worker_id: String,
+        origin: String,
+        state: String,
+        stop: InterruptedStopIdentity,
+        install_allowed: bool,
+        resume_available: bool,
+    }
+
+    fn verify_offer(
+        body: Value, worker_id: &str, origin: &str, nonce: &str,
+    ) -> Result<InterruptedStopIdentity, String> {
+        let reply: Offer = serde_json::from_value(body)
+            .map_err(|_| "Nieprawidłowy dowód STOP")?;
+        if nonce.len() != 32 || !nonce.bytes().all(|c|
+                c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+            || !reply.authenticated || reply.source != "coordinator"
+            || reply.worker_id != worker_id || reply.origin != origin || reply.nonce != nonce
+            || reply.state != "stop_verified" || !reply.stop.valid()
+            || reply.install_allowed || reply.resume_available
+        {
+            return Err("Niepotwierdzony STOP dla aktualizacji".into());
+        }
+        Ok(reply.stop)
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Receipt {
+        worker_id: String,
+        job_id: String,
+        request_id: String,
+        lease_sha256: String,
+        checkpoint_sha256: String,
+        release_operation_id: String,
+        hold_sha256: String,
+        origin: String,
+        created_at_unix_ms: u64,
+        expires_at_unix_ms: u64,
+        state: String,
+        install_allowed: bool,
+        resume_available: bool,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Reply {
+        authenticated: bool,
+        source: String,
+        nonce: String,
+        receipt: Receipt,
+    }
+
+    /// Non-secret proof of one exact, still active B1 receipt, never install
+    /// authorization by itself. Retain the first monotonic deadline on recheck.
+    pub(crate) struct VerifiedInterruptedHold {
+        binding: String,
+        created_at: u64,
+        expires_at: u64,
+        deadline: Instant,
+    }
+
+    impl VerifiedInterruptedHold {
+        pub(crate) fn same_receipt(&self, other: &Self) -> bool {
+            self.binding == other.binding && self.created_at == other.created_at
+                && self.expires_at == other.expires_at
+        }
+
+        fn valid_at(&self, pending: &PendingHold, now: u64, mono: Instant) -> Result<(), String> {
+            if pending.interrupted_binding()?.as_deref() != Some(self.binding.as_str())
+                || self.created_at > now.saturating_add(5_000)
+                || self.expires_at.checked_sub(now).unwrap_or(0) < 5_000
+                || self.deadline.checked_duration_since(mono).unwrap_or_default()
+                    < Duration::from_secs(5)
+            {
+                return Err("Dowód rezerwacji aktualizacji wygasł lub zmienił się".into());
+            }
+            Ok(())
+        }
+
+        #[cfg(target_os = "android")]
+        pub(crate) fn require_current(&self, pending: &PendingHold) -> Result<(), String> {
+            self.valid_at(pending, system_unix_ms()?, Instant::now())
+        }
+    }
+
+    fn verify_receipt(
+        body: Value, pending: &PendingHold, nonce: &str, now: u64, started: Instant,
+    ) -> Result<VerifiedInterruptedHold, String> {
+        let op = pending.interrupted.as_ref().ok_or("Brak powiązania operacji")?;
+        let origin = crate::credential_vault::coordinator_url(&pending.server)?
+            .origin().ascii_serialization();
+        let reply: Reply = serde_json::from_value(body)
+            .map_err(|_| "Nieprawidłowe potwierdzenie przerwanej aktualizacji")?;
+        let r = reply.receipt;
+        let hold_sha = format!("{:x}", Sha256::digest(pending.hold_token.as_bytes()));
+        if nonce.len() != 32 || !nonce.bytes().all(|c|
+                c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+            || !reply.authenticated || reply.source != "coordinator" || reply.nonce != nonce
+            || r.worker_id != pending.worker_id || r.origin != origin
+            || r.job_id != op.stop.job_id || r.request_id != op.stop.request_id
+            || r.lease_sha256 != op.stop.lease_sha256 || r.checkpoint_sha256 != op.stop.checkpoint_sha256
+            || r.release_operation_id != op.release_operation_id || r.hold_sha256 != hold_sha
+            || r.state != "reserved" || r.install_allowed || r.resume_available
+            || !matches!(r.expires_at_unix_ms.checked_sub(r.created_at_unix_ms), Some(299_999..=300_001))
+            || r.created_at_unix_ms > now.saturating_add(5_000)
+        {
+            return Err("Rezerwacja dotyczy innej operacji lub nie jest aktywna".into());
+        }
+        let remaining = r.expires_at_unix_ms.checked_sub(now)
+            .filter(|n| (5_000..=305_000).contains(n))
+            .ok_or("Rezerwacja wygasła")?;
+        let proof = VerifiedInterruptedHold {
+            binding: pending.interrupted_binding()?.ok_or("Brak powiązania hold")?,
+            created_at: r.created_at_unix_ms, expires_at: r.expires_at_unix_ms,
+            // Use the request start, not a later response, conservatively.
+            deadline: started.checked_add(Duration::from_millis(remaining))
+                .ok_or("Nieprawidłowy termin rezerwacji")?,
+        };
+        proof.valid_at(pending, now, Instant::now())?;
+        Ok(proof)
+    }
+
+    /// Caller holds local operation, exclusive GGUF and credential-use permits
+    /// throughout. Only the exact saved operation may reach B1.
+    #[cfg(target_os = "android")]
+    async fn request_receipt(
+        pending: &PendingHold, mut check_only: bool,
+    ) -> Result<VerifiedInterruptedHold, String> {
+        if !INTERRUPTED_UPDATE_ENABLED {
+            return Err("Aktualizacja przerwanego zadania nie jest jeszcze włączona".into());
+        }
+        let op = pending.interrupted.as_ref().ok_or("Brak powiązania operacji")?;
+        let endpoint = coordinator_endpoint(&pending.server, "update-reserve")?;
+        let origin = endpoint.origin().ascii_serialization();
+        for _ in 0..2 {
+            if crate::android_update_recovery::load_pending()?.as_ref() != Some(pending) {
+                return Err("Zapisana rezerwacja zmieniła się".into());
+            }
+            let (token, generation) = crate::token_entry()?
+                .bound_password(&pending.server, &pending.worker_id)?;
+            if generation != op.credential_generation {
+                return Err("Zapisane poświadczenie zmieniło się".into());
+            }
+            let nonce = random_nonce()?;
+            let started = Instant::now();
+            let response = update_http_client()?.post(endpoint.clone()).json(&serde_json::json!({
+                "mode": if check_only { "interrupted-check" } else { "interrupted-reserve" },
+                "worker_id": pending.worker_id, "token": token, "nonce": nonce, "origin": origin,
+                "job_id": op.stop.job_id, "request_id": op.stop.request_id,
+                "lease_sha256": op.stop.lease_sha256, "checkpoint_sha256": op.stop.checkpoint_sha256,
+                "release_operation_id": op.release_operation_id, "hold_token": pending.hold_token,
+            })).send().await;
+            let response = match response {
+                Ok(response) => response,
+                Err(_) if !check_only => {
+                    // Unknown response: read the exact receipt, never create
+                    // another reservation or extend the original deadline.
+                    check_only = true;
+                    continue;
+                }
+                Err(_) => return Err("Brak odpowiedzi dla zapisanej rezerwacji".into()),
+            };
+            if response.status() != reqwest::StatusCode::OK {
+                return Err("Koordynator odmówił potwierdzenia przerwanej aktualizacji".into());
+            }
+            let body = crate::bounded_json_response(response, 4096).await?;
+            return verify_receipt(body, pending, &nonce, system_unix_ms()?, started);
+        }
+        Err("Nierozliczona rezerwacja przerwanej aktualizacji".into())
+    }
+
+    #[cfg(target_os = "android")]
+    pub(crate) async fn reserve(
+        base: &str, worker_id: &str, release_operation_id: &str, apk_sha256: &str,
+        previous: u64, target: u64,
+    ) -> Result<(PendingHold, VerifiedInterruptedHold), String> {
+        if !INTERRUPTED_UPDATE_ENABLED || !valid_worker_id(worker_id) {
+            return Err("Aktualizacja przerwanego zadania nie jest jeszcze dostępna".into());
+        }
+        let server = crate::credential_vault::coordinator_url(base)?.to_string();
+        let endpoint = coordinator_endpoint(&server, "update-resume-status")?;
+        let origin = endpoint.origin().ascii_serialization();
+        let (token, generation) = crate::token_entry()?.bound_password(&server, worker_id)?;
+        let nonce = random_nonce()?;
+        let response = update_http_client()?.post(endpoint).json(&serde_json::json!({
+            "mode": "interrupted-offer", "worker_id": worker_id, "token": token,
+            "nonce": nonce, "origin": origin,
+        })).send().await.map_err(|_| "Brak odpowiedzi dla STOP")?;
+        if response.status() != reqwest::StatusCode::OK {
+            return Err("Koordynator nie potwierdził STOP".into());
+        }
+        let stop = verify_offer(crate::bounded_json_response(response, 4096).await?,
+                                worker_id, &origin, &nonce)?;
+        let mut secret = [0u8; 32];
+        getrandom::getrandom(&mut secret).map_err(|_| "Brak losowego tokenu rezerwacji")?;
+        let pending = PendingHold {
+            server, worker_id: worker_id.to_owned(),
+            hold_token: secret.iter().map(|b| format!("{b:02x}")).collect(),
+            interrupted: Some(InterruptedUpdate {
+                schema_version: 1, stop, credential_generation: generation.clone(),
+                release_operation_id: release_operation_id.to_owned(), apk_sha256: apk_sha256.to_owned(),
+                previous_version_code: previous, target_version_code: target,
+            }),
+        };
+        {
+            let _guard = crate::credential_change_gate()?;
+            if crate::token_entry()?.bound_password(&pending.server, worker_id)? != (token, generation)
+                || crate::android_update_install_journal::load()?.is_some()
+            {
+                return Err("Poświadczenie lub stan instalacji zmienił się".into());
+            }
+            // Existing encrypted slot; do not overwrite or create a second hold.
+            crate::android_update_recovery::save_pending(&pending)?;
+        }
+        let receipt = request_receipt(&pending, false).await?;
+        Ok((pending, receipt))
+    }
+
+    #[cfg(target_os = "android")]
+    pub(crate) async fn recheck(pending: &PendingHold) -> Result<VerifiedInterruptedHold, String> {
+        request_receipt(pending, true).await
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::android_update_recovery::InterruptedUpdate;
+        use serde_json::json;
+
+        fn pending() -> PendingHold {
+            PendingHold {
+                server: "https://arena.example/".into(), worker_id: "worker_12345678".into(),
+                hold_token: "a".repeat(64), interrupted: Some(InterruptedUpdate {
+                    schema_version: 1, stop: InterruptedStopIdentity {
+                        job_id: "job_12345678".into(), request_id: "1".repeat(32),
+                        lease_sha256: "2".repeat(64), checkpoint_sha256: "3".repeat(64),
+                    },
+                    credential_generation: "4".repeat(32), release_operation_id: "5".repeat(64),
+                    apk_sha256: "6".repeat(64), previous_version_code: 1000, target_version_code: 1001,
+                }),
+            }
+        }
+
+        fn reply(p: &PendingHold) -> Value {
+            let op = p.interrupted.as_ref().unwrap();
+            json!({"authenticated":true,"source":"coordinator","nonce":"00112233445566778899aabbccddeeff",
+                "receipt":{"worker_id":p.worker_id,"origin":"https://arena.example",
+                    "job_id":op.stop.job_id,"request_id":op.stop.request_id,
+                    "lease_sha256":op.stop.lease_sha256,"checkpoint_sha256":op.stop.checkpoint_sha256,
+                    "release_operation_id":op.release_operation_id,
+                    "hold_sha256":format!("{:x}",Sha256::digest(p.hold_token.as_bytes())),
+                    "created_at_unix_ms":100_000,"expires_at_unix_ms":400_000,
+                    "state":"reserved","install_allowed":false,"resume_available":false}})
+        }
+
+        #[test]
+        fn interrupted_receipt_rejects_all_identity_and_state_changes() {
+            let p = pending();
+            let body = reply(&p);
+            let parse = |v| verify_receipt(v, &p, "00112233445566778899aabbccddeeff", 101_000, Instant::now());
+            let proof = parse(body.clone()).unwrap();
+            assert!(proof.same_receipt(&parse(body.clone()).unwrap()));
+            for (field, value) in [
+                ("worker_id",json!("worker_other")),("origin",json!("https://other.example")),
+                ("job_id",json!("job_other")),("request_id",json!("0".repeat(32))),
+                ("lease_sha256",json!("0".repeat(64))),("checkpoint_sha256",json!("0".repeat(64))),
+                ("release_operation_id",json!("0".repeat(64))),("hold_sha256",json!("0".repeat(64))),
+                ("state",json!("released")),("install_allowed",json!(true)),
+                ("resume_available",json!(true)),("expires_at_unix_ms",json!(500_000)),
+                ("extra",json!(true)),
+            ] {
+                let mut bad = body.clone(); bad["receipt"][field] = value;
+                assert!(parse(bad).is_err(), "{field}");
+            }
+            let mut bad = body.clone(); bad["nonce"] = json!("wrong");
+            assert!(parse(bad).is_err());
+            assert!(proof.valid_at(&p, 400_000, Instant::now()).is_err());
+            assert!(proof.valid_at(&p, 101_000, Instant::now()+Duration::from_secs(301)).is_err());
+            let mut changed = p.clone(); changed.interrupted.as_mut().unwrap().apk_sha256 = "7".repeat(64);
+            assert!(proof.valid_at(&changed, 101_000, Instant::now()).is_err());
+        }
+
+        #[test]
+        fn interrupted_offer_is_not_install_authorization() {
+            let p = pending();
+            let mut body = json!({"authenticated":true,"source":"coordinator","nonce":"00112233445566778899aabbccddeeff",
+                "worker_id":p.worker_id,"origin":"https://arena.example","state":"stop_verified",
+                "stop":p.interrupted.unwrap().stop,"install_allowed":false,"resume_available":false});
+            assert!(verify_offer(body.clone(), "worker_12345678", "https://arena.example", "00112233445566778899aabbccddeeff").is_ok());
+            body["install_allowed"] = json!(true);
+            assert!(verify_offer(body, "worker_12345678", "https://arena.example", "00112233445566778899aabbccddeeff").is_err());
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+pub(crate) use interrupted_update::{reserve as reserve_interrupted_update,
+    recheck as recheck_interrupted_update};
 
 /// Read-only recovery of an uncertain coordinator hold after app restart.
 /// Uses the secret in the native keyring; never exposes the capability to JS.

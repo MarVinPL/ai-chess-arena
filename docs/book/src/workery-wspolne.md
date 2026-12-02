@@ -45,3 +45,7 @@ Edytor Android działa offline i pokazuje zapisany stan oraz niezweryfikowany ap
 ## Wybór wydania i potwierdzenia (#463)
 
 Przypięty wybór Androida ma opcjonalne candidate_details z version_code i size_bytes. Desktop nie dostaje tych danych ani możliwości instalacji APK przez natywne IPC Android. Ręczne odczytanie opisu i osobne potwierdzenia operacji nie zmieniają startup-only 24h na kanał ani polityki dystrybucji.
+
+## Tożsamość jednej instalacji (#463, 4B2)
+
+Dowód STOP i potwierdzenie B1 nie są zgodą instalacji ani wznowienia. Wyłączony wariant interrupted zachowuje jeden natywny wybór wydania i ścieżkę instalacji obu kanałów, nie ujawnia sekretów WebView i nie rozszerza gotowości desktop. Istniejące dzienniki idle pozostają zgodne bajtowo.

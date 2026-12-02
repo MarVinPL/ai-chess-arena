@@ -51,3 +51,7 @@ PR i main wykonują pełne kontrolne buildy Android ARM64, z podpisem debug, kon
 ## Kreator Latest i Pre-release (#463, etapy 1–4A)
 
 Oba kanały korzystają z jednego przypiętego kandydata. Panel pokazuje tag, versionCode i rozmiar, na żądanie ograniczony opis wydania oraz osobne potwierdzenia pobrania i instalacji. Zmiana wyboru unieważnia stare odpowiedzi i potwierdzenia. Submitted oznacza przekazanie do Androida, nie zainstalowanie; systemowa zgoda i późniejsza rekoncyliacja pozostają wymagane. Instalacja nadal wymaga idle_confirmed; ścieżka przerwanego zadania nie została włączona.
+
+## Jedna ścieżka PackageInstaller po zweryfikowanym STOP (#463, 4B2)
+
+Po osobnym potwierdzeniu instalacji i natywnej weryfikacji przypiętego APK istniejąca komenda może w przyszłości użyć dokładnego nadzorowanego ACK B1 zamiast idle_confirmed. Wymaga braku lokalnej generacji, nierozliczonego STOP/handoff, wcześniejszej sesji i aktywnych GGUF. Nie inicjuje STOP i nie oblicza idle z unknown. Przygotowanie sesji, trwały zapis PendingInstall, ponowna autoryzacja dokładnej rezerwacji i ostateczne sprawdzenie terminu poprzedzają jedno istniejące commit_staged_session. Systemowa zgoda Androida pozostaje niezależna. Kod nowej ścieżki jest domyślnie wyłączony; dotychczasowa instalacja bezczynna zachowana.

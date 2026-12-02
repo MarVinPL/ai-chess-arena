@@ -14,10 +14,76 @@ const HOLD_SERVICE: &str = "pl.marvin.aichessarena.worker";
 const HOLD_ACCOUNT: &str = "coordinator-update-hold-v1";
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct InterruptedStopIdentity {
+    pub(crate) job_id: String,
+    pub(crate) request_id: String,
+    pub(crate) lease_sha256: String,
+    pub(crate) checkpoint_sha256: String,
+}
+
+fn hex(value: &str, len: usize) -> bool {
+    value.len() == len && value.bytes().all(|b|
+        b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+impl InterruptedStopIdentity {
+    pub(crate) fn valid(&self) -> bool {
+        (8..=96).contains(&self.job_id.len())
+            && self.job_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+            && hex(&self.request_id, 32) && hex(&self.lease_sha256, 64)
+            && hex(&self.checkpoint_sha256, 64)
+    }
+}
+
+/// Optional extension of the existing encrypted PendingHold. No second vault
+/// or journal, and idle records retain their exact historical serialization.
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct InterruptedUpdate {
+    pub(crate) schema_version: u8,
+    pub(crate) stop: InterruptedStopIdentity,
+    pub(crate) credential_generation: String,
+    pub(crate) release_operation_id: String,
+    pub(crate) apk_sha256: String,
+    pub(crate) previous_version_code: u64,
+    pub(crate) target_version_code: u64,
+}
+
+impl InterruptedUpdate {
+    fn valid(&self) -> bool {
+        self.schema_version == 1 && self.stop.valid()
+            && hex(&self.credential_generation, 32)
+            && hex(&self.release_operation_id, 64) && hex(&self.apk_sha256, 64)
+            && self.previous_version_code > 0
+            && self.target_version_code > self.previous_version_code
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct PendingHold {
     pub(crate) server: String,
     pub(crate) worker_id: String,
     pub(crate) hold_token: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) interrupted: Option<InterruptedUpdate>,
+}
+
+impl PendingHold {
+    /// Bind the whole native journal to the installer session. This digest is
+    /// local recovery identity, not server attestation or APK verification.
+    #[allow(dead_code)]
+    pub(crate) fn interrupted_binding(&self) -> Result<Option<String>, String> {
+        use sha2::{Digest, Sha256};
+        if !valid_record(self) { return Err("Nieprawidłowa rezerwacja aktualizacji".into()); }
+        if self.interrupted.is_none() { return Ok(None); }
+        let raw = serde_json::to_vec(self).map_err(|_| "Nie można powiązać rezerwacji")?;
+        let mut hash = Sha256::new();
+        hash.update(b"arena-interrupted-install-v1\0");
+        hash.update(raw);
+        Ok(Some(format!("{:x}", hash.finalize())))
+    }
 }
 
 fn valid_record(record: &PendingHold) -> bool {
@@ -37,11 +103,10 @@ fn valid_record(record: &PendingHold) -> bool {
             .worker_id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-        && record.hold_token.len() == 64
-        && record
-            .hold_token
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        && hex(&record.hold_token, 64)
+        && record.interrupted.as_ref().map_or(true, |op| {
+            op.valid() && url.as_str() == record.server
+        })
 }
 
 #[cfg(not(target_os = "android"))]
@@ -101,11 +166,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn legacy_hold_roundtrip_and_interrupted_binding_are_exact() {
+        let raw = format!(r#"{{"server":"https://arena.example/","worker_id":"worker_12345678","hold_token":"{}"}}"#, "f".repeat(64));
+        let mut record: PendingHold = serde_json::from_str(&raw).unwrap();
+        assert_eq!(serde_json::to_string(&record).unwrap(), raw);
+        assert!(record.interrupted_binding().unwrap().is_none());
+        record.interrupted = Some(InterruptedUpdate {
+            schema_version: 1,
+            stop: InterruptedStopIdentity {
+                job_id: "job_12345678".into(), request_id: "1".repeat(32),
+                lease_sha256: "2".repeat(64), checkpoint_sha256: "3".repeat(64),
+            },
+            credential_generation: "4".repeat(32),
+            release_operation_id: "5".repeat(64), apk_sha256: "6".repeat(64),
+            previous_version_code: 1000, target_version_code: 1001,
+        });
+        let digest = record.interrupted_binding().unwrap().unwrap();
+        let reread: PendingHold = serde_json::from_str(&serde_json::to_string(&record).unwrap()).unwrap();
+        assert_eq!(reread.interrupted_binding().unwrap(), Some(digest.clone()));
+        record.interrupted.as_mut().unwrap().release_operation_id = "7".repeat(64);
+        assert_ne!(record.interrupted_binding().unwrap(), Some(digest));
+        record.interrupted.as_mut().unwrap().stop.request_id = "x".repeat(32);
+        assert!(record.interrupted_binding().is_err());
+    }
+
+    #[test]
     fn malformed_or_untrusted_hold_is_never_storable() {
         let record = PendingHold {
             server: "https://arena.example/".into(),
             worker_id: "worker_12345678".into(),
             hold_token: "f".repeat(64),
+            interrupted: None,
         };
         assert!(valid_record(&record));
         let mut invalid = record.clone();
