@@ -53,3 +53,7 @@ Dowód STOP i potwierdzenie B1 nie są zgodą instalacji ani wznowienia. Wyłąc
 ## Spójne dowody rekoncyliacji (#463, B3.1A)
 
 Istniejąca ścieżka release wymaga niezmienionego PendingHold/PendingInstall, zgodności powiązania i generacji oraz ponownego spójnego odczytu dowodów bezpośrednio przed żądaniem. Trwały intent czyszczenia i idempotentne potwierdzenie serwera pozostają bez zmian. Nie dodano drugiego magazynu, nowej komendy instalacyjnej ani wznowienia; utrata odpowiedzi nie uprawnia do ponownej instalacji.
+
+## Trwały zamiar sesji i recovery pre-commit (#463, B3.1B)
+
+Nowy zapis PendingInstall wiąże cały dokładny hold wraz z zamiarem sesji również dla idle. Historyczny format bez nowych pól pozostaje identyczny. Zapis cancel_before_commit powstaje wyłącznie z trwałego nowego zamiaru i potwierdzonego braku zwykłego PendingInstall; nie autoryzuje zapisu APK ani commit. Po anulowaniu lub braku sesji i zgodnym niezmienionym stanie bazowym, istniejący update-release oraz durable release intent rozliczają tę samą rezerwację. Nie dodano magazynu, trasy HTTP ani zmiany CredentialVault.

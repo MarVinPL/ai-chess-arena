@@ -70,3 +70,7 @@ Integracja źródłowa łączy dokładne potwierdzenie B1 z jednym instalatorem 
 ## Spójne dowody rekoncyliacji (#463, B3.1A)
 
 B3.1A wzmacnia natywną rekoncyliację po instalacji: rozbieżne lub niepełne dowody Androida nie pozwalają zwolnić rezerwacji. Osierocona sesja lub sam zapis hold pozostają do jawnego uzgodnienia, bez automatycznego restartu instalatora. Ścieżka przerwanego zadania nadal jest wyłączona; brak fizycznego odbioru i kontraktu resume.
+
+## Trwały zamiar sesji i recovery pre-commit (#463, B3.1B)
+
+B3.1B dodaje trwały zamiar utworzenia sesji w istniejącym PendingHold oraz powiązanie sesji w PendingInstall przed zapisem APK. Odzyskiwanie niezatwierdzonej osieroconej sesji dotyczy wyłącznie dokładnie rozpoznanego nowego protokołu, nigdy wznowienia instalacji. Zapis legacy albo niejednoznaczny pozostaje zablokowany. Obie bramki przerwanej aktualizacji nadal wyłączone; odbiór Androida #473.

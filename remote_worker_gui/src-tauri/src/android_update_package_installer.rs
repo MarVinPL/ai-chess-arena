@@ -32,6 +32,13 @@ pub(crate) fn observe_own_session() -> Result<SessionObservation, String> {
 }
 
 pub(crate) fn observe_own_session_details() -> Result<(SessionObservation, Option<i32>), String> {
+    observe_own_session_details_for_referrer(None)
+}
+
+/// The referrer identifies a non-secret local operation, not authority to
+/// install. A missing or rewritten value is ambiguous.
+pub(crate) fn observe_own_session_details_for_referrer(expected: Option<&str>)
+    -> Result<(SessionObservation, Option<i32>), String> {
     let ctx = ndk_context::android_context();
     let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }.map_err(jni_error)?;
     let mut env = vm.attach_current_thread().map_err(jni_error)?;
@@ -81,6 +88,19 @@ pub(crate) fn observe_own_session_details() -> Result<(SessionObservation, Optio
             || owner.as_deref() != Some(WORKER_PACKAGE_ID) {
             return Ok((SessionObservation::Ambiguous, None));
         }
+        if let Some(expected) = expected {
+            let uri = env.call_method(&info, "getReferrerUri", "()Landroid/net/Uri;", &[])
+                .map_err(jni_error)?.l().map_err(jni_error)?;
+            if uri.is_null() { return Ok((SessionObservation::Ambiguous, None)); }
+            let value = env.call_method(&uri, "toString", "()Ljava/lang/String;", &[])
+                .map_err(jni_error)?.l().map_err(jni_error)?;
+            if java_string(&mut env, value)?.as_deref() != Some(expected)
+                || env.call_method(&info, "isMultiPackage", "()Z", &[]).map_err(jni_error)?.z().map_err(jni_error)?
+                || env.call_method(&info, "hasParentSessionId", "()Z", &[]).map_err(jni_error)?.z().map_err(jni_error)?
+                || env.call_method(&info, "isStaged", "()Z", &[]).map_err(jni_error)?.z().map_err(jni_error)?
+                || env.call_method(&info, "getMode", "()I", &[]).map_err(jni_error)?.i().map_err(jni_error)? != 1
+            { return Ok((SessionObservation::Ambiguous, None)); }
+        }
         let session_id = env.call_method(&info, "getSessionId", "()I", &[])
             .map_err(jni_error)?.i().map_err(jni_error)?;
         if session_id < 0 { return Err("Nieprawidłowy identyfikator sesji".into()); }
@@ -110,7 +130,9 @@ pub(crate) fn stage_verified_apk_session(
     verified_identity: bool,
     coordinator_reserved: bool,
     expected_sha256: &str,
-) -> Result<i32, String> {
+    hold: &crate::android_update_recovery::PendingHold,
+    on_created: impl FnOnce(i32) -> Result<crate::android_update_install_journal::PendingInstall, String>,
+) -> Result<crate::android_update_install_journal::PendingInstall, String> {
     use std::io::Read;
     use jni::objects::JValue;
     use sha2::{Digest, Sha256};
@@ -145,19 +167,45 @@ pub(crate) fn stage_verified_apk_session(
     if observe_own_session()? != SessionObservation::NoVisibleSession {
         return Err("Wcześniejsza sesja Android wymaga uzgodnienia".into());
     }
+    let intent = hold.session_intent.as_ref().ok_or("Brak trwałego zamiaru sesji")?;
+    if crate::android_update_recovery::load_pending()?.as_ref() != Some(hold)
+        || crate::android_update_install_journal::load()?.is_some()
+        || intent.apk_sha256 != expected_sha256
+        || crate::android_update_install_evidence::collect(None)?.creation_baseline(intent.previous_version_code)?
+            != (intent.install_times, intent.callback)
+    { return Err("Zamiar sesji lub stan Androida zmienił się".into()); }
+    let referrer = intent.referrer()?;
     let params = env.new_object("android/content/pm/PackageInstaller$SessionParams", "(I)V",
         &[JValue::Int(1)]).map_err(jni_error)?;
     let package_name = env.new_string(WORKER_PACKAGE_ID).map_err(jni_error)?;
     env.call_method(&params, "setAppPackageName",
         "(Ljava/lang/String;)V", &[JValue::Object(package_name.as_ref())])
         .map_err(jni_error)?;
+    // Internal URN identifying the wizard operation; no token, endpoint or
+    // URL to retrieve. Require explicit Android consent as before.
+    let referrer_text = env.new_string(&referrer).map_err(jni_error)?;
+    let referrer_uri = env.call_static_method("android/net/Uri", "parse", "(Ljava/lang/String;)Landroid/net/Uri;",
+        &[JValue::Object(referrer_text.as_ref())]).map_err(jni_error)?.l().map_err(jni_error)?;
+    env.call_method(&params, "setReferrerUri", "(Landroid/net/Uri;)V", &[JValue::Object(&referrer_uri)])
+        .map_err(jni_error)?;
+    env.call_method(&params, "setRequireUserAction", "(I)V", &[JValue::Int(1)]).map_err(jni_error)?;
     let id = env.call_method(&installer, "createSession",
         "(Landroid/content/pm/PackageInstaller$SessionParams;)I",
         &[JValue::Object(&params)]).map_err(jni_error)?.i().map_err(jni_error)?;
     if id < 0 { return Err("Android zwrócił nieprawidłową sesję".into()); }
 
-    // On error abandon only our newly-created, uncommitted session. The
-    // coordinator hold remains untouched for explicit reconciliation.
+    if observe_own_session_details_for_referrer(Some(&referrer))? != (SessionObservation::Uncommitted, Some(id))
+        || intent.callback.is_some_and(|(old, _)| old == id)
+    { return Err("Niepotwierdzona tożsamość nowej sesji Android".into()); }
+    // Checked write-once journal and readback BEFORE openWrite. On failure
+    // preserve the session; do not write, commit or abandon blindly.
+    let journal = on_created(id)?;
+    crate::android_update_install_journal::verify_hold_binding(&journal, hold)?;
+    if journal.cancellation_only() || journal.session_id != id
+        || crate::android_update_install_journal::load()?.as_ref() != Some(&journal)
+        || observe_own_session_details_for_referrer(Some(&referrer))? != (SessionObservation::Uncommitted, Some(id))
+    { return Err("Niepotwierdzony zapis dokładnej sesji".into()); }
+    // A copy/fsync error leaves the exact session and journals fenced.
     let result = (|| -> Result<(), String> {
         let session = env.call_method(&installer, "openSession",
             "(I)Landroid/content/pm/PackageInstaller$Session;",
@@ -209,17 +257,49 @@ pub(crate) fn stage_verified_apk_session(
         let _ = env.call_method(&session, "close", "()V", &[]);
         result
     })();
-    if result.is_err() {
-        if let Ok(session) = env.call_method(&installer, "openSession",
-            "(I)Landroid/content/pm/PackageInstaller$Session;",
-            &[JValue::Int(id)]).and_then(|v| v.l()) {
-            let _ = env.call_method(&session, "abandon", "()V", &[]);
-            let _ = env.call_method(&session, "close", "()V", &[]);
-        }
-    }
-    result.map(|()| id)
+    result.map(|()| journal)
 }
 
+
+/// Cancel only a known, uncommitted session from the pre-journal crash gap.
+/// The exact cancellation-only record MUST be durable before this call.
+pub(crate) fn abandon_precommit_session(hold: &crate::android_update_recovery::PendingHold,
+    journal: &crate::android_update_install_journal::PendingInstall) -> Result<(), String> {
+    use jni::objects::JValue;
+    use crate::android_update_install_evidence::{collect_for_intent, PrecommitAction};
+    crate::android_update_install_journal::verify_hold_binding(journal, hold)?;
+    let intent = hold.session_intent.as_ref().ok_or("Brak trwałego zamiaru sesji")?;
+    let id = journal.session_id;
+    if !journal.cancellation_only() || id < 0
+        || crate::android_update_recovery::load_pending()?.as_ref() != Some(hold)
+        || crate::android_update_install_journal::load()?.as_ref() != Some(journal)
+        || collect_for_intent(intent)?.precommit_action(intent, Some(id)) != PrecommitAction::Abandon(id)
+    { return Err("Brak dowodu do anulowania sesji".into()); }
+    let ctx = ndk_context::android_context();
+    let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }.map_err(jni_error)?;
+    let mut env = vm.attach_current_thread().map_err(jni_error)?;
+    let context = unsafe { JObject::from_raw(ctx.context().cast()) };
+    let pm = env.call_method(&context, "getPackageManager", "()Landroid/content/pm/PackageManager;", &[])
+        .map_err(jni_error)?.l().map_err(jni_error)?;
+    let installer = env.call_method(&pm, "getPackageInstaller", "()Landroid/content/pm/PackageInstaller;", &[])
+        .map_err(jni_error)?.l().map_err(jni_error)?;
+    let session = env.call_method(&installer, "openSession", "(I)Landroid/content/pm/PackageInstaller$Session;",
+        &[JValue::Int(id)]).map_err(jni_error)?.l().map_err(jni_error)?;
+    if session.is_null() { return Err("Nie można otworzyć dokładnej sesji do anulowania".into()); }
+    let result = (|| -> Result<(), String> {
+        if collect_for_intent(intent)?.precommit_action(intent, Some(id)) != PrecommitAction::Abandon(id)
+        { return Err("Sesja zmieniła się przed anulowaniem".into()); }
+        env.call_method(&session, "abandon", "()V", &[]).map_err(jni_error)?;
+        Ok(())
+    })();
+    let _ = env.call_method(&session, "close", "()V", &[]);
+    // No OS exception may be mistaken for successful cancellation.
+    if env.exception_check().map_err(jni_error)? {
+        env.exception_clear().map_err(jni_error)?;
+        return Err("Nie potwierdzono anulowania sesji Android".into());
+    }
+    result
+}
 
 /// Commit only the named, still-uncommitted session of the currently installed
 /// Worker. A private, non-exported Android receiver launches the OS consent
@@ -231,6 +311,14 @@ pub(crate) fn commit_staged_session(session_id: i32) -> Result<(), String> {
     if session_id < 0 {
         return Err("Nieprawidłowy identyfikator instalacji".into());
     }
+    let hold = crate::android_update_recovery::load_pending()?.ok_or("Brak rezerwacji")?;
+    let journal = crate::android_update_install_journal::load()?.ok_or("Brak dziennika instalacji")?;
+    crate::android_update_install_journal::verify_hold_binding(&journal, &hold)?;
+    let intent = hold.session_intent.as_ref().ok_or("Brak trwałego zamiaru sesji")?;
+    if journal.cancellation_only() || journal.session_id != session_id
+        || observe_own_session_details_for_referrer(Some(&intent.referrer()?))?
+            != (SessionObservation::Uncommitted, Some(session_id))
+    { return Err("Sesja nie może zostać zatwierdzona".into()); }
     let ctx = ndk_context::android_context();
     let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }.map_err(jni_error)?;
     let mut env = vm.attach_current_thread().map_err(jni_error)?;

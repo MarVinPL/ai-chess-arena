@@ -16,10 +16,38 @@ pub(crate) struct PendingInstall {
     pub(crate) apk_sha256: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) interrupted_hold_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) session_intent_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) recovery: Option<RecoveryKind>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum RecoveryKind { CancelBeforeCommit }
+
+impl PendingInstall {
+    pub(crate) fn cancellation_only(&self) -> bool {
+        self.recovery == Some(RecoveryKind::CancelBeforeCommit)
+    }
+
+    /// Both normal and cancellation-only records bind the exact pre-create
+    /// hold. A cancellation record can never authorize staging or commit.
+    pub(crate) fn for_intent(hold: &crate::android_update_recovery::PendingHold,
+        session_id: i32, recovery: Option<RecoveryKind>) -> Result<Self, String> {
+        let intent = hold.session_intent.as_ref().ok_or("Brak trwałego zamiaru sesji")?;
+        let record = Self { session_id, previous_version_code: intent.previous_version_code,
+            target_version_code: intent.target_version_code, apk_sha256: intent.apk_sha256.clone(),
+            interrupted_hold_sha256: hold.interrupted_binding()?,
+            session_intent_sha256: hold.session_intent_binding()?, recovery };
+        verify_hold_binding(&record, hold)?;
+        Ok(record)
+    }
 }
 
 fn valid(p: &PendingInstall) -> bool {
-    p.session_id >= 0
+    (if p.cancellation_only() { p.session_id >= -1 && p.session_intent_sha256.is_some() }
+     else { p.session_id >= 0 })
         && p.previous_version_code > 0
         && p.target_version_code > p.previous_version_code
         && p.apk_sha256.len() == 64
@@ -27,6 +55,9 @@ fn valid(p: &PendingInstall) -> bool {
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
         && p.interrupted_hold_sha256.as_ref().map_or(true, |digest|
+            digest.len() == 64 && digest.bytes().all(|b|
+                b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+        && p.session_intent_sha256.as_ref().map_or(true, |digest|
             digest.len() == 64 && digest.bytes().all(|b|
                 b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
 }
@@ -37,8 +68,16 @@ fn valid(p: &PendingInstall) -> bool {
 pub(crate) fn verify_hold_binding(
     install: &PendingInstall, hold: &crate::android_update_recovery::PendingHold,
 ) -> Result<(), String> {
-    if !valid(install) || install.interrupted_hold_sha256 != hold.interrupted_binding()? {
+    if !valid(install) || install.interrupted_hold_sha256 != hold.interrupted_binding()?
+        || install.session_intent_sha256 != hold.session_intent_binding()? {
         return Err("Dziennik instalacji dotyczy innej rezerwacji".into());
+    }
+    if let Some(intent) = &hold.session_intent {
+        if install.apk_sha256 != intent.apk_sha256
+            || install.previous_version_code != intent.previous_version_code
+            || install.target_version_code != intent.target_version_code
+            || intent.callback.is_some_and(|(id, _)| id == install.session_id)
+        { return Err("Dziennik instalacji nie odpowiada zamiarowi sesji".into()); }
     }
     if let Some(op) = &hold.interrupted {
         if install.apk_sha256 != op.apk_sha256
@@ -119,11 +158,12 @@ mod tests {
                 credential_generation: "1".repeat(32),
                 release_operation_id: "2".repeat(64), apk_sha256: "3".repeat(64),
                 previous_version_code: 1000, target_version_code: 1001,
-            }),
+            }), session_intent: None,
         };
         let mut install = PendingInstall {
             session_id: 7, previous_version_code: 1000, target_version_code: 1001,
             apk_sha256: "3".repeat(64), interrupted_hold_sha256: hold.interrupted_binding().unwrap(),
+            session_intent_sha256: None, recovery: None,
         };
         assert!(verify_hold_binding(&install, &hold).is_ok());
         install.target_version_code += 1;
@@ -146,13 +186,45 @@ mod tests {
     }
 
     #[test]
+    fn intent_records_bind_both_paths_and_distinguish_cancel_only() {
+        use crate::android_update_recovery::{PendingHold, SessionIntent};
+        let mut hold = PendingHold { server: "https://arena.example/".into(),
+            worker_id: "worker_12345678".into(), hold_token: "a".repeat(64), interrupted: None,
+            session_intent: Some(SessionIntent { schema_version: 1, correlation: "1".repeat(32),
+                credential_generation: "2".repeat(32), release_operation_id: "3".repeat(64),
+                apk_sha256: "4".repeat(64), previous_version_code: 10, target_version_code: 11,
+                install_times: (1,2), callback: Some((3,0)), }) };
+        let normal = PendingInstall::for_intent(&hold,7,None).unwrap();
+        let cancel = PendingInstall::for_intent(&hold,7,Some(RecoveryKind::CancelBeforeCommit)).unwrap();
+        let empty = PendingInstall::for_intent(&hold,-1,Some(RecoveryKind::CancelBeforeCommit)).unwrap();
+        assert!(!normal.cancellation_only());
+        assert!(cancel.cancellation_only() && empty.cancellation_only());
+        assert_ne!(normal,cancel);
+        assert!(PendingInstall::for_intent(&hold,-1,None).is_err());
+        assert!(PendingInstall::for_intent(&hold,-2,Some(RecoveryKind::CancelBeforeCommit)).is_err());
+        assert!(PendingInstall::for_intent(&hold,3,None).is_err());
+        for record in [&normal,&cancel,&empty] {
+            let round: PendingInstall = serde_json::from_str(&serde_json::to_string(record).unwrap()).unwrap();
+            assert_eq!(&round,record);
+            assert!(verify_hold_binding(&round,&hold).is_ok());
+        }
+        hold.hold_token = "b".repeat(64);
+        assert!(verify_hold_binding(&normal,&hold).is_err());
+        hold.hold_token = "a".repeat(64);
+        hold.session_intent.as_mut().unwrap().correlation = "5".repeat(32);
+        assert!(verify_hold_binding(&cancel,&hold).is_err());
+        hold.session_intent = None;
+        assert!(verify_hold_binding(&empty,&hold).is_err());
+    }
+
+    #[test]
     fn journal_rejects_bad_versions_digest_and_session() {
         let mut p = PendingInstall {
             session_id: 3,
             previous_version_code: 1000,
             target_version_code: 1001,
             apk_sha256: "a".repeat(64),
-            interrupted_hold_sha256: None,
+            interrupted_hold_sha256: None, session_intent_sha256: None, recovery: None,
         };
         assert!(valid(&p));
         p.target_version_code = 1000;

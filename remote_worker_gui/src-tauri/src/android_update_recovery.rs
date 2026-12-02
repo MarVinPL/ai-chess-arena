@@ -60,6 +60,38 @@ impl InterruptedUpdate {
     }
 }
 
+/// Immutable pre-create intent in the existing encrypted hold. The random
+/// correlation is NOT a capability, signature, URL to fetch or OS attestation.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SessionIntent {
+    pub(crate) schema_version: u8,
+    pub(crate) correlation: String,
+    pub(crate) credential_generation: String,
+    pub(crate) release_operation_id: String,
+    pub(crate) apk_sha256: String,
+    pub(crate) previous_version_code: u64,
+    pub(crate) target_version_code: u64,
+    pub(crate) install_times: (i64, i64),
+    pub(crate) callback: Option<(i32, i32)>,
+}
+
+impl SessionIntent {
+    pub(crate) fn valid(&self) -> bool {
+        self.schema_version == 1 && hex(&self.correlation, 32)
+            && hex(&self.credential_generation, 32)
+            && hex(&self.release_operation_id, 64) && hex(&self.apk_sha256, 64)
+            && self.previous_version_code > 0 && self.target_version_code > self.previous_version_code
+            && self.install_times.0 > 0 && self.install_times.1 >= self.install_times.0
+            && self.callback.map_or(true, |(id, status)| id >= 0 && (0..=8).contains(&status))
+    }
+
+    pub(crate) fn referrer(&self) -> Result<String, String> {
+        if !self.valid() { return Err("Nieprawidłowy zamiar utworzenia sesji".into()); }
+        Ok(format!("urn:arena:worker-update:{}", self.correlation))
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PendingHold {
@@ -68,9 +100,22 @@ pub(crate) struct PendingHold {
     pub(crate) hold_token: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) interrupted: Option<InterruptedUpdate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) session_intent: Option<SessionIntent>,
 }
 
 impl PendingHold {
+    pub(crate) fn session_intent_binding(&self) -> Result<Option<String>, String> {
+        use sha2::{Digest, Sha256};
+        if !valid_record(self) { return Err("Nieprawidłowa rezerwacja aktualizacji".into()); }
+        if self.session_intent.is_none() { return Ok(None); }
+        let raw = serde_json::to_vec(self).map_err(|_| "Nie można powiązać zamiaru sesji")?;
+        let mut hash = Sha256::new();
+        hash.update(b"arena-apk-session-intent-v1\0");
+        hash.update(raw);
+        Ok(Some(format!("{:x}", hash.finalize())))
+    }
+
     /// Bind the whole native journal to the installer session. This digest is
     /// local recovery identity, not server attestation or APK verification.
     #[allow(dead_code)]
@@ -106,6 +151,14 @@ fn valid_record(record: &PendingHold) -> bool {
         && hex(&record.hold_token, 64)
         && record.interrupted.as_ref().map_or(true, |op| {
             op.valid() && url.as_str() == record.server
+        })
+        && record.session_intent.as_ref().map_or(true, |intent| {
+            intent.valid() && record.interrupted.as_ref().map_or(true, |op|
+                intent.credential_generation == op.credential_generation
+                && intent.release_operation_id == op.release_operation_id
+                && intent.apk_sha256 == op.apk_sha256
+                && intent.previous_version_code == op.previous_version_code
+                && intent.target_version_code == op.target_version_code)
         })
 }
 
@@ -196,7 +249,7 @@ mod tests {
             server: "https://arena.example/".into(),
             worker_id: "worker_12345678".into(),
             hold_token: "f".repeat(64),
-            interrupted: None,
+            interrupted: None, session_intent: None,
         };
         assert!(valid_record(&record));
         let mut invalid = record.clone();

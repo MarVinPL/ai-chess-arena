@@ -537,8 +537,10 @@ pub(crate) async fn reconcile_journal_initialization(
 /// acquire this only after it has verified APK bytes AND OS signing identity.
 /// This API is internal; it is intentionally not a Tauri webview command.
 #[allow(dead_code)]
+#[cfg(target_os = "android")]
 pub(crate) async fn reserve_update(
     base: &str, worker_id: &str, machine_token: &str,
+    intent: &crate::android_update_recovery::SessionIntent,
 ) -> Result<UpdateHold, String> {
     if !valid_worker_id(worker_id) || machine_token.is_empty() {
         return Err("Brak zaufanej tożsamości Workera".into());
@@ -550,12 +552,13 @@ pub(crate) async fn reserve_update(
     let hold_token: String = secret.iter().map(|b| format!("{b:02x}")).collect();
     let pending = crate::android_update_recovery::PendingHold {
         server: base.to_owned(), worker_id: worker_id.to_owned(), hold_token,
-        interrupted: None,
+        interrupted: None, session_intent: Some(intent.clone()),
     };
     // The journal MUST be recoverable before the coordinator sees the request.
     {
         let _credential_guard = crate::credential_change_gate()?;
-        if crate::token_entry()?.get_password(base, worker_id)? != machine_token {
+        if crate::token_entry()?.get_password(base, worker_id)? != machine_token
+            || crate::token_entry()?.bound_password(base, worker_id)?.1 != intent.credential_generation {
             return Err("Token Workera zmienił się".into());
         }
         if crate::android_update_install_journal::load()?.is_some() {
@@ -776,6 +779,7 @@ mod interrupted_update {
     pub(crate) async fn reserve(
         base: &str, worker_id: &str, release_operation_id: &str, apk_sha256: &str,
         previous: u64, target: u64,
+        intent: &crate::android_update_recovery::SessionIntent,
     ) -> Result<(PendingHold, VerifiedInterruptedHold), String> {
         if !INTERRUPTED_UPDATE_ENABLED || !valid_worker_id(worker_id) {
             return Err("Aktualizacja przerwanego zadania nie jest jeszcze dostępna".into());
@@ -803,7 +807,7 @@ mod interrupted_update {
                 schema_version: 1, stop, credential_generation: generation.clone(),
                 release_operation_id: release_operation_id.to_owned(), apk_sha256: apk_sha256.to_owned(),
                 previous_version_code: previous, target_version_code: target,
-            }),
+            }), session_intent: Some(intent.clone()),
         };
         {
             let _guard = crate::credential_change_gate()?;
@@ -840,7 +844,7 @@ mod interrupted_update {
                     },
                     credential_generation: "4".repeat(32), release_operation_id: "5".repeat(64),
                     apk_sha256: "6".repeat(64), previous_version_code: 1000, target_version_code: 1001,
-                }),
+                }), session_intent: None,
             }
         }
 

@@ -5,10 +5,14 @@ use crate::android_update_identity::{PlatformApkIdentity, WORKER_PACKAGE_ID, WOR
 pub(crate) enum InstallHistory { FirstInstallHint, Updated, Unknown }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Session { NoneVisible, Active(i32), Ambiguous }
+pub(crate) enum Session { NoneVisible, Uncommitted(i32), Active(i32), Ambiguous }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Outcome { NoTerminalEvidence, Pending, InstalledCandidate, FailedCandidate, Uncertain }
+
+/// Only used for a durable pre-create intent. Never authorizes commit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PrecommitAction { RecordCancellation(i32), Abandon(i32), Release, Blocked }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ExpectedInstall {
@@ -21,6 +25,7 @@ pub(crate) struct ExpectedInstall {
 pub(crate) struct InstallEvidence {
     identity: PlatformApkIdentity,
     history: InstallHistory,
+    times: (i64, i64),
     outcome: Outcome,
     expected: Option<ExpectedInstall>,
     session: Session,
@@ -45,6 +50,39 @@ impl InstallEvidence {
     pub(crate) fn no_pending_install(&self, hold_present: bool) -> bool {
         !hold_present && self.expected.is_none() && self.session == Session::NoneVisible
     }
+
+    pub(crate) fn creation_baseline(&self, previous: u64)
+        -> Result<((i64, i64), Option<(i32, i32)>), String> {
+        if !self.no_pending_install(false) || self.identity.long_version_code != previous
+            || self.history == InstallHistory::Unknown
+            || !self.callback.map_or(true, |(id, status)| id >= 0 && (0..=8).contains(&status))
+        { return Err("Brak spójnego stanu Androida przed utworzeniem sesji".into()); }
+        Ok((self.times, self.callback))
+    }
+
+    /// The caller collects a referrer-filtered session observation and must
+    /// verify the durable hold and cancellation-only record before acting.
+    /// A missing record proves no commit only for the new write-before-stage
+    /// protocol with a checked, initialized journal (not legacy or corrupt).
+    pub(crate) fn precommit_action(&self, intent: &crate::android_update_recovery::SessionIntent,
+                                   cancel_id: Option<i32>) -> PrecommitAction {
+        use PrecommitAction::*;
+        if !intent.valid() || self.expected.is_some()
+            || self.identity.long_version_code != intent.previous_version_code
+            || self.times != intent.install_times || self.callback != intent.callback
+        { return Blocked; }
+        match (cancel_id, self.session) {
+            (None, Session::NoneVisible) => RecordCancellation(-1),
+            (None, Session::Uncommitted(id)) if id >= 0
+                && !intent.callback.is_some_and(|(old, _)| old == id) => RecordCancellation(id),
+            (Some(id), Session::Uncommitted(actual)) if id >= 0 && id == actual
+                && !intent.callback.is_some_and(|(old, _)| old == id) => Abandon(id),
+            (Some(id), Session::NoneVisible) if id >= -1
+                && !intent.callback.is_some_and(|(old, _)| old == id) => Release,
+            _ => Blocked,
+        }
+    }
+
 }
 
 fn evaluate(identity: PlatformApkIdentity, times: (i64, i64), session: Session,
@@ -62,7 +100,7 @@ fn evaluate(identity: PlatformApkIdentity, times: (i64, i64), session: Session,
     };
     let outcome = match (session, callback, expected) {
         (Session::NoneVisible, None, None) => Outcome::NoTerminalEvidence,
-        (Session::Active(id), cb, Some(e)) if id >= 0 && id == e.session_id
+        (Session::Active(id) | Session::Uncommitted(id), cb, Some(e)) if id >= 0 && id == e.session_id
             && e.previous > 0 && e.target > e.previous
             && identity.long_version_code == e.previous
             && (cb.is_none() || cb == Some((id, -1))) => Outcome::Pending,
@@ -76,30 +114,43 @@ fn evaluate(identity: PlatformApkIdentity, times: (i64, i64), session: Session,
             }
         _ => Outcome::Uncertain,
     };
-    Ok(InstallEvidence { identity, history, outcome, expected, session, callback })
+    Ok(InstallEvidence { identity, history, times, outcome, expected, session, callback })
 }
 
 #[cfg(target_os = "android")]
 pub(crate) fn collect(expected: Option<&crate::android_update_install_journal::PendingInstall>)
     -> Result<InstallEvidence, String> {
+    collect_inner(expected, None)
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn collect_for_intent(intent: &crate::android_update_recovery::SessionIntent)
+    -> Result<InstallEvidence, String> {
+    collect_inner(None, Some(&intent.referrer()?))
+}
+
+#[cfg(target_os = "android")]
+fn collect_inner(expected: Option<&crate::android_update_install_journal::PendingInstall>,
+                 referrer: Option<&str>) -> Result<InstallEvidence, String> {
     use crate::{android_update_package_manager as pm, android_update_package_installer as pi};
     use pi::SessionObservation as S;
     let started = std::time::Instant::now();
     let identity = pm::inspect_installed_worker_identity()?;
     let times = pm::inspect_install_times()?;
-    let session = pi::observe_own_session_details()?;
+    let session = pi::observe_own_session_details_for_referrer(referrer)?;
     let callback = pi::read_callback_snapshot()?;
     // Detect observable changes during the read. This is not a lock or fence.
     if identity != pm::inspect_installed_worker_identity()?
         || times != pm::inspect_install_times()?
-        || session != pi::observe_own_session_details()?
+        || session != pi::observe_own_session_details_for_referrer(referrer)?
         || callback != pi::read_callback_snapshot()?
         || started.elapsed() > std::time::Duration::from_secs(3) {
         return Err("Stan instalatora zmienił się podczas odczytu".into());
     }
     let session = match session {
         (S::NoVisibleSession, None) => Session::NoneVisible,
-        (S::Uncommitted | S::CommittedOrAwaitingConsent, Some(id)) => Session::Active(id),
+        (S::Uncommitted, Some(id)) => Session::Uncommitted(id),
+        (S::CommittedOrAwaitingConsent, Some(id)) => Session::Active(id),
         _ => Session::Ambiguous,
     };
     evaluate(identity, times, session, callback, expected.map(|e| ExpectedInstall {
@@ -191,6 +242,63 @@ mod tests {
         }
         let e = evaluate(identity(11), (1, 2), Session::NoneVisible, Some((7, 0)), Some(E)).unwrap();
         assert!(!e.no_pending_install(false));
+    }
+
+    fn intent() -> crate::android_update_recovery::SessionIntent {
+        crate::android_update_recovery::SessionIntent {
+            schema_version: 1, correlation: "a".repeat(32), credential_generation: "b".repeat(32),
+            release_operation_id: "c".repeat(64), apk_sha256: "d".repeat(64),
+            previous_version_code: 10, target_version_code: 11, install_times: (1, 2),
+            callback: Some((3, 0)),
+        }
+    }
+
+    #[test]
+    fn precommit_recovery_is_record_then_exact_abandon_then_release() {
+        use PrecommitAction::*;
+        let i = intent();
+        let observe = |s| evaluate(identity(10), (1, 2), s, i.callback, None).unwrap();
+        let before = observe(Session::NoneVisible);
+        assert_eq!(before.creation_baseline(10).unwrap(), (i.install_times, i.callback));
+        assert_eq!(before.precommit_action(&i, None), RecordCancellation(-1));
+        assert_eq!(before.precommit_action(&i, Some(-1)), Release);
+        let own = observe(Session::Uncommitted(7));
+        assert_eq!(own.precommit_action(&i, None), RecordCancellation(7));
+        assert_eq!(own.precommit_action(&i, Some(7)), Abandon(7));
+        assert_eq!(before.precommit_action(&i, Some(7)), Release);
+        assert_eq!(own.precommit_action(&i, Some(-1)), Blocked);
+        assert_eq!(own.precommit_action(&i, Some(8)), Blocked);
+        assert_eq!(observe(Session::Uncommitted(3)).precommit_action(&i, None), Blocked);
+        assert_eq!(observe(Session::Uncommitted(3)).precommit_action(&i, Some(3)), Blocked);
+        assert_eq!(before.precommit_action(&i, Some(-2)), Blocked);
+    }
+
+    #[test]
+    fn precommit_recovery_rejects_changed_or_ambiguous_evidence() {
+        use PrecommitAction::*;
+        let i = intent();
+        for (v,t,s,c,e) in [
+            (11,(1,2),Session::NoneVisible,i.callback,None),
+            (10,(1,3),Session::NoneVisible,i.callback,None),
+            (10,(1,2),Session::Active(7),i.callback,None),
+            (10,(1,2),Session::Ambiguous,i.callback,None),
+            (10,(1,2),Session::NoneVisible,Some((7,0)),None),
+            (10,(1,2),Session::Uncommitted(7),Some((7,-1)),None),
+            (10,(1,2),Session::NoneVisible,None,None),
+            (10,(1,2),Session::Uncommitted(7),i.callback,Some(E)),
+        ] {
+            let evidence = evaluate(identity(v),t,s,c,e).unwrap();
+            for id in [None, Some(-1), Some(7)] {
+                assert_eq!(evidence.precommit_action(&i,id),Blocked);
+            }
+        }
+        let mut bad = identity(10); bad.current_signer_count = 2;
+        assert!(evaluate(bad,(1,2),Session::NoneVisible,i.callback,None).is_err());
+        let mut malformed = i.clone(); malformed.correlation = "wrong".into();
+        let evidence = evaluate(identity(10),(1,2),Session::NoneVisible,i.callback,None).unwrap();
+        assert_eq!(evidence.precommit_action(&malformed,None),Blocked);
+        assert!(evaluate(identity(10),(1,2),Session::NoneVisible,Some((7,-1)),None)
+            .unwrap().creation_baseline(10).is_err());
     }
 
     #[test]

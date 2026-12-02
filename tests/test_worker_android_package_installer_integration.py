@@ -51,7 +51,8 @@ def test_recovery_requires_consistent_os_evidence_and_never_adopts_an_orphan():
         "// Fail closed: a missing coordinator confirmation", 1)[0]
     assert "recover_install_release()?" in recovery
     assert "collect(None)?" in recovery
-    assert "evidence.no_pending_install(pending.is_some())" in recovery
+    assert "evidence.no_pending_install(false)" in recovery
+    assert 'let Some(intent) = &pending.session_intent else { return Ok("not_confirmed"); };' in recovery
     assert recovery.count("collect(Some(&journal))?") == 2
     assert "Outcome::InstalledCandidate" in recovery and "Outcome::FailedCandidate" in recovery
     assert "installed_update_matches_journal(" in recovery
@@ -59,7 +60,8 @@ def test_recovery_requires_consistent_os_evidence_and_never_adopts_an_orphan():
     assert "generation != op.credential_generation" in recovery
     assert "load_pending()?.as_ref() != Some(&pending)" in recovery
     assert "load()?.as_ref() != Some(&journal)" in recovery
-    assert recovery.index("collect(Some(&journal))? != evidence") < recovery.index("release_update(")
+    assert recovery.index("if latest != evidence") < recovery.index("release_update(")
+    assert "generation != intent.credential_generation" in recovery
     assert recovery.count("release_update(") == 1
     assert recovery.index("release_update(") < recovery.index("record_install_release(")
     for forbidden in ("commit_staged_session(", "stage_verified_apk_session(",
@@ -69,3 +71,35 @@ def test_recovery_requires_consistent_os_evidence_and_never_adopts_an_orphan():
         "// Caller holds the generation permit", 1)[0]
     assert install.index("observe_own_session()?") < install.index("reserve_interrupted_update(")
     assert install.index("observe_own_session()?") < install.index("reserve_update(")
+
+
+def test_precommit_intent_is_durable_before_create_and_id_before_apk_write():
+    install = LIB.split("async fn install_downloaded_worker_apk(", 1)[1].split("// Caller holds the generation permit", 1)[0]
+    stage = INSTALLER.split("pub(crate) fn stage_verified_apk_session(", 1)[1].split("pub(crate) fn abandon_precommit_session(", 1)[0]
+    assert install.index("creation_baseline(previous)?") < install.index("reserve_interrupted_update(")
+    assert install.index("SessionIntent {") < install.index("reserve_update(")
+    assert install.index("pending.session_intent.as_ref() != Some(&intent)") < install.index("stage_verified_apk_session(")
+    assert "PendingInstall::for_intent(" in install
+    assert "android_update_install_journal::save(&journal)?" in install
+    assert stage.index("load_pending()?.as_ref() != Some(hold)") < stage.index('"createSession"')
+    assert stage.index('"setReferrerUri"') < stage.index('"createSession"')
+    assert stage.index('"createSession"') < stage.index("on_created(id)?") < stage.index('"openWrite"')
+    assert stage.index("load()?.as_ref() != Some(&journal)") < stage.index('"openWrite"')
+    assert "journal.cancellation_only()" in stage
+    assert '"abandon"' not in stage and '"commit"' not in stage
+    commit = INSTALLER.split("pub(crate) fn commit_staged_session(", 1)[1].split("pub(crate) fn read_session_result(", 1)[0]
+    assert commit.index("journal.cancellation_only()") < commit.index('"commit"')
+    assert "observe_own_session_details_for_referrer" in commit
+
+
+def test_recovery_only_abandons_after_exact_cancellation_record():
+    recovery = LIB.split("async fn reconcile_installed_worker_update()", 1)[1].split("// Fail closed: a missing coordinator confirmation", 1)[0]
+    assert recovery.index("PrecommitAction::RecordCancellation(id)") < recovery.index("android_update_install_journal::save(&journal)?")
+    assert recovery.index("android_update_install_journal::save(&journal)?") < recovery.index("abandon_precommit_session(")
+    assert recovery.index("PrecommitAction::Release") < recovery.index("release_update(")
+    assert recovery.index("if latest != evidence") < recovery.index("release_update(")
+    abandon = INSTALLER.split("pub(crate) fn abandon_precommit_session(", 1)[1].split("pub(crate) fn commit_staged_session(", 1)[0]
+    for gate in ("!journal.cancellation_only()", "verify_hold_binding(journal, hold)?", "load()?.as_ref() != Some(journal)", "PrecommitAction::Abandon(id)"):
+        assert abandon.index(gate) < abandon.index('"abandon"')
+    assert abandon.count('"abandon"') == 1
+    assert '"commit"' not in abandon and '"createSession"' not in abandon
