@@ -101,3 +101,61 @@ unchanged. No actions:write is added.
   the synthetic case, and verifies no external request; no screenshot.
 - All unit-test images are synthetic and are not user-visible preview
   evidence. #568 remains mandatory for final #570; physical E2E stays #473.
+
+## Read-only GitHub adapter (6C)
+
+Run from a reviewed local checkout on a trusted Linux host with the existing
+authenticated GitHub CLI. It needs only repository contents, pull requests,
+Actions metadata, logs and artifact downloads in read mode. No workflow,
+repository permission, token scope, or GitHub setting is modified. Every
+request uses explicit GET against the fixed Arena repository. Request bytes,
+time, pagination, archive and staging budgets are bounded. No producer script
+from a downloaded artifact or untrusted source revision is executed.
+
+A separate, independently reviewed local trust catalog has schema (1),
+approved (array), protected_artifact_ids (array) and replacement_artifact_id
+(ID or null). Each approved record has precisely three keys: capture, source
+(complete trusted v1 dictionaries), and manifest_sha256 (pin from independent
+capture evidence). These are the same source/capture fields and digest
+verified in 4C; never obtain them by opening an untrusted ZIP and trusting
+its claims. In particular, input_sha256 must have been independently
+recomputed when approving the capture. The adapter verifies that the catalog
+matches live GitHub evidence; it does not mint a trust decision for arbitrary
+successful PRs. Do not copy tokens or secrets into the catalog or gallery.
+
+    python3 -m tools.visual_preview_github \
+      --trust /private/approved-captures.json \
+      --output /private/new-gallery
+
+The adapter lists the complete paginated artifact inventory twice, checks
+the protected main SHA, exact artifact ID/name/digest and expiry, repository,
+successful run/attempt/job and capture/upload/receipt steps. For a PR capture
+it checks the exact merged PR head and tree, the reviewed main ancestry,
+the synthetic merge workflow SHA/parents, and the same workflow blob at
+the reviewed and executed revisions. Main dispatch is accepted only with
+an explicit approved same-revision capture on main. The trusted catalog
+binds the independently reviewed workflow revision and fingerprint. The
+raw exact-job log must contain the pinned checkout, capture manifest digest,
+browser sandbox/runtime, upload archive digest and artifact ID, and receipt
+fields in the corresponding successful step windows. The ZIP is downloaded
+only after those checks, and its actual bytes and every PNG are validated
+using 6B/v1. Logs are not cryptographic attestations of arbitrary PR code.
+Only the WWW producer is supported by this live adapter until the Android
+producer is qualified in #568.
+
+Unknown, unapproved, expired or missing series are reported and not
+downloaded. Contradictory authenticated evidence, changing main/inventory,
+incomplete pagination or download validation failure abort generation.
+The read-only inventory is an observation, not an atomic storage snapshot;
+6D still requires protection/serialization and fresh validation. No remote
+deletion is implemented. An incomplete preview inventory cannot authorize
+rotation. Open the generated index.html (local link printed by the CLI);
+the gallery links to the original GitHub artifacts and github-receipts.json,
+which records observed main, the verified receipts, missing/unavailable
+series, source links and deletion_authorized=false. No remote copy or new
+artifact is uploaded; use a transient local export and retain only within
+the original expiry. The actual downloadable source artifact remains the
+original capture, not a separately hosted gallery.
+
+Offline regressions: python3 -m unittest discover -s tests -p
+test_visual_preview_github.py (one command on a single line).

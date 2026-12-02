@@ -264,7 +264,7 @@ update(); setInterval(update,60000);
 STYLE = """*{box-sizing:border-box}body{font:16px system-ui,sans-serif;margin:0;background:#111827;color:#e5e7eb}main{max-width:1450px;margin:auto;padding:20px}a{color:#93c5fd}header,section,.controls{background:#1f2937;border:1px solid #374151;padding:16px;border-radius:10px;margin-bottom:16px}h1,h2{margin-top:0}label{display:inline-flex;flex-direction:column;gap:4px;margin:6px}select{font:inherit;padding:8px;color:#e5e7eb;background:#111827;border:1px solid #6b7280;border-radius:4px}small,.muted{color:#b6c2d2}figure{margin:0;border:1px solid #374151;padding:8px;min-width:0}img{max-width:100%;height:auto;display:block;margin:auto}figcaption{overflow-wrap:anywhere;padding:8px 0}.images{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:12px}.compare{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.compare .images{grid-template-columns:1fr}[hidden]{display:none!important}@media(max-width:700px){.compare{grid-template-columns:1fr}}code{overflow-wrap:anywhere}"""
 
 
-def render_html(series, unavailable, now):
+def render_html(series, unavailable, now, *, missing_approved=(), github_receipts=False):
     e = html.escape
     def select(name, label, values):
         return (f'<label>{e(label)}<select id="{name}"><option value="">Wszystkie</option>'
@@ -294,6 +294,14 @@ def render_html(series, unavailable, now):
               '<label>Seria B<select id="compare-b"></select></label></div>',
               '<p id="message" role="status">Brak dostępnych danych lub wyłączony JavaScript.</p>',
               '<noscript>Włącz JavaScript, aby sprawdzić aktualność i wyświetlić PNG.</noscript></div>']
+    if github_receipts:
+        chunks.append('<p><a href="github-receipts.json">Zweryfikowane receipt GitHub</a> · '
+                      '<a href="retention-plan.json">Plan retencji (dry-run)</a></p>')
+    if missing_approved:
+        chunks.append("<section><h2>Brak zatwierdzonych artefaktów w GitHub</h2><ul>")
+        for name in missing_approved:
+            chunks.append(f"<li>{e(name)}: UNAVAILABLE</li>")
+        chunks.append("</ul></section>")
     if unavailable:
         chunks.append("<section><h2>Niedostępne serie</h2><ul>")
         for row in unavailable:
@@ -321,7 +329,7 @@ def render_html(series, unavailable, now):
     return "\n".join(chunks)
 
 
-def generate(inventory, archives, output, now):
+def generate(inventory, archives, output, now, *, external_unavailable=(), missing_approved=(), github_receipts=False):
     """Materialize only selected verified series, in a new private output."""
     now_check(now)
     vp.fields(inventory, {"schema", "complete", "receipts", "protected_artifact_ids", "replacement_artifact_id"})
@@ -345,7 +353,10 @@ def generate(inventory, archives, output, now):
         tmp = Path(tmp)
         stage = tmp / "validated"
         stage.mkdir(mode=0o700)
-        series, unavailable = [], []
+        series, unavailable = [], list(external_unavailable)
+        for item in unavailable:
+            vp.fields(item, {"artifact_id", "reason"})
+            vp.require(vp.positive(item["artifact_id"]) and item["reason"] in ("EXPIRED", "UNAPPROVED"), "invalid external unavailable record")
         staged_bytes = 0
         for r in rows:
             aid = r["artifact_id"]
@@ -368,7 +379,7 @@ def generate(inventory, archives, output, now):
         (bundle / "series").mkdir()
         for s in keep:
             s.directory.rename(bundle / "series" / str(s.receipt["artifact_id"]))
-        (bundle / "index.html").write_text(render_html(keep, unavailable, now), encoding="utf-8")
+        (bundle / "index.html").write_text(render_html(keep, unavailable, now, missing_approved=missing_approved, github_receipts=github_receipts), encoding="utf-8")
         (bundle / "retention-plan.json").write_text(json.dumps(plan, indent=2, sort_keys=True)+"\n", encoding="utf-8")
         vp.require(not output.exists() and not output.is_symlink(), "output already exists")
         bundle.rename(output)
