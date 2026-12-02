@@ -13,7 +13,10 @@ function pieceMarkup(p){
 }
 function updatePieceStylePreview(){
  const preview=$('piece-style-preview');
- if(preview)preview.innerHTML=['KQRBNP','kqrbnp'].map(row=>'<div class="piece-style-row">'+Array.from(row,p=>'<span class="piece-style-cell" data-piece-color="'+(p===p.toUpperCase()?'white':'black')+'">'+pieceMarkup(p)+'</span>').join('')+'</div>').join('');
+ if(!preview)return;
+ const styleName=$('piece-style')?.selectedOptions[0]?.textContent||pieceStyle;
+ preview.setAttribute('aria-label','Podgląd stylu bierek: '+styleName+'. Białe i czarne: król, hetman, wieża, goniec, skoczek, pionek.');
+ preview.innerHTML=['KQRBNP','kqrbnp'].map(row=>'<div class="piece-style-row">'+Array.from(row,p=>'<span class="piece-style-cell" data-piece-color="'+(p===p.toUpperCase()?'white':'black')+'">'+pieceMarkup(p)+'</span>').join('')+'</div>').join('');
 }
 function installPieceStyle(){
  const select=$('piece-style');
@@ -48,6 +51,7 @@ function renderInventoryTypes(host,counts,color,mode=zeroPieceMode){
   item.className='piece-inventory-item';
   item.dataset.piece=key;
   item.innerHTML=pieceMarkup(color==='white'?key.toUpperCase():key)+(key==='k'&&counts[key]>0?'✓':counts[key]);
+  item.setAttribute('role','img');
   item.setAttribute('aria-label',inventoryNames[key]+': '+counts[key]);
   if(!counts[key])item.classList.add('piece-inventory-item--zero');
   host.appendChild(item);
@@ -854,7 +858,7 @@ function renderTournaments(rows,force=false){
   if(valid){meter.max=planned;meter.value=completed;card.appendChild(meter);}
   const readinessSummary=document.createElement('p');readinessSummary.className='tournament-readiness-summary';
   readinessSummary.textContent=tournamentReadinessLabel(t);card.appendChild(readinessSummary);
-  const actions=document.createElement('div');actions.className='tournament-card__actions';actions.setAttribute('aria-label','Akcje turnieju '+(t.name||t.id));
+  const actions=document.createElement('div');actions.className='tournament-card__actions';actions.setAttribute('role','group');actions.setAttribute('aria-label','Akcje turnieju '+(t.name||t.id));
   const view=document.createElement('button');view.textContent='Tabela i drabinka';view.dataset.icon='table';view.onclick=()=>loadTournamentView(t.id);actions.appendChild(view);
   const diagnostic=document.createElement('section');diagnostic.className='tournament-preflight';diagnostic.hidden=true;diagnostic.setAttribute('aria-live','polite');
   card.appendChild(diagnostic);
