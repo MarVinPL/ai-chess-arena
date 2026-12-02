@@ -44,6 +44,10 @@ Etap A udostępnia natywne IPC `read_local_resource_preferences`, `initialize_lo
 
 Panel Android zastępuje poglądowe suwaki osiem razy wersjonowanymi stanami limitów, z etykietami i jednostkami. Wartości żądane w edytorze, zapisane w natywnym rekordzie oraz niezweryfikowane zastosowanie przez runtime są rozdzielone. Walidacja UI nie zastępuje zamkniętego schematu Rust; błędna wartość wskazuje pole i przenosi fokus. Zapis działa offline. Konflikt CAS lub brak potwierdzenia nie nadpisuje nowszej rewizji ani nie odtwarza poprzednich deklaracji; wymagany jest ponowny odczyt. Wczytanie natywnych preferencji obejmuje potwierdzony odczyt zwrotny przed usunięciem jedynego migrowanego klucza localStorage; awaria pozostawia stary klucz, ale nie uruchamia pomiarów. Brak pliku oznacza inicjalizację z unknown limitami. Nie migrujemy suwaków ani zgody raportowania. Background nadal nieobsługiwany.
 
+## Automatyczna kompilacja bez dystrybucji (#441 A)
+
+PR i main wykonują pełne kontrolne buildy Android ARM64, z podpisem debug, kontrolą historycznego certyfikatu, wersji i sumy SHA-256, bez publikacji APK. Wynik compile-only nie stanowi wydania, autoryzacji instalacji ani dowodu fizycznego działania Workera. Autoryzowany Trusted Release nadal odrębny; nie zmienia się wersjonowanie, rejestr ani chronione klucze.
+
 ## Natywne bramki preferencji (#295, etap A)
 
 W istniejącym magazynie #398 natywna operacja odczytuje typowany snapshot ośmiu limitów i rewizję. Brak pliku, korupcja, stan niepewny lub nieznana obowiązkowa rezerwa oznaczają odmowę. Przygotowanie i ponowne użycie wymagają jawnej rezerwy dysku i rozstrzygniętych preferencji baterii, termiki i ładowania; nie wymagają jeszcze estymacji RAM potrzebnej dla inferencji. Efektywna rezerwa dysku to maksimum 10 GiB i jawnej rezerwy operatora, wspólne dla HTTPS i QUIC/JNI. Istniejąca ścieżka HTTPS sprawdza rezerwę także przed i po pełnej weryfikacji cache; HttpEngine nadal odmawia nadpisania istniejącego modelu. Nie uruchamiamy automatycznego GC lub transferu.

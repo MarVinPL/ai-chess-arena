@@ -53,6 +53,10 @@ Oprócz generowanej powyżej bramki NATIVE_DISPATCH_ENABLED kod Android zawiera 
 
 Etap 1 dodaje pasywny odczyt fazy, build identity i efektywnego kontekstu istniejącego mostu. Nie zmienia macierzy platform, flag dispatchu, ręcznego benchmarku ani przekazania do nadzorcy. Kontrolna kompilacja nie jest testem fizycznym ani wydaniem APK.
 
+## Polityka Android CI (#441 A)
+
+Joby Android PR i main zachowują selektywne rzeczywiste buildy, ale nie udostępniają plików APK. Zmiana jednego z dwóch plików polityki selektywnego/reusable Android CI uruchamia Android także bez zmiany kodu aplikacji. Linux/Windows pozostają w dotychczasowym stanie; retencja desktopu bez zmian, kompilacja Android nie zastępuje istniejącego artefaktu. Osobny release wymaga dotychczasowej autoryzacji.
+
 ## Zakres bramki zasobów Android (#295)
 
 Bramka etapu A dotyczy istniejącego natywnego wykonawcy i przygotowania modeli Android. Nie zmienia polityki Windows, Linux, macOS ani legacy Termux; nie deklaruje zastosowania limitów w tych środowiskach. Wszystkie flagi natywnego wykonania i benchmarku pozostają wyłączone.

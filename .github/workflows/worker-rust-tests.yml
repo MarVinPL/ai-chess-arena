@@ -5,6 +5,8 @@ on:
     paths:
       - 'remote_worker_gui/src-tauri/**'
       - '.github/workflows/worker-rust-tests.yml'
+      - '.github/workflows/worker-multiplatform.yml'
+      - '.github/workflows/android-worker-apk.yml'
       - 'scripts/rust_ci_apt.py'
       - 'tests/test_rust_ci_apt.py'
       - 'scripts/rust_ci_apt_cache.py'
