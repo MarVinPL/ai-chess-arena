@@ -32,6 +32,7 @@ STEPS = ("Verify live sandbox", "Resolve read-only WWW preview CI identity",
 TRUST_FIELDS = {"capture", "source", "manifest_sha256"}
 ROUTE = re.compile(
     r"(?:|branches/main|actions/workflows/browser-e2e\.yml|"
+    r"actions/workflows/browser-e2e\.yml/runs\?status=(?:in_progress|queued|requested|waiting|pending)&per_page=100&page=1|"
     r"actions/artifacts\?per_page=100&page=[1-9][0-9]*|"
     r"actions/artifacts/[1-9][0-9]*(?:/zip)?|"
     r"actions/runs/[1-9][0-9]*/attempts/[1-9][0-9]*(?:/jobs\?per_page=100)?|"

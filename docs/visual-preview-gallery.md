@@ -202,7 +202,7 @@ validated copies are removed. A dry-run does not alter GitHub storage.
 
 ### Activation boundary — no physical enforcement yet
 
-Browser E2E has contents:read/actions:read and per-PR concurrency.
+Before 6D.2, Browser E2E has contents:read/actions:read and per-PR concurrency.
 The existing Worker prune job already has actions:write and its own
 main-only concurrency, but its artifact allowlist and build dependency
 must remain independent (#206/#437). Do not borrow its token or trigger
@@ -254,9 +254,71 @@ the following integration, including the no-capture migration plan:
    no expired/unknown asset deletion based on names.
 
 No writer integration, remote DELETE client, permission change, workflow
-change or capture is part of 6D under the current approval. The
+change or capture was performed in 6D.1. The
 physical_limit_enforced and global_writer_serialization_verified flags
 are deliberately false. A real repository-wide cap is an outstanding
 operational acceptance gate, not established by passing synthetic tests.
 Run only the synthetic regression suite at this stage:
 python3 -m unittest discover -s tests -p test_visual_preview_retention.py.
+
+
+### Prepared shared writer gate (6D.2 — not activated)
+
+The existing Browser E2E workflow is the only reviewed Visual Preview
+publisher. Its proposed revision retains ordinary per-PR regression routing,
+but removes the PR capture/upload path. New captures require an explicit
+manual request on protected current main (first run attempt), the separate
+repository variable ARENA_VISUAL_PREVIEW_STORAGE_ENABLED=true, and a reviewed
+non-secret JSON trust catalog in preview_trust. The default request is false;
+the variable must remain absent/disabled during migration. Do not put
+credentials or personal information into a dispatch input (it is not secret).
+No new token, permission, service, workflow dispatch or capture is required
+to merge the implementation. GitHub Actions holds the repository-wide
+visual-preview-storage-v1 workflow concurrency group for the entire requested
+capture workflow, with running publishers not cancelled by another request.
+Other Browser E2E executions retain their existing per-ref/per-PR groups.
+Pending requests may be cancelled by GitHub concurrency semantics; no queue
+ordering or eventual completion guarantee is claimed.
+
+The existing upload step requires the successful preview-capacity gate.
+The gate independently verifies protected main and the current first-attempt
+run/job, reads the authenticated inventory via 6C twice, validates all
+twelve local PNG and SHA256SUMS against the independently pinned producer
+manifest and exact checkout, and repeats candidate validation after the
+second inventory read. It refuses missing, changed, expired, unknown,
+unapproved, full or ambiguous storage; the next capture is not allowed
+to replace a verified old series by deleting it first. It also checks
+all nonterminal Browser E2E runs before and after the observations and
+refuses when another run (including a queued one) could write storage.
+This conservative check can defer safe work. Android remains disabled.
+The pinned existing upload action retains seven-day GitHub retention;
+the consumer still enforces the earlier capture/artefact expiry. The gate
+does not upload or delete itself, and no existing Worker prune token or
+permission is reused. Keep the trust catalog current, including reviewed
+new receipts and protected IDs; reconcile expired/missing rows only after
+confirming the provider state. Unknown candidates never silently become
+approved. The gate is exercised by synthetic tests, not by a real capture
+or upload during the migration.
+
+Before enabling publication, a separate operator-approved activation
+review must verify: the new workflow is on protected main, no other
+publisher is present, all legacy active/queued runs are drained, and
+old workflow revisions/branch dispatches and reruns are prohibited by
+the operating policy. GitHub reruns of old revisions do not inherit new
+YAML or its lock; the active-run query alone cannot prevent an old
+revision from starting after the last read. Native concurrency serializes
+only cooperating runs sharing that group. Do not claim a physical cap
+against other writers or an authorized administrator deliberately
+bypassing the policy. If exclusive writer coverage cannot be established,
+leave publication disabled. Do not start a new capture merely to validate
+migration. With the variable still absent, first verify the new PR
+workflow's ordinary CI and skipped capture/upload. Recheck all writers
+and approved evidence after the merge (separate authorization). Only
+then consider activation; the first real publication is a separate
+decision. Actual rotation/deletion is not implemented or authorized.
+At five series, wait for an available slot (including normal GitHub
+expiry); existing overflow requires separate authorized reconciliation.
+The dry-run report's global_writer_serialization_verified and
+physical_limit_enforced flags remain false until operational acceptance.
+
+Synthetic regression: python3 -m unittest discover -s tests -p test_visual_preview_publish_gate.py.
