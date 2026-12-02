@@ -1,5 +1,25 @@
 # Panel WWW
 
-Status: do opracowania i weryfikacji.
+Status: opracowano na podstawie kodu i testów; oczekuje na końcowe review merytoryczne. Nie potwierdza wdrożenia ani fizycznego E2E.
 
 Zakres: widoki, operacje, dostępność, stany oraz ograniczenia interfejsu.
+
+## Nawigacja
+
+Moduł `navigation.js` organizuje istniejące elementy DOM w pięciu widokach, zachowując ich identyfikatory i obsługę zdarzeń.
+
+| Widok | Przeznaczenie |
+| --- | --- |
+| Na żywo | Plansza, przebieg bieżącej partii i sterowanie rozgrywką |
+| Turnieje | Plan, tabela i drabinka |
+| Modele | Rejestr, katalog Hugging Face, audyty, pobieranie, cache i historia |
+| Historia | Zapisane partie oraz rankingi Elo |
+| Ustawienia | Obszar ustawień i operacji administracyjnych |
+
+Osobny widok `remote_workers.html` pokazuje zarejestrowane urządzenia oraz historię zadań. Nie jest to dowód, że konkretne urządzenie jest dostępne.
+
+## Szachownica i dostępność
+
+W panelu przewidziano operacje następnego ruchu, autoplay, stop i rozpoczęcia partii. Testy interfejsu obejmują etykiety dostępności szachownicy, współrzędne, warstwę analizy, responsywny układ i inwentarz figur wyliczany z FEN. Test nawigacji sprawdza zachowanie istniejących węzłów i łącz. Nie należy traktować tych testów jako pełnego audytu WCAG ani fizycznego testu mobilnego.
+
+Źródła i testy: [index.html](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/index.html), [remote_workers.html](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/remote_workers.html), [web/js/navigation.js](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/web/js/navigation.js), [tests/test_five_view_navigation.py](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/tests/test_five_view_navigation.py), [tests/test_board_ui.py](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/tests/test_board_ui.py).

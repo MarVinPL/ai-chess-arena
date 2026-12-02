@@ -1,5 +1,19 @@
 # Bezpieczeństwo
 
-Status: do opracowania i weryfikacji.
+Status: opracowano na podstawie kodu i testów; oczekuje na końcowe review merytoryczne. Nie potwierdza wdrożenia ani fizycznego E2E.
 
 Zakres: granice zaufania, autoryzacja, integralność, ograniczenia i procedury odzyskiwania. Nie umieszczać sekretów ani szczegółów wewnętrznej konfiguracji.
+
+## Granice zaufania
+
+Panel i Worker mają odrębne granice uwierzytelnienia. W `arena_auth.py` hasła są hashowane z solą za pomocą PBKDF2-HMAC-SHA256; porównania używają compare_digest. Sesja ma podpis HMAC i kontrolę czasu, a funkcja origin_allowed porównuje origin z konfiguracją. Testy obejmują błędne dane logowania, manipulację podpisem, wygaśnięcie sesji, ograniczenie prób i flagi cookie.
+
+## Integralność wejścia i wyników
+
+Koordynator nie akceptuje dowolnego polecenia w protokole inferencji: waliduje dokładne pola, typy, hash modelu, pozycję, wynik UCI i fencing token (v4). Warstwa HTTP odrzuca niejednoznaczne ramowanie i nie zwraca treści nieufnego żądania w błędzie walidacji. W rejestrze decyzji modelowych konieczny jest aktor z zaufanej granicy oraz dokładne powiązanie artefaktu; zgłoszenie przeglądu nie jest zgodą na dopuszczenie.
+
+## Zakres publiczny dokumentacji
+
+Nie kopiować sekretów, wartości środowiskowych, danych urządzeń ani surowych audytów. Jawna lista źródeł mdBook i walidacja public_scope ograniczają publikację, ale nie zastępują ręcznego przeglądu. Opis mechanizmów nie jest certyfikatem bezpieczeństwa ani dowodem ich aktywacji na produkcji.
+
+Źródła i testy: [arena_auth.py](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/arena_auth.py), [remote_worker_protocol.py](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/remote_worker_protocol.py), [remote_worker_http_validation.py](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/remote_worker_http_validation.py), [model_admission.py](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/model_admission.py), [tests/test_arena_auth.py](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/tests/test_arena_auth.py), [tests/test_remote_worker_protocol.py](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/tests/test_remote_worker_protocol.py), [docs/book/public_scope.py](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/docs/book/public_scope.py).
