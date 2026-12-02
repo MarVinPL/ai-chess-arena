@@ -17,7 +17,7 @@ from urllib.request import Request, urlopen
 ARTIFACT_JOBS = {
     "worker-linux-unsigned": "LINUX_RESULT",
     "worker-windows-unsigned": "WINDOWS_RESULT",
-    "ai-chess-arena-worker-arm64-debug": "ANDROID_SIGNED_RESULT",
+    "ai-chess-arena-worker-arm64-ci-debug": "ANDROID_MAIN_RESULT",
 }
 
 

@@ -1,6 +1,15 @@
 #[cfg(any(target_os = "android", all(test, unix)))]
 #[allow(dead_code)]
 mod android_native_stop_outbox;
+#[cfg(any(target_os = "android", test))]
+#[allow(dead_code, unused_imports)]
+mod android_native_executor;
+#[cfg(any(target_os = "android", test))]
+#[allow(dead_code)]
+mod android_supervisor_handoff;
+#[cfg(target_os = "android")]
+#[allow(dead_code)]
+mod android_supervisor_bridge;
 #[cfg(any(target_os = "android", all(test, unix)))]
 #[allow(dead_code)]
 mod credential_journal;
@@ -8,6 +17,8 @@ mod credential_journal;
 // verified APK bytes, signing certificate, package and coordinator idle checks.
 #[allow(dead_code)]
 mod android_update_asset;
+#[cfg(any(target_os = "android", test))]
+mod android_release_candidate;
 #[allow(dead_code)]
 mod android_update_download;
 // Pure policy gate; native Android PackageManager evidence is not wired yet.
@@ -25,9 +36,31 @@ mod android_update_coordinator;
 mod android_version_report;
 mod android_update_recovery;
 mod android_update_install_journal;
+#[allow(dead_code)]
+mod android_embedded_llama;
+#[allow(dead_code)]
+mod android_model_cache;
+#[allow(dead_code)]
+mod android_model_download;
+#[allow(dead_code)]
+mod android_model_lifecycle;
+#[allow(dead_code)]
+mod android_model_preflight;
+#[allow(dead_code)]
+mod android_model_source;
+#[cfg(target_os = "android")]
+#[allow(dead_code)]
+mod android_model_quic;
+#[allow(dead_code)]
+mod android_model_runtime_guard;
+#[cfg(target_os = "android")]
+#[allow(dead_code)]
+mod android_llama_runtime;
 mod android_local_llama;
 mod android_hardware_profile;
 mod android_resource_snapshot;
+#[cfg(any(target_os = "android", test))]
+mod android_telemetry;
 #[cfg(target_os = "android")]
 mod android_worker_token_store;
 mod credential_vault;
@@ -52,8 +85,41 @@ fn set_local_resource_monitoring(enabled: bool) -> Result<(), String> {
 #[tauri::command]
 async fn inspect_android_resource_snapshot(foreground: bool) -> Result<Option<android_resource_snapshot::ResourceSnapshot>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        android_resource_snapshot::sample(foreground, android_local_llama::generation_active())
+        android_resource_snapshot::sample_with_activity(foreground, android_resource_snapshot::activity_now())
     }).await.map_err(|_| "Nie można odczytać pomiaru Androida.".to_owned())?
+}
+
+#[tauri::command]
+async fn set_telemetry_sharing(server: String, worker_id: String, enabled: bool) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "android")]
+    return serde_json::to_value(android_telemetry::set_sharing(server, worker_id, enabled).await?)
+        .map_err(|_| "Stan telemetrii niedostępny".into());
+    #[cfg(not(target_os = "android"))]
+    { let _ = (server, worker_id, enabled); Err("Telemetria dostępna tylko na Androidzie".into()) }
+}
+
+#[tauri::command]
+async fn sync_worker_telemetry(server: String, worker_id: String, foreground: bool) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "android")]
+    return serde_json::to_value(android_telemetry::sync(server, worker_id, foreground).await?)
+        .map_err(|_| "Stan telemetrii niedostępny".into());
+    #[cfg(not(target_os = "android"))]
+    { let _ = (server, worker_id, foreground); Err("Telemetria dostępna tylko na Androidzie".into()) }
+}
+
+#[tauri::command]
+async fn reconcile_telemetry_consent(server: String, worker_id: String) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "android")]
+    return serde_json::to_value(android_telemetry::reconcile(server, worker_id).await?)
+        .map_err(|_| "Stan telemetrii niedostępny".into());
+    #[cfg(not(target_os = "android"))]
+    { let _ = (server, worker_id); Err("Telemetria dostępna tylko na Androidzie".into()) }
+}
+
+#[tauri::command]
+fn pause_worker_telemetry() {
+    #[cfg(target_os = "android")]
+    android_telemetry::pause();
 }
 
 // A native request takes a shared permit before loading a bound token.
@@ -77,6 +143,8 @@ pub(crate) fn credential_change_gate() -> Result<std::sync::MutexGuard<'static, 
 // A pending coordinator hold requires the *original* machine token for
 // explicit authenticated release. Never let webview rotation/deletion orphan it.
 fn ensure_no_pending_update() -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    android_supervisor_handoff::require_clear()?;
     #[cfg(target_os = "android")]
     if android_native_stop_outbox::StopOutbox.load().map_err(|_| "Dziennik STOP niedostępny")?.is_some() {
         return Err("Nierozliczony raport STOP".into());
@@ -180,7 +248,7 @@ async fn poll_worker_update_pause(server: String, worker_id: String) -> Result<&
         &server, &worker_id, &token,
     ).await? {
         StopInstruction::None => Ok("none"),
-        StopInstruction::StopCheckpoint { .. } => Ok("stop_checkpoint"),
+        StopInstruction::StopCheckpoint { .. } | StopInstruction::NativeStopCheckpoint { .. } => Ok("stop_checkpoint"),
         StopInstruction::AwaitReconciliation => Ok("await_reconciliation"),
         StopInstruction::Blocked => Ok("blocked"),
     }
@@ -306,6 +374,89 @@ async fn inspect_phone_local_model() -> serde_json::Value {
     {
         serde_json::json!({"state": "unsupported"})
     }
+}
+
+#[tauri::command]
+async fn inspect_phone_model_storage() -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "android")]
+    {
+        tauri::async_runtime::spawn_blocking(|| {
+            let root = android_model_quic::android_gguf_cache_root()?;
+            let inventory = android_model_cache::inspect_model_cache(&root)?;
+            let free = android_model_cache::android_private_free_bytes()?;
+            let reserve = android_model_cache::DEFAULT_FREE_RESERVE_BYTES;
+            Ok(serde_json::json!({"free_bytes": free, "reserve_bytes": reserve,
+                "available_for_models_bytes": free.saturating_sub(reserve),
+                "cached_models": inventory.model_count, "cached_bytes": inventory.occupied_bytes}))
+        }).await.map_err(|_| "Diagnostyka pamięci przerwana")?
+    }
+    #[cfg(not(target_os = "android"))]
+    Err("Diagnostyka dostępna tylko na Androidzie".into())
+}
+
+#[tauri::command]
+async fn inspect_embedded_llama_engine() -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "android")]
+    {
+        tauri::async_runtime::spawn_blocking(|| {
+            android_embedded_llama::probe_embedded_llama_library()?;
+            Ok(serde_json::json!({"abi_available": true,
+                "native_dispatch_enabled": android_native_executor::NATIVE_DISPATCH_ENABLED,
+                "native_runtime_phase": android_llama_runtime::observed_runtime_phase().unwrap_or("unknown"),
+                "legacy_generation_active": android_local_llama::generation_active()}))
+        }).await.map_err(|_| "Diagnostyka silnika przerwana")?
+    }
+    #[cfg(not(target_os = "android"))]
+    Err("Diagnostyka dostępna tylko na Androidzie".into())
+}
+
+// Explicit manual command, never called by polling or automatic dispatch.
+// Only a coordinator-issued preparation reservation can authorize transfer.
+#[tauri::command]
+async fn prepare_reserved_phone_gguf(server: String, worker_id: String) -> Result<&'static str, String> {
+    #[cfg(target_os = "android")]
+    {
+        let (_path, _protocol, _local_proof) =
+            android_model_quic::download_reserved_preparation(server, worker_id, |_, _| {}).await?;
+        // Local success is not independent cleanup evidence or a release.
+        Ok("prepared_local_hold_retained")
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (server, worker_id);
+        Err("Android required".into())
+    }
+}
+
+// Independent of native inference dispatch; #395/#398 must enforce resource limits.
+const MANUAL_NATIVE_BENCHMARK_ENABLED: bool = false;
+
+fn require_manual_native_benchmark() -> Result<(), String> {
+    if !MANUAL_NATIVE_BENCHMARK_ENABLED {
+        return Err("Benchmark natywny wyłączony".into());
+    }
+    Ok(())
+}
+
+// Explicit manual command, never invoked by polling or automatic dispatch.
+#[tauri::command]
+async fn benchmark_reserved_phone_gguf(server: String, worker_id: String) -> Result<serde_json::Value, String> {
+    require_manual_native_benchmark()?;
+    #[cfg(target_os = "android")]
+    { android_llama_runtime::run_reserved_benchmark(server, worker_id).await }
+    #[cfg(not(target_os = "android"))]
+    { let _ = (server, worker_id); Err("Android required".into()) }
+}
+
+#[tauri::command]
+async fn inspect_phone_quic_protocol() -> Result<String, String> {
+    #[cfg(target_os = "android")]
+    {
+        tauri::async_runtime::spawn_blocking(android_model_quic::probe_protocol)
+            .await.map_err(|_| "Diagnostyka QUIC przerwana")?
+    }
+    #[cfg(not(target_os = "android"))]
+    Err("Diagnostyka dostępna tylko na Androidzie".into())
 }
 
 // The desktop app connects outbound only. Never pass the token into JS or a URL.
@@ -581,6 +732,8 @@ async fn check_update_safety(server: String, worker_id: String) -> Result<String
 #[derive(Serialize)]
 struct ReleaseInfo {
     current_version: String,
+    installed_version_code: Option<u64>,
+    selection_id: Option<String>,
     latest_version: Option<String>,
     update_available: bool,
     release_notes_url: Option<String>,
@@ -608,9 +761,11 @@ impl WorkerReleaseChannel {
             _ => Err("Nieznany kanał aktualizacji".into()),
         }
     }
+    #[cfg(any(not(target_os = "android"), test))]
     fn is_prerelease(self) -> bool { self == Self::PreRelease }
 }
 
+#[cfg(any(not(target_os = "android"), test))]
 fn worker_release_version(tag: &str, channel: WorkerReleaseChannel) -> Option<[u64; 3]> {
     let version = tag.strip_prefix("worker-v")?;
     if channel == WorkerReleaseChannel::Latest { return numeric_version(version); }
@@ -624,11 +779,13 @@ fn worker_release_version(tag: &str, channel: WorkerReleaseChannel) -> Option<[u
     numeric_version(base)
 }
 
+#[cfg(any(not(target_os = "android"), test))]
 fn release_published_at(release: &serde_json::Value) -> &str {
     release.get("published_at").and_then(|v| v.as_str()).unwrap_or("")
 }
 
 // Filter out server releases, drafts, and mismatched prerelease flags.
+#[cfg(any(not(target_os = "android"), test))]
 fn newest_worker_release(releases: &[serde_json::Value], channel: WorkerReleaseChannel)
     -> Option<([u64; 3], &str, &serde_json::Value)> {
     releases.iter()
@@ -643,8 +800,8 @@ fn newest_worker_release(releases: &[serde_json::Value], channel: WorkerReleaseC
             .then_with(|| a.1.cmp(b.1)))
 }
 
-// The same bounded GitHub fetch is used for display and download decisions.
-// JavaScript cannot provide a release URL, asset digest or destination path.
+// The desktop informational check can read public GitHub release listings.
+#[cfg(not(target_os = "android"))]
 async fn fetch_worker_releases() -> Result<Vec<serde_json::Value>, String> {
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
@@ -666,12 +823,125 @@ async fn fetch_worker_releases() -> Result<Vec<serde_json::Value>, String> {
 #[tauri::command]
 async fn check_worker_release(channel: String) -> Result<ReleaseInfo, String> {
     let channel = WorkerReleaseChannel::parse(&channel)?;
+    #[cfg(target_os = "android")]
+    return check_android_worker_release(channel).await;
+    #[cfg(not(target_os = "android"))]
+    return check_desktop_worker_release(channel).await;
+}
+
+#[cfg(target_os = "android")]
+async fn fetch_android_release_candidates() -> Result<android_release_candidate::CandidateFeed, String> {
+    // Official release evidence is independent of the configurable game coordinator.
+    const CANDIDATE_FEED_URL: &str =
+        "https://arena.148-113-182-137.sslip.io/api/android-worker/release-candidates/v1";
+    let client = reqwest::Client::builder()
+        .https_only(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(28))
+        .build().map_err(|_| "Błąd klienta HTTPS")?;
+    let response = client.get(CANDIDATE_FEED_URL).send().await
+        .map_err(|_| "Nie udało się odczytać rejestru wydań Workera")?;
+    if response.status() != reqwest::StatusCode::OK {
+        return Err("Rejestr wydań Workera jest niedostępny".into());
+    }
+    bounded_json_response(response, 256 * 1024).await
+}
+
+#[cfg(target_os = "android")]
+fn release_selection() -> Result<std::sync::MutexGuard<'static, android_release_candidate::ReleaseSelection>, String> {
+    static SELECTION: std::sync::LazyLock<std::sync::Mutex<android_release_candidate::ReleaseSelection>> =
+        std::sync::LazyLock::new(Default::default);
+    SELECTION.lock().map_err(|_| "Stan wyboru wydania jest niedostępny".into())
+}
+
+#[cfg(target_os = "android")]
+fn release_clock() -> Result<u64, String> {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map(|time| time.as_secs())
+        .map_err(|_| "Nieprawidłowy zegar urządzenia".into())
+}
+
+#[cfg(target_os = "android")]
+async fn check_android_worker_release(channel: WorkerReleaseChannel) -> Result<ReleaseInfo, String> {
+    use android_update_identity::{WORKER_PACKAGE_ID, WORKER_SIGNING_CERT_SHA256};
+    let id = android_update_coordinator::random_nonce()?;
+    release_selection()?.begin(id.clone());
+    let installed = android_update_package_manager::inspect_installed_worker_identity()?;
+    if installed.package_name != WORKER_PACKAGE_ID || installed.long_version_code == 0
+        || !installed.platform_signing_verified || installed.current_signer_count != 1
+        || installed.certificate_sha256 != WORKER_SIGNING_CERT_SHA256
+    {
+        return Err("Nie można potwierdzić zainstalowanego APK Workera".into());
+    }
+    let feed = fetch_android_release_candidates().await?;
+    let candidate = feed.select(channel, release_clock()?)?;
+    let upgrade = candidate.filter(|row| {
+        android_release_candidate::is_upgrade(row, installed.long_version_code)
+    });
+    release_selection()?.finish(&id, upgrade.cloned())?;
+    Ok(ReleaseInfo {
+        current_version: env!("CARGO_PKG_VERSION").to_owned(),
+        installed_version_code: Some(installed.long_version_code),
+        selection_id: upgrade.map(|_| id),
+        latest_version: candidate.map(|row| row.release_tag.clone()),
+        update_available: upgrade.is_some(),
+        release_notes_url: candidate.map(|row| {
+            format!("https://github.com/MarVinPL/ai-chess-arena/releases/tag/{}", row.release_tag)
+        }),
+        apk_asset_available: upgrade.is_some(),
+    })
+}
+
+#[cfg(target_os = "android")]
+async fn refresh_pinned_candidate(id: &str) -> Result<(android_release_candidate::ReleaseCandidate, u64), String> {
+    let candidate = release_selection()?.require(id)?.clone();
+    let result = async {
+        let feed = fetch_android_release_candidates().await?;
+        if feed.select(candidate.channel()?, release_clock()?)? != Some(&candidate) {
+            return Err("Wybrane wydanie zmieniło się. Sprawdź aktualizację ponownie".into());
+        }
+        let expires_at = feed.expires_at().ok_or("Brak terminu ważności wydania")?;
+        release_selection()?.require(id)?;
+        Ok((candidate, expires_at))
+    }.await;
+    if result.is_err() {
+        release_selection()?.invalidate(id);
+    }
+    result
+}
+
+#[cfg(target_os = "android")]
+fn inspect_pinned_apk(
+    apk: &std::path::Path,
+    candidate: &android_update_asset::ApkCandidate,
+    expected_code: u64,
+) -> Result<(u64, u64), String> {
+    let metadata = std::fs::symlink_metadata(apk).map_err(|_| "Najpierw pobierz APK")?;
+    if !metadata.file_type().is_file() || metadata.len() != candidate.size {
+        return Err("Nieprawidłowy pobrany APK".into());
+    }
+    let mut file = std::fs::File::open(apk)
+        .map_err(|_| "Nie można odczytać pobranego APK")?;
+    if !android_update_asset::verify_apk_stream(&mut file, candidate)
+        .map_err(|_| "Błąd weryfikacji SHA-256")? {
+        return Err("APK nie przeszedł kontroli integralności".into());
+    }
+    let (identity, previous, target) =
+        android_update_package_manager::inspect_staged_worker_apk_details(apk)?;
+    if identity != android_update_identity::IdentityCheck::Verified || target != expected_code {
+        return Err("Podpis, pakiet lub versionCode APK nie zgadza się z wyborem".into());
+    }
+    Ok((previous, target))
+}
+
+#[cfg(not(target_os = "android"))]
+async fn check_desktop_worker_release(channel: WorkerReleaseChannel) -> Result<ReleaseInfo, String> {
     let current = env!("CARGO_PKG_VERSION").to_string();
     let releases = fetch_worker_releases().await?;
     let installed = numeric_version(&current).ok_or("Nieprawidłowa wersja aplikacji")?;
     let candidate = newest_worker_release(&releases, channel);
     let Some((latest, tag, data)) = candidate else {
-        return Ok(ReleaseInfo { current_version: current, latest_version: None, update_available: false, release_notes_url: None, apk_asset_available: false });
+        return Ok(ReleaseInfo { current_version: current, installed_version_code: None, selection_id: None, latest_version: None, update_available: false, release_notes_url: None, apk_asset_available: false });
     };
     let expected_path = format!("/MarVinPL/ai-chess-arena/releases/tag/{tag}");
     let notes = data.get("html_url").and_then(|v| v.as_str())
@@ -682,34 +952,28 @@ async fn check_worker_release(channel: String) -> Result<ReleaseInfo, String> {
             && url.fragment().is_none()
             && url.username().is_empty() && url.password().is_none())
         .map(|url| url.to_string());
-    // A prerelease with the same base version is never a newer installable APK.
-    // The update candidate selector is now used in the native release-check
-    // path. This is metadata only, never a download/install authorization.
+    // Preserve the desktop informational comparison. APK operations are Android-only.
     let apk_asset_available = latest > installed
         && android_update_asset::select_apk_candidate(data, tag).is_some();
-    Ok(ReleaseInfo { current_version: current, latest_version: Some(tag.to_owned()), update_available: latest > installed, release_notes_url: notes, apk_asset_available })
+    Ok(ReleaseInfo { current_version: current, installed_version_code: None, selection_id: None, latest_version: Some(tag.to_owned()), update_available: latest > installed, release_notes_url: notes, apk_asset_available })
 }
 
-// Only Android may stage a private APK. Re-query the trusted release feed
-// server-side rather than accepting a URL or digest from JavaScript.
+// The WebView supplies only the opaque ID issued for the native selection.
 #[tauri::command]
-async fn download_worker_apk(app: tauri::AppHandle) -> Result<(), String> {
+async fn download_worker_apk(app: tauri::AppHandle, selection_id: String) -> Result<(), String> {
     #[cfg(not(target_os = "android"))]
     {
-        let _ = app;
+        let _ = (app, selection_id);
         Err("Pobieranie APK jest dostępne wyłącznie na Androidzie".into())
     }
     #[cfg(target_os = "android")]
     {
-        let current = numeric_version(env!("CARGO_PKG_VERSION"))
-            .ok_or("Nieprawidłowa wersja Workera")?;
-        let releases = fetch_worker_releases().await?;
-        let (latest, tag, release) = newest_worker_release(&releases, WorkerReleaseChannel::Latest)
-            .ok_or("Brak stabilnego wydania Workera")?;
-        if latest <= current { return Err("Brak nowszej wersji".into()); }
-        let candidate = android_update_asset::select_apk_candidate(release, tag)
-            .ok_or("Brak bezpiecznego pliku APK ARM64 w wydaniu")?;
-        android_update_download::stage_candidate(&app, candidate, tag).await
+        let (candidate, _) = refresh_pinned_candidate(&selection_id).await?;
+        android_update_download::stage_candidate(
+            &app, candidate.apk(), &candidate.release_operation_id,
+        ).await?;
+        release_selection()?.require(&selection_id)?;
+        Ok(())
     }
 }
 
@@ -720,58 +984,26 @@ struct WorkerApkIdentityResult {
     reason: &'static str,
 }
 
-// Read-only post-download verification. All inputs are re-derived in Rust
-// from the official release feed; neither the APK path nor fingerprint comes
-// from JavaScript. Even a verified result never authorizes installation.
 #[tauri::command]
-async fn verify_downloaded_worker_apk(app: tauri::AppHandle) -> Result<WorkerApkIdentityResult, String> {
+async fn verify_downloaded_worker_apk(
+    app: tauri::AppHandle, selection_id: String,
+) -> Result<WorkerApkIdentityResult, String> {
     #[cfg(not(target_os = "android"))]
     {
-        let _ = app;
+        let _ = (app, selection_id);
         Err("Sprawdzanie APK jest dostępne wyłącznie na Androidzie".into())
     }
     #[cfg(target_os = "android")]
     {
-        use tauri::Manager;
-        let installed = numeric_version(env!("CARGO_PKG_VERSION"))
-            .ok_or("Nieprawidłowa wersja aplikacji")?;
-        let releases = fetch_worker_releases().await?;
-        let (latest, tag, release) = newest_worker_release(&releases, WorkerReleaseChannel::Latest)
-            .ok_or("Brak stabilnego wydania Workera")?;
-        if latest <= installed { return Err("Brak nowszej aktualizacji".into()); }
-        let candidate = android_update_asset::select_apk_candidate(release, tag)
-            .ok_or("Brak kwalifikującego się APK")?;
-        let apk = app.path().app_cache_dir()
-            .map_err(|_| "Brak katalogu APK")?
-            .join("worker-apk-updates")
-            .join(format!("{tag}.apk"));
-        let metadata = std::fs::symlink_metadata(&apk)
-            .map_err(|_| "APK nie został jeszcze pobrany")?;
-        if !metadata.file_type().is_file() || metadata.len() != candidate.size {
-            return Err("Nieprawidłowy plik APK".into());
-        }
-        let mut file = std::fs::File::open(&apk)
-            .map_err(|_| "Nie można sprawdzić pobranego APK")?;
-        if !android_update_asset::verify_apk_stream(&mut file, &candidate)
-            .map_err(|_| "Błąd weryfikacji SHA-256")? {
-            return Err("APK nie przeszedł kontroli integralności".into());
-        }
-        drop(file);
-        let identity = android_update_package_manager::inspect_staged_worker_apk(&apk)?;
-        let verified = identity == android_update_identity::IdentityCheck::Verified;
-        // This permission may be absent even when the APK identity matches.
-        // A permission alone NEVER authorizes install, and never changes
-        // update_installation_readiness(false).
-        let installer_permission = android_update_package_manager::
-            can_request_package_installation().unwrap_or(false);
+        let (candidate, _) = refresh_pinned_candidate(&selection_id).await?;
+        let apk = android_update_download::staged_apk_path(&app, &candidate.release_operation_id)?;
+        inspect_pinned_apk(&apk, &candidate.apk(), candidate.version_code)?;
+        release_selection()?.require(&selection_id)?;
         Ok(WorkerApkIdentityResult {
-            verified,
-            installer_permission,
-            reason: if verified {
-                "Podpis, pakiet i versionCode zgodne; instalacja nadal wyłączona"
-            } else {
-                "Certyfikat, pakiet lub versionCode APK nie spełnia wymagań"
-            },
+            verified: true,
+            installer_permission: android_update_package_manager::
+                can_request_package_installation().unwrap_or(false),
+            reason: "Podpis, pakiet i versionCode zgodne z wybranym wydaniem",
         })
     }
 }
@@ -781,17 +1013,15 @@ async fn verify_downloaded_worker_apk(app: tauri::AppHandle) -> Result<WorkerApk
 /// installation until the real executor has fenced the previous lease.
 #[tauri::command]
 async fn install_downloaded_worker_apk(
-    app: tauri::AppHandle, server: String, worker_id: String,
+    app: tauri::AppHandle, server: String, worker_id: String, selection_id: String,
 ) -> Result<&'static str, String> {
     #[cfg(not(target_os = "android"))]
     {
-        let _ = (app, server, worker_id);
+        let _ = (app, server, worker_id, selection_id);
         Err("Instalacja APK jest dostępna wyłącznie na Androidzie".into())
     }
     #[cfg(target_os = "android")]
     {
-        use tauri::Manager;
-        use android_update_identity::IdentityCheck;
         if android_local_llama::generation_active() {
             return Err("Telefon aktualnie oblicza ruch — instalacja APK zablokowana".into());
         }
@@ -804,45 +1034,41 @@ async fn install_downloaded_worker_apk(
             || android_update_install_journal::load()?.is_some() {
             return Err("Wcześniejsza instalacja wymaga uzgodnienia".into());
         }
+        let _gguf_gate = android_model_runtime_guard::begin_exclusive_update()?;
         // Never turn a failed/unknown coordinator response into an idle state.
         // The server's reserve transaction rechecks state atomically.
         let state = check_update_safety(server.clone(), worker_id.clone()).await?;
         if state != "idle_confirmed" {
             return Err("Najpierw bezpiecznie przerwij zadanie Workera; brak potwierdzenia STOP".into());
         }
-        let releases = fetch_worker_releases().await?;
-        let (_, tag, release) = newest_worker_release(&releases, WorkerReleaseChannel::Latest)
-            .ok_or("Brak aktualizacji Workera")?;
-        let candidate = android_update_asset::select_apk_candidate(release, tag)
-            .ok_or("Nie ma jednoznacznego, podpisanego APK ARM64")?;
-        let apk = app.path().app_cache_dir()
-            .map_err(|_| "Brak katalogu aktualizacji")?
-            .join("worker-apk-updates").join(format!("{tag}.apk"));
-        let metadata = std::fs::symlink_metadata(&apk)
-            .map_err(|_| "Najpierw pobierz APK")?;
-        if !metadata.file_type().is_file() || metadata.len() != candidate.size {
-            return Err("Nieprawidłowy pobrany APK".into());
-        }
-        let mut file = std::fs::File::open(&apk)
-            .map_err(|_| "Nie można ponownie odczytać APK")?;
-        if !android_update_asset::verify_apk_stream(&mut file, &candidate)
-            .map_err(|_| "Nie można zweryfikować SHA-256")? {
-            return Err("Niezgodny SHA-256 pobranego APK".into());
-        }
-        drop(file);
-        let (identity, previous, target) =
-            android_update_package_manager::inspect_staged_worker_apk_details(&apk)?;
-        if identity != IdentityCheck::Verified {
-            return Err("Podpis, nazwa pakietu lub versionCode APK nie zgadzają się".into());
-        }
+        let (pinned, expires_at) = refresh_pinned_candidate(&selection_id).await?;
+        let candidate = pinned.apk();
+        let apk = android_update_download::staged_apk_path(&app, &pinned.release_operation_id)?;
+        let (previous, target) = inspect_pinned_apk(&apk, &candidate, pinned.version_code)?;
         if !android_update_package_manager::can_request_package_installation()? {
             return Err("Zezwól Android Workerowi na instalowanie aplikacji w ustawieniach systemu".into());
         }
         let _credential_use = credential_use_permit()?;
         let machine_token = token_entry()?.get_password(&server, &worker_id)?;
+        release_selection()?.require(&selection_id)?;
         // reserve_update journals the random hold before any network request.
         // The coordinator rejects running jobs and blocks further assignments.
         android_update_coordinator::reserve_update(&server, &worker_id, &machine_token).await?;
+        // A superseded selection must never open a PackageInstaller session.
+        // This synchronous section orders commit against subsequent selections.
+        let mut selection = release_selection()?;
+        selection.require(&selection_id)?;
+        if release_clock()? >= expires_at {
+            selection.invalidate(&selection_id);
+            return Err("Dowód wybranego wydania wygasł".into());
+        }
+        let (identity, installed_now, archive_code) =
+            android_update_package_manager::inspect_staged_worker_apk_details(&apk)?;
+        if identity != android_update_identity::IdentityCheck::Verified
+            || (installed_now, archive_code) != (previous, target)
+        {
+            return Err("Tożsamość zainstalowanego lub pobranego APK zmieniła się".into());
+        }
         let session_id = android_update_package_installer::stage_verified_apk_session(
             &apk, true, true, &candidate.expected_sha256,
         )?;
@@ -856,6 +1082,7 @@ async fn install_downloaded_worker_apk(
         // Success here means submitted to Android, NOT installed.
         // Consent is handled by the non-exported Kotlin receiver.
         android_update_package_installer::commit_staged_session(session_id)?;
+        selection.invalidate(&selection_id);
         Ok("submitted")
     }
 }
@@ -906,7 +1133,7 @@ async fn check_phone_stop_gate(
                 Err("Arena zażądała STOP. Telefon nie wyśle ruchu; wymagane uzgodnienie checkpointu przez Arenę".into())
             }
         }
-        StopInstruction::AwaitReconciliation | StopInstruction::Blocked => {
+        StopInstruction::NativeStopCheckpoint { .. } | StopInstruction::AwaitReconciliation | StopInstruction::Blocked => {
             Err("Arena blokuje inferencję do uzgodnienia zatrzymania".into())
         }
     }
@@ -927,9 +1154,53 @@ async fn execute_phone_inference_once(
     }
     #[cfg(target_os = "android")]
     {
-        let permit = android_local_llama::acquire_generation()?;
+        // The default path preserves legacy behavior. If a reviewed future
+        // build opens the gate, route only the authenticated v4 assignment
+        // to the native executor while retaining local and credential permits.
+        // This entry alone may recover a pending handoff. No new generation,
+        // credential change or maintenance may use the recovery permit.
+        let mut permit = android_local_llama::acquire_supervisor_recovery()?;
         let _credential_use = credential_use_permit()?;
         let token = token_entry()?.get_password(&server, &worker_id)?;
+        if let Some(handoff) = android_supervisor_handoff::read()? {
+            handoff.verify_binding(&server, &worker_id)?;
+            let outbox = android_native_stop_outbox::StopOutbox;
+            outbox.drain_pending(&permit, &server, &worker_id, &token).await?;
+            if let Some(proof) = android_update_coordinator::fetch_supervised_stop_proof(
+                &server, &worker_id, &token,
+            ).await? {
+                // The recovered STOP must belong to this exact journaled generation.
+                proof.verify_handoff(&server, &worker_id, &handoff)?;
+                outbox.persist_supervised_stop(&permit, proof)?;
+                outbox.drain_pending(&permit, &server, &worker_id, &token).await?;
+            }
+            use android_supervisor_handoff::HandoffStatus;
+            match android_update_coordinator::fetch_supervised_handoff_status(
+                &server, &worker_id, &token, &handoff,
+            ).await? {
+                HandoffStatus::Terminated(proof) => {
+                    // Local Binder reply is never a termination proof.
+                    android_supervisor_bridge::release(&handoff)?;
+                    android_supervisor_handoff::clear(proof)?;
+                    return Ok(serde_json::json!({"state": "supervisor_reconciled"}));
+                }
+                HandoffStatus::Registered => {
+                    // Replay already signed evidence, never launch a replacement.
+                    let _ = tauri::async_runtime::spawn_blocking(move ||
+                        android_supervisor_bridge::recover(&handoff)
+                    ).await.map_err(|_| "Nie można odzyskać sesji nadzorcy")??;
+                }
+                HandoffStatus::Pending => {
+                    android_native_executor::retry_unregistered_handoff(
+                        server, worker_id, token, permit, _credential_use, handoff,
+                    ).await?;
+                }
+            }
+            return Ok(serde_json::json!({"state": "awaiting_supervisor"}));
+        }
+        if !android_native_executor::NATIVE_DISPATCH_ENABLED {
+            permit.mark_legacy_generation();
+        }
         if android_native_stop_outbox::StopOutbox
             .drain_pending(&permit, &server, &worker_id, &token).await? {
             return Ok(serde_json::json!({"state": "stop_report_delivered"}));
@@ -938,9 +1209,38 @@ async fn execute_phone_inference_once(
             || android_update_install_journal::load()?.is_some() {
             return Err("Trwa aktualizacja APK — inferencja zablokowana".into());
         }
-        let assignment = android_update_coordinator::fetch_my_inference_job(
-            &server, &worker_id, &token,
-        ).await?;
+        if android_native_executor::NATIVE_DISPATCH_ENABLED
+            && android_native_executor::SUPERVISOR_HANDOFF_ENABLED
+        {
+            if let Some(proof) = android_update_coordinator::fetch_supervised_stop_proof(
+                &server, &worker_id, &token,
+            ).await? {
+                let outbox = android_native_stop_outbox::StopOutbox;
+                outbox.persist_supervised_stop(&permit, proof)?;
+                if outbox.drain_pending(&permit, &server, &worker_id, &token).await? {
+                    return Ok(serde_json::json!({"state": "stop_report_delivered"}));
+                }
+                return Err("Brak trwałego raportu nadzorowanego STOP".into());
+            }
+        }
+        let assignment = if android_native_executor::NATIVE_DISPATCH_ENABLED {
+            android_update_coordinator::fetch_native_inference_job(&server, &worker_id, &token).await?
+        } else {
+            android_update_coordinator::fetch_my_inference_job(&server, &worker_id, &token).await?
+        };
+        use android_native_executor::DispatchRoute;
+        match android_native_executor::dispatch_route(android_native_executor::NATIVE_DISPATCH_ENABLED, &assignment)? {
+            DispatchRoute::NativeV4 => {
+                // A native error returns directly. No Termux fallback.
+                return match android_native_executor::run(server, worker_id, permit, _credential_use, assignment).await? {
+                    android_native_executor::Outcome::AwaitingSupervisor => Ok(serde_json::json!({"state": "awaiting_supervisor"})),
+                    android_native_executor::Outcome::MoveReceived(state) => Ok(serde_json::json!({"state": state})),
+                    android_native_executor::Outcome::StopReportDelivered => Ok(serde_json::json!({"state": "stop_report_delivered"})),
+                };
+            }
+            DispatchRoute::Blocked => return Ok(serde_json::json!({"state": "blocked"})),
+            DispatchRoute::Legacy => permit.mark_legacy_generation(),
+        }
         let state = assignment.get("state").and_then(serde_json::Value::as_str)
             .ok_or("Brak stanu przydziału Areny")?;
         if state == "none" {
@@ -1338,7 +1638,19 @@ mod version_tests {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![worker_version, worker_status, inspect_phone_local_model, inspect_android_hardware_profile, set_local_resource_monitoring, inspect_android_resource_snapshot, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, report_worker_version, preview_worker_job, check_worker_release, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, execute_phone_inference_once, phone_inference_supported, reconcile_idle_phone_after_update])
+        .invoke_handler(tauri::generate_handler![worker_version, worker_status, inspect_phone_model_storage, inspect_embedded_llama_engine, prepare_reserved_phone_gguf, benchmark_reserved_phone_gguf, inspect_phone_quic_protocol, inspect_phone_local_model, inspect_android_hardware_profile, set_local_resource_monitoring, inspect_android_resource_snapshot, set_telemetry_sharing, sync_worker_telemetry, reconcile_telemetry_consent, pause_worker_telemetry, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, report_worker_version, preview_worker_job, check_worker_release, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, execute_phone_inference_once, phone_inference_supported, reconcile_idle_phone_after_update])
         .run(tauri::generate_context!())
         .expect("failed to run remote worker GUI");
+}
+
+#[cfg(test)]
+mod manual_benchmark_gate_tests {
+    #[test]
+    fn direct_command_denies_before_any_resource_or_engine_work() {
+        assert!(!super::MANUAL_NATIVE_BENCHMARK_ENABLED);
+        let result = tauri::async_runtime::block_on(
+            super::benchmark_reserved_phone_gguf("invalid-origin".into(), "invalid-worker".into())
+        );
+        assert_eq!(result.unwrap_err(), "Benchmark natywny wyłączony");
+    }
 }

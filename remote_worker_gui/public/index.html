@@ -4,11 +4,25 @@
 :root{font-family:system-ui,-apple-system,Segoe UI,sans-serif;color-scheme:dark;background:#0d1422;color:#f1f5f9}*{box-sizing:border-box}body{margin:0;padding:24px}.shell{max-width:920px;margin:auto}.eyebrow{color:#a5b4fc;letter-spacing:.12em;font-size:12px;font-weight:700}.top{display:flex;align-items:center;justify-content:space-between;gap:15px;flex-wrap:wrap}h1{font-size:29px;margin:8px 0}p{color:#aab7ca}.pill{background:#273346;border:1px solid #40506b;border-radius:99px;padding:8px 14px;font-size:13px}.grid{display:grid;grid-template-columns:1.2fr 1fr;gap:16px;margin-top:20px}.panel{background:#182335;border:1px solid #324259;border-radius:18px;padding:22px}h2{font-size:17px;margin:0 0 18px}.muted{color:#aab7ca;font-size:13px}label{display:block;margin:14px 0 6px;font-size:13px}input[type=text]{width:100%;background:#0d1422;border:1px solid #53627b;border-radius:9px;color:#fff;padding:12px;font:inherit}input[type=range]{width:100%;accent-color:#8b9aff}button{border:0;border-radius:10px;padding:12px 17px;background:#7c8cff;color:#0b1020;font-weight:700;cursor:pointer}button:disabled{opacity:.45;cursor:not-allowed}.worker-board{width:min(100%,380px);aspect-ratio:1;display:grid;grid-template-columns:repeat(8,minmax(0,1fr));border:2px solid #77869b;border-radius:7px;overflow:hidden;margin:12px auto}.worker-square{display:flex;align-items:center;justify-content:center;font-size:clamp(19px,5vw,38px);line-height:1;font-family:"DejaVu Sans",system-ui,sans-serif}.worker-square.light{background:#e8dfce;color:#182335}.worker-square.dark{background:#8195aa;color:#182335}.worker-square.last{box-shadow:inset 0 0 0 4px #fbbf24}.worker-square:empty::after{content:""}.secondary{background:#33435a;color:#fff}.buttons{display:flex;gap:9px;flex-wrap:wrap;margin-top:20px}.metric{display:flex;justify-content:space-between;border-bottom:1px solid #324259;padding:12px 0}.metric:last-child{border:0}.notice{margin-top:18px;border-left:3px solid #8b9aff;padding:12px 16px;background:#182335;color:#d6deeb;font-size:13px}.status{font-weight:700;color:#fbbf24}@media(max-width:680px){.grid{grid-template-columns:1fr}body{padding:14px}}
 select{width:100%;padding:12px;background:#0d1422;color:#fff;border:1px solid #53627b;border-radius:9px}.release-action{display:inline-block;padding:12px;color:#a5b4fc}.release-action[hidden]{display:none}
 .connection-feedback{flex:0 0 100%;display:flex;align-items:flex-start;gap:8px;font-size:13px;color:#aab7ca;overflow-wrap:anywhere}.connection-feedback[data-state="ok"]{color:#86efac}.connection-feedback[data-state="checking"]{color:#fbbf24}.connection-feedback[data-state="error"],.connection-feedback[data-state="missing"],.connection-feedback[data-state="rejected"]{color:#fca5a5}#connectionFeedbackIcon{flex:none;font-weight:700}
+button[data-icon]::before{content:attr(data-icon);display:inline-block;margin-inline-end:.5em}button:focus-visible{outline:2px solid #c7d2fe;outline-offset:3px}#nativeDiagnostics{margin-top:18px;border-top:1px solid #40506b;padding-top:12px}#nativeDiagnostics .metric{gap:12px;flex-wrap:wrap}#nativeDiagnostics strong{overflow-wrap:anywhere}
 #hardwareProfileValues,#resourceSnapshotValues{margin:12px 0;overflow-wrap:anywhere}
 #hardwareProfileValues dt,#resourceSnapshotValues dt{color:#aab7ca;margin-top:8px}
 #hardwareProfileValues dd,#resourceSnapshotValues dd{margin:2px 0 0}
 #readHardwareProfile:focus-visible{outline:3px solid #a5b4fc;outline-offset:3px}
-</style></head><body><main class="shell"><header class="top"><div><div class="eyebrow">AI CHESS ARENA · REMOTE WORKER</div><h1>Udostępnij moc komputera</h1><p>Ty decydujesz, kiedy i ile zasobów udostępniasz.</p></div><span class="pill" id="version">Wersja: sprawdzanie…</span><span class="pill" id="status">● Niepołączony</span></header><div class="grid"><section class="panel"><h2>Połącz z Areną</h2><label for="server">Adres serwera HTTPS</label><input id="server" type="text" value="https://arena.148-113-182-137.sslip.io" placeholder="https://arena.148-113-182-137.sslip.io" autocomplete="off"><label for="workerId">Identyfikator komputera</label><input id="workerId" type="text" placeholder="np. komputer_domowy_01" autocomplete="off"><label for="code">Token dostępu</label><input id="code" type="password" placeholder="Token wygenerowany w panelu Areny" autocomplete="off"><label><input id="rememberToken" type="checkbox" checked> Zapamiętaj token bezpiecznie na tym komputerze</label><div class="buttons"><button id="saveToken" type="button">Zapisz token</button><button id="pair" type="button" aria-describedby="connectionFeedback">Sprawdź połączenie HTTPS</button><div id="connectionFeedback" class="connection-feedback" role="status" aria-live="polite" aria-atomic="true" data-state="idle"><span id="connectionFeedbackIcon" aria-hidden="true">ⓘ</span><span id="connectionFeedbackText">Nie sprawdzono jeszcze połączenia.</span></div><button id="previewJob" type="button" class="secondary" disabled>Sprawdź przydzielone zadanie</button><button class="secondary" id="forgetToken" type="button">Usuń zapisany token</button><button class="secondary" id="disconnect" disabled>Odłącz</button></div><p class="muted" id="jobFeedback" role="status" aria-live="polite">Podgląd zadania wymaga zaakceptowanego tokenu. Nie uruchamia obliczeń.</p><p class="muted">Token musi zostać wcześniej wygenerowany przez administratora Areny.</p></section><section class="panel"><h2>Limity zasobów</h2><label for="cpu">CPU: <strong id="cpuValue">50%</strong></label><input id="cpu" type="range" min="10" max="90" step="10" value="50"><label for="ram">RAM: <strong id="ramValue">2048 MB</strong></label><input id="ram" type="range" min="512" max="8192" step="512" value="2048"><label for="gpu">GPU: <strong id="gpuValue">Wyłączone</strong></label><input id="gpu" type="checkbox"><div class="buttons"><button id="start" disabled>Start lokalnie</button><button id="pause" class="secondary" disabled>Pauza po ruchu</button><button id="stop" class="secondary" disabled>Stop po ruchu</button></div><div id="localModelDiagnostics" hidden><div class="buttons"><button id="checkLocalModel" type="button" class="secondary">Sprawdź model lokalny</button></div><p id="localModelStatus" class="muted" role="status" aria-live="polite">Model niesprawdzony.</p><p class="muted">Alias SHA-256 nie potwierdza integralności pliku GGUF.</p></div><p id="localInferenceStatus" class="muted" role="status" aria-live="polite">Aby liczyć na telefonie, uruchom lokalny llama.cpp na porcie 8088, a następnie sprawdź połączenie z Areną.</p></section><section class="panel"><h2>Aktualne zadanie</h2><div class="metric">Model podglądu: <strong id="jobModel" style="word-break:break-all">Brak</strong></div><div class="metric">FEN: <strong id="jobPosition" style="word-break:break-all">—</strong></div><div class="metric">ID: <strong id="jobMove">—</strong></div><div class="metric"><span class="muted">Model SHA-256</span><strong id="myAssignedModel">Brak</strong></div><div class="metric"><span class="muted">Zadanie</span><strong id="myAssignedGame">—</strong></div><div class="metric"><span class="muted">Wykonywanie</span><strong id="myAssignedStatus">Brak przydziału</strong></div><div id="myWorkerBoardSection" hidden><p class="muted" id="myWorkerBoardTitle"></p><div id="myWorkerBoard" class="worker-board" role="img" aria-label="Szachownica partii wykonywanej przez ten telefon"></div><p class="muted" id="myWorkerBoardProgress" role="status"></p></div><p class="muted" id="myWorkerBoardEmpty">Brak aktywnej partii przypisanej do tego telefonu.</p></section><section class="panel"><h2>Stan urządzenia</h2><div class="metric"><span class="muted">Połączenie</span><span class="status" id="connectionStatus">Nieaktywne</span></div><div class="metric"><span class="muted">Wykonywanie obliczeń</span><strong>Wyłączone</strong></div><div class="metric"><span class="muted">Wykorzystanie zasobów</span><strong>Brak pomiaru</strong></div>
+</style></head><body><main class="shell"><header class="top"><div><div class="eyebrow">AI CHESS ARENA · REMOTE WORKER</div><h1>Udostępnij moc komputera</h1><p>Ty decydujesz, kiedy i ile zasobów udostępniasz.</p></div><span class="pill" id="version">Wersja: sprawdzanie…</span><span class="pill" id="status">● Niepołączony</span></header><div class="grid"><section class="panel"><h2>Połącz z Areną</h2><label for="server">Adres serwera HTTPS</label><input id="server" type="text" value="https://arena.148-113-182-137.sslip.io" placeholder="https://arena.148-113-182-137.sslip.io" autocomplete="off"><label for="workerId">Identyfikator komputera</label><input id="workerId" type="text" placeholder="np. komputer_domowy_01" autocomplete="off"><label for="code">Token dostępu</label><input id="code" type="password" placeholder="Token wygenerowany w panelu Areny" autocomplete="off"><label><input id="rememberToken" type="checkbox" checked> Zapamiętaj token bezpiecznie na tym komputerze</label><div class="buttons"><button id="saveToken" type="button">Zapisz token</button><button id="pair" type="button" aria-describedby="connectionFeedback">Sprawdź połączenie HTTPS</button><div id="connectionFeedback" class="connection-feedback" role="status" aria-live="polite" aria-atomic="true" data-state="idle"><span id="connectionFeedbackIcon" aria-hidden="true">ⓘ</span><span id="connectionFeedbackText">Nie sprawdzono jeszcze połączenia.</span></div><button id="previewJob" type="button" class="secondary" disabled>Sprawdź przydzielone zadanie</button><button class="secondary" id="forgetToken" type="button">Usuń zapisany token</button><button class="secondary" id="disconnect" disabled>Odłącz</button></div><p class="muted" id="jobFeedback" role="status" aria-live="polite">Podgląd zadania wymaga zaakceptowanego tokenu. Nie uruchamia obliczeń.</p><p class="muted">Token musi zostać wcześniej wygenerowany przez administratora Areny.</p></section><section class="panel"><h2>Limity zasobów</h2><label for="cpu">CPU: <strong id="cpuValue">50%</strong></label><input id="cpu" type="range" min="10" max="90" step="10" value="50"><label for="ram">RAM: <strong id="ramValue">2048 MB</strong></label><input id="ram" type="range" min="512" max="8192" step="512" value="2048"><label for="gpu">GPU: <strong id="gpuValue">Wyłączone</strong></label><input id="gpu" type="checkbox"><div class="buttons"><button id="start" disabled>Start lokalnie</button><button id="pause" class="secondary" disabled>Pauza po ruchu</button><button id="stop" class="secondary" disabled>Stop po ruchu</button></div><div id="localModelDiagnostics" hidden><div class="buttons"><button id="checkLocalModel" type="button" class="secondary">Sprawdź model lokalny</button></div><p id="localModelStatus" class="muted" role="status" aria-live="polite">Model niesprawdzony.</p><p class="muted">Alias SHA-256 nie potwierdza integralności pliku GGUF.</p></div><div id="nativeDiagnostics" hidden>
+<h3>Diagnostyka natywna Android</h3>
+<p class="muted">Tylko odczyt. Wbudowana inferencja v4 pozostaje nieaktywna.</p>
+<div class="metric"><span>Biblioteki llama.cpp</span><strong id="embeddedEngineStatus">Nie sprawdzono</strong></div>
+<div class="metric"><span>Stan wykonawcy lokalnego</span><strong id="nativeRuntimeStatus">Nie sprawdzono</strong></div>
+<div class="metric"><span>Wolne miejsce</span><strong id="ggufFree">—</strong></div>
+<div class="metric"><span>Rezerwa systemowa</span><strong id="ggufReserve">—</strong></div>
+<div class="metric"><span>Dostępne dla modeli</span><strong id="ggufAvailable">—</strong></div>
+<div class="metric"><span>Cache GGUF</span><strong id="ggufInventory">—</strong></div>
+<div class="metric"><span>Transport testowy</span><strong id="quicStatus">Nie sprawdzono</strong></div>
+<div class="buttons"><button id="checkNativeDiagnostics" type="button" class="secondary" data-icon="⚙">Sprawdź silnik i pamięć</button><button id="checkQuicProtocol" type="button" class="secondary" data-icon="⇄">Sprawdź QUIC / HTTP3</button></div>
+<p class="muted" id="nativeDiagnosticFeedback" role="status" aria-live="polite">Obecność bibliotek i plików nie potwierdza gotowości do obliczeń.</p>
+<p class="muted">Próba sieciowa HEAD nie pobiera modeli. HTTPS jest poprawnym wynikiem negocjacji.</p>
+</div><p id="localInferenceStatus" class="muted" role="status" aria-live="polite">Aby liczyć na telefonie, uruchom lokalny llama.cpp na porcie 8088, a następnie sprawdź połączenie z Areną.</p></section><section class="panel"><h2>Aktualne zadanie</h2><div class="metric">Model podglądu: <strong id="jobModel" style="word-break:break-all">Brak</strong></div><div class="metric">FEN: <strong id="jobPosition" style="word-break:break-all">—</strong></div><div class="metric">ID: <strong id="jobMove">—</strong></div><div class="metric"><span class="muted">Model SHA-256</span><strong id="myAssignedModel">Brak</strong></div><div class="metric"><span class="muted">Zadanie</span><strong id="myAssignedGame">—</strong></div><div class="metric"><span class="muted">Wykonywanie</span><strong id="myAssignedStatus">Brak przydziału</strong></div><div id="myWorkerBoardSection" hidden><p class="muted" id="myWorkerBoardTitle"></p><div id="myWorkerBoard" class="worker-board" role="img" aria-label="Szachownica partii wykonywanej przez ten telefon"></div><p class="muted" id="myWorkerBoardProgress" role="status"></p></div><p class="muted" id="myWorkerBoardEmpty">Brak aktywnej partii przypisanej do tego telefonu.</p></section><section class="panel"><h2>Stan urządzenia</h2><div class="metric"><span class="muted">Połączenie</span><span class="status" id="connectionStatus">Nieaktywne</span></div><div class="metric"><span class="muted">Wykonywanie obliczeń</span><strong>Wyłączone</strong></div><div class="metric"><span class="muted">Wykorzystanie zasobów</span><strong>Brak pomiaru</strong></div>
 <section id="androidHardwarePanel" aria-labelledby="androidHardwareTitle" hidden>
 <h3 id="androidHardwareTitle">Sprzęt Androida</h3>
 <button id="readHardwareProfile" type="button" class="secondary">Odczytaj profil sprzętowy</button>
@@ -16,6 +30,15 @@ select{width:100%;padding:12px;background:#0d1422;color:#fff;border:1px solid #5
 <label><input id="localResourceMonitoring" type="checkbox"> Pokazuj bieżące zasoby na tym urządzeniu</label>
 <p id="localResourceStatus" class="muted" role="status">Pomiary lokalne wyłączone.</p>
 <dl id="resourceSnapshotValues" hidden></dl>
+<div id="telemetrySharingPanel" aria-labelledby="telemetrySharingTitle">
+<h4 id="telemetrySharingTitle">Udostępnianie telemetrii Arenie</h4>
+<p class="muted">Dobrowolne wysyłanie profilu sprzętu i lokalnych pomiarów do powiązanej Areny, tylko na pierwszym planie. Domyślnie wyłączone. Wyłączenie zatrzymuje lokalne raporty; potwierdzenie serwera może wymagać połączenia.</p>
+<div class="buttons"><button id="enableTelemetrySharing" type="button" class="secondary">Włącz udostępnianie</button>
+<button id="disableTelemetrySharing" type="button" class="secondary">Wyłącz udostępnianie</button>
+<button id="reconcileTelemetrySharing" type="button" class="secondary">Uzgodnij i wyłącz zgodę na bieżącym połączeniu</button></div>
+<p class="muted">Uzgodnienie nie włącza udostępniania. W razie zmiany powiązania poprzednia zgoda na serwerze może pozostać niepotwierdzona.</p>
+<p id="telemetrySharingStatus" class="muted" role="status" aria-live="polite">Udostępnianie wyłączone lokalnie; stan Areny nieznany.</p>
+</div>
 </section></section></div><section class="panel" style="margin-top:16px" aria-labelledby="updateTitle"><h2 id="updateTitle">Aktualizacje aplikacji</h2><label for="updateChannel">Kanał aktualizacji</label><select id="updateChannel" aria-describedby="updateChannelHelp"><option value="latest">Latest — stabilne</option><option value="pre-release">Pre-release — testowe</option></select><p class="muted" id="updateChannelHelp">Wybór kanału zmienia tylko sprawdzanie wydań na GitHub; nie pobiera ani nie instaluje APK.</p><a id="workerReleaseLink" href="#" rel="noopener noreferrer" target="_blank" hidden>Otwórz wydanie na GitHub</a><a id="updateNow" class="release-action" rel="noopener noreferrer" target="_blank" aria-describedby="updateManualHelp" hidden>Aktualizuj</a><p class="muted" id="updateManualHelp">Przycisk Aktualizuj otwiera oficjalną stronę wydania na GitHub do ręcznej aktualizacji. Nie pobiera ani nie instaluje APK.</p><p class="muted" id="updateStatus" role="status">Sprawdź, czy dostępna jest nowa wersja. Stabilne APK można zweryfikować i zainstalować po rezerwacji koordynatora i potwierdzeniu Androida.</p><label for="autoUpdateCheck"><input id="autoUpdateCheck" type="checkbox" checked> Automatycznie sprawdzaj dostępność nowych wersji (maksymalnie raz na 24 godziny przy uruchomieniu aplikacji)</label>
 <button id="checkUpdate" type="button" class="secondary">Sprawdź aktualizacje</button><a id="manualWorkerUpdate" href="#" target="_blank" rel="noopener noreferrer" hidden style="display:none;margin-left:10px;color:#b9c6ff">Otwórz wydanie APK w przeglądarce</a><button id="downloadWorkerApk" type="button" class="secondary" hidden disabled>Pobierz APK</button><button id="installWorkerApk" type="button" hidden disabled>Zainstaluj aktualizację</button><button id="resumeWorkerGame" type="button" disabled title="Wznowienie wymaga lokalnego silnika obliczeń na tym telefonie">Wznów</button><p class="muted" id="resumeWorkerStatus" role="status" aria-live="polite">Sprawdzanie możliwości wznowienia…</p><progress id="apkDownloadProgress" max="100" value="0" hidden aria-label="Postęp pobierania APK"></progress><p class="muted" id="apkDownloadStatus" role="status">Instalacja APK pozostaje wyłączona do czasu weryfikacji certyfikatu i stanu zadań.</p><button id="checkUpdateSafety" type="button" class="secondary">Sprawdź stan zadań</button><p class="muted" id="updateSafetyStatus" role="status">Instalacja aktualizacji jest wyłączona.</p><button id="checkCoordinatorStop" type="button" class="secondary">Sprawdź polecenie STOP z Areny</button><p class="muted" id="coordinatorStopStatus" role="status" aria-live="polite">Odczyt poleceń nie wstrzymuje obliczeń ani nie zezwala na instalację.</p><p class="muted" id="updateRecoveryStatus" role="status" aria-live="polite">Sprawdzanie lokalnej rezerwacji aktualizacji…</p><button id="initializeUpdateJournals" type="button" class="secondary" hidden>Uzgodnij dzienniki aktualizacji</button><p id="journalInitializationStatus" class="muted" role="status" aria-live="polite"></p><button id="inspectUpdateHold" type="button" class="secondary" hidden disabled>Sprawdź rezerwację na serwerze</button><p class="muted" id="updateHoldRemoteStatus" role="status" aria-live="polite"></p><button id="inspectAndroidSessions" type="button" class="secondary" hidden disabled>Sprawdź sesje instalatora Android</button><p class="muted" id="androidSessionsStatus" role="status" aria-live="polite"></p></section>
 <aside class="notice" role="status"><span id="backendStatus">Sprawdzanie lokalnego backendu…</span> Token można zapisać i usunąć lokalnie. Weryfikacja tokenu przez VPS jest dostępna po kliknięciu „Sprawdź połączenie HTTPS”. Obliczenia nie są jeszcze podłączone, a przyciski sterowania pozostają nieaktywne.</aside></main><script>
@@ -87,6 +110,7 @@ async function checkPhoneLocalModel(force=false){
  try{
   if(await invoke('phone_inference_supported')!==true)return;
   document.getElementById('localModelDiagnostics').hidden=false;
+  document.getElementById('nativeDiagnostics').hidden=false;
   if(document.hidden||phoneWorkerRunning||phoneWorkerEnabled)return;
   localModelLastCheck=Date.now();
   button.disabled=true;
@@ -107,6 +131,42 @@ async function checkPhoneLocalModel(force=false){
 document.getElementById('checkLocalModel').addEventListener('click',()=>{void checkPhoneLocalModel(true);});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)void checkPhoneLocalModel();});
 void checkPhoneLocalModel();
+const diagnosticText=(id,text)=>{document.getElementById(id).textContent=text;};
+function gib(bytes){return Number.isSafeInteger(bytes)&&bytes>=0?(bytes/1073741824).toFixed(2)+' GiB':'Nieznane';}
+async function inspectNativeDiagnostics(){
+ const invoke=window.__TAURI__?.core?.invoke;
+ const button=document.getElementById('checkNativeDiagnostics');
+ if(typeof invoke!=='function'||button.disabled)return;
+ button.disabled=true;
+ for(const id of ['ggufFree','ggufReserve','ggufAvailable','ggufInventory','embeddedEngineStatus','nativeRuntimeStatus'])diagnosticText(id,'Sprawdzanie…');
+ try{
+  const [engine,storage]=await Promise.allSettled([invoke('inspect_embedded_llama_engine'),invoke('inspect_phone_model_storage')]);
+  const e=engine.status==='fulfilled'?engine.value:null;
+  diagnosticText('embeddedEngineStatus',e?.abi_available===true?'Biblioteki ABI dostępne':'Niedostępne / błąd diagnostyki');
+  const nativePhases={no_model:'Brak załadowanego modelu',loading:'Ładowanie modelu',
+   loaded:'Model załadowany',generating:'Natywne obliczenia aktywne',unloading:'Zwalnianie modelu'};
+  diagnosticText('nativeRuntimeStatus',nativePhases[e?.native_runtime_phase]||'Nieznany');
+  const v=storage.status==='fulfilled'?storage.value:null;
+  diagnosticText('ggufFree',gib(v?.free_bytes));
+  diagnosticText('ggufReserve',gib(v?.reserve_bytes));
+  diagnosticText('ggufAvailable',gib(v?.available_for_models_bytes));
+  diagnosticText('ggufInventory',Number.isSafeInteger(v?.cached_models)&&v.cached_models>=0?v.cached_models+' modeli · '+gib(v.cached_bytes):'Nieznane');
+  diagnosticText('nativeDiagnosticFeedback','Wbudowana inferencja v4 nieaktywna. Cache nie jest dowodem integralności ani przydziału.');
+ }finally{button.disabled=false;}
+}
+async function inspectQuicProtocol(){
+ const invoke=window.__TAURI__?.core?.invoke;
+ const button=document.getElementById('checkQuicProtocol');
+ if(typeof invoke!=='function'||button.disabled)return;
+ button.disabled=true;diagnosticText('quicStatus','Sprawdzanie…');
+ try{
+  const protocol=await invoke('inspect_phone_quic_protocol');
+  diagnosticText('quicStatus',({h3:'QUIC / HTTP3',h2:'HTTPS / HTTP2','http/1.1':'HTTPS / HTTP1.1'})[protocol]||'Nieznany protokół');
+ }catch(_){diagnosticText('quicStatus','Próba niedostępna / błąd sieci');}
+ finally{button.disabled=false;}
+}
+document.getElementById('checkNativeDiagnostics').addEventListener('click',()=>{void inspectNativeDiagnostics();});
+document.getElementById('checkQuicProtocol').addEventListener('click',()=>{void inspectQuicProtocol();});
 
 const phoneStartButton=document.getElementById('start');
 const phonePauseButton=document.getElementById('pause');
@@ -135,6 +195,10 @@ async function processOnePhoneMove(){
    phoneInferenceStatus.textContent='Arena potwierdziła odbiór raportu STOP. Odbieranie kolejnych zadań jest wstrzymane.';
   }else if(result?.state==='received_not_applied'||result?.state==='already_received'){
    phoneInferenceStatus.textContent='Telefon wykonał obliczenie. Ruch przekazany Arenie; zatwierdzenie partii należy do Areny.';
+  }else if(result?.state==='awaiting_supervisor'){
+   phoneInferenceStatus.textContent='Arena przekazała przydział. Worker czeka na nadzorcę wykonania.';
+  }else if(result?.state==='supervisor_reconciled'){
+   phoneInferenceStatus.textContent='Zakończenie generacji nadzorcy zweryfikowane. Stan zadania i możliwość aktualizacji rozlicza Arena.';
   }else if(result?.state==='awaiting_arena'){
    phoneInferenceStatus.textContent='Wynik oczekuje na zatwierdzenie przez Arenę.';
   }else if(result?.state==='ready'){
@@ -415,15 +479,93 @@ function renderResourceSnapshot(snapshot){
  localResourceStatus.textContent='Próbka lokalna: '+new Date(snapshot.observed_at_ms).toLocaleTimeString('pl-PL');
 }
 
+// The native journal is the consent authority. No localStorage sharing flag.
+function setupTelemetrySharing(invoke){
+ const status=document.getElementById('telemetrySharingStatus');
+ const enable=document.getElementById('enableTelemetrySharing');
+ const disable=document.getElementById('disableTelemetrySharing');
+ const reconcile=document.getElementById('reconcileTelemetrySharing');
+ let revision=0, polling=false, changing=false;
+ const messages={
+  off_local:'Udostępnianie wyłączone lokalnie; stan Areny nieznany.',
+  off_confirmed:'Udostępnianie wyłączone — Arena potwierdziła stan.',
+  on:'Udostępnianie włączone na pierwszym planie.',
+  retry:'Raport oczekuje na potwierdzenie; ponowienia ograniczone.',
+  revoke_pending:'Udostępnianie wyłączone lokalnie; odwołanie oczekuje na Arenę.',
+  uncertain:'Raportowanie wstrzymane. Uzgodnij stan zgody przed ponownym włączeniem.',
+  binding_changed:'Powiązanie poświadczenia zmienione. Raportowanie wstrzymane; uzgodnij zgodę.',
+  paused:'Raportowanie wstrzymane.',
+  expired:'Przeterminowany raport odrzucony; jego identyfikator nie zostanie ponownie użyty.'
+ };
+ function render(result){
+  if(result?.state==='busy')return;
+  status.textContent=messages[result?.state]||messages.uncertain;
+  if(result?.previous_binding_unresolved===true)status.textContent+=' Stan poprzedniego powiązania pozostaje niepotwierdzony.';
+ }
+ async function refresh(){
+  if(document.hidden||polling||changing)return;
+  polling=true;
+  const snapshot=connectionSnapshot(), current=revision;
+  try{
+   const result=await invoke('sync_worker_telemetry',{server:snapshot.server,workerId:snapshot.workerId,foreground:true});
+   if(current===revision&&connectionIsCurrent(snapshot)&&!document.hidden)render(result);
+  }catch(_){if(current===revision&&connectionIsCurrent(snapshot))render({state:'uncertain'});}
+  finally{polling=false;}
+ }
+ async function change(command,enabled){
+  // Disable stays available while an enable/retry is outstanding.
+  if(document.hidden||(changing&&enabled!==false))return;
+  const current=++revision,snapshot=connectionSnapshot();
+  changing=true;enable.disabled=true;reconcile.disabled=true;
+  if(enabled===false)status.textContent=messages.revoke_pending;
+  else status.textContent='Uzgadnianie zgody…';
+  try{
+   const args={server:snapshot.server,workerId:snapshot.workerId};
+   if(command==='set_telemetry_sharing')args.enabled=enabled;
+   const result=await invoke(command,args);
+   if(current===revision&&connectionIsCurrent(snapshot))render(result);
+  }catch(_){if(current===revision)render({state:'uncertain'});}
+  finally{
+   if(current===revision){changing=false;enable.disabled=false;reconcile.disabled=false;}
+  }
+ }
+ enable.addEventListener('click',()=>void change('set_telemetry_sharing',true));
+ disable.addEventListener('click',()=>void change('set_telemetry_sharing',false));
+ reconcile.addEventListener('click',()=>void change('reconcile_telemetry_consent'));
+ function fence(){
+  revision++;changing=false;enable.disabled=false;reconcile.disabled=false;
+  render({state:'binding_changed'});
+  void invoke('pause_worker_telemetry').catch(()=>render({state:'uncertain'}));
+ }
+ for(const field of ['server','workerId'])document.getElementById(field).addEventListener('input',fence);
+ // Forget and disconnect are explicit local stops. Actual credential mutation
+ // remains in the existing native lifecycle; a same-token registration does
+ // not change the credential generation.
+ for(const id of ['forgetToken','disconnect'])document.getElementById(id).addEventListener('click',fence);
+ document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){
+   revision++;changing=false;enable.disabled=false;reconcile.disabled=false;
+   const snapshot=connectionSnapshot();
+   void invoke('sync_worker_telemetry',{server:snapshot.server,workerId:snapshot.workerId,foreground:false}).catch(()=>{});
+   render({state:'paused'});
+  }
+ });
+ return refresh;
+}
+
 async function setupLocalResourceMonitoring(invoke){
  try{localResourceMonitoring.checked=localStorage.getItem(localResourceKey)==='1';}
  catch(_error){localResourceMonitoring.checked=false;}
+ const refreshTelemetry=setupTelemetrySharing(invoke);
 
  async function refresh(epoch){
-   if(epoch!==resourceEpoch||!localResourceMonitoring.checked||document.hidden)return;
+   if(epoch!==resourceEpoch||document.hidden)return;
+   void refreshTelemetry(); // same cadence; native collector/cache is shared
    try{
-     const snapshot=await invoke('inspect_android_resource_snapshot',{foreground:true});
-     if(epoch===resourceEpoch&&!document.hidden)renderResourceSnapshot(snapshot);
+     if(localResourceMonitoring.checked){
+       const snapshot=await invoke('inspect_android_resource_snapshot',{foreground:true});
+       if(epoch===resourceEpoch&&!document.hidden)renderResourceSnapshot(snapshot);
+     }
    }catch(_error){
      if(epoch===resourceEpoch)clearResourceSnapshot('Pomiary chwilowo niedostępne.');
    }finally{
@@ -450,7 +592,7 @@ async function setupLocalResourceMonitoring(invoke){
        if(epoch===resourceEpoch)clearResourceSnapshot('Nie można zmienić stanu pomiarów.');
        return;
      }
-     if(epoch===resourceEpoch&&enabled&&!document.hidden)void refresh(epoch);
+     if(epoch===resourceEpoch&&!document.hidden)void refresh(epoch);
    });
  }
  localResourceMonitoring.addEventListener('change',()=>apply(true));
@@ -505,7 +647,9 @@ function saveUpdateChannel(channel){
  if(channel!=='latest'&&channel!=='pre-release')return false;
  try{localStorage.setItem(updateChannelKey,channel);return true;}catch(_){return false;}
 }
+let currentUpdateSelection=null, installingWorkerApk=false;
 function hideReleaseLink(){
+ currentUpdateSelection=null;
  const manual=document.getElementById('manualWorkerUpdate');
  manual.hidden=true;manual.style.display='none';manual.removeAttribute('href');
  const download=document.getElementById('downloadWorkerApk');
@@ -530,8 +674,9 @@ updateToggle.addEventListener('change',()=>{
 });
 let checkingUpdate=false, channelChangedDuringCheck=false, updateChannelRevision=0;
 async function checkForWorkerUpdate(){
+ if(installingWorkerApk)return;
  if(checkingUpdate){channelChangedDuringCheck=true;return;}
- const channel=releaseChannel.value, revision=updateChannelRevision;
+ const channel=releaseChannel.value, revision=++updateChannelRevision;
  const status=document.getElementById('updateStatus');
  const button=document.getElementById('checkUpdate');
  const invoke=window.__TAURI__?.core?.invoke;
@@ -539,16 +684,23 @@ async function checkForWorkerUpdate(){
  checkingUpdate=true;
  button.disabled=true;
  hideReleaseLink();
- status.textContent='Sprawdzanie wydań GitHub — '+(channel==='latest'?'Latest':'Pre-release')+'…';
+ status.textContent='Sprawdzanie wydań Workera — '+(channel==='latest'?'Latest':'Pre-release')+'…';
  try{
   const info=await invoke('check_worker_release',{channel});
   if(revision!==updateChannelRevision)return;
   if(channel!==releaseChannel.value)return; // Never show results from the old channel.
   const download=document.getElementById('downloadWorkerApk');
-  download.hidden=!(channel==='latest' && info.update_available===true && info.apk_asset_available===true);
+  currentUpdateSelection=typeof info.selection_id==='string' && info.update_available===true
+   && info.apk_asset_available===true?info.selection_id:null;
+  download.hidden=!currentUpdateSelection;
   download.disabled=download.hidden||downloadingWorkerApk;
   const tag=info?.latest_version;
-  if(!tag){
+  if(Number.isSafeInteger(info.installed_version_code)){
+   const current=info.current_version+' (versionCode '+info.installed_version_code+')';
+   status.textContent=!tag?'Brak zweryfikowanych wydań w wybranym kanale. Zainstalowana: '+current+'.':
+    (info.update_available?'Dostępne zweryfikowane wydanie '+tag+'. Zainstalowana: '+current+'.':
+     'Zainstalowana: '+current+'. Wydanie '+tag+' nie ma wyższego versionCode.');
+  }else if(!tag){
    status.textContent='Brak opublikowanych wydań Workera w kanale '+(channel==='latest'?'Latest':'Pre-release')+'. Zainstalowana: '+info.current_version+'.';
   }else if(info.update_available){
    status.textContent='W kanale '+(channel==='latest'?'Latest':'Pre-release')+' dostępne wydanie '+tag+' (zainstalowana: '+info.current_version+'). '+(channel==='latest'?(info.apk_asset_available===true?'Dostępny APK ARM64 do zweryfikowania.':'Brak kwalifikującego się pliku APK ARM64')+'. Instalacja pozostaje wyłączona.':'Instalacja tylko ręczna.');
@@ -616,7 +768,8 @@ if(window.__TAURI__?.event?.listen){
  }).catch(()=>{if(downloadingWorkerApk&&downloadRevision===updateChannelRevision)apkStatus.textContent='Nie można odczytać postępu pobierania.';});
 }
 downloadApkButton.addEventListener('click',async()=>{
- if(releaseChannel.value!=='latest'||downloadingWorkerApk || downloadApkButton.disabled)return;
+ const selectionId=currentUpdateSelection;
+ if(!selectionId||downloadingWorkerApk||installingWorkerApk||downloadApkButton.disabled)return;
  const invoke=window.__TAURI__?.core?.invoke;
  if(!invoke){apkStatus.textContent='Pobieranie wymaga aplikacji Android.';return;}
  installApkButton.hidden=true;installApkButton.disabled=true;
@@ -624,13 +777,13 @@ downloadApkButton.addEventListener('click',async()=>{
  downloadRevision=revision;downloadingWorkerApk=true;downloadApkButton.disabled=true;apkProgress.hidden=false;apkProgress.value=0;
  apkStatus.textContent='Pobieranie i weryfikacja SHA-256 APK…';
  try{
-  await invoke('download_worker_apk');
+  await invoke('download_worker_apk',{selectionId});
   if(revision!==updateChannelRevision)return;
   apkProgress.value=100;
   apkStatus.textContent='APK pobrany. Sprawdzanie certyfikatu i wersji przez Android…';
-  const identity=await invoke('verify_downloaded_worker_apk');
+  const identity=await invoke('verify_downloaded_worker_apk',{selectionId});
   if(revision!==updateChannelRevision)return;
-  if(releaseChannel.value==='latest' && identity?.verified===true && identity.installer_permission===true){
+  if(selectionId===currentUpdateSelection && identity?.verified===true && identity.installer_permission===true){
    installApkButton.hidden=false;installApkButton.disabled=false;
   }
   apkStatus.textContent=identity?.verified===true
@@ -642,18 +795,23 @@ downloadApkButton.addEventListener('click',async()=>{
   if(revision!==updateChannelRevision)return;
   installApkButton.hidden=true;installApkButton.disabled=true;
   apkStatus.textContent='Nie udało się bezpiecznie pobrać APK. Żadna instalacja nie została uruchomiona.';
- }finally{downloadRevision=null;downloadingWorkerApk=false;downloadApkButton.disabled=downloadApkButton.hidden||releaseChannel.value!=='latest';}
+ }finally{downloadRevision=null;downloadingWorkerApk=false;downloadApkButton.disabled=downloadApkButton.hidden||!currentUpdateSelection;}
 });
 // The native command rechecks coordinator state, SHA-256 and signer
 // immediately before the OS PackageInstaller transaction.
 installApkButton.addEventListener('click',async()=>{
- if(releaseChannel.value!=='latest'||installApkButton.disabled)return;
+ const selectionId=currentUpdateSelection;
+ if(!selectionId||installingWorkerApk||installApkButton.disabled)return;
  const invoke=window.__TAURI__?.core?.invoke;
  if(!invoke){apkStatus.textContent='Instalacja wymaga Workera na Androidzie.';return;}
+ installingWorkerApk=true;
  installApkButton.disabled=true;
+ releaseChannel.disabled=true;
+ document.getElementById('checkUpdate').disabled=true;
  apkStatus.textContent='Weryfikowanie APK i rezerwowanie instalacji…';
  try{
   const result=await invoke('install_downloaded_worker_apk',{
+   selectionId,
    server:document.getElementById('server').value.trim(),
    workerId:document.getElementById('workerId').value.trim()
   });
@@ -664,6 +822,11 @@ installApkButton.addEventListener('click',async()=>{
   apkStatus.textContent='Nie można rozpocząć instalacji: '+String(error||'nieznany błąd')+
    '. Przy niepewnym stanie nie próbuj ponownie bez uzgodnienia rezerwacji.';
   await refreshUpdateRecoveryStatus();
+ }finally{
+  installingWorkerApk=false;
+  releaseChannel.disabled=false;
+  document.getElementById('checkUpdate').disabled=false;
+  hideReleaseLink();
  }
 });
 async function reconcileInstalledApkAtStartup(){

@@ -4,13 +4,6 @@ name: Android Worker ARM64 APK (reusable)
 # No workflow_dispatch: unchanged code cannot request a build.
 on:
   workflow_call:
-    secrets:
-      WORKER_ANDROID_DEBUG_KEYSTORE_B64:
-        required: false
-      WORKER_ANDROID_DEBUG_STORE_PASSWORD:
-        required: false
-      WORKER_ANDROID_DEBUG_KEY_PASSWORD:
-        required: false
 
 permissions:
   contents: read
@@ -146,18 +139,24 @@ jobs:
         run: |
           set -euo pipefail
           # Install SDK packages directly using the official Android CLI.
-          # Only Android 16 API 36 and the pinned NDK are needed for ARM64.
+          # Only Android 17 API 37.0 and the pinned NDK are needed for ARM64.
           android="$ANDROID_HOME/cmdline-tools/22.0/bin/android"
           # Android CLI prompts when a new Android SDK license must be accepted.
           # Exit status must come from the installer, not the yes process.
           set +o pipefail
           yes | "$android" --sdk="$ANDROID_HOME" sdk install \
-            platform-tools platforms/android-36 build-tools/36.0.0 ndk/27.2.12479018
+            platform-tools platforms/android-37.0 build-tools/36.0.0 ndk/27.2.12479018
           set -o pipefail
-          test -s "$ANDROID_HOME/platforms/android-36/android.jar"
+          test -s "$ANDROID_HOME/platforms/android-37.0/android.jar"
           test -d "$ANDROID_HOME/ndk/27.2.12479018"
           test -x "$ANDROID_HOME/build-tools/36.0.0/apksigner"
           echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - name: Compile independent STOP supervisor and Worker Binder contract
+        working-directory: .
+        shell: bash
+        run: |
+          ANDROID_PLATFORM_JAR="$ANDROID_HOME/platforms/android-37.0/android.jar" \
+            bash tests/android/stop-supervisor-prototype/build.sh --check-supervisor
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
@@ -173,6 +172,12 @@ jobs:
           # Generated Android sources are recreated on CI; install the
           # version-controlled PackageInstaller receiver before compiling.
           python3 android/inject_package_installer.py
+          python3 android/force_extracted_native_libs.py
+      - name: Build and bundle pinned embedded llama.cpp for ARM64
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash android/build_embedded_llama.sh
       - name: Fingerprint generated Gradle dependency inputs
         id: modules
         working-directory: .
@@ -184,28 +189,6 @@ jobs:
           key: ${{ steps.modules.outputs.key }}
       - name: Install branded Android pawn launcher resources
         run: bash android/install_pawn_icons.sh
-      - name: Restore original Android test signing key
-        # Never provide the keystore to pull_request or untrusted source builds.
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        shell: bash
-        env:
-          WORKER_KEYSTORE_B64: ${{ secrets.WORKER_ANDROID_DEBUG_KEYSTORE_B64 }}
-          STORE_PASSWORD: ${{ secrets.WORKER_ANDROID_DEBUG_STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.WORKER_ANDROID_DEBUG_KEY_PASSWORD }}
-        run: |
-          set -euo pipefail
-          umask 077
-          test -n "$WORKER_KEYSTORE_B64"
-          # This is a *debug* keystore; Gradle's debug signing expects these defaults.
-          test "$STORE_PASSWORD" = android
-          test "$KEY_PASSWORD" = android
-          mkdir -p "$HOME/.android"
-          printf '%s' "$WORKER_KEYSTORE_B64" | base64 --decode > "$HOME/.android/debug.keystore"
-          test -s "$HOME/.android/debug.keystore"
-          chmod 600 "$HOME/.android/debug.keystore"
-          actual="$("$JAVA_HOME/bin/keytool" -list -v -keystore "$HOME/.android/debug.keystore" -alias androiddebugkey -storepass:env STORE_PASSWORD | awk '/SHA256:/ {gsub(":", "", $2); print tolower($2); exit}')"
-          # Pinned to the cert in the original installed APK on the owner's VPS.
-          test "$actual" = 3f0449ec3a2399ec669cce2dcbd6aa7262671345dfb983c33e2cadf4d1b0da12
       - name: Compile Android Worker
         run: python3 ../scripts/retry_http_429.py npx --no-install tauri android build --apk --target aarch64 --ci --debug
       - name: Verify signature and SHA-256
@@ -214,15 +197,18 @@ jobs:
           set -euo pipefail
           apk=src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
           test -s "$apk"
+          entries="$(unzip -Z1 "$apk")"
+          for name in llama ggml ggml-base ggml-cpu arena_llama_bridge; do
+            grep -Fxq "lib/arm64-v8a/lib${name}.so" <<< "$entries"
+          done
           python3 android/verify_apk_launcher.py "$apk"
           python3 android/verify_apk_backup.py "$ANDROID_HOME/build-tools/36.0.0/aapt" "$apk"
           signer="$ANDROID_HOME/build-tools/36.0.0/apksigner"
           test -x "$signer"
           "$signer" verify --verbose "$apk"
-          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
-            signed_cert="$("$signer" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1)"
-            test "$signed_cert" = 3f0449ec3a2399ec669cce2dcbd6aa7262671345dfb983c33e2cadf4d1b0da12
-          fi
+          signed_cert="$("$signer" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1)"
+          [[ "$signed_cert" =~ ^[0-9a-f]{64}$ ]]
+          test "$signed_cert" != 3f0449ec3a2399ec669cce2dcbd6aa7262671345dfb983c33e2cadf4d1b0da12
           # Derive the public filename from the actual built Android package,
           # never a hardcoded workflow version or an untrusted PR input.
           badging="$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk")"
@@ -240,7 +226,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:
-          name: ai-chess-arena-worker-arm64-debug
+          name: ai-chess-arena-worker-arm64-ci-debug
           path: remote_worker_gui/dist/
           if-no-files-found: error
           retention-days: 90

@@ -1,5 +1,6 @@
 """Integrity-checked, transactional checkpoints for resumable tournaments."""
 from __future__ import annotations
+from contextlib import closing
 
 import hashlib
 import json
@@ -11,7 +12,7 @@ SCHEMA_VERSION = 1
 
 
 def ensure_schema(db_path: str | Path) -> None:
-    with sqlite3.connect(db_path, timeout=10) as db:
+    with closing(sqlite3.connect(db_path, timeout=10)) as db, db:
         db.execute('''CREATE TABLE IF NOT EXISTS tournament_checkpoints (
             tournament_id INTEGER PRIMARY KEY,
             schema_version INTEGER NOT NULL,
@@ -36,7 +37,7 @@ def save(db_path: str | Path, tournament_id: int, payload: dict) -> dict:
     digest = hashlib.sha256(encoded.encode('utf-8')).hexdigest()
     stamp = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
     # SQLite transaction is atomic; synchronous=FULL requests durable commit.
-    with sqlite3.connect(db_path, timeout=10, isolation_level='IMMEDIATE') as db:
+    with closing(sqlite3.connect(db_path, timeout=10, isolation_level='IMMEDIATE')) as db, db:
         db.execute('PRAGMA synchronous=FULL')
         db.execute('''INSERT INTO tournament_checkpoints
             (tournament_id,schema_version,payload_json,sha256,updated_at)
@@ -54,7 +55,7 @@ def save(db_path: str | Path, tournament_id: int, payload: dict) -> dict:
 
 
 def load(db_path: str | Path, tournament_id: int) -> dict | None:
-    with sqlite3.connect(db_path, timeout=10) as db:
+    with closing(sqlite3.connect(db_path, timeout=10)) as db, db:
         return load_from_connection(db, tournament_id)
 
 
@@ -80,7 +81,7 @@ def load_from_connection(db: sqlite3.Connection, tournament_id: int) -> dict | N
 
 
 def delete(db_path: str | Path, tournament_id: int) -> None:
-    with sqlite3.connect(db_path, timeout=10) as db:
+    with closing(sqlite3.connect(db_path, timeout=10)) as db, db:
         db.execute('DELETE FROM tournament_checkpoints WHERE tournament_id=?', (int(tournament_id),))
 
 

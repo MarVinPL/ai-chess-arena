@@ -22,9 +22,9 @@ def test_registry_works_before_optional_worker_tables_exist(tmp_path):
         'assignment': None, 'capability': None, 'telemetry_ref': None, 'version_ref': None,
     }
     with closing(sqlite3.connect(path)) as db:
-        assert db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall() == [
-            ('worker_tokens',)
-        ]
+        assert set(db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()) == {
+            ('worker_tokens',), ('worker_assignment_liveness',),
+        }
 
 
 def test_registry_reports_current_snapshot_without_credentials_or_expired_job(tmp_path):
@@ -98,7 +98,7 @@ def test_registry_reads_telemetry_consent_and_freshness_separately_from_presence
     assert token not in str(later)
     assert epoch not in str(later)
 
-    store.set_consent(worker, token, enabled=False)
+    store.set_consent(worker, token, enabled=False, expected_epoch=epoch)
     disabled, = registry_snapshot(path, clock=lambda: now + 16)['workers']
     assert not disabled['telemetry_ref']['enabled']
     assert disabled['telemetry_ref']['resources'] is None

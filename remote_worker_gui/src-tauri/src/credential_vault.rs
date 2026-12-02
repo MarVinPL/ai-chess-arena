@@ -111,6 +111,18 @@ impl<B: Backend> CredentialVault<B> {
         Ok(record.token)
     }
 
+    /// Return the bound secret and its non-secret generation from one checked record.
+    /// The caller must retain the existing credential-use permit through the request.
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn bound_password(&self, server: &str, worker_id: &str) -> Result<(String, String), String> {
+        let target = CredentialTarget::new(server, worker_id)?;
+        let record = self.read_optional()?.ok_or("Brak zapisanego tokenu")?;
+        if record.target != target {
+            return Err("Zapisane poświadczenie dotyczy innego adresu HTTPS lub Worker ID".into());
+        }
+        Ok((record.token, record.generation))
+    }
+
     #[cfg(any(not(target_os = "android"), test))]
     pub(crate) fn set_password(
         &self, server: &str, worker_id: &str, token: &str,
@@ -220,6 +232,27 @@ mod tests {
     fn vault() -> CredentialVault<Fake> {
         CredentialVault::new(Fake::default())
     }
+    #[test]
+    fn telemetry_binding_uses_same_checked_record_and_real_rotation() {
+        let vault = vault();
+        let first = "a".repeat(43);
+        let replacement = "b".repeat(43);
+        vault.commit_registration(verify(&vault, &first), || Ok(()), || Ok(())).unwrap();
+        let (secret, generation) = vault.bound_password(SERVER, WORKER).unwrap();
+        assert_eq!(secret, first);
+        assert_eq!(generation.len(), 32);
+        assert!(vault.bound_password("https://other.example.com", WORKER).is_err());
+        assert!(vault.bound_password(SERVER, "other_worker").is_err());
+        vault.commit_registration(verify(&vault, &first), || Ok(()), || Ok(())).unwrap();
+        assert_eq!(vault.bound_password(SERVER, WORKER).unwrap().1, generation);
+        vault.commit_registration(verify(&vault, &replacement), || Ok(()), || Ok(())).unwrap();
+        let (secret, next) = vault.bound_password(SERVER, WORKER).unwrap();
+        assert_eq!(secret, replacement);
+        assert_ne!(next, generation);
+        vault.delete_credential(|| Ok(())).unwrap();
+        assert!(vault.bound_password(SERVER, WORKER).is_err());
+    }
+
     #[test]
     fn absence_corruption_and_backend_failure_are_distinct() {
         let v = vault();
@@ -481,7 +514,7 @@ pub(crate) mod journals {
     pub(crate) fn stop_read() -> Result<Option<String>, String> {
         native::journal_read("native-stop-v1")
     }
-    pub(crate) fn stop_insert(proof: &crate::android_native_stop_outbox::JoinedStop) -> Result<(), String> {
+    pub(crate) fn stop_insert(proof: &crate::android_native_stop_outbox::ReportableStop) -> Result<(), String> {
         native::stop_insert(proof)
     }
     pub(crate) fn stop_delete(

@@ -15,7 +15,7 @@ from remote_worker_job_binding import BoundWorkerResults
 from remote_worker_job_delivery import AuthenticatedJobDelivery
 from remote_worker_http_ingest import create_loopback_server
 from remote_worker_tokens import WorkerTokenStore
-from test_remote_worker_job_binding import setup_game
+from test_remote_worker_job_binding import confirm_network_readiness, setup_game
 
 WORKER = 'android_marvin_01'
 JOB = 'job_12345678'
@@ -26,6 +26,7 @@ def prepare(tmp_path, *, manifest):
     path, _, old, digest = setup_game(tmp_path)
     jobs = BoundWorkerResults(path)
     token = WorkerTokenStore(path).issue(WORKER, ttl_seconds=600)
+    confirm_network_readiness(path, WORKER, token, clock=jobs.clock)
     params = {'model_sha256': MODEL, 'max_tokens': 128} if manifest else {}
     jobs.assign_bound(WORKER, JOB, tournament_id=1, pairing_id=7,
                       expected_sha256=digest, timeout_seconds=300, **params)
@@ -116,13 +117,14 @@ def test_native_preview_pull_over_loopback_and_revocation(tmp_path):
 
 def test_public_route_is_read_only_with_bounded_json_and_server_token_checks():
     server = (Path(__file__).resolve().parents[1] / 'server.py').read_text()
-    assert "if path == '/api/remote-workers/job':" in server
-    assert "require_inference_manifest=True" in server
+    router = (Path(__file__).resolve().parents[1] / "worker_backend.py").read_text()
+    assert "if path == '/api/remote-workers/job':" in router
+    assert "require_inference_manifest=True" in router
     validator = (Path(__file__).resolve().parents[1] / 'remote_worker_http_validation.py').read_text()
     assert "'Transfer-Encoding'" in validator
     assert "_worker_rate_policy.admit_peer" in server
     assert "_worker_rate_policy.admit_authenticated" in server
-    assert "set(payload) != {'worker_id', 'token'}" in server
+    assert "set(payload) != {'worker_id', 'token'}" in router
     assert "'Content-Length'" in validator
 
 
@@ -160,6 +162,7 @@ def test_two_model_bound_remote_jobs_commit_two_moves_offline(tmp_path):
     path, _, _, _ = setup_game(tmp_path)
     jobs = BoundWorkerResults(path)
     token = WorkerTokenStore(path).issue(WORKER, ttl_seconds=600)
+    confirm_network_readiness(path, WORKER, token, clock=jobs.clock)
     server = create_loopback_server(path)
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()

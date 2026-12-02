@@ -10,7 +10,7 @@ from html.parser import HTMLParser
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 HTML = (ROOT / "index.html").read_text(encoding="utf-8")
 JS = (ROOT / "web/js/panel-icons.js").read_text(encoding="utf-8")
-SERVER = (ROOT / "server.py").read_text(encoding="utf-8")
+SERVER = (ROOT / "web_panel_assets.py").read_text(encoding="utf-8")
 
 
 class IconMarkup(HTMLParser):

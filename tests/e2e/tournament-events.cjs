@@ -9,7 +9,7 @@ const assets = new Map([
 ]);
 
 async function verifyJournal(browser, width, height) {
-  const page = await browser.newPage({ viewport: { width, height } });
+  const page = await browser.newPage({serviceWorkers:"block", viewport: { width, height } });
   const requests = [];
   let marked = false;
   try {

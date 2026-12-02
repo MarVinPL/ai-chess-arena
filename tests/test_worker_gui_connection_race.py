@@ -138,7 +138,7 @@ const source=html.slice(html.indexOf('const updateToggle='),html.indexOf('async 
 function setup(){
  const elements=new Map(),pending=[];
  const get=id=>{if(!elements.has(id))elements.set(id,{value:'',textContent:'',hidden:true,disabled:false,style:{},events:{},removeAttribute(){},addEventListener(n,f){this.events[n]=f;}});return elements.get(id)};
- const ctx=vm.createContext({document:{getElementById:get},localStorage:{getItem(){return null},setItem(){}},window:{__TAURI__:{core:{invoke(name){return new Promise((resolve,reject)=>pending.push({name,resolve,reject}))}}}}});
+ const ctx=vm.createContext({document:{getElementById:get},localStorage:{getItem(){return null},setItem(){}},window:{__TAURI__:{core:{invoke(name,args){return new Promise((resolve,reject)=>pending.push({name,args,resolve,reject}))}}}}});
  vm.runInContext(source,ctx);
  return {get,pending,run:s=>vm.runInContext(s,ctx)};
 }
@@ -146,9 +146,10 @@ const tick=()=>new Promise(r=>setImmediate(r));
 (async()=>{
  for(const failure of [false,true]){
   const t=setup(),dl=t.get('downloadWorkerApk');
-  dl.hidden=false;dl.disabled=false;
+  t.run("currentUpdateSelection='opaque-id'");dl.hidden=false;dl.disabled=false;
   const work=dl.events.click();
   assert.equal(t.pending[0].name,'download_worker_apk');
+  assert.equal(t.pending[0].args.selectionId,'opaque-id');
   t.get('updateChannel').value='pre-release';t.get('updateChannel').events.change();
   t.get('updateChannel').value='latest';t.get('updateChannel').events.change();
   const status=t.get('apkDownloadStatus').textContent;
@@ -158,7 +159,7 @@ const tick=()=>new Promise(r=>setImmediate(r));
   assert.equal(t.get('installWorkerApk').hidden,true);
   assert.equal(t.pending.some(p=>p.name==='verify_downloaded_worker_apk'),false);
  }
- const t=setup(),dl=t.get('downloadWorkerApk');dl.hidden=false;dl.disabled=false;
+ const t=setup(),dl=t.get('downloadWorkerApk');t.run("currentUpdateSelection='opaque-id'");dl.hidden=false;dl.disabled=false;
  const work=dl.events.click();t.pending[0].resolve();await tick();
  assert.equal(t.pending[1].name,'verify_downloaded_worker_apk');
  t.get('updateChannel').value='pre-release';t.get('updateChannel').events.change();
@@ -172,6 +173,26 @@ const tick=()=>new Promise(r=>setImmediate(r));
  await check;
  assert.equal(u.get('downloadWorkerApk').hidden,true);
  assert.equal(u.pending.length,2);
+ const p=setup(),pre=p.get('updateChannel');
+ pre.value='pre-release';
+ const preCheck=p.run('checkForWorkerUpdate()');
+ p.pending[0].resolve({update_available:true,apk_asset_available:true,latest_version:'worker-v0.1.5-test.5',selection_id:'pre-id'});
+ await preCheck;
+ const preDl=p.get('downloadWorkerApk'),preInstall=p.get('installWorkerApk');
+ assert.equal(preDl.hidden,false);
+ const transfer=preDl.events.click();
+ assert.equal(p.pending[1].args.selectionId,'pre-id');
+ p.pending[1].resolve();await tick();
+ assert.equal(p.pending[2].args.selectionId,'pre-id');
+ p.pending[2].resolve({verified:true,installer_permission:true});await transfer;
+ assert.equal(preInstall.hidden,false);
+ const install=preInstall.events.click();
+ assert.equal(p.pending[3].name,'install_downloaded_worker_apk');
+ assert.equal(p.pending[3].args.selectionId,'pre-id');
+ assert.equal(pre.disabled,true);
+ p.pending[3].resolve('submitted');await install;
+ assert.equal(pre.disabled,false);
+ assert.equal(preInstall.hidden,true);
 })().catch(e=>{console.error(e);process.exitCode=1});
 """
     subprocess.run(["node", "-e", script, str(UI)], check=True, timeout=15)

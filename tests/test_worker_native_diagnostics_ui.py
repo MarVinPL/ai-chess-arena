@@ -1,0 +1,361 @@
+"""Read-only native diagnostic UI contract and asynchronous behavior."""
+from pathlib import Path
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[1]
+HTML = ROOT / "remote_worker_gui/public/index.html"
+
+def test_native_diagnostic_ipc_is_read_only():
+    source = HTML.read_text()
+    rust = (ROOT / "remote_worker_gui/src-tauri/src/lib.rs").read_text()
+    for command in ("inspect_phone_model_storage", "inspect_embedded_llama_engine", "inspect_phone_quic_protocol"):
+        assert f"async fn {command}(" in rust
+        assert f"invoke('{command}')" in source
+    assert "initializeNativeDiagnostics" not in source
+    executor = (ROOT / "remote_worker_gui/src-tauri/src/android_native_executor.rs").read_text()
+    assert "const NATIVE_DISPATCH_ENABLED: bool = false;" in executor
+    assert '"native_dispatch_enabled": android_native_executor::NATIVE_DISPATCH_ENABLED' in rust
+    assert 'id="nativeDiagnostics" hidden' in source
+
+def test_native_diagnostics_success_failure_and_duplicate_click():
+    subprocess.run(["node", "-e", r"""
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const html = fs.readFileSync(process.argv[1], 'utf8');
+const a = html.indexOf('const diagnosticText=');
+const b = html.indexOf('const phoneStartButton=', a);
+assert.ok(a >= 0 && b > a);
+const elements = new Map(), pending = [], calls = [];
+const get = id => {
+ if (!elements.has(id)) elements.set(id,{textContent:'',disabled:false,addEventListener(){}});
+ return elements.get(id);
+};
+const ctx = vm.createContext({document:{getElementById:get},window:{__TAURI__:{core:{invoke(name){
+ calls.push(name); return new Promise((resolve,reject)=>pending.push({resolve,reject}));
+}}}}});
+vm.runInContext(html.slice(a,b),ctx);
+const run = s => vm.runInContext(s,ctx);
+(async()=>{
+ assert.equal(calls.length,0);
+ let work=run('inspectNativeDiagnostics()');
+ assert.equal(get('checkNativeDiagnostics').disabled,true);
+ await run('inspectNativeDiagnostics()');
+ assert.equal(calls.length,2);
+ pending[0].resolve({abi_available:true,legacy_generation_active:true,native_runtime_phase:"loaded"});
+ pending[1].resolve({free_bytes:2147483648,reserve_bytes:1073741824,available_for_models_bytes:1073741824,cached_models:2,cached_bytes:536870912});
+ await work;
+ assert.equal(get('nativeRuntimeStatus').textContent,'Model załadowany');
+ assert.equal(get('ggufFree').textContent,'2.00 GiB');
+ assert.equal(get('ggufInventory').textContent,'2 modeli · 0.50 GiB');
+ assert.equal(get('checkNativeDiagnostics').disabled,false);
+ work=run('inspectNativeDiagnostics()');
+ pending[2].reject(Error('private path'));
+ pending[3].resolve({free_bytes:-1,cached_models:-1});
+ await work;
+ assert.equal(get('ggufFree').textContent,'Nieznane');
+ assert.equal(get('ggufInventory').textContent,'Nieznane');
+ assert.equal(get('nativeRuntimeStatus').textContent,'Nieznany');
+ assert.equal(get('checkNativeDiagnostics').disabled,false);
+ for(const [protocol,label] of [['h3','QUIC / HTTP3'],['h2','HTTPS / HTTP2'],['http/1.1','HTTPS / HTTP1.1'],['invalid','Nieznany protokół']]){
+  work=run('inspectQuicProtocol()');
+  const count=calls.length;
+  await run('inspectQuicProtocol()');
+  assert.equal(calls.length,count);
+  pending.at(-1).resolve(protocol);await work;
+  assert.equal(get('quicStatus').textContent,label);
+  assert.equal(get('checkQuicProtocol').disabled,false);
+ }
+ work=run('inspectQuicProtocol()');pending.at(-1).reject(Error('network'));await work;
+ assert.equal(get('quicStatus').textContent,'Próba niedostępna / błąd sieci');
+ assert.equal(get('checkQuicProtocol').disabled,false);
+ assert.ok(calls.every(c=>['inspect_embedded_llama_engine','inspect_phone_model_storage','inspect_phone_quic_protocol'].includes(c)));
+})().catch(e=>{console.error(e);process.exitCode=1;});
+""", str(HTML)], check=True)
+
+
+def test_bridge_phase_can_be_read_while_the_engine_mutex_is_held(tmp_path):
+    import shutil
+    import pytest
+
+    compiler = shutil.which("c++")
+    if not compiler:
+        pytest.skip("C++ compiler unavailable")
+    (tmp_path / "llama.h").write_text(r'''
+#pragma once
+#include <atomic>
+#include <cstring>
+#include <cstdio>
+#include <cstdlib>
+#include <thread>
+struct llama_model {};
+struct llama_context {};
+struct llama_vocab {};
+struct llama_sampler {};
+using llama_token = int;
+struct llama_model_params {int n_gpu_layers; bool (*progress_callback)(float, void *);};
+struct llama_context_params {
+    int n_ctx, n_batch, n_ubatch, n_threads, n_threads_batch;
+    bool (*abort_callback)(void *);
+};
+inline std::atomic<int> gate{0};
+inline std::atomic<bool> entered{false};
+inline llama_model model;
+inline llama_context context;
+inline llama_vocab vocab;
+inline llama_sampler sampler;
+inline void pause_when(int phase) {
+    if (gate.load() != phase) return;
+    entered.store(true);
+    while (gate.load() == phase) std::this_thread::yield();
+}
+inline void llama_backend_init() {}
+inline llama_model_params llama_model_default_params() {return {};}
+inline llama_model * llama_model_load_from_file(const char *path, llama_model_params params) {
+    pause_when(1);
+    if (!params.progress_callback(0.5f, nullptr)) return nullptr;
+    return std::strcmp(path, "/invalid") == 0 ? nullptr : &model;
+}
+inline FILE * borrowed_stream = nullptr;
+inline llama_model * llama_model_load_from_file_ptr(FILE *file, llama_model_params params) {
+    pause_when(1);
+    if (!params.progress_callback(0.5f, nullptr)) return nullptr;
+    if (std::fgetc(file) != 'G') return nullptr;
+    borrowed_stream = file;
+    return &model;
+}
+inline void llama_model_free(llama_model *) {
+    pause_when(4);
+    if (borrowed_stream) {
+        // The stream must still be valid when the model is destroyed.
+        if (std::fseek(borrowed_stream, 0, SEEK_SET) != 0 ||
+            std::fgetc(borrowed_stream) != 'G') std::abort();
+        borrowed_stream = nullptr;
+    }
+}
+inline llama_context_params llama_context_default_params() {return {};}
+inline llama_context * llama_init_from_model(llama_model *, llama_context_params) {return &context;}
+inline void llama_free(llama_context *) {}
+inline const llama_vocab * llama_model_get_vocab(llama_model *) {return &vocab;}
+inline int llama_tokenize(const llama_vocab *, const char *, int, llama_token *out, int, bool, bool) {
+    *out = 1;
+    return 1;
+}
+inline int llama_batch_get_one(llama_token *, int) {return 0;}
+inline int llama_decode(llama_context *, int) {pause_when(3); return 0;}
+inline llama_sampler * llama_sampler_init_greedy() {return &sampler;}
+inline void llama_sampler_free(llama_sampler *) {}
+inline llama_token llama_sampler_sample(llama_sampler *, llama_context *, int) {return 0;}
+inline std::atomic<bool> benchmark_tokens{false};
+inline bool llama_vocab_is_eog(const llama_vocab *, llama_token) {return !benchmark_tokens.load();}
+inline int llama_token_to_piece(const llama_vocab *, llama_token, char *, int, int, bool) {return 0;}
+''')
+    program = tmp_path / "test_phase.cpp"
+    program.write_text(r'''
+#include <cassert>
+#include <cstdint>
+#include <cerrno>
+#include <fcntl.h>
+#include <unistd.h>
+#include "llama.h"
+extern "C" int arena_llama_begin_session() noexcept;
+extern "C" int arena_llama_model_open(const char *) noexcept;
+extern "C" int arena_llama_model_open_fd(int) noexcept;
+extern "C" void arena_llama_model_close() noexcept;
+extern "C" int arena_llama_runtime_phase() noexcept;
+extern "C" int arena_llama_request_stop() noexcept;
+extern "C" int arena_llama_inference_quiesced() noexcept;
+extern "C" int arena_llama_generate_greedy(const char *, int, int, char *, int) noexcept;
+extern "C" int arena_llama_benchmark(uint64_t *, int) noexcept;
+extern "C" int arena_llama_benchmark_v1(uint64_t *, int) noexcept;
+extern "C" int arena_llama_generate_measured_v1(const char *, int, int, char *, int, uint64_t *, int) noexcept;
+
+template<class Operation> void expect_phase(int phase, Operation operation, bool stop = false) {
+    entered.store(false);
+    gate.store(phase);
+    std::thread thread(operation);
+    while (!entered.load()) std::this_thread::yield();
+    assert(arena_llama_runtime_phase() == phase);
+    if (stop) {
+        assert(arena_llama_request_stop() == 0);
+        assert(arena_llama_inference_quiesced() == 0);
+    }
+    gate.store(0);
+    thread.join();
+}
+int main() {
+    assert(arena_llama_runtime_phase() == 0);
+    assert(arena_llama_begin_session() == 0);
+    assert(arena_llama_request_stop() == 0);
+    assert(arena_llama_model_open("/synthetic") < 0);
+    assert(arena_llama_begin_session() == 0);
+    expect_phase(1, []{ assert(arena_llama_model_open("/synthetic") < 0); }, true);
+    assert(arena_llama_inference_quiesced() == 1);
+    assert(arena_llama_begin_session() == 0);
+    assert(arena_llama_model_open("/invalid") < 0);
+    assert(arena_llama_runtime_phase() == 0);
+    expect_phase(1, []{ assert(arena_llama_model_open("/synthetic") == 0); });
+    assert(arena_llama_runtime_phase() == 2);
+    uint64_t metrics[4] = {};
+    benchmark_tokens.store(true);
+    assert(arena_llama_benchmark(metrics, 4) == 0);
+    assert(metrics[0] == 1 && metrics[1] == 32 && metrics[2] > 0 && metrics[3] > 0);
+    uint64_t full[9] = {};
+    assert(arena_llama_benchmark_v1(full, 8) < 0);
+    assert(arena_llama_benchmark_v1(full, 9) == 0);
+    assert(full[0] == 1 && full[1] == 32 && full[4] == 32);
+    assert(full[2] + full[3] + full[5] + full[6] + full[7] <= full[8]);
+    benchmark_tokens.store(false);
+    char measured_output[8] = {};
+    assert(arena_llama_generate_measured_v1("x", 1, 1, measured_output, 8, full, 9) == 0);
+    assert(full[0] == 1 && full[1] == 0 && full[4] == 1 && full[3] == 0);
+    benchmark_tokens.store(true);
+    expect_phase(3, [&]{ assert(arena_llama_benchmark_v1(full, 9) < 0); }, true);
+    for (auto value : full) assert(value == 0);
+    assert(arena_llama_benchmark(metrics, 4) < 0);
+    assert(metrics[0] == 0 && metrics[1] == 0);
+    arena_llama_model_close();
+    assert(arena_llama_begin_session() == 0);
+    assert(arena_llama_model_open("/synthetic") == 0);
+    benchmark_tokens.store(false);
+    expect_phase(3, []{
+        char output[8];
+        assert(arena_llama_generate_greedy("x", 1, 1, output, sizeof(output)) == 0);
+    });
+    assert(arena_llama_runtime_phase() == 2);
+    expect_phase(3, []{
+        char output[8];
+        assert(arena_llama_generate_greedy("x", 1, 1, output, sizeof(output)) < 0);
+    }, true);
+    assert(arena_llama_inference_quiesced() == 0);
+    assert(arena_llama_begin_session() < 0);
+    assert(arena_llama_runtime_phase() == 2);
+    expect_phase(4, []{ arena_llama_model_close(); });
+    assert(arena_llama_runtime_phase() == 0);
+    assert(arena_llama_inference_quiesced() == 1);
+    assert(arena_llama_begin_session() == 0);
+    assert(arena_llama_model_open("/synthetic") == 0);
+    arena_llama_model_close();
+
+    // The descriptor route must share the same sticky STOP and owner gates.
+    char path[] = "/tmp/arena-bridge-fd-XXXXXX";
+    int writable = mkstemp(path);
+    assert(writable >= 0);
+    assert(write(writable, "GGUF", 4) == 4);
+    int readonly = open(path, O_RDONLY | O_CLOEXEC);
+    assert(readonly >= 0);
+    assert(unlink(path) == 0); // isolated executor cannot reopen the path
+    int pipefd[2];
+    assert(pipe(pipefd) == 0);
+    assert(arena_llama_begin_session() == 0);
+    assert(arena_llama_model_open_fd(-1) < 0);
+    assert(arena_llama_model_open_fd(writable) < 0);
+    assert(arena_llama_model_open_fd(pipefd[0]) < 0);
+    close(pipefd[0]);
+    close(pipefd[1]);
+    close(writable);
+    assert(lseek(readonly, 4, SEEK_SET) == 4);
+    expect_phase(1, [&]{ assert(arena_llama_model_open_fd(readonly) < 0); }, true);
+    assert(arena_llama_inference_quiesced() == 1);
+    assert(arena_llama_model_open_fd(readonly) < 0);
+    assert(arena_llama_begin_session() == 0);
+    assert(arena_llama_model_open_fd(readonly) == 0);
+    const auto offset = lseek(readonly, 0, SEEK_CUR);
+    assert(arena_llama_model_open_fd(readonly) < 0);
+    assert(lseek(readonly, 0, SEEK_CUR) == offset);
+    assert(arena_llama_model_open("/synthetic") < 0);
+    assert(arena_llama_begin_session() < 0);
+    int held = fileno(borrowed_stream);
+    assert(held != readonly);
+    assert((fcntl(held, F_GETFD) & FD_CLOEXEC) != 0);
+    close(readonly);
+    assert(fcntl(held, F_GETFD) >= 0);
+    char output[128] = {};
+    assert(arena_llama_generate_measured_v1("x", 1, 1, output, sizeof(output), full, 9) == 0);
+    assert(arena_llama_request_stop() == 0);
+    assert(arena_llama_generate_measured_v1("x", 1, 1, output, sizeof(output), full, 9) < 0);
+    arena_llama_model_close();
+    assert(arena_llama_inference_quiesced() == 1);
+    assert(fcntl(held, F_GETFD) == -1 && errno == EBADF);
+    assert(arena_llama_begin_session() == 0);
+    assert(arena_llama_model_open_fd(held) < 0);
+}
+''')
+    binary = tmp_path / "bridge_test"
+    bridge = ROOT / "remote_worker_gui/android/arena_llama_bridge.cpp"
+    subprocess.run([compiler, "-std=c++17", "-pthread", "-I", str(tmp_path), str(bridge),
+                    str(program), "-o", str(binary)], check=True, timeout=20)
+    subprocess.run([str(binary)], check=True, timeout=8)
+
+def test_measurement_runtime_parameters_match_native_bridge():
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1] / "remote_worker_gui"
+    bridge = (root / "android/arena_llama_bridge.cpp").read_text()
+    lifecycle = (root / "src-tauri/src/android_model_lifecycle.rs").read_text()
+    import re
+    for native, sample in (
+        ("n_ctx", "context_tokens"), ("n_batch", "batch_tokens"),
+        ("n_ubatch", "micro_batch_tokens"), ("n_threads", "threads"),
+        ("n_threads_batch", "batch_threads"), ("n_gpu_layers", "gpu_layers"),
+    ):
+        value = re.search(r"params\." + native + r"\s*=\s*(\d+)\s*;", bridge)
+        actual = re.search(r"\b" + sample + r":\s*(\d+)\b", lifecycle)
+        assert value and actual and value.group(1) == actual.group(1), (native, sample)
+    assert 'sampling: "greedy"' in lifecycle
+    assert "llama_sampler_init_greedy()" in bridge
+
+def test_native_owner_observation_uses_existing_opt_in_foreground_and_cadence():
+    src = ROOT / "remote_worker_gui/src-tauri/src"
+    collector = (src / "android_resource_snapshot.rs").read_text()
+    for name in ("android_native_executor.rs", "android_llama_runtime.rs"):
+        owner = (src / name).read_text()
+        assert "android_resource_snapshot::sample(true, true).ok().flatten()" in owner
+        assert "ObservedOwner::new(engine" in owner
+        assert "sample.observe_owner(owner_observations.snapshot(), resources)" in owner
+    assert "opted_in: false" in collector
+    assert "if !state.opted_in || !foreground" in collector
+    assert "in_foreground(env) != Some(true)" in collector
+    assert "sample_is_fresh(active.unwrap_or(false)," in collector
+    assert "active: Option<bool>" in collector
+    assert "sample_with_activity(foreground, Some(active))" in collector
+    assert "observed_runtime_phase().ok().map" in collector
+    assert "active," in collector
+    assert "15_000" in collector and "60_000" in collector
+
+
+def test_manual_benchmark_ipc_and_native_entry_fail_closed_before_side_effects():
+    src = ROOT / "remote_worker_gui/src-tauri/src"
+    lib = (src / "lib.rs").read_text()
+    runtime = (src / "android_llama_runtime.rs").read_text()
+    assert "const MANUAL_NATIVE_BENCHMARK_ENABLED: bool = false;" in lib
+    gate = lib.split("fn require_manual_native_benchmark()", 1)[1].split("// Explicit manual command", 1)[0]
+    assert "if !MANUAL_NATIVE_BENCHMARK_ENABLED" in gate
+    assert 'Err("Benchmark natywny wyłączony".into())' in gate
+    assert "NATIVE_DISPATCH_ENABLED" not in gate
+    command = lib.split("async fn benchmark_reserved_phone_gguf(", 1)[1].split("#[tauri::command]", 1)[0]
+    assert command.split("{", 1)[1].lstrip().startswith("require_manual_native_benchmark()?;")
+    assert command.index("require_manual_native_benchmark()?;") < command.index("run_reserved_benchmark(")
+    entry = runtime.split("pub(crate) async fn run_reserved_benchmark(", 1)[1]
+    assert entry.split("{", 1)[1].lstrip().startswith("crate::require_manual_native_benchmark()?;")
+    for effect in ("acquire_native_generation()", "fetch_resource_reservation(&base", "load_verified_embedded_model("):
+        assert entry.index("require_manual_native_benchmark()?;") < entry.index(effect)
+    assert lib.count("android_llama_runtime::run_reserved_benchmark(") == 1
+
+
+def test_preparation_keeps_separate_reservation_and_retains_hold():
+    src = ROOT / "remote_worker_gui/src-tauri/src"
+    lib = (src / "lib.rs").read_text()
+    quic = (src / "android_model_quic.rs").read_text()
+    command = lib.split("async fn prepare_reserved_phone_gguf(", 1)[1].split("const MANUAL_NATIVE_BENCHMARK_ENABLED", 1)[0]
+    assert "download_reserved_preparation(" in command
+    assert "prepared_local_hold_retained" in command
+    entry = quic.split("pub(crate) async fn download_reserved_preparation", 1)[1].split("pub(crate) fn probe_protocol", 1)[0]
+    assert entry.index("acquire_local_operation()?") < entry.index("fetch_resource_reservation(")
+    assert entry.index("credential_use_permit()?") < entry.index("fetch_resource_reservation(")
+    assert 'reserved_operation_gate("prepare_gguf"' in entry
+    assert "check_local_resource_clearance()?" in entry
+    assert "authorization.check_reserved(" in entry
+    assert "begin_exclusive_update()?" in entry
+    assert "after_joined_success(" in entry
+    assert "load_verified_embedded_model(" not in entry
+    assert "reconcile(" not in entry

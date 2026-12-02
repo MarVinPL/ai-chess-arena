@@ -74,8 +74,10 @@ def test_phone_model_is_restricted_to_arenas_canonical_legal_moves():
     assert 'Legal UCI moves:' in LOCAL
     assert 'request["grammar"] = json!(grammar)' in LOCAL
     assert 'legal_moves.contains(&proposed.as_str())' in LOCAL
-    assert 'matches!((version, job.len()), (1, 6) | (2, 7) | (3, 8))' in COORD
+    assert 'matches!((version, job.len()), (1, 6) | (2, 7) | (3, 8) | (4, 9))' in COORD
     assert 'let legal = job.get("legal_moves").and_then(Value::as_array)' in COORD
+    assert 'job.get("lease_token").and_then(Value::as_str)' in COORD
+    assert 'return Ok(serde_json::json!({"state": "blocked"}));' in COORD
 
 
 def test_real_phone_inference_checks_authenticated_stop_at_both_boundaries():
@@ -135,13 +137,17 @@ def test_native_stop_delivery_ends_the_dispatch_invocation():
     dispatch = LIB.split('async fn execute_phone_inference_once(', 1)[1].split(
         '/// Arena is the sole owner of the chessboard', 1
     )[0]
-    permit = dispatch.index('acquire_generation()?')
+    permit = dispatch.index('acquire_supervisor_recovery()?')
     token = dispatch.index('get_password(&server, &worker_id)?')
     drain = dispatch.index('.drain_pending(&permit, &server, &worker_id, &token).await?')
     delivered = dispatch.index('return Ok(serde_json::json!({"state": "stop_report_delivered"}))')
     update_gate = dispatch.index('android_update_recovery::load_pending()?')
     fetch = dispatch.index('fetch_my_inference_job')
     assert permit < token < drain < delivered < update_gate < fetch
+    recovery = dispatch.split('if let Some(handoff) = android_supervisor_handoff::read()?', 1)[1].split('if !android_native_executor::NATIVE_DISPATCH_ENABLED', 1)[0]
+    assert recovery.index('handoff.verify_binding') < recovery.index('drain_pending')
+    assert recovery.index('HandoffStatus::Terminated(proof)') < recovery.index('android_supervisor_handoff::clear(proof)')
+    assert 'return Ok(serde_json::json!({"state": "awaiting_supervisor"}))' in recovery
 
     stopped = UI.split("result?.state==='stop_report_delivered'", 1)[1].split('}else if', 1)[0]
     assert 'phoneWorkerEnabled=false' in stopped
@@ -160,3 +166,26 @@ def test_native_stop_serializes_token_changes_and_installation():
         '// Caller holds the generation permit', 1
     )[0]
     assert install.index('acquire_local_operation()?') < install.index('StopOutbox.load()') < install.index('reserve_update(')
+
+
+def test_native_dispatch_is_explicitly_disabled_and_never_falls_back():
+    executor = (ROOT / "remote_worker_gui/src-tauri/src/android_native_executor.rs").read_text()
+    dispatch = LIB.split('async fn execute_phone_inference_once(', 1)[1].split(
+        '/// Arena is the sole owner of the chessboard', 1
+    )[0]
+    assert 'const NATIVE_DISPATCH_ENABLED: bool = false;' in executor
+    native = dispatch.split('DispatchRoute::NativeV4 => {', 1)[1].split(
+        'DispatchRoute::Blocked =>', 1
+    )[0]
+    assert 'return match android_native_executor::run(server, worker_id, permit, _credential_use, assignment).await?' in native
+    assert 'infer_local_uci' not in native
+    assert 'if !NATIVE_DISPATCH_ENABLED' in executor
+    assert 'fetch_native_inference_job' in executor
+    assert 'fetch_my_inference_job' in dispatch
+    assert 'DispatchRoute::Legacy => permit.mark_legacy_generation()' in dispatch
+    assert 'infer_local_uci' not in executor
+    # Recovery and credential binding precede routing; v4 never reaches the
+    # legacy adapter, including when the native route is explicitly blocked.
+    assert dispatch.index('.drain_pending(') < dispatch.index('dispatch_route(')
+    assert dispatch.index('get_password(&server, &worker_id)?') < dispatch.index('dispatch_route(')
+    assert dispatch.index('DispatchRoute::Blocked => return') < dispatch.index('infer_local_uci(')

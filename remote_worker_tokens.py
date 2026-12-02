@@ -4,6 +4,7 @@ Tokens are only returned once at issuance. Never expose this module directly as
 an unauthenticated HTTP endpoint. SQLite file access must be restricted to VPS.
 """
 from __future__ import annotations
+from contextlib import closing
 
 import hashlib
 import hmac
@@ -24,10 +25,13 @@ class WorkerTokenStore:
     def __init__(self, path: str | Path, *, clock=time.time):
         self.path = str(path)
         self.clock = clock
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             db.execute('''CREATE TABLE IF NOT EXISTS worker_tokens (
                 worker_id TEXT PRIMARY KEY, token_digest BLOB NOT NULL,
                 expires_at INTEGER NOT NULL, revoked_at INTEGER)''')
+            db.execute('''CREATE TABLE IF NOT EXISTS worker_assignment_liveness (
+                worker_id TEXT NOT NULL, channel TEXT NOT NULL CHECK(channel IN ('ready','heartbeat')),
+                token_digest BLOB NOT NULL, PRIMARY KEY(worker_id,channel))''')
 
     def _connect(self):
         db = sqlite3.connect(self.path, timeout=10)
@@ -50,16 +54,19 @@ class WorkerTokenStore:
             raise WorkerTokenError('Invalid token TTL')
         token = secrets.token_urlsafe(32)
         digest = self._digest(token)
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
+            db.execute('BEGIN IMMEDIATE')
             db.execute('''INSERT INTO worker_tokens VALUES (?, ?, ?, NULL)
                 ON CONFLICT(worker_id) DO UPDATE SET
                 token_digest=excluded.token_digest,
                 expires_at=excluded.expires_at, revoked_at=NULL''',
                 (worker_id, digest, int(self.clock()) + ttl_seconds))
+            from worker_telemetry import invalidate_consent_in_transaction
+            invalidate_consent_in_transaction(db, worker_id)
         return token
 
     def authenticate(self, worker_id: str, token: str) -> bool:
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             return self.authenticate_in_snapshot(db, worker_id, token, clock=self.clock)
 
     @staticmethod
@@ -77,6 +84,10 @@ class WorkerTokenStore:
     def revoke(self, worker_id: str) -> None:
         """Admin-only operation: immediately invalidates existing token."""
         self._worker(worker_id)
-        with self._connect() as db:
-            db.execute('UPDATE worker_tokens SET revoked_at=? WHERE worker_id=?',
-                       (int(self.clock()), worker_id))
+        with closing(self._connect()) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            changed = db.execute('UPDATE worker_tokens SET revoked_at=? WHERE worker_id=?',
+                                 (int(self.clock()), worker_id))
+            if changed.rowcount:
+                from worker_telemetry import invalidate_consent_in_transaction
+                invalidate_consent_in_transaction(db, worker_id)

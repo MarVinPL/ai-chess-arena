@@ -1,0 +1,23 @@
+# Backend inferencji i modele
+
+Dokumentacja robocza, kod main z 02.12.2026 (`bf8bed2`). Nie jest dowodem instalacji, aktywacji ani fizycznego E2E. Odbiór końcowy: [#498](https://github.com/MarVinPL/ai-chess-arena/issues/498).
+
+[Workery — przegląd](workery.md).
+
+## Model i dopuszczenie
+
+Koordynator rozróżnia model od wersji i dokładnego artefaktu. Resolver resolve_approved_worker_gguf jest przeznaczony dla zaufanego wywołującego z autoryzowanym selektorem. Testy rejestru obejmują odrzucanie niezatwierdzonych, niejednoznacznych i zmienionych metadanych, kontrolę rewizji admission oraz niezależność metadanych przesyłanych do Workera od lokalnej nazwy pliku. Zobacz [Modele i turnieje](modele-turnieje.md).
+
+## Gotowość i wynik
+
+register_local_ready wymaga uwierzytelnionego, bezczynnego klienta bez aktywnych blokad. Alias modelu to wskazówka routingu, a nie kryptograficzny dowód zawartości GGUF. find_ready_worker zwraca wskazówkę; assign_from_arena ponownie sprawdza dowody przy zapisie dzierżawy i zadania w jednej transakcji. Polling przydziału jest tylko do odczytu. Zgłoszenie wyniku zapisuje propozycję UCI, a koordynator zatwierdza ruch i checkpoint w osobnym zaufanym kroku.
+
+## Runtime, cache i zasoby
+
+Fabryka runtime Areny wybiera llamafile domyślnie, a jawnie wybrany upstream llama-server wymaga dodatkowego opt-in — to mechanizm serwera, nie deklaracja backendu desktopowego. Android ma kod lokalnej inferencji, cyklu życia, preflight, pobierania i cache, ze źródłową bramką opisaną w [generowanej macierzy](workery-platformy.md#bramki-z-kodu). Stan platform opisano osobno. Trwała blokada maintenance nie dowodzi zamknięcia deskryptorów GGUF ani nie daje automatycznej zgody na usunięcie modelu. Zwolnienie wymaga zaufanej rekonsyliacji. Worker-only i bezpośrednia dystrybucja artefaktów do aktywnych Workerów pozostają docelową architekturą [#500](https://github.com/MarVinPL/ai-chess-arena/issues/500), nie stanem produkcji.
+
+Źródła kodu i testów (main): [remote_worker_model_registry.py](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_model_registry.py), [remote_worker_inference_delivery.py](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_inference_delivery.py), [remote_worker_jobs.py](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_jobs.py), [runtime_factory.py](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/runtime_factory.py), [remote_worker_gui/src-tauri/src/android_model_lifecycle.rs](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_gui/src-tauri/src/android_model_lifecycle.rs), [remote_worker_gui/src-tauri/src/android_model_cache.rs](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_gui/src-tauri/src/android_model_cache.rs), [tests/test_remote_worker_model_registry.py](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/tests/test_remote_worker_model_registry.py), [tests/test_remote_worker_phone_atomic_checkpoint_http.py](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/tests/test_remote_worker_phone_atomic_checkpoint_http.py), [tests/test_remote_worker_jobs.py](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/tests/test_remote_worker_jobs.py).
+
+## Przekazanie zweryfikowanego modelu (#291)
+
+Most C++ współdzieli cykl życia modelu i pętlę generowania dla otwarcia ścieżki oraz odczytowego deskryptora GGUF. Ścieżka nadzorowana ponownie waliduje admission i dokładną tożsamość modelu przed ofertą; izolowany executor otrzymuje deskryptor zamiast ścieżki do prywatnego cache. Zwalnianie lokalnej sesji po przekazaniu nie usuwa trwałej blokady generacji. Podpisany wynik obserwatora nie zastępuje walidacji ruchu ani atomowego zatwierdzenia stanu przez Arenę. Nadzorowany kontrakt v4 dotyczy standardowych szachów i pozostaje wyłączony.

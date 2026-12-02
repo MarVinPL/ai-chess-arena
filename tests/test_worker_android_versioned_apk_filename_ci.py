@@ -21,8 +21,6 @@ def test_filename_is_versioned_and_marked_pre_not_test():
     assert 'dist/ai-chess-arena-worker-arm64-debug.apk' not in WORKFLOW
 
 
-def test_original_signing_secret_and_historical_artifact_reference_unchanged():
-    assert "WORKER_ANDROID_DEBUG_KEYSTORE_B64" in WORKFLOW
-    assert "3f0449ec3a2399ec669cce2dcbd6aa7262671345dfb983c33e2cadf4d1b0da12" in WORKFLOW
-    # Stable workflow artifact identity avoids breaking existing pruning and pinned runs.
-    assert "name: ai-chess-arena-worker-arm64-debug" in WORKFLOW
+def test_ci_artifact_is_separate_from_historical_signed_artifact():
+    assert "WORKER_ANDROID_DEBUG_KEYSTORE_B64" not in WORKFLOW
+    assert "name: ai-chess-arena-worker-arm64-ci-debug" in WORKFLOW

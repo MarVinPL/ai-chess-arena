@@ -8,13 +8,14 @@ from remote_worker_coordinator_transport import StagedResultTransport, RemoteRes
 from remote_worker_runner_bridge import RemoteRunnerBridge
 from remote_worker_authenticated_ingest import AuthenticatedResultIngest
 from remote_worker_tokens import WorkerTokenStore
-from test_remote_worker_job_binding import setup_game
+from test_remote_worker_job_binding import confirm_network_readiness, setup_game
 
 
 def test_coordinator_bridge_waits_for_authenticated_result(tmp_path):
     path, _, _, _ = setup_game(tmp_path)
     worker_id = 'worker_12345678'
     token = WorkerTokenStore(path).issue(worker_id, ttl_seconds=600)
+    confirm_network_readiness(path, worker_id, token)
     transport = StagedResultTransport(path, worker_id, poll_interval=0.01)
     done = threading.Event()
     def infer(job, board, player):

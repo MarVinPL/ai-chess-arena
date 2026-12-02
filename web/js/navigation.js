@@ -149,7 +149,7 @@
     if (!link || !nav.contains(link)) return;
     event.preventDefault();
     selectView(link.dataset.viewLink, true);
-    document.getElementById('arena-nav')?.focus({preventScroll:true});
+    link.focus({preventScroll:true});
   });
   document.addEventListener('click', event => {
     const anchor = event.target.closest('a[href^="#"]');

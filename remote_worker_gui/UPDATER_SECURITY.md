@@ -943,3 +943,70 @@ połączenie serwerowego tournament runnera z zaufanym przydziałem
 zatrzymaniu lokalnych obliczeń oraz ręczne `Wznów`. Na tym etapie
 API nie jest automatycznie włączone w istniejącym turnieju;
 `select_game_runner('local', ...)` pozostaje bez zmian.
+
+## STOP/ACK v4 i checkpoint (#291)
+
+Zaufany koordynator przekazuje do ACK SHA-256 kanonicznego checkpointu,
+który przeszedł weryfikację aplikacyjną. ACK wiąże go z tożsamością żądania
+STOP i dzierżawą wykonania. Ponowienie ACK dla innego digestu jest odrzucane.
+Finalizacja porównuje rzeczywiste kanoniczne bajty checkpointu z ACK w
+transakcji zapisującej checkpoint i rezerwację. Starszy ACK v4 bez digestu
+wymaga uzgodnienia. HTTP STOP receipt pozostaje wyłącznie dowodem odbioru
+raportu. Mechanizm nie zmienia protokołów v1–v3.
+
+Przydział v4 może zapisać identyfikatory turnieju i parowania oraz digest
+checkpointu Areny w tej samej transakcji co dzierżawa. Koordynator przekazuje
+je do `assign_from_arena(..., stop_checkpoint=(tournament_id, pairing_id, digest))`.
+Dane wiązania pozostają w SQLite. Arena przypina osobny publiczny klucz
+ECDSA P-256 do konkretnego Workera. Wewnętrzne
+`register_native_stop_execution` przyjmuje podpisaną obserwację startu
+dla aktywnej dzierżawy i zapisuje identyfikator obserwowanej instancji.
+Ponowny start tej samej generacji z innym identyfikatorem zostaje odrzucony.
+
+Podpis obejmuje prefiks bajtowy `arena-native-stop-observer-v1\x00`
+i ASCII JSON z kluczami posortowanymi leksykograficznie, bez spacji.
+Obserwacja `started` zawiera `event`, `worker_id`, `job_id`,
+`lease_sha256` i `instance_id`. Zapytanie `poll` podpisuje te same pola
+z własną wartością `event` i odczytuje instrukcję dla zarejestrowanej
+instancji w jednym snapshocie SQLite. Obserwacja `terminated` zawiera
+również `request_id`. Identyfikator instancji to 128 bitów zapisanych
+w postaci 32 małych znaków hex. Klucz publiczny ma format DER SPKI,
+a podpis format DER ECDSA z SHA-256.
+
+`acknowledge_native_stop_from_arena` sprawdza podpis, instancję,
+żądanie i dzierżawę, odtwarza legalne ruchy ze sprawdzonego
+checkpointu Areny i łączy digest checkpointu wznowienia z dowodem
+oraz ACK w jednej transakcji, gdy dostępne są dowód i raport. Jeśli
+podpisana obserwacja dotrze pierwsza, Arena trwale zapisuje oczekujący
+dowód, pozostawia STOP w fazie `requested` i odpowiada HTTP 202.
+Powtórzenie przyjętego ACK zwraca ten sam digest. Finalizacja ponownie sprawdza poprzednika przed zapisaniem
+checkpointu i rezerwacji. HTTP STOP receipt pozostaje dowodem doręczenia.
+Dedykowany endpoint `POST /api/remote-stop-observer/v1/stop-observations`
+wymaga `ARENA_ANDROID_STOP_OBSERVER_API_ENABLED=1`. Zaufanie wynika z
+przypiętego klucza nadzorcy. Klucz Workera i sesje panelu nie autoryzują
+tej ścieżki. Testowy nadzorca Androida podpisuje obserwacje kluczem
+Android Keystore i wysyła je na skonfigurowany adres HTTPS.
+
+Przekazanie przydziału zaczyna się w istniejącej ścieżce natywnej Workera,
+po potwierdzeniu tożsamości zadania i dopuszczenia modelu. Żądanie
+`native-stop-handoff` uwierzytelnia token Workera w tej samej transakcji,
+w której sprawdza aktualny przydział v4, stan blokad i checkpoint. Arena
+zapisuje wyłącznie digest dzierżawy. Podpisane `assignment` zawiera
+`event`, `worker_id` i `instance_id`. Odpowiedź oddaje nadzorcy
+identyfikator zadania oraz digest dzierżawy i modelu. Pierwsze zgodne
+`started` wiąże tę dzierżawę z jedną instancją. Worker nie uruchamia
+własnego executora w gałęzi przekazania. Arena odrzuca standardową
+ścieżkę wyniku dla przekazanej dzierżawy. Gałąź kompilacyjna jest domyślnie
+zamknięta do czasu podłączenia właściwego nadzorcy Androida.
+
+W natywnej gałęzi nadzorowanej Worker odczytuje polecenie STOP i pobiera
+zweryfikowany dowód przez `native-stop-proof-poll`. Arena uwierzytelnia
+Workera w tym samym snapshocie co odczyt dowodu, ponownie sprawdza
+checkpoint oraz zwraca surową dzierżawę wyłącznie Workerowi, do którego
+należy dany raport STOP2. Worker sprawdza nonce, tożsamość zgłoszenia i
+digest dzierżawy względem polecenia STOP. Zapisuje raport w istniejącym
+CredentialVault pod tym samym pozwoleniem na lokalną operację, po czym
+dostarcza go istniejącą ścieżką i usuwa dopiero po zweryfikowanym receipt.
+Jeśli raport dotrze drugi, jego transakcja potwierdza wciąż aktualny
+checkpoint i atomowo zapisuje ACK. Raport doręczenia pozostaje
+odrębnym etapem od rezerwacji aktualizacji.
