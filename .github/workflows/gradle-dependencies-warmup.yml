@@ -5,6 +5,8 @@ on:
     paths:
       - '.github/workflows/gradle-dependencies-warmup.yml'
       - 'scripts/gradle_dependency_cache_key.py'
+      - 'tests/test_gradle_cold_warm_gate.py'
+      - 'scripts/gradle_cold_warm_gate.py'
       - 'scripts/ci_npm_toolchain.cjs'
       - 'scripts/ci_npm_cache_key.cjs'
       - 'scripts/retry_http_429.py'
@@ -15,28 +17,48 @@ on:
     paths:
       - '.github/workflows/gradle-dependencies-warmup.yml'
       - 'scripts/gradle_dependency_cache_key.py'
+      - 'tests/test_gradle_cold_warm_gate.py'
+      - 'scripts/gradle_cold_warm_gate.py'
       - 'scripts/ci_npm_toolchain.cjs'
       - 'scripts/ci_npm_cache_key.cjs'
       - 'scripts/retry_http_429.py'
       - 'tests/test_retry_http_429.py'
       - 'tests/test_gradle_dependency_cache_key.py'
   workflow_dispatch:
+    inputs:
+      controlled_cold_warm:
+        description: Explicit isolated cold/warm proof on approved branch SHA
+        type: boolean
+        default: false
+      expected_sha:
+        description: Exact approved branch commit for controlled proof
+        type: string
+        default: ''
   schedule:
     - cron: '37 5 * * 1,4'
 permissions:
   contents: read
 concurrency:
-  group: gradle-dependencies-${{ github.ref }}
+  group: ${{ github.event_name == 'workflow_dispatch' && inputs.controlled_cold_warm && 'arena-gradle-controlled-proof-v1' || format('gradle-dependencies-{0}', github.ref) }}
   cancel-in-progress: false
 jobs:
   warmup:
-    if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request'
+    if: >-
+      ${{ (github.event_name == 'workflow_dispatch' && inputs.controlled_cold_warm &&
+            github.ref == 'refs/heads/feat/issue-508-ci-toolchain' && github.run_attempt == 1) ||
+          (!inputs.controlled_cold_warm && (github.ref == 'refs/heads/main' || github.event_name == 'pull_request')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    outputs:
+      canonical: ${{ steps.modules.outputs.key }}
+      proof_key: ${{ steps.proof-key.outputs.key }}
+      proof_bound: ${{ steps.proof-presave.outputs.bound }}
     defaults:
       run:
         working-directory: remote_worker_gui
     env:
+      CONTROLLED_PROOF: ${{ github.event_name == 'workflow_dispatch' && inputs.controlled_cold_warm }}
+      EXPECTED_SHA: ${{ inputs.expected_sha }}
       CARGO_BUILD_JOBS: '2'
       GRADLE_OPTS: '-Dorg.gradle.workers.max=2 -Dorg.gradle.parallel=false -Dorg.gradle.jvmargs=-Xmx1536m'
     steps:
@@ -51,6 +73,12 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test -s remote_worker_gui/package-lock.json
           test -s remote_worker_gui/src-tauri/Cargo.lock
+      - name: Require controlled proof identity and capacity before work
+        if: env.CONTROLLED_PROOF == 'true'
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/gradle_cold_warm_gate.py preflight
       - name: Read and validate setup-node gitlink
         id: node-pin
         working-directory: .
@@ -82,7 +110,7 @@ jobs:
         shell: bash
         run: python scripts/verify_cached_setup_node.py
       - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
-        if: steps.node-source.outputs.cache-hit != 'true'
+        if: steps.node-source.outputs.cache-hit != 'true' && env.CONTROLLED_PROOF != 'true'
         with:
           path: .github/actions/setup-node
           key: ${{ steps.node-pin.outputs.key }}
@@ -139,7 +167,7 @@ jobs:
         working-directory: .
         run: python3 scripts/verify_cached_setup_java.py
       - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
-        if: steps.java-source.outputs.cache-hit != 'true'
+        if: steps.java-source.outputs.cache-hit != 'true' && env.CONTROLLED_PROOF != 'true'
         with:
           path: .github/actions/setup-java
           key: ${{ steps.java-pin.outputs.key }}
@@ -226,15 +254,47 @@ jobs:
       - name: Build and bundle pinned embedded llama.cpp for ARM64
         shell: bash
         run: bash android/build_embedded_llama.sh
+      - name: Quarantine preinstalled Gradle caches for cold proof
+        if: env.CONTROLLED_PROOF == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${GRADLE_USER_HOME:-$HOME/.gradle}" = "$HOME/.gradle"
+          quarantine="$(mktemp -d "$RUNNER_TEMP/arena-gradle-cold.XXXXXX")"
+          if test -d "$HOME/.gradle/caches"; then mv "$HOME/.gradle/caches" "$quarantine/caches"; fi
+          test ! -e "$HOME/.gradle/caches"
+          echo GRADLE_COLD_DIRECTORY_OK
       - name: Fingerprint generated Gradle dependency inputs
         id: modules
         working-directory: .
         run: python3 scripts/gradle_dependency_cache_key.py --android-platform 37.0
+      - name: Derive isolated exact proof key
+        if: env.CONTROLLED_PROOF == 'true'
+        id: proof-key
+        working-directory: .
+        env:
+          CANONICAL: ${{ steps.modules.outputs.key }}
+        run: python3 scripts/gradle_cold_warm_gate.py key --canonical "$CANONICAL"
       - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
         id: modules-cache
         with:
           path: ~/.gradle/caches/modules-2
-          key: ${{ steps.modules.outputs.key }}
+          key: ${{ env.CONTROLLED_PROOF == 'true' && steps.proof-key.outputs.key || steps.modules.outputs.key }}
+          lookup-only: ${{ env.CONTROLLED_PROOF == 'true' }}
+      - name: Require genuinely cold proof lookup
+        if: env.CONTROLLED_PROOF == 'true'
+        shell: bash
+        env:
+          HIT: ${{ steps.modules-cache.outputs.cache-hit }}
+          MATCHED: ${{ steps.modules-cache.outputs.cache-matched-key }}
+          PROOF: ${{ steps.proof-key.outputs.key }}
+        run: |
+          set -euo pipefail
+          test -n "$PROOF"
+          test "$HIT" != true
+          test -z "$MATCHED"
+          test ! -e "$HOME/.gradle/caches/modules-2"
+          echo GRADLE_COLD_MISS_OK
       - name: Install branded Android pawn launcher resources
         run: bash android/install_pawn_icons.sh
       - name: Populate dependencies with representative Android build
@@ -267,19 +327,40 @@ jobs:
           du -sh "$HOME/.gradle/caches/modules-2"
           find "$HOME/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin" -maxdepth 2 -type d -name 2.3.21 | grep -q .
       - name: Save versioned npm dependency cache
-        if: steps.npm-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        if: steps.npm-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && env.CONTROLLED_PROOF != 'true'
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
         with:
           path: ${{ steps.npm-cache-key.outputs.path }}
           key: ${{ steps.npm-cache-key.outputs.key }}
+      - name: Stop Gradle daemons before controlled cache measurement
+        if: env.CONTROLLED_PROOF == 'true'
+        working-directory: remote_worker_gui/src-tauri/gen/android
+        shell: bash
+        run: bash ./gradlew --offline --stop
+      - name: Recheck controlled proof capacity and archive estimate
+        id: proof-presave
+        if: env.CONTROLLED_PROOF == 'true'
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANONICAL: ${{ steps.modules.outputs.key }}
+        run: python3 scripts/gradle_cold_warm_gate.py presave --canonical "$CANONICAL"
       - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
-        if: steps.modules-cache.outputs.cache-hit != 'true'
+        if: success() && steps.modules-cache.outputs.cache-hit != 'true'
         with:
           path: ~/.gradle/caches/modules-2
-          key: ${{ steps.modules.outputs.key }}
+          key: ${{ env.CONTROLLED_PROOF == 'true' && steps.proof-key.outputs.key || steps.modules.outputs.key }}
+
+      - name: Verify sole controlled cache addition and actual byte count
+        if: env.CONTROLLED_PROOF == 'true'
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANONICAL: ${{ steps.modules.outputs.key }}
+        run: python3 scripts/gradle_cold_warm_gate.py postsave --canonical "$CANONICAL"
 
       - name: Save independent wrapper on miss
-        if: steps.wrapper-cache.outputs.cache-hit != 'true'
+        if: steps.wrapper-cache.outputs.cache-hit != 'true' && env.CONTROLLED_PROOF != 'true'
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
         with:
           path: /home/runner/.gradle/wrapper
@@ -293,6 +374,8 @@ jobs:
       run:
         working-directory: remote_worker_gui
     env:
+      CONTROLLED_PROOF: ${{ github.event_name == 'workflow_dispatch' && inputs.controlled_cold_warm }}
+      EXPECTED_SHA: ${{ inputs.expected_sha }}
       CARGO_BUILD_JOBS: '2'
       GRADLE_OPTS: '-Dorg.gradle.workers.max=2 -Dorg.gradle.parallel=false -Dorg.gradle.jvmargs=-Xmx1536m'
     steps:
@@ -307,6 +390,14 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test -s remote_worker_gui/package-lock.json
           test -s remote_worker_gui/src-tauri/Cargo.lock
+      - name: Require approved saved proof before independent runner work
+        if: env.CONTROLLED_PROOF == 'true'
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANONICAL: ${{ needs.warmup.outputs.canonical }}
+          BOUND: ${{ needs.warmup.outputs.proof_bound }}
+        run: python3 scripts/gradle_cold_warm_gate.py restore --canonical "$CANONICAL" --bound "$BOUND"
       - name: Read and validate setup-node gitlink
         id: node-pin
         working-directory: .
@@ -338,7 +429,7 @@ jobs:
         shell: bash
         run: python scripts/verify_cached_setup_node.py
       - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
-        if: steps.node-source.outputs.cache-hit != 'true'
+        if: steps.node-source.outputs.cache-hit != 'true' && env.CONTROLLED_PROOF != 'true'
         with:
           path: .github/actions/setup-node
           key: ${{ steps.node-pin.outputs.key }}
@@ -395,7 +486,7 @@ jobs:
         working-directory: .
         run: python3 scripts/verify_cached_setup_java.py
       - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
-        if: steps.java-source.outputs.cache-hit != 'true'
+        if: steps.java-source.outputs.cache-hit != 'true' && env.CONTROLLED_PROOF != 'true'
         with:
           path: .github/actions/setup-java
           key: ${{ steps.java-pin.outputs.key }}
@@ -503,11 +594,31 @@ jobs:
         id: modules
         working-directory: .
         run: python3 scripts/gradle_dependency_cache_key.py --android-platform 37.0
+      - name: Derive isolated exact proof key
+        if: env.CONTROLLED_PROOF == 'true'
+        id: proof-key
+        working-directory: .
+        env:
+          CANONICAL: ${{ steps.modules.outputs.key }}
+        run: python3 scripts/gradle_cold_warm_gate.py key --canonical "$CANONICAL"
+      - name: Compare independent fingerprint and proof key
+        if: env.CONTROLLED_PROOF == 'true'
+        shell: bash
+        env:
+          ORIGINAL: ${{ needs.warmup.outputs.canonical }}
+          ORIGINAL_PROOF: ${{ needs.warmup.outputs.proof_key }}
+          CANONICAL: ${{ steps.modules.outputs.key }}
+          PROOF: ${{ steps.proof-key.outputs.key }}
+        run: |
+          set -euo pipefail
+          test -n "$PROOF"
+          test "$ORIGINAL" = "$CANONICAL"
+          test "$ORIGINAL_PROOF" = "$PROOF"
       - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
         id: modules-cache
         with:
           path: ~/.gradle/caches/modules-2
-          key: ${{ steps.modules.outputs.key }}
+          key: ${{ env.CONTROLLED_PROOF == 'true' && steps.proof-key.outputs.key || steps.modules.outputs.key }}
           fail-on-cache-miss: true
       - name: Probe changed dependency fingerprint
         id: changed-modules
@@ -521,11 +632,18 @@ jobs:
           trap 'cp "$backup" "$file"; rm -f "$backup"' EXIT
           printf '\n// fingerprint-change-test\n' >> "$file"
           python3 scripts/gradle_dependency_cache_key.py --android-platform 37.0
+      - name: Derive mutated proof key
+        if: env.CONTROLLED_PROOF == 'true'
+        id: changed-proof-key
+        working-directory: .
+        env:
+          CANONICAL: ${{ steps.changed-modules.outputs.key }}
+        run: python3 scripts/gradle_cold_warm_gate.py key --canonical "$CANONICAL"
       - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
         id: changed-cache
         with:
           path: ~/.gradle/caches/modules-2
-          key: ${{ steps.changed-modules.outputs.key }}
+          key: ${{ env.CONTROLLED_PROOF == 'true' && steps.changed-proof-key.outputs.key || steps.changed-modules.outputs.key }}
           lookup-only: true
       - name: Verify changed fingerprint misses without modifying cache
         shell: bash
@@ -533,15 +651,22 @@ jobs:
           ORIGINAL: ${{ steps.modules.outputs.key }}
           CHANGED: ${{ steps.changed-modules.outputs.key }}
           HIT: ${{ steps.changed-cache.outputs.cache-hit }}
+          MATCHED: ${{ steps.changed-cache.outputs.cache-matched-key }}
         run: |
           test "$ORIGINAL" != "$CHANGED"
           test "$HIT" != true
+          if test "$CONTROLLED_PROOF" = true; then test -z "$MATCHED"; fi
           echo CHANGED_GRADLE_FINGERPRINT_MISS_OK
       - name: Require exact dependency cache hit
         shell: bash
         env:
           MODULES_HIT: ${{ steps.modules-cache.outputs.cache-hit }}
-        run: test "$MODULES_HIT" = true
+          MATCHED: ${{ steps.modules-cache.outputs.cache-matched-key }}
+          PROOF: ${{ steps.proof-key.outputs.key }}
+        run: |
+          set -euo pipefail
+          test "$MODULES_HIT" = true
+          if test "$CONTROLLED_PROOF" = true; then test "$MATCHED" = "$PROOF"; fi
       - name: Install branded Android pawn launcher resources
         run: bash android/install_pawn_icons.sh
       - name: Verify Gradle offline APK build
