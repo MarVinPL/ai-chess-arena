@@ -1,0 +1,188 @@
+{
+  "schema": 1,
+  "mode": "manual-reviewed-dry-run-fixture",
+  "source_sha": "24f8a020ff02f9eaead91a625b8899f608906043",
+  "inventory": {
+    "tracked_paths": 706,
+    "chapters": 19,
+    "public_markdown": 20,
+    "inline_local_links": 58,
+    "generated_blocks": 4,
+    "unclassified_paths": 0,
+    "history": {
+      "pages": 6,
+      "records": 551,
+      "issues": 283
+    }
+  },
+  "legacy": [
+    {
+      "key": "docs-advisor:v1:android-release",
+      "issue": 548,
+      "resources": [
+        "ci-cd.md",
+        "ci-cd-wydania-android.md"
+      ]
+    },
+    {
+      "key": "docs-advisor:v1:model-admission",
+      "issue": 549,
+      "resources": [
+        "modele-turnieje.md",
+        "modele-dopuszczenie.md"
+      ]
+    },
+    {
+      "key": "docs-advisor:v1:runtime-trust",
+      "issue": 550,
+      "resources": [
+        "bezpieczenstwo.md",
+        "bezpieczenstwo-runtime.md"
+      ]
+    }
+  ],
+  "examples": [
+    {
+      "operation": "SPLIT",
+      "domain": "ci-documentation",
+      "key": "docs-advisor:v2:split:ci-documentation",
+      "sources": [
+        "ci-cd.md"
+      ],
+      "targets": [
+        "ci-cd.md",
+        "ci-cd-dokumentacja.md"
+      ],
+      "status": "blocked-conflict",
+      "blocking_issues": [
+        548
+      ],
+      "reason": "Oddzielić kontrolę dokumentacji i Advisor od buildów aplikacji; #548 dotyczy tego samego źródła. Ponowna analiza po rozliczeniu konfliktu.",
+      "sections": [
+        "Kontrola dokumentacji",
+        "Deterministyczne fragmenty",
+        "Documentation Advisor (dry-run)"
+      ],
+      "evidence": [
+        "docs/book/src/ci-cd.md",
+        "docs/book/src/utrzymanie.md",
+        ".github/workflows/docs-check.yml",
+        ".github/workflows/docs-advisor.yml",
+        "docs/book/test_advisor_github.py"
+      ],
+      "preserve_urls": [
+        "ci-cd.html"
+      ],
+      "requirements": [
+        "Zachować stare kotwice i linki; wyodrębnić treść bez dublowania procedur z utrzymanie.md",
+        "Dodać nową stronę do SUMMARY/public-scope, zachować pokrycie mapy i zweryfikować #548"
+      ]
+    },
+    {
+      "operation": "MERGE",
+      "domain": "architecture-api",
+      "key": "docs-advisor:v2:merge:architecture-api",
+      "sources": [
+        "api.md",
+        "architektura.md"
+      ],
+      "targets": [
+        "architektura.md"
+      ],
+      "status": "blocked-evidence",
+      "blocking_issues": [],
+      "reason": "Różne kontrakty i dwa niezależne bloki generowane. Krótka długość lub tematyczne podobieństwo nie dowodzą redundancji; zachować oba.",
+      "sections": [
+        "Podział odpowiedzialności",
+        "Trwałość i odtwarzanie",
+        "Kontrakt zadania i wyniku"
+      ],
+      "evidence": [
+        "docs/book/src/api.md",
+        "docs/book/src/architektura.md",
+        "docs/book/generated_facts.py",
+        "remote_worker_protocol.py",
+        "tournament_checkpoint.py",
+        "docs/book/test_generated_facts.py"
+      ],
+      "preserve_urls": [
+        "api.html",
+        "architektura.html"
+      ],
+      "requirements": [
+        "Udowodnić pokrycie wszystkich unikalnych treści",
+        "Zachować oba bloki generowane, mapowanie i stare adresy; obecnie brak uzasadnienia"
+      ]
+    },
+    {
+      "operation": "MOVE",
+      "domain": "worker-platform-matrix-navigation",
+      "key": "docs-advisor:v2:move:worker-platform-matrix-navigation",
+      "sources": [
+        "workery-platformy.md"
+      ],
+      "targets": [
+        "workery-platformy.md"
+      ],
+      "navigation": {
+        "parent": "workery.md",
+        "position": "first-child",
+        "rename": false
+      },
+      "status": "review-only",
+      "blocking_issues": [],
+      "reason": "Macierz jest wspólnym punktem odniesienia do bramek i dowodów czterech platform; wcześniejsze umieszczenie może poprawić orientację. To wariant nawigacji, nie potwierdzona potrzeba.",
+      "sections": [
+        "Bramki z kodu",
+        "Snapshot wydania i odbioru",
+        "Jak interpretować dowody"
+      ],
+      "evidence": [
+        "docs/book/src/SUMMARY.md",
+        "docs/book/src/workery-platformy.md",
+        "docs/book/src/workery.md",
+        "docs/book/generated_facts.py",
+        "docs/book/test_worker_chapters.py"
+      ],
+      "preserve_urls": [
+        "workery-platformy.html",
+        "workery-platformy.html#bramki-z-kodu"
+      ],
+      "requirements": [
+        "Zmienić wyłącznie pozycję w SUMMARY po akceptacji",
+        "Zachować parent, ścieżkę, kotwice, blok worker-ci-gates i mapę; sprawdzić print/search"
+      ]
+    },
+    {
+      "operation": "REMOVE",
+      "domain": "linux-worker",
+      "key": "docs-advisor:v2:remove:linux-worker",
+      "sources": [
+        "workery-linux.md"
+      ],
+      "targets": [],
+      "status": "blocked-evidence",
+      "blocking_issues": [],
+      "reason": "Pauza Linux nie jest trwałym wycofaniem. Rozdział zawiera unikalny opis planowanej opcjonalnej instancji #500 i ograniczeń; nie usuwać.",
+      "sections": [
+        "Status",
+        "Kod i granice",
+        "Plan opcjonalnej instancji"
+      ],
+      "evidence": [
+        "docs/book/src/workery-linux.md",
+        "docs/book/src/workery-platformy.md",
+        ".github/workflows/worker-multiplatform.yml",
+        "runtime_systemd.py",
+        "tests/test_runtime_systemd.py"
+      ],
+      "preserve_urls": [
+        "workery-linux.html"
+      ],
+      "requirements": [
+        "Wymagana odrębna decyzja o trwałym wycofaniu i recenzowany dowód zastąpienia treści",
+        "Nie usuwać linków ani mapowania; utrzymać dokumentację pauzy i ograniczeń"
+      ]
+    }
+  ]
+}

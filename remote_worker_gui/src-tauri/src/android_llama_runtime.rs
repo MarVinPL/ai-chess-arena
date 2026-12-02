@@ -62,6 +62,10 @@ pub(crate) struct EmbeddedLlamaModel {
 }
 
 impl EmbeddedLlamaModel {
+    pub(crate) fn observe_runtime(&self) -> Option<crate::android_runtime_observation::NativeObservation> {
+        native_observation(&self._lib)
+    }
+
     /// Internal experimental token generation; no dispatch, no remote
     /// authorization, and no chess move is accepted without a legal-list
     /// membership check.
@@ -213,6 +217,37 @@ fn open_control_bridge() -> Result<NativeLibrary, String> {
 }
 
 /// Read the local bridge phase without locking or altering the active model.
+fn native_observation(library: &NativeLibrary) -> Option<crate::android_runtime_observation::NativeObservation> {
+    let read: unsafe extern "C" fn(*mut u64, c_int) -> c_int = unsafe {
+        std::mem::transmute(library.symbol(c"arena_llama_runtime_observation_v1").ok()?)
+    };
+    let mut raw = [0u64; 9];
+    if unsafe { read(raw.as_mut_ptr(), raw.len() as c_int) } != 0 { return None; }
+    let identity: Option<String> = (|| {
+        let get: unsafe extern "C" fn() -> *const c_char = unsafe {
+            std::mem::transmute(library.symbol(c"arena_llama_build_identity_v1").ok()?)
+        };
+        let ptr = unsafe { get() };
+        if ptr.is_null() { return None; }
+        // App-owned symbol returns a static, terminated ASCII string. Bound
+        // the read to the exact expected length (plus NUL), no path or pointer
+        // is exposed to the WebView.
+        let mut bytes = Vec::with_capacity(105);
+        for i in 0..=105 {
+            let b = unsafe { *ptr.add(i) } as u8;
+            if b == 0 { return String::from_utf8(bytes).ok(); }
+            bytes.push(b);
+        }
+        None
+    })();
+    crate::android_runtime_observation::NativeObservation::from_bridge(raw, identity.as_deref())
+}
+
+pub(crate) fn observed_native_runtime() -> Option<crate::android_runtime_observation::NativeObservation> {
+    let library = open_control_bridge().ok()?;
+    native_observation(&library)
+}
+
 pub(crate) fn observed_runtime_phase() -> Result<&'static str, String> {
     let library = open_control_bridge()?;
     let query: unsafe extern "C" fn() -> c_int = unsafe {
@@ -334,11 +369,19 @@ pub(crate) async fn run_reserved_benchmark(base: String, worker: String)
         let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel::<()>(1);
         let (go_tx, go_rx) = std::sync::mpsc::sync_channel::<()>(1);
         let observations = crate::android_model_lifecycle::OwnerObservations::default();
-        let _observation_scope = crate::android_model_lifecycle::LocalOwnerObservationScope(observations.clone());
+        let measurement_session = crate::android_model_lifecycle::MeasurementSession::new(&model).ok();
+        let mut observation_scope = crate::android_runtime_observation::LocalOwnerObservationScope::new(
+            measurement_session.as_ref(), observations.clone());
         let owner_observations = observations.clone();
         let owner = std::thread::Builder::new().name("arena-benchmark".into()).spawn(move || {
-            let interrupted = || owner_stop.load(Ordering::Acquire)
-                || owner_cancel.load(Ordering::Acquire) || Instant::now() >= deadline;
+            let interrupted = || {
+                let requested = owner_stop.load(Ordering::Acquire)
+                    || owner_cancel.load(Ordering::Acquire) || Instant::now() >= deadline;
+                if requested {
+                    owner_observations.mark_outcome(crate::android_model_lifecycle::OwnerOutcome::Cancelled);
+                }
+                requested
+            };
             let load_started = Instant::now();
             let engine = load_verified_embedded_model(&model.sha256, model.size_bytes, interrupted)?;
             owner_observations.loaded(load_started);
@@ -354,12 +397,17 @@ pub(crate) async fn run_reserved_benchmark(base: String, worker: String)
                 }
             }
             if interrupted() { return Err("Benchmark cancelled".into()); }
-            let session = crate::android_model_lifecycle::MeasurementSession::new(&model)?;
+            let session = match measurement_session {
+                Some(session) => session,
+                None => crate::android_model_lifecycle::MeasurementSession::new(&model)?,
+            };
             let metrics = engine.benchmark()?;
+            let native = engine.observe_runtime();
             let resources = crate::android_resource_snapshot::sample(true, true).ok().flatten();
             drop(engine);
             let mut sample = session.sample("chess_fixed_v1", 32, metrics)?;
             sample.observe_owner(owner_observations.snapshot(), resources);
+            sample.observe_native(native);
             Ok::<_, String>(sample)
         }).map_err(|_| "Cannot start benchmark owner")?;
         let signal = || {
@@ -375,6 +423,7 @@ pub(crate) async fn run_reserved_benchmark(base: String, worker: String)
                 } else { check(false)?; }
                 Ok(())
         });
+        observation_scope.complete(joined.as_ref().ok().and_then(|sample| sample.as_ref().ok()));
         control.confirm_quiescence()?;
         // The model guard was retained through native destruction. Confirm no
         // managed sessions remain and block GC/open races until return.

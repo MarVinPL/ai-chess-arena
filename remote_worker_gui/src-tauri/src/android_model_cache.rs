@@ -306,6 +306,7 @@ pub(crate) fn retire_model(root: &Path, digest: &str,
 
 #[cfg(test)]
 mod tests {
+    use crate::android_model_runtime_guard::MODEL_RUNTIME_TEST_LOCK;
     use super::*;
     use std::io::Cursor;
 
@@ -429,6 +430,7 @@ mod tests {
 
     #[test]
     fn verified_model_is_reusable_and_removed_only_when_idle() {
+        let _exclusive_test = MODEL_RUNTIME_TEST_LOCK.lock().unwrap();
         let (root, digest, data) = fixture();
         let target = stage_verified_model(&root, &digest, data.len() as u64,
             &mut Cursor::new(&data)).unwrap();
@@ -463,6 +465,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn symlinked_model_cannot_be_loaded_or_deleted() {
+        let _exclusive_test = MODEL_RUNTIME_TEST_LOCK.lock().unwrap();
         let (root, digest, data) = fixture();
         let foreign = root.join("personal-notes.txt");
         fs::write(&foreign, &data).unwrap();
@@ -479,6 +482,7 @@ mod tests {
 
     #[test]
     fn invalid_digest_paths_and_foreign_files_never_deleted() {
+        let _exclusive_test = MODEL_RUNTIME_TEST_LOCK.lock().unwrap();
         let (root, digest, data) = fixture();
         let foreign = root.join("personal-notes.txt");
         fs::write(&foreign, b"keep").unwrap();

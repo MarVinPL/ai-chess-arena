@@ -35,9 +35,11 @@ def test_metrics_reject_invalid_and_duplicate(tmp_path):
 def test_panel_is_auth_gated_and_no_secret_exposure():
     from pathlib import Path
     root = Path(__file__).resolve().parents[1]
-    server = (root / 'server.py').read_text()
-    assert server.index("if not user:") < server.index("if path == '/api/remote-workers/metrics':")
-    assert server.index("if not user:") < server.index("if path == '/remote-workers':")
+    backend = (root / 'web_panel_backend.py').read_text()
+    reads = (root / 'web_panel_read_api.py').read_text()
+    assert backend.index("if not user:") < backend.index("dispatch_panel_read(")
+    assert "if path == '/api/remote-workers/metrics':" in reads
+    assert "if path == '/remote-workers':" in reads
     html = (root / 'remote_workers.html').read_text()
     assert '/api/remote-workers/metrics' in html
     assert 'worker_id' in html
@@ -48,7 +50,8 @@ def test_panel_is_auth_gated_and_no_secret_exposure():
 def test_machine_auth_endpoint_has_bounded_body_and_no_echo():
     from pathlib import Path
     source = (Path(__file__).resolve().parents[1] / 'server.py').read_text()
-    endpoint = source.split("if path == '/api/remote-workers/authenticate':", 1)[1].split("if path == '/api/auth/logout':", 1)[0]
+    router = (Path(__file__).resolve().parents[1] / 'worker_backend.py').read_text()
+    endpoint = router.split("if path == '/api/remote-workers/authenticate':", 1)[1].split("if path == '/api/remote-workers/version-report':", 1)[0]
     assert "self._read_worker_request(path)" in endpoint
     from remote_worker_http_validation import MAX_BODY
     assert MAX_BODY == 2048
@@ -61,7 +64,8 @@ def test_machine_auth_endpoint_has_bounded_body_and_no_echo():
 def test_update_safety_endpoint_fails_closed_without_durable_job_registry():
     from pathlib import Path
     source = (Path(__file__).resolve().parents[1] / 'server.py').read_text()
-    endpoint = source.split("if path == '/api/remote-workers/update-safety':", 1)[1].split("if path == '/api/auth/logout':", 1)[0]
+    router = (Path(__file__).resolve().parents[1] / 'worker_backend.py').read_text()
+    endpoint = router.split("if path == '/api/remote-workers/update-safety':", 1)[1].split("if path == '/api/remote-workers/update-resume-status':", 1)[0]
     assert "WorkerTokenStore(DB).authenticate(worker_id, token)" in endpoint
     assert "self._read_worker_request(path)" in endpoint
     from remote_worker_http_validation import MAX_BODY

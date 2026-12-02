@@ -117,13 +117,14 @@ def test_native_preview_pull_over_loopback_and_revocation(tmp_path):
 
 def test_public_route_is_read_only_with_bounded_json_and_server_token_checks():
     server = (Path(__file__).resolve().parents[1] / 'server.py').read_text()
-    assert "if path == '/api/remote-workers/job':" in server
-    assert "require_inference_manifest=True" in server
+    router = (Path(__file__).resolve().parents[1] / "worker_backend.py").read_text()
+    assert "if path == '/api/remote-workers/job':" in router
+    assert "require_inference_manifest=True" in router
     validator = (Path(__file__).resolve().parents[1] / 'remote_worker_http_validation.py').read_text()
     assert "'Transfer-Encoding'" in validator
     assert "_worker_rate_policy.admit_peer" in server
     assert "_worker_rate_policy.admit_authenticated" in server
-    assert "set(payload) != {'worker_id', 'token'}" in server
+    assert "set(payload) != {'worker_id', 'token'}" in router
     assert "'Content-Length'" in validator
 
 

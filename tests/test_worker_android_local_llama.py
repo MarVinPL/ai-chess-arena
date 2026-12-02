@@ -137,13 +137,17 @@ def test_native_stop_delivery_ends_the_dispatch_invocation():
     dispatch = LIB.split('async fn execute_phone_inference_once(', 1)[1].split(
         '/// Arena is the sole owner of the chessboard', 1
     )[0]
-    permit = dispatch.index('acquire_generation()?')
+    permit = dispatch.index('acquire_supervisor_recovery()?')
     token = dispatch.index('get_password(&server, &worker_id)?')
     drain = dispatch.index('.drain_pending(&permit, &server, &worker_id, &token).await?')
     delivered = dispatch.index('return Ok(serde_json::json!({"state": "stop_report_delivered"}))')
     update_gate = dispatch.index('android_update_recovery::load_pending()?')
     fetch = dispatch.index('fetch_my_inference_job')
     assert permit < token < drain < delivered < update_gate < fetch
+    recovery = dispatch.split('if let Some(handoff) = android_supervisor_handoff::read()?', 1)[1].split('if !android_native_executor::NATIVE_DISPATCH_ENABLED', 1)[0]
+    assert recovery.index('handoff.verify_binding') < recovery.index('drain_pending')
+    assert recovery.index('HandoffStatus::Terminated(proof)') < recovery.index('android_supervisor_handoff::clear(proof)')
+    assert 'return Ok(serde_json::json!({"state": "awaiting_supervisor"}))' in recovery
 
     stopped = UI.split("result?.state==='stop_report_delivered'", 1)[1].split('}else if', 1)[0]
     assert 'phoneWorkerEnabled=false' in stopped

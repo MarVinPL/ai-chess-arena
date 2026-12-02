@@ -55,7 +55,7 @@ def test_worker_isolation_consent_and_purge_leave_other_tables_alone(setup_store
     with pytest.raises(PermissionError):
         store.record(resources('a' * 32, 1, now[0]), token)
     epoch = store.set_consent(WORKER, token, enabled=True)['consent_epoch']
-    assert store.set_consent(WORKER, token, enabled=True)['consent_epoch'] == epoch
+    assert store.set_consent(WORKER, token, enabled=True, expected_epoch=epoch)['consent_epoch'] == epoch
     with pytest.raises(PermissionError):
         store.record(resources(epoch, 1, now[0]), other_token)
     store.record(resources(epoch, 1, now[0]), token)
@@ -65,7 +65,7 @@ def test_worker_isolation_consent_and_purge_leave_other_tables_alone(setup_store
         db.execute("CREATE TABLE unrelated_history(id)")
         db.execute("INSERT INTO unrelated_history VALUES (1)")
 
-    off = store.set_consent(WORKER, token, enabled=False, purge=True)
+    off = store.set_consent(WORKER, token, enabled=False, expected_epoch=epoch, purge=True)
     assert not store.snapshot(WORKER)['enabled']
     assert store.aggregate_history(WORKER) == []
     with pytest.raises(PermissionError):
@@ -101,7 +101,16 @@ def test_idempotence_does_not_refresh_sample_and_auth_is_always_current(setup_st
     new_token = tokens.issue(WORKER)
     with pytest.raises(PermissionError):
         reopened.record(sample, token)
-    assert reopened.record(sample, new_token) == receipts[0]
+    with pytest.raises(PermissionError, match='consent'):
+        reopened.record(sample, new_token)
+    off = reopened.consent(WORKER, new_token)
+    assert off['enabled'] is False and off['consent_epoch'] != epoch
+    fresh = reopened.set_consent(WORKER, new_token, enabled=True,
+                                expected_epoch=off['consent_epoch'])['consent_epoch']
+    assert fresh != epoch
+    with pytest.raises(PermissionError):
+        reopened.record(sample, new_token)
+    reopened.record(resources(fresh, 1, now[0]), new_token)
     tokens.revoke(WORKER)
     with pytest.raises(PermissionError):
         reopened.record(sample, new_token)

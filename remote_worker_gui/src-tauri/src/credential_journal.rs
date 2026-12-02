@@ -891,8 +891,8 @@ mod android {
         }
         fn delete(&self, _: &str) -> Result<(), String> { Err(ERROR.into()) }
     }
-    struct JoinedStore<'a>(&'a crate::android_native_stop_outbox::JoinedStop);
-    impl Store for JoinedStore<'_> {
+    struct ReportableStopStore<'a>(&'a crate::android_native_stop_outbox::ReportableStop);
+    impl Store for ReportableStopStore<'_> {
         fn read(&self) -> Result<Option<String>, String> { NativeStop.read() }
         fn insert(&self, raw: &str) -> Result<(), String> {
             if self.0.encoded() != raw.as_bytes() { return Err(ERROR.into()); }
@@ -931,7 +931,7 @@ mod android {
         stop_recovery_read(&path, &NativeStop)
     }
 
-    pub(crate) fn native_stop_insert(proof: &crate::android_native_stop_outbox::JoinedStop)
+    pub(crate) fn native_stop_insert(proof: &crate::android_native_stop_outbox::ReportableStop)
         -> Result<(), crate::android_native_stop_outbox::OutboxError> {
         use crate::android_native_stop_outbox::OutboxError;
         let bytes = proof.encoded();
@@ -939,7 +939,7 @@ mod android {
         stop_locked(&GATE, || {
             let root = crate::android_worker_token_store::journal_root()?;
             let path = dir(&root, Slot::NativeStop)?;
-            stop_insert(&path, &JoinedStore(proof), raw)
+            stop_insert(&path, &ReportableStopStore(proof), raw)
         }).map_err(|e| match e {
             StopWriteError::Conflict => OutboxError::Conflict,
             StopWriteError::Uncertain => OutboxError::Storage,

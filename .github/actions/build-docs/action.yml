@@ -1,0 +1,24 @@
+name: Build AI Chess Arena documentation
+description: Build and verify mdBook HTML and native print view; no deployment
+runs:
+  using: composite
+  steps:
+    - name: Read pinned mdBook version
+      id: tools
+      shell: bash
+      run: |
+        python3 - <<'PY' >> "$GITHUB_OUTPUT"
+        import tomllib
+        with open("docs/book/toolchain.toml", "rb") as f:
+            tools = tomllib.load(f)
+        print("mdbook=" + tools["mdbook"]["version"])
+        PY
+    - name: Install mdBook
+      uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+      with:
+        tool: mdbook@${{ steps.tools.outputs.mdbook }}
+        checksum: 'true'
+        fallback: none
+    - name: Build and verify HTML
+      shell: bash
+      run: python3 docs/book/build.py

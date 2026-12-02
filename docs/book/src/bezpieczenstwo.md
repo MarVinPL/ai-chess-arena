@@ -1,0 +1,41 @@
+# Bezpieczeństwo
+
+Status: dokumentacja robocza, zweryfikowana względem analizowanego kodu i testów; końcowy odbiór pozostaje w #498. Nie potwierdza wdrożenia ani fizycznego E2E.
+
+Zakres: granice zaufania, autoryzacja, integralność, ograniczenia i procedury odzyskiwania. Nie umieszczać sekretów ani szczegółów wewnętrznej konfiguracji.
+
+## Granice zaufania
+
+Panel i Worker mają odrębne granice uwierzytelnienia. W `arena_auth.py` hasła są hashowane z solą za pomocą PBKDF2-HMAC-SHA256; porównania używają compare_digest. Sesja ma podpis HMAC i kontrolę czasu, a funkcja origin_allowed porównuje origin z konfiguracją. Testy obejmują błędne dane logowania, manipulację podpisem, wygaśnięcie sesji, ograniczenie prób i flagi cookie.
+
+## Integralność wejścia i wyników
+
+Koordynator nie akceptuje dowolnego polecenia w protokole inferencji: waliduje dokładne pola, typy, hash modelu, pozycję, wynik UCI i fencing token (v4). Warstwa HTTP odrzuca niejednoznaczne ramowanie i nie zwraca treści nieufnego żądania w błędzie walidacji. W rejestrze decyzji modelowych konieczny jest aktor z zaufanej granicy oraz dokładne powiązanie artefaktu; zgłoszenie przeglądu nie jest zgodą na dopuszczenie.
+
+## Zakres publiczny dokumentacji
+
+Nie kopiować sekretów, wartości środowiskowych, danych urządzeń ani surowych audytów. Jawna lista źródeł mdBook i walidacja public_scope ograniczają publikację, ale nie zastępują ręcznego przeglądu. Opis mechanizmów nie jest certyfikatem bezpieczeństwa ani dowodem ich aktywacji na produkcji.
+
+Źródła i testy: [arena_auth.py](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/arena_auth.py), [remote_worker_protocol.py](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/remote_worker_protocol.py), [remote_worker_http_validation.py](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/remote_worker_http_validation.py), [model_admission.py](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/model_admission.py), [tests/test_arena_auth.py](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/tests/test_arena_auth.py), [tests/test_remote_worker_protocol.py](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/tests/test_remote_worker_protocol.py), [docs/book/public_scope.py](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/docs/book/public_scope.py).
+
+## Rozdzielenie autoryzacji (#314)
+
+Rozpoznane operacje maszynowe i niezależnie podpisany obserwator STOP są obsługiwane przed kontrolą sesji panelu. Token Workera nie uprawnia do WWW; sesja WWW i Origin nie zastępują poświadczeń maszyny. Login/logout zachowują własne bramki, pozostałe mutacje WWW wymagają sesji i sprawdzenia Origin. Publiczny feed wydań jest wyłącznie informacyjny i nie jest zgodą na instalację. Zachowano wspólny ścisły parser i rate policy, reautoryzację, fencing i checkpointy; loopback nie jest częścią publicznej tablicy tras. Refaktoryzacja nie włącza dispatchu, nie zmienia kluczy ani konfiguracji produkcyjnej.
+
+## Zgoda i odwołanie telemetrii (#396)
+
+Po admission peer i ścisłym parserze następuje uwierzytelnienie maszyny, limit tożsamości i ponowna autoryzacja w transakcji. Sesja WWW nie zastępuje tokenu. Zgoda ma losową epokę, CAS blokuje nieaktualne zmiany, a replay identycznego raportu nie odświeża czasu przyjęcia. Rotacja tokenu i odwołanie zamykają aktywną epokę bez automatycznego kasowania historii. Klient Android nie zapisuje tokenu w dzienniku telemetrii ani nie zwraca go przez IPC; wiąże zgody z origin, Worker ID i generacją poświadczenia. Niepewny zapis, restart lub konflikt oznaczają brak automatycznego wznowienia. Wyłączenie lokalne nie gwarantuje natychmiastowego odwołania na serwerze bez łączności.
+
+## Pasywne metryki nie są autoryzacją (#394)
+
+Odczyt diagnostyczny nie mintuje readiness, lease, dowodu STOP/ACK, integralności zdalnego cache ani potwierdzenia checkpointu. Weryfikacja GGUF pozostaje w istniejącym lifecycle. Czytnik zwraca unknown przy niespójnym właścicielu, bez kopiowania ścieżek, sekretów, promptów lub danych urządzenia. Obserwacja join nie jest dowodem quiescence. Odczyt mostu używa atomowej rewizji, odczyt rejestru diagnostycznego try_lock; brak blokowania engine_mutex przez czytnik. Nie zmieniono transportu ani egzekwowania blokad.
+
+Rejestracja i odczyt używają try_lock; finalizacja pojedynczego wcześniej przypisanego rekordu jest jednokrotna i nie pobiera mutexu rejestru. Timingi właściciela i stan join są atomowe; nawet ścieżka wczesnego STOP nie czeka na czytnika diagnostyki. Brak możliwości rejestracji nie blokuje wykonania ani STOP.
+
+## Atomowe preferencje operatora (#398)
+
+Natywny magazyn app-private ogranicza dokument do 4096 B, waliduje zamknięty schemat i wartości, używa losowej rewizji CAS (32 lowercase hex z OS RNG) oraz serializacji operacji IPC w jednym procesie aplikacji. Zapis tworzy trwały marker intent i prywatny plik next (0600), synchronizuje plik i katalog, atomowo zmienia nazwę, sprawdza odczyt zwrotny, dopiero potem usuwa marker i synchronizuje katalog. Pozostały marker/staging, korupcja, nieznana wersja lub niepewny zapis blokują odczyt/zapis zamiast odtwarzać deklaracje. Po przerwaniu przed utworzeniem intent stary rekord może pozostać poprawny; po trwałym zapisie i usunięciu intent restart może odczytać nowy rekord. Nie ma automatycznego nadpisania niepewnego stanu. Brak dostępu nie jest zgodą na wykonanie; nie zmieniono STOP/ACK, CredentialVault, dziennika zgody, lease ani flag. Brak współdzielenia sekretów.
+
+## Bramka opt-in lokalnego monitoringu (#398)
+
+Włączenie istniejącego kolektora przez IPC wymaga exact revision trwałych preferencji, local_monitoring=true i natywnego foreground. Brak rewizji, zły CAS lub niepewny magazyn nie zezwala na włączenie. Wyłączenie nie wymaga rewizji, sieci ani zgody Areny. Zapis nowej rewizji serializuje się z autoryzacją monitoringu i najpierw wyłącza próbkowanie, także przed potencjalną awarią zapisu. UI jawnie odróżnia niepotwierdzoną zmianę od potwierdzonego wyłączenia. Nie zmienia to autorytatywnych ścieżek STOP/ACK, zgody zdalnej ani bramek wykonawczych.

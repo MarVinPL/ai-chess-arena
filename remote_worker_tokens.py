@@ -55,11 +55,14 @@ class WorkerTokenStore:
         token = secrets.token_urlsafe(32)
         digest = self._digest(token)
         with closing(self._connect()) as db, db:
+            db.execute('BEGIN IMMEDIATE')
             db.execute('''INSERT INTO worker_tokens VALUES (?, ?, ?, NULL)
                 ON CONFLICT(worker_id) DO UPDATE SET
                 token_digest=excluded.token_digest,
                 expires_at=excluded.expires_at, revoked_at=NULL''',
                 (worker_id, digest, int(self.clock()) + ttl_seconds))
+            from worker_telemetry import invalidate_consent_in_transaction
+            invalidate_consent_in_transaction(db, worker_id)
         return token
 
     def authenticate(self, worker_id: str, token: str) -> bool:
@@ -82,5 +85,9 @@ class WorkerTokenStore:
         """Admin-only operation: immediately invalidates existing token."""
         self._worker(worker_id)
         with closing(self._connect()) as db, db:
-            db.execute('UPDATE worker_tokens SET revoked_at=? WHERE worker_id=?',
-                       (int(self.clock()), worker_id))
+            db.execute('BEGIN IMMEDIATE')
+            changed = db.execute('UPDATE worker_tokens SET revoked_at=? WHERE worker_id=?',
+                                 (int(self.clock()), worker_id))
+            if changed.rowcount:
+                from worker_telemetry import invalidate_consent_in_transaction
+                invalidate_consent_in_transaction(db, worker_id)

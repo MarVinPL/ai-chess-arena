@@ -121,13 +121,8 @@ pub(crate) fn inspect_installed_worker_identity() -> Result<PlatformApkIdentity,
     result
 }
 
-/// Obtain *both* identities via Android PackageManager. The caller supplies
-/// only a private staged path, never a JavaScript URL or a user-chosen file.
-/// On any API error, ambiguity, missing cert or downgrade return a denial.
-pub(crate) fn inspect_staged_worker_apk(archive: &Path) -> Result<IdentityCheck, String> {
-    inspect_staged_worker_apk_details(archive).map(|(result, _, _)| result)
-}
-
+/// Obtain both identities via Android PackageManager. The native caller
+/// supplies a private staged path. Missing signatures and downgrades fail closed.
 /// Inspect both signed identities and versionCodes in one OS operation.
 pub(crate) fn inspect_staged_worker_apk_details(
     archive: &Path,

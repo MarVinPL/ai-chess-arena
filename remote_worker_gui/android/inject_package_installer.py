@@ -78,6 +78,21 @@ def install():
     shutil.copyfile(SOURCE, TARGET)
     shutil.copyfile(VAULT_SOURCE, VAULT_TARGET)
     shutil.copyfile(QUIC_SOURCE, VAULT_TARGET.parent / QUIC_SOURCE.name)
+    # The companion is a distinct package/UID. Copy only the client and peer
+    # verifier into the Worker, never the observer signer or isolated service.
+    supervisor = ROOT / "android" / "stop_supervisor"
+    for filename in ("StopPeer.java", "WorkerSupervisorBridge.java"):
+        source = supervisor / filename
+        if not source.is_file():
+            raise RuntimeError("Missing STOP supervisor client source")
+        shutil.copyfile(source, TARGET.parent / filename)
+    queries = root.find("queries")
+    if queries is None:
+        queries = ET.Element("queries")
+        root.insert(list(root).index(app), queries)
+    peer = "pl.arena.stopsupervisor"
+    if not any(item.get(A + "name") == peer for item in queries.findall("package")):
+        ET.SubElement(queries, "package", {A + "name": peer})
     tree.write(MANIFEST, encoding="unicode", xml_declaration=True)
     # Check the output, not only the in-memory tree.
     output = ET.parse(MANIFEST).getroot()

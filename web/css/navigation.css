@@ -39,3 +39,7 @@
 /* #348: local decorative SVG, preserve labels and existing layout. */
 .arena-icon{display:inline-block;vertical-align:-0.18em;width:1.1em;height:1.1em;flex:none;pointer-events:none;margin-inline-end:.4em}
 .arena-navigation a .arena-icon{margin-inline-end:.35em}
+
+/* Accessible control boundaries and consistent keyboard focus. */
+.field{border-color:#829da8}
+button:focus-visible,a[href]:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible{outline:3px solid #f1d99d;outline-offset:3px}
