@@ -25,3 +25,9 @@ Rozpoznane operacje maszynowe i niezależnie podpisany obserwator STOP są obsł
 ## Zgoda i odwołanie telemetrii (#396)
 
 Po admission peer i ścisłym parserze następuje uwierzytelnienie maszyny, limit tożsamości i ponowna autoryzacja w transakcji. Sesja WWW nie zastępuje tokenu. Zgoda ma losową epokę, CAS blokuje nieaktualne zmiany, a replay identycznego raportu nie odświeża czasu przyjęcia. Rotacja tokenu i odwołanie zamykają aktywną epokę bez automatycznego kasowania historii. Klient Android nie zapisuje tokenu w dzienniku telemetrii ani nie zwraca go przez IPC; wiąże zgody z origin, Worker ID i generacją poświadczenia. Niepewny zapis, restart lub konflikt oznaczają brak automatycznego wznowienia. Wyłączenie lokalne nie gwarantuje natychmiastowego odwołania na serwerze bez łączności.
+
+## Pasywne metryki nie są autoryzacją (#394)
+
+Odczyt diagnostyczny nie mintuje readiness, lease, dowodu STOP/ACK, integralności zdalnego cache ani potwierdzenia checkpointu. Weryfikacja GGUF pozostaje w istniejącym lifecycle. Czytnik zwraca unknown przy niespójnym właścicielu, bez kopiowania ścieżek, sekretów, promptów lub danych urządzenia. Obserwacja join nie jest dowodem quiescence. Odczyt mostu używa atomowej rewizji, odczyt rejestru diagnostycznego try_lock; brak blokowania engine_mutex przez czytnik. Nie zmieniono transportu ani egzekwowania blokad.
+
+Rejestracja i odczyt używają try_lock; finalizacja pojedynczego wcześniej przypisanego rekordu jest jednokrotna i nie pobiera mutexu rejestru. Timingi właściciela i stan join są atomowe; nawet ścieżka wczesnego STOP nie czeka na czytnika diagnostyki. Brak możliwości rejestracji nie blokuje wykonania ani STOP.

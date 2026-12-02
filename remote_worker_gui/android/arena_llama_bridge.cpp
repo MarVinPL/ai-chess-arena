@@ -30,6 +30,40 @@ std::atomic<bool> stop_requested{false};
 std::atomic<bool> inference_active{false};
 enum class RuntimePhase : int { NoModel, Loading, Loaded, Generating, Unloading };
 std::atomic<RuntimePhase> runtime_phase{RuntimePhase::NoModel};
+// The engine mutex already serializes writers. Observation readers use a
+// bounded atomic sequence check, never the engine mutex or a live context.
+static_assert(std::atomic<uint64_t>::is_always_lock_free, "Runtime observation requires lock-free u64");
+std::atomic<uint64_t> observation_revision{0};
+std::atomic<uint64_t> context_observation[5]{};
+std::atomic<bool> context_observed{false};
+std::atomic<uint64_t> context_observed_at_ms{0};
+void observe_phase(RuntimePhase phase) {
+    observation_revision.fetch_add(1); // odd: writer in progress
+    if (phase == RuntimePhase::NoModel || phase == RuntimePhase::Loading ||
+        phase == RuntimePhase::Generating) {
+        for (auto &value : context_observation) value.store(0);
+        context_observed.store(false);
+        context_observed_at_ms.store(0);
+    }
+    runtime_phase.store(phase);
+    observation_revision.fetch_add(1); // even: complete observation
+}
+void observe_context(llama_context * ctx) {
+    const auto threads = llama_n_threads(ctx);
+    const auto batch_threads = llama_n_threads_batch(ctx);
+    const uint64_t values[] = {llama_n_ctx(ctx), llama_n_batch(ctx), llama_n_ubatch(ctx),
+        threads > 0 ? static_cast<uint64_t>(threads) : 0,
+        batch_threads > 0 ? static_cast<uint64_t>(batch_threads) : 0};
+    const bool valid = std::all_of(values, values + 5, [](uint64_t v) { return v > 0; });
+    observation_revision.fetch_add(1);
+    for (size_t i = 0; i < 5; ++i) context_observation[i].store(valid ? values[i] : 0);
+    const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    context_observed_at_ms.store(valid && now_ms > 0 ? static_cast<uint64_t>(now_ms) : 0);
+    context_observed.store(valid);
+    observation_revision.fetch_add(1);
+}
+
 }
 
 // Called under the Rust executor permit before starting the owner thread.
@@ -49,7 +83,7 @@ static int open_model(const char * path, FILE * file) noexcept {
     if (stop_requested.load(std::memory_order_acquire)) return -4;
     // Do not touch the shared file offset when an existing owner rejects us.
     if (file != nullptr && fseeko(file, 0, SEEK_SET) != 0) return -1;
-    runtime_phase.store(RuntimePhase::Loading, std::memory_order_release);
+    observe_phase(RuntimePhase::Loading);
     if (!backend_initialized) {
         llama_backend_init();
         backend_initialized = true;
@@ -67,12 +101,12 @@ static int open_model(const char * path, FILE * file) noexcept {
         model = nullptr;
     }
     if (model == nullptr) {
-        runtime_phase.store(RuntimePhase::NoModel, std::memory_order_release);
+        observe_phase(RuntimePhase::NoModel);
         return -3;
     }
     loaded_model = model;
     loaded_file = file;
-    runtime_phase.store(RuntimePhase::Loaded, std::memory_order_release);
+    observe_phase(RuntimePhase::Loaded);
     return 0;
 }
 
@@ -114,7 +148,7 @@ void arena_llama_model_close() noexcept {
     stop_requested.store(true, std::memory_order_release);
     std::lock_guard<std::mutex> guard(engine_mutex);
     if (loaded_model != nullptr) {
-        runtime_phase.store(RuntimePhase::Unloading, std::memory_order_release);
+        observe_phase(RuntimePhase::Unloading);
         llama_model_free(loaded_model);
         loaded_model = nullptr;
     }
@@ -122,7 +156,7 @@ void arena_llama_model_close() noexcept {
         fclose(loaded_file);
         loaded_file = nullptr;
     }
-    runtime_phase.store(RuntimePhase::NoModel, std::memory_order_release);
+    observe_phase(RuntimePhase::NoModel);
 }
 
 extern "C" __attribute__((visibility("default")))
@@ -154,6 +188,36 @@ int arena_llama_runtime_phase() noexcept {
 }
 
 
+// The build pipeline supplies an identity of the pinned source and packaged
+// library inputs. A prototype compiled without provenance reports unknown.
+#ifndef ARENA_LLAMA_BUILD_ID
+#define ARENA_LLAMA_BUILD_ID ""
+#endif
+extern "C" __attribute__((visibility("default")))
+const char * arena_llama_build_identity_v1() noexcept { return ARENA_LLAMA_BUILD_ID; }
+
+// v1: phase, context-observed flag, effective ctx/batch/ubatch/threads/
+// batch-threads, original context wall-clock ms (0 unknown), revision. Last observed context for this loaded model, not a live
+// context pointer or guarantee of availability. Cleared on every new
+// generation, load and close. A racing writer yields unknown.
+extern "C" __attribute__((visibility("default")))
+int arena_llama_runtime_observation_v1(uint64_t * out, int len) noexcept {
+    if (out == nullptr || len != 9) return -1;
+    std::fill_n(out, 9, uint64_t{0});
+    const auto before = observation_revision.load();
+    if (before & 1) return -2;
+    uint64_t value[9] = {};
+    value[0] = static_cast<uint64_t>(runtime_phase.load());
+    value[1] = context_observed.load() ? 1 : 0;
+    if (value[1]) for (size_t i = 0; i < 5; ++i) value[i + 2] = context_observation[i].load();
+    value[7] = context_observed_at_ms.load();
+    value[8] = before;
+    if (before != observation_revision.load()) return -2;
+    std::copy_n(value, 9, out);
+    return 0;
+}
+
+
 // Bounded CPU-only experimental text generation. This routine is internal:
 // neither the JS webview nor the remote-worker dispatch can call it yet.
 // Returns negative on model/ABI/tokenization/decode errors; output buffer is
@@ -169,11 +233,11 @@ static int generate_greedy(
     std::lock_guard<std::mutex> guard(engine_mutex);
     if (loaded_model == nullptr) return -2;
     inference_active.store(true, std::memory_order_release);
-    runtime_phase.store(RuntimePhase::Generating, std::memory_order_release);
+    observe_phase(RuntimePhase::Generating);
     struct ActivityCleanup {
         ~ActivityCleanup() {
             inference_active.store(false, std::memory_order_release);
-            runtime_phase.store(RuntimePhase::Loaded, std::memory_order_release);
+            observe_phase(RuntimePhase::Loaded);
         }
     } activity_cleanup;
     if (stop_requested.load(std::memory_order_acquire)) return -11;
@@ -195,6 +259,7 @@ static int generate_greedy(
     llama_context * ctx = llama_init_from_model(loaded_model, params);
     const auto context_ns = ns(Clock::now() - context_start);
     if (ctx == nullptr) return -3;
+    observe_context(ctx);
     struct ContextCleanup {
         llama_context * ptr;
         ~ContextCleanup() { llama_free(ptr); }

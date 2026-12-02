@@ -29,3 +29,7 @@ Kod rozdziela rozpoznanie kandydata, pobieranie, tożsamość pakietu, stan inst
 ## Udostępnianie telemetrii (#396)
 
 Pomiary lokalne i transmisja do Areny mają odrębne kontrolki. Włączenie raportowania wymaga jawnego działania, potwierdzonej epoki i trwałego zapisu sesji. Raporty tylko na pierwszym planie, bez dodatkowego kolektora. Wyłączenie zatrzymuje lokalne próby przed uzgodnieniem z serwerem; status rozróżnia stan lokalny, potwierdzenie Areny i niepewność. Po restarcie procesu lub zmianie powiązania należy jawnie uzgodnić stan i ponownie wyrazić zgodę. Nie resetować danych aplikacji w celu obejścia niepewnego dziennika. [Telemetria](workery-telemetria.md#transport-i-zgoda-396) nie zastępuje STOP, ACK ani rezerwacji aktualizatora.
+
+## Pasywny odczyt runtime (#394, etap 1)
+
+Istniejąca diagnostyka `inspect_embedded_llama_engine` otrzymuje lokalny `runtime_snapshot` v1. Odróżnia dostępność ABI, fazę natywnego mostu, legacy generation i lokalną tożsamość właściciela sesji. Parametry efektywnego kontekstu pochodzą z getterów przypiętego llama.cpp, a nie deklarowanych ustawień sprzętu. Brak kontekstu, niestabilna obserwacja albo brak powiązania właściciela oznacza nieznane pola. Odczyt nie ładuje GGUF, nie inicjuje inferencji i nie wywołuje benchmarku. Obejmuje proces aplikacji; nie jest atestacją izolowanego executora ani potwierdzeniem gotowości Areny. Obie bramki wykonawcze pozostają wyłączone.

@@ -46,3 +46,7 @@ Kod przygotowuje oddzielny pakiet nadzorcy z izolowanym executorem oraz wzajemn�
 ## Dobrowolny transport telemetrii (#396)
 
 Android ma odrębną zgodę na transmisję profilu i lokalnych pomiarów. Transport korzysta z istniejącego kolektora, trwałego outboxa oraz osobnych operacji Worker API. Nie uruchamia obliczeń i nie jest dowodem gotowości. [Kontrakt i ograniczenia telemetrii](workery-telemetria.md#transport-i-zgoda-396).
+
+## Metryki istniejącego runtime (#394)
+
+Lokalna diagnostyka Androida udostępnia spójny snapshot oraz ostatnią obserwację sesji, bez dodatkowego kolektora i transportu. Rzeczywista dostępność zasobów, limity operatora i koszt pamięci pozostają odrębnymi dowodami. Nie zmieniono przydziałów ani gotowości.

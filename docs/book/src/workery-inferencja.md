@@ -21,3 +21,9 @@ Fabryka runtime Areny wybiera llamafile domyślnie, a jawnie wybrany upstream ll
 ## Przekazanie zweryfikowanego modelu (#291)
 
 Most C++ współdzieli cykl życia modelu i pętlę generowania dla otwarcia ścieżki oraz odczytowego deskryptora GGUF. Ścieżka nadzorowana ponownie waliduje admission i dokładną tożsamość modelu przed ofertą; izolowany executor otrzymuje deskryptor zamiast ścieżki do prywatnego cache. Zwalnianie lokalnej sesji po przekazaniu nie usuwa trwałej blokady generacji. Podpisany wynik obserwatora nie zastępuje walidacji ruchu ani atomowego zatwierdzenia stanu przez Arenę. Nadzorowany kontrakt v4 dotyczy standardowych szachów i pozostaje wyłączony.
+
+## Obserwacja istniejącej sesji llama.cpp (#394)
+
+Most zachowuje ABI dziewięciu liczników i czasów nanosekundowych. Dodatkowy odczyt v1 (9 u64, odrębny od ABI pomiarowego) zawiera fazę, flagę obserwacji kontekstu, rzeczywiste wartości n_ctx, n_batch, n_ubatch, n_threads, n_threads_batch, pierwotny czas getterów i atomową rewizję. Atomowa rewizja daje spójny odczyt lub unknown przy wyścigu, bez oczekiwania na engine_mutex. Właściciel odczytuje gettery po utworzeniu kontekstu; ostatnie wartości tego kontekstu pozostają obserwacją, nie żywym deskryptorem, i są czyszczone przy kolejnej generacji, ładowaniu i zamknięciu. Build identity łączy dokładną rewizję upstream i SHA-256 wejść kompilacji mostu (źródła, skrypt i cztery biblioteki); prototyp bez metadanych zwraca null. Nie jest to niezależna weryfikacja zdalnych bajtów. W kopercie pomiarowej dotychczasowe stałe runtime oznaczono jako configured_defaults, a rzeczywisty odczyt zapisano osobno. Wynik lokalny publikowany dopiero po zaobserwowanym join nie oznacza zatwierdzonego ruchu.
+
+Czas ostatnich getterów nie jest odświeżany przez kolejne odczyty. Snapshot ma własny identyfikator obserwacji, identyfikator procesu i źródła configured CPU/effective context/local verified owner; nie jest dowodem aktywnego backendu innego procesu.
