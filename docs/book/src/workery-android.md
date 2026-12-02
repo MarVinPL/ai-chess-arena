@@ -55,3 +55,7 @@ Oba kanały korzystają z jednego przypiętego kandydata. Panel pokazuje tag, ve
 ## Jedna ścieżka PackageInstaller po zweryfikowanym STOP (#463, 4B2)
 
 Po osobnym potwierdzeniu instalacji i natywnej weryfikacji przypiętego APK istniejąca komenda może w przyszłości użyć dokładnego nadzorowanego ACK B1 zamiast idle_confirmed. Wymaga braku lokalnej generacji, nierozliczonego STOP/handoff, wcześniejszej sesji i aktywnych GGUF. Nie inicjuje STOP i nie oblicza idle z unknown. Przygotowanie sesji, trwały zapis PendingInstall, ponowna autoryzacja dokładnej rezerwacji i ostateczne sprawdzenie terminu poprzedzają jedno istniejące commit_staged_session. Systemowa zgoda Androida pozostaje niezależna. Kod nowej ścieżki jest domyślnie wyłączony; dotychczasowa instalacja bezczynna zachowana.
+
+## Spójne dowody rekoncyliacji (#463, B3.1A)
+
+Przed nową rezerwacją natywny instalator odrzuca każdą widoczną albo niejednoznaczną wcześniejszą sesję. Rekoncyliacja wykorzystuje istniejące `android_update_install_evidence::collect`: powtórny odczyt PackageManager, czasu instalacji, własnych sesji i callbacku. Wymaga historycznego certyfikatu, jednego signera, właściwej wersji i dokładnego session ID. Terminalny sukces wymaga statusu 0 i docelowego versionCode, a anulowanie/błąd statusu 1–8 i zachowanej poprzedniej wersji, bez widocznej sesji. Brak lub konflikt callbacku zatrzymuje release również przy oczekiwanej wersji. To lokalny dowód, nie atestacja serwera ani fizyczny test Androida.

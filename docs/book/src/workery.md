@@ -66,3 +66,7 @@ Kreator rozróżnia wybór wydania, pobranie, weryfikację, przekazanie do syste
 ## Granica gotowości kreatora (#463, 4B2)
 
 Integracja źródłowa łączy dokładne potwierdzenie B1 z jednym instalatorem i istniejącymi dziennikami; bramka uruchomienia przerwanej aktualizacji pozostaje zamknięta. Przed aktywacją rozliczyć B3, pozostałe kontrakty bezpieczeństwa i uzgodniony odbiór #473. Wyniki compile-only nie stanowią publikacji APK ani dowodu fizycznej aktualizacji.
+
+## Spójne dowody rekoncyliacji (#463, B3.1A)
+
+B3.1A wzmacnia natywną rekoncyliację po instalacji: rozbieżne lub niepełne dowody Androida nie pozwalają zwolnić rezerwacji. Osierocona sesja lub sam zapis hold pozostają do jawnego uzgodnienia, bez automatycznego restartu instalatora. Ścieżka przerwanego zadania nadal jest wyłączona; brak fizycznego odbioru i kontraktu resume.

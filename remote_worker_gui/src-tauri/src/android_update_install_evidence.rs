@@ -39,6 +39,12 @@ impl InstallEvidence {
             && self.expected.is_none()
     }
     pub(crate) fn expected(&self) -> Option<ExpectedInstall> { self.expected }
+    /// No local operation and no visible session is only a diagnostic empty
+    /// state, never terminal evidence or authority to release a hold. A
+    /// historical callback alone must not invent a new pending operation.
+    pub(crate) fn no_pending_install(&self, hold_present: bool) -> bool {
+        !hold_present && self.expected.is_none() && self.session == Session::NoneVisible
+    }
 }
 
 fn evaluate(identity: PlatformApkIdentity, times: (i64, i64), session: Session,
@@ -173,6 +179,20 @@ mod tests {
         assert!(evaluate(i,(1,2),Session::NoneVisible,Some((7,0)),Some(E)).is_err());
         assert!(evaluate(identity(0),(1,2),Session::NoneVisible,None,None).is_err());
     }
+    #[test]
+    fn missing_install_journal_never_hides_an_unresolved_hold_or_session() {
+        for session in [Session::NoneVisible, Session::Active(7), Session::Ambiguous] {
+            for callback in [None, Some((7, 0)), Some((7, -1)), Some((8, 4))] {
+                let e = evaluate(identity(10), (1, 2), session, callback, None).unwrap();
+                assert!(!e.no_pending_install(true));
+                assert_eq!(e.no_pending_install(false), session == Session::NoneVisible);
+                assert!(!matches!(e.outcome(), Outcome::InstalledCandidate | Outcome::FailedCandidate));
+            }
+        }
+        let e = evaluate(identity(11), (1, 2), Session::NoneVisible, Some((7, 0)), Some(E)).unwrap();
+        assert!(!e.no_pending_install(false));
+    }
+
     #[test]
     fn active_session_never_terminal_and_orphan_callback_blocks() {
         assert_eq!(evaluate(identity(10),(1,2),Session::Active(7),Some((7,-1)),Some(E))

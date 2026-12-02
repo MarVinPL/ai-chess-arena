@@ -43,3 +43,7 @@ Kontrakt pozostaje wewnętrzny, bez nowej trasy HTTP, połączenia z instalatore
 ## Dzienniki przerwanej instalacji (#463, 4B2)
 
 Opcjonalne wersjonowane powiązanie w istniejącym PendingHold oraz digest w PendingInstall zachowują dokładny worker/origin/credential generation, job/request/lease/checkpoint, release i APK. Brak tych pól w historycznym zapisie idle zachowuje jego identyczną serializację, a mieszany lub zmieniony zapis jest odrzucany. Utrata odpowiedzi po rezerwacji pozwala wyłącznie sprawdzić istniejące potwierdzenie; restart lub awaria w oknie przed zapisem sesji pozostawia blokadę, nigdy automatyczny drugi installer. Istniejące rozliczenie po PackageManager wymaga zgodności obu dzienników i generacji przed zwolnieniem hold; dotychczasowy durable release intent pozostaje bez zmian. Nie dodano automatycznej rekoncyliacji osieroconej sesji, wznowienia ani usuwania checkpointu; B3 rozliczy pełne recovery i regresje, #308/#309 wznowienie.
+
+## Spójne dowody rekoncyliacji (#463, B3.1A)
+
+B3.1A: bez PendingInstall nie wolno zwrócić stanu no_pending_install, jeśli istnieje PendingHold lub widoczna/niejednoznaczna sesja Android. Historyczny callback bez obu dzienników i bez widocznej sesji nie tworzy operacji. Sam brak sesji nie dowodzi anulowania ani sukcesu. Nie adoptujemy i nie porzucamy osieroconej sesji bez trwałego powiązania z operacją; luka pomiędzy createSession a zapisem dziennika pozostaje do domknięcia w B3.1B. Nie usuwamy checkpointu, hold ani dzienników na podstawie niepewnego dowodu. #308/#309 i odbiór #473 pozostają osobne.

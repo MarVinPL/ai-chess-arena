@@ -1136,6 +1136,13 @@ async fn install_downloaded_worker_apk(
             || android_update_install_journal::load()?.is_some() {
             return Err("Wcześniejsza instalacja wymaga uzgodnienia".into());
         }
+        // Reject an orphan or ambiguous OS session BEFORE creating another
+        // coordinator hold. Session absence alone does not resolve a hold.
+        if android_update_package_installer::observe_own_session()?
+            != android_update_package_installer::SessionObservation::NoVisibleSession
+        {
+            return Err("Wcześniejsza sesja Android wymaga uzgodnienia".into());
+        }
         let _gguf_gate = android_model_runtime_guard::begin_exclusive_update()?;
         // Never turn a failed/unknown coordinator response into an idle state.
         // The server's reserve transaction rechecks state atomically.
@@ -1579,34 +1586,33 @@ async fn reconcile_installed_worker_update() -> Result<&'static str, String> {
         if let Some(outcome) = credential_journal::recover_install_release()? {
             return Ok(outcome.label());
         }
+        use android_update_install_evidence::Outcome;
+        let pending = android_update_recovery::load_pending()?;
         let journal = match android_update_install_journal::load()? {
             Some(journal) => journal,
-            None => return Ok("no_pending_install"),
-        };
-        let pending = android_update_recovery::load_pending()?
-            .ok_or("Nie ma rezerwacji koordynatora dla instalacji")?;
-        android_update_install_journal::verify_hold_binding(&journal, &pending)?;
-        let installed = android_update_package_manager::inspect_installed_worker_identity()?;
-        let outcome = if !android_update_identity::installed_update_matches_journal(
-            &installed, journal.previous_version_code, journal.target_version_code,
-        ) {
-            // Android explicitly reports failure/cancellation, AND the old
-            // installed package remains intact with the original signing key:
-            // only then may we release the hold. Absent/pending callbacks or
-            // changed package identity keep the transaction blocked.
-            let status = android_update_package_installer::read_session_result(journal.session_id)?;
-            let old_app_intact = installed.package_name == android_update_identity::WORKER_PACKAGE_ID
-                && installed.platform_signing_verified
-                && installed.current_signer_count == 1
-                && installed.certificate_sha256 ==
-                   android_update_identity::WORKER_SIGNING_CERT_SHA256
-                && installed.long_version_code == journal.previous_version_code;
-            if !old_app_intact || !status.is_some_and(|code| code > 0) {
-                return Ok("not_confirmed");
+            None => {
+                // A crash before saving PendingInstall may leave the hold
+                // and/or a PackageInstaller session. Neither can be adopted,
+                // committed, abandoned or released without exact durable identity.
+                let evidence = android_update_install_evidence::collect(None)?;
+                return Ok(if evidence.no_pending_install(pending.is_some()) {
+                    "no_pending_install"
+                } else {
+                    "not_confirmed"
+                });
             }
-            InstallOutcome::Cancelled
-        } else {
-            InstallOutcome::Installed
+        };
+        let pending = pending.ok_or("Nie ma rezerwacji koordynatora dla instalacji")?;
+        android_update_install_journal::verify_hold_binding(&journal, &pending)?;
+        // Use the existing coherent, double-read PackageManager/session/callback
+        // evidence, not a version check or a callback in isolation.
+        let evidence = android_update_install_evidence::collect(Some(&journal))?;
+        let outcome = match evidence.outcome() {
+            Outcome::InstalledCandidate if android_update_identity::installed_update_matches_journal(
+                evidence.identity(), journal.previous_version_code, journal.target_version_code,
+            ) => InstallOutcome::Installed,
+            Outcome::FailedCandidate => InstallOutcome::Cancelled,
+            _ => return Ok("not_confirmed"),
         };
         let machine_token = if let Some(op) = &pending.interrupted {
             let (token, generation) = token_entry()?.bound_password(&pending.server, &pending.worker_id)?;
@@ -1617,6 +1623,14 @@ async fn reconcile_installed_worker_update() -> Result<&'static str, String> {
         } else {
             token_entry()?.get_password(&pending.server, &pending.worker_id)?
         };
+        // Re-read both journals and OS evidence immediately before the only
+        // release request. A changed observation cannot authorize a release.
+        if android_update_recovery::load_pending()?.as_ref() != Some(&pending)
+            || android_update_install_journal::load()?.as_ref() != Some(&journal)
+            || android_update_install_evidence::collect(Some(&journal))? != evidence
+        {
+            return Ok("not_confirmed");
+        }
         let receipt = android_update_coordinator::release_update(
             &pending.server, &pending.worker_id, &machine_token,
         ).await?;

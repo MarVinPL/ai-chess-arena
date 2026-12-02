@@ -49,3 +49,7 @@ Przypięty wybór Androida ma opcjonalne candidate_details z version_code i size
 ## Tożsamość jednej instalacji (#463, 4B2)
 
 Dowód STOP i potwierdzenie B1 nie są zgodą instalacji ani wznowienia. Wyłączony wariant interrupted zachowuje jeden natywny wybór wydania i ścieżkę instalacji obu kanałów, nie ujawnia sekretów WebView i nie rozszerza gotowości desktop. Istniejące dzienniki idle pozostają zgodne bajtowo.
+
+## Spójne dowody rekoncyliacji (#463, B3.1A)
+
+Istniejąca ścieżka release wymaga niezmienionego PendingHold/PendingInstall, zgodności powiązania i generacji oraz ponownego spójnego odczytu dowodów bezpośrednio przed żądaniem. Trwały intent czyszczenia i idempotentne potwierdzenie serwera pozostają bez zmian. Nie dodano drugiego magazynu, nowej komendy instalacyjnej ani wznowienia; utrata odpowiedzi nie uprawnia do ponownej instalacji.

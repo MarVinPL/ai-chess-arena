@@ -44,3 +44,28 @@ def test_user_visible_install_button_is_real_command_not_fake_success():
     assert "identity.installer_permission===true" in GUI
     assert 'Przekazano APK do instalatora Android' in GUI
     assert 'instalacja' in GUI.lower()
+
+
+def test_recovery_requires_consistent_os_evidence_and_never_adopts_an_orphan():
+    recovery = LIB.split("async fn reconcile_installed_worker_update()", 1)[1].split(
+        "// Fail closed: a missing coordinator confirmation", 1)[0]
+    assert "recover_install_release()?" in recovery
+    assert "collect(None)?" in recovery
+    assert "evidence.no_pending_install(pending.is_some())" in recovery
+    assert recovery.count("collect(Some(&journal))?") == 2
+    assert "Outcome::InstalledCandidate" in recovery and "Outcome::FailedCandidate" in recovery
+    assert "installed_update_matches_journal(" in recovery
+    assert "verify_hold_binding(&journal, &pending)?" in recovery
+    assert "generation != op.credential_generation" in recovery
+    assert "load_pending()?.as_ref() != Some(&pending)" in recovery
+    assert "load()?.as_ref() != Some(&journal)" in recovery
+    assert recovery.index("collect(Some(&journal))? != evidence") < recovery.index("release_update(")
+    assert recovery.count("release_update(") == 1
+    assert recovery.index("release_update(") < recovery.index("record_install_release(")
+    for forbidden in ("commit_staged_session(", "stage_verified_apk_session(",
+                      '"abandon"', "abandon_session(", "reserve_update("):
+        assert forbidden not in recovery
+    install = LIB.split("async fn install_downloaded_worker_apk(", 1)[1].split(
+        "// Caller holds the generation permit", 1)[0]
+    assert install.index("observe_own_session()?") < install.index("reserve_interrupted_update(")
+    assert install.index("observe_own_session()?") < install.index("reserve_update(")
