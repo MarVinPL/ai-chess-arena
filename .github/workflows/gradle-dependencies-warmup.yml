@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/gradle-dependencies-warmup.yml'
       - 'scripts/gradle_dependency_cache_key.py'
+      - 'scripts/ci_npm_toolchain.cjs'
       - 'scripts/retry_http_429.py'
       - 'tests/test_retry_http_429.py'
       - 'tests/test_gradle_dependency_cache_key.py'
@@ -13,6 +14,7 @@ on:
     paths:
       - '.github/workflows/gradle-dependencies-warmup.yml'
       - 'scripts/gradle_dependency_cache_key.py'
+      - 'scripts/ci_npm_toolchain.cjs'
       - 'scripts/retry_http_429.py'
       - 'tests/test_retry_http_429.py'
       - 'tests/test_gradle_dependency_cache_key.py'
@@ -86,9 +88,19 @@ jobs:
           key: ${{ steps.node-pin.outputs.key }}
       - uses: ./.github/actions/setup-node
         with:
-          node-version: '22'
+          node-version: '24.23.0'
           cache: npm
           cache-dependency-path: remote_worker_gui/package-lock.json
+      - name: Install verified npm 12.2.3 in runner-local prefix
+        working-directory: .
+        run: node scripts/ci_npm_toolchain.cjs
+      - name: Verify active Node.js and npm
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node --version)" = v24.23.0
+          test "$(npm --version)" = 12.2.3
+          test "$(npx --version)" = 12.2.3
       - name: Read and validate setup-java gitlink
         id: java-pin
         working-directory: .
@@ -180,9 +192,18 @@ jobs:
           test -d "$ANDROID_HOME/ndk/27.2.12479018"
           test -x "$ANDROID_HOME/build-tools/36.0.0/apksigner"
           echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
         with:
+          toolchain: '1.100.1'
           targets: aarch64-linux-android
+      - name: Verify active Rust and Cargo
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustc --version
+          cargo --version
+          test "$(rustc --version | cut -d ' ' -f 2)" = 1.100.1
+          test "$(cargo --version | cut -d ' ' -f 2)" = 1.100.1
       - name: Initialize Android Worker
         run: |
           npm ci
@@ -191,7 +212,7 @@ jobs:
       - name: Fingerprint generated Gradle dependency inputs
         id: modules
         working-directory: .
-        run: python3 scripts/gradle_dependency_cache_key.py
+        run: python3 scripts/gradle_dependency_cache_key.py --android-platform 36
       - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
         id: modules-cache
         with:
@@ -300,9 +321,19 @@ jobs:
           key: ${{ steps.node-pin.outputs.key }}
       - uses: ./.github/actions/setup-node
         with:
-          node-version: '22'
+          node-version: '24.23.0'
           cache: npm
           cache-dependency-path: remote_worker_gui/package-lock.json
+      - name: Install verified npm 12.2.3 in runner-local prefix
+        working-directory: .
+        run: node scripts/ci_npm_toolchain.cjs
+      - name: Verify active Node.js and npm
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node --version)" = v24.23.0
+          test "$(npm --version)" = 12.2.3
+          test "$(npx --version)" = 12.2.3
       - name: Read and validate setup-java gitlink
         id: java-pin
         working-directory: .
@@ -394,9 +425,18 @@ jobs:
           test -d "$ANDROID_HOME/ndk/27.2.12479018"
           test -x "$ANDROID_HOME/build-tools/36.0.0/apksigner"
           echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
         with:
+          toolchain: '1.100.1'
           targets: aarch64-linux-android
+      - name: Verify active Rust and Cargo
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustc --version
+          cargo --version
+          test "$(rustc --version | cut -d ' ' -f 2)" = 1.100.1
+          test "$(cargo --version | cut -d ' ' -f 2)" = 1.100.1
       - name: Initialize Android Worker
         run: |
           npm ci
@@ -422,7 +462,7 @@ jobs:
       - name: Fingerprint generated Gradle dependency inputs
         id: modules
         working-directory: .
-        run: python3 scripts/gradle_dependency_cache_key.py
+        run: python3 scripts/gradle_dependency_cache_key.py --android-platform 36
       - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
         id: modules-cache
         with:
@@ -440,7 +480,7 @@ jobs:
           cp "$file" "$backup"
           trap 'cp "$backup" "$file"; rm -f "$backup"' EXIT
           printf '\n// fingerprint-change-test\n' >> "$file"
-          python3 scripts/gradle_dependency_cache_key.py
+          python3 scripts/gradle_dependency_cache_key.py --android-platform 36
       - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
         id: changed-cache
         with:

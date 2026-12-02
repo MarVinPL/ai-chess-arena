@@ -22,6 +22,8 @@ on:
       - 'remote_worker_gui/android/**'
       - '.github/workflows/worker-multiplatform.yml'
       - '.github/workflows/android-worker-apk.yml'
+      - 'scripts/ci_npm_toolchain.cjs'
+      - 'scripts/gradle_dependency_cache_key.py'
   pull_request:
     branches: [main]
     paths:
@@ -41,6 +43,8 @@ on:
       - 'remote_worker_gui/android/**'
       - '.github/workflows/worker-multiplatform.yml'
       - '.github/workflows/android-worker-apk.yml'
+      - 'scripts/ci_npm_toolchain.cjs'
+      - 'scripts/gradle_dependency_cache_key.py'
 
 permissions:
   contents: read
@@ -102,6 +106,8 @@ jobs:
               - 'remote_worker_gui/src-tauri/icons/android-pawn.svg'
               - '.github/workflows/worker-multiplatform.yml'
               - '.github/workflows/android-worker-apk.yml'
+              - 'scripts/ci_npm_toolchain.cjs'
+              - 'scripts/gradle_dependency_cache_key.py'
       - name: Select only changed platforms
         id: select
         shell: bash
@@ -164,10 +170,30 @@ jobs:
           key: ${{ steps.node-pin.outputs.key }}
       - uses: ./.github/actions/setup-node
         with:
-          node-version: '22'
+          node-version: '24.23.0'
           cache: npm
           cache-dependency-path: remote_worker_gui/package-lock.json
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Install verified npm 12.2.3 in runner-local prefix
+        working-directory: .
+        run: node scripts/ci_npm_toolchain.cjs
+      - name: Verify active Node.js and npm
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node --version)" = v24.23.0
+          test "$(npm --version)" = 12.2.3
+          test "$(npx --version)" = 12.2.3
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: '1.100.1'
+      - name: Verify active Rust and Cargo
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustc --version
+          cargo --version
+          test "$(rustc --version | cut -d ' ' -f 2)" = 1.100.1
+          test "$(cargo --version | cut -d ' ' -f 2)" = 1.100.1
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: remote_worker_gui/src-tauri
@@ -241,10 +267,30 @@ jobs:
           key: ${{ steps.node-pin.outputs.key }}
       - uses: ./.github/actions/setup-node
         with:
-          node-version: '22'
+          node-version: '24.23.0'
           cache: npm
           cache-dependency-path: remote_worker_gui/package-lock.json
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Install verified npm 12.2.3 in runner-local prefix
+        working-directory: .
+        run: node scripts/ci_npm_toolchain.cjs
+      - name: Verify active Node.js and npm
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node --version)" = v24.23.0
+          test "$(npm --version)" = 12.2.3
+          test "$(npx --version)" = 12.2.3
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: '1.100.1'
+      - name: Verify active Rust and Cargo
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustc --version
+          cargo --version
+          test "$(rustc --version | cut -d ' ' -f 2)" = 1.100.1
+          test "$(cargo --version | cut -d ' ' -f 2)" = 1.100.1
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: remote_worker_gui/src-tauri

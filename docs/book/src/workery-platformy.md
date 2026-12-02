@@ -56,3 +56,7 @@ Etap 1 dodaje pasywny odczyt fazy, build identity i efektywnego kontekstu istnie
 ## Polityka Android CI (#441 A)
 
 Joby Android PR i main zachowują selektywne rzeczywiste buildy, ale nie udostępniają plików APK. Zmiana jednego z dwóch plików polityki selektywnego/reusable Android CI uruchamia Android także bez zmiany kodu aplikacji. Linux/Windows pozostają w dotychczasowym stanie; retencja desktopu bez zmian, kompilacja Android nie zastępuje istniejącego artefaktu. Osobny release wymaga dotychczasowej autoryzacji.
+
+## Przypięte narzędzia kompilacji (#508)
+
+Wspólne wersje CI/VPS to Node.js 24.23.0 LTS, npm/npx 12.2.3 i Rust/Cargo 1.100.1. Zmiana deklaracji w jobach Linux/Windows nie wznawia tych platform, ich warunki pause zachowano. Kontrole Rust i Android nadal nie publikują aplikacji ani nie zmieniają jej wersji; odbiór rzeczywistego builda i regresji pozostaje w istniejącym EPIC #505.

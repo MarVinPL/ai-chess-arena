@@ -2,12 +2,23 @@
 import os
 import json
 from pathlib import Path
-import subprocess
+import contextlib
+import importlib.util
+import io
+from unittest import mock
 import sys
 import tempfile
 import unittest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/gradle_dependency_cache_key.py"
+
+SPEC = importlib.util.spec_from_file_location("gradle_cache_key", SCRIPT)
+MODULE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(MODULE)
+TOOLS = {"node": "v24.23.0", "npm": "12.2.3",
+         "rustc": "rustc 1.100.1 (fixture 2026-11-25)",
+         "cargo": "cargo 1.100.1 (fixture 2026-11-05)",
+         "java": 'openjdk version "21.0.13" 2026-11-17'}
 
 
 class GradleDependencyCacheKeyTests(unittest.TestCase):
@@ -43,16 +54,44 @@ version = "1.0.0"
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(content, encoding="utf-8")
 
-    def key(self, runner_os="Linux", arch="X64"):
+    def key(self, runner_os="Linux", arch="X64", toolchain=None):
         output = self.root / "output"
         output.write_text("", encoding="utf-8")
-        env = dict(os.environ, RUNNER_OS=runner_os, RUNNER_ARCH=arch,
-                   GITHUB_OUTPUT=str(output))
-        proc = subprocess.run([sys.executable, str(SCRIPT)], cwd=self.root,
-                              env=env, check=True, capture_output=True, text=True)
-        key = proc.stdout.strip()
+        env = dict(RUNNER_OS=runner_os, RUNNER_ARCH=arch, GITHUB_OUTPUT=str(output))
+        if toolchain is None:
+            toolchain = dict(TOOLS, android_platform="37.0",
+                             build_tools="36.0.0", ndk="27.2.12479018")
+        with mock.patch.dict(os.environ, env), mock.patch.object(sys, "argv", [str(SCRIPT), "--android-platform", "37.0"]), \
+                mock.patch.object(MODULE, "observe_toolchain", return_value=toolchain), \
+                mock.patch.object(MODULE, "Path", side_effect=lambda _: self.root), \
+                contextlib.redirect_stdout(io.StringIO()) as stdout:
+            MODULE.main()
+        key = stdout.getvalue().strip()
         self.assertEqual(output.read_text().strip(), "key=" + key)
         return key
+
+    def test_observed_toolchain_and_drift(self):
+        def observe(values):
+            with mock.patch.object(MODULE.subprocess, "check_output",
+                                   side_effect=lambda args, **kw: values[args[0]]):
+                return MODULE.observe_toolchain("37.0")
+        expected = observe(TOOLS)
+        self.assertEqual(expected["android_platform"], "37.0")
+        self.assertEqual(expected["node"], "v24.23.0")
+        for tool, old in (("node", "v22.23.5"), ("npm", "10.9.9"),
+                          ("rustc", "rustc 1.100.0 (fixture)"),
+                          ("cargo", "cargo 1.100.0 (fixture)"),
+                          ("java", 'openjdk version "17.0.1"')):
+            with self.subTest(tool=tool), self.assertRaises(SystemExit):
+                observe(dict(TOOLS, **{tool: old}))
+
+    def test_toolchain_and_android_platform_invalidate(self):
+        tools = dict(TOOLS, android_platform="37.0", build_tools="36.0.0", ndk="27.2.12479018")
+        key = self.key(toolchain=tools)
+        self.assertTrue(key.startswith("arena-gradle-modules-v3-"))
+        for field in tools:
+            with self.subTest(field=field):
+                self.assertNotEqual(key, self.key(toolchain=dict(tools, **{field: tools[field] + "-changed"})))
 
     def test_stability_and_source_exclusion(self):
         key = self.key()
@@ -107,7 +146,7 @@ version = "1.0.0"
 
     def test_missing_generated_project_fails(self):
         (self.root / self.inputs[0]).unlink()
-        with self.assertRaises(subprocess.CalledProcessError):
+        with self.assertRaises(SystemExit):
             self.key()
 
 

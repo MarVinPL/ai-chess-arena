@@ -201,7 +201,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          for file in tools/android_release_fingerprint.py .github/workflows/worker-android-trusted-release.yml; do
+          for file in tools/android_release_fingerprint.py .github/workflows/worker-android-trusted-release.yml scripts/ci_npm_toolchain.cjs; do
             gh api "repos/$GITHUB_REPOSITORY/contents/$file?ref=$GITHUB_SHA" --jq '.content' | base64 --decode > "$RUNNER_TEMP/${file##*/}"
             test -s "$RUNNER_TEMP/${file##*/}"
           done
@@ -221,9 +221,19 @@ jobs:
           PY
       - uses: actions/setup-node@v6
         with:
-          node-version: '22'
+          node-version: '24.23.0'
           cache: npm
           cache-dependency-path: remote_worker_gui/package-lock.json
+      - name: Install verified npm 12.2.3 in runner-local prefix
+        working-directory: .
+        run: node "$RUNNER_TEMP/ci_npm_toolchain.cjs"
+      - name: Verify active Node.js and npm
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node --version)" = v24.23.0
+          test "$(npm --version)" = 12.2.3
+          test "$(npx --version)" = 12.2.3
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -257,9 +267,18 @@ jobs:
           test -d "$ANDROID_HOME/ndk/27.2.12479018"
           test -x "$ANDROID_HOME/build-tools/36.0.0/apksigner"
           echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
         with:
+          toolchain: '1.100.1'
           targets: aarch64-linux-android
+      - name: Verify active Rust and Cargo
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustc --version
+          cargo --version
+          test "$(rustc --version | cut -d ' ' -f 2)" = 1.100.1
+          test "$(cargo --version | cut -d ' ' -f 2)" = 1.100.1
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: remote_worker_gui/src-tauri

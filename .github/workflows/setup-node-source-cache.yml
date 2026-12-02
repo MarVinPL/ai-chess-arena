@@ -7,6 +7,7 @@ on:
       - '.github/actions/setup-node'
       - 'scripts/verify_cached_setup_node.py'
       - '.github/workflows/setup-node-source-cache.yml'
+      - 'scripts/ci_npm_toolchain.cjs'
   pull_request:
     branches: [main]
     paths:
@@ -14,6 +15,7 @@ on:
       - '.github/actions/setup-node'
       - 'scripts/verify_cached_setup_node.py'
       - '.github/workflows/setup-node-source-cache.yml'
+      - 'scripts/ci_npm_toolchain.cjs'
   workflow_dispatch:
 permissions:
   contents: read
@@ -90,11 +92,21 @@ jobs:
       - uses: ./.github/actions/setup-node
         id: node
         with:
-          node-version: '22'
+          node-version: '24.23.0'
           cache: npm
           cache-dependency-path: .github/setup-node-proof/package-lock.json
+      - name: Install verified npm 12.2.3 in runner-local prefix
+        working-directory: .
+        run: node scripts/ci_npm_toolchain.cjs
+      - name: Verify active Node.js and npm
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node --version)" = v24.23.0
+          test "$(npm --version)" = 12.2.3
+          test "$(npx --version)" = 12.2.3
       - shell: bash
-        run: node -e "if (process.versions.node.split('.')[0] !== '22') process.exit(1)" && npm --version
+        run: node -e "if (process.versions.node !== '24.23.0') process.exit(1)" && npm --version
       - name: Populate npm cache with local fixture (no registry download)
         shell: bash
         run: |
@@ -147,11 +159,21 @@ jobs:
       - uses: ./.github/actions/setup-node
         id: node
         with:
-          node-version: '22'
+          node-version: '24.23.0'
           cache: npm
           cache-dependency-path: .github/setup-node-proof/package-lock.json
+      - name: Install verified npm 12.2.3 in runner-local prefix
+        working-directory: .
+        run: node scripts/ci_npm_toolchain.cjs
+      - name: Verify active Node.js and npm
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node --version)" = v24.23.0
+          test "$(npm --version)" = 12.2.3
+          test "$(npx --version)" = 12.2.3
       - shell: bash
-        run: node -e "if (process.versions.node.split('.')[0] !== '22') process.exit(1)" && npm --version
+        run: node -e "if (process.versions.node !== '24.23.0') process.exit(1)" && npm --version
       - name: Confirm npm post-action cache restored
         shell: bash
         env:
