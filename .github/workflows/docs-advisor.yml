@@ -23,9 +23,17 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Install pinned mdBook
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: mdbook@0.5.4
+          checksum: 'true'
+          fallback: none
       - name: Produce read-only proposal summary
         env:
           GH_TOKEN: ${{ github.token }}
+          ADVISOR_ISSUES_ENABLED: ${{ vars.ARENA_DOCS_ADVISOR_ISSUES_ENABLED }}
+          ADVISOR_REORGANIZATION_ENABLED: ${{ vars.ARENA_DOCS_ADVISOR_REORGANIZATION_ENABLED }}
         run: python3 docs/book/advisor_github.py --ref "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
   writer:
     needs: advisor
@@ -45,8 +53,15 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Install pinned mdBook
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: mdbook@0.5.4
+          checksum: 'true'
+          fallback: none
       - name: Create reviewed-scope proposal issues only
         env:
           GH_TOKEN: ${{ github.token }}
           ADVISOR_ISSUES_ENABLED: ${{ vars.ARENA_DOCS_ADVISOR_ISSUES_ENABLED }}
+          ADVISOR_REORGANIZATION_ENABLED: ${{ vars.ARENA_DOCS_ADVISOR_REORGANIZATION_ENABLED }}
         run: python3 docs/book/advisor_github.py --ref "$GITHUB_SHA" --write >> "$GITHUB_STEP_SUMMARY"

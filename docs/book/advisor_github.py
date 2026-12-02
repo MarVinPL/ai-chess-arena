@@ -11,13 +11,17 @@ import urllib.parse
 import urllib.request
 
 import advisor
+import advisor_integration as integration
+import advisor_reorganization as reorganization
+from contextlib import redirect_stdout
+import shutil
 
 REPO = advisor.REPO
 BASE = "https://api.github.com"
 ROOT_PATH = "/repos/" + REPO
 WORKFLOW_REF = REPO + "/.github/workflows/docs-advisor.yml@refs/heads/main"
 LABELS = {"docs-proposal", "docs-approved", "docs-rejected"}
-MARKER = re.compile(r"<!-- docs-advisor-key: (docs-advisor:v1:[a-z0-9]+(?:-[a-z0-9]+)*); fingerprint: ([a-f0-9]{64}) -->")
+MARKER = re.compile(r"<!-- docs-advisor-key: ("+advisor.KEY_PATTERN+r"); fingerprint: ([a-f0-9]{64}) -->")
 PAGE_SIZE = 100
 MAX_PAGES = 100
 MAX_RESPONSE = 32_000_000
@@ -148,11 +152,11 @@ def issue_labels(row):
     return set(names)
 
 
-def load_aliases(raw, rules):
+def load_aliases(raw, rules, reorg_rules=()):
     data = advisor.strict_json(raw)
     advisor.fields(data, "schema aliases")
     require(type(data["schema"]) is int and data["schema"] == 1, "Invalid history alias schema")
-    keys = {advisor.PREFIX+r["domain"] for r in rules}
+    keys = set(integration.identities(rules,reorg_rules))
     result = {}
     for row in advisor.array(data["aliases"],0,500):
         advisor.fields(row,"number key")
@@ -167,11 +171,11 @@ def normalized_title(title):
     return " ".join(title.casefold().split())
 
 
-def history(api, rules, aliases):
+def history(api, rules, aliases, reorg_rules=()):
     """Enumerate all states and all labels, including manual/removed labels."""
     title_keys = {}
-    for rule in rules:
-        key=advisor.PREFIX+rule["domain"]
+    identities_by_key=integration.identities(rules,reorg_rules)
+    for key,rule in identities_by_key.items():
         for title in (rule["title"], "Docs proposal: "+rule["title"], "Propozycja: "+rule["title"]):
             title=normalized_title(title)
             require(title not in title_keys or title_keys[title]==key, "Ambiguous rule title")
@@ -214,6 +218,7 @@ def history(api, rules, aliases):
                 require(not LABELS.intersection(labels),"Unidentified labeled proposal; manual review required")
                 continue
             key=identities.pop()
+            require(key in identities_by_key,"Unknown proposal identity; manual review required")
             state,reason=row.get("state"),row.get("state_reason")
             require(state in ("open","closed") and reason in (None,"completed","not_planned","reopened","duplicate"),
                     "Unknown issue state")
@@ -244,9 +249,9 @@ def history(api, rules, aliases):
     return result, {"pages":page,"records":len(numbers),"issues":len(issue_numbers)}, tuple(sorted(numbers))
 
 
-def stable_history(api,rules,aliases):
-    a=history(api,rules,aliases)
-    b=history(api,rules,aliases)
+def stable_history(api,rules,aliases,reorg_rules=()):
+    a=history(api,rules,aliases,reorg_rules)
+    b=history(api,rules,aliases,reorg_rules)
     require(a==b,"Issue history changed during enumeration")
     return a
 
@@ -299,13 +304,16 @@ def payload(candidate,sha):
     return {"title":"Docs proposal: "+candidate["title"],"body":body,"labels":["docs-proposal"]}
 
 
-def run(api,snapshot,rules,aliases,env,write=False):
+def run(api,snapshot,rules,aliases,env,write=False,*,reorg_rules=(),inventory=None):
     """Separate analysis and writer; recompute from committed main, not artifacts."""
     context(env,snapshot.sha,write)
     current(api,snapshot.sha)
-    hist,stats,_=stable_history(api,rules,aliases)
+    hist,stats,_=stable_history(api,rules,aliases,reorg_rules)
     current(api,snapshot.sha)
-    report=advisor.analyze(snapshot,rules,hist)
+    enabled=integration.enabled(env)
+    def analyze(hist):
+        return integration.combine(snapshot,rules,reorg_rules,hist,inventory,enabled)
+    report=analyze(hist)
     report["history"]="github-api"
     report["history_stats"]=stats
     if not write:
@@ -317,16 +325,20 @@ def run(api,snapshot,rules,aliases,env,write=False):
     for key in initial:
         context(env,snapshot.sha,True)
         current(api,snapshot.sha)
-        fresh,_,_=stable_history(api,rules,aliases)
-        fresh_report=advisor.analyze(snapshot,rules,fresh)
+        fresh,_,_=stable_history(api,rules,aliases,reorg_rules)
+        fresh_report=analyze(fresh)
         candidate=next(c for c in fresh_report["candidates"] if c["key"]==key)
         if candidate["status"]!="would-propose":
             continue
-        data=payload(candidate,snapshot.sha)
+        if key.startswith(reorganization.PREFIX):
+            require(integration.enabled(env),"Reorganization writer disabled")
+            data=integration.payload(candidate,snapshot.sha)
+        else:
+            data=payload(candidate,snapshot.sha)
         current(api,snapshot.sha)
         created.append(api.create(data))
         # Verify the exact successful write before considering another issue.
-        after,_,_=stable_history(api,rules,aliases)
+        after,_,_=stable_history(api,rules,aliases,reorg_rules)
         require(key in after and after[key]["number"]==created[-1] and
                 after[key]["fingerprint"]==candidate["fingerprint"],"Unconfirmed history after POST")
     return report,created
@@ -346,9 +358,16 @@ def main():
         # Read policy directly from the trusted committed tree, not the
         # working tree or a report supplied by another job.
         rules=advisor.load_rules(snap.read("docs/book/advisor-rules.json"))
-        aliases=load_aliases(snap.read("docs/book/advisor-issue-aliases.json"),rules)
+        reorg_rules=reorganization.load_rules(snap.read("docs/book/advisor-reorganization-rules.json"))
+        aliases=load_aliases(snap.read("docs/book/advisor-issue-aliases.json"),rules,reorg_rules)
+        mdbook=shutil.which("mdbook")
+        require(mdbook is not None,"Pinned mdBook unavailable")
+        parents,_,_=advisor.book(snap)
+        require(reorganization.markers(snap,parents)==reorganization.GENERATORS,"Generator inventory changed")
+        with redirect_stdout(sys.stderr):
+            inventory=reorganization.render(snap,Path(mdbook))
         api=GitHub(os.environ["GH_TOKEN"],allow_write=args.write)
-        report,created=run(api,snap,rules,aliases,os.environ,args.write)
+        report,created=run(api,snap,rules,aliases,os.environ,args.write,reorg_rules=reorg_rules,inventory=inventory)
         if args.write:
             print("### Documentation Advisor — writer\n\nConfirmed proposal issue numbers: "+
                   (", ".join("#"+str(n) for n in created) if created else "none"))
