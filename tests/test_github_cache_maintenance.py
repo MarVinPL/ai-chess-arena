@@ -1,0 +1,172 @@
+import importlib.util
+from pathlib import Path
+import subprocess
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location(
+    "cache_maintenance", ROOT / "scripts/github_cache_maintenance.py")
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+
+def entry(i, ref, size=100):
+    return dict(id=i, ref=ref, key="v0-rust-test", version="v1",
+                size_in_bytes=size, last_accessed_at="2026-12-01T00:00:00Z")
+
+
+class Fake:
+    def __init__(self):
+        self.entries = [entry(1, "refs/heads/main"), entry(2, "refs/pull/42/merge"),
+                        entry(3, "refs/pull/43/merge"), entry(4, "refs/heads/feature"),
+                        entry(5, "refs/tags/v1"), entry(6, "refs/pull/42/head")]
+        self.states = {42: "closed", 43: "open"}
+        self.active = False
+        self.stale = False
+        self.change = False
+        self.reopen = False
+        self.calls = []
+        self.inventory_calls = 0
+
+    def pages(self, path, field):
+        self.calls.append(path)
+        self.inventory_calls += 1
+        return self.entries + ([entry(7, "refs/pull/42/merge")] if
+                               self.change and self.inventory_calls > 1 else [])
+
+    def get(self, path, **params):
+        self.calls.append(path)
+        if path == "actions/cache/usage":
+            return {"active_caches_count": 7 if self.stale else 6,
+                    "active_caches_size_in_bytes": 600}
+        if path == "actions/runs":
+            return {"total_count": int(self.active)}
+        if path.startswith("pulls/"):
+            n = int(path.split("/")[1])
+            state = "open" if self.reopen and n == 42 and self.calls.count(path) > 1 else self.states[n]
+            return {"number": n, "state": state}
+        raise AssertionError(path)
+
+
+class TestPlan(unittest.TestCase):
+    def test_protection_and_duplicates(self):
+        r = mod.report(Fake())
+        self.assertEqual([x["id"] for x in r["candidates"]], [2])
+        self.assertEqual([x["id"] for x in r["protected"]], [1, 3, 4, 5, 6])
+        self.assertEqual(r["candidate_bytes"], 100)
+        self.assertEqual(r["families"]["rust"], {"count": 6, "bytes": 600})
+        self.assertEqual(r["potential_duplicate_ids"], [[1, 2, 3, 4, 5, 6]])
+        self.assertFalse(r["deletion_enabled"])
+        self.assertFalse(r["administrative_limit_verified"])
+
+    def test_idempotent_plan(self):
+        self.assertEqual(mod.report(Fake()), mod.report(Fake()))
+
+    def test_stale_usage(self):
+        f = Fake()
+        f.stale = True
+        r = mod.report(f)
+        self.assertFalse(r["usage_consistent"])
+        self.assertIn("usage discrepancy", r["blocked"])
+
+    def test_active_runs(self):
+        f = Fake()
+        f.active = True
+        r = mod.report(f)
+        self.assertIn("active workflow runs", r["blocked"])
+
+    def test_reopen(self):
+        f = Fake()
+        f.reopen = True
+        with self.assertRaises(mod.AuditError):
+            mod.report(f)
+
+    def test_concurrent_save(self):
+        f = Fake()
+        f.change = True
+        with self.assertRaises(mod.AuditError):
+            mod.report(f)
+
+    def test_unknown_pr_state(self):
+        f = Fake()
+        f.states[42] = "unknown"
+        with self.assertRaises(mod.AuditError):
+            mod.report(f)
+
+    def test_permission_and_api_failure(self):
+        for error in (403, 404, 429, 500):
+            with self.subTest(error=error):
+                with patch.object(mod.subprocess, "run",
+                                  side_effect=subprocess.CalledProcessError(error, "gh")):
+                    with self.assertRaises(mod.AuditError):
+                        mod.GitHub("owner/repo").get("actions/caches")
+
+    def test_invalid_budget(self):
+        for value in (0, -1, 11, float("nan")):
+            with self.assertRaises(mod.AuditError):
+                mod.report(Fake(), value)
+
+    def test_thresholds(self):
+        for size, level in ((6, "normal"), (7, "warning"), (8, "high"), (9, "critical")):
+            f = Fake()
+            f.entries[0]["size_in_bytes"] = size * mod.GIB
+            self.assertEqual(mod.report(f)["level"], level)
+        self.assertEqual(mod.report(Fake(), 5)["planning_limit_gib"], 5)
+
+    def test_invalid_metadata(self):
+        f = Fake()
+        f.entries[0]["size_in_bytes"] = -1
+        with self.assertRaises(mod.AuditError):
+            mod.report(f)
+
+
+class TestTransport(unittest.TestCase):
+    def test_get_only(self):
+        with patch.object(mod.subprocess, "run") as run:
+            run.return_value.stdout = "{}"
+            mod.GitHub("owner/repo").get("actions/caches", page=2)
+            self.assertEqual(run.call_args.args[0][:4], ["gh", "api", "--method", "GET"])
+
+    def test_pagination(self):
+        api = mod.GitHub("owner/repo")
+        with patch.object(api, "get", side_effect=[
+            {"total_count": 101, "items": [{"id": i} for i in range(100)]},
+            {"total_count": 101, "items": [{"id": 100}]},
+        ]):
+            self.assertEqual(len(api.pages("test", "items")), 101)
+
+    def test_pagination_duplicate(self):
+        api = mod.GitHub("owner/repo")
+        with patch.object(api, "get", return_value={
+            "total_count": 2, "items": [{"id": 1}, {"id": 1}]}):
+            with self.assertRaises(mod.AuditError):
+                api.pages("test", "items")
+
+    def test_pagination_incomplete(self):
+        api = mod.GitHub("owner/repo")
+        with patch.object(api, "get", return_value={"total_count": 2, "items": []}):
+            with self.assertRaises(mod.AuditError):
+                api.pages("test", "items")
+
+    def test_pagination_changed_total(self):
+        api = mod.GitHub("owner/repo")
+        with patch.object(api, "get", side_effect=[
+            {"total_count": 2, "items": [{"id": 1}]},
+            {"total_count": 3, "items": [{"id": 2}]},
+        ]):
+            with self.assertRaises(mod.AuditError):
+                api.pages("test", "items")
+
+    def test_workflow_read_only(self):
+        text = (ROOT / ".github/workflows/github-cache-maintenance.yml").read_text()
+        self.assertIn("workflow_dispatch:", text)
+        self.assertNotIn("schedule:", text)
+        self.assertNotIn("pull_request_target:", text)
+        self.assertNotIn("actions: write", text)
+        self.assertIn("github.ref == 'refs/heads/main'", text)
+        self.assertIn("persist-credentials: false", text)
+
+
+if __name__ == "__main__":
+    unittest.main()
