@@ -14,6 +14,8 @@ on:
       - 'remote_worker_gui/package.json'
       - 'remote_worker_gui/src-tauri/Cargo.toml'
       - 'remote_worker_gui/src-tauri/tauri.conf.json'
+      - '.github/workflows/worker-multiplatform.yml'
+      - 'remote_worker_gui/src-tauri/src/android_native_executor.rs'
   workflow_dispatch:
 permissions:
   contents: read

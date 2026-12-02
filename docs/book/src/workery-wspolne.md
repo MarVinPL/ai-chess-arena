@@ -1,0 +1,23 @@
+# Architektura i komunikacja
+
+Dokumentacja robocza, kod main z 02.12.2026 (`bf8bed2`). Nie jest dowodem instalacji, aktywacji ani fizycznego E2E. Odbiór końcowy: [#498](https://github.com/MarVinPL/ai-chess-arena/issues/498).
+
+[Workery — przegląd](workery.md).
+
+## Podział odpowiedzialności
+
+Worker jest aplikacją wykonawczą Tauri/Rust z GUI. Koordynator przydziela zadanie, przechowuje stan rozgrywki i zatwierdza wynik. Zadanie przekazuje tożsamość modelu, pozycję i limity inferencji; Worker proponuje ruch UCI, nie zapisuje samodzielnie autorytatywnego stanu partii. Wersje manifestów znajdują się w [rozdziale nadrzędnym](workery.md#aplikacja-i-kontrakt).
+
+## Parowanie i poświadczenia
+
+PairingRegistry obsługuje jednorazowe kody, jawne zatwierdzenie administratora, wygasające poświadczenia i odwołanie. Wywołanie approve wymaga wcześniejszej autoryzacji serwerowej. WorkerSessions wiąże sesję z zadaniami; testy obejmują powtórzenie przydziału, odwołanie sesji i nieuprawniony wynik. Wygaśnięcie nie dowodzi bezczynności. Regresje Tauri obejmują brak trwałego zapisu tokenu w plaintext przez onboarding i brak eksportu sekretu przez natywny magazyn.
+
+## Zasady przydziału
+
+Protokół akceptuje określone pola i weryfikuje korelację wyniku oraz legalność UCI. Szczegóły wersji i limitu: [API](api.md). Odczyt gotowości nie jest przydziałem; właściwy przydział wymaga ponownej walidacji transakcyjnej. Zobacz [inferencję](workery-inferencja.md), [telemetrię](workery-telemetria.md) i [odzyskiwanie](workery-recovery.md).
+
+Źródła kodu i testów (main): [remote_worker_protocol.py](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_protocol.py), [remote_worker_pairing.py](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_pairing.py), [remote_worker_sessions.py](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_sessions.py), [remote_worker_inference_delivery.py](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_inference_delivery.py), [remote_worker_gui/src-tauri/src/credential_vault.rs](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_gui/src-tauri/src/credential_vault.rs), [tests/test_remote_worker_pairing.py](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/tests/test_remote_worker_pairing.py), [tests/test_remote_worker_sessions.py](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/tests/test_remote_worker_sessions.py), [tests/test_remote_worker_tauri.py](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/tests/test_remote_worker_tauri.py).
+
+## Granice zaufania nadzorowanego zadania (#291)
+
+Przydział v4 może zostać trwale powiązany przez Arenę z konkretnym poprzednikiem checkpointu. Worker i niezależny obserwator mają odrębne granice zaufania; token Workera nie zastępuje podpisu obserwatora ani nie jest przekazywany do izolowanego executora. Nierozliczone przekazanie blokuje zwykłą zmianę poświadczeń i kolejną lokalną operację. Uwierzytelniony odczyt statusu dokładnej dzierżawy nie zatwierdza ruchu, nie zwalnia dzierżawy Areny i nie stanowi zgody na instalację. Zobacz [API](api.md#nadzorowana-inferencja-android-v4) i [recovery](workery-recovery.md#nadzorowany-stop-i-recovery-291).
