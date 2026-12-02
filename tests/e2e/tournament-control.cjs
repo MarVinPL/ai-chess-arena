@@ -41,6 +41,7 @@ const root=path.resolve(__dirname,'../..');
      }
      else if(u.pathname.endsWith('/preflight'))data={ready:true,entrants:[],blocked:[]};
      else if(['/api/tournaments/start','/api/tournaments/stop'].includes(u.pathname)){
+      assert.equal(r.request().method(),'POST');
       posts++;
       if(reject)return r.fulfill({status:409,json:{error:'Test odmowy'}});
       data={status:u.pathname.endsWith('/stop')?'stop_requested':'starting'};
@@ -88,22 +89,29 @@ const root=path.resolve(__dirname,'../..');
      assert(await queue.evaluate(node=>node.scrollWidth<=node.clientWidth+1));
     }
     await page.setViewportSize(originalViewport);
-    await (await waitButton('Uruchom turniej')).click();
-    assert(await (await waitButton('Uruchamianie…')).isDisabled());
-    assert.equal(posts,1);
+    // Pending UI is rendered before the asynchronous POST reaches the fixture.
+    // Wait for the exact response as well as the existing disabled-state assertion.
+    const action=async(label,pending,endpoint,status,expectedPosts)=>{
+     const [response]=await Promise.all([
+      page.waitForResponse(r=>r.url()==='http://arena.test'+endpoint && r.request().method()==='POST'),
+      (async()=>{
+       await (await waitButton(label)).click();
+       if(pending) assert(await (await waitButton(pending)).isDisabled());
+      })()
+     ]);
+     assert.equal(response.status(),status);
+     assert.equal(posts,expectedPosts);
+    };
+    await action('Uruchom turniej','Uruchamianie…','/api/tournaments/start',200,1);
     state='running';
-    await (await waitButton('Zatrzymaj turniej')).click();
-    assert(await (await waitButton('Zatrzymywanie…')).isDisabled());
-    assert.equal(posts,2);
+    await action('Zatrzymaj turniej','Zatrzymywanie…','/api/tournaments/stop',200,2);
     state='stopped';
     await waitButton('Wznów turniej');
     reject=true;
-    await (await waitButton('Wznów turniej')).click();
+    await action('Wznów turniej',null,'/api/tournaments/start',409,3);
     await waitButton('Wznów turniej');
-    assert.equal(posts,3);
     reject=false;
-    await (await waitButton('Wznów turniej')).click();
-    assert(await (await waitButton('Wznawianie…')).isDisabled());
+    await action('Wznów turniej','Wznawianie…','/api/tournaments/start',200,4);
     await page.locator('[data-view-link="live"]').click();
     state='running';
     await page.locator('[data-view-link="tournaments"]').click();
