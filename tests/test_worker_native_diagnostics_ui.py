@@ -74,16 +74,11 @@ const run = s => vm.runInContext(s,ctx);
 """, str(HTML)], check=True)
 
 
-def test_bridge_phase_can_be_read_while_the_engine_mutex_is_held(tmp_path):
-    import shutil
-    import pytest
-
-    compiler = shutil.which("c++")
-    if not compiler:
-        pytest.skip("C++ compiler unavailable")
+def _write_native_bridge_mock_header(tmp_path):
     (tmp_path / "llama.h").write_text(r'''
 #pragma once
 #include <atomic>
+#include <cstdint>
 #include <cstring>
 #include <cstdio>
 #include <cstdlib>
@@ -108,6 +103,19 @@ inline void pause_when(int phase) {
     if (gate.load() != phase) return;
     entered.store(true);
     while (gate.load() == phase) std::this_thread::yield();
+}
+// Injected sizing results only for the synthetic ABI test. Every existing
+// execution test traps if any production path attempts to call the planner.
+inline bool sizing_enabled = false;
+inline size_t sizing_slot = 0, sizing_graph = 0, sizing_capacity = 0;
+inline unsigned sizing_calls = 0;
+inline size_t ggml_tensor_overhead() {
+    if (!sizing_enabled) std::abort();
+    ++sizing_calls; return sizing_slot;
+}
+inline size_t ggml_graph_overhead_custom(size_t capacity, bool grads) {
+    if (!sizing_enabled || grads) std::abort();
+    ++sizing_calls; sizing_capacity = capacity; return sizing_graph;
 }
 inline void llama_backend_init() {}
 inline llama_model_params llama_model_default_params() {return {};}
@@ -161,6 +169,15 @@ inline std::atomic<bool> benchmark_tokens{false};
 inline bool llama_vocab_is_eog(const llama_vocab *, llama_token) {return !benchmark_tokens.load();}
 inline int llama_token_to_piece(const llama_vocab *, llama_token, char *, int, int, bool) {return 0;}
 ''')
+
+def test_bridge_phase_can_be_read_while_the_engine_mutex_is_held(tmp_path):
+    import shutil
+    import pytest
+
+    compiler = shutil.which("c++")
+    if not compiler:
+        pytest.skip("C++ compiler unavailable")
+    _write_native_bridge_mock_header(tmp_path)
     program = tmp_path / "test_phase.cpp"
     program.write_text(r'''
 #include <cassert>
@@ -332,6 +349,56 @@ int main() {
     subprocess.run([compiler, "-std=c++17", "-pthread", "-I", str(tmp_path), str(bridge),
                     str(program), "-o", str(binary)], check=True, timeout=20)
     subprocess.run([str(binary)], check=True, timeout=8)
+
+def test_planner_metadata_abi_is_partial_bounded_and_fail_closed(tmp_path):
+    import shutil
+    import pytest
+    compiler = shutil.which("c++")
+    if not compiler:
+        pytest.skip("C++ compiler unavailable")
+    _write_native_bridge_mock_header(tmp_path)
+    program = tmp_path / "sizing_only.cpp"
+    program.write_text(r'''
+#include <cassert>
+#include <cstdint>
+#include <initializer_list>
+#include "llama.h"
+extern "C" int arena_llama_planner_metadata_v1(uint32_t, uint32_t, uint64_t *, int) noexcept;
+extern "C" int arena_llama_runtime_phase() noexcept;
+int main() {
+    uint64_t out[5] = {11,12,13,14,15};
+    assert(arena_llama_planner_metadata_v1(1,1,nullptr,4) == -1);
+    for (int n : {-1,0,3,5}) {
+        assert(arena_llama_planner_metadata_v1(1,1,out,n) == -1);
+        assert(out[0]==11 && out[1]==12 && out[2]==13 && out[3]==14 && out[4]==15);
+    }
+    for (uint32_t n : {0u,8193u,UINT32_MAX}) {
+        assert(arena_llama_planner_metadata_v1(n,1,out,4) == -1);
+        assert(arena_llama_planner_metadata_v1(1,n,out,4) == -1);
+        assert(out[0]==0 && out[1]==0 && out[2]==0 && out[3]==0 && out[4]==15);
+    }
+    assert(sizing_calls==0); // invalid inputs never enter upstream sizing
+    sizing_enabled=true;
+    sizing_slot=368; sizing_graph=330192;
+    assert(arena_llama_planner_metadata_v1(8192,8192,out,4) == 1);
+    assert(sizing_calls==2 && sizing_capacity==8192);
+    assert(out[0]==368 && out[1]==3014656 && out[2]==330192 && out[3]==3344848 && out[4]==15);
+    sizing_slot=0;
+    assert(arena_llama_planner_metadata_v1(1,1,out,4) == -1);
+    sizing_slot=1; sizing_graph=0;
+    assert(arena_llama_planner_metadata_v1(1,1,out,4) == -1);
+    sizing_slot=UINT64_MAX; sizing_graph=1;
+    assert(arena_llama_planner_metadata_v1(2,1,out,4) == -1); // multiply overflow
+    assert(arena_llama_planner_metadata_v1(1,1,out,4) == -1); // addition overflow
+    assert(out[0]==0 && out[1]==0 && out[2]==0 && out[3]==0 && out[4]==15);
+    assert(arena_llama_runtime_phase()==0); // no model/context/graph entry
+}
+''')
+    binary = tmp_path / "sizing_only"
+    bridge = ROOT / "remote_worker_gui/android/arena_llama_bridge.cpp"
+    subprocess.run([compiler, "-std=c++17", "-pthread", "-I", str(tmp_path), str(bridge),
+                    str(program), "-o", str(binary)], check=True, timeout=20)
+    subprocess.run([str(binary)], check=True, timeout=3)
 
 def test_measurement_runtime_parameters_match_native_bridge():
     from pathlib import Path

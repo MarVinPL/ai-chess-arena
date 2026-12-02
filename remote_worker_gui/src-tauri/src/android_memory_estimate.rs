@@ -9,8 +9,8 @@ use std::fs::{File, Metadata};
 use std::io::{BufReader, Read, Seek, SeekFrom};
 
 const PIN: &str = "b1b770d90d94cad9e9ea5b993bdbc383a522fb28";
-const BRIDGE_SHA: &str = "0bbf96dc321aacda6bf7ed9d623df983ceab1308f5f530a1e52e30fe063b25d7";
-const RECIPE_SHA: &str = "1e8626e320236f6ebc9c265cb39a9e9dd5e0f4f6c7c6653eab55453451305995";
+const BRIDGE_SHA: &str = "c1d628e4e5196a2d767ea4b304033698564d4f9a9b9939dadc627df1ade4cab0";
+const RECIPE_SHA: &str = "5f61493a31b3e05eb53cf34106d5858841128ef05c55f53688f8cd20a68252cf";
 const BRIDGE: &[u8] = include_bytes!("../../android/arena_llama_bridge.cpp");
 const RECIPE: &[u8] = include_bytes!("../../android/build_embedded_llama.sh");
 // Parser support quotas, NOT model memory estimates or defaults.

@@ -196,6 +196,37 @@ int arena_llama_runtime_phase() noexcept {
 extern "C" __attribute__((visibility("default")))
 const char * arena_llama_build_identity_v1() noexcept { return ARENA_LLAMA_BUILD_ID; }
 
+// #295 B3b: static metadata sizing for a SYNTHETIC arena only.
+// No graph/context/model is constructed, no backend initialized, no heap,
+// locks or execution state accessed. Not a real graph capacity proof.
+// The caller owns a valid writable, aligned array of exactly four u64s.
+// Return 1 = PARTIAL sizes, never admission success; -1 = refused.
+// Fields: per tensor slot, requested tensor arena, requested graph object,
+// sum of the two arena requests. Excludes context/allocator/OS overhead.
+extern "C" __attribute__((visibility("default")))
+int arena_llama_planner_metadata_v1(uint32_t tensor_slots, uint32_t graph_capacity,
+                                   uint64_t * out, int out_len) noexcept {
+    if (out == nullptr || out_len != 4) return -1;
+    out[0] = out[1] = out[2] = out[3] = 0;
+    // Synthetic support quota only: not a claim about a Llama graph.
+    constexpr uint32_t max_count = 8192;
+    if (tensor_slots == 0 || tensor_slots > max_count ||
+        graph_capacity == 0 || graph_capacity > max_count) return -1;
+    // Pinned ggml.c: sizeof(object)+sizeof(tensor), and graph_nbytes.
+    // Hash table selection is a bounded binary search over 32 primes.
+    const uint64_t slot = ggml_tensor_overhead();
+    const uint64_t graph = ggml_graph_overhead_custom(graph_capacity, false);
+    if (slot == 0 || graph == 0 || slot > UINT64_MAX / tensor_slots) return -1;
+    const uint64_t tensors = slot * tensor_slots;
+    if (graph > UINT64_MAX - tensors) return -1;
+    out[0] = slot;
+    out[1] = tensors;
+    out[2] = graph;
+    out[3] = tensors + graph;
+    return 1;
+}
+
+
 // v1: phase, context-observed flag, effective ctx/batch/ubatch/threads/
 // batch-threads, original context wall-clock ms (0 unknown), revision. Last observed context for this loaded model, not a live
 // context pointer or guarantee of availability. Cleared on every new

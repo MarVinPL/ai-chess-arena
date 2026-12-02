@@ -55,3 +55,7 @@ Lokalny wynik estymatora jest osobny od próbek kolektora i historycznych metryk
 ## Częściowy dowód struktury Llama (#295, B3a)
 
 W istniejącym lokalnym wyniku analizy metadanych po sprawdzeniu deskryptora może pojawić się dense_spm_topology z licznością słownika, tekstu, tensorów i nominalnymi żądaniami. Nie przechowuje treści słownika ani tokenów. Nie jest dowodem RAM, applied revision ani zmianą zakresu zgody. Pola weights_bytes, kv_cache_bytes, runtime_overhead_bytes, additional_peak_bytes i resource_sample_id pozostają null. Brak zmian transportu #396/#397 i bramki #399/#400.
+
+## Brak nowego dowodu RAM (#295, B3b)
+
+Częściowy sizing metadanych grafu nie jest publikowany w telemetrii ani podłączony do MemoryEstimate v1. Wszystkie pola pełnej granicy RAM i resource_sample_id pozostają null. Bez nowego odczytu zasobów, cache, zgody, HTTP i zapisu SQLite.

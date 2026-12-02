@@ -51,3 +51,7 @@ Analiza po pełnym istniejącym readback używa tego samego deskryptora i sprawd
 ## Ograniczony walidator metadanych (#295, B3a)
 
 Ścisły podzbiór korzysta z istniejącego strumieniowego parsera (16 MiB metadanych, 8192 tensorów, 4096 kluczy, 1M elementów tablic). Dodatkowe limity słownika są granicami obsługi; deduplikacja, walidacja UTF-8, kontrola długości i zgodności typów/ID, sprawdzane działania arytmetyczne i porównanie pełnej żądanej polityki źródłowej nie pozwalają na dodatnią autoryzację alokacji. Nie uruchamiamy llama.cpp, no_alloc, tokenizacji ani planera na modelu. Alokacje mapowania/repack, grafu, CPU workspace, metadanych, tokenizera, alokatora i wątków pozostają poza pełnym dowodem. Bez zmian STOP/ACK, zgody, cache, executora i flag.
+
+## Granice planera GGML (#295, B3b)
+
+Statyczne rozmiary metadanych są jedynym dopuszczonym zakresem. ggml_init i ggml_gallocr_reserve_n_size także przy no_alloc wykonują alokacje metadanych, a niektóre błędy prowadzą do GGML_ASSERT/abort. ggml_graph_plan zależy od wybranych dodatkowych typów buforów i operacji. Nadzorca isolatedProcess nie dowodzi limitu pamięci, czasu ani bezpiecznego planowania; jego istniejąca odpowiedzialność STOP/ACK pozostaje niezmieniona. Nie uruchamiamy modelu, grafu, backendu, no_alloc runtime ani planowania CPU. Bez udowodnionej pełnej izolacji i granic pozostawiamy unknown i odmowę wykonania. Nie interpretujemy wyniku syntetycznego adaptera jako dowodu pojemności realnego grafu, pamięci dodatkowej ani gotowości.
