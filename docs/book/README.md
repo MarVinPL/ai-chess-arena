@@ -19,17 +19,17 @@ mdBook natywnie tworzy `index.html`, nawigację, wyszukiwarkę i `print.html` z 
 
 `docs-check.yml` na GitHub-hosted sprawdza regresje, wpływ zmian w PR i generowany fragment protokołu. Buduje HTML tylko przy zmianach książki, jej akcji lub workflow. Kontrola sprawdza lokalne odnośniki i kotwice, obecność wyszukiwania, rozdziałów w widoku wydruku oraz SHA i znacznika czasu commita źródłowego. Błąd nie pozostawia nowego katalogu wynikowego. Dostępność zewnętrznych linków i finalny przegląd publicznych treści pozostają elementami odbioru.
 
-Krok publikacji jest przygotowany, lecz domyślnie zamknięty. Pierwsze uruchomienie GitHub Pages i zakres publiczny wymagają osobnej zgody właściciela. Końcowy odbiór #498 pozostaje po wymaganych testach fizycznych.
+GitHub Pages jest aktywne po osobnej zgodzie właściciela (#530). Bramka publikacji pozostaje fail-closed, jeśli zmienna aktywacyjna nie ma wartości true lub warunki publikacji nie są spełnione. Końcowy odbiór #498 pozostaje po wymaganych testach fizycznych.
 
 ## Historia decyzji
 
 Etap 1: mdBook v0.5.4 i SHA-256 archiwum zweryfikowane, 10 rozdziałów, indeks, wyszukiwarka i print.html; brak rozdziału powodował błąd. W etapie 2 sprawdzono również eksperymentalny automatyczny eksport PDF, następnie wycofany decyzją właściciela. Historyczne dowody w #530 pozostają ważne jako zapis prób, ale nie są bieżącym zakresem akceptacji. Nie zmieniano zabezpieczeń systemowych w celu obejścia problemu renderera.
 
-## GitHub Pages — przygotowanie, domyślnie OFF
+## GitHub Pages — zasady publikacji i historyczna aktywacja
 
 Workflow `docs-check.yml` buduje i waliduje książkę na GitHub-hosted, a oficjalna akcja `actions/upload-pages-artifact` (pełny SHA) pakuje wyłącznie `docs/book/book/`. Pakowanie nie jest publikacją. Repozytorium i wszystkie źródła poza jawną listą `public-scope.json` nie są częścią pakietu. Bramka `pages_gate.py` wymaga dokładnie `ARENA_DOCS_PAGES_ENABLED=true`, repozytorium MarVinPL/ai-chess-arena, main i zdarzenia push lub ręcznego workflow_dispatch. PR, tagi i inne gałęzie nie publikują. Job deploy wymaga powodzenia całego joba docs, identyfikatora pakietu oraz ponownej kontroli bramki i aktualnego SHA main; nie wykonuje checkoutu. Używa oficjalnego `actions/deploy-pages` z pełnym SHA, bez trybu preview, tylko z contents: read, pages: write i id-token: write. Nie konfiguruje samodzielnie Pages. Brak lub błąd walidacji nie uruchamia deploy. Przebiegi main są serializowane, bez anulowania aktywnej publikacji przez nowszy push. Odrzucony nieaktualny build można ponowić przez workflow_dispatch na bieżącym main.
 
-Po osobnej zgodzie właściciela i dopiero po scaleniu #531: sprawdzić ostateczny zakres publiczny, skonfigurować Settings → Pages → Source: GitHub Actions, środowisko github-pages z ograniczeniem wdrożeń wyłącznie do main, ustawić zmienną repozytorium ARENA_DOCS_PAGES_ENABLED na true i uruchomić workflow na main. Do czasu zgody zmienna nie jest tworzona, Pages i środowisko nie są konfigurowane. Wyłączenie zmiennej zatrzymuje nowe publikacje, nie usuwa już opublikowanej strony. Nie stosować automatycznego deploy z PR ani gh-pages branch. Linki zewnętrzne i kompletność treści nadal wymagają końcowego review #498.
+Historyczna procedura pierwszej aktywacji (wykonana po zgodzie właściciela i scaleniu #531): sprawdzić ostateczny zakres publiczny, skonfigurować Settings → Pages → Source: GitHub Actions, środowisko github-pages z ograniczeniem wdrożeń wyłącznie do main, ustawić zmienną repozytorium ARENA_DOCS_PAGES_ENABLED na true i uruchomić workflow na main. Do czasu zgody zmienna nie jest tworzona, Pages i środowisko nie są konfigurowane. Wyłączenie zmiennej zatrzymuje nowe publikacje, nie usuwa już opublikowanej strony. Nie stosować automatycznego deploy z PR ani gh-pages branch. Linki zewnętrzne i kompletność treści nadal wymagają końcowego review #498.
 
 ## Generowane fragmenty (#538)
 

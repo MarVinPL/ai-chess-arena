@@ -36,6 +36,8 @@ jobs:
           persist-credentials: false
       - name: Run documentation-only regressions
         run: python3 -m unittest discover -s docs/book -p 'test_*.py' -v
+      - name: Validate public source scope before generating proposals
+        run: python3 -c "import sys; from pathlib import Path; sys.path.insert(0, 'docs/book'); import public_scope; public_scope.validate_sources(Path('docs/book'))"
       - name: Check generated fragments
         id: generated
         run: python3 docs/book/generated_facts.py

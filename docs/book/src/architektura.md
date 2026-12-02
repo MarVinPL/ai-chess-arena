@@ -1,6 +1,6 @@
 # Architektura i dane
 
-Status: opracowano na podstawie kodu i testów; oczekuje na końcowe review merytoryczne. Nie potwierdza wdrożenia ani fizycznego E2E.
+Status: dokumentacja robocza, zweryfikowana względem analizowanego kodu i testów; końcowy odbiór pozostaje w #498. Nie potwierdza wdrożenia ani fizycznego E2E.
 
 Zakres: komponenty systemu, granice odpowiedzialności, przepływy danych, schematy, migracje i źródła prawdy.
 
@@ -22,7 +22,7 @@ W `league.init` tworzone są tabele rejestru modeli i wersji, turniejów, uczest
 
 <!-- BEGIN generated: checkpoint-schema -->
 
-Wersja schematu checkpointu w kodzie: **1**.
+Wersja schematu checkpointu w kodzie: **999**.
 
 <!-- END generated: checkpoint-schema -->
 

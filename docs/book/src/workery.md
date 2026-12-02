@@ -1,6 +1,6 @@
 # Workery
 
-Status: opracowano na podstawie kodu i testów; oczekuje na końcowe review merytoryczne. Nie potwierdza wdrożenia ani fizycznego E2E. Nie deklaruje wsparcia żadnej platformy.
+Status: dokumentacja robocza, zweryfikowana względem analizowanego kodu i testów; końcowy odbiór pozostaje w #498. Nie potwierdza wdrożenia ani fizycznego E2E. Nie deklaruje wsparcia żadnej platformy.
 
 Zakres: macierz platform, instalacja, konfiguracja, inferencja, zasoby, telemetria, aktualizacje i diagnostyka.
 

@@ -1,6 +1,6 @@
 # Panel WWW
 
-Status: opracowano na podstawie kodu i testów; oczekuje na końcowe review merytoryczne. Nie potwierdza wdrożenia ani fizycznego E2E.
+Status: dokumentacja robocza, zweryfikowana względem analizowanego kodu i testów; końcowy odbiór pozostaje w #498. Nie potwierdza wdrożenia ani fizycznego E2E.
 
 Zakres: widoki, operacje, dostępność, stany oraz ograniczenia interfejsu.
 
