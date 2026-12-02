@@ -12,7 +12,7 @@ const workerPage = path.resolve(__dirname, '../../remote_worker_gui/public/index
   const browser = await chromium.launch({
     executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || '/usr/bin/chromium',
     headless: !nativeZoom, chromiumSandbox: true,
-    ...(nativeZoom?{args:['--enable-automation','--window-size=1280,900','--window-position=0,0']}:{})
+    args:['--enable-automation',...(nativeZoom?['--window-size=1280,900','--window-position=0,0']:[])]
   });
   try {
     await verifyBrowserSandbox(browser);
