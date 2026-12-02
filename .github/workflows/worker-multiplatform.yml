@@ -1,7 +1,7 @@
 name: Worker selective builds (Linux, Windows, Android)
 
-# Do not build on workflow changes, docs, tests or unrelated Arena code.
-# A push/PR must modify the actual Worker application sources.
+# Build only relevant Worker sources or the two reviewed Android CI policy files.
+# Unrelated workflows, docs, tests and Arena code do not trigger APK builds.
 on:
   push:
     branches: [main]
@@ -20,6 +20,8 @@ on:
       - 'remote_worker_gui/src-tauri/gen/android/**'
       - 'remote_worker_gui/src-tauri/android/**'
       - 'remote_worker_gui/android/**'
+      - '.github/workflows/worker-multiplatform.yml'
+      - '.github/workflows/android-worker-apk.yml'
   pull_request:
     branches: [main]
     paths:
@@ -37,6 +39,8 @@ on:
       - 'remote_worker_gui/src-tauri/gen/android/**'
       - 'remote_worker_gui/src-tauri/android/**'
       - 'remote_worker_gui/android/**'
+      - '.github/workflows/worker-multiplatform.yml'
+      - '.github/workflows/android-worker-apk.yml'
 
 permissions:
   contents: read
@@ -96,6 +100,8 @@ jobs:
               - 'remote_worker_gui/src-tauri/android/**'
               - 'remote_worker_gui/android/**'
               - 'remote_worker_gui/src-tauri/icons/android-pawn.svg'
+              - '.github/workflows/worker-multiplatform.yml'
+              - '.github/workflows/android-worker-apk.yml'
       - name: Select only changed platforms
         id: select
         shell: bash
@@ -274,7 +280,7 @@ jobs:
 
   android_main:
     needs: detect
-    # Main validation uses an ephemeral debug key, never the release key.
+    # Compile-only on main too: ephemeral debug key, no release key or APK upload.
     if: needs.detect.outputs.worker_source == 'true' && needs.detect.outputs.android == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
     uses: ./.github/workflows/android-worker-apk.yml
     permissions:
@@ -285,8 +291,10 @@ jobs:
       group: worker-artifact-prune-main
       cancel-in-progress: false
     needs: [detect, linux, windows, android, android_main]
-    # The elevated token is never exposed to application builds or pull requests.
-    if: always() && needs.detect.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # Only actual desktop builds can replace an artifact. Android CI is
+    # compile-only, so it cannot authorize pruning; historical artifacts expire
+    # under their existing TTL. Never expose this token to application builds.
+    if: always() && needs.detect.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' && (needs.linux.result == 'success' || needs.windows.result == 'success')
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -298,5 +306,4 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           LINUX_RESULT: ${{ needs.linux.result }}
           WINDOWS_RESULT: ${{ needs.windows.result }}
-          ANDROID_MAIN_RESULT: ${{ needs.android_main.result }}
         run: python scripts/prune_worker_ci_artifacts.py
