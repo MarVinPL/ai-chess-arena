@@ -61,6 +61,8 @@ mod android_llama_runtime;
 mod android_local_llama;
 mod android_hardware_profile;
 mod android_resource_snapshot;
+#[cfg(any(target_os = "android", all(test, unix)))]
+mod android_resource_preferences;
 #[cfg(any(target_os = "android", test))]
 mod android_telemetry;
 #[cfg(target_os = "android")]
@@ -77,6 +79,41 @@ use std::time::Duration;
 #[tauri::command]
 fn inspect_android_hardware_profile() -> Result<android_hardware_profile::HardwareProfile, String> {
     android_hardware_profile::inspect()
+}
+
+// Stage A: native desired preferences. The existing UI and collector are
+// unchanged until the separately approved integration stage.
+#[tauri::command]
+async fn read_local_resource_preferences() -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "android")]
+    return tauri::async_runtime::spawn_blocking(|| {
+        serde_json::to_value(android_resource_preferences::read()?)
+            .map_err(|_| "Preferencje niedostępne".into())
+    }).await.map_err(|_| "Odczyt preferencji przerwany".to_owned())?;
+    #[cfg(not(target_os = "android"))]
+    Err("Preferencje dostępne tylko na Androidzie".into())
+}
+
+#[tauri::command]
+async fn initialize_local_resource_preferences(legacy_monitoring: Option<String>) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "android")]
+    return tauri::async_runtime::spawn_blocking(move || {
+        serde_json::to_value(android_resource_preferences::initialize(legacy_monitoring.as_deref())?)
+            .map_err(|_| "Preferencje niedostępne".into())
+    }).await.map_err(|_| "Inicjalizacja preferencji przerwana".to_owned())?;
+    #[cfg(not(target_os = "android"))]
+    { let _ = legacy_monitoring; Err("Preferencje dostępne tylko na Androidzie".into()) }
+}
+
+#[tauri::command]
+async fn save_local_resource_preferences(expected_revision: String, document: String) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "android")]
+    return tauri::async_runtime::spawn_blocking(move || {
+        serde_json::to_value(android_resource_preferences::save(&expected_revision, &document)?)
+            .map_err(|_| "Preferencje niedostępne".into())
+    }).await.map_err(|_| "Zapis preferencji przerwany".to_owned())?;
+    #[cfg(not(target_os = "android"))]
+    { let _ = (expected_revision, document); Err("Preferencje dostępne tylko na Androidzie".into()) }
 }
 
 #[tauri::command]
@@ -1643,7 +1680,7 @@ mod version_tests {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![worker_version, worker_status, inspect_phone_model_storage, inspect_embedded_llama_engine, prepare_reserved_phone_gguf, benchmark_reserved_phone_gguf, inspect_phone_quic_protocol, inspect_phone_local_model, inspect_android_hardware_profile, set_local_resource_monitoring, inspect_android_resource_snapshot, set_telemetry_sharing, sync_worker_telemetry, reconcile_telemetry_consent, pause_worker_telemetry, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, report_worker_version, preview_worker_job, check_worker_release, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, execute_phone_inference_once, phone_inference_supported, reconcile_idle_phone_after_update])
+        .invoke_handler(tauri::generate_handler![worker_version, worker_status, inspect_phone_model_storage, inspect_embedded_llama_engine, prepare_reserved_phone_gguf, benchmark_reserved_phone_gguf, inspect_phone_quic_protocol, inspect_phone_local_model, inspect_android_hardware_profile, read_local_resource_preferences, initialize_local_resource_preferences, save_local_resource_preferences, set_local_resource_monitoring, inspect_android_resource_snapshot, set_telemetry_sharing, sync_worker_telemetry, reconcile_telemetry_consent, pause_worker_telemetry, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, report_worker_version, preview_worker_job, check_worker_release, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, execute_phone_inference_once, phone_inference_supported, reconcile_idle_phone_after_update])
         .run(tauri::generate_context!())
         .expect("failed to run remote worker GUI");
 }
