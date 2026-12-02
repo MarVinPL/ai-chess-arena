@@ -374,6 +374,20 @@
         "bezpieczenstwo.md",
         "workery-telemetria.md"
       ]
+    },
+    {
+      "paths": [
+        "remote_worker_recommendation_snapshot.py"
+      ],
+      "chapters": [
+        "api.md",
+        "architektura.md",
+        "bezpieczenstwo.md",
+        "workery.md",
+        "workery-wspolne.md",
+        "workery-telemetria.md",
+        "modele-turnieje.md"
+      ]
     }
   ]
 }

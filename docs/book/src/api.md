@@ -49,4 +49,8 @@ Dwa dokładne POST w Worker API: `/api/remote-workers/telemetry-consent` i `/api
 
 ## Rekomendacje Workerów — kontrakt wewnętrzny (#400)
 
-Rekomendacje nie mają odrębnej trasy HTTP. Polityka v2 przyjmuje dowody wybranej już pary i bieżącej konfiguracji, zgody oraz poświadczenia z tego samego odczytu. Zwraca stan, przyczyny, ranking, czas oceny i górną granicę ważności. Ten wynik nie przyznaje prawa do zadania. Integracja odczytu koordynatora i konsumentów WWW pozostaje w kolejnych etapach #400/#353/#359.
+Rekomendacje nie mają odrębnej trasy HTTP. Polityka v2 przyjmuje dowody wybranej już pary i bieżącej konfiguracji, zgody oraz poświadczenia z tego samego odczytu. Zwraca stan, przyczyny, ranking, czas oceny i górną granicę ważności. Ten wynik nie przyznaje prawa do zadania. Adapter migawki jest wewnętrzny; integracja konsumentów WWW pozostaje oddzielna (#353/#359).
+
+## Migawka rekomendacji koordynatora (#400)
+
+Wewnętrzne `read_coordinator_recommendations` przyjmuje zaufany selektor: turniej, parę, stronę, model, wersję, decyzję admission, zakres, konfigurację i wersję protokołu. Nie jest endpointem HTTP ani poleceniem dla Workera. Zwraca identyfikator pary o aktualnym priorytecie, wynik kontroli kolejki i admission oraz ranking dla wybranej strony; nie ujawnia tokenu ani jego skrótu. Nie wybiera wykonawcy i nie daje uprawnienia do rozpoczęcia partii. Brak lub błąd dowodów oznacza niepotwierdzoną rekomendację lub odrzucenie wyliczenia. Integracja konsumentów WWW #353/#359 jest oddzielna.

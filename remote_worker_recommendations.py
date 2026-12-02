@@ -26,7 +26,7 @@ class DecisionWindow:
 @dataclass(frozen=True)
 class PairingEvidence:
     pairing_id: int
-    dispatchable: bool
+    dispatchable: bool | None
     configuration: AndroidModelConfiguration
     queue_window: DecisionWindow
     # Exact #460 artifact reauthorization for the configured GGUF and scope.

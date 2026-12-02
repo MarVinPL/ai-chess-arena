@@ -29,3 +29,7 @@ Po admission peer i ścisłym parserze następuje uwierzytelnienie maszyny, limi
 ## Ważność dowodów rekomendacji (#400)
 
 Brak aktualnego poświadczenia, zgody lub pomiarów bieżącej epoki nie daje pozytywnej rekomendacji. Zakończenie ważności tokenu ogranicza również ważność rekomendacji. Migawki odczytane przed rotacją albo odwołaniem nie mogą być używane do następnej oceny, nawet gdy zegar zwraca tę samą milisekundę. Odczyt w trwającej transakcji może widzieć wcześniejszy spójny stan; termin ważności nie gwarantuje jego niezmienności. Każdy rzeczywisty przydział nadal wymaga dotychczasowej autorytatywnej walidacji w transakcji zapisu. Sekret i jego digest nie należą do kontraktu rekomendacji.
+
+## Granice odczytowej rekomendacji (#400)
+
+Adapter nie zastępuje transakcji zapisu przydziału. Bramka `check_assignment` pozostaje bez zmian: idle, aktualne poświadczenie i readiness, zgodność digestu/protokołu, blokady rezerwacji zasobów, maintenance, inicjalizacji dziennika, aktualizacji, pause/resume, nierozliczonego wykonania i wyniku. Niepełny schemat tych autorytetów nie daje pozytywnego wyniku. Odwołanie zgody lub rotacja są widoczne w następnej transakcji nawet przy identycznym czasie. Odczyt w WAL może legalnie zakończyć się na wcześniejszym spójnym stanie. Rekomendacje mają dodatkowy górny limit 5 s i krótsze terminy dowodów; nie są lease. Nie zmieniono STOP/ACK, fencing, checkpointów ani flag wykonawczych.
