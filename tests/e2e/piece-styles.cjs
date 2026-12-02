@@ -43,6 +43,10 @@ const root=path.resolve(__dirname,'../..');
     assert.equal(await select.inputValue(),'cburnett');
     for(const style of ['cburnett','merida','shapes','chessnut','unicode']){
      await select.selectOption(style);
+     const styleName=await select.locator('option:checked').textContent();
+     const preview=page.getByRole('img',{name:'Podgląd stylu bierek: '+styleName+'. Białe i czarne: król, hetman, wieża, goniec, skoczek, pionek.',exact:true});
+     await preview.waitFor();
+     assert.match(await preview.ariaSnapshot(),/img "Podgląd stylu bierek:/);
      await check(style=>{
       const cells=[...document.querySelectorAll('#piece-style-preview .piece-style-cell')];
       return cells.length===12&&cells.every(c=>style==='unicode'?!c.querySelector('img'):c.querySelector('img')?.naturalWidth>0&&c.querySelector('img').src.includes('/'+style+'/'));
@@ -67,6 +71,7 @@ const root=path.resolve(__dirname,'../..');
     await settings.click();await select.selectOption('shapes');await live.click();
     await check(()=>[...document.querySelectorAll('#board img[src$="/wQ.svg"]')].some(i=>i.hidden&&!i.nextElementSibling.hidden));
     assert.equal(await page.locator('#board .piece-fallback:not([hidden])').first().textContent(),'♕');
+    await page.getByRole('group',{name:'Zawodnik białymi',exact:true}).getByRole('img',{name:'Hetman: 1',exact:true}).waitFor();
     await page.setViewportSize({width:844,height:390});
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
     console.log(name+': five styles, 12 previews, persistence, zero pieces, fallback, landscape PASS');
