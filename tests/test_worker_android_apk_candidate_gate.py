@@ -285,7 +285,7 @@ def test_update_hold_is_journaled_to_native_store_before_http_reserve():
     lib = LIB.read_text(encoding="utf-8")
     coordinator = (ROOT / "remote_worker_gui/src-tauri/src/android_update_coordinator.rs").read_text(encoding="utf-8")
     recovery = (ROOT / "remote_worker_gui/src-tauri/src/android_update_recovery.rs").read_text(encoding="utf-8")
-    server = (ROOT / "server.py").read_text(encoding="utf-8")
+    server = (ROOT / "worker_backend.py").read_text(encoding="utf-8")
     assert "mod android_update_recovery;" in lib
     assert 'const HOLD_ACCOUNT: &str = "coordinator-update-hold-v1"' in recovery
     assert 'keyring::Entry::new(HOLD_SERVICE, HOLD_ACCOUNT)' in recovery
@@ -343,7 +343,7 @@ def test_hold_reconciliation_is_read_only_and_never_exposes_secret_to_ui():
     coordinator = (ROOT / "remote_worker_gui/src-tauri/src/android_update_coordinator.rs").read_text(encoding="utf-8")
     ui = (ROOT / "remote_worker_gui/public/index.html").read_text(encoding="utf-8")
     jobs = (ROOT / "remote_worker_jobs.py").read_text(encoding="utf-8")
-    server = (ROOT / "server.py").read_text(encoding="utf-8")
+    server = (ROOT / "worker_backend.py").read_text(encoding="utf-8")
     status_reader = jobs.split('def inspect_update_hold(', 1)[1].split('def release_update_hold(', 1)[0]
     assert "db.execute('BEGIN')" in status_reader
     assert status_reader.index('self._authenticate_update_worker(') < status_reader.index('SELECT hold_token')

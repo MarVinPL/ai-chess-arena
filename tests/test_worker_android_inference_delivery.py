@@ -126,7 +126,7 @@ def test_existing_assignment_cannot_be_overwritten(tmp_path):
 def test_transport_endpoint_has_no_worker_control_actions():
     from pathlib import Path
     root = Path(__file__).resolve().parents[1]
-    server = (root / "server.py").read_text(encoding="utf-8")
+    server = (root / "worker_backend.py").read_text(encoding="utf-8")
     native = (root / "remote_worker_gui/src-tauri/src/lib.rs").read_text(encoding="utf-8")
     transport = (root / "remote_worker_gui/src-tauri/src/android_update_coordinator.rs").read_text(encoding="utf-8")
     gateway = (root / "remote_worker_phone_api.py").read_text(encoding="utf-8")
@@ -208,7 +208,7 @@ def test_expired_lease_and_update_barriers_reject_submissions(tmp_path):
 def test_result_api_is_authenticated_and_never_applies_moves():
     from pathlib import Path
     root = Path(__file__).resolve().parents[1]
-    server = (root / "server.py").read_text(encoding="utf-8")
+    server = (root / "worker_backend.py").read_text(encoding="utf-8")
     rust = (root / "remote_worker_gui/src-tauri/src/android_update_coordinator.rs").read_text(encoding="utf-8")
     gateway = (root / "remote_worker_phone_api.py").read_text(encoding="utf-8")
     assert 'if path in ROUTES:' in server
@@ -260,7 +260,7 @@ def test_requires_recent_matching_on_phone_model_before_assignment(tmp_path):
 def test_ready_endpoint_is_machine_authenticated_not_an_assignment():
     from pathlib import Path
     root = Path(__file__).resolve().parents[1]
-    server = (root / "server.py").read_text(encoding="utf-8")
+    server = (root / "worker_backend.py").read_text(encoding="utf-8")
     coordinator = (
         root / "remote_worker_gui/src-tauri/src/android_update_coordinator.rs"
     ).read_text(encoding="utf-8")

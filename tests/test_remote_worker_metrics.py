@@ -48,7 +48,8 @@ def test_panel_is_auth_gated_and_no_secret_exposure():
 def test_machine_auth_endpoint_has_bounded_body_and_no_echo():
     from pathlib import Path
     source = (Path(__file__).resolve().parents[1] / 'server.py').read_text()
-    endpoint = source.split("if path == '/api/remote-workers/authenticate':", 1)[1].split("if path == '/api/auth/logout':", 1)[0]
+    router = (Path(__file__).resolve().parents[1] / 'worker_backend.py').read_text()
+    endpoint = router.split("if path == '/api/remote-workers/authenticate':", 1)[1].split("if path == '/api/remote-workers/version-report':", 1)[0]
     assert "self._read_worker_request(path)" in endpoint
     from remote_worker_http_validation import MAX_BODY
     assert MAX_BODY == 2048
@@ -61,7 +62,8 @@ def test_machine_auth_endpoint_has_bounded_body_and_no_echo():
 def test_update_safety_endpoint_fails_closed_without_durable_job_registry():
     from pathlib import Path
     source = (Path(__file__).resolve().parents[1] / 'server.py').read_text()
-    endpoint = source.split("if path == '/api/remote-workers/update-safety':", 1)[1].split("if path == '/api/auth/logout':", 1)[0]
+    router = (Path(__file__).resolve().parents[1] / 'worker_backend.py').read_text()
+    endpoint = router.split("if path == '/api/remote-workers/update-safety':", 1)[1].split("if path == '/api/remote-workers/update-resume-status':", 1)[0]
     assert "WorkerTokenStore(DB).authenticate(worker_id, token)" in endpoint
     assert "self._read_worker_request(path)" in endpoint
     from remote_worker_http_validation import MAX_BODY
