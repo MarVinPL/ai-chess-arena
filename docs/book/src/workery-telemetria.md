@@ -47,3 +47,7 @@ UI włącza pomiary tylko po trwałym odczycie jawnego opt-in i dokładnej rewiz
 ## Lokalne odczyty bezpieczeństwa (#295, etap A)
 
 Ten sam kod odczytu baterii, ładowania i termiki jest współdzielony z istniejącym kolektorem #393. Wyraźnie autoryzowana operacja lokalna może wykonać ograniczony odczyt na pierwszym planie niezależnie od opt-in monitoringu i raportowania. Odczyt bezpieczeństwa nie tworzy raportowanej próbki, nie zmienia cache kolektora, jego zgody, epoki lub interwału. Transfer korzysta z istniejących kontroli lokalnych i ponownej autoryzacji: rewizja jest sprawdzana przy każdym callbacku, trwały rekord i aktualne dane energetyczne na granicach force, odczyt energii poza nimi najwyżej raz na 2 s. Brak wymaganych pomiarów odmawia operacji. To sprawdzenia na granicach, nie ciągła gwarancja termiczna, limit pamięci ani dowód applied. Background nadal OFF.
+
+## Częściowy dowód rozmiaru tensorów a RAM (#295)
+
+Lokalny wynik estymatora jest osobny od próbek kolektora i historycznych metryk #394. `partial_payloads` opisuje zapisane tensory i nominalne tensory KV przy zreviewowanej polityce źródłowej. Pełny koszt dodatkowego szczytu, źródło próbki, rzeczywisty build i zastosowana konfiguracja nie są potwierdzone. Nie wolno przenosić częściowych liczb do `AndroidMemoryEstimate` #399 jako kosztów RAM. Nie zmieniono zgody #396, SQLite, outboxa, limitów wire ani kolektora.

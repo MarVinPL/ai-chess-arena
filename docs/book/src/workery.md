@@ -62,3 +62,7 @@ Używa istniejącego natywnego magazynu i jednego kolektora. Wyświetla rzeczywi
 ## Lokalne limity natywnego wykonawcy (#295)
 
 Etap A egzekwuje jawne preferencje dysku i energii przy przygotowaniu oraz bramkuje natywne wykonanie, które pozostaje fail-closed bez estymacji RAM. Nie uruchamia dispatchu, benchmarku, publikacji ani nowych raportów. Rewizja preferencji nie jest jeszcze dowodem applied.
+
+## Estymator pamięci Android (#295)
+
+Ograniczona analiza metadanych pozwala rozliczyć nominalne payloady w wąskim podzbiorze GGUF. Nie jest estymatorem górnej granicy całego RAM i nie nadaje gotowości do wykonania. Żadna flaga wykonawcza nie jest aktywowana.

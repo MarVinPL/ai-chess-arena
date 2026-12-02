@@ -31,3 +31,7 @@ Wynik lokalny odróżnia sukces pomiaru, znaną odmowę, znane anulowanie/przekr
 ## Zmiana preferencji a odzyskiwanie (#295)
 
 Odmowa bramki zasobów lub zmiana rewizji preferencji nie oznacza potwierdzenia STOP, idle, ACK checkpointu ani zwolnienia hold. Zachowano dotychczasowe ścieżki join, cleanup, fencing i recovery, w tym odrębne odzyskiwanie istniejącego nadzorcy. Nowa transmisja modelu do nadzorcy nie omija bramki.
+
+## Analiza GGUF podczas końcowego readback (#295)
+
+Częściowy wynik pamięci nie zmienia istniejącej tożsamości local cleanup evidence. Gdy deskryptor zmieni się podczas odczytu, przygotowanie nie jest potwierdzane. Nie zwalniamy hold ani lease, nie odtwarzamy zadań na podstawie estymacji.

@@ -238,7 +238,8 @@ pub(crate) fn check_local_resource_clearance() -> Result<(), String> {
 /// credential permits until both transport paths have returned.
 pub(crate) async fn download_reserved_preparation<P>(
     base: String, worker_id: String, progress: P,
-) -> Result<(PathBuf, String, crate::android_model_lifecycle::PreparationCleanupEvidence), String>
+) -> Result<(PathBuf, String, crate::android_model_lifecycle::PreparationCleanupEvidence,
+    crate::android_memory_estimate::MemoryEstimate), String>
 where
     P: FnMut(u64, u64) + Send + 'static,
 {
@@ -297,13 +298,13 @@ where
             move |force| transfer_check.lock().map_err(|_| "Preparation gate unavailable")?(force),
             reserve_bytes))?;
         let root = android_gguf_cache_root()?;
-        let proof = crate::android_model_lifecycle::PreparationCleanupEvidence::after_joined_success(&hold, &root)?;
+        let (proof, memory_estimate) = crate::android_model_lifecycle::PreparationCleanupEvidence::after_joined_success(&hold, &root)?;
         if !proof.matches(&hold) { return Err("Cleanup binding mismatch".into()); }
         if crate::android_model_cache::android_private_free_bytes()? < reserve_bytes {
             return Err("insufficient_storage: operator reserve".into());
         }
         check.lock().map_err(|_| "Preparation gate unavailable")?(true)?;
-        Ok((path, protocol, proof))
+        Ok((path, protocol, proof, memory_estimate))
     }).await.map_err(|_| "Preparation transport task failed".to_owned())?
 }
 

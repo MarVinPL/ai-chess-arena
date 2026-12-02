@@ -405,3 +405,20 @@ def test_preparation_keeps_separate_reservation_and_retains_hold():
     assert "after_joined_success(" in entry
     assert "load_verified_embedded_model(" not in entry
     assert "reconcile(" not in entry
+    # #295 B: only the already verified preparation readback produces the
+    # local metadata result. It cannot grant an allocation or release hold.
+    lifecycle = (src / "android_model_lifecycle.rs").read_text()
+    readback = lifecycle.split("pub(crate) fn after_joined_success(", 1)[1].split("pub(crate) fn matches(", 1)[0]
+    assert readback.index("verify_model(") < readback.index("after_verified_readback(")
+    assert 'estimate.readback_changed()' in readback
+    assert "memory_estimate" in command
+    assert "memory_estimate" in entry
+    assert entry.index("after_joined_success(") < entry.rindex("?(true)?")
+    estimator = (src / "android_memory_estimate.rs").read_text()
+    for field in ("weights_bytes", "kv_cache_bytes", "runtime_overhead_bytes", "additional_peak_bytes", "resource_sample_id"):
+        assert f"{field}: None" in estimator
+    assert 'state: "unknown"' in estimator
+    gate = (src / "android_resource_gate.rs").read_text()
+    assert "Native memory estimate unknown" in gate
+    for forbidden in ("reqwest::", "llama_model_load", "llama_init_from_model", "android_telemetry::", "set_enabled("):
+        assert forbidden not in estimator
