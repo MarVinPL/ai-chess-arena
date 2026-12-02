@@ -153,5 +153,11 @@ def test_http3_requires_native_lease_throughout_transfer():
     assert "register_native_methods" in rust
     assert 'let _gate = crate::android_model_runtime_guard::begin_exclusive_update()?' in rust
     assert "if sdk >= 34" in rust
-    assert "download_verified_gguf_via_http3(approved, check.clone())?" in rust
+    assert "download_verified_gguf_via_http3(approved, check.clone(), reserve_bytes)?" in rust
+    # The same immutable operator reserve reaches both existing transports.
+    assert "let reserve_bytes = gate.reserve()?;" in rust
+    assert "i64::try_from(reserve_bytes)" in rust
+    assert "&root, approved, reserve_bytes," in rust
+    assert "gate.verify(operation, force)" in rust
+    assert "DEFAULT_FREE_RESERVE_BYTES" not in rust
     assert "download_with_controlled_fallback(" not in LIB
