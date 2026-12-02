@@ -7,6 +7,10 @@ on:
       - 'scripts/gradle_dependency_cache_key.py'
       - 'tests/test_gradle_cold_warm_gate.py'
       - 'scripts/gradle_cold_warm_gate.py'
+      - 'tests/test_gradle_local_snapshot.py'
+      - 'scripts/gradle_local_verify_apk.sh'
+      - 'scripts/gradle_local_cold_warm.sh'
+      - 'scripts/gradle_local_snapshot.py'
       - 'scripts/ci_npm_toolchain.cjs'
       - 'scripts/ci_npm_cache_key.cjs'
       - 'scripts/retry_http_429.py'
@@ -19,6 +23,10 @@ on:
       - 'scripts/gradle_dependency_cache_key.py'
       - 'tests/test_gradle_cold_warm_gate.py'
       - 'scripts/gradle_cold_warm_gate.py'
+      - 'tests/test_gradle_local_snapshot.py'
+      - 'scripts/gradle_local_verify_apk.sh'
+      - 'scripts/gradle_local_cold_warm.sh'
+      - 'scripts/gradle_local_snapshot.py'
       - 'scripts/ci_npm_toolchain.cjs'
       - 'scripts/ci_npm_cache_key.cjs'
       - 'scripts/retry_http_429.py'
@@ -26,6 +34,14 @@ on:
       - 'tests/test_gradle_dependency_cache_key.py'
   workflow_dispatch:
     inputs:
+      local_cold_warm:
+        description: Local two-home proof without GitHub cache
+        type: boolean
+        default: false
+      local_synthetic_only:
+        description: Only verify cache denial and synthetic snapshot contract (default)
+        type: boolean
+        default: true
       controlled_cold_warm:
         description: Explicit isolated cold/warm proof on approved branch SHA
         type: boolean
@@ -44,9 +60,9 @@ concurrency:
 jobs:
   warmup:
     if: >-
-      ${{ (github.event_name == 'workflow_dispatch' && inputs.controlled_cold_warm &&
+      ${{ !inputs.local_cold_warm && ((github.event_name == 'workflow_dispatch' && inputs.controlled_cold_warm &&
             github.ref == 'refs/heads/feat/issue-508-ci-toolchain' && github.run_attempt == 1) ||
-          (!inputs.controlled_cold_warm && (github.ref == 'refs/heads/main' || github.event_name == 'pull_request')) }}
+          (!inputs.controlled_cold_warm && (github.ref == 'refs/heads/main' || github.event_name == 'pull_request'))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     outputs:
@@ -695,3 +711,193 @@ jobs:
         run: |
           du -sh "$GRADLE_USER_HOME/caches/modules-2"
           find "$GRADLE_USER_HOME/caches/modules-2/files-2.1/org.jetbrains.kotlin" -maxdepth 2 -type d -name 2.3.21 | grep -q .
+
+
+  local-cold-warm:
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' && inputs.local_cold_warm &&
+          !inputs.controlled_cold_warm && github.ref == 'refs/heads/feat/issue-508-ci-toolchain' &&
+          github.run_attempt == 1 }}
+    runs-on: ubuntu-24.04
+    cache-mode: none
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: remote_worker_gui
+    env:
+      EXPECTED_SHA: ${{ inputs.expected_sha }}
+      CARGO_BUILD_JOBS: '2'
+      GRADLE_OPTS: '-Dorg.gradle.workers.max=2 -Dorg.gradle.parallel=false -Dorg.gradle.jvmargs=-Xmx1536m'
+    steps:
+      - name: Require effective cache denial and approved source
+        working-directory: .
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${ACTIONS_CACHE_MODE:-}" = none
+          test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$EXPECTED_SHA" = "$GITHUB_SHA"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          submodules: false
+      - name: Verify local snapshot contract without builds
+        working-directory: .
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          PYTHONDONTWRITEBYTECODE=1 python3 tests/test_gradle_local_snapshot.py
+          echo LOCAL_CACHE_DENIAL_SYNTHETIC_OK
+      - name: Read and validate setup-node gitlink
+        if: ${{ !inputs.local_synthetic_only }}
+        id: node-pin
+        working-directory: .
+        shell: bash
+        run: |
+          set -euo pipefail
+          pin="$(git ls-tree HEAD -- .github/actions/setup-node | awk '$1=="160000" && $2=="commit" {print $3}')"
+          test "$pin" = '949feb2413d6458794dcd2491c4babbbce0c15c1'
+          test "$(git config -f .gitmodules --get submodule.setup-node.url)" = 'https://github.com/actions/setup-node.git'
+          test "$(git config -f .gitmodules --get submodule.setup-node.path)" = '.github/actions/setup-node'
+          echo "key=action-source-v1-${RUNNER_OS}-${RUNNER_ARCH}-setup-node-$pin" >> "$GITHUB_OUTPUT"
+      - name: Fetch pinned setup-node for local proof
+        if: ${{ !inputs.local_synthetic_only }}
+        working-directory: .
+        shell: bash
+        run: |
+          set -euo pipefail
+          git -c core.autocrlf=false -c protocol.file.allow=never submodule update --init --depth 1 -- .github/actions/setup-node
+          test "$(git -C .github/actions/setup-node rev-parse HEAD)" = '949feb2413d6458794dcd2491c4babbbce0c15c1'
+          test -f .github/actions/setup-node/.git
+          rm .github/actions/setup-node/.git
+      - name: Verify setup-node source
+        if: ${{ !inputs.local_synthetic_only }}
+        working-directory: .
+        shell: bash
+        run: python scripts/verify_cached_setup_node.py
+      - uses: ./.github/actions/setup-node
+        if: ${{ !inputs.local_synthetic_only }}
+        with:
+          node-version: '24.23.0'
+          package-manager-cache: false
+      - name: Install verified npm 12.2.3 in runner-local prefix
+        if: ${{ !inputs.local_synthetic_only }}
+        working-directory: .
+        run: node scripts/ci_npm_toolchain.cjs
+      - name: Verify active Node.js and npm
+        if: ${{ !inputs.local_synthetic_only }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node --version)" = v24.23.0
+          test "$(npm --version)" = 12.2.3
+          test "$(npx --version)" = 12.2.3
+      - name: Read and validate setup-java gitlink
+        if: ${{ !inputs.local_synthetic_only }}
+        id: java-pin
+        working-directory: .
+        shell: bash
+        run: |
+          set -euo pipefail
+          pin="$(git ls-tree HEAD -- .github/actions/setup-java | awk '$1=="160000" && $2=="commit" {print $3}')"
+          test "$pin" = 'd1374f8ac74474200d16ef8ecee22c7ae7a51880'
+          test "$(git config -f .gitmodules --get submodule.setup-java.url)" = 'https://github.com/actions/setup-java.git'
+          test "$(git config -f .gitmodules --get submodule.setup-java.path)" = '.github/actions/setup-java'
+          echo "key=action-source-v1-${RUNNER_OS}-${RUNNER_ARCH}-setup-java-$pin" >> "$GITHUB_OUTPUT"
+      - name: Fetch pinned setup-java for local proof
+        if: ${{ !inputs.local_synthetic_only }}
+        working-directory: .
+        shell: bash
+        run: |
+          set -euo pipefail
+          git -c protocol.file.allow=never submodule update --init --depth 1 -- .github/actions/setup-java
+          test "$(git -C .github/actions/setup-java rev-parse HEAD)" = 'd1374f8ac74474200d16ef8ecee22c7ae7a51880'
+          test -f .github/actions/setup-java/.git
+          rm .github/actions/setup-java/.git
+      - name: Verify setup-java source
+        if: ${{ !inputs.local_synthetic_only }}
+        working-directory: .
+        run: python3 scripts/verify_cached_setup_java.py
+      - name: Isolate upstream test fixtures from Gradle cache discovery
+        if: ${{ !inputs.local_synthetic_only }}
+        working-directory: .
+        shell: bash
+        run: |
+          set -euo pipefail
+          # setup-java hashes all **/gradle-wrapper.properties. The verified
+          # upstream source includes test fixtures; keep them out of the
+          # workspace after saving the full verified source.
+          test -d .github/actions/setup-java/__tests__
+          mv .github/actions/setup-java/__tests__ "$(mktemp -d "$RUNNER_TEMP/setup-java-fixtures.XXXXXX")/"
+          test -z "$(find .github/actions/setup-java -name gradle-wrapper.properties -print -quit)"
+      - uses: ./.github/actions/setup-java
+        if: ${{ !inputs.local_synthetic_only }}
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache-jdk: false
+      - name: Install pinned official Android CLI
+        if: ${{ !inputs.local_synthetic_only }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Official Android command-line tools Linux archive (v22.0).
+          # SHA-256 from developer.android.com/studio#command-line-tools-only.
+          archive="$RUNNER_TEMP/android-commandline-tools.zip"
+          staging="$(mktemp -d "$RUNNER_TEMP/android-cli.XXXXXX")"
+          curl --fail --location --retry 3 --silent --show-error \
+            "https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip" \
+            --output "$archive"
+          echo "4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583  $archive" | sha256sum --check -
+          unzip -q "$archive" -d "$staging"
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
+          test ! -e "$ANDROID_HOME/cmdline-tools/22.0"
+          mv "$staging/cmdline-tools" "$ANDROID_HOME/cmdline-tools/22.0"
+          echo "$ANDROID_HOME/cmdline-tools/22.0/bin" >> "$GITHUB_PATH"
+          test -x "$ANDROID_HOME/cmdline-tools/22.0/bin/android"
+      - name: Install SDK and NDK using Android CLI
+        if: ${{ !inputs.local_synthetic_only }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Install SDK packages directly using the official Android CLI.
+          # Only Android 17 API 37.0 and the pinned NDK are needed for ARM64.
+          android="$ANDROID_HOME/cmdline-tools/22.0/bin/android"
+          # Android CLI prompts when a new Android SDK license must be accepted.
+          # Exit status must come from the installer, not the yes process.
+          set +o pipefail
+          yes | "$android" --sdk="$ANDROID_HOME" sdk install \
+            platform-tools platforms/android-37.0 build-tools/36.0.0 ndk/27.2.12479018
+          set -o pipefail
+          test -s "$ANDROID_HOME/platforms/android-37.0/android.jar"
+          test -d "$ANDROID_HOME/ndk/27.2.12479018"
+          test -x "$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - name: Install pinned Rust toolchain using rustup
+        if: ${{ !inputs.local_synthetic_only }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v rustup
+          rustup toolchain install 1.100.1 --profile minimal --no-self-update --target aarch64-linux-android
+          printf 'RUSTUP_TOOLCHAIN=1.100.1\n' >> "$GITHUB_ENV"
+          rustup target list --installed --toolchain 1.100.1 | grep -Fx aarch64-linux-android
+      - name: Verify active Rust and Cargo
+        if: ${{ !inputs.local_synthetic_only }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustc --version
+          cargo --version
+          test "$(rustc --version | cut -d ' ' -f 2)" = 1.100.1
+          test "$(cargo --version | cut -d ' ' -f 2)" = 1.100.1
+      - name: Execute isolated local cold and warm Gradle proof
+        if: ${{ !inputs.local_synthetic_only }}
+        working-directory: .
+        shell: bash
+        run: bash scripts/gradle_local_cold_warm.sh

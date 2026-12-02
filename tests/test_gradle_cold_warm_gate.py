@@ -159,7 +159,8 @@ class GateTests(unittest.TestCase):
 class WorkflowTests(unittest.TestCase):
     def setUp(self):
         self.text = (P / gate.WORKFLOW).read_text()
-        self.warm, self.restore = self.text.split("\n  restore:", 1)
+        self.warm, tail = self.text.split("\n  restore:", 1)
+        self.restore = tail.split("\n  local-cold-warm:", 1)[0]
 
     def test_explicit_controlled_mode_and_identity(self):
         self.assertIn("controlled_cold_warm:", self.text)
