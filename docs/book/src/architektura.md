@@ -22,7 +22,7 @@ W `league.init` tworzone są tabele rejestru modeli i wersji, turniejów, uczest
 
 <!-- BEGIN generated: checkpoint-schema -->
 
-Wersja schematu checkpointu w kodzie: **999**.
+Wersja schematu checkpointu w kodzie: **1**.
 
 <!-- END generated: checkpoint-schema -->
 
