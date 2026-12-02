@@ -58,7 +58,7 @@ button[data-icon]::before{content:attr(data-icon);display:inline-block;margin-in
 <dl id="resourceSnapshotValues" hidden></dl>
 <div id="telemetrySharingPanel" role="group" aria-labelledby="telemetrySharingTitle">
 <h4 id="telemetrySharingTitle">Udostępnianie telemetrii Arenie</h4>
-<p class="muted">Dobrowolne wysyłanie profilu sprzętu i lokalnych pomiarów do powiązanej Areny, tylko na pierwszym planie. Domyślnie wyłączone. Raporty zasobów wymagają również włączonych pomiarów lokalnych. Wyłączenie zatrzymuje lokalne raporty; potwierdzenie serwera może wymagać połączenia.</p>
+<p class="muted">Dobrowolne wysyłanie profilu sprzętu i pomiarów do powiązanej Areny, tylko na pierwszym planie. Domyślnie wyłączone.</p><p class="muted" id="localMonitoringHelp">Wyłączenie lokalnych pomiarów zatrzymuje nowe próbki zasobów, ale nie odwołuje zgody na udostępnianie. Przy aktywnej zgodzie profil i wcześniej przygotowany, nieprzeterminowany raport mogą nadal być wysyłane lub ponawiane.</p><p class="muted" id="telemetrySharingHelp">Przycisk „Wyłącz udostępnianie” zatrzymuje nowe raporty i ich ponowienia lokalnie. Odwołanie zgody na serwerze może oczekiwać na połączenie. Żądania już odebranego przez serwer nie można cofnąć.</p>
 <div class="buttons"><button id="enableTelemetrySharing" type="button" class="secondary">Włącz udostępnianie</button>
 <button id="disableTelemetrySharing" type="button" class="secondary">Wyłącz udostępnianie</button>
 <button id="reconcileTelemetrySharing" type="button" class="secondary">Uzgodnij i wyłącz zgodę na bieżącym połączeniu</button></div>

@@ -280,6 +280,17 @@ const workerPage = path.resolve(__dirname, '../../remote_worker_gui/public/index
         await consent.uncheck();
         await readings.waitFor({state:'hidden'});
         await page.waitForFunction(()=>!window.resourceEnabled && !document.querySelector('#localResourceMonitoring').disabled);
+        // #398 R1: distinguish local sampling OFF from revoking sharing.
+        const monitoringHelp = panel.locator('#localMonitoringHelp');
+        const sharingHelp = panel.locator('#telemetrySharingHelp');
+        assert.equal(await monitoringHelp.isVisible(), true);
+        assert.equal(await sharingHelp.isVisible(), true);
+        assert.match(await monitoringHelp.textContent(), /zatrzymuje nowe próbki zasobów, ale nie odwołuje zgody/);
+        assert.match(await monitoringHelp.textContent(), /Przy aktywnej zgodzie profil i wcześniej przygotowany, nieprzeterminowany raport mogą nadal być wysyłane lub ponawiane/);
+        assert.match(await sharingHelp.textContent(), /Wyłącz udostępnianie.*zatrzymuje nowe raporty i ich ponowienia lokalnie/);
+        assert.match(await sharingHelp.textContent(), /odwołanie zgody na serwerze może oczekiwać na połączenie/i);
+        assert.match(await sharingHelp.textContent(), /Żądania już odebranego przez serwer nie można cofnąć/);
+        assert.equal(await consent.isChecked(), false);
         const sharingStatus = panel.locator('#telemetrySharingStatus');
         await page.waitForFunction(() => window.telemetryVisible.includes(true));
         assert.deepEqual(await page.evaluate(() => window.telemetryChanges), []);
