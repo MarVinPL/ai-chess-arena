@@ -144,6 +144,24 @@
       "chapters": [
         "ci-cd.md"
       ]
+    },
+    {
+      "paths": [
+        "tournament_checkpoint.py"
+      ],
+      "chapters": [
+        "architektura.md"
+      ]
+    },
+    {
+      "paths": [
+        "remote_worker_gui/package.json",
+        "remote_worker_gui/src-tauri/Cargo.toml",
+        "remote_worker_gui/src-tauri/tauri.conf.json"
+      ],
+      "chapters": [
+        "workery.md"
+      ]
     }
   ]
 }
