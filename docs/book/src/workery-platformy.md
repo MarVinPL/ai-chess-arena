@@ -48,3 +48,7 @@ Android release zweryfikowano przez publiczne [metadane Latest](https://github.c
 ## Granica nadzorowanego dispatchu (#291)
 
 Oprócz generowanej powyżej bramki NATIVE_DISPATCH_ENABLED kod Android zawiera osobną stałą SUPERVISOR_HANDOFF_ENABLED, również ustawioną na false. Kontrolna kompilacja nadzorcy i kontraktu Binder nie jest dowodem aktywacji ani podpisanego wydania osobnego pakietu. Nie zmienia statusu Windows, Linux i macOS Apple Silicon ani wymagań fizycznego odbioru #473. Zobacz [walidację nadzorcy](ci-cd.md#walidacja-nadzorcy-stop).
+
+## Diagnostyka natywnego Androida (#394)
+
+Etap 1 dodaje pasywny odczyt fazy, build identity i efektywnego kontekstu istniejącego mostu. Nie zmienia macierzy platform, flag dispatchu, ręcznego benchmarku ani przekazania do nadzorcy. Kontrolna kompilacja nie jest testem fizycznym ani wydaniem APK.

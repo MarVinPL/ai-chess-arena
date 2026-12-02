@@ -21,3 +21,7 @@ finalize_arena_result zapisuje autorytatywny checkpoint i zwalnia dzierżawę w 
 ## Nadzorowany STOP i recovery (#291)
 
 Trwała oferta przypina dokładny przydział i dzierżawę, a niezależny obserwator podpisuje rejestrację, ukończenie albo zakończenie izolowanego executora. Dla przydziału powiązanego ze stanem Areny ACK wymaga zaufanego dowodu i zgodności kanonicznego checkpointu; sam STOP2 receipt nie jest ACK. Podpisane ukończenie dostarczone po STOP może zostać zapisane jako dowód wyłącznie dla STOP, bez zapisu wyniku inferencji; ponowienia po restarcie i utracie odpowiedzi są idempotentne. Brak dowodu lub niezgodność dzierżawy, podpisu albo checkpointu pozostawia blokadę. Fizyczny odbiór i aktywacja pozostają odrębnymi etapami.
+
+## Obserwacja lokalnego join (#394)
+
+Rejestr diagnostyczny wiąże pomiary z właścicielem sesji i zachowuje ostatni wynik po join. Wynik błędu/anulowania nie zawiera wymyślonych pomiarów. To nie jest nowy dowód STOP, quiescence ani potwierdzenie zastosowania ruchu: dotychczasowe bramki i trwały outbox STOP są niezależne i niezmienione.
