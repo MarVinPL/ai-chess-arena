@@ -759,7 +759,8 @@ def test_stop_observer_wire_matches_android_vectors(event, expected):
 
 
 @pytest.mark.parametrize("proof_first", [False, True])
-def test_authoritative_arena_history_is_bound_to_trusted_native_stop(sandbox, monkeypatch, proof_first):
+@pytest.mark.parametrize("finalizer", ["legacy", "b1"])
+def test_authoritative_arena_history_is_bound_to_trusted_native_stop(sandbox, monkeypatch, proof_first, finalizer):
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import ec
 
@@ -917,6 +918,11 @@ def test_authoritative_arena_history_is_bound_to_trusted_native_stop(sandbox, mo
                           checkpoint_verified=True, checkpoint_sha256=digest,
                           lease_token_sha256=started["lease_sha256"])
     assert pause.pending(WORKER)["phase"] == "requested"
+    b1 = dict(machine_token=token, origin="https://arena.example", lease_sha256=started["lease_sha256"],
+              checkpoint_sha256=digest, release_operation_id="d"*64, hold_token="c"*64)
+    with pytest.raises(ValueError, match="Exact supervised STOP ACK required"):
+        pause.finalize_supervised_update(WORKER, job_id, request_id, **b1)
+    assert pause.read_resume_checkpoint(WORKER) is None
 
     for changes in ({"lease_sha256": "0" * 64}, {"instance_id": replacement["instance_id"]},
                     {"job_id": "wrong_job_id"}, {"request_id": "2" * 32}):
@@ -988,17 +994,96 @@ def test_authoritative_arena_history_is_bound_to_trusted_native_stop(sandbox, mo
         "hold_token": "c" * 64, "checkpoint": expected_checkpoint,
         "worker_stopped_verified": True, "checkpoint_verifier": verify_chess_checkpoint,
     }
+    def finalize():
+        if finalizer == "b1":
+            return pause.finalize_supervised_update(WORKER, job_id, request_id, **b1)
+        return pause.finalize_verified_pause(WORKER, job_id, request_id, **finalize_args)
     tournament_checkpoint.save(path, SANDBOX_TOURNAMENT_ID, dict(predecessor, annotation="changed"))
     with pytest.raises(ValueError, match="predecessor changed"):
-        pause.finalize_verified_pause(WORKER, job_id, request_id, **finalize_args)
+        finalize()
     assert pause.read_resume_checkpoint(WORKER) is None
     assert not pause.jobs.validate_update_hold(WORKER, "c" * 64)
     tournament_checkpoint.save(path, SANDBOX_TOURNAMENT_ID, predecessor)
-    final = pause.finalize_verified_pause(WORKER, job_id, request_id, **finalize_args)
-    assert pause.read_resume_checkpoint(WORKER)["sha256"] == final["sha256"]
-    assert pause.jobs.validate_update_hold(WORKER, "c" * 64)
+    if finalizer == "b1":
+        # The durable ACK alone cannot replace independently signed evidence.
+        with sqlite3.connect(path) as db:
+            db.execute("UPDATE worker_native_stop_executions SET terminated_signature=?", (b"invalid!",))
+        with pytest.raises(ValueError):
+            finalize()
+        with sqlite3.connect(path) as db:
+            db.execute("UPDATE worker_native_stop_executions SET terminated_signature=?", (stop_signature,))
+        for key, invalid in (("lease_sha256", "9"*64), ("checkpoint_sha256", "8"*64)):
+            with pytest.raises(ValueError):
+                pause.finalize_supervised_update(WORKER, job_id, request_id, **(b1 | {key: invalid}))
+        with pytest.raises(PermissionError):
+            pause.finalize_supervised_update(WORKER, job_id, request_id, **(b1 | {"machine_token": "bad"}))
+        # Abort after all shared finalization writes but before receipt COMMIT.
+        with sqlite3.connect(path) as db:
+            db.execute("""CREATE TRIGGER abort_b1_receipt BEFORE INSERT ON worker_interrupted_update_receipts
+                          BEGIN SELECT RAISE(ABORT, 'synthetic receipt failure'); END""")
+        with pytest.raises(sqlite3.IntegrityError, match="synthetic receipt failure"):
+            finalize()
+        assert pause.read_resume_checkpoint(WORKER) is None
+        assert not pause.jobs.validate_update_hold(WORKER, "c"*64)
+        with sqlite3.connect(path) as db:
+            assert db.execute("SELECT state FROM worker_job_safety WHERE worker_id=?", (WORKER,)).fetchone() == ("running",)
+            assert db.execute("SELECT COUNT(*) FROM worker_interrupted_update_receipts").fetchone() == (0,)
+            db.execute("DROP TRIGGER abort_b1_receipt")
+    if finalizer == "b1":
+        from concurrent.futures import ThreadPoolExecutor
+        rendezvous = threading.Barrier(2)
+        def racing_finalize():
+            contender = WorkerUpdatePause(path)
+            rendezvous.wait(timeout=5)
+            return contender.finalize_supervised_update(WORKER, job_id, request_id, **b1)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first, second = [pool.submit(racing_finalize) for _ in range(2)]
+            final = first.result(timeout=15)
+            assert second.result(timeout=15) == final
+    else:
+        final = finalize()
+    if finalizer == "b1":
+        assert final["state"] == "reserved" and final["install_allowed"] is False
+        assert final["resume_available"] is False
+        assert final["checkpoint_sha256"] == digest
+        assert final["expires_at"] - final["created_at"] == 300
+        assert token not in repr(final) and b1["hold_token"] not in repr(final)
+        assert WorkerUpdatePause(path).finalize_supervised_update(WORKER, job_id, request_id, **b1) == final
+        for key, invalid in (("origin", "https://other.example"), ("release_operation_id", "e"*64),
+                             ("hold_token", "f"*64), ("checkpoint_sha256", "8"*64)):
+            with pytest.raises(ValueError, match="identity differs"):
+                pause.finalize_supervised_update(WORKER, job_id, request_id, **(b1 | {key: invalid}))
+        with sqlite3.connect(path) as db:
+            db.execute("UPDATE worker_update_resume SET checkpoint_sha256=?", ("0"*64,))
+        with pytest.raises(ValueError, match="Corrupted durable resume checkpoint"):
+            finalize()
+        with sqlite3.connect(path) as db:
+            db.execute("UPDATE worker_update_resume SET checkpoint_sha256=?", (digest,))
+        tournament_checkpoint.save(path, SANDBOX_TOURNAMENT_ID, dict(predecessor, annotation="changed after finalization"))
+        with pytest.raises(ValueError, match="predecessor changed"):
+            finalize()
+        tournament_checkpoint.save(path, SANDBOX_TOURNAMENT_ID, predecessor)
+        expired = WorkerUpdatePause(path, clock=lambda: final["expires_at"])
+        assert expired.finalize_supervised_update(WORKER, job_id, request_id, **b1) == (final | {"state": "expired"})
+        with sqlite3.connect(path) as db:
+            assert db.execute("SELECT COUNT(*) FROM worker_update_holds").fetchone() == (1,)
+            assert db.execute("SELECT COUNT(*) FROM worker_interrupted_update_receipts").fetchone() == (1,)
+        # Historical receipt is not a new reservation and does not restore idle.
+        pause.jobs.release_update_hold(WORKER, b1["hold_token"], machine_token=token)
+        assert WorkerUpdatePause(path).finalize_supervised_update(WORKER, job_id, request_id, **b1) == (final | {"state": "released"})
+        assert not pause.jobs.validate_update_hold(WORKER, b1["hold_token"])
+        with sqlite3.connect(path) as db:
+            assert db.execute("SELECT COUNT(*) FROM worker_idle_update_recovery").fetchone() == (0,)
+        new_token = WorkerTokenStore(path).issue(WORKER)
+        with pytest.raises(PermissionError):
+            pause.finalize_supervised_update(WORKER, job_id, request_id, **b1)
+        assert pause.finalize_supervised_update(WORKER, job_id, request_id, **(b1 | {"machine_token": new_token})) == (final | {"state": "released"})
+    else:
+        assert pause.jobs.validate_update_hold(WORKER, "c" * 64)
+    assert pause.read_resume_checkpoint(WORKER)["sha256"] == digest
     assert tournament_checkpoint.load(path, SANDBOX_TOURNAMENT_ID) == predecessor
-    assert post("native-stop-handoff-status", handoff_status) == termination_status
+    if finalizer == "legacy":
+        assert post("native-stop-handoff-status", handoff_status) == termination_status
     assert post(ROUTE, stop_envelope) == expected_ack
     wrong_request = dict(terminated, request_id="2" * 32)
     with pytest.raises(ValueError, match="request differs"):
@@ -1167,8 +1252,12 @@ def test_supervised_result_requires_exact_observer_and_preserves_stop_fence(sand
             pause.finalize_verified_pause(WORKER, job["job_id"], request_id, **args)
         assert pause.read_resume_checkpoint(WORKER) is None
         tournament_checkpoint.save(path, SANDBOX_TOURNAMENT_ID, previous)
-        final = pause.finalize_verified_pause(WORKER, job["job_id"], request_id, **args)
-        assert final["sha256"] == reply["checkpoint_sha256"]
+        b1 = dict(machine_token=token, origin="https://arena.example", lease_sha256=identity["lease_sha256"],
+                  checkpoint_sha256=reply["checkpoint_sha256"], release_operation_id="d"*64, hold_token="c"*64)
+        final = pause.finalize_supervised_update(WORKER, job["job_id"], request_id, **b1)
+        assert final["checkpoint_sha256"] == reply["checkpoint_sha256"]
+        assert final["state"] == "reserved" and final["install_allowed"] is False
+        assert WorkerUpdatePause(path).finalize_supervised_update(WORKER, job["job_id"], request_id, **b1) == final
         assert post(ROUTE, json.loads(journal.read_text())) == (200, reply)
         assert post("native-stop-handoff-status", status) == (200, terminal_status)
         assert tournament_checkpoint.load(path, SANDBOX_TOURNAMENT_ID) == previous
@@ -1242,6 +1331,13 @@ def test_supervised_result_requires_exact_observer_and_preserves_stop_fence(sand
                 assert db.execute("SELECT COUNT(*) FROM worker_native_stop_pending_proofs").fetchone() == (0,)
             assert pause.read_resume_checkpoint(WORKER) is None
             assert tournament_checkpoint.load(path, SANDBOX_TOURNAMENT_ID) == previous
+            with sqlite3.connect(path) as db:
+                checkpoint_sha = db.execute("SELECT checkpoint_sha256 FROM worker_native_stop_executions").fetchone()[0]
+            b1 = dict(machine_token=token, origin="https://arena.example", lease_sha256=identity["lease_sha256"],
+                      checkpoint_sha256=checkpoint_sha, release_operation_id="d"*64, hold_token="c"*64)
+            final = pause.finalize_supervised_update(WORKER, job["job_id"], request_id, **b1)
+            assert final["state"] == "reserved" and final["resume_available"] is False
+            assert WorkerUpdatePause(path).finalize_supervised_update(WORKER, job["job_id"], request_id, **b1) == final
             return
     # No valid evidence means no ACK, even after an ordinary Worker receipt.
     assert pause.pending(WORKER)["phase"] == "requested"
