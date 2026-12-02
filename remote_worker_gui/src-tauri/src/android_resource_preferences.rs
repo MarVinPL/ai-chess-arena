@@ -341,12 +341,13 @@ impl Store {
         }
     }
     fn invalidate_execution(&self) -> Result<(), String> {
+        // Called only while the writer holds uncertain. Use checked CAS
+        // rather than the deprecated fetch_update, including overflow refusal.
+        use std::sync::atomic::Ordering;
+        let current = self.generation.load(Ordering::SeqCst);
+        let next = current.checked_add(1).ok_or(UNAVAILABLE)?;
         self.generation
-            .fetch_update(
-                std::sync::atomic::Ordering::SeqCst,
-                std::sync::atomic::Ordering::SeqCst,
-                |n| n.checked_add(1),
-            )
+            .compare_exchange(current, next, Ordering::SeqCst, Ordering::SeqCst)
             .map(|_| ())
             .map_err(unavailable)
             .map_err(str::to_owned)
