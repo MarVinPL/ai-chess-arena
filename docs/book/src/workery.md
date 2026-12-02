@@ -1,6 +1,6 @@
 # Workery
 
-Status: dokumentacja robocza, zweryfikowana względem analizowanego kodu i testów; końcowy odbiór pozostaje w #498. Nie potwierdza wdrożenia ani fizycznego E2E. Nie deklaruje wsparcia żadnej platformy.
+Dokumentacja robocza, kod main z 02.12.2026 (`bf8bed2`). Nie jest dowodem instalacji, aktywacji ani fizycznego E2E. Odbiór końcowy: [#498](https://github.com/MarVinPL/ai-chess-arena/issues/498).
 
 Zakres: macierz platform, instalacja, konfiguracja, inferencja, zasoby, telemetria, aktualizacje i diagnostyka.
 
@@ -18,12 +18,23 @@ Repozytorium zawiera aplikację Worker opartą na Tauri i Rust oraz moduły GUI.
 
 <!-- END generated: worker-manifest-versions -->
 
-Zadanie zawiera tożsamość modelu, pozycję i limity inferencji; wynik jest sprawdzany przez koordynatora zgodnie z [kontraktem API](api.md). Źródła Android obejmują moduły natywnej inferencji, cyklu życia modelu, preflight, cache, pobierania, obsługi STOP oraz aktualizacji i przechowywania poświadczeń. Są to obszary kodu, nie lista funkcji odebranych fizycznie.
+Zadanie zawiera tożsamość modelu, pozycję i limity inferencji; wynik jest sprawdzany przez koordynatora zgodnie z [kontraktem API](api.md). Szczegóły: [architektura i komunikacja](workery-wspolne.md), [backend inferencji](workery-inferencja.md).
 
 ## Telemetria i platformy
 
-`TelemetryReport.canonical` sprawdza wersję schematu, identyfikatory, numer sekwencyjny, czas próbki oraz rodzaj strumienia. Profil i dane zasobów są walidowane odrębnie, po czym powstaje kanoniczna reprezentacja i digest. Testy magazynu obejmują izolację Workerów, zgodę, idempotencję, retencję i wycofanie zmian przy błędzie.
+Walidacja telemetrii i zasobów jest wspólna dla mechanizmów koordynatora; zobacz [telemetrię](workery-telemetria.md). Workflow multiplatform zawiera selektywną kompilację źródeł Workera, a oddzielny workflow testuje Rust. Status każdej platformy wymaga niezależnych dowodów: [macierz platform](workery-platformy.md).
 
-Workflow multiplatform zawiera selektywną kompilację źródeł Workera, a oddzielny workflow testuje Rust. Android, Windows, Linux i macOS należy rozliczać osobno według aktualnej konfiguracji CI i wyniku E2E; nie wyprowadzamy statusu wsparcia z samej obecności manifestu lub nazwy workflow.
+## Podrozdziały
 
-Źródła i testy: [remote_worker_gui/package.json](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/remote_worker_gui/package.json), [remote_worker_gui/src-tauri/Cargo.toml](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/remote_worker_gui/src-tauri/Cargo.toml), [remote_worker_gui/src-tauri/tauri.conf.json](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/remote_worker_gui/src-tauri/tauri.conf.json), [worker_telemetry.py](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/worker_telemetry.py), [tests/test_worker_telemetry.py](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/tests/test_worker_telemetry.py), [.github/workflows/worker-multiplatform.yml](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/.github/workflows/worker-multiplatform.yml), [remote_worker_gui/src-tauri/src/android_native_executor.rs](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/remote_worker_gui/src-tauri/src/android_native_executor.rs), [remote_worker_gui/src-tauri/src/android_update_coordinator.rs](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/remote_worker_gui/src-tauri/src/android_update_coordinator.rs).
+- [Architektura i komunikacja](workery-wspolne.md)
+- [Android Worker](workery-android.md)
+- [Windows Worker](workery-windows.md)
+- [Linux Worker](workery-linux.md)
+- [macOS Worker — Apple Silicon ARM64](workery-macos.md)
+- [Backend inferencji i modele](workery-inferencja.md)
+- [Telemetria i zasoby](workery-telemetria.md)
+- [STOP, checkpoint i recovery](workery-recovery.md)
+- [Macierz platform i dowodów](workery-platformy.md)
+
+
+Źródła kodu i testów (main): [remote_worker_gui/package.json](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_gui/package.json), [remote_worker_gui/src-tauri/Cargo.toml](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_gui/src-tauri/Cargo.toml), [remote_worker_gui/src-tauri/tauri.conf.json](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_gui/src-tauri/tauri.conf.json), [.github/workflows/worker-multiplatform.yml](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/.github/workflows/worker-multiplatform.yml).

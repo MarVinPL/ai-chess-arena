@@ -1,0 +1,19 @@
+# STOP, checkpoint i recovery
+
+Dokumentacja robocza, kod main z 02.12.2026 (`bf8bed2`). Nie jest dowodem instalacji, aktywacji ani fizycznego E2E. Odbiór końcowy: [#498](https://github.com/MarVinPL/ai-chess-arena/issues/498).
+
+[Workery — przegląd](workery.md).
+
+## Wstrzymanie wykonania
+
+WorkerUpdatePause.request trwale zapisuje żądanie pauzy, nie zmienia zadania na zatrzymane i nie fabrykuje ACK. Odczyt instrukcji jest tylko do odczytu; może wielokrotnie zwracać ten sam identyfikator żądania. Dla v4 koordynator musi dopasować dzierżawę wykonania. ACK jest dowodem rozliczanym przez zaufany kod, nie automatycznym przejściem do idle.
+
+## Checkpoint i wznowienie
+
+choose_interrupted_game_checkpoint wybiera ostatni zweryfikowany snapshot ukończonego ruchu lub restart; wymaga wcześniej odgrodzonej/odwołanej starej dzierżawy i wykluczenia równoległego wykonania. Funkcja wybiera dane, nie wydaje polecenia STOP ani zgody instalacji. finalize_verified_pause łączy zapis stanu z blokadą przydziału; sam hash checkpointu nie potwierdza legalności ruchów. resume_status jest odczytem statusu, a reconcile_resume wymaga zaufanego dowodu przyjęcia dokładnego checkpointu. Mechanizm CAS ma zapobiegać podwójnemu przydzieleniu.
+
+## Granice gwarancji
+
+finalize_arena_result zapisuje autorytatywny checkpoint i zwalnia dzierżawę w jednej transakcji; awaria przed commit pozostawia poprzedni stan. recover_after_restart unieważnia utrwalone deklaracje idle/running do czasu jawnej rekonsyliacji. Wygaśnięcie blokady aktualizacji nie zwalnia jej automatycznie. Testy obejmują restart, nieaktualny checkpoint, odrzucenie fałszywego ACK, rollback i wyścig przydziału. Obecność kontraktów i testów nie oznacza, że STOP, join i wznowienie działają na każdym fizycznym urządzeniu; finalna regresja pozostaje w [#473](https://github.com/MarVinPL/ai-chess-arena/issues/473) i odpowiednich odbiorach platform.
+
+Źródła kodu i testów (main): [remote_worker_update_pause.py](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_update_pause.py), [remote_worker_checkpoint_verifier.py](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_checkpoint_verifier.py), [remote_worker_inference_delivery.py](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_inference_delivery.py), [remote_worker_jobs.py](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_jobs.py), [tournament_checkpoint.py](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/tournament_checkpoint.py), [remote_worker_gui/src-tauri/src/android_native_stop_outbox.rs](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_gui/src-tauri/src/android_native_stop_outbox.rs), [tests/test_remote_worker_update_pause.py](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/tests/test_remote_worker_update_pause.py), [tests/test_remote_worker_phone_atomic_checkpoint_http.py](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/tests/test_remote_worker_phone_atomic_checkpoint_http.py), [tests/test_remote_worker_recovery_checkpoint_conflict.py](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/tests/test_remote_worker_recovery_checkpoint_conflict.py), [tests/test_tournament_checkpoint.py](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/tests/test_tournament_checkpoint.py).
