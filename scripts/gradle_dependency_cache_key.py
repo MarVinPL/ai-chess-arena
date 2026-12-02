@@ -14,9 +14,30 @@ NPM_VERSION = "12.2.3"
 RUST_VERSION = "1.100.1"
 
 
+def sdk_revisions(sdk, android_platform):
+    """Fingerprint installed package metadata; reject a mislabeled SDK."""
+    def props(relative):
+        result = {}
+        for line in (sdk / relative / "source.properties").read_text(encoding="utf-8").splitlines():
+            if "=" in line and not line.lstrip().startswith("#"):
+                key, value = line.split("=", 1)
+                result[key.strip()] = value.strip()
+        return result
+    platform = props(f"platforms/android-{android_platform}")
+    build_tools = props("build-tools/36.0.0")
+    ndk = props("ndk/27.2.12479018")
+    if (platform.get("AndroidVersion.ApiLevel") != android_platform or
+        not re.fullmatch(r"[0-9]+(?:[.][0-9]+)*", platform.get("Pkg.Revision", "")) or
+        build_tools.get("Pkg.Revision") != "36.0.0" or
+        ndk.get("Pkg.Revision") != "27.2.12479018"):
+        raise SystemExit("Installed Android SDK metadata differs from cache contract")
+    return dict(android_platform=android_platform, platform_revision=platform["Pkg.Revision"],
+                build_tools=build_tools["Pkg.Revision"], ndk=ndk["Pkg.Revision"])
+
+
 def observe_toolchain(android_platform):
     """Observe the tools actually selected on PATH; refuse drift before restore."""
-    if android_platform not in ("36", "37.0"):
+    if android_platform != "37.0":
         raise ValueError("Unsupported Android platform")
     versions = {}
     for tool, arg in (("node", "--version"), ("npm", "--version"),
@@ -31,8 +52,7 @@ def observe_toolchain(android_platform):
             raise SystemExit("Rust/Cargo toolchain differs from the cache contract")
     if not re.search(r'version "21(?:[.+"]|$)', versions["java"].splitlines()[0]):
         raise SystemExit("JDK differs from the cache contract")
-    return dict(versions, android_platform=android_platform,
-                build_tools="36.0.0", ndk="27.2.12479018")
+    return dict(versions, **sdk_revisions(Path(os.environ["ANDROID_HOME"]), android_platform))
 
 
 def cache_key(workspace, runner_os, runner_arch, toolchain):
@@ -79,7 +99,7 @@ def cache_key(workspace, runner_os, runner_arch, toolchain):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--android-platform", required=True, choices=["36", "37.0"])
+    parser.add_argument("--android-platform", required=True, choices=["37.0"])
     args = parser.parse_args()
     toolchain = observe_toolchain(args.android_platform)
     key = cache_key(Path("."), os.environ["RUNNER_OS"], os.environ["RUNNER_ARCH"], toolchain)

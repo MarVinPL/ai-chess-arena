@@ -8,6 +8,7 @@ on:
       - 'scripts/verify_cached_setup_node.py'
       - '.github/workflows/setup-node-source-cache.yml'
       - 'scripts/ci_npm_toolchain.cjs'
+      - 'scripts/ci_npm_cache_key.cjs'
   pull_request:
     branches: [main]
     paths:
@@ -16,7 +17,17 @@ on:
       - 'scripts/verify_cached_setup_node.py'
       - '.github/workflows/setup-node-source-cache.yml'
       - 'scripts/ci_npm_toolchain.cjs'
+      - 'scripts/ci_npm_cache_key.cjs'
   workflow_dispatch:
+    inputs:
+      toolchain_only:
+        description: Validate tools only; no GitHub cache, artifact or Worker build
+        type: boolean
+        default: false
+      expected_sha:
+        description: Exact branch SHA required for toolchain-only mode
+        type: string
+        default: ''
 permissions:
   contents: read
 concurrency:
@@ -24,6 +35,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   prepare:
+    if: github.event_name != 'workflow_dispatch' || !inputs.toolchain_only
     strategy:
       fail-fast: false
       matrix:
@@ -93,8 +105,7 @@ jobs:
         id: node
         with:
           node-version: '24.23.0'
-          cache: npm
-          cache-dependency-path: .github/setup-node-proof/package-lock.json
+          package-manager-cache: false
       - name: Install verified npm 12.2.3 in runner-local prefix
         working-directory: .
         run: node scripts/ci_npm_toolchain.cjs
@@ -105,6 +116,15 @@ jobs:
           test "$(node --version)" = v24.23.0
           test "$(npm --version)" = 12.2.3
           test "$(npx --version)" = 12.2.3
+      - name: Select versioned npm dependency cache
+        id: npm-cache-key
+        working-directory: .
+        run: node scripts/ci_npm_cache_key.cjs .github/setup-node-proof/package-lock.json
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        id: npm-cache
+        with:
+          path: ${{ steps.npm-cache-key.outputs.path }}
+          key: ${{ steps.npm-cache-key.outputs.key }}
       - shell: bash
         run: node -e "if (process.versions.node !== '24.23.0') process.exit(1)" && npm --version
       - name: Populate npm cache with local fixture (no registry download)
@@ -113,7 +133,14 @@ jobs:
           npm pack ./.github/setup-node-proof --ignore-scripts --offline
           npm cache add ./arena-cache-proof-1.0.0.tgz --offline
           npm cache verify
+      - name: Save versioned npm dependency cache
+        if: steps.npm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: ${{ steps.npm-cache-key.outputs.path }}
+          key: ${{ steps.npm-cache-key.outputs.key }}
   restore:
+    if: github.event_name != 'workflow_dispatch' || !inputs.toolchain_only
     needs: prepare
     strategy:
       fail-fast: false
@@ -160,8 +187,7 @@ jobs:
         id: node
         with:
           node-version: '24.23.0'
-          cache: npm
-          cache-dependency-path: .github/setup-node-proof/package-lock.json
+          package-manager-cache: false
       - name: Install verified npm 12.2.3 in runner-local prefix
         working-directory: .
         run: node scripts/ci_npm_toolchain.cjs
@@ -172,13 +198,98 @@ jobs:
           test "$(node --version)" = v24.23.0
           test "$(npm --version)" = 12.2.3
           test "$(npx --version)" = 12.2.3
+      - name: Select versioned npm dependency cache
+        id: npm-cache-key
+        working-directory: .
+        run: node scripts/ci_npm_cache_key.cjs .github/setup-node-proof/package-lock.json
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        id: npm-cache
+        with:
+          path: ${{ steps.npm-cache-key.outputs.path }}
+          key: ${{ steps.npm-cache-key.outputs.key }}
       - shell: bash
         run: node -e "if (process.versions.node !== '24.23.0') process.exit(1)" && npm --version
-      - name: Confirm npm post-action cache restored
+      - name: Confirm exact npm dependency cache restored
         shell: bash
         env:
-          NPM_CACHE_HIT: ${{ steps.node.outputs.cache-hit }}
+          NPM_CACHE_HIT: ${{ steps.npm-cache.outputs.cache-hit }}
         run: |
           test "$NPM_CACHE_HIT" = true
           npm cache ls | grep -F 'arena-cache-proof-1.0.0.tgz'
           echo NPM_CACHE_PROOF_OK
+
+
+  toolchain-only:
+    if: github.event_name == 'workflow_dispatch' && inputs.toolchain_only
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Require exact approved source
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$EXPECTED_SHA" = "$GITHUB_SHA"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          submodules: false
+      - name: Verify checked-out SHA
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24.23.0'
+          package-manager-cache: false
+      - name: Install verified npm 12.2.3 in runner-local prefix
+        working-directory: .
+        run: node scripts/ci_npm_toolchain.cjs
+      - name: Verify active Node.js and npm
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node --version)" = v24.23.0
+          test "$(npm --version)" = 12.2.3
+          test "$(npx --version)" = 12.2.3
+      - name: Install pinned Rust toolchain using rustup
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v rustup
+          rustup toolchain install 1.100.1 --profile minimal --no-self-update --target aarch64-linux-android
+          printf 'RUSTUP_TOOLCHAIN=1.100.1\n' >> "$GITHUB_ENV"
+          rustup target list --installed --toolchain 1.100.1 | grep -Fx aarch64-linux-android
+      - name: Verify active Rust and Cargo
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustc --version
+          cargo --version
+          test "$(rustc --version | cut -d ' ' -f 2)" = 1.100.1
+          test "$(cargo --version | cut -d ' ' -f 2)" = 1.100.1
+      - name: Validate actual local cache key without remote cache access
+        id: local-key
+        run: node scripts/ci_npm_cache_key.cjs remote_worker_gui/package-lock.json
+      - name: Verify local cache key output
+        shell: bash
+        env:
+          NPM_KEY: ${{ steps.local-key.outputs.key }}
+        run: |
+          set -euo pipefail
+          [[ "$NPM_KEY" =~ ^arena-npm-v2-${RUNNER_OS}-${RUNNER_ARCH}-24[.]23[.]0-12[.]2[.]3-[a-f0-9]{64}$ ]]
+      - name: Test npm archive refusal and cache fingerprint (no remote cache)
+        shell: bash
+        run: |
+          set -euo pipefail
+          node tests/test_ci_npm_cache_key.cjs
+          node -e 'require("node:assert/strict").throws(() => require("./scripts/ci_npm_toolchain.cjs").verifyArchive(Buffer.from("invalid")), /integrity/)'
+          echo TOOLCHAIN_ONLY_OK

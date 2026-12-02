@@ -70,6 +70,15 @@ jobs:
           test "$(node --version)" = v24.23.0
           test "$(npm --version)" = 12.2.3
           test "$(npx --version)" = 12.2.3
+      - name: Select versioned npm dependency cache
+        id: npm-cache-key
+        working-directory: .
+        run: node scripts/ci_npm_cache_key.cjs remote_worker_gui/package-lock.json
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        id: npm-cache
+        with:
+          path: ${{ steps.npm-cache-key.outputs.path }}
+          key: ${{ steps.npm-cache-key.outputs.key }}
       - name: Read and validate setup-java gitlink
         id: java-pin
         working-directory: .
@@ -167,10 +176,14 @@ jobs:
         run: |
           ANDROID_PLATFORM_JAR="$ANDROID_HOME/platforms/android-37.0/android.jar" \
             bash tests/android/stop-supervisor-prototype/build.sh --check-supervisor
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
-        with:
-          toolchain: '1.100.1'
-          targets: aarch64-linux-android
+      - name: Install pinned Rust toolchain using rustup
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v rustup
+          rustup toolchain install 1.100.1 --profile minimal --no-self-update --target aarch64-linux-android
+          printf 'RUSTUP_TOOLCHAIN=1.100.1\n' >> "$GITHUB_ENV"
+          rustup target list --installed --toolchain 1.100.1 | grep -Fx aarch64-linux-android
       - name: Verify active Rust and Cargo
         shell: bash
         run: |
@@ -188,7 +201,7 @@ jobs:
       - name: Initialize Android Worker
         run: |
           npm ci
-          # ARM64 is installed above by rust-toolchain; avoid fetching 3 unused Android targets.
+          # ARM64 is installed above by rustup; avoid fetching 3 unused Android targets.
           npx tauri android init --ci --skip-targets-install
           # Generated Android sources are recreated on CI; install the
           # version-controlled PackageInstaller receiver before compiling.

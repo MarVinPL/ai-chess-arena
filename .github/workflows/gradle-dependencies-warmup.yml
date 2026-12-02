@@ -6,6 +6,7 @@ on:
       - '.github/workflows/gradle-dependencies-warmup.yml'
       - 'scripts/gradle_dependency_cache_key.py'
       - 'scripts/ci_npm_toolchain.cjs'
+      - 'scripts/ci_npm_cache_key.cjs'
       - 'scripts/retry_http_429.py'
       - 'tests/test_retry_http_429.py'
       - 'tests/test_gradle_dependency_cache_key.py'
@@ -15,6 +16,7 @@ on:
       - '.github/workflows/gradle-dependencies-warmup.yml'
       - 'scripts/gradle_dependency_cache_key.py'
       - 'scripts/ci_npm_toolchain.cjs'
+      - 'scripts/ci_npm_cache_key.cjs'
       - 'scripts/retry_http_429.py'
       - 'tests/test_retry_http_429.py'
       - 'tests/test_gradle_dependency_cache_key.py'
@@ -41,16 +43,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Fetch pinned Worker fixture
+      - name: Verify exact Worker checkout
         working-directory: .
         shell: bash
         run: |
           set -euo pipefail
-          fixture="$(mktemp -d "$RUNNER_TEMP/worker-fixture.XXXXXX")"
-          git -C "$fixture" init -q
-          git -C "$fixture" fetch --depth 1 https://github.com/MarVinPL/ai-chess-arena.git 7ccfedcf5eaa5887e7411b07647299ea4efc3b7c
-          test "$(git -C "$fixture" rev-parse FETCH_HEAD)" = 7ccfedcf5eaa5887e7411b07647299ea4efc3b7c
-          git -C "$fixture" archive FETCH_HEAD remote_worker_gui | tar -x -C "$GITHUB_WORKSPACE"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -s remote_worker_gui/package-lock.json
+          test -s remote_worker_gui/src-tauri/Cargo.lock
       - name: Read and validate setup-node gitlink
         id: node-pin
         working-directory: .
@@ -89,8 +89,7 @@ jobs:
       - uses: ./.github/actions/setup-node
         with:
           node-version: '24.23.0'
-          cache: npm
-          cache-dependency-path: remote_worker_gui/package-lock.json
+          package-manager-cache: false
       - name: Install verified npm 12.2.3 in runner-local prefix
         working-directory: .
         run: node scripts/ci_npm_toolchain.cjs
@@ -101,6 +100,15 @@ jobs:
           test "$(node --version)" = v24.23.0
           test "$(npm --version)" = 12.2.3
           test "$(npx --version)" = 12.2.3
+      - name: Select versioned npm dependency cache
+        id: npm-cache-key
+        working-directory: .
+        run: node scripts/ci_npm_cache_key.cjs remote_worker_gui/package-lock.json
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        id: npm-cache
+        with:
+          path: ${{ steps.npm-cache-key.outputs.path }}
+          key: ${{ steps.npm-cache-key.outputs.key }}
       - name: Read and validate setup-java gitlink
         id: java-pin
         working-directory: .
@@ -180,22 +188,26 @@ jobs:
         run: |
           set -euo pipefail
           # Install SDK packages directly using the official Android CLI.
-          # Only Android 16 API 36 and the pinned NDK are needed for ARM64.
+          # Only Android 17 API 37.0 and the pinned NDK are needed for ARM64.
           android="$ANDROID_HOME/cmdline-tools/22.0/bin/android"
           # Android CLI prompts when a new Android SDK license must be accepted.
           # Exit status must come from the installer, not the yes process.
           set +o pipefail
           yes | "$android" --sdk="$ANDROID_HOME" sdk install \
-            platform-tools platforms/android-36 build-tools/36.0.0 ndk/27.2.12479018
+            platform-tools platforms/android-37.0 build-tools/36.0.0 ndk/27.2.12479018
           set -o pipefail
-          test -s "$ANDROID_HOME/platforms/android-36/android.jar"
+          test -s "$ANDROID_HOME/platforms/android-37.0/android.jar"
           test -d "$ANDROID_HOME/ndk/27.2.12479018"
           test -x "$ANDROID_HOME/build-tools/36.0.0/apksigner"
           echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
-        with:
-          toolchain: '1.100.1'
-          targets: aarch64-linux-android
+      - name: Install pinned Rust toolchain using rustup
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v rustup
+          rustup toolchain install 1.100.1 --profile minimal --no-self-update --target aarch64-linux-android
+          printf 'RUSTUP_TOOLCHAIN=1.100.1\n' >> "$GITHUB_ENV"
+          rustup target list --installed --toolchain 1.100.1 | grep -Fx aarch64-linux-android
       - name: Verify active Rust and Cargo
         shell: bash
         run: |
@@ -207,17 +219,24 @@ jobs:
       - name: Initialize Android Worker
         run: |
           npm ci
-          # ARM64 is installed above by rust-toolchain; avoid fetching 3 unused Android targets.
+          # ARM64 is installed above by rustup; avoid fetching 3 unused Android targets.
           npx tauri android init --ci --skip-targets-install
+          python3 android/inject_package_installer.py
+          python3 android/force_extracted_native_libs.py
+      - name: Build and bundle pinned embedded llama.cpp for ARM64
+        shell: bash
+        run: bash android/build_embedded_llama.sh
       - name: Fingerprint generated Gradle dependency inputs
         id: modules
         working-directory: .
-        run: python3 scripts/gradle_dependency_cache_key.py --android-platform 36
+        run: python3 scripts/gradle_dependency_cache_key.py --android-platform 37.0
       - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
         id: modules-cache
         with:
           path: ~/.gradle/caches/modules-2
           key: ${{ steps.modules.outputs.key }}
+      - name: Install branded Android pawn launcher resources
+        run: bash android/install_pawn_icons.sh
       - name: Populate dependencies with representative Android build
         if: steps.modules-cache.outputs.cache-hit != 'true'
         run: python3 ../scripts/retry_http_429.py npx --no-install tauri android build --apk --target aarch64 --ci --debug
@@ -247,6 +266,12 @@ jobs:
         run: |
           du -sh "$HOME/.gradle/caches/modules-2"
           find "$HOME/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin" -maxdepth 2 -type d -name 2.3.21 | grep -q .
+      - name: Save versioned npm dependency cache
+        if: steps.npm-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: ${{ steps.npm-cache-key.outputs.path }}
+          key: ${{ steps.npm-cache-key.outputs.key }}
       - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
         if: steps.modules-cache.outputs.cache-hit != 'true'
         with:
@@ -274,16 +299,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Fetch pinned Worker fixture
+      - name: Verify exact Worker checkout
         working-directory: .
         shell: bash
         run: |
           set -euo pipefail
-          fixture="$(mktemp -d "$RUNNER_TEMP/worker-fixture.XXXXXX")"
-          git -C "$fixture" init -q
-          git -C "$fixture" fetch --depth 1 https://github.com/MarVinPL/ai-chess-arena.git 7ccfedcf5eaa5887e7411b07647299ea4efc3b7c
-          test "$(git -C "$fixture" rev-parse FETCH_HEAD)" = 7ccfedcf5eaa5887e7411b07647299ea4efc3b7c
-          git -C "$fixture" archive FETCH_HEAD remote_worker_gui | tar -x -C "$GITHUB_WORKSPACE"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -s remote_worker_gui/package-lock.json
+          test -s remote_worker_gui/src-tauri/Cargo.lock
       - name: Read and validate setup-node gitlink
         id: node-pin
         working-directory: .
@@ -322,8 +345,7 @@ jobs:
       - uses: ./.github/actions/setup-node
         with:
           node-version: '24.23.0'
-          cache: npm
-          cache-dependency-path: remote_worker_gui/package-lock.json
+          package-manager-cache: false
       - name: Install verified npm 12.2.3 in runner-local prefix
         working-directory: .
         run: node scripts/ci_npm_toolchain.cjs
@@ -334,6 +356,15 @@ jobs:
           test "$(node --version)" = v24.23.0
           test "$(npm --version)" = 12.2.3
           test "$(npx --version)" = 12.2.3
+      - name: Select versioned npm dependency cache
+        id: npm-cache-key
+        working-directory: .
+        run: node scripts/ci_npm_cache_key.cjs remote_worker_gui/package-lock.json
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        id: npm-cache
+        with:
+          path: ${{ steps.npm-cache-key.outputs.path }}
+          key: ${{ steps.npm-cache-key.outputs.key }}
       - name: Read and validate setup-java gitlink
         id: java-pin
         working-directory: .
@@ -413,22 +444,26 @@ jobs:
         run: |
           set -euo pipefail
           # Install SDK packages directly using the official Android CLI.
-          # Only Android 16 API 36 and the pinned NDK are needed for ARM64.
+          # Only Android 17 API 37.0 and the pinned NDK are needed for ARM64.
           android="$ANDROID_HOME/cmdline-tools/22.0/bin/android"
           # Android CLI prompts when a new Android SDK license must be accepted.
           # Exit status must come from the installer, not the yes process.
           set +o pipefail
           yes | "$android" --sdk="$ANDROID_HOME" sdk install \
-            platform-tools platforms/android-36 build-tools/36.0.0 ndk/27.2.12479018
+            platform-tools platforms/android-37.0 build-tools/36.0.0 ndk/27.2.12479018
           set -o pipefail
-          test -s "$ANDROID_HOME/platforms/android-36/android.jar"
+          test -s "$ANDROID_HOME/platforms/android-37.0/android.jar"
           test -d "$ANDROID_HOME/ndk/27.2.12479018"
           test -x "$ANDROID_HOME/build-tools/36.0.0/apksigner"
           echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
-        with:
-          toolchain: '1.100.1'
-          targets: aarch64-linux-android
+      - name: Install pinned Rust toolchain using rustup
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v rustup
+          rustup toolchain install 1.100.1 --profile minimal --no-self-update --target aarch64-linux-android
+          printf 'RUSTUP_TOOLCHAIN=1.100.1\n' >> "$GITHUB_ENV"
+          rustup target list --installed --toolchain 1.100.1 | grep -Fx aarch64-linux-android
       - name: Verify active Rust and Cargo
         shell: bash
         run: |
@@ -440,8 +475,13 @@ jobs:
       - name: Initialize Android Worker
         run: |
           npm ci
-          # ARM64 is installed above by rust-toolchain; avoid fetching 3 unused Android targets.
+          # ARM64 is installed above by rustup; avoid fetching 3 unused Android targets.
           npx tauri android init --ci --skip-targets-install
+          python3 android/inject_package_installer.py
+          python3 android/force_extracted_native_libs.py
+      - name: Build and bundle pinned embedded llama.cpp for ARM64
+        shell: bash
+        run: bash android/build_embedded_llama.sh
       - name: Isolate Gradle dependency cache before restore
         shell: bash
         run: |
@@ -462,7 +502,7 @@ jobs:
       - name: Fingerprint generated Gradle dependency inputs
         id: modules
         working-directory: .
-        run: python3 scripts/gradle_dependency_cache_key.py --android-platform 36
+        run: python3 scripts/gradle_dependency_cache_key.py --android-platform 37.0
       - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
         id: modules-cache
         with:
@@ -480,7 +520,7 @@ jobs:
           cp "$file" "$backup"
           trap 'cp "$backup" "$file"; rm -f "$backup"' EXIT
           printf '\n// fingerprint-change-test\n' >> "$file"
-          python3 scripts/gradle_dependency_cache_key.py --android-platform 36
+          python3 scripts/gradle_dependency_cache_key.py --android-platform 37.0
       - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
         id: changed-cache
         with:
@@ -502,6 +542,8 @@ jobs:
         env:
           MODULES_HIT: ${{ steps.modules-cache.outputs.cache-hit }}
         run: test "$MODULES_HIT" = true
+      - name: Install branded Android pawn launcher resources
+        run: bash android/install_pawn_icons.sh
       - name: Verify Gradle offline APK build
         shell: bash
         run: |

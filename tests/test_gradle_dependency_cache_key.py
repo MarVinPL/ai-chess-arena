@@ -59,7 +59,7 @@ version = "1.0.0"
         output.write_text("", encoding="utf-8")
         env = dict(RUNNER_OS=runner_os, RUNNER_ARCH=arch, GITHUB_OUTPUT=str(output))
         if toolchain is None:
-            toolchain = dict(TOOLS, android_platform="37.0",
+            toolchain = dict(TOOLS, android_platform="37.0", platform_revision="2",
                              build_tools="36.0.0", ndk="27.2.12479018")
         with mock.patch.dict(os.environ, env), mock.patch.object(sys, "argv", [str(SCRIPT), "--android-platform", "37.0"]), \
                 mock.patch.object(MODULE, "observe_toolchain", return_value=toolchain), \
@@ -73,8 +73,13 @@ version = "1.0.0"
     def test_observed_toolchain_and_drift(self):
         def observe(values):
             with mock.patch.object(MODULE.subprocess, "check_output",
-                                   side_effect=lambda args, **kw: values[args[0]]):
+                                   side_effect=lambda args, **kw: values[args[0]]), \
+                    mock.patch.dict(os.environ, {"ANDROID_HOME": str(self.root / "sdk")}):
                 return MODULE.observe_toolchain("37.0")
+        self.write("sdk/platforms/android-37.0/source.properties",
+                   "AndroidVersion.ApiLevel=37.0\nPkg.Revision=2\n")
+        self.write("sdk/build-tools/36.0.0/source.properties", "Pkg.Revision=36.0.0\n")
+        self.write("sdk/ndk/27.2.12479018/source.properties", "Pkg.Revision = 27.2.12479018\n")
         expected = observe(TOOLS)
         self.assertEqual(expected["android_platform"], "37.0")
         self.assertEqual(expected["node"], "v24.23.0")
@@ -85,8 +90,21 @@ version = "1.0.0"
             with self.subTest(tool=tool), self.assertRaises(SystemExit):
                 observe(dict(TOOLS, **{tool: old}))
 
+    def test_sdk_metadata_drift_refused(self):
+        platform = "sdk/platforms/android-37.0/source.properties"
+        self.write(platform, "AndroidVersion.ApiLevel=36\nPkg.Revision=2\n")
+        self.write("sdk/build-tools/36.0.0/source.properties", "Pkg.Revision=36.0.0\n")
+        self.write("sdk/ndk/27.2.12479018/source.properties", "Pkg.Revision=27.2.12479018\n")
+        with self.assertRaises(SystemExit):
+            MODULE.sdk_revisions(self.root / "sdk", "37.0")
+        self.write(platform, "AndroidVersion.ApiLevel=37.0\nPkg.Revision=2\n")
+        self.assertEqual(MODULE.sdk_revisions(self.root / "sdk", "37.0")["platform_revision"], "2")
+        self.write("sdk/ndk/27.2.12479018/source.properties", "Pkg.Revision=28.0\n")
+        with self.assertRaises(SystemExit):
+            MODULE.sdk_revisions(self.root / "sdk", "37.0")
+
     def test_toolchain_and_android_platform_invalidate(self):
-        tools = dict(TOOLS, android_platform="37.0", build_tools="36.0.0", ndk="27.2.12479018")
+        tools = dict(TOOLS, android_platform="37.0", platform_revision="2", build_tools="36.0.0", ndk="27.2.12479018")
         key = self.key(toolchain=tools)
         self.assertTrue(key.startswith("arena-gradle-modules-v3-"))
         for field in tools:

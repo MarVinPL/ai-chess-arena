@@ -201,7 +201,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          for file in tools/android_release_fingerprint.py .github/workflows/worker-android-trusted-release.yml scripts/ci_npm_toolchain.cjs; do
+          for file in tools/android_release_fingerprint.py .github/workflows/worker-android-trusted-release.yml scripts/ci_npm_toolchain.cjs scripts/ci_npm_cache_key.cjs; do
             gh api "repos/$GITHUB_REPOSITORY/contents/$file?ref=$GITHUB_SHA" --jq '.content' | base64 --decode > "$RUNNER_TEMP/${file##*/}"
             test -s "$RUNNER_TEMP/${file##*/}"
           done
@@ -222,8 +222,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '24.23.0'
-          cache: npm
-          cache-dependency-path: remote_worker_gui/package-lock.json
+          package-manager-cache: false
       - name: Install verified npm 12.2.3 in runner-local prefix
         working-directory: .
         run: node "$RUNNER_TEMP/ci_npm_toolchain.cjs"
@@ -234,6 +233,15 @@ jobs:
           test "$(node --version)" = v24.23.0
           test "$(npm --version)" = 12.2.3
           test "$(npx --version)" = 12.2.3
+      - name: Select versioned npm dependency cache
+        id: npm-cache-key
+        working-directory: .
+        run: node "$RUNNER_TEMP/ci_npm_cache_key.cjs" remote_worker_gui/package-lock.json
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        id: npm-cache
+        with:
+          path: ${{ steps.npm-cache-key.outputs.path }}
+          key: ${{ steps.npm-cache-key.outputs.key }}
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -267,10 +275,14 @@ jobs:
           test -d "$ANDROID_HOME/ndk/27.2.12479018"
           test -x "$ANDROID_HOME/build-tools/36.0.0/apksigner"
           echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
-        with:
-          toolchain: '1.100.1'
-          targets: aarch64-linux-android
+      - name: Install pinned Rust toolchain using rustup
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v rustup
+          rustup toolchain install 1.100.1 --profile minimal --no-self-update --target aarch64-linux-android
+          printf 'RUSTUP_TOOLCHAIN=1.100.1\n' >> "$GITHUB_ENV"
+          rustup target list --installed --toolchain 1.100.1 | grep -Fx aarch64-linux-android
       - name: Verify active Rust and Cargo
         shell: bash
         run: |
