@@ -1,0 +1,102 @@
+"""Local Visual Preview v2 evidence contract (6P.1).
+
+Only explicitly synthetic test evidence is qualified here. A real Agent Browser
+producer requires a separate reviewed admission adapter. GitHub v1 is unchanged.
+The trusted writer supplies an independently approved receipt, not a receipt
+derived from the submitted manifest.
+"""
+from __future__ import annotations
+
+import hmac
+import os
+import re
+from datetime import timedelta
+
+from tools import visual_preview as vp
+from tools import visual_preview_gallery as gallery
+
+ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+CAPTURE_FIELDS = {
+    "origin", "evidence_class", "repository", "platform", "capture_id",
+    "execution_id", "source_sha", "build_sha", "input_sha256", "version",
+    "runtime", "runtime_version", "runtime_release_sha256", "data_profile",
+    "created_at", "expires_at",
+}
+RECEIPT_FIELDS = {"schema", "capture", "manifest_sha256", "protected"}
+MANIFEST_FIELDS = {"schema", "status", "capture", "images"}
+
+
+def validate_receipt(receipt, now):
+    gallery.now_check(now)
+    vp.fields(receipt, RECEIPT_FIELDS)
+    vp.require(type(receipt["schema"]) is int and receipt["schema"] == 2
+               and type(receipt["protected"]) is bool
+               and vp.valid_hex(receipt["manifest_sha256"], vp.DIGEST),
+               "invalid local receipt")
+    c = receipt["capture"]
+    vp.fields(c, CAPTURE_FIELDS)
+    vp.require(c["origin"] == "vps" and c["evidence_class"] == "synthetic-test"
+               and c["runtime"] == "synthetic-fixture"
+               and c["data_profile"] == "synthetic-offline",
+               "real producer not qualified; synthetic test only")
+    vp.require(c["repository"] == vp.REPOSITORY and c["platform"] in gallery.PLATFORMS
+               and vp.matches(c["capture_id"], ID) and vp.matches(c["execution_id"], ID)
+               and c["capture_id"] != c["execution_id"]
+               and vp.valid_hex(c["source_sha"], vp.SHA)
+               and c["source_sha"] == c["build_sha"]
+               and vp.valid_hex(c["input_sha256"], vp.DIGEST)
+               and vp.valid_hex(c["runtime_release_sha256"], vp.DIGEST)
+               and vp.matches(c["version"], vp.VERSION)
+               and vp.matches(c["runtime_version"], vp.VERSION)
+               and c["runtime_version"].lower() not in ("unknown", "latest", "stable", "none"),
+               "invalid local capture identity")
+    created, expiry = (vp.strict_time(c[k]) for k in ("created_at", "expires_at"))
+    vp.require(created <= now and created < expiry <= created + timedelta(days=vp.RETENTION_DAYS),
+               "invalid local capture times")
+    return expiry
+
+
+def validate_bundle(fd, receipt, now, *, stored=False, allow_expired=False):
+    """Bounded flat directory read, no mutation or browser invocation."""
+    expiry = validate_receipt(receipt, now)
+    vp.require(allow_expired or now < expiry, "local series expired")
+    _, pin, data = vp.read_regular("manifest.json", vp.MAX_MANIFEST, dir_fd=fd, collect=True)
+    vp.require(hmac.compare_digest(pin, receipt["manifest_sha256"]), "local manifest pin differs")
+    m = vp.load_manifest(data)
+    vp.fields(m, MANIFEST_FIELDS)
+    vp.require(type(m["schema"]) is int and m["schema"] == 2
+               and m["status"] == "synthetic-test" and m["capture"] == receipt["capture"],
+               "local manifest identity differs")
+    images = m["images"]
+    vp.require(type(images) is list and 1 <= len(images) <= vp.MAX_IMAGES, "invalid local image count")
+    names = set()
+    sums = {"manifest.json": pin}
+    total = 0
+    for i in images:
+        vp.fields(i, vp.IMAGE_FIELDS)
+        name = vp.png_name(i["scenario"], i["theme"], i["width"], i["height"])
+        vp.require(i["path"] == name and name not in names
+                   and vp.positive(i["size"], vp.MAX_PNG) and vp.valid_hex(i["sha256"], vp.DIGEST),
+                   "invalid local image")
+        names.add(name)
+        total += i["size"]
+        vp.require(total <= vp.MAX_TOTAL, "local series too large")
+        size, digest, raw = vp.read_regular(name, vp.MAX_PNG, dir_fd=fd, collect=True)
+        vp.require(size == i["size"] and hmac.compare_digest(digest, i["sha256"])
+                   and vp.png_dimensions(raw) == (i["width"], i["height"]), "local PNG differs")
+        sums[name] = digest
+    if receipt["capture"]["platform"] == "www":
+        from tools.www_visual_preview import expected_images
+        expected = {(s, w, h, n) for s, w, h, n in expected_images()}
+        vp.require({(i["scenario"], i["width"], i["height"], i["path"]) for i in images}
+                   == expected, "incomplete local WWW series")
+    _, _, checksums = vp.read_regular("SHA256SUMS", gallery.MAX_SUMS, dir_fd=fd, collect=True)
+    vp.require(checksums == "".join(f"{h}  {n}\n" for n,h in sorted(sums.items())).encode(),
+               "local SHA256SUMS differs")
+    entries = names | {"manifest.json", "SHA256SUMS"}
+    if stored:
+        _, _, data = vp.read_regular("receipt.json", vp.MAX_MANIFEST, dir_fd=fd, collect=True)
+        vp.require(vp.load_manifest(data) == receipt, "stored receipt differs from trusted ledger")
+        entries.add("receipt.json")
+    vp.require(set(os.listdir(fd)) == entries, "unknown local bundle entry")
+    return m, expiry
