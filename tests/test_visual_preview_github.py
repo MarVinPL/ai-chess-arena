@@ -9,11 +9,12 @@ from unittest.mock import patch
 from tools import visual_preview as vp
 from tools import visual_preview_gallery as gallery
 from tools import visual_preview_github as gh
+from tools import visual_preview_workflows as wf
 import test_visual_preview_gallery as fixtures
 from test_visual_preview import NOW
 
 REPO_ID=42
-WF_ID=43
+WF_ID=wf.LEGACY_ID
 MAIN="d"*40
 BASE="e"*40
 TREE="f"*40
@@ -34,7 +35,7 @@ class FakeAPI:
                            size_in_bytes=row["archive_size"],workflow_run=dict(id=rid,repository_id=REPO_ID,
                            head_repository_id=REPO_ID,head_sha=c["source_sha"]))
         self.listing=[self.artifact]
-        self.run=dict(id=rid,run_attempt=attempt,head_sha=c["source_sha"],path=gh.WORKFLOW,
+        self.run=dict(id=rid,run_attempt=attempt,head_sha=c["source_sha"],path=wf.LEGACY_PATH,
                       workflow_id=WF_ID,repository={"id":REPO_ID},head_repository={"id":REPO_ID},
                       status="completed",conclusion="success",event="pull_request")
         self.job=dict(id=jid,run_id=rid,run_attempt=attempt,head_sha=c["source_sha"],status="completed",
@@ -46,7 +47,7 @@ class FakeAPI:
         self.routes={
             "":dict(id=REPO_ID,full_name=gh.REPO,private=False,default_branch="main"),
             "branches/main":{"protected":True,"commit":{"sha":MAIN}},
-            "actions/workflows/"+gh.WORKFLOW_NAME:dict(id=WF_ID,path=gh.WORKFLOW,state="active"),
+            "actions/workflows/"+str(wf.LEGACY_ID):dict(id=WF_ID,path=wf.LEGACY_PATH,state="active"),
             f"actions/artifacts/{aid}":self.artifact,
             f"actions/runs/{rid}/attempts/{attempt}":self.run,
             f"actions/runs/{rid}/attempts/{attempt}/jobs?per_page=100":self.jobs,
@@ -58,8 +59,8 @@ class FakeAPI:
                                                 parents=[{"sha":BASE},{"sha":c["source_sha"]}]),
             "git/commits/"+MAIN:dict(sha=MAIN,tree={"sha":TREE},parents=[{"sha":BASE}]),
             f"compare/{MAIN}...{MAIN}":dict(status="identical",behind_by=0,merge_base_commit={"sha":MAIN}),
-            "contents/"+gh.WORKFLOW+"?ref="+c["source_sha"]:dict(path=gh.WORKFLOW,type="file",sha=BLOB),
-            "contents/"+gh.WORKFLOW+"?ref="+s["workflow_sha"]:dict(path=gh.WORKFLOW,type="file",sha=BLOB),
+            "contents/"+wf.LEGACY_PATH+"?ref="+c["source_sha"]:dict(path=wf.LEGACY_PATH,type="file",sha=BLOB),
+            "contents/"+wf.LEGACY_PATH+"?ref="+s["workflow_sha"]:dict(path=wf.LEGACY_PATH,type="file",sha=BLOB),
         }
         pin=row["manifest_sha256"];digest=row["archive_sha256"]
         self.log="\n".join(stamp+" "+line for line in [
@@ -109,12 +110,89 @@ class GitHubGalleryTests(unittest.TestCase):
         data["SHA256SUMS"]="".join(f"{gallery.digest(b)}  {n}\n" for n,b in sorted(data.items())).encode()
         self.fx.write_zip(self.row,data)
         self.api=FakeAPI(self.row,path.read_bytes())
+        pin=patch.object(wf,"LEGACY_RECEIPTS",frozenset({wf.receipt_key(self.row,self.api.artifact)}))
+        pin.start()
+        self.addCleanup(pin.stop)
         self.catalog=dict(schema=1,approved=[{k:self.row[k] for k in gh.TRUST_FIELDS}],
                           protected_artifact_ids=[1],replacement_artifact_id=None)
         self.output=self.fx.root/"remote-gallery"
 
     def collect(self):
         return gh.collect(self.api,self.catalog,self.output,NOW)
+
+    def test_disabled_legacy_read_and_unknown_legacy_rejected(self):
+        self.api.routes["actions/workflows/"+str(wf.LEGACY_ID)]["state"]="disabled_manually"
+        plan,_=self.collect()
+        self.assertEqual(plan["keep_artifact_ids"],[1])
+        self.output=self.fx.root/"reject"
+        with patch.object(wf,"LEGACY_RECEIPTS",frozenset()):
+            with self.assertRaises(vp.PreviewError):self.collect()
+        self.assertFalse(self.output.exists())
+
+    def test_legacy_wrong_id_or_path_rejected(self):
+        old=self.api.routes["actions/workflows/"+str(wf.LEGACY_ID)]
+        for field,value in (("id",99),("path",wf.SUCCESSOR_PATH)):
+            before=old[field];old[field]=value
+            with self.assertRaises(vp.PreviewError):self.collect()
+            old[field]=before
+
+    def test_successor_receipt_and_identity(self):
+        import zipfile
+        row=copy.deepcopy(self.row)
+        c,src=row["capture"],row["source"]
+        c["pr"]=src["pr"]=None
+        src["workflow_sha"]=c["source_sha"]
+        path=self.fx.archives/"1.zip"
+        with zipfile.ZipFile(path) as z:data={n:z.read(n) for n in z.namelist()}
+        manifest=json.loads(data["manifest.json"])
+        manifest.update(capture=c,source=src)
+        data["manifest.json"]=json.dumps(manifest,sort_keys=True).encode()
+        row["manifest_sha256"]=gallery.digest(data["manifest.json"])
+        del data["SHA256SUMS"]
+        data["SHA256SUMS"]="".join(f"{gallery.digest(b)}  {n}\n" for n,b in sorted(data.items())).encode()
+        self.fx.write_zip(row,data)
+        api=FakeAPI(row,path.read_bytes())
+        api.run.update(workflow_id=43,path=wf.SUCCESSOR_PATH,event="workflow_dispatch",head_branch="main")
+        api.routes["actions/workflows/"+str(wf.LEGACY_ID)]["state"]="disabled_manually"
+        api.routes["actions/workflows/"+wf.SUCCESSOR_NAME]=dict(id=43,path=wf.SUCCESSOR_PATH,state="active")
+        api.routes["compare/"+c["source_sha"]+"..."+MAIN]=dict(status="ahead",behind_by=0,merge_base_commit={"sha":c["source_sha"]})
+        api.routes["contents/"+wf.SUCCESSOR_PATH+"?ref="+c["source_sha"]]=dict(path=wf.SUCCESSOR_PATH,type="file",sha=BLOB)
+        stamp=c["created_at"]
+        api.job["steps"].append(dict(name="Verify global storage capacity before WWW upload",status="completed",conclusion="success",started_at=stamp,completed_at=stamp))
+        receipt=dict(schema=1,group="visual-preview-storage-v1",successor_workflow_id=43,
+                     source_sha=c["source_sha"],run_id=c["run_id"],manifest_sha256=row["manifest_sha256"],
+                     verified_count=4,deletion_authorized=False,observation_sha256="b"*64,catalog_sha256="c"*64)
+        api.log+="\n"+stamp+" Visual Preview capacity gate PASS: "+json.dumps(receipt)
+        self.api=api
+        self.catalog.update(successor_workflow_id=43,approved=[{k:row[k] for k in gh.TRUST_FIELDS}])
+        plan,_=self.collect()
+        self.assertEqual(plan["keep_artifact_ids"],[1])
+        self.output=self.fx.root/"reject-successor"
+        for field,value in (("workflow_id",44),("path",wf.LEGACY_PATH),("run_attempt",2),("event","pull_request")):
+            before=api.run[field];api.run[field]=value
+            with self.assertRaises(vp.PreviewError):self.collect()
+            api.run[field]=before
+        original=api.log
+        api.log=original.replace('"verified_count": 4','"verified_count": 5')
+        with self.assertRaises(vp.PreviewError):self.collect()
+        api.log=original
+        self.catalog.pop("successor_workflow_id")
+        with self.assertRaises(vp.PreviewError):self.collect()
+        self.assertFalse(self.output.exists())
+
+    def test_registry_state_changes_abort(self):
+        original=self.api.get
+        calls=0
+        def get(route):
+            nonlocal calls
+            result=original(route)
+            if route=="actions/workflows/"+str(wf.LEGACY_ID):
+                calls+=1
+                if calls>1:result["state"]="disabled_manually"
+            return result
+        with patch.object(self.api,"get",side_effect=get):
+            with self.assertRaises(vp.PreviewError):self.collect()
+        self.assertFalse(self.output.exists())
 
     def test_exact_run_job_logs_and_download(self):
         plan,report=self.collect()
@@ -158,10 +236,10 @@ class GitHubGalleryTests(unittest.TestCase):
     def test_trust_merge_tree_workflow_and_ancestry(self):
         pr=self.api.routes[f"pulls/{self.row['capture']['pr']}"]
         merge=self.api.routes["git/commits/"+MAIN]
-        wf=self.api.routes["contents/"+gh.WORKFLOW+"?ref="+self.row["source"]["workflow_sha"]]
+        workflow_blob=self.api.routes["contents/"+wf.LEGACY_PATH+"?ref="+self.row["source"]["workflow_sha"]]
         compare=self.api.routes[f"compare/{MAIN}...{MAIN}"]
         for obj,key,value in [(pr,"merged",False),(merge,"tree",{"sha":"9"*40}),
-                              (wf,"sha","2"*40),(compare,"behind_by",1)]:
+                              (workflow_blob,"sha","2"*40),(compare,"behind_by",1)]:
             old=obj[key];obj[key]=value
             with self.assertRaises(vp.PreviewError):self.collect()
             obj[key]=old

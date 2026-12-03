@@ -17,10 +17,11 @@ from pathlib import Path
 
 from tools import visual_preview as vp
 from tools import visual_preview_gallery as gallery
+from tools import visual_preview_workflows as wf
 
 REPO = vp.REPOSITORY
-WORKFLOW = ".github/workflows/browser-e2e.yml"
-WORKFLOW_NAME = "browser-e2e.yml"
+WORKFLOW = wf.SUCCESSOR_PATH
+WORKFLOW_NAME = wf.SUCCESSOR_NAME
 MAX_PAGES = 30
 MAX_JSON = 8 * 1024 * 1024
 MAX_LOG = 16 * 1024 * 1024
@@ -31,14 +32,14 @@ STEPS = ("Verify live sandbox", "Resolve read-only WWW preview CI identity",
          "Store validated WWW preview candidate", "Record WWW preview receipt")
 TRUST_FIELDS = {"capture", "source", "manifest_sha256"}
 ROUTE = re.compile(
-    r"(?:|branches/main|actions/workflows/browser-e2e\.yml|"
-    r"actions/workflows/browser-e2e\.yml/runs\?status=(?:in_progress|queued|requested|waiting|pending)&per_page=100&page=1|"
+    r"(?:|branches/main|actions/workflows/(?:437666506|browser-e2e-v2\.yml)|"
+    r"actions/workflows/(?:437666506|browser-e2e-v2\.yml)/runs\?status=(?:in_progress|queued|requested|waiting|pending)&per_page=100&page=1|"
     r"actions/artifacts\?per_page=100&page=[1-9][0-9]*|"
     r"actions/artifacts/[1-9][0-9]*(?:/zip)?|"
     r"actions/runs/[1-9][0-9]*/attempts/[1-9][0-9]*(?:/jobs\?per_page=100)?|"
     r"actions/jobs/[1-9][0-9]*/logs|pulls/[1-9][0-9]*|git/commits/[0-9a-f]{40}|"
     r"compare/[0-9a-f]{40}\.\.\.[0-9a-f]{40}|"
-    r"contents/\.github/workflows/browser-e2e\.yml\?ref=[0-9a-f]{40})"
+    r"contents/\.github/workflows/browser-e2e(?:-v2)?\.yml\?ref=[0-9a-f]{40})"
 )
 
 
@@ -102,7 +103,11 @@ def list_previews(api):
 
 
 def validate_catalog(catalog):
-    vp.fields(catalog, {"schema", "approved", "protected_artifact_ids", "replacement_artifact_id"})
+    fields = {"schema", "approved", "protected_artifact_ids", "replacement_artifact_id"}
+    if "successor_workflow_id" in catalog:
+        fields.add("successor_workflow_id")
+        vp.require(wf.valid_successor(catalog["successor_workflow_id"]), "invalid approved successor ID")
+    vp.fields(catalog, fields)
     rows = catalog["approved"]
     protected = catalog["protected_artifact_ids"]
     vp.require(type(catalog["schema"]) is int and catalog["schema"] == 1
@@ -166,6 +171,27 @@ def verify_logs(log, row, artifact, step_bounds):
         exact_log(receipt,"  "+key+": ",value)
 
 
+def verify_capacity_receipt(log, row, bounds, successor_id):
+    start,end=bounds["Verify global storage capacity before WWW upload"]
+    prefix="Visual Preview capacity gate PASS: "
+    records=[]
+    for line in log.splitlines():
+        match=re.fullmatch(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?Z (.*)",line)
+        if match and start <= vp.strict_time(match[1]+"Z") <= end and match[2].startswith(prefix):
+            records.append(json.loads(match[2][len(prefix):],object_pairs_hook=vp._unique_pairs,parse_constant=vp._reject_constant))
+    vp.require(len(records)==1, "missing or ambiguous capacity receipt")
+    r=records[0]; c=row["capture"]
+    vp.require(r.get("schema")==1 and r.get("group")=="visual-preview-storage-v1"
+               and r.get("successor_workflow_id")==successor_id
+               and r.get("source_sha")==c["source_sha"] and r.get("run_id")==c["run_id"]
+               and r.get("manifest_sha256")==row["manifest_sha256"]
+               and type(r.get("verified_count")) is int and 0<=r["verified_count"]<gallery.LIMIT
+               and r.get("deletion_authorized") is False
+               and vp.valid_hex(r.get("observation_sha256"),vp.DIGEST)
+               and vp.valid_hex(r.get("catalog_sha256"),vp.DIGEST),
+               "capacity receipt differs")
+
+
 def same_commit(api, sha):
     vp.require(vp.valid_hex(sha,vp.SHA),"invalid trusted commit SHA")
     data=api.get("git/commits/"+sha)
@@ -174,7 +200,7 @@ def same_commit(api, sha):
     return data
 
 
-def verify_source(api, row, run, repository_id, main):
+def verify_source(api, row, run, repository_id, main, path):
     c,s=row["capture"],row["source"]
     sha,workflow=s["source_sha"],s["workflow_sha"]
     source=same_commit(api,sha)
@@ -206,14 +232,14 @@ def verify_source(api, row, run, repository_id, main):
                and comparison.get("merge_base_commit",{}).get("sha")==anchor,
                "approved source is not in current main")
     # Workflow content at the executed revision must equal the reviewed producer revision.
-    path="contents/"+WORKFLOW+"?ref="
-    a=api.get(path+sha); b=api.get(path+workflow)
-    vp.require(a.get("path")==b.get("path")==WORKFLOW and a.get("type")==b.get("type")=="file"
+    route="contents/"+path+"?ref="
+    a=api.get(route+sha); b=api.get(route+workflow)
+    vp.require(a.get("path")==b.get("path")==path and a.get("type")==b.get("type")=="file"
                and vp.valid_hex(a.get("sha"),vp.SHA) and a["sha"]==b.get("sha"),
                "executed workflow bytes differ")
 
 
-def authenticate(api, listed, row, repository_id, workflow_id, main, now):
+def authenticate(api, listed, row, repository_id, successor_id, main, now):
     c,s=row["capture"],row["source"]
     aid=listed["id"]; rid=c["run_id"]; attempt=c["run_attempt"]; jid=c["job_id"]
     artifact=api.get(f"actions/artifacts/{aid}")
@@ -229,8 +255,17 @@ def authenticate(api, listed, row, repository_id, workflow_id, main, now):
                and arun.get("head_repository_id")==repository_id
                and arun.get("head_sha")==c["source_sha"],"artifact run differs")
     run=api.get(f"actions/runs/{rid}/attempts/{attempt}")
+    legacy = run.get("workflow_id") == wf.LEGACY_ID
+    if legacy:
+        vp.require(wf.receipt_key(row, artifact) in wf.LEGACY_RECEIPTS,
+                   "legacy capture is not independently accepted historical evidence")
+        workflow_id, path = wf.LEGACY_ID, wf.LEGACY_PATH
+    else:
+        vp.require(wf.valid_successor(successor_id) and run.get("event") == "workflow_dispatch"
+                   and attempt == 1 and c["pr"] is None, "unapproved successor capture")
+        workflow_id, path = successor_id, wf.SUCCESSOR_PATH
     vp.require(run.get("id")==rid and run.get("run_attempt")==attempt
-               and run.get("head_sha")==c["source_sha"] and run.get("path")==WORKFLOW
+               and run.get("head_sha")==c["source_sha"] and run.get("path")==path
                and run.get("workflow_id")==workflow_id
                and run.get("repository",{}).get("id")==repository_id
                and run.get("head_repository",{}).get("id")==repository_id
@@ -248,7 +283,7 @@ def authenticate(api, listed, row, repository_id, workflow_id, main, now):
                and job.get("conclusion")=="success" and job.get("labels")==["ubuntu-24.04"]
                and job.get("runner_group_name")=="GitHub Actions", "job identity differs")
     bounds={}
-    for name in STEPS:
+    for name in STEPS + (() if legacy else ("Verify global storage capacity before WWW upload",)):
         steps=[st for st in job.get("steps",[]) if st.get("name")==name]
         vp.require(len(steps)==1 and steps[0].get("conclusion")=="success"
                    and steps[0].get("status")=="completed","required step missing or failed")
@@ -261,8 +296,11 @@ def authenticate(api, listed, row, repository_id, workflow_id, main, now):
     vp.require(bounds[STEPS[2]][0]<=created<=bounds[STEPS[2]][1]
                and bounds[STEPS[3]][0]<=uploaded<=bounds[STEPS[3]][1],
                "capture/upload time differs")
-    verify_source(api,row,run,repository_id,main)
-    verify_logs(api.logs(jid),row,artifact,bounds)
+    verify_source(api,row,run,repository_id,main,path)
+    logs=api.logs(jid)
+    verify_logs(logs,row,artifact,bounds)
+    if not legacy:
+        verify_capacity_receipt(logs,row,bounds,successor_id)
     receipt=dict(schema=1,artifact_id=aid,artifact_name=artifact["name"],
                  archive_sha256=artifact["digest"][7:],archive_size=artifact["size_in_bytes"],
                  manifest_sha256=row["manifest_sha256"],artifact_created_at=artifact["created_at"],
@@ -280,10 +318,8 @@ def collect(api, catalog, output, now):
     branch=api.get("branches/main")
     main=branch.get("commit",{}).get("sha")
     vp.require(branch.get("protected") is True and vp.valid_hex(main,vp.SHA),"protected main unavailable")
-    workflow=api.get("actions/workflows/"+WORKFLOW_NAME)
-    workflow_id=workflow.get("id")
-    vp.require(workflow.get("path")==WORKFLOW and workflow.get("state")=="active"
-               and vp.positive(workflow_id),"workflow unavailable")
+    successor_id=catalog.get("successor_workflow_id")
+    registry=wf.registry(api,successor_id)
     output=Path(output)
     vp.require(output.parent.is_dir() and not output.exists() and not output.is_symlink(),
                "output already exists")
@@ -309,7 +345,7 @@ def collect(api, catalog, output, now):
                 continue
             vp.require(name not in seen,"duplicate approved series")
             seen.add(name)
-            receipt=authenticate(api,a,row,repository_id,workflow_id,main,now)
+            receipt=authenticate(api,a,row,repository_id,successor_id,main,now)
             total+=receipt["archive_size"]
             vp.require(total<=MAX_DOWNLOAD,"download budget exceeded")
             raw=api.archive(aid,receipt["archive_size"])
@@ -320,7 +356,8 @@ def collect(api, catalog, output, now):
         # Compare full preview metadata, not just IDs; fail on concurrent changes.
         fresh_branch=api.get("branches/main")
         vp.require(list_previews(api)==listed and fresh_branch.get("protected") is True
-                   and fresh_branch.get("commit",{}).get("sha")==main,
+                   and fresh_branch.get("commit",{}).get("sha")==main
+                   and wf.registry(api,successor_id)==registry,
                    "inventory or trusted main changed; retry read-only")
         missing=sorted(set(approved)-{a["name"] for a in listed})
         inventory=dict(schema=1,complete=not unavailable and not missing,receipts=receipts,

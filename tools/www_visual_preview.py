@@ -21,7 +21,9 @@ from pathlib import Path
 from tools import visual_preview as vp
 from tools.android_release_fingerprint import canonical_digest, valid_hex
 
-WORKFLOW = ".github/workflows/browser-e2e.yml"
+from tools import visual_preview_workflows as wf
+
+WORKFLOW = wf.SUCCESSOR_PATH
 JOB = "Browser E2E"
 SCENARIOS = ("live", "tournaments", "models", "history", "settings", "workers")
 SIZES = ((1348, 926), (390, 844))
@@ -31,7 +33,9 @@ INPUTS = (
     "tests/e2e/panel-reflow.cjs", "tests/e2e/sandbox-check.cjs",
     "tests/e2e/ci-impact.py", WORKFLOW, "tools/www_visual_preview.py",
     "tools/visual_preview.py", "tools/android_release_fingerprint.py",
-    "tools/android_release_registry.py",
+    "tools/android_release_registry.py", "tools/visual_preview_workflows.py",
+    "tools/visual_preview_publish_gate.py", "tools/visual_preview_github.py",
+    "tools/visual_preview_gallery.py", "tools/visual_preview_retention.py",
 )
 
 
@@ -92,20 +96,15 @@ def identity(env, event, run, jobs):
                and valid_hex(sha, vp.SHA) and valid_hex(workflow_sha, vp.SHA),
                "invalid hosted workflow identity")
     pr = None
-    if event_name == "pull_request":
-        pull = event.get("pull_request", {})
-        pr = event.get("number")
-        vp.require(vp.positive(pr) and pull.get("number") == pr
-                   and pull.get("head", {}).get("sha") == sha
-                   and pull.get("head", {}).get("repo", {}).get("full_name") == vp.REPOSITORY
-                   and pull.get("base", {}).get("ref") == "main",
-                   "invalid or external pull request")
-    else:
-        vp.require(event_name == "workflow_dispatch" and env.get("GITHUB_SHA") == sha,
-                   "unsupported preview event")
+    successor_id = wf.env_successor(env)
+    vp.require(event_name == "workflow_dispatch" and attempt == 1
+               and env.get("GITHUB_REF") == "refs/heads/main"
+               and env.get("GITHUB_SHA") == sha == workflow_sha
+               and env.get("GITHUB_WORKFLOW_REF") == vp.REPOSITORY+"/"+WORKFLOW+"@refs/heads/main",
+               "only first-attempt protected-main successor capture is supported")
     vp.require(run.get("id") == run_id and run.get("run_attempt") == attempt
                and run.get("head_sha") == sha and run.get("event") == event_name
-               and run.get("path") == WORKFLOW
+               and run.get("path") == WORKFLOW and run.get("workflow_id") == successor_id
                and run.get("repository", {}).get("full_name") == vp.REPOSITORY,
                "GitHub run identity differs")
     items = jobs.get("jobs")
