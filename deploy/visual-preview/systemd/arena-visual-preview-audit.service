@@ -1,8 +1,12 @@
 [Unit]
 Description=Visual Preview inventory dry-run only
-# Requisite does not automatically start/mount the volume.
+# Requisite checks active mounts; it does not itself pull them in.
+# Keep the dedicated mount out of local-fs.target.wants (including old links).
 Requisite=var-lib-arena\x2dvisual\x2dpreview.mount data.mount
 After=var-lib-arena\x2dvisual\x2dpreview.mount data.mount
+
+AssertPathIsMountPoint=/data
+AssertPathIsMountPoint=/var/lib/arena-visual-preview
 
 [Service]
 Type=oneshot
