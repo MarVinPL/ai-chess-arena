@@ -127,3 +127,12 @@ przekroczenia limitu, braku zasobów i expiry. 6P.3 — osobno zatwierdzane usł
 6R — realny producent dopiero po odbiorze istniejącej instalacji.
 Nie importować istniejącego GitHub artefaktu, nie zmieniać jego TTL,
 nie wznawiać starego publishera. Android i pozostałe platformy nadal TODO.
+
+### Dedykowany wolumen — etap 6P.3B
+
+Tryb docelowy ma osobną politykę DedicatedVolume: weryfikacja faktycznego
+loop mount i pinów backing/fsid oraz niezależnych rezerw / i /data.
+Dotychczasowe testowe Store bez tej polityki nie zmienia zachowania.
+Dry-run używa istniejącego flock przez O_RDONLY; jednostki pozostają
+szablonami. Zobacz [plan i kontrakt wolumenu](visual-preview-volume.md).
+Nie ma fizycznej retencji, readera HTTP ani instalacji w tym PR.
