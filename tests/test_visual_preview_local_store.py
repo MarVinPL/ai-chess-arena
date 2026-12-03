@@ -1,6 +1,8 @@
 """Offline synthetic fixtures only. No real store, browser or GitHub network."""
 import copy
+import json
 import os
+import multiprocessing
 import tempfile
 import unittest
 from datetime import timedelta
@@ -221,7 +223,7 @@ class LocalStoreTests(unittest.TestCase):
         with patch.object(store,"replace_file",side_effect=OSError("simulated failure")):
             with self.assertRaises(OSError):self.store.commit_synthetic(p,r)
         self.assertTrue(self.series(r["capture"]["capture_id"]).exists())
-        with self.assertRaisesRegex(vp.PreviewError,"unknown or misplaced"):self.store.dry_run()
+        with self.assertRaisesRegex(vp.PreviewError,"interrupted commit"):self.store.dry_run()
         self.assertEqual(len(list((self.path/"series/www").iterdir())),1)
 
     def test_index_tamper_and_clock_rollback(self):
@@ -253,7 +255,7 @@ class LocalStoreTests(unittest.TestCase):
                 self.store.commit_synthetic(p,r)
         self.assertFalse(self.series(r["capture"]["capture_id"]).exists())
         self.assertTrue((self.path/".staging"/r["capture"]["capture_id"]).exists())
-        with self.assertRaisesRegex(vp.PreviewError,"staging"):self.store.dry_run()
+        with self.assertRaisesRegex(vp.PreviewError,"interrupted commit"):self.store.dry_run()
 
     def test_incomplete_index_transaction_blocks(self):
         p,r=self.fixture()
@@ -263,12 +265,187 @@ class LocalStoreTests(unittest.TestCase):
             original(fd,name,data)
         with patch.object(store,"replace_file",side_effect=replace):
             with self.assertRaises(OSError):self.store.commit_synthetic(p,r)
-        with self.assertRaisesRegex(vp.PreviewError,"index/ledger"):self.store.dry_run()
+        with self.assertRaisesRegex(vp.PreviewError,"interrupted commit"):self.store.dry_run()
 
     def test_missing_series_is_not_empty_store(self):
         cid=self.add()
         os.rename(self.series(cid),self.root/"removed-fixture")
         with self.assertRaisesRegex(vp.PreviewError,"missing trusted"):self.store.dry_run()
+
+    def test_recover_after_rename_preserves_protected_series(self):
+        old=self.add(protected=True)
+        p,r=self.fixture(protected=True)
+        cid=r["capture"]["capture_id"]
+        with patch.object(store,"replace_file",side_effect=OSError("interruption")):
+            with self.assertRaises(OSError):self.store.commit_synthetic(p,r)
+        before={x.name:x.read_bytes() for x in self.series(old).iterdir()}
+        self.now+=timedelta(seconds=30)
+        result=self.store.recover_synthetic()
+        self.assertEqual(result,{"status":"recovered","capture_id":cid,"deletion_authorized":False})
+        self.assertEqual(self.store.dry_run()["physical_counts"]["www"],2)
+        self.assertEqual(before,{x.name:x.read_bytes() for x in self.series(old).iterdir()})
+        self.assertEqual(vp.load_manifest((self.series(cid)/"receipt.json").read_bytes()),r)
+        self.assertFalse((self.path/".state"/store.JOURNAL).exists())
+        self.assertEqual(self.store.recover_synthetic()["status"],"clean")
+
+    def test_recover_complete_staging(self):
+        p,r=self.fixture()
+        with patch.object(store.os,"rename",side_effect=OSError("interruption")):
+            with self.assertRaises(OSError):self.store.commit_synthetic(p,r)
+        cid=r["capture"]["capture_id"]
+        self.assertTrue((self.path/".staging"/cid).is_dir())
+        self.assertEqual(self.store.recover_synthetic()["capture_id"],cid)
+        self.assertTrue(self.series(cid).is_dir())
+        self.assertFalse((self.path/".staging"/cid).exists())
+        self.assertEqual(self.store.dry_run()["physical_counts"]["www"],1)
+
+    def test_recover_index_and_exact_temporaries(self):
+        for failure_name in ("ledger.json","index.html"):
+            with self.subTest(failure_name=failure_name):
+                p,r=self.fixture()
+                original=store.replace_file
+                def fail(fd,name,data):
+                    if name==failure_name:
+                        store.write_new(fd,name+".next",data)
+                        raise OSError("interrupted metadata rename")
+                    original(fd,name,data)
+                with patch.object(store,"replace_file",side_effect=fail):
+                    with self.assertRaises(OSError):self.store.commit_synthetic(p,r)
+                self.assertEqual(self.store.recover_synthetic()["capture_id"],r["capture"]["capture_id"])
+        self.assertEqual(self.store.dry_run()["physical_counts"]["www"],2)
+
+    def test_recovery_rejects_partial_stage_without_deleting(self):
+        p,r=self.fixture()
+        original=store.write_new
+        def fail(fd,name,data):
+            if name=="receipt.json":raise OSError("incomplete staging")
+            original(fd,name,data)
+        with patch.object(store,"write_new",side_effect=fail):
+            with self.assertRaises(OSError):self.store.commit_synthetic(p,r)
+        stage=self.path/".staging"/r["capture"]["capture_id"]
+        before=sorted(x.name for x in stage.iterdir())
+        with self.assertRaises((vp.PreviewError,OSError)):self.store.recover_synthetic()
+        self.assertEqual(before,sorted(x.name for x in stage.iterdir()))
+        self.assertTrue((self.path/".state"/store.JOURNAL).exists())
+
+    def test_recovery_rejects_tampered_journal_and_temporary(self):
+        p,r=self.fixture()
+        original=store.replace_file
+        def fail(fd,name,data):
+            if name=="index.html":
+                store.write_new(fd,name+".next",b"partial")
+                raise OSError("partial metadata")
+            original(fd,name,data)
+        with patch.object(store,"replace_file",side_effect=fail):
+            with self.assertRaises(OSError):self.store.commit_synthetic(p,r)
+        with self.assertRaisesRegex(vp.PreviewError,"altered metadata"):self.store.recover_synthetic()
+        journal=self.path/".state"/store.JOURNAL
+        j=json.loads(journal.read_bytes())
+        j["proposed"]["receipts"][0]["protected"]=True
+        journal.write_bytes(store.encode(j))
+        with self.assertRaises(vp.PreviewError):self.store.recover_synthetic()
+        self.assertEqual((self.path/"index.html.next").read_bytes(),b"partial")
+        self.assertTrue(self.series(r["capture"]["capture_id"]).exists())
+
+    def test_recovery_expiry_and_resource_gate(self):
+        p,r=self.fixture(days=1,protected=True)
+        with patch.object(store.os,"rename",side_effect=OSError("interruption")):
+            with self.assertRaises(OSError):self.store.commit_synthetic(p,r)
+        self.disk.f_bavail=1
+        with self.assertRaisesRegex(vp.PreviewError,"reserve"):self.store.recover_synthetic()
+        self.disk.f_bavail=20*1024**3//4096
+        self.now+=timedelta(days=1)
+        with self.assertRaisesRegex(vp.PreviewError,"expired"):self.store.recover_synthetic()
+        self.assertTrue((self.path/".staging"/r["capture"]["capture_id"]).exists())
+
+    def test_process_lock_and_crash_recovery(self):
+        ctx=multiprocessing.get_context("fork")
+        p,r=self.fixture()
+        # Real separate process holds the same stable flock, not a mock.
+        ready,release=ctx.Event(),ctx.Event()
+        def holder():
+            with local_lock(self.path/".state"):
+                ready.set()
+                if not release.wait(5):os._exit(9)
+        proc=ctx.Process(target=holder)
+        proc.start()
+        try:
+            self.assertTrue(ready.wait(5))
+            with self.assertRaisesRegex(vp.PreviewError,"holds the local lock"):
+                self.store.commit_synthetic(p,r)
+        finally:
+            release.set()
+            proc.join(5)
+            if proc.is_alive():proc.terminate();proc.join(5)
+        self.assertEqual(proc.exitcode,0)
+        def crash():
+            original=store.replace_file
+            def stop(fd,name,data):
+                original(fd,name,data)
+                if name=="ledger.json":os._exit(73)
+            with patch.object(store,"replace_file",side_effect=stop):
+                self.store.commit_synthetic(p,r)
+        proc=ctx.Process(target=crash)
+        proc.start();proc.join(10)
+        if proc.is_alive():proc.terminate();proc.join(5)
+        self.assertEqual(proc.exitcode,73)
+        with self.assertRaisesRegex(vp.PreviewError,"interrupted commit"):self.store.dry_run()
+        self.assertEqual(self.store.recover_synthetic()["capture_id"],r["capture"]["capture_id"])
+        self.assertEqual(self.store.dry_run()["physical_counts"]["www"],1)
+
+    def test_recover_after_metadata_commit_before_journal_remove(self):
+        p,r=self.fixture()
+        with patch.object(self.store,"_finish_journal",side_effect=OSError("interruption")):
+            with self.assertRaises(OSError):self.store.commit_synthetic(p,r)
+        self.assertEqual(self.store.recover_synthetic()["capture_id"],r["capture"]["capture_id"])
+        self.assertEqual(self.store.recover_synthetic()["status"],"clean")
+
+    def test_recovery_unknown_entry_and_no_journal_never_adopt(self):
+        p,r=self.fixture()
+        with patch.object(store.os,"rename",side_effect=OSError("interruption")):
+            with self.assertRaises(OSError):self.store.commit_synthetic(p,r)
+        extra=self.path/".staging"/"unknown";extra.mkdir(mode=0o700)
+        with self.assertRaisesRegex(vp.PreviewError,"unknown recovery staging"):self.store.recover_synthetic()
+        extra.rmdir()
+        (self.path/".state"/store.JOURNAL).unlink()
+        with self.assertRaisesRegex(vp.PreviewError,"staging"):self.store.recover_synthetic()
+
+    def test_recovery_refuses_overflow_and_duplicate_execution(self):
+        for _ in range(4):self.add()
+        p,r=self.fixture()
+        with patch.object(store.os,"rename",side_effect=OSError("interruption")):
+            with self.assertRaises(OSError):self.store.commit_synthetic(p,r)
+        journal=self.path/".state"/store.JOURNAL
+        original=journal.read_bytes()
+        j=json.loads(original)
+        j["proposed"]["receipts"].append(copy.deepcopy(j["proposed"]["receipts"][0]))
+        journal.write_bytes(store.encode(j))
+        with self.assertRaisesRegex(vp.PreviewError,"duplicate"):self.store.recover_synthetic()
+        journal.write_bytes(original)
+        self.store.recover_synthetic()
+        self.assertEqual(self.store.dry_run()["physical_counts"]["www"],5)
+        p,r=self.fixture()
+        with self.assertRaisesRegex(vp.PreviewError,"capacity"):self.store.commit_synthetic(p,r)
+
+    def test_recovery_rechecks_resource_floor_and_bounded_inventory(self):
+        p,r=self.fixture()
+        with patch.object(store.os,"rename",side_effect=OSError("interruption")):
+            with self.assertRaises(OSError):self.store.commit_synthetic(p,r)
+        stage=self.path/".staging"
+        for i in range(65):(stage/str(i)).mkdir(mode=0o700)
+        with self.assertRaisesRegex(vp.PreviewError,"too many"):self.store.recover_synthetic()
+        self.assertTrue((stage/r["capture"]["capture_id"]).exists())
+
+    def test_recovery_rejects_modified_existing_protected_bytes(self):
+        old=self.add(protected=True)
+        p,r=self.fixture()
+        with patch.object(store.os,"rename",side_effect=OSError("interruption")):
+            with self.assertRaises(OSError):self.store.commit_synthetic(p,r)
+        img=next(self.series(old).glob("*.png"))
+        img.write_bytes(img.read_bytes()+b"changed")
+        with self.assertRaises(vp.PreviewError):self.store.recover_synthetic()
+        self.assertTrue(img.exists())
+        self.assertTrue((self.path/".staging"/r["capture"]["capture_id"]).exists())
 
     def test_incomplete_www_and_extra_manifest_fields(self):
         p,r=self.fixture()

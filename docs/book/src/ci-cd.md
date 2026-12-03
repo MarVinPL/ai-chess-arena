@@ -90,3 +90,5 @@ Nowa ścieżka browser-e2e-v2.yml zachowuje regresje, sandbox i wspólną bramk�
 #### Visual Preview — magazyn lokalny VPS (#569, 6P.1)
 
 Przygotowany kontrakt lokalny schema 2, niezależny receipt, zapis pod flock, walidacja PNG/SHA256, atomowe zatwierdzenie serii i współdzielony renderer. Dane wyłącznie syntetyczne; limit 5 serii/platformę, 7 dni od capture, budżet aplikacyjny 1 GiB i rezerwa 11 GiB/350000 inode. Niespójność ledger/indeksu lub unknown blokuje operacje; brak fizycznego DELETE i usług. GitHub v1 historyczny bez zmian. Rzeczywisty producent zablokowany do odbioru vps-admin-tools#8/#13/#14; nie uruchamiać Agent Browser i nie dublować runtime. Szczegóły: docs/visual-preview-local-store.md.
+
+6P.2: lokalny write-ahead journal i jawne recover_synthetic() dokańczają tylko wcześniej zatwierdzony, kompletny i nadal ważny zapis. Weryfikacja całego drzewa, niezależnych receipt i obu wersji metadanych, fsync, stabilny flock przez dirfd oraz ponowna kontrola zasobów. Częściowe dane, brak journal, tamper lub niezgodność blokują dalsze operacje. Bez usuwania serii, realnego capture i usług; rezerwa transakcji 48 MiB, limit 1 GiB pozostaje aplikacyjny.

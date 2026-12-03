@@ -1,4 +1,4 @@
-# Visual Preview — lokalny magazyn VPS (#569, 6P.1)
+# Visual Preview — lokalny magazyn VPS (#569, 6P.2)
 
 Status: źródłowy prototyp **wyłącznie syntetyczny**, nie wdrożony.
 Agent Browser jest zależnością blokującą rzeczywiste capture
@@ -35,7 +35,7 @@ syntetycznej na rzeczywistą bez kwalifikacji.
 
 tools/visual_preview_local_store.py udostępnia wyłącznie bibliotekę:
 Store(root, clock=...), initialize_synthetic(), commit_synthetic(),
-dry_run(). Bez CLI produkcyjnego, systemd, połączeń z siecią, GitHub
+dry_run(), recover_synthetic(). Bez CLI produkcyjnego, systemd, połączeń z siecią, GitHub
 upload/download, capture ani transportu DELETE. Caller zapewnia pusty
 prywatny scratch root oraz kontrolowanego właściciela i nadrzędną
 ścieżkę; wszystkie operacje realizuje jedna zaufana tożsamość.
@@ -44,7 +44,7 @@ Planowana docelowa ścieżka /var/lib/arena-visual-preview nie jest tworzona.
 - series/{www,android}/{capture_id}/: PNG, manifest.json, SHA256SUMS,
   receipt.json. Bez dodatkowego ZIP.
 - .staging/: jedna prywatna transakcja na tym samym filesystemie.
-- .state/: stabilny lock flock, ledger.json z receipt i pinem indeksu.
+- .state/: stabilny lock flock, ledger.json z receipt i pinem indeksu, transaction.json podczas zapisu.
 - index.html: współdzielony renderer galerii (CSP, filtry, porównanie),
   wyraźnie oznaczone dane syntetyczne, względne ścieżki bez kopii PNG.
 
@@ -56,16 +56,40 @@ brak dostępu innych procesów do zapisu root/parent; check+rename chroniony
 tym lockiem, nie jest ochroną przed równoległym złośliwym procesem tego UID.
 
 Zapis: admission przed staging; walidacja źródła i niezależnego receipt,
-kopiowanie tylko oczekiwanych ograniczonych bajtów, ponowna walidacja
-staging, fsync, rename katalogu na tym samym filesystemie, fsync
+trwały write-ahead journal (poprzedni i proponowany ledger, dokładny
+capture_id, piny indeksów i niezależne receipt), fsync journal i katalogu
+przed staging. Kopiowanie tylko oczekiwanych ograniczonych bajtów, ponowna
+walidacja staging, fsync, rename katalogu na tym samym filesystemie, fsync
 katalogów, atomowa podmiana ledger i indeksu. Atomowość dotyczy serii
 i pojedynczych plików, nie globalnej transakcji wieloplikowej.
-Awaria może pozostawić staging, osieroconą serię, .next lub rozbieżny
-indeks. Następna operacja odmawia; brak automatycznego kasowania,
-rollbacku i rekoncyliacji w 6P.1. Przed serwowaniem przyszła usługa musi
-sprawdzać spójność pod blokadą, także po restarcie. Sam statyczny HTML
-nie gwarantuje fizycznego TTL ani poprawności po awarii; nie udostępniać
-go bez zaufanego gate. Automatyczna rekoncyliacja jest etapem 6P.2.
+Journal usuwany dopiero po pełnej weryfikacji i fsync stanu końcowego.
+
+## Rekoncyliacja 6P.2
+
+Jawne recover_synthetic() pod tym samym stabilnym flock (otwierany
+przez przypięty dirfd, bez odtwarzania brakującego locka) pozwala
+dokończyć dokładnie jedną wcześniej zapisaną i zatwierdzoną transakcję.
+Sprawdza cały inwentarz, wszystkie istniejące receipt, PNG, TTL,
+niezmienione protected, poprzedni/proponowany ledger i deterministyczne
+piny indeksów. Dopuszcza wyłącznie osiągalne stany transakcji:
+kompletny staging, seria po rename, ledger po rename, indeks po rename;
+dokładne .next można wznowić, niekompletne/zmienione .next blokują.
+Ponownie sprawdza dysk, inode i zegar, synchronizuje pliki i katalogi
+przed wznowieniem rename. Nie zmienia daty capture ani expiry.
+Brak journal, brak pełnych danych, brakujące/nieznane serie, częściowy
+journal, uszkodzone bajty, wygasłe dowody lub niedostateczne zasoby
+oznaczają odmowę i zachowanie wszystkich danych do ręcznego odbioru.
+Nie odzyskuje niezatwierdzonej serii na podstawie jej własnego receipt.
+Nie usuwa żadnych PNG/serii; usuwany jest tylko zweryfikowany marker
+zakończonej transakcji. Wywołanie na czystym magazynie jest idempotentne.
+Nie ma automatycznego wywołania przy starcie usługi w tym PR.
+
+Przed serwowaniem przyszła usługa musi sprawdzać spójność pod blokadą,
+także po restarcie. Sam statyczny HTML nie gwarantuje fizycznego TTL
+ani poprawności po awarii; nie udostępniać go bez zaufanego gate.
+Gwarancja dotyczy pojedynczego zaufanego writera, nie złośliwego procesu
+o jego UID ani dowolnej utraty danych na poziomie dysku. Testy obejmują
+przerwanie procesu, nie rzeczywisty zanik zasilania.
 
 ## Limity i retencja
 
@@ -80,8 +104,8 @@ real_capture_authorized=false zawsze. Brak fizycznego kasowania;
 systemd timer i polityka usuwania wymagają oddzielnej zgody.
 
 Budżet aplikacyjny 1 GiB łącznie, logical i allocated bytes wszystkich
-plików/katalogów, maksymalnie 512 wpisów, bounded depth. Wstępnie 40 MiB
-na najgorszą dodatkową transakcję, potem ponowny check przy staging
+plików/katalogów, maksymalnie 512 wpisów, bounded depth. Wstępnie 48 MiB
+na dodatkową transakcję (w tym journal i metadane), potem ponowny check przy staging
 przed rename i metadanymi. Rezerwa 11 GiB i 350000 inode pozostaje
 zgodna z Agent Browser. Nie jest to hard quota: równoległe zadania
 systemowe mogą zmienić wolną przestrzeń, a awaria może wymagać
@@ -96,8 +120,10 @@ izolacja platform, wygaśnięcie, dowody chronione, zmiana receipt/hash,
 odrzucanie rzeczywistego producenta, unknown, symlink/hardlink,
 konkurencja, duplikaty, zasoby, awaria commit, zegar, index, pełny WWW.
 Testy nie wymagają Chrome, Agent Browser, API ani rzeczywistych danych.
-Etap 6P.2 rozszerzy dowody crash/recovery, współbieżności i budżetu,
-rozliczy CI. 6P.3 — osobno zatwierdzane usługi/katalogi i dry-run.
+6P.2: 31 testów magazynu, rzeczywiste osobne procesy flock i wymuszone
+zakończenie procesu podczas commit, wznowienie pełnego staging/rename/
+ledger/index, odrzucenie częściowych danych, nieznanych wpisów, tamper,
+przekroczenia limitu, braku zasobów i expiry. 6P.3 — osobno zatwierdzane usługi/katalogi i dry-run.
 6R — realny producent dopiero po odbiorze istniejącej instalacji.
 Nie importować istniejącego GitHub artefaktu, nie zmieniać jego TTL,
 nie wznawiać starego publishera. Android i pozostałe platformy nadal TODO.

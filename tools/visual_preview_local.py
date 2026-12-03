@@ -98,5 +98,11 @@ def validate_bundle(fd, receipt, now, *, stored=False, allow_expired=False):
         _, _, data = vp.read_regular("receipt.json", vp.MAX_MANIFEST, dir_fd=fd, collect=True)
         vp.require(vp.load_manifest(data) == receipt, "stored receipt differs from trusted ledger")
         entries.add("receipt.json")
-    vp.require(set(os.listdir(fd)) == entries, "unknown local bundle entry")
+    actual = set()
+    with os.scandir(fd) as scan:
+        for entry in scan:
+            vp.require(entry.name in entries and len(actual) < len(entries),
+                       "unknown local bundle entry")
+            actual.add(entry.name)
+    vp.require(actual == entries, "missing local bundle entry")
     return m, expiry
