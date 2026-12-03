@@ -264,7 +264,8 @@ update(); setInterval(update,60000);
 STYLE = """*{box-sizing:border-box}body{font:16px system-ui,sans-serif;margin:0;background:#111827;color:#e5e7eb}main{max-width:1450px;margin:auto;padding:20px}a{color:#93c5fd}header,section,.controls{background:#1f2937;border:1px solid #374151;padding:16px;border-radius:10px;margin-bottom:16px}h1,h2{margin-top:0}label{display:inline-flex;flex-direction:column;gap:4px;margin:6px}select{font:inherit;padding:8px;color:#e5e7eb;background:#111827;border:1px solid #6b7280;border-radius:4px}small,.muted{color:#b6c2d2}figure{margin:0;border:1px solid #374151;padding:8px;min-width:0}img{max-width:100%;height:auto;display:block;margin:auto}figcaption{overflow-wrap:anywhere;padding:8px 0}.images{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:12px}.compare{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.compare .images{grid-template-columns:1fr}[hidden]{display:none!important}@media(max-width:700px){.compare{grid-template-columns:1fr}}code{overflow-wrap:anywhere}"""
 
 
-def render_html(series, unavailable, now, *, missing_approved=(), github_receipts=False):
+def render_html(series, unavailable, now, *, missing_approved=(), github_receipts=False,
+                local_synthetic=False):
     e = html.escape
     def select(name, label, values):
         return (f'<label>{e(label)}<select id="{name}"><option value="">Wszystkie</option>'
@@ -279,10 +280,14 @@ def render_html(series, unavailable, now, *, missing_approved=(), github_receipt
               f'<meta http-equiv="Content-Security-Policy" content="{e(csp)}">',
               '<title>AI Chess Arena — Visual Preview</title><style>'+STYLE+'</style></head><body><main>',
               '<header><h1>AI Chess Arena — Visual Preview</h1>',
-              '<p>Rzeczywisty interfejs · dane syntetyczne offline. Nie jest to dowód fizycznego E2E.</p>',
+              ('<p>TEST SYNTETYCZNY — nie są to rzeczywiste podglądy aplikacji.</p>'
+               if local_synthetic else
+               '<p>Rzeczywisty interfejs · dane syntetyczne offline. Nie jest to dowód fizycznego E2E.</p>'),
               f'<p class="muted">Snapshot: {e(iso(now))} · maks. 5 serii/platformę, maks. 7 dni.</p>',
-              '<p>Android: '+("dostępne zweryfikowane serie" if any(s.receipt["capture"]["platform"]=="android" for s in series)
-                              else 'ODROCZONE — brak bezpłatnego emulatora ARM64 z akceleracją (#568)')+'</p>',
+              '<p>Android: '+(
+                  'ODROCZONE — wyłącznie fixture testowy, brak kwalifikacji #568' if local_synthetic else
+                  ("dostępne zweryfikowane serie" if any(s.receipt["capture"]["platform"]=="android" for s in series)
+                   else 'ODROCZONE — brak bezpłatnego emulatora ARM64 z akceleracją (#568)'))+'</p>',
               '<p class="muted">Windows, Linux, macOS, iOS: TODO — brak obsługi.</p></header>',
               '<div class="controls">',
               select("platform","Platforma",PLATFORMS),
@@ -305,24 +310,36 @@ def render_html(series, unavailable, now, *, missing_approved=(), github_receipt
     if unavailable:
         chunks.append("<section><h2>Niedostępne serie</h2><ul>")
         for row in unavailable:
-            chunks.append(f'<li>Artefakt {e(str(row["artifact_id"]))}: {e(row["reason"])}</li>')
+            key = "capture_id" if local_synthetic else "artifact_id"
+            label = "Seria" if local_synthetic else "Artefakt"
+            chunks.append(f'<li>{label} {e(str(row[key]))}: {e(row["reason"])}</li>')
         chunks.append("</ul></section>")
     chunks.append('<div id="series">')
     for s in series:
         r, m = s.receipt, s.manifest
-        c, aid = r["capture"], r["artifact_id"]
-        url = f'https://github.com/{vp.REPOSITORY}/actions/runs/{c["run_id"]}/artifacts/{aid}'
+        c = r["capture"]
+        if local_synthetic:
+            from tools.visual_preview_local import validate_receipt
+            validate_receipt(r, now)
+            aid = e(c["capture_id"])
+            base = f'series/{e(c["platform"])}/{aid}'
+            origin = f'VPS: seria syntetyczna {aid}'
+        else:
+            aid = r["artifact_id"]
+            base = f'series/{aid}'
+            url = f'https://github.com/{vp.REPOSITORY}/actions/runs/{c["run_id"]}/artifacts/{aid}'
+            origin = f'<a href="{e(url)}">GitHub: run {c["run_id"]}, artefakt {aid}</a>'
         chunks.append(f'<section hidden data-series="{aid}" data-platform="{e(c["platform"])}" '
                       f'data-version="{e(c["version"])}" data-expires="{iso(s.expires)}">'
                       f'<h2>{e(c["platform"].upper())} · {e(c["version"])}</h2>'
                       f'<p><code>{e(c["source_sha"])}</code><br>Capture: {e(c["created_at"])} · ważne do {iso(s.expires)}</p>'
-                      f'<p><a href="{e(url)}">GitHub: run {c["run_id"]}, artefakt {aid}</a> · '
-                      f'<a href="series/{aid}/manifest.json">Manifest</a> · '
-                      f'<a href="series/{aid}/SHA256SUMS">SHA256SUMS</a></p><div class="images">')
+                      f'<p>{origin} · '
+                      f'<a href="{base}/manifest.json">Manifest</a> · '
+                      f'<a href="{base}/SHA256SUMS">SHA256SUMS</a></p><div class="images">')
         for i in sorted(m["images"], key=lambda i:(i["scenario"],i["theme"],i["width"],i["height"])):
             label = f'{i["scenario"]} · {i["theme"]} · {i["width"]} × {i["height"]}'
             chunks.append(f'<figure data-scenario="{e(i["scenario"])}" data-theme="{e(i["theme"])}" data-key="{e(i["path"])}">'
-                          f'<img data-src="series/{aid}/{e(i["path"])}" width="{i["width"]}" height="{i["height"]}" '
+                          f'<img data-src="{base}/{e(i["path"])}" width="{i["width"]}" height="{i["height"]}" '
                           f'alt="{e(label)}" loading="lazy"><figcaption>{e(label)}</figcaption></figure>')
         chunks.append("</div></section>")
     chunks.append("</div><script>"+SCRIPT+"</script></main></body></html>")
