@@ -29,3 +29,7 @@ Wspólny manifest i lockfile w `deploy/playwright-tools` przypinają Playwright 
 ## Granica wykonania nadzorowanego
 
 Nie dodano usługi VPS, portu ani kontenera. Ścieżka v4 używa istniejącego HTTPS Areny i osobnego pakietu Android; wewnątrz urządzenia przekazywanie następuje przez Binder. Obserwator i Worker nie współdzielą UID ani prywatnych kluczy. Konfiguracja wdrożeniowa (nieobjęta bieżącym PR) musi wskazywać zaufane publiczne certyfikaty pakietów i przypiąć niezależny publiczny klucz obserwatora.
+
+### Planowany magazyn Visual Preview na VPS (#569, 6P.3B)
+
+Kod w /opt/arena-visual-preview/releases, konfiguracja w /etc/arena-visual-preview, prealokowany obraz ext4 1 GiB na /data/arena-visual-preview-volume, osobny mount /var/lib/arena-visual-preview i prywatny katalog store. Odrębne konto bez sudo i dodatkowych grup. Szablony systemd w deploy/visual-preview/systemd (mount, audit.service, audit.timer) nie są instalowane ani uruchamiane. Audit wyłącznie read-only co 5 minut, bez automatycznego montowania i bez DELETE; 256 MiB/25% CPU/32 tasks. Rezerwy niezależnie na / i /data: 11 GiB i 350000 inode. Pełny UUID, fizyczna pojemność, sandbox i limity wymagają odbioru po osobnej zgodzie. Nie zmieniamy istniejących partycji, Caddy ani Agent Browser. Szczegóły: docs/visual-preview-volume.md.

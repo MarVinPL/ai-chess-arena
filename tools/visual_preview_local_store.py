@@ -144,9 +144,10 @@ class LocalSeries:
 
 
 class Store:
-    def __init__(self, root, *, clock=utcnow):
+    def __init__(self, root, *, clock=utcnow, volume_policy=None):
         self.root = Path(os.path.abspath(root))
         self.clock = clock
+        self.volume_policy = volume_policy
         vp.require(self.root.resolve() == self.root, "symlink in storage path")
 
     @contextmanager
@@ -155,6 +156,8 @@ class Store:
         try:
             dev = os.fstat(fd).st_dev
             safe_stat(os.fstat(fd), dev, directory=True)
+            if self.volume_policy is not None:
+                self.volume_policy.verify(fd)
             yield fd, dev
         finally:
             os.close(fd)
@@ -182,13 +185,13 @@ class Store:
             os.fsync(fd)
 
     @contextmanager
-    def _locked(self):
+    def _locked(self, *, read_only=False):
         with self._root() as (fd, dev):
             with directory(fd, ".state", dev) as state:
                 vp.require(LOCK_NAME in entries(state), "missing stable lock")
                 safe_stat(os.stat(LOCK_NAME, dir_fd=state, follow_symlinks=False),
                           dev, directory=False)
-                with self._existing_lock(state, dev):
+                with self._existing_lock(state, dev, read_only=read_only):
                     actual_root = os.stat(self.root, follow_symlinks=False)
                     actual_state = os.stat(".state", dir_fd=fd, follow_symlinks=False)
                     vp.require((actual_root.st_dev, actual_root.st_ino) == (dev, os.fstat(fd).st_ino)
@@ -198,8 +201,9 @@ class Store:
 
     @staticmethod
     @contextmanager
-    def _existing_lock(state, dev):
-        lock = os.open(LOCK_NAME, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=state)
+    def _existing_lock(state, dev, *, read_only=False):
+        access = os.O_RDONLY if read_only else os.O_RDWR
+        lock = os.open(LOCK_NAME, access | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=state)
         try:
             info = os.fstat(lock)
             safe_stat(info, dev, directory=False)
@@ -282,9 +286,11 @@ class Store:
                    "publication metadata too large")
         return new, html
 
-    @staticmethod
-    def _metadata_reserve(fd, dev):
+    def _metadata_reserve(self, fd, dev):
         usage = file_usage(fd, dev)
+        if self.volume_policy is not None:
+            self.volume_policy.check(fd, usage, METADATA_BYTES, 4, BUDGET)
+            return
         disk = os.fstatvfs(fd)
         vp.require(max(usage[:2]) + METADATA_BYTES <= BUDGET
                    and disk.f_bavail * disk.f_frsize >= RESERVE_BYTES + METADATA_BYTES
@@ -454,7 +460,7 @@ class Store:
 
     def dry_run(self):
         """No deletion, admission or index write. Invalid inventory raises."""
-        with self._locked() as (fd, dev, state):
+        with self._locked(read_only=True) as (fd, dev, state):
             now = self.clock()
             _, series, usage = self._inventory(fd, dev, state, now)
             plan = self._plan(series, usage, now)
@@ -465,8 +471,10 @@ class Store:
                 plan["capacity_available"] = dict.fromkeys(gallery.PLATFORMS, False)
             return plan
 
-    @staticmethod
-    def _resources(fd, usage):
+    def _resources(self, fd, usage):
+        if self.volume_policy is not None:
+            self.volume_policy.check(fd, usage, TRANSACTION_BYTES, TRANSACTION_INODES, BUDGET)
+            return
         disk = os.fstatvfs(fd)
         vp.require(max(usage[:2]) + TRANSACTION_BYTES <= BUDGET
                    and disk.f_bavail * disk.f_frsize >= RESERVE_BYTES + TRANSACTION_BYTES
