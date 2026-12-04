@@ -4,6 +4,7 @@ import sys
 
 from tools import visual_preview as vp
 from tools.visual_preview_local_store import Store
+from tools.visual_preview_access import load_access
 from tools.visual_preview_volume import DedicatedVolume, STORE
 
 
@@ -12,7 +13,9 @@ def main():
         print("Only --dry-run is supported", file=sys.stderr)
         return 2
     try:
-        report = Store(STORE, volume_policy=DedicatedVolume()).dry_run()
+        access = load_access()
+        access.actor(write=True)
+        report = Store(STORE, volume_policy=DedicatedVolume(), access=access).dry_run()
         report["physical_retention_enforced"] = False
         report["real_capture_authorized"] = False
         report["deletion_authorized"] = False

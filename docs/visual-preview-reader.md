@@ -216,3 +216,13 @@ Benchmark harness nie dowodzi rzeczywistego DedicatedVolume,
 systemd socket activation ani izolacji SSH. Pozostałe bramki:
 #592 odrębne UID, #593 ograniczony SSH, #594 trwała ochrona TTL.
 NO-GO aktywacji readera do ich osobnego odbioru.
+
+## #592 — split reader/writer identity
+
+The prior shared-UID limitation is superseded in source by the exact
+named POSIX ACL contract in [visual-preview-access.md](visual-preview-access.md).
+New reader startup requires the root-owned access pin and its own
+UID/GID; writer keeps ownership and explicit ACL creation throughout
+staging/recovery. Reader has read-only DAC independently of systemd.
+Operator must never become reader UID. Actual migration and rollback
+remain separately approved; no change to deployed release or timer.

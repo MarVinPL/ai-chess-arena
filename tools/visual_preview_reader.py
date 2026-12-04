@@ -22,7 +22,8 @@ from pathlib import Path
 from tools import visual_preview as vp
 from tools import visual_preview_gallery as gallery
 from tools import visual_preview_local as local
-from tools.visual_preview_local_store import Store, directory, MAX_INDEX, utcnow
+from tools.visual_preview_local_store import Store, MAX_INDEX, utcnow
+from tools.visual_preview_access import load_access
 from tools.visual_preview_volume import DedicatedVolume, STORE, root_owned
 
 SOCKET_PATH = Path("/run/arena-visual-preview-reader/gallery.sock")
@@ -176,8 +177,8 @@ class Reader:
                 if name not in pins:
                     return None
                 pin, expected_size, limit, content_type = pins[name]
-                with directory(fd,"series",dev) as sf, directory(sf,platform,dev) as pf, directory(pf,cid,dev) as bundle:
-                    size, digest, body = vp.read_regular(name,limit,dir_fd=bundle,collect=True)
+                with self.store.directory(fd,"series",dev) as sf, self.store.directory(sf,platform,dev) as pf, self.store.directory(pf,cid,dev) as bundle:
+                    size, digest, body = self.store.read(bundle,name,limit,collect=True)
                 vp.require(hmac.compare_digest(digest,pin) and
                            (expected_size is None or expected_size==size),"response bytes differ")
                 result = Response(body,content_type,selected.expires)
@@ -318,7 +319,9 @@ def main():
     try:
         vp.require(os.geteuid()!=0,"reader must not run as root")
         uid = operator_uid()
-        reader = Reader(Store(STORE,volume_policy=DedicatedVolume()))
+        access = load_access()
+        vp.require(os.geteuid() == access.reader_uid and uid not in (access.writer_uid, access.reader_uid), "reader identity differs")
+        reader = Reader(Store(STORE,volume_policy=DedicatedVolume(),access=access))
         signal.signal(signal.SIGALRM,alarm)
         with inherited_socket() as listener:
             # Keep the process clock high-water mark across idle requests.
