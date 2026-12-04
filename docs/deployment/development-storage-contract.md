@@ -1070,3 +1070,160 @@ reviewed in subsequent stages before any separately approved live
 pilot. #584/#585 keep deployment and durable-data ownership;
 #506 remains operational NO-GO. No real process, service, key,
 configuration, migration, toolchain copy, CI dispatch or merge here.
+
+## Stage 3D — protected persistence and crash-recovery contract (#586)
+
+Independent review of 3C: the signed CAS receipt binds journal revisions
+and an archive subject digest, but not the exact durable archive bytes;
+an independently current anchor is an assumption, and the receipt flags
+do not establish the order of writes or distinguish a crash before/after
+anchor advancement. A stale signed journal and receipt remain valid
+signatures. The public Proposal type is constructible, so a storage
+adapter must never treat an arbitrary submitted Proposal as authorization.
+The additive pure model tools/light_development_persistence.py preserves
+all 3A–3C modules and 462 tests. It reviews a separately authenticated
+two-phase anchor protocol and synthetic crash snapshots, not a disk
+backend, trusted anchor service, key provisioner or live executor.
+
+### Protected storage and authority boundary
+
+Proposed, not created, private store root:
+ /data/evidence/ai-chess-arena/light-development (mode 0700, independently
+pinned owner/group, directory inode, ACL digest and canonical realpath,
+exact ext4 /data UUID/device/mount ID, no alias or fallback).
+No actual host identities or credentials in repository fixtures.
+The eventual #585 storage implementation must independently establish
+protection of the whole path ancestry, file types, ACL and absence of
+task/executor access, exclusive writer, bounded bytes and inodes, complete
+visibility of staging, durable immutable generation objects and their
+referenced archive. Signed observations in 3D declare these facts; they
+are not filesystem or ACL measurements. Unknown protection fails closed.
+Changed mount identity, even after reboot, requires separately authorized
+requalification, never initialization of an empty replacement store.
+
+Add a fourth distinct key (anchor/transition authority), separate from
+owner, observer and storage signer; the anchored protection digest binds
+the entire keyset and exact expected store identity. No implicit rotation
+or recovery by changing those pins. The anchor authority must independently
+recompute the exact 3C transition using the authenticated original inputs,
+owner/observer signatures, lifecycle policy and matching keyset before
+signing the intent, not simply sign a client-generated Proposal. The 3D
+structural cross-check also preserves all used IDs, prevents clearing HOLD
+or premature completion, and checks prior revision, digest and legal
+phase/sequence. It does not duplicate the full 3C validation. No real
+transition reviewer or signer is implemented.
+
+The independent anti-rollback head contains store UUID, strictly
+increasing serial, committed journal revision/digest, exact committed
+archive SHA-256 and length, previous committed intent digest, pending
+intent digest (or zero) and protection digest. Serial advances twice per
+journal revision (begin and commit). Trust must independently supply the
+latest serial/digest, keyset and expected store, fresh read challenge,
+boot-relative time and protected writer epoch. Anchor witness and
+storage readback have separate signature domains and the same fresh
+challenge, boot and head digest. A signed historical head is not freshness.
+The anchor must exist outside the data disk's restore/rollback domain;
+a file, backup or second partition restored with the VPS is insufficient.
+No actual independent durable authority is selected or installed here.
+A lost or unavailable independently current anchor freezes all work.
+If both local storage and the supposedly independent trusted head can
+be rolled back together, the model cannot detect the rollback. This
+is a hard operational NO-GO, not waived by successful fixtures.
+
+### Proposed transaction protocol
+
+1. Recompute 3C candidate on the exact committed head. Independently
+   approve canonical proposal digest, next journal revision/digest,
+   archive subject, exact opaque archive delta bytes/hash/length,
+   protected writer epoch, boot and a finite write window. Intent uses
+   its own signature domain. No arbitrary proposal or missing old
+   archive accepted; verify the exact current journal and archive bytes.
+2. CAS independent anchor from stable to pending, consuming the next
+   serial and recording the exact signed intent digest BEFORE any local
+   writes. Require confirmed latest-head readback before local staging.
+   An uncertain CAS freezes; no blind retry, new intent or local write.
+   Pending is a durable store-wide block, including before reservation
+   is committed. A restore of local files cannot clear it.
+3. Write only the intent-bound immutable archive generation, fsync
+   content and parent directory and independently read back exact bytes.
+   Then stage the intent-bound journal generation with the same
+   durability checks. Retain the old generation. Do not overwrite
+   current or mutate old evidence. Signed facts distinguish absent,
+   protected partial and durable objects; record original writer-epoch
+   archive durability and journal start/durability ordering. A matching
+   hash without file AND directory fsync/readback is insufficient.
+4. Only the original uninterrupted protected writer epoch in the same
+   boot within the approved window may propose final anchor CAS. Require
+   exact old and staged journal/archive bytes and authenticated ordered
+   readback. Advance serial, commit the candidate journal and archive
+   digests, clear pending in that one independent CAS. Generation
+   classification changes logically by anchor; no later mutable pointer
+   rename is relied on for correctness. Do not perform post-CAS removal.
+5. Confirm the final independently current anchor and exact committed
+   bytes with a fresh storage view, then verify the 3C receipt against
+   that anchor, prior revision and archive subject. An acknowledgement
+   lost after final CAS is inspected, not replayed as a new transition.
+
+New conservative source proposals: a 5 s maximum intent window
+(including staging and anchor round trip, not a measured achievable
+latency), a fresh read within 5 s, and a writer epoch that must rotate
+on restart or uncertain ownership. Pending readback can be classified
+across boots without interpreting old monotonic timestamps as the new
+boot's clock. Original timestamp ordering is signed claimed history;
+actual external CAS, exclusive ownership, clock and durable timestamps
+remain to be established. Normal commit cannot use a different epoch,
+boot or expired intent. Recovery never calls normal commit.
+
+The journal shape remains capped at 2 MiB. The opaque per-transition
+archive delta is capped at 4 MiB; this is NOT an extra 4 MiB entitlement
+per event or authorization to allocate that amount. Independent
+budget qualification must account for the original 3C total evidence
+4 MiB/16 files, retention minimum 90 days, active holds and separate
+journal/intent/generation metadata and inode/temporary costs, including
+retained predecessor objects. #585 must verify complete archive manifest,
+actual signed event chain and historical reachability, redaction,
+retention/backup/restore and aggregate quotas before a real writer.
+The opaque bytes are exact hash commitments, not proof of complete
+archive content. This module does not parse a manifest or implement
+retention, offsite backup, wire decoding, filesystem access or compaction.
+Do not evict tombstones or unique data to fit a budget.
+
+### Fault and recovery disposition
+
+| Observation after fault | Disposition |
+| --- | --- |
+| Stable anchor, exact old journal/archive, no staging | Stable readback only; active attempt requires HOLD |
+| Pending intent, no/partial archive, no journal | Preserve pending; incomplete, no retry |
+| Pending, durable exact archive, absent/partial journal | Preserve pending; incomplete, no retry |
+| Pending, both durable and ordered, exact signed intent | Pending verified; manual reconciliation required |
+| Journal staged before durable archive, wrong digest, missing intent, unclassified objects, unreadable/rolled-back anchor or protection mismatch | Freeze, no writable candidate |
+| Final CAS committed, acknowledgement lost, exact committed pair | Inspect only; active attempt requires HOLD, latched HOLD remains latched |
+| Final CAS committed, new journal/archive missing or corrupt | Freeze; never fall back to previous head |
+
+Recovery returns only a classification, never a candidate head. A
+pending anchor is not a successfully written HOLD journal; it is an
+independent block that prevents another reservation or slot reuse.
+When an active committed attempt is recovered, 3C can propose HOLD
+using the same protected two-phase protocol only after separately
+authorized reconciliation. Unknown anchor or ambiguous pending
+transaction cannot be "repaired" by writing an unanchored HOLD,
+clearing pending, restoring older journal or claiming termination.
+A latched HOLD and replay tombstones are preserved; no automatic
+resume, release, cancellation, rollback or deletion API. Even an
+exact committed readback does not establish operational stop or
+authorization; every Result has execution_authorized=False,
+release_authorized=False and persisted=False. The last property
+describes the pure review, not a claim about a real disk.
+
+#585 owns the actual protected archive/manifest, aggregate budget,
+journal retention, independent backup/restore and recovery implementation;
+its SQLite code/DB pair and active production database are unchanged.
+#584 owns future deployment/systemd and #583 release slots. Coordinate
+source interfaces; do not create a duplicate backup/retention service
+or global admission controller. Before live use independently resolve
+the anchor's real failure domain and durability, protected signer and
+3C recomputation, bounded decoder, manifest closure, transaction lease,
+actual fsync/atomic CAS under crashes, store ACLs, measurable total
+budgets and authorized manual reconciliation. No store, anchor, key,
+account, unit, timer, real file write test, tool execution, copy,
+activation, heavy build, CI dispatch or merge in 3D.
