@@ -44,6 +44,71 @@ class SnapshotTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             snapshot.transfer(self.cold, self.warm)
 
+    def test_realistic_maven_hash_directory_variants(self):
+        # Actual cache inventory includes lengths 37, 38, 39 and 40.
+        # Deterministic tiny content produces canonical SHA-1 directory names
+        # with precisely one, two or three leading zero nibbles.
+        fixtures = {}
+        for i in range(100_000):
+            payload = f"gradle-maven-fixture-{i}".encode()
+            digest = hashlib.sha1(payload).hexdigest()
+            compact = digest.lstrip("0") or "0"
+            if len(compact) in (37, 38, 39):
+                fixtures.setdefault(len(compact), (payload, digest, compact))
+            if len(fixtures) == 3:
+                break
+        self.assertEqual(set(fixtures), {37, 38, 39})
+        for length, (data, digest, compact) in fixtures.items():
+            for kind, name in (("canonical", compact), ("padded", digest)):
+                file = (self.cold / "caches/modules-2/files-2.1/org.jetbrains.kotlin"
+                        / f"kotlin-compiler-{kind}-{length}" / "2.3.21" / name
+                        / "compiler-2.3.21.jar")
+                file.parent.mkdir(parents=True)
+                file.write_bytes(data)
+        before = snapshot.transfer(self.cold, self.warm)
+        self.assertEqual(before, snapshot.inventory(self.warm))
+        self.assertEqual(len([k for k in before["files"] if "compiler-2.3.21.jar" in k]), 6)
+
+    def test_partial_or_malformed_hash_not_accepted(self):
+        digest = hashlib.sha1(b"fixture").hexdigest()
+        for bad in (digest[1:], "f"*40, digest.upper(), "g"*40, "0"*41, "0"+digest[2:]):
+            with self.subTest(bad=bad):
+                wrong = self.artifact.parent.parent / bad
+                wrong.mkdir()
+                (wrong / "bad.jar").write_bytes(b"fixture")
+                with self.assertRaisesRegex(ValueError, "Gradle artifact|Gradle SHA-1"):
+                    snapshot.transfer(self.cold, self.warm)
+                self.assertEqual(list(self.warm.iterdir()), [])
+                (wrong / "bad.jar").unlink()
+                wrong.rmdir()
+
+    def test_noncanonical_intermediate_zero_padding_refused(self):
+        for i in range(10_000):
+            data = f"padding-{i}".encode()
+            digest = hashlib.sha1(data).hexdigest()
+            if digest.startswith("00") and not digest.startswith("000"):
+                break
+        else:
+            self.fail("missing deterministic hash fixture")
+        path = self.artifact.parent.parent / digest[1:] / "bad.jar"
+        path.parent.mkdir()
+        path.write_bytes(data)
+        with self.assertRaisesRegex(ValueError, "noncanonical Gradle SHA-1"):
+            snapshot.transfer(self.cold, self.warm)
+
+    def test_unexpected_layout_reports_escaped_relative_path(self):
+        path = self.cold / "caches/modules-2/files-2.1" / "bad\n::error::entry"
+        path.write_bytes(b"invalid")
+        with self.assertRaises(ValueError) as err:
+            snapshot.transfer(self.cold, self.warm)
+        message = str(err.exception)
+        self.assertIn("unexpected Gradle artifact layout", message)
+        self.assertIn("files-2.1/bad", message)
+        self.assertNotIn(str(self.cold), message)
+        self.assertNotIn("\n", message)
+        self.assertIn(r"\n", message)
+        self.assertEqual(list(self.warm.iterdir()), [])
+
     def test_limit_counts_logical_bytes(self):
         with patch.object(snapshot, "BUDGET", 13):
             with self.assertRaises(ValueError):
