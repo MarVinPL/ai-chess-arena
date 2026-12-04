@@ -1,4 +1,4 @@
-"""Private, synthetic-only preview reader; systemd AF_UNIX activation only.
+"""Private preview reader; systemd AF_UNIX activation only.
 
 The root-owned configuration and trusted writer are trust boundaries.
 No bind(), writes to the store, producer, recovery, or retention transport.
@@ -22,6 +22,7 @@ from pathlib import Path
 from tools import visual_preview as vp
 from tools import visual_preview_gallery as gallery
 from tools import visual_preview_local as local
+from tools import visual_preview_historical as historical
 from tools.visual_preview_local_store import Store, MAX_INDEX, utcnow
 from tools.visual_preview_access import load_access
 from tools.visual_preview_clock import LeaseClock, boot_tick, NS
@@ -176,13 +177,18 @@ class Reader:
             # Use the lower UTC bound for admission of creation/ledger times;
             # use the upper bound exclusively for expiry decisions.
             inventory_now = start if self.qualification is None else self.lease_observation.lower
-            _, series, _ = self.store._inventory(fd, dev, state, inventory_now, self._structure_cache)
+            ledger, series, _ = self.store._inventory(fd, dev, state, inventory_now, self._structure_cache)
+            real = ledger["mode"] == historical.MODE
+            vp.require(not real or self.qualification is not None, "historical reader requires qualification")
             now = self.now()
             valid = [s for s in series if now < s.expires]
             if path in ("/","/index.html"):
-                valid.sort(key=lambda s:(s.receipt["capture"]["created_at"],
-                                         s.receipt["capture"]["capture_id"]),reverse=True)
-                body = gallery.render_html(valid, [], now, local_synthetic=True).encode()
+                valid.sort(key=lambda s:(local.capture(s.receipt)["created_at"],
+                                         local.capture_id(s.receipt)),reverse=True)
+                unavailable = ([{"artifact_id":s.receipt["original"]["artifact_id"], "reason":"EXPIRED"}
+                                for s in series if now >= s.expires] if real else [])
+                body = gallery.render_html(valid, unavailable, now, local_synthetic=not real,
+                                           local_historical=real).encode()
                 vp.require(len(body) <= MAX_INDEX, "reader HTML exceeds limit")
                 expiry = min((s.expires for s in valid),default=None)
                 result = Response(body,"text/html; charset=utf-8",expiry)
@@ -194,13 +200,13 @@ class Reader:
                 if not local.ID.fullmatch(cid):
                     return None
                 selected = next((s for s in valid if
-                                 s.receipt["capture"]["platform"]==platform and
-                                 s.receipt["capture"]["capture_id"]==cid),None)
+                                 local.capture(s.receipt)["platform"]==platform and
+                                 local.capture_id(s.receipt)==cid),None)
                 if selected is None:
                     return None
                 pins = {i["path"]:(i["sha256"],i["size"],vp.MAX_PNG,"image/png")
                         for i in selected.manifest["images"]}
-                pins["manifest.json"]=(selected.receipt["manifest_sha256"],None,
+                pins["manifest.json"]=(local.manifest_pin(selected.receipt),None,
                                        vp.MAX_MANIFEST,"application/json")
                 sums = "".join(f"{h}  {n}\n" for n,(h,*_) in sorted(pins.items())).encode()
                 pins["SHA256SUMS"]=(gallery.digest(sums),len(sums),gallery.MAX_SUMS,"text/plain; charset=utf-8")

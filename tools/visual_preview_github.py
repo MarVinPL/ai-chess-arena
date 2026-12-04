@@ -43,13 +43,13 @@ ROUTE = re.compile(
 )
 
 
-def bounded_get(route, limit):
+def bounded_get(route, limit, *, directory=None):
     """Fixed repository, GET only. Existing gh auth; no token in arguments/logs."""
     vp.require(isinstance(route, str) and ROUTE.fullmatch(route),
                "invalid GitHub route")
     def bound():
         resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
-    with tempfile.TemporaryFile() as output:
+    with tempfile.TemporaryFile(dir=directory) as output:
         try:
             subprocess.run(["gh", "api", "--method", "GET", "repos/" + REPO + ("/" + route if route else "")],
                            stdout=output, stderr=subprocess.DEVNULL, check=True,
@@ -63,18 +63,26 @@ def bounded_get(route, limit):
 
 
 class GitHub:
+    def __init__(self, *, directory=None):
+        self.directory = directory
+
+    def _read(self, route, limit):
+        if self.directory is None:
+            return bounded_get(route, limit)
+        return bounded_get(route, limit, directory=self.directory)
+
     def get(self, route):
         try:
-            return json.loads(bounded_get(route, MAX_JSON).decode("utf-8"),
+            return json.loads(self._read(route, MAX_JSON).decode("utf-8"),
                               object_pairs_hook=vp._unique_pairs, parse_constant=vp._reject_constant)
         except (ValueError, UnicodeError, RecursionError) as exc:
             raise vp.PreviewError("invalid GitHub JSON") from exc
 
     def logs(self, job):
-        return bounded_get(f"actions/jobs/{job}/logs", MAX_LOG).decode("utf-8", errors="strict")
+        return self._read(f"actions/jobs/{job}/logs", MAX_LOG).decode("utf-8", errors="strict")
 
     def archive(self, aid, size):
-        return bounded_get(f"actions/artifacts/{aid}/zip", min(size+1, gallery.MAX_ARCHIVE))
+        return self._read(f"actions/artifacts/{aid}/zip", min(size+1, gallery.MAX_ARCHIVE))
 
 
 def list_previews(api):
