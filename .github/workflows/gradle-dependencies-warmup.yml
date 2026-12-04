@@ -11,6 +11,8 @@ on:
       - 'scripts/gradle_local_verify_apk.sh'
       - 'scripts/gradle_local_cold_warm.sh'
       - 'scripts/gradle_local_snapshot.py'
+      - 'tests/test_gradle_local_cache_gate.cjs'
+      - '.github/actions/gradle-local-cache-gate/**'
       - 'scripts/ci_npm_toolchain.cjs'
       - 'scripts/ci_npm_cache_key.cjs'
       - 'scripts/retry_http_429.py'
@@ -27,6 +29,8 @@ on:
       - 'scripts/gradle_local_verify_apk.sh'
       - 'scripts/gradle_local_cold_warm.sh'
       - 'scripts/gradle_local_snapshot.py'
+      - 'tests/test_gradle_local_cache_gate.cjs'
+      - '.github/actions/gradle-local-cache-gate/**'
       - 'scripts/ci_npm_toolchain.cjs'
       - 'scripts/ci_npm_cache_key.cjs'
       - 'scripts/retry_http_429.py'
@@ -731,20 +735,25 @@ jobs:
       CARGO_BUILD_JOBS: '2'
       GRADLE_OPTS: '-Dorg.gradle.workers.max=2 -Dorg.gradle.parallel=false -Dorg.gradle.jvmargs=-Xmx1536m'
     steps:
-      - name: Require effective cache denial and approved source
+      - name: Require hosted runner and approved source
         working-directory: .
         shell: bash
         run: |
           set -euo pipefail
-          test "${ACTIONS_CACHE_MODE:-}" = none
-          test "${RUNNER_ENVIRONMENT:-}" = github-hosted
-          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
-          test "$EXPECTED_SHA" = "$GITHUB_SHA"
+          failed=0
+          if test "${RUNNER_ENVIRONMENT:-}" = github-hosted; then echo RUNNER_ENVIRONMENT_PASS; else echo RUNNER_ENVIRONMENT_REFUSED; failed=1; fi
+          if [[ "${EXPECTED_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then echo EXPECTED_SHA_FORMAT_PASS; else echo EXPECTED_SHA_FORMAT_REFUSED; failed=1; fi
+          if test -n "${EXPECTED_SHA:-}" && test "$EXPECTED_SHA" = "${GITHUB_SHA:-}"; then echo EXPECTED_SHA_MATCH_PASS; else echo EXPECTED_SHA_MATCH_REFUSED; failed=1; fi
+          test "$failed" = 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
           submodules: false
+      - name: Verify actual runner-provided cache mode
+        uses: ./.github/actions/gradle-local-cache-gate
+        with:
+          phase: verify
       - name: Verify local snapshot contract without builds
         working-directory: .
         shell: bash
@@ -752,6 +761,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
           PYTHONDONTWRITEBYTECODE=1 python3 tests/test_gradle_local_snapshot.py
+          node tests/test_gradle_local_cache_gate.cjs
           echo LOCAL_CACHE_DENIAL_SYNTHETIC_OK
       - name: Read and validate setup-node gitlink
         if: ${{ !inputs.local_synthetic_only }}
@@ -898,6 +908,6 @@ jobs:
           test "$(cargo --version | cut -d ' ' -f 2)" = 1.100.1
       - name: Execute isolated local cold and warm Gradle proof
         if: ${{ !inputs.local_synthetic_only }}
-        working-directory: .
-        shell: bash
-        run: bash scripts/gradle_local_cold_warm.sh
+        uses: ./.github/actions/gradle-local-cache-gate
+        with:
+          phase: build
