@@ -146,7 +146,7 @@ class VolumeTests(unittest.TestCase):
 
     def test_audit_cli_no_mutation_and_exit_codes(self):
         for args,expected in ((["audit","--recover"],2),(["audit","--dry-run"],0)):
-            with patch.object(audit.sys,"argv",args), patch.object(audit,"Store") as cls:
+            with patch.object(audit.sys,"argv",args), patch.object(audit,"Store") as cls, patch.object(audit,"load_access"):
                 with contextlib.redirect_stdout(io.StringIO()) as out,contextlib.redirect_stderr(io.StringIO()):
                     cls.return_value.dry_run.return_value={"blocked_reasons":[]}
                     self.assertEqual(audit.main(),expected)
@@ -156,11 +156,17 @@ class VolumeTests(unittest.TestCase):
                     cls.return_value.commit_synthetic.assert_not_called()
                     cls.return_value.recover_synthetic.assert_not_called()
                 else:cls.assert_not_called()
-        with patch.object(audit.sys,"argv",["audit","--dry-run"]),patch.object(audit,"Store") as cls:
+        with patch.object(audit.sys,"argv",["audit","--dry-run"]),patch.object(audit,"Store") as cls, patch.object(audit,"load_access"):
             cls.return_value.dry_run.side_effect=vp.PreviewError("mount mismatch")
             with contextlib.redirect_stdout(io.StringIO()) as out,contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(audit.main(),1)
                 self.assertEqual(out.getvalue(),"")
+
+    def test_audit_missing_access_pin_fails_closed(self):
+        with patch.object(audit.sys,"argv",["audit","--dry-run"]),patch.object(audit,"Store") as cls,patch.object(audit,"load_access",side_effect=FileNotFoundError):
+            with contextlib.redirect_stdout(io.StringIO()),contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(audit.main(),1)
+            cls.assert_not_called()
 
     def test_units_are_audit_only(self):
         root=Path(__file__).resolve().parents[1]/"deploy/visual-preview/systemd"

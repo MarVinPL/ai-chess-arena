@@ -52,48 +52,59 @@ def safe_stat(s, device, *, directory):
                "unsafe local storage entry")
 
 
+def check_fd(fd, device, *, directory, access=None):
+    if access is None:
+        safe_stat(os.fstat(fd), device, directory=directory)
+    else:
+        access.check(fd, device, directory=directory)
+
+
 @contextmanager
-def directory(parent, name, device):
+def directory(parent, name, device, *, access=None):
     fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
     try:
-        safe_stat(os.fstat(fd), device, directory=True)
+        check_fd(fd, device, directory=True, access=access)
         yield fd
     finally:
         os.close(fd)
 
 
-def write_new(fd, name, data):
+def write_new(fd, name, data, *, access=None):
     out = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
                   0o600, dir_fd=fd)
     try:
         with os.fdopen(out, "wb", closefd=False) as f:
             f.write(data)
             f.flush()
+            if access is not None:
+                access.grant_new(out, os.fstat(fd).st_dev, directory=False)
             os.fsync(f.fileno())
     finally:
         os.close(out)
 
 
-def sync_regular(fd, name):
+def sync_regular(fd, name, *, access=None):
     """Make already validated bytes durable before recovering a rename."""
     f = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
     try:
-        safe_stat(os.fstat(f), os.fstat(fd).st_dev, directory=False)
+        check_fd(f, os.fstat(fd).st_dev, directory=False, access=access)
         os.fsync(f)
     finally:
         os.close(f)
 
 
-def replace_file(fd, name, data):
+def replace_file(fd, name, data, *, access=None):
     # A leftover .next is an incomplete transaction, never silently overwritten.
     tmp = name + ".next"
-    write_new(fd, tmp, data)
+    if access is None:
+        write_new(fd, tmp, data)
+    else:
+        write_new(fd, tmp, data, access=access)
     os.replace(tmp, name, src_dir_fd=fd, dst_dir_fd=fd)
     os.fsync(fd)
 
 
-def read_json(fd, name, limit):
-    _, _, data = vp.read_regular(name, limit, dir_fd=fd, collect=True)
+def decode_json(data):
     try:
         value = json.loads(data.decode("utf-8"), object_pairs_hook=vp._unique_pairs,
                            parse_constant=vp._reject_constant)
@@ -101,6 +112,11 @@ def read_json(fd, name, limit):
         return value
     except (UnicodeError, ValueError, RecursionError) as exc:
         raise vp.PreviewError("invalid local ledger") from exc
+
+
+def read_json(fd, name, limit):
+    _, _, data = vp.read_regular(name, limit, dir_fd=fd, collect=True)
+    return decode_json(data)
 
 
 def entries(fd):
@@ -112,21 +128,33 @@ def entries(fd):
     return result
 
 
-def file_usage(fd, device, depth=0):
+def file_usage(fd, device, depth=0, *, access=None):
     """Bounded tree inventory including all staging/metadata, not just PNGs."""
     vp.require(depth <= 4, "unexpected storage depth")
     s = os.fstat(fd)
-    safe_stat(s, device, directory=True)
+    check_fd(fd, device, directory=True, access=access)
     logical, allocated, count = s.st_size, s.st_blocks * 512, 1
     names = entries(fd)
     vp.require(len(names) <= 64, "too many storage entries")
     for name in names:
         st = os.stat(name, dir_fd=fd, follow_symlinks=False)
         if stat.S_ISDIR(st.st_mode):
-            with directory(fd, name, device) as child:
-                a,b,c = file_usage(child, device, depth+1)
+            with directory(fd, name, device, access=access) as child:
+                a,b,c = file_usage(child, device, depth+1, access=access)
         else:
-            safe_stat(st, device, directory=False)
+            if access is None:
+                safe_stat(st, device, directory=False)
+            else:
+                vp.require(stat.S_ISREG(st.st_mode), "unsafe storage file type")
+                f = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+                try:
+                    access.check(f, device, directory=False)
+                    opened = os.fstat(f)
+                    vp.require((st.st_dev, st.st_ino) == (opened.st_dev, opened.st_ino),
+                               "storage inode changed")
+                    st = opened
+                finally:
+                    os.close(f)
             a,b,c = st.st_size, st.st_blocks*512, 1
         logical += a
         allocated += b
@@ -144,18 +172,76 @@ class LocalSeries:
 
 
 class Store:
-    def __init__(self, root, *, clock=utcnow, volume_policy=None):
+    def __init__(self, root, *, clock=utcnow, volume_policy=None, access=None):
         self.root = Path(os.path.abspath(root))
         self.clock = clock
         self.volume_policy = volume_policy
+        self.access = access
         vp.require(self.root.resolve() == self.root, "symlink in storage path")
+
+    def directory(self, parent, name, dev):
+        return directory(parent, name, dev, access=self.access)
+
+    def usage(self, fd, dev):
+        return file_usage(fd, dev, access=self.access)
+
+    def read(self, fd, name, limit, *, collect=False):
+        kwargs = {"dir_fd": fd, "collect": collect}
+        if self.access is not None:
+            kwargs["check_fd"] = lambda f: self.access.check(f, os.fstat(fd).st_dev, directory=False)
+        return vp.read_regular(name, limit, **kwargs)
+
+    def json(self, fd, name, limit):
+        if self.access is None:
+            return read_json(fd, name, limit)
+        _, _, data = self.read(fd, name, limit, collect=True)
+        return decode_json(data)
+
+    def mkdir(self, fd, name):
+        os.mkdir(name, 0o700, dir_fd=fd)
+        if self.access is not None:
+            f = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            try:
+                self.access.grant_new(f, os.fstat(fd).st_dev, directory=True)
+            finally:
+                os.close(f)
+
+    def write(self, fd, name, data):
+        if self.access is None:
+            return write_new(fd, name, data)
+        return write_new(fd, name, data, access=self.access)
+
+    def replace(self, fd, name, data):
+        if self.access is None:
+            return replace_file(fd, name, data)
+        return replace_file(fd, name, data, access=self.access)
+
+    def sync(self, fd, name):
+        return sync_regular(fd, name, access=self.access)
+
+    @contextmanager
+    def initialize_lock(self, state, dev):
+        if self.access is None:
+            with local_lock(self.root / ".state"):
+                yield
+            return
+        # The stable lock is an empty regular inode. Never replace it.
+        lock = os.open(LOCK_NAME, os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_NOFOLLOW,
+                       0o600, dir_fd=state)
+        try:
+            self.access.grant_new(lock, dev, directory=False)
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            os.fsync(state)
+            yield
+        finally:
+            os.close(lock)
 
     @contextmanager
     def _root(self):
         fd = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
             dev = os.fstat(fd).st_dev
-            safe_stat(os.fstat(fd), dev, directory=True)
+            check_fd(fd, dev, directory=True, access=self.access)
             if self.volume_policy is not None:
                 self.volume_policy.verify(fd)
             yield fd, dev
@@ -164,33 +250,37 @@ class Store:
 
     def initialize_synthetic(self):
         """Initialize only an empty, already private caller-owned test root."""
+        if self.access is not None:
+            self.access.actor(write=True)
         with self._root() as (fd, dev):
             vp.require(not entries(fd), "store is not empty")
             self._resources(fd, (0, 0, 0))
             for name in ("series", ".staging", ".state"):
-                os.mkdir(name, 0o700, dir_fd=fd)
-            with directory(fd, "series", dev) as sf:
+                self.mkdir(fd, name)
+            with self.directory(fd, "series", dev) as sf:
                 for platform in gallery.PLATFORMS:
-                    os.mkdir(platform, 0o700, dir_fd=sf)
+                    self.mkdir(sf, platform)
                 os.fsync(sf)
-            with local_lock(self.root / ".state"), directory(fd, ".state", dev) as state:
+            with self.directory(fd, ".state", dev) as state, self.initialize_lock(state, dev):
                 now = self.clock()
                 gallery.now_check(now)
                 html = gallery.render_html([], [], now, local_synthetic=True).encode()
-                write_new(fd, "index.html", html)
+                self.write(fd, "index.html", html)
                 ledger = {"schema": 1, "mode": "synthetic-test", "observed_at": gallery.iso(now),
                           "receipts": [], "index_sha256": gallery.digest(html)}
-                write_new(state, "ledger.json", encode(ledger))
+                self.write(state, "ledger.json", encode(ledger))
                 os.fsync(state)
             os.fsync(fd)
 
     @contextmanager
     def _locked(self, *, read_only=False):
+        if self.access is not None:
+            self.access.actor(write=not read_only)
         with self._root() as (fd, dev):
-            with directory(fd, ".state", dev) as state:
+            with self.directory(fd, ".state", dev) as state:
                 vp.require(LOCK_NAME in entries(state), "missing stable lock")
-                safe_stat(os.stat(LOCK_NAME, dir_fd=state, follow_symlinks=False),
-                          dev, directory=False)
+                if self.access is None:
+                    safe_stat(os.stat(LOCK_NAME, dir_fd=state, follow_symlinks=False), dev, directory=False)
                 with self._existing_lock(state, dev, read_only=read_only):
                     actual_root = os.stat(self.root, follow_symlinks=False)
                     actual_state = os.stat(".state", dir_fd=fd, follow_symlinks=False)
@@ -199,14 +289,13 @@ class Store:
                                "storage identity changed")
                     yield fd, dev, state
 
-    @staticmethod
     @contextmanager
-    def _existing_lock(state, dev, *, read_only=False):
+    def _existing_lock(self, state, dev, *, read_only=False):
         access = os.O_RDONLY if read_only else os.O_RDWR
         lock = os.open(LOCK_NAME, access | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=state)
         try:
             info = os.fstat(lock)
-            safe_stat(info, dev, directory=False)
+            check_fd(lock, dev, directory=False, access=self.access)
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as exc:
@@ -241,20 +330,20 @@ class Store:
 
     def _scan_series(self, fd, dev, approved, now, *, pending=None, structure_cache=None):
         series, seen = [], set()
-        with directory(fd, "series", dev) as sf:
+        with self.directory(fd, "series", dev) as sf:
             vp.require(set(entries(sf)) == set(gallery.PLATFORMS), "unknown platform directory")
             for platform in gallery.PLATFORMS:
-                with directory(sf, platform, dev) as pf:
+                with self.directory(sf, platform, dev) as pf:
                     ids = entries(pf)
                     vp.require(len(ids) <= gallery.LIMIT, "physical series limit exceeded")
                     for cid in sorted(ids):
                         vp.require(cid in approved and cid not in seen
                                    and approved[cid]["capture"]["platform"] == platform,
                                    "unknown or misplaced series")
-                        with directory(pf, cid, dev) as bundle:
+                        with self.directory(pf, cid, dev) as bundle:
                             manifest, expiry = local.validate_bundle(bundle, approved[cid], now,
                                                                      stored=True, allow_expired=True,
-                                                                     structure_cache=structure_cache)
+                                                                     structure_cache=structure_cache, access=self.access)
                         series.append(LocalSeries(approved[cid], manifest, expiry))
                         seen.add(cid)
         vp.require(seen == set(approved) or
@@ -266,12 +355,12 @@ class Store:
         gallery.now_check(now)
         vp.require(set(entries(fd)) == ROOT_ENTRIES
                    and set(entries(state)) == STATE_ENTRIES, "unknown store entry or interrupted commit")
-        usage = file_usage(fd, dev)
-        with directory(fd, ".staging", dev) as staging:
+        usage = self.usage(fd, dev)
+        with self.directory(fd, ".staging", dev) as staging:
             vp.require(not entries(staging), "unresolved staging transaction")
-        ledger = read_json(state, "ledger.json", MAX_LEDGER)
+        ledger = self.json(state, "ledger.json", MAX_LEDGER)
         approved = self._ledger_rows(ledger, now)
-        _, index_pin, _ = vp.read_regular("index.html", MAX_INDEX, dir_fd=fd)
+        _, index_pin, _ = self.read(fd, "index.html", MAX_INDEX)
         vp.require(index_pin == ledger["index_sha256"], "index/ledger mismatch")
         series, _ = self._scan_series(fd, dev, approved, now, structure_cache=structure_cache)
         return ledger, series, usage
@@ -288,7 +377,7 @@ class Store:
         return new, html
 
     def _metadata_reserve(self, fd, dev):
-        usage = file_usage(fd, dev)
+        usage = self.usage(fd, dev)
         if self.volume_policy is not None:
             self.volume_policy.check(fd, usage, METADATA_BYTES, 4, BUDGET)
             return
@@ -298,18 +387,17 @@ class Store:
                    and disk.f_favail >= RESERVE_INODES + 4,
                    "resource reserve changed during staging")
 
-    @staticmethod
-    def _resume_file(fd, name, data):
+    def _resume_file(self, fd, name, data):
         """Resume only an exact, independently expected temporary metadata file."""
         tmp = name + ".next"
         if tmp in entries(fd):
-            _, _, actual = vp.read_regular(tmp, len(data), dir_fd=fd, collect=True)
+            _, _, actual = self.read(fd, tmp, len(data), collect=True)
             vp.require(actual == data, "incomplete or altered metadata temporary")
-            sync_regular(fd, tmp)
+            self.sync(fd, tmp)
             os.replace(tmp, name, src_dir_fd=fd, dst_dir_fd=fd)
             os.fsync(fd)
         else:
-            replace_file(fd, name, data)
+            self.replace(fd, name, data)
 
     def recover_synthetic(self):
         """Finish a fully verified journal-bound synthetic commit under the lock.
@@ -328,7 +416,7 @@ class Store:
                                                        STATE_ENTRIES | {JOURNAL,"ledger.json.next"}),
                        "unknown recovery entries")
             self._metadata_reserve(fd, dev)
-            j = read_json(state, JOURNAL, MAX_JOURNAL)
+            j = self.json(state, JOURNAL, MAX_JOURNAL)
             vp.fields(j, {"schema", "previous", "proposed", "capture_id"})
             vp.require(type(j["schema"]) is int and j["schema"] == 1, "invalid transaction journal")
             old, new, cid = j["previous"], j["proposed"], j["capture_id"]
@@ -348,13 +436,13 @@ class Store:
             vp.require(sum(r["capture"]["platform"] == platform for r in proposed.values())
                        <= gallery.LIMIT, "recovery capacity exceeded")
             with ExitStack() as stack:
-                staging = stack.enter_context(directory(fd, ".staging", dev))
+                staging = stack.enter_context(self.directory(fd, ".staging", dev))
                 if cid in seen:
                     vp.require(not entries(staging), "unknown or duplicate recovery staging")
                 else:
                     vp.require(set(entries(staging)) == {cid}, "missing or unknown recovery staging")
-                    target = stack.enter_context(directory(staging, cid, dev))
-                    manifest, expiry = local.validate_bundle(target, receipt, now, stored=True)
+                    target = stack.enter_context(self.directory(staging, cid, dev))
+                    manifest, expiry = local.validate_bundle(target, receipt, now, stored=True, access=self.access)
                     series.append(LocalSeries(receipt, manifest, expiry))
                 vp.require(all(now < s.expires for s in series), "expired recovery evidence; preserve and report")
                 expected, html = self._publication(old, series, tx_time)
@@ -364,8 +452,8 @@ class Store:
                 prior_series = [s for s in series if s.receipt["capture"]["capture_id"] != cid]
                 prior, _ = self._publication(old, prior_series, vp.strict_time(old["observed_at"]))
                 vp.require(prior == old, "previous publication differs")
-                current = read_json(state, "ledger.json", MAX_LEDGER)
-                _, pin, _ = vp.read_regular("index.html", MAX_INDEX, dir_fd=fd)
+                current = self.json(state, "ledger.json", MAX_LEDGER)
+                _, pin, _ = self.read(fd, "index.html", MAX_INDEX)
                 vp.require(current == old or current == new, "unexpected recovery ledger")
                 vp.require(pin in (old["index_sha256"], new["index_sha256"])
                            and not (current == old and pin == new["index_sha256"]),
@@ -379,7 +467,7 @@ class Store:
                 for parent,name,data in ((state,"ledger.json.next",encode(new)),
                                          (fd,"index.html.next",html)):
                     if name in entries(parent):
-                        _, _, raw = vp.read_regular(name, len(data), dir_fd=parent, collect=True)
+                        _, _, raw = self.read(parent, name, len(data), collect=True)
                         vp.require(raw == data, "incomplete or altered metadata temporary")
                 vp.require(cid in seen or (current == old and pin == old["index_sha256"]
                            and "ledger.json.next" not in entries(state)
@@ -391,20 +479,20 @@ class Store:
                 # A crash can happen after write but before fsync, or after
                 # rename but before the directory sync. Re-establish durability
                 # of the already verified candidate and journal in both cases.
-                sync_regular(state, JOURNAL)
+                self.sync(state, JOURNAL)
                 os.fsync(state)
-                sf = stack.enter_context(directory(fd, "series", dev))
-                pf = stack.enter_context(directory(sf, platform, dev))
+                sf = stack.enter_context(self.directory(fd, "series", dev))
+                pf = stack.enter_context(self.directory(sf, platform, dev))
                 if cid not in seen:
                     vp.require(cid not in entries(pf), "recovery destination appeared")
                     for name in entries(target):
-                        sync_regular(target, name)
+                        self.sync(target, name)
                     os.fsync(target)
                     os.rename(cid, cid, src_dir_fd=staging, dst_dir_fd=pf)
                 else:
-                    with directory(pf, cid, dev) as committed:
+                    with self.directory(pf, cid, dev) as committed:
                         for name in entries(committed):
-                            sync_regular(committed, name)
+                            self.sync(committed, name)
                         os.fsync(committed)
                 os.fsync(pf)
                 os.fsync(staging)
@@ -420,18 +508,18 @@ class Store:
         vp.require(set(entries(fd)) == ROOT_ENTRIES
                    and set(entries(state)) == STATE_ENTRIES | {JOURNAL},
                    "incomplete journal finalization")
-        ledger = read_json(state, "ledger.json", MAX_LEDGER)
-        journal = read_json(state, JOURNAL, MAX_JOURNAL)
+        ledger = self.json(state, "ledger.json", MAX_LEDGER)
+        journal = self.json(state, JOURNAL, MAX_JOURNAL)
         vp.require(ledger == journal["proposed"], "final ledger differs")
         approved = self._ledger_rows(ledger, now)
         series, _ = self._scan_series(fd, dev, approved, now)
-        _, pin, _ = vp.read_regular("index.html", MAX_INDEX, dir_fd=fd)
+        _, pin, _ = self.read(fd, "index.html", MAX_INDEX)
         vp.require(pin == ledger["index_sha256"], "final index differs")
-        with directory(fd, ".staging", dev) as staging:
+        with self.directory(fd, ".staging", dev) as staging:
             vp.require(not entries(staging), "unresolved final staging")
-        file_usage(fd, dev)
-        sync_regular(state, "ledger.json")
-        sync_regular(fd, "index.html")
+        self.usage(fd, dev)
+        self.sync(state, "ledger.json")
+        self.sync(fd, "index.html")
         os.fsync(fd)
         os.fsync(state)
         os.unlink(JOURNAL, dir_fd=state)  # own verified transaction metadata only
@@ -511,14 +599,14 @@ class Store:
                 journal = encode({"schema": 1, "previous": ledger, "proposed": new,
                                   "capture_id": cid})
                 vp.require(len(journal) <= MAX_JOURNAL, "journal too large")
-                write_new(state, JOURNAL, journal)
+                self.write(state, JOURNAL, journal)
                 os.fsync(state)
-                sf = stack.enter_context(directory(fd, "series", dev))
-                pf = stack.enter_context(directory(sf, platform, dev))
-                staging = stack.enter_context(directory(fd, ".staging", dev))
+                sf = stack.enter_context(self.directory(fd, "series", dev))
+                pf = stack.enter_context(self.directory(sf, platform, dev))
+                staging = stack.enter_context(self.directory(fd, ".staging", dev))
                 vp.require(cid not in entries(pf), "destination already exists")
-                os.mkdir(cid, 0o700, dir_fd=staging)
-                target = stack.enter_context(directory(staging, cid, dev))
+                self.mkdir(staging, cid)
+                target = stack.enter_context(self.directory(staging, cid, dev))
                 # Copy only independently pinned bytes, with cumulative bounds.
                 total = 0
                 expected = {i["path"]: (i["size"], i["sha256"]) for i in manifest["images"]}
@@ -532,11 +620,11 @@ class Store:
                         vp.require(total <= vp.MAX_TOTAL, "staging exceeds series limit")
                     elif name == "manifest.json":
                         vp.require(pin == receipt["manifest_sha256"], "manifest changed while copying")
-                    write_new(target, name, raw)
-                write_new(target, "receipt.json", encode(receipt))
+                    self.write(target, name, raw)
+                self.write(target, "receipt.json", encode(receipt))
                 final_now = self.clock()
                 vp.require(now <= final_now, "clock moved backwards")
-                manifest, expiry = local.validate_bundle(target, receipt, final_now, stored=True)
+                manifest, expiry = local.validate_bundle(target, receipt, final_now, stored=True, access=self.access)
                 vp.require(all(final_now < s.expires for s in series), "existing series expired during commit")
                 os.fsync(target)
                 self._metadata_reserve(fd, dev)
@@ -545,7 +633,7 @@ class Store:
                 os.rename(cid, cid, src_dir_fd=staging, dst_dir_fd=pf)
                 os.fsync(pf)
                 os.fsync(staging)
-            replace_file(state, "ledger.json", encode(new))
-            replace_file(fd, "index.html", html)
+            self.replace(state, "ledger.json", encode(new))
+            self.replace(fd, "index.html", html)
             self._finish_journal(fd, dev, state, final_now)
             return cid

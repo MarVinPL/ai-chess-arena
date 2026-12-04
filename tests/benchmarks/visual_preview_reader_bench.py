@@ -25,6 +25,8 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
 from tools import visual_preview as vp, visual_preview_gallery as gallery, visual_preview_local as local
 from tools import www_visual_preview as www
 from tools.visual_preview_local_store import Store, LocalSeries, encode, utcnow
+from tools.visual_preview_access import Access
+from tools.visual_preview_access_migration import transition
 from tools.visual_preview_reader import Reader, serve_connection, alarm, REQUEST_SECONDS, HOST
 
 
@@ -54,7 +56,7 @@ def make_png(w,h,target,rng):
     return data,size
 
 
-def build(root,sha):
+def build(root,sha,access=None):
     assert not list(root.iterdir()),"fixture root must be empty"
     assert vp.valid_hex(sha,vp.SHA)
     os.umask(0o077)
@@ -117,11 +119,14 @@ def build(root,sha):
     plan=store.dry_run()
     assert plan["physical_counts"]=={"www":5,"android":5} and plan["inventory_complete"]
     metrics.update(inventory=plan,unique_png=len(unique),largest_path=largest[1],largest_bytes=largest[0],largest_sha256=largest[2])
+    if access is not None:
+        transition(store,access)
+        assert Store(store.root,access=access).dry_run()['inventory_complete']
     (root/"metrics.json").write_text(json.dumps(metrics))
     print(json.dumps(metrics),flush=True)
 
 
-def run(root,case,repeat):
+def run(root,case,repeat,access=None):
     assert os.geteuid()!=0 and os.statvfs(root).f_flag&os.ST_RDONLY
     cg=Path("/sys/fs/cgroup")/Path(Path("/proc/self/cgroup").read_text().strip().split(":",2)[2]).relative_to("/")
     limits={k:(cg/k).read_text().strip() for k in ("memory.max","cpu.max","pids.max")}
@@ -129,7 +134,7 @@ def run(root,case,repeat):
     meta=json.loads((root/"metrics.json").read_text())
     assert meta["unique_png"]==120
     path="/" if case=="html" else meta["largest_path"]
-    r=Reader(Store(root/"store"))
+    r=Reader(Store(root/"store",access=access))
     signal.signal(signal.SIGALRM,alarm)
     ok=True
     for phase in ("cold","warm"):
@@ -181,17 +186,25 @@ def main():
     p.add_argument("root",type=Path)
     p.add_argument("--sha")
     p.add_argument("--repeat",type=int,default=1)
+    p.add_argument("--split",action="store_true",help="disposable numeric UID fixture only")
     args=p.parse_args()
+    access=Access(2000594,2000595,2000592,2000593) if args.split else None
     base=Path("/data/development/arena-visual-preview-bench")
     root=args.root
     assert root.is_absolute() and root.resolve()==root and root.name=="fixture" and root.parent.parent==base
-    assert root.parent.name.startswith("6p4d3.") and root.is_dir()
+    assert root.parent.name.startswith("6p4d4." if args.split else "6p4d3.") and root.is_dir()
     assert os.stat(root).st_dev==os.stat("/data").st_dev
-    assert os.geteuid()!=0 and os.stat(root).st_uid==os.geteuid()
+    assert os.geteuid()!=0
+    if access is None:
+        assert os.stat(root).st_uid==os.geteuid()
+    else:
+        access.actor(write=args.mode=="build")
+        assert os.stat(root).st_uid==access.writer_uid
+        assert os.geteuid()==(access.writer_uid if args.mode=="build" else access.reader_uid)
     if args.mode=="build":
-        build(root,args.sha)
+        build(root,args.sha,access)
         return 0
-    return run(root,args.mode,args.repeat)
+    return run(root,args.mode,args.repeat,access)
 
 
 if __name__=="__main__":
