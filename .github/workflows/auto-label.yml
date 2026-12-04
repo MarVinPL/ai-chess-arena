@@ -1,0 +1,29 @@
+name: Automatic topic labels
+on:
+  issues:
+    types: [opened]
+  pull_request_target:
+    branches: [main]
+    types: [opened]
+permissions: {}
+jobs:
+  label:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      # pull_request_target github.sha identifies the trusted base commit.
+      # Never checkout the PR head or interpolate its text into a shell.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/github_labeler.py
+          sparse-checkout-cone-mode: false
+      - name: Add topic labels only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/github_labeler.py

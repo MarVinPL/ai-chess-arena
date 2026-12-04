@@ -16,8 +16,17 @@ Workflow `docs-check.yml` używa standardowego runnera GitHub-hosted Linux, bez 
 | worker-rust-tests.yml | Testy Rust na GitHub-hosted, z przygotowaniem zależności hosta |
 | worker-multiplatform.yml | Selektywne buildy po zmianach źródeł aplikacji Worker |
 | docs-check.yml | Regresje dokumentacji, kontrola wpływu, statyczny build i odrębna publikacja Pages |
+| auto-label.yml (#564) | Addytywne etykietowanie nowych Issue i PR do main; bez kompilacji i publikacji |
 
 Samo zakończenie joba kompilacji nie dowodzi podpisania, udostępnienia APK ani fizycznego uruchomienia. Stan konkretnych platform i kanałów odczytuje się z ich zatwierdzonych przebiegów i rejestru wydania. Nie uruchamiamy workflow wydaniowego w ramach dokumentacji.
+
+## Automatyczne etykietowanie GitHub (#564)
+
+Projektowany workflow auto-label.yml uruchamia się wyłącznie dla zdarzeń otwarcia Issue i PR kierowanego do main. Dobiera etykiety tematyczne na podstawie tytułu, a dla PR także ścieżek plików odczytanych z API GitHub. EPIC jest rozpoznawany tylko po jawnym prefiksie tytułu Issue. Skrypt dodaje wyłącznie brakujące etykiety z listy dozwolonej; nie zastępuje istniejących oznaczeń. Priorytety, decyzje dokumentacyjne, odłożenie zadań, testy fizyczne oraz decyzje o bezpieczeństwie pozostają ręczne. Nierozpoznane tematy wymagają ręcznej klasyfikacji; błędy API i potencjalnie obcięta lista plików zatrzymują przebieg.
+
+Workflow korzysta ze standardowego runnera GitHub-hosted Ubuntu 24.04, przypiętego pełnego SHA akcji checkout, biblioteki standardowej Python i dostępnego na runnerze CLI gh. Nie wymaga nowych sekretów ani rozszerzenia polityki Actions. Token ma uprawnienia contents: read, issues: write oraz pull-requests: write. Dla pull_request_target checkout wskazuje zaufany commit bazowy, nie HEAD PR/forka; tytuły i ścieżki są wyłącznie danymi, bez interpolacji do poleceń powłoki. Nie wykonuje się kodu z PR w kontekście zapisu. Brak cyklicznych uruchomień, automatycznego etykietowania przy edycjach i zmianach HEAD oraz zmian kolejności kolejki. Ręczne korekty są zachowywane przy późniejszych edycjach; ponowienie pierwotnego przebiegu może ponownie dodać usuniętą etykietę tematyczną.
+
+Testy jednostkowe: python3 -m unittest discover -s tests -p test_github_labeler.py -v. Przed scaleniem definicja nowych zdarzeń nie jest aktywna na main. Rzeczywisty odbiór zdarzeń Issue i PR wymaga odrębnej weryfikacji po scaleniu. Etykietowanie nie zatwierdza ani nie scala PR, nie zamyka Issue, nie uruchamia buildów Workerów i nie publikuje APK. Obowiązuje dotychczasowy proces Issue → branch → PR.
 
 ## Deterministyczne fragmenty
 
@@ -42,3 +51,50 @@ Rozszerzenie Advisor o SPLIT/MERGE/MOVE/REMOVE analizuje zależności wyrenderow
 ## Walidacja nadzorcy STOP
 
 Istniejąca selektywna kompilacja Android uruchamia kontrolę Java, DEX, manifestu, składni JNI ARM64 i wektorów podpisów dla niezależnego nadzorcy oraz klienta Binder Workera. Używa nieprodukcyjnej konfiguracji publicznej, bez kluczy podpisujących. Osobny build nadzorcy przygotowuje wyłącznie niepodpisany APK z tego samego przypiętego źródła llama.cpp. Podpisywanie, dystrybucja, instalacja oraz włączenie dispatchu nie należą do tej walidacji.
+
+## Android CI compile-only (#441 A)
+
+Automatyczne joby android / apk (PR do main) i android_main / apk (push main) wykonują pełną kompilację ARM64 debug, kontrolę niezależnego STOP supervisora, przypięty llama.cpp/JNI, zasoby launchera, backup, rzeczywisty versionName, podpis i SHA-256. APK pozostaje w efemerycznym workspace; wynik kontroli, wersja i digest pozostają w logu, bez upload-artifact, kopii dist ani manifestu do REUSE. Cache Rust jest restore-only (save-if false); automatyczny npm post-save wyłączono w tym reusable workflow. Zachowane są weryfikowane źródła akcji zapisywane przed buildem oraz restore wrappera i modules-2; oddzielne warmup zapisują tylko zależności/źródła akcji, nie workspace APK. Dwa konkretne pliki polityki Android CI uruchamiają również rzeczywisty build i testy Rust PR, bez szerokiego triggera YAML lub wznowienia desktopu. Compile-only nie uprawnia do prune Android (#206/#437); wcześniejsze artefakty zachowują własną retencję. Pełne dowody provenance/fingerprint i BUILD/REUSE pozostają późniejszym zakresem #439/#440/#442. Trusted Release #461 pozostaje osobnym autoryzowanym procesem z niezmienioną bramką sukcesu właściwego joba.
+
+## Kontrakt Visual Preview (#565 / #566)
+
+Walidator v1 przyjmuje niezależnie zweryfikowaną tożsamość źródła i kontekstu przechwytywania. Obsługuje WWW i Android ARM64, sprawdza manifest, SHA-256 pakietu i PNG, strukturę PNG, ścieżki oraz retencję do siedmiu dni. APK compile-only może być użyty wyłącznie w tym samym jobie, bez publikacji; alternatywą jest istniejące zweryfikowane wydanie z rejestru. Brak dowodu lub pakietu oznacza niedostępność podglądu, nie zlecenie ponownej kompilacji. Galeria może walidować przechwycone dowody na podstawie niezależnie przypiętego digestu manifestu, bez pobierania APK.
+
+Ten kontrakt nie uruchamia emulatora, panelu WWW, kompilacji ani uploadu, nie zastępuje walidatora BUILD/REUSE (#223/#439–442) i sam nie potwierdza autentyczności pochodzenia lub redakcji obrazów. Integracja rzeczywistych zrzutów i ustawienia retencji artefaktów pozostają w #567–569; Windows, Linux, macOS i iOS pozostają poza aktywnym zakresem. Szczegóły kontraktu i testów syntetycznych: pliki repozytorium tools/visual_preview.py, tests/test_visual_preview.py i docs/visual-preview-contract.md. Bez zmian polityki wydań i fizycznego odbioru.
+
+### Podgląd WWW (#567)
+
+Istniejący job Browser E2E może przechwycić rzeczywisty frontend panelu z dokładnego checkoutu w sześciu widokach, po jednym PNG desktop 1348 × 926 i mobile 390 × 844 na widok. Dane API są deterministyczne i syntetyczne; sandbox Chromium pozostaje obowiązkowy, żądania spoza jawnej listy są blokowane, a proces przechwytywania nie otrzymuje tokena GitHub ani poświadczeń aplikacji. Pierwotne podglądy PR pozostają dowodami historycznymi. W migracji #569/6D.2 nowe podglądy są przygotowane wyłącznie na jawne żądanie z chronionego main, po oddzielnej aktywacji; zwykłe PR zachowują regresje bez capture/upload. Zwalidowana seria zawiera 12 PNG, manifest v1 i SHA256SUMS; kandydat w GitHub Actions wygasa po maksymalnie siedmiu dniach. Identyfikator artefaktu i digests są w podsumowaniu joba. Limit pięciu kompletnych serii na platformę i rotacja galerii pozostają w #569; podgląd nie zastępuje testów fizycznych i nie wdraża aplikacji.
+
+### Galeria podglądów (#569)
+
+Konsument lokalny Visual Preview v1 przyjmuje istniejący ZIP i niezależnie zweryfikowane receipt (tożsamość CI, hash ZIP i manifestu); bezpiecznie rozpakowuje wyłącznie dozwolone PNG/manifest/SHA256SUMS. Przenośna galeria HTML filtruje platformę, ekran, motyw i wersję oraz porównuje zgodne widoki z wybranych serii. Android pozostaje odroczony do #568; końcowy odbiór #570 nadal wymaga rzeczywistych PNG obu platform. Lokalny dry-run wybiera maksymalnie pięć kompletnych zweryfikowanych serii per platforma, ważnych nie dłużej niż siedem dni i rzeczywista retencja artefaktu. Nie usuwa artefaktów, nie przedłuża TTL, nie uruchamia capture ani nie zmienia uprawnień. Zaufana integracja GitHub i egzekwowanie rotacji storage to osobne etapy #569.
+
+#### Integracja galerii z GitHub (#569, 6C)
+
+Adapter odczytowy przyjmuje niezależnie zatwierdzony katalog capture/source i pin SHA-256 manifestu, weryfikuje pełną listę artefaktów, dokładne run/attempt/job, poprawny checkout i pochodzenie workflow w zaufanej historii main, logi capture/upload/receipt oraz bajty pobranego ZIP. Wygasłe, niedostępne i niezatwierdzone serie są jawnie raportowane, nie pobierane; sprzeczność lub zmiana inwentarza blokuje eksport. Lokalny HTML zawiera odnośniki do oryginalnych artefaktów oraz receipt, bez dodatkowego hostingu, uploadu, uprawnień zapisu lub nowego capture. Katalog zaufania nie może pochodzić z samego ZIP. Egzekwowanie limitu storage pozostaje w 6D; #568 nadal jest obowiązkowe dla końcowego odbioru.
+
+#### Retencja storage Visual Preview (#569, 6D)
+
+Odczytowa bramka retencji wykorzystuje pełny uwierzytelniony inwentarz 6C, przelicza limit pięciu serii na platformę, respektuje wcześniejszy termin wygaśnięcia i chroni wskazane dowody oraz artefakty źródłowe. Pod lokalnym flock ponawia weryfikację każdego kandydata i całego kontekstu; dry-run nie uprawnia do uploadu ani DELETE. Przy pięciu seriach lub niekompletnym inwentarzu odmawia dopuszczenia kolejnego uploadu. Fizyczne egzekwowanie wymaga osobnego podłączenia wszystkich publisherów do wspólnej zaufanej bramki GitHub i potwierdzenia braku równoległych starszych writerów. Obecny prune Worker pozostaje niezależny, uprawnienia PR nie rosną; w 6D.1 nie wykonano kasowania, capture ani zmian workflow. Szczegóły granicy aktywacji: docs/visual-preview-gallery.md.
+
+
+#### Wspólna bramka publikacji Visual Preview (#569, 6D.2)
+
+Proponowana konfiguracja Browser E2E serializuje wszystkie nowe żądania publikacji w grupie visual-preview-storage-v1 bez anulowania aktywnego publishera. Publikacja wyłącznie z chronionego aktualnego main, pierwsza próba jawnego workflow_dispatch, domyślnie wyłączona (visual_preview=false, osobna zmienna ARENA_VISUAL_PREVIEW_STORAGE_ENABLED). Przed uploadem wymagane są dwie zgodne uwierzytelnione obserwacje storage, wolny slot WWW, brak innych aktywnych przebiegów Browser E2E i ponowna walidacja kompletu lokalnych PNG oraz dokładnego kontekstu CI. Zachowano contents:read/actions:read, istniejący upload z retencją 7 dni i ochronę dowodów; nie dodano DELETE. Stare reruny i inne writery nie podlegają nowej blokadzie, dlatego odrębna kontrola migracji i wyłączność publishera są warunkami aktywacji. Bez rzeczywistego capture i publikacji przy odbiorze tego PR; przy braku potwierdzenia wyłączności pozostawić aktywację wyłączoną.
+
+#### Następca Browser E2E (#569, 6J)
+
+Nowa ścieżka browser-e2e-v2.yml zachowuje regresje, sandbox i wspólną bramkę publikacji; poprzednia ścieżka jest wyłącznie markerem wycofania. Historyczny ID 437666506 musi zostać osobno wyłączony w GitHub po opróżnieniu kolejki. Odczyt zaakceptowanej historycznej serii pozostaje możliwy przy disabled_manually, z niezmienionym manifestem v1, ID/run/job i digestami. Nowy publisher wymaga odrębnie zatwierdzonego ID w katalogu zaufania i zmiennej ARENA_VISUAL_PREVIEW_WORKFLOW_ID, zgodności rejestru oraz wyłączenia starego ID przed capture i uploadem. Zmienna aktywacji pozostaje nieutworzona; nie uruchamiamy capture, nie kasujemy dowodów, nie rozszerzamy uprawnień. Zachować zmiany toolchain #577 podczas synchronizacji. Szczegóły migracji/rollback: docs/visual-preview-gallery.md.
+
+#### Visual Preview — magazyn lokalny VPS (#569, 6P.1)
+
+Przygotowany kontrakt lokalny schema 2, niezależny receipt, zapis pod flock, walidacja PNG/SHA256, atomowe zatwierdzenie serii i współdzielony renderer. Dane wyłącznie syntetyczne; limit 5 serii/platformę, 7 dni od capture, budżet aplikacyjny 1 GiB i rezerwa 11 GiB/350000 inode. Niespójność ledger/indeksu lub unknown blokuje operacje; brak fizycznego DELETE i usług. GitHub v1 historyczny bez zmian. Rzeczywisty producent zablokowany do odbioru vps-admin-tools#8/#13/#14; nie uruchamiać Agent Browser i nie dublować runtime. Szczegóły: docs/visual-preview-local-store.md.
+
+6P.2: lokalny write-ahead journal i jawne recover_synthetic() dokańczają tylko wcześniej zatwierdzony, kompletny i nadal ważny zapis. Weryfikacja całego drzewa, niezależnych receipt i obu wersji metadanych, fsync, stabilny flock przez dirfd oraz ponowna kontrola zasobów. Częściowe dane, brak journal, tamper lub niezgodność blokują dalsze operacje. Bez usuwania serii, realnego capture i usług; rezerwa transakcji 48 MiB, limit 1 GiB pozostaje aplikacyjny.
+
+6P.3B: magazyn lokalny otrzymuje jawną politykę dedykowanego wolumenu ext4 loop 1 GiB na /data. Oddzielna rezerwa 11 GiB/350000 inode na każdym z / i /data, kontrola rzeczywistego mount ID, backing file i fsid, własna rezerwa transakcji w wolumenie. CLI i źródłowe mount/audit/timer są wyłącznie dry-run, bez bezpośredniego pull-in przez audit, bez zapisu i DELETE. Pełny UUID i rzeczywiste limity/sandbox wymagają osobnego odbioru. Szczegóły: docs/visual-preview-volume.md. Agent Browser nadal BLOCKED.
+
+6P.3G: naprawa grafu boot/audit po odbiorze 6P.3E. Źródłowy mount WantedBy=multi-user.target zamiast starego linku local-fs.target.wants; audit zachowuje Requisite/After i dodaje AssertPathIsMountPoint dla obu mountów. Model grafu sprawdza brak ścieżki pull-in dedykowanego wolumenu przez audit/timer, także przy triggerze audytu; wykrywa stary link. Globalny data.mount pozostaje poza zakresem. Migracja/rollback i test rzeczywistej transakcji po osobnej zgodzie; timer OFF. Szczegóły: docs/visual-preview-volume.md.
+
+6P.4B: prywatny reader Visual Preview wyłącznie przez aktywowany systemd AF_UNIX socket, peer UID i root-owned pin operatora. Pełny inwentarz/receipt/PNG/TTL przy każdym GET/HEAD, zweryfikowany renderer w pamięci, brak zapisu i DELETE. Testy parsera, UID, zegara, transmisji, linków, współbieżności, sandbox i grafu źródłowego; rzeczywisty SSH/UID, izolacja od innych socketów i procesów writera, limity maksymalnych danych oraz zaufany zegar po restarcie są osobnymi bramkami. Szczegóły: docs/visual-preview-reader.md.
