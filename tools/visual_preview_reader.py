@@ -24,6 +24,7 @@ from tools import visual_preview_gallery as gallery
 from tools import visual_preview_local as local
 from tools.visual_preview_local_store import Store, MAX_INDEX, utcnow
 from tools.visual_preview_access import load_access
+from tools.visual_preview_clock import LeaseClock, boot_tick, NS
 from tools.visual_preview_volume import DedicatedVolume, STORE, root_owned
 
 SOCKET_PATH = Path("/run/arena-visual-preview-reader/gallery.sock")
@@ -119,13 +120,23 @@ def parse_request(header):
 
 
 class Reader:
-    def __init__(self, store):
+    def __init__(self, store, *, qualification=None):
         self.store = store
+        self.qualification = qualification
+        self.lease_observation = None
         self.last = None
         self.anchor = None
         self._structure_cache = local.PNGStructureCache()
 
     def now(self):
+        if self.qualification is not None:
+            observation = self.qualification.observe()
+            now = observation.now
+            vp.require(self.last is None or now >= self.last, "qualified clock rollback")
+            self.last = now
+            self.lease_observation = observation
+            return now
+        vp.require(self.store.volume_policy is None, "dedicated reader requires time qualification")
         now = self.store.clock()
         gallery.now_check(now)
         tick = time.monotonic()
@@ -141,12 +152,31 @@ class Reader:
         self.last = now
         return now
 
+    def send_budget(self, now, expiry):
+        limit = float("inf") if expiry is None else (expiry-now).total_seconds()
+        if self.qualification is not None:
+            observation = self.lease_observation
+            vp.require(observation is not None and observation.now == now,
+                       "missing send qualification")
+            tick = boot_tick()
+            vp.require(tick >= observation.sample_tick, "monotonic rollback during send")
+            stop = observation.deadline_tick
+            if expiry is not None:
+                delta = expiry-now
+                micros = (delta.days*86400+delta.seconds)*1_000_000 + delta.microseconds
+                stop = min(stop, observation.sample_tick + micros*1000*100//101)
+            limit = (stop-tick)/NS
+        return limit
+
     def response(self, path):
         # Validate every series including expired/protected evidence; do not
         # serve even an unrelated file if the inventory is inconsistent.
         with self.store._locked(read_only=True) as (fd, dev, state):
             start = self.now()
-            _, series, _ = self.store._inventory(fd, dev, state, start, self._structure_cache)
+            # Use the lower UTC bound for admission of creation/ledger times;
+            # use the upper bound exclusively for expiry decisions.
+            inventory_now = start if self.qualification is None else self.lease_observation.lower
+            _, series, _ = self.store._inventory(fd, dev, state, inventory_now, self._structure_cache)
             now = self.now()
             valid = [s for s in series if now < s.expires]
             if path in ("/","/index.html"):
@@ -184,7 +214,8 @@ class Reader:
                 result = Response(body,content_type,selected.expires)
             if self.store.volume_policy is not None:
                 self.store.volume_policy.verify(fd)
-            if result.expiry is not None and self.now() >= result.expiry:
+            final_now = self.now()
+            if result.expiry is not None and final_now >= result.expiry:
                 return None
             return result
 
@@ -241,7 +272,7 @@ def serve_connection(conn, reader, uid):
             now = reader.now()
             if response.expiry is not None and (response.expiry-now).total_seconds() <= 0:
                 code,response = 404,None
-        except vp.PreviewError:
+        except (OSError,ValueError,TypeError,KeyError,vp.PreviewError):
             code,response = 503,None
     if response is None:
         response = error_response(code)
@@ -249,14 +280,15 @@ def serve_connection(conn, reader, uid):
     # Do not keep the storage lock during socket I/O. Bound the total
     # transmission by monotonic deadline and recheck wall TTL for every chunk.
     try:
-        if response.expiry is not None:
-            stop = min(stop,time.monotonic()+(response.expiry-reader.now()).total_seconds())
+        if code == 200:
+            now = reader.now()
+            stop = min(stop,time.monotonic()+reader.send_budget(now,response.expiry))
         def send(data):
             for offset in range(0,len(data),65536):
                 remaining = stop-time.monotonic()
                 now = reader.now() if code == 200 else None
-                if response.expiry is not None:
-                    remaining = min(remaining,(response.expiry-now).total_seconds())
+                if code == 200:
+                    remaining = min(remaining,reader.send_budget(now,response.expiry))
                 if remaining <= 0:
                     raise RequestTimeout()
                 conn.settimeout(remaining)
@@ -264,7 +296,7 @@ def serve_connection(conn, reader, uid):
         send(header_bytes(code,response))
         if method != "HEAD":
             send(response.body)
-    except (OSError,RequestTimeout,vp.PreviewError):
+    except (OSError,ValueError,TypeError,KeyError,RequestTimeout,vp.PreviewError):
         pass
 
 
@@ -323,11 +355,13 @@ def main():
         uid = operator_uid()
         access = load_access()
         vp.require(os.geteuid() == access.reader_uid and uid not in (access.writer_uid, access.reader_uid), "reader identity differs")
-        reader = Reader(Store(STORE,volume_policy=DedicatedVolume(),access=access))
+        reader = Reader(Store(STORE,volume_policy=DedicatedVolume(),access=access),
+                        qualification=LeaseClock())
+        reader.now()
         signal.signal(signal.SIGALRM,alarm)
         with inherited_socket() as listener:
-            # Keep the process clock high-water mark across idle requests.
-            # Restart/reboot still require trusted host clock qualification.
+            # Every response/chunk rechecks the durable boot-bound lease.
+            # A missing or expired lease never falls back to wall time.
             while True:
                 conn,_ = listener.accept()
                 with conn:
