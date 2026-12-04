@@ -394,3 +394,224 @@ runner status. A local one-shot guard is not global heavy-session admission.
 2J changes documentation only. No installed policy, executor, test
 session, mount, directory relocation, SDK/Rustup copy, heavy build,
 service restart, CI dispatch, merge or source removal.
+
+## Stage 2K — current inventory and migration acceptance plan (2026-12-04)
+
+This is the planning receipt for #582, not an execution or deletion
+allowlist. Raw private inventory and receipts are held by the operator
+and referenced in #582. All observations are point-in-time. Do not copy
+credentials, private file listings or host UUIDs into the public repo.
+
+### Inventory and capacity
+
+The named-root scan found 112 existing candidates across the Arena home
+trees, selected cache/evidence and temporary roots, both runner installations
+and the development disk. 111 non-symlink candidates have allocated-byte
+measurements (du -x, blocks charged once within the pass); the remaining
+symlink is recorded, not followed. The scan completed despite the SSH
+response timeout; no second full walk for apparent size was performed.
+These are not a complete file/ACL/extent manifest, content integrity
+receipt, upper bound on copy size or permission to remove anything.
+Recompute exact logical/allocated size, file/inode count, cross-root
+hardlinks, sparse extents, xattrs/ACL and stable content manifest for the
+approved subset immediately before any separately authorized copy. Unknown
+or changed paths/metadata/consumers block that subset.
+
+At observation: root available 12240322560 B (11.40 GiB), data available
+43412230144 B (40.43 GiB), free inodes 2201142 and 3222355 respectively.
+Root headroom beyond the independent 11 GiB floor is only about 410 MiB.
+Both filesystems were mounted ext4 with the approved /data identity.
+Existing development subtree occupied 5044703232 B including another
+project's benchmark scratch; do not allocate, move or delete that scratch.
+
+| Scope | Allocated bytes | Classification and proposed destination |
+| --- | ---: | --- |
+| SDK source | 3034660864 | Existing verified copy /data/development/android-sdk; do not recopy |
+| Rustup source | 1994153984 | Existing verified copy /data/development/rustup; do not recopy |
+| Gradle home | 1571946496 | Select only verified dependency/wrapper cache, /data/development/gradle |
+| Cargo home | 262115328 | Select verified registry data, /data/development/cargo |
+| npm home | 81281024 | Select content cache, /data/development/npm |
+| Arena home candidates (including protected) | 690307072 | Inventory first; eligible development worktrees only /data/development/worktrees |
+| Arena cache/evidence named candidates | 54226944 | Preserve; #585, /data/evidence/ai-chess-arena |
+| Arena named var/tmp candidates | 98914304 | Classify reproducible test artifacts vs evidence; #318/#585 |
+| Arena runner install | 715816960 | /data/ci/ai-chess-arena, separate approval |
+| Admin Tools runner install | 722870272 | /data/ci/vps-admin-tools, separate approval |
+| Python venv within Arena home count | 29323264 | Recreate from pinned verified inputs if needed; not a portable copy |
+
+Gradle caches 1409875968 B, wrapper 158625792 B, daemon 2457600 B;
+Cargo registry 261971968 B; npm _cacache 81207296 B. Gradle daemon/native/
+locks, generated state, notification directories, logs and root-owned
+entries are not automatically portable cache; gradle.properties and any
+credential-bearing configuration remain separately protected. Cargo's
+mutable registry index and cache DB/locks need a version-specific
+consistency and quiescence check; do not copy live lock state or credentials.
+npm logs/update metadata remain excluded from a content-cache transfer.
+These homes are shared by the administrative account, not proved exclusive
+to Arena. Use per-task GRADLE_USER_HOME, CARGO_HOME and NPM_CONFIG_CACHE
+only after qualification; do not globally redirect or merge homes. Keep
+GitHub cache #578/#579 independent. No Gradle/Cargo/npm invocation or
+installation is authorized as a light task.
+
+### Worktrees and test data
+
+Observed 17 worktrees in the existing #596 common repository; expanded
+Git inventory found 44 candidates (42 readable, two unqualified) with
+10 distinct common directories. Seven readable candidates have modified
+tracked or untracked entries. The counts include main checkout and
+historical clones; clean status does not establish that commits are
+pushed or ignored data disposable. Read-only status used no optional Git
+index locks; did not inventory ignored contents file by file. Some
+branches have multiple historical checkouts at different SHA, including
+#506 and #463. Exact open heads #510/#526/#577/#579/#596 were matched to
+their current source checkouts in the private inventory.
+
+Production uses its separate active checkout; protect it, its database,
+release paths, phone E2E current symlink and shared Git parent. Protect
+the old rollback checkout, all local changes, untracked data, unknown
+repositories and historical evidence, even if an Issue is closed.
+Seven dirty/untracked and two unqualified candidates remain HOLD for
+relocation/reconstruction until separately classified. No assumption that
+all 690307072 B are movable. The shared repository administrative data
+and linked worktree references must be inventoried as a graph, including
+branch/HEAD, submodules, ignored state, local-only refs and object
+reachability, locks and consumers. Preserve exact local changes and
+untracked inputs in a private verified backup before any move; never
+stash/reset/prune to make a tree appear clean. Prefer a separately
+authorized fresh lightweight checkout of a proven remote SHA for
+clean reconstructible tasks; a new worktree remains linked to its old
+common directory unless separately relocated. For existing linked
+worktree moves use supported Git worktree operations and repair/verify
+both directions with all dependent worktrees quiescent; do not simply
+copy .git pointers or move the common directory. Keep source backup,
+verify status/HEAD/refs and rollback mapping. No heavy checkout, build,
+or write to main. Python virtualenvs have absolute paths: do not copy
+blindly or install dependencies in light execution. Recreate only in
+separately approved bounded preparation from pinned local/offline inputs.
+
+Named /tmp pytest roots include Arena runner, debian and another service;
+tmpfs is not root-disk reclaim and another service's files are excluded.
+The 2H admission fixtures and exact-HEAD logs remain protected;
+do not clear /var/tmp/arena-adm-* merely because they are old. Existing
+Visual Preview store/benchmark, Agent Browser archives, production,
+models, backup and other service data are outside this migration.
+Classify each remaining test root and receipt separately; do not treat
+named directories as proof of exclusivity or permission to delete.
+
+### Runner boundary
+
+Arena's registered runner is online/idle but Listener and service are
+active and use the installation. UID:GID 975:966, install 0700,
+separate service home /home/runner/service (not included in measured
+install size). Admin Tools runner offline, UID:GID 974:965, install
+0700 and home inside install. Both have _work, _diag, bin, externals,
+private .runner/.credentials/.credentials_rsaparams. Admin Tools has
+additional shell/history and reviewed-CI registry; inspect metadata
+only, no secret export. Existing service references and credentials
+must be preserved and kept private. The separate Arena service home
+requires its own size and ownership qualification before runner approval;
+do not move account homes by inference. Offline does not imply
+decommissioned. No activation of offline runner or runner-policy change.
+Before any approved move review actual configured work folder, service
+unit/drop-ins, PATH/env, authentication, installed version, jobs and
+all references; stop active runner only in an authorized no-job window,
+capture protected backup and manifests, verify UID/GID/mode/ACL/xattrs,
+mount dependency and rollback, preserve registration. Revalidate exact
+status and paths without triggering a job. Rollback stop the relocated
+runner in authorized window, restore original unit/path mapping and
+original tree, verify original registration; offline runner stays
+offline. Never run two listeners for one registration or copy tokens
+into GitHub, receipts, chat or a public path. No runner move in 2K.
+
+### Planning envelope and phased execution
+
+Maintain #581's 5/11/8/4/3/19 GiB planning split. Within development
+11 GiB: existing SDK/Rustup approximately 4.7 GiB, Gradle envelope
+2.5 GiB, Cargo 0.5 GiB, npm 0.25 GiB, eligible worktrees 1 GiB,
+bounded local runtime/fixture preparation 0.5 GiB, leaving roughly
+1.55 GiB planning headroom. Account for other occupants of /data
+separately, never claim category budgets are enforceable quotas.
+Within test/CI 8 GiB: reserve up to 1.5 GiB for each runner install
+(including required extra approved paths only if they fit), up to 2 GiB
+for eligible test fixtures and 3 GiB unallocated; no heavy builds.
+Evidence/backup category 4 GiB includes existing occupants, not an
+extra entitlement; proposed 0.25 GiB initial Arena evidence allocation
+subject to #585 review and measured existing data, min 90 days retention.
+All numbers are provisional, not verified per-copy upper bounds.
+Three dependency homes total 1915342848 B (1.78 GiB); both runner
+installs total 1438687232 B (1.34 GiB). No guaranteed reclaimed bytes
+until verified source removal; keep both copies during transition.
+
+Each row below is a separate owner-approved operation in existing #586
+with #582 inventory/contract review. Before allocation bind approved
+source/destination UUID/device, planned logical/allocated bytes, inode
+count and headroom (including temporary/backup/manifest space), verify
+allowlisted paths, no links escaping/overmount, all relevant consumers
+and a backup-safe window. Preserve root >=11 GiB and other applicable
+reserves. Stop on unknown measurements, capacity/pressure breach or
+unexpected mutation; keep partial copy quarantined, no fallback.
+
+| Order | Forward scope and verification | Rollback before source deletion |
+| --- | --- | --- |
+| 1 | Review bounded light SDK/Rustup contract; use existing 2C/2D copies, requalify integrity as needed | End task, retain old paths; no persistent switch until approved |
+| 2 | Gradle dependency/wrapper subset only; compare stable SHA-256 and exact layout/version metadata; do not run build | Select original approved Gradle path; keep original cache, no daemon migration |
+| 3 | Cargo registry and npm content cache separately; validate manifests, registry checksums/npm integrity; no package scripts | Select original Cargo/npm paths; keep cache/config sources |
+| 4 | Eligible worktree/test inputs and venv preparation; preserve local state, common-dir graph, verify exact SHA and read-only bounded fixtures | Restore verified original checkout and pointers; retain backups, no reset/prune |
+| 5 | Redacted private evidence, #585; verify manifest and readback, retention/holds and ownership | Continue using original evidence, preserve both copies until independently verified |
+| 6 | Arena runner and Admin Tools runner separately; approved stopped/idle boundary and registration proof | Revert unit/path only with separate stop/start approval; offline remains offline |
+| 7 | Final acceptance and selective source retirement; independent complete writer/consumer check, verified destination and recoverable rollback | Source retirement only after separate permission; restore from verified backup if approved |
+
+For file moves use private destination staging on correct mounted device,
+exclusive destination path, preserve needed ownership/modes/timestamps/
+links/ACL/xattrs and sparse data, no deletion/overwrite of sources or
+unrelated paths, verify independent manifests and stable source before
+atomic publish of the approved destination. Do not assume a copied cache
+can be used offline or that a byte-identical venv/runner can be relocated
+without path dependencies. For mutable/credential-bearing data choose
+explicit protected backup or requalification, never publish raw logs.
+Rollback in reverse dependency order for affected consumers, not a bulk
+move back: stop own writer, select prior verified profile/path and
+recheck device/resources; preserve sources and proof until acceptance.
+Separate authorization for final cleanup; no unique data removal.
+
+### Light limits review
+
+Current host has 2 CPUs, cgroup v2 controllers cpu/memory/io/pids,
+~3.74 GiB total RAM; observed available RAM ~2.87 GiB and free swap
+~2.67 GiB before inventory. 2D historical pre/post snapshots show
+CPU some avg10 12.55% before/0.79% after and I/O full avg10 0.18%
+before/19.95% after; roughly 38 seconds between pre/post receipts,
+not measured process runtime. No peak RSS, cgroup enforcement, scratch
+high-water mark, bounded log rate, stop latency or network isolation was
+measured. Current named-root scan also temporarily raised I/O full avg60
+above 35%; do not classify full-tree scans as light tasks. A timeout is
+not proof of stop/quiescence. Read-only cgroup availability is not proof
+that a particular executor can enforce its limits.
+
+Keep the conservative 2J pilot maxima (one task, 300 s, 25% of one
+CPU, 256 MiB, swap 0, 32 tasks, 64 MiB/4096-inode private scratch,
+4 MiB/16 evidence files) as provisional. Do not claim compatibility
+for every tool or test. If even one allowed command cannot fit, refuse
+and review, never silently enlarge limits or run outside the sandbox.
+As proposed initial health gates reuse the stricter observed source
+policy thresholds from #510 without invoking its launcher/authority:
+at least 2 CPUs, available RAM >=2560 MiB, free swap >=2 GiB,
+load1 <=1.0, PSI avg10 <=1.0% for CPU some, memory some/full and
+I/O some/full; fresh explicit backup clearance (<=5 minutes old,
+covers the whole task plus stop), no conflicting consumer and
+production health verified. These are policy proposals, not a measured
+safe envelope. 2D would not meet all of these conditions; do not rerun
+or retroactively label it sandbox acceptance. At initial 2K sample
+CPU some 0.90%, memory 0%, I/O full 0.01%, load1 0.06; subsequent
+pressure spikes would deny new execution. Use multiple stable
+preflight samples and conservative bounded poll/stop plan (proposed
+5 s observations, 270 s setup/execution plus 30 s stop within total
+300 s); immediate refusal/stop on any breach, unknown observation,
+mount/identity change or service-health degradation. Independently
+review actual cgroup/resource, I/O and bounded journal/output policy,
+no-sudo identity and quiescence before first live pilot. No active
+executor or policy is created by 2K.
+
+Full logical-size/metadata manifests, exact approved subset ownership
+and actual enforceable pilot limits remain operational preconditions,
+not defects waived by inventory completion. Source review and CI of
+#596 remain separate; no close of #582/#586 or admission #506.
