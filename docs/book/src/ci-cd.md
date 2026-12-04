@@ -137,3 +137,5 @@ No historical download, real lease or service activation in CI.
 3G (#586): spec transportu Cloudflare/Python 3D w docs/deployment/light-anchor-wire-contract.md. Wyłącznie projekt, bez backendu; zachowane testy 3A–3D i zmiany Visual Preview. Następna bramka to offline parity dokładnych bajtów, podpisów, CAS, czasu i syntetycznych awarii, bez realnych danych.
 
 3H (#586): tests/test_light_development_clock_bridge.py — syntetyczne podpisy v2, oddzielne zegary, jednorazowa akceptacja pending, odrzucenie zapisu przed odczytem CAS i zmiany aktualnego headu. Zachowano domeny i 585 wcześniejszych testów. Wyniki nie potwierdzają rzeczywistej trwałości, czasu ani parytetu backendu.
+
+3I (#586): syntetyczne tests/test_light_development_recovery_bridge.py sprawdzają końcowy readback v2, oddzielną klasyfikację restartu i awarii oraz autoryzowany preflight zmiany wyłącznie mount ID po restarcie. Zachowano wszystkie 698 wcześniejszych testów. Brak rzeczywistego CAS, rebind, aktywacji i wdrożenia.

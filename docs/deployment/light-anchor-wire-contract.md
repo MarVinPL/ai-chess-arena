@@ -459,3 +459,177 @@ and complete #584 isolated observer/stop and #585 durable writer,
 event manifest/retention, journal/acceptance/anchor recovery. No real
 data disclosure approved. Free limits and original 5s poll/intent and
 300/270/30s remain; no measured latency or CPU qualification.
+
+## 8. Stage 3I — final readback, recovery and E5 rebind preflight (source only)
+
+Independent review of 3H: the pending proof is a bounded normal-path
+snapshot, not a proof of the later final CAS. Reusing the consumed
+challenge or the historic lease as current authorization is incorrect.
+A later read after a lost acknowledgement or restart must not compare
+unrelated boot-relative clock origins or re-enter the normal commit
+path. Legacy 3D recovery can classify both durable staged objects
+without the new archive-start-after-pending acceptance evidence.
+E5 remains distinct: a changed mount ID invalidates the protection
+digest even if all other filesystem identity fields match.
+
+The additive tools/light_development_recovery_bridge.py preserves all
+five earlier modules and their 698 tests and signature domains exactly.
+All inputs are typed synthetic evidence. Review results never contain
+a writable candidate head or grant execution/release/persistence.
+No old v1 Witness is manufactured.
+
+### Final readback v2
+
+PendingProof retains original signed RemoteHead, LocalReadback,
+PendingReceipt and Intent, expected begin request and initial protected
+read context. StageProof additionally retains original consumed
+acceptance context, signed StageReceipt and View, and the original
+qualified RemoteClock interval/head at CAS. Signatures are canonical
+lowercase hex. Historical contexts are retained claims requiring
+protected provenance, not a new source of current trust. StageProof
+revalidates 3H with the original context and unchanged protection,
+including exact old/new archive bytes; its consumed acceptance differs
+from the initial context only in acceptance digests, consumed flag and
+nondecreasing local now. This is retrospective evidence review, not
+calling a real normal-path commit after restart.
+
+New FinalReceipt (anchor signature domain arena-light-wire-final-v2
+plus NUL) binds exact original commit Request, complete StageProof
+digest, pending receipt and pending head digests, committed head digest
+and serial, intent, new journal and archive SHA-256/length, original
+remote epoch, committed_remote_ms and CAS readback confirmation.
+The commit request must match original boot/writer epoch and pending
+serial/digest. Begin, pending read, commit and current read request
+IDs/challenges must be distinct. Recompute the exact expected stable
+Head from the pending head and original intent; do not accept an
+unrelated later head as confirmation of this transition. Require
+the signed final remote time within the original independently
+qualified CAS interval. Fresh read in the same remote epoch cannot
+predate final CAS; local read in the same boot cannot predate the
+historical staged View. Across boot/remote-epoch changes never
+compare absolute historical and current timestamps. A fresh read
+must still independently pass the 3H current-head, nonce, clock
+and local freshness checks. Expired historical lease does not
+invalidate a completed transaction, but can never reopen it.
+
+Validate the current View and exact current journal/archive bytes,
+absence of staging, and original storage-signed 3C CommitReceipt via
+l.confirm, against the independently current committed anchor.
+Return COMMITTED_READBACK only for this exact historical transition
+and matching current state. The fresh status read and old final
+receipt are separate signatures. This does not qualify subsequent
+execution even when the final read arrives within the former lease;
+there is no normal-path continuation capability. In particular,
+a valid committed receipt for an active reservation still requires
+HOLD after restart. A missing final acknowledgement or historical
+proof cannot be repaired by a new commit. No status-read network
+client, final CAS issuer, durable receipt or one-use ledger exists.
+
+### Recovery classification v2
+
+Fresh current remote/local signatures, independent latest head and
+signed storage View are always mandatory. Recheck exact current
+journal and archive bytes. Stable state with no unclassified staging:
+no active attempt -> STABLE_READBACK; active -> HOLD_REQUIRED;
+latched HOLD -> HOLD_LATCHED. None releases a slot. Pending with
+matching historical pending proof and exact signed intent: absent
+or partial stages may be PENDING_INCOMPLETE, not an accepted
+partial write or permission to resume. Current durable archive
+cannot predate the original accepted pending read; validate ordered
+historical times in their original clock domain. For both durable
+staged objects, require matching full StageProof and the exact
+historical signed chronology. PENDING_VERIFIED still requires
+manual reconciliation; no automatic commit. An inconsistent stage,
+unknown intent, missing historical pending read (including a crash
+immediately after pending CAS), missing complete proof, rollback,
+unclassified file or changed protection returns FREEZE. The
+independent pending head remains occupied, never silently cleared.
+Partial stage classification does not establish first-write order
+for incomplete files. No recovery mutation or deletion is defined.
+New mount identity is not accepted by ordinary recovery.
+
+### E5: narrow owner-authorized mount-ID-only preflight
+
+New owner-signed Rebind (arena-light-mount-rebind-v1 plus NUL)
+binds exact old head and serial, old protection store digest,
+new StoreIdentity, separately known previous boot, new boot,
+writer epoch, fresh LocalReadback digest, current journal/archive
+commitments and expected next journal digest, and a bounded local
+authorization window. New observer-signed RebindObservation
+(arena-light-mount-rebind-observer-v1 plus NUL) binds exact owner
+authorization, new boot/epoch, fresh observation and explicit
+no-active-tasks/no-writers, complete visibility, ancestry and
+history verification claims. No keys are created or rotated.
+Require fresh unconsumed request explicitly expecting the current
+old head; old protection remains pinned independently. Require
+previous boot != current boot (previous boot supplied by protected
+history, not inferred from task payload); only the mount ID of the
+mount and directory may change. UUID, device, filesystem/root,
+canonical paths, directory inode, owner/group/mode/ACL and keyset
+must be identical. New View is signed by storage and qualified
+against the new StoreIdentity, while the independent head is
+still checked against old protection. Current journal and archive
+must exactly match the old head; no staged or unclassified
+objects. No genesis/re-enrollment, disk replacement, ACL change,
+key change, active attempt, HOLD or pending rebind in this scope.
+A completed non-genesis journal and replay tombstones are required.
+No-writers is a quiescence claim before any maintenance writes,
+not the absence of the exclusive protected inspection path.
+
+Authorization is bound to the exact fresh readback and must be
+issued after its local verification, before the signed observer
+observation and current storage View, with a maximum proposed
+5s authorization window. This conservative online owner-signature
+shape is not yet demonstrated feasible for a human-operated
+maintenance workflow; do not lengthen it silently. The separate
+protected previous-boot pin, current-head read, exclusive ownership,
+observer and storage signatures must actually be established in
+future #584/#585 implementation. Repeated pure review with fabricated
+unused context does not consume any authorization.
+
+Expected commitments for a future distinct maintenance protocol
+(rebind_expected, no writable result from review_rebind): old stable
+head -> serial+1 pending binding exact owner authorization digest
+while retaining original journal/archive/protection -> serial+2
+stable head with revision+1 journal (only revision and previous
+digest change), new protection digest and last_intent_sha256 equal
+to the authorization digest. Retain the same archive commitment,
+all replay IDs, last completed digest and old immutable journal
+generation. No same-serial change of protection. Before implementing
+this protocol, independently qualify atomic authorization/challenge
+consumption, signed maintenance pending acknowledgement, durable
+maintenance record and ordered new journal/receipt archive,
+complete historical manifest/reachability, independent final CAS
+with current head/owner authorization and exact post-CAS new-store
+readback. Retain the full maintenance receipt chain alongside the
+unchanged original archive, account for aggregate metadata and
+staging costs. Existing 3D lifecycle transition shape does not
+authorize a maintenance rebind: do NOT send these commitments to
+ordinary begin/commit. Maintenance pending unknown to normal
+recovery freezes, never clears. Post-maintenance CAS confirmation
+and reconciliation are not implemented. This preflight is a
+source proposal, not an operational rebind or permission to mount.
+
+### Remaining operational gates and ownership
+
+#584 owns actual isolated observer, boot and mount qualification,
+quiescence, fail-closed systemd and stop; #585 owns protected
+archive, complete event/maintenance receipt chain, actual durable
+writer, one-use ledger, retention and reconciliation; no changes
+to SQLite application data or deployment. #586 keeps source
+contract and migration scope. Independent current anchor, clock
+qualification, full 3C independent recomputation, bounded decoder
+and cross-language parity, credential separation and measured
+Free-tier transaction limits remain unresolved. No real-data
+disclosure or Cloudflare backend/resources, activation, merge
+or production changes in 3I. Further source work should be
+bounded by a consolidated parity/implementation acceptance plan
+rather than treated as operational completion.
+
+The E5 preflight result is the separate non-authorizing Review type,
+not a STABLE_READBACK recovery disposition. The expected commitment
+helper is arithmetic/serialization only, not a validation or mutation
+API. 3H's pre-stage review still needs a qualified current local
+old-archive View before any real write: the later 3H commit and
+3I recovery/final checks verify the old/current bytes but a pending
+receipt by itself does not verify physical availability of those bytes.

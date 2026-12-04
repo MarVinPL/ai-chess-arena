@@ -1248,3 +1248,14 @@ clock/head gate. See the 3H extension in
 docs/deployment/light-anchor-wire-contract.md. Existing 3A–3D
 domains and tests remain unchanged. No live authority, clock, ledger,
 storage, backend, final-readback/recovery bridge or actual CAS.
+
+## Stage 3I — final readback, recovery and E5 (source only)
+
+See the 3I extension in docs/deployment/light-anchor-wire-contract.md
+and tools/light_development_recovery_bridge.py. Exact historical
+final-receipt proof plus fresh current head is separate from restart
+disposition; pending cannot auto-commit and active/HOLD cannot release.
+Owner and observer signed narrow mount-ID-only preflight for a
+completed stable store preserves archive commitments and replay
+history; maintenance CAS/write/readback and reconciliation remain
+unimplemented. Existing modules, signature domains and tests retained.
