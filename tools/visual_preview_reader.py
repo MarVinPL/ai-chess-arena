@@ -268,7 +268,7 @@ def serve_connection(conn, reader, uid):
         pass
 
 
-def operator_uid():
+def operator_uid(*, relay=False):
     # A root-approved UID/GID pin prevents accidental account recreation from
     # inheriting authorization. No default or caller-supplied UID in main().
     root_owned(CONFIG.parent.parent,directory=True)
@@ -285,7 +285,9 @@ def operator_uid():
                and config["operator_uid"]==account.pw_uid
                and account.pw_uid not in (pwd.getpwnam("debian").pw_uid,pwd.getpwnam("caddy").pw_uid)
                and config["operator_gid"]==account.pw_gid==group.gr_gid
-               and account.pw_uid not in (0,os.geteuid()),"operator identity differs")
+               and account.pw_uid != 0
+               and ((account.pw_uid == os.geteuid()) if relay else (account.pw_uid != os.geteuid())),
+               "operator identity differs")
     parent = root_owned(SOCKET_PATH.parent,directory=True)
     st = SOCKET_PATH.lstat()
     vp.require(parent.st_gid==group.gr_gid and stat.S_IMODE(parent.st_mode)==0o751
