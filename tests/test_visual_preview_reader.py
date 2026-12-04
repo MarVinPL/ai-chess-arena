@@ -150,6 +150,56 @@ class ReaderTests(unittest.TestCase):
             with self.assertRaises(vp.PreviewError):r.response("/")
         self.assertIsNotNone(r.response("/"))
 
+    def test_warm_cache_rehashes_all_current_png_and_audit_is_cold(self):
+        cid=self.add()
+        r=reader.Reader(self.store)
+        with patch.object(vp,"png_dimensions",wraps=vp.png_dimensions) as decode:
+            r.response("/")
+            cold=decode.call_count
+            self.assertGreater(cold,0)
+            with patch.object(vp,"read_regular",wraps=vp.read_regular) as read:
+                r.response("/")
+                self.assertEqual(decode.call_count,cold)
+                self.assertEqual(sum(call.args[0].endswith(".png") for call in read.call_args_list
+                                     if isinstance(call.args[0],str)),12)
+            self.store.dry_run()
+            self.assertGreater(decode.call_count,cold)
+        image=next(self.series(cid).glob("*.png"))
+        before=image.stat()
+        content=image.read_bytes()
+        image.write_bytes(content[:-1]+bytes([content[-1]^1]))
+        os.utime(image,ns=(before.st_atime_ns,before.st_mtime_ns))
+        self.assertEqual(image.stat().st_size,before.st_size)
+        self.assertEqual(image.stat().st_mtime_ns,before.st_mtime_ns)
+        with self.assertRaises(vp.PreviewError):r.response("/")
+        image.write_bytes(content)
+        self.assertIsNotNone(r.response("/"))
+        self.now+=timedelta(days=7)
+        self.assertIsNone(r.response(f"/series/www/{cid}/{image.name}"))
+
+    def test_new_series_requires_new_structural_proof(self):
+        r=reader.Reader(self.store)
+        cid=self.add("android")
+        r.response("/")
+        # Add a new valid independently pinned candidate with different pixels.
+        path,receipt=self.fixture("android")
+        import json
+        from test_visual_preview import png
+        m=json.loads((path/"manifest.json").read_bytes())
+        image=m["images"][0]
+        data=png(8,6,raw=(bytes([0])+bytes([11])*24)*6)
+        (path/image["path"]).write_bytes(data)
+        image.update(size=len(data),sha256=hashlib.sha256(data).hexdigest())
+        (path/"manifest.json").write_bytes(fixtures.store.encode(m))
+        self.rehash(path)
+        receipt["manifest_sha256"]=hashlib.sha256((path/"manifest.json").read_bytes()).hexdigest()
+        self.store.commit_synthetic(path,receipt)
+        with patch.object(vp,"png_dimensions",wraps=vp.png_dimensions) as decode:
+            self.assertIn(receipt["capture"]["capture_id"].encode(),r.response("/").body)
+            self.assertEqual(decode.call_count,1)
+            r.response("/")
+            self.assertEqual(decode.call_count,1)
+
     def test_response_buffer_rechecked_after_inventory(self):
         cid=self.add()
         f=self.series(cid)/"manifest.json"
