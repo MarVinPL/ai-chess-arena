@@ -239,3 +239,16 @@ separate from writer and reader, no raw store access. Actual account,
 SSH config, login/peer credential/Android client and revocation
 acceptance remain separate. No runtime activation or changes to TTL,
 store, renderer or retention.
+
+## #594 — durable clock qualification (source only)
+
+Dedicated reader startup and all successful responses now require
+the bounded, root-owned boot-bound time lease in
+[visual-preview-clock.md](visual-preview-clock.md). Lower UTC is used
+for inventory admission and conservative upper UTC for TTL. Durable
+pending reservation before active grant, no overlap or fallback;
+boot change, lost qualification, interrupted/missing state and expiry
+refuse access. Reader stays read-only and checks lease/TTL per send
+chunk. Existing SSH buffer limits remain; delivered bytes cannot be
+recalled. Real first-use seed/issuer, time-source qualification,
+sandbox, renewal/rollback and common acceptance remain separate.

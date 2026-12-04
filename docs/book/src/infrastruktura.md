@@ -42,6 +42,8 @@ Kod w /opt/arena-visual-preview/releases, konfiguracja w /etc/arena-visual-previ
 
 6P.4D.5 (source only): planned root-owned /usr/local/libexec/arena-preview-login and operator Match fragment, key-only fixed command arena-preview-relay-v1, operator separate from reader/writer, all SSH forwarding disabled. Existing gallery AF_UNIX socket only; relay.lock root:arena-preview-operator 0640 under existing 0751 parent, bounded one admitted relay. Client 127.0.0.1:18790 on trusted local device, not VPS; no Caddy/new sshd/public listener. Actual account, config, key, reload, peer and revocation require separate approval. See docs/visual-preview-ssh.md.
 
+6P.4D.6 (source only): planned /etc/arena-visual-preview/time root:root 0755, state.json 0644 and issuer.lock 0600, persistent outside dedicated PNG volume; no actual creation or activation. Explicit trusted root maintenance issuer, no timer or implicit recovery; preserve highest durable ceiling across rollback. Reader read-only, no CAP_SYS_TIME, no host clock changes. Test checkout/state fixtures on /data, cleanup after evidence. See docs/visual-preview-clock.md.
+
 ## Dodatkowy dysk dla development i testów (#582)
 
 Kierunek A zatwierdzony: ciężkie lokalne buildy pozostają niedopuszczone; wyłącznie osobno zatwierdzone bezpłatne GitHub-hosted workflow. Odbiór kopii SDK/Rustup 2C i izolowany pilot 2D potwierdziły integralność, ścieżki i wersje, nie pełną kompilację ani trwałe przełączenie. Kontrakt #506/PR #510 (Handoff v2, data-v1/legacy, UUID, rezerwa 11 GiB, HOLD) zachowany jako nieaktywny kontrakt ciężkiego builda, bez odtwarzania wycofanego brokera.
