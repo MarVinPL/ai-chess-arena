@@ -86,3 +86,11 @@ mount, configuration or time-state change in this source stage.
 3I (#586): historyczny final receipt nie zastępuje świeżego odczytu anchoru ani rekoncyliacji HOLD; pending pozostaje zajęty. E5 dopuszcza źródłowy preflight wyłącznie zmiany mount ID przy zachowaniu danych, ACL, UUID i tożsamości magazynu po restarcie, dla ukończonego nieaktywnego rejestru. Wymaga odrębnego chronionego maintenance CAS i odbioru #584/#585; nie ma operacyjnej zmiany mountu.
 
 3J (#586): skonsolidowana architektura jednego Worker/SQLite DO Free oraz lokalnych granic #584 (obserwator/systemd) i #585 (trwałość/manifest/ledger). Odbiór wymaga rzeczywistych limitów, niezależnej authority i recovery; plan nie tworzy zasobów ani nie zmienia produkcji.
+
+#586 / PR #600, VP1 source checkpoint: shared canonical wire codec
+implemented offline; LightAnchor keeps its fixed typed signature
+registry. A future #569 preview profile must retain separate keys,
+enrollment, state and authorization. No anchor, account, mount, service
+or other infrastructure provisioned. Largest tested synthetic request
+11,202,575 bytes; actual Free-tier resource/clock/transaction feasibility
+and independently current authority still require acceptance.

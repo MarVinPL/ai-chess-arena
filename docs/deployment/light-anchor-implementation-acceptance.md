@@ -237,3 +237,24 @@ than add more speculative models; owner may separately choose a revised
 architecture or defer execution and continue non-execution migration
 under existing approvals. No branch churn, resource creation, live
 keys, implementation, activation, merge, CI dispatch or costs in 3J.
+
+## 5. Package A source checkpoint (VP1)
+
+The bounded executable Python/Node codec and reference vectors are
+implemented in the existing #600 branch, with details in wire contract
+section 9. Original six modules and 797 tests retained byte-for-byte;
+797 passing plus 10 new tests, 509 golden vectors, 13 raw positive
+boundary vectors, 63 negative vectors and a two-max-archive case.
+No new abstract lifecycle model. The fixed light-development signature
+registry rejects other domains; the generic canonical codec is reusable
+but Visual Preview enrollment/retirement remains #569 scope.
+Source-only result, not operational approval: review the explicit
+allocation guard/supported-shape limits, actual receipt/proof transport
+and protected provenance interface with #584/#585 before B. The largest
+exercised legal reference envelope is 11,202,575 bytes. A direct Node
+verification peaked at 99,520 KiB RSS; the complete parity harness
+exceeded 128 MiB RSS. Neither establishes the Free isolate limit or
+5s end-to-end feasibility. All original acceptance gates, including
+independent verifier/transactional anchor, actual protected writer and
+observer, latest witness, disclosure and quota gates, remain unchanged.
+No resource, deployment, merge or required CI dispatch authorized.

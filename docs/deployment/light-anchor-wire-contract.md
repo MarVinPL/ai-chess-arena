@@ -633,3 +633,103 @@ API. 3H's pre-stage review still needs a qualified current local
 old-archive View before any real write: the later 3H commit and
 3I recovery/final checks verify the old/current bytes but a pending
 receipt by itself does not verify physical availability of those bytes.
+
+## 9. Package A / VP1 — executable offline codec
+
+The frozen 3J slice now has an executable implementation, not a server
+or a new transition model:
+
+- tools/light_anchor_wire.py: bounded canonical ASCII JSON parser/encoder,
+  exact typed decoding into the original dataclasses, Ed25519 verification.
+- tools/light_anchor_wire.mjs: independent Node.js implementation using
+  BigInt for all wire integers and the built-in Ed25519 verifier.
+- tools/light_anchor_wire_schema.py and light_anchor_wire_schema.json:
+  explicit registry of the frozen types and signer/domain pairs;
+  deterministic schema projection checked by regression tests.
+- tests/test_light_anchor_wire.py and light_anchor_wire_node.mjs:
+  deterministic reference inputs from the original Python fixtures,
+  independently verified by both runtimes. The golden manifest commits
+  to the exact reference bytes and body digests, not to live evidence.
+
+The codec accepts canonical ASCII only. Bounds are checked during parsing
+before constructing the next container member, with duplicate/unsorted
+keys, malformed Unicode, escapes, noncanonical numbers and trailing data
+refused. The encoder independently enforces the same bounds; JS Number
+cannot be used for a signed integer. Keep the 16 MiB envelope, depth32,
+128 keys/object, 4096 elements/array, 8 MiB string, uint64, typed byte and
+array caps, and canonical padded base64 with decoded archive <=4 MiB.
+The encoded string contents are also capped at 8 MiB; an additional
+262144-value allocation guard applies to the whole tree. These latter
+guards are explicit supported-wire-profile limits, not a claim that every
+possible Python object is supported or that the Free isolate will fit.
+Oversize or otherwise unsupported input refuses, never truncates or
+requests mutation. Source constraints such as task/resource limits,
+5s windows, 300/270/30s and evidence retention are unchanged. Some
+out-of-wire-bound observations may need a distinct authenticated HOLD
+path; their refusal must not be interpreted as release. B must preserve
+the frozen legitimate-HOLD semantics without weakening the bounds.
+
+The exact outer v1 request/response schemas in sections 3–4 are decoded
+with the actual v2 PendingReceipt/StageReceipt/FinalReceipt bodies from
+3H/3I, not the earlier design-only v1 receipt bodies. Standalone
+RemoteHead, LocalReadback, PendingProof and StageProof also have exact
+typed decoding and signature verification (embedded proof signatures
+checked against independent enrolled keys). Four distinct nonzero
+pinned keys select roles from the fixed registry of 16 existing signed
+object types plus the two outer envelopes. Never select a verification
+key from a submitted body or accept a caller-selected signature prefix.
+verify_request/verifyRequest binds the expected method and store;
+verify_response/verifyResponse additionally verifies the exact original
+signed request, its digest, request ID, challenge, method/store and
+v2 pending/final mutation receipt bindings. Signed nested envelopes and
+legacy embedded Seal signatures are also authenticated. A readback may
+carry historical receipts, not an assertion of their currentness.
+
+The generic canonical byte codec can be reused by a future separately
+reviewed Visual Preview profile (#569). This LightAnchor registry denies
+unrecognized types and signatures from another domain even if made by
+the same test key. No preview operations, keys, namespace, enrollment,
+or retirement receipt types are introduced here. Reuse of the codec
+does not authorize sharing state/keys or widening LightAnchor. The
+preview profile, independently current witness and cross-domain
+enrollment/fencing remain future reviewed work.
+
+Structural decoding and authentication are deliberately not independent
+semantic recomputation. In particular, they do not prove the truth of
+signed flags, reconstruct current Trust/Context, consume nonces, establish
+latestness, qualify clocks, compare actual disk bytes or execute a CAS.
+Historical PendingProof/StageProof contexts are data, never protected
+current authority. B must independently reconstruct Plan and recompute
+all 3C/3D/3H/3I semantics, including actual exact old/current/staged bytes,
+replay and HOLD. The frozen v1 envelope does not by itself specify the
+complete transport/independent retention of every 3I StageProof and
+fresh RemoteHead/LocalReadback needed by the integration. A implements
+the specified outer shape and standalone proof codecs without inventing
+an extra trust-bearing payload or treating an outer readback as the
+dual-clock proof. Review this typed interface with #584/#585 before B.
+
+Offline qualification, using existing Python 3.13.5/cryptography 50.0.0
+and Node.js 24.23.0, deterministic fabricated keys and data only:
+797 original tests unchanged and passing; 10 new pytest cases exercise
+509 frozen-reference golden vectors, 13 additional accepted raw boundary
+vectors, 63 rejected malformed/wrong-domain/wrong-key/receipt/bounds
+vectors, and one legal reference case with two 4 MiB exact archives.
+The golden set spans all six operations, each lifecycle event and
+persisted phase including authenticated negative-observation HOLD and
+completion, all 16 legacy/v2 signature kinds, both outer envelopes and
+historical proofs. Integer boundaries include 2^53-1, 2^53, 2^53+1 and
+2^64-1. The large case is a real accepted synthetic reference
+transaction, with exact base/new bytes and matching archive commitments,
+not a new live operation. Maximum exercised signed body envelope
+11,202,575 bytes (two 4 MiB archives and ordinary fixture metadata).
+One direct fresh-process verification on this host took ~136 ms and
+99,520 KiB peak RSS; full parity harness peak 183,676 KiB includes
+additional re-encoding and digest comparison. These measurements are
+not Worker CPU/isolate memory, full transaction latency, or proof of
+fit at independent maxima. The 16 MiB limit is not increased; Free
+feasibility and all actual C/D/E/F/G gates remain open.
+
+No Cloudflare backend, SQLite anchor, live keys, network or IO
+authority, resource provisioning, installation, deployment or CI
+dispatch in A. Required remote CI is deferred to the separately
+approved gate in 3J; draft branch source checks are local evidence.

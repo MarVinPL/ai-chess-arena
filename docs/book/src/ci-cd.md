@@ -141,3 +141,10 @@ No historical download, real lease or service activation in CI.
 3I (#586): syntetyczne tests/test_light_development_recovery_bridge.py sprawdzają końcowy readback v2, oddzielną klasyfikację restartu i awarii oraz autoryzowany preflight zmiany wyłącznie mount ID po restarcie. Zachowano wszystkie 698 wcześniejszych testów. Brak rzeczywistego CAS, rebind, aktywacji i wdrożenia.
 
 3J (#586): zamrożono bazę 797 testów i plan implementacji/odbioru A–G w docs/deployment/light-anchor-implementation-acceptance.md. Kolejny zakres to rzeczywisty ograniczony dekoder i parytet bajtów offline, nie kolejny rozbudowany model. Wymagany odbiór CI i każda aktywacja osobno.
+
+#586 / PR #600, package A (VP1): executable bounded offline Python/JS
+wire codecs with deterministic reference-byte and Ed25519 parity.
+797 original source tests preserved, 10 new tests cover 509 golden
+vectors, raw uint64/Unicode/boundary checks and 63 negative cases.
+No remote CI dispatch in this draft stage; full required CI remains
+the separately approved 3J gate. No production data or live keys.
