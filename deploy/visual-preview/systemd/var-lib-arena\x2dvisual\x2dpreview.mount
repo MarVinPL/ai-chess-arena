@@ -11,3 +11,6 @@ Where=/var/lib/arena-visual-preview
 Type=ext4
 Options=loop,nodev,nosuid,noexec
 TimeoutSec=30s
+
+[Install]
+WantedBy=multi-user.target
