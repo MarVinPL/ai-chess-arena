@@ -63,3 +63,10 @@ or accounts activated, or storage imported. Bounded scratch on /data;
 historical receipt/ledger and original TTL preserved through recovery,
 no synthetic ACL rollback after admission. See
 docs/visual-preview-historical.md.
+
+6P.4E.5A.2 / #603 (source only): closed historical ingestion and
+private serving use separate lease purposes but one persistent root-owned
+state, lock and monotonic reservation floor. Import cannot authorize
+reader access; serving cannot authorize import/recovery. Actual SSH
+acceptance remains a distinct gate for serving. No new daemon, account,
+mount, configuration or time-state change in this source stage.

@@ -1,5 +1,6 @@
 """Synthetic archives only; no real download, host clock or dedicated store."""
 import copy
+from dataclasses import replace
 import os
 import unittest
 from datetime import timedelta
@@ -42,9 +43,15 @@ class HistoricalTests(unittest.TestCase):
         self.deadline = self.tick+300*clock.NS
         self.boot = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
         self.upper_delta = timedelta(seconds=1)
+        self.generation = 1
         self.q = Mock()
         self.q.observe.side_effect = lambda:clock.Observation(
-            self.now+self.upper_delta,self.deadline,self.tick,self.now)
+            self.now+self.upper_delta,self.deadline,self.tick,self.now,
+            (clock.IMPORT,self.generation,self.boot,1000*clock.NS,1,clock.NS,300*clock.NS,2))
+        # Reader fixtures represent a separate serving grant. Actual cross-purpose
+        # publication/nonoverlap is tested in the clock protocol suite.
+        self.serving_q = Mock()
+        self.serving_q.observe.side_effect = lambda: self.serving_observation()
         self.start_patch(historical, "ARTIFACT_ID", 321)
         self.start_patch(historical, "REPO_ID", REPO_ID)
         self.start_patch(historical, "approved_receipt", side_effect=lambda:copy.deepcopy(self.pin))
@@ -76,6 +83,10 @@ class HistoricalTests(unittest.TestCase):
         self.store.volume_policy=self.volume
         self.candidate=self.root/"candidate"
         gallery.extract_bundle(self.archive,self.row,self.candidate,self.now)
+
+    def serving_observation(self):
+        value = self.q.observe()
+        return replace(value, grant=(clock.SERVING, value.generation+1, *value.grant[2:]))
 
     def start_patch(self,obj,key,*args,**kwargs):
         p=patch.object(obj,key,*args,**kwargs)
@@ -186,7 +197,7 @@ class HistoricalTests(unittest.TestCase):
         self.assertEqual(plan["physical_counts"],{"www":1,"android":0})
         self.assertFalse(any(plan["capacity_available"].values()))
         self.assertFalse(plan["real_capture_authorized"])
-        r=reader.Reader(self.store,qualification=self.q)
+        r=reader.Reader(self.store,qualification=self.serving_q)
         html=r.response("/").body
         self.assertIn(b"Historyczny import WWW",html)
         self.assertIn(b"artefakt 321",html)
@@ -210,14 +221,14 @@ class HistoricalTests(unittest.TestCase):
 
     def test_exact_upper_expiry_refuses_admission_and_serving(self):
         self.commit()
-        r=reader.Reader(self.store,qualification=self.q)
+        r=reader.Reader(self.store,qualification=self.serving_q)
         self.assertIsNotNone(r.response(self.route()))
         self.now=self.expiry-timedelta(seconds=1)
         # lower < expiry, upper == expiry, warm cache cannot authorize.
         self.assertIsNone(r.response(self.route()))
         self.assertIn(b"321: EXPIRED",r.response("/").body)
         self.assertNotIn(self.pin["capture_id"].encode(),r.response("/").body)
-        self.assertIsNone(reader.Reader(self.store,qualification=self.q).response(self.route()))
+        self.assertIsNone(reader.Reader(self.store,qualification=self.serving_q).response(self.route()))
         self.assertEqual(self.store.dry_run()["expired_capture_ids"],[self.pin["capture_id"]])
         self.assertFalse(self.store.dry_run()["deletion_authorized"])
         self.assertEqual(self.store.dry_run()["candidate_capture_ids"],[])
@@ -232,7 +243,7 @@ class HistoricalTests(unittest.TestCase):
         before=self.snapshot()
         for key,value in (("artifact_id",1),("boot_id","b"*36),("main_sha","e"*40),
                           ("checked_tick",self.tick+1),("checked_tick",self.tick-60*clock.NS-1),
-                          ("lease_deadline_tick",self.deadline+1),("schema",True)):
+                          ("lease_deadline_tick",self.deadline+1),("schema",True),("schema",1),("purpose",clock.SERVING),("lease_generation",2),("lease_generation",True)):
             with self.subTest(key=key,value=value):
                 self.approval=original|{key:value}
                 with self.assertRaises(vp.PreviewError):self.commit()
@@ -295,9 +306,9 @@ class HistoricalTests(unittest.TestCase):
         bad["original"]["schema"]=True
         p.write_bytes(store.encode(bad))
         with self.assertRaises(vp.PreviewError):
-            reader.Reader(self.store,qualification=self.q).response("/")
+            reader.Reader(self.store,qualification=self.serving_q).response("/")
         p.write_bytes(raw)
-        self.assertIn(b"EXPIRED",reader.Reader(self.store,qualification=self.q).response("/").body)
+        self.assertIn(b"EXPIRED",reader.Reader(self.store,qualification=self.serving_q).response("/").body)
 
     def test_wrong_bytes_and_capacity_refuse_before_journal(self):
         before=self.snapshot()
@@ -323,7 +334,7 @@ class HistoricalTests(unittest.TestCase):
         with patch.object(store.os,"rename",side_effect=OSError("interruption")):
             with self.assertRaises(OSError):self.commit()
         with self.assertRaises(vp.PreviewError):self.store.recover_synthetic()
-        with self.assertRaises(vp.PreviewError):reader.Reader(self.store,qualification=self.q).response("/")
+        with self.assertRaises(vp.PreviewError):reader.Reader(self.store,qualification=self.serving_q).response("/")
         self.assertEqual(self.store.recover_historical()["status"],"recovered")
         self.assertEqual((self.series()/"manifest.json").read_bytes(),self.data["manifest.json"])
 
@@ -359,7 +370,7 @@ class HistoricalTests(unittest.TestCase):
         before=self.snapshot()
         self.assertTrue((self.path/".state"/store.JOURNAL).exists())
         with self.assertRaises(vp.PreviewError):self.store.recover_historical()
-        with self.assertRaises(vp.PreviewError):reader.Reader(self.store,qualification=self.q).response("/")
+        with self.assertRaises(vp.PreviewError):reader.Reader(self.store,qualification=self.serving_q).response("/")
         self.assertEqual(before,self.snapshot())
 
     def test_partial_staging_never_recovered(self):
@@ -373,9 +384,60 @@ class HistoricalTests(unittest.TestCase):
         with self.assertRaises((vp.PreviewError,OSError)):self.store.recover_historical()
         self.assertEqual(before,self.snapshot())
 
+    def test_serving_scope_denies_preparation_commit_and_recovery(self):
+        before=self.snapshot()
+        parent=self.root/"wrong-scope";parent.mkdir()
+        serving=self.serving_observation()
+        with patch.object(self.q,"observe",return_value=serving):
+            with self.assertRaises(vp.PreviewError):
+                with historical.prepare_candidate(parent):self.fail("wrong purpose")
+            self.assertEqual(self.api.downloads,[])
+            with self.assertRaises(vp.PreviewError):self.commit()
+            with self.assertRaises(vp.PreviewError):self.store.recover_historical()
+        self.assertEqual(before,self.snapshot())
+        self.assertEqual(list(parent.iterdir()),[])
+
+    def test_handoff_generation_and_inflight_grant_identity(self):
+        admission=historical.Admission()
+        self.generation+=1
+        before=self.snapshot()
+        with self.assertRaisesRegex(vp.PreviewError,"lease changed"):admission.observe()
+        with self.assertRaises(vp.PreviewError):self.commit()
+        self.assertEqual(before,self.snapshot())
+
+    def test_import_only_blocks_warm_reader_and_audit_accepts_either(self):
+        self.commit()
+        before=self.snapshot()
+        r=reader.Reader(self.store,qualification=self.serving_q)
+        self.assertIsNotNone(r.response(self.route()))
+        r.qualification=self.q
+        for path in ("/","/index.html",self.route(),self.route(next(n for n in self.data if n.endswith(".png")))):
+            with self.assertRaises(vp.PreviewError):r.response(path)
+        # Test that audit explicitly requests both scopes and does not mutate.
+        for value in (self.q.observe(),self.serving_observation()):
+            audit=Mock()
+            audit.observe.return_value=value
+            with patch.object(clock,"LeaseClock",return_value=audit) as factory:
+                self.assertEqual(self.store.dry_run()["physical_counts"],{"www":1,"android":0})
+                factory.assert_called_once_with(purposes=clock.PURPOSES)
+        audit.observe.side_effect=[self.q.observe(),self.serving_observation()]
+        with patch.object(clock,"LeaseClock",return_value=audit):
+            with self.assertRaisesRegex(vp.PreviewError,"qualification changed"):self.store.dry_run()
+        self.assertEqual(before,self.snapshot())
+
+    def test_interrupted_recovery_denied_under_serving_grant(self):
+        with patch.object(store.os,"rename",side_effect=OSError("interruption")):
+            with self.assertRaises(OSError):self.commit()
+        before=self.snapshot()
+        serving=self.serving_observation()
+        with patch.object(self.q,"observe",return_value=serving):
+            with self.assertRaises(vp.PreviewError):self.store.recover_historical()
+        self.assertEqual(before,self.snapshot())
+        self.assertEqual(self.store.recover_historical()["status"],"recovered")
+
     def test_warm_cache_cannot_hide_acl_or_content_tamper(self):
         self.commit()
-        r=reader.Reader(self.store,qualification=self.q)
+        r=reader.Reader(self.store,qualification=self.serving_q)
         r.response("/")
         f=next(self.series().glob("*.png"));raw=f.read_bytes()
         os.setxattr(f,acl.ACCESS,acl.acl_bytes(self.access.reader_uid+1,False))

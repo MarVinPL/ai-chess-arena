@@ -595,14 +595,14 @@ class Store:
             initial = self.json(state, "ledger.json", MAX_LEDGER)
             vp.require(type(initial) is dict, "invalid audit ledger")
             real = initial.get("mode") == historical.MODE
-            qualification = historical.clock.LeaseClock() if real else None
+            qualification = historical.clock.LeaseClock(purposes=historical.clock.PURPOSES) if real else None
             first = None if qualification is None else qualification.observe()
             now = self.clock() if first is None else first.lower
             ledger, series, usage = self._inventory(fd, dev, state, now)
             vp.require(ledger == initial, "audit ledger changed")
             last = None if qualification is None else qualification.observe()
             vp.require(last is None or (last.lower >= first.lower and last.now >= first.now
-                       and last.deadline_tick == first.deadline_tick), "audit time qualification changed")
+                       and last.deadline_tick == first.deadline_tick and last.grant == first.grant), "audit time qualification changed")
             upper = now if last is None else last.now
             plan = self._plan(series, usage, upper)
             if real:

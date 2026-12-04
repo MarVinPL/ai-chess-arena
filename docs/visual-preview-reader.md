@@ -262,3 +262,12 @@ evidence without serving it. Dynamic HTML labels actual historical
 WWW (offline synthetic data), reports expiry, and never serves raw
 receipt or ledger. No change to SSH, socket or resource limits;
 actual deployment and historical path acceptance remain gated.
+
+## Purpose-bound lease (#603)
+
+Production reader accepts only private-serving, at startup and for
+all successful responses including empty HTML, HEAD and every chunk.
+A historical-import lease is refused regardless of socket availability,
+peer identity or warm content cache. A response remains pinned to one
+complete reservation; a new generation or changed purpose cannot
+continue it. Actual private transport acceptance is separately gated.

@@ -199,3 +199,12 @@ response limits and partial transfer. No actual systemd socket,
 sshd session/account, key, listener or real store used in test.
 No heavy PNG benchmark repeated; #591/#592 source and evidence
 preserved, combined transport/clock benchmark remains required.
+
+## Separation from closed ingestion (#603)
+
+A historical-import grant never authorizes reader startup or successful
+responses. Closed import does not require opening SSH, unlocking
+accounts or starting any listener. Actual restricted SSH/PAM/peer/relay
+and negative transport acceptance remain mandatory before a separate
+private-serving grant; positive GET/HEAD acceptance follows that grant.
+No change to the SSH configuration or transport requirements.

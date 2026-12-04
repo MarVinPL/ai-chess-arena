@@ -147,3 +147,12 @@ an empty validated synthetic store through the existing durable
 journal; no reinit, mixed series, new producer, deletion or
 synthetic recovery/ACL downgrade. Actual provisioning/import
 remain separate approvals.
+
+## Purpose-bound historical admission (#603)
+
+Historical preparation, commit and explicit recovery require the
+historical-import scope of the shared durable clock. The root handoff
+schema 2 also binds generation and purpose; no stale approval reuse.
+Read-only historical audit accepts either valid scope with the same
+reservation throughout, never authorizing publication or deletion.
+Receipt, ledger, journal and ACL semantics remain unchanged.

@@ -15,7 +15,7 @@ import socket
 import stat
 import struct
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -25,7 +25,7 @@ from tools import visual_preview_local as local
 from tools import visual_preview_historical as historical
 from tools.visual_preview_local_store import Store, MAX_INDEX, utcnow
 from tools.visual_preview_access import load_access
-from tools.visual_preview_clock import LeaseClock, boot_tick, NS
+from tools.visual_preview_clock import LeaseClock, boot_tick, NS, SERVING
 from tools.visual_preview_volume import DedicatedVolume, STORE, root_owned
 
 SOCKET_PATH = Path("/run/arena-visual-preview-reader/gallery.sock")
@@ -60,6 +60,7 @@ class Response:
     body: bytes
     content_type: str
     expiry: datetime | None = None
+    grant: tuple | None = None
 
 
 def read_request(conn, deadline):
@@ -129,9 +130,11 @@ class Reader:
         self.anchor = None
         self._structure_cache = local.PNGStructureCache()
 
-    def now(self):
+    def now(self, *, grant=None):
         if self.qualification is not None:
             observation = self.qualification.observe()
+            vp.require(observation.purpose == SERVING and
+                       (grant is None or observation.grant == grant), "reader lease purpose or grant changed")
             now = observation.now
             vp.require(self.last is None or now >= self.last, "qualified clock rollback")
             self.last = now
@@ -174,13 +177,14 @@ class Reader:
         # serve even an unrelated file if the inventory is inconsistent.
         with self.store._locked(read_only=True) as (fd, dev, state):
             start = self.now()
+            grant = None if self.qualification is None else self.lease_observation.grant
             # Use the lower UTC bound for admission of creation/ledger times;
             # use the upper bound exclusively for expiry decisions.
             inventory_now = start if self.qualification is None else self.lease_observation.lower
             ledger, series, _ = self.store._inventory(fd, dev, state, inventory_now, self._structure_cache)
             real = ledger["mode"] == historical.MODE
             vp.require(not real or self.qualification is not None, "historical reader requires qualification")
-            now = self.now()
+            now = self.now(grant=grant)
             valid = [s for s in series if now < s.expires]
             if path in ("/","/index.html"):
                 valid.sort(key=lambda s:(local.capture(s.receipt)["created_at"],
@@ -220,10 +224,10 @@ class Reader:
                 result = Response(body,content_type,selected.expires)
             if self.store.volume_policy is not None:
                 self.store.volume_policy.verify(fd)
-            final_now = self.now()
+            final_now = self.now(grant=grant)
             if result.expiry is not None and final_now >= result.expiry:
                 return None
-            return result
+            return replace(result, grant=grant)
 
 
 def peer_allowed(conn, uid):
@@ -275,7 +279,9 @@ def serve_connection(conn, reader, uid):
         code,response = 503,None
     if response is not None:
         try:
-            now = reader.now()
+            vp.require(reader.qualification is None or response.grant is not None,
+                       "missing response grant")
+            now = reader.now(grant=response.grant)
             if response.expiry is not None and (response.expiry-now).total_seconds() <= 0:
                 code,response = 404,None
         except (OSError,ValueError,TypeError,KeyError,vp.PreviewError):
@@ -287,12 +293,12 @@ def serve_connection(conn, reader, uid):
     # transmission by monotonic deadline and recheck wall TTL for every chunk.
     try:
         if code == 200:
-            now = reader.now()
+            now = reader.now(grant=response.grant)
             stop = min(stop,time.monotonic()+reader.send_budget(now,response.expiry))
         def send(data):
             for offset in range(0,len(data),65536):
                 remaining = stop-time.monotonic()
-                now = reader.now() if code == 200 else None
+                now = reader.now(grant=response.grant) if code == 200 else None
                 if code == 200:
                     remaining = min(remaining,reader.send_budget(now,response.expiry))
                 if remaining <= 0:
@@ -362,7 +368,7 @@ def main():
         access = load_access()
         vp.require(os.geteuid() == access.reader_uid and uid not in (access.writer_uid, access.reader_uid), "reader identity differs")
         reader = Reader(Store(STORE,volume_policy=DedicatedVolume(),access=access),
-                        qualification=LeaseClock())
+                        qualification=LeaseClock(purposes=(SERVING,)))
         reader.now()
         signal.signal(signal.SIGALRM,alarm)
         with inherited_socket() as listener:
