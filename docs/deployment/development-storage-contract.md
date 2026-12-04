@@ -132,3 +132,29 @@ source deletion or restart is part of this ADR. Persistent activation,
 heavy build, reboot acceptance and later source removal each need their
 own approval and receipts. Keep #582/#586 open until their full criteria
 are met.
+
+## Stage 2G review disposition
+
+Reviewed PR #510 exact HEAD d71bd233f26bb66633891c7d56dcf11fc8602ca8.
+Source review is **NO-GO** for final acceptance; operational activation is
+also NO-GO. A synthetic legacy attempt with 10.5 GiB root capacity was
+accepted by the existing local/shared preflight despite the intended
+11 GiB independent floor. Enforce that floor (including planned root
+growth at entry) for both data-v1 and explicit legacy rollback at existing
+launcher, parked-unit and watchdog gates. Validate actual legacy device
+identity rather than lexical path exclusion alone. A synthetic unit mount
+view with the whole data mount writable and no exact write-root binds was
+accepted; require the intended kernel isolation, not only requested manager
+properties, and test the actual effective namespace in a separately approved
+operational receipt. The protected controller source inventory omits the
+newly imported storage helper; include it in the existing trusted-file
+contract. Handoff v2 digest/attempt binding and negative host mount parser
+fixtures passed; this does not prove complete toolchain integrity, mount
+race exclusion or real service isolation.
+
+The external operational authority remains unavailable; the former Admin
+Tools PR #16 is closed unmerged. Retain the independent observer, fencing,
+exclusive heavy-session, planned inode and writer-reconciliation contract
+in #506; no independent release or heavy job from synthetic proof alone.
+Retain existing source copies and explicit rollback. This note records
+review findings; no implementation, waiver, activation or merge to main.
