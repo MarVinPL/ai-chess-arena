@@ -70,3 +70,5 @@ state, lock and monotonic reservation floor. Import cannot authorize
 reader access; serving cannot authorize import/recovery. Actual SSH
 acceptance remains a distinct gate for serving. No new daemon, account,
 mount, configuration or time-state change in this source stage.
+
+#583 etap 1: planowana struktura /opt/ai-chess-arena/releases, chronione current/previous, staging liczone osobno; nieznane wpisy i brak pełnej kwalifikacji blokują kandydatów retencji. Ograniczony skaner tylko do odczytu, bez tworzenia katalogów wydań i zmian produkcji. #584/#585 zachowują granice odpowiedzialności.

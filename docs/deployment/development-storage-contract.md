@@ -729,3 +729,14 @@ production rollback requires separate owner approval.
   closure, CI PASS, full inventory of all filesystem contents or
   operational acceptance of #586. #510 remains dormant and will need
   synchronization/review if ever resumed.
+
+## #583 stage 1 — bounded release inventory and dry-run
+
+See docs/deployment/release-retention-contract.md and
+tools/release_retention.py. Stage 1 observes actual directory metadata
+and bounded manifest commitments without following release/selector
+symlinks or recursively scanning content. It does not authenticate
+manifest/consumer claims, reserve slots, authorize deletion or implement
+selector changes. Retention target 3, hard limit 5 including staging and
+pinned; unknown or incomplete inventory fails closed. #584/#585 retain
+their responsibilities. No operational change.

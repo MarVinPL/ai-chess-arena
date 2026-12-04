@@ -125,3 +125,5 @@ reservation sequence for historical-import and private-serving. Strict
 scope and generation gates on importer/handoff, reader and audit;
 synthetic cross-purpose, reboot, recovery and transmission regressions.
 No historical download, real lease or service activation in CI.
+
+#583 etap 1: tools/release_retention.py i tests/test_release_retention.py — odczyt ograniczonych metadanych i dry-run retencji wydań 3–5, bez rezerwacji i usuwania. Kontrakt docs/deployment/release-retention-contract.md; odbiór rzeczywistych slotów i CI w kolejnych etapach.
