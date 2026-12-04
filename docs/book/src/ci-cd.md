@@ -8,11 +8,15 @@ Zakres: testy, kompilacja, cache, podpisywanie, wydania i rollback. Scalenie kod
 
 Workflow `docs-check.yml` używa standardowego runnera GitHub-hosted Linux, bez dostępu do VPS i sekretów, z uprawnieniami tylko do odczytu w jobie walidacji. Uruchamia lekkie regresje, kontrolę generowanych fragmentów i analizę każdego PR. HTML i natywny widok wydruku buduje selektywnie przez akcję lokalną `build-docs` z przypiętą akcją Marketplace `taiki-e/install-action`. Nie instaluje przeglądarki ani generatora PDF. Wyniki walidacji są krótkotrwałym artefaktem CI (1 dzień), a nie publikacją Pages. Workflow nie uruchamia wdrożeń aplikacji ani wydania APK. Pakiet statyczny Pages jest walidowany także na PR, ale publikacja jest dozwolona wyłącznie dla main, po pomyślnej walidacji. Pages zostało włączone osobną decyzją właściciela (#530). Job publikacji nie wykonuje kodu z checkoutu i ma odrębne minimalne uprawnienia.
 
+## Wymagana kontrola Python (#582 / #506)
+
+PR #596 wykorzystuje istniejące rozwiązanie źródłowe #510: stały standardowy runner ubuntu-latest w publicznym repozytorium, bez selektora VPS i tokena statusu runnera. Job tests nadal instaluje te same zależności i wykonuje python -m pytest -q tests, z tym samym limitem 15 minut; nie zastępuje testów kontrolą syntetyczną. Usunięto opcjonalne wejścia cache pip akcji setup-python, bez kasowania istniejącego cache, zmiany limitu lub polityki #578. Ochrona main nadal wymaga tests i docs dla dokładnego HEAD; lokalny wynik nie zastępuje wymaganej kontroli GitHub. Ciężkie lokalne buildy i operacyjny admission #506 pozostają niedopuszczone. Ręczna walidacja gałęzi PR nie publikuje Pages ani nie aktywuje aplikacji. Zwykły merge może uruchomić istniejące workflow main, w tym publikację Pages, Advisor i provenance; ich rozliczenie wymaga osobnego odbioru.
+
 ## Rozróżnienie przebiegów
 
 | Workflow | Zakres widoczny w definicji |
 | --- | --- |
-| python-tests.yml | Testy Python; wybór dostępnego zaufanego runnera z możliwością GitHub-hosted |
+| python-tests.yml | Pełny zestaw testów Python na standardowym GitHub-hosted; bez selektora VPS i zdalnego cache pip |
 | worker-rust-tests.yml | Testy Rust na GitHub-hosted, z przygotowaniem zależności hosta |
 | worker-multiplatform.yml | Selektywne buildy po zmianach źródeł aplikacji Worker |
 | docs-check.yml | Regresje dokumentacji, kontrola wpływu, statyczny build i odrębna publikacja Pages |
