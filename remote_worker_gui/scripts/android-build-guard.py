@@ -10,6 +10,7 @@ from build_admission import Adapter
 from build_launcher import Launcher, Store
 from build_preflight import BackupClearance, Profile
 from build_systemd import Backend
+from build_storage import capture
 
 
 def read_json(path):
@@ -25,6 +26,7 @@ def main(*, adapter=None):
     start.add_argument("--disk-budgets-json", type=Path, required=True)
     start.add_argument("--profile", type=Path)
     start.add_argument("--java-home", required=True)
+    start.add_argument("--storage-profile", choices=("legacy", "data-v1"))
     start.add_argument("--backup-checked-at", required=True)
     start.add_argument("--backup-clear-until", required=True)
     commands.add_parser("recover")
@@ -44,7 +46,10 @@ def main(*, adapter=None):
             profile = Profile(**read_json(args.profile)) if args.profile else Profile()
             paths, budgets = read_json(args.write_roots), read_json(args.disk_budgets_json)
             backup = BackupClearance.from_operator(args.backup_checked_at, args.backup_clear_until)
-            handoff = Handoff(profile, paths, budgets, backup, args.java_home)
+            if args.storage_profile is None:
+                raise ValueError("Explicit storage profile required")
+            storage = capture(paths) if args.storage_profile == "data-v1" else None
+            handoff = Handoff(profile, paths, budgets, backup, args.java_home, storage)
             backend.profile, backend.worktree, backend.sha = profile, Path(paths["worktree"]), args.sha
             record = launcher.reserve_shared(profile, paths, backup, args.sha,
                                       disk_budgets=budgets, handoff=handoff, adapter=adapter)

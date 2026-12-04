@@ -67,6 +67,21 @@ def run_system_command(argv, timeout):
                           stdin=subprocess.DEVNULL)
 
 
+def verify_storage_policy(raw, paths):
+    """Effective systemd properties must match the exact bound storage roots."""
+    policy = {}
+    for line in raw.splitlines():
+        key, sep, value = line.partition("=")
+        if not sep or key in policy:
+            raise ValueError("ambiguous storage unit policy")
+        policy[key] = value
+    if (set(policy) != {"RequiresMountsFor", "ProtectSystem", "ReadWritePaths"}
+            or "/data" not in policy["RequiresMountsFor"].split()
+            or policy["ProtectSystem"] != "strict"
+            or set(policy["ReadWritePaths"].split()) != set(paths.values())):
+        raise ValueError("effective storage unit policy mismatch")
+
+
 class Backend:
     """Only the reserved service, its credential, and bounded manager operations."""
     def __init__(self, profile=None, worktree=None, sha=None, runner=run_system_command,
@@ -163,6 +178,7 @@ class Backend:
         data = credential.read_bytes()
         digest = sha256(data).hexdigest()
         handoff = Handoff.decode(data, attempt, self.sha, digest)
+        handoff.check_storage(host=True)
         if spec != unit_spec(self.profile, attempt, self.worktree, self.sha,
                              handoff=handoff, credential=credential):
             raise ValueError("spec differs from policy")
@@ -189,6 +205,10 @@ class Backend:
                    "--reservation-id", lease["reservation_id"],
                    "--generation", str(lease["fencing_generation"]),
                    "--reserved-revision", str(lease["revision"])])
+        if handoff.storage is not None:
+            raw = self.call(["/usr/bin/systemctl", "show", "--no-pager",
+                             "--property=RequiresMountsFor,ProtectSystem,ReadWritePaths", spec.name])
+            verify_storage_policy(raw, handoff.paths)
         observed = self.show(spec.name)
         if observed is None or observed["Description"] != "Arena Android build " + digest:
             raise ValueError("unconfirmed launch binding")

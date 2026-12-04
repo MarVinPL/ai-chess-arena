@@ -8,6 +8,12 @@ import argparse
 
 GIB = 1024**3
 MIB = 1024**2
+# Single source of shared admission policy, consumed by the existing adapter
+# and the additional-disk profile's per-device checks.
+SHARED_MAX_BUDGET = 5 * GIB
+SHARED_RESERVE = 6 * GIB
+SHARED_INODE_RESERVE = 200000
+SHARED_INODE_BUDGET = 150000
 STOP_GRACE_SECONDS = 20
 BACKUP_MAX_AGE = timedelta(minutes=5)
 REQUIRED_CONTROLLERS = frozenset({"cpu", "memory", "io", "pids"})

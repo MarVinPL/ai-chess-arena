@@ -305,3 +305,49 @@ production API are unchanged. No operational GO or whole #506/#509 closure;
 cold/warm APK acceptance, trusted release acceptance and physical worker
 tests remain outside this task. No build, CI dispatch, new installation,
 activation, runner setting change, merge, publishing, or paid service.
+
+## Additional-disk development profile (#582 / #506)
+
+Source-only integration of the proposed ADR in PR #596. Existing approved
+SDK/Rustup copies may be selected via the existing administrator entry's
+explicit `--storage-profile data-v1`; `legacy` is an explicit rollback,
+never automatic. Standalone start still refuses without the operational
+shared adapter. No profile is installed by this change.
+
+The administrator-approved root-owned profile
+`/etc/ai-chess-arena/development-storage.json` uses schema 1 with exact fields
+`mount`, `filesystem`, `uuid`, `sdk`, `rustup`, `uid`, `gid`, `mode`,
+`toolchain` and `ndk`. The UUID must come from the approved host inventory,
+not the observed mount; paths /data/development/android-sdk and
+/data/development/rustup, ext4, UID/GID 1000, decimal mode 509,
+toolchain 1.100.1-x86_64-unknown-linux-gnu, NDK 27.2.12479018.
+Protected file and ancestors must be root-owned and non-writable by the
+build UID. Handoff v2 binds the raw profile digest, boot identity, host
+mount/device and directory inodes to the existing attempt digest. No new
+authority, ledger or launcher. Legacy v1 cannot implicitly select /data.
+Other data write roots are outside this approval.
+
+Host mountinfo and UUID block-device identity must agree. In the isolated
+unit, only exact writable binds for SDK/Rustup on the same filesystem roots
+are allowed beneath /data; other nested mounts, a missing profile, foreign
+or read-only write roots, or inaccessible host observation deny. Recheck
+before reservation, parked start, allocation, phase/poll and finalization.
+The existing unit requires the data mount and retains ProtectSystem=strict
+with exact ReadWritePaths. Storage failure exits 77 and local recovery holds
+the lease pending the independent observer; no automatic release or retry.
+The unit pins Rust/Cargo selection, verifies SDK metadata and target presence,
+and keeps all existing admission, backup and cgroup constraints.
+
+The root filesystem retains an independent 11 GiB floor (plus planned root
+growth at admission); data-profile checks apply the shared 6 GiB and
+200000-inode reserves to every accounted filesystem, combine budgets by
+device, and retain the existing 5 GiB aggregate cap. The existing external
+authority remains responsible for planned inode allocation (150000 max),
+exclusive heavy-session reservation, independent writer reconciliation and
+retention. No operational authority is assumed. The profile does not make
+mutable toolchain content immutable, or establish complete network isolation
+or real-time checkpoint latency. Actual sandbox mount topology, boot
+recovery, independent authority, toolchain integrity and end-to-end admission
+remain activation gates. No profile, systemd change, mount, production change
+or heavy build was performed; rollback/activation in #586 require separate
+approval.

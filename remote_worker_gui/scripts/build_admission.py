@@ -17,16 +17,15 @@ import time
 import uuid
 
 from build_handoff import ATTEMPT, SHA, Handoff, PUBLICATION_ROOT
-from build_preflight import GIB, WRITE_ROOTS, Filesystem, filesystem_failures
+from build_preflight import (GIB, WRITE_ROOTS, Filesystem, filesystem_failures,
+                             SHARED_MAX_BUDGET as MAX_BUDGET, SHARED_RESERVE as RESERVE,
+                             SHARED_INODE_RESERVE as INODE_RESERVE,
+                             SHARED_INODE_BUDGET as INODE_BUDGET)
 
 CONTRACT_COMMIT = "c1949b102cddf9a6bbb8769585b5f8bb3a61f09d"
 CONTRACT_BLOB = "ccad82d7e48eb60605c16ef83a8a10bc435bb2e9"
 CLASS = "arena-local-build"
 DIGEST = re.compile(r"[a-f0-9]{64}")
-MAX_BUDGET = 5 * GIB
-RESERVE = 6 * GIB
-INODE_RESERVE = 200000
-INODE_BUDGET = 150000
 CHECKPOINT_SECONDS = 4
 MAX_CHECKPOINT_GAP = 5
 STATES = {"RESERVED", "RUNNING", "FINALIZING", "HOLD"}

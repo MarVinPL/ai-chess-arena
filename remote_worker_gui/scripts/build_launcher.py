@@ -12,13 +12,14 @@ import tempfile
 import subprocess
 import uuid
 
-from build_handoff import ATTEMPT, SHA, CREDENTIAL
+from build_handoff import ATTEMPT, SHA, CREDENTIAL, Handoff
+from build_storage import capacity_failures
 from build_admission import Adapter, DIGEST, identity, resource_failures, validate_local
 from build_preflight import STOP_GRACE_SECONDS, Profile, collect, evaluate
 
 HANDOFF_DIGEST = re.compile(r"[0-9a-f]{64}")
 WATCHDOG_EXITS = {70: "admission", 71: "pressure", 72: "disk", 73: "timeout",
-                  74: "oom", 75: "snapshot_unavailable"}
+                  74: "oom", 75: "snapshot_unavailable", 77: "storage_identity"}
 TERMINAL = frozenset({"SUCCESS", "FAILED", "CANCELLED", "OOM", "TIMEOUT",
                       "PREFLIGHT_DENIED"})
 
@@ -62,6 +63,8 @@ def unit_spec(profile: Profile, attempt: str, worktree: Path, sha: str, *,
             "ReadWritePaths": " ".join(sorted(set(handoff.paths.values()))),
             "StandardInput": "null", "StandardOutput": "journal", "StandardError": "journal",
         })
+        if handoff.storage is not None:
+            properties["RequiresMountsFor"] = "/data"
         argv += ("--digest", digest)
     return UnitSpec("arena-android-build-" + attempt + ".service", tuple(properties.items()), argv)
 
@@ -203,6 +206,9 @@ class Launcher:
             self.source_check(Path(paths["worktree"]), sha)
             snapshot = self.collector(profile, paths, backup, disk_budgets=disk_budgets)
             reasons = evaluate(profile, snapshot, self.clock())
+            if handoff is not None and handoff.storage is not None:
+                handoff.check_storage(host=True)
+                reasons += capacity_failures(snapshot.filesystems)
             if shared is not None:
                 reasons += resource_failures(profile, snapshot.filesystems)
                 if sum(fs.budget for fs in snapshot.filesystems) != sum(disk_budgets.values()):
@@ -305,6 +311,13 @@ class Launcher:
         def launch():
             if self.store.read() != record:
                 raise RuntimeError("local admission CAS mismatch")
+            try:
+                handoff.check_storage(host=True)
+            except (OSError, ValueError, TypeError):
+                record.update(state="UNKNOWN")
+                record["shared_admission"]["phase"] = "HOLD"
+                self.store.write(record)
+                return record
             return self._launch(record, spec, encoded, self.backend.start_parked)
         record = self.store.transaction(launch)
         if record["state"] != "RUNNING":
@@ -334,6 +347,12 @@ class Launcher:
         if (not record or record["attempt"] != attempt or record["state"] not in TERMINAL
                 or record.get("shared_admission", {}).get("phase") != "ACTIVE"):
             raise RuntimeError("shared finalization requires known local terminal result")
+        credential = self.store.credential_path(attempt)
+        try:
+            if record.get("handoff"):
+                Handoff.decode(credential.read_bytes(), attempt, record["sha"], record["handoff"]).check_storage(host=True)
+        except (OSError, ValueError, TypeError, KeyError):
+            return self._shared_update(record, lambda r: r["shared_admission"].update(phase="HOLD"))
         outcome = {"SUCCESS": "success", "CANCELLED": "cancelled",
                    "PREFLIGHT_DENIED": "blocked"}.get(record["state"], "failure")
         return self._shared_exchange(record, adapter, "begin_finalize", outcome=outcome, evidence=evidence)
@@ -488,3 +507,5 @@ class Launcher:
         record.update(state=state, result=result, exit=code)
         if result == "exit-code" and code in WATCHDOG_EXITS:
             record["reason"] = WATCHDOG_EXITS[code]
+            if code == 77 and "shared_admission" in record:
+                record["shared_admission"]["phase"] = "HOLD"

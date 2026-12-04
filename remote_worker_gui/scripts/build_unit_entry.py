@@ -12,6 +12,7 @@ from build_admission import CheckpointCadence, PublishedGate, identity, resource
 from build_launcher import verify_source
 from build_systemd import verify_limits
 from build_preflight import MIB, STOP_GRACE_SECONDS, collect, evaluate, filesystem_failures
+from build_storage import TOOLCHAIN, StorageIdentityError, capacity_failures
 
 POLL_SECONDS = 2
 CGROUP = Path("/sys/fs/cgroup")
@@ -58,7 +59,14 @@ class Watchdog:
 
 
 def build_plan(config, attempt):
+    config.check_storage()
     paths = config.paths
+    sdk = Path(paths["sdk"])
+    ndk = sdk / "ndk/27.2.12479018"
+    if not (ndk / "build/cmake/android.toolchain.cmake").is_file():
+        raise ValueError("pinned Android NDK unavailable")
+    if not (Path(config.java_home) / "bin/javac").is_file():
+        raise ValueError("JDK unavailable")
     home = Path(paths["android_home"]) / ("home-" + attempt)
     gradle = Path(paths["gradle"]) / ("gradle-" + attempt)
     tmp = Path(paths["tmp"]) / ("tmp-" + attempt)
@@ -71,12 +79,6 @@ def build_plan(config, attempt):
         "org.gradle.configuration-cache=false\n"
         f"org.gradle.workers.max={profile.workers}\norg.gradle.jvmargs={jvm}\n"
     )
-    sdk = Path(paths["sdk"])
-    ndk = sdk / "ndk/27.2.12479018"
-    if not (ndk / "build/cmake/android.toolchain.cmake").is_file():
-        raise ValueError("pinned Android NDK unavailable")
-    if not (Path(config.java_home) / "bin/javac").is_file():
-        raise ValueError("JDK unavailable")
     env = {
         "PATH": f'{config.java_home}/bin:{paths["cargo"]}/bin:/usr/local/bin:/usr/bin:/bin',
         "LANG": "C.UTF-8", "CI": "true", "HOME": str(home),
@@ -90,6 +92,11 @@ def build_plan(config, attempt):
         "CMAKE_BUILD_PARALLEL_LEVEL": str(profile.workers),
         "JAVA_TOOL_OPTIONS": jvm + f" -Djava.io.tmpdir={tmp} -Duser.home={home}",
     }
+    if config.storage is not None:
+        rust_bin = Path(paths["rustup"]) / "toolchains" / TOOLCHAIN / "bin"
+        env.update(RUSTUP_TOOLCHAIN=TOOLCHAIN, RUSTUP_AUTO_INSTALL="0",
+                   RUSTUP_NO_UPDATE_CHECK="1", ANDROID_NDK_HOME=str(ndk))
+        env["PATH"] = str(rust_bin) + ":" + str(sdk / "platform-tools") + ":" + str(sdk / "build-tools/36.0.0") + ":" + env["PATH"]
     tauri = "./node_modules/.bin/tauri"
     return env, (
         ("npm", "ci", "--no-audit", "--no-fund"),
@@ -113,7 +120,7 @@ def monitor(commands, *, root, env, check, output=None, spawn=subprocess.Popen, 
             admission_check=None, checkpoint_clock=time.monotonic, admission_valid=None):
     """A nonzero supervisor exit makes systemd stop the whole service cgroup."""
     exit_codes = {"pressure": 71, "disk": 72, "timeout": 73,
-                  "oom": 74, "snapshot_unavailable": 75}
+                  "oom": 74, "snapshot_unavailable": 75, "storage_identity": 77}
     cadence = None if admission_check is None else CheckpointCadence(admission_check, checkpoint_clock)
     def allowed(force=False):
         return ((cadence is None or cadence.allowed(force=force))
@@ -142,10 +149,16 @@ def monitor(commands, *, root, env, check, output=None, spawn=subprocess.Popen, 
 
 
 def run(config, attempt, sha, directory, start, *, admission_check=None, admission_valid=None):
+    try:
+        mount_signature = config.check_storage()
+    except (OSError, ValueError, TypeError):
+        return 77
     worktree = Path(config.paths["worktree"])
     verify_source(worktree, sha)
     snapshot = collect(config.profile, config.paths, config.backup, disk_budgets=config.budgets)
     reasons = evaluate(config.profile, snapshot, datetime.now(timezone.utc))
+    if config.storage is not None:
+        reasons += capacity_failures(snapshot.filesystems)
     if admission_check is not None:
         reasons += resource_failures(config.profile, snapshot.filesystems)
     if reasons:
@@ -158,6 +171,12 @@ def run(config, attempt, sha, directory, start, *, admission_check=None, admissi
     def check():
         nonlocal next_sample
         now = time.monotonic()
+        # Check mount/profile on every phase gate, even between resource samples.
+        try:
+            if config.check_storage() != mount_signature:
+                return "storage_identity"
+        except (OSError, ValueError, TypeError):
+            return "storage_identity"
         if now < next_sample:
             return None
         next_sample = now + POLL_SECONDS
@@ -166,6 +185,8 @@ def run(config, attempt, sha, directory, start, *, admission_check=None, admissi
             if oom:
                 return "oom"
             data = collect(config.profile, config.paths, config.backup, disk_budgets=config.budgets)
+            if config.storage is not None and capacity_failures(data.filesystems, emergency=True):
+                return "disk"
             if admission_check is not None:
                 shared_failures = resource_failures(config.profile, data.filesystems, emergency=True)
                 if shared_failures:
@@ -187,7 +208,12 @@ def run(config, attempt, sha, directory, start, *, admission_check=None, admissi
                 return 70
         except Exception:
             return 70
-    env, commands = build_plan(config, attempt)
+    try:
+        if config.check_storage() != mount_signature:
+            return 77
+        env, commands = build_plan(config, attempt)
+    except (OSError, ValueError, TypeError):
+        return 77 if config.storage is not None else 70
     try:
         log = Path(config.paths["logs"]) / (attempt + ".log")
         with log.open("xb", buffering=0) as output:
@@ -196,6 +222,11 @@ def run(config, attempt, sha, directory, start, *, admission_check=None, admissi
                              admission_valid=admission_valid)
     except OSError:
         return 1
+    try:
+        if config.check_storage() != mount_signature:
+            return 77
+    except (OSError, ValueError, TypeError):
+        return 77
     if status == 0:
         # A retained successful unit must contain no toolchain processes.
         # Any leftovers make the supervisor fail so KillMode tears them down.
@@ -237,6 +268,9 @@ def main():
             return 70
         return run(config, args.attempt, args.sha, directory, start,
                    admission_check=admission.check, admission_valid=admission.valid)
+    except StorageIdentityError:
+        print("Build storage identity refused", flush=True)
+        return 77
     except (OSError, ValueError, TypeError, KeyError, AttributeError, subprocess.SubprocessError) as exc:
         print("Build entry failed:", type(exc).__name__, flush=True)
         return 70
