@@ -62,17 +62,28 @@ Opened descriptors, exact metadata, bounded reads, matching inode
 and double snapshot around clock sample, no .next leftovers.
 No secrets, no network listener, no new long-running process.
 
-Exact schema 1: generation, status, boot, tick, wall, error, duration,
-ceiling. Integer UTC/tick/duration/error nanoseconds, generation
+Exact schema 2: generation, status, boot, tick, wall, error, duration,
+ceiling, purpose. Integer UTC/tick/duration/error nanoseconds, generation
 strictly increasing, boot ID canonical UUID string. States:
 - seed: generation 0, boot empty, tick/wall/error/duration 0, positive
-  independently qualified floor (ceiling). Not a grant.
+  independently qualified floor (ceiling), purpose null. Not a grant.
 - pending: full next reservation. Not a grant.
 - active: same full reservation, only valid in its boot and time bounds.
-- revoked: same ceiling and generation, not a grant.
+- revoked: same ceiling, purpose and generation, not a grant.
+
+Pending, active and revoked reservations carry exactly one purpose:
+historical-import or private-serving. No default, wildcard, or audit
+grant. A schema 1 state, missing/unknown purpose or mixed state fails
+closed for reads and issuer operations; never automatically convert,
+reset or recreate it. If an earlier reservation exists, separate
+reviewed migration must preserve its independently evidenced maximum
+ceiling and generation. There is only one state, lock and sequence.
+A change of purpose is a new nonoverlapping reservation, not an edit
+to an active or revoked grant.
 
 The root maintenance command tools.visual_preview_clock_issue requires
-explicit --seconds (1–300) and --uncertainty-ms (100–2000). Use only
+explicit --purpose (historical-import or private-serving), --seconds
+(1–300) and --uncertainty-ms (100–2000). Use only
 from a verified root-owned release and with independent time-source
 evidence. Neither invocation nor NTP status alone establishes trust.
 No automatic seed, recovery, renewal, CLI path override or lease
@@ -97,7 +108,7 @@ Publish:
    parent directory. Only after that succeeds is the reservation
    durable enough to permit an active grant.
 2. Re-sample and qualify the clock. Write active state with exactly
-   the same generation and ceiling using the same fsync/rename/fsync
+   the same purpose, generation and ceiling using the same fsync/rename/fsync
    sequence. If active rename is visible but its final directory
    fsync fails, the prior pending fence is already durable: a
    power-loss fallback to pending denies service, not an earlier
@@ -119,7 +130,10 @@ Restoring an old backup of state to re-enable access is forbidden.
 ## Reader transmission and transport
 
 All successful responses, including HEAD/empty gallery, require a
-valid current lease. Bound each send by existing 30s request and
+valid current private-serving lease. Historical-import refuses startup
+and all successful responses, even for an empty inventory. Each response
+and chunk remains bound to the exact original reservation identity.
+A replacement grant cannot continue an in-flight response. Bound each send by existing 30s request and
 5s send deadlines, absolute boottime lease expiry and conservative
 series expiry (convert upper-bound time to tick deadline using
 rate 101/100, subtract elapsed ticks since the sample). Re-read
@@ -139,19 +153,42 @@ are required combined acceptance, not covered by unit tests.
 ## First use and recovery/rollback (separate approval required)
 
 Do not run commands in the live state path during source review.
-Before initial provisioning, verify exact release/main and all
-#592/#593 actual account/ACL/SSH and mount gates, no existing
-reader/relay/writer sessions, and prove no previous qualified
-reader grants. Record root-only evidence of prior time state
-(absent on first use), ledger observed_at and any prior served
-time evidence, clock source and absolute uncertainty; validate
-UTC floor >= all prior served/observed times. Only for proven
-first use create root-owned directory, stable lock and seed
-with this explicitly qualified ceiling; exclusive creation
-and file/directory fsync, independently record hashes/metadata.
-Never invoke a bootstrap merely because files are missing.
-Initial seed is not a grant and requires the same renewal floor.
-No existing service/SSH/ACL or other file changes by issuer.
+Before initial provisioning, verify exact release/main, actual account,
+split ACL and mount gates, and prove no previous qualified grant of
+either purpose. Record root-only evidence of prior time state (absent
+on proven first use), ledger observed_at and any prior served/observed
+time or reservation evidence, clock source and absolute uncertainty;
+validate UTC floor >= all prior served/observed times and reservations.
+Only for proven first use create the root-owned directory, stable lock
+and neutral schema 2 seed with this explicitly qualified ceiling;
+exclusive creation and file/directory fsync, independently record
+hashes/metadata. Absence of files alone is insufficient. Initial seed
+is not a grant and requires the same renewal floor.
+
+Closed historical ingestion may be separately approved before actual
+SSH activation. Require reader and operator password locked and expired,
+no operator key or new SSH activation, no runtime socket/relay.lock,
+no scoped sessions, processes, open store handles or pending jobs,
+reader/socket/timer inactive with no activation links, actual mount and
+split ACL acceptance. Recheck before seed, grant, handoff and completion;
+unexpected activation means stop and revoke the valid grant if possible,
+preserving evidence. Only historical-import may qualify preparation,
+commit and explicit recovery. Its handoff is tied to boot, generation,
+purpose and deadline (<=60s). After verified import, revoke without
+reducing the ceiling. The operation must finish before the original TTL.
+
+Private serving remains separately approved: qualify actual operator-only
+SSH restrictions (including CA isolation), PAM, distinct accounts,
+peer credentials, relay, PID1 socket, sandbox, independent administrative
+access and negative transport tests before granting private-serving.
+No positive qualified HTTP is required before that grant; positive
+GET/HEAD acceptance follows it within an approved bounded test.
+A prior import grant, even revoked, must satisfy the same durable floor
+and same-boot monotonic deadline before a serving reservation. No
+account activation or SSH changes are authorized by the time issuer.
+Historical audit can read either valid scope, checking one unchanged
+reservation across the operation; it never serves, admits or deletes.
+No lease permits wall-clock fallback.
 
 If time source loses qualification, refuse access; trusted
 administrator can revoke lease, stop verified operator sessions
@@ -165,7 +202,7 @@ state or maximum previously granted ceiling cannot be proven,
 NO-GO; no automatic recovery or seed. Recovery of a proven
 interrupted reservation is a separate authorized manual root
 procedure to install a revoked (non-grant) state preserving the
-maximum ceiling/generation, with exact metadata/atomic fsync
+maximum ceiling/generation and associated purpose, with exact metadata/atomic fsync
 protocol. Do not restore an old active grant, reset generation,
 remove unknown files, change system time or alter ledger/expiry.
 Qualification and lower-floor reach must be demonstrated anew.

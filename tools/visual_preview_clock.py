@@ -27,6 +27,9 @@ MAX_LEASE = 300 * NS
 MAX_ERROR = 2 * NS
 MAX_SAMPLE = 100_000_000
 MAX_INT = 2**63 - 1
+IMPORT = "historical-import"
+SERVING = "private-serving"
+PURPOSES = (IMPORT, SERVING)
 # Conservative oscillator/rate assumption, including clock discipline.
 RATE = 100
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
@@ -108,18 +111,19 @@ def encode(state):
 
 def validate(state):
     vp.fields(state, {"schema", "generation", "status", "boot", "tick", "wall",
-                      "error", "duration", "ceiling"})
-    vp.require(type(state["schema"]) is int and state["schema"] == 1
+                      "error", "duration", "ceiling", "purpose"})
+    vp.require(type(state["schema"]) is int and state["schema"] == 2
                and vp.positive(state["ceiling"]), "invalid time state")
     g = state["generation"]
     vp.require(type(g) is int and 0 <= g < MAX_INT, "invalid time generation")
     if state["status"] == "seed":
-        vp.require(g == 0 and state["boot"] == ""
+        vp.require(g == 0 and state["boot"] == "" and state["purpose"] is None
                    and all(type(state[k]) is int and state[k] == 0
                            for k in ("tick", "wall", "error", "duration")),
                    "invalid time seed")
         return state
-    vp.require(g > 0 and state["status"] in ("pending", "active", "revoked"),
+    vp.require(g > 0 and state["status"] in ("pending", "active", "revoked")
+               and type(state["purpose"]) is str and state["purpose"] in PURPOSES,
                "invalid time status")
     valid_sample(Sample(state["boot"], state["tick"], state["wall"], 0))
     error, duration = state["error"], state["duration"]
@@ -192,13 +196,30 @@ class Observation:
     deadline_tick: int
     sample_tick: int
     lower: datetime
+    # Full immutable reservation identity, not merely its deadline.
+    grant: tuple
+
+    @property
+    def purpose(self):
+        return self.grant[0]
+
+    @property
+    def generation(self):
+        return self.grant[1]
 
 
-def observe(state, s):
+def allowed(purposes):
+    vp.require(type(purposes) is tuple and purposes in ((IMPORT,), (SERVING,), PURPOSES),
+               "explicit time consumer purpose required")
+
+
+def observe(state, s, *, purposes):
+    allowed(purposes)
     validate(state)
     valid_sample(s)
     vp.require(state["status"] == "active" and s.boot == state["boot"],
                "time lease not active for this boot")
+    vp.require(state["purpose"] in purposes, "time lease purpose differs")
     delta = s.tick - state["tick"]
     vp.require(0 <= delta < state["duration"], "time lease expired or monotonic rollback")
     error = state["error"]
@@ -211,11 +232,15 @@ def observe(state, s):
     # Round up so TTL cannot be extended by datetime precision.
     now = EPOCH + timedelta(microseconds=(high+999)//1000)
     lower = EPOCH + timedelta(microseconds=low//1000)
-    return Observation(now, state["tick"] + state["duration"], s.tick, lower)
+    grant = tuple(state[k] for k in ("purpose", "generation", "boot", "tick", "wall",
+                                     "error", "duration", "ceiling"))
+    return Observation(now, state["tick"] + state["duration"], s.tick, lower, grant)
 
 
 class LeaseClock:
-    def __init__(self, root=ROOT, sample=sample_clock):
+    def __init__(self, root=ROOT, sample=sample_clock, *, purposes):
+        allowed(purposes)
+        self.purposes = purposes
         self.root = root
         self.sample = sample
 
@@ -223,7 +248,7 @@ class LeaseClock:
         fd = open_root(self.root)
         try:
             state = read_state(fd)
-            result = observe(state, self.sample())
+            result = observe(state, self.sample(), purposes=self.purposes)
             # Recheck after sampling; pending/revoked/rotated state is not a grant.
             vp.require(read_state(fd) == state, "time lease changed")
             return result
@@ -231,7 +256,8 @@ class LeaseClock:
             os.close(fd)
 
 
-def reservation(previous, s, uncertainty, duration):
+def reservation(previous, s, uncertainty, duration, *, purpose):
+    vp.require(type(purpose) is str and purpose in PURPOSES, "invalid lease purpose")
     validate(previous)
     valid_sample(s)
     vp.require(previous["status"] in ("seed", "active", "revoked"),
@@ -245,7 +271,7 @@ def reservation(previous, s, uncertainty, duration):
     if s.boot == previous["boot"]:
         vp.require(s.tick >= previous["tick"] + previous["duration"],
                    "previous monotonic lease not ended")
-    return validate(dict(schema=1, generation=previous["generation"]+1,
+    return validate(dict(schema=2, purpose=purpose, generation=previous["generation"]+1,
                          status="pending", boot=s.boot, tick=s.tick, wall=s.wall,
                          error=uncertainty, duration=duration,
                          ceiling=s.wall+uncertainty+upper_elapsed(duration)))
@@ -289,16 +315,16 @@ def locked_issuer(root):
         os.close(fd)
 
 
-def publish(root, sample, uncertainty, duration, *, synchronized):
+def publish(root, sample, uncertainty, duration, *, synchronized, purpose):
     """Explicit trusted root invocation; never creates a missing state or lock."""
     vp.require(synchronized is True, "time issuer not qualified")
     with locked_issuer(root) as fd:
-        pending = reservation(read_state(fd), sample(), uncertainty, duration)
+        pending = reservation(read_state(fd), sample(), uncertainty, duration, purpose=purpose)
         # Durable pending fence before publishing active. Readers refuse pending.
         replace_state(fd, pending)
         active = dict(pending, status="active")
         # If time is no longer qualified, leave pending and require recovery.
-        observe(active, sample())
+        observe(active, sample(), purposes=(purpose,))
         replace_state(fd, active)
         return active
 

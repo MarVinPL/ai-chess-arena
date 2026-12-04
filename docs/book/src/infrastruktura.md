@@ -54,6 +54,23 @@ Kierunek A zatwierdzony: ciężkie lokalne buildy pozostają niedopuszczone; wy�
 
 2L: ADR rozlicza także docelowy układ chronionych wydań według pełnego SHA, selektory current/previous, konfigurację, trwałe dane, prywatne backupy, manifesty i zgodność pary kod/SQLite. Docelowy layout nie jest wdrożony; chronimy aktywne wydanie, historyczne odtworzone wydanie bez potwierdzonej pary rollback oraz nadrzędne repozytorium Git. Retencja 3/5 w #583, deployment w #584, dane i restore w #585, migracja lekkich środowisk w #586. Przekazanie planu nie zastępuje CI ani odbioru operacyjnego; limity lekkich sesji nadal wymagają sprawdzenia w izolowanym pilocie.
 
+#601 / 6P.4E.2C (source only): planned root:root 0644
+/etc/arena-visual-preview/import.json is a short-lived explicit
+provider handoff, not a lease; never written by network preparation
+or reader. Dedicated split writer verifies current release, pinned
+volume, approval and qualified UTC. No real config created, services
+or accounts activated, or storage imported. Bounded scratch on /data;
+historical receipt/ledger and original TTL preserved through recovery,
+no synthetic ACL rollback after admission. See
+docs/visual-preview-historical.md.
+
+6P.4E.5A.2 / #603 (source only): closed historical ingestion and
+private serving use separate lease purposes but one persistent root-owned
+state, lock and monotonic reservation floor. Import cannot authorize
+reader access; serving cannot authorize import/recovery. Actual SSH
+acceptance remains a distinct gate for serving. No new daemon, account,
+mount, configuration or time-state change in this source stage.
+
 3A (#586): czysty model źródłowy lekkiego profilu SDK/Rustup (tools/light_development_contract.py), sześć zamkniętych operacji wersji/targetu, kontrola danych preflight, limitów sandboxu i HOLD na podstawie syntetycznych faktów. Każdy wynik ma execution_authorized=False. Bez launchera, konta, jednostki systemd, aktywacji i ponownego kopiowania; chroniony obserwator, rzeczywiste wymuszanie limitów, walidacja wyników i trwałe dowody wymagają następnych etapów. #583–#585 zachowują własne granice odpowiedzialności.
 
 3B (#586): oddzielny źródłowy kontrakt podpisanych pinów i obserwacji Ed25519, rozdzielone klucze i tożsamości, dokładne inwentarze wejść oraz graf deklarowanych zależności, zgodność treści i SHA-256 wyników sześciu operacji z wzorcem 2D. To weryfikacja dostarczonych danych, nie pomiar rzeczywistego ELF, mountów ani sandboxu. Chroniony anchor, obserwator, jednorazowe wyzwania, pełne rozpoznanie aliasów i zależności, trwały HOLD i odczyt dowodów wymagają dalszego odbioru. Każdy wynik nadal execution_authorized=False.

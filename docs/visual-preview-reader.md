@@ -252,3 +252,22 @@ refuse access. Reader stays read-only and checks lease/TTL per send
 chunk. Existing SSH buffer limits remain; delivered bytes cannot be
 recalled. Real first-use seed/issuer, time-source qualification,
 sandbox, renewal/rollback and common acceptance remain separate.
+
+## #601: historical WWW evidence
+
+The [restricted historical adapter](visual-preview-historical.md)
+preserves original v1 manifest/PNG/checksums and expiry. Reader
+qualifies UTC for all historical data and verifies stored expired
+evidence without serving it. Dynamic HTML labels actual historical
+WWW (offline synthetic data), reports expiry, and never serves raw
+receipt or ledger. No change to SSH, socket or resource limits;
+actual deployment and historical path acceptance remain gated.
+
+## Purpose-bound lease (#603)
+
+Production reader accepts only private-serving, at startup and for
+all successful responses including empty HTML, HEAD and every chunk.
+A historical-import lease is refused regardless of socket availability,
+peer identity or warm content cache. A response remains pinned to one
+complete reservation; a new generation or changed purpose cannot
+continue it. Actual private transport acceptance is separately gated.

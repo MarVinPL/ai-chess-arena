@@ -265,8 +265,14 @@ STYLE = """*{box-sizing:border-box}body{font:16px system-ui,sans-serif;margin:0;
 
 
 def render_html(series, unavailable, now, *, missing_approved=(), github_receipts=False,
-                local_synthetic=False):
+                local_synthetic=False, local_historical=False):
     e = html.escape
+    vp.require(not (local_synthetic and local_historical), "conflicting gallery mode")
+    if local_historical:
+        from tools import visual_preview_local as local
+        vp.require(all(local.is_historical(s.receipt) for s in series), "nonhistorical gallery series")
+    def capture_of(s):
+        return local.capture(s.receipt) if local_historical else s.receipt["capture"]
     def select(name, label, values):
         return (f'<label>{e(label)}<select id="{name}"><option value="">Wszystkie</option>'
                 + "".join(f'<option value="{e(v)}">{e(v)}</option>' for v in sorted(set(values)))
@@ -286,14 +292,14 @@ def render_html(series, unavailable, now, *, missing_approved=(), github_receipt
               f'<p class="muted">Snapshot: {e(iso(now))} · maks. 5 serii/platformę, maks. 7 dni.</p>',
               '<p>Android: '+(
                   'ODROCZONE — wyłącznie fixture testowy, brak kwalifikacji #568' if local_synthetic else
-                  ("dostępne zweryfikowane serie" if any(s.receipt["capture"]["platform"]=="android" for s in series)
+                  ("dostępne zweryfikowane serie" if any(capture_of(s)["platform"]=="android" for s in series)
                    else 'ODROCZONE — brak bezpłatnego emulatora ARM64 z akceleracją (#568)'))+'</p>',
               '<p class="muted">Windows, Linux, macOS, iOS: TODO — brak obsługi.</p></header>',
               '<div class="controls">',
               select("platform","Platforma",PLATFORMS),
               select("scenario","Ekran",(i["scenario"] for s in series for i in s.manifest["images"])),
               select("theme","Motyw",(i["theme"] for s in series for i in s.manifest["images"])),
-              select("version","Wersja",(s.receipt["capture"]["version"] for s in series)),
+              select("version","Wersja",(capture_of(s)["version"] for s in series)),
               '<label><span>Porównanie</span><input type="checkbox" id="compare"></label>',
               '<div id="compare-controls" hidden><label>Seria A<select id="compare-a"></select></label>'
               '<label>Seria B<select id="compare-b"></select></label></div>',
@@ -317,8 +323,15 @@ def render_html(series, unavailable, now, *, missing_approved=(), github_receipt
     chunks.append('<div id="series">')
     for s in series:
         r, m = s.receipt, s.manifest
-        c = r["capture"]
-        if local_synthetic:
+        c = capture_of(s)
+        if local_historical:
+            local.validate_receipt(r, now)
+            aid = e(local.capture_id(r))
+            artifact = r["original"]["artifact_id"]
+            base = f'series/{e(c["platform"])}/{aid}'
+            url = f'https://github.com/{vp.REPOSITORY}/actions/runs/{c["run_id"]}/artifacts/{artifact}'
+            origin = f'Historyczny import WWW · <a href="{e(url)}">GitHub: run {c["run_id"]}, artefakt {artifact}</a>'
+        elif local_synthetic:
             from tools.visual_preview_local import validate_receipt
             validate_receipt(r, now)
             aid = e(c["capture_id"])

@@ -361,6 +361,25 @@ def validate_downloaded_preview(root, *, capture, source, now, expected_manifest
                             expected_manifest_sha256=expected_manifest_sha256)
 
 
+def validate_manifest_header(value, capture, source, now):
+    """Validate immutable v1 metadata; not authorization to admit or serve."""
+    fields(value, MANIFEST_FIELDS)
+    require(type(value["schema"]) is int and value["schema"] == SCHEMA
+            and value["status"] == "captured", "unsupported manifest")
+    validate_source(value["source"])
+    validate_capture(value["capture"])
+    require(value["source"] == source and value["capture"] == capture,
+            "manifest provenance differs")
+    require(value["artifact_name"] == artifact_name(capture)
+            and value["created_at"] == capture["created_at"],
+            "artifact or creation identity differs")
+    created, expires = strict_time(value["created_at"]), strict_time(value["expires_at"])
+    require(type(value["retention_days"]) is int and 1 <= value["retention_days"] <= RETENTION_DAYS
+            and expires - created == timedelta(days=value["retention_days"])
+            and created <= now, "invalid retention")
+    return expires
+
+
 def _validate_bundle(root, *, capture, source, now, expected_manifest_sha256=None):
     """Validate a private, already materialized staging directory, not an archive.
 
@@ -378,20 +397,8 @@ def _validate_bundle(root, *, capture, source, now, expected_manifest_sha256=Non
                 require(hmac.compare_digest(manifest_sha, expected_manifest_sha256),
                         "manifest digest differs from trusted receipt")
             value = load_manifest(raw)
-            fields(value, MANIFEST_FIELDS)
-            require(type(value["schema"]) is int and value["schema"] == SCHEMA
-                    and value["status"] == "captured", "unsupported manifest")
-            validate_source(value["source"])
-            validate_capture(value["capture"])
-            require(value["source"] == source and value["capture"] == capture,
-                    "manifest provenance differs")
-            require(value["artifact_name"] == artifact_name(capture)
-                    and value["created_at"] == capture["created_at"],
-                    "artifact or creation identity differs")
-            created, expires = strict_time(value["created_at"]), strict_time(value["expires_at"])
-            require(type(value["retention_days"]) is int and 1 <= value["retention_days"] <= RETENTION_DAYS
-                    and expires - created == timedelta(days=value["retention_days"])
-                    and created <= now < expires, "invalid or expired retention")
+            expires = validate_manifest_header(value, capture, source, now)
+            require(now < expires, "invalid or expired retention")
             images = value["images"]
             require(type(images) is list and 1 <= len(images) <= MAX_IMAGES, "invalid image count")
             names, sums, total = set(), {"manifest.json": manifest_sha}, 0

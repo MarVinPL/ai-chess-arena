@@ -26,7 +26,8 @@ def transition(store, access, *, rollback=False):
     access.actor(write=True)
     with store._locked() as (fd, dev, state), ExitStack() as stack:
         now = store.clock()
-        store._inventory(fd, dev, state, now)
+        ledger, _, _ = store._inventory(fd, dev, state, now)
+        vp.require(ledger["mode"] == "synthetic-test", "historical store cannot use synthetic ACL migration")
         nodes = []
         def walk(parent, depth):
             vp.require(depth <= 4 and len(nodes) < 512, "transition inventory exceeds limits")

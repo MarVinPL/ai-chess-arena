@@ -111,6 +111,21 @@ Przygotowany kontrakt lokalny schema 2, niezależny receipt, zapis pod flock, wa
 
 6P.4D.6 / #594: source-only root-owned durable boot-bound lease (<=300s, attested UTC uncertainty <=2s), fsync pending fence before active grant, no overlap or implicit seed/recovery. Lower/upper qualified time for inventory/TTL; read-only kernel TIME_OK/maxerror query, per-chunk lease/TTL deadline and fail-closed reboot/rollback/expiry. Synthetic interruption/restart/reboot tests and real disposable root-owned DAC fixture on /data. No changes to host time, installed services, resource limits or retention. Combined operational acceptance still required; docs/visual-preview-clock.md.
 
+#601 / 6P.4E.2C: single historical WWW artifact 15655962430,
+independently pinned original v1 receipt, original bytes and TTL
+2026-12-09T21:29:01Z. Bounded GET-only qualification and synthetic
+tests, no real ZIP download/import or capture workflow change.
+Separate historical ledger with stable-lock journal transition
+from validated empty store, qualified UTC and root-approved
+60s same-lease provider handoff. See docs/visual-preview-historical.md.
+Actual import and refreshed deployment package require separate approval.
+
+6P.4E.5A.2 / #603: purpose-bound schema 2 time state, one durable
+reservation sequence for historical-import and private-serving. Strict
+scope and generation gates on importer/handoff, reader and audit;
+synthetic cross-purpose, reboot, recovery and transmission regressions.
+No historical download, real lease or service activation in CI.
+
 3A (#586): regresje czystego modelu lekkiego development w tests/test_light_development_contract.py nie uruchamiają SDK, Rustup, kompilacji, systemd ani sond hosta. Testy sprawdzają zamkniętą listę operacji, wiązanie i odmowę na syntetycznych danych. Wynik nie jest operacyjną zgodą na sesję. Ciężkie admission #506 pozostaje odrębne.
 
 3B (#586): tests/test_light_development_evidence.py używa wyłącznie fabrykowanych kluczy Ed25519, deklarowanych inwentarzy, grafów zależności, wyjść i czasów. Testuje podmianę klucza, podpisu, wejścia, treści i limitów bez rzeczywistego uruchamiania narzędzi. Zachowano model i testy 3A; weryfikacja offline nie zastępuje wymaganego CI ani odbioru rzeczywistego wykonawcy.
