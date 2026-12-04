@@ -239,7 +239,7 @@ class Store:
             executions.add(c["execution_id"])
         return approved
 
-    def _scan_series(self, fd, dev, approved, now, *, pending=None):
+    def _scan_series(self, fd, dev, approved, now, *, pending=None, structure_cache=None):
         series, seen = [], set()
         with directory(fd, "series", dev) as sf:
             vp.require(set(entries(sf)) == set(gallery.PLATFORMS), "unknown platform directory")
@@ -253,7 +253,8 @@ class Store:
                                    "unknown or misplaced series")
                         with directory(pf, cid, dev) as bundle:
                             manifest, expiry = local.validate_bundle(bundle, approved[cid], now,
-                                                                     stored=True, allow_expired=True)
+                                                                     stored=True, allow_expired=True,
+                                                                     structure_cache=structure_cache)
                         series.append(LocalSeries(approved[cid], manifest, expiry))
                         seen.add(cid)
         vp.require(seen == set(approved) or
@@ -261,7 +262,7 @@ class Store:
                    "missing trusted series")
         return series, seen
 
-    def _inventory(self, fd, dev, state, now):
+    def _inventory(self, fd, dev, state, now, structure_cache=None):
         gallery.now_check(now)
         vp.require(set(entries(fd)) == ROOT_ENTRIES
                    and set(entries(state)) == STATE_ENTRIES, "unknown store entry or interrupted commit")
@@ -272,7 +273,7 @@ class Store:
         approved = self._ledger_rows(ledger, now)
         _, index_pin, _ = vp.read_regular("index.html", MAX_INDEX, dir_fd=fd)
         vp.require(index_pin == ledger["index_sha256"], "index/ledger mismatch")
-        series, _ = self._scan_series(fd, dev, approved, now)
+        series, _ = self._scan_series(fd, dev, approved, now, structure_cache=structure_cache)
         return ledger, series, usage
 
     @staticmethod

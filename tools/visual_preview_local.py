@@ -8,6 +8,7 @@ derived from the submitted manifest.
 from __future__ import annotations
 
 import hmac
+from collections import OrderedDict
 import os
 import re
 from datetime import timedelta
@@ -56,7 +57,30 @@ def validate_receipt(receipt, now):
     return expiry
 
 
-def validate_bundle(fd, receipt, now, *, stored=False, allow_expired=False):
+class PNGStructureCache:
+    """Bounded, process-local positive structural proofs, never authorization.
+
+    All keys originate from the exact current bytes hashed by read_regular.
+    No persisted state, timestamps, file identities or negative results.
+    Each new reader/version starts cold; admission/recovery do not use it.
+    """
+    LIMIT = vp.MAX_IMAGES * gallery.LIMIT * len(gallery.PLATFORMS)
+
+    def __init__(self):
+        self._proofs = OrderedDict()
+
+    def check(self, data, digest, width, height):
+        key = (digest, len(data), width, height)
+        if key in self._proofs:
+            self._proofs.move_to_end(key)
+            return
+        vp.require(vp.png_dimensions(data) == (width, height), "local PNG differs")
+        self._proofs[key] = None
+        if len(self._proofs) > self.LIMIT:
+            self._proofs.popitem(last=False)
+
+
+def validate_bundle(fd, receipt, now, *, stored=False, allow_expired=False, structure_cache=None):
     """Bounded flat directory read, no mutation or browser invocation."""
     expiry = validate_receipt(receipt, now)
     vp.require(allow_expired or now < expiry, "local series expired")
@@ -82,8 +106,12 @@ def validate_bundle(fd, receipt, now, *, stored=False, allow_expired=False):
         total += i["size"]
         vp.require(total <= vp.MAX_TOTAL, "local series too large")
         size, digest, raw = vp.read_regular(name, vp.MAX_PNG, dir_fd=fd, collect=True)
-        vp.require(size == i["size"] and hmac.compare_digest(digest, i["sha256"])
-                   and vp.png_dimensions(raw) == (i["width"], i["height"]), "local PNG differs")
+        vp.require(size == i["size"] and hmac.compare_digest(digest, i["sha256"]), "local PNG differs")
+        if structure_cache is None:
+            vp.require(vp.png_dimensions(raw) == (i["width"], i["height"]), "local PNG differs")
+        else:
+            vp.require(stored and type(structure_cache) is PNGStructureCache, "invalid structure proof cache")
+            structure_cache.check(raw, digest, i["width"], i["height"])
         sums[name] = digest
     if receipt["capture"]["platform"] == "www":
         from tools.www_visual_preview import expected_images
