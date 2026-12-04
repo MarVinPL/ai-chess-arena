@@ -13,6 +13,8 @@ MOUNT = r"var-lib-arena\x2dvisual\x2dpreview.mount"
 AUDIT = "arena-visual-preview-audit.service"
 TIMER = "arena-visual-preview-audit.timer"
 DATA = "data.mount"
+READER = "arena-visual-preview-reader.service"
+SOCKET = "arena-visual-preview-reader.socket"
 PULL = ("Requires", "Wants", "BindsTo", "Upholds")
 
 
@@ -45,9 +47,9 @@ def graph(*, legacy_link=False):
     edges["basic.target"].update(("sysinit.target", "timers.target"))
     edges["sysinit.target"].add("local-fs.target")
     edges["local-fs.target"].add(DATA)
-    for name in (AUDIT, TIMER, MOUNT):
+    for name in (AUDIT, TIMER, MOUNT, READER, SOCKET):
         unit = directives(ROOT / name)
-        if name in (AUDIT, TIMER):
+        if name in (AUDIT, TIMER, READER, SOCKET):
             edges[name].add("sysinit.target")
         for key in PULL:
             for value in unit["Unit"][key]:
@@ -123,7 +125,7 @@ class PreviewSystemdGraphTests(unittest.TestCase):
             with self.subTest(start=start):
                 self.assertTrue(reachable(g, start, MOUNT))
                 self.assertTrue(reachable(g, start, DATA))
-        for start in (AUDIT, TIMER, "sysinit.target", "basic.target"):
+        for start in (AUDIT, TIMER, READER, SOCKET, "sysinit.target", "basic.target"):
             with self.subTest(start=start):
                 self.assertFalse(reachable(g, start, MOUNT))
                 # Global data.mount still belongs to local-fs.target.
@@ -137,9 +139,11 @@ class PreviewSystemdGraphTests(unittest.TestCase):
         g = graph()
         g[TIMER].add(AUDIT)
         self.assertFalse(reachable(g, TIMER, MOUNT))
+        g[SOCKET].add(READER)
+        self.assertFalse(reachable(g, SOCKET, MOUNT))
 
     def test_no_extra_mount_or_automount_units(self):
-        self.assertEqual({p.name for p in ROOT.iterdir()}, {MOUNT, AUDIT, TIMER})
+        self.assertEqual({p.name for p in ROOT.iterdir()}, {MOUNT, AUDIT, TIMER, READER, SOCKET})
 
 
 if __name__ == "__main__":
