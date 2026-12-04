@@ -794,3 +794,118 @@ is truthful or that these independent checks occurred in order. Retain
 by this source step. No global heavy admission/controller. No actual
 task, mount, account, profile, service, receipt cleanup or data migration
 in 3A. Source tests are isolated pure fixtures, not a physical Worker test.
+
+## Stage 3B — protected pins, observer and exact input/output evidence (#586)
+
+Independent review of 3A (c6d19cf) confirms the six fixed operations and
+non-authorizing review type are useful, but matching caller-supplied facts,
+a single executable hash and the output_verified flag cannot establish
+provenance, dependency closure or output content. 3A's 139 tests and its
+source model are retained byte-for-byte. The additive
+tools/light_development_evidence.py implements a pure typed-data contract;
+it cannot collect a file, inspect a kernel, execute a command or grant
+authority. No live pin or receipt is issued by this stage.
+
+### Signature and trust boundary
+
+Owner-signed Ed25519 pins bind the exact source SHA and operation,
+canonical plan, policy digest (including expected host/resource facts,
+declared dependency graph, output digest, observer key/code digest and
+UID/GID, invocation ID and bounded validity), canonical input inventory
+digest and a fresh per-attempt challenge. Owner and observer keys must
+differ; the observer identity and primary group must differ from the
+task's pinned executor identity and group. Separate signature domains
+prevent substitution of an observation for owner approval. The observer
+signs the complete pin digest, challenge, invocation, its code digest and
+identity, preflight/sandbox/completion facts, both input inventories and
+dependency graphs, monotonic chronology and exact captured stdout/stderr.
+
+The verifier must receive the owner public key, expected challenge, boot
+ID, invocation ID and current boot-relative time from an independently
+protected context, never from a submitted payload. Signature success
+proves possession of the respective signing key relative to that anchor,
+not the truth of kernel observations or isolation of that key. The
+protected observer flag and complete-closure flag are signed claims,
+not measured facts in 3B. No key loading/provisioning, trusted collector,
+wire decoder or durable replay store is implemented. Repeated pure review
+is possible and is explicitly not acceptance or release. A future
+protected authority must bind fresh one-use challenges and invocations
+to durable state, reject replays across restarts, protect key provenance
+and separate observer from the task. Fixture keys and identities are
+fabricated and must never be installed. Existing cryptography dependency
+is used; no additional package or service required by this source change.
+
+### Exact selected inputs and outputs
+
+Each operation requires a canonical ordered, unique inventory including
+the SDK/Rustup roots, exact executable, parent directories, the pinned
+ELF loader and all declared libraries; target operation also includes
+the exact Android ARM64 target library directory and at least a pinned
+libstd rlib. Every entry binds canonical path, physical mount and device,
+inode, owner, mode, ACL digest and (for regular files) size, single link
+and SHA-256. No unexpected path, alias, duplicate inode or hardlink,
+unlisted parent, device crossing, changed entry, missing target library
+or unreachable declared dependency is accepted. A canonical dependency
+graph must reach every declared loader/library from the executable;
+before/after inventories and graphs must equal protected pins exactly.
+These checks validate the *declared* closure. They do not discover ELF
+DT_NEEDED, RPATH/RUNPATH, interpreter aliases, dynamically loaded files,
+loader configuration or the real complete target library set. Real
+canonical alias/ancestry qualification and independent resolution of
+the full transitive runtime/target closure, protected against concurrent
+mutation, remain mandatory before a pilot. Unknown aliases are denied;
+do not weaken this rule to fit existing symlinks.
+
+For each of rust-version, cargo-version, rust-target, adb-version,
+aapt-version and clang-version the verifier requires bounded printable
+ASCII stdout with exact newline/field structure and reference values
+from 2D; stderr must be empty and output must match the owner-pinned
+SHA-256. Rust target requires the exact pinned aarch64-linux-android
+libdir, not merely a plausible path. ADB kernel release is format-checked
+and exact-hash pinned. Versions/build fingerprints are pinned to 2D;
+changes require a new qualified reference, not permissive regexes.
+A correct-looking output does not replace binary/input verification.
+2D's historical combined log provides reference content, not proof of
+separate live stdout/stderr or exact bytes; future qualified capture
+must confirm stream boundaries and content without relaxation.
+
+New conservative source-model bounds (not observed host limits):
+256 manifest entries, 1024 declared edges, 512 MiB logical regular-file
+closure, 4096 bytes stdout, 512 KiB canonical pins, 2 MiB canonical
+observation, 256 poll timestamps. These are maximum accepted review
+shapes, not authorization to read/hash 512 MiB during a light task.
+Real input qualification must use its own approved bounded maintenance
+step and assess whether these proposals fit. The actual signed payloads
+plus signatures must fit the declared evidence byte budget and 4 MiB
+overall cap; the protected writer must account for complete receipt,
+file count and filesystem overhead separately. No wire-input allocation
+guarantee is claimed: a future bounded decoder must validate before
+constructing typed objects, reject duplicate/unknown fields and oversized
+raw inputs. No plaintext secrets or real host-specific pins in Git.
+
+### Observer chronology and remaining gates
+
+Signed chronology is boot-relative and ordered: fresh preflight,
+sandbox, start, finish, stop, evidence verification, cleanup. Actual
+start must still fall within the 5 s freshness interval and backup
+clearance must cover the whole worst-case window. Timestamp gaps must
+be positive and at most 5 s until confirmed stop, and durations must
+fit both the 300/270/30 s proposal and any stricter effective sandbox
+time budgets. Receipt must have intact controls, verified outputs,
+quiescence, unchanged inputs and evidence before cleanup, with 90-day
+retention. Mismatch, bad signature, stale or incomplete evidence,
+invalid output or timing => HOLD. These are checks on signed supplied
+timestamps, not a real watchdog, checkpoint health measurement or proof
+of PID/cgroup identity, stop, persistence or cleanup. Next source stage
+must bind the actual process/namespace/cgroup observation contract,
+checkpoint measurements, protected pin reader/issuer, one-use lifecycle
+and durable HOLD/evidence interface before any separately approved live
+executor. #584/#585 own their independent deployment and durable-data
+contracts; no duplicate heavy admission authority. Even a completely
+valid signed review has execution_authorized=False.
+
+No actual SDK/Rustup probe, key creation on host, file-content hash of
+toolchain, new copy, account, mount, service, CI dispatch, merge or
+activation in 3B. All new tests use fabricated Ed25519 keys and synthetic
+inputs, not real secrets or live outputs. The historical 2C/2D evidence
+remains preserved; no full-tree verification repeated.
