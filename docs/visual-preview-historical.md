@@ -4,7 +4,13 @@ Source-only adapter, one approved artifact, not a capture producer.
 No installer, general upload API, CLI to modify the live store, new
 service, account, capture, or automatic import/recovery/deletion.
 Use only after independently approved source review, provisioning,
-split ACL migration, and real time/operational acceptance.
+split ACL migration, proven first-use and closed-import operational
+acceptance per visual-preview-clock.md. Actual SSH activation is not
+an ingestion prerequisite: reader/operator stay locked and expired,
+no key, listener, relay or active reader/timer, no pending scoped jobs.
+Only a historical-import lease authorizes preparation/commit/recovery.
+Private-serving leases cannot authorize import, and import leases cannot
+authorize reader startup or any successful response.
 
 ## Immutable provenance and scope
 
@@ -62,11 +68,12 @@ deferred; no new producer or platform authorized.
    Use exclusive .next, file fsync, atomic rename, directory fsync;
    refuse unknown existing files, mixed or interrupted state. No
    grant written by prepare_candidate, and no new system role.
-   Handoff schema1: artifact_id, manifest_sha256, archive_sha256,
-   main_sha, boot_id, checked_tick, lease_deadline_tick. The ticks
+   Handoff schema2: purpose (historical-import), lease_generation,
+   artifact_id, manifest_sha256, archive_sha256, main_sha, boot_id,
+   checked_tick, lease_deadline_tick. The ticks
    are CLOCK_BOOTTIME ns. checked_tick is sampled BEFORE the last
    provider metadata GET (not after potentially slow checks).
-   Same boot/current lease deadline, exact installed root release
+   Same boot/current lease generation/purpose/deadline, exact installed root release
    SOURCE_SHA/current symlink and all pins required. Age <=60s
    inclusive; includes all final checks and transfer, not a new
    lease or extension. No arbitrary clock, receipt, provider URL,
@@ -139,7 +146,7 @@ requires nonexpired data; local stored-only validator verifies
 expired manifest/header, every byte/hash/size/dimension/ACL, exact
 checksums and receipt. No artificial clock at capture date. Existing
 positive PNG structural proof cache uses exact current bytes, not
-authorization. Reader requires qualified time for historical mode
+authorization. Reader requires qualified private-serving time for historical mode
 even on a generic scratch Store; production main still requires
 root-pinned reader and PID1 AF_UNIX socket. Dynamic HTML explicitly
 labels historical provenance, local relative UUID paths, original
@@ -148,7 +155,8 @@ healthy evidence shown as EXPIRED without PNG links. No raw ledger,
 receipt, static index, other endpoints or external resources.
 Direct GET/HEAD returns no expired data, qualified upper time
 checked during response/chunks and existing bounds unchanged.
-Audit historical mode requires qualified time to report expiry,
+Audit historical mode requires qualified time (either explicit purpose,
+one unchanged reservation) to report expiry,
 never allows further admission or deletion. A missing lease fails
 closed, not a wall-clock fallback.
 
@@ -159,7 +167,9 @@ journal/files, disable access and use separately reviewed forward
 recovery or explicitly approved maintenance. Synthetic ACL rollback
 and recovery refuse historical mode. Never restore an old empty
 ledger to discard actual evidence, refresh TTL, or claim retention
-physically enforced. On expiry before operational acceptance, stop;
+physically enforced. After a successful closed import verify original bytes and TTL under
+qualified time, revoke the import grant preserving its durable ceiling,
+and separately qualify SSH/private serving. On expiry before operational acceptance, stop;
 do not resurrect. New real capture remains gated on Agent Browser
 acceptance, independent of historical import.
 

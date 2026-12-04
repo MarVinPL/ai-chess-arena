@@ -119,3 +119,9 @@ Separate historical ledger with stable-lock journal transition
 from validated empty store, qualified UTC and root-approved
 60s same-lease provider handoff. See docs/visual-preview-historical.md.
 Actual import and refreshed deployment package require separate approval.
+
+6P.4E.5A.2 / #603: purpose-bound schema 2 time state, one durable
+reservation sequence for historical-import and private-serving. Strict
+scope and generation gates on importer/handoff, reader and audit;
+synthetic cross-purpose, reboot, recovery and transmission regressions.
+No historical download, real lease or service activation in CI.

@@ -86,15 +86,16 @@ def check_current(observation, expiry):
 class Window:
     """One current qualified lease; no caller-supplied wall clock."""
     def __init__(self):
-        self.clock = clock.LeaseClock()
+        self.clock = clock.LeaseClock(purposes=(clock.IMPORT,))
         self.boot = boot_id()
         self.last = None
 
     def observe(self):
         value = self.clock.observe()
-        vp.require(boot_id() == self.boot and value.lower <= value.now
+        vp.require(value.purpose == clock.IMPORT and value.grant[2] == self.boot
+                   and boot_id() == self.boot and value.lower <= value.now
                    and (self.last is None or
-                        (value.deadline_tick == self.last.deadline_tick
+                        (value.grant == self.last.grant and value.deadline_tick == self.last.deadline_tick
                          and value.sample_tick >= self.last.sample_tick
                          and value.lower >= self.last.lower and value.now >= self.last.now)),
                    "historical import lease changed")
@@ -113,7 +114,10 @@ def protected_main(api):
 
 def handoff(receipt, main, window, observation):
     original = receipt["original"]
-    return dict(schema=1, artifact_id=original["artifact_id"],
+    vp.require(observation.purpose == clock.IMPORT and observation.grant[2] == window.boot,
+               "historical handoff requires import grant")
+    return dict(schema=2, purpose=observation.purpose, lease_generation=observation.generation,
+                artifact_id=original["artifact_id"],
                 manifest_sha256=original["manifest_sha256"],
                 archive_sha256=original["archive_sha256"], main_sha=main,
                 boot_id=window.boot, checked_tick=observation.sample_tick,
