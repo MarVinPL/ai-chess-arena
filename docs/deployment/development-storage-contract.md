@@ -507,8 +507,11 @@ install size). Admin Tools runner offline, UID:GID 974:965, install
 private .runner/.credentials/.credentials_rsaparams. Admin Tools has
 additional shell/history and reviewed-CI registry; inspect metadata
 only, no secret export. Existing service references and credentials
-must be preserved and kept private. The separate Arena service home
-requires its own size and ownership qualification before runner approval;
+must be preserved and kept private. The additional separate Arena service home was measured at 1175552 B
+(0700, UID:GID 975:966, .rustup and .cache); it is not included in the
+installation measurement. Arena _work/_diag 4096/344064 B, Admin Tools
+_work/_diag 4612096/2764800 B are already included in their install
+totals. The home requires separate content and consumer qualification;
 do not move account homes by inference. Offline does not imply
 decommissioned. No activation of offline runner or runner-policy change.
 Before any approved move review actual configured work folder, service
