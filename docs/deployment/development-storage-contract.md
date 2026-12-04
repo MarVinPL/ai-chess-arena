@@ -729,3 +729,68 @@ production rollback requires separate owner approval.
   closure, CI PASS, full inventory of all filesystem contents or
   operational acceptance of #586. #510 remains dormant and will need
   synchronization/review if ever resumed.
+
+## Stage 3A — source-only light SDK/Rustup contract (#586)
+
+After #582 / PR #596 merged, this first independent implementation step
+defines a pure review model in tools/light_development_contract.py.
+The only operation IDs are rust-version, cargo-version, rust-target,
+adb-version, aapt-version and clang-version. Paths and argv are fixed to
+the 2D toolchain versions; use direct Rust binaries, resolved clang-18,
+no rustup proxy, shell, install, adb server/device commands or builds.
+The exact Android ARM64 target-libdir is specified; target library
+existence/content still requires independent qualification. Additional
+SDK package metadata reads and reviewed small test fixtures can be
+specified in later explicitly reviewed scopes, not arbitrary commands.
+No live profile file, daemon, executor, systemd unit or CLI is installed.
+
+A plan binds exact source SHA, policy and inventory digests, task ID,
+operation, binary digest, fixed argv and an explicit minimal environment
+with scratch-only HOME/CARGO_HOME/TMPDIR/XDG/Android user home. These are
+descriptions, not commands authorized to execute. The host review model
+compares independently supplied boot, root/data mount identity (UUID,
+device, mount ID, ext4, fs root, RW host), exact canonical SDK/Rustup and
+binary identities (device/inode/mode/UID/GID/ACL digest and executable
+hash); unknown aliases, stale observations or unqualified inputs fail.
+Do not publish actual host identity or private receipts in the repository.
+The trusted observer and protected pin provenance are deliberately absent;
+matching caller-provided facts do not authenticate anything.
+
+Preflight retains 11 GiB root and 6 GiB data reserves *after* declared
+growth, at least 200000 free inodes and any separately pinned stricter
+floors, explicit nonzero root log/metadata allowance, at least 4 MiB/16
+inodes for evidence on data. These are checks on planned allocation,
+not quotas or proof of a bounded writer. Require backup clearance covering
+300 s, fresh observation within 5 s, reviewed health and no conflicting
+consumers. Numeric source proposal retains 2J/2K (2 CPUs, 2560 MiB RAM,
+2 GiB free swap, load1 <=1, PSI avg10 <=1%); multiple stable host samples
+and enforceable monitoring are still required before live use.
+
+Separate review functions check declared effective sandbox and completion
+facts: exact pinned unprivileged UID/GID, no sudo/capability/delegation,
+read-only toolchains, hidden unrelated paths/host sockets, no network,
+exclusive one-task boundary, CPU <=25% one core, memory <=256 MiB,
+swap 0, tasks <=32, scratch <=64 MiB/4096 inodes within memory,
+300 s total (<=270+<=30), bounded I/O/output. Ambiguous stop, changed
+boot, missed poll, truncated output, failed operation, missing intact
+inputs or lack of evidence verification before cleanup => HOLD. Receipt max
+4 MiB/16 files, min 90-day retention; active Issue holds remain.
+These fact models are intentionally not a state machine, enforcement,
+authentication, observation, durable HOLD or release authority.
+Every result, even a successful fixture, has execution_authorized=False.
+The expected UID/GID in fixtures are fabricated, not accounts to create.
+
+Before any actual pilot, independently qualify protected policy and
+observer, mount/namespace/cgroup enforcement and exact complete input
+closure (including dynamic libraries, loader, target libraries and
+parent ACL/path ancestry), measured I/O/log/metadata budgets, output
+content validator and reliable monotonic lifecycle with bounded stop,
+quiescence, durable HOLD and protected receipts. Source model accepts
+typed synthetic evidence for review only; it cannot prove the evidence
+is truthful or that these independent checks occurred in order. Retain
+2C/2D receipts, no recopy; requalify only selected inputs as needed.
+#583 controls release slots; #584 owns future unit/deployment policy;
+#585 owns durable backup/evidence storage. None is superseded or closed
+by this source step. No global heavy admission/controller. No actual
+task, mount, account, profile, service, receipt cleanup or data migration
+in 3A. Source tests are isolated pure fixtures, not a physical Worker test.
