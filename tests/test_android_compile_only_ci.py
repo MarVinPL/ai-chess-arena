@@ -81,7 +81,8 @@ def test_compile_only_has_no_binary_publication_or_post_build_cache_save():
     assert "save-if: 'false'" in BUILD.split("uses: swatinem/rust-cache@v2", 1)[1].split("      - name:", 1)[0]
     assert set(re.findall(r"^          path: (.+)$", BUILD, re.M)) == {
         ".github/actions/setup-node", ".github/actions/setup-java",
-        "/home/runner/.gradle/wrapper", "~/.gradle/caches/modules-2"}
+        "/home/runner/.gradle/wrapper", "~/.gradle/caches/modules-2",
+        "${{ steps.npm-cache-key.outputs.path }}"}
     assert "uses:" not in BUILD.split("      - name: Compile Android Worker", 1)[1]
     # The independent warm-up has no APK upload; its saved paths are
     # dependency/action/wrapper-only, never the Android build output.
@@ -89,7 +90,8 @@ def test_compile_only_has_no_binary_publication_or_post_build_cache_save():
     assert "upload-artifact" not in warmup and "gh release" not in warmup
     assert set(re.findall(r"^          path: (.+)$", warmup, re.M)) <= {
         ".github/actions/setup-node", ".github/actions/setup-java",
-        "/home/runner/.gradle/wrapper", "~/.gradle/caches/modules-2"}
+        "/home/runner/.gradle/wrapper", "~/.gradle/caches/modules-2",
+        "${{ steps.npm-cache-key.outputs.path }}"}
     # Only the two automatic callers use the reusable APK workflow.
     assert sum(p.read_text().count("uses: ./.github/workflows/android-worker-apk.yml")
                for p in WF.glob("*.yml")) == 2

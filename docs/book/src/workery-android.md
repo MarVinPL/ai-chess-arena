@@ -47,3 +47,7 @@ Panel Android zastępuje poglądowe suwaki osiem razy wersjonowanymi stanami lim
 ## Automatyczna kompilacja bez dystrybucji (#441 A)
 
 PR i main wykonują pełne kontrolne buildy Android ARM64, z podpisem debug, kontrolą historycznego certyfikatu, wersji i sumy SHA-256, bez publikacji APK. Wynik compile-only nie stanowi wydania, autoryzacji instalacji ani dowodu fizycznego działania Workera. Autoryzowany Trusted Release nadal odrębny; nie zmienia się wersjonowanie, rejestr ani chronione klucze.
+
+## Toolchain Android (#508)
+
+Kompilacja kontrolna i etap build autoryzowanego release przypinają Node.js 24.23.0, npm/npx 12.2.3, Rust/Cargo 1.100.1; JDK 21, API 37.0, NDK 27.2.12479018, Build Tools 36.0.0 i deklaracje zależności pozostają bez zmian. Dowód compile-only nadal wymaga prawdziwego APK, podpisu debug, kontroli zasobów/ABI i SHA-256 bez publikacji. Samo przygotowanie toolchainu nie rozwiązuje jeszcze HTTP 429 ani nie oznacza odbioru #463. Stary cache v2 nie jest podszywany pod v3; warmup i restore generują aktualny projekt z dokładnego checkoutu na API 37.0, z kontrolą metadanych SDK. Cache npm v2 rozdziela wersje narzędzi i lockfile. Odbiór cold/warm nadal wymaga osobnego dowodu. Szczegóły: [CI/CD](ci-cd.md#wspólny-toolchain-ci-i-vps-508).
