@@ -226,3 +226,16 @@ UID/GID; writer keeps ownership and explicit ACL creation throughout
 staging/recovery. Reader has read-only DAC independently of systemd.
 Operator must never become reader UID. Actual migration and rollback
 remain separately approved; no change to deployed release or timer.
+
+## #593 — fixed SSH relay (source only)
+
+The earlier direct StreamLocalForwarding proposal is superseded by
+[visual-preview-ssh.md](visual-preview-ssh.md). Dedicated root-owned
+restricted login executable + ForceCommand, no arbitrary SSH
+forwarding, one canonical GET/HEAD per session to the fixed gallery
+UDS, reverse kernel peer check and stable one-relay lock; local
+loopback client with strict host key verification. Operator remains
+separate from writer and reader, no raw store access. Actual account,
+SSH config, login/peer credential/Android client and revocation
+acceptance remain separate. No runtime activation or changes to TTL,
+store, renderer or retention.
