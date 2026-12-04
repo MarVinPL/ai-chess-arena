@@ -84,3 +84,5 @@ mount, configuration or time-state change in this source stage.
 3H (#586): źródłowy most świeżości podpisanego anchoru bez przypisywania Cloudflare pomiaru monotonicznego VPS; odrębny podpis chronionego czytnika, bramka przed zapisem, chronione jednorazowe akceptacje i dowód kolejności archiwum/rejestru przed finalnym CAS. Brak rzeczywistego zegara, rejestru, wykonawcy i backendu; #584/#585 zachowują granice odpowiedzialności.
 
 3I (#586): historyczny final receipt nie zastępuje świeżego odczytu anchoru ani rekoncyliacji HOLD; pending pozostaje zajęty. E5 dopuszcza źródłowy preflight wyłącznie zmiany mount ID przy zachowaniu danych, ACL, UUID i tożsamości magazynu po restarcie, dla ukończonego nieaktywnego rejestru. Wymaga odrębnego chronionego maintenance CAS i odbioru #584/#585; nie ma operacyjnej zmiany mountu.
+
+3J (#586): skonsolidowana architektura jednego Worker/SQLite DO Free oraz lokalnych granic #584 (obserwator/systemd) i #585 (trwałość/manifest/ledger). Odbiór wymaga rzeczywistych limitów, niezależnej authority i recovery; plan nie tworzy zasobów ani nie zmienia produkcji.

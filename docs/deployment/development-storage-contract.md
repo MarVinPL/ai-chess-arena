@@ -1259,3 +1259,12 @@ Owner and observer signed narrow mount-ID-only preflight for a
 completed stable store preserves archive commitments and replay
 history; maintenance CAS/write/readback and reconciliation remain
 unimplemented. Existing modules, signature domains and tests retained.
+
+## Stage 3J — frozen implementation and acceptance plan
+
+See docs/deployment/light-anchor-implementation-acceptance.md for
+the consolidated 3A–3I audit, exact source baseline, finite packages
+A–G, ownership #584/#585/#586 and measurable acceptance/failure gates.
+No further speculative model is required before the bounded offline
+implementation slice. Operational NO-GO remains; no deployment,
+real-data export, resource creation or merge authorized.
