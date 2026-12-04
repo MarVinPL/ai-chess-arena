@@ -76,3 +76,5 @@ mount, configuration or time-state change in this source stage.
 #583 etap 2: proponowany chroniony /opt/ai-chess-arena/slot-state (0700), istniejące lock i reservations.jsonl (0600), bez automatycznego tworzenia ani zerowania. Rezerwacje i staging liczone łącznie do 5, zapas 11 GiB na / i rzeczywiste inode/mount; pełna weryfikacja konsumentów i rekoncyliacja pozostają bramkami. Nie utworzono tych zasobów produkcyjnych.
 
 #583 etap 3: rejestr v2 nie migruje automatycznie v1; wymagany niezależny aktualny hash, jawne potwierdzenie rezygnacji/wycofania, brak zwolnienia slotu na podstawie samego zniknięcia katalogu. Chronione pin/rollback/current/previous i kwalifikacja konsumentów, pełny zakres w docs/deployment/release-retention-contract.md. Nie utworzono produkcyjnego rejestru.
+
+#584 etap 1: docs/deployment/systemd-effective-contract.md rozlicza różnice między szablonem systemd a efektywnymi ustawieniami VPS, osobną ścieżkę trwałej SQLite, historyczny runtime, chronione referencje do sekretów i bramki #583/#585/#586. Prywatny drop-in pozostaje niezakwalifikowany; nie instalowano jednostek ani nie dodawano zależności /data.
