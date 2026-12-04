@@ -122,6 +122,7 @@ class Reader:
         self.store = store
         self.last = None
         self.anchor = None
+        self._structure_cache = local.PNGStructureCache()
 
     def now(self):
         now = self.store.clock()
@@ -144,7 +145,7 @@ class Reader:
         # serve even an unrelated file if the inventory is inconsistent.
         with self.store._locked(read_only=True) as (fd, dev, state):
             start = self.now()
-            _, series, _ = self.store._inventory(fd, dev, state, start)
+            _, series, _ = self.store._inventory(fd, dev, state, start, self._structure_cache)
             now = self.now()
             valid = [s for s in series if now < s.expires]
             if path in ("/","/index.html"):
