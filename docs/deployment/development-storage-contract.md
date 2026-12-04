@@ -909,3 +909,164 @@ toolchain, new copy, account, mount, service, CI dispatch, merge or
 activation in 3B. All new tests use fabricated Ed25519 keys and synthetic
 inputs, not real secrets or live outputs. The historical 2C/2D evidence
 remains preserved; no full-tree verification repeated.
+
+## Stage 3C — observer lifecycle and durable HOLD contract (#586)
+
+Additive source-only model in tools/light_development_lifecycle.py.
+The 3A/3B modules and their 286 tests are preserved byte-for-byte.
+3C fixes the integration boundary left by 3B: a final signed observation
+alone cannot reserve an attempt, establish continuity of the observed
+process, prove intermediate health, or prevent replay. The model accepts
+typed synthetic inputs, returns immutable CAS proposals, and checks
+signed storage receipts. It neither performs nor authorizes any launch,
+stop, release, write, archive, timer, mount, signal or key operation.
+
+### Reservation, trust and replay
+
+Before reservation, validate the original owner-signed 3B pins and a
+separate owner-signed lifecycle policy in their distinct signature
+domains. Policy binds the exact pin digest, protected store identity and
+storage public key, independently known host namespace identities, exact
+proposed invocation-specific cgroup path, and finite per-task I/O,
+logical scratch-write, root-log and output byte budgets. Owner,
+observer and storage signing keys must be distinct. Trusted context
+must independently supply those keys, boot ID, challenge, invocation
+ID, current boot-relative time and a current journal anchor
+(store UUID, revision, digest); never obtain these from task payloads.
+The proposed cgroup path ends in the invocation UUID. This is a new
+source contract for the light profile, not an installed unit path.
+Actual manager/namespace mapping remains to be qualified.
+
+The journal has one active attempt, monotonic revision, previous
+journal digest, a completion digest and durable tombstones for both
+challenge and invocation ID. Reservation consumes both identifiers
+in the same proposed transition that occupies the slot; either reused
+identifier, active attempt, uncertain anchor or exhausted tombstone
+capacity blocks reservation. The attempt digest also binds old journal
+head, new revision, reservation time, boot and both signed policies.
+There is no reset, rotation or tombstone eviction API. Proposed source
+bounds: 4096 used identifiers, 128 signed events per attempt and a
+2 MiB canonical journal. These are review-shape bounds, not operational
+storage quotas. A full history/compaction policy requires separate
+acceptance without loss of anti-replay guarantees.
+
+### Lifecycle and exact observed identity
+
+Ordered successful transitions: RESERVED, PREFLIGHT, SANDBOX, RUNNING,
+STOPPING, QUIESCENT, SEALED, COMPLETE. Checkpoints are allowed during
+RUNNING and STOPPING. Each event binds the attempt, next sequence,
+previous signed-body digest, strict monotonic time and pinned observer
+code/UID/GID, with a separate observer signature domain. Unexpected
+fields or transition, missing sequence, stale or substituted event
+proposes HOLD on the independently anchored active attempt. If that
+anchor is not trustworthy, return no candidate and freeze instead of
+writing a potentially incorrect HOLD.
+
+At SANDBOX bind the exact cgroup2 path, device, mount ID and inode,
+and namespace identities for PID, mount, network, user and cgroup.
+PID/mount/network namespace identities must differ from the
+independently pinned host ones; user/cgroup identities may match host
+but cannot change after binding. START binds host PID, start ticks,
+protected opaque pidfd identity token, executable path/device/inode/
+hash and exact executor UID/GID to that boundary. A reused PID is not
+the same process. Checkpoints carry the complete declared cgroup task
+membership and match pids.current, each host TID/TGID/start ticks,
+boundary digest and credentials. This deliberately narrow initial
+proposal admits only threads of the pinned leader, no child process
+or new TGID. A live command needing another TGID must be refused and
+reviewed rather than silently widening the policy. Before start the
+declared task set is empty. RUNNING requires the original leader; in
+STOPPING the retained original handle is used even when the leader
+has gone. Namespace or cgroup substitution, extra/escaped member or
+unavailable observation is not acceptance. These identities are
+signed declared observations, not actual procfs/pidfd or cgroup reads.
+Independent real kernel membership, actual exec identity, handle
+retention and prevention of concurrent mutation remain future gates.
+
+### Checkpoints, time and bounded stop
+
+Every observation sample repeats the 3A host and effective sandbox
+checks (mount and input identity, bytes/inodes after growth, CPU/RAM/
+swap/PSI, consumer and service health, isolation and limits).
+This conservative proposal requires refreshed backup clearance
+covering 300 s from each sample, not just the remaining task time.
+The sandbox control digest must stay unchanged after binding.
+Check observed current/peak memory, zero swap, tasks, private scratch
+bytes/inodes, cumulative CPU/read/logical scratch-write/log/output
+counters against the effective limits and separately owner-pinned
+budgets. Cumulative counters may not decrease; task cgroup physical
+block writes must stay zero. Host journal/receipt writes are outside
+the task and need independent protected budgets. The example test
+I/O values are fabricated and do not establish feasible real limits.
+CPU quota is a verified effective-control claim, not inferred from
+average CPU consumption. Actual counter sources and accounting
+(including logical read/write versus cgroup block I/O) must be
+qualified independently; signed flags cannot substitute for them.
+
+Keep the 5 s observation ceiling even during STOPPING: phase markers
+do not replace explicit polls. Check the original 300/270/30 s bounds
+and any tighter effective sandbox deadlines, measured from reservation
+as appropriate, plus pin expiry. An independent deadline-review
+interface can propose HOLD on missing checkpoints, expired pins,
+clock/boot mismatch or deadline breach even without an observer event.
+It has no live timer or ability to terminate tasks. An eventual
+executor must stop only its own pinned boundary on uncertainty.
+STOPPED requires retained original pidfd-exit evidence, same cgroup
+identity, populated=false, complete empty membership, no writers,
+complete visibility and successful exit status. Nonzero exit,
+ambiguous or unconfirmed stop => HOLD, not release or cleanup.
+
+### Durable transition and receipt contract
+
+The state machine returns a candidate and the exact previous anchor;
+a candidate is NOT persisted. Storage must atomically compare the
+prior revision/digest, durably write and read back the candidate and
+its referenced signed event archive, then advance an independently
+protected anti-rollback anchor. Separate storage signature binds
+store, old/new revisions and digests, CAS success, file/directory
+fsync, independent readback, anchor advancement and archive subject
+digest/readback. The confirmation routine only verifies these signed
+claims against the independently supplied current anchor. No storage
+or actual fsync is implemented. Failed/unknown CAS or confirmation
+means freeze: do not use the proposed candidate, retry blindly,
+launch, release or assume that either state is durable. An actual
+storage adapter must specify atomic crash recovery across the journal,
+archive and protected anchor, independently trusted latest-head lookup
+and the identity of its protected signer.
+
+QUIESCENT is not permission to clean up. Before cleanup, SEALED
+requires a separately storage-signed manifest digest bound to the
+attempt and exact stopped prefix, verified readback/fsync claim,
+4 MiB/16-file cap and minimum 90-day retention. The seal's declared
+size must cover the signed prefix. CLEANED requires the actual final
+3B signed observation as input to review_signed, matches its original
+preflight/sandbox digests, exact phase timestamps and explicit poll
+list, pinned output byte count and previously sealed prefix. The
+combined signed payload lower bound, including final observation,
+must fit the declared evidence allocation and overall cap. Full
+manifest content, actual archive overhead, files and retention/holds
+must still be checked by the protected writer in #585. Completion
+proposes clearing the active slot and preserving replay tombstones
+only after successful complete review; a separate matching durable
+receipt and protected readback remain necessary. None of these
+results grants actual execution or release authority.
+
+HOLD is sticky: retain the original phase, process/boundary identity,
+attempt, replay tombstones, previous accepted prefix and reason.
+A failed/missing/invalid observation or restart with any active attempt
+proposes HOLD rather than inferring quiescence. A latched HOLD cannot
+resume, clear itself or reserve another attempt in this model.
+Recovery with unknown or rolled-back anchor has no writable candidate.
+Manual reconciliation/authorized release after independent terminal
+proof, persistent storage implementation, boot/key rotation and
+trusted readback are deliberately absent. No global heavyweight
+admission or additional live controller is created.
+
+3C is pure contract review. Real observer, protected policy/anchor
+readers, bounded wire decoder, actual namespace/pidfd/cgroup and
+dependency qualification, durable replay/HOLD and evidence adapter,
+independent timer and measured limits must be implemented and
+reviewed in subsequent stages before any separately approved live
+pilot. #584/#585 keep deployment and durable-data ownership;
+#506 remains operational NO-GO. No real process, service, key,
+configuration, migration, toolchain copy, CI dispatch or merge here.
