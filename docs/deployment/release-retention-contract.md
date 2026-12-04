@@ -239,3 +239,144 @@ Stage 3 must implement actual protected manifest and consumer proof,
 reserved/staging/publication lifecycle, trusted recovery and safe
 retention revalidation, preserving uncertain records. #584/#585 keep
 selector/rollback and compatible code/DB responsibilities.
+
+## Stage 3 — verified lifecycle, recovery and revalidated dry-run
+
+Source/fixture implementation: tools/release_lifecycle.py. The 154
+earlier tests and both modules remain byte-identical. The v2 ledger
+uses a distinct schema-2 header at the same protected location, under
+the same pinned flock, with the same boot, mount, directory and file
+identity checks. The old v1 reserve API rejects this header; the new
+API rejects v1. Neither API provisions or migrates state. Do not
+deploy v1 or automatically convert an existing ledger. No live CLI.
+
+### Trust and actual verification
+
+An independently retained exact latest ledger SHA-256 is mandatory
+for every transaction, not obtained by reading the same ledger and
+calling the result trusted. Review is a protected controller callback
+invoked repeatedly under the common lock. It binds exact inventory
+digest, independently verified source/origin, runtime, configuration,
+DB/backup commitments and publication order, active consumers,
+rollback dependencies, pins and writer-exclusion/completeness facts.
+These last facts require real #584/#585 implementation and protected
+provenance; the callback is not a trusted user-facing API, not a
+complete process scanner, and does not create that authority. All
+consumer starts, handoffs and writers must participate in the agreed
+exclusion protocol. No claim of safety against an uncoordinated or
+privileged writer. External receipt validation, durable independent
+head custody and approved manual adoption after lost ACK remain gates.
+
+In addition to the stage-1 structural scanner, actually open and hash
+the release tree relative to pinned descriptors. Verify exact manifest
+bytes and all independently pinned commitment fields; verify the
+materialized inventory digest over canonical sorted depth-first rows
+for the root, directories and files, including relative path,
+type, mode, UID/GID and regular-file length/SHA-256. The root manifest
+is excluded from its own tree digest and checked separately. Reject
+symlinks, hardlinks, special files, special mode bits, extended
+attributes (including ACL/capability data), unsafe names, unexpected
+owner/writable mode, mount crossings and observable substitutions.
+Conservative v2 profile: at most 16384 entries, depth 24, 512 MiB
+logical file hashing per tree pass; account staged usage by the sum of
+max(logical size, allocated blocks*512) including root, directories
+and manifest, and number of inodes. Must fit original reservation.
+The byte/inode accounting is conservative observation, not enforced
+filesystem quotas. This deliberately does not support all possible
+legitimate release layouts (links, xattrs or larger trees). Such
+layouts fail closed pending separately reviewed manifest extensions.
+Multiple passes and multiple releases can cost much more than one
+512 MiB pass; never treat these caps as approved live I/O budgets.
+Runtime and origin digests are independent external pins, not proof
+that runtime code or SQLite backup was itself read by this module.
+
+### Lifecycle and crash behavior
+
+v2 is append-only canonical JSONL, LF, 64 KiB total and at most
+128 events. Each record binds the previous record SHA-256, event,
+exact request/token/SHA/byte/inode budgets, observed identity and
+manifest where applicable, inventory digest and exact Review digest.
+No deletion of tombstones, truncation, expiry, rotation or reset.
+Keep unique tokens for the entire history. Cancelled or retired
+SHA may be reserved again only with a fresh token and qualified
+physical state. Reject overflow or unrecognized state.
+
+- reserve: actual atomic append under lock after fresh qualified
+  inventory, aggregate capacity and independent 11 GiB root reserve.
+  No automatic credit for hypothetical cleanup. All outstanding
+  reservation budgets remain charged, including matching staging.
+- stage: record a fully verified matching staging tree, within
+  reserved bytes/inodes, binding device/inode and manifest digest.
+  Does not create the tree. Unrecorded qualified staging blocks
+  new reservations until explicitly reconciled.
+- publish: record only observation of the exact verified staged inode
+  at final SHA, with unchanged manifest, matching original budget
+  and absence of staging. Does not move the tree or switch selectors.
+  A direct unrecorded final SHA, missing staged identity or both
+  paths present freezes. Multiple known transition observations may
+  be reconciled one event at a time; no automatic continuation.
+- cancel: explicit protected approval tied to token and exact current
+  head, complete quiescence facts, only unmaterialized reserved phase
+  with neither stage nor final present and no pending observations.
+  Never cancel a recorded stage or release on timeout.
+- retire_prepare: explicit protected approval tied to event/token/head
+  and current retention candidate, only managed published phase,
+  exact inode/manifest, no pending observations. Records intent,
+  never authorizes or performs deletion. New reservation and other
+  retention candidates blocked while retirement is unresolved.
+- retire_observed: separately approved absence observation for that
+  exact prepared retirement. Until observation is durably recorded,
+  the slot remains charged even when physical tree absent. A newly
+  selected, active, rollback or pinned retirement blocks progress.
+  Retired tree reappearance without new qualified lifecycle freezes.
+  Existing unmanaged releases may be dry-run candidates but cannot
+  be retired via this API without separate enrollment contract.
+  No actual deletion or rename function; test fixture renames only.
+
+Each append is bounded, single write, file and directory fsync, exact
+readback, rechecked current identity, inventory, qualification and
+capacity. A completed but unacknowledged append cannot be retried
+or silently adopted: inspect_recovery compares exact independently
+retained head under the same lock, returning HEAD_MATCH_REQUIRES_INVENTORY,
+UNACKNOWLEDGED_EVENT (one valid complete append after known prefix),
+or FREEZE. Neither a matching head nor a complete append proves
+operational authority. Torn/corrupt log, rollback, boot/mount change,
+ambiguous/unregistered stage, unexpected identity or missing
+publication freeze; no reset or rebind. Current readback and manual
+reconciliation of authority, full physical state and independent
+head still required before any operational action. Local hash chain
+alone cannot detect rollback of the independent authority as well.
+
+### Retention revalidation
+
+Compute candidates only after actual verified tree/manifest checks,
+complete protected consumer/rollback/pin set and stage-aware slot
+accounting under the same lock. Preserve current/previous and all
+protected releases. No candidate during observed unresolved
+transition or retirement. Dry-run binds its exact ledger head,
+inventory, qualification, retention target, disposition and candidate
+sequence into plan_sha256. An optional expected_plan_sha256 causes
+exact recomputation and comparison under lock; changes in any bound
+fact refuse. The hash is not an authorization or executable permit,
+and cannot be used with a mutating event. Recheck capacity and
+qualification before returning. Results always deny materialization,
+deletion and execution; persisted means ledger event only. A returned
+plan becomes historical on lock release; future deletion must have
+its own approved atomic revalidation and consumer handoff.
+
+### Test/acceptance boundary
+
+204/204 tests (154 unchanged + 50 added), isolated fixtures. Real
+descriptor-based hashing, append/fsync, same-lock exclusion and
+synthetic process/manifest/consumer/capacity/crash faults. v2 lost-ACK
+and whole-suffix rollback relative to separately retained fixture head
+verified; actual protected head custody, backup restore, power loss,
+live UUID/mount and actual consumer proof NOT qualified. Retirement
+tests simulate absence by rename inside temporary fixture, not delete.
+No production ledger, resource, publication, deletion, activation,
+or deployment. Stage 4 must coordinate #584 protected runtime
+consumer lifecycle, #585 verified compatible backup and trusted
+receipt retention, independent head provisioning/reconciliation,
+actual budget enforcement, manifest profile compatibility and
+required free hosted CI. Full operational admission/retirement
+remains NO-GO until these gates pass.

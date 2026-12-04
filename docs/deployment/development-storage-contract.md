@@ -751,3 +751,14 @@ counting; preserve independent 11 GiB root reserve and inode floors.
 Durable append/fsync/readback tested on isolated fixtures; no
 materialization or cleanup authority, no provisioning, no deployment.
 Trusted qualification, real recovery and writer enforcement remain gates.
+
+## #583 stage 3 — qualified lifecycle and retention revalidation
+
+See tools/release_lifecycle.py and docs/deployment/release-retention-contract.md.
+Versioned append-only v2 reservations/staging/publication/cancellation/
+retirement observations, actual bounded tree verification against
+independent manifest pins, exact dry-run hash and revalidation under
+shared lock. Recovery classifies ambiguity without automatic adoption
+or clearing; no real release deletion or materialization API. Existing
+v1 tests preserved; no automatic migration. Actual #584/#585
+consumer/backup proof, independent head and deployment remain gates.
