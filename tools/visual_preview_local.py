@@ -80,11 +80,17 @@ class PNGStructureCache:
             self._proofs.popitem(last=False)
 
 
-def validate_bundle(fd, receipt, now, *, stored=False, allow_expired=False, structure_cache=None):
+def validate_bundle(fd, receipt, now, *, stored=False, allow_expired=False, structure_cache=None, access=None):
     """Bounded flat directory read, no mutation or browser invocation."""
+    def read(name, limit):
+        kwargs = {"dir_fd": fd, "collect": True}
+        if access is not None:
+            vp.require(stored, "access policy only for stored bundles")
+            kwargs["check_fd"] = lambda f: access.check(f, os.fstat(fd).st_dev, directory=False)
+        return vp.read_regular(name, limit, **kwargs)
     expiry = validate_receipt(receipt, now)
     vp.require(allow_expired or now < expiry, "local series expired")
-    _, pin, data = vp.read_regular("manifest.json", vp.MAX_MANIFEST, dir_fd=fd, collect=True)
+    _, pin, data = read("manifest.json", vp.MAX_MANIFEST)
     vp.require(hmac.compare_digest(pin, receipt["manifest_sha256"]), "local manifest pin differs")
     m = vp.load_manifest(data)
     vp.fields(m, MANIFEST_FIELDS)
@@ -105,7 +111,7 @@ def validate_bundle(fd, receipt, now, *, stored=False, allow_expired=False, stru
         names.add(name)
         total += i["size"]
         vp.require(total <= vp.MAX_TOTAL, "local series too large")
-        size, digest, raw = vp.read_regular(name, vp.MAX_PNG, dir_fd=fd, collect=True)
+        size, digest, raw = read(name, vp.MAX_PNG)
         vp.require(size == i["size"] and hmac.compare_digest(digest, i["sha256"]), "local PNG differs")
         if structure_cache is None:
             vp.require(vp.png_dimensions(raw) == (i["width"], i["height"]), "local PNG differs")
@@ -118,12 +124,12 @@ def validate_bundle(fd, receipt, now, *, stored=False, allow_expired=False, stru
         expected = {(s, w, h, n) for s, w, h, n in expected_images()}
         vp.require({(i["scenario"], i["width"], i["height"], i["path"]) for i in images}
                    == expected, "incomplete local WWW series")
-    _, _, checksums = vp.read_regular("SHA256SUMS", gallery.MAX_SUMS, dir_fd=fd, collect=True)
+    _, _, checksums = read("SHA256SUMS", gallery.MAX_SUMS)
     vp.require(checksums == "".join(f"{h}  {n}\n" for n,h in sorted(sums.items())).encode(),
                "local SHA256SUMS differs")
     entries = names | {"manifest.json", "SHA256SUMS"}
     if stored:
-        _, _, data = vp.read_regular("receipt.json", vp.MAX_MANIFEST, dir_fd=fd, collect=True)
+        _, _, data = read("receipt.json", vp.MAX_MANIFEST)
         vp.require(vp.load_manifest(data) == receipt, "stored receipt differs from trusted ledger")
         entries.add("receipt.json")
     actual = set()

@@ -10,8 +10,8 @@ AssertPathIsMountPoint=/var/lib/arena-visual-preview
 
 [Service]
 Type=exec
-User=arena-visual-preview
-Group=arena-visual-preview
+User=arena-visual-preview-reader
+Group=arena-visual-preview-reader
 WorkingDirectory=/opt/arena-visual-preview/current
 ExecStart=/usr/bin/python3 -B -m tools.visual_preview_reader
 Environment=PYTHONNOUSERSITE=1
