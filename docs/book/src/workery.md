@@ -58,3 +58,7 @@ Etap A udostępnia natywny magazyn żądanych limitów z wersjonowaniem i atomow
 ## Panel lokalny preferencji (#398, etap B)
 
 Używa istniejącego natywnego magazynu i jednego kolektora. Wyświetla rzeczywistą lokalną migawkę #394 oraz osobną historię pomiarów. Brak dowodu zastosowanych limitów pozostaje nieznany; #295 i transport dowodów do #400 są oddzielnymi zadaniami.
+
+## Kontrakt lokalnego launchera Android (#506 / #582)
+
+Istniejący launcher, Handoff, preflight i nadzorca pozostają jedyną ścieżką lokalnego ciężkiego builda. Handoff v2 dla data-v1 wiąże chroniony profil i tożsamość montowania z próbą. Rezerwa systemowa 11 GiB jest niezależna od urządzenia worktree; zachowane są dotychczasowe progi, agregacja budżetów i mechanizm HOLD do niezależnego rozliczenia. Brak operacyjnej authority i odbioru rzeczywistej przestrzeni montowania nadal blokuje aktywację. Kontrakt nie zmienia inferencji, przydziałów ani produkcji.
