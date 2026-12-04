@@ -1227,3 +1227,13 @@ actual fsync/atomic CAS under crashes, store ACLs, measurable total
 budgets and authorized manual reconciliation. No store, anchor, key,
 account, unit, timer, real file write test, tool execution, copy,
 activation, heavy build, CI dispatch or merge in 3D.
+
+## Stage 3G — Cloudflare wire contract (design only)
+
+See docs/deployment/light-anchor-wire-contract.md for the proposed
+bounded canonical transport, signed request/response and CAS receipts,
+exact Python 3A–3D mapping, synthetic-only disclosure, replay/failure
+semantics and Free budgets. A remote anchor cannot sign a measured
+VPS monotonic observation by itself: fresh-witness/clock compatibility
+and pending receipt ordering must be resolved and tested offline
+before claiming parity. No resource or implementation approved.
