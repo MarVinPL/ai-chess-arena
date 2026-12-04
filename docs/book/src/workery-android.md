@@ -47,3 +47,7 @@ Panel Android zastępuje poglądowe suwaki osiem razy wersjonowanymi stanami lim
 ## Automatyczna kompilacja bez dystrybucji (#441 A)
 
 PR i main wykonują pełne kontrolne buildy Android ARM64, z podpisem debug, kontrolą historycznego certyfikatu, wersji i sumy SHA-256, bez publikacji APK. Wynik compile-only nie stanowi wydania, autoryzacji instalacji ani dowodu fizycznego działania Workera. Autoryzowany Trusted Release nadal odrębny; nie zmienia się wersjonowanie, rejestr ani chronione klucze.
+
+## Środowisko development na dodatkowym dysku (#582 / #506)
+
+Jawny profil zadania data-v1 wykorzystuje zweryfikowane kopie Android SDK i Rustup, z przypiętym NDK i toolchainem 1.100.1, kontrolą ścieżek i obecności targetu ARM64. Brak lub zmiana tożsamości montowania blokuje build; rollback do legacy wymaga jawnego wyboru, chronionego profilu UUID dysku systemowego i ponownej kontroli rezerwy 11 GiB. Izolowany pilot wersji i testy syntetyczne nie są odbiorem pełnej kompilacji, instalacji APK ani fizycznego Workera. Szczegóły w docs/remote-worker/android-apk-build.md.
