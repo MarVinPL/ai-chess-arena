@@ -252,3 +252,13 @@ refuse access. Reader stays read-only and checks lease/TTL per send
 chunk. Existing SSH buffer limits remain; delivered bytes cannot be
 recalled. Real first-use seed/issuer, time-source qualification,
 sandbox, renewal/rollback and common acceptance remain separate.
+
+## #601: historical WWW evidence
+
+The [restricted historical adapter](visual-preview-historical.md)
+preserves original v1 manifest/PNG/checksums and expiry. Reader
+qualifies UTC for all historical data and verifies stored expired
+evidence without serving it. Dynamic HTML labels actual historical
+WWW (offline synthetic data), reports expiry, and never serves raw
+receipt or ledger. No change to SSH, socket or resource limits;
+actual deployment and historical path acceptance remain gated.
