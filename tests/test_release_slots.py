@@ -14,6 +14,7 @@ from test_release_retention import add, fill, q, sha
 
 UUID = "12345678-1234-1234-1234-123456789abc"
 OTHER_UUID = "87654321-4321-4321-4321-cba987654321"
+TARGET_UUID = "abcdef01-2345-6789-abcd-ef0123456789"
 
 
 def mount(path, uuid=UUID):
@@ -32,11 +33,14 @@ def fake_block_alias(expected_device):
     return Alias()
 
 
-def patch_alias(monkeypatch,device):
+def patch_alias(monkeypatch,devices):
     real=os.stat
     def check(path,*args,**kwargs):
-        if isinstance(path,str) and path=="/dev/disk/by-uuid/"+UUID:
-            return fake_block_alias(device)
+        if isinstance(path,str) and path.startswith("/dev/disk/by-uuid/"):
+            uuid=path.rsplit("/",1)[1]
+            if uuid in devices:
+                return fake_block_alias(devices[uuid])
+            raise FileNotFoundError(path)
         return real(path,*args,**kwargs)
     monkeypatch.setattr(os,"stat",check)
 
@@ -56,8 +60,13 @@ class Fixture:
             p.chmod(0o600)
         root=mount("/")
         target=mount(self.base)
-        assert root.device==target.device, "fixture expected on system filesystem"
-        patch_alias(monkeypatch,root.device)
+        if root.device!=target.device:
+            target=replace(target,uuid=TARGET_UUID)
+        patch_alias(monkeypatch,{root.uuid:root.device,target.uuid:target.device})
+        # Fixture budgets must not depend on free space on the hosted runner.
+        # Keep actual descriptor/mount checks, locks, writes and fsync.
+        self.real_capacity=s._capacity
+        monkeypatch.setattr(s,"_capacity",lambda *a:ample())
         self.p=s.Pins(str(self.base),os.geteuid(),s._boot(),root,target,
                       self.base.stat().st_ino,self.releases.stat().st_ino,
                       self.state.stat().st_ino,self.lock.stat().st_ino,
@@ -294,6 +303,8 @@ def ample():
     {"root_free":True},{"release_free":-1},
 ])
 def test_capacity_refuses_without_write(f,monkeypatch,delta):
+    if "release_free" in delta and delta["release_free"]==s.ROOT_RESERVE-1:
+        delta={"release_free":release_floor(f)-1}
     monkeypatch.setattr(s,"_capacity",lambda *a: replace(ample(),**delta))
     old=f.log.read_bytes()
     with pytest.raises(s.Refused):
@@ -301,9 +312,15 @@ def test_capacity_refuses_without_write(f,monkeypatch,delta):
     assert f.log.read_bytes()==old
 
 
+def release_floor(f):
+    return max(s.ROOT_RESERVE,f.p.release_byte_floor) if (
+        f.p.root_mount.device==f.p.release_mount.device) else f.p.release_byte_floor
+
+
 def test_aggregate_pending_bytes_and_inodes_charged(f,monkeypatch):
     b=s.ROOT_RESERVE+s.LEDGER_OVERHEAD+8191
-    cap=s.Capacity(b,s.INODE_RESERVE+10,b,s.INODE_RESERVE+10)
+    target=release_floor(f)+s.LEDGER_OVERHEAD+8191
+    cap=s.Capacity(b,s.INODE_RESERVE+10,target,s.INODE_RESERVE+10)
     monkeypatch.setattr(s,"_capacity",lambda *a:cap)
     f.reserve()
     with pytest.raises(s.Refused,match="reserve|capacity"):
@@ -471,6 +488,8 @@ def test_real_process_exit_at_reservation_boundaries(f,cut):
 
 
 def test_capacity_uses_actual_descriptor_statvfs_and_readonly_refuses(f,monkeypatch):
+    # Exercise the production reader, not the fixture's capacity sample.
+    monkeypatch.setattr(s,"_capacity",f.real_capacity)
     with s._locked(f.p) as (root,base,releases,state,lock,log):
         real=os.fstatvfs
         expected=real(releases)
@@ -496,7 +515,8 @@ def test_matching_stage_does_not_discount_outstanding_budget(f,monkeypatch):
     f.reserve()
     (f.releases/(".staging-"+request(1).sha+"-"+request(1).token)).mkdir(mode=0o700)
     cap=s.ROOT_RESERVE+s.LEDGER_OVERHEAD+8191
-    monkeypatch.setattr(s,"_capacity",lambda *a: s.Capacity(cap,500_000,cap,500_000))
+    target=release_floor(f)+s.LEDGER_OVERHEAD+8191
+    monkeypatch.setattr(s,"_capacity",lambda *a: s.Capacity(cap,500_000,target,500_000))
     with pytest.raises(s.Refused):
         f.reserve(2)
     assert f.requests()==[request(1)]
