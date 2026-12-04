@@ -188,3 +188,11 @@ audit/timer, zachowanie starego linku jako regresji, negatywne bramki
 i sandbox. Pełny odbiór live graph, brak auto-mount oraz reboot
 pozostają osobnymi bramkami; aktywacja timera i fizyczne TTL nie są
 częścią migracji. Real capture, reader i Agent Browser bez zmian.
+
+## 6P.4B — źródłowy prywatny reader
+
+Kontrakt w [visual-preview-reader.md](visual-preview-reader.md).
+Magazyn i audit bez zmian; dodano źródłowy AF_UNIX socket/reader
+i tmpfiles template, bez instalacji. Oddzielny operator SSH,
+SO_PEERCRED, read-only gate i TTL przed każdą odpowiedzią.
+Nie wiązać odbioru z istniejącą publiczną konfiguracją Caddy.
