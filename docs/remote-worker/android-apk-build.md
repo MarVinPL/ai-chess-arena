@@ -324,24 +324,48 @@ toolchain 1.100.1-x86_64-unknown-linux-gnu, NDK 27.2.12479018.
 Protected file and ancestors must be root-owned and non-writable by the
 build UID. Handoff v2 binds the raw profile digest, boot identity, host
 mount/device and directory inodes to the existing attempt digest. No new
-authority, ledger or launcher. Legacy v1 cannot implicitly select /data.
-Other data write roots are outside this approval.
+authority, ledger or launcher. Both new execution profiles use Handoff v2
+with explicit `storage.kind` (`data-v1` or `legacy`). Historical v1 remains
+readable for receipt/recovery, but cannot authorize a new parked unit or
+execution. Older development-only v2 bindings without a kind must be
+recaptured for a separately approved attempt, never silently upgraded.
+
+Explicit rollback requires the independently approved root-owned
+`/etc/ai-chess-arena/development-storage-legacy.json` with the same exact
+schema, mount /, system filesystem UUID, SDK /home/debian/android-sdk and
+Rustup /home/debian/.rustup. Both profiles require root:root protected
+ancestors and a nonlinked regular file. Legacy checks UUID block device,
+root and every write root's actual device/inode and rejects nested or
+foreign bind aliases; every legacy write root must be on the approved
+system filesystem. Other data write roots and their migration are outside
+this approval. No legacy fallback on missing profile.
 
 Host mountinfo and UUID block-device identity must agree. In the isolated
-unit, only exact writable binds for SDK/Rustup on the same filesystem roots
-are allowed beneath /data; other nested mounts, a missing profile, foreign
-or read-only write roots, or inaccessible host observation deny. Recheck
-before reservation, parked start, allocation, phase/poll and finalization.
-The existing unit requires the data mount and retains ProtectSystem=strict
-with exact ReadWritePaths. Storage failure exits 77 and local recovery holds
+unit, require a read-only outer data mount and both exact writable
+SDK/Rustup binds on the approved filesystem. Reject any other writable
+alias of that device. For legacy require read-only outer root and exact
+writable binds of all approved roots; reject writable root-device aliases
+and writable /data or its observed device aliases. Host and unit contexts
+are explicit; a host view is not unit isolation evidence. Other nested
+mounts affecting approved roots, a missing profile, foreign or read-only
+write roots, or inaccessible host observation deny. Recheck before
+reservation, parked start, allocation, phase/poll and finalization.
+The existing unit retains ProtectSystem=strict with exact ReadWritePaths;
+only data-v1 requires /data. The trusted controller inventory includes
+build_storage.py and the administrator entry, with root ownership,
+regular single-link files, no writable group/other mode or bytecode cache. Storage failure exits 77 and local recovery holds
 the lease pending the independent observer; no automatic release or retry.
 The unit pins Rust/Cargo selection, verifies SDK metadata and target presence,
 and keeps all existing admission, backup and cgroup constraints.
 
 The root filesystem retains an independent 11 GiB floor (plus planned root
-growth at admission); data-profile checks apply the shared 6 GiB and
+growth at admission) for both data-v1 and legacy. Recheck after the
+shared reservation/checkpoint, before unit allocation, at every phase/poll
+and on successful exit. Both profiles apply the shared 6 GiB and
 200000-inode reserves to every accounted filesystem, combine budgets by
-device, and retain the existing 5 GiB aggregate cap. The existing external
+device, and retain the existing 5 GiB aggregate cap. Changed resources
+before launch hold the shared lease; insufficient capacity in the unit
+prevents allocation or stops the attempt through the existing watchdog. The existing external
 authority remains responsible for planned inode allocation (150000 max),
 exclusive heavy-session reservation, independent writer reconciliation and
 retention. No operational authority is assumed. The profile does not make

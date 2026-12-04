@@ -58,8 +58,13 @@ class ParkedBackend:
 
 
 @pytest.fixture
-def shared(tmp_path):
+def shared(tmp_path, monkeypatch):
     import fcntl, os
+    import build_storage
+    # All shared lifecycle tests use a deterministic root sample, never the CI
+    # machine's unrelated filesystem or available inode count.
+    monkeypatch.setattr(build_storage, "root_capacity", lambda: (1,12*GIB,500000))
+    monkeypatch.setattr("build_unit_entry.root_capacity", lambda: (1,12*GIB,500000))
     roots = {}
     for name in WRITE_ROOTS:
         path=tmp_path/name

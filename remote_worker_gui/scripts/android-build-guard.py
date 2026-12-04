@@ -9,7 +9,7 @@ from build_handoff import Handoff, STATE_DIRECTORY
 from build_admission import Adapter
 from build_launcher import Launcher, Store
 from build_preflight import BackupClearance, Profile
-from build_systemd import Backend
+from build_systemd import Backend, trusted_entry
 from build_storage import capture
 
 
@@ -43,12 +43,13 @@ def main(*, adapter=None):
         backend = Backend(store=store)
         launcher = Launcher(store, backend)
         if args.command == "start":
+            trusted_entry()
             profile = Profile(**read_json(args.profile)) if args.profile else Profile()
             paths, budgets = read_json(args.write_roots), read_json(args.disk_budgets_json)
             backup = BackupClearance.from_operator(args.backup_checked_at, args.backup_clear_until)
             if args.storage_profile is None:
                 raise ValueError("Explicit storage profile required")
-            storage = capture(paths) if args.storage_profile == "data-v1" else None
+            storage = capture(paths, legacy=args.storage_profile == "legacy")
             handoff = Handoff(profile, paths, budgets, backup, args.java_home, storage)
             backend.profile, backend.worktree, backend.sha = profile, Path(paths["worktree"]), args.sha
             record = launcher.reserve_shared(profile, paths, backup, args.sha,

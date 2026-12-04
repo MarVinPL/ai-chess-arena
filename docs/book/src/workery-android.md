@@ -50,4 +50,4 @@ PR i main wykonują pełne kontrolne buildy Android ARM64, z podpisem debug, kon
 
 ## Środowisko development na dodatkowym dysku (#582 / #506)
 
-Jawny profil zadania data-v1 wykorzystuje zweryfikowane kopie Android SDK i Rustup, z przypiętym NDK i toolchainem 1.100.1, kontrolą ścieżek i obecności targetu ARM64. Brak lub zmiana tożsamości montowania blokuje build; rollback do legacy wymaga jawnego wyboru. Izolowany pilot wersji i testy syntetyczne nie są odbiorem pełnej kompilacji, instalacji APK ani fizycznego Workera. Szczegóły w docs/remote-worker/android-apk-build.md.
+Jawny profil zadania data-v1 wykorzystuje zweryfikowane kopie Android SDK i Rustup, z przypiętym NDK i toolchainem 1.100.1, kontrolą ścieżek i obecności targetu ARM64. Brak lub zmiana tożsamości montowania blokuje build; rollback do legacy wymaga jawnego wyboru, chronionego profilu UUID dysku systemowego i ponownej kontroli rezerwy 11 GiB. Izolowany pilot wersji i testy syntetyczne nie są odbiorem pełnej kompilacji, instalacji APK ani fizycznego Workera. Szczegóły w docs/remote-worker/android-apk-build.md.

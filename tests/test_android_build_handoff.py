@@ -89,6 +89,13 @@ class Manager:
             (self.directory / "cgroup.events").write_text("populated 1\n")
             if self.client_lost:
                 raise TimeoutError()
+            self.storage_properties = {
+                k: next((arg.split("=", 2)[2] for arg in argv
+                         if arg.startswith("--property=" + k + "=")), "")
+                for k in ("RequiresMountsFor", "ProtectSystem", "ReadWritePaths")}
+        elif argv[1] == "show" and "--property=RequiresMountsFor,ProtectSystem,ReadWritePaths" in argv:
+            return SimpleNamespace(returncode=0, stdout="\n".join(
+                f"{k}={v}" for k, v in self.storage_properties.items()))
         elif argv[1] == "stop":
             self.properties.update(Id=argv[-1], LoadState="not-found", ActiveState="inactive",
                                    SubState="dead", ControlGroup="", InvocationID="", Transient="no")
@@ -105,6 +112,11 @@ class Manager:
 
 @pytest.fixture
 def guarded(config, tmp_path, monkeypatch):
+    import build_storage
+    # Fake an approved legacy v2 profile; v1 remains a historical format only.
+    config = replace(config, storage={"schema":1,"kind":"legacy","profile_sha256":"a"*64})
+    monkeypatch.setattr(build_storage, "verify", lambda *a, **kw: {"fixture": True})
+    monkeypatch.setattr(build_storage, "root_capacity", lambda: (1, 12*GIB, 500000))
     state = tmp_path / "state"
     state.mkdir(mode=0o700)
     cgroups = tmp_path / "cgroups"
@@ -219,3 +231,14 @@ def test_watchdog_exit_leaves_remaining_commands_unstarted(tmp_path):
                         check=lambda: next(samples), spawn=spawn, sleep=lambda _: None)
     assert exit_code == 72
     assert spawned == [("first",)]
+
+def test_historical_v1_cannot_authorize_new_parked_unit(guarded,config):
+    _,_,manager,backend=guarded
+    attempt="a"*32
+    raw=config.encode(attempt,SHA)
+    backend.store.write_handoff(attempt,raw)
+    spec=unit_spec(P,attempt,backend.worktree,SHA,handoff=config,
+                   credential=backend.store.credential_path(attempt))
+    with pytest.raises(ValueError,match="Historical handoff"):
+        backend.start_parked(spec)
+    assert not manager.calls

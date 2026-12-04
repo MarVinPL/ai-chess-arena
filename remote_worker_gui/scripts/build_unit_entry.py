@@ -12,7 +12,8 @@ from build_admission import CheckpointCadence, PublishedGate, identity, resource
 from build_launcher import verify_source
 from build_systemd import verify_limits
 from build_preflight import MIB, STOP_GRACE_SECONDS, collect, evaluate, filesystem_failures
-from build_storage import TOOLCHAIN, StorageIdentityError, capacity_failures
+from build_storage import (TOOLCHAIN, StorageIdentityError, capacity_failures,
+                           root_capacity, ROOT_FLOOR, INODE_RESERVE)
 
 POLL_SECONDS = 2
 CGROUP = Path("/sys/fs/cgroup")
@@ -59,7 +60,7 @@ class Watchdog:
 
 
 def build_plan(config, attempt):
-    config.check_storage()
+    config.check_storage(host=False)
     paths = config.paths
     sdk = Path(paths["sdk"])
     ndk = sdk / "ndk/27.2.12479018"
@@ -150,15 +151,14 @@ def monitor(commands, *, root, env, check, output=None, spawn=subprocess.Popen, 
 
 def run(config, attempt, sha, directory, start, *, admission_check=None, admission_valid=None):
     try:
-        mount_signature = config.check_storage()
+        mount_signature = config.check_storage(host=False)
     except (OSError, ValueError, TypeError):
         return 77
     worktree = Path(config.paths["worktree"])
     verify_source(worktree, sha)
     snapshot = collect(config.profile, config.paths, config.backup, disk_budgets=config.budgets)
     reasons = evaluate(config.profile, snapshot, datetime.now(timezone.utc))
-    if config.storage is not None:
-        reasons += capacity_failures(snapshot.filesystems)
+    reasons += capacity_failures(snapshot.filesystems)
     if admission_check is not None:
         reasons += resource_failures(config.profile, snapshot.filesystems)
     if reasons:
@@ -173,10 +173,17 @@ def run(config, attempt, sha, directory, start, *, admission_check=None, admissi
         now = time.monotonic()
         # Check mount/profile on every phase gate, even between resource samples.
         try:
-            if config.check_storage() != mount_signature:
+            if config.check_storage(host=False) != mount_signature:
                 return "storage_identity"
         except (OSError, ValueError, TypeError):
             return "storage_identity"
+        # Sample the independent floor on every phase gate, not only polls.
+        try:
+            root_device, root_free, root_inodes = root_capacity()
+            if root_free < ROOT_FLOOR or root_inodes < INODE_RESERVE:
+                return "disk"
+        except (OSError, ValueError, TypeError):
+            return "snapshot_unavailable"
         if now < next_sample:
             return None
         next_sample = now + POLL_SECONDS
@@ -185,7 +192,7 @@ def run(config, attempt, sha, directory, start, *, admission_check=None, admissi
             if oom:
                 return "oom"
             data = collect(config.profile, config.paths, config.backup, disk_budgets=config.budgets)
-            if config.storage is not None and capacity_failures(data.filesystems, emergency=True):
+            if capacity_failures(data.filesystems, emergency=True):
                 return "disk"
             if admission_check is not None:
                 shared_failures = resource_failures(config.profile, data.filesystems, emergency=True)
@@ -209,8 +216,15 @@ def run(config, attempt, sha, directory, start, *, admission_check=None, admissi
         except Exception:
             return 70
     try:
-        if config.check_storage() != mount_signature:
+        if config.check_storage(host=False) != mount_signature:
             return 77
+        current = collect(config.profile, config.paths, config.backup, disk_budgets=config.budgets)
+        if (evaluate(config.profile, current, datetime.now(timezone.utc))
+                or capacity_failures(current.filesystems)
+                or (admission_check is not None and resource_failures(config.profile, current.filesystems))):
+            return 70
+        if admission_valid is not None and admission_valid() is not True:
+            return 70
         env, commands = build_plan(config, attempt)
     except (OSError, ValueError, TypeError):
         return 77 if config.storage is not None else 70
@@ -223,11 +237,17 @@ def run(config, attempt, sha, directory, start, *, admission_check=None, admissi
     except OSError:
         return 1
     try:
-        if config.check_storage() != mount_signature:
+        if config.check_storage(host=False) != mount_signature:
             return 77
     except (OSError, ValueError, TypeError):
         return 77
     if status == 0:
+        try:
+            _, available, inodes = root_capacity()
+            if available < ROOT_FLOOR or inodes < INODE_RESERVE:
+                return 72
+        except (OSError, ValueError, TypeError):
+            return 75
         # A retained successful unit must contain no toolchain processes.
         # Any leftovers make the supervisor fail so KillMode tears them down.
         members = set((directory / "cgroup.procs").read_text().split())
@@ -254,11 +274,12 @@ def main():
     try:
         credentials = Path(os.environ["CREDENTIALS_DIRECTORY"])
         with (credentials / CREDENTIAL).open("rb") as stream:
-            config = Handoff.decode(stream.read(16385), args.attempt, args.sha, args.digest)
+            config = Handoff.decode(stream.read(16385), args.attempt, args.sha, args.digest, host=False)
+        config.require_bound_storage()
         if os.geteuid() == 0 or Path.cwd() != Path(config.paths["worktree"]):
             raise ValueError("unexpected build identity or working directory")
         directory = gate(config.profile, args.attempt, Path("/proc/self/cgroup").read_text(), CGROUP)
-        admission = PublishedGate(identity(config,args.attempt,args.sha),
+        admission = PublishedGate(identity(config,args.attempt,args.sha,host=False),
             args.reservation_id,args.generation,args.reserved_revision,
             Path("/proc/sys/kernel/random/boot_id").read_text().strip().replace("-",""),
             os.environ["INVOCATION_ID"])

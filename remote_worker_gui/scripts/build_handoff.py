@@ -36,13 +36,19 @@ class Handoff:
     java_home: str
     storage: dict | None = None
 
-    def check_storage(self, *, host=False):
+    def check_storage(self, *, host=True):
         try:
             return build_storage.verify(self.paths, self.storage, host=host)
         except (OSError, ValueError, TypeError, KeyError) as exc:
             raise build_storage.StorageIdentityError(str(exc)) from exc
 
-    def encode(self, attempt, sha):
+    def require_bound_storage(self):
+        try:
+            return build_storage.require_bound(self.storage)
+        except (ValueError, TypeError, KeyError) as exc:
+            raise build_storage.StorageIdentityError(str(exc)) from exc
+
+    def encode(self, attempt, sha, *, host=True):
         if not ATTEMPT.fullmatch(attempt) or not SHA.fullmatch(sha):
             raise ValueError("invalid build identity")
         if set(self.paths) != WRITE_ROOTS or set(self.budgets) != WRITE_ROOTS:
@@ -51,7 +57,7 @@ class Handoff:
             raise ValueError("invalid disk budget")
         # Storage refusal must be distinguishable from ordinary malformed
         # handoff errors even when the unmounted directory no longer exists.
-        self.check_storage()
+        self.check_storage(host=host)
         roots = [checked_path(value) for value in self.paths.values()]
         forbidden = (Path("/etc"), Path("/usr"), Path("/var"), Path("/home"),
                      Path("/home/debian"), Path("/run"))
@@ -80,7 +86,7 @@ class Handoff:
         return json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
 
     @classmethod
-    def decode(cls, raw, attempt, sha, digest):
+    def decode(cls, raw, attempt, sha, digest, *, host=True):
         if len(raw) > 16384 or sha256(raw).hexdigest() != digest:
             raise ValueError("invalid build handoff digest")
         data = json.loads(raw)
@@ -88,6 +94,6 @@ class Handoff:
                      BackupClearance(datetime.fromisoformat(data["checked_at"]),
                                      datetime.fromisoformat(data["clear_until"]), True),
                      data["java_home"], data.get("storage"))
-        if config.encode(attempt, sha) != raw:
+        if config.encode(attempt, sha, host=host) != raw:
             raise ValueError("invalid build handoff identity or schema")
         return config

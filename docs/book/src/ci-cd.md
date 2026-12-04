@@ -103,4 +103,4 @@ Przygotowany kontrakt lokalny schema 2, niezależny receipt, zapis pod flock, wa
 
 ## Lokalny build Android i profil dysku (#506 / #582)
 
-PR #510 zachowuje testy Python na standardowym runnerze GitHub-hosted, bez selektora VPS. Profil lokalnego dysku nie jest stosowany do GitHub-hosted ani zdalnego cache. Źródłowe bramki lokalnego launchera wiążą zatwierdzony profil z Handoff i rezerwacją; brak właściwego montowania oznacza odmowę/HOLD. Wykonanie wymaga nadal operacyjnego odbioru admission, a nie tylko zielonych testów syntetycznych. Nie aktywowano usług ani rzeczywistych buildów.
+PR #510 zachowuje testy Python na standardowym runnerze GitHub-hosted, bez selektora VPS. Profil lokalnego dysku nie jest stosowany do GitHub-hosted ani zdalnego cache. Źródłowe bramki lokalnego launchera wiążą zatwierdzony profil data-v1 lub legacy z Handoff i rezerwacją; niezależna rezerwa systemowa 11 GiB i rzeczywista izolacja mountów obowiązują również przy rollbacku; brak właściwego montowania oznacza odmowę/HOLD. Wykonanie wymaga nadal operacyjnego odbioru admission, a nie tylko zielonych testów syntetycznych. Nie aktywowano usług ani rzeczywistych buildów.

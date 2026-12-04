@@ -63,7 +63,7 @@ def unit_spec(profile: Profile, attempt: str, worktree: Path, sha: str, *,
             "ReadWritePaths": " ".join(sorted(set(handoff.paths.values()))),
             "StandardInput": "null", "StandardOutput": "journal", "StandardError": "journal",
         })
-        if handoff.storage is not None:
+        if handoff.storage is not None and handoff.storage.get("kind") == "data-v1":
             properties["RequiresMountsFor"] = "/data"
         argv += ("--digest", digest)
     return UnitSpec("arena-android-build-" + attempt + ".service", tuple(properties.items()), argv)
@@ -206,7 +206,7 @@ class Launcher:
             self.source_check(Path(paths["worktree"]), sha)
             snapshot = self.collector(profile, paths, backup, disk_budgets=disk_budgets)
             reasons = evaluate(profile, snapshot, self.clock())
-            if handoff is not None and handoff.storage is not None:
+            if handoff is not None:
                 handoff.check_storage(host=True)
                 reasons += capacity_failures(snapshot.filesystems)
             if shared is not None:
@@ -313,7 +313,12 @@ class Launcher:
                 raise RuntimeError("local admission CAS mismatch")
             try:
                 handoff.check_storage(host=True)
-            except (OSError, ValueError, TypeError):
+                snap = self.collector(profile, paths, backup, disk_budgets=disk_budgets)
+                if (evaluate(profile, snap, self.clock()) or capacity_failures(snap.filesystems)
+                        or resource_failures(profile, snap.filesystems)
+                        or sum(fs.budget for fs in snap.filesystems) != sum(disk_budgets.values())):
+                    raise ValueError("pre-launch resources changed")
+            except Exception:
                 record.update(state="UNKNOWN")
                 record["shared_admission"]["phase"] = "HOLD"
                 self.store.write(record)

@@ -38,7 +38,7 @@ def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
 
 
-def identity(handoff, attempt, sha):
+def identity(handoff, attempt, sha, *, host=True):
     if not isinstance(handoff, Handoff):
         raise ValueError("Exact handoff required")
     if set(handoff.budgets) != WRITE_ROOTS or any(
@@ -47,7 +47,7 @@ def identity(handoff, attempt, sha):
     if sum(handoff.budgets.values()) > MAX_BUDGET:
         raise ValueError("Shared session budget exceeds 5 GiB")
     return dict(source_sha=sha, attempt_id=attempt,
-                handoff_sha256=sha256(handoff.encode(attempt, sha)).hexdigest(),
+                handoff_sha256=sha256(handoff.encode(attempt, sha, host=host)).hexdigest(),
                 profile_sha256=sha256(canonical(asdict(handoff.profile))).hexdigest())
 
 

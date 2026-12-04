@@ -13,6 +13,9 @@ MOUNT = Path("/data")
 SDK = MOUNT / "development/android-sdk"
 RUSTUP = MOUNT / "development/rustup"
 CONFIG = Path("/etc/ai-chess-arena/development-storage.json")
+LEGACY_CONFIG = Path("/etc/ai-chess-arena/development-storage-legacy.json")
+LEGACY_SDK = Path("/home/debian/android-sdk")
+LEGACY_RUSTUP = Path("/home/debian/.rustup")
 TOOLCHAIN = "1.100.1-x86_64-unknown-linux-gnu"
 NDK = "27.2.12479018"
 ROOT_FLOOR = 11 * GIB
@@ -31,12 +34,12 @@ def profile_bytes(path=CONFIG):
     # The approved file and every ancestor must be protected from the build UID.
     for parent in path.parents:
         s = parent.lstat()
-        if not stat.S_ISDIR(s.st_mode) or s.st_uid != 0 or s.st_mode & 0o022:
+        if not stat.S_ISDIR(s.st_mode) or s.st_uid != 0 or s.st_gid != 0 or s.st_mode & 0o022:
             raise ValueError("unprotected storage profile parent")
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as f:
         before = os.fstat(f.fileno())
-        if not stat.S_ISREG(before.st_mode) or before.st_uid != 0 or before.st_mode & 0o022:
+        if not stat.S_ISREG(before.st_mode) or before.st_uid != 0 or before.st_gid != 0 or before.st_nlink != 1 or before.st_mode & 0o022:
             raise ValueError("unprotected storage profile")
         raw = f.read(4097)
         after = os.fstat(f.fileno())
@@ -50,7 +53,7 @@ def profile_bytes(path=CONFIG):
     return raw
 
 
-def decode_profile(raw):
+def decode_profile(raw, *, legacy=False):
     def unique(pairs):
         result = {}
         for k, v in pairs:
@@ -59,8 +62,9 @@ def decode_profile(raw):
             result[k] = v
         return result
     p = json.loads(raw, object_pairs_hook=unique)
-    expected = dict(schema=1, mount=str(MOUNT), filesystem="ext4", sdk=str(SDK),
-                    rustup=str(RUSTUP), uid=1000, gid=1000, mode=0o775,
+    expected = dict(schema=1, mount="/" if legacy else str(MOUNT),
+                    filesystem="ext4", sdk=str(LEGACY_SDK if legacy else SDK),
+                    rustup=str(LEGACY_RUSTUP if legacy else RUSTUP), uid=1000, gid=1000, mode=0o775,
                     toolchain=TOOLCHAIN, ndk=NDK)
     if type(p) is not dict or set(p) != set(expected) | {"uuid"} or any(
             type(p[k]) is not type(v) or p[k] != v for k, v in expected.items()
@@ -115,9 +119,69 @@ def mount_view(rows, device, *, unit=False):
             if "rw" not in r["options"] or "ro" in r["options"]:
                 raise ValueError("read-only unit write root")
             selected[r["path"]] = r["id"]
-    if ("rw" not in root["options"] or "ro" in root["options"]) and set(selected) != relevant:
-        raise ValueError("unit data mount lacks exact writable roots")
+    if unit and any(r["device"] == device and "rw" in r["options"]
+                    and r["path"] not in relevant for r in rows):
+        raise ValueError("unexpected writable data device alias")
+    if unit and ("ro" not in root["options"] or "rw" in root["options"]
+                 or set(selected) != relevant):
+        raise ValueError("unit data mount must be read-only with exact writable roots")
     return {"mount_id": root["id"], "write_mounts": selected}
+
+
+def legacy_mount_view(rows, device, paths, *, unit=False, host_data_devices=()):
+    """The legacy profile uses the approved root filesystem, not arbitrary aliases."""
+    root = [r for r in rows if r["path"] == "/"]
+    if len(root) != 1:
+        raise ValueError("missing/ambiguous system mount")
+    root = root[0]
+    def match(row, relative):
+        if (row["device"], row["fstype"], row["root"]) != (device, "ext4", relative):
+            raise ValueError("legacy device/type/root mismatch")
+        if "rw" not in row["super"] or "ro" in row["super"]:
+            raise ValueError("read-only legacy filesystem")
+    match(root, "/")
+    expected = {str(Path(v)) for v in paths.values()}
+    selected = {}
+    for r in rows:
+        path = Path(r["path"])
+        if path == Path("/"):
+            continue
+        if any(path.is_relative_to(Path(p)) or Path(p).is_relative_to(path) for p in expected):
+            if not unit or r["path"] not in expected or r["path"] in selected:
+                raise ValueError("unexpected legacy nested mount")
+            match(r, r["path"])
+            if "rw" not in r["options"] or "ro" in r["options"]:
+                raise ValueError("read-only legacy write root")
+            selected[r["path"]] = r["id"]
+    if unit:
+        # Legacy does not authorize writes to /data, including a writable alias
+        # of its mounted filesystem elsewhere in this namespace.
+        data_devices = set(host_data_devices) | {r["device"] for r in rows if r["path"] == str(MOUNT)}
+        if any("rw" in r["options"] and
+               (data_path(r["path"]) or r["device"] in data_devices)
+               for r in rows):
+            raise ValueError("legacy unit exposes writable data mount")
+        if any(r["device"] == device and "rw" in r["options"] and r["path"] not in expected for r in rows):
+            raise ValueError("unexpected writable legacy device alias")
+        if "ro" not in root["options"] or "rw" in root["options"] or set(selected) != expected:
+            raise ValueError("legacy unit lacks exact writable roots")
+    elif "rw" not in root["options"] or "ro" in root["options"]:
+        raise ValueError("read-only host system mount")
+    return {"mount_id": root["id"], "write_mounts": selected}
+
+
+def storage_kind(binding):
+    if binding is None:
+        return None
+    if type(binding) is not dict or binding.get("kind") not in {"legacy", "data-v1"}:
+        raise ValueError("unknown storage profile kind")
+    return binding["kind"]
+
+
+def require_bound(binding):
+    if storage_kind(binding) is None:
+        raise ValueError("Historical handoff cannot authorize a new unit")
+    return binding
 
 
 def root_identity(path, device, uid, gid, mode):
@@ -141,45 +205,74 @@ def root_identity(path, device, uid, gid, mode):
     return s.st_ino
 
 
-def observe(paths):
-    if paths.get("sdk") != str(SDK) or paths.get("rustup") != str(RUSTUP):
+def legacy_device_check(paths, device):
+    if Path("/").stat().st_dev != device:
+        raise ValueError("legacy UUID is not the system device")
+    if any(Path(value).stat().st_dev != device for value in paths.values()):
+        raise ValueError("legacy write root on foreign device")
+
+
+def observe(paths, *, legacy=False, unit=False):
+    sdk, rustup = (LEGACY_SDK, LEGACY_RUSTUP) if legacy else (SDK, RUSTUP)
+    if paths.get("sdk") != str(sdk) or paths.get("rustup") != str(rustup):
         raise ValueError("mixed or unapproved SDK/Rustup roots")
     if any(data_path(v) for k, v in paths.items() if k not in {"sdk", "rustup"}):
         raise ValueError("other data write roots need separate approval")
-    raw = profile_bytes()
-    p = decode_profile(raw)
+    if legacy and any(data_path(v) for v in paths.values()):
+        raise ValueError("legacy profile cannot use data paths")
+    raw = profile_bytes(LEGACY_CONFIG if legacy else CONFIG)
+    p = decode_profile(raw, legacy=legacy)
     dev = (Path("/dev/disk/by-uuid") / p["uuid"]).resolve(strict=True).stat()
     if not stat.S_ISBLK(dev.st_mode):
         raise ValueError("UUID does not name a block device")
     device = dev.st_rdev
     number = f"{os.major(device)}:{os.minor(device)}"
-    for key, value in paths.items():
-        if key not in {"sdk", "rustup"} and Path(value).stat().st_dev == device:
-            raise ValueError("unapproved data device write root")
+    if legacy:
+        legacy_device_check(paths, device)
+    else:
+        for key, value in paths.items():
+            if key not in {"sdk", "rustup"} and Path(value).stat().st_dev == device:
+                raise ValueError("unapproved data device write root")
     # Independent host view is required even in the sandbox. Access denial is
     # a hard refusal, not permission to assume a cached host observation.
-    host = mount_view(mount_rows(Path("/proc/1/mountinfo").read_text()), number)
-    local = mount_view(mount_rows(Path("/proc/self/mountinfo").read_text()), number, unit=True)
-    inodes = {"data": root_identity(MOUNT, device, 0, 0, 0o755),
-              "development": root_identity(MOUNT / "development", device, 0, 0, 0o755),
-              "sdk": root_identity(SDK, device, p["uid"], p["gid"], p["mode"]),
-              "rustup": root_identity(RUSTUP, device, p["uid"], p["gid"], p["mode"])}
-    for directory in (SDK, RUSTUP):
+    host_rows = mount_rows(Path("/proc/1/mountinfo").read_text())
+    local_rows = mount_rows(Path("/proc/self/mountinfo").read_text())
+    if legacy:
+        host = legacy_mount_view(host_rows, number, paths)
+        local = legacy_mount_view(local_rows, number, paths, unit=unit,
+                                  host_data_devices={r["device"] for r in host_rows
+                                                     if r["path"] == str(MOUNT)})
+        inodes = {"root": root_identity(Path("/"), device, 0, 0, 0o755)}
+        # Bind every legacy write root's actual identity. The approved legacy
+        # toolchain roots have an additional exact owner/mode check below.
+        for key, value in paths.items():
+            path = Path(value)
+            st = path.lstat()
+            inodes["write:" + key] = root_identity(
+                path, device, st.st_uid, st.st_gid, stat.S_IMODE(st.st_mode))
+    else:
+        host = mount_view(host_rows, number)
+        local = mount_view(local_rows, number, unit=unit)
+        inodes = {"data": root_identity(MOUNT, device, 0, 0, 0o755),
+                  "development": root_identity(MOUNT / "development", device, 0, 0, 0o755)}
+    inodes.update(sdk=root_identity(sdk, device, p["uid"], p["gid"], p["mode"]),
+                  rustup=root_identity(rustup, device, p["uid"], p["gid"], p["mode"]))
+    for directory in (Path(v) for v in paths.values()):
         if os.statvfs(directory).f_flag & os.ST_RDONLY:
             raise ValueError("storage write root is read-only")
     # Verify pinned tool paths are present, internal and on the approved device.
     for base, relative in (
-        (SDK, "ndk/" + NDK + "/build/cmake/android.toolchain.cmake"),
-        (SDK, "platforms/android-37.0/android.jar"),
-        (SDK, "build-tools/36.0.0/apksigner"),
-        (RUSTUP, "toolchains/" + TOOLCHAIN + "/bin/rustc"),
-        (RUSTUP, "toolchains/" + TOOLCHAIN + "/bin/cargo"),
+        (sdk, "ndk/" + NDK + "/build/cmake/android.toolchain.cmake"),
+        (sdk, "platforms/android-37.0/android.jar"),
+        (sdk, "build-tools/36.0.0/apksigner"),
+        (rustup, "toolchains/" + TOOLCHAIN + "/bin/rustc"),
+        (rustup, "toolchains/" + TOOLCHAIN + "/bin/cargo"),
     ):
         f = (base / relative).resolve(strict=True)
         if (not f.is_relative_to(base) or not f.is_file() or f.stat().st_dev != device
                 or (f.name in {"rustc", "cargo", "apksigner"} and not os.access(f, os.X_OK))):
             raise ValueError("missing or foreign pinned tool")
-    lib = RUSTUP / "toolchains" / TOOLCHAIN / "lib/rustlib/aarch64-linux-android/lib"
+    lib = rustup / "toolchains" / TOOLCHAIN / "lib/rustlib/aarch64-linux-android/lib"
     if (not lib.is_dir() or lib.resolve(strict=True) != lib or lib.stat().st_dev != device
             or not any(f.is_file() and f.resolve(strict=True).is_relative_to(lib)
                        and f.stat().st_dev == device for f in lib.glob("libstd-*.rlib"))):
@@ -189,7 +282,7 @@ def observe(paths):
         ("platforms/android-37.0", {"Pkg.Revision": "2", "AndroidVersion.ApiLevel": "37.0"}),
         ("build-tools/36.0.0", {"Pkg.Revision": "36.0.0"}),
     ):
-        f = SDK / relative / "source.properties"
+        f = sdk / relative / "source.properties"
         if f.resolve(strict=True) != f or not f.is_file() or f.stat().st_dev != device or f.stat().st_size > 65536:
             raise ValueError("invalid pinned SDK metadata")
         props = {}
@@ -201,25 +294,25 @@ def observe(paths):
                 props[key.strip()] = value.strip()
         if props != expected:
             raise ValueError("SDK pin mismatch")
-    binding = dict(schema=1, profile_sha256=sha256(raw).hexdigest(),
+    binding = dict(schema=1, kind="legacy" if legacy else "data-v1", profile_sha256=sha256(raw).hexdigest(),
                    boot_id=Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
                    uuid=p["uuid"], device=number, host=host, inodes=inodes)
     return binding, dict(view=local, namespace=os.readlink("/proc/self/ns/mnt"))
 
 
-def capture(paths):
-    binding, local = observe(paths)
+def capture(paths, *, legacy=False):
+    binding, local = observe(paths, legacy=legacy)
     if local["view"] != binding["host"]:
         raise ValueError("profile must be captured in host mount view")
     return binding
 
 
-def verify(paths, binding, *, host=False):
+def verify(paths, binding, *, host=True):
     if binding is None:
         if any(data_path(v) for v in paths.values()):
             raise ValueError("explicit approved storage profile required")
         return None
-    current, local = observe(paths)
+    current, local = observe(paths, legacy=storage_kind(binding) == "legacy", unit=not host)
     if json.dumps(binding, sort_keys=True, allow_nan=False) != json.dumps(current, sort_keys=True, allow_nan=False):
         raise ValueError("storage profile or host mount identity changed")
     if host and local["view"] != current["host"]:
@@ -227,11 +320,24 @@ def verify(paths, binding, *, host=False):
     return local
 
 
+def root_capacity():
+    fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        s, v = os.fstat(fd), os.fstatvfs(fd)
+        current = os.stat("/")
+        if (s.st_dev, s.st_ino) != (current.st_dev, current.st_ino):
+            raise ValueError("system filesystem changed during observation")
+        if v.f_frsize <= 0 or min(v.f_bavail, v.f_favail) < 0:
+            raise ValueError("invalid system filesystem capacity")
+        return (s.st_dev, v.f_bavail * v.f_frsize, v.f_favail)
+    finally:
+        os.close(fd)
+
+
 def capacity_failures(filesystems, *, root=None, emergency=False):
-    """Extra data-profile floors; independent root observation even if no writes."""
+    """Independent root floor for every build profile, even without root writes."""
     if root is None:
-        s, v = os.stat("/"), os.statvfs("/")
-        root = (s.st_dev, v.f_bavail * v.f_frsize, v.f_favail)
+        root = root_capacity()
     device, available, inodes = root
     if any(type(n) is not int or n < 0 for n in root):
         return ("storage_snapshot_invalid",)

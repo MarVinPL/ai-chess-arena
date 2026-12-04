@@ -28,15 +28,21 @@ def trusted_entry():
         if (not stat.S_ISDIR(st.st_mode) or st.st_uid != 0
                 or st.st_gid != 0 or st.st_mode & 0o022):
             raise ValueError("Unprotected controller directory")
+    verify_controller_sources(entry.parent)
+    return entry
+
+
+def verify_controller_sources(directory):
+    """Include every project-local import in the existing protected inventory."""
     for name in ("build_unit_entry.py","build_launcher.py","build_admission.py",
-                 "build_handoff.py","build_preflight.py","build_systemd.py"):
-        st = (entry.parent/name).lstat()
+                 "build_handoff.py","build_preflight.py","build_systemd.py","build_storage.py",
+                 "android-build-guard.py"):
+        st = (directory/name).lstat()
         if (not stat.S_ISREG(st.st_mode) or st.st_uid != 0
                 or st.st_gid != 0 or st.st_mode & 0o022 or st.st_nlink != 1):
             raise ValueError("Unprotected controller source")
-    if os.path.lexists(entry.parent/"__pycache__"):
+    if os.path.lexists(directory/"__pycache__"):
         raise ValueError("Controller bytecode cache requires review")
-    return entry
 
 
 def verify_limits(profile, directory):
@@ -67,7 +73,7 @@ def run_system_command(argv, timeout):
                           stdin=subprocess.DEVNULL)
 
 
-def verify_storage_policy(raw, paths):
+def verify_storage_policy(raw, paths, *, data=True):
     """Effective systemd properties must match the exact bound storage roots."""
     policy = {}
     for line in raw.splitlines():
@@ -76,7 +82,7 @@ def verify_storage_policy(raw, paths):
             raise ValueError("ambiguous storage unit policy")
         policy[key] = value
     if (set(policy) != {"RequiresMountsFor", "ProtectSystem", "ReadWritePaths"}
-            or "/data" not in policy["RequiresMountsFor"].split()
+            or (data and "/data" not in policy["RequiresMountsFor"].split())
             or policy["ProtectSystem"] != "strict"
             or set(policy["ReadWritePaths"].split()) != set(paths.values())):
         raise ValueError("effective storage unit policy mismatch")
@@ -178,6 +184,7 @@ class Backend:
         data = credential.read_bytes()
         digest = sha256(data).hexdigest()
         handoff = Handoff.decode(data, attempt, self.sha, digest)
+        handoff.require_bound_storage()
         handoff.check_storage(host=True)
         if spec != unit_spec(self.profile, attempt, self.worktree, self.sha,
                              handoff=handoff, credential=credential):
@@ -208,7 +215,7 @@ class Backend:
         if handoff.storage is not None:
             raw = self.call(["/usr/bin/systemctl", "show", "--no-pager",
                              "--property=RequiresMountsFor,ProtectSystem,ReadWritePaths", spec.name])
-            verify_storage_policy(raw, handoff.paths)
+            verify_storage_policy(raw, handoff.paths, data=handoff.storage["kind"] == "data-v1")
         observed = self.show(spec.name)
         if observed is None or observed["Description"] != "Arena Android build " + digest:
             raise ValueError("unconfirmed launch binding")
