@@ -618,3 +618,114 @@ Full logical-size/metadata manifests, exact approved subset ownership
 and actual enforceable pilot limits remain operational preconditions,
 not defects waived by inventory completion. Source review and CI of
 #596 remain separate; no close of #582/#586 or admission #506.
+
+## Stage 2L — release-layout coverage and handoff review (2026-12-04)
+
+This supplements #582's original release-layout scope, using existing 2K
+inventory and targeted read-only metadata, not another recursive scan.
+The current production checkout, service configuration and open SQLite
+file were identified in the private operator receipt. The active checkout
+is pinned at 755cfbdf7cfa562b6eee42a8b3bfaadb417910c4; the recovered
+af23d648fbe10ed40815e95c76ae6361235796a9 is protected historical code,
+not an accepted rollback pair. The 2b9e38a12fbba1ab641c3a6027a9eb53822750ec
+checkout hosts common Git administration for the linked trees, not a
+disposable release. Preserve all three and the inactive phone-test
+checkout/selector. Do not equate any current directory name or Git HEAD
+with an immutable release manifest, deployed runtime fingerprint or
+verified database compatibility. No database contents were accessed.
+The proposed release root, selectors and private backup root below
+were absent at observation; no resources were created.
+
+### Proposed whole-project layout (not a deployment)
+
+| Role | Contract | Owner |
+| --- | --- | --- |
+| Immutable release | /opt/ai-chess-arena/releases/<full commit SHA>; protected runtime-readable code, pinned dependency/runtime fingerprint | #583/#584 |
+| Active/rollback selectors | /opt/ai-chess-arena/current and previous; only exact qualified in-root releases, atomic validated changes, no implicit fallback | #584 |
+| Configuration/secrets | /etc/ai-chess-arena; protected root-owned configuration and secret references, modular units, preserve existing effective policy | #584 |
+| Durable data | /var/lib/ai-chess-arena; existing active SQLite name and physical path unchanged, runtime-specific write rights | #585 |
+| Backup | /var/backups/ai-chess-arena; proposed private root, separate from code and active DB, optional separately approved storage placement | #585 |
+| Logs/evidence | journald by default, bounded protected evidence/archives; separate retention, 90-day minimum for applicable test receipts and active holds | #585/#507 |
+| Development/test | selected /data/development, /data/ci and protected evidence paths from 2K; nonselected resources remain at existing locations | #586 |
+
+These are target contracts, not actual configured paths except where already
+established. Do not migrate production, database, secret storage, models,
+Visual Preview, Agent Browser or runner policy under a light task approval.
+Runtime write access must not extend to release code or selectors. A release
+manifest must bind full source SHA, source/tree and materialized-file
+inventory with hashes/types/ownership/modes/links, pinned runtime and
+dependency identity, configuration schema/fingerprint (never secret values),
+compatible database schema/backup receipt, and origin verification.
+Publication requires verified manifest, exact path containment and
+independent qualification of active consumers. Use protected staging,
+same-filesystem atomic publication and validated selector transition; a
+cross-filesystem move is not atomic. No change of live selectors in 2L.
+Unknown materialized trees are protected/held, not guessed to be free slots.
+
+#583 retains default three and hard maximum five materialized releases,
+including staging and pinned releases. Reserve before materialization,
+serialize slot decisions, preserve current/previous/rollback, live writers
+and unknown data, account for bytes/inodes and independent 11 GiB root
+reserve, default to dry-run and fail closed. No cleanup or slot admission
+implementation in this ADR, no dependency on the withdrawn Admin Tools
+broker, no authorization for heavy local workloads.
+
+For a future production change, #585 requires SQLite online backup into
+a private non-code directory, unique name
+`arena-issue-<number>-<full source release SHA>-<YYYYMMDDTHHMMSSZ>.sqlite3`,
+SHA-256, integrity_check and isolated restore test. Manifest binds issue,
+source and destination full SHA, UTC, backup identity, checksum,
+integrity/restore outcome and compatible code/DB pair. The active DB keeps
+its name arena.sqlite3 and existing path; do not overwrite or migrate
+it in development work. No validated rollback pair for recovered
+af23d64 is established by these receipts; do not promote it to previous
+or start it against the current DB. Historical backups do not establish
+a current compatible pair. A second disk on the same host is not
+independent offsite protection. #584/#585 own implementation and receipt;
+production rollback requires separate owner approval.
+
+### Review disposition and transfer boundary
+
+- 2K's 111/112 allocated-size observations (one recorded symlink) and
+  42/44 readable Git candidates are adequate for a selective planning
+  map with explicit exclusions, not an exhaustive filesystem manifest.
+  Seven dirty/untracked candidates and two unqualified root-owned Git
+  candidates stay HOLD. All ignored/local-only data and shared consumers
+  require subset-specific qualification before relocation. No assumption
+  that root-owned historical directories may be moved or removed. The
+  protected production, historical and common-repository roles above
+  supersede any informal "old rollback checkout" wording in 2K.
+- Budget arithmetic: 5+11+8+4+3+19 = 50 GiB nominal disk allocation;
+  development proposal 9.45 GiB plus 1.55 GiB planning headroom, CI
+  proposal 5 GiB plus 3 GiB headroom. Actual ext4 usable space is smaller
+  than nominal, current other occupants are charged independently, no
+  guaranteed reclaim or quota. Keep the 11 GiB independent root and
+  all stricter applicable consumer reserves; no allocation if capacity,
+  inode, planned-growth or log/scratch budget is unknown.
+- Existing host cgroup availability and the 2D pilot only support a
+  conservative initial light-policy proposal. The existing Visual
+  Preview audit policy uses the same RAM/CPU/task maxima, but its
+  separate identity, workload and proof are not transferable. It has
+  its own stricter inode reserve; never replace it with a light-task
+  minimum. The 2J/2K 256 MiB/25% CPU/32 tasks, 300 s total (270+30),
+  64 MiB/4096-inode tmpfs and 4 MiB/16-file evidence bounds remain
+  proposed. Require measured per-command peaks, effective controls,
+  finite output/log and I/O budget, reviewed health/PSI thresholds,
+  protected no-sudo identity, mount/namespace proof and verified stop
+  before live acceptance. No proof of a 5 s actual observation cadence
+  or 30 s guaranteed stop; unknown or failed stop means HOLD, not release.
+  No light task may run a heavy command or inherit global authority.
+- #586 may prepare its own reviewed source-only light-task contract and
+  exact migration subset receipts after explicit approval, independent
+  of dormant heavy #506. First qualify a bounded read-only SDK/Rustup
+  pilot using existing copies; no recopy. Subsequent dependency/cache,
+  Git/test, evidence and runner operations require their own owner GO
+  and current consumer/integrity/capacity checks. #583–#585 remain
+  responsible for release lifecycle, deployment and data safeguards.
+  No implementation, activation, merge, deletion, or heavy build
+  follows merely from this documentation review.
+- #582 remains open until exact-HEAD documentation CI and separate
+  authorized merge/review disposition. A planning handoff is not
+  closure, CI PASS, full inventory of all filesystem contents or
+  operational acceptance of #586. #510 remains dormant and will need
+  synchronization/review if ever resumed.
