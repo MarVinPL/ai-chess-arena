@@ -170,3 +170,12 @@ workstation is syntax evidence only, not host compatibility or sandbox proof.
 No service unit, drop-in, account, group, directory, socket, permission,
 capability, systemd manager state, or production setting is installed or
 changed by this design-only artifact.
+
+## Current effective-configuration audit (#584)
+
+The historical template and installation notes above are not the
+current effective production configuration. See
+../../docs/deployment/systemd-effective-contract.md for the stage-1
+redacted audit, observed differences, incomplete private drop-in
+review, offline comparison and #583/#585/#586 integration gates.
+Do not install or activate units from this audit.
