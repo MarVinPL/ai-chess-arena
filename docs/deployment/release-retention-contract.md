@@ -320,10 +320,13 @@ physical state. Reject overflow or unrecognized state.
   with neither stage nor final present and no pending observations.
   Never cancel a recorded stage or release on timeout.
 - retire_prepare: explicit protected approval tied to event/token/head
-  and current retention candidate, only managed published phase,
-  exact inode/manifest, no pending observations. Records intent,
-  never authorizes or performs deletion. New reservation and other
-  retention candidates blocked while retirement is unresolved.
+  and exact independently approved plan_sha256 (four-field retirement
+  tuple), only a current candidate in managed published phase, exact
+  inode/manifest, no pending observations and no existing retiring slot.
+  Reject a second unresolved retirement in both transaction and ledger
+  decoder. Records intent, never authorizes or performs deletion.
+  New reservation and other retention candidates blocked while
+  retirement is unresolved.
 - retire_observed: separately approved absence observation for that
   exact prepared retirement. Until observation is durably recorded,
   the slot remains charged even when physical tree absent. A newly
@@ -355,10 +358,21 @@ accounting under the same lock. Preserve current/previous and all
 protected releases. No candidate during observed unresolved
 transition or retirement. Dry-run binds its exact ledger head,
 inventory, qualification, retention target, disposition and candidate
-sequence into plan_sha256. An optional expected_plan_sha256 causes
-exact recomputation and comparison under lock; changes in any bound
-fact refuse. The hash is not an authorization or executable permit,
-and cannot be used with a mutating event. Recheck capacity and
+sequence into plan_sha256. Normalize only Review.retirement to None
+for this plan commitment, avoiding a circular digest when an independent
+controller approves a prior dry-run. All other Review fields remain
+bound. The full event Review digest still includes the exact approval.
+The controller must retain the approved Review/plan, not synthesize
+an approval from the current plan in its callback. An optional
+expected_plan_sha256 causes exact recomputation and comparison under
+lock; changes in any bound fact refuse. This optional revalidation
+argument remains read-only. The distinct four-field retire_prepare
+approval commits to the prior plan, token and head and is checked
+against the fresh plan under lock. A legacy three-field prepare
+approval, changed retention policy, changed protected review/inventory,
+wrong token or replay after ledger advance is refused. The three-field
+retire_observed approval remains a separate absence observation.
+Neither approval nor a plan hash grants deletion or execution. Recheck capacity and
 qualification before returning. Results always deny materialization,
 deletion and execution; persisted means ledger event only. A returned
 plan becomes historical on lock release; future deletion must have
@@ -380,3 +394,25 @@ receipt retention, independent head provisioning/reconciliation,
 actual budget enforcement, manifest profile compatibility and
 required free hosted CI. Full operational admission/retirement
 remains NO-GO until these gates pass.
+
+
+## Stage 4A — focused F1/F2 correction and F3 boundary
+
+No new model or operational API. F1: a second retire_prepare is refused
+while a retirement is unresolved, including replay of an invalid
+historical sequence of two retirement intents. F2: the prepare approval
+must bind the exact prior plan as specified above. No automatic migration
+or adoption of historical invalid ledger sequences; no production v2
+ledger was provisioned by this work. Existing 204 test cases retained,
+with only the retirement approval fixture helper adapted to the tighter
+contract. Eleven additional cases (215 total) cover the two reproduced
+failures, changed policy/inventory/protection, legacy approval, token,
+replay and a cooperating writer's inability to take the shared lock
+during review. F3 remains an explicit integration boundary: callbacks
+must be read-only and all writers/consumers must actually participate
+in the protected lock/handoff protocol (#584). Rechecking a hash cannot
+provide exclusion against rogue writers. The final callback test does
+not prove actual process visibility, storage immutability or operational
+readiness. #585 must preserve authenticated approval/review and current
+ledger provenance. No changes to retention limits or capacity floors,
+no deletion, activation, merge, CI trigger or deployment.

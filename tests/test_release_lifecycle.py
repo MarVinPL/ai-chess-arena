@@ -384,8 +384,16 @@ def managed_candidate(f):
     assert f.act()["candidates"]==[f.q.sha,sha(1)]
 
 
-def retire_provider(f,event,head):
-    return lambda inv:replace(f.review(inv),retirement=(event,f.q.token,head))
+def retire_provider(f,event,head,*,retain=r.DEFAULT_RETAIN,plan=None,req=None):
+    # Capture an independent prior dry-run, not a plan recomputed by the
+    # callback during retirement. Observe remains separately approved.
+    req=f.q if req is None else req
+    approval=(event,req.token,head)
+    if event=="retire_prepare":
+        if plan is None:
+            plan=f.act(retain=retain)["plan_sha256"]
+        approval+=(plan,)
+    return lambda inv:replace(f.review(inv),retirement=approval)
 
 
 def test_retirement_requires_explicit_intent_then_observation(f):
@@ -522,3 +530,141 @@ def test_new_ledger_head_invalidates_old_plan_even_without_physical_change(f):
     assert result["plan_sha256"] is None
     with pytest.raises(s.Refused,match="plan changed"):
         f.act(expected_plan_sha256=plan["plan_sha256"])
+
+
+def test_f1_second_retirement_blocked_even_with_fresh_plan(f):
+    first=f.q
+    f.reserve()
+    stage=f.stage()
+    f.act("stage",first)
+    f.publish(stage)
+    f.act("publish",first)
+    second=replace(first,token="b"*32,sha=sha(102))
+    f.q=second
+    f.reserve()
+    stage=f.add(102,stage=True)
+    f.act("stage",second)
+    f.publish(stage)
+    f.act("publish",second)
+    for i in range(1,4):
+        f.add(i)
+    assert f.act()["candidates"]==[first.sha,second.sha]
+    f.act("retire_prepare",first,review_provider=retire_provider(f,"retire_prepare",f.head,req=first))
+    plan=f.act()
+    assert plan["state"]=="RECONCILE" and plan["candidates"]==[]
+    before=f.f.log.read_bytes()
+    with pytest.raises(s.Refused,match="not qualified"):
+        f.act("retire_prepare",second,review_provider=retire_provider(f,"retire_prepare",f.head,req=second))
+    assert f.f.log.read_bytes()==before
+    assert (f.f.releases/first.sha).is_dir() and (f.f.releases/second.sha).is_dir()
+
+
+def test_f1_decoder_rejects_second_retirement_even_if_chain_valid(f):
+    first=f.q
+    f.reserve()
+    stage=f.stage()
+    f.act("stage",first)
+    f.publish(stage)
+    f.act("publish",first)
+    second=replace(first,token="b"*32,sha=sha(102))
+    f.q=second
+    f.reserve()
+    stage=f.add(102,stage=True)
+    f.act("stage",second)
+    f.publish(stage)
+    f.act("publish",second)
+    for i in range(1,4):
+        f.add(i)
+    f.act("retire_prepare",first,review_provider=retire_provider(f,"retire_prepare",f.head,req=first))
+    raw=f.f.log.read_bytes()
+    slots,prior,_=l._decode(raw,f.p)
+    old=slots[second.token]
+    from dataclasses import asdict
+    row=s.canonical({"previous":prior,"event":"retire_prepare","request":asdict(second),
+                     "identity":old.stage_identity,"manifest":old.manifest_sha256,
+                     "inventory":"a"*64,"qualification":"b"*64})+b"\n"
+    with pytest.raises(s.Refused,match="invalid retirement intent"):
+        l._decode(raw+row,f.p)
+
+
+@pytest.mark.parametrize("old_retain,new_retain",[(5,3),(4,3),(3,4)])
+def test_f2_approval_cannot_change_retention_policy(f,old_retain,new_retain):
+    managed_candidate(f)
+    approved=retire_provider(f,"retire_prepare",f.head,retain=old_retain)
+    before=f.f.log.read_bytes()
+    with pytest.raises(s.Refused,match="not qualified"):
+        f.act("retire_prepare",f.q,retain=new_retain,review_provider=approved)
+    assert f.f.log.read_bytes()==before
+
+
+def test_f2_old_three_field_prepare_approval_refused(f):
+    managed_candidate(f)
+    before=f.f.log.read_bytes()
+    with pytest.raises(s.Refused,match="not qualified"):
+        f.act("retire_prepare",f.q,review_provider=lambda inv:replace(
+            f.review(inv),retirement=("retire_prepare",f.q.token,f.head)))
+    assert f.f.log.read_bytes()==before
+
+
+def test_f2_changed_review_even_if_candidate_remains_refused(f):
+    managed_candidate(f)
+    approved=retire_provider(f,"retire_prepare",f.head)
+    before=f.f.log.read_bytes()
+    # Protect a different, already retained tree: the candidate itself remains.
+    f.active=(sha(4),)
+    assert f.q.sha in f.act()["candidates"]
+    with pytest.raises(s.Refused,match="not qualified"):
+        f.act("retire_prepare",f.q,review_provider=approved)
+    assert f.f.log.read_bytes()==before
+
+
+def test_f2_changed_inventory_even_if_candidate_remains_refused(f):
+    managed_candidate(f)
+    approved=retire_provider(f,"retire_prepare",f.head)
+    before=f.f.log.read_bytes()
+    (f.f.base/"current").symlink_to("releases/"+sha(4))
+    assert f.q.sha in f.act()["candidates"]
+    with pytest.raises(s.Refused,match="not qualified"):
+        f.act("retire_prepare",f.q,review_provider=approved)
+    assert f.f.log.read_bytes()==before
+
+
+def test_f2_exact_plan_approval_non_circular_and_not_reusable(f):
+    managed_candidate(f)
+    plan=f.act()
+    approval=retire_provider(f,"retire_prepare",f.head,plan=plan["plan_sha256"])
+    assert f.act(review_provider=approval)["plan_sha256"]==plan["plan_sha256"]
+    out=f.act("retire_prepare",f.q,review_provider=approval)
+    assert out["persisted"] and out["plan_sha256"] is None
+    before=f.f.log.read_bytes()
+    with pytest.raises(s.Refused,match="not qualified"):
+        f.act("retire_prepare",f.q,review_provider=approval)
+    assert f.f.log.read_bytes()==before
+    # The prepare approval is not an approval to observe absence.
+    with pytest.raises(s.Refused,match="not approved"):
+        f.act("retire_observed",f.q,review_provider=approval)
+
+
+def test_f2_retire_approval_bound_to_exact_token(f):
+    managed_candidate(f)
+    plan=f.act()
+    approval=retire_provider(f,"retire_prepare",f.head,plan=plan["plan_sha256"],
+                             req=replace(f.q,token="e"*32))
+    with pytest.raises(s.Refused,match="not qualified"):
+        f.act("retire_prepare",f.q,review_provider=approval)
+
+
+def test_f3_controller_callback_runs_under_pinned_common_lock(f):
+    f.add(1)
+    calls=0
+    def qualified(inv):
+        nonlocal calls
+        calls+=1
+        # A cooperating writer cannot acquire this same lock even inside
+        # the last callback; this is not protection against rogue writers.
+        with pytest.raises(s.Refused,match="lock busy"):
+            with s._locked(f.p):
+                pytest.fail("common lock was not held")
+        return f.review(inv)
+    assert f.act(review_provider=qualified)["state"]=="STABLE"
+    assert calls>=3

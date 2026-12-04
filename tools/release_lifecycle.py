@@ -6,7 +6,7 @@ no implicit enrollment, deletion, publication or recovery write.
 """
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 import hashlib
 import json
 import os
@@ -50,7 +50,9 @@ class Review:
     # Explicit independently approved cancellation, bound to token and
     # the exact current ledger digest; no cancellation on timeout.
     cancellation: tuple[str, str] | None = None
-    retirement: tuple[str, str, str] | None = None  # event, token, exact head
+    # Prepare: event, token, exact head, independently approved dry-run hash.
+    # Observe: event, token, exact head; separate absence approval.
+    retirement: tuple[str, str, str, str] | tuple[str, str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -247,7 +249,8 @@ def _decode(raw,p):
                           and manifest==old.manifest_sha256,"invalid publication event")
                 new=Slot(q,"published",old.stage_identity,manifest)
             elif event=="retire_prepare":
-                s.require(old.phase=="published" and identity==list(old.stage_identity)
+                s.require(old.phase=="published" and not any(x.phase=="retiring" for x in slots.values())
+                          and identity==list(old.stage_identity)
                           and manifest==old.manifest_sha256,"invalid retirement intent")
                 new=Slot(q,"retiring",old.stage_identity,manifest)
             elif event=="retire_observed":
@@ -385,8 +388,11 @@ def transact(p,expected_digest,review_provider,*,event=None,request=None,retain=
                     "candidates":[] if transitions or retiring else candidates,"ledger_sha256":expected_digest,
                     "persisted":False,"materialization_authorized":False,
                     "deletion_authorized":False,"execution_authorized":False}
+            # Exclude only the retirement approval itself from the plan
+            # commitment, so approval can bind a prior dry-run without a
+            # circular hash. Full event review digest still includes approval.
             plan_sha256=s.digest(s.canonical({"ledger":expected_digest,"inventory":inv.digest,
-                "qualification":s.digest(s.canonical(asdict(review))),"retain":retain,
+                "qualification":s.digest(s.canonical(asdict(replace(review,retirement=None)))),"retain":retain,
                 "state":result["state"],"candidates":result["candidates"]}))
             result["plan_sha256"]=plan_sha256
             s.require(expected_plan_sha256 is None or expected_plan_sha256==plan_sha256,
@@ -406,9 +412,10 @@ def transact(p,expected_digest,review_provider,*,event=None,request=None,retain=
                               and all(x.name not in (_stage(request),request.sha) for x in inv.entries),
                               "cancellation not qualified")
                 elif event=="retire_prepare":
-                    s.require(review.retirement==(event,request.token,expected_digest)
-                              and not transitions and old is not None and old.request==request
-                              and old.phase=="published" and request.sha in candidates,
+                    s.require(review.retirement==(event,request.token,expected_digest,plan_sha256)
+                              and not retiring and not transitions
+                              and old is not None and old.request==request
+                              and old.phase=="published" and request.sha in result["candidates"],
                               "retirement preparation not qualified")
                     ident,h=old.stage_identity,old.manifest_sha256
                 else:
