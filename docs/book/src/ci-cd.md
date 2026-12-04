@@ -127,3 +127,5 @@ synthetic cross-purpose, reboot, recovery and transmission regressions.
 No historical download, real lease or service activation in CI.
 
 #583 etap 1: tools/release_retention.py i tests/test_release_retention.py — odczyt ograniczonych metadanych i dry-run retencji wydań 3–5, bez rezerwacji i usuwania. Kontrakt docs/deployment/release-retention-contract.md; odbiór rzeczywistych slotów i CI w kolejnych etapach.
+
+#583 etap 2: tools/release_slots.py i tests/test_release_slots.py — chroniona blokada flock, trwały append/fsync/readback rezerwacji i preflight mountu/przestrzeni/inode; testy współbieżności oraz przerwania procesu wyłącznie w fixture. 86 wcześniejszych testów zachowano. Brak materializacji, usuwania i operacyjnego odbioru.

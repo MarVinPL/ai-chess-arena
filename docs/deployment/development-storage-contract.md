@@ -740,3 +740,14 @@ manifest/consumer claims, reserve slots, authorize deletion or implement
 selector changes. Retention target 3, hard limit 5 including staging and
 pinned; unknown or incomplete inventory fails closed. #584/#585 retain
 their responsibilities. No operational change.
+
+## #583 stage 2 — protected reservation
+
+See tools/release_slots.py and docs/deployment/release-retention-contract.md.
+Preprovisioned pinned lock and append-only bounded ledger, shared
+flock, exact mount/boot/device/UUID checks and descriptor-based actual
+capacity preflight. Count staged and outstanding slots without double
+counting; preserve independent 11 GiB root reserve and inode floors.
+Durable append/fsync/readback tested on isolated fixtures; no
+materialization or cleanup authority, no provisioning, no deployment.
+Trusted qualification, real recovery and writer enforcement remain gates.

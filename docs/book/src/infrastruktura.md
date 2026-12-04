@@ -72,3 +72,5 @@ acceptance remains a distinct gate for serving. No new daemon, account,
 mount, configuration or time-state change in this source stage.
 
 #583 etap 1: planowana struktura /opt/ai-chess-arena/releases, chronione current/previous, staging liczone osobno; nieznane wpisy i brak pełnej kwalifikacji blokują kandydatów retencji. Ograniczony skaner tylko do odczytu, bez tworzenia katalogów wydań i zmian produkcji. #584/#585 zachowują granice odpowiedzialności.
+
+#583 etap 2: proponowany chroniony /opt/ai-chess-arena/slot-state (0700), istniejące lock i reservations.jsonl (0600), bez automatycznego tworzenia ani zerowania. Rezerwacje i staging liczone łącznie do 5, zapas 11 GiB na / i rzeczywiste inode/mount; pełna weryfikacja konsumentów i rekoncyliacja pozostają bramkami. Nie utworzono tych zasobów produkcyjnych.
