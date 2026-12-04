@@ -368,3 +368,12 @@ the two variables be set under separate approval. The first actual capture
 is separate. Roll back by keeping activation off and fixing the successor
 through a PR, not re-enabling the old ID. The former workflow is not disabled
 by this PR. No new permissions, no remote deletion, no new historical copy.
+
+### Lokalny magazyn VPS (6P.1)
+
+Nowy kierunek #569: niezależny magazyn plikowy i galeria na VPS,
+bez uzależnienia retencji od globalnego inwentarza Actions. Zobacz
+[kontrakt lokalnego magazynu](visual-preview-local-store.md).
+Na etapie źródłowym przyjmujemy tylko jawnie syntetyczne serie schema 2;
+v1 i historyczne receipt GitHub bez zmian. Nie instalujemy usług ani
+przeglądarki, nie aktywujemy publishera i nie usuwamy danych.
