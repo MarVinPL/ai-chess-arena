@@ -1237,3 +1237,14 @@ semantics and Free budgets. A remote anchor cannot sign a measured
 VPS monotonic observation by itself: fresh-witness/clock compatibility
 and pending receipt ordering must be resolved and tested offline
 before claiming parity. No resource or implementation approved.
+
+## Stage 3H — dual-clock and pending-CAS evidence (source only)
+
+The additive tools/light_development_clock_bridge.py separates remote
+signed head/clock evidence from storage-signed VPS readback and adds
+pre-staging pending review, consumed acceptance binding, strict
+archive-start-after-pending chronology and independent remote CAS
+clock/head gate. See the 3H extension in
+docs/deployment/light-anchor-wire-contract.md. Existing 3A–3D
+domains and tests remain unchanged. No live authority, clock, ledger,
+storage, backend, final-readback/recovery bridge or actual CAS.

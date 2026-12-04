@@ -135,3 +135,5 @@ No historical download, real lease or service activation in CI.
 3D (#586): tests/test_light_development_persistence.py wykonuje wyłącznie fault injection w pamięci, z fabrykowanymi podpisami i danymi. Rozlicza awarie przed/po zapisie archiwum, rejestru, CAS i potwierdzeniu, podmianę anchoru, brak pełnego readbacku, replay i trwały HOLD w modelu. Testy używają lokalnego izolowanego Python z cryptography 50.0.0 na /data; nie uruchamiają wykonawcy ani prawdziwego magazynu.
 
 3G (#586): spec transportu Cloudflare/Python 3D w docs/deployment/light-anchor-wire-contract.md. Wyłącznie projekt, bez backendu; zachowane testy 3A–3D i zmiany Visual Preview. Następna bramka to offline parity dokładnych bajtów, podpisów, CAS, czasu i syntetycznych awarii, bez realnych danych.
+
+3H (#586): tests/test_light_development_clock_bridge.py — syntetyczne podpisy v2, oddzielne zegary, jednorazowa akceptacja pending, odrzucenie zapisu przed odczytem CAS i zmiany aktualnego headu. Zachowano domeny i 585 wcześniejszych testów. Wyniki nie potwierdzają rzeczywistej trwałości, czasu ani parytetu backendu.

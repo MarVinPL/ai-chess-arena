@@ -316,3 +316,146 @@ A separately approved synthetic free-only pilot follows offline
 qualification, not before. #583 and #506 remain independent. No
 operational authorization, CI dispatch, activation or merge to main
 in 3G.
+
+## 7. Stage 3H — dual-clock evidence and pending-CAS ordering (source contract)
+
+The additive tools/light_development_clock_bridge.py is the normative
+typed synthetic review for this extension. All four 3A–3D modules and
+585 tests remain byte-identical; their signature domains, canonical
+encoding, thresholds and legacy Witness shape are unchanged. Do not
+fabricate a v1 Witness to use a remote head. The four new v2 domains
+below version the earlier design-only pending/stage bodies; they do not
+accept or reinterpret a v1 signature. The full 3G HTTP request/response
+envelope and final receipt are still design only. Request is the typed
+binding of an independently authenticated request, not the complete
+HTTP body or an authentication implementation.
+
+### Exact evidence objects and signatures
+
+All new objects use the existing Python dataclass canonical bytes.
+Field names and types are defined by the module. New integer fields
+are nonnegative exact uint64, no boolean substitution. Hashes and UUIDs
+use existing validation. Distinct signed bodies:
+
+| Object | Signer | Domain prefix (ASCII plus NUL) |
+| --- | --- | --- |
+| RemoteHead | anchor | arena-light-wire-remote-head-v2 |
+| LocalReadback | storage (protected reader) | arena-light-wire-local-readback-v2 |
+| PendingReceipt | anchor | arena-light-wire-pending-v2 |
+| StageReceipt | storage | arena-light-wire-stage-v2 |
+
+Request binds store_id, request_id, request_sha256 (exact authenticated
+request-body digest), read_challenge, boot_id, writer_epoch, method,
+expected_serial and expected_head_sha256. Independently track both the
+original begin request and the fresh read request; different request IDs
+and challenges. Never trust a request binding merely because supplied
+by an untrusted caller. RemoteHead binds Request, exact Head,
+independent remote clock_epoch, observed_remote_ms, expires_remote_ms
+and pending_receipt_sha256 (zero only for stable state). LocalReadback
+binds RemoteHead digest and exact Request, local sent_ns, received_ns,
+verified_ns, TLS peer and protected reader claims. The anchor signs no
+assertion about when the VPS actually received or verified its reply.
+Verify both signatures; matching digests alone are insufficient.
+
+ReadContext provides independently qualified latest serial/digest,
+enrolled keys/store/protection, expected request and remote epoch/floor,
+current local time and protected challenge/acceptance ledger context.
+Neither Trust nor these fields may be populated by trusting the submitted
+response. Unused challenge and zero acceptance digests required for a
+first review. Local times must be positive, sent < received <= verified
+<= now, with elapsed from send bounded by 5s and by the signed remote
+validity *duration*. This duration cap is a conservative local budget,
+not a mapping between the two clock origins, proof of remote clock
+rate, or proof that the remote lease is still live. The actual remote
+CAS has a separate time gate. A read may report a later head, never an
+older head or different hash at the same expected serial. A bounded
+read is a snapshot, not authority to assume that head remains current.
+
+PendingReceipt binds original authenticated begin Request, previous
+stable head digest, exact pending head digest/serial, intent digest,
+remote epoch, committed_remote_ms, deadline_remote_ms and confirmed
+CAS/readback claim. It is issued only after durable pending CAS and
+readback by the future protected authority. The fresh pending read
+must explicitly expect the exact pending head and carry the digest of
+this receipt; its remote time is within the receipt lifetime, its
+expiry cannot outlive pending. The signed remote time of the read
+cannot precede the claimed pending commit. Local readback must be
+after the local intent issuance and within its unchanged 5s window.
+The legacy Intent local timestamps remain signed qualified local
+context, not independently measured by the anchor.
+
+### Two-stage acceptance, without a legacy Witness
+
+1. review_read validates a fresh response (generic snapshot only).
+   review_pending_read additionally authenticates the exact pending
+   receipt, independently tracked begin request, original signed
+   3D intent, old journal, proposal and raw new archive commitment,
+   including exact source structural checks. Only this second
+   review can be used as evidence for pre-staging acceptance.
+2. Before any local write, future protected storage must atomically
+   consume request/challenge and record both exact accepted
+   LocalReadback and PendingReceipt body digests after successful
+   pending review. The review functions do NOT persist or consume
+   anything. ReadContext for continuation requires consumed challenge
+   and both independently recorded matching acceptance digests, with
+   uninterrupted reader/writer ownership. A generic read or fabricated
+   acceptance flag cannot substitute for this protected ledger.
+3. StageReceipt binds store, boot, writer epoch, pending digest/serial,
+   intent digest, accepted local readback digest, exact archive/journal
+   hashes and sizes, and the five timestamps pending_readback_ns,
+   archive_started_ns, archive_durable_ns, journal_started_ns,
+   journal_durable_ns. Crucial new field archive_started_ns rules out
+   starting archive staging before pending acceptance, not merely
+   fsyncing it later. Require exact pending_readback_ns =
+   LocalReadback.verified_ns, then strict pending_readback_ns <
+   archive_started_ns <= archive_durable_ns < journal_started_ns <=
+   journal_durable_ns <= signed View.observed_ns <= local now <=
+   Intent.deadline_ns. Signed View still has all existing durable
+   regular-file, mount/ACL, complete visibility, budget, fsync and
+   readback gates. Times and exact bytes must agree with the stage
+   and original intent; hash-only evidence cannot replace archive
+   bytes. These signed claims do not measure actual fsync or disk IO.
+4. review_pending_commit revalidates the consumed acceptance, exact
+   signed pending/stage/view and 3D structural/current/staged checks,
+   original epoch and local deadline. Separate RemoteClock is an
+   independently supplied qualified interval at remote CAS with
+   epoch, lower/upper ms, monotonic floor and exact current head
+   serial/digest. Lower >= floor and signed remote read/commit times;
+   lower <= upper <= min(remote read expiry,pending deadline).
+   Require same epoch, current pending head and no clock uncertainty.
+   The future remote transaction must recheck head, intent and time
+   atomically; this source function does not implement CAS. Remote
+   timestamp differences are checked only in the remote domain;
+   local ns are checked only in the local domain.
+5. Existing final receipt/confirm_transition and actual independent
+   readback remain gates; the v2 final-readback/recovery adaptation,
+   complete 3C recomputation and wire decoder are NOT implemented in
+   this extension. Do not claim drop-in 3D protocol parity. The new
+   review result does not include a writable candidate head and
+   always has execution_authorized=False, release_authorized=False,
+   persisted=False. Invalid, stale or uncertain evidence returns
+   HOLD reason, not a persisted HOLD. No automatic retry or commit
+   after lost ACK, restart, clock epoch change or uncertain ownership.
+   Pending remains sticky. Actual recovery/mount rebind E5 must have
+   independent authorization, never reset genesis or erase tombstones.
+
+### Qualification boundary
+
+3H adds no remote clock, network client, server, SQL, durable ledger,
+signer, physical observer, timer or storage. The new clock epoch,
+qualification interval/floor, latest-head context, uninterrupted
+ownership and accepted-digest ledger are explicit external trust
+requirements, not authenticated measurements by this pure function.
+The same fabricated unused context can be reviewed repeatedly; replay
+prevention needs protected atomic consumption. An independently
+controlled anchor remains necessary against VPS rollback, with
+provider/admin correlated rollback still outside the guarantee.
+The combined source test invokes local and remote review contexts
+together using fabricated evidence; production must separately
+establish each context on its own side, not transmit a trusted local
+or remote clock object as authority. Future full verifier must
+independently recompute 3C, validate actual request bytes/signatures,
+and complete #584 isolated observer/stop and #585 durable writer,
+event manifest/retention, journal/acceptance/anchor recovery. No real
+data disclosure approved. Free limits and original 5s poll/intent and
+300/270/30s remain; no measured latency or CPU qualification.
