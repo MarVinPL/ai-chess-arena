@@ -148,3 +148,10 @@ wire codecs with deterministic reference-byte and Ed25519 parity.
 vectors, raw uint64/Unicode/boundary checks and 63 negative cases.
 No remote CI dispatch in this draft stage; full required CI remains
 the separately approved 3J gate. No production data or live keys.
+
+#586 / PR #600 VP1.1: versioned proof and authenticated HOLD
+transport, independent reference-review adapters and Python/JS
+signature/byte parity. 836 tests (807 preserved, 29 new), original
+509 golden vectors unchanged. The decoder does not grant execution
+or persist HOLD; protected writer/controller and independent CAS
+remain separate acceptance gates. Full required CI deferred to 3J.

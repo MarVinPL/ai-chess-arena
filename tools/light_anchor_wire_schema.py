@@ -185,8 +185,56 @@ def build():
                   for n, (_, domain, role) in SIGNED.items()}
     signatures.update(WireRequest={"domain": "arena-light-wire-request-v1", "role": "storage"},
                       WireResponse={"domain": "arena-light-wire-response-v1", "role": "anchor"})
+    # VP1.1: retain the exact v1 registry and its original domains. A
+    # separately selected v2 profile has a closed, versioned wire surface.
+    types["HoldEvidence"] = obj(
+        store_id="uuid", head_sha256="nonzero_hex64", serial="uint",
+        attempt_sha256="nonzero_hex64", policy_sha256="nonzero_hex64",
+        boot_id="uuid", writer_epoch="uuid", request_id="uuid",
+        read_challenge="nonzero_hex64", observed_ns="uint",
+        reason={"enum": ["deadline", "recovery"]})
+    types["AcceptanceEvidence"] = obj(
+        initial_sha256="nonzero_hex64", consumed_sha256="nonzero_hex64",
+        old_view_sha256="nonzero_hex64", remote_sha256="nonzero_hex64",
+        local_sha256="nonzero_hex64", pending_sha256="nonzero_hex64",
+        intent_sha256="nonzero_hex64", begin_sha256="nonzero_hex64",
+        accepted_at_ns="uint")
+    types["StageInputV2"] = obj(
+        remote=signed("RemoteHead"), local=signed("LocalReadback"),
+        pending=signed("PendingReceipt"), intent=signed("Intent"),
+        old_view=signed("View"), acceptance=signed("AcceptanceEvidence"),
+        stage=signed("StageReceipt"), view=signed("View"))
+    ordinary = {k: v for k, v in types["BeginPayload"]["fields"].items()
+                if k not in ("operation", "context_facts")}
+    types["BeginOrdinaryV2"] = obj(operation={"enum": ["reserve", "advance"]},
+                                  **ordinary)
+    types["BeginHoldV2"] = obj(
+        operation={"enum": ["hold"]}, failure=signed("HoldEvidence"),
+        **{k: ordinary[k] for k in ("old_journal", "base_archive_b64",
+                                    "archive_b64", "view", "proposed_next_sha256")})
+    types["BeginPayloadV2"] = {"tag": "operation",
+        "choices": {"reserve": ref("BeginOrdinaryV2"), "advance": ref("BeginOrdinaryV2"),
+                    "hold": ref("BeginHoldV2")}}
+    types["CommitPayloadV2"] = obj(proof=ref("StageInputV2"),
+        **{k: types["CommitPayload"]["fields"][k] for k in
+           ("old_journal", "base_archive_b64", "archive_b64", "candidate_journal")})
+    types["FinalBundleV2"] = obj(final=signed("FinalReceipt"),
+                                stage_proof={"proof": "StageProof"})
+    types["WireRequestV2"] = obj(**{
+        **types["WireRequest"]["fields"], "protocol": {"literal": 2},
+        "payload": {"request_payload": {"read": "ReadPayload", "begin": "BeginPayloadV2",
+                                        "commit": "CommitPayloadV2"}}})
+    types["WireResponseV2"] = obj(**{
+        **types["WireResponse"]["fields"], "protocol": {"literal": 2},
+        "receipt": {"response_receipt_v2": True}})
+    signatures_v2 = {
+        "WireRequestV2": {"domain": "arena-light-wire-request-v2", "role": "storage"},
+        "WireResponseV2": {"domain": "arena-light-wire-response-v2", "role": "anchor"},
+        "HoldEvidence": {"domain": "arena-light-wire-hold-evidence-v1", "role": "observer"},
+        "AcceptanceEvidence": {"domain": "arena-light-wire-acceptance-v1", "role": "storage"},
+    }
     return {"profile": "arena-light", "limits": LIMITS, "types": types,
-            "signatures": signatures}, classes
+            "signatures": signatures, "signatures_v2": signatures_v2}, classes
 
 
 SCHEMA, CLASSES = build()

@@ -168,6 +168,33 @@ export function archiveBytes(text){
         "noncanonical archive or archive bound");
     return raw;
 }
+function payloadSpec(s,parent){
+    const map=s.request_payload===true?{read:"ReadPayload",begin:"BeginPayload",commit:"CommitPayload"}:s.request_payload;
+    return ref(map[parent.method]);
+}
+function receiptSpec(parent,v2=false){
+    const {status,method,reason}=parent;
+    if(status==="refused"){
+        require(reason!==null,"invalid refusal");return {null:true};
+    }
+    require(reason===null && {read:"readback",begin:"pending",commit:"committed"}[method]===status,
+        "response status/method");
+    if(v2)return {
+        readback:obj({remote:signed("RemoteHead"),intent:nullable(signed("Intent")),
+            pending:nullable(signed("PendingReceipt")),history:nullable(ref("FinalBundleV2"))}),
+        pending:obj({intent:signed("Intent"),pending:signed("PendingReceipt")}),
+        committed:ref("FinalBundleV2")
+    }[status];
+    return {readback:obj({intent:nullable(signed("Intent")),pending:nullable(signed("PendingReceipt")),
+        final:nullable(signed("FinalReceipt"))}),
+        pending:obj({intent:signed("Intent"),pending:signed("PendingReceipt")}),
+        committed:obj({final:signed("FinalReceipt")})}[status];
+}
+function choice(x,s){
+    require(plain(x) && own(x,s.tag) && typeof x[s.tag]==="string" && own(s.choices,x[s.tag]),
+        "invalid discriminator");return s.choices[x[s.tag]];
+}
+const deferred=s=>["request_payload","response_receipt","response_receipt_v2"].some(k=>own(s,k));
 function typed(x,s,parent=null){
     if(typeof s==="string"){
         switch(s){
@@ -195,27 +222,19 @@ function typed(x,s,parent=null){
         require(Array.isArray(x) && x.length===s.tuple.length,"tuple shape");
         x.forEach((item,i)=>typed(item,s.tuple[i]));
     } else if(own(s,"signed"))typed(x,obj({body:ref(s.signed),signature_hex:"hex128"}));
-    else if(own(s,"request_payload"))
-        typed(x,ref({read:"ReadPayload",begin:"BeginPayload",commit:"CommitPayload"}[parent.method]));
-    else if(own(s,"response_receipt")){
-        const {status,method,reason}=parent;
-        if(status==="refused")require(x===null && reason!==null,"invalid refusal");
-        else {
-            require(reason===null && {read:"readback",begin:"pending",commit:"committed"}[method]===status,
-                "response status/method");
-            const types={readback:obj({intent:nullable(signed("Intent")),
-                pending:nullable(signed("PendingReceipt")),final:nullable(signed("FinalReceipt"))}),
-                pending:obj({intent:signed("Intent"),pending:signed("PendingReceipt")}),
-                committed:obj({final:signed("FinalReceipt")})};
-            typed(x,types[status]);
-        }
-    } else if(own(s,"fields")){
+    else if(own(s,"request_payload"))typed(x,payloadSpec(s,parent));
+    else if(own(s,"response_receipt") || own(s,"response_receipt_v2"))
+        typed(x,receiptSpec(parent,own(s,"response_receipt_v2")));
+    else if(own(s,"tag"))typed(x,choice(x,s));
+    else if(own(s,"proof"))typed(x,ref(s.proof));
+    else if(own(s,"null"))require(x===null,"invalid refusal");
+    else if(own(s,"fields")){
         require(plain(x) && Object.keys(x).length===Object.keys(s.fields).length &&
             Object.keys(s.fields).every(k=>own(x,k)),"exact fields required");
         for(const [k,v] of Object.entries(s.fields))
-            if(!own(v,"request_payload") && !own(v,"response_receipt"))typed(x[k],v,x);
+            if(!deferred(v))typed(x[k],v,x);
         for(const [k,v] of Object.entries(s.fields))
-            if(own(v,"request_payload") || own(v,"response_receipt"))typed(x[k],v,x);
+            if(deferred(v))typed(x[k],v,x);
         if(own(s,"max_bytes"))require(encode(x).length<=s.max_bytes,"typed byte bound");
     } else throw new WireError("unknown schema");
 }
@@ -239,9 +258,10 @@ function bodyBytes(raw,signature){
     return raw.subarray(prefix.length,raw.length-suffix.length);
 }
 function verifyObject(kind,envelope,keys,raw=null){
-    require(own(schema.signatures,kind),"unsupported signature domain");
+    const registry=own(schema.signatures,kind)?schema.signatures:schema.signatures_v2;
+    require(own(registry,kind),"unsupported signature domain");
     typed(envelope,signed(kind));
-    const {role,domain}=schema.signatures[kind];
+    const {role,domain}=registry[kind];
     const publicKey=createPublicKey({key:Buffer.concat([
         Buffer.from("302a300506032b6570032100","hex"),Buffer.from(keys[role],"hex")]),
         format:"der",type:"spki"});
@@ -258,12 +278,12 @@ function nested(x,s,keys,parent=null){
     else if(own(s,"nullable")){if(x!==null)nested(x,s.nullable,keys);}
     else if(own(s,"array"))x.forEach(v=>nested(v,s.array,keys));
     else if(own(s,"tuple"))x.forEach((v,i)=>nested(v,s.tuple[i],keys));
-    else if(own(s,"request_payload"))
-        nested(x,ref({read:"ReadPayload",begin:"BeginPayload",commit:"CommitPayload"}[parent.method]),keys);
-    else if(own(s,"response_receipt")){
-        if(x!==null)for(const [k,v] of Object.entries(x))
-            if(v!==null)verifyObject({intent:"Intent",pending:"PendingReceipt",final:"FinalReceipt"}[k],v,keys);
-    } else if(own(s,"fields")){
+    else if(own(s,"request_payload"))nested(x,payloadSpec(s,parent),keys);
+    else if(own(s,"response_receipt") || own(s,"response_receipt_v2"))
+        nested(x,receiptSpec(parent,own(s,"response_receipt_v2")),keys);
+    else if(own(s,"tag"))nested(x,choice(x,s),keys);
+    else if(own(s,"proof"))verifyProofValue(s.proof,x,keys);
+    else if(own(s,"fields")){
         for(const [k,v] of Object.entries(s.fields))nested(x[k],v,keys,x);
         if(s===schema.types.Event){
             require((x.seal===null)===(x.seal_signature_hex===null),"seal/signature mismatch");
@@ -273,7 +293,9 @@ function nested(x,s,keys,parent=null){
 }
 export function verifyProof(kind,raw,keys){
     require(kind==="PendingProof" || kind==="StageProof","unsupported proof");
-    keyset(keys);const value=decodeTyped(kind,raw);
+    keyset(keys);return verifyProofValue(kind,decodeTyped(kind,raw),keys);
+}
+function verifyProofValue(kind,value,keys){
     const p=kind==="PendingProof"?value:value.pending;
     for(const [field,sig,typ] of [["remote","remote_sig","RemoteHead"],
         ["local","local_sig","LocalReadback"],["pending","pending_sig","PendingReceipt"],
@@ -323,6 +345,140 @@ export function verifyResponse(raw,requestRaw,keys,expected){
             f.pending_head_sha256===request.expected_head_sha256 &&
             f.committed_head_sha256===digest(body.head) && f.committed_serial===body.head.serial &&
             body.head.pending_sha256==="0".repeat(64),"final response binding");
+    }
+    return body;
+}
+
+const digest=x=>sha256(encode(x));
+const equal=(a,b)=>encode(a).equals(encode(b));
+const ZERO="0".repeat(64);
+function binding(request){
+    const r=Object.fromEntries(["store_id","request_id","read_challenge","boot_id",
+        "writer_epoch","method","expected_serial","expected_head_sha256"].map(k=>[k,request[k]]));
+    r.request_sha256=digest(request);return r;
+}
+const distinct=(a,b)=>a.request_id!==b.request_id && a.read_challenge!==b.read_challenge;
+function acceptanceLinks(proof){
+    const fields={old_view_sha256:digest(proof.old_view.body),
+        begin_sha256:digest(proof.pending.body.begin_request)};
+    for(const n of ["remote","local","pending","intent"])fields[n+"_sha256"]=digest(proof[n].body);
+    require(Object.entries(fields).every(([k,v])=>proof.acceptance.body[k]===v),"acceptance binding");
+    const at=proof.acceptance.body.accepted_at_ns;
+    require(0n<proof.local.body.verified_ns && proof.local.body.verified_ns<=proof.old_view.body.observed_ns &&
+        proof.old_view.body.observed_ns<=at && at<proof.stage.body.archive_started_ns,
+        "pre-staging acceptance chronology");
+}
+function acceptanceMatches(proof,initial,consumed){
+    acceptanceLinks(proof);
+    require(proof.acceptance.body.initial_sha256===digest(initial) &&
+        proof.acceptance.body.consumed_sha256===digest(consumed),"independent acceptance context binding");
+}
+function stageTransport(proof,history){
+    const p=history.pending;
+    for(const k of ["remote","local","pending","intent"])
+        require(equal(proof[k],{body:p[k],signature_hex:p[k+"_sig"]}),"historical pending proof substitution");
+    for(const k of ["stage","view"])
+        require(equal(proof[k],{body:history[k],signature_hex:history[k+"_sig"]}),"historical stage proof substitution");
+    const initial=p.initial,accepted=history.accepted,at=proof.acceptance.body.accepted_at_ns;
+    const consumed={...initial,trust:{...initial.trust,now_ns:at},challenge_unused:false,
+        accepted_readback_sha256:digest(p.local),accepted_pending_sha256:digest(p.pending)};
+    const expected={...consumed,trust:{...consumed.trust,now_ns:accepted.trust.now_ns}};
+    require(initial.challenge_unused===true && initial.uninterrupted_reader===true &&
+        initial.accepted_readback_sha256===ZERO && initial.accepted_pending_sha256===ZERO &&
+        initial.trust.now_ns<=at && at<history.stage.archive_started_ns &&
+        equal(accepted,expected) && at<=accepted.trust.now_ns &&
+        p.local.verified_ns<=proof.old_view.body.observed_ns &&
+        proof.old_view.body.observed_ns<=initial.trust.now_ns &&
+        equal(p.begin,p.pending.begin_request) && equal(p.remote.request,p.local.request) &&
+        equal(p.remote.request,initial.expected_request),"historical acceptance context binding");
+    acceptanceMatches(proof,initial,consumed);
+}
+export function verifyRequestV2(raw,keys,{method,store_id}){
+    const body=verifySigned("WireRequestV2",raw,keys);
+    require(body.method===method && body.store_id===store_id,"request binding");
+    if(method==="read")return body;
+    const p=body.payload,old=p.old_journal;
+    require(old.store_id===store_id && (p.base_archive_b64===null)===(old.revision===0n),
+        "archive genesis/store binding");
+    if(method==="begin"){
+        if(p.operation==="hold"){
+            const f=p.failure.body,a=old.active;
+            require(a!==null && a.phase!=="hold" &&
+                ["store_id","boot_id","writer_epoch","request_id","read_challenge"].every(k=>f[k]===body[k]) &&
+                f.head_sha256===body.expected_head_sha256 && f.serial===body.expected_serial &&
+                f.attempt_sha256===a.attempt_sha256 && f.policy_sha256===a.policy_sha256,"HOLD binding");
+        }else{
+            require((p.operation==="reserve")===(p.event===null),"operation/event binding");
+            require(p.operation!=="reserve" || p.final_observation===null,"reserve final observation");
+        }
+    }else{
+        const proof=p.proof;
+        const [remote,local,pending,intent,stage]=["remote","local","pending","intent","stage"].map(k=>proof[k].body);
+        const begin=pending.begin_request,read=remote.request;
+        require(remote.head.store_id===store_id && remote.head.serial===body.expected_serial &&
+            digest(remote.head)===body.expected_head_sha256 &&
+            [begin,read].every(q=>q.store_id===store_id && q.boot_id===body.boot_id && q.writer_epoch===body.writer_epoch) &&
+            begin.method==="begin" && read.method==="read" && distinct(begin,read) && distinct(begin,body) && distinct(read,body) &&
+            equal(local.request,read) && local.remote_sha256===digest(remote) &&
+            pending.pending_head_sha256===digest(remote.head) && pending.pending_serial===remote.head.serial &&
+            pending.previous_head_sha256===begin.expected_head_sha256 &&
+            pending.intent_sha256===remote.head.pending_sha256 && pending.intent_sha256===digest(intent) &&
+            remote.pending_receipt_sha256===digest(pending) &&
+            stage.accepted_readback_sha256===digest(local) &&
+            stage.pending_receipt_sha256===digest(pending) && stage.intent_sha256===digest(intent) &&
+            stage.pending_readback_ns===local.verified_ns &&
+            p.candidate_journal.store_id===store_id,"commit evidence binding");
+        acceptanceLinks(proof);
+    }
+    return body;
+}
+function finalBundle(bundle){
+    const f=bundle.final.body,h=bundle.stage_proof,p=h.pending;
+    require(f.stage_proof_sha256===digest(h) && f.pending_receipt_sha256===digest(p.pending) &&
+        f.pending_head_sha256===digest(p.remote.head) && f.intent_sha256===digest(p.intent) &&
+        f.journal_sha256===p.intent.next_journal.journal_sha256 &&
+        f.archive_sha256===p.intent.archive_sha256 && f.archive_bytes===p.intent.archive_bytes &&
+        f.commit_request.method==="commit" && f.commit_request.store_id===p.remote.head.store_id &&
+        f.committed_serial===p.remote.head.serial+1n && f.clock_epoch===h.clock.epoch,
+        "final historical proof binding");
+    return f;
+}
+export function verifyResponseV2(raw,requestRaw,keys,expected){
+    const request=verifyRequestV2(requestRaw,keys,expected);
+    const body=verifySigned("WireResponseV2",raw,keys),head=body.head,q=binding(request),receipt=body.receipt;
+    require(["method","store_id","request_id","read_challenge","request_sha256"].every(k=>body[k]===q[k]) &&
+        head.store_id===expected.store_id && head.current.store_id===expected.store_id,"response binding");
+    if(body.status==="readback"){
+        const remote=receipt.remote.body;
+        require(equal(remote.request,q) && equal(remote.head,head),"signed remote readback binding");
+        if(head.pending_sha256===ZERO){
+            require(receipt.pending===null && receipt.intent===null && remote.pending_receipt_sha256===ZERO,"unexpected pending");
+        }else{
+            require(receipt.pending!==null && receipt.intent!==null,"missing pending evidence");
+            const p=receipt.pending.body;
+            require(remote.pending_receipt_sha256===digest(p) && p.pending_head_sha256===digest(head) &&
+                p.pending_serial===head.serial && p.intent_sha256===head.pending_sha256 &&
+                p.intent_sha256===digest(receipt.intent.body),"pending readback binding");
+        }
+        if(receipt.history!==null){
+            const f=finalBundle(receipt.history);
+            require(request.payload.lookup_request_id===f.commit_request.request_id &&
+                f.commit_request.store_id===expected.store_id,"historical lookup binding");
+        }
+    }else if(body.status==="pending"){
+        const p=receipt.pending.body;
+        require(equal(p.begin_request,q) && p.previous_head_sha256===q.expected_head_sha256 &&
+            p.pending_head_sha256===digest(head) && p.pending_serial===head.serial &&
+            head.serial===q.expected_serial+1n && p.intent_sha256===head.pending_sha256 &&
+            p.intent_sha256===digest(receipt.intent.body),"pending response binding");
+    }else if(body.status==="committed"){
+        const f=finalBundle(receipt);
+        stageTransport(request.payload.proof,receipt.stage_proof);
+        require(equal(f.commit_request,q) && f.pending_head_sha256===q.expected_head_sha256 &&
+            f.committed_head_sha256===digest(head) && f.committed_serial===head.serial &&
+            head.serial===q.expected_serial+1n && head.pending_sha256===ZERO &&
+            head.current.journal_sha256===f.journal_sha256 && head.archive_sha256===f.archive_sha256 &&
+            head.archive_bytes===f.archive_bytes,"final response binding");
     }
     return body;
 }

@@ -733,3 +733,161 @@ No Cloudflare backend, SQLite anchor, live keys, network or IO
 authority, resource provisioning, installation, deployment or CI
 dispatch in A. Required remote CI is deferred to the separately
 approved gate in 3J; draft branch source checks are local evidence.
+
+## 10. VP1.1 — versioned proof and HOLD transport
+
+The original v1 envelopes, 18 signature domains and golden vectors are
+retained without reinterpreting their bodies. Package A now also exposes
+explicit v2 request/response entry points (protocol=2), using a fixed
+additional registry, not a caller-selected domain. Select the version
+from trusted enrollment/policy; no automatic retry/downgrade to v1.
+The four additional domains, each with a terminating NUL, are:
+
+| Wire type | Domain | Enrolled role |
+|---|---|---|
+| WireRequestV2 | arena-light-wire-request-v2 | storage |
+| WireResponseV2 | arena-light-wire-response-v2 | anchor |
+| HoldEvidence | arena-light-wire-hold-evidence-v1 | observer |
+| AcceptanceEvidence | arena-light-wire-acceptance-v1 | storage |
+
+All existing body16MiB, archive4MiB, depth32, 128 keys/object,
+4096 elements/array, encoded string8MiB, 262144-value allocation guard,
+uint64, per-type budgets, 5s clock windows and lifecycle/retention
+limits remain. This is a separate supported wire profile, not a
+general-purpose signing service or new lifecycle model. The same
+Python/JS canonical codec and fixed key roles apply. The schema JSON
+is generated from the existing frozen types plus exact wire-only
+shapes, with no change to the original six dataclass modules.
+Visual Preview's separate enrollment/profile remains out of scope.
+
+### 10.1 R1 — authenticated failure transport
+
+V2 ordinary begin carries the same plan, owner pins/policy, event,
+optional final observation, exact old journal and archive bytes,
+candidate archive, signed View and proposed digest as v1, without
+caller context_facts. Reserve still requires no event or final
+observation. Advance requires the enrolled observer signature.
+Missing/unexpected final observation on an otherwise authenticated
+current event is evaluated by the frozen lifecycle, not rejected
+merely because CLEANED has no final observation. The protected
+review adapter also binds the active attempt, current prefix/next
+sequence, pinned policy/pins, observer identity, boot and time before
+calling advance. Foreign/stale/replayed or unsupported evidence
+does not authorize a HOLD on a different current attempt.
+
+For unsupported/oversize/malformed input or a missing checkpoint,
+the independent controller must stop safely without waiting for
+the cloud. A separate bounded begin(operation=hold) carries exact
+old/new evidence, protected old-pair View, candidate digest and
+observer-signed HoldEvidence. It binds store/head/serial, attempt,
+pinned policy, boot/writer epoch, fresh begin request/challenge and
+bounded observed time; reason is deadline or recovery only. The
+request cannot supply a trusted clock, recovery flag or arbitrary
+desired hold reason. review_begin_v2 requires independent fresh
+signed RemoteHead/LocalReadback, protected ReadContext and lifecycle
+Context; verifies old bytes and absent staging; recomputes the
+existing check_deadline or recover (recovery only with separate
+protected recovery evidence). A matching active attempt and actual
+reference HOLD candidate are mandatory. No untrusted invalid input,
+unexpired deadline, already held/inactive attempt or uncertain
+pending head can create a transition. Preserve tombstones and
+completion digest. If pending is uncertain, stop and freeze; do
+not overwrite pending with a new HOLD. A returned Proposal is
+not durable HOLD; B must independently consume the request and CAS,
+C must retain actual bytes and receipts, D must independently stop.
+
+### 10.2 R2/R3 — full proof, protected inputs and final readback
+
+V2 read response carries a signed RemoteHead bound to the exact
+original authenticated read body, current head, clock epoch and
+pending receipt digest. Pending/Intent presence follows current
+head; history lookup optionally carries a historical FinalBundleV2
+for the exact requested commit ID, not current authority. The local
+protected reader separately signs the existing LocalReadback.
+
+V2 commit carries StageInputV2 plus exact old/candidate journal
+and base/new archive bytes. StageInputV2 contains existing signed
+RemoteHead, LocalReadback, PendingReceipt, Intent, pre-staging
+old View, StageReceipt and staged View; new signed AcceptanceEvidence
+binds initial context digest, exact consumed context digest, old
+View digest, remote/local/pending/intent and original begin Request
+digest, and local accepted_at_ns. There are no supplied initial or
+accepted Trust/ReadContext bodies, trusted proposal, or remote CAS
+clock in this request. Old pair verification and local one-use
+consumption must precede first write. The ordered evidence is
+local verified <= old view <= initial review <= consumed time
+< first archive write <= durable archive < journal start <=
+durable journal <= staged view <= accepted continuation time.
+The existing 3H/3I deadline checks still apply.
+
+The adapter tools/light_anchor_wire_review.py calls the actual
+frozen 3C/3D/3H/3I functions. Its review_stage_v2 additionally
+requires independently retrieved exact original begin/read bytes,
+the exact signed acceptance record from the protected ledger,
+initial and accepted ReadContext from that authority, previously
+independently recomputed Proposal, and RemoteClock obtained by
+the anchor at CAS. It compares all bound digests/bytes, validates
+old View before staging, reconstructs the consumed context from
+initial and accepted time, permits only the original continuation
+time advancement and checks the existing _stage_history review.
+The result is the original StageProof type, not a new model or
+transaction authority. Do not construct these protected arguments
+from request data, task data or historical response fields.
+Signature verification or matching caller-supplied Python objects
+does not prove independent acquisition. Source test fixtures provide
+these parameters only to qualify the interface, not their real origin.
+
+A committed v2 response transports the entire original StageProof
+and signed FinalReceipt, with exact proof digest, request and
+committed-head binding. It must match all signed input components
+and acceptance commitments. The anchor must retain the full
+proof and final result at its qualified CAS, never take the remote
+clock from the VPS. For historical readback, review_final_v2
+reconstructs the proof from independently retained commit/begin/read
+and acceptance records and historical contexts/clock, compares the
+complete proof, checks exact commit binding and calls the existing
+final review with a distinct fresh read context, signed LocalReadback,
+current View and separately signed storage CommitReceipt. The
+original commit ACK may be lost; a fresh distinct read is mandatory.
+A valid historical result does not authorize continuation or release.
+Do not retry mutations after lost ACK; reconcile read-only.
+Retain exact signed envelopes and records, including original
+stable read/remote/local, begin, pending read, acceptance and
+stage/commit/final/fresh read, independent contexts and actual bytes.
+Digest-only history is not sufficient. Avoid duplicating archive
+payloads in the proof itself; aggregate retention still needs
+qualification in B/C.
+
+### 10.3 B/C/D boundary and local evidence
+
+#586/B: independently reconstruct proposal and contexts, obtain
+actual external latest head and remote interval, consume request
+and nonce exactly once, transactionally persist pending/current and
+complete proof, prove full Python/JS reference-semantic parity.
+#585/C: protected old-pair verification before first staging,
+authentic independent acceptance record, exact original byte
+retention, one-use ledger, ordered durable writer/readback,
+immutable history and independently current witness. #584/D:
+enrolled observer, protected lifecycle context, actual boot/process
+closure and independent deadline/safe stop/recovery facts. No
+request can confer any of these authorities. E integrates; F/G
+measure actual bounded Free-tier feasibility and operational gates.
+No new backend, cloud resources, network, signing or CAS authority
+in VP1.1. JS implements transport and signature parity; independent
+semantic/transaction parity remains B, not claimed by JS decoding.
+
+Local exact-source tests: 836/836 (807 retained, 29 new). Original
+509 golden vectors unchanged; original boundary/negative/max
+archive parity repeated. New v2 parity 10 accepted/29 refused.
+Existing fixtures exercise read/begin/pending/read/commit/final
+and distinct current readback, real reference CLEANED missing final
+HOLD, authenticated deadline and separately qualified recovery
+HOLD, wrong attempt/key/scope/signature/old version, unsupported
+authenticated input followed by independently justified deadline,
+context/acceptance/clock and old/new byte substitution. No actual
+execution, stop, persistence, CAS, replay consumption or release.
+Largest v2 parity envelope exercised 20,961 bytes with ordinary
+fixture archives; not a claim of fit at all independent maxima.
+The old legal two-4MiB archive case still passes. Free-tier CPU,
+memory, 5s full transaction, maximum legal combinations and
+aggregate evidence budgets (R4) remain separate acceptance gates.

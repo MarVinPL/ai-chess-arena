@@ -27,6 +27,9 @@ for(const item of vectors){
         else if(item.mode==="request")value=wire.verifyRequest(raw,keyset,item.expected);
         else if(item.mode==="response")value=wire.verifyResponse(raw,
             fs.readFileSync(path.join(directory,item.request)),keyset,item.expected);
+        else if(item.mode==="request_v2")value=wire.verifyRequestV2(raw,keyset,item.expected);
+        else if(item.mode==="response_v2")value=wire.verifyResponseV2(raw,
+            fs.readFileSync(path.join(directory,item.request)),keyset,item.expected);
         else throw Error("unknown test mode");
     } catch(e){
         if(!item.accept && e instanceof wire.WireError){rejected++;continue;}

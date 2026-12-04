@@ -94,3 +94,10 @@ enrollment, state and authorization. No anchor, account, mount, service
 or other infrastructure provisioned. Largest tested synthetic request
 11,202,575 bytes; actual Free-tier resource/clock/transaction feasibility
 and independently current authority still require acceptance.
+
+#586 VP1.1: no new infrastructure. Protected acceptance record
+and independently retrieved old bytes/context are required before
+staging; remote clock must be acquired by the anchor at CAS.
+Independent controller stop does not depend on transport success.
+The old Visual Preview domain remains HOLD; separate new enrollment
+and future Free-tier qualification are still required.

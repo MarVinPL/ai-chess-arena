@@ -83,7 +83,38 @@
       "role": "anchor"
     }
   },
+  "signatures_v2": {
+    "AcceptanceEvidence": {
+      "domain": "arena-light-wire-acceptance-v1",
+      "role": "storage"
+    },
+    "HoldEvidence": {
+      "domain": "arena-light-wire-hold-evidence-v1",
+      "role": "observer"
+    },
+    "WireRequestV2": {
+      "domain": "arena-light-wire-request-v2",
+      "role": "storage"
+    },
+    "WireResponseV2": {
+      "domain": "arena-light-wire-response-v2",
+      "role": "anchor"
+    }
+  },
   "types": {
+    "AcceptanceEvidence": {
+      "fields": {
+        "accepted_at_ns": "uint",
+        "begin_sha256": "nonzero_hex64",
+        "consumed_sha256": "nonzero_hex64",
+        "initial_sha256": "nonzero_hex64",
+        "intent_sha256": "nonzero_hex64",
+        "local_sha256": "nonzero_hex64",
+        "old_view_sha256": "nonzero_hex64",
+        "pending_sha256": "nonzero_hex64",
+        "remote_sha256": "nonzero_hex64"
+      }
+    },
     "Anchor": {
       "fields": {
         "journal_sha256": "hex64",
@@ -181,6 +212,69 @@
         }
       }
     },
+    "BeginHoldV2": {
+      "fields": {
+        "archive_b64": "archive",
+        "base_archive_b64": {
+          "nullable": "archive"
+        },
+        "failure": {
+          "signed": "HoldEvidence"
+        },
+        "old_journal": {
+          "ref": "Journal"
+        },
+        "operation": {
+          "enum": [
+            "hold"
+          ]
+        },
+        "proposed_next_sha256": "hex64",
+        "view": {
+          "signed": "View"
+        }
+      }
+    },
+    "BeginOrdinaryV2": {
+      "fields": {
+        "archive_b64": "archive",
+        "base_archive_b64": {
+          "nullable": "archive"
+        },
+        "event": {
+          "nullable": {
+            "signed": "Event"
+          }
+        },
+        "final_observation": {
+          "nullable": {
+            "signed": "Observation"
+          }
+        },
+        "old_journal": {
+          "ref": "Journal"
+        },
+        "operation": {
+          "enum": [
+            "reserve",
+            "advance"
+          ]
+        },
+        "pins": {
+          "signed": "Pins"
+        },
+        "plan": {
+          "ref": "Plan"
+        },
+        "policy": {
+          "signed": "Policy"
+        },
+        "proposed_next_sha256": "hex64",
+        "view": {
+          "signed": "View"
+        }
+      }
+    },
     "BeginPayload": {
       "fields": {
         "archive_b64": "archive",
@@ -229,6 +323,20 @@
         }
       }
     },
+    "BeginPayloadV2": {
+      "choices": {
+        "advance": {
+          "ref": "BeginOrdinaryV2"
+        },
+        "hold": {
+          "ref": "BeginHoldV2"
+        },
+        "reserve": {
+          "ref": "BeginOrdinaryV2"
+        }
+      },
+      "tag": "operation"
+    },
     "Boundary": {
       "fields": {
         "cgroup_device": {
@@ -269,6 +377,23 @@
         },
         "view": {
           "signed": "View"
+        }
+      }
+    },
+    "CommitPayloadV2": {
+      "fields": {
+        "archive_b64": "archive",
+        "base_archive_b64": {
+          "nullable": "archive"
+        },
+        "candidate_journal": {
+          "ref": "Journal"
+        },
+        "old_journal": {
+          "ref": "Journal"
+        },
+        "proof": {
+          "ref": "StageInputV2"
         }
       }
     },
@@ -420,6 +545,16 @@
         }
       }
     },
+    "FinalBundleV2": {
+      "fields": {
+        "final": {
+          "signed": "FinalReceipt"
+        },
+        "stage_proof": {
+          "proof": "StageProof"
+        }
+      }
+    },
     "FinalReceipt": {
       "fields": {
         "archive_bytes": {
@@ -455,6 +590,26 @@
         "protection_sha256": "hex64",
         "serial": "uint",
         "store_id": "uuid"
+      }
+    },
+    "HoldEvidence": {
+      "fields": {
+        "attempt_sha256": "nonzero_hex64",
+        "boot_id": "uuid",
+        "head_sha256": "nonzero_hex64",
+        "observed_ns": "uint",
+        "policy_sha256": "nonzero_hex64",
+        "read_challenge": "nonzero_hex64",
+        "reason": {
+          "enum": [
+            "deadline",
+            "recovery"
+          ]
+        },
+        "request_id": "uuid",
+        "serial": "uint",
+        "store_id": "uuid",
+        "writer_epoch": "uuid"
       }
     },
     "InputEntry": {
@@ -1011,6 +1166,34 @@
         "services_healthy": "bool"
       }
     },
+    "StageInputV2": {
+      "fields": {
+        "acceptance": {
+          "signed": "AcceptanceEvidence"
+        },
+        "intent": {
+          "signed": "Intent"
+        },
+        "local": {
+          "signed": "LocalReadback"
+        },
+        "old_view": {
+          "signed": "View"
+        },
+        "pending": {
+          "signed": "PendingReceipt"
+        },
+        "remote": {
+          "signed": "RemoteHead"
+        },
+        "stage": {
+          "signed": "StageReceipt"
+        },
+        "view": {
+          "signed": "View"
+        }
+      }
+    },
     "StageProof": {
       "fields": {
         "accepted": {
@@ -1180,6 +1363,34 @@
         "writer_epoch": "uuid"
       }
     },
+    "WireRequestV2": {
+      "fields": {
+        "boot_id": "uuid",
+        "expected_head_sha256": "nonzero_hex64",
+        "expected_serial": "uint",
+        "method": {
+          "enum": [
+            "read",
+            "begin",
+            "commit"
+          ]
+        },
+        "payload": {
+          "request_payload": {
+            "begin": "BeginPayloadV2",
+            "commit": "CommitPayloadV2",
+            "read": "ReadPayload"
+          }
+        },
+        "protocol": {
+          "literal": 2
+        },
+        "read_challenge": "nonzero_hex64",
+        "request_id": "uuid",
+        "store_id": "uuid",
+        "writer_epoch": "uuid"
+      }
+    },
     "WireResponse": {
       "fields": {
         "head": {
@@ -1213,6 +1424,53 @@
         },
         "receipt": {
           "response_receipt": true
+        },
+        "request_id": "uuid",
+        "request_sha256": "nonzero_hex64",
+        "status": {
+          "enum": [
+            "readback",
+            "pending",
+            "committed",
+            "refused"
+          ]
+        },
+        "store_id": "uuid"
+      }
+    },
+    "WireResponseV2": {
+      "fields": {
+        "head": {
+          "ref": "Head"
+        },
+        "method": {
+          "enum": [
+            "read",
+            "begin",
+            "commit"
+          ]
+        },
+        "protocol": {
+          "literal": 2
+        },
+        "read_challenge": "nonzero_hex64",
+        "reason": {
+          "nullable": {
+            "enum": [
+              "invalid_request",
+              "stale_head",
+              "conflicting_request",
+              "pending",
+              "held",
+              "expired",
+              "budget",
+              "unsupported",
+              "unavailable"
+            ]
+          }
+        },
+        "receipt": {
+          "response_receipt_v2": true
         },
         "request_id": "uuid",
         "request_sha256": "nonzero_hex64",

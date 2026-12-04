@@ -258,3 +258,28 @@ exceeded 128 MiB RSS. Neither establishes the Free isolate limit or
 independent verifier/transactional anchor, actual protected writer and
 observer, latest witness, disclosure and quota gates, remain unchanged.
 No resource, deployment, merge or required CI dispatch authorized.
+
+## 6. VP1.1 interface correction checkpoint
+
+R1–R3 source correction extends the existing bounded codec with
+explicit v2 envelopes and four fixed additional signature kinds,
+preserving v1 meanings, all 18 original domains and 807 tests.
+The original reference lifecycle is unchanged: authenticated
+current-event CLEANED without final evidence reaches its HOLD,
+foreign event or junk does not authorize mutation; separately
+signed deadline/recovery evidence is reviewed against independent
+current context and exact old pair, with independent stop retained.
+Commit transports signed pre-CAS components without caller context
+or clock authority. Existing StageProof is reconstructed from
+protected original requests, exact retained acceptance record,
+independent contexts, recomputed proposal and qualified remote
+clock, then carried complete in the final response/read history.
+Fresh readback still requires original commit bytes and storage
+receipt. See wire contract section 10 for precise C/D interfaces.
+836/836 local tests, including 29 new and 10 accepted/29 refused
+v2 parity vectors. No synthetic lifecycle model or backend.
+Source correction requires exact-head independent review before B;
+actual independent record acquisition, transactional one-use/CAS,
+stop and durable writer are still B/C/D gates. R4 actual Free-tier
+limits are not established. Required remote CI remains the separately
+approved frozen 3J gate. No resource/merge/activation/deployment.
