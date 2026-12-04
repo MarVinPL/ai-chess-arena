@@ -125,3 +125,33 @@ reservation sequence for historical-import and private-serving. Strict
 scope and generation gates on importer/handoff, reader and audit;
 synthetic cross-purpose, reboot, recovery and transmission regressions.
 No historical download, real lease or service activation in CI.
+
+3A (#586): regresje czystego modelu lekkiego development w tests/test_light_development_contract.py nie uruchamiają SDK, Rustup, kompilacji, systemd ani sond hosta. Testy sprawdzają zamkniętą listę operacji, wiązanie i odmowę na syntetycznych danych. Wynik nie jest operacyjną zgodą na sesję. Ciężkie admission #506 pozostaje odrębne.
+
+3B (#586): tests/test_light_development_evidence.py używa wyłącznie fabrykowanych kluczy Ed25519, deklarowanych inwentarzy, grafów zależności, wyjść i czasów. Testuje podmianę klucza, podpisu, wejścia, treści i limitów bez rzeczywistego uruchamiania narzędzi. Zachowano model i testy 3A; weryfikacja offline nie zastępuje wymaganego CI ani odbioru rzeczywistego wykonawcy.
+
+3C (#586): tests/test_light_development_lifecycle.py sprawdza syntetyczne podpisane przejścia, podmianę tożsamości procesu i cgroup2, członkostwo, bramki checkpointów, stop, replay, CAS/odczyt i trwały HOLD w modelu. Żaden test nie uruchamia narzędzi SDK/Rustup, nie wysyła sygnałów i nie tworzy operacyjnego rejestru. Zachowano wszystkie testy 3A/3B; rzeczywista trwałość i obserwacja wymagają dalszego odbioru.
+
+3D (#586): tests/test_light_development_persistence.py wykonuje wyłącznie fault injection w pamięci, z fabrykowanymi podpisami i danymi. Rozlicza awarie przed/po zapisie archiwum, rejestru, CAS i potwierdzeniu, podmianę anchoru, brak pełnego readbacku, replay i trwały HOLD w modelu. Testy używają lokalnego izolowanego Python z cryptography 50.0.0 na /data; nie uruchamiają wykonawcy ani prawdziwego magazynu.
+
+3G (#586): spec transportu Cloudflare/Python 3D w docs/deployment/light-anchor-wire-contract.md. Wyłącznie projekt, bez backendu; zachowane testy 3A–3D i zmiany Visual Preview. Następna bramka to offline parity dokładnych bajtów, podpisów, CAS, czasu i syntetycznych awarii, bez realnych danych.
+
+3H (#586): tests/test_light_development_clock_bridge.py — syntetyczne podpisy v2, oddzielne zegary, jednorazowa akceptacja pending, odrzucenie zapisu przed odczytem CAS i zmiany aktualnego headu. Zachowano domeny i 585 wcześniejszych testów. Wyniki nie potwierdzają rzeczywistej trwałości, czasu ani parytetu backendu.
+
+3I (#586): syntetyczne tests/test_light_development_recovery_bridge.py sprawdzają końcowy readback v2, oddzielną klasyfikację restartu i awarii oraz autoryzowany preflight zmiany wyłącznie mount ID po restarcie. Zachowano wszystkie 698 wcześniejszych testów. Brak rzeczywistego CAS, rebind, aktywacji i wdrożenia.
+
+3J (#586): zamrożono bazę 797 testów i plan implementacji/odbioru A–G w docs/deployment/light-anchor-implementation-acceptance.md. Kolejny zakres to rzeczywisty ograniczony dekoder i parytet bajtów offline, nie kolejny rozbudowany model. Wymagany odbiór CI i każda aktywacja osobno.
+
+#586 / PR #600, package A (VP1): executable bounded offline Python/JS
+wire codecs with deterministic reference-byte and Ed25519 parity.
+797 original source tests preserved, 10 new tests cover 509 golden
+vectors, raw uint64/Unicode/boundary checks and 63 negative cases.
+No remote CI dispatch in this draft stage; full required CI remains
+the separately approved 3J gate. No production data or live keys.
+
+#586 / PR #600 VP1.1: versioned proof and authenticated HOLD
+transport, independent reference-review adapters and Python/JS
+signature/byte parity. 836 tests (807 preserved, 29 new), original
+509 golden vectors unchanged. The decoder does not grant execution
+or persist HOLD; protected writer/controller and independent CAS
+remain separate acceptance gates. Full required CI deferred to 3J.
