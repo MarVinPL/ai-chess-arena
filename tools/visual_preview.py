@@ -160,11 +160,13 @@ def source_from_release(verified_metadata):
     return source
 
 
-def read_regular(path, limit, *, dir_fd=None, collect=False):
+def read_regular(path, limit, *, dir_fd=None, collect=False, check_fd=None):
     """Bounded, non-following read of a regular file; never follow a FIFO."""
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
     try:
         before = os.fstat(fd)
+        if check_fd is not None:
+            check_fd(fd)
         require(stat.S_ISREG(before.st_mode) and before.st_nlink == 1
                 and positive(before.st_size, limit), "unsafe file or size")
         digest = hashlib.sha256()
@@ -177,6 +179,8 @@ def read_regular(path, limit, *, dir_fd=None, collect=False):
             if data is not None:
                 data.extend(chunk)
         after = os.fstat(fd)
+        if check_fd is not None:
+            check_fd(fd)
         require(size == before.st_size == after.st_size
                 and before.st_mtime_ns == after.st_mtime_ns
                 and before.st_ctime_ns == after.st_ctime_ns, "file changed while reading")
