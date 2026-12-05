@@ -133,3 +133,11 @@ No historical download, real lease or service activation in CI.
 #583 etap 3: tools/release_lifecycle.py, tests/test_release_lifecycle.py — źródłowy rejestr v2, rzeczywiste hashowanie ograniczonych drzew, kontrola chronionych konsumentów, jawne potwierdzenia faz oraz ponowna walidacja dry-run pod wspólną blokadą. Bez fizycznej retencji; rzeczywiste dowody #584/#585 i CI w odbiorze.
 
 #583 etap 4A: usunięto F1 (drugi nierozliczony zamiar wycofania) i F2 (brak powiązania zgody z dokładnym dry-run); 215 testów, w tym 204 zachowane. F3 wymaga rzeczywistej wyłączności writerów przez #584. Odbiór GitHub CI nadal osobno.
+
+#584 etap 1: tools/systemd_effective_contract.py i tests/test_systemd_effective_contract.py porównują ograniczony zredagowany snapshot efektywnej konfiguracji systemd offline; zgodność z zaobserwowanym stanem legacy nie autoryzuje wdrożenia. Kontrakt docs/deployment/systemd-effective-contract.md.
+
+#584 etap 2: tools/systemd_candidate_preflight.py i tests/test_systemd_candidate_preflight.py — jedna skonsolidowana implementacja, zablokowane szablony, runtime przypięty do pełnego SHA i manifestu #583, preflight mountów/pojemności. 157 testów offline, systemd-analyze verify na alternatywnym katalogu fixture. Brak instalacji, uruchomienia i CI.
+
+#584 etap 3A: tools/systemd_observer_contract.py i tests/test_systemd_observer_contract.py — ograniczone kontrakty PID/start ticks/pidfd, cgroup2, namespace i dowodu STOP, niezależny obowiązek lokalnego STOP oraz rozdzielenie HOLD #600; 275 testów offline (157 zachowanych). Brak rzeczywistej obserwacji usług, sygnałów i CI.
+
+#584 etap 3B: tools/systemd_owned_observer.py — ograniczony kolektor, przechowywanie pidfd własnego procesu potomnego, trwały marker uzbrojenia i lokalny watchdog; 300 testów (275 zachowanych). Testy własnych procesów i fixture, bez uruchamiania jednostek. Pełny handoff/PID1 i wyłączność #583 nadal niezakwalifikowane.
