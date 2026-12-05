@@ -107,6 +107,16 @@ class WorkerUpdatePause:
                 created_at REAL NOT NULL
             )""")
 
+            # Durable operation identity, separate from STOP and release receipts.
+            # No hold capability or checkpoint payload is duplicated here.
+            db.execute("""CREATE TABLE IF NOT EXISTS worker_interrupted_update_receipts (
+                request_id TEXT PRIMARY KEY, worker_id TEXT NOT NULL, job_id TEXT NOT NULL,
+                lease_sha256 TEXT NOT NULL UNIQUE, checkpoint_sha256 TEXT NOT NULL,
+                origin TEXT NOT NULL, release_operation_id TEXT NOT NULL,
+                hold_sha256 TEXT NOT NULL, created_at REAL NOT NULL, expires_at REAL NOT NULL,
+                UNIQUE (worker_id, hold_sha256)
+            )""")
+
     def request(self, worker_id, job_id):
         """Durably queue a pause; do not mutate the running job or fake ACK."""
         self.jobs._id(worker_id)
@@ -1116,69 +1126,298 @@ class WorkerUpdatePause:
         with closing(self.jobs._db()) as db, db:
             db.execute("PRAGMA synchronous=FULL")
             db.execute("BEGIN IMMEDIATE")
-            now = self.clock()
-            self.jobs._reject_update_hold(db, worker_id)
-            self.jobs._reject_released_update_hold(db, worker_id, hold_token)
-            if db.execute(
-                "SELECT 1 FROM worker_update_resume WHERE worker_id=?", (worker_id,)
-            ).fetchone():
-                raise ValueError("Existing resume checkpoint must be reconciled")
-            pause = db.execute(
-                "SELECT job_id,request_id,phase,stop_lease_sha256,ack_checkpoint_sha256 FROM worker_update_pause_requests "
-                "WHERE worker_id=?", (worker_id,)
-            ).fetchone()
-            job = db.execute(
-                "SELECT job_id,state,deadline FROM worker_job_safety WHERE worker_id=?",
-                (worker_id,)
-            ).fetchone()
-            if not pause or pause[:3] != (job_id, request_id, "acknowledged") or not job or (
-                job[0] != job_id or job[1] != "running" or
-                job[2] is None or job[2] <= now
-            ):
-                raise ValueError("Pause ACK or execution lease no longer valid")
-            lease_digest = self._stop_lease_digest(db, worker_id, job_id)
-            if lease_digest != pause[3]:
-                raise ValueError("STOP finalization has a stale or missing lease")
-            if lease_digest is not None:
-                report = db.execute(
-                    "SELECT job_id,request_id,lease_sha256 FROM worker_native_stop_reports "
-                    "WHERE worker_id=?", (worker_id,),
-                ).fetchone()
-                if report != (job_id, request_id, lease_digest):
-                    raise ValueError("Missing or mismatched native STOP report")
-                if pause[4] != sha256:
-                    raise ValueError("Final checkpoint does not match the v4 STOP acknowledgment")
-                predecessor = self._bound_arena_checkpoint(db, worker_id, job_id)
-                if predecessor is not None and predecessor != checkpoint:
-                    raise ValueError("Final checkpoint no longer matches the Arena assignment")
-            db.execute(
-                """INSERT INTO worker_update_resume
-                (worker_id,job_id,request_id,checkpoint_json,checkpoint_sha256,created_at)
-                VALUES (?,?,?,?,?,?)""",
-                (worker_id, job_id, request_id, canonical, sha256, now)
+            self._finalize_pause_in_transaction(
+                db, worker_id, job_id, request_id, hold_token=hold_token,
+                checkpoint=checkpoint, canonical=canonical, sha256=sha256, now=self.clock(),
             )
-            db.execute(
-                """INSERT INTO worker_update_holds
-                (worker_id,hold_token,created_at,expires_at)
-                VALUES (?,?,?,?)""",
-                (worker_id, hold_token, now, now + 300)
-            )
-            db.execute(
-                """UPDATE worker_job_safety
-                SET state='unknown',job_id=NULL,deadline=NULL,updated_at=?
-                WHERE worker_id=? AND state='running' AND job_id=?""",
-                (now, worker_id, job_id)
-            )
-            persisted = db.execute(
-                "SELECT checkpoint_json,checkpoint_sha256 FROM worker_update_resume "
-                "WHERE worker_id=?", (worker_id,)
-            ).fetchone()
-            if persisted != (canonical, sha256) or (
-                hashlib.sha256(persisted[0].encode("utf-8")).hexdigest() != persisted[1]
-            ):
-                raise RuntimeError("Durable resume checkpoint readback failed")
         return {"worker_id": worker_id, "job_id": job_id,
                 "request_id": request_id, "sha256": sha256}
+
+    def _finalize_pause_in_transaction(self, db, worker_id, job_id, request_id, *,
+                                       hold_token, checkpoint, canonical, sha256, now):
+        """Shared finalization; caller owns the immediate transaction."""
+        if not db.in_transaction:
+            raise RuntimeError("Pause finalization requires a transaction")
+        self.jobs._reject_update_hold(db, worker_id)
+        self.jobs._reject_released_update_hold(db, worker_id, hold_token)
+        if db.execute(
+            "SELECT 1 FROM worker_update_resume WHERE worker_id=?", (worker_id,)
+        ).fetchone():
+            raise ValueError("Existing resume checkpoint must be reconciled")
+        pause = db.execute(
+            "SELECT job_id,request_id,phase,stop_lease_sha256,ack_checkpoint_sha256 FROM worker_update_pause_requests "
+            "WHERE worker_id=?", (worker_id,)
+        ).fetchone()
+        job = db.execute(
+            "SELECT job_id,state,deadline FROM worker_job_safety WHERE worker_id=?",
+            (worker_id,)
+        ).fetchone()
+        if not pause or pause[:3] != (job_id, request_id, "acknowledged") or not job or (
+            job[0] != job_id or job[1] != "running" or
+            job[2] is None or job[2] <= now
+        ):
+            raise ValueError("Pause ACK or execution lease no longer valid")
+        lease_digest = self._stop_lease_digest(db, worker_id, job_id)
+        if lease_digest != pause[3]:
+            raise ValueError("STOP finalization has a stale or missing lease")
+        if lease_digest is not None:
+            report = db.execute(
+                "SELECT job_id,request_id,lease_sha256 FROM worker_native_stop_reports "
+                "WHERE worker_id=?", (worker_id,),
+            ).fetchone()
+            if report != (job_id, request_id, lease_digest):
+                raise ValueError("Missing or mismatched native STOP report")
+            if pause[4] != sha256:
+                raise ValueError("Final checkpoint does not match the v4 STOP acknowledgment")
+            predecessor = self._bound_arena_checkpoint(db, worker_id, job_id)
+            if predecessor is not None and predecessor != checkpoint:
+                raise ValueError("Final checkpoint no longer matches the Arena assignment")
+        db.execute(
+            """INSERT INTO worker_update_resume
+            (worker_id,job_id,request_id,checkpoint_json,checkpoint_sha256,created_at)
+            VALUES (?,?,?,?,?,?)""",
+            (worker_id, job_id, request_id, canonical, sha256, now)
+        )
+        db.execute(
+            """INSERT INTO worker_update_holds
+            (worker_id,hold_token,created_at,expires_at)
+            VALUES (?,?,?,?)""",
+            (worker_id, hold_token, now, now + 300)
+        )
+        changed = db.execute(
+            """UPDATE worker_job_safety
+            SET state='unknown',job_id=NULL,deadline=NULL,updated_at=?
+            WHERE worker_id=? AND state='running' AND job_id=?""",
+            (now, worker_id, job_id)
+        )
+        if changed.rowcount != 1:
+            raise ValueError("Pause finalization changed concurrently")
+        persisted = db.execute(
+            "SELECT checkpoint_json,checkpoint_sha256 FROM worker_update_resume "
+            "WHERE worker_id=?", (worker_id,)
+        ).fetchone()
+        if persisted != (canonical, sha256) or (
+            hashlib.sha256(persisted[0].encode("utf-8")).hexdigest() != persisted[1]
+        ):
+            raise RuntimeError("Durable resume checkpoint readback failed")
+
+    def _verify_committed_update_stop(self, db, worker_id, job_id, request_id,
+                                      lease_sha256, checkpoint_sha256):
+        from remote_worker_stop_observer import observation_bytes
+        from remote_worker_protocol import validate_job, validate_result
+        from elimination_chess import board_for_variant
+
+        pause = db.execute(
+            "SELECT job_id,request_id,phase,stop_lease_sha256,ack_checkpoint_sha256,acknowledged_at "
+            "FROM worker_update_pause_requests WHERE worker_id=?", (worker_id,),
+        ).fetchone()
+        if (not pause or pause[:5] != (job_id, request_id, "acknowledged",
+                                       lease_sha256, checkpoint_sha256)
+                or pause[5] is None
+                or self._native_stop_handoff(db, worker_id) != (job_id, lease_sha256)
+                or not self._receipt_exists(db, (worker_id, job_id, request_id, lease_sha256))):
+            raise ValueError("Exact supervised STOP ACK required")
+        execution = db.execute(
+            "SELECT worker_id,job_id,instance_id,request_id,checkpoint_sha256,"
+            "terminated_signature,termination_evidence_event "
+            "FROM worker_native_stop_executions WHERE lease_sha256=?", (lease_sha256,),
+        ).fetchone()
+        if (not execution or execution[:2] != (worker_id, job_id)
+                or execution[3:5] != (request_id, checkpoint_sha256)):
+            raise ValueError("Committed STOP observation does not match ACK")
+        evidence = {"worker_id": worker_id, "job_id": job_id,
+                    "lease_sha256": lease_sha256, "instance_id": execution[2]}
+        event = execution[6]
+        if event == "terminated":
+            evidence["request_id"] = request_id
+        elif event == "completed":
+            completed = db.execute(
+                "SELECT uci,signature,stop_only_request_id FROM worker_native_stop_completed_results "
+                "WHERE lease_sha256=?", (lease_sha256,),
+            ).fetchone()
+            binding = self._arena_checkpoint_binding(db, worker_id, job_id)
+            if (not completed or completed[1] != execution[5] or binding is None
+                    or completed[2] not in (None, request_id)):
+                raise ValueError("Committed completion observation does not match ACK")
+            job = validate_job(json.loads(binding[0]))
+            if (job["version"] != 4 or job["job_id"] != job_id
+                    or hashlib.sha256(job["lease_token"].encode("ascii")).hexdigest() != lease_sha256):
+                raise ValueError("Completed generation lease changed")
+            receipt = db.execute(
+                "SELECT result_json FROM worker_inference_results WHERE worker_id=? AND job_id=?",
+                (worker_id, job_id),
+            ).fetchone()
+            if completed[2] is not None:
+                if receipt is not None:
+                    raise ValueError("STOP-only completion has a result receipt")
+                result = {"version": 2, "job_id": job_id, "lease_token": job["lease_token"],
+                          "uci": completed[0]}
+            else:
+                if receipt is None:
+                    raise ValueError("Completed generation lost its result receipt")
+                result = json.loads(receipt[0])
+            move = validate_result(result, job, board_for_variant(job["fen"], job["variant"]))
+            if move.uci() != completed[0]:
+                raise ValueError("Completed generation result changed")
+            evidence["uci"] = completed[0]
+        else:
+            raise ValueError("Unknown committed STOP evidence provenance")
+        self._verify_native_stop_observation(db, worker_id, observation_bytes(event, evidence), execution[5])
+
+    def read_interrupted_update_offer(self, worker_id, *, machine_token):
+        """Read exact eligible STOP identity, not a reservation or authorization."""
+        self.jobs._id(worker_id)
+        if not isinstance(machine_token, str) or not machine_token:
+            raise PermissionError("Current Worker credential required")
+        with closing(self.jobs._db()) as db, db:
+            db.execute("BEGIN")
+            self.jobs._authenticate_update_worker(db, worker_id, machine_token)
+            self.jobs._reject_update_hold(db, worker_id)
+            self.jobs._reject_pending_resume(db, worker_id)
+            pause = db.execute(
+                "SELECT job_id,request_id,stop_lease_sha256,ack_checkpoint_sha256 "
+                "FROM worker_update_pause_requests WHERE worker_id=? AND phase='acknowledged'",
+                (worker_id,),
+            ).fetchone()
+            if pause is None or any(value is None for value in pause):
+                raise ValueError("Exact supervised STOP ACK required")
+            job_id, request_id, lease_sha256, checkpoint_sha256 = pause
+            self._verify_committed_update_stop(db, worker_id, *pause)
+            checkpoint = self._bound_arena_checkpoint(db, worker_id, job_id)
+            active = db.execute(
+                "SELECT job_id,state,deadline FROM worker_job_safety WHERE worker_id=?",
+                (worker_id,),
+            ).fetchone()
+            if (checkpoint is None or self._stop_lease_digest(db, worker_id, job_id) != lease_sha256
+                    or hashlib.sha256(self._canonical_checkpoint(checkpoint).encode("utf-8")).hexdigest()
+                    != checkpoint_sha256 or not active or active[:2] != (job_id, "running")
+                    or active[2] is None or active[2] <= self.clock()):
+                raise ValueError("Exact Arena checkpoint or stopped lease differs")
+            self.jobs._authenticate_update_worker(db, worker_id, machine_token)
+            return {"job_id": job_id, "request_id": request_id,
+                    "lease_sha256": lease_sha256, "checkpoint_sha256": checkpoint_sha256}
+
+    def finalize_supervised_update(self, worker_id, job_id, request_id, *,
+                                   machine_token, origin, lease_sha256, checkpoint_sha256,
+                                   release_operation_id, hold_token, require_existing=False):
+        """Internal B1 contract, NOT an HTTP endpoint or installation authorization.
+
+        The trusted coordinator caller supplies its canonical origin, never an
+        untrusted Host/header. B2 must durably journal the exact operation before
+        transport and enforce native origin/credential binding. No caller-supplied
+        STOP boolean, checkpoint bytes or verification callback is accepted.
+        """
+        import re
+        from urllib.parse import urlsplit
+        from remote_worker_checkpoint_verifier import verify_chess_checkpoint
+
+        if type(require_existing) is not bool:
+            raise ValueError("Invalid interrupted update check mode")
+        self.jobs._id(worker_id)
+        self.jobs._id(job_id)
+        for value, length in ((request_id, 32), (lease_sha256, 64),
+                              (checkpoint_sha256, 64), (release_operation_id, 64), (hold_token, 64)):
+            if not isinstance(value, str) or not re.fullmatch(r"[a-f0-9]{%d}" % length, value):
+                raise ValueError("Invalid interrupted update identity")
+        if not isinstance(machine_token, str) or not machine_token:
+            raise PermissionError("Current Worker credential required")
+        if not isinstance(origin, str):
+            raise ValueError("Expected canonical coordinator origin")
+        host = urlsplit(origin).hostname
+        if (not host or origin != f"https://{host}" or len(host) > 253
+                or any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+                       for label in host.split("."))):
+            raise ValueError("Expected canonical coordinator origin")
+        hold_sha256 = hashlib.sha256(hold_token.encode("ascii")).hexdigest()
+        identity = (worker_id, job_id, lease_sha256, checkpoint_sha256, origin,
+                    release_operation_id, hold_sha256)
+        with closing(self.jobs._db()) as db, db:
+            db.execute("PRAGMA synchronous=FULL")
+            db.execute("BEGIN IMMEDIATE")
+            self.jobs._authenticate_update_worker(db, worker_id, machine_token)
+            now = self.clock()
+            receipt = db.execute(
+                "SELECT worker_id,job_id,lease_sha256,checkpoint_sha256,origin,"
+                "release_operation_id,hold_sha256,created_at,expires_at "
+                "FROM worker_interrupted_update_receipts WHERE request_id=?", (request_id,),
+            ).fetchone()
+            if receipt is not None:
+                if receipt[:7] != identity:
+                    raise ValueError("Interrupted update operation identity differs")
+                # Historical retry never reacquires a hold or refreshes its TTL.
+                created, expires = receipt[7:]
+            else:
+                if require_existing:
+                    raise ValueError("Interrupted update receipt missing")
+                self._verify_committed_update_stop(
+                    db, worker_id, job_id, request_id, lease_sha256, checkpoint_sha256,
+                )
+                checkpoint = self._bound_arena_checkpoint(db, worker_id, job_id)
+                if checkpoint is None or not verify_chess_checkpoint(checkpoint):
+                    raise ValueError("Verified Arena checkpoint required")
+                canonical = self._canonical_checkpoint(checkpoint)
+                if (not 0 < len(canonical.encode("utf-8")) <= 1024 * 1024
+                        or hashlib.sha256(canonical.encode("utf-8")).hexdigest() != checkpoint_sha256
+                        or self._stop_lease_digest(db, worker_id, job_id) != lease_sha256):
+                    raise ValueError("Exact Arena checkpoint or stopped lease differs")
+                # Existing helper enforces current lease, ACK, hold, resource and
+                # journal fences and performs checkpoint/hold/unknown atomically.
+                self.jobs._authenticate_update_worker(db, worker_id, machine_token)
+                now = self.clock()
+                self._finalize_pause_in_transaction(
+                    db, worker_id, job_id, request_id, hold_token=hold_token,
+                    checkpoint=checkpoint, canonical=canonical, sha256=checkpoint_sha256, now=now,
+                )
+                created, expires = now, now + 300
+                db.execute(
+                    "INSERT INTO worker_interrupted_update_receipts VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    (request_id, *identity, created, expires),
+                )
+            hold = db.execute(
+                "SELECT hold_token,created_at,expires_at FROM worker_update_holds WHERE worker_id=?",
+                (worker_id,),
+            ).fetchone()
+            released = db.execute(
+                "SELECT released_at_unix_ms FROM worker_update_release_receipts "
+                "WHERE worker_id=? AND hold_sha256=?", (worker_id, hold_sha256),
+            ).fetchone()
+            if released:
+                if hold and secrets.compare_digest(hold[0], hold_token):
+                    raise ValueError("Released hold was reused")
+                state = "released"
+            else:
+                if hold != (hold_token, created, expires):
+                    raise ValueError("Interrupted update hold does not match receipt")
+                saved = self._decode_resume_checkpoint(db.execute(
+                    "SELECT job_id,request_id,checkpoint_json,checkpoint_sha256 FROM worker_update_resume "
+                    "WHERE worker_id=?", (worker_id,),
+                ).fetchone())
+                safety = db.execute(
+                    "SELECT state,job_id,deadline FROM worker_job_safety WHERE worker_id=?", (worker_id,),
+                ).fetchone()
+                if (saved is None or (saved["job_id"], saved["request_id"], saved["sha256"])
+                        != (job_id, request_id, checkpoint_sha256)
+                        or safety != ("unknown", None, None)):
+                    raise ValueError("Interrupted update checkpoint or safety state changed")
+                self._verify_committed_update_stop(
+                    db, worker_id, job_id, request_id, lease_sha256, checkpoint_sha256,
+                )
+                if (self._stop_lease_digest(db, worker_id, job_id) != lease_sha256
+                        or self._bound_arena_checkpoint(db, worker_id, job_id) != saved["checkpoint"]):
+                    raise ValueError("Interrupted update Arena binding changed")
+                from remote_worker_assignment import reject_resource_reservation
+                reject_resource_reservation(db, worker_id)
+                self.jobs._reject_model_maintenance_hold(db, worker_id)
+                if self.jobs._journal_init_fenced(db, worker_id):
+                    raise ValueError("Worker journal initialization fenced")
+                now = self.clock()
+                state = "reserved" if created <= now < expires else "expired"
+            self.jobs._authenticate_update_worker(db, worker_id, machine_token)
+            return {"worker_id": worker_id, "job_id": job_id, "request_id": request_id,
+                    "lease_sha256": lease_sha256, "checkpoint_sha256": checkpoint_sha256,
+                    "release_operation_id": release_operation_id, "hold_sha256": hold_sha256,
+                    "origin": origin, "created_at": created, "expires_at": expires,
+                    "state": state, "install_allowed": False, "resume_available": False}
 
     def read_resume_checkpoint(self, worker_id):
         """Integrity-checked read for a future trusted resume dispatcher.
@@ -1191,6 +1430,10 @@ class WorkerUpdatePause:
                 "SELECT job_id,request_id,checkpoint_json,checkpoint_sha256 "
                 "FROM worker_update_resume WHERE worker_id=?", (worker_id,)
             ).fetchone()
+        return self._decode_resume_checkpoint(row)
+
+    @staticmethod
+    def _decode_resume_checkpoint(row):
         if row is None:
             return None
         job_id, request_id, raw, digest = row
@@ -1208,20 +1451,20 @@ class WorkerUpdatePause:
         return {"job_id": job_id, "request_id": request_id,
                 "checkpoint": checkpoint, "sha256": digest}
 
-    def resume_status(self, worker_id):
-        """Read-only coordinator status for the post-install Resume UI.
-
-        Never exposes checkpoint payload, request ID or hold capability.
-        A verified checkpoint without a dispatcher is NOT runnable; this
-        remains blocked until actual inference acceptance is wired.
-        """
+    def resume_status(self, worker_id, *, machine_token=None):
+        """Read checkpoint, task and reservation evidence in one authorized snapshot."""
         self.jobs._id(worker_id)
-        saved = self.read_resume_checkpoint(worker_id)
-        if saved is None:
-            return {"state": "no_checkpoint", "resume_available": False}
         with closing(self.jobs._db()) as db, db:
+            db.execute("BEGIN")
+            self.jobs._authenticate_update_worker(db, worker_id, machine_token)
+            saved = self._decode_resume_checkpoint(db.execute(
+                "SELECT job_id,request_id,checkpoint_json,checkpoint_sha256 "
+                "FROM worker_update_resume WHERE worker_id=?", (worker_id,),
+            ).fetchone())
+            if saved is None:
+                return {"state": "no_checkpoint", "resume_available": False}
             worker = db.execute(
-                "SELECT state,job_id FROM worker_job_safety WHERE worker_id=?",
+                "SELECT state,job_id,deadline FROM worker_job_safety WHERE worker_id=?",
                 (worker_id,),
             ).fetchone()
             hold = db.execute(
@@ -1229,13 +1472,14 @@ class WorkerUpdatePause:
                 (worker_id,),
             ).fetchone()
             pause = db.execute(
-                "SELECT phase FROM worker_update_pause_requests WHERE worker_id=?",
-                (worker_id,),
+                "SELECT job_id,request_id,phase,acknowledged_at FROM worker_update_pause_requests "
+                "WHERE worker_id=?", (worker_id,),
             ).fetchone()
-        if hold:
-            state = "waiting_update_reconciliation"
-        elif worker != ("unknown", None) or pause != ("acknowledged",):
+        if (worker != ("unknown", None, None) or not pause or pause[3] is None
+                or pause[:3] != (saved["job_id"], saved["request_id"], "acknowledged")):
             state = "blocked"
+        elif hold:
+            state = "waiting_update_reconciliation"
         else:
             state = "awaiting_local_engine"
         return {

@@ -47,3 +47,19 @@ Panel Android zastępuje poglądowe suwaki osiem razy wersjonowanymi stanami lim
 ## Automatyczna kompilacja bez dystrybucji (#441 A)
 
 PR i main wykonują pełne kontrolne buildy Android ARM64, z podpisem debug, kontrolą historycznego certyfikatu, wersji i sumy SHA-256, bez publikacji APK. Wynik compile-only nie stanowi wydania, autoryzacji instalacji ani dowodu fizycznego działania Workera. Autoryzowany Trusted Release nadal odrębny; nie zmienia się wersjonowanie, rejestr ani chronione klucze.
+
+## Kreator Latest i Pre-release (#463, etapy 1–4A)
+
+Oba kanały korzystają z jednego przypiętego kandydata. Panel pokazuje tag, versionCode i rozmiar, na żądanie ograniczony opis wydania oraz osobne potwierdzenia pobrania i instalacji. Zmiana wyboru unieważnia stare odpowiedzi i potwierdzenia. Submitted oznacza przekazanie do Androida, nie zainstalowanie; systemowa zgoda i późniejsza rekoncyliacja pozostają wymagane. Instalacja nadal wymaga idle_confirmed; ścieżka przerwanego zadania nie została włączona.
+
+## Jedna ścieżka PackageInstaller po zweryfikowanym STOP (#463, 4B2)
+
+Po osobnym potwierdzeniu instalacji i natywnej weryfikacji przypiętego APK istniejąca komenda może w przyszłości użyć dokładnego nadzorowanego ACK B1 zamiast idle_confirmed. Wymaga braku lokalnej generacji, nierozliczonego STOP/handoff, wcześniejszej sesji i aktywnych GGUF. Nie inicjuje STOP i nie oblicza idle z unknown. Przygotowanie sesji, trwały zapis PendingInstall, ponowna autoryzacja dokładnej rezerwacji i ostateczne sprawdzenie terminu poprzedzają jedno istniejące commit_staged_session. Systemowa zgoda Androida pozostaje niezależna. Kod nowej ścieżki jest domyślnie wyłączony; dotychczasowa instalacja bezczynna zachowana.
+
+## Spójne dowody rekoncyliacji (#463, B3.1A)
+
+Przed nową rezerwacją natywny instalator odrzuca każdą widoczną albo niejednoznaczną wcześniejszą sesję. Rekoncyliacja wykorzystuje istniejące `android_update_install_evidence::collect`: powtórny odczyt PackageManager, czasu instalacji, własnych sesji i callbacku. Wymaga historycznego certyfikatu, jednego signera, właściwej wersji i dokładnego session ID. Terminalny sukces wymaga statusu 0 i docelowego versionCode, a anulowanie/błąd statusu 1–8 i zachowanej poprzedniej wersji, bez widocznej sesji. Brak lub konflikt callbacku zatrzymuje release również przy oczekiwanej wersji. To lokalny dowód, nie atestacja serwera ani fizyczny test Androida.
+
+## Trwały zamiar sesji i recovery pre-commit (#463, B3.1B)
+
+Przed createSession istniejący zaszyfrowany PendingHold przechowuje wersjonowany zamiar: release, SHA-256, wersje, generację poświadczenia, zweryfikowany stan PackageManager i poprzedni callback oraz losową korelację. Android SessionParams otrzymuje lokalny URN referrera (nie sekret, nie adres pobrania ani atestacja); getMySessions, owner/target, tryb pełnej pojedynczej niestaged instalacji, getReferrerUri i isCommitted muszą być zgodne. Po createSession natywny callback zapisuje i odczytuje dokładny PendingInstall przed openWrite. Nie ma ponownego commit po restarcie, a błąd kopiowania zachowuje blokadę. Systemowa zgoda jest jawnie wymagana. API referrera musi zostać sprawdzone na rzeczywistym urządzeniu w #473; brak lub zmiana metadanych blokują operację.

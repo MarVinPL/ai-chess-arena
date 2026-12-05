@@ -39,3 +39,11 @@ Natywny magazyn app-private ogranicza dokument do 4096 B, waliduje zamknięty sc
 ## Bramka opt-in lokalnego monitoringu (#398)
 
 Włączenie istniejącego kolektora przez IPC wymaga exact revision trwałych preferencji, local_monitoring=true i natywnego foreground. Brak rewizji, zły CAS lub niepewny magazyn nie zezwala na włączenie. Wyłączenie nie wymaga rewizji, sieci ani zgody Areny. Zapis nowej rewizji serializuje się z autoryzacją monitoringu i najpierw wyłącza próbkowanie, także przed potencjalną awarią zapisu. UI jawnie odróżnia niepotwierdzoną zmianę od potwierdzonego wyłączenia. Nie zmienia to autorytatywnych ścieżek STOP/ACK, zgody zdalnej ani bramek wykonawczych.
+
+## Granica autoryzacji aktualizacji (#463)
+
+Opis wydania nie autoryzuje instalacji: natywne IPC odczytuje ograniczony JSON HTTPS bez przekierowań z przypiętego release ID, sprawdza tag, kanał i aktualny wybór, a UI wyświetla wyłącznie tekst. Zgody pobrania i instalacji są osobne. Ponowna autoryzacja odczytu stanu wznowienia w snapshot SQLite nie zmienia bramek STOP, podpisu, PackageInstaller ani rezerwacji.
+
+## Wiązanie przerwanej instalacji (#463, 4B2)
+
+Istniejący bound_password #465 sprawdza kanoniczny HTTPS origin, Worker ID i generację poświadczenia; permit obejmuje całą operację. Przed mutującym żądaniem PendingHold zawiera dokładny STOP, identyfikator przypiętego wydania, SHA-256 APK i poprzedni/docelowy versionCode. PendingInstall wiąże ten rekord skrótem z separacją domeny. Nie ma fallback do idle, drugiego hold ani ponownego tworzenia rezerwacji po utracie odpowiedzi; wyłącznie interrupted-check z nowym nonce. Rezerwacja B1 jest sprawdzana po zapisie dziennika sesji, przed commit; oryginalny termin ważności i monotoniczny limit nie są odnawiane. Weryfikacja historycznego certyfikatu, jednego signera, pakietu, wersji i strumienia APK pozostaje wymagana. Serwerowe pause/resume/hold i bramki #467 blokują przydziały. Pełny odbiór #465/#467 i #373 pozostaje osobny.

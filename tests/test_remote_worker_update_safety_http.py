@@ -230,7 +230,41 @@ def test_release_retry_after_commit_never_changes_a_new_hold_or_idle_proof(endpo
     assert post(dict(request, nonce="f" * 32), route="update-release")[0] == 401
 
 
-@pytest.mark.parametrize("route", ["update-reserve", "update-release", "update-hold-status"])
+def test_interrupted_update_status_preserves_hold_and_rejects_new_reservation(endpoint):
+    from remote_worker_update_pause import WorkerUpdatePause
+
+    db, token, post = endpoint
+    job_id = "job_12345678"
+    now = time.time()
+    with sqlite3.connect(db) as conn:
+        conn.execute("INSERT INTO worker_job_safety VALUES (?,?,'running',?,?)",
+                     (WORKER_ID, job_id, now + 60, now))
+    pause = WorkerUpdatePause(db)
+    request_id = pause.request(WORKER_ID, job_id)
+    pause.acknowledge(WORKER_ID, job_id, request_id,
+                      worker_stopped=True, checkpoint_verified=True)
+    checkpoint = {"schema_version": 1, "job_id": job_id, "resume_mode": "restart", "payload": {}}
+    hold_token = "a" * 64
+    result = pause.finalize_verified_pause(
+        WORKER_ID, job_id, request_id, hold_token=hold_token, checkpoint=checkpoint,
+        worker_stopped_verified=True, checkpoint_verifier=lambda value: value == checkpoint,
+    )
+
+    status, evidence = post(request_data(token), route="update-resume-status")
+    assert status == 200 and evidence == {
+        "authenticated": True, "source": "coordinator", "worker_id": WORKER_ID,
+        "nonce": NONCE, "resume_available": False,
+        "state": "waiting_update_reconciliation", "job_id": job_id,
+        "checkpoint_sha256": result["sha256"],
+    }
+    status, safety = post(request_data(token), route="update-safety")
+    assert status == 200 and safety["install_allowed"] is False and safety["state"] == "unknown"
+    assert post(dict(request_data(token), hold_token="b" * 64), route="update-reserve")[0] == 409
+    assert pause.jobs.validate_update_hold(WORKER_ID, hold_token)
+    assert pause.read_resume_checkpoint(WORKER_ID)["checkpoint"] == checkpoint
+
+
+@pytest.mark.parametrize("route", ["update-reserve", "update-release", "update-hold-status", "update-resume-status"])
 @pytest.mark.parametrize("change", ["revoke", "rotate", "expire"])
 def test_hold_operations_recheck_credentials_after_http_admission(endpoint, monkeypatch, route, change):
     db, token, post = endpoint
@@ -254,7 +288,10 @@ def test_hold_operations_recheck_credentials_after_http_admission(endpoint, monk
                              (int(time.time()) - 1, worker_id))
 
     monkeypatch.setattr(server.Handler, "_admit_worker_identity", invalidate_after_admission)
-    code, response = post({**request_data(token), "hold_token": hold}, route=route)
+    payload = request_data(token)
+    if route != "update-resume-status":
+        payload["hold_token"] = hold
+    code, response = post(payload, route=route)
     assert (code, response) == (401, {"error": "Brak autoryzacji"})
     assert jobs.validate_update_hold(WORKER_ID, hold) is (route != "update-reserve")
     assert jobs.state(WORKER_ID) == "idle_confirmed"

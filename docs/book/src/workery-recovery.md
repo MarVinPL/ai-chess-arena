@@ -27,3 +27,27 @@ Trwała oferta przypina dokładny przydział i dzierżawę, a niezależny obserw
 Rejestr diagnostyczny wiąże pomiary z właścicielem sesji i zachowuje ostatni wynik po join. Wynik błędu/anulowania nie zawiera wymyślonych pomiarów. To nie jest nowy dowód STOP, quiescence ani potwierdzenie zastosowania ruchu: dotychczasowe bramki i trwały outbox STOP są niezależne i niezmienione.
 
 Wynik lokalny odróżnia sukces pomiaru, znaną odmowę, znane anulowanie/przekroczenie czasu i błąd; dla wymuszonego join bez rozpoznanej przyczyny pozostaje interrupted_cause_unknown. Nie klasyfikuje przyczyny przez analizę tekstu błędu ani nie opisuje potwierdzenia ruchu/STOP przez serwer.
+
+## Odczyt przerwanej aktualizacji (#463, 4A)
+
+Istniejący odczyt resume_status sprawdza integralność zapisanych bajtów checkpointu oraz zgodność worker/job/request i fazy ACK w jednym snapshot z zadaniem oraz hold. Stan unknown bez aktywnego zadania, zgodny ACK i zachowany hold mogą dać waiting_update_reconciliation; niezgodność daje blocked. Brak hold przy zgodnych pozostałych dowodach daje awaiting_local_engine. Żaden wynik nie uruchamia zadania, nie konsumuje checkpointu ani nie przekazuje hold do instalatora. Brak checkpointu nie dowodzi sukcesu instalacji.
+
+## Atomowa finalizacja nadzorowanego STOP (#463, 4B1)
+
+Wewnętrzny kontrakt koordynatora `finalize_supervised_update` sprawdza aktualny token w transakcji BEGIN IMMEDIATE z synchronous=FULL. Wymaga dokładnego ACK protokołu v4, zgodnego handoff i STOP receipt oraz ponownie weryfikuje zapisany podpis niezależnego obserwatora (terminated albo completed z właściwym dowodem ruchu). Odtwarza i waliduje kanoniczny checkpoint z autorytatywnego poprzednika Areny; klient nie dostarcza checkpointu, flagi STOP ani funkcji weryfikującej. Współdzielona dotychczasowa finalizacja atomowo zapisuje checkpoint i hold, pozostawia pause, ustawia stan unknown i zapisuje potwierdzenie operacji w tej samej SQLite. Nie zmienia zasad rezerwacji zasobów, maintenance i journal-init.
+
+Potwierdzenie wiąże worker/job/request, digest dzierżawy i checkpointu, kanoniczny origin z zaufanego koordynatora, identyfikator przypiętego wydania oraz SHA-256 wcześniej zapisanego po stronie klienta tokenu hold. Nie kopiuje sekretu ani treści checkpointu. Ponowienie wymaga aktualnego uwierzytelnienia i dokładnej pierwotnej tożsamości. Aktywny hold i dowody są ponownie weryfikowane; TTL 300 s nie jest odnawiany. Wygaśnięcie nie zwalnia rezerwacji. Po zwolnieniu historyczne potwierdzenie nie odtwarza hold ani stanu idle; nie narusza nowszych rezerwacji. Niezgodność lub przerwany zapis nie daje autoryzacji.
+
+Kontrakt pozostaje wewnętrzny, bez nowej trasy HTTP, połączenia z instalatorem, nowych ustawień ani aktywacji. Identyfikator release jest tu wiązaniem operacji, nie niezależnym dowodem autentyczności APK. B2 musi rozliczyć trwały lokalny zapis dokładnej operacji, zaufany origin, aktualne powiązanie poświadczeń, ograniczony transport oraz ponowne sprawdzenie APK i lokalnego wykonawcy. Wynik zawsze ma install_allowed=false i resume_available=false. Wznowienie pozostaje w #308/#309.
+
+## Dzienniki przerwanej instalacji (#463, 4B2)
+
+Opcjonalne wersjonowane powiązanie w istniejącym PendingHold oraz digest w PendingInstall zachowują dokładny worker/origin/credential generation, job/request/lease/checkpoint, release i APK. Brak tych pól w historycznym zapisie idle zachowuje jego identyczną serializację, a mieszany lub zmieniony zapis jest odrzucany. Utrata odpowiedzi po rezerwacji pozwala wyłącznie sprawdzić istniejące potwierdzenie; restart lub awaria w oknie przed zapisem sesji pozostawia blokadę, nigdy automatyczny drugi installer. Istniejące rozliczenie po PackageManager wymaga zgodności obu dzienników i generacji przed zwolnieniem hold; dotychczasowy durable release intent pozostaje bez zmian. Nie dodano automatycznej rekoncyliacji osieroconej sesji, wznowienia ani usuwania checkpointu; B3 rozliczy pełne recovery i regresje, #308/#309 wznowienie.
+
+## Spójne dowody rekoncyliacji (#463, B3.1A)
+
+B3.1A: bez PendingInstall nie wolno zwrócić stanu no_pending_install, jeśli istnieje PendingHold lub widoczna/niejednoznaczna sesja Android. Historyczny callback bez obu dzienników i bez widocznej sesji nie tworzy operacji. Sam brak sesji nie dowodzi anulowania ani sukcesu. Nie adoptujemy i nie porzucamy osieroconej sesji bez trwałego powiązania z operacją; luka pomiędzy createSession a zapisem dziennika pozostaje do domknięcia w B3.1B. Nie usuwamy checkpointu, hold ani dzienników na podstawie niepewnego dowodu. #308/#309 i odbiór #473 pozostają osobne.
+
+## Trwały zamiar sesji i recovery pre-commit (#463, B3.1B)
+
+Awaria przed zapisem PendingInstall: tylko nowy trwały zamiar, aktualna generacja, niezmieniony podpisany stary pakiet/czas instalacji/callback i dokładna obserwacja OS pozwalają zapisać osobny rodzaj PendingInstall cancel_before_commit (ID sesji lub -1, gdy jej nie ma). Przed abandon zapis jest trwały; można anulować tylko jedną własną niezatwierdzoną sesję z dokładnym URN, nigdy zatwierdzoną, obcą lub niejednoznaczną. Po restarcie ten sam zapis pozwala rozliczyć brak sesji wraz z niezmienionym baseline i idempotentnym release. Sam brak sesji, upływ TTL, brak odpowiedzi, historyczny hold bez zamiaru lub niepewny zapis nie są podstawą release. Zwykły PendingInstall nadal wymaga terminalnych dowodów B3.1A; także awaria po jego zapisie bez callbacku pozostaje fail-closed. Brak automatycznego retry instalacji i brak zmian checkpointu, lease, #308/#309.

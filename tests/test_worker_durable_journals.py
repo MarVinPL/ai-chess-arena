@@ -56,7 +56,8 @@ def test_failed_marker_commit_fences_process_and_install_status():
     assert status.index("credential_change_gate()") < status.index("android_update_install_journal::load()")
     assert "blocked: true" in status
     save = (SRC / "android_update_install_journal.rs").read_text().split("pub(crate) fn save(", 1)[1].split("#[cfg(test)]", 1)[0]
-    assert "android_update_recovery::load_pending()?.is_none()" in save
+    assert "android_update_recovery::load_pending()?" in save
+    assert "verify_hold_binding(p, &hold)?" in save
 
 
 def test_android_initialization_ui_leaves_native_proof_and_secrets_in_rust():
@@ -104,3 +105,46 @@ def test_native_stop_delete_requires_receipt_and_durable_cas():
     assert cas.index("uncertain = true") < cas.index(".commit()") < cas.index("check(!prefs.contains(name))") < cas.index("uncertain = false")
     assert "@Synchronized" in kotlin.split("fun journalDeleteNativeStop", 1)[0].rsplit("fun journalDelete(", 1)[1]
     assert "journalDeleteNativeStop" not in (SRC / "lib.rs").read_text()
+
+
+def test_interrupted_install_has_one_installer_and_preserves_fail_closed_boundaries():
+    lib = (SRC / "lib.rs").read_text()
+    coordinator = (SRC / "android_update_coordinator.rs").read_text()
+    hold = (SRC / "android_update_recovery.rs").read_text()
+    install_journal = (SRC / "android_update_install_journal.rs").read_text()
+    backend = (ROOT.parent / "worker_backend.py").read_text()
+    ui = (ROOT / "public/index.html").read_text()
+    install = lib.split("async fn install_downloaded_worker_apk(", 1)[1].split(
+        "// Caller holds the generation permit", 1)[0]
+    assert "const INTERRUPTED_UPDATE_ENABLED: bool = false;" in coordinator
+    assert "INTERRUPTED_UPDATE_ENABLED = False" in backend
+    assert 'os.environ.get("ARENA_AUTH_ORIGIN", "")' in backend
+    assert 'require_existing=mode == "interrupted-check"' in backend
+    reserve = coordinator.split("pub(crate) async fn reserve(\n", 1)[1].split(
+        "pub(crate) async fn recheck(", 1)[0]
+    assert reserve.index("save_pending(&pending)?") < reserve.index("request_receipt(&pending, false).await?")
+    request_receipt = coordinator.split("async fn request_receipt(", 1)[1].split(
+        "pub(crate) async fn reserve(", 1)[0]
+    assert "load_pending()?.as_ref() != Some(pending)" in request_receipt
+    assert "generation != op.credential_generation" in request_receipt
+    assert "check_only = true" in request_receipt
+    assert install.count("stage_verified_apk_session(") == 1
+    assert install.count("commit_staged_session(") == 1
+    assert install.index("acquire_local_operation()?") < install.index("begin_exclusive_update()?")
+    assert install.index("inspect_pinned_apk(") < install.index("reserve_interrupted_update(")
+    assert install.index("reserve_interrupted_update(") < install.index("stage_verified_apk_session(")
+    assert install.index("stage_verified_apk_session(") < install.index("android_update_install_journal::save(&journal)?")
+    assert install.index("android_update_install_journal::save(&journal)?") < install.index("recheck_interrupted_update(")
+    assert install.index("recheck_interrupted_update(") < install.index("verify_hold_binding(&journal, &pending)?")
+    assert install.index("verify_hold_binding(&journal, &pending)?") < install.index("commit_staged_session(")
+    assert "first.same_receipt(&checked)" in install
+    assert "first.require_current(&pending)?" in install
+    assert 'skip_serializing_if = "Option::is_none"' in hold
+    assert 'skip_serializing_if = "Option::is_none"' in install_journal
+    assert "credential_generation" in hold and "interrupted_hold_sha256" in install_journal
+    recovery = lib.split("async fn reconcile_installed_worker_update()", 1)[1].split(
+        "// Fail closed: a missing coordinator confirmation", 1)[0]
+    assert recovery.index("verify_hold_binding(&journal, &pending)?") < recovery.index("release_update(")
+    assert "generation != op.credential_generation" in recovery
+    assert "hold_token" not in ui and "interrupted-reserve" not in ui
+    assert "confirmUpdateAction(installApkButton," in ui

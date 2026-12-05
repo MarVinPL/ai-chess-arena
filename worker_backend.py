@@ -19,6 +19,64 @@ from remote_worker_http_validation import WorkerRequestError
 from remote_worker_stop_observer_api import ROUTE as STOP_OBSERVER_ROUTE, handle_stop_observer
 
 
+# B2 is source-integrated only. Enabling interrupted APK installation is a
+# separate decision after B3. No new route, runtime configuration or listener.
+INTERRUPTED_UPDATE_ENABLED = False
+
+
+def _handle_interrupted_update(self, path, DB, payload):
+    """Strict variants of the existing authenticated update routes."""
+    mode = payload.get("mode")
+    offer = mode == "interrupted-offer"
+    base = {"mode", "worker_id", "token", "nonce", "origin"}
+    operation = {"job_id", "request_id", "lease_sha256", "checkpoint_sha256",
+                 "release_operation_id", "hold_token"}
+    if set(payload) != (base if offer else base | operation):
+        raise WorkerRequestError(400)
+    if (not INTERRUPTED_UPDATE_ENABLED
+            or os.environ.get("ARENA_PHONE_WORKER_API_ENABLED") != "1"
+            or os.environ.get("ARENA_ANDROID_STOP_OBSERVER_API_ENABLED") != "1"):
+        self.send_json({"error": "Interrupted update unavailable"}, 503)
+        return
+    worker_id, token, nonce = (payload[k] for k in ("worker_id", "token", "nonce"))
+    if not isinstance(nonce, str) or not re.fullmatch(r"[a-f0-9]{32}", nonce):
+        raise WorkerRequestError(400)
+    # The configured public HTTPS origin is the authority, never Host or a
+    # forwarded header. A missing/mismatched configuration fails closed.
+    origin = os.environ.get("ARENA_AUTH_ORIGIN", "")
+    if (not re.fullmatch(r"https://[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?", origin)
+            or payload["origin"] != origin
+            or any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+                   for label in origin[8:].split("."))):
+        raise WorkerRequestError(400)
+    if not remote_worker_tokens.WorkerTokenStore(DB).authenticate(worker_id, token):
+        raise PermissionError("Worker authentication failed")
+    self._admit_worker_identity(path, worker_id)
+    from remote_worker_update_pause import WorkerUpdatePause
+
+    pause = WorkerUpdatePause(DB)
+    envelope = {"authenticated": True, "source": "coordinator", "nonce": nonce}
+    try:
+        if offer:
+            stop = pause.read_interrupted_update_offer(worker_id, machine_token=token)
+            self.send_json({**envelope, "worker_id": worker_id, "origin": origin,
+                            "state": "stop_verified", "stop": stop,
+                            "install_allowed": False, "resume_available": False})
+        else:
+            receipt = pause.finalize_supervised_update(
+                worker_id, payload["job_id"], payload["request_id"],
+                machine_token=token, origin=origin,
+                lease_sha256=payload["lease_sha256"], checkpoint_sha256=payload["checkpoint_sha256"],
+                release_operation_id=payload["release_operation_id"], hold_token=payload["hold_token"],
+                require_existing=mode == "interrupted-check",
+            )
+            for name in ("created_at", "expires_at"):
+                receipt[name + "_unix_ms"] = int(receipt.pop(name) * 1000)
+            self.send_json({**envelope, "receipt": receipt})
+    except ValueError:
+        self.send_json({"error": "Interrupted update proof or reservation mismatch"}, 409)
+
+
 def dispatch_worker_post(self, path, DB, live_lock, live_status):
     """Return True after handling a machine or independently signed observer POST."""
     if path == STOP_OBSERVER_ROUTE:
@@ -249,6 +307,9 @@ def dispatch_worker_post(self, path, DB, live_lock, live_status):
         # Never issues a job lease or exposes an unverified checkpoint.
         try:
             payload = self._read_worker_request(path)
+            if payload.get("mode") == "interrupted-offer":
+                _handle_interrupted_update(self, path, DB, payload)
+                return True
             if set(payload) != {'worker_id', 'token', 'nonce'}:
                 raise WorkerRequestError(400)
             worker_id, token, nonce = (
@@ -260,7 +321,7 @@ def dispatch_worker_post(self, path, DB, live_lock, live_status):
                 return True
             self._admit_worker_identity(path, worker_id)
             from remote_worker_update_pause import WorkerUpdatePause
-            snapshot = WorkerUpdatePause(DB).resume_status(worker_id)
+            snapshot = WorkerUpdatePause(DB).resume_status(worker_id, machine_token=token)
             self.send_json({
                 'authenticated': True, 'source': 'coordinator',
                 'worker_id': worker_id, 'nonce': nonce,
@@ -269,6 +330,8 @@ def dispatch_worker_post(self, path, DB, live_lock, live_status):
             })
         except WorkerRequestError as exc:
             self._reject_worker_request(exc)
+        except PermissionError:
+            self.send_json({'error': 'Brak autoryzacji'}, 401)
         except (ValueError, UnicodeError, json.JSONDecodeError):
             self.send_json({'error': 'Nieprawidłowe żądanie wznowienia'}, 400)
         except Exception:
@@ -281,6 +344,10 @@ def dispatch_worker_post(self, path, DB, live_lock, live_status):
         # The server NEVER permits installation or exposes signing keys.
         try:
             payload = self._read_worker_request(path)
+            if (path == '/api/remote-workers/update-reserve'
+                    and payload.get("mode") in ("interrupted-reserve", "interrupted-check")):
+                _handle_interrupted_update(self, path, DB, payload)
+                return True
             if set(payload) != {'worker_id', 'token', 'nonce', 'hold_token'}:
                 raise WorkerRequestError(400)
             worker_id, token, nonce = (

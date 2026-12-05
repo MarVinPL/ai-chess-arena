@@ -779,11 +779,18 @@ async fn check_update_safety(server: String, worker_id: String) -> Result<String
 // Read-only release discovery. GitHub metadata is never treated as permission
 // to install: signed Tauri artifacts and a verified idle state are required.
 #[derive(Serialize)]
+struct ReleaseCandidateDetails {
+    version_code: u64,
+    size_bytes: u64,
+}
+
+#[derive(Serialize)]
 struct ReleaseInfo {
     current_version: String,
     installed_version_code: Option<u64>,
     selection_id: Option<String>,
     latest_version: Option<String>,
+    candidate_details: Option<ReleaseCandidateDetails>,
     update_available: bool,
     release_notes_url: Option<String>,
     // Read-only indicator: candidate metadata is not an installable APK.
@@ -933,6 +940,10 @@ async fn check_android_worker_release(channel: WorkerReleaseChannel) -> Result<R
         installed_version_code: Some(installed.long_version_code),
         selection_id: upgrade.map(|_| id),
         latest_version: candidate.map(|row| row.release_tag.clone()),
+        candidate_details: candidate.map(|row| ReleaseCandidateDetails {
+            version_code: row.version_code,
+            size_bytes: row.size_bytes(),
+        }),
         update_available: upgrade.is_some(),
         release_notes_url: candidate.map(|row| {
             format!("https://github.com/MarVinPL/ai-chess-arena/releases/tag/{}", row.release_tag)
@@ -990,7 +1001,7 @@ async fn check_desktop_worker_release(channel: WorkerReleaseChannel) -> Result<R
     let installed = numeric_version(&current).ok_or("Nieprawidłowa wersja aplikacji")?;
     let candidate = newest_worker_release(&releases, channel);
     let Some((latest, tag, data)) = candidate else {
-        return Ok(ReleaseInfo { current_version: current, installed_version_code: None, selection_id: None, latest_version: None, update_available: false, release_notes_url: None, apk_asset_available: false });
+        return Ok(ReleaseInfo { current_version: current, installed_version_code: None, selection_id: None, candidate_details: None, latest_version: None, update_available: false, release_notes_url: None, apk_asset_available: false });
     };
     let expected_path = format!("/MarVinPL/ai-chess-arena/releases/tag/{tag}");
     let notes = data.get("html_url").and_then(|v| v.as_str())
@@ -1004,7 +1015,49 @@ async fn check_desktop_worker_release(channel: WorkerReleaseChannel) -> Result<R
     // Preserve the desktop informational comparison. APK operations are Android-only.
     let apk_asset_available = latest > installed
         && android_update_asset::select_apk_candidate(data, tag).is_some();
-    Ok(ReleaseInfo { current_version: current, installed_version_code: None, selection_id: None, latest_version: Some(tag.to_owned()), update_available: latest > installed, release_notes_url: notes, apk_asset_available })
+    Ok(ReleaseInfo { current_version: current, installed_version_code: None, selection_id: None, candidate_details: None, latest_version: Some(tag.to_owned()), update_available: latest > installed, release_notes_url: notes, apk_asset_available })
+}
+
+// Release notes are optional display text, independent of APK authorization.
+#[tauri::command]
+async fn read_worker_release_notes(selection_id: String) -> Result<Option<String>, String> {
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = selection_id;
+        Ok(None)
+    }
+    #[cfg(target_os = "android")]
+    {
+        #[derive(Deserialize)]
+        struct Notes {
+            id: u64,
+            tag_name: String,
+            draft: bool,
+            prerelease: bool,
+            body: Option<String>,
+        }
+        let candidate = release_selection()?.require(&selection_id)?.clone();
+        let client = reqwest::Client::builder()
+            .https_only(true)
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(8))
+            .build().map_err(|_| "Błąd klienta HTTPS")?;
+        let url = format!("https://api.github.com/repos/MarVinPL/ai-chess-arena/releases/{}", candidate.release_id());
+        let response = client.get(url)
+            .header(reqwest::header::USER_AGENT, "ai-chess-arena-worker-release-notes")
+            .send().await.map_err(|_| "Nie udało się odczytać opisu wydania")?;
+        if response.status() != reqwest::StatusCode::OK {
+            return Err("Opis wydania jest niedostępny".into());
+        }
+        let notes: Notes = bounded_json_response(response, 128 * 1024).await?;
+        if notes.id != candidate.release_id() || notes.tag_name != candidate.release_tag
+            || notes.draft || notes.prerelease != (candidate.channel()? == WorkerReleaseChannel::PreRelease)
+        {
+            return Err("Opis dotyczy innego wydania".into());
+        }
+        release_selection()?.require(&selection_id)?;
+        Ok(notes.body.map(|body| body.trim().chars().take(4096).collect()))
+    }
 }
 
 // The WebView supplies only the opaque ID issued for the native selection.
@@ -1083,11 +1136,19 @@ async fn install_downloaded_worker_apk(
             || android_update_install_journal::load()?.is_some() {
             return Err("Wcześniejsza instalacja wymaga uzgodnienia".into());
         }
+        // Reject an orphan or ambiguous OS session BEFORE creating another
+        // coordinator hold. Session absence alone does not resolve a hold.
+        if android_update_package_installer::observe_own_session()?
+            != android_update_package_installer::SessionObservation::NoVisibleSession
+        {
+            return Err("Wcześniejsza sesja Android wymaga uzgodnienia".into());
+        }
         let _gguf_gate = android_model_runtime_guard::begin_exclusive_update()?;
         // Never turn a failed/unknown coordinator response into an idle state.
         // The server's reserve transaction rechecks state atomically.
         let state = check_update_safety(server.clone(), worker_id.clone()).await?;
-        if state != "idle_confirmed" {
+        let interrupted = state != "idle_confirmed";
+        if interrupted && !android_update_coordinator::INTERRUPTED_UPDATE_ENABLED {
             return Err("Najpierw bezpiecznie przerwij zadanie Workera; brak potwierdzenia STOP".into());
         }
         let (pinned, expires_at) = refresh_pinned_candidate(&selection_id).await?;
@@ -1098,38 +1159,120 @@ async fn install_downloaded_worker_apk(
             return Err("Zezwól Android Workerowi na instalowanie aplikacji w ustawieniach systemu".into());
         }
         let _credential_use = credential_use_permit()?;
-        let machine_token = token_entry()?.get_password(&server, &worker_id)?;
+        let (machine_token, generation) = token_entry()?.bound_password(&server, &worker_id)?;
+        let (install_times, callback) = android_update_install_evidence::collect(None)?
+            .creation_baseline(previous)?;
+        let mut correlation = [0u8; 16];
+        getrandom::getrandom(&mut correlation).map_err(|_| "Brak identyfikatora zamiaru sesji")?;
+        let intent = android_update_recovery::SessionIntent {
+            schema_version: 1, correlation: correlation.iter().map(|b| format!("{b:02x}")).collect(),
+            credential_generation: generation, release_operation_id: pinned.release_operation_id.clone(),
+            apk_sha256: candidate.expected_sha256.clone(), previous_version_code: previous,
+            target_version_code: target, install_times, callback,
+        };
+        if !intent.valid() { return Err("Nieprawidłowy zamiar sesji".into()); }
         release_selection()?.require(&selection_id)?;
-        // reserve_update journals the random hold before any network request.
-        // The coordinator rejects running jobs and blocks further assignments.
-        android_update_coordinator::reserve_update(&server, &worker_id, &machine_token).await?;
-        // A superseded selection must never open a PackageInstaller session.
-        // This synchronous section orders commit against subsequent selections.
+        // A non-idle worker must obtain a distinct, exact B1 STOP receipt.
+        // Never reinterpret unknown as idle or call ordinary reserve_update
+        // after an interrupted reservation attempt fails.
+        let interrupted_hold = if interrupted {
+            Some(android_update_coordinator::reserve_interrupted_update(
+                &server, &worker_id, &pinned.release_operation_id,
+                &candidate.expected_sha256, previous, target, &intent,
+            ).await?)
+        } else {
+            // Existing idle path; reserve journals the hold before the request.
+            android_update_coordinator::reserve_update(&server, &worker_id, &machine_token, &intent).await?;
+            None
+        };
+        // Do not hold a synchronous selection lock across network awaits.
+        // Stage only while the exact selection, APK and active proof match.
+        let journal = {
+            let mut selection = release_selection()?;
+            selection.require(&selection_id)?;
+            if release_clock()? >= expires_at {
+                selection.invalidate(&selection_id);
+                return Err("Dowód wybranego wydania wygasł".into());
+            }
+            if let Some((pending, proof)) = &interrupted_hold {
+                proof.require_current(pending)?;
+                if android_update_recovery::load_pending()?.as_ref() != Some(pending) {
+                    return Err("Zapisana rezerwacja zmieniła się".into());
+                }
+            }
+            let (identity, installed_now, archive_code) =
+                android_update_package_manager::inspect_staged_worker_apk_details(&apk)?;
+            if identity != android_update_identity::IdentityCheck::Verified
+                || (installed_now, archive_code) != (previous, target)
+            {
+                return Err("Tożsamość zainstalowanego lub pobranego APK zmieniła się".into());
+            }
+            let pending = android_update_recovery::load_pending()?
+                .ok_or("Brak trwałego zamiaru sesji")?;
+            if pending.session_intent.as_ref() != Some(&intent) {
+                return Err("Zapisany zamiar sesji zmienił się".into());
+            }
+            android_update_package_installer::stage_verified_apk_session(
+                &apk, true, true, &candidate.expected_sha256, &pending, |session_id| {
+                    let journal = android_update_install_journal::PendingInstall::for_intent(
+                        &pending, session_id, None,
+                    )?;
+                    android_update_install_journal::save(&journal)?;
+                    Ok(journal)
+                },
+            )?
+        };
+        // An existing exact B1 receipt, not a second reservation, is checked
+        // again after staging and durable journal write. Any uncertainty
+        // leaves both journals and the session fenced for reconciliation.
+        let checked = if let Some((pending, first)) = &interrupted_hold {
+            let checked = android_update_coordinator::recheck_interrupted_update(pending).await?;
+            if !first.same_receipt(&checked) {
+                return Err("Koordynator zwrócił inną rezerwację".into());
+            }
+            Some(checked)
+        } else {
+            None
+        };
         let mut selection = release_selection()?;
         selection.require(&selection_id)?;
         if release_clock()? >= expires_at {
             selection.invalidate(&selection_id);
             return Err("Dowód wybranego wydania wygasł".into());
         }
-        let (identity, installed_now, archive_code) =
-            android_update_package_manager::inspect_staged_worker_apk_details(&apk)?;
-        if identity != android_update_identity::IdentityCheck::Verified
-            || (installed_now, archive_code) != (previous, target)
-        {
-            return Err("Tożsamość zainstalowanego lub pobranego APK zmieniła się".into());
+        let pending = android_update_recovery::load_pending()?
+            .ok_or("Brak zapisanej rezerwacji instalacji")?;
+        android_update_install_journal::verify_hold_binding(&journal, &pending)?;
+        if android_update_install_journal::load()?.as_ref() != Some(&journal) {
+            return Err("Dziennik instalacji zmienił się".into());
         }
-        let session_id = android_update_package_installer::stage_verified_apk_session(
-            &apk, true, true, &candidate.expected_sha256,
-        )?;
-        let journal = android_update_install_journal::PendingInstall {
-            session_id,
-            previous_version_code: previous,
-            target_version_code: target,
-            apk_sha256: candidate.expected_sha256,
-        };
-        android_update_install_journal::save(&journal)?;
+        if let Some((expected, first)) = &interrupted_hold {
+            if &pending != expected {
+                return Err("Zapisana rezerwacja zmieniła się".into());
+            }
+            first.require_current(&pending)?;
+            checked.as_ref().ok_or("Brak ponownej weryfikacji rezerwacji")?
+                .require_current(&pending)?;
+            let (identity, installed_now, archive_code) =
+                android_update_package_manager::inspect_staged_worker_apk_details(&apk)?;
+            if identity != android_update_identity::IdentityCheck::Verified
+                || (installed_now, archive_code) != (previous, target)
+            {
+                return Err("Tożsamość APK zmieniła się przed zatwierdzeniem".into());
+            }
+            // Recheck the two deadlines after local I/O, immediately before
+            // the existing single OS commit. No automatic retry of a session.
+            first.require_current(&pending)?;
+            checked.as_ref().ok_or("Brak ponownej weryfikacji rezerwacji")?
+                .require_current(&pending)?;
+        }
+        if release_clock()? >= expires_at {
+            selection.invalidate(&selection_id);
+            return Err("Dowód wybranego wydania wygasł".into());
+        }
         // Success here means submitted to Android, NOT installed.
         // Consent is handled by the non-exported Kotlin receiver.
+        let session_id = journal.session_id;
         android_update_package_installer::commit_staged_session(session_id)?;
         selection.invalidate(&selection_id);
         Ok("submitted")
@@ -1453,35 +1596,85 @@ async fn reconcile_installed_worker_update() -> Result<&'static str, String> {
         if let Some(outcome) = credential_journal::recover_install_release()? {
             return Ok(outcome.label());
         }
-        let journal = match android_update_install_journal::load()? {
-            Some(journal) => journal,
-            None => return Ok("no_pending_install"),
+        use android_update_install_evidence::{Outcome, PrecommitAction};
+        use android_update_install_journal::{PendingInstall, RecoveryKind};
+        let pending = android_update_recovery::load_pending()?;
+        let journal = android_update_install_journal::load()?;
+        let pending = match pending {
+            Some(pending) => pending,
+            None => {
+                if journal.is_some() { return Err("Brak rezerwacji dla dziennika instalacji".into()); }
+                let evidence = android_update_install_evidence::collect(None)?;
+                return Ok(if evidence.no_pending_install(false) { "no_pending_install" } else { "not_confirmed" });
+            }
         };
-        let pending = android_update_recovery::load_pending()?
-            .ok_or("Nie ma rezerwacji koordynatora dla instalacji")?;
-        let installed = android_update_package_manager::inspect_installed_worker_identity()?;
-        let outcome = if !android_update_identity::installed_update_matches_journal(
-            &installed, journal.previous_version_code, journal.target_version_code,
-        ) {
-            // Android explicitly reports failure/cancellation, AND the old
-            // installed package remains intact with the original signing key:
-            // only then may we release the hold. Absent/pending callbacks or
-            // changed package identity keep the transaction blocked.
-            let status = android_update_package_installer::read_session_result(journal.session_id)?;
-            let old_app_intact = installed.package_name == android_update_identity::WORKER_PACKAGE_ID
-                && installed.platform_signing_verified
-                && installed.current_signer_count == 1
-                && installed.certificate_sha256 ==
-                   android_update_identity::WORKER_SIGNING_CERT_SHA256
-                && installed.long_version_code == journal.previous_version_code;
-            if !old_app_intact || !status.is_some_and(|code| code > 0) {
+        // Both normal and pre-create recovery retain the exact credential
+        // generation, never a new worker or an arbitrary WebView identity.
+        let machine_token = if let Some(intent) = &pending.session_intent {
+            let (token, generation) = token_entry()?.bound_password(&pending.server, &pending.worker_id)?;
+            if generation != intent.credential_generation {
+                return Err("Poświadczenie zapisanego zamiaru zmieniło się".into());
+            }
+            token
+        } else if let Some(op) = &pending.interrupted {
+            let (token, generation) = token_entry()?.bound_password(&pending.server, &pending.worker_id)?;
+            if generation != op.credential_generation {
+                return Err("Poświadczenie zapisanej aktualizacji zmieniło się".into());
+            }
+            token
+        } else {
+            token_entry()?.get_password(&pending.server, &pending.worker_id)?
+        };
+        let journal = match journal {
+            Some(journal) => journal,
+            None => {
+                // Only the new pre-create protocol can prove that no commit
+                // was possible without a checked normal install journal.
+                // Never adopt/commit a historical or unidentified session.
+                let Some(intent) = &pending.session_intent else { return Ok("not_confirmed"); };
+                let evidence = android_update_install_evidence::collect_for_intent(intent)?;
+                let PrecommitAction::RecordCancellation(id) = evidence.precommit_action(intent, None)
+                    else { return Ok("not_confirmed"); };
+                let journal = PendingInstall::for_intent(&pending, id, Some(RecoveryKind::CancelBeforeCommit))?;
+                android_update_install_journal::save(&journal)?;
+                journal
+            }
+        };
+        android_update_install_journal::verify_hold_binding(&journal, &pending)?;
+        let (outcome, evidence) = if journal.cancellation_only() {
+            let intent = pending.session_intent.as_ref().ok_or("Brak zamiaru anulowania sesji")?;
+            let evidence = android_update_install_evidence::collect_for_intent(intent)?;
+            if evidence.precommit_action(intent, Some(journal.session_id)) == PrecommitAction::Abandon(journal.session_id) {
+                android_update_package_installer::abandon_precommit_session(&pending, &journal)?;
+            }
+            let evidence = android_update_install_evidence::collect_for_intent(intent)?;
+            if evidence.precommit_action(intent, Some(journal.session_id)) != PrecommitAction::Release {
                 return Ok("not_confirmed");
             }
-            InstallOutcome::Cancelled
+            (InstallOutcome::Cancelled, evidence)
         } else {
-            InstallOutcome::Installed
+            // Preserve B3.1A for every ordinary (including legacy) journal.
+            let evidence = android_update_install_evidence::collect(Some(&journal))?;
+            let outcome = match evidence.outcome() {
+                Outcome::InstalledCandidate if android_update_identity::installed_update_matches_journal(
+                    evidence.identity(), journal.previous_version_code, journal.target_version_code,
+                ) => InstallOutcome::Installed,
+                Outcome::FailedCandidate => InstallOutcome::Cancelled,
+                _ => return Ok("not_confirmed"),
+            };
+            (outcome, evidence)
         };
-        let machine_token = token_entry()?.get_password(&pending.server, &pending.worker_id)?;
+        // Re-read both journals and the appropriate OS evidence immediately
+        // before the one authenticated, idempotent release request.
+        if android_update_recovery::load_pending()?.as_ref() != Some(&pending)
+            || android_update_install_journal::load()?.as_ref() != Some(&journal)
+        { return Ok("not_confirmed"); }
+        let latest = if journal.cancellation_only() {
+            android_update_install_evidence::collect_for_intent(
+                pending.session_intent.as_ref().ok_or("Brak zamiaru sesji")?,
+            )?
+        } else { android_update_install_evidence::collect(Some(&journal))? };
+        if latest != evidence { return Ok("not_confirmed"); }
         let receipt = android_update_coordinator::release_update(
             &pending.server, &pending.worker_id, &machine_token,
         ).await?;
@@ -1687,7 +1880,7 @@ mod version_tests {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![worker_version, worker_status, inspect_phone_model_storage, inspect_embedded_llama_engine, prepare_reserved_phone_gguf, benchmark_reserved_phone_gguf, inspect_phone_quic_protocol, inspect_phone_local_model, inspect_android_hardware_profile, read_local_resource_preferences, initialize_local_resource_preferences, save_local_resource_preferences, set_local_resource_monitoring, inspect_android_resource_snapshot, set_telemetry_sharing, sync_worker_telemetry, reconcile_telemetry_consent, pause_worker_telemetry, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, report_worker_version, preview_worker_job, check_worker_release, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, execute_phone_inference_once, phone_inference_supported, reconcile_idle_phone_after_update])
+        .invoke_handler(tauri::generate_handler![worker_version, worker_status, inspect_phone_model_storage, inspect_embedded_llama_engine, prepare_reserved_phone_gguf, benchmark_reserved_phone_gguf, inspect_phone_quic_protocol, inspect_phone_local_model, inspect_android_hardware_profile, read_local_resource_preferences, initialize_local_resource_preferences, save_local_resource_preferences, set_local_resource_monitoring, inspect_android_resource_snapshot, set_telemetry_sharing, sync_worker_telemetry, reconcile_telemetry_consent, pause_worker_telemetry, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, report_worker_version, preview_worker_job, check_worker_release, read_worker_release_notes, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, execute_phone_inference_once, phone_inference_supported, reconcile_idle_phone_after_update])
         .run(tauri::generate_context!())
         .expect("failed to run remote worker GUI");
 }

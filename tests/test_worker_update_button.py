@@ -10,9 +10,9 @@ def test_update_button_is_explicitly_manual_and_hidden_by_default():
     assert 'id="updateNow" class="release-action"' in html
     assert 'target="_blank"' in html
     assert 'rel="noopener noreferrer"' in html
-    assert 'aria-describedby="updateManualHelp" hidden>Aktualizuj</a>' in html
+    assert 'aria-describedby="updateManualHelp" hidden>Otwórz wydanie na GitHub</a>' in html
     assert 'id="updateManualHelp"' in html
-    assert 'Nie pobiera ani nie instaluje APK.' in html
+    assert '<details id="updateFallback" hidden>' in html
     assert '.release-action[hidden]{display:none}' in html
 
 
