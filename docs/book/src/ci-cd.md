@@ -135,3 +135,5 @@ No historical download, real lease or service activation in CI.
 #583 etap 4A: usunięto F1 (drugi nierozliczony zamiar wycofania) i F2 (brak powiązania zgody z dokładnym dry-run); 215 testów, w tym 204 zachowane. F3 wymaga rzeczywistej wyłączności writerów przez #584. Odbiór GitHub CI nadal osobno.
 
 #584 etap 1: tools/systemd_effective_contract.py i tests/test_systemd_effective_contract.py porównują ograniczony zredagowany snapshot efektywnej konfiguracji systemd offline; zgodność z zaobserwowanym stanem legacy nie autoryzuje wdrożenia. Kontrakt docs/deployment/systemd-effective-contract.md.
+
+#584 etap 2: tools/systemd_candidate_preflight.py i tests/test_systemd_candidate_preflight.py — jedna skonsolidowana implementacja, zablokowane szablony, runtime przypięty do pełnego SHA i manifestu #583, preflight mountów/pojemności. 157 testów offline, systemd-analyze verify na alternatywnym katalogu fixture. Brak instalacji, uruchomienia i CI.

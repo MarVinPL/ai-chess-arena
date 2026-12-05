@@ -179,3 +179,14 @@ switch. Stage 5: independent review and required free hosted CI
 after separate approval. Each stage requires current HEAD/main and
 owner approval. Actual deployment/activation and physical Worker
 tests remain separately gated. No costs.
+
+## Stage 2 consolidated source candidates
+
+See docs/deployment/systemd-modular-candidates.md and the single
+deploy/systemd/candidates example set. Independently prepared
+overlapping local drafts were consolidated with original sources
+preserved in private evidence. Exact observed sandbox/data baseline,
+immutable full-SHA release selection and #583 manifest checks,
+selected-resource mount fragment and independently pinned host
+preflight. Keep the explicit non-start sentinel, no installation,
+no credential or private drop-in inference. All stage-1 tests retained.

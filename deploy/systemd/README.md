@@ -179,3 +179,9 @@ current effective production configuration. See
 redacted audit, observed differences, incomplete private drop-in
 review, offline comparison and #583/#585/#586 integration gates.
 Do not install or activate units from this audit.
+
+Stage 2 adds candidates/ source-only examples and the bounded
+tools/systemd_candidate_preflight.py verifier. See
+../../docs/deployment/systemd-modular-candidates.md. The consolidated
+examples intentionally block start and must not be installed. The
+separate selected-resource mount fragment is not an API drop-in.
