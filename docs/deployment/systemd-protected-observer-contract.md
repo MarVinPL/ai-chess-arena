@@ -215,3 +215,75 @@ closure, independent timer and durable latch. No production action
 without separate approval. Stage 4: selectors/rollback only with
 #583/#585 verified handoff. Stage 5: independent review/free hosted
 CI. Operational NO-GO.
+
+## Stage 3B — bounded collector and owned-child STOP adapter
+
+tools/systemd_owned_observer.py is a source-only trusted-controller
+component, not a launcher, deployed observer, PID1 adapter or general
+signal API. It duplicates an already retained original pidfd and
+pins the proc directory, checks direct child ancestry, boot/owner
+process identity, target, start ticks, all four UID/GID fields,
+five namespace inode identities, cgroup path and bounded executable
+digest/identity. No numeric PID fallback or reacquisition after
+loss. Bounded actual proc records and repeated samples, mountinfo
+digest, exact cgroup2 mount/device/inode and direct member records;
+reject descendant cgroups and inconsistent members. The digest of
+the unit mount view is not verification of the full resource closure.
+A stable sample is not an atomic census or proof against transient
+escapes, external writers or exec ABA. No inspection of raw argv,
+environment, credential material or production process contents.
+
+The latch consumes an independently provisioned private directory
+descriptor and exact pinned regular 0600 file "armed". One append,
+file and directory fsync, exact readback, inode/device/mount/owner/
+mode/link/xattr checks and exclusive nonblocking local custody.
+No reset or automatic reuse. Existing nonempty or torn marker refuses
+rearm; failed write/fsync cannot acknowledge arming. This is a sticky
+armed marker, not a complete durable event journal. It binds the
+already observed child, attempt and window: a future launcher must
+keep the child nonexecuting until durable arming and watchdog readiness
+are confirmed. This module supplies neither that launch barrier nor
+an authenticated independent head. Empty marker after failed first
+write or correlated storage rollback is not evidence of safety.
+No actual provisioning, recovery authority or power-loss proof.
+
+The watchdog holds its own duplicate pidfd, independent of observer
+closure and the shared release lock. A protected caller must actually
+run the watchdog separately from blocking observation and transport;
+checkpoint booleans are internal trusted coordination, not independent
+evidence. Local monotonic deadlines, sticky in-memory fault, bounded
+TERM grace (at most one second, also limited by remaining total
+window), escalation and exit poll. No network, release transaction,
+disk write or lookup of a replacement PID on STOP. Positive pidfd
+exit is only child exit; failure remains frozen. No release, HOLD,
+execution or full #600 Stop authorization. No automatic retry of a
+signal denied by the kernel. A watchdog thread is not hard realtime,
+and cannot survive termination of its containing controller. Its
+retained handle cannot be reconstructed from a disk marker. Separate
+protected manager/launcher handoff, independently scheduled watchdog
+and crash/restart containment are required before actual task start.
+The same-UID fixture is not a security boundary or protected
+production identity.
+
+The collector never marks consumers_complete or writers_excluded.
+No new #583 Review provider, ledger, lock or writer authorization.
+The actual shared flock test shows that STOP of an owned fixture
+child does not wait on release transactions. It does not show
+enforced consumer participation or global writer exclusion.
+Independent enumeration of unmanaged consumers, writable aliases,
+open descriptors/mappings and actual protected cgroup/namespace
+closure, same retained empty cgroup proof, exit code and #585
+provenance remain gates. Existing #600 HoldEvidence domain and
+reference predicates unchanged. No wire implementation.
+
+300/300 selected tests: all 275 previous cases unchanged and 25
+new. Actual harmless directly owned child proc/pidfd observation,
+natural exit, local STOP at fault/deadline and with shared flock
+held, observer-close custody, real marker fsync/readback and local
+fault fixtures. Cgroup membership files are synthetic; no production
+cgroup created, modified or qualified. Escalation ordering and denied
+signal are simulated, not production escalation tests. Actual
+permission separation, PID1 ownership, durable prelaunch barrier,
+controller-failure stop, full visibility/writer exclusion and
+independent recovery remain operational NO-GO. Stage 3B bounded
+component acceptance is not complete stage-3 handoff acceptance.

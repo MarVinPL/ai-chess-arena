@@ -82,3 +82,5 @@ mount, configuration or time-state change in this source stage.
 #584 etap 2: docs/deployment/systemd-modular-candidates.md — polityka API niezależna od /data, osobna zależność jedynie od wybranego SDK/Rustup, weryfikacja UUID/mount ID/ext4, stała SQLite /var/lib/ai-chess-arena/arena.sqlite3 i rezerwa 11 GiB. Chroniony drop-in i efektywne środowisko nadal do odbioru; przykłady blokują start. Równoległe projekty źródłowe skonsolidowano, bez drugiego kontrolera.
 
 #584 etap 3A: docs/deployment/systemd-protected-observer-contract.md — chroniony obserwator i współdzielony handoff #583, odrębne lokalne STOP i zdalne HOLD #600, bez nowych usług, uprawnień, blokady rejestru lub zmiany szablonów. Rzeczywista kompletność widoczności, wyłączność, timer i trwały latch nadal do kwalifikacji.
+
+#584 etap 3B: chroniony adapter źródłowy w tools/systemd_owned_observer.py, osobny zachowany pidfd dla STOP, marker z fsync bez automatycznego resetu. Nie utworzono usługi ani produkcyjnego markera. Awaria całego kontrolera, pełne cgroup/namespace i writer exclusion pozostają bramkami.
