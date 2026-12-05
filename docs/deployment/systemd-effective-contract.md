@@ -190,3 +190,11 @@ immutable full-SHA release selection and #583 manifest checks,
 selected-resource mount fragment and independently pinned host
 preflight. Keep the explicit non-start sentinel, no installation,
 no credential or private drop-in inference. All stage-1 tests retained.
+
+## Stage 3A observer and handoff
+
+See docs/deployment/systemd-protected-observer-contract.md.
+Bounded offline identity, membership and STOP fact contracts,
+mandatory independent local STOP and explicit #583 shared-lock
+and #600 v2 integration boundaries. No new runtime or stop executor.
+Actual protected observation, handoff, timer and latch remain gates.

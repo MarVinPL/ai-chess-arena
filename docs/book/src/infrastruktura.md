@@ -80,3 +80,5 @@ mount, configuration or time-state change in this source stage.
 #584 etap 1: docs/deployment/systemd-effective-contract.md rozlicza różnice między szablonem systemd a efektywnymi ustawieniami VPS, osobną ścieżkę trwałej SQLite, historyczny runtime, chronione referencje do sekretów i bramki #583/#585/#586. Prywatny drop-in pozostaje niezakwalifikowany; nie instalowano jednostek ani nie dodawano zależności /data.
 
 #584 etap 2: docs/deployment/systemd-modular-candidates.md — polityka API niezależna od /data, osobna zależność jedynie od wybranego SDK/Rustup, weryfikacja UUID/mount ID/ext4, stała SQLite /var/lib/ai-chess-arena/arena.sqlite3 i rezerwa 11 GiB. Chroniony drop-in i efektywne środowisko nadal do odbioru; przykłady blokują start. Równoległe projekty źródłowe skonsolidowano, bez drugiego kontrolera.
+
+#584 etap 3A: docs/deployment/systemd-protected-observer-contract.md — chroniony obserwator i współdzielony handoff #583, odrębne lokalne STOP i zdalne HOLD #600, bez nowych usług, uprawnień, blokady rejestru lub zmiany szablonów. Rzeczywista kompletność widoczności, wyłączność, timer i trwały latch nadal do kwalifikacji.
