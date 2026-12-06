@@ -16,14 +16,14 @@ button[data-icon]::before{content:attr(data-icon);display:inline-block;margin-in
 #preferenceInputs input[type=text],#preferenceInputs select{min-width:0;max-width:100%}
 #preferenceInputs [aria-invalid=true]{border:2px solid #fca5a5}
 #preferenceInputs input:focus-visible,#preferenceInputs select:focus-visible{outline:2px solid #c7d2fe;outline-offset:2px}
-#runtimeSnapshotValues,#runtimeLastMeasurement{overflow-wrap:anywhere;margin:12px 0}
-#runtimeSnapshotValues dt,#runtimeLastMeasurement dt{color:#aab7ca;margin-top:8px}
-#runtimeSnapshotValues dd,#runtimeLastMeasurement dd{margin:2px 0}
+#runtimeSnapshotValues,#runtimeLastMeasurement,#runtimeRevisionValues,#runtimePreparationValues,#runtimeCacheValues{overflow-wrap:anywhere;margin:12px 0}
+#runtimeSnapshotValues dt,#runtimeLastMeasurement dt,#runtimeRevisionValues dt,#runtimePreparationValues dt,#runtimeCacheValues dt{color:#aab7ca;margin-top:8px}
+#runtimeSnapshotValues dd,#runtimeLastMeasurement dd,#runtimeRevisionValues dd,#runtimePreparationValues dd,#runtimeCacheValues dd{margin:2px 0}
 .grid>*,.panel{min-width:0}
 </style></head><body><main class="shell"><header class="top"><div><div class="eyebrow">AI CHESS ARENA · REMOTE WORKER</div><h1>Udostępnij moc komputera</h1><p>Ty decydujesz, kiedy i ile zasobów udostępniasz.</p></div><span class="pill" id="version">Wersja: sprawdzanie…</span><span class="pill" id="status">● Niepołączony</span></header><div class="grid"><section class="panel"><h2>Połącz z Areną</h2><label for="server">Adres serwera HTTPS</label><input id="server" type="text" value="https://arena.148-113-182-137.sslip.io" placeholder="https://arena.148-113-182-137.sslip.io" autocomplete="off"><label for="workerId">Identyfikator komputera</label><input id="workerId" type="text" placeholder="np. komputer_domowy_01" autocomplete="off"><label for="code">Token dostępu</label><input id="code" type="password" placeholder="Token wygenerowany w panelu Areny" autocomplete="off"><label><input id="rememberToken" type="checkbox" checked> Zapamiętaj token bezpiecznie na tym komputerze</label><div class="buttons"><button id="saveToken" type="button">Zapisz token</button><button id="pair" type="button" aria-describedby="connectionFeedback">Sprawdź połączenie HTTPS</button><div id="connectionFeedback" class="connection-feedback" role="status" aria-live="polite" aria-atomic="true" data-state="idle"><span id="connectionFeedbackIcon" aria-hidden="true">ⓘ</span><span id="connectionFeedbackText">Nie sprawdzono jeszcze połączenia.</span></div><button id="previewJob" type="button" class="secondary" disabled>Sprawdź przydzielone zadanie</button><button class="secondary" id="forgetToken" type="button">Usuń zapisany token</button><button class="secondary" id="disconnect" disabled>Odłącz</button></div><p class="muted" id="jobFeedback" role="status" aria-live="polite">Podgląd zadania wymaga zaakceptowanego tokenu. Nie uruchamia obliczeń.</p><p class="muted">Token musi zostać wcześniej wygenerowany przez administratora Areny.</p></section><section class="panel"><h2>Limity zasobów</h2><div id="legacyResourceControls"><p class="muted">Ustawienia poglądowe — nie potwierdzają egzekwowania limitów.</p><label for="cpu">CPU: <strong id="cpuValue">50%</strong></label><input id="cpu" type="range" min="10" max="90" step="10" value="50"><label for="ram">RAM: <strong id="ramValue">2048 MB</strong></label><input id="ram" type="range" min="512" max="8192" step="512" value="2048"><label for="gpu">GPU: <strong id="gpuValue">Wyłączone</strong></label><input id="gpu" type="checkbox"></div>
 <section id="nativePreferencesPanel" aria-labelledby="nativePreferencesTitle" hidden>
 <h3 id="nativePreferencesTitle">Preferencje operatora Android</h3>
-<p class="muted" id="preferencesHelp">Zapis lokalny, także offline. Limity nie są jeszcze egzekwowane przez runtime (#295). Nieznane to nie to samo co świadomie nieskonfigurowane. Zero bajtów maksymalnej pamięci wyklucza dodatnie zapotrzebowanie.</p>
+<p class="muted" id="preferencesHelp">Zapis lokalny, także offline. Przygotowanie sprawdza wymagane limity dysku i energii; zastosowanie limitów wykonania pozostaje niezweryfikowane (#295). Nieznane to nie to samo co świadomie nieskonfigurowane. Zero bajtów maksymalnej pamięci wyklucza dodatnie zapotrzebowanie.</p>
 <p id="preferencesStatus" role="status" aria-live="polite" class="muted">Odczyt preferencji…</p>
 <p id="preferencesApplied" class="muted">Zastosowane limity: niezweryfikowane.</p>
 <p id="preferencesRevision" class="muted">Rewizja: nieznana.</p>
@@ -40,6 +40,15 @@ button[data-icon]::before{content:attr(data-icon);display:inline-block;margin-in
 <dl id="runtimeSnapshotValues" hidden></dl>
 <h4>Ostatni wynik lokalny</h4><p id="runtimeLastOutcome" class="muted">Brak danych.</p>
 <h4>Ostatni kompletny pomiar (historyczny)</h4><dl id="runtimeLastMeasurement" hidden></dl><p id="runtimeMeasurementStatus" class="muted">Brak danych.</p>
+<h4>Rewizje limitów (w chwili odczytu)</h4>
+<p id="runtimeRevisionStatus" class="muted">Brak danych.</p>
+<dl id="runtimeRevisionValues" hidden></dl>
+<h4>Ostatnie sprawdzenie przygotowania (historia)</h4>
+<dl id="runtimePreparationValues" hidden></dl>
+<h4>Integralność cache (w chwili odczytu)</h4>
+<p id="runtimeCacheStatus" class="muted">Brak danych.</p>
+<dl id="runtimeCacheValues" hidden></dl>
+<p class="muted">Odrębne obserwacje lokalne, nie potwierdzają przydziału, zwolnienia rezerwacji, gotowości ani pełnego kosztu RAM. Odczytaj ponownie, aby sprawdzić aktualność.</p>
 </div><div class="metric"><span>Wolne miejsce</span><strong id="ggufFree">—</strong></div>
 <div class="metric"><span>Rezerwa systemowa</span><strong id="ggufReserve">—</strong></div>
 <div class="metric"><span>Dostępne dla modeli</span><strong id="ggufAvailable">—</strong></div>
@@ -174,8 +183,96 @@ function renderEvidenceRows(id,rows){
  }));
  node.hidden=!rows.length;
 }
+const proofHex=(value,length)=>typeof value==='string'&&value.length===length&&/^[0-9a-f]+$/.test(value);
+const proofPositive=value=>Number.isSafeInteger(value)&&value>0;
+const proofNonnegative=value=>Number.isSafeInteger(value)&&value>=0;
+const proofArtifact=a=>a&&[a.model_id,a.version_id,a.decision_id].every(proofPositive)
+ &&proofHex(a.sha256,64)&&proofPositive(a.size_bytes)&&a.size_bytes>=4&&a.size_bytes<=17179869184;
+const proofAge=(time,now)=>proofNonnegative(time)&&proofNonnegative(now)&&now>=time&&now-time<15000;
+function preparationHistory(p,now){
+ if(p?.schema_version!==1||p.policy_version!==1||p.owner_kind!=='preparation_operation'
+   ||!['prepare','reuse'].includes(p.operation)||!proofArtifact(p.owner)||!proofHex(p.owner.session_id,32)
+   ||!proofHex(p.checked_revision,32)||!proofNonnegative(p.checked_at_ms)||p.checked_at_ms>now
+   ||!proofNonnegative(p.energy_observed_at_ms)||!proofNonnegative(p.disk?.observed_at_ms)
+   ||p.energy_observed_at_ms>p.checked_at_ms||p.disk.observed_at_ms>p.energy_observed_at_ms)return null;
+ const d=p.disk;
+ if(d.state!=='checked'||![d.effective_reserve_bytes,d.additional_bytes,d.required_bytes,d.usable_bytes].every(proofNonnegative)
+   ||d.additional_bytes!==0||d.required_bytes!==d.effective_reserve_bytes||d.effective_reserve_bytes<10737418240
+   ||d.usable_bytes<d.required_bytes||p.desired_disk_reserve_bytes?.state!=='configured'
+   ||!proofNonnegative(p.desired_disk_reserve_bytes.value)
+   ||d.effective_reserve_bytes!==Math.max(10737418240,p.desired_disk_reserve_bytes.value))return null;
+ const validPreference=(v,valid)=>v&&((v.state==='configured'&&valid(v.value))||
+   (['unknown','not_configured'].includes(v.state)&&v.value===undefined));
+ const numberRange=max=>v=>proofNonnegative(v)&&v<=max;
+ const rules=[
+   ['min_battery_percent',numberRange(100),(v,d)=>v>=d],
+   ['max_thermal_status',numberRange(6),(v,d)=>v<=d],
+   ['require_charging',v=>typeof v==='boolean',(v,d)=>v===true&&d===true]
+ ];
+ for(const [key,valid,pass] of rules){
+  const l=p[key],d=l?.desired;
+  if(!validPreference(d,valid))return null;
+  if(d.state==='configured'){
+   if(key==='require_charging'&&d.value===false){if(l.state!=='not_required'||l.observed!==null)return null;}
+   else if(l.state!=='checked'||!valid(l.observed)||!pass(l.observed,d.value))return null;
+  }else if(d.state!=='not_configured'||l.state!=='not_configured'||l.observed!==null)return null;
+ }
+ for(const [key,valid] of [['ram_reserve_bytes',proofNonnegative],['max_execution_ram_bytes',proofNonnegative],
+  ['max_context_size',v=>proofPositive(v)&&v<=2147483647],['max_threads',v=>proofPositive(v)&&v<=2147483647]]){
+  const l=p[key];if(l?.state!=='not_applicable'||l.observed!==null||!validPreference(l.desired,valid))return null;
+ }
+ return p;
+}
+function renderResourceEvidence(snapshot){
+ const now=Date.now(),r=snapshot?.resource_revisions;
+ const view=r?.schema_version===1&&r.scope==='local_preparation_history'&&
+  proofNonnegative(r.observed_at_ms)&&r.observed_at_ms<=now&&r.applied_revision===null&&r.applied_state==='unknown';
+ const h=view?preparationHistory(r.last_preparation_check,r.observed_at_ms):null;
+ const desired=view&&proofHex(r.desired_revision,32)?r.desired_revision:null;
+ const checked=desired&&h&&r.checked_state==='recent_preparation_history'&&r.checked_revision===desired&&
+  h.checked_revision===desired&&h.checked_at_ms<=r.observed_at_ms&&
+  [h.checked_at_ms,h.disk.observed_at_ms,h.energy_observed_at_ms,r.observed_at_ms].every(t=>proofAge(t,now));
+ diagnosticText('runtimeRevisionStatus',view?'Lokalna migawka z '+evidenceTime(r.observed_at_ms)+'. Sprawdzenie przygotowania nie oznacza zastosowania limitów wykonania.':'Rewizje niedostępne.');
+ renderEvidenceRows('runtimeRevisionValues',view?[
+  ['Zapisana (desired)',desired||'Nieznana'],
+  ['Sprawdzona (checked) przy odczycie',checked?desired:'Nieznana / nieaktualna'],
+  ['Granica ważności sprawdzenia',checked?new Date(Math.min(h.checked_at_ms,h.disk.observed_at_ms,h.energy_observed_at_ms)+15000).toLocaleString('pl-PL'):'Brak danych'],
+  ['Zastosowana (applied)','Nieznana — brak dowodu wykonania']
+ ]:[]);
+ const states={checked:'Sprawdzono',not_configured:'Nieskonfigurowany',not_required:'Niewymagany',not_applicable:'Nie dotyczy przygotowania'};
+ const limit=(l,format)=>states[l.state]+(l.state==='checked'?' · odczyt: '+format(l.observed):'')+
+  (l.desired.state==='configured'?' · żądane: '+format(l.desired.value):'');
+ const yesno=v=>v===true?'Tak':'Nie';
+ renderEvidenceRows('runtimePreparationValues',h?[
+  ['Operacja i czas', (h.operation==='reuse'?'Reuse':'Prepare')+' · '+evidenceTime(h.checked_at_ms)],
+  ['Rewizja historyczna',h.checked_revision],['Identyfikator operacji',h.owner.session_id],
+  ['Model / wersja / decyzja',[h.owner.model_id,h.owner.version_id,h.owner.decision_id].join(' / ')],
+  ['SHA-256 przygotowania',h.owner.sha256],['Rozmiar artefaktu',gib(h.owner.size_bytes)],
+  ['Dysk — odczyt',gib(h.disk.usable_bytes)+' · '+evidenceTime(h.disk.observed_at_ms)],
+  ['Rezerwa dysku — efektywna / żądana',gib(h.disk.effective_reserve_bytes)+' / '+gib(h.desired_disk_reserve_bytes.value)],
+  ['Energia — czas odczytu',evidenceTime(h.energy_observed_at_ms)],
+  ['Bateria',limit(h.min_battery_percent,v=>v+'%')],['Termika',limit(h.max_thermal_status,String)],
+  ['Ładowanie',limit(h.require_charging,yesno)],['RAM reserve',limit(h.ram_reserve_bytes,gib)],
+  ['RAM wykonania',limit(h.max_execution_ram_bytes,gib)],['Kontekst',limit(h.max_context_size,String)],['Wątki',limit(h.max_threads,String)]
+ ]:[]);
+ const c=snapshot?.cache_observation,t=snapshot?.cache_observed_at_ms;
+ const valid=c?.schema_version===1&&c.state==='verified_local'&&c.scope==='app_process_cache_observation'&&
+  c.verification_method==='sha256_size_gguf_magic'&&proofArtifact(c)&&proofHex(c.verification_id,32)&&
+  proofHex(c.process_session_id,32)&&proofPositive(c.cache_generation)&&proofAge(c.verified_at_ms,now)&&
+  proofNonnegative(c.valid_until_ms)&&c.valid_until_ms-c.verified_at_ms===15000&&
+  proofNonnegative(t)&&t>=c.verified_at_ms&&t<=now&&t<c.valid_until_ms&&now<c.valid_until_ms;
+ diagnosticText('runtimeCacheStatus',valid?'Lokalna weryfikacja SHA-256, rozmiaru i sygnatury GGUF potwierdzona w chwili odczytu '+evidenceTime(t)+'. Nie jest dowodem bieżącej dostępności.':'Brak ważnego dowodu integralności cache przy odczycie (nie oznacza braku pliku).');
+ renderEvidenceRows('runtimeCacheValues',valid?[
+  ['Model / wersja / decyzja',[c.model_id,c.version_id,c.decision_id].join(' / ')],
+  ['SHA-256 cache',c.sha256],['Rozmiar artefaktu',gib(c.size_bytes)],
+  ['Identyfikator weryfikacji',c.verification_id],['Sesja obserwacji cache',c.process_session_id],
+  ['Generacja cache',String(c.cache_generation)],['Zweryfikowano',evidenceTime(c.verified_at_ms)],
+  ['Granica ważności (nie gwarancja dostępności)',new Date(c.valid_until_ms).toLocaleString('pl-PL')]
+ ]:[]);
+}
 function renderRuntimeSnapshot(snapshot){
  const available=snapshot?.schema_version===1&&snapshot.scope==='app_process';
+ renderResourceEvidence(available?snapshot:null);
  const n=available?snapshot.native:null,c=n?.effective_context_source==='last_context_getters'?n.effective_context:null;
  const session=available?snapshot.current_session:null;
  const last=available&&snapshot.history_available===true?snapshot.last_outcome:null;
@@ -233,7 +330,7 @@ async function inspectNativeDiagnostics(){
   diagnosticText('ggufReserve',gib(v?.reserve_bytes));
   diagnosticText('ggufAvailable',gib(v?.available_for_models_bytes));
   diagnosticText('ggufInventory',Number.isSafeInteger(v?.cached_models)&&v.cached_models>=0?v.cached_models+' modeli · '+gib(v.cached_bytes):'Nieznane');
-  diagnosticText('nativeDiagnosticFeedback','Wbudowana inferencja v4 nieaktywna. Cache nie jest dowodem integralności ani przydziału.');
+  diagnosticText('nativeDiagnosticFeedback','Wbudowana inferencja v4 nieaktywna. Inwentarz cache nie jest dowodem integralności ani przydziału.');
  }finally{button.disabled=false;}
 }
 async function inspectQuicProtocol(){

@@ -153,5 +153,43 @@ def test_http3_requires_native_lease_throughout_transfer():
     assert "register_native_methods" in rust
     assert 'let _gate = crate::android_model_runtime_guard::begin_exclusive_update()?' in rust
     assert "if sdk >= 34" in rust
-    assert "download_verified_gguf_via_http3(approved, check.clone())?" in rust
+    assert "download_verified_gguf_via_http3(approved, check.clone(), reserve_bytes)?" in rust
+    # The same immutable operator reserve reaches both existing transports.
+    assert "let reserve_bytes = gate.reserve()?;" in rust
+    assert "i64::try_from(reserve_bytes)" in rust
+    assert "&root, approved, reserve_bytes," in rust
+    assert "gate.verify(operation, force)" in rust
+    assert "DEFAULT_FREE_RESERVE_BYTES" not in rust
     assert "download_with_controlled_fallback(" not in LIB
+
+def test_cache_observation_uses_existing_mutation_and_verification_boundaries():
+    src = BASE / "remote_worker_gui/src-tauri/src"
+    obs = (src / "android_cache_observation.rs").read_text()
+    guard = (src / "android_model_runtime_guard.rs").read_text()
+    transfer = (src / "android_model_download.rs").read_text()
+    quic = (src / "android_model_quic.rs").read_text()
+    assert "const VALID_MS: u64 = 15_000" in obs
+    assert "latest: Option<Slot>" in obs
+    assert "state.invalidate();" in obs
+    assert "crate::android_cache_observation::begin_mutation()" in guard
+    assert "crate::android_cache_observation::invalidate()" in guard
+    assert "crate::android_cache_observation::begin_mutation()" in transfer
+    assert "crate::android_cache_observation::begin_mutation()" in CACHE
+    assert transfer.split("fn reconcile_partial_after_restart(", 1)[1].split("fn verify_partial_absent(", 1)[0].index("TransferGuard::new()?") < transfer.split("fn reconcile_partial_after_restart(", 1)[1].split("fn verify_partial_absent(", 1)[0].index("fs::remove_file")
+    joined = quic.split("pub(crate) async fn download_reserved_preparation", 1)[1].split("pub(crate) fn probe_protocol", 1)[0]
+    assert joined.index("begin_exclusive_update()?") < joined.index("download_with_controlled_fallback(")
+    assert joined.index("after_joined_success(") < joined.rindex("?(true, disk)?") < joined.index("observation.publish(_gate.cache_mutation())")
+    assert "android_cache_observation::latest(" not in LIB
+    runtime = (src / "android_runtime_observation.rs").read_text()
+    reader = runtime.split("pub(crate) fn read_runtime_snapshot(",1)[1].split("#[cfg(all(test, unix))]",1)[0]
+    assert reader.count("android_cache_observation::latest(&root)")==1
+    assert "attach_cache_observation(" in reader
+    assert runtime.count("android_cache_observation::latest(")==1
+    read = obs.split("fn read_at(", 1)[1].split("pub(crate) struct Mutation", 1)[0]
+    assert "verify_model(" not in read and "File::open(" not in read
+    assert "s.mutations != 0" in read and "s.generation != old.observation.cache_generation" in read
+    assert "release_reservation(" not in obs
+    assert "libc::IN_NONBLOCK | libc::IN_CLOEXEC" in obs
+    assert "libc::IN_MODIFY" in obs and "libc::EAGAIN" in obs
+    assert "libc::IN_ONESHOT" in obs
+    assert "slot.watch.quiet()" in read and "s.latest.as_ref()?.watch.quiet()" in read
