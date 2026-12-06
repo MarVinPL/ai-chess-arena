@@ -12,6 +12,9 @@ Worker jest aplikacją wykonawczą Tauri/Rust z GUI. Koordynator przydziela zada
 
 PairingRegistry obsługuje jednorazowe kody, jawne zatwierdzenie administratora, wygasające poświadczenia i odwołanie. Wywołanie approve wymaga wcześniejszej autoryzacji serwerowej. WorkerSessions wiąże sesję z zadaniami; testy obejmują powtórzenie przydziału, odwołanie sesji i nieuprawniony wynik. Wygaśnięcie nie dowodzi bezczynności. Regresje Tauri obejmują brak trwałego zapisu tokenu w plaintext przez onboarding i brak eksportu sekretu przez natywny magazyn.
 
+
+Istniejące IPC stanu tokenu zachowuje saved/missing/unavailable; wynik bool nie jest dowodem braku wpisu. Androidowy, bezargumentowy CredentialDiagnosticV1 (#465) przekazuje odrębny, zamknięty kod historycznej obserwacji, maksymalnie 512 B kanonicznego JSON. Brak dowodu lub nieobsługiwana komenda oznacza UNKNOWN. Nie przekazuje tokenu, identyfikatorów powiązania ani danych dzienników; nie stanowi uprawnienia do rejestracji, transmisji, przydziału lub odzyskania. Zobacz [diagnostykę Android](workery-android.md#pasywna-diagnostyka-poświadczeń-465).
+
 ## Zasady przydziału
 
 Protokół akceptuje określone pola i weryfikuje korelację wyniku oraz legalność UCI. Szczegóły wersji i limitu: [API](api.md). Odczyt gotowości nie jest przydziałem; właściwy przydział wymaga ponownej walidacji transakcyjnej. Zobacz [inferencję](workery-inferencja.md), [telemetrię](workery-telemetria.md) i [odzyskiwanie](workery-recovery.md).

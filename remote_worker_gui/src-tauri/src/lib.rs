@@ -67,6 +67,8 @@ mod android_resource_preferences;
 mod android_telemetry;
 #[cfg(target_os = "android")]
 mod android_worker_token_store;
+#[cfg(any(target_os = "android", test))]
+mod credential_diagnostic;
 mod credential_vault;
 mod credential_vault_native;
 #[allow(dead_code)]
@@ -365,11 +367,28 @@ fn has_saved_worker_token() -> bool {
 // No secret crosses IPC; distinguish missing from inaccessible storage.
 #[tauri::command]
 fn worker_token_state() -> &'static str {
-    match token_entry().and_then(|entry| entry.has_credential()) {
+    #[cfg(target_os = "android")]
+    let result = {
+        let (result, observation) = match token_entry() {
+            Ok(entry) => entry.observed_credential_state(|backend| backend.read_optional_observed()),
+            Err(error) => (Err(error), credential_diagnostic::Observation::Unknown),
+        };
+        credential_diagnostic::publish(observation);
+        result
+    };
+    #[cfg(not(target_os = "android"))]
+    let result = token_entry().and_then(|entry| entry.has_credential());
+    match result {
         Ok(true) => "saved",
         Ok(false) => "missing",
         Err(_) => "unavailable",
     }
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+fn inspect_worker_credential_diagnostic() -> &'static str {
+    credential_diagnostic::snapshot()
 }
 
 #[tauri::command]
@@ -1687,7 +1706,7 @@ mod version_tests {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![worker_version, worker_status, inspect_phone_model_storage, inspect_embedded_llama_engine, prepare_reserved_phone_gguf, benchmark_reserved_phone_gguf, inspect_phone_quic_protocol, inspect_phone_local_model, inspect_android_hardware_profile, read_local_resource_preferences, initialize_local_resource_preferences, save_local_resource_preferences, set_local_resource_monitoring, inspect_android_resource_snapshot, set_telemetry_sharing, sync_worker_telemetry, reconcile_telemetry_consent, pause_worker_telemetry, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, report_worker_version, preview_worker_job, check_worker_release, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, execute_phone_inference_once, phone_inference_supported, reconcile_idle_phone_after_update])
+        .invoke_handler(tauri::generate_handler![worker_version, worker_status, inspect_phone_model_storage, inspect_embedded_llama_engine, prepare_reserved_phone_gguf, benchmark_reserved_phone_gguf, inspect_phone_quic_protocol, inspect_phone_local_model, inspect_android_hardware_profile, read_local_resource_preferences, initialize_local_resource_preferences, save_local_resource_preferences, set_local_resource_monitoring, inspect_android_resource_snapshot, set_telemetry_sharing, sync_worker_telemetry, reconcile_telemetry_consent, pause_worker_telemetry, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, report_worker_version, preview_worker_job, check_worker_release, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, execute_phone_inference_once, phone_inference_supported, reconcile_idle_phone_after_update, #[cfg(target_os = "android")] inspect_worker_credential_diagnostic])
         .run(tauri::generate_context!())
         .expect("failed to run remote worker GUI");
 }
