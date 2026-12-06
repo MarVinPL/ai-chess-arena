@@ -20,6 +20,8 @@ Repozytorium zawiera aplikację Worker opartą na Tauri i Rust oraz moduły GUI.
 
 Zadanie zawiera tożsamość modelu, pozycję i limity inferencji; wynik jest sprawdzany przez koordynatora zgodnie z [kontraktem API](api.md). Szczegóły: [architektura i komunikacja](workery-wspolne.md), [backend inferencji](workery-inferencja.md).
 
+Pasywna diagnostyka poświadczeń Android (#465) pokazuje wyłącznie ostatnią zredagowaną obserwację istniejącego odczytu natywnego w bieżącym procesie. Nie wykonuje dodatkowego odczytu magazynu i nie potwierdza aktualnej autoryzacji ani gotowości Workera. Brak rozstrzygającej obserwacji oznacza UNKNOWN. Szczegóły: [Android Worker](workery-android.md).
+
 ## Telemetria i platformy
 
 Walidacja telemetrii i zasobów jest wspólna dla mechanizmów koordynatora; zobacz [telemetrię](workery-telemetria.md). Workflow multiplatform zawiera selektywną kompilację źródeł Workera, a oddzielny workflow testuje Rust. Status każdej platformy wymaga niezależnych dowodów: [macierz platform](workery-platformy.md).
