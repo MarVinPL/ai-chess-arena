@@ -1,5 +1,7 @@
 // #465: passive observation only. Never invoke the operational token-status
 // command, even when there is no observation or this command is unsupported.
+// Optional presentation hook; a no-op on non-Android platforms.
+let invalidateCredentialDiagnosticView = () => {};
 (() => {
   // Presentation only; the Rust command is independently Android-gated.
   // Do not probe a native command or alter existing desktop controls.
@@ -48,6 +50,7 @@
     ++revision;
     output.textContent = '';
   }
+  invalidateCredentialDiagnosticView = invalidate;
   clear.addEventListener('click', invalidate);
   for (const id of ['server', 'workerId', 'code']) {
     document.getElementById(id).addEventListener('input', invalidate, true);

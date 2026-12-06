@@ -26,6 +26,8 @@ Kod rozdziela rozpoznanie kandydata, pobieranie, tożsamość pakietu, stan inst
 
 Profil CredentialDiagnosticV1 pokazuje ostatni opublikowany wynik zwykłego natywnego odczytu tokenu w bieżącym procesie. Ręczne IPC `inspect_worker_credential_diagnostic` czyta wyłącznie atomową obserwację z RAM: bez otwierania SharedPreferences/Keystore, odszyfrowywania, ponowienia odczytu, dzienników i sieci. Po restarcie albo przy niejednoznacznym dowodzie wynik to UNKNOWN. Starszy poprawnie odszyfrowany format pozostaje zablokowany (LEGACY_UNBOUND oznacza zgodność składniową, nie dowód pochodzenia); MISSING i KEY_MISSING nie są emitowane w tym profilu. COMMIT_UNCERTAIN dotyczy wspólnej niepewności zapisu, nie jest dowodem awarii konkretnego rekordu. Diagnostyka nie zmienia zgód, gotowości, tożsamości, STOP ani ścieżek aktualizacji i nie jest bieżącym stanem lub autoryzacją. Nie resetować danych aplikacji; migracja i odzyskanie starszego poświadczenia pozostają poza tym zakresem. Fizyczny odbiór #473 pozostaje odrębny.
 
+Wskazanie diagnostyczne jest unieważniane również po zakończeniu istniejącego zapisu, usunięcia i odświeżenia stanu tokenu (także przy błędzie). Nie uruchamia to żadnej dodatkowej operacji natywnej.
+
 ## Niezależny nadzorca STOP (#291)
 
 Ścieżka nadzorowana wykorzystuje osobny pakiet Android z izolowanym executorem, wzajemną weryfikacją certyfikatów i UID oraz przekazaniem zweryfikowanego deskryptora GGUF przez Binder. Obie bramki wykonania są domyślnie wyłączone. Brak przypiętych produkcyjnych certyfikatów, niepodpisany nadzorca i nieodebrane fizycznie wykonanie nie pozwalają uznać tej ścieżki za gotową do instalacji lub dispatchu. Odbiór fizyczny pozostaje w #473; szczegóły w [recovery](workery-recovery.md#nadzorowany-stop-i-recovery-291).

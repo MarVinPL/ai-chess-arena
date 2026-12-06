@@ -1312,8 +1312,14 @@ function setConnectionFeedback(state,message){
  document.getElementById('connectionFeedbackIcon').textContent=icons[state];
  document.getElementById('connectionFeedbackText').textContent=message;
 }
+// Presentation-only hook. The optional Android diagnostic has no role in
+// credential admission, connection state or STOP.
+function invalidateCredentialDiagnosticPresentation(){
+ if(typeof invalidateCredentialDiagnosticView==='function')invalidateCredentialDiagnosticView();
+}
 function invalidateJobPreview(){
  connectionRevision++;
+ invalidateCredentialDiagnosticPresentation();
  setConnectionFeedback("idle","Sprawdź ponownie połączenie HTTPS.");
  resumeReadinessState=null;
  document.getElementById('myAssignedModel').textContent='Brak';
@@ -1336,6 +1342,7 @@ for(const field of ['server','workerId']){
 let tokenStateRevision=0;
 async function refreshTokenState(){
   const revision=++tokenStateRevision;
+  invalidateCredentialDiagnosticPresentation();
   const invoke=window.__TAURI__?.core?.invoke;
   if(!invoke)return;
   try {
@@ -1343,6 +1350,7 @@ async function refreshTokenState(){
     if(revision!==tokenStateRevision)return;
     tokenMessage.textContent=state==='saved'?'Token zapisany w systemowym magazynie poświadczeń.':state==='missing'?'Brak zapisanego tokenu.':'Magazyn poświadczeń niedostępny lub uszkodzony. Nie resetuj danych aplikacji.';
   }catch(_error){if(revision===tokenStateRevision)tokenMessage.textContent='Nie udało się sprawdzić tokenu.';}
+  finally{invalidateCredentialDiagnosticPresentation();}
 }
 document.getElementById('saveToken').addEventListener('click',async()=>{
   const field=document.getElementById('code');
@@ -1367,6 +1375,7 @@ document.getElementById('saveToken').addEventListener('click',async()=>{
   }catch(error){
     tokenMessage.textContent=typeof error==='string'?error:'Nie udało się zapisać tokenu.';
   }finally{
+    invalidateCredentialDiagnosticPresentation();
     controls.forEach((control,index)=>{control.disabled=disabled[index];});
   }
 });
@@ -1385,6 +1394,7 @@ document.getElementById('forgetToken').addEventListener('click',async()=>{
     await refreshTokenState();
   }
   catch(_error){tokenMessage.textContent='Nie udało się usunąć tokenu.';}
+  finally{invalidateCredentialDiagnosticPresentation();}
 });
 refreshTokenState();
 document.getElementById('pair').addEventListener('click',async()=>{

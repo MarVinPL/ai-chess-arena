@@ -179,3 +179,143 @@ async function render(raw, reject=false) {
     assert JS.read_text().count("await invoke(") == 1
     assert "invoke('worker_token_state')" not in JS.read_text()
     assert "innerHTML" not in JS.read_text()
+
+
+def test_integrated_operational_lifecycle_invalidates_rendered_and_pending_diagnostics():
+    """Execute the actual operational handlers alongside the diagnostic script.
+
+    In contrast to the isolated wire fixture, this covers both sides of the
+    asynchronous credential mutation, including a result rendered before commit.
+    """
+    if not shutil.which("node"):
+        pytest.skip("Node.js required")
+    script = r"""
+const assert = require('node:assert/strict'), fs = require('node:fs'), vm = require('node:vm');
+const html = fs.readFileSync(process.argv[1], 'utf8');
+const diagnostic = fs.readFileSync(process.argv[2], 'utf8');
+function section(a,b) {
+  const start=html.indexOf(a), end=html.indexOf(b,start);
+  assert.ok(start>=0&&end>start,a);
+  return html.slice(start,end);
+}
+const ordinary = section('let connectionRevision=0;', 'let phoneWorkerEnabled=false;')
+  + 'let resumeReadinessState=null,phonePaired=false,phoneWorkerEnabled=false;\n'
+  + section("const tokenMessage=document.getElementById('backendStatus');",
+            "refreshTokenState();\ndocument.getElementById('pair')");
+const tick = () => new Promise(resolve=>setImmediate(resolve));
+const wire = reason => JSON.stringify({
+  schema_version:1,state:reason==='SAVED'?'saved':'unavailable',reason_code:reason,
+  target_match:'not_applicable',observation:'last_native_read'
+});
+const prefix = 'Ostatni wynik odczytu w tej sesji (nie jest bieżącym stanem): ';
+function setup(android=true) {
+  const elements=new Map(),pending=[],calls=[],docEvents={},winEvents={};
+  function get(id) {
+    if(!elements.has(id))elements.set(id,{textContent:'',disabled:false,hidden:true,checked:true,value:'',dataset:{},events:{},
+      addEventListener(name,fn,capture){(this.events[name]??=[]).push({fn,capture:!!capture});}});
+    return elements.get(id);
+  }
+  get('server').value='https://fixture.invalid'; get('workerId').value='worker_fixture';
+  get('code').value='SYNTHETIC';
+  const document={hidden:false,getElementById:get,addEventListener(n,f){docEvents[n]=f;}};
+  const window={addEventListener(n,f){winEvents[n]=f;},__TAURI__:{core:{invoke(name){
+    calls.push(name);return new Promise((resolve,reject)=>pending.push({name,resolve,reject}));
+  }}}};
+  const ctx=vm.createContext({document,window,navigator:{userAgent:android?'Android fixture':'Desktop fixture'},
+    renderWorkerArenaBoard(){},refreshPhoneButtons(){},phoneInferenceStatus:get('localInferenceStatus')});
+  vm.runInContext(ordinary+'\n'+diagnostic,ctx);
+  const click=id=>Promise.all([...(get(id).events.click||[])].sort((a,b)=>Number(b.capture)-Number(a.capture)).map(({fn})=>fn()));
+  const reply=(name,value,reject=false)=>{
+    const i=pending.findIndex(p=>p.name===name);assert.ok(i>=0,name);
+    const p=pending.splice(i,1)[0];(reject?p.reject:p.resolve)(value);
+  };
+  return {get,click,reply,calls,pending,document,docEvents,winEvents,
+    result:()=>get('credentialDiagnosticResult').textContent,
+    run:s=>vm.runInContext(s,ctx),
+    refresh:()=>vm.runInContext('refreshTokenState()',ctx)};
+}
+async function inspect(t,reason,failed=false) {
+  const work=t.click('inspectCredentialDiagnostic');
+  t.reply('inspect_worker_credential_diagnostic',failed?'SYNTHETIC_CANARY':wire(reason),failed);
+  await work;
+}
+let cases=0;
+(async()=>{
+  for(const [button,cmd,before,old,after,fresh] of [
+    ['saveToken','store_worker_token','missing','UNKNOWN','saved','SAVED'],
+    ['forgetToken','forget_worker_token','saved','SAVED','missing','UNKNOWN']
+  ]){
+    for(const outcome of ['success','mutation-error','refresh-error']){
+      for(const order of ['render-before-mutation','pending-through-mutation','render-during-refresh','pending-through-refresh']){
+        if(outcome==='mutation-error'&&order.includes('refresh'))continue;
+        for(const diagnosticError of [false,true]){
+          const t=setup(),initial=t.refresh();t.reply('worker_token_state',before);await initial;
+          // Prior rendered state is cleared on mutation start.
+          await inspect(t,old);assert.ok(t.result().startsWith(prefix));
+          const mutation=t.click(button);assert.equal(t.result(),'');
+          assert.equal(t.pending[0].name,cmd);
+          let observation;
+          if(order==='render-before-mutation'){
+            await inspect(t,old,diagnosticError);assert.notEqual(t.result(),'');
+          }else if(order==='pending-through-mutation'){
+            observation=t.click('inspectCredentialDiagnostic');assert.notEqual(t.result(),'');
+          }
+          t.reply(cmd,'SYNTHETIC_CANARY',outcome==='mutation-error');await tick();
+          assert.equal(t.result(),'','mutation completion must clear even already rendered diagnostics');
+          if(outcome!=='mutation-error'){
+            assert.equal(t.pending.find(p=>p.name==='worker_token_state')?.name,'worker_token_state');
+            if(order==='render-during-refresh'){
+              await inspect(t,old,diagnosticError);assert.notEqual(t.result(),'');
+            }else if(order==='pending-through-refresh'){
+              observation=t.click('inspectCredentialDiagnostic');assert.notEqual(t.result(),'');
+            }
+            t.reply('worker_token_state',outcome==='refresh-error'?'SYNTHETIC_CANARY':after,outcome==='refresh-error');
+          }
+          await mutation;
+          assert.equal(t.result(),'','terminal success/failure must invalidate presentation');
+          if(observation){
+            t.reply('inspect_worker_credential_diagnostic',diagnosticError?'SYNTHETIC_CANARY':wire(old),diagnosticError);
+            await observation;assert.equal(t.result(),'','late success/error cannot restore result');
+          }
+          // No diagnostic-triggered operational IPC and no permanent disable.
+          const expected=['worker_token_state','inspect_worker_credential_diagnostic',cmd];
+          if(order.includes('mutation'))expected.push('inspect_worker_credential_diagnostic');
+          if(outcome!=='mutation-error')expected.push('worker_token_state');
+          if(order.includes('refresh'))expected.push('inspect_worker_credential_diagnostic');
+          assert.deepEqual(t.calls,expected);
+          assert.equal(t.get('inspectCredentialDiagnostic').disabled,false);
+          assert.equal(t.pending.length,0);
+          await inspect(t,outcome==='success'?fresh:old);
+          assert.ok(t.result().startsWith(prefix),'manual inspection works after settlement');
+          assert.ok(!t.result().includes('SYNTHETIC_CANARY'));
+          cases++;
+        }
+      }
+    }
+  }
+  // Existing real revision functions invalidate already-rendered observations,
+  // not just requests still awaiting an IPC reply.
+  for(const mode of ['connection-revision','refresh-success','refresh-error','clear','visibility','pagehide']){
+    const t=setup();await inspect(t,'SAVED');
+    if(mode==='connection-revision')t.run('invalidateJobPreview()');
+    else if(mode.startsWith('refresh-')){
+      const refresh=t.refresh();assert.equal(t.result(),'');
+      await inspect(t,'SAVED');assert.ok(t.result().startsWith(prefix));
+      t.reply('worker_token_state','saved',mode==='refresh-error');await refresh;
+    }else if(mode==='clear')await t.click('clearCredentialDiagnostic');
+    else if(mode==='visibility'){t.document.hidden=true;t.docEvents.visibilitychange();}
+    else t.winEvents.pagehide();
+    assert.equal(t.result(),'');cases++;
+  }
+  const desktop=setup(false);const mutation=desktop.click('saveToken');desktop.reply('store_worker_token',null);await tick();
+  desktop.reply('worker_token_state','saved');await mutation;
+  assert.equal(desktop.get('credentialDiagnosticPanel').hidden,true);
+  assert.deepEqual(desktop.calls,['store_worker_token','worker_token_state']);
+  assert.equal(desktop.result(),'');cases++;
+  console.log('Integrated R4 lifecycle: '+cases+' scenarios PASS');
+})().catch(error=>{console.error(error);process.exitCode=1;});
+"""
+    subprocess.run(
+        ["node", "-e", script, str(GUI / "public/index.html"), str(JS)],
+        check=True, timeout=20,
+    )
