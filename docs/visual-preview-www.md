@@ -11,11 +11,17 @@ or evidence of live backend correctness.
 Reuse the existing Browser E2E job, locked Playwright dependencies and
 preinstalled Chrome on a standard GitHub-hosted Ubuntu runner. The existing
 routing, sandbox, smoke, headless, native zoom and axe regressions are retained.
-After successful existing checks, capture for same-repository PRs that change
-UI/preview inputs, or for an explicit Browser E2E workflow_dispatch with
-visual_preview enabled. Documentation-only and unrelated changes do not
-generate preview candidates. Fork PRs retain ordinary regression coverage but
-do not publish preview candidates.
+Historical PR captures (including #575) remain valid under their reviewed
+producer revision. The migration in #569/6D.2 removes automatic PR preview
+publication, while retaining ordinary Browser E2E regressions. New preview
+publication is prepared only for an explicitly requested first-attempt
+workflow_dispatch on protected current main, after separate storage
+activation. The workflow-wide visual-preview-storage-v1 concurrency group
+covers capture, pre-upload capacity validation, upload and receipt. Default
+visual_preview=false; unset ARENA_VISUAL_PREVIEW_STORAGE_ENABLED disables
+capture. The reviewed trust catalog is supplied as non-secret JSON through
+preview_trust. No PR or fork receives a publishing path in the new revision.
+See docs/visual-preview-gallery.md for the required migration checks.
 
 One series contains six views at both 1348 x 926 and 390 x 844 CSS pixels:
 live (active pairing and board), tournaments, models, history, settings and
@@ -71,3 +77,17 @@ Pages, trigger another build or authorize reuse across different SHAs.
 
 Physical/production acceptance remains separate (#303/#473), and Android
 capture is #568. No new dependency or paid service is required.
+
+### Successor migration (#569, 6J)
+
+New captures use browser-e2e-v2.yml, not the retired browser-e2e.yml.
+The old path is an inert marker; its GitHub workflow ID must be disabled
+separately. The producer accepts only the new path, approved successor ID,
+first-attempt protected-main dispatch, exact workflow SHA and hosted job.
+The input fingerprint now includes the successor workflow and shared
+identity/gate/adapter sources. Existing v1 receipts retain their original
+fingerprints and are not rewritten. Before capture, the read-only preflight
+requires the old ID disabled and drained and the new ID active and
+independently approved; the capacity gate repeats those checks before
+upload. Both activation and successor ID variables remain unset during
+source migration. Ordinary PRs run regressions without new preview capture.

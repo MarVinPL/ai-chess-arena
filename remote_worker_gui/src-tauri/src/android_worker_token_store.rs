@@ -5,6 +5,8 @@ use jni::{
     JNIEnv, JavaVM,
 };
 
+use crate::credential_diagnostic::Observation;
+
 pub(crate) struct AndroidTokenEntry;
 
 fn java_failure(_: jni::errors::Error) -> String {
@@ -53,29 +55,72 @@ fn with_vault<T>(
     result
 }
 
+fn read_token(
+    env: &mut JNIEnv<'_>, class: &JClass<'_>, context: &JObject<'_>,
+) -> Result<Option<String>, String> {
+    let result = env
+        .call_static_method(
+            class,
+            "load",
+            "(Landroid/content/Context;)Ljava/lang/String;",
+            &[JValue::Object(context)],
+        )
+        .map_err(java_failure)?
+        .l()
+        .map_err(java_failure)?;
+    if result.is_null() {
+        return Ok(None);
+    }
+    let record = env
+        .get_string(&JString::from(result))
+        .map_err(java_failure)?
+        .to_string_lossy()
+        .into_owned();
+    Ok(Some(record))
+}
+
+fn classify_failed_token_read(env: &mut JNIEnv<'_>, class: &JClass<'_>) -> Observation {
+    // All operations in read_token are JNI calls. With no pending Java
+    // exception, a failed call/conversion is a bridge error, not a key absence.
+    match env.exception_check() {
+        Ok(false) => return Observation::JniError,
+        Err(_) => return Observation::Unknown,
+        Ok(true) => (),
+    }
+    let Ok(failure) = env.exception_occurred() else { return Observation::Unknown; };
+    if env.exception_clear().is_err() || failure.is_null() {
+        return Observation::Unknown;
+    }
+    let code = env.call_static_method(
+        class, "diagnosticReadFailure", "(Ljava/lang/Throwable;)I",
+        &[JValue::Object(failure.as_ref())],
+    ).and_then(|value| value.i());
+    // Release the extra local reference; outer with_vault clears any new
+    // pending exception. A classification failure never changes the denial.
+    let _ = env.delete_local_ref(failure);
+    match code {
+        Ok(code) => Observation::from_kotlin_failure(code),
+        Err(_) => Observation::Unknown,
+    }
+}
+
 impl AndroidTokenEntry {
     pub(crate) fn read_optional(&self) -> Result<Option<String>, String> {
-        with_vault(|env, class, context| {
-            let result = env
-                .call_static_method(
-                    class,
-                    "load",
-                    "(Landroid/content/Context;)Ljava/lang/String;",
-                    &[JValue::Object(context)],
-                )
-                .map_err(java_failure)?
-                .l()
-                .map_err(java_failure)?;
-            if result.is_null() {
-                return Ok(None);
+        with_vault(|env, class, context| read_token(env, class, context))
+    }
+
+    // Only the existing worker_token_state uses this variant. STOP and every
+    // other consumer retain the ordinary read path and original error mapping.
+    pub(crate) fn read_optional_observed(&self) -> (Result<Option<String>, String>, Observation) {
+        let mut observation = Observation::Unknown;
+        let result = with_vault(|env, class, context| {
+            let result = read_token(env, class, context);
+            if result.is_err() {
+                observation = classify_failed_token_read(env, class);
             }
-            let record = env
-                .get_string(&JString::from(result))
-                .map_err(java_failure)?
-                .to_string_lossy()
-                .into_owned();
-            Ok(Some(record))
-        })
+            result
+        });
+        (result, observation)
     }
 
     pub(crate) fn set_password(&self, token: &str) -> Result<(), String> {

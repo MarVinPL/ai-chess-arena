@@ -31,6 +31,28 @@ object WorkerCredentialVault {
     // SharedPreferences can update memory even when disk commit fails.
     private var uncertain = false
 
+    // Failure types carry no data. The ordinary JNI error remains generic.
+    private class CommitUncertain : IllegalStateException("Credential commit outcome uncertain; restart and reconcile")
+    private class EnvelopeInvalid : IllegalArgumentException("Corrupted token envelope")
+    private class EnvelopeTypeInvalid : ClassCastException("Corrupted token envelope")
+    private class RecordInvalid : IllegalArgumentException("Corrupted credential record")
+    private class KeyUnavailable : IllegalStateException("Wrong Android Keystore key")
+
+    // Called only for a failed existing token-status read, after JNI clears
+    // the pending exception. Inspect types, never messages/causes or storage.
+    @JvmStatic
+    fun diagnosticReadFailure(failure: Throwable): Int = when (failure) {
+        is CommitUncertain -> 1
+        is EnvelopeInvalid, is EnvelopeTypeInvalid -> 2
+        is RecordInvalid -> 3
+        is KeyUnavailable, is java.security.UnrecoverableKeyException,
+        is java.security.KeyStoreException,
+        is android.security.keystore.KeyPermanentlyInvalidatedException,
+        is android.security.keystore.UserNotAuthenticatedException -> 4
+        is javax.crypto.AEADBadTagException -> 5
+        else -> 0
+    }
+
     private fun requireCertain() {
         check(!uncertain) { "Credential commit outcome uncertain; restart and reconcile" }
     }
@@ -40,7 +62,7 @@ object WorkerCredentialVault {
         store.load(null)
         val existing = store.getKey(KEY_ALIAS, null)
         if (existing != null) {
-            return existing as? SecretKey ?: throw IllegalStateException("Wrong Android Keystore key")
+            return existing as? SecretKey ?: throw KeyUnavailable()
         }
         check(allowCreate) { "Android Keystore key missing" }
         val generator = KeyGenerator.getInstance(
@@ -87,14 +109,18 @@ object WorkerCredentialVault {
     @JvmStatic
     @Synchronized
     fun load(context: Context): String? {
-        requireCertain()
+        if (uncertain) throw CommitUncertain()
         val prefs = context.applicationContext.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
         if (!prefs.contains(PREF_TOKEN)) return null
-        val encoded = checkNotNull(prefs.getString(PREF_TOKEN, null))
-        require(encoded.length <= ((MAX_CREDENTIAL_BYTES + ENVELOPE_OVERHEAD + 2) / 3) * 4) { "Corrupted token envelope" }
-        val data = Base64.decode(encoded, Base64.NO_WRAP)
-        require(data.size in (ENVELOPE_OVERHEAD + 1)..(ENVELOPE_OVERHEAD + MAX_CREDENTIAL_BYTES)
-                && data[0] == FORMAT) { "Corrupted token envelope" }
+        val encoded = try {
+            checkNotNull(prefs.getString(PREF_TOKEN, null))
+        } catch (_: ClassCastException) { throw EnvelopeTypeInvalid() }
+        if (encoded.length > ((MAX_CREDENTIAL_BYTES + ENVELOPE_OVERHEAD + 2) / 3) * 4) throw EnvelopeInvalid()
+        val data = try {
+            Base64.decode(encoded, Base64.NO_WRAP)
+        } catch (_: IllegalArgumentException) { throw EnvelopeInvalid() }
+        if (data.size !in (ENVELOPE_OVERHEAD + 1)..(ENVELOPE_OVERHEAD + MAX_CREDENTIAL_BYTES)
+                || data[0] != FORMAT) throw EnvelopeInvalid()
         val iv = data.copyOfRange(1, 1 + GCM_IV_LENGTH)
         val ciphertext = data.copyOfRange(1 + GCM_IV_LENGTH, data.size)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -102,7 +128,7 @@ object WorkerCredentialVault {
         // A wrong key, tampered data or restored ciphertext MUST fail closed.
         val bytes = cipher.doFinal(ciphertext)
         val plaintext = try { String(bytes, StandardCharsets.US_ASCII) } finally { bytes.fill(0) }
-        require(plaintext.all { it in ' '..'~' }) { "Corrupted credential record" }
+        if (!plaintext.all { it in ' '..'~' }) throw RecordInvalid()
         return plaintext
     }
 
