@@ -33,3 +33,9 @@ promptu; niezmienne rewizje modelu/tokenizera, licencje, długość sekwencji
 i wykonalność backendu wymagają odrębnego preflight. Brak treningu i publikacji;
 nie zmienia to katalogu, dopuszczania modeli ani zasad turnieju. Szczegóły:
 docs/model-audit/issue-190-uci-lora-experiment.md.
+
+## Kontrakt treningu LoRA (#450)
+
+TrainingBackend v1 jest wyłącznie kontraktem offline. Profil P1 ma status DRAFT i training_enabled=false; konfiguracje #449 pozostają niezmienione. ZeroGPU wymaga dwóch niezależnych liczników, świeżości, limitu pojedynczego przydziału i dowodu kosztów. SDK nie zachowuje runs; live HOLD. Grant i Windows nieaktywne, HF Jobs OFF. #451 jest właścicielem trwałej kolejki, checkpointu i fencing; #452 wyłącznie sterowania i prezentacji. #453 HOLD.
+
+B2.1: wspólne żądanie wiąże identyfikatory konta i zasobu, niezmienny profil, model, tokenizer, dataset oraz rozłączne plany ZeroGPU/Windows CUDA lub CPU/grantu. Tylko syntetyczny profil fixture jest kwalifikowalny; prawdziwy P1 pozostaje DRAFT/OFF. Arytmetyka planu może obejmować wiele przydziałów, lecz jedno zezwolenie dopuszcza tylko jeden syntetyczny przydział. Wznowienie wiąże najnowszą zatrzymaną próbę, ostatni potwierdzony checkpoint i limit kroków. Po próbie bez nowego checkpointu można odzyskać ostatni potwierdzony postęp wyłącznie po rozliczeniu tej próby; zakończony trening nie jest wznawiany. Brak checkpointu nie upoważnia do automatycznego startu od zera; wymaga odrębnej decyzji o nowym zadaniu. Profile są niezmienne, w tym budżet planu; zmiana parametrów nie stanowi wznowienia w tym kontrakcie.
