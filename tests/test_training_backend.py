@@ -546,3 +546,108 @@ def test_rev05_non_synthetic_handle_rejected(f):
     with pytest.raises(ContractError,match="UNKNOWN_HANDLE"): b.status(bad,authority=READ)
     with pytest.raises(ContractError,match="UNKNOWN_HANDLE"): b.cancel(bad,stop)
     assert b.status(h,authority=READ).state is State.SUBMITTED
+
+
+# B2.2: three independently reproduced review cases. All existing tests retained.
+def test_rev01a_superseded_cost_cannot_be_repaired_with_new_quota(f):
+    r,q,c,b,op,stop,obs=f
+    p=permit(f)
+    q2=replace(q,observed_at=101,observation_id="observation-2")
+    bad=replace(c,observed_at=101,paid_overquota_blocked=False)
+    b.observe_fixture_quota(r.scope,q2,bad,101,authority=obs)
+    with pytest.raises(ContractError,match="PREFLIGHT_HOLD"):
+        b.issue_fixture_permit(r,q2,bad,101,authority=op,operation="submit",lease_id="lease2",generation=1)
+    with pytest.raises(ContractError,match="OBSERVATION_SUPERSEDED"):
+        b.submit(r,p,101)
+    q3=replace(q,observed_at=102,observation_id="observation-3")
+    with pytest.raises(ContractError,match="OBSERVATION_INVALID_OR_REPLAY"):
+        b.observe_fixture_quota(r.scope,q3,c,102,authority=obs)
+    with pytest.raises(ContractError,match="OBSERVATION_NOT_CURRENT"):
+        b.issue_fixture_permit(r,q3,c,102,authority=op,operation="submit",lease_id="lease3",generation=1)
+    # Equal-time contradictory cost evidence is not a newer observation.
+    q4=replace(q,observed_at=103,observation_id="observation-4")
+    with pytest.raises(ContractError,match="OBSERVATION_INVALID_OR_REPLAY"):
+        b.observe_fixture_quota(r.scope,q4,replace(c,observed_at=101),103,authority=obs)
+    q5,c5=fresh(b,r,q,c,obs,104,5)
+    recovered=b.issue_fixture_permit(r,q5,c5,104,authority=op,operation="submit",lease_id="lease5",generation=1)
+    assert b.submit(r,recovered,104).state is State.SUBMITTED
+
+
+def test_rev01b_failed_read_rejects_delayed_samples_and_equal_boundary(f):
+    r,q,c,b,op,stop,obs=f
+    p=permit(f)
+    with pytest.raises(ContractError,match="OBSERVATION_INVALID_OR_REPLAY"):
+        b.observe_fixture_quota(r.scope,None,None,105,authority=obs)
+    with pytest.raises(ContractError,match="OBSERVATION_SUPERSEDED"):
+        b.submit(r,p,105)
+    delayed=replace(q,observed_at=104,observation_id="delayed")
+    delayed_cost=replace(c,observed_at=104)
+    with pytest.raises(ContractError,match="OBSERVATION_INVALID_OR_REPLAY"):
+        b.observe_fixture_quota(r.scope,delayed,delayed_cost,106,authority=obs)
+    boundary=replace(q,observed_at=106,observation_id="boundary")
+    with pytest.raises(ContractError,match="OBSERVATION_INVALID_OR_REPLAY"):
+        b.observe_fixture_quota(r.scope,boundary,replace(c,observed_at=106),107,authority=obs)
+    # A fresh quota paired with a pre-boundary cost cannot reopen admission.
+    with pytest.raises(ContractError,match="OBSERVATION_INVALID_OR_REPLAY"):
+        b.observe_fixture_quota(r.scope,replace(q,observed_at=108,observation_id="fresh-q"),
+                                replace(c,observed_at=107),108,authority=obs)
+    q2,c2=fresh(b,r,q,c,obs,109,2)
+    recovered=b.issue_fixture_permit(r,q2,c2,109,authority=op,operation="submit",lease_id="lease2",generation=1)
+    assert b.submit(r,recovered,109).state is State.SUBMITTED
+
+
+@pytest.mark.parametrize("initial",["SUBMITTED","UNKNOWN","RUNNING"])
+def test_rev02a_known_lease_alias_stops_canonical_attempt_only(f,initial):
+    r,q,c,b,op,stop,obs=f
+    old,new=permit(f),permit(f,generation=2)
+    if initial=="UNKNOWN":
+        with pytest.raises(ContractError,match="RESPONSE_UNKNOWN"):
+            b.submit_fixture_response_lost(r,new,NOW)
+        h=b.reconcile(new.ref,authority=READ).handle
+    else:
+        h=b.submit(r,new,NOW).handle
+        if initial=="RUNNING":
+            b.observe_fixture_running(h,authority=obs)
+    assert b.status(h,authority=READ).state.value==initial
+    forged=replace(old.ref,generation=99)
+    assert b.cancel_attempt(forged,authority=stop).state is State.UNKNOWN
+    assert b.status(h,authority=READ).state.value==initial
+    result=b.cancel_attempt(old.ref,authority=stop)
+    assert result.ref==h.ref and result.handle==h and result.state is State.STOPPING
+    assert not result.release_allowed
+    for ref in (old.ref,new.ref):
+        current=b.reconcile(ref,authority=READ)
+        assert current.ref==h.ref and current.state is State.STOPPING and not current.release_allowed
+    b.lost_response(h,authority=obs)
+    assert b.status(h,authority=READ).state is State.STOPPING
+    with pytest.raises(ContractError,match="STOP_NOT_CONFIRMED"):
+        b.observe_fixture_terminal(h,authority=obs,state=State.COMPLETED)
+    assert not b.status(h,authority=READ).release_allowed
+    b.observe_fixture_terminal(h,authority=obs,state=State.STOPPED)
+    assert b.reconcile(old.ref,authority=READ).release_allowed
+    # Delayed old STOP cannot affect a separate new task.
+    r2=replace(r,task_id="task2",operation_id="op2",attempt_id="attempt2")
+    q2,c2=fresh(b,r2,q,c,obs,101,2)
+    p2=b.issue_fixture_permit(r2,q2,c2,101,authority=op,operation="submit",lease_id="new-task",generation=3)
+    h2=b.submit(r2,p2,101).handle
+    assert b.cancel_attempt(old.ref,authority=stop).state is State.STOPPED
+    assert b.status(h2,authority=READ).state is State.SUBMITTED
+
+
+def test_rev02a_alias_binding_and_pre_submit_stop_are_exact(f):
+    r,q,c,b,op,stop,obs=f
+    old,new=permit(f),permit(f,generation=2)
+    for conflict in (replace(r,task_id="other"),replace(r,operation_id="other"),
+                     replace(r,attempt_id="other")):
+        with pytest.raises(ContractError,match="ATTEMPT_ID_CONFLICT"):
+            b.issue_fixture_permit(conflict,q,c,NOW,authority=op,operation="submit",lease_id="other",generation=3)
+    other_profile=replace(r,profile_id="fixture-other",config_sha256="e"*64)
+    b.register_fixture_profile(other_profile,profile_for(other_profile),authority=obs)
+    with pytest.raises(ContractError,match="ATTEMPT_ID_CONFLICT"):
+        b.issue_fixture_permit(other_profile,q,c,NOW,authority=op,operation="submit",lease_id="other",generation=3)
+    assert b.cancel_attempt(old.ref,authority=stop).state is State.STOPPING
+    assert b.reconcile(new.ref,authority=READ).state is State.STOPPING
+    assert not b.reconcile(new.ref,authority=READ).release_allowed
+    for p in (old,new):
+        with pytest.raises(ContractError,match="STOP_LATCHED"):
+            b.submit(r,p,NOW)

@@ -502,9 +502,14 @@ class OfflineFixtureBackend:
         self._observations = {}
         self._observation_generations = {}
         self._observation_watermark = {}
+        self._cost_watermark = {}
+        self._failed_read_boundary = {}
         self._profiles = {}
         self._task_heads = {}
         self._stop_intents = set()
+        self._known_refs = set()
+        self._operation_bindings = {}
+        self._attempt_bindings = {}
         self._clock = {}
         self._handle_profiles = {}
 
@@ -525,18 +530,39 @@ class OfflineFixtureBackend:
         # Even a failed fresh read invalidates the previous permit generation.
         self._observation_generations[account] = self._observation_generations.get(account, 0) + 1
         self._observations.pop(account, None)
-        self._advance_clock(account, now)
-        if (not _int(now) or type(quota) is not QuotaSnapshot or not quota.valid()
+        try:
+            self._advance_clock(account, now)
+        except ContractError:
+            # Do not let an invalid clock move the trusted failure boundary backwards.
+            self._mark_failed_read(account)
+            raise
+        failed = self._failed_read_boundary.get(account, -1)
+        if (type(quota) is not QuotaSnapshot or not quota.valid()
             or quota.account_ref != account or quota.resource_ref != scope.resource_ref
             or scope.backend is not Backend.ZEROGPU or not 0 <= now - quota.observed_at <= MAX_AGE_SECONDS
-            or quota.observed_at <= self._observation_watermark.get(account, -1)
-            or (account, quota.observation_id) in self._seen_observations):
+            or quota.observed_at <= max(failed, self._observation_watermark.get(account, -1))
+            or (account, quota.observation_id) in self._seen_observations
+            or type(cost) is not CostEvidence or not _schema(cost.schema)
+            or type(cost.account_ref) is not str or cost.account_ref != account
+            or cost.backend is not scope.backend
+            or type(cost.resource_ref) is not str or cost.resource_ref != scope.resource_ref
+            or type(cost.hardware) is not str or cost.hardware != quota.hardware
+            or type(cost.evidence_origin) is not str or cost.evidence_origin != "SYNTHETIC_FIXTURE"
+            or not _int(cost.observed_at) or not 0 <= now - cost.observed_at <= MAX_AGE_SECONDS
+            or cost.observed_at <= max(failed, self._cost_watermark.get(account, -1))):
+            self._mark_failed_read(account)
             raise ContractError("OBSERVATION_INVALID_OR_REPLAY")
         self._seen_observations.add((account, quota.observation_id))
         self._observation_watermark[account] = quota.observed_at
-        # Negative cost or quota remains authoritative, and preflight will HOLD.
+        self._cost_watermark[account] = cost.observed_at
+        # A structurally scoped negative pair remains authoritative; preflight HOLDs.
+        # Neither component may be replaced by an older positive component.
         self._observations[account] = (scope, quota, cost)
         return self._observation_generations[account]
+
+    def _mark_failed_read(self, account):
+        self._failed_read_boundary[account] = max(
+            self._failed_read_boundary.get(account, -1), self._clock.get(account, -1))
 
     def register_fixture_profile(self, request, profile, *, authority):
         if type(request) is not TrainingRequest or not request.valid():
@@ -584,17 +610,31 @@ class OfflineFixtureBackend:
         ref = AttemptRef(request.scope, request.task_id, request.operation_id, request.attempt_id, lease_id, generation)
         if self._stop_latched(ref):
             raise ContractError("STOP_LATCHED")
+        checkpoint_sha = digest(checkpoint) if checkpoint is not None else None
+        # An operation/attempt identifier cannot be rebound to a different
+        # request or scope, even when its first permit was never submitted.
+        binding = (self._attempt_key(ref), decision.request_sha256, operation, checkpoint_sha, predecessor)
+        op_key = (account, ref.operation_id)
+        attempt_key = (account, ref.attempt_id)
+        if (self._operation_bindings.get(op_key, binding) != binding
+            or self._attempt_bindings.get(attempt_key, binding) != binding):
+            raise ContractError("ATTEMPT_ID_CONFLICT")
         permit = AdmissionPermit(SCHEMA, operation, decision.request_sha256, decision.evidence_sha256,
                                  ref, now, decision.valid_until, quota.observation_id,
                                  self._observation_generations[account], digest(profile),
-                                 digest(checkpoint) if checkpoint is not None else None, predecessor)
+                                 checkpoint_sha, predecessor)
+        self._operation_bindings[op_key] = binding
+        self._attempt_bindings[attempt_key] = binding
+        self._known_refs.add(ref)
         self._issued[id(permit)] = permit
         return permit
 
+    @staticmethod
+    def _attempt_key(ref):
+        return (ref.scope, ref.task_id, ref.operation_id, ref.attempt_id)
+
     def _stop_latched(self, ref):
-        return any(prior.scope.account_ref == ref.scope.account_ref
-                   and (prior.operation_id == ref.operation_id or prior.attempt_id == ref.attempt_id)
-                   for prior in self._stop_intents)
+        return self._attempt_key(ref) in self._stop_intents
 
     def _submit(self, request, permit, now, operation):
         if type(permit) is not AdmissionPermit or self._issued.get(id(permit)) is not permit:
@@ -663,6 +703,16 @@ class OfflineFixtureBackend:
         h = self._operations.get((ref.scope.account_ref, ref.operation_id))
         return h if h is not None and h.ref == ref else None
 
+    def _resolve_attempt(self, ref):
+        # Only refs actually issued by this fixture are valid aliases. A lease
+        # alias can identify its logical attempt, not a different attempt.
+        if ref not in self._known_refs:
+            return None
+        handle = self._operations.get((ref.scope.account_ref, ref.operation_id))
+        if handle is not None and self._attempt_key(handle.ref) == self._attempt_key(ref):
+            return handle
+        return None
+
     def status(self, handle, *, authority):
         if type(handle) is not TrainingHandle or not handle.valid():
             raise ContractError("UNKNOWN_HANDLE")
@@ -673,11 +723,12 @@ class OfflineFixtureBackend:
         if type(ref) is not AttemptRef or not ref.valid():
             raise ContractError("INVALID_ATTEMPT_REF")
         self._authorize(authority, self._reader, ref.scope, "UNAUTHORIZED_READ")
-        handle = self._handle_for(ref)
+        handle = self._resolve_attempt(ref)
         if handle is None:
-            return AttemptStatus(ref, State.STOPPING if ref in self._stop_intents else State.UNKNOWN)
+            latched = ref in self._known_refs and self._stop_latched(ref)
+            return AttemptStatus(ref, State.STOPPING if latched else State.UNKNOWN)
         status = self._status(handle)
-        return AttemptStatus(ref, status.state, handle, status.release_allowed)
+        return AttemptStatus(handle.ref, status.state, handle, status.release_allowed)
 
     def observe_fixture_running(self, handle, *, authority):
         if type(handle) is not TrainingHandle or not handle.valid():
@@ -695,7 +746,9 @@ class OfflineFixtureBackend:
         self._authorize(authority, self._observer, handle.ref.scope, "UNVERIFIED_STATUS")
         if self._status(handle).release_allowed:
             raise ContractError("ALREADY_TERMINAL")
-        if self._states[handle] is not State.STOPPING:
+        if self._stop_latched(handle.ref):
+            self._states[handle] = State.STOPPING
+        elif self._states[handle] is not State.STOPPING:
             self._states[handle] = State.UNKNOWN
 
     def cancel(self, handle, authority):
@@ -705,7 +758,7 @@ class OfflineFixtureBackend:
         status = self._status(handle)
         if status.release_allowed:
             return CancellationReceipt(handle, status.state, True)
-        self._stop_intents.add(handle.ref)
+        self._stop_intents.add(self._attempt_key(handle.ref))
         self._states[handle] = State.STOPPING
         return CancellationReceipt(handle, State.STOPPING)
 
@@ -713,16 +766,16 @@ class OfflineFixtureBackend:
         if type(ref) is not AttemptRef or not ref.valid():
             raise ContractError("INVALID_ATTEMPT_REF")
         self._authorize(authority, self._stop, ref.scope, "UNAUTHORIZED_STOP")
-        handle = self._handle_for(ref)
+        handle = self._resolve_attempt(ref)
         if handle is None:
             # Unknown cannot be represented as STOPPED. Only an actually issued
-            # attempt can latch a pre-submit cancellation in this fixture.
-            if ref in self._stop_intents or any(p.ref == ref for p in self._issued.values()):
-                self._stop_intents.add(ref)
+            # reference can latch pre-submit cancellation of its logical attempt.
+            if ref in self._known_refs:
+                self._stop_intents.add(self._attempt_key(ref))
                 return AttemptStatus(ref, State.STOPPING)
             return AttemptStatus(ref, State.UNKNOWN)
         result = self.cancel(handle, authority)
-        return AttemptStatus(ref, result.state, handle, result.release_allowed)
+        return AttemptStatus(handle.ref, result.state, handle, result.release_allowed)
 
     def observe_fixture_terminal(self, handle, *, authority, state):
         if (type(handle) is not TrainingHandle or not handle.valid()
@@ -731,7 +784,8 @@ class OfflineFixtureBackend:
         self._authorize(authority, self._observer, handle.ref.scope, "UNVERIFIED_TERMINATION")
         if self._active.get(handle.account_ref) != handle:
             raise ContractError("STALE_GENERATION")
-        if self._status(handle).state is State.STOPPING and state is not State.STOPPED:
+        if ((self._status(handle).state is State.STOPPING or self._stop_latched(handle.ref))
+            and state is not State.STOPPED):
             raise ContractError("STOP_NOT_CONFIRMED")
         self._states[handle] = state
         del self._active[handle.account_ref]
