@@ -424,6 +424,7 @@
     {
       "paths": [
         "training_backend.py",
+        "hf_training_preflight.py",
         "configs/issue-450/**"
       ],
       "chapters": [
