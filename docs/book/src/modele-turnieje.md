@@ -19,3 +19,17 @@ Standardowy wariant używa zwykłej planszy szachowej. `EliminationBoard` stosuj
 `normalize_inference_config` dopuszcza pola thinking, temperature i max_tokens; sprawdza typy oraz zakresy. Budżet konfiguracji modelu i bardziej restrykcyjne limity protokołu Workera to różne granice. Zapis checkpointu umożliwia kontrolowane odtworzenie stanu, ale nie jest dowodem poprawnego wznowienia na każdym urządzeniu.
 
 Źródła i testy: [model_admission.py](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/model_admission.py), [model_permissions.py](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/model_permissions.py), [league.py](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/league.py), [elimination_chess.py](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/elimination_chess.py), [tests/test_model_permissions.py](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/tests/test_model_permissions.py), [tests/test_elimination_chess.py](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/tests/test_elimination_chess.py), [tests/test_model_admission.py](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/tests/test_model_admission.py).
+
+## Eksperyment formatu UCI (#190 / #449)
+
+Dataset uci-format-only-v2 zawiera 500/50/50 przykładów CC0-1.0 opartych na
+autorytatywnym EliminationBoard. Pełny FEN zachowuje pole en passant, listy ruchów
+są zgodne z wariantem, a globalna deduplikacja układu figur i strony na ruch
+oddziela pozycje między splitami. Ziarna i grupy rozgrywek są deterministyczne.
+Etykieta jest losowanym legalnym ruchem, nie oceną strategii ani Elo.
+Manifest wiąże wersję, rozmiar, SHA-256, kod generatora i reguły oraz poprzednią
+wersję v1. Trzy konfiguracje osobnych adapterów wiążą dokładny dataset i format
+promptu; niezmienne rewizje modelu/tokenizera, licencje, długość sekwencji
+i wykonalność backendu wymagają odrębnego preflight. Brak treningu i publikacji;
+nie zmienia to katalogu, dopuszczania modeli ani zasad turnieju. Szczegóły:
+docs/model-audit/issue-190-uci-lora-experiment.md.

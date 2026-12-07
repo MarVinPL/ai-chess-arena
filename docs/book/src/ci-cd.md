@@ -143,3 +143,17 @@ No historical download, real lease or service activation in CI.
 ## Regresja CacheObservation C1 (#295)
 
 Android i Linux używają nieblokującego inotify przez jawne odwołanie do już przypiętej pośrednio biblioteki libc 0.2.191. W Cargo.lock dodano wyłącznie krawędź zależności Workera, bez zmiany wersji, checksum, źródeł lub workflow. Syntetyczne testy sprawdzają także zapis o tej samej długości w tym samym oknie znaczników czasu, utratę watch, wyścig generacji i granice oryginalnego readbacku. Kontrola ARM64 pozostaje kompilacyjna; obsługa watch na fizycznym Androidzie do końcowego odbioru. Brak wsparcia lub uprawnień daje brak dowodu, nie obejście weryfikacji. Nie wprowadzono publikacji APK ani nowego kroku aktywacji.
+
+## Walidacja datasetu UCI (#449)
+
+Generator scripts/build_uci_format_dataset.py i testy
+tests/test_issue_190_uci_dataset.py korzystają z istniejącego przypięcia
+chess 1.11.2 i reguł EliminationBoard. Regresja sprawdza zapisane 600 rekordów,
+kompletność legal_moves, format UCI, rozdzielenie pozycji i grup, odtwarzalność
+bajtową manifestu/danych, trzy konfiguracje oraz szczególny przypadek en passant.
+Nie są wymagane GPU, pobranie wag ani zmiana grafu zależności. Mapa wpływu
+obejmuje konfiguracje eksperymentu, a lokalny wynik nie zastępuje wymaganych
+kontroli GitHub. Publikacja HF pozostaje wyłączona; osobny odbiór musi
+potwierdzić przypięty oficjalny SDK/CLI, zaufany publisher OIDC z main,
+allowlistę danych, niezmienną wersję i odczyt SHA-256 po publikacji oraz
+bezpłatność. Nie dodano workflow publikacji ani HF Jobs.

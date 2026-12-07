@@ -31,6 +31,7 @@
         "existing_model_metadata_check.py",
         "manifests/**",
         "datasets/**",
+        "configs/issue-190/**",
         "upstream_llama_runtime.py"
       ],
       "chapters": [
