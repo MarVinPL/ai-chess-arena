@@ -425,7 +425,9 @@
       "paths": [
         "training_backend.py",
         "hf_training_preflight.py",
-        "configs/issue-450/**"
+        "lora_runtime_contract.py",
+        "configs/issue-450/**",
+        "configs/issue-618/**"
       ],
       "chapters": [
         "modele-turnieje.md",
