@@ -68,3 +68,7 @@ Próba przygotowania pod istniejącym lokalnym permit zwiększa atomowy epoch re
 ## Fail-closed prezentacja lokalnych dowodów (#295, C3)
 
 Native używa jednego odczytu istniejącego readera cache z jego watch/generacją/stat i zegarem monotonicznym. Ponowne sprawdzenie oryginalnego czasu przed dołączeniem odrzuca dowód przeterminowany w trakcie budowania migawki. UI sprawdza schemat i scope, czas obserwacji, oryginalną granicę 15 s, dokładne formaty identyfikatorów i arytmetykę limitów dysku/energii; nie akceptuje dodatniego applied_revision w aktualnym kontrakcie. Renderowanie używa wyłącznie textContent, bez HTML z dowodu. Niewiarygodny lub niedostępny dowód daje brak potwierdzenia (nie dowód braku pliku). Czas ważności jest górną granicą, nie gwarancją integralności po odczycie. Brak ingerencji w STOP/ACK, reautoryzację, wykonanie, cache mutation lub pomiary.
+
+## Kwalifikacja treningu LoRA (#450)
+
+Mock nie wydaje rzeczywistych zezwoleń. Oba limity ZeroGPU, zakres konta i koszt 0 USD podlegają zasadzie fail-closed. Brak lub stary dowód, nieznany backend, brak limitu per-call albo overquota oznaczają HOLD. STOP jest niezależny od preflight; ACK nie stanowi dowodu zwolnienia zasobów. Symulowana tożsamość obiektu nie jest mechanizmem autoryzacji produkcyjnej. #451 musi dostarczyć trwałe, niezależnie uwierzytelnione dowody i fencing.

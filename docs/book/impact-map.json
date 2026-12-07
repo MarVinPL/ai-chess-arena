@@ -420,6 +420,16 @@
         "bezpieczenstwo.md",
         "workery-recovery.md"
       ]
+    },
+    {
+      "paths": [
+        "training_backend.py",
+        "configs/issue-450/**"
+      ],
+      "chapters": [
+        "modele-turnieje.md",
+        "bezpieczenstwo.md"
+      ]
     }
   ]
 }
