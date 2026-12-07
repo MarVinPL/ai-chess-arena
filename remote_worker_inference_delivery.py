@@ -4,13 +4,19 @@ Arena retains sole ownership of chess positions, legal-move validation and
 checkpoints. This module gives an authenticated worker a read-only copy of a
 specifically assigned inference request; it never runs an LLM or moves pieces.
 """
+from contextlib import closing
+import hashlib
 import json
+import secrets
 import sqlite3
 import time
 
 import chess
+from elimination_chess import board_for_variant
 
+from remote_worker_assignment import check_assignment, check_assignment_blockers, record_liveness, table_exists, resource_reserved
 from remote_worker_jobs import DurableWorkerJobs
+from remote_worker_tokens import WorkerTokenStore
 from remote_worker_protocol import validate_job, validate_result
 
 MAX_JOB_BYTES = 16_384
@@ -21,7 +27,7 @@ class WorkerInferenceDelivery:
         self.jobs = DurableWorkerJobs(path, clock=clock)
         self.path = str(path)
         self.clock = clock
-        with self.jobs._db() as db:
+        with closing(self.jobs._db()) as db, db:
             db.execute("""CREATE TABLE IF NOT EXISTS worker_inference_assignments (
                 worker_id TEXT PRIMARY KEY,
                 job_id TEXT NOT NULL UNIQUE,
@@ -40,7 +46,23 @@ class WorkerInferenceDelivery:
                 checked_at REAL NOT NULL
             )""")
 
-    def register_local_ready(self, worker_id, model_sha256):
+            # Serialize schema upgrade with other coordinator connections.
+            db.execute("BEGIN IMMEDIATE")
+            if 'protocol_version' not in {row[1] for row in db.execute('PRAGMA table_info(worker_inference_capabilities)')}:
+                db.execute('ALTER TABLE worker_inference_capabilities ADD COLUMN protocol_version INTEGER NOT NULL DEFAULT 2')
+
+            assignment_columns = {
+                row[1] for row in db.execute('PRAGMA table_info(worker_inference_assignments)')
+            }
+            for name, sql_type in (
+                ('stop_tournament_id', 'INTEGER'),
+                ('stop_pairing_id', 'INTEGER'),
+                ('stop_predecessor_sha256', 'TEXT'),
+            ):
+                if name not in assignment_columns:
+                    db.execute(f'ALTER TABLE worker_inference_assignments ADD COLUMN {name} {sql_type}')
+
+    def register_local_ready(self, worker_id, model_sha256, protocol_version=2, *, machine_token):
         """Machine-token authenticated, fail-closed readiness from a phone.
 
         Only an idle client without existing assignments, holds or checkpoints
@@ -52,15 +74,18 @@ class WorkerInferenceDelivery:
             c in "0123456789abcdef" for c in model_sha256
         ):
             raise ValueError("Invalid model digest")
-        now = self.clock()
-        with self.jobs._db() as db:
+        if type(protocol_version) is not int or protocol_version not in (2, 3, 4):
+            raise ValueError("Unsupported Worker protocol")
+        with closing(self.jobs._db()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            self.jobs._reject_update_hold(db, worker_id)
-            self.jobs._reject_pending_pause(db, worker_id)
-            self.jobs._reject_pending_resume(db, worker_id)
+            now = self.clock()
+            if not table_exists(db, 'worker_tokens') or not WorkerTokenStore.authenticate_in_snapshot(
+                db, worker_id, machine_token, clock=lambda: now,
+            ):
+                raise PermissionError("Invalid worker credentials")
+            check_assignment_blockers(db, worker_id, for_readiness=True)
             if db.execute(
-                "SELECT 1 FROM worker_inference_assignments WHERE worker_id=?",
-                (worker_id,),
+                "SELECT 1 FROM worker_inference_assignments WHERE worker_id=?", (worker_id,),
             ).fetchone():
                 return "blocked"
             row = db.execute(
@@ -108,14 +133,15 @@ class WorkerInferenceDelivery:
                     (now, worker_id),
                 )
             db.execute(
-                """INSERT INTO worker_inference_capabilities VALUES (?,?,?)
+                """INSERT INTO worker_inference_capabilities (worker_id,model_sha256,checked_at,protocol_version) VALUES (?,?,?,?)
                 ON CONFLICT(worker_id) DO UPDATE SET
-                model_sha256=excluded.model_sha256, checked_at=excluded.checked_at""",
-                (worker_id, model_sha256, now),
+                model_sha256=excluded.model_sha256, checked_at=excluded.checked_at, protocol_version=excluded.protocol_version""",
+                (worker_id, model_sha256, now, protocol_version),
             )
+            record_liveness(db, worker_id, machine_token, 'ready')
         return "ready"
 
-    def find_ready_worker(self, model_sha256):
+    def find_ready_worker(self, model_sha256, protocol_version=2):
         """Select an idle phone for an exact, recent model alias.
 
         Read-only hint; assign_from_arena must recheck the same evidence
@@ -126,71 +152,68 @@ class WorkerInferenceDelivery:
         ):
             raise ValueError("Invalid requested model")
         now = self.clock()
-        with self.jobs._db() as db:
-            row = db.execute(
-                """SELECT c.worker_id FROM worker_inference_capabilities c
-                JOIN worker_job_safety s ON s.worker_id=c.worker_id
-                WHERE c.model_sha256=? AND c.checked_at BETWEEN ? AND ?
-                AND s.state='idle_confirmed' AND s.job_id IS NULL
-                AND NOT EXISTS (SELECT 1 FROM worker_inference_assignments a
-                                WHERE a.worker_id=c.worker_id)
-                AND NOT EXISTS (SELECT 1 FROM worker_update_holds h
-                                WHERE h.worker_id=c.worker_id)
-                AND NOT EXISTS (SELECT 1 FROM worker_update_pause_requests p
-                                WHERE p.worker_id=c.worker_id)
-                AND NOT EXISTS (SELECT 1 FROM worker_update_resume r
-                                WHERE r.worker_id=c.worker_id)
-                ORDER BY c.checked_at DESC, c.worker_id ASC LIMIT 1""",
-                (model_sha256, now - 30, now),
-            ).fetchone()
-        return row[0] if row else None
+        with closing(self.jobs._db()) as db, db:
+            db.execute("BEGIN")
+            candidates = db.execute(
+                """SELECT worker_id FROM worker_inference_capabilities
+                WHERE model_sha256=? AND checked_at BETWEEN ? AND ? AND protocol_version>=?
+                ORDER BY checked_at DESC, worker_id ASC""",
+                (model_sha256, now - 30, now, protocol_version),
+            )
+            job = {'model_sha256': model_sha256, 'version': protocol_version}
+            for worker_id, in candidates:
+                try:
+                    check_assignment(db, worker_id, now, phone_job=job)
+                except ValueError:
+                    continue
+                return worker_id
+        return None
 
-    def assign_from_arena(self, worker_id, job):
+    def assign_from_arena(self, worker_id, job, *, stop_checkpoint=None):
         """Trusted Arena-only transaction; NOT exposed as a worker HTTP method.
 
         Insert the payload and execution lease in ONE SQLite transaction,
         guarded by all of the existing update/pause/resume barriers.
+        A STOP-capable v4 caller supplies its trusted tournament ID, pairing
+        ID and predecessor digest. Those values stay off the Worker wire.
         """
         self.jobs._id(worker_id)
+        if isinstance(job, dict) and job.get("version") == 4:
+            if "lease_token" in job:
+                raise ValueError("Arena generates the fencing token at assignment")
+            job = dict(job, lease_token=secrets.token_hex(32))
         validated = validate_job(job)
         encoded = json.dumps(validated, separators=(",", ":"), sort_keys=True,
                              ensure_ascii=True, allow_nan=False)
         if len(encoded.encode("utf-8")) > MAX_JOB_BYTES:
             raise ValueError("Inference job is too large")
-        now = self.clock()
         timeout = validated["timeout_seconds"]
-        with self.jobs._db() as db:
+        with closing(self.jobs._db()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            self.jobs._reject_update_hold(db, worker_id)
-            self.jobs._reject_pending_pause(db, worker_id)
-            self.jobs._reject_pending_resume(db, worker_id)
-            existing = db.execute(
-                "SELECT state,job_id FROM worker_job_safety WHERE worker_id=?",
-                (worker_id,),
-            ).fetchone()
-            capability = db.execute(
-                "SELECT model_sha256,checked_at FROM worker_inference_capabilities WHERE worker_id=?",
-                (worker_id,),
-            ).fetchone()
-            if not existing or existing != ("idle_confirmed", None):
-                raise ValueError("Worker must first be confirmed idle")
-            if not capability or capability[0] != validated["model_sha256"] or not (
-                0 <= now - capability[1] <= 30
-            ):
-                raise ValueError("Worker did not recently confirm the requested local model")
-            if db.execute(
-                "SELECT 1 FROM worker_inference_assignments WHERE worker_id=?",
-                (worker_id,),
-            ).fetchone():
-                raise ValueError("Previous inference assignment remains unresolved")
+            now = self.clock()
+            check_assignment(db, worker_id, now, phone_job=validated)
+            binding = (None, None, None)
+            if stop_checkpoint is not None:
+                from remote_worker_checkpoint_verifier import native_stop_checkpoint_from_arena
+
+                if not isinstance(stop_checkpoint, tuple) or len(stop_checkpoint) != 3:
+                    raise ValueError("Invalid Arena STOP checkpoint binding")
+                tournament_id, pairing_id, predecessor_sha256 = stop_checkpoint
+                native_stop_checkpoint_from_arena(
+                    db, validated, tournament_id=tournament_id,
+                    pairing_id=pairing_id, predecessor_sha256=predecessor_sha256,
+                )
+                binding = stop_checkpoint
             db.execute(
-                "INSERT INTO worker_inference_assignments VALUES (?,?,?,?)",
-                (worker_id, validated["job_id"], encoded, now),
+                """INSERT INTO worker_inference_assignments
+                (worker_id,job_id,job_json,created_at,stop_tournament_id,
+                 stop_pairing_id,stop_predecessor_sha256) VALUES (?,?,?,?,?,?,?)""",
+                (worker_id, validated["job_id"], encoded, now, *binding),
             )
             result = db.execute(
                 """UPDATE worker_job_safety
                 SET job_id=?,state='running',deadline=?,updated_at=?
-                WHERE worker_id=? AND job_id IS NULL AND state='idle_confirmed'""",
+                WHERE worker_id=? AND job_id IS NULL AND deadline IS NULL AND state='idle_confirmed'""",
                 (validated["job_id"], now+timeout, now, worker_id),
             )
             if result.rowcount != 1:
@@ -201,27 +224,32 @@ class WorkerInferenceDelivery:
     def poll_assigned_job(self, worker_id):
         """Read-only. Never starts, retries, extends or revives an expired job."""
         self.jobs._id(worker_id)
-        now = self.clock()
-        with self.jobs._db() as db:
+        with closing(self.jobs._db()) as db, db:
             db.execute("BEGIN")
-            row = db.execute(
-                "SELECT job_id,job_json FROM worker_inference_assignments WHERE worker_id=?",
-                (worker_id,),
-            ).fetchone()
-            lease = db.execute(
-                "SELECT job_id,state,deadline FROM worker_job_safety WHERE worker_id=?",
-                (worker_id,),
-            ).fetchone()
-            completed = db.execute(
-                "SELECT 1 FROM worker_inference_results WHERE worker_id=? AND job_id=?",
-                (worker_id, row[0] if row else ""),
-            ).fetchone()
-            barriers = any(db.execute(
-                f"SELECT 1 FROM {table} WHERE worker_id=?", (worker_id,),
-            ).fetchone() for table in (
-                "worker_update_holds", "worker_update_pause_requests",
-                "worker_update_resume"
-            ))
+            return self.poll_assigned_job_in_snapshot(db, worker_id, self.clock())
+
+    @staticmethod
+    def poll_assigned_job_in_snapshot(db, worker_id, now):
+        if not db.in_transaction:
+            raise ValueError("Assignment read requires an active SQLite snapshot")
+        row = db.execute(
+            "SELECT job_id,job_json FROM worker_inference_assignments WHERE worker_id=?",
+            (worker_id,),
+        ).fetchone()
+        lease = db.execute(
+            "SELECT job_id,state,deadline FROM worker_job_safety WHERE worker_id=?",
+            (worker_id,),
+        ).fetchone()
+        completed = db.execute(
+            "SELECT 1 FROM worker_inference_results WHERE worker_id=? AND job_id=?",
+            (worker_id, row[0] if row else ""),
+        ).fetchone()
+        barriers = resource_reserved(db, worker_id) or any(db.execute(
+            f"SELECT 1 FROM {table} WHERE worker_id=?", (worker_id,),
+        ).fetchone() for table in (
+            "worker_update_holds", "worker_update_pause_requests",
+            "worker_update_resume", "worker_model_maintenance_holds", "worker_journal_init_fences"
+        ))
         if barriers:
             return {"state": "blocked"}
         if row is None:
@@ -248,7 +276,13 @@ class WorkerInferenceDelivery:
         """Trusted coordinator consumer. Read result without applying chess."""
         self.jobs._id(worker_id)
         self.jobs._id(job_id)
-        with self.jobs._db() as db:
+        with closing(self.jobs._db()) as db, db:
+            db.execute("BEGIN")
+            blocked = resource_reserved(db, worker_id) or any(db.execute(
+                f"SELECT 1 FROM {table} WHERE worker_id=?", (worker_id,),
+            ).fetchone() for table in (
+                "worker_update_holds", "worker_update_pause_requests", "worker_update_resume", "worker_model_maintenance_holds", "worker_journal_init_fences",
+            ))
             row = db.execute(
                 "SELECT job_json FROM worker_inference_assignments WHERE worker_id=? AND job_id=?",
                 (worker_id, job_id),
@@ -261,6 +295,8 @@ class WorkerInferenceDelivery:
                 "SELECT state,job_id,deadline FROM worker_job_safety WHERE worker_id=?",
                 (worker_id,),
             ).fetchone()
+        if blocked:
+            raise ValueError("Worker result fenced by STOP or update reconciliation")
         if row is None or not lease or lease[0] != "running" or lease[1] != job_id:
             raise ValueError("Worker job lease is not active")
         if lease[2] is None or lease[2] <= self.clock():
@@ -268,7 +304,7 @@ class WorkerInferenceDelivery:
         if result is None:
             return None
         job = validate_job(json.loads(row[0]))
-        move = validate_result(json.loads(result[0]), job, chess.Board(job["fen"]))
+        move = validate_result(json.loads(result[0]), job, board_for_variant(job["fen"], job.get("variant", "standard")))
         return move.uci()
 
     def finalize_arena_result(self, worker_id, job_id, uci, *,
@@ -295,7 +331,7 @@ class WorkerInferenceDelivery:
         ):
             raise ValueError("Invalid next Arena checkpoint")
         now = self.clock()
-        with self.jobs._db() as db:
+        with closing(self.jobs._db()) as db, db:
             db.execute("PRAGMA synchronous=FULL")
             db.execute("BEGIN IMMEDIATE")
             self.jobs._reject_update_hold(db, worker_id)
@@ -318,7 +354,19 @@ class WorkerInferenceDelivery:
             ):
                 raise ValueError("No live remote result to finalize")
             job = validate_job(json.loads(row[0]))
-            before_board = chess.Board(job["fen"])
+            if job["version"] == 4:
+                binding = db.execute(
+                    "SELECT stop_tournament_id,stop_pairing_id,stop_predecessor_sha256 "
+                    "FROM worker_inference_assignments WHERE worker_id=? AND job_id=?",
+                    (worker_id, job_id),
+                ).fetchone()
+                if binding is not None and any(value is not None for value in binding):
+                    from remote_worker_checkpoint_verifier import native_stop_checkpoint_from_arena
+                    if binding[0] != tournament_id:
+                        raise ValueError("Arena result belongs to another tournament")
+                    native_stop_checkpoint_from_arena(db, job, tournament_id=binding[0],
+                        pairing_id=binding[1], predecessor_sha256=binding[2])
+            before_board = board_for_variant(job["fen"], job.get("variant", "standard"))
             move = validate_result(json.loads(received[0]), job, before_board)
             if move.uci() != uci:
                 raise ValueError("Arena attempted to finalize a different UCI")
@@ -354,7 +402,8 @@ class WorkerInferenceDelivery:
             next_moves = checkpoint.get("moves")
             previous_times = predecessor.get("move_times")
             next_times = checkpoint.get("move_times")
-            if (predecessor.get("fen") != job["fen"]
+            if (predecessor.get("variant", "standard") != job.get("variant", "standard")
+                or predecessor.get("fen") != job["fen"]
                 or predecessor.get("pairing") != checkpoint.get("pairing")
                 or predecessor.get("white") != checkpoint.get("white")
                 or predecessor.get("black") != checkpoint.get("black")
@@ -408,7 +457,7 @@ class WorkerInferenceDelivery:
         if not isinstance(result, dict):
             raise ValueError("Invalid inference result")
         now = self.clock()
-        with self.jobs._db() as db:
+        with closing(self.jobs._db()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             self.jobs._reject_update_hold(db, worker_id)
             self.jobs._reject_pending_pause(db, worker_id)
@@ -428,21 +477,36 @@ class WorkerInferenceDelivery:
             job = validate_job(json.loads(row[1]))
             if job["job_id"] != row[0]:
                 raise ValueError("Inference job was changed")
-            move = validate_result(result, job, chess.Board(job["fen"]))
-            canonical = json.dumps(
-                {"version": 1, "job_id": job["job_id"], "uci": move.uci()},
-                sort_keys=True, separators=(",", ":"), allow_nan=False,
-            )
-            existing = db.execute(
-                "SELECT worker_id,result_json FROM worker_inference_results WHERE job_id=?",
-                (job["job_id"],),
-            ).fetchone()
-            if existing:
-                if existing != (worker_id, canonical):
-                    raise ValueError("Conflicting inference result for same job")
-                return {"state": "already_received", "job_id": job["job_id"]}
-            db.execute(
-                "INSERT INTO worker_inference_results VALUES (?,?,?,?)",
-                (worker_id, job["job_id"], canonical, now),
-            )
+            if job["version"] == 4 and table_exists(db, "worker_native_stop_handoffs") and db.execute(
+                "SELECT 1 FROM worker_native_stop_handoffs WHERE worker_id=? AND job_id=? AND lease_sha256=?",
+                (worker_id, job["job_id"], hashlib.sha256(job["lease_token"].encode("ascii")).hexdigest()),
+            ).fetchone():
+                raise ValueError("Inference was handed off to the STOP supervisor")
+            return self._store_result_in_snapshot(db, worker_id, job, result, now)
+
+    @staticmethod
+    def _store_result_in_snapshot(db, worker_id, job, result, now):
+        """Shared legal-UCI receipt write after caller's active lease/auth checks."""
+        if not db.in_transaction:
+            raise ValueError("Result requires an active coordinator transaction")
+        move = validate_result(result, job, board_for_variant(job["fen"], job.get("variant", "standard")))
+        receipt = {"version": 1, "job_id": job["job_id"], "uci": move.uci()}
+        if job["version"] == 4:
+            receipt.update(version=2, lease_token=job["lease_token"])
+        canonical = json.dumps(
+            receipt,
+            sort_keys=True, separators=(",", ":"), allow_nan=False,
+        )
+        existing = db.execute(
+            "SELECT worker_id,result_json FROM worker_inference_results WHERE job_id=?",
+            (job["job_id"],),
+        ).fetchone()
+        if existing:
+            if existing != (worker_id, canonical):
+                raise ValueError("Conflicting inference result for same job")
+            return {"state": "already_received", "job_id": job["job_id"]}
+        db.execute(
+            "INSERT INTO worker_inference_results VALUES (?,?,?,?)",
+            (worker_id, job["job_id"], canonical, now),
+        )
         return {"state": "received_not_applied", "job_id": job["job_id"]}

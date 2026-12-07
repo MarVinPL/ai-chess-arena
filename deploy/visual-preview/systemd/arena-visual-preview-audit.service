@@ -1,0 +1,34 @@
+[Unit]
+Description=Visual Preview inventory dry-run only
+# Requisite checks active mounts; it does not itself pull them in.
+# Keep the dedicated mount out of local-fs.target.wants (including old links).
+Requisite=var-lib-arena\x2dvisual\x2dpreview.mount data.mount
+After=var-lib-arena\x2dvisual\x2dpreview.mount data.mount
+
+AssertPathIsMountPoint=/data
+AssertPathIsMountPoint=/var/lib/arena-visual-preview
+
+[Service]
+Type=oneshot
+User=arena-visual-preview
+Group=arena-visual-preview
+WorkingDirectory=/opt/arena-visual-preview/current
+ExecStart=/usr/bin/python3 -B -m tools.visual_preview_local_audit --dry-run
+Environment=PYTHONNOUSERSITE=1
+UMask=0077
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+PrivateNetwork=true
+NoNewPrivileges=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+MemoryMax=256M
+CPUQuota=25%
+TasksMax=32
+TimeoutStartSec=120s

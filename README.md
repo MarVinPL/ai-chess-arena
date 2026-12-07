@@ -22,11 +22,12 @@ AI Chess Arena is a self-hosted environment for running chess tournaments betwee
 Install dependencies and run tests:
 
 ```bash
-python -m venv .venv
+python -I tools/bootstrap_python.py --profile dev --venv .venv
 . .venv/bin/activate
-python -m pip install -r requirements-dev.txt
-PYTHONPATH=. pytest -q tests
+python -m pytest -q tests
 ```
+
+The bootstrap requires a new venv path and verifies pinned wheel hashes. The only source build is the verified pure-Python chess 1.11.2 sdist via PEP 517. The dev profile includes release-registry test dependencies. Linux x86_64 / CPython 3.13 was qualified in #609; other platforms must have a matching locked wheel and are not runtime-qualified by that evidence. Do not use raw pip upgrades or reuse a partially installed venv. See [the dependency contract](docs/issue-609-python-dependencies.md).
 
 Start the local panel/API:
 
@@ -54,6 +55,10 @@ The default backend listens on `127.0.0.1:8090`. Keep it bound to loopback; use 
 - If that child exits or its endpoint becomes unhealthy, the runtime attempts to restart the same model from the Arena-managed model path and emits a bounded live event.
 - An intentional `runtime.stop()` clears the desired model and disables automatic restart, so normal model switching and tournament cleanup are not undone.
 - The watchdog never searches for, signals, or adopts unrelated Llamafile processes. It does not start an arbitrary model when the Arena is idle; a tournament/runtime must first select and validate a model.
+
+## Security review policy
+
+AI Chess Arena security reviews are conducted internally by the implementation team and documented with evidence, findings, remediation, and release-owner sign-off. An external security audit or independent external auditor is **not** a mandatory repository or release gate. This does not waive technical security controls, provenance requirements, recovery testing, or explicit approvals for sensitive operations. See [`CONTRIBUTING.md`](CONTRIBUTING.md#security-review-policy) and the [Issue #157 internal audit packet](docs/deployment/issue-157-internal-audit-packet-2026-11-18.md).
 
 ## Security and operational notes
 

@@ -1,2 +1,4 @@
+# Complete Python test graph, including registry test dependencies.
 -r requirements.txt
-pytest>=8,<9
+-r requirements-test.txt
+-r tools/android_release_registry_service.requirements.txt

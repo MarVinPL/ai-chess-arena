@@ -1,5 +1,6 @@
 """Regression tests for Issue #299's five views without a browser dependency."""
 import pathlib
+import re
 import shutil
 import subprocess
 import unittest
@@ -7,7 +8,9 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 HTML = (ROOT / "index.html").read_text(encoding="utf-8")
 NAV = (ROOT / "web/js/navigation.js").read_text(encoding="utf-8")
-SERVER = (ROOT / "server.py").read_text(encoding="utf-8")
+ASSETS = (ROOT / "web_panel_assets.py").read_text(encoding="utf-8")
+BACKEND = (ROOT / "web_panel_backend.py").read_text(encoding="utf-8")
+READS = (ROOT / "web_panel_read_api.py").read_text(encoding="utf-8")
 
 
 class NavigationTests(unittest.TestCase):
@@ -18,7 +21,7 @@ class NavigationTests(unittest.TestCase):
             ("settings", "Ustawienia"),
         ):
             self.assertIn('id="view-' + route + '"', HTML)
-            self.assertIn('href="#view-' + route + '" data-view-link="' + route + '">' + label, HTML)
+            self.assertRegex(HTML, r'href="#view-' + route + r'" data-view-link="' + route + r'"[^>]*>' + re.escape(label))
             self.assertIn('data-arena-view="' + route + '"', HTML)
         self.assertIn('aria-label="Główna nawigacja"', HTML)
         self.assertLess(HTML.index('/assets/navigation.js'), HTML.index('/assets/arena.js'))
@@ -26,9 +29,10 @@ class NavigationTests(unittest.TestCase):
         self.assertIn('hashchange', NAV)
 
     def test_routes_authentication_and_existing_ids(self):
-        self.assertIn("'/assets/navigation.js':", SERVER)
-        self.assertIn("'/assets/navigation.css':", SERVER)
-        self.assertLess(SERVER.index("if not user:"), SERVER.index("self.send_panel_asset(path)"))
+        self.assertIn("'/assets/navigation.js':", ASSETS)
+        self.assertIn("'/assets/navigation.css':", ASSETS)
+        self.assertLess(BACKEND.index("if not user:"), BACKEND.index("dispatch_panel_read("))
+        self.assertIn("self.send_panel_asset(path)", READS)
         for unique_id in (
             "board", "games", "tournament-list", "tournament-form",
             "model-list", "model-form", "model-permissions",

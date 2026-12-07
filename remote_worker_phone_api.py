@@ -5,9 +5,11 @@ complete, or create an Arena checkpoint. Only the trusted tournament
 coordinator can do so. Live phone inference remains DISABLED independently.
 """
 import json
+import os
 import re
 
 from remote_worker_tokens import WorkerTokenStore
+from remote_worker_http_validation import WorkerRequestError
 
 NONCE = re.compile(r"[0-9a-f]{32}\Z")
 ROUTES = frozenset({
@@ -15,31 +17,40 @@ ROUTES = frozenset({
     "/api/remote-workers/ready",
     "/api/remote-workers/job-result",
     "/api/remote-workers/update-pause-poll",
+    "/api/remote-workers/native-stop-handoff",
+    "/api/remote-workers/native-stop-handoff-status",
+    "/api/remote-workers/native-stop-proof-poll",
+    "/api/remote-workers/native-stop-report",
+    "/api/remote-workers/native-stop-recovery",
     "/api/remote-workers/board-view",
+    "/api/remote-workers/model-source",
+    "/api/remote-workers/resource-poll",
+    "/api/remote-workers/resource-validate",
 })
-MAX_REQUEST_BYTES = 2048
 
 
-def handle_phone_request(handler, path, db, live):
+def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
     """Handle a recognized phone route; caller must check separate enable flag."""
     if path not in ROUTES:
         return False
 
     try:
-        content_type = handler.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
-        if content_type != "application/json":
-            raise ValueError("Content-Type must be application/json")
-        length = int(handler.headers.get("Content-Length", "0"))
-        if not 0 < length <= MAX_REQUEST_BYTES:
-            raise ValueError("Invalid body length")
-        payload = json.loads(handler.rfile.read(length))
-        if not isinstance(payload, dict):
-            raise ValueError("Invalid payload")
-        if set(payload) != (
+        fields = set(payload)
+        if path.endswith("/ready") and "protocol_version" in fields:
+            fields.remove("protocol_version")
+        if fields != (
             {"worker_id", "token", "nonce", "model_sha256"}
             if path.endswith("/ready") else
+            {"worker_id", "token", "nonce", "reservation_id", "purpose"}
+            if path.endswith("/resource-validate") else
             {"worker_id", "token", "nonce", "result"}
             if path.endswith("/job-result") else
+            {"worker_id", "token", "nonce", "job_id", "lease_token"}
+            if path.endswith("/native-stop-handoff") else
+            {"worker_id", "token", "nonce", "job_id", "lease_sha256"}
+            if path.endswith("/native-stop-handoff-status") else
+            {"worker_id", "token", "nonce", "job_id", "request_id", "lease_token"}
+            if path.endswith(("/native-stop-report", "/native-stop-recovery")) else
             {"worker_id", "token", "nonce"}
         ):
             raise ValueError("Unexpected protocol fields")
@@ -52,9 +63,66 @@ def handle_phone_request(handler, path, db, live):
         handler.send_json({"error": "Nieprawidłowe żądanie Workera"}, 400)
         return True
 
+    if path.endswith(("/native-stop-handoff", "/native-stop-handoff-status", "/native-stop-proof-poll", "/native-stop-recovery", "/native-stop-report")):
+        from remote_worker_update_pause import WorkerUpdatePause
+        try:
+            admit = lambda: admit_identity(path, worker_id)
+            if path.endswith("/native-stop-handoff"):
+                if os.environ.get("ARENA_ANDROID_STOP_OBSERVER_API_ENABLED") != "1":
+                    handler.send_json({"error": "STOP observer unavailable"}, 503)
+                    return True
+                result = WorkerUpdatePause(db).offer_native_stop_handoff(
+                    worker_id, payload["job_id"], payload["lease_token"], token, admit=admit,
+                )
+                handler.send_json(dict(result, authenticated=True, source="coordinator",
+                                       worker_id=worker_id, nonce=nonce))
+                return True
+            if path.endswith("/native-stop-handoff-status"):
+                if os.environ.get("ARENA_ANDROID_STOP_OBSERVER_API_ENABLED") != "1":
+                    handler.send_json({"error": "STOP observer unavailable"}, 503)
+                    return True
+                result = WorkerUpdatePause(db).read_supervised_handoff_status(
+                    worker_id, payload["job_id"], payload["lease_sha256"], token, admit=admit,
+                )
+                handler.send_json(dict(result, authenticated=True, source="coordinator",
+                                       worker_id=worker_id, nonce=nonce))
+                return True
+            if path.endswith("/native-stop-proof-poll"):
+                if os.environ.get("ARENA_ANDROID_STOP_OBSERVER_API_ENABLED") != "1":
+                    handler.send_json({"error": "STOP observer unavailable"}, 503)
+                    return True
+                result = WorkerUpdatePause(db).read_supervised_stop_for_worker(worker_id, token, admit=admit)
+                handler.send_json(dict(result, authenticated=True, source="coordinator",
+                                       worker_id=worker_id, nonce=nonce))
+                return True
+            args = (worker_id, payload["job_id"], payload["request_id"], payload["lease_token"], token)
+            if path.endswith("/native-stop-recovery"):
+                result = WorkerUpdatePause.validate_native_stop(db, *args, admit=admit)
+            else:
+                result = WorkerUpdatePause(db).record_native_stop(*args, admit=admit)
+            handler.send_json(dict(result, authenticated=True, source="coordinator",
+                                   worker_id=worker_id, nonce=nonce))
+        except PermissionError:
+            handler.send_json({"error": "Brak autoryzacji Workera"}, 401)
+        except WorkerRequestError as exc:
+            handler.close_connection = True
+            handler.send_json({"error": "Limit żądań"}, exc.status)
+        except (ValueError, TypeError):
+            handler.send_json({"error": "Niedozwolony lub nieaktualny stan Workera"}, 409)
+        except Exception:
+            handler.send_json({"error": "Nie można obsłużyć żądania Workera"}, 500)
+        return True
+
     if not WorkerTokenStore(db).authenticate(worker_id, token):
         # Never return or echo worker identity/nonce in an unauthorized response.
         handler.send_json({"error": "Brak autoryzacji Workera"}, 401)
+        return True
+
+    try:
+        admit_identity(path, worker_id)
+    except WorkerRequestError as exc:
+        handler.close_connection = True
+        handler.send_json({'error': 'Limit żądań'}, exc.status)
         return True
 
     response = {
@@ -67,10 +135,24 @@ def handle_phone_request(handler, path, db, live):
         if path.endswith("/job-poll"):
             from remote_worker_inference_delivery import WorkerInferenceDelivery
             response.update(WorkerInferenceDelivery(db).poll_assigned_job(worker_id))
+        elif path.endswith(("/resource-poll", "/resource-validate")):
+            import time
+            from remote_worker_resource_reservations import WorkerResourceReservations
+            args = {}
+            if path.endswith("/resource-validate"):
+                rid, purpose = payload["reservation_id"], payload["purpose"]
+                if not isinstance(rid, str) or not re.fullmatch(r"[a-f0-9]{64}", rid) or purpose not in ("prepare_gguf", "benchmark"):
+                    raise ValueError("Invalid resource identity")
+                args = dict(reservation_id=rid, purpose=purpose)
+            response.update(WorkerResourceReservations(db, clock=time.time).transport_snapshot(worker_id, machine_token=token, **args))
+        elif path.endswith("/model-source"):
+            from remote_worker_model_registry import worker_assignment_source
+            approved = worker_assignment_source(db, worker_id, token)
+            response.update(state="approved_metadata_only", model=approved)
         elif path.endswith("/ready"):
             from remote_worker_inference_delivery import WorkerInferenceDelivery
             response["state"] = WorkerInferenceDelivery(db).register_local_ready(
-                worker_id, payload["model_sha256"],
+                worker_id, payload["model_sha256"], payload.get("protocol_version", 2), machine_token=token,
             )
         elif path.endswith("/job-result"):
             from remote_worker_inference_delivery import WorkerInferenceDelivery
@@ -85,9 +167,11 @@ def handle_phone_request(handler, path, db, live):
             from remote_worker_board_view import worker_board_snapshot
             response.update(worker_board_snapshot(db, worker_id, live))
         handler.send_json(response)
+    except PermissionError:
+        handler.send_json({"error": "Brak autoryzacji Workera"}, 401)
     except (ValueError, TypeError, json.JSONDecodeError):
         # A stale/invalid result is a conflict; no lease or checkpoint changed.
-        code = 409 if path.endswith("/job-result") else 400
+        code = 409 if path.endswith(("/job-result", "/native-stop-report", "/model-source", "/resource-poll", "/resource-validate")) else 400
         handler.send_json({"error": "Niedozwolony lub nieaktualny stan Workera"}, code)
     except Exception:
         # Never disclose secrets, private paths, database schemas or tracebacks.

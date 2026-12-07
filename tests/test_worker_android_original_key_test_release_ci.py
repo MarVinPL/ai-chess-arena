@@ -13,7 +13,7 @@ COMMIT = "2c8e6660202e8cab032e7533c2b1c9ed507d6a47"
 def test_manual_main_only_trusted_signing_and_permissions():
     text = WORKFLOW.read_text(encoding="utf-8")
     assert "on:\n  workflow_dispatch:" in text
-    assert "    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'" in text
+    assert "    if: false && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'" in text
     assert "permissions: {}" in text
     signed = text.split("\n  sign:\n", 1)[1].split("\n  publish:\n", 1)[0]
     publish = text.split("\n  publish:\n", 1)[1]
@@ -57,6 +57,8 @@ def test_pinned_provenance_and_verify_before_upload():
     assert "trap 'rm -f \"$ks\"' EXIT" in text
     assert text.index('test "$certificate" = ' + CERT) < text.index('actions/upload-artifact@v4')
     assert "worker-v0.1.0-test.1" in text
+    assert "ai-chess-arena-worker-v0.1.0-pre1-arm64.apk" in text
+    assert "ai-chess-arena-worker-v0.1.0-test1-arm64.apk" not in text
     assert "--target " + COMMIT in text
     assert "--prerelease --latest=false" in text
 

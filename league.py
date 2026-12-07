@@ -1,6 +1,9 @@
 import hashlib,json,re,shutil,sqlite3,time,math
 from model_exclusions import is_excluded_model_identity
+from contextlib import nullcontext, closing
 from pathlib import Path
+import model_allowlist
+import tournament_checkpoint
 ROOT=Path(__file__).resolve().parent
 DB=ROOT/'arena.sqlite3'
 MODEL_DIR=ROOT/'managed-models'
@@ -8,7 +11,7 @@ INITIAL_ELO=1200.0
 def connect():
  c=sqlite3.connect(DB,timeout=10); c.row_factory=sqlite3.Row; c.execute('PRAGMA foreign_keys=ON'); return c
 def init():
- with connect() as c:
+ with closing(connect()) as c, c:
   c.executescript("""
   CREATE TABLE IF NOT EXISTS league_models(id INTEGER PRIMARY KEY,name TEXT NOT NULL UNIQUE,format TEXT NOT NULL DEFAULT 'PURE_AI',active INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,notes TEXT NOT NULL DEFAULT '');
   CREATE TABLE IF NOT EXISTS model_admission_decisions(model_id INTEGER PRIMARY KEY,status TEXT NOT NULL CHECK(status IN ('admitted','revoked')),actor TEXT NOT NULL,decided_at TEXT NOT NULL,reason TEXT NOT NULL DEFAULT '',repo_id TEXT NOT NULL,revision TEXT NOT NULL,snapshot_json TEXT NOT NULL);
@@ -265,19 +268,31 @@ def register_model(name,filename=None,source='',license='',metadata=None,format=
   c.execute('''INSERT OR IGNORE INTO model_versions(model_id,version_key,filename,sha256,size_bytes,source,license,metadata_json,status,license_verified,created_at,draft_filename,draft_sha256,draft_size_bytes,draft_download_url,draft_source_path) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',(m['id'],version_key,filename,digest,size,source,license,json.dumps(metadata,ensure_ascii=False),status,int(bool(license_verified and source and license)),now,draft_filename if draft else None,draft.get('sha256') if draft else None,draft.get('size_bytes') if draft else None,draft.get('download_url') if draft else None,draft.get('source_path') if draft else None))
   vs=c.execute('SELECT * FROM model_versions WHERE model_id=? ORDER BY id DESC',(m['id'],)).fetchall()
   return {'id':m['id'],'name':name,'format':format,'versions':[dict(v) for v in vs]}
+def _roster_candidates(c, models):
+ candidates=[]
+ for model in models:
+  candidate=dict(model)
+  try:
+   version_id=model_allowlist.roster_model_version(c, model_id=model['id'], scope=model['format'])
+  except model_allowlist.AllowlistError as exc:
+   version_id=None
+   candidate['block_reason']=str(exc)
+  version=c.execute('SELECT source,metadata_json FROM model_versions WHERE id=?',(version_id,)).fetchone()
+  candidate.update(version_id=version_id, source=version['source'] if version else '',
+                   metadata_json=version['metadata_json'] if version else '{}')
+  candidates.append(candidate)
+ return candidates
+
+
 def create_round_robin(name,format='PURE_AI',qualification_percent=80):
  if isinstance(qualification_percent,bool) or not isinstance(qualification_percent,int) or not 75<=qualification_percent<=90:
   raise ValueError('Procent awansu do draftu musi wynosić od 75 do 90')
  with connect() as c:
   # Every active registry row is an entrant. A missing version or manifest is
   # represented explicitly and blocks execution later; it never hides a player.
-  candidates=c.execute('''SELECT m.id,m.name,
-      v.id AS version_id,v.sha256 AS model_sha256,
-      COALESCE(v.draft_sha256,'') AS draft_sha256,v.metadata_json,v.source
-      FROM league_models m
-      LEFT JOIN model_versions v ON v.id=(
-       SELECT MAX(v2.id) FROM model_versions v2 WHERE v2.model_id=m.id)
-      WHERE m.active=1 AND m.format=? ORDER BY m.id''',(format,)).fetchall()
+  c.execute('BEGIN IMMEDIATE')
+  candidates=_roster_candidates(c,c.execute('''SELECT id,name,format,active
+      FROM league_models WHERE active=1 AND format=? ORDER BY id''',(format,)))
   if len(candidates)<2:
    raise ValueError('Potrzeba co najmniej dwóch aktywnych wpisów rejestru')
   ms=[dict(row) for row in candidates]
@@ -312,15 +327,14 @@ def add_prestart_tournament_entries(tournament_id, model_ids):
   if tournament['status']!='planned' or tournament['initial_entrant_count'] is not None:
    raise ValueError('Nowych zawodników bez limitu można dodawać wyłącznie przed pierwszym uruchomieniem turnieju')
   placeholders=','.join('?' for _ in model_ids)
-  sql=("SELECT m.id,m.name,m.format,m.active,v.id AS version_id,v.source,v.metadata_json "
-       "FROM league_models m LEFT JOIN model_versions v ON v.id=(SELECT MAX(v2.id) FROM model_versions v2 WHERE v2.model_id=m.id) "
-       f"WHERE m.id IN ({placeholders}) ORDER BY m.id")
-  candidates=c.execute(sql,model_ids).fetchall()
+  sql=f"SELECT id,name,format,active FROM league_models WHERE id IN ({placeholders}) ORDER BY id"
+  candidates=_roster_candidates(c,c.execute(sql,model_ids))
   if len(candidates)!=len(model_ids): raise ValueError('Nie znaleziono wszystkich wskazanych zawodników')
   current=[int(r[0]) for r in c.execute('SELECT model_id FROM tournament_entries WHERE tournament_id=?',(tournament_id,)).fetchall()]
   for item in candidates:
    if item['format']!=tournament['format'] or item['active']!=1: raise ValueError(f'{item["name"]} jest nieaktywny lub ma inny format')
    if item['id'] in current: raise ValueError(f'{item["name"]} już uczestniczy w turnieju')
+   if item.get('block_reason'): raise ValueError(item['block_reason'])
    if not item['version_id']: raise ValueError(f'{item["name"]} nie ma zarejestrowanej wersji modelu')
    if is_excluded_model_identity(name=item['name'],source=item['source'],metadata=item['metadata_json']): raise ValueError(f'{item["name"]} jest wykluczony z AI Chess Arena')
   added=[]
@@ -366,10 +380,8 @@ def create_late_admission_batch(parent_tournament_id, model_ids):
   slots=int(parent['late_admission_limit'])-int(parent['late_admission_used'])
   if slots<=0: raise ValueError('Wykorzystano cały limit nowych zawodników')
   placeholders=','.join('?' for _ in model_ids)
-  sql=("SELECT m.id,m.name,m.format,m.active,v.id AS version_id,v.source,v.metadata_json "
-       "FROM league_models m LEFT JOIN model_versions v ON v.id=(SELECT MAX(v2.id) FROM model_versions v2 WHERE v2.model_id=m.id) "
-       f"WHERE m.id IN ({placeholders}) ORDER BY m.id")
-  candidates=c.execute(sql,model_ids).fetchall()
+  sql=f"SELECT id,name,format,active FROM league_models WHERE id IN ({placeholders}) ORDER BY id"
+  candidates=_roster_candidates(c,c.execute(sql,model_ids))
   if len(candidates)!=len(model_ids): raise ValueError('Nie znaleziono wszystkich wskazanych kandydatów')
   existing={int(r[0]) for r in c.execute('SELECT model_id FROM tournament_entries WHERE tournament_id=?',(parent_tournament_id,)).fetchall()}
   attempted={int(r[0]) for r in c.execute('SELECT model_id FROM tournament_admission_results WHERE parent_tournament_id=?',(parent_tournament_id,)).fetchall()}
@@ -377,6 +389,7 @@ def create_late_admission_batch(parent_tournament_id, model_ids):
    if item['format']!=parent['format'] or item['active']!=1: raise ValueError(f'Kandydat {item["name"]} jest nieaktywny lub ma inny format')
    if item['id'] in existing: raise ValueError(f'{item["name"]} już uczestniczy w turnieju')
    if item['id'] in attempted: raise ValueError(f'{item["name"]} był już oceniany w eliminacjach tego turnieju')
+   if item.get('block_reason'): raise ValueError(item['block_reason'])
    if not item['version_id']: raise ValueError(f'{item["name"]} nie ma zarejestrowanej wersji modelu')
    if is_excluded_model_identity(name=item['name'],source=item['source'],metadata=item['metadata_json']): raise ValueError(f'{item["name"]} jest wykluczony z AI Chess Arena')
   now=time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime())
@@ -419,6 +432,8 @@ def finalize_late_admission_batch(qualification_tournament_id):
    ranking.append({'model_id':model_id,'name':row['name'],'rank':rank,'points':int(row['points']),'wins':int(row['wins']),'draws':int(row['draws']),'outcome':outcome})
    if model_id in selected:
     version=c.execute('SELECT version_id FROM tournament_entries WHERE tournament_id=? AND model_id=?',(qualification_tournament_id,model_id)).fetchone()
+    model_allowlist.resolve_admitted_artifact(
+     c,model_id=model_id,version_id=version['version_id'],scope=batch['format'])
     c.execute('INSERT INTO tournament_entries(tournament_id,model_id,version_id) VALUES(?,?,?)',(batch['parent_tournament_id'],model_id,version['version_id']))
     for opponent_id in current_ids+admitted_so_far:
      c.execute("INSERT INTO tournament_pairings(tournament_id,white_model_id,black_model_id,leg,stage) VALUES(?,?,?,1,'league')",(batch['parent_tournament_id'],model_id,opponent_id))
@@ -430,9 +445,9 @@ def finalize_late_admission_batch(qualification_tournament_id):
   return {'batch_id':batch['id'],'status':'completed','qualified_model_ids':sorted(selected),'qualified_count':added,'available_slots_before':remaining,'ranking':ranking}
 
 
-def tournament_entry_status(tournament_id):
+def tournament_entry_status(tournament_id, db=None):
  """Return every entrant; local cache absence is informational, not a blocker."""
- with connect() as c:
+ with (connect() if db is None else nullcontext(db)) as c:
   rows=c.execute('''SELECT e.model_id,e.version_id,m.name,m.active,
       v.filename,v.sha256,v.size_bytes,v.source,v.status,v.license,v.license_verified,
       v.managed_copy,v.draft_filename,v.draft_sha256,v.draft_size_bytes,
@@ -467,8 +482,11 @@ def tournament_entry_status(tournament_id):
   local_file_available=False
   if item.get('filename') and item.get('managed_copy')==1 and item.get('status')=='downloaded':
    path=(MODEL_DIR/item['filename']).resolve()
-   local_file_available=(path.parent==MODEL_DIR.resolve() and path.is_file() and
-                         isinstance(item.get('size_bytes'),int) and path.stat().st_size==item['size_bytes'])
+   try:
+    local_file_available=(path.parent==MODEL_DIR.resolve() and path.is_file() and
+                          isinstance(item.get('size_bytes'),int) and path.stat().st_size==item['size_bytes'])
+   except OSError:
+    local_file_available=False
   draft_manifest_ready=True
   if item.get('draft_filename'):
    draft_url=item.get('draft_download_url') or ''
@@ -586,11 +604,106 @@ def tournament_roster_counts(c,tournament_id):
   'total':len(entrant_ids)}
 
 
+def checkpointed_pairing(c, tournament_id, checkpoint):
+    """Apply the coordinator's durable pairing guards without changing state."""
+    running_rows = c.execute(
+        "SELECT id,white_model_id,black_model_id,stage,status FROM tournament_pairings "
+        "WHERE tournament_id=? AND status='running' ORDER BY id LIMIT 2", (tournament_id,)).fetchall()
+    if len(running_rows) > 1:
+        raise RuntimeError('Wznowienie zablokowane: turniej ma więcej niż jedno aktywne parowanie')
+    if checkpoint:
+        saved_pairing = checkpoint.get('pairing') or {}
+        pairing_id = saved_pairing.get('id') if isinstance(saved_pairing, dict) else None
+        if type(pairing_id) is not int:
+            raise RuntimeError('Checkpoint nie wskazuje prawidłowego parowania')
+        if running_rows and int(running_rows[0]['id']) != pairing_id:
+            raise RuntimeError('Checkpoint wskazuje inne parowanie niż aktywne parowanie w bazie')
+        row = c.execute(
+            "SELECT id,white_model_id,black_model_id,stage,status FROM tournament_pairings "
+            "WHERE tournament_id=? AND id=? AND status IN ('pending','running')",
+            (tournament_id, pairing_id)).fetchone()
+        if row is None:
+            raise RuntimeError('Parowanie checkpointu nie jest oczekujące ani aktywne; wznowienie zablokowane')
+        return row
+    if running_rows:
+        raise RuntimeError('Wykryto aktywne parowanie bez checkpointu; wznowienie zablokowane')
+    return None
+
+
+def pending_league_pairings(c, tournament_id, limit=-1):
+    return c.execute(
+        "SELECT id,white_model_id,black_model_id,stage,status FROM tournament_pairings "
+        "WHERE tournament_id=? AND status='pending' AND stage='league' ORDER BY id LIMIT ?",
+        (tournament_id, limit))
+
+
+def _queue_snapshot(c, tournament, fixtures, live):
+    tournament_id = tournament['id']
+    rows = []
+    blocker = None
+    try:
+        # Old read-only snapshots may predate the checkpoint schema.
+        has_checkpoints = c.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='tournament_checkpoints'").fetchone()
+        checkpoint = tournament_checkpoint.load_from_connection(c, tournament_id) if has_checkpoints else None
+        priority = checkpointed_pairing(c, tournament_id, checkpoint)
+    except (ValueError, RuntimeError) as exc:
+        blocker = str(exc)
+    else:
+        if priority is not None:
+            rows.append((priority, 'checkpoint'))
+        rows.extend((row, 'pending') for row in pending_league_pairings(c, tournament_id)
+                    if priority is None or row['id'] != priority['id'])
+
+        if tournament['rules_version'] == '2':
+            round_no = c.execute(
+                "SELECT MAX(round_no) FROM tournament_pairings WHERE tournament_id=? AND stage='draft'",
+                (tournament_id,)).fetchone()[0]
+            if round_no is not None:
+                draft = c.execute(
+                    "SELECT id,stage,status FROM tournament_pairings WHERE tournament_id=? "
+                    "AND stage='draft' AND round_no=? AND status='pending' ORDER BY match_no,id",
+                    (tournament_id, round_no))
+                rows.extend((row, 'pending') for row in draft if priority is None or row['id'] != priority['id'])
+
+    fixtures_by_id = {item['id']: item for item in fixtures}
+    entrants = {entry['model_id']: entry for entry in tournament_entry_status(tournament_id, db=c)} if rows else {}
+
+    def model_status(model_id):
+        entry = entrants.get(model_id)
+        if entry is None:
+            return None
+        return {
+            'cache': 'available' if entry['local_file_available'] else 'unavailable',
+            'download_on_demand': entry['download_on_demand'],
+            'blockers': entry['blockers'],
+        }
+
+    items = []
+    for position, (row, source) in enumerate(rows, 1):
+        fixture = fixtures_by_id[row['id']]
+        local = (live.get('tournament_id') == tournament_id and live.get('pairing_id') == row['id']
+                 and live.get('executor') == 'local' and live.get('game_state') == 'active')
+        items.append({
+            'pairing_id': row['id'], 'position': position, 'stage': row['stage'],
+            'status': row['status'], 'source': source, 'executor': 'local' if local else None,
+            'white_name': fixture['white_name'], 'black_name': fixture['black_name'],
+            'white_model': model_status(fixture['white_model_id']),
+            'black_model': model_status(fixture['black_model_id']),
+        })
+    return {
+        'tournament_id': tournament_id, 'observed_at': time.time(),
+        'state': 'blocked' if blocker else 'paused' if tournament['status'] == 'stopped' else 'observed',
+        'blocker': blocker, 'pairings': items, 'worker_eligibility': None,
+    }
+
+
 def tournament_view(tournament_id,live=None):
  """Return a read-only tournament snapshot; never create seeds or pairings here."""
  live=live or {}
  with connect() as c:
-  tournament=c.execute('SELECT id,name,format,status,created_at,qualification_percent,initial_entrant_count,late_admission_limit,late_admission_used,parent_tournament_id,admission_batch_id FROM tournaments WHERE id=?',(tournament_id,)).fetchone()
+  c.execute('BEGIN')
+  tournament=c.execute('SELECT id,name,format,status,created_at,qualification_percent,initial_entrant_count,late_admission_limit,late_admission_used,parent_tournament_id,admission_batch_id,rules_version FROM tournaments WHERE id=?',(tournament_id,)).fetchone()
   if not tournament: raise KeyError('Nie znaleziono turnieju')
   standings=_league_standings(c,tournament_id,strict_game_linkage=True)
   roster_counts=tournament_roster_counts(c,tournament_id)
@@ -628,11 +741,12 @@ def tournament_view(tournament_id,live=None):
     WHERE r.parent_tournament_id=? ORDER BY r.batch_id,r.rank''',(tournament_id,)).fetchall()]
   existing_ids={int(r[0]) for r in c.execute('SELECT model_id FROM tournament_entries WHERE tournament_id=?',(tournament_id,)).fetchall()}
   attempted_ids={int(r[0]) for r in c.execute('SELECT model_id FROM tournament_admission_results WHERE parent_tournament_id=?',(tournament_id,)).fetchall()}
-  candidate_rows=c.execute('''SELECT m.id,m.name,m.format,m.active,v.id AS version_id,v.source,v.metadata_json
-    FROM league_models m LEFT JOIN model_versions v ON v.id=(SELECT MAX(v2.id) FROM model_versions v2 WHERE v2.model_id=m.id)
-    WHERE m.format=(SELECT format FROM tournaments WHERE id=?) AND m.active=1 ORDER BY m.name COLLATE NOCASE''',(tournament_id,)).fetchall()
-  admission_candidates=[{'model_id':int(r['id']),'name':r['name']} for r in candidate_rows
-    if int(r['id']) not in existing_ids and int(r['id']) not in attempted_ids and r['version_id']
+  candidate_rows=_roster_candidates(c,c.execute('''SELECT id,name,format,active FROM league_models
+    WHERE format=? AND active=1 ORDER BY name COLLATE NOCASE''',(tournament['format'],)))
+  admission_candidates=[{'model_id':int(r['id']),'name':r['name'],
+                         **({'block_reason':r['block_reason']} if r.get('block_reason') else {})}
+    for r in candidate_rows if int(r['id']) not in existing_ids and int(r['id']) not in attempted_ids
+    and (r['version_id'] or r.get('block_reason'))
     and not is_excluded_model_identity(name=r['name'],source=r['source'],metadata=r['metadata_json'])]
   champion_row=c.execute('''SELECT p.winner_model_id,m.name FROM tournament_pairings p
     JOIN league_models m ON m.id=p.winner_model_id
@@ -676,6 +790,7 @@ def tournament_view(tournament_id,live=None):
   else: bracket_status='awaiting_league_completion'
   return {'tournament':dict(tournament),'standings':standings,'fixtures':fixtures,
    'roster_counts':roster_counts,
+   'dispatch_queue':_queue_snapshot(c,tournament,fixtures,live),
    'bracket':bracket,'seeds':seeds,'champion':dict(champion_row) if champion_row else None,
    'bracket_status':bracket_status,'active_pairing':active_pairing,
    'live':{k:live.get(k) for k in ('stage','message','tournament_id','pairing_id','white','black','model','color','fen','moves','updated_at') if k in live},

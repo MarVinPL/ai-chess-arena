@@ -22,10 +22,9 @@ Never put secret values, the keystore, or the private key into the source tree, 
 
 The Worker source-filtered CI workflow has separate reusable Android jobs:
 
-- `android`: **pull requests only**, without any signing secrets; ephemeral runner-debug certificates are expected. PR APKs are **not** suitable for upgrading an existing app.
-- `android_signed`: **push to `main` only**, with only the three explicitly passed signing secrets. The keystore is restored to `$HOME/.android/debug.keystore` *after* Android project initialization and *before* compiling the debug APK. The source keystore fingerprint and final APK certificate must both match the historical pinned fingerprint.
-
-Both jobs use ordinary GitHub-hosted Actions; no paid action or new release service is required. A missing or mismatching secret **fails the trusted job** rather than generating and publishing an APK with an incompatible key.
+- `android`: pull requests only, without release secrets.
+- `android_main`: main pushes only, without release secrets. Both use ephemeral debug signatures and reject the original certificate. Main CI artifacts use the separate `ai-chess-arena-worker-arm64-ci-debug` name; historical signed artifacts are not targeted by pruning.
+- Only the isolated trusted-release sign job may use the original key, after verifying the protected versionCode reservation. Both Latest and Pre-release use this path and build separately from CI.
 
 The APK is still a **debug build**. The conventional Android debug key has known default passphrases; this is for compatibility with the existing *test* installation only. **Do not use this key for production application releases.** A later production keystore and rollout plan require a separate issue and migration decision.
 
@@ -39,4 +38,4 @@ Make an independently protected offline backup of the *original* keystore, consi
 
 Until the coordinator can provide an authenticated, fresh task-idle confirmation and update signatures are fully verified, the app's **automatic update installation stays disabled**. GitHub Releases publication is a separate process and is not created by this signing fix.
 
-Test by changing an actual Worker Android source file on an authorized branch and merging a reviewed PR, then checking that the resulting `main` APK has the pinned certificate fingerprint and correctly updates an installed APK without clearing app data.
+Test by changing an actual Worker Android source file on an authorized branch and merging a reviewed PR, then checking that main CI succeeds without the original key. Separately authorize a trusted release and physically verify that its APK has the pinned certificate and updates the installed app without clearing data.

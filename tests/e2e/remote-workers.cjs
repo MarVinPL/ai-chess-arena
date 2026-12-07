@@ -1,0 +1,110 @@
+const assert = require('node:assert/strict');
+const {readFileSync} = require('node:fs');
+const path = require('node:path');
+const {chromium} = require('playwright');
+
+const root = path.resolve(__dirname, '../..');
+const assets = {
+  '/remote-workers': ['remote_workers.html', 'text/html'],
+  '/assets/arena.css': ['web/css/arena.css', 'text/css'],
+  '/assets/remote-workers.css': ['web/css/remote-workers.css', 'text/css'],
+  '/assets/panel-icons.js': ['web/js/panel-icons.js', 'text/javascript'],
+  '/assets/remote-workers.js': ['web/js/remote-workers.js', 'text/javascript'],
+};
+const now = 1795920000;
+const workers = [
+  {worker_id: 'android_' + 'a'.repeat(88), presence: 'online', credential_status: 'active',
+    heartbeat_at: now - 5, durable_state: 'running', assignment: {job_id: 'job_12345678'},
+    capability: {reported_model_sha256: '12345678'.repeat(8), fresh: true},
+    telemetry_ref: {enabled: true, profile: {payload: {declared: {manufacturer: 'Arenaphone', model: 'test'}}},
+      resources: {fresh: true, observed_at_ms: (now - 2) * 1000, received_at_ms: now * 1000,
+        payload: {battery_percent: 0, charging: false, system_cpu_busy_percent: null}}}},
+    {worker_id: 'worker_stale', presence: 'stale', credential_status: 'revoked',
+    telemetry_ref: {enabled: true, resources: {fresh: false, payload: {battery_percent: 12}}}},
+    {worker_id: 'worker_offline', presence: 'offline', credential_status: 'expired',
+    telemetry_ref: {enabled: false}},
+  {worker_id: 'worker_without_tasks', presence: 'unknown', credential_status: 'active'},
+];
+
+async function run() {
+  const browser = await chromium.launch({
+    executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || '/usr/bin/chromium',
+    headless: true,
+    chromiumSandbox: true,
+  });
+  try {
+    for (const [width, height] of [[360, 780], [390, 844], [430, 932], [844, 390], [1348, 900]]) {
+      const page = await browser.newPage({serviceWorkers:"block",viewport: {width, height}});
+      try {
+        let registryStatus = 200;
+        await page.route('**/*', route => {
+          const url = new URL(route.request().url());
+          if (url.origin !== 'http://arena.test') return route.abort();
+          const pathname = url.pathname;
+          if (pathname in assets) {
+            const [filename, contentType] = assets[pathname];
+            return route.fulfill({contentType, body: readFileSync(path.join(root, filename))});
+          }
+          if (pathname === '/api/remote-workers/registry') {
+            assert.equal(route.request().method(), 'GET');
+            return route.fulfill({status: registryStatus, json: {observed_at: now, workers}});
+          }
+          if (pathname === '/api/remote-workers/versions') {
+            return route.fulfill({json: {versions: [
+              {worker_id: workers[0].worker_id, app_version: '0.1.3', installed_version_code: 1003,
+                selected_channel: 'latest', evidence_kind: 'package_manager', received_at: now - 5},
+              {worker_id: 'worker_stale', app_version: '0.1.2', stale: true,
+                selected_channel: 'pre-release', evidence_kind: 'declared', received_at: now - 90000},
+            ]}});
+          }
+          if (pathname === '/api/remote-workers/metrics') {
+            return route.fulfill({json: {workers: [{
+              worker_id: 'worker_stale', tasks: 2, successes: 2, errors: 0, cancelled: 0,
+              duration_ms: 36000, cpu_ms: 36000, gpu_ms: 0, moves: 2, last_activity: now - 50,
+            }]}});
+          }
+          return route.abort();
+        });
+        await page.goto('http://arena.test/remote-workers');
+        await page.getByText('worker_without_tasks', {exact: true}).waitFor();
+        await page.locator('#rows').getByText('worker_stale', {exact: true}).waitFor();
+        assert.equal(await page.getByRole('listitem').count(), 4);
+        assert(await page.getByText('0.1.3', {exact: true}).isVisible());
+        assert(await page.getByText('0.1.2 (nieświeży raport)', {exact: true}).isVisible());
+        assert(await page.getByText('1003', {exact: true}).isVisible());
+        for (const label of ['Online', 'Sygnał nieświeży', 'Offline', 'Brak sygnału', 'Cofnięte', 'job_12345678', 'Bieżąca próbka', 'Ostatnia próbka jest nieświeża', 'Brak aktywnej zgody', '0%', 'Arenaphone test']) {
+          assert(await page.getByText(label, {exact: true}).isVisible());
+        }
+        const refresh = page.getByRole('button', {name: 'Odśwież'});
+        assert.equal(await refresh.locator('svg').count(), 1);
+        assert(await page.locator('h1').isVisible());
+        assert(await page.evaluate(() => {
+          const viewport = document.documentElement.clientWidth;
+          const textNodes = [...document.querySelectorAll('.worker-grid h3, .worker-grid dt, .worker-grid dd')];
+          return document.documentElement.scrollWidth <= viewport + 1 && textNodes.every(node => {
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            return [...range.getClientRects()].every(rect => rect.left >= 0 && rect.right <= viewport);
+          });
+        }));
+        await page.keyboard.press('Tab');
+        await page.keyboard.press('Tab');
+        assert(await refresh.evaluate(button => button === document.activeElement && button.matches(':focus-visible')));
+        registryStatus = 401;
+        await page.keyboard.press('Enter');
+        await page.getByText('Sesja wygasła.', {exact: false}).waitFor();
+        assert.equal(await page.getByRole('listitem').count(), 0);
+        console.log(`PASS ${width}x${height}`);
+      } finally {
+        await page.close();
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+}
+
+run().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

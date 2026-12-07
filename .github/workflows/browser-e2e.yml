@@ -1,0 +1,14 @@
+# Historical workflow ID 437666506: retire separately in GitHub settings.
+# Keeping this inert path preserves history; old revisions require API disable.
+name: Browser E2E (retired)
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  retired:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+      - run: |
+          echo "Retired workflow. Use Browser E2E v2; no capture or upload."
+          exit 1

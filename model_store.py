@@ -5,9 +5,10 @@ explicitly verified free-use license. Only files inside MANAGED_DIR are arena
 owned; shared model directories are never cleanup targets.
 """
 from __future__ import annotations
-import hashlib, os, re, shutil, sqlite3, stat, threading, urllib.request
+import hashlib, json, os, re, shutil, sqlite3, stat, threading, time, urllib.request
 from pathlib import Path
 import league
+import model_allowlist
 from model_exclusions import is_excluded_model_identity
 
 ROOT = Path(__file__).resolve().parent
@@ -24,8 +25,64 @@ def _safe_filename(name: str) -> str:
     return name
 
 
+def _progress_reporter(callback, total):
+    # Reporting is best effort and rate limited; it must not affect integrity checks.
+    last = None
+    def report(received, force=False):
+        nonlocal last
+        now = time.monotonic()
+        if callback is None or (not force and last is not None and now - last < 1):
+            return
+        last = now
+        try:
+            callback(received, total)
+        except Exception:
+            pass
+    return report
+
+
+def _pinned_approval(connection, version):
+    decision = connection.execute(
+        'SELECT status FROM model_admission_decisions WHERE model_id=?',
+        (version['model_id'],),
+    ).fetchone()
+    if decision is not None and decision['status'] == 'revoked':
+        raise ValueError('Dopuszczenie modelu zostało cofnięte')
+    if model_allowlist.declared_artifact_version(connection, version['model_id']) is None:
+        raise ValueError('Brak dokładnego przypięcia GGUF')
+    return model_allowlist.resolve_admitted_artifact(
+        connection, model_id=version['model_id'], version_id=version['id'], scope=version['model_format'],
+    )
+
+
+def _download_approval(connection, version, url, digest, size):
+    approval = _pinned_approval(connection, version)
+    metadata = json.loads(version['metadata_json'])
+    if (approval['sha256'], approval['size_bytes'], metadata.get('download_url')) != (
+        digest.lower(), size, url,
+    ):
+        raise ValueError('Pobranie nie odpowiada zatwierdzonemu artefaktowi GGUF')
+    return approval
+
+
+def _download_version_record(connection, version_id):
+    return connection.execute('''SELECT v.*,m.name,m.active,m.format AS model_format
+        FROM model_versions v JOIN league_models m ON m.id=v.model_id WHERE v.id=?''',
+        (version_id,)).fetchone()
+
+
+def read_version_admission(version_id):
+    """Read an exact approval for managed-file use, if catalogued with a pin."""
+    with league.connect() as connection:
+        connection.execute('BEGIN')
+        version = _download_version_record(connection, version_id)
+        if version is None:
+            raise ValueError('Nieznana wersja modelu')
+        return _pinned_approval(connection, version)
+
+
 def _download_version_locked(version_id: int, url: str, filename: str, expected_sha256: str,
-                              expected_size: int, license_verified: bool = False) -> dict:
+                              expected_size: int, license_verified: bool = False, *, on_progress=None) -> dict:
     """Download a catalogued model only after explicit provenance/license checks."""
     filename = _safe_filename(filename)
     if not license_verified:
@@ -34,12 +91,11 @@ def _download_version_locked(version_id: int, url: str, filename: str, expected_
         raise ValueError('Źródło musi używać HTTPS')
     if not re.fullmatch(r'[0-9a-fA-F]{64}', expected_sha256 or ''):
         raise ValueError('Wymagany poprawny SHA-256')
-    if not isinstance(expected_size, int) or expected_size <= 0:
+    if type(expected_size) is not int or expected_size <= 0:
         raise ValueError('Wymagany dodatni, znany rozmiar pliku')
     with league.connect() as c:
-        row = c.execute('''SELECT v.*,m.name,m.active FROM model_versions v
-                           JOIN league_models m ON m.id=v.model_id WHERE v.id=?''',
-                        (version_id,)).fetchone()
+        c.execute('BEGIN')
+        row = _download_version_record(c, version_id)
         if row is None or not row['active']:
             raise ValueError('Nieznana lub nieaktywna wersja modelu')
         if is_excluded_model_identity(name=row['name'], source=row['source'], metadata=row['metadata_json']):
@@ -52,6 +108,7 @@ def _download_version_locked(version_id: int, url: str, filename: str, expected_
                 raise ValueError('URL nie zgadza się ze źródłem zapisanym w rejestrze')
         if row['license'] == '':
             raise ValueError('Brak nazwy licencji w rejestrze')
+        approval = _download_approval(c, row, url, expected_sha256, expected_size)
     MANAGED_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
     target = MANAGED_DIR / filename
     part = MANAGED_DIR / (filename + '.part')
@@ -62,7 +119,10 @@ def _download_version_locked(version_id: int, url: str, filename: str, expected_
         raise OSError('Za mało wolnego miejsca z marginesem bezpieczeństwa 512 MiB')
     digest = hashlib.sha256()
     received = 0
+    report = _progress_reporter(on_progress, expected_size)
+    report(0, force=True)
     req = urllib.request.Request(url, headers={'User-Agent': 'LocalAIChessArena/0.1'})
+    published = False
     try:
         with urllib.request.urlopen(req, timeout=30) as response, part.open('xb') as out:
             final_url = response.geturl()
@@ -76,50 +136,95 @@ def _download_version_locked(version_id: int, url: str, filename: str, expected_
                 if received > expected_size:
                     raise ValueError('Pobrany plik przekracza zadeklarowany rozmiar')
                 digest.update(block); out.write(block)
+                report(received)
             out.flush(); os.fsync(out.fileno())
         if received != expected_size:
             raise ValueError(f'Rozmiar niezgodny: {received} != {expected_size}')
         actual = digest.hexdigest()
         if actual.lower() != expected_sha256.lower():
             raise ValueError('SHA-256 nie zgadza się; plik nie został aktywowany')
+        report(received, force=True)
         os.chmod(part, 0o600)
-        os.replace(part, target)
         with league.connect() as c:
-            c.execute("UPDATE model_versions SET filename=?,sha256=?,size_bytes=?,status='downloaded',managed_copy=1 WHERE id=?",
-                      (filename, actual, received, version_id))
+            c.execute('BEGIN IMMEDIATE')
+            current = _download_version_record(c, version_id)
+            if (not current or current['active'] != 1 or current['license_verified'] != 1 or
+                    _download_approval(c, current, url, actual, received) != approval):
+                raise ValueError('Decyzja dopuszczenia zmieniła się podczas pobierania')
+            # Publish exclusively and retain the temporary inode through the SQL
+            # commit so a failed transaction can remove only its own copy.
+            os.link(part, target)
+            published = True
+            c.execute("UPDATE model_versions SET filename=?,status='downloaded',managed_copy=1 WHERE id=?",
+                      (filename, version_id))
+        published = False
+        part.unlink()
         return {'version_id': version_id, 'filename': filename, 'sha256': actual,
                 'size_bytes': received, 'managed_copy': True, 'path': str(target)}
     except Exception:
+        if published:
+            try:
+                if os.path.samestat(part.stat(), target.lstat()):
+                    target.unlink()
+            except FileNotFoundError:
+                pass
         try: part.unlink()
         except FileNotFoundError: pass
         raise
 
 
 def download_version(version_id: int, url: str, filename: str, expected_sha256: str,
-                    expected_size: int, license_verified: bool = False) -> dict:
+                    expected_size: int, license_verified: bool = False, *, on_progress=None) -> dict:
     with MODEL_LIFECYCLE_LOCK:
         return _download_version_locked(version_id, url, filename, expected_sha256,
-                                        expected_size, license_verified)
+                                        expected_size, license_verified, on_progress=on_progress)
+
+
+def _draft_approval(connection, row, url, filename, digest, size):
+    from urllib.parse import quote
+    if row is None:
+        raise ValueError('Nieznana wersja modelu')
+    approval = _pinned_approval(connection, row)
+    path = row['draft_source_path']
+    if (not isinstance(path, str) or not path.lower().endswith('.gguf')
+            or any(part in ('', '.', '..') for part in path.split('/'))
+            or chr(92) in path or any(ord(char) < 32 or ord(char) == 127 for char in path)):
+        raise ValueError('Nieprawidłowa ścieżka źródłowa draft')
+    canonical = f"https://huggingface.co/{approval['repo_id']}/resolve/{approval['revision']}/{quote(path, safe='/')}"
+    if ((row['draft_filename'], row['draft_sha256'], row['draft_size_bytes'], row['draft_download_url'])
+            != (filename, digest, size, url) or url != canonical):
+        raise ValueError('Manifest draft nie zgadza się z przypiętą konfiguracją zawodnika')
+    return approval, path, filename, digest, size, url
+
+
+def read_version_assets_admission(version_id):
+    """Snapshot target authority and companion manifest in one SQLite read."""
+    with league.connect() as c:
+        c.execute('BEGIN')
+        row = _download_version_record(c, version_id)
+        if row is None:
+            raise ValueError('Nieznana wersja modelu')
+        approval = _pinned_approval(c, row)
+        draft = None
+        if row['draft_filename']:
+            draft = _draft_approval(c, row, row['draft_download_url'], row['draft_filename'],
+                                    row['draft_sha256'], row['draft_size_bytes'])
+        return approval, draft
 
 
 def download_draft_version(version_id: int, url: str, filename: str, expected_sha256: str,
-                           expected_size: int, license_verified: bool = False) -> dict:
-    """Download and pin the companion draft GGUF under the same model version."""
+                           expected_size: int, license_verified: bool = False, *, on_progress=None) -> dict:
+    """Download a companion only while its exact target approval remains current."""
     filename = _safe_filename(filename)
     if not license_verified or not url.startswith('https://'):
         raise ValueError('Pobieranie draft wymaga zatwierdzonej licencji i HTTPS')
-    if not re.fullmatch(r'[0-9a-fA-F]{64}', expected_sha256 or '') or not isinstance(expected_size, int) or expected_size <= 0:
+    if not re.fullmatch(r'[0-9a-f]{64}', expected_sha256 or '') or type(expected_size) is not int or expected_size < 4:
         raise ValueError('Niekompletny manifest SHA-256/rozmiaru pliku draft')
-    with MODEL_LIFECYCLE_LOCK, league.connect() as c:
-        row = c.execute('SELECT * FROM model_versions WHERE id=?', (version_id,)).fetchone()
-        if row is None or row['license_verified'] != 1:
-            raise ValueError('Wersja modelu nie ma jawnie zatwierdzonej licencji')
-        if is_excluded_model_identity(source=row['source'], metadata=row['metadata_json']):
-            raise ValueError('Pobieranie draft zablokowane: model jest wyłączony z AI Chess Arena (Issue #71)')
-        if (row['draft_filename'], row['draft_sha256'], row['draft_size_bytes'], row['draft_download_url']) != (filename, expected_sha256, expected_size, url):
-            raise ValueError('Manifest draft nie zgadza się z przypiętą konfiguracją zawodnika')
-        if row['source'].startswith('https://huggingface.co/') and not url.startswith(row['source'].rstrip('/') + '/resolve/'):
-            raise ValueError('URL draft nie należy do repozytorium modelu')
+    with MODEL_LIFECYCLE_LOCK:
+        with league.connect() as c:
+            c.execute('BEGIN')
+            approval = _draft_approval(c, _download_version_record(c, version_id),
+                                       url, filename, expected_sha256, expected_size)
         MANAGED_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
         target = MANAGED_DIR / filename
         part = MANAGED_DIR / (filename + '.part')
@@ -128,9 +233,14 @@ def download_draft_version(version_id: int, url: str, filename: str, expected_sh
         if shutil.disk_usage(MANAGED_DIR).free < expected_size + MIN_FREE_MARGIN:
             raise OSError('Za mało wolnego miejsca na plik draft z marginesem bezpieczeństwa')
         digest = hashlib.sha256(); received = 0
+        report = _progress_reporter(on_progress, expected_size)
+        report(0, force=True)
         req = urllib.request.Request(url, headers={'User-Agent': 'LocalAIChessArena/0.1'})
+        published = False
+        owned_part = False
         try:
             with urllib.request.urlopen(req, timeout=30) as response, part.open('xb') as out:
+                owned_part = True
                 if not response.geturl().startswith('https://'):
                     raise ValueError('Przekierowanie draft poza HTTPS zablokowane')
                 while True:
@@ -139,18 +249,36 @@ def download_draft_version(version_id: int, url: str, filename: str, expected_sh
                     received += len(block)
                     if received > expected_size: raise ValueError('Draft przekracza zadeklarowany rozmiar')
                     digest.update(block); out.write(block)
+                    report(received)
                 out.flush(); os.fsync(out.fileno())
             actual = digest.hexdigest()
-            if received != expected_size or actual.lower() != expected_sha256.lower():
+            if received != expected_size or actual != expected_sha256:
                 raise ValueError('Rozmiar lub SHA-256 pliku draft nie zgadza się z manifestem')
-            os.chmod(part, 0o600); os.replace(part, target)
-            c.execute("UPDATE model_versions SET draft_filename=?,draft_sha256=?,draft_size_bytes=?,draft_status='downloaded',draft_managed_copy=1 WHERE id=?",
-                      (filename, actual, received, version_id))
+            report(received, force=True)
+            os.chmod(part, 0o600)
+            with league.connect() as c:
+                c.execute('BEGIN IMMEDIATE')
+                if _draft_approval(c, _download_version_record(c, version_id),
+                                   url, filename, actual, received) != approval:
+                    raise ValueError('Decyzja lub manifest draft zmieniły się podczas pobierania')
+                os.link(part, target)
+                published = True
+                c.execute("UPDATE model_versions SET draft_status='downloaded',draft_managed_copy=1 WHERE id=?",
+                          (version_id,))
+            published = False
+            part.unlink()
             return {'version_id': version_id, 'filename': filename, 'sha256': actual,
                     'size_bytes': received, 'managed_copy': True, 'path': str(target)}
         except Exception:
-            try: part.unlink()
-            except FileNotFoundError: pass
+            if published:
+                try:
+                    if os.path.samestat(part.stat(), target.lstat()):
+                        target.unlink()
+                except FileNotFoundError:
+                    pass
+            if owned_part:
+                try: part.unlink()
+                except FileNotFoundError: pass
             raise
 
 

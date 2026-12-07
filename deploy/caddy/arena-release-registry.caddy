@@ -1,0 +1,16 @@
+# Import this site only after approving deployment of the registry writer.
+android-release-registry.148-113-182-137.sslip.io {
+	@registry_write {
+		method POST
+		path /android-release-registry/v1/records
+	}
+	handle @registry_write {
+		request_body {
+			max_size 16384
+		}
+		reverse_proxy 127.0.0.1:8962
+	}
+	handle {
+		respond 404
+	}
+}

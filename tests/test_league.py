@@ -1,3 +1,4 @@
+from admission_fixture import pin_fixture_models
 import tempfile,unittest,sqlite3,json
 from pathlib import Path
 import league
@@ -14,6 +15,7 @@ class LeagueTests(unittest.TestCase):
  def tearDown(self):
   league.DB=self.old; self.tmp.cleanup()
  def test_truncated_move_schedules_larger_budget_only_for_next_tournament(self):
+  pin_fixture_models()
   first=league.create_round_robin('First budget tournament')
   first_snapshot=league.prepare_tournament_budgets(first['id'])
   self.assertEqual(first_snapshot[1],16)
@@ -22,6 +24,7 @@ class LeagueTests(unittest.TestCase):
      'truncated':True,'valid_move':False,'attempt':1}])
   self.assertEqual(outcome['current_max_tokens'],16)
   self.assertEqual(outcome['pending_max_tokens'],32)
+  pin_fixture_models()
   second=league.create_round_robin('Second budget tournament')
   second_snapshot=league.prepare_tournament_budgets(second['id'])
   self.assertEqual(second_snapshot[1],32)
@@ -33,8 +36,9 @@ class LeagueTests(unittest.TestCase):
 
  def test_repeated_low_usage_schedules_bounded_reduction_for_next_tournament(self):
   with league.connect() as c:
-   c.execute("UPDATE model_versions SET metadata_json=? WHERE model_id=1",
+   c.execute("UPDATE model_versions SET metadata_json=json_patch(metadata_json,?) WHERE model_id=1",
     ('{"inference":{"thinking":true,"temperature":0,"max_tokens":512}}',))
+  pin_fixture_models()
   first=league.create_round_robin('Large budget tournament')
   snapshot=league.prepare_tournament_budgets(first['id'])
   self.assertEqual(snapshot[1],512)
@@ -43,13 +47,15 @@ class LeagueTests(unittest.TestCase):
   outcome=league.record_token_budget_observations(first['id'],1,'a'*64,'',
    {'inference':{'thinking':True,'temperature':0,'max_tokens':512}},observations)
   self.assertEqual(outcome['pending_max_tokens'],384)
+  pin_fixture_models()
   second=league.create_round_robin('Reduced budget tournament')
   self.assertEqual(league.prepare_tournament_budgets(second['id'])[1],384)
 
  def test_high_usage_cancels_a_pending_reduction(self):
   with league.connect() as c:
-   c.execute("UPDATE model_versions SET metadata_json=? WHERE model_id=1",
+   c.execute("UPDATE model_versions SET metadata_json=json_patch(metadata_json,?) WHERE model_id=1",
     ('{"inference":{"thinking":true,"temperature":0,"max_tokens":512}}',))
+  pin_fixture_models()
   tournament=league.create_round_robin('Conflicting evidence')
   league.prepare_tournament_budgets(tournament['id'])
   low=[{'max_tokens':512,'completion_tokens':5,'finish_reason':'stop',
@@ -67,6 +73,7 @@ class LeagueTests(unittest.TestCase):
   self.assertIsNone(result['pending_max_tokens'])
 
  def test_missing_usage_or_invalid_move_does_not_adjust_budget(self):
+  pin_fixture_models()
   tournament=league.create_round_robin('No evidence tournament')
   league.prepare_tournament_budgets(tournament['id'])
   outcome=league.record_token_budget_observations(tournament['id'],1,'a'*64,'',{},
@@ -99,12 +106,14 @@ class LeagueTests(unittest.TestCase):
    self.assertEqual(c.execute('SELECT status,initial_entrant_count,late_admission_used FROM tournaments WHERE id=1').fetchone()['status'],'planned')
 
  def test_prestart_roster_can_be_extended_without_a_fixed_limit(self):
+  pin_fixture_models()
   tournament=league.create_round_robin('Unlimited prestart')
   candidate_ids=[]
   for index in range(6):
    result=league.register_model(f'Prestart Candidate {index}',source=f'https://example.test/prestart-{index}',license='Apache-2.0',license_verified=True,
     metadata={'filename':f'prestart-{index}.gguf','sha256':format(index+1,'064x'),'size_bytes':100})
    candidate_ids.append(result['id'])
+  pin_fixture_models()
   added=league.add_prestart_tournament_entries(tournament['id'],candidate_ids)
   self.assertEqual(added['added_count'],6)
   self.assertEqual(added['total_entrants'],8)
@@ -114,6 +123,7 @@ class LeagueTests(unittest.TestCase):
   with self.assertRaises(ValueError): league.add_prestart_tournament_entries(tournament['id'],[candidate_ids[0]])
 
  def test_late_admission_quota_is_frozen_from_original_roster(self):
+  pin_fixture_models()
   tournament=league.create_round_robin('Quota snapshot')
   snapshot=league.initialize_late_admission_quota(tournament['id'])
   self.assertEqual(snapshot,{'initial_entrant_count':2,'late_admission_limit':5})
@@ -137,6 +147,7 @@ class LeagueTests(unittest.TestCase):
    self.assertEqual(league.initialize_late_admission_quota(tournament_id)['late_admission_limit'],expected)
 
  def test_late_admission_elimination_ranks_and_appends_only_winners(self):
+  pin_fixture_models()
   tournament=league.create_round_robin('Admission parent')
   league.initialize_late_admission_quota(tournament['id'])
   candidates=[]
@@ -145,6 +156,7 @@ class LeagueTests(unittest.TestCase):
     metadata={'filename':name.lower().replace(' ','-')+'.gguf','sha256':('c'*63)+str(len(candidates)),'size_bytes':100})
    candidates.append(result['id'])
   with league.connect() as c: c.execute("UPDATE tournaments SET status='stopped' WHERE id=?",(tournament['id'],))
+  pin_fixture_models()
   batch=league.create_late_admission_batch(tournament['id'],candidates)
   self.assertEqual(batch['available_slots'],5)
   child_id=batch['qualification_tournament_id']
@@ -177,6 +189,7 @@ class LeagueTests(unittest.TestCase):
    league.create_late_admission_batch(tournament['id'],extra)
 
  def test_elimination_does_not_fill_places_with_candidates_without_a_win(self):
+  pin_fixture_models()
   tournament=league.create_round_robin('Admission pass criterion')
   league.initialize_late_admission_quota(tournament['id'])
   candidates=[]
@@ -185,6 +198,7 @@ class LeagueTests(unittest.TestCase):
     metadata={'filename':f'pass-{index}.gguf','sha256':format(index+101,'064x'),'size_bytes':100})
    candidates.append(item['id'])
   with league.connect() as c: c.execute("UPDATE tournaments SET status='stopped' WHERE id=?",(tournament['id'],))
+  pin_fixture_models()
   batch=league.create_late_admission_batch(tournament['id'],candidates)
   child_id=batch['qualification_tournament_id']
   with league.connect() as c:
@@ -206,6 +220,7 @@ class LeagueTests(unittest.TestCase):
    self.assertEqual(c.execute('SELECT COUNT(*) FROM tournament_entries WHERE tournament_id=?',(tournament['id'],)).fetchone()[0],3)
 
  def test_late_admission_rejects_duplicate_and_concurrent_batches(self):
+  pin_fixture_models()
   tournament=league.create_round_robin('Admission duplicate')
   league.initialize_late_admission_quota(tournament['id'])
   candidate_ids=[]
@@ -215,6 +230,7 @@ class LeagueTests(unittest.TestCase):
    candidate_ids.append(result['id'])
   with league.connect() as c: c.execute("UPDATE tournaments SET status='stopped' WHERE id=?",(tournament['id'],))
   with self.assertRaises(ValueError): league.create_late_admission_batch(tournament['id'],[candidate_ids[0],candidate_ids[0]])
+  pin_fixture_models()
   import concurrent.futures, threading
   barrier=threading.Barrier(2)
   def create_batch():
@@ -236,6 +252,7 @@ class LeagueTests(unittest.TestCase):
   with self.assertRaises(ValueError): league.create_late_admission_batch(child_id,[candidate_ids[0],nested_id])
 
  def test_round_robin_has_two_legs_per_pair(self):
+  pin_fixture_models()
   t=league.create_round_robin('Test Cup')
   self.assertEqual(t['games_planned'],2)
   with league.connect() as c:
@@ -249,6 +266,7 @@ class LeagueTests(unittest.TestCase):
   for i in range(8):
    league.register_model(f'Extra {i}',source=f'https://example.test/extra-{i}',license='Apache-2.0',
     license_verified=True,metadata={'filename':f'extra-{i}.gguf','sha256':format(i+10,'064x'),'size_bytes':100})
+  pin_fixture_models()
   tournament=league.create_round_robin('Ten player championship')
   self.assertEqual(tournament['players'],10)
   self.assertEqual(tournament['games_planned'],90)
@@ -280,6 +298,7 @@ class LeagueTests(unittest.TestCase):
   for i in range(8):
    league.register_model(f'Extra {i}',source=f'https://example.test/extra-{i}',license='Apache-2.0',
     license_verified=True,metadata={'filename':f'extra-{i}.gguf','sha256':format(i+10,'064x'),'size_bytes':100})
+  pin_fixture_models()
   tournament=league.create_round_robin('Nine qualifier bracket',qualification_percent=80)
   with league.connect() as c:
    pairings=c.execute("SELECT id,white_model_id,black_model_id FROM tournament_pairings WHERE tournament_id=? AND stage='league'",(tournament['id'],)).fetchall()
@@ -314,6 +333,7 @@ class LeagueTests(unittest.TestCase):
   for i in range(8):
    league.register_model(f'Extra {i}',source=f'https://example.test/extra-{i}',license='Apache-2.0',
     license_verified=True,metadata={'filename':f'extra-{i}.gguf','sha256':format(i+10,'064x'),'size_bytes':100})
+  pin_fixture_models()
   tournament=league.create_round_robin('Selective draft',qualification_percent=80)
   self.assertEqual(tournament['expected_qualifiers'],8)
   with league.connect() as c:
@@ -339,6 +359,7 @@ class LeagueTests(unittest.TestCase):
     league.create_round_robin('Invalid qualification',qualification_percent=invalid)
 
  def test_catalogued_models_are_tournament_eligible_without_local_gguf(self):
+  pin_fixture_models()
   tournament=league.create_round_robin('Remote cache test')
   with league.connect() as c:
    rows=c.execute('''SELECT v.status,v.managed_copy,v.filename,v.sha256,v.size_bytes
@@ -435,6 +456,7 @@ class LeagueTests(unittest.TestCase):
    metadata={'filename':'alpha-pair.gguf','sha256':'a'*64,'size_bytes':100,
     'draft_model':{'filename':'alpha-draft.gguf','sha256':'c'*64,'size_bytes':25,
      'download_url':'https://huggingface.co/example/alpha/resolve/main/alpha-draft.gguf','source_path':'alpha-draft.gguf'}})
+  pin_fixture_models()
   tournament=league.create_round_robin('Target variants')
   with league.connect() as c:
    entries=c.execute('''SELECT m.name,v.sha256,v.draft_sha256 FROM tournament_entries e
@@ -455,6 +477,7 @@ class LeagueTests(unittest.TestCase):
   league.register_model('Alpha thinking ON duplicate',source='https://example.test/alpha',license='Apache-2.0',
    license_verified=True,metadata={'filename':'alpha-on-duplicate.gguf','sha256':'a'*64,'size_bytes':100,
                                    'inference':{'thinking':True}})
+  pin_fixture_models()
   tournament=league.create_round_robin('Thinking variants')
   self.assertEqual(tournament['players'],4)
   self.assertEqual(tournament['games_planned'],12)
@@ -482,6 +505,7 @@ class LeagueTests(unittest.TestCase):
  def test_identical_weights_under_different_registry_ids_are_still_enrolled(self):
   with league.connect() as c:
    c.execute("UPDATE model_versions SET sha256=? WHERE model_id=2", ('a'*64,))
+  pin_fixture_models()
   tournament=league.create_round_robin('Duplicate weights remain visible')
   self.assertEqual(tournament['players'],2)
   with league.connect() as c:
@@ -526,8 +550,9 @@ class LeagueTests(unittest.TestCase):
 
  def test_tournament_entry_status_exposes_version_license_and_legacy_repo_key(self):
   with league.connect() as c:
-   c.execute("UPDATE model_versions SET metadata_json=? WHERE model_id=1", (
+   c.execute("UPDATE model_versions SET metadata_json=json_patch(metadata_json,?) WHERE model_id=1", (
     json.dumps({'repo':'Qwen/Qwen2.5-0.5B-Instruct-GGUF','revision':'a'*40}),))
+  pin_fixture_models()
   tournament=league.create_round_robin('Version metadata exposure')
   alpha=next(x for x in league.tournament_entry_status(tournament['id']) if x['model_id']==1)
   self.assertEqual(alpha['license'],'Apache-2.0')
@@ -538,6 +563,7 @@ class LeagueTests(unittest.TestCase):
   league.register_model('Gamma',source='https://example.test/gamma.gguf',
    license='Apache-2.0',license_verified=True,
    metadata={'filename':'gamma.gguf','sha256':'c'*64,'size_bytes':100})
+  pin_fixture_models()
   tournament=league.create_round_robin('Model cache lifecycle')
   with league.connect() as c:
    c.execute("UPDATE tournament_pairings SET status='completed' WHERE tournament_id=? AND (white_model_id=3 OR black_model_id=3)",(tournament['id'],))
@@ -560,6 +586,7 @@ class LeagueTests(unittest.TestCase):
   self.assertIn('licencja niezatwierdzona',beta['blockers'])
 
  def test_missing_local_gguf_is_not_a_start_blocker_and_is_downloaded_on_demand(self):
+  pin_fixture_models()
   tournament=league.create_round_robin('Lazy download')
   entries=league.tournament_entry_status(tournament['id'])
   self.assertEqual(len(entries),2)
@@ -571,6 +598,7 @@ class LeagueTests(unittest.TestCase):
  def test_active_registry_model_without_any_version_is_still_enrolled(self):
   with league.connect() as c:
    c.execute("INSERT INTO league_models(name,format,created_at) VALUES('No manifest','PURE_AI','now')")
+  pin_fixture_models()
   tournament=league.create_round_robin('Includes unmanifested registry entry')
   self.assertEqual(tournament['players'],3)
   self.assertEqual(tournament['games_planned'],6)
@@ -585,6 +613,7 @@ class LeagueTests(unittest.TestCase):
    c.execute('ALTER TABLE games ADD COLUMN pairing_id INTEGER')
    c.execute('ALTER TABLE games ADD COLUMN ended_at TEXT')
    c.execute('ALTER TABLE games ADD COLUMN move_count INTEGER')
+  pin_fixture_models()
   tournament=league.create_round_robin('Read-only tournament view')
   with league.connect() as c:
    pairings=c.execute("SELECT id,white_model_id,black_model_id FROM tournament_pairings WHERE tournament_id=? ORDER BY id",(tournament['id'],)).fetchall()
@@ -640,3 +669,50 @@ class LeagueTests(unittest.TestCase):
 
 
 if __name__=='__main__': unittest.main(verbosity=2)
+
+
+def test_dispatch_queue_prioritizes_checkpoint_and_shows_no_inferred_worker(tmp_path, monkeypatch):
+    import server
+    import tournament_checkpoint
+
+    db = tmp_path / 'queue.sqlite3'
+    monkeypatch.setattr(league, 'DB', db)
+    monkeypatch.setattr(league, 'MODEL_DIR', tmp_path)
+    monkeypatch.setattr(server, 'DB', db)
+    league.init()
+    tournament_checkpoint.ensure_schema(db)
+    with league.connect() as c:
+        c.execute('CREATE TABLE games(id INTEGER PRIMARY KEY, tournament_id INTEGER, pairing_id INTEGER, result TEXT, ended_at TEXT, move_count INTEGER)')
+        c.executemany('INSERT INTO league_models(id,name,created_at) VALUES(?,?,?)', [(1,'White','now'),(2,'Black','now')])
+        c.executemany("""INSERT INTO model_versions(id,model_id,version_key,filename,sha256,size_bytes,
+            source,status,license_verified,managed_copy,created_at) VALUES(?,?,?,?,?,100,?,'downloaded',1,1,'now')""",
+            [(1,1,'v1','white.gguf','a'*64,'https://example.test/white.gguf'),
+             (2,2,'v1','black.gguf','b'*64,'https://example.test/black.gguf')])
+    (tmp_path/'white.gguf').write_bytes(b'x'*100)
+    pin_fixture_models()
+    tournament_id = league.create_round_robin('Dispatch queue')['id']
+    with league.connect() as c:
+        c.execute("UPDATE tournaments SET status='stopped' WHERE id=?", (tournament_id,))
+        pair_ids = [r[0] for r in c.execute('SELECT id FROM tournament_pairings ORDER BY id')]
+    tournament_checkpoint.save(db,tournament_id,{
+        'schema_version': tournament_checkpoint.SCHEMA_VERSION,'tournament_id': tournament_id,
+        'pairing': {'id': pair_ids[1]},
+    })
+
+    queue = league.tournament_view(tournament_id)['dispatch_queue']
+    assert queue['state'] == 'paused'
+    assert [p['pairing_id'] for p in queue['pairings']] == pair_ids[::-1]
+    assert [p['position'] for p in queue['pairings']] == [1,2]
+    assert queue['pairings'][0]['source'] == 'checkpoint'
+    assert queue['pairings'][0]['executor'] is None
+    assert queue['worker_eligibility'] is None
+    assert queue['pairings'][1]['white_model']['cache'] == 'available'
+    assert queue['pairings'][1]['black_model']['download_on_demand']
+    assert server._select_tournament_pairing(tournament_id, True)[0]['id'] == pair_ids[1]
+
+    with league.connect() as c:
+        c.execute("UPDATE tournament_checkpoints SET sha256='corrupted'")
+    queue = league.tournament_view(tournament_id)['dispatch_queue']
+    assert queue['state'] == 'blocked'
+    assert queue['pairings'] == []
+    assert 'uszkodzony' in queue['blocker']

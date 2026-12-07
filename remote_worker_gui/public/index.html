@@ -1,0 +1,1573 @@
+<!doctype html>
+<html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AI Chess Arena — Worker</title>
+<style>
+:root{font-family:system-ui,-apple-system,Segoe UI,sans-serif;color-scheme:dark;background:#0d1422;color:#f1f5f9}*{box-sizing:border-box}body{margin:0;padding:24px}.shell{max-width:920px;margin:auto}.eyebrow{color:#a5b4fc;letter-spacing:.12em;font-size:12px;font-weight:700}.top{display:flex;align-items:center;justify-content:space-between;gap:15px;flex-wrap:wrap}h1{font-size:29px;margin:8px 0}p{color:#aab7ca}.pill{background:#273346;border:1px solid #40506b;border-radius:99px;padding:8px 14px;font-size:13px}.grid{display:grid;grid-template-columns:1.2fr 1fr;gap:16px;margin-top:20px}.panel{background:#182335;border:1px solid #324259;border-radius:18px;padding:22px}h2{font-size:17px;margin:0 0 18px}.muted{color:#aab7ca;font-size:13px}label{display:block;margin:14px 0 6px;font-size:13px}input[type=text]{width:100%;background:#0d1422;border:1px solid #53627b;border-radius:9px;color:#fff;padding:12px;font:inherit}input[type=range]{width:100%;accent-color:#8b9aff}button{border:0;border-radius:10px;padding:12px 17px;background:#7c8cff;color:#0b1020;font-weight:700;cursor:pointer}button:disabled{opacity:.45;cursor:not-allowed}.worker-board{width:min(100%,380px);aspect-ratio:1;display:grid;grid-template-columns:repeat(8,minmax(0,1fr));border:2px solid #77869b;border-radius:7px;overflow:hidden;margin:12px auto}.worker-square{display:flex;align-items:center;justify-content:center;font-size:clamp(19px,5vw,38px);line-height:1;font-family:"DejaVu Sans",system-ui,sans-serif}.worker-square.light{background:#e8dfce;color:#182335}.worker-square.dark{background:#8195aa;color:#182335}.worker-square.last{box-shadow:inset 0 0 0 4px #fbbf24}.worker-square:empty::after{content:""}.secondary{background:#33435a;color:#fff}.buttons{display:flex;gap:9px;flex-wrap:wrap;margin-top:20px}.metric{display:flex;justify-content:space-between;border-bottom:1px solid #324259;padding:12px 0}.metric:last-child{border:0}.notice{margin-top:18px;border-left:3px solid #8b9aff;padding:12px 16px;background:#182335;color:#d6deeb;font-size:13px}.status{font-weight:700;color:#fbbf24}@media(max-width:680px){.grid{grid-template-columns:1fr}body{padding:14px}}
+select{width:100%;padding:12px;background:#0d1422;color:#fff;border:1px solid #53627b;border-radius:9px}.release-action{display:inline-block;padding:12px;color:#a5b4fc}.release-action[hidden]{display:none}
+.connection-feedback{flex:0 0 100%;display:flex;align-items:flex-start;gap:8px;font-size:13px;color:#aab7ca;overflow-wrap:anywhere}.connection-feedback[data-state="ok"]{color:#86efac}.connection-feedback[data-state="checking"]{color:#fbbf24}.connection-feedback[data-state="error"],.connection-feedback[data-state="missing"],.connection-feedback[data-state="rejected"]{color:#fca5a5}#connectionFeedbackIcon{flex:none;font-weight:700}
+button[data-icon]::before{content:attr(data-icon);display:inline-block;margin-inline-end:.5em}button:focus-visible{outline:2px solid #c7d2fe;outline-offset:3px}#nativeDiagnostics{margin-top:18px;border-top:1px solid #40506b;padding-top:12px}#nativeDiagnostics .metric{gap:12px;flex-wrap:wrap}#nativeDiagnostics strong{overflow-wrap:anywhere}
+#hardwareProfileValues,#resourceSnapshotValues{margin:12px 0;overflow-wrap:anywhere}
+#hardwareProfileValues dt,#resourceSnapshotValues dt{color:#aab7ca;margin-top:8px}
+#hardwareProfileValues dd,#resourceSnapshotValues dd{margin:2px 0 0}
+#readHardwareProfile:focus-visible{outline:3px solid #a5b4fc;outline-offset:3px}
+
+#nativePreferencesPanel,#preferencesFields{min-width:0;overflow-wrap:anywhere}
+#preferencesFields{border:1px solid #53627b;border-radius:8px;padding:10px;margin:12px 0}
+#preferenceInputs label{margin-top:12px}
+#preferenceInputs input[type=text],#preferenceInputs select{min-width:0;max-width:100%}
+#preferenceInputs [aria-invalid=true]{border:2px solid #fca5a5}
+#preferenceInputs input:focus-visible,#preferenceInputs select:focus-visible{outline:2px solid #c7d2fe;outline-offset:2px}
+#runtimeSnapshotValues,#runtimeLastMeasurement,#runtimeRevisionValues,#runtimePreparationValues,#runtimeCacheValues{overflow-wrap:anywhere;margin:12px 0}
+#runtimeSnapshotValues dt,#runtimeLastMeasurement dt,#runtimeRevisionValues dt,#runtimePreparationValues dt,#runtimeCacheValues dt{color:#aab7ca;margin-top:8px}
+#runtimeSnapshotValues dd,#runtimeLastMeasurement dd,#runtimeRevisionValues dd,#runtimePreparationValues dd,#runtimeCacheValues dd{margin:2px 0}
+.grid>*,.panel{min-width:0}
+</style></head><body><main class="shell"><header class="top"><div><div class="eyebrow">AI CHESS ARENA · REMOTE WORKER</div><h1>Udostępnij moc komputera</h1><p>Ty decydujesz, kiedy i ile zasobów udostępniasz.</p></div><span class="pill" id="version">Wersja: sprawdzanie…</span><span class="pill" id="status">● Niepołączony</span></header><div class="grid"><section class="panel"><h2>Połącz z Areną</h2><label for="server">Adres serwera HTTPS</label><input id="server" type="text" value="https://arena.148-113-182-137.sslip.io" placeholder="https://arena.148-113-182-137.sslip.io" autocomplete="off"><label for="workerId">Identyfikator komputera</label><input id="workerId" type="text" placeholder="np. komputer_domowy_01" autocomplete="off"><label for="code">Token dostępu</label><input id="code" type="password" placeholder="Token wygenerowany w panelu Areny" autocomplete="off"><label><input id="rememberToken" type="checkbox" checked> Zapamiętaj token bezpiecznie na tym komputerze</label><div class="buttons"><button id="saveToken" type="button">Zapisz token</button><button id="pair" type="button" aria-describedby="connectionFeedback">Sprawdź połączenie HTTPS</button><div id="connectionFeedback" class="connection-feedback" role="status" aria-live="polite" aria-atomic="true" data-state="idle"><span id="connectionFeedbackIcon" aria-hidden="true">ⓘ</span><span id="connectionFeedbackText">Nie sprawdzono jeszcze połączenia.</span></div><button id="previewJob" type="button" class="secondary" disabled>Sprawdź przydzielone zadanie</button><button class="secondary" id="forgetToken" type="button">Usuń zapisany token</button><button class="secondary" id="disconnect" disabled>Odłącz</button></div><p class="muted" id="jobFeedback" role="status" aria-live="polite">Podgląd zadania wymaga zaakceptowanego tokenu. Nie uruchamia obliczeń.</p><p class="muted">Token musi zostać wcześniej wygenerowany przez administratora Areny.</p></section><section class="panel"><h2>Limity zasobów</h2><div id="legacyResourceControls"><p class="muted">Ustawienia poglądowe — nie potwierdzają egzekwowania limitów.</p><label for="cpu">CPU: <strong id="cpuValue">50%</strong></label><input id="cpu" type="range" min="10" max="90" step="10" value="50"><label for="ram">RAM: <strong id="ramValue">2048 MB</strong></label><input id="ram" type="range" min="512" max="8192" step="512" value="2048"><label for="gpu">GPU: <strong id="gpuValue">Wyłączone</strong></label><input id="gpu" type="checkbox"></div>
+<section id="nativePreferencesPanel" aria-labelledby="nativePreferencesTitle" hidden>
+<h3 id="nativePreferencesTitle">Preferencje operatora Android</h3>
+<p class="muted" id="preferencesHelp">Zapis lokalny, także offline. Przygotowanie sprawdza wymagane limity dysku i energii; zastosowanie limitów wykonania pozostaje niezweryfikowane (#295). Nieznane to nie to samo co świadomie nieskonfigurowane. Zero bajtów maksymalnej pamięci wyklucza dodatnie zapotrzebowanie.</p>
+<p id="preferencesStatus" role="status" aria-live="polite" class="muted">Odczyt preferencji…</p>
+<p id="preferencesApplied" class="muted">Zastosowane limity: niezweryfikowane.</p>
+<p id="preferencesRevision" class="muted">Rewizja: nieznana.</p>
+<fieldset id="preferencesFields" disabled aria-describedby="preferencesHelp"><legend>Żądane limity</legend><div id="preferenceInputs"></div></fieldset>
+<div class="buttons"><button id="savePreferences" type="button" disabled>Zapisz limity</button><button id="reloadPreferences" type="button" class="secondary">Odczytaj zapisane preferencje</button></div>
+<p class="muted">Raportowanie w tle: wyłączone (nieobsługiwane). Zapis limitów nie włącza udostępniania Arenie ani nie rozpoczyna obliczeń.</p>
+</section><div class="buttons"><button id="start" disabled>Start lokalnie</button><button id="pause" class="secondary" disabled>Pauza po ruchu</button><button id="stop" class="secondary" disabled>Stop po ruchu</button></div><div id="localModelDiagnostics" hidden><div class="buttons"><button id="checkLocalModel" type="button" class="secondary">Sprawdź model lokalny</button></div><p id="localModelStatus" class="muted" role="status" aria-live="polite">Model niesprawdzony.</p><p class="muted">Alias SHA-256 nie potwierdza integralności pliku GGUF.</p></div><div id="nativeDiagnostics" hidden>
+<h3>Diagnostyka natywna Android</h3>
+<p class="muted">Tylko odczyt. Wbudowana inferencja v4 pozostaje nieaktywna.</p>
+<div class="metric"><span>Biblioteki llama.cpp</span><strong id="embeddedEngineStatus">Nie sprawdzono</strong></div>
+<div class="metric"><span>Stan wykonawcy lokalnego</span><strong id="nativeRuntimeStatus">Nie sprawdzono</strong></div>
+<div id="runtimeSnapshotDetails">
+<p class="muted" id="runtimeObservationStatus">Migawka runtime: nie odczytano.</p>
+<dl id="runtimeSnapshotValues" hidden></dl>
+<h4>Ostatni wynik lokalny</h4><p id="runtimeLastOutcome" class="muted">Brak danych.</p>
+<h4>Ostatni kompletny pomiar (historyczny)</h4><dl id="runtimeLastMeasurement" hidden></dl><p id="runtimeMeasurementStatus" class="muted">Brak danych.</p>
+<h4>Rewizje limitów (w chwili odczytu)</h4>
+<p id="runtimeRevisionStatus" class="muted">Brak danych.</p>
+<dl id="runtimeRevisionValues" hidden></dl>
+<h4>Ostatnie sprawdzenie przygotowania (historia)</h4>
+<dl id="runtimePreparationValues" hidden></dl>
+<h4>Integralność cache (w chwili odczytu)</h4>
+<p id="runtimeCacheStatus" class="muted">Brak danych.</p>
+<dl id="runtimeCacheValues" hidden></dl>
+<p class="muted">Odrębne obserwacje lokalne, nie potwierdzają przydziału, zwolnienia rezerwacji, gotowości ani pełnego kosztu RAM. Odczytaj ponownie, aby sprawdzić aktualność.</p>
+</div><div class="metric"><span>Wolne miejsce</span><strong id="ggufFree">—</strong></div>
+<div class="metric"><span>Rezerwa systemowa</span><strong id="ggufReserve">—</strong></div>
+<div class="metric"><span>Dostępne dla modeli</span><strong id="ggufAvailable">—</strong></div>
+<div class="metric"><span>Cache GGUF</span><strong id="ggufInventory">—</strong></div>
+<div class="metric"><span>Transport testowy</span><strong id="quicStatus">Nie sprawdzono</strong></div>
+<div class="buttons"><button id="checkNativeDiagnostics" type="button" class="secondary" data-icon="⚙">Sprawdź silnik i pamięć</button><button id="checkQuicProtocol" type="button" class="secondary" data-icon="⇄">Sprawdź QUIC / HTTP3</button></div>
+<p class="muted" id="nativeDiagnosticFeedback" role="status" aria-live="polite">Obecność bibliotek i plików nie potwierdza gotowości do obliczeń.</p>
+<p class="muted">Próba sieciowa HEAD nie pobiera modeli. HTTPS jest poprawnym wynikiem negocjacji.</p>
+</div><p id="localInferenceStatus" class="muted" role="status" aria-live="polite">Aby liczyć na telefonie, uruchom lokalny llama.cpp na porcie 8088, a następnie sprawdź połączenie z Areną.</p></section><section class="panel"><h2>Aktualne zadanie</h2><div class="metric">Model podglądu: <strong id="jobModel" style="word-break:break-all">Brak</strong></div><div class="metric">FEN: <strong id="jobPosition" style="word-break:break-all">—</strong></div><div class="metric">ID: <strong id="jobMove">—</strong></div><div class="metric"><span class="muted">Model SHA-256</span><strong id="myAssignedModel">Brak</strong></div><div class="metric"><span class="muted">Zadanie</span><strong id="myAssignedGame">—</strong></div><div class="metric"><span class="muted">Wykonywanie</span><strong id="myAssignedStatus">Brak przydziału</strong></div><div id="myWorkerBoardSection" hidden><p class="muted" id="myWorkerBoardTitle"></p><div id="myWorkerBoard" class="worker-board" role="img" aria-label="Szachownica partii wykonywanej przez ten telefon"></div><p class="muted" id="myWorkerBoardProgress" role="status"></p></div><p class="muted" id="myWorkerBoardEmpty">Brak aktywnej partii przypisanej do tego telefonu.</p></section><section class="panel"><h2>Stan urządzenia</h2><div class="metric"><span class="muted">Połączenie</span><span class="status" id="connectionStatus">Nieaktywne</span></div><div class="metric"><span class="muted">Wykonywanie obliczeń</span><strong>Wyłączone</strong></div><div class="metric"><span class="muted">Wykorzystanie zasobów</span><strong>Brak pomiaru</strong></div>
+<section id="androidHardwarePanel" aria-labelledby="androidHardwareTitle" hidden>
+<h3 id="androidHardwareTitle">Sprzęt Androida</h3>
+<button id="readHardwareProfile" type="button" class="secondary">Odczytaj profil sprzętowy</button>
+<p id="hardwareProfileStatus" class="muted" role="status"></p><dl id="hardwareProfileValues" hidden></dl>
+<label><input id="localResourceMonitoring" type="checkbox" disabled aria-describedby="localResourceStatus"> Pokazuj bieżące zasoby na tym urządzeniu</label>
+<p id="localResourceStatus" class="muted" role="status">Pomiary lokalne wyłączone.</p>
+<dl id="resourceSnapshotValues" hidden></dl>
+<div id="telemetrySharingPanel" role="group" aria-labelledby="telemetrySharingTitle">
+<h4 id="telemetrySharingTitle">Udostępnianie telemetrii Arenie</h4>
+<p class="muted">Dobrowolne wysyłanie profilu sprzętu i pomiarów do powiązanej Areny, tylko na pierwszym planie. Domyślnie wyłączone.</p><p class="muted" id="localMonitoringHelp">Wyłączenie lokalnych pomiarów zatrzymuje nowe próbki zasobów, ale nie odwołuje zgody na udostępnianie. Przy aktywnej zgodzie profil i wcześniej przygotowany, nieprzeterminowany raport mogą nadal być wysyłane lub ponawiane.</p><p class="muted" id="telemetrySharingHelp">Przycisk „Wyłącz udostępnianie” zatrzymuje nowe raporty i ich ponowienia lokalnie. Odwołanie zgody na serwerze może oczekiwać na połączenie. Żądania już odebranego przez serwer nie można cofnąć.</p>
+<div class="buttons"><button id="enableTelemetrySharing" type="button" class="secondary">Włącz udostępnianie</button>
+<button id="disableTelemetrySharing" type="button" class="secondary">Wyłącz udostępnianie</button>
+<button id="reconcileTelemetrySharing" type="button" class="secondary">Uzgodnij i wyłącz zgodę na bieżącym połączeniu</button></div>
+<p class="muted">Uzgodnienie nie włącza udostępniania. W razie zmiany powiązania poprzednia zgoda na serwerze może pozostać niepotwierdzona.</p>
+<p id="telemetrySharingStatus" class="muted" role="status" aria-live="polite">Udostępnianie wyłączone lokalnie; stan Areny nieznany.</p>
+</div>
+</section></section></div><section class="panel" style="margin-top:16px" aria-labelledby="updateTitle"><h2 id="updateTitle">Aktualizacje aplikacji</h2><label for="updateChannel">Kanał aktualizacji</label><select id="updateChannel" aria-describedby="updateChannelHelp"><option value="latest">Latest — stabilne</option><option value="pre-release">Pre-release — testowe</option></select><p class="muted" id="updateChannelHelp">Wybór kanału zmienia tylko sprawdzanie wydań na GitHub; nie pobiera ani nie instaluje APK.</p><a id="workerReleaseLink" href="#" rel="noopener noreferrer" target="_blank" hidden>Otwórz wydanie na GitHub</a><a id="updateNow" class="release-action" rel="noopener noreferrer" target="_blank" aria-describedby="updateManualHelp" hidden>Aktualizuj</a><p class="muted" id="updateManualHelp">Przycisk Aktualizuj otwiera oficjalną stronę wydania na GitHub do ręcznej aktualizacji. Nie pobiera ani nie instaluje APK.</p><p class="muted" id="updateStatus" role="status">Sprawdź, czy dostępna jest nowa wersja. Stabilne APK można zweryfikować i zainstalować po rezerwacji koordynatora i potwierdzeniu Androida.</p><label for="autoUpdateCheck"><input id="autoUpdateCheck" type="checkbox" checked> Automatycznie sprawdzaj dostępność nowych wersji (maksymalnie raz na 24 godziny przy uruchomieniu aplikacji)</label>
+<button id="checkUpdate" type="button" class="secondary">Sprawdź aktualizacje</button><a id="manualWorkerUpdate" href="#" target="_blank" rel="noopener noreferrer" hidden style="display:none;margin-left:10px;color:#b9c6ff">Otwórz wydanie APK w przeglądarce</a><button id="downloadWorkerApk" type="button" class="secondary" hidden disabled>Pobierz APK</button><button id="installWorkerApk" type="button" hidden disabled>Zainstaluj aktualizację</button><button id="resumeWorkerGame" type="button" disabled title="Wznowienie wymaga lokalnego silnika obliczeń na tym telefonie">Wznów</button><p class="muted" id="resumeWorkerStatus" role="status" aria-live="polite">Sprawdzanie możliwości wznowienia…</p><progress id="apkDownloadProgress" max="100" value="0" hidden aria-label="Postęp pobierania APK"></progress><p class="muted" id="apkDownloadStatus" role="status">Instalacja APK pozostaje wyłączona do czasu weryfikacji certyfikatu i stanu zadań.</p><button id="checkUpdateSafety" type="button" class="secondary">Sprawdź stan zadań</button><p class="muted" id="updateSafetyStatus" role="status">Instalacja aktualizacji jest wyłączona.</p><button id="checkCoordinatorStop" type="button" class="secondary">Sprawdź polecenie STOP z Areny</button><p class="muted" id="coordinatorStopStatus" role="status" aria-live="polite">Odczyt poleceń nie wstrzymuje obliczeń ani nie zezwala na instalację.</p><p class="muted" id="updateRecoveryStatus" role="status" aria-live="polite">Sprawdzanie lokalnej rezerwacji aktualizacji…</p><button id="initializeUpdateJournals" type="button" class="secondary" hidden>Uzgodnij dzienniki aktualizacji</button><p id="journalInitializationStatus" class="muted" role="status" aria-live="polite"></p><button id="inspectUpdateHold" type="button" class="secondary" hidden disabled>Sprawdź rezerwację na serwerze</button><p class="muted" id="updateHoldRemoteStatus" role="status" aria-live="polite"></p><button id="inspectAndroidSessions" type="button" class="secondary" hidden disabled>Sprawdź sesje instalatora Android</button><p class="muted" id="androidSessionsStatus" role="status" aria-live="polite"></p></section>
+<aside class="notice" role="status"><span id="backendStatus">Sprawdzanie lokalnego backendu…</span> <span id="credentialDiagnosticPanel" hidden><button type="button" class="secondary" id="inspectCredentialDiagnostic" aria-describedby="credentialDiagnosticResult">Pokaż ostatni wynik diagnostyki</button> <button type="button" class="secondary" id="clearCredentialDiagnostic">Wyczyść wynik</button> <span id="credentialDiagnosticResult" role="status" aria-live="polite"></span></span> Token można zapisać i usunąć lokalnie. Weryfikacja tokenu przez VPS jest dostępna po kliknięciu „Sprawdź połączenie HTTPS”. Obliczenia nie są jeszcze podłączone, a przyciski sterowania pozostają nieaktywne.</aside></main><script>
+'use strict';
+// Persist the actual registered Worker ID (including user-chosen IDs like
+// android_marvin_01), not only auto-generated names. Android WebView
+// localStorage survives a same-package, same-certificate APK update; it is
+// non-secret. The token remains exclusively in native Android Keystore.
+const workerIdentityKey='arena-worker-installation-id-v1';
+const workerIdField=document.getElementById('workerId');
+function validWorkerIdentity(id){
+ return typeof id==='string' && /^[A-Za-z0-9_-]{8,96}$/.test(id);
+}
+function persistWorkerIdentity(){
+ const id=workerIdField.value.trim();
+ if(!validWorkerIdentity(id))return false;
+ try {
+  localStorage.setItem(workerIdentityKey,id);
+  if(localStorage.getItem(workerIdentityKey)!==id)throw Error('storage verification');
+  return true;
+ }catch(_error){
+  document.getElementById('backendStatus').textContent='Nie udało się zapamiętać identyfikatora Workera na urządzeniu.';
+  return false;
+ }
+}
+try {
+ let id=localStorage.getItem(workerIdentityKey);
+ if(!validWorkerIdentity(id)){
+  const bytes=new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  id='android_'+Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
+  localStorage.setItem(workerIdentityKey,id);
+  if(localStorage.getItem(workerIdentityKey)!==id)throw Error('storage verification');
+ }
+ workerIdField.value=id;
+}catch(_error){
+ document.getElementById('backendStatus').textContent='Nie udało się wczytać identyfikatora urządzenia. Wpisz go ręcznie.';
+}
+// Save a typed ID when editing ends; also save after successful HTTPS auth.
+// Do not replace an existing valid ID during startup or auto-update.
+workerIdField.addEventListener('change',persistWorkerIdentity);
+const cpu=document.getElementById('cpu'),ram=document.getElementById('ram'),gpu=document.getElementById('gpu');
+function update(){document.getElementById('cpuValue').textContent=cpu.value+'%';document.getElementById('ramValue').textContent=ram.value+' MB';document.getElementById('gpuValue').textContent=gpu.checked?'Włączone':'Wyłączone'}
+for(const el of [cpu,ram,gpu])el.addEventListener('input',update);
+update();
+// Experimental Android inference loop. Computation goes ONLY to the user's
+// localhost llama.cpp. Arena keeps chess state/checkpoints. Foreground only;
+// Pause/Stop prevent new jobs but cannot abort an already running model call.
+let connectionRevision=0;
+function connectionSnapshot(){
+ return {revision:connectionRevision,server:document.getElementById('server').value.trim(),workerId:document.getElementById('workerId').value.trim()};
+}
+function connectionIsCurrent(snapshot){
+ return snapshot.revision===connectionRevision && snapshot.server===document.getElementById('server').value.trim() && snapshot.workerId===document.getElementById('workerId').value.trim();
+}
+let phoneWorkerEnabled=false;
+let phoneWorkerRunning=false;
+let phonePaired=false;
+let phoneSupported=false;
+let localModelProbeInFlight=false;
+let localModelLastCheck=0;
+async function checkPhoneLocalModel(force=false){
+ const invoke=window.__TAURI__?.core?.invoke;
+ if(localModelProbeInFlight||phoneWorkerRunning||phoneWorkerEnabled||document.hidden||typeof invoke!=='function')return;
+ if(!force&&Date.now()-localModelLastCheck<30000)return;
+ localModelProbeInFlight=true;
+ const status=document.getElementById('localModelStatus');
+ const button=document.getElementById('checkLocalModel');
+ try{
+  if(await invoke('phone_inference_supported')!==true)return;
+  document.getElementById('localModelDiagnostics').hidden=false;
+  document.getElementById('nativeDiagnostics').hidden=false;
+  if(document.hidden||phoneWorkerRunning||phoneWorkerEnabled)return;
+  localModelLastCheck=Date.now();
+  button.disabled=true;
+  status.textContent='Sprawdzanie modelu na 127.0.0.1:8088…';
+  const result=await invoke('inspect_phone_local_model');
+  if(result?.state==='available'&&typeof result.alias==='string'&&/^[0-9a-f]{64}$/.test(result.alias)){
+   status.textContent='Model dostępny lokalnie · alias '+result.alias.slice(0,12)+'… (niezweryfikowany hash GGUF).';
+  }else if(result?.state==='incompatible'){
+   status.textContent='Model niezgodny: wymagany jeden poprawny alias SHA-256.';
+  }else if(result?.state==='busy'){
+   status.textContent='Silnik zajęty — sprawdź ponownie po zakończeniu zadania.';
+  }else{
+   status.textContent='Model niedostępny. Sprawdź lokalny llama.cpp na porcie 8088.';
+  }
+ }catch(_){status.textContent='Nie można sprawdzić lokalnego modelu.';}
+ finally{localModelProbeInFlight=false;button.disabled=false;}
+}
+document.getElementById('checkLocalModel').addEventListener('click',()=>{void checkPhoneLocalModel(true);});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)void checkPhoneLocalModel();});
+void checkPhoneLocalModel();
+const diagnosticText=(id,text)=>{document.getElementById(id).textContent=text;};
+function gib(bytes){return Number.isSafeInteger(bytes)&&bytes>=0?(bytes/1073741824).toFixed(2)+' GiB':'Nieznane';}
+const runtimePhases={no_model:'Brak załadowanego modelu',loading:'Ładowanie modelu',
+ loaded:'Model załadowany',generating:'Natywne obliczenia aktywne',unloading:'Zwalnianie modelu'};
+const runtimeOutcomes={local_generation_completed:'Zakończono lokalnie',local_generation_failed:'Błąd lokalny',
+ local_generation_refused:'Odmowa admission',local_generation_cancelled:'Anulowano',interrupted_cause_unknown:'Przerwano — przyczyna nieznana'};
+const evidenceNumber=value=>Number.isSafeInteger(value)&&value>=0?String(value):'Brak danych';
+const evidenceText=value=>typeof value==='string'&&value.length<=128&&value.length?value:'Brak danych';
+const evidenceTime=value=>Number.isSafeInteger(value)&&value>0&&value<=Date.now()?new Date(value).toLocaleString('pl-PL'):'Brak danych';
+function renderEvidenceRows(id,rows){
+ const node=document.getElementById(id);
+ node.replaceChildren(...rows.flatMap(([label,value])=>{
+  const term=document.createElement('dt'),detail=document.createElement('dd');
+  term.textContent=label;detail.textContent=value;return [term,detail];
+ }));
+ node.hidden=!rows.length;
+}
+const proofHex=(value,length)=>typeof value==='string'&&value.length===length&&/^[0-9a-f]+$/.test(value);
+const proofPositive=value=>Number.isSafeInteger(value)&&value>0;
+const proofNonnegative=value=>Number.isSafeInteger(value)&&value>=0;
+const proofArtifact=a=>a&&[a.model_id,a.version_id,a.decision_id].every(proofPositive)
+ &&proofHex(a.sha256,64)&&proofPositive(a.size_bytes)&&a.size_bytes>=4&&a.size_bytes<=17179869184;
+const proofAge=(time,now)=>proofNonnegative(time)&&proofNonnegative(now)&&now>=time&&now-time<15000;
+function preparationHistory(p,now){
+ if(p?.schema_version!==1||p.policy_version!==1||p.owner_kind!=='preparation_operation'
+   ||!['prepare','reuse'].includes(p.operation)||!proofArtifact(p.owner)||!proofHex(p.owner.session_id,32)
+   ||!proofHex(p.checked_revision,32)||!proofNonnegative(p.checked_at_ms)||p.checked_at_ms>now
+   ||!proofNonnegative(p.energy_observed_at_ms)||!proofNonnegative(p.disk?.observed_at_ms)
+   ||p.energy_observed_at_ms>p.checked_at_ms||p.disk.observed_at_ms>p.energy_observed_at_ms)return null;
+ const d=p.disk;
+ if(d.state!=='checked'||![d.effective_reserve_bytes,d.additional_bytes,d.required_bytes,d.usable_bytes].every(proofNonnegative)
+   ||d.additional_bytes!==0||d.required_bytes!==d.effective_reserve_bytes||d.effective_reserve_bytes<10737418240
+   ||d.usable_bytes<d.required_bytes||p.desired_disk_reserve_bytes?.state!=='configured'
+   ||!proofNonnegative(p.desired_disk_reserve_bytes.value)
+   ||d.effective_reserve_bytes!==Math.max(10737418240,p.desired_disk_reserve_bytes.value))return null;
+ const validPreference=(v,valid)=>v&&((v.state==='configured'&&valid(v.value))||
+   (['unknown','not_configured'].includes(v.state)&&v.value===undefined));
+ const numberRange=max=>v=>proofNonnegative(v)&&v<=max;
+ const rules=[
+   ['min_battery_percent',numberRange(100),(v,d)=>v>=d],
+   ['max_thermal_status',numberRange(6),(v,d)=>v<=d],
+   ['require_charging',v=>typeof v==='boolean',(v,d)=>v===true&&d===true]
+ ];
+ for(const [key,valid,pass] of rules){
+  const l=p[key],d=l?.desired;
+  if(!validPreference(d,valid))return null;
+  if(d.state==='configured'){
+   if(key==='require_charging'&&d.value===false){if(l.state!=='not_required'||l.observed!==null)return null;}
+   else if(l.state!=='checked'||!valid(l.observed)||!pass(l.observed,d.value))return null;
+  }else if(d.state!=='not_configured'||l.state!=='not_configured'||l.observed!==null)return null;
+ }
+ for(const [key,valid] of [['ram_reserve_bytes',proofNonnegative],['max_execution_ram_bytes',proofNonnegative],
+  ['max_context_size',v=>proofPositive(v)&&v<=2147483647],['max_threads',v=>proofPositive(v)&&v<=2147483647]]){
+  const l=p[key];if(l?.state!=='not_applicable'||l.observed!==null||!validPreference(l.desired,valid))return null;
+ }
+ return p;
+}
+function renderResourceEvidence(snapshot){
+ const now=Date.now(),r=snapshot?.resource_revisions;
+ const view=r?.schema_version===1&&r.scope==='local_preparation_history'&&
+  proofNonnegative(r.observed_at_ms)&&r.observed_at_ms<=now&&r.applied_revision===null&&r.applied_state==='unknown';
+ const h=view?preparationHistory(r.last_preparation_check,r.observed_at_ms):null;
+ const desired=view&&proofHex(r.desired_revision,32)?r.desired_revision:null;
+ const checked=desired&&h&&r.checked_state==='recent_preparation_history'&&r.checked_revision===desired&&
+  h.checked_revision===desired&&h.checked_at_ms<=r.observed_at_ms&&
+  [h.checked_at_ms,h.disk.observed_at_ms,h.energy_observed_at_ms,r.observed_at_ms].every(t=>proofAge(t,now));
+ diagnosticText('runtimeRevisionStatus',view?'Lokalna migawka z '+evidenceTime(r.observed_at_ms)+'. Sprawdzenie przygotowania nie oznacza zastosowania limitów wykonania.':'Rewizje niedostępne.');
+ renderEvidenceRows('runtimeRevisionValues',view?[
+  ['Zapisana (desired)',desired||'Nieznana'],
+  ['Sprawdzona (checked) przy odczycie',checked?desired:'Nieznana / nieaktualna'],
+  ['Granica ważności sprawdzenia',checked?new Date(Math.min(h.checked_at_ms,h.disk.observed_at_ms,h.energy_observed_at_ms)+15000).toLocaleString('pl-PL'):'Brak danych'],
+  ['Zastosowana (applied)','Nieznana — brak dowodu wykonania']
+ ]:[]);
+ const states={checked:'Sprawdzono',not_configured:'Nieskonfigurowany',not_required:'Niewymagany',not_applicable:'Nie dotyczy przygotowania'};
+ const limit=(l,format)=>states[l.state]+(l.state==='checked'?' · odczyt: '+format(l.observed):'')+
+  (l.desired.state==='configured'?' · żądane: '+format(l.desired.value):'');
+ const yesno=v=>v===true?'Tak':'Nie';
+ renderEvidenceRows('runtimePreparationValues',h?[
+  ['Operacja i czas', (h.operation==='reuse'?'Reuse':'Prepare')+' · '+evidenceTime(h.checked_at_ms)],
+  ['Rewizja historyczna',h.checked_revision],['Identyfikator operacji',h.owner.session_id],
+  ['Model / wersja / decyzja',[h.owner.model_id,h.owner.version_id,h.owner.decision_id].join(' / ')],
+  ['SHA-256 przygotowania',h.owner.sha256],['Rozmiar artefaktu',gib(h.owner.size_bytes)],
+  ['Dysk — odczyt',gib(h.disk.usable_bytes)+' · '+evidenceTime(h.disk.observed_at_ms)],
+  ['Rezerwa dysku — efektywna / żądana',gib(h.disk.effective_reserve_bytes)+' / '+gib(h.desired_disk_reserve_bytes.value)],
+  ['Energia — czas odczytu',evidenceTime(h.energy_observed_at_ms)],
+  ['Bateria',limit(h.min_battery_percent,v=>v+'%')],['Termika',limit(h.max_thermal_status,String)],
+  ['Ładowanie',limit(h.require_charging,yesno)],['RAM reserve',limit(h.ram_reserve_bytes,gib)],
+  ['RAM wykonania',limit(h.max_execution_ram_bytes,gib)],['Kontekst',limit(h.max_context_size,String)],['Wątki',limit(h.max_threads,String)]
+ ]:[]);
+ const c=snapshot?.cache_observation,t=snapshot?.cache_observed_at_ms;
+ const valid=c?.schema_version===1&&c.state==='verified_local'&&c.scope==='app_process_cache_observation'&&
+  c.verification_method==='sha256_size_gguf_magic'&&proofArtifact(c)&&proofHex(c.verification_id,32)&&
+  proofHex(c.process_session_id,32)&&proofPositive(c.cache_generation)&&proofAge(c.verified_at_ms,now)&&
+  proofNonnegative(c.valid_until_ms)&&c.valid_until_ms-c.verified_at_ms===15000&&
+  proofNonnegative(t)&&t>=c.verified_at_ms&&t<=now&&t<c.valid_until_ms&&now<c.valid_until_ms;
+ diagnosticText('runtimeCacheStatus',valid?'Lokalna weryfikacja SHA-256, rozmiaru i sygnatury GGUF potwierdzona w chwili odczytu '+evidenceTime(t)+'. Nie jest dowodem bieżącej dostępności.':'Brak ważnego dowodu integralności cache przy odczycie (nie oznacza braku pliku).');
+ renderEvidenceRows('runtimeCacheValues',valid?[
+  ['Model / wersja / decyzja',[c.model_id,c.version_id,c.decision_id].join(' / ')],
+  ['SHA-256 cache',c.sha256],['Rozmiar artefaktu',gib(c.size_bytes)],
+  ['Identyfikator weryfikacji',c.verification_id],['Sesja obserwacji cache',c.process_session_id],
+  ['Generacja cache',String(c.cache_generation)],['Zweryfikowano',evidenceTime(c.verified_at_ms)],
+  ['Granica ważności (nie gwarancja dostępności)',new Date(c.valid_until_ms).toLocaleString('pl-PL')]
+ ]:[]);
+}
+function renderRuntimeSnapshot(snapshot){
+ const available=snapshot?.schema_version===1&&snapshot.scope==='app_process';
+ renderResourceEvidence(available?snapshot:null);
+ const n=available?snapshot.native:null,c=n?.effective_context_source==='last_context_getters'?n.effective_context:null;
+ const session=available?snapshot.current_session:null;
+ const last=available&&snapshot.history_available===true?snapshot.last_outcome:null;
+ const complete=available&&snapshot.history_available===true?snapshot.last_complete_measurement:null;
+ const measurement=complete?.measurement?.measurements;
+ diagnosticText('runtimeObservationStatus',available?
+  'Migawka procesu aplikacji, odczyt: '+evidenceTime(snapshot.observed_at_ms)+'. Nie jest dowodem gotowości Areny.':
+  'Migawka runtime niedostępna.');
+ renderEvidenceRows('runtimeSnapshotValues',available?[
+  ['Faza w chwili odczytu',runtimePhases[n?.phase]||'Nieznana'],
+  ['Identyfikator obserwacji',evidenceNumber(snapshot.observation_id)],
+  ['Generacja konfiguracji',evidenceText(snapshot.configuration_generation)],
+  ['Rewizja mostu',evidenceNumber(n?.native_revision)],
+  ['Build (rewizja i hash wejść)',evidenceText(n?.build_identity)],
+  ['Backend — deklaracja kompilacji',n?.backend_source==='compiled_cpu_policy'&&n.configured_backend==='llama.cpp-cpu'?'CPU (polityka builda)':'Brak danych'],
+  ['Ostatnie gettery kontekstu',n?.effective_context_source==='last_context_getters'?evidenceTime(n.effective_context_observed_at_ms):'Brak danych'],
+  ['Kontekst / batch / micro-batch',[c?.context_tokens,c?.batch_tokens,c?.micro_batch_tokens].map(evidenceNumber).join(' / ')],
+  ['Wątki / batch',[c?.threads,c?.batch_threads].map(evidenceNumber).join(' / ')],
+  ['Sesja właściciela',evidenceText(snapshot.owner_session_id)],
+  ['Model / wersja / decyzja',session?[session.model_id,session.version_id,session.decision_id].map(evidenceNumber).join(' / '):'Brak danych'],
+  ['Lokalnie zweryfikowany digest',session&&snapshot.verified_digest_source==='local_verified_owner'&&/^[a-f0-9]{64}$/.test(snapshot.verified_digest||'')?snapshot.verified_digest:'Brak danych'],
+  ['Luki obserwacji',evidenceNumber(snapshot.observation_gaps)]
+ ]:[]);
+ diagnosticText('runtimeLastOutcome',last?(runtimeOutcomes[last.outcome]||'Nieznany')+' · '+evidenceTime(last.observed_at_ms)+' · sesja '+evidenceText(last.identity?.session_id):'Brak danych.');
+ diagnosticText('runtimeMeasurementStatus',measurement?.schema_version===1?
+  'Pomiar historyczny z '+evidenceTime(complete.observed_at_ms)+'. Nie potwierdza bieżącej konfiguracji ani zaakceptowania ruchu.':
+  available&&snapshot.history_available!==true?'Historia niedostępna.':'Brak kompletnego pomiaru.');
+ const duration=value=>Number.isSafeInteger(value)&&value>=0?(value/1e6).toFixed(3)+' ms':'Brak danych';
+ renderEvidenceRows('runtimeLastMeasurement',measurement?.schema_version===1?[
+  ['Sesja pomiaru',evidenceText(complete.identity?.session_id)],
+  ['Model / wersja / decyzja pomiaru',[complete.identity?.model_id,complete.identity?.version_id,complete.identity?.decision_id].map(evidenceNumber).join(' / ')],
+  ['Prompt / wygenerowane / dekodowane tokeny',[measurement.prompt_tokens,measurement.generated_tokens,measurement.decoded_tokens].map(evidenceNumber).join(' / ')],
+  ['Tokenizacja',duration(measurement.tokenize_ns)],['Inicjalizacja kontekstu',duration(measurement.context_init_ns)],
+  ['Prompt',duration(measurement.prompt_ns)],['Decode',duration(measurement.decode_ns)],['Sampling',duration(measurement.sampling_ns)],
+  ['Generacja łącznie',duration(measurement.generation_total_ns)],
+  ['Load',duration(complete.lifecycle?.load_ns)],['Cleanup',duration(complete.lifecycle?.cleanup_ns)],
+  ['Cancel do join',duration(complete.lifecycle?.cancel_to_join_ns)]
+ ]:[]);
+}
+async function inspectNativeDiagnostics(){
+ const invoke=window.__TAURI__?.core?.invoke;
+ const button=document.getElementById('checkNativeDiagnostics');
+ if(typeof invoke!=='function'||button.disabled)return;
+ button.disabled=true;
+ renderRuntimeSnapshot(null);
+ for(const id of ['ggufFree','ggufReserve','ggufAvailable','ggufInventory','embeddedEngineStatus','nativeRuntimeStatus'])diagnosticText(id,'Sprawdzanie…');
+ try{
+  const [engine,storage]=await Promise.allSettled([invoke('inspect_embedded_llama_engine'),invoke('inspect_phone_model_storage')]);
+  const e=engine.status==='fulfilled'?engine.value:null;
+  diagnosticText('embeddedEngineStatus',e?.abi_available===true?'Biblioteki ABI dostępne':'Niedostępne / błąd diagnostyki');
+  diagnosticText('nativeRuntimeStatus',runtimePhases[e?.native_runtime_phase]||'Nieznany');
+  renderRuntimeSnapshot(e?.runtime_snapshot);
+  const v=storage.status==='fulfilled'?storage.value:null;
+  diagnosticText('ggufFree',gib(v?.free_bytes));
+  diagnosticText('ggufReserve',gib(v?.reserve_bytes));
+  diagnosticText('ggufAvailable',gib(v?.available_for_models_bytes));
+  diagnosticText('ggufInventory',Number.isSafeInteger(v?.cached_models)&&v.cached_models>=0?v.cached_models+' modeli · '+gib(v.cached_bytes):'Nieznane');
+  diagnosticText('nativeDiagnosticFeedback','Wbudowana inferencja v4 nieaktywna. Inwentarz cache nie jest dowodem integralności ani przydziału.');
+ }finally{button.disabled=false;}
+}
+async function inspectQuicProtocol(){
+ const invoke=window.__TAURI__?.core?.invoke;
+ const button=document.getElementById('checkQuicProtocol');
+ if(typeof invoke!=='function'||button.disabled)return;
+ button.disabled=true;diagnosticText('quicStatus','Sprawdzanie…');
+ try{
+  const protocol=await invoke('inspect_phone_quic_protocol');
+  diagnosticText('quicStatus',({h3:'QUIC / HTTP3',h2:'HTTPS / HTTP2','http/1.1':'HTTPS / HTTP1.1'})[protocol]||'Nieznany protokół');
+ }catch(_){diagnosticText('quicStatus','Próba niedostępna / błąd sieci');}
+ finally{button.disabled=false;}
+}
+document.getElementById('checkNativeDiagnostics').addEventListener('click',()=>{void inspectNativeDiagnostics();});
+document.getElementById('checkQuicProtocol').addEventListener('click',()=>{void inspectQuicProtocol();});
+
+const phoneStartButton=document.getElementById('start');
+const phonePauseButton=document.getElementById('pause');
+const phoneStopButton=document.getElementById('stop');
+const phoneInferenceStatus=document.getElementById('localInferenceStatus');
+function refreshPhoneButtons(){
+ phoneStartButton.disabled=!phoneSupported||!phonePaired||phoneWorkerEnabled;
+ phonePauseButton.disabled=!phoneWorkerEnabled;
+ phoneStopButton.disabled=!phoneWorkerEnabled;
+ const resume=document.getElementById('resumeWorkerGame');
+ if(resume)resume.disabled=phoneWorkerEnabled||resumeReadinessState!=='no_checkpoint';
+}
+async function processOnePhoneMove(){
+ const invoke=window.__TAURI__?.core?.invoke;
+ if(!phonePaired||!phoneWorkerEnabled||phoneWorkerRunning||document.hidden||localModelProbeInFlight||typeof invoke!=='function')return;
+ phoneWorkerRunning=true;
+ const snapshot=connectionSnapshot();
+ try{
+  const result=await invoke('execute_phone_inference_once',{
+   server:snapshot.server,
+   workerId:snapshot.workerId
+  });
+  if(!connectionIsCurrent(snapshot)||!phonePaired)return;
+  if(result?.state==='stop_report_delivered'){
+   phoneWorkerEnabled=false;
+   phoneInferenceStatus.textContent='Arena potwierdziła odbiór raportu STOP. Odbieranie kolejnych zadań jest wstrzymane.';
+  }else if(result?.state==='received_not_applied'||result?.state==='already_received'){
+   phoneInferenceStatus.textContent='Telefon wykonał obliczenie. Ruch przekazany Arenie; zatwierdzenie partii należy do Areny.';
+  }else if(result?.state==='awaiting_supervisor'){
+   phoneInferenceStatus.textContent='Arena przekazała przydział. Worker czeka na nadzorcę wykonania.';
+  }else if(result?.state==='supervisor_reconciled'){
+   phoneInferenceStatus.textContent='Zakończenie generacji nadzorcy zweryfikowane. Stan zadania i możliwość aktualizacji rozlicza Arena.';
+  }else if(result?.state==='awaiting_arena'){
+   phoneInferenceStatus.textContent='Wynik oczekuje na zatwierdzenie przez Arenę.';
+  }else if(result?.state==='ready'){
+   phoneInferenceStatus.textContent='Lokalny model telefonu gotowy. Arena może teraz przydzielić temu Workerowi ruch.';
+  }else if(result?.state==='none'){
+   phoneInferenceStatus.textContent='Worker aktywny. Arena nie przydzieliła aktualnie zadania.';
+  }else if(result?.state==='expired'||result?.state==='blocked'){
+   phoneInferenceStatus.textContent='Arena wstrzymała zadanie lub wygasła dzierżawa. Obliczenia nie są uruchamiane.';
+  }else{
+   phoneInferenceStatus.textContent='Stan lokalnego wykonawcy nie został potwierdzony.';
+  }
+ }catch(error){
+  if(!connectionIsCurrent(snapshot)||!phonePaired)return;
+  phoneWorkerEnabled=false;
+  phoneInferenceStatus.textContent='Lokalna inferencja zatrzymana: '+String(error||'nieznany błąd')+
+    '. Sprawdź, czy llama.cpp na tym telefonie działa i reklamuje SHA-256 modelu jako alias.';
+ }finally{
+  phoneWorkerRunning=false;
+  refreshPhoneButtons();
+ }
+}
+function activatePhoneJobPolling(){
+ if(!phoneSupported||!phonePaired)return false;
+ phoneWorkerEnabled=true;
+ refreshPhoneButtons();
+ phoneInferenceStatus.textContent='Telefon odbiera zadania Areny. Obliczenia będą wykonywane lokalnie.';
+ void processOnePhoneMove();
+ return true;
+}
+phoneStartButton.addEventListener('click',()=>{activatePhoneJobPolling();});
+function stopNewPhoneJobs(){
+ phoneWorkerEnabled=false;
+ phoneInferenceStatus.textContent=phoneWorkerRunning
+  ?'Nowe zadania wstrzymane. Bieżące obliczenie zakończy się lub przekroczy limit czasu.'
+  :'Nowe zadania na telefonie zostały wstrzymane.';
+ refreshPhoneButtons();
+}
+phonePauseButton.addEventListener('click',stopNewPhoneJobs);
+phoneStopButton.addEventListener('click',stopNewPhoneJobs);
+setInterval(()=>{void processOnePhoneMove();},7000);
+
+// Read-only assignment polling. These labels do NOT claim model inference.
+let workerJobPollInFlight=false;
+async function refreshMyInferenceAssignment(){
+ const invoke=window.__TAURI__?.core?.invoke;
+ if(!phonePaired||workerJobPollInFlight||document.hidden||typeof invoke!=='function')return;
+ workerJobPollInFlight=true;
+ const snapshot=connectionSnapshot();
+ const model=document.getElementById('myAssignedModel');
+ const game=document.getElementById('myAssignedGame');
+ const status=document.getElementById('myAssignedStatus');
+ try{
+  const assigned=await invoke('poll_my_inference_job',{
+   server:snapshot.server,
+   workerId:snapshot.workerId
+  });
+  if(!connectionIsCurrent(snapshot)||!phonePaired)return;
+  if(assigned?.state==='assigned' && assigned.job){
+   model.textContent=String(assigned.job.model_sha256||'').slice(0,12)+'…';
+   game.textContent=String(assigned.job.job_id||'').slice(0,96);
+   status.textContent=phoneWorkerRunning?'Obliczanie ruchu na telefonie': 'Przydzielone — oczekiwanie na wykonawcę telefonu';
+  }else{
+   model.textContent='Brak';game.textContent='—';
+   status.textContent=assigned?.state==='awaiting_arena'
+    ?'Ruch przyjęty — oczekiwanie na zatwierdzenie przez Arenę'
+    :assigned?.state==='expired'
+    ?'Przydział wygasł — Arena musi uzgodnić stan'
+    :assigned?.state==='blocked'
+    ?'Zablokowane na czas aktualizacji lub uzgodnienia'
+    :'Brak przydziału';
+  }
+ }catch(_){
+  if(!connectionIsCurrent(snapshot)||!phonePaired)return;
+  model.textContent='Brak';game.textContent='—';
+  status.textContent='Brak potwierdzonego przydziału';
+ }finally{workerJobPollInFlight=false;}
+}
+setInterval(()=>{void refreshMyInferenceAssignment();},8000);
+document.addEventListener('visibilitychange',()=>{
+ if(!document.hidden)void refreshMyInferenceAssignment();
+});
+void refreshMyInferenceAssignment();
+
+// Arena is authoritative: no local chess state, checkpoints or game clock.
+// We render ONLY a nonce-authenticated, worker+job-bound Arena board view.
+const workerPieceSymbols={
+ K:'♔',Q:'♕',R:'♖',B:'♗',N:'♘',P:'♙',
+ k:'♚',q:'♛',r:'♜',b:'♝',n:'♞',p:'♟'
+};
+function renderWorkerArenaBoard(view){
+ const section=document.getElementById('myWorkerBoardSection');
+ const empty=document.getElementById('myWorkerBoardEmpty');
+ const board=document.getElementById('myWorkerBoard');
+ const active=view?.active===true && typeof view.fen==='string';
+ if(!active){
+  section.hidden=true;empty.hidden=false;board.replaceChildren();
+  empty.textContent='Brak aktywnej partii przypisanej do tego telefonu.';
+  return;
+ }
+ const fields=view.fen.split(' ');
+ if(fields.length!==6){section.hidden=true;empty.hidden=false;board.replaceChildren();return;}
+ const ranks=fields[0].split('/');
+ if(ranks.length!==8){section.hidden=true;empty.hidden=false;board.replaceChildren();return;}
+ const last=typeof view.last_move_uci==='string' ? view.last_move_uci : '';
+ const marked=new Set(last.length>=4 ? [last.slice(0,2),last.slice(2,4)] : []);
+ const cells=[];
+ for(let rank=0;rank<8;rank++){
+  const row=[];
+  for(const ch of ranks[rank]){
+   if(/[1-8]/.test(ch))row.push(...Array(Number(ch)).fill(''));
+   else if(Object.hasOwn(workerPieceSymbols,ch))row.push(ch);
+   else {section.hidden=true;empty.hidden=false;board.replaceChildren();return;}
+  }
+  if(row.length!==8){section.hidden=true;empty.hidden=false;board.replaceChildren();return;}
+  for(let file=0;file<8;file++){
+   const square=document.createElement('span');
+   const squareName='abcdefgh'[file]+String(8-rank);
+   square.className='worker-square '+((rank+file)%2===0?'light':'dark')+
+     (marked.has(squareName)?' last':'');
+   square.textContent=workerPieceSymbols[row[file]]||'';
+   square.setAttribute('aria-label',squareName+(row[file]?' '+row[file]:''));
+   cells.push(square);
+  }
+ }
+ board.replaceChildren(...cells);
+ document.getElementById('myWorkerBoardTitle').textContent=
+  (view.white||'Białe')+' — '+(view.black||'Czarne');
+ document.getElementById('myWorkerBoardProgress').textContent=
+  (view.model?'Oblicza: '+view.model+' · ':'')+
+  (fields[1]==='w'?'Ruch białych':'Ruch czarnych')+
+  (last?' · Ostatni ruch: '+last:'');
+ section.hidden=false;empty.hidden=true;
+}
+let workerBoardPollInFlight=false;
+async function refreshMyWorkerBoard(){
+ const invoke=window.__TAURI__?.core?.invoke;
+ if(!phonePaired||workerBoardPollInFlight||document.hidden||typeof invoke!=='function')return;
+ workerBoardPollInFlight=true;
+ const snapshot=connectionSnapshot();
+ try{
+  const view=await invoke('get_my_worker_board',{
+   server:snapshot.server,
+   workerId:snapshot.workerId
+  });
+  if(!connectionIsCurrent(snapshot)||!phonePaired)return;
+  renderWorkerArenaBoard(view);
+ }catch(_){
+  if(!connectionIsCurrent(snapshot)||!phonePaired)return;
+  renderWorkerArenaBoard(null);
+  document.getElementById('myWorkerBoardEmpty').textContent=
+   'Podgląd niedostępny — nie można potwierdzić partii tego Workera.';
+ }finally{workerBoardPollInFlight=false;}
+}
+setInterval(()=>{void refreshMyWorkerBoard();},5000);
+document.addEventListener('visibilitychange',()=>{
+ if(!document.hidden)void refreshMyWorkerBoard();
+});
+void refreshMyWorkerBoard();
+async function setupAndroidHardwarePanel(){
+ const invoke=window.__TAURI__?.core?.invoke;
+ if(typeof invoke!=='function')return;
+ try{
+  if(await invoke('phone_inference_supported')===true){
+   document.getElementById('androidHardwarePanel').hidden=false;
+   document.getElementById('legacyResourceControls').hidden=true;
+   document.getElementById('nativePreferencesPanel').hidden=false;
+   await setupLocalResourceMonitoring(invoke);
+  }
+ }catch(_error){
+  // Browser and older native builds do not expose this optional panel.
+ }
+}
+const hardwareProfileButton=document.getElementById('readHardwareProfile');
+const hardwareProfileStatus=document.getElementById('hardwareProfileStatus');
+const hardwareProfileValues=document.getElementById('hardwareProfileValues');
+let hardwareProfileReading=false;
+const hardwareProfileText=value=>typeof value==='string'&&value.length?value:'Brak danych';
+function renderHardwareProfile(profile){
+ if(profile?.schema_version!==1)throw Error('Nieobsługiwana wersja profilu');
+ const declared=profile.declared||{},detected=profile.detected||{};
+ const supported=Array.isArray(declared.supported_abis)&&declared.supported_abis.length?
+   declared.supported_abis.join(', '):'Brak danych';
+ const features=Array.isArray(detected.cpu_features)?
+   detected.cpu_features.join(', ')||'Brak wykrytych cech z listy': 'Brak danych';
+ const bytes=detected.kernel_memory_total_bytes;
+ const memory=Number.isSafeInteger(bytes)&&bytes>0?
+   (bytes/1073741824).toLocaleString('pl-PL',{maximumFractionDigits:2})+' GiB':'Brak danych';
+ const rows=[
+   ['Producent',hardwareProfileText(declared.manufacturer)],
+   ['Model urządzenia',hardwareProfileText(declared.model)],
+   ['Producent SoC',hardwareProfileText(declared.soc_manufacturer)],
+   ['Model SoC',hardwareProfileText(declared.soc_model)],
+   ['Wersja Androida',hardwareProfileText(declared.android_release)],
+   ['Poziom API',Number.isInteger(declared.android_api)?String(declared.android_api):'Brak danych'],
+   ['ABI deklarowane przez Androida',supported],
+   ['Vulkan deklarowany przez Androida',typeof declared.vulkan_advertised==='boolean'?
+     declared.vulkan_advertised?'Dostępny':'Brak deklaracji obsługi':'Brak danych'],
+   ['Procesory logiczne dostępne aplikacji',Number.isInteger(detected.process_logical_processors)?
+     String(detected.process_logical_processors):'Brak danych'],
+   ['Wykryte cechy CPU',features],
+   ['RAM dostępny dla systemu',memory],
+ ];
+ const nodes=rows.flatMap(([label,value])=>{
+   const term=document.createElement('dt'),detail=document.createElement('dd');
+   term.textContent=label;
+   detail.textContent=value;
+   return [term,detail];
+ });
+ hardwareProfileValues.replaceChildren(...nodes);
+ hardwareProfileValues.hidden=false;
+}
+hardwareProfileButton.addEventListener('click',async()=>{
+ if(hardwareProfileReading||document.hidden)return;
+ hardwareProfileReading=true;
+ hardwareProfileButton.setAttribute('aria-disabled','true');
+ hardwareProfileStatus.textContent='Odczytuję lokalny profil…';
+ try{
+  const profile=await window.__TAURI__.core.invoke('inspect_android_hardware_profile');
+  renderHardwareProfile(profile);
+  hardwareProfileStatus.textContent='Odczytano profil lokalnie.';
+ }catch(_error){
+  hardwareProfileValues.hidden=true;
+  hardwareProfileValues.replaceChildren();
+  hardwareProfileStatus.textContent='Nie można odczytać profilu sprzętowego.';
+ }finally{
+  hardwareProfileReading=false;
+  hardwareProfileButton.removeAttribute('aria-disabled');
+ }
+});
+const localResourceKey='arena-worker-local-resource-monitoring-v1';
+const localResourceMonitoring=document.getElementById('localResourceMonitoring');
+const localResourceStatus=document.getElementById('localResourceStatus');
+const resourceSnapshotValues=document.getElementById('resourceSnapshotValues');
+let resourceEpoch=0;
+let resourceTimer;
+let resourceConfig=Promise.resolve();
+let resourceSampleId=null;
+
+function clearResourceSnapshot(message){
+ resourceSampleId=null;
+ resourceSnapshotValues.replaceChildren();
+ resourceSnapshotValues.hidden=true;
+ localResourceStatus.textContent=message;
+}
+
+function renderResourceSnapshot(snapshot){
+ if(!snapshot||snapshot.schema_version!==1||!Number.isSafeInteger(snapshot.observed_at_ms)){
+   clearResourceSnapshot('Pomiary chwilowo niedostępne.');
+   return;
+ }
+ const age=Date.now()-snapshot.observed_at_ms;
+ if(age<0||age>=(snapshot.active===true?15000:60000)){
+   clearResourceSnapshot('Próbka nieaktualna.');
+   return;
+ }
+ if(resourceSampleId===snapshot.sample_id)return;
+ const number=(value,unit)=>Number.isFinite(value)&&value>=0?
+   value.toLocaleString('pl-PL',{maximumFractionDigits:1})+unit:'Brak danych';
+ const size=value=>number(Number.isSafeInteger(value)&&value>=0?value/1048576:NaN,' MiB');
+ const thermal=['Brak ograniczeń','Lekkie','Umiarkowane','Poważne','Krytyczne','Awaryjne','Wyłączenie'];
+ const rows=[
+   ['Dostępny RAM',size(snapshot.system_ram_available_bytes)],
+   ['Pamięć procesu (PSS)',size(snapshot.process_pss_bytes)],
+   ['CPU urządzenia',number(snapshot.system_cpu_busy_percent,'%')],
+   ['CPU procesu (względem jednego rdzenia)',number(snapshot.process_cpu_percent_of_one_core,'%')],
+   ['Wolne miejsce aplikacji',size(snapshot.app_storage_available_bytes)],
+   ['SWAP dostępny',size(snapshot.swap_free_bytes)],
+   ['SWAP całkowity',size(snapshot.swap_total_bytes)],
+   ['Bateria',number(snapshot.battery_percent,'%')],
+   ['Ładowanie',snapshot.charging===true?'Tak':snapshot.charging===false?'Nie':'Brak danych'],
+   ['Termika',thermal[snapshot.thermal_status]||'Brak danych'],
+ ];
+ resourceSnapshotValues.replaceChildren(...rows.flatMap(([label,value])=>{
+   const term=document.createElement('dt'),detail=document.createElement('dd');
+   term.textContent=label;detail.textContent=value;
+   return [term,detail];
+ }));
+ resourceSnapshotValues.hidden=false;
+ resourceSampleId=snapshot.sample_id;
+ localResourceStatus.textContent='Próbka lokalna: '+new Date(snapshot.observed_at_ms).toLocaleTimeString('pl-PL')+' · aktywność: '+(snapshot.active===true?'aktywna':snapshot.active===false?'nieaktywna':'nieznana')+' · lokalne okno '+(snapshot.active===true?'15':'60')+' s';
+}
+
+// The native journal is the consent authority. No localStorage sharing flag.
+function setupTelemetrySharing(invoke){
+ const status=document.getElementById('telemetrySharingStatus');
+ const enable=document.getElementById('enableTelemetrySharing');
+ const disable=document.getElementById('disableTelemetrySharing');
+ const reconcile=document.getElementById('reconcileTelemetrySharing');
+ let revision=0, polling=false, changing=false;
+ const messages={
+  off_local:'Udostępnianie wyłączone lokalnie; stan Areny nieznany.',
+  off_confirmed:'Udostępnianie wyłączone — Arena potwierdziła stan.',
+  on:'Udostępnianie włączone na pierwszym planie.',
+  retry:'Raport oczekuje na potwierdzenie; ponowienia ograniczone.',
+  revoke_pending:'Udostępnianie wyłączone lokalnie; odwołanie oczekuje na Arenę.',
+  uncertain:'Raportowanie wstrzymane. Uzgodnij stan zgody przed ponownym włączeniem.',
+  binding_changed:'Powiązanie poświadczenia zmienione. Raportowanie wstrzymane; uzgodnij zgodę.',
+  paused:'Raportowanie wstrzymane.',
+  expired:'Przeterminowany raport odrzucony; jego identyfikator nie zostanie ponownie użyty.'
+ };
+ function render(result){
+  if(result?.state==='busy')return;
+  status.textContent=messages[result?.state]||messages.uncertain;
+  if(result?.previous_binding_unresolved===true)status.textContent+=' Stan poprzedniego powiązania pozostaje niepotwierdzony.';
+ }
+ async function refresh(){
+  if(document.hidden||polling||changing)return;
+  polling=true;
+  const snapshot=connectionSnapshot(), current=revision;
+  try{
+   const result=await invoke('sync_worker_telemetry',{server:snapshot.server,workerId:snapshot.workerId,foreground:true});
+   if(current===revision&&connectionIsCurrent(snapshot)&&!document.hidden)render(result);
+  }catch(_){if(current===revision&&connectionIsCurrent(snapshot))render({state:'uncertain'});}
+  finally{polling=false;}
+ }
+ async function change(command,enabled){
+  // Disable stays available while an enable/retry is outstanding.
+  if(document.hidden||(changing&&enabled!==false))return;
+  const current=++revision,snapshot=connectionSnapshot();
+  changing=true;enable.disabled=true;reconcile.disabled=true;
+  if(enabled===false)status.textContent=messages.revoke_pending;
+  else status.textContent='Uzgadnianie zgody…';
+  try{
+   const args={server:snapshot.server,workerId:snapshot.workerId};
+   if(command==='set_telemetry_sharing')args.enabled=enabled;
+   const result=await invoke(command,args);
+   if(current===revision&&connectionIsCurrent(snapshot))render(result);
+  }catch(_){if(current===revision)render({state:'uncertain'});}
+  finally{
+   if(current===revision){changing=false;enable.disabled=false;reconcile.disabled=false;}
+  }
+ }
+ enable.addEventListener('click',()=>void change('set_telemetry_sharing',true));
+ disable.addEventListener('click',()=>void change('set_telemetry_sharing',false));
+ reconcile.addEventListener('click',()=>void change('reconcile_telemetry_consent'));
+ function fence(){
+  revision++;changing=false;enable.disabled=false;reconcile.disabled=false;
+  render({state:'binding_changed'});
+  void invoke('pause_worker_telemetry').catch(()=>render({state:'uncertain'}));
+ }
+ for(const field of ['server','workerId'])document.getElementById(field).addEventListener('input',fence);
+ // Forget and disconnect are explicit local stops. Actual credential mutation
+ // remains in the existing native lifecycle; a same-token registration does
+ // not change the credential generation.
+ for(const id of ['forgetToken','disconnect'])document.getElementById(id).addEventListener('click',fence);
+ document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){
+   revision++;changing=false;enable.disabled=false;reconcile.disabled=false;
+   const snapshot=connectionSnapshot();
+   void invoke('sync_worker_telemetry',{server:snapshot.server,workerId:snapshot.workerId,foreground:false}).catch(()=>{});
+   render({state:'paused'});
+  }
+ });
+ return refresh;
+}
+
+// One editor and one native revision; no fallback to legacy values on error.
+const preferenceDefinitions=[
+ ['ram_reserve_bytes','Rezerwa RAM (bajty)',Number.MAX_SAFE_INTEGER,0],
+ ['disk_reserve_bytes','Rezerwa dysku (bajty)',Number.MAX_SAFE_INTEGER,0],
+ ['max_execution_ram_bytes','Maksymalna pamięć wykonania (bajty)',Number.MAX_SAFE_INTEGER,0],
+ ['max_context_size','Maksymalny kontekst (tokeny)',2147483647,1],
+ ['max_threads','Maksymalna liczba wątków',2147483647,1],
+ ['min_battery_percent','Minimalna bateria (%)',100,0],
+ ['max_thermal_status','Maksymalny stan termiczny (0–6)',6,0],
+ ['require_charging','Wymagane ładowanie',null,null]
+];
+function validPreferenceValue(value,max,min){
+ return max===null?typeof value==='boolean':Number.isSafeInteger(value)&&value>=min&&value<=max;
+}
+function checkedPreferenceRecord(view){
+ const r=view?.record;
+ if(view?.state!=='saved'||view.background_supported!==false||view.enforcement!=='not_verified'||
+  r?.schema_version!==1||r.legacy_monitoring_migration_complete!==true||r.background_enabled!==false||
+  typeof r.preferences_revision!=='string'||!/^[a-f0-9]{32}$/.test(r.preferences_revision)||
+  typeof r.desired?.local_monitoring!=='boolean')throw Error('invalid preference record');
+ const limits={};
+ for(const [key,,max,min] of preferenceDefinitions){
+  const v=r.desired.limits?.[key];
+  if(v?.state==='configured'&&validPreferenceValue(v.value,max,min))limits[key]={state:v.state,value:v.value};
+  else if((v?.state==='unknown'||v?.state==='not_configured')&&!Object.prototype.hasOwnProperty.call(v,'value'))limits[key]={state:v.state};
+  else throw Error('invalid limit');
+ }
+ return {revision:r.preferences_revision,desired:{local_monitoring:r.desired.local_monitoring,limits}};
+}
+function buildPreferenceEditor(){
+ const host=document.getElementById('preferenceInputs'),controls=[];
+ for(const [key,label,max,min] of preferenceDefinitions){
+  const prefix='pref-'+key;
+  const stateLabel=document.createElement('label'),state=document.createElement('select');
+  stateLabel.htmlFor=prefix+'-state';stateLabel.textContent=label+' — stan';state.id=stateLabel.htmlFor;
+  for(const [value,text] of [['unknown','Nieznany'],['not_configured','Świadomie nieskonfigurowany'],['configured','Skonfigurowany']]){
+   const option=document.createElement('option');option.value=value;option.textContent=text;state.append(option);
+  }
+  const valueLabel=document.createElement('label');valueLabel.htmlFor=prefix+'-value';valueLabel.textContent=label+' — wartość';
+  const input=document.createElement(max===null?'select':'input');input.id=valueLabel.htmlFor;
+  if(max===null){
+   for(const [value,text] of [['','Wybierz'],['true','Tak'],['false','Nie']]){
+    const option=document.createElement('option');option.value=value;option.textContent=text;input.append(option);
+   }
+  }else{input.type='text';input.inputMode='numeric';input.autocomplete='off';input.maxLength=16;}
+  const saved=document.createElement('p');saved.className='muted';saved.id=prefix+'-saved';
+  input.setAttribute('aria-describedby',saved.id);state.setAttribute('aria-describedby',saved.id);
+  function toggle(){input.disabled=state.value!=='configured';input.removeAttribute('aria-invalid');}
+  state.addEventListener('change',toggle);input.addEventListener('input',()=>input.removeAttribute('aria-invalid'));
+  host.append(stateLabel,state,valueLabel,input,saved);
+  controls.push({key,label,max,min,state,input,saved,toggle});
+ }
+ return {
+  render(limits,reset){
+   for(const c of controls){
+    const value=limits?.[c.key];
+    c.saved.textContent='Zapisane: '+(value?.state==='configured'?String(value.value):value?.state==='not_configured'?'świadomie nieskonfigurowane':'nieznane')+'. Zastosowane: niezweryfikowane.';
+    if(reset){c.state.value=value?.state||'unknown';c.input.value=value?.state==='configured'?String(value.value):'';c.toggle();}
+   }
+  },
+  read(){
+   const limits={};
+   for(const c of controls){
+    const state=c.state.value;
+    if(state!=='configured'){limits[c.key]={state};continue;}
+    const raw=c.input.value;
+    const value=c.max===null?(raw==='true'?true:raw==='false'?false:null):/^(0|[1-9][0-9]*)$/.test(raw)?Number(raw):NaN;
+    if(!validPreferenceValue(value,c.max,c.min)){
+     c.input.setAttribute('aria-invalid','true');c.input.focus();throw Error('Nieprawidłowa wartość: '+c.label);
+    }
+    limits[c.key]={state,value};
+   }
+   return limits;
+  }
+ };
+}
+async function setupLocalResourceMonitoring(invoke){
+ const refreshTelemetry=setupTelemetrySharing(invoke);
+ const editor=buildPreferenceEditor();
+ const status=document.getElementById('preferencesStatus'),fields=document.getElementById('preferencesFields');
+ const saveButton=document.getElementById('savePreferences'),reloadButton=document.getElementById('reloadPreferences');
+ let record=null,busy=false,monitoringConfirmed=false;
+ function controls(){
+  fields.disabled=busy||!record;saveButton.disabled=busy||!record;reloadButton.disabled=busy;
+  localResourceMonitoring.disabled=busy||!record;
+ }
+ function showRecord(reset=true){
+  localResourceMonitoring.checked=record?.desired.local_monitoring===true;
+  diagnosticText('preferencesRevision','Rewizja: '+(record?.revision||'nieznana'));
+  editor.render(record?.desired.limits,reset);
+ }
+ async function refresh(epoch){
+  if(epoch!==resourceEpoch||document.hidden)return;
+  void refreshTelemetry(); // same cadence, independent consent state
+  try{
+   if(monitoringConfirmed&&record?.desired.local_monitoring===true&&!busy){
+    const snapshot=await invoke('inspect_android_resource_snapshot',{foreground:true});
+    if(epoch===resourceEpoch&&!document.hidden)renderResourceSnapshot(snapshot);
+   }
+  }catch(_error){if(epoch===resourceEpoch)clearResourceSnapshot('Pomiary chwilowo niedostępne.');}
+  finally{
+   if(epoch===resourceEpoch&&!document.hidden)resourceTimer=setTimeout(()=>void refresh(epoch),15000);
+  }
+ }
+ function apply(forceOff=false){
+  const epoch=++resourceEpoch,revision=record?.revision;
+  const enabled=!forceOff&&!busy&&record?.desired.local_monitoring===true&&!document.hidden;
+  monitoringConfirmed=false;
+  clearTimeout(resourceTimer);
+  clearResourceSnapshot(!enabled?'Wstrzymywanie pomiarów…':'Oczekiwanie na potwierdzenie pomiarów…');
+  // Serialize transitions; enabling requires the exact durable revision.
+  resourceConfig=resourceConfig.then(async()=>{
+   if(epoch!==resourceEpoch&&enabled)return;
+   try{await invoke('set_local_resource_monitoring',{enabled,expectedRevision:enabled?revision:null});}
+   catch(_error){
+    if(epoch===resourceEpoch){
+     clearResourceSnapshot('Nie można potwierdzić stanu pomiarów.');
+     if(enabled){record=null;showRecord();controls();status.textContent='Nie można potwierdzić zapisanej rewizji. Odczytaj preferencje ponownie.';}
+     // Best-effort explicit disable; no subsequent sampling on error.
+     try{await invoke('set_local_resource_monitoring',{enabled:false,expectedRevision:null});}catch(_){}
+    }
+    if(epoch===resourceEpoch&&!document.hidden)void refresh(epoch);
+    return false;
+   }
+   if(epoch===resourceEpoch){
+    monitoringConfirmed=enabled;
+    clearResourceSnapshot(enabled?'Oczekiwanie na próbkę lokalną…':document.hidden?'Pomiary wstrzymane w tle.':'Pomiary lokalne wyłączone.');
+    if(!document.hidden)void refresh(epoch);
+   }
+   return true;
+  });
+  return resourceConfig;
+ }
+ async function confirmed(view){
+  const candidate=checkedPreferenceRecord(view);
+  const readback=checkedPreferenceRecord(await invoke('read_local_resource_preferences'));
+  if(JSON.stringify(candidate)!==JSON.stringify(readback))throw Error('revision changed');
+  return readback;
+ }
+ async function load(){
+  if(busy)return;
+  busy=true;controls();record=null;showRecord();status.textContent='Odczyt preferencji…';
+  try{
+   if(!await apply(true))throw Error('monitoring disable unconfirmed');
+   let view=await invoke('read_local_resource_preferences');
+   if(view?.state==='uninitialized'&&view.record===null){
+    let legacy=null;
+    try{legacy=localStorage.getItem(localResourceKey)==='1'?'1':null;}catch(_){}
+    view=await invoke('initialize_local_resource_preferences',{legacyMonitoring:legacy});
+   }
+   record=await confirmed(view);showRecord();
+   // Only delete the legacy key after native durable readback. Never write it.
+   try{localStorage.removeItem(localResourceKey);}catch(_){}
+   status.textContent='Odczytano zapisane preferencje lokalne.';
+  }catch(_){record=null;showRecord();status.textContent='Preferencje niedostępne lub zapis niepewny. Odczytaj ponownie; stan pomiarów poniżej.';}
+  finally{busy=false;controls();void apply();}
+ }
+ async function save(desired,reset){
+  if(busy||!record)return;
+  const expected=record.revision;
+  busy=true;controls();status.textContent='Zapisywanie preferencji…';
+  try{
+   if(!await apply(true))throw Error('monitoring disable unconfirmed');
+   const saved=await confirmed(await invoke('save_local_resource_preferences',{expectedRevision:expected,document:JSON.stringify(desired)}));
+   if(saved.revision===expected||JSON.stringify(saved.desired)!==JSON.stringify(desired))throw Error('save not verified');
+   record=saved;showRecord(reset);status.textContent='Zapis potwierdzony lokalnie. Limity zastosowane: niezweryfikowane.';
+  }catch(_){record=null;showRecord();status.textContent='Zapis niepotwierdzony lub konflikt rewizji. Odczytaj preferencje ponownie; stan pomiarów poniżej.';}
+  finally{busy=false;controls();void apply();}
+ }
+ saveButton.addEventListener('click',()=>{
+  if(!record||busy)return;
+  try{void save({local_monitoring:record.desired.local_monitoring,limits:editor.read()},true);}
+  catch(error){status.textContent=error.message;}
+ });
+ reloadButton.addEventListener('click',()=>void load());
+ localResourceMonitoring.addEventListener('change',()=>{
+  if(!record||busy){showRecord(false);return;}
+  void save({local_monitoring:localResourceMonitoring.checked,limits:record.desired.limits},false);
+ });
+ document.addEventListener('visibilitychange',()=>void apply());
+ await load();
+}
+
+void setupAndroidHardwarePanel();
+
+async function checkLocalBackend(){
+  const message=document.getElementById('backendStatus');
+  const invoke=window.__TAURI__?.core?.invoke;
+  if(typeof invoke!=='function'){
+    message.textContent='Podgląd w przeglądarce — backend Tauri niedostępny.';
+    return;
+  }
+  try {
+    const result=await invoke('worker_status');
+    if(typeof result?.connected!=='boolean'||typeof result?.running!=='boolean') throw Error('Nieprawidłowy status');
+    document.getElementById('status').textContent=result.connected?'● Połączony':'● Niepołączony';
+    document.getElementById('connectionStatus').textContent=result.connected?'Połączony':'Nieaktywne';
+    message.textContent=String(result.message||'Lokalny backend działa.');
+  }catch(_error){
+    message.textContent='Nie udało się odczytać stanu lokalnego backendu.';
+  }
+}
+checkLocalBackend();
+(async()=>{
+  const label=document.getElementById('version');
+  const invoke=window.__TAURI__?.core?.invoke;
+  if(!invoke){label.textContent='Wersja: podgląd';return;}
+  try{
+    const version=await invoke('worker_version');
+    label.textContent=/^\d+\.\d+\.\d+(?:[-+][a-zA-Z0-9.-]+)?$/.test(version)?'Wersja: '+version:'Wersja: nieznana';
+  }catch(_){label.textContent='Wersja: niedostępna';}
+})();
+const updateToggle=document.getElementById('autoUpdateCheck');
+const releaseChannel=document.getElementById('updateChannel');
+const workerReleaseLink=document.getElementById('workerReleaseLink');
+const updateNow=document.getElementById('updateNow');
+const updatePrefKey='arena-worker-auto-update-check-v1';
+const updateChannelKey='arena-worker-release-channel-v1';
+const updateLastKey='arena-worker-last-update-check-v2';
+const updateInterval=24*60*60*1000;
+function readUpdateChannel(){
+ try{
+  const value=localStorage.getItem(updateChannelKey);
+  return value==='pre-release'?'pre-release':'latest';
+ }catch(_){return 'latest';}
+}
+function saveUpdateChannel(channel){
+ if(channel!=='latest'&&channel!=='pre-release')return false;
+ try{localStorage.setItem(updateChannelKey,channel);return true;}catch(_){return false;}
+}
+let currentUpdateSelection=null, installingWorkerApk=false;
+function hideReleaseLink(){
+ currentUpdateSelection=null;
+ const manual=document.getElementById('manualWorkerUpdate');
+ manual.hidden=true;manual.style.display='none';manual.removeAttribute('href');
+ const download=document.getElementById('downloadWorkerApk');
+ download.hidden=true;download.disabled=true;
+ const install=document.getElementById('installWorkerApk');
+ install.hidden=true;install.disabled=true;
+ workerReleaseLink.hidden=true;
+ workerReleaseLink.removeAttribute('href');
+ updateNow.hidden=true;
+ updateNow.removeAttribute('href');
+}
+let storedChannel=readUpdateChannel();
+releaseChannel.value=storedChannel;
+function readUpdatePref(){try{return localStorage.getItem(updatePrefKey)!=='off';}catch(_){return false;}}
+function saveUpdatePref(enabled){try{localStorage.setItem(updatePrefKey,enabled?'on':'off');return true;}catch(_){return false;}}
+updateToggle.checked=readUpdatePref();
+updateToggle.addEventListener('change',()=>{
+ if(!saveUpdatePref(updateToggle.checked)){
+  updateToggle.checked=false;
+  document.getElementById('updateStatus').textContent='Nie można zapisać ustawienia automatycznego sprawdzania.';
+ }
+});
+let checkingUpdate=false, channelChangedDuringCheck=false, updateChannelRevision=0;
+async function checkForWorkerUpdate(){
+ if(installingWorkerApk)return;
+ if(checkingUpdate){channelChangedDuringCheck=true;return;}
+ const channel=releaseChannel.value, revision=++updateChannelRevision;
+ const status=document.getElementById('updateStatus');
+ const button=document.getElementById('checkUpdate');
+ const invoke=window.__TAURI__?.core?.invoke;
+ if(!invoke){status.textContent='Sprawdzanie wydań wymaga aplikacji Tauri.';return;}
+ checkingUpdate=true;
+ button.disabled=true;
+ hideReleaseLink();
+ status.textContent='Sprawdzanie wydań Workera — '+(channel==='latest'?'Latest':'Pre-release')+'…';
+ try{
+  const info=await invoke('check_worker_release',{channel});
+  if(revision!==updateChannelRevision)return;
+  if(channel!==releaseChannel.value)return; // Never show results from the old channel.
+  const download=document.getElementById('downloadWorkerApk');
+  currentUpdateSelection=typeof info.selection_id==='string' && info.update_available===true
+   && info.apk_asset_available===true?info.selection_id:null;
+  download.hidden=!currentUpdateSelection;
+  download.disabled=download.hidden||downloadingWorkerApk;
+  const tag=info?.latest_version;
+  if(Number.isSafeInteger(info.installed_version_code)){
+   const current=info.current_version+' (versionCode '+info.installed_version_code+')';
+   status.textContent=!tag?'Brak zweryfikowanych wydań w wybranym kanale. Zainstalowana: '+current+'.':
+    (info.update_available?'Dostępne zweryfikowane wydanie '+tag+'. Zainstalowana: '+current+'.':
+     'Zainstalowana: '+current+'. Wydanie '+tag+' nie ma wyższego versionCode.');
+  }else if(!tag){
+   status.textContent='Brak opublikowanych wydań Workera w kanale '+(channel==='latest'?'Latest':'Pre-release')+'. Zainstalowana: '+info.current_version+'.';
+  }else if(info.update_available){
+   status.textContent='W kanale '+(channel==='latest'?'Latest':'Pre-release')+' dostępne wydanie '+tag+' (zainstalowana: '+info.current_version+'). '+(channel==='latest'?(info.apk_asset_available===true?'Dostępny APK ARM64 do zweryfikowania.':'Brak kwalifikującego się pliku APK ARM64')+'. Instalacja pozostaje wyłączona.':'Instalacja tylko ręczna.');
+  }else if(channel==='pre-release'){
+   status.textContent='Najnowsze wydanie testowe: '+tag+' (zainstalowana wersja: '+info.current_version+'). Ten sam numer wersji podstawowej nie oznacza nowszego APK. Instalacja tylko ręczna.';
+  }else{
+   status.textContent='Zainstalowana: '+info.current_version+'. Najnowsze stabilne wydanie: '+tag+'. Brak nowszej wersji.';
+  }
+  const url=info.release_notes_url;
+  if(typeof url==='string'&&/^https:\/\/github\.com\/MarVinPL\/ai-chess-arena\/releases\/tag\/worker-v[0-9A-Za-z.-]+$/.test(url) &&
+     url==='https://github.com/MarVinPL/ai-chess-arena/releases/tag/'+tag){
+   const manual=document.getElementById('manualWorkerUpdate');
+   if(channel==='latest' && info.update_available===true && info.apk_asset_available===true){
+    manual.href=info.release_notes_url;
+    manual.hidden=false;manual.style.display='inline-block';
+   }
+   workerReleaseLink.href=url;
+   workerReleaseLink.hidden=false;
+   // Metadata-only update action: never download or install an unverified APK.
+   if(info.update_available===true){
+    updateNow.href=url;
+    updateNow.hidden=false;
+   }
+  }
+  try{localStorage.setItem(updateLastKey+'-'+channel,String(Date.now()));}catch(_){}
+ }catch(_){
+  if(revision===updateChannelRevision&&channel===releaseChannel.value)status.textContent='Nie udało się sprawdzić wydań w kanale '+(channel==='latest'?'Latest':'Pre-release')+'. Spróbuj później.';
+ }finally{
+  checkingUpdate=false;
+  button.disabled=false;
+  if(channelChangedDuringCheck){
+   channelChangedDuringCheck=false;
+   void checkForWorkerUpdate();
+  }
+ }
+}
+releaseChannel.addEventListener('change',()=>{
+ const channel=releaseChannel.value;
+ if(!saveUpdateChannel(channel)){
+  releaseChannel.value=storedChannel;
+  document.getElementById('updateStatus').textContent='Nie można zapisać kanału aktualizacji.';
+  return;
+ }
+ storedChannel=channel;
+ updateChannelRevision++;
+ hideReleaseLink();
+ apkProgress.hidden=true;apkStatus.textContent='';
+ document.getElementById('updateStatus').textContent='Wybrano kanał '+(channel==='latest'?'Latest':'Pre-release')+'.';
+ void checkForWorkerUpdate(); // An explicit channel change is a manual check.
+});
+document.getElementById('checkUpdate').addEventListener('click',checkForWorkerUpdate);
+let downloadingWorkerApk=false, downloadRevision=null;
+const apkProgress=document.getElementById('apkDownloadProgress');
+const apkStatus=document.getElementById('apkDownloadStatus');
+const downloadApkButton=document.getElementById('downloadWorkerApk');
+const installApkButton=document.getElementById('installWorkerApk');
+// The app emits progress from the native transfer; JS supplies no URL, hash,
+// filename or destination and can never authorize APK installation.
+if(window.__TAURI__?.event?.listen){
+ void window.__TAURI__.event.listen('worker-apk-download-progress', event=>{
+  const n=Number(event.payload?.received),total=Number(event.payload?.total);
+  if(!downloadingWorkerApk||downloadRevision!==updateChannelRevision||!Number.isSafeInteger(n)||!Number.isSafeInteger(total)||total<=0||n<0||n>total)return;
+  apkProgress.value=Math.round(n/total*100);
+  apkStatus.textContent=`Pobieranie APK: ${apkProgress.value}%`;
+ }).catch(()=>{if(downloadingWorkerApk&&downloadRevision===updateChannelRevision)apkStatus.textContent='Nie można odczytać postępu pobierania.';});
+}
+downloadApkButton.addEventListener('click',async()=>{
+ const selectionId=currentUpdateSelection;
+ if(!selectionId||downloadingWorkerApk||installingWorkerApk||downloadApkButton.disabled)return;
+ const invoke=window.__TAURI__?.core?.invoke;
+ if(!invoke){apkStatus.textContent='Pobieranie wymaga aplikacji Android.';return;}
+ installApkButton.hidden=true;installApkButton.disabled=true;
+ const revision=updateChannelRevision;
+ downloadRevision=revision;downloadingWorkerApk=true;downloadApkButton.disabled=true;apkProgress.hidden=false;apkProgress.value=0;
+ apkStatus.textContent='Pobieranie i weryfikacja SHA-256 APK…';
+ try{
+  await invoke('download_worker_apk',{selectionId});
+  if(revision!==updateChannelRevision)return;
+  apkProgress.value=100;
+  apkStatus.textContent='APK pobrany. Sprawdzanie certyfikatu i wersji przez Android…';
+  const identity=await invoke('verify_downloaded_worker_apk',{selectionId});
+  if(revision!==updateChannelRevision)return;
+  if(selectionId===currentUpdateSelection && identity?.verified===true && identity.installer_permission===true){
+   installApkButton.hidden=false;installApkButton.disabled=false;
+  }
+  apkStatus.textContent=identity?.verified===true
+   ?(identity.installer_permission===true
+     ?'APK: certyfikat, pakiet i versionCode zgodne. Możesz rozpocząć procedurę instalacji. Wymaga rezerwacji koordynatora i potwierdzenia w Androidzie.'
+     :'APK: certyfikat, pakiet i versionCode zgodne, ale Android nie udzielił aplikacji uprawnienia do żądania instalacji APK. Instalacja wyłączona.')
+   :'APK odrzucony: certyfikat, pakiet lub wersja nie spełniają warunków. Instalacja wyłączona.';
+ }catch(_){
+  if(revision!==updateChannelRevision)return;
+  installApkButton.hidden=true;installApkButton.disabled=true;
+  apkStatus.textContent='Nie udało się bezpiecznie pobrać APK. Żadna instalacja nie została uruchomiona.';
+ }finally{downloadRevision=null;downloadingWorkerApk=false;downloadApkButton.disabled=downloadApkButton.hidden||!currentUpdateSelection;}
+});
+// The native command rechecks coordinator state, SHA-256 and signer
+// immediately before the OS PackageInstaller transaction.
+installApkButton.addEventListener('click',async()=>{
+ const selectionId=currentUpdateSelection;
+ if(!selectionId||installingWorkerApk||installApkButton.disabled)return;
+ const invoke=window.__TAURI__?.core?.invoke;
+ if(!invoke){apkStatus.textContent='Instalacja wymaga Workera na Androidzie.';return;}
+ installingWorkerApk=true;
+ installApkButton.disabled=true;
+ releaseChannel.disabled=true;
+ document.getElementById('checkUpdate').disabled=true;
+ apkStatus.textContent='Weryfikowanie APK i rezerwowanie instalacji…';
+ try{
+  const result=await invoke('install_downloaded_worker_apk',{
+   selectionId,
+   server:document.getElementById('server').value.trim(),
+   workerId:document.getElementById('workerId').value.trim()
+  });
+  apkStatus.textContent=result==='submitted'
+   ?'Przekazano APK do instalatora Android. Potwierdź aktualizację w systemie. Po uruchomieniu nowej wersji nastąpi sprawdzenie.'
+   :'Niepotwierdzony stan instalatora Android.';
+ }catch(error){
+  apkStatus.textContent='Nie można rozpocząć instalacji: '+String(error||'nieznany błąd')+
+   '. Przy niepewnym stanie nie próbuj ponownie bez uzgodnienia rezerwacji.';
+  await refreshUpdateRecoveryStatus();
+ }finally{
+  installingWorkerApk=false;
+  releaseChannel.disabled=false;
+  document.getElementById('checkUpdate').disabled=false;
+  hideReleaseLink();
+ }
+});
+async function reconcileInstalledApkAtStartup(){
+ const invoke=window.__TAURI__?.core?.invoke;
+ if(!invoke)return;
+ try{
+  const state=await invoke('reconcile_installed_worker_update');
+  if(state==='installed_confirmed'){
+   apkStatus.textContent='Android potwierdził nową wersję. Odbieranie nowych zadań można wznowić po kontroli Areny; przerwany checkpoint wymaga osobnego uzgodnienia.';
+  }else if(state==='installation_cancelled'){
+   apkStatus.textContent='Android potwierdził nieudaną lub anulowaną instalację. Oryginalna aplikacja działa; koordynator uzgodnił zwolnienie blokady.';
+  }else if(state==='not_confirmed'){
+   apkStatus.textContent='Instalacja nie jest potwierdzona: wynik Androida lub uruchomiona wersja Workera nie pozwala zakończyć aktualizacji.';
+  }
+ }catch(error){
+  apkStatus.textContent='Nie udało się uzgodnić instalacji po uruchomieniu: '+String(error);
+ }finally{
+  // Only check resume readiness after the update hold has been reconciled.
+  await refreshWorkerResumeReadiness();
+ }
+}
+void reconcileInstalledApkAtStartup();
+// This is a verified one-tap restart of LOCAL job polling after an idle APK
+// update, NOT a replay of an interrupted game from a pending checkpoint.
+// A real pending checkpoint stays blocked until Arena dispatch/ACK exists.
+let resumeReadinessState=null;
+async function refreshWorkerResumeReadiness(){
+ const button=document.getElementById('resumeWorkerGame');
+ const label=document.getElementById('resumeWorkerStatus');
+ const invoke=window.__TAURI__?.core?.invoke;
+ button.disabled=true;resumeReadinessState=null;
+ if(!invoke){label.textContent='Wznowienie wymaga aplikacji Android.';return;}
+ const snapshot=connectionSnapshot();
+ try{
+  const state=await invoke('inspect_worker_resume_readiness',{
+   server:snapshot.server,
+   workerId:snapshot.workerId
+  });
+  if(!connectionIsCurrent(snapshot))return;
+  const supported=await invoke('phone_inference_supported');
+  if(!connectionIsCurrent(snapshot))return;
+  resumeReadinessState=state;
+  button.disabled=!(state==='no_checkpoint'&&supported===true&&!phoneWorkerEnabled);
+  label.textContent=state==='no_checkpoint'
+   ?'Nie ma przerwanego checkpointu. Możesz bezpiecznie wznowić odbieranie zadań Areny.'
+   :state==='waiting_update_reconciliation'
+   ?'Aktualizacja wymaga jeszcze potwierdzenia i uzgodnienia.'
+   :state==='awaiting_local_engine'
+   ?'Checkpoint przerwanego zadania jest zachowany w Arenie. Wznowienie tego zadania wymaga potwierdzonego nowego przydziału.'
+   :'Wznowienie jest zablokowane do czasu uzgodnienia stanu Workera.';
+ }catch(_){
+  if(!connectionIsCurrent(snapshot))return;
+  resumeReadinessState=null;
+  label.textContent='Nie udało się uwierzytelnić stanu wznowienia w Arenie.';
+ }
+}
+document.getElementById('resumeWorkerGame').addEventListener('click',async()=>{
+ const button=document.getElementById('resumeWorkerGame');
+ const label=document.getElementById('resumeWorkerStatus');
+ const invoke=window.__TAURI__?.core?.invoke;
+ if(!invoke||resumeReadinessState!=='no_checkpoint')return;
+ button.disabled=true;
+ const snapshot=connectionSnapshot();
+ const {server,workerId}=snapshot;
+ try{
+  // Recheck the coordinator after the APK installer has reconciled its hold.
+  const state=await invoke('inspect_worker_resume_readiness',{server,workerId});
+  if(!connectionIsCurrent(snapshot))return;
+  const authenticated=await invoke('verify_worker_connection',{server,workerId});
+  if(!connectionIsCurrent(snapshot))return;
+  const supported=authenticated&&await invoke('phone_inference_supported');
+  if(!connectionIsCurrent(snapshot))return;
+  if(state!=='no_checkpoint'||!supported){
+   throw Error('Checkpoint lub autoryzacja Workera blokuje wznowienie');
+  }
+  // The old idle lease is UNKNOWN after APK installation. Only the trusted
+  // hold-release receipt plus freshly probed on-device model may restore it.
+  // This native command never runs inference or touches Arena's checkpoint.
+  const reconciled=await invoke('reconcile_idle_phone_after_update',{server,workerId});
+  if(!connectionIsCurrent(snapshot))return;
+  if(reconciled!=='ready'){
+   throw Error('Arena nie potwierdziła bezczynności po aktualizacji');
+  }
+  const safety=await invoke('check_update_safety',{server,workerId});
+  if(!connectionIsCurrent(snapshot))return;
+  if(safety!=='idle_confirmed'){
+   throw Error('Nadal brak potwierdzonej bezczynności Workera');
+  }
+  phoneSupported=true;phonePaired=true;
+  if(!activatePhoneJobPolling())throw Error('Nie udało się włączyć odbioru zadań');
+  label.textContent='Odbieranie zadań wznowione na telefonie. Arena nadal prowadzi partię i checkpointy.';
+ }catch(error){
+  if(!connectionIsCurrent(snapshot))return;
+  phoneWorkerEnabled=false;refreshPhoneButtons();
+  label.textContent='Nie można jeszcze wznowić odbierania zadań: '+String(error);
+ }finally{
+  if(connectionIsCurrent(snapshot)&&!phoneWorkerEnabled)button.disabled=resumeReadinessState!=='no_checkpoint';
+ }
+});
+
+document.getElementById('checkUpdateSafety').addEventListener('click',async()=>{
+ const button=document.getElementById('checkUpdateSafety');
+ const label=document.getElementById('updateSafetyStatus');
+ const invoke=window.__TAURI__?.core?.invoke;
+ if(!invoke){label.textContent='Wymagana aplikacja Tauri.';return;}
+ button.disabled=true;label.textContent='Sprawdzanie stanu zadań…';
+ try{
+  const state=await invoke('check_update_safety',{
+   server:document.getElementById('server').value.trim(),
+   workerId:document.getElementById('workerId').value.trim()
+  });
+  label.textContent=state==='idle_confirmed'?'Koordynator potwierdza brak aktywnych zadań. Instalacja nadal wyłączona.':
+   state==='running'?'Worker wykonuje zadanie — aktualizacja wstrzymana.':
+   'Stan zadań niepotwierdzony — aktualizacja wstrzymana.';
+ }catch(_){label.textContent='Nie udało się potwierdzić stanu zadań — aktualizacja wstrzymana.';}
+ finally{button.disabled=false;}
+});
+// Startup-only check; no polling while inference is running. No network
+// request occurs when the user has disabled the preference.
+if(updateToggle.checked && window.__TAURI__?.core?.invoke){
+ try{
+  const now=Date.now(), lastKey=updateLastKey+'-'+releaseChannel.value;
+  const last=Number(localStorage.getItem(lastKey)||0);
+  if(!Number.isFinite(last)||last<=0||now-last>=updateInterval||last>now){
+   localStorage.setItem(lastKey,String(now));
+   void checkForWorkerUpdate();
+  }
+ }catch(_){updateToggle.checked=false;}
+}
+// Read-only startup recovery check: never expose the hold token to JS.
+async function refreshUpdateRecoveryStatus(){
+ const label=document.getElementById('updateRecoveryStatus');
+ const invoke=window.__TAURI__?.core?.invoke;
+ if(!invoke){label.textContent='Odczyt rezerwacji wymaga aplikacji Tauri.';return;}
+ try{
+  const result=await invoke('update_recovery_status');
+  label.textContent=String(result?.message||'Niepotwierdzony stan rezerwacji.');
+  const inspect=document.getElementById('inspectUpdateHold');
+  inspect.hidden=result?.pending!==true;
+  inspect.disabled=result?.pending!==true;
+  const sessions=document.getElementById('inspectAndroidSessions');
+  sessions.hidden=result?.pending!==true;
+  sessions.disabled=result?.pending!==true;
+  document.getElementById('forgetToken').disabled=result?.blocked!==false;
+  if(result?.blocked!==false){
+   // Native registration may store a first credential without clearing journal state.
+   const android=await invoke('phone_inference_supported');
+   if(!android)document.getElementById('saveToken').disabled=true;
+  }
+ }catch(_){
+  label.textContent='Nie można sprawdzić rezerwacji. Zmiana tokenu zablokowana.';
+  document.getElementById('saveToken').disabled=true;
+  document.getElementById('forgetToken').disabled=true;
+ }
+}
+// Worker commands use the saved native machine token, never JS secrets.
+// Until a native execution engine is connected this is an authenticated
+// transport diagnostic only. It never claims a completed STOP or checkpoint.
+let coordinatorStopCheckInFlight=false;
+document.getElementById('checkCoordinatorStop').addEventListener('click',async()=>{
+ const button=document.getElementById('checkCoordinatorStop');
+ const label=document.getElementById('coordinatorStopStatus');
+ const invoke=window.__TAURI__?.core?.invoke;
+ if(!invoke||coordinatorStopCheckInFlight){
+  label.textContent='Odczyt poleceń wymaga aplikacji Workera.';
+  return;
+ }
+ coordinatorStopCheckInFlight=true;button.disabled=true;
+ label.textContent='Pobieranie polecenia z uwierzytelnionego koordynatora HTTPS…';
+ try{
+  const state=await invoke('poll_worker_update_pause',{
+    server:document.getElementById('server').value.trim(),
+    workerId:document.getElementById('workerId').value.trim()
+  });
+  label.textContent=state==='none'
+   ?'Brak polecenia STOP. Instalacja nadal wyłączona.'
+   :state==='stop_checkpoint'
+   ?'Arena żąda zatrzymania i checkpointu. Wykonawca obliczeń nie jest jeszcze podłączony — STOP nie został wykonany.'
+   :state==='await_reconciliation'
+   ?'Polecenie pauzy wymaga uzgodnienia checkpointu; przydziały pozostają zablokowane.'
+   :'Stan zadania niepewny lub polecenie niedostępne; żadna instalacja nie jest dozwolona.';
+ }catch(_){
+  label.textContent='Nie można zweryfikować polecenia Areny. Brak STOP/ACK; instalacja zablokowana.';
+ }finally{coordinatorStopCheckInFlight=false;button.disabled=false;}
+});
+const initializeUpdateJournals=document.getElementById('initializeUpdateJournals');
+const journalInitializationStatus=document.getElementById('journalInitializationStatus');
+async function showJournalInitialization(){
+ const invoke=window.__TAURI__?.core?.invoke;
+ if(!invoke)return;
+ try{initializeUpdateJournals.hidden=!(await invoke('phone_inference_supported'));}
+ catch(_error){initializeUpdateJournals.hidden=true;}
+}
+void showJournalInitialization();
+for(const field of ['server','workerId']){
+ document.getElementById(field).addEventListener('input',()=>{journalInitializationStatus.textContent='';});
+}
+initializeUpdateJournals.addEventListener('click',async()=>{
+ const invoke=window.__TAURI__?.core?.invoke;
+ if(!invoke||initializeUpdateJournals.disabled)return;
+ const target=connectionSnapshot();
+ initializeUpdateJournals.disabled=true;
+ journalInitializationStatus.textContent='Uzgadnianie dzienników z Areną…';
+ try{
+  const state=await invoke('initialize_update_journals',{server:target.server,workerId:target.workerId});
+  if(!connectionIsCurrent(target))return;
+  journalInitializationStatus.textContent=state==='already_initialized'
+   ?'Dzienniki są już zainicjalizowane.':'Dzienniki są gotowe. Stan przydziałów nadal potwierdza Arena.';
+  await refreshUpdateRecoveryStatus();
+ }catch(_error){
+  if(connectionIsCurrent(target)){
+   journalInitializationStatus.textContent='Nie potwierdzono inicjalizacji. Sprawdź token, stan instalatora i zgodę administratora Areny.';
+  }
+ }finally{initializeUpdateJournals.disabled=false;}
+});
+document.getElementById('inspectUpdateHold').addEventListener('click',async()=>{
+ const button=document.getElementById('inspectUpdateHold');
+ const label=document.getElementById('updateHoldRemoteStatus');
+ const invoke=window.__TAURI__?.core?.invoke;
+ if(!invoke||button.disabled)return;
+ button.disabled=true;
+ label.textContent='Odczytywanie stanu rezerwacji z koordynatora…';
+ try{
+  const state=await invoke('inspect_update_hold');
+  label.textContent=state==='active'
+   ?'Rezerwacja jest aktywna. Przydziały zablokowane; instalacja nadal wyłączona.'
+   :state==='expired'
+   ?'Rezerwacja wygasła, ale nadal blokuje przydziały. Wymagane uzgodnienie instalatora.'
+   :state==='absent'
+   ?'Koordynator nie ma tej rezerwacji. Lokalny zapis pozostaje do uzgodnienia.'
+   :'Niepotwierdzony stan rezerwacji. Instalacja wyłączona.';
+ }catch(_){
+  label.textContent='Nie udało się potwierdzić rezerwacji. Lokalny zapis pozostaje nienaruszony.';
+ }finally{button.disabled=false;}
+});
+document.getElementById('inspectAndroidSessions').addEventListener('click',async()=>{
+ const button=document.getElementById('inspectAndroidSessions');
+ const label=document.getElementById('androidSessionsStatus');
+ const invoke=window.__TAURI__?.core?.invoke;
+ if(!invoke||button.disabled)return;
+ button.disabled=true;
+ label.textContent='Odczytywanie własnych sesji PackageInstaller…';
+ try{
+  const state=await invoke('inspect_android_install_sessions');
+  label.textContent=state==='not_visible'
+    ?'Brak widocznej sesji: to NIE potwierdza zakończenia instalacji. Rezerwacja pozostaje.'
+    :state==='uncommitted'
+    ?'Wykryto niezatwierdzoną sesję instalatora. Rezerwacja pozostaje.'
+    :state==='committed_or_pending'
+    ?'Sesja zatwierdzona lub oczekuje na decyzję systemu. To NIE oznacza sukcesu instalacji.'
+    :'Stan sesji niejednoznaczny. Brak zgody na instalację lub zwolnienie rezerwacji.';
+ }catch(_){
+  label.textContent='Nie udało się zweryfikować sesji Android. Rezerwacja pozostaje zablokowana.';
+ }finally{button.disabled=false;}
+});
+void refreshUpdateRecoveryStatus();
+const tokenMessage=document.getElementById('backendStatus');
+let verifiedJobPreviewConnection=null;
+let checkingConnection=false;
+function setConnectionFeedback(state,message){
+ const icons={idle:'ⓘ',checking:'◷',ok:'✓',missing:'!',rejected:'×',error:'!'};
+ document.getElementById('connectionFeedback').dataset.state=state;
+ document.getElementById('connectionFeedbackIcon').textContent=icons[state];
+ document.getElementById('connectionFeedbackText').textContent=message;
+}
+// Presentation-only hook. The optional Android diagnostic has no role in
+// credential admission, connection state or STOP.
+function invalidateCredentialDiagnosticPresentation(){
+ if(typeof invalidateCredentialDiagnosticView==='function')invalidateCredentialDiagnosticView();
+}
+function invalidateJobPreview(){
+ connectionRevision++;
+ invalidateCredentialDiagnosticPresentation();
+ setConnectionFeedback("idle","Sprawdź ponownie połączenie HTTPS.");
+ resumeReadinessState=null;
+ document.getElementById('myAssignedModel').textContent='Brak';
+ document.getElementById('myAssignedGame').textContent='—';
+ document.getElementById('myAssignedStatus').textContent='Brak potwierdzonego przydziału';
+ document.getElementById('jobModel').textContent='Brak';
+ document.getElementById('jobPosition').textContent='—';
+ document.getElementById('jobMove').textContent='—';
+ renderWorkerArenaBoard(null);
+ document.getElementById('resumeWorkerStatus').textContent='Sprawdź ponownie stan wznowienia.';
+ phoneInferenceStatus.textContent='Połączenie zmienione — nowe zadania wstrzymane.';
+ phonePaired=false;phoneWorkerEnabled=false;refreshPhoneButtons();
+ verifiedJobPreviewConnection=null;
+ document.getElementById('previewJob').disabled=true;
+ document.getElementById('jobFeedback').textContent='Połączenie zmienione. Sprawdź ponownie token.';
+}
+for(const field of ['server','workerId']){
+ document.getElementById(field).addEventListener('input',invalidateJobPreview);
+}
+let tokenStateRevision=0;
+async function refreshTokenState(){
+  const revision=++tokenStateRevision;
+  invalidateCredentialDiagnosticPresentation();
+  const invoke=window.__TAURI__?.core?.invoke;
+  if(!invoke)return;
+  try {
+    const state=await invoke('worker_token_state');
+    if(revision!==tokenStateRevision)return;
+    tokenMessage.textContent=state==='saved'?'Token zapisany w systemowym magazynie poświadczeń.':state==='missing'?'Brak zapisanego tokenu.':'Magazyn poświadczeń niedostępny lub uszkodzony. Nie resetuj danych aplikacji.';
+  }catch(_error){if(revision===tokenStateRevision)tokenMessage.textContent='Nie udało się sprawdzić tokenu.';}
+  finally{invalidateCredentialDiagnosticPresentation();}
+}
+document.getElementById('saveToken').addEventListener('click',async()=>{
+  const field=document.getElementById('code');
+  const invoke=window.__TAURI__?.core?.invoke;
+  const button=document.getElementById('saveToken');
+  if(button.disabled)return;
+  if(!invoke){tokenMessage.textContent='Zapis tokenu wymaga aplikacji natywnej.';return;}
+  if(!document.getElementById('rememberToken').checked){tokenMessage.textContent='Zaznacz zapamiętywanie tokenu, aby go zapisać.';return;}
+  ++tokenStateRevision;
+  invalidateJobPreview(); // Invalidate any pending HTTPS verification before changing the secret.
+  const server=document.getElementById('server');
+  const worker=document.getElementById('workerId');
+  const controls=[button,server,worker,field];
+  const disabled=controls.map(control=>control.disabled);
+  controls.forEach(control=>{control.disabled=true;});
+  tokenMessage.textContent='Sprawdzanie możliwości zapisania tokenu…';
+  try {
+    await invoke('store_worker_token',{token:field.value,server:server.value.trim(),workerId:worker.value.trim()});
+    field.value='';
+    invalidateJobPreview();
+    await refreshTokenState();
+  }catch(error){
+    tokenMessage.textContent=typeof error==='string'?error:'Nie udało się zapisać tokenu.';
+  }finally{
+    invalidateCredentialDiagnosticPresentation();
+    controls.forEach((control,index)=>{control.disabled=disabled[index];});
+  }
+});
+document.getElementById('forgetToken').addEventListener('click',async()=>{
+  const invoke=window.__TAURI__?.core?.invoke;
+  if(!invoke){tokenMessage.textContent='Usuwanie tokenu wymaga aplikacji desktopowej.';return;}
+  ++tokenStateRevision;
+  invalidateJobPreview(); // Pending HTTPS checks must never restore an authenticated preview.
+  try{
+    await invoke('forget_worker_token');
+    document.getElementById('code').value='';
+    invalidateJobPreview();
+    document.getElementById('jobModel').textContent='Brak';
+    document.getElementById('jobPosition').textContent='—';
+    document.getElementById('jobMove').textContent='—';
+    await refreshTokenState();
+  }
+  catch(_error){tokenMessage.textContent='Nie udało się usunąć tokenu.';}
+  finally{invalidateCredentialDiagnosticPresentation();}
+});
+refreshTokenState();
+document.getElementById('pair').addEventListener('click',async()=>{
+ if(checkingConnection)return;
+ const invoke=window.__TAURI__?.core?.invoke;
+ if(!invoke){setConnectionFeedback('error','Połączenie wymaga aplikacji natywnej.');return;}
+ const button=document.getElementById('pair');
+ const server=document.getElementById('server').value.trim();
+ const workerId=document.getElementById('workerId').value.trim();
+ invalidateJobPreview();
+ const revision=connectionRevision;
+ checkingConnection=true;
+ button.disabled=true;
+ setConnectionFeedback('checking','Sprawdzanie połączenia HTTPS i tokenu…');
+ try{
+  const state=await invoke('worker_token_state');
+  if(revision!==connectionRevision || server!==document.getElementById('server').value.trim() || workerId!==document.getElementById('workerId').value.trim())return;
+  if(state==='missing'){setConnectionFeedback('missing','Brak zapisanego tokenu. Najpierw zapisz token.');return;}
+  if(state!=='saved'){setConnectionFeedback('error','Magazyn poświadczeń niedostępny lub uszkodzony.');return;}
+  const ok=await invoke('verify_worker_connection',{server,workerId});
+  // Reject delayed responses after the address, ID, or stored token changes.
+  if(revision!==connectionRevision ||
+     server!==document.getElementById('server').value.trim() ||
+     workerId!==document.getElementById('workerId').value.trim())return;
+  const supported=ok && await invoke('phone_inference_supported');
+  if(revision!==connectionRevision || server!==document.getElementById('server').value.trim() || workerId!==document.getElementById('workerId').value.trim())return;
+  phoneSupported=supported;phonePaired=ok;phoneWorkerEnabled=false;
+  refreshPhoneButtons();
+  if(ok && !persistWorkerIdentity()){invalidateJobPreview();setConnectionFeedback('error','Nie udało się zapamiętać identyfikatora Workera.');return;}
+  verifiedJobPreviewConnection=ok?{server,workerId}:null;
+  document.getElementById('previewJob').disabled=!ok;
+  setConnectionFeedback(ok?'ok':'rejected',ok?'Połączenie HTTPS działa. Arena zaakceptowała token.':'Arena odrzuciła token.');
+  if(supported){
+   const channel=document.getElementById('updateChannel').value;
+   Promise.resolve().then(()=>invoke('report_worker_version',{server,workerId,channel})).catch(()=>{
+    if(revision===connectionRevision)setConnectionFeedback('ok','Arena zaakceptowała token. Raport wersji nie został potwierdzony.');
+   });
+  }
+ }catch(error){
+  if(revision===connectionRevision && server===document.getElementById('server').value.trim() && workerId===document.getElementById('workerId').value.trim()){
+   invalidateJobPreview();
+   if(error==='Brak zapisanego tokenu'){
+    setConnectionFeedback('missing','Brak zapisanego tokenu. Najpierw zapisz token.');
+   }else if(error==='Zapisane poświadczenie dotyczy innego adresu HTTPS lub Worker ID'){
+    setConnectionFeedback('error','Przywróć adres HTTPS i identyfikator Workera użyte przy rejestracji.');
+   }else{
+    setConnectionFeedback('error','Błąd połączenia lub konfiguracji HTTPS. Sprawdź adres i token.');
+   }
+  }
+ }finally{
+  checkingConnection=false;
+  button.disabled=false;
+ }
+});
+document.getElementById('previewJob').addEventListener('click',async()=>{
+ const button=document.getElementById('previewJob');
+ const status=document.getElementById('jobFeedback');
+ const invoke=window.__TAURI__?.core?.invoke;
+ if(typeof invoke!=='function'){status.textContent='Wymagana aplikacja natywna.';return;}
+ const connection=verifiedJobPreviewConnection;
+ const snapshot=connectionSnapshot();
+ if(!connection){status.textContent='Najpierw sprawdź połączenie HTTPS.';return;}
+ button.disabled=true;
+ status.textContent='Odczyt przydzielonego zadania przez HTTPS…';
+ try{
+  const job=await invoke('preview_worker_job',connection);
+  if(!connectionIsCurrent(snapshot)||verifiedJobPreviewConnection!==connection)return;
+  document.getElementById('jobModel').textContent=job?.model_sha256||'Brak';
+  document.getElementById('jobPosition').textContent=job?.fen||'—';
+  document.getElementById('jobMove').textContent=job?.job_id||'—';
+  status.textContent=job
+    ? 'Zadanie odebrane do podglądu. Podgląd nie uruchamia obliczeń.'
+    : 'Brak gotowego zadania inferencji. Obliczenia pozostają wyłączone.';
+ }catch(error){
+  if(!connectionIsCurrent(snapshot)||verifiedJobPreviewConnection!==connection)return;
+  status.textContent='Nie udało się odczytać zadania: '+String(error||'nieznany błąd');
+ }finally{if(connectionIsCurrent(snapshot)&&verifiedJobPreviewConnection===connection)button.disabled=false;}
+});
+</script><script src="credential_diagnostic.js"></script></body></html>

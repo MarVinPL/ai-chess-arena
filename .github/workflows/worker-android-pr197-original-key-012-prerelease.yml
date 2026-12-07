@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   build:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: false && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     permissions:
@@ -116,6 +116,7 @@ jobs:
           tools="$ANDROID_HOME/build-tools/36.0.0"
           apk=src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
           test -s "$apk" && test ! -L "$apk"
+          python3 android/verify_apk_backup.py "$tools/aapt" "$apk"
           "$tools/apksigner" verify --verbose "$apk"
           "$tools/zipalign" -c -p 4 "$apk"
           badging="$("$tools/aapt" dump badging "$apk")"
@@ -134,7 +135,7 @@ jobs:
 
   sign:
     needs: build
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: false && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
@@ -257,7 +258,7 @@ jobs:
 
   publish:
     needs: sign
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: false && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

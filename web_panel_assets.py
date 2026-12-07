@@ -1,0 +1,42 @@
+"""Panel file responses and exact URL allowlist; authorization precedes dispatch."""
+
+def send_html_file(self, ROOT, filename, code=200):
+    body = (ROOT / filename).read_bytes()
+    self.send_response(code)
+    self.send_header('Content-Type', 'text/html; charset=utf-8')
+    self.send_header('Content-Length', str(len(body)))
+    self.send_header('Cache-Control', 'no-store')
+    self.send_header('X-Content-Type-Options', 'nosniff')
+    self.end_headers()
+    self.wfile.write(body)
+
+def send_panel_asset(self, ROOT, url_path):
+    # Exact URL allowlist: never interpolate user input into a filesystem path.
+    assets = {
+        '/assets/arena.css': ('web/css/arena.css', 'text/css; charset=utf-8'),
+        '/assets/arena.js': ('web/js/arena.js', 'text/javascript; charset=utf-8'),
+        '/assets/panel-icons.js': ('web/js/panel-icons.js', 'text/javascript; charset=utf-8'),
+        '/assets/navigation.js': ('web/js/navigation.js', 'text/javascript; charset=utf-8'),
+        '/assets/navigation.css': ('web/css/navigation.css', 'text/css; charset=utf-8'),
+        '/assets/board-redesign.css': ('web/css/board-redesign.css', 'text/css; charset=utf-8'),
+        '/assets/remote-workers.css': ('web/css/remote-workers.css', 'text/css; charset=utf-8'),
+        '/assets/remote-workers.js': ('web/js/remote-workers.js', 'text/javascript; charset=utf-8'),
+    }
+    for style in ('cburnett', 'merida', 'shapes', 'chessnut'):
+        for color in 'wb':
+            for piece in 'KQRBNP':
+                name = color + piece + '.svg'
+                assets[f'/assets/pieces/{style}/{name}'] = (f'web/pieces/{style}/{name}', 'image/svg+xml')
+    entry = assets.get(url_path)
+    if entry is None:
+        self.send_error(404)
+        return
+    filename, content_type = entry
+    body = (ROOT / filename).read_bytes()
+    self.send_response(200)
+    self.send_header('Content-Type', content_type)
+    self.send_header('Content-Length', str(len(body)))
+    self.send_header('Cache-Control', 'no-store')
+    self.send_header('X-Content-Type-Options', 'nosniff')
+    self.end_headers()
+    self.wfile.write(body)
