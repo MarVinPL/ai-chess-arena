@@ -34,13 +34,13 @@ CHECKPOINT_STORE_CAP_BYTES = 2_000_000_000
 MAX_GENERATION = 2**53 - 1
 _DB_NAME = "training-lifecycle-fixture.sqlite3"
 _APP_ID = 0x41544C32
-_STORE_SCHEMA = 6
+_STORE_SCHEMA = 7
 _IDENTITY_NAME = "training-lifecycle-fixture.identity"
 _GUARD_LIMIT = 1024 * 1024
 _GUARD_NAME = "training-lifecycle-fixture.guard"
 _ACTIVE = threading.local()
 _DDL = """
-CREATE TABLE training_schema(version INTEGER PRIMARY KEY CHECK(version=6), store_uuid TEXT NOT NULL);
+CREATE TABLE training_schema(version INTEGER PRIMARY KEY CHECK(version=7), store_uuid TEXT NOT NULL);
 CREATE TABLE training_observation_receipts(ticket INTEGER PRIMARY KEY, payload BLOB NOT NULL, sha256 TEXT NOT NULL);
 CREATE TABLE training_store_policy(store_id INTEGER PRIMARY KEY CHECK(store_id=1),
  cap_bytes INTEGER NOT NULL CHECK(cap_bytes=2000000000));
@@ -92,7 +92,7 @@ CREATE TABLE training_quota_claims(account_ref TEXT NOT NULL, observation_id TEX
  attempt_id INTEGER NOT NULL UNIQUE REFERENCES training_attempts, observation_generation INTEGER NOT NULL,
  seconds_reserved INTEGER NOT NULL CHECK(seconds_reserved>0), runs_reserved INTEGER NOT NULL CHECK(runs_reserved=1),
  dispatch_consumed INTEGER NOT NULL CHECK(dispatch_consumed IN (0,1)),
- settlement_state TEXT NOT NULL CHECK(settlement_state IN ('RESERVED','UNCERTAIN','CANCELLED_UNCONSUMED')),
+ settlement_state TEXT NOT NULL CHECK(settlement_state IN ('RESERVED','UNCERTAIN','CANCELLED_UNCONSUMED','SETTLED')),
  PRIMARY KEY(account_ref,observation_id));
 CREATE TABLE training_stop_intents(attempt_id INTEGER PRIMARY KEY REFERENCES training_attempts,
  stop_id TEXT NOT NULL UNIQUE, payload BLOB NOT NULL, sha256 TEXT NOT NULL);
@@ -122,6 +122,15 @@ CREATE TABLE training_checkpoint_heads(task_id TEXT PRIMARY KEY NOT NULL,
  checkpoint_id TEXT NOT NULL UNIQUE, step INTEGER NOT NULL, manifest_sha256 TEXT NOT NULL);
 CREATE TABLE training_checkpoint_pins(attempt_id INTEGER PRIMARY KEY,
  checkpoint_id TEXT NOT NULL);
+CREATE TABLE training_settlements(id INTEGER PRIMARY KEY, attempt_id INTEGER NOT NULL UNIQUE REFERENCES training_attempts,
+ producer_id TEXT NOT NULL, observation_id TEXT NOT NULL UNIQUE, sequence INTEGER NOT NULL,
+ payload BLOB NOT NULL, sha256 TEXT NOT NULL, receipt_payload BLOB NOT NULL, receipt_sha256 TEXT NOT NULL,
+ UNIQUE(producer_id,sequence));
+CREATE TABLE training_resume_bindings(attempt_id INTEGER PRIMARY KEY REFERENCES training_attempts,
+ predecessor_id INTEGER NOT NULL UNIQUE REFERENCES training_attempts,
+ payload BLOB NOT NULL, sha256 TEXT NOT NULL);
+CREATE TABLE training_resume_claim_receipts(attempt_id INTEGER PRIMARY KEY REFERENCES training_attempts,
+ payload BLOB NOT NULL, sha256 TEXT NOT NULL);
 """
 
 def _canonical(value):
@@ -156,6 +165,7 @@ class _AdmissionGuard:
         # CP entries bind exact committed receipt digests. Only CP consumes
         # this projection; STOP never needs checkpoint metadata or this log.
         self.cp_transactions = {}
+        self.extension_transactions = {}
         self.pending = {}
         self.tickets = {}
         self.terminal = {}
@@ -250,12 +260,14 @@ class _AdmissionGuard:
             del self.pending[account]
         elif kind=="TX_PENDING" and len(args)==2 and self.tx_pending is None and self.clock_pending is None:
             operation,request_sha=args
-            if (operation not in ("T1","T2","T3","CP_INIT","CP_RESERVE","CP_PROMOTE","CP_DELETE_INTENT","CP_DELETE_DONE")
-                    or (operation in ("T1","T2") and account in self.pending) or not _hex(request_sha,64)):
+            if (operation not in ("T1","T2","T3","CP_INIT","CP_RESERVE","CP_PROMOTE","CP_DELETE_INTENT","CP_DELETE_DONE","QS_SETTLE","RESUME_T1","RESUME_T2")
+                    or (operation in ("T1","T2","RESUME_T1","RESUME_T2") and account in self.pending) or not _hex(request_sha,64)):
                 raise ContractError("ADMISSION_GUARD_HOLD")
             self.tx_pending=(seq,account)
             if operation.startswith("CP_"):
                 self.cp_transactions[seq]=(account,operation,request_sha,None)
+            elif operation in ("QS_SETTLE","RESUME_T1","RESUME_T2"):
+                self.extension_transactions[seq]=(account,operation,request_sha,None)
         elif kind=="TX_RESOLVED" and len(args)==2:
             ref,outcome=args
             if type(ref) is not int or self.tx_pending!=(ref,account) or outcome not in ("COMMITTED","ROLLED_BACK"):
@@ -263,6 +275,9 @@ class _AdmissionGuard:
             if ref in self.cp_transactions:
                 entry=self.cp_transactions[ref]
                 self.cp_transactions[ref]=(*entry[:3],outcome)
+            if ref in self.extension_transactions:
+                entry=self.extension_transactions[ref]
+                self.extension_transactions[ref]=(*entry[:3],outcome)
             self.tx_pending=None
         else:
             raise ContractError("ADMISSION_GUARD_HOLD")
@@ -383,7 +398,7 @@ def _file_identity(path):
     except OSError as exc:raise ContractError("FIXTURE_DATABASE") from exc
 
 
-def _load_store_identity(path,mapping,terminal_config):
+def _load_store_identity(path,mapping,terminal_config,settlement_config):
     # This file is trusted initialization configuration, independent of the
     # admission journal. It is never reconstructed from a database on reopen.
     try:
@@ -394,7 +409,7 @@ def _load_store_identity(path,mapping,terminal_config):
                 raise ContractError("FIXTURE_STORE_IDENTITY")
             raw=f.read(4097)
         data=json.loads(raw)
-        expected={**_file_identity(path),"mapping_sha256":_map_digest(mapping),"terminal_config_sha256":_terminal_config_digest(terminal_config),"store_uuid":data["store_uuid"]}
+        expected={**_file_identity(path),"mapping_sha256":_map_digest(mapping),"terminal_config_sha256":_terminal_config_digest(terminal_config),"settlement_config_sha256":_terminal_config_digest(settlement_config),"store_uuid":data["store_uuid"]}
         if not _hex(data["store_uuid"],32) or _guard_bytes(expected)!=raw:
             raise ContractError("FIXTURE_SCHEMA_OR_MAPPING")
         return raw,data["store_uuid"]
@@ -403,8 +418,8 @@ def _load_store_identity(path,mapping,terminal_config):
         raise ContractError("FIXTURE_STORE_IDENTITY") from exc
 
 
-def _init_store_identity(path,mapping,uuid,terminal_config):
-    raw=_guard_bytes({**_file_identity(path),"mapping_sha256":_map_digest(mapping),"terminal_config_sha256":_terminal_config_digest(terminal_config),"store_uuid":uuid})
+def _init_store_identity(path,mapping,uuid,terminal_config,settlement_config):
+    raw=_guard_bytes({**_file_identity(path),"mapping_sha256":_map_digest(mapping),"terminal_config_sha256":_terminal_config_digest(terminal_config),"settlement_config_sha256":_terminal_config_digest(settlement_config),"store_uuid":uuid})
     with os.fdopen(os.open(path.with_name(_IDENTITY_NAME),os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600),"wb") as stream:
         stream.write(raw);stream.flush();os.fsync(stream.fileno())
     fd=os.open(path.parent,os.O_RDONLY|os.O_DIRECTORY)
@@ -575,10 +590,279 @@ def _terminal_transition(prior,rev,state):
             and (state=="STOPPED" or state=="COMPLETED" and prior=="UNKNOWN"))
 
 
+def _settlement_config(producers,mapping,terminal,roles):
+    try:
+        config=_terminal_config(producers,mapping)
+    except ContractError as exc:
+        raise ContractError("SETTLEMENT_CONFIGURATION") from exc
+    keys={v[0] for v in config.values()}
+    if (keys & {v[0] for v in terminal.values()} or set(config)&set(terminal)
+            or any(type(role) is bytes and role in keys for role in roles)):
+        raise ContractError("SETTLEMENT_CONFIGURATION")
+    return config
+
+
+@dataclass(frozen=True)
+class SettlementEvidenceV1:
+    store_uuid: str
+    producer_id: str
+    observation_id: str
+    sequence: int
+    observed_at: int
+    ref: AttemptRef
+    execution_incarnation: str
+    request_sha256: str
+    resource_id: str
+    mapping_rev: int
+    claim_id: int
+    quota_observation_id: str
+    observation_generation: int
+    original_claim_sha256: str
+    terminal_receipt_sha256: str
+    hardware: str
+    plan: str
+    seconds_reserved: int
+    runs_reserved: int
+    seconds_charged: int
+    runs_charged: int
+    time_resets_at: int | None
+    runs_resets_at: int | None
+    final_time: bool
+    final_runs: bool
+    no_outstanding_execution: bool
+    no_outstanding_liability: bool
+    overquota_seconds: int
+    cost_microusd: int
+    evidence_sha256: str
+    signature: str
+    origin: str="SYNTHETIC_FIXTURE"
+    schema: int=1
+
+    def body(self):
+        data=asdict(self)
+        del data["evidence_sha256"],data["signature"]
+        return _guard_bytes(data)
+
+    def valid(self):
+        return (type(self.schema) is int and self.schema==1 and type(self.origin) is str and self.origin=="SYNTHETIC_FIXTURE"
+            and _hex(self.store_uuid,32) and _id(self.producer_id) and _id(self.observation_id)
+            and _int(self.sequence,1) and _int(self.observed_at)
+            and type(self.ref) is AttemptRef and self.ref.valid()
+            and all(_hex(v,64) for v in (self.execution_incarnation,self.request_sha256,
+                self.original_claim_sha256,self.terminal_receipt_sha256,self.evidence_sha256,self.signature))
+            and _id(self.resource_id) and type(self.mapping_rev) is int and self.mapping_rev==1
+            and _int(self.claim_id,1) and _id(self.quota_observation_id) and _int(self.observation_generation,1)
+            and type(self.hardware) is str and self.hardware in ("large","xlarge") and type(self.plan) is str and self.plan=="FREE"
+            and _int(self.seconds_reserved,1) and _int(self.runs_reserved,1,1)
+            and _int(self.seconds_charged,0,self.seconds_reserved) and _int(self.runs_charged,0,self.runs_reserved)
+            and all(v is None or _int(v) for v in (self.time_resets_at,self.runs_resets_at))
+            and self.final_time is True and self.final_runs is True and self.no_outstanding_execution is True
+            and self.no_outstanding_liability is True and _int(self.overquota_seconds,0,0)
+            and _int(self.cost_microusd,0,0))
+
+
+@dataclass(frozen=True)
+class FixtureSettlementReceipt:
+    ref: AttemptRef
+    observation_id: str
+    receipt_sha256: str
+
+    @property
+    def state(self):return "SETTLED"
+    @property
+    def synthetic(self):return True
+    @property
+    def live_allowed(self):return False
+
+
+def _parse_ref(raw):
+    value=dict(raw)
+    scope=dict(value["scope"])
+    scope["backend"]=Backend(scope["backend"])
+    value["scope"]=BackendScope(**scope)
+    ref=AttemptRef(**value)
+    if not ref.valid() or _guard_bytes(asdict(ref))!=_guard_bytes(raw):
+        raise ContractError("RESERVATION_INCONSISTENT")
+    return ref
+
+
+def _verify_settlement(proof,config,uuid):
+    if type(proof) is not SettlementEvidenceV1 or not proof.valid():
+        raise ContractError("SETTLEMENT_EVIDENCE")
+    if proof.store_uuid!=uuid or proof.producer_id not in config:
+        raise ContractError("SETTLEMENT_UNAUTHORIZED")
+    key,scopes=config[proof.producer_id]
+    if proof.ref.scope not in scopes:
+        raise ContractError("SETTLEMENT_UNAUTHORIZED")
+    raw=proof.body()
+    if len(raw)>8192 or sha256(raw).hexdigest()!=proof.evidence_sha256:
+        raise ContractError("SETTLEMENT_DIGEST")
+    if not hmac.compare_digest(hmac.new(key,b"arena-training-settlement-v1\x00"+raw,sha256).hexdigest(),proof.signature):
+        raise ContractError("SETTLEMENT_SIGNATURE")
+
+
+def _settlement_parse(raw):
+    if type(raw) is not bytes or not 0<len(raw)<=16384:
+        raise ContractError("SETTLEMENT_EVIDENCE")
+    data=json.loads(raw)
+    data["ref"]=_parse_ref(data["ref"])
+    proof=SettlementEvidenceV1(**data)
+    if _guard_bytes(asdict(proof))!=raw:
+        raise ContractError("SETTLEMENT_EVIDENCE")
+    return proof
+
+
+def _settlement_binding(db,proof):
+    """Check original reservation, immutable execution and exact terminal.
+    No balance calculation or storage I/O."""
+    row=db.execute("""SELECT a.id,a.state,a.dispatch_claim,a.resource_id,a.request_sha256,
+        a.task_id,a.external_attempt_id,a.lease_id,a.generation,t.backend,t.resource_ref,
+        e.incarnation,tobs.receipt_sha256,tobs.accepted_at,a.request_payload
+        FROM training_attempts a JOIN training_tasks t ON t.task_id=a.task_id
+        JOIN training_execution_claims e ON e.attempt_id=a.id
+        JOIN training_terminal_observations tobs ON tobs.attempt_id=a.id
+        WHERE a.account_ref=? AND a.operation_id=?""",(proof.ref.scope.account_ref,proof.ref.operation_id)).fetchone()
+    if (row is None or (row[0],*row[2:5])!=(proof.claim_id,1,proof.resource_id,proof.request_sha256)
+            or row[1] not in ("STOPPED","COMPLETED")
+            or row[5:13]!=(proof.ref.task_id,proof.ref.attempt_id,proof.ref.lease_id,proof.ref.generation,
+                proof.ref.scope.backend.value,proof.ref.scope.resource_ref,proof.execution_incarnation,proof.terminal_receipt_sha256)
+            or proof.observed_at<row[13]):
+        raise ContractError("SETTLEMENT_BINDING")
+    claim=db.execute("SELECT * FROM training_quota_claims WHERE attempt_id=?",(proof.claim_id,)).fetchone()
+    if (claim is None or claim[:7]!=(proof.ref.scope.account_ref,proof.quota_observation_id,proof.claim_id,
+            proof.observation_generation,proof.seconds_reserved,proof.runs_reserved,1)
+            or claim[7] not in ("UNCERTAIN","SETTLED")
+            or sha256(_guard_bytes([*claim[:7],"UNCERTAIN"])).hexdigest()!=proof.original_claim_sha256):
+        raise ContractError("SETTLEMENT_BINDING")
+    quota=db.execute("""SELECT quota_payload,cost_payload FROM training_seen_observations
+        WHERE account_ref=? AND observation_id=? AND observation_generation=?""",
+        (claim[0],claim[1],claim[3])).fetchone()
+    if quota is None:
+        raise ContractError("SETTLEMENT_BINDING")
+    q,c=map(json.loads,quota)
+    if (json.loads(row[14])["plan"]["hardware"]!=proof.hardware
+            or q["hardware"]!=proof.hardware or c["plan"]!=proof.plan
+            or (q["time_resets_at"],q["runs_resets_at"])!=(proof.time_resets_at,proof.runs_resets_at)):
+        raise ContractError("SETTLEMENT_BINDING")
+    return claim
+
+
+def _settlement_receipt(proof,raw,now,og,sequence):
+    return _guard_bytes({"schema":1,"kind":"SETTLED","origin":"SYNTHETIC_FIXTURE",
+        "claim_id":proof.claim_id,"evidence_sha256":sha256(raw).hexdigest(),
+        "account_ref":proof.ref.scope.account_ref,"observation_generation":og,
+        "accepted_at":now,"journal_sequence":sequence,"live_allowed":False})
+
+
+def _check_settlements(db,config,uuid):
+    settled=set()
+    sequences={};boundaries={}
+    try:
+        for aid,producer,obs,seq,raw,rd,receipt,receipt_sha in db.execute("""SELECT attempt_id,producer_id,observation_id,sequence,
+            payload,sha256,receipt_payload,receipt_sha256 FROM training_settlements ORDER BY id"""):
+            proof=_settlement_parse(raw)
+            _verify_settlement(proof,config,uuid)
+            claim=_settlement_binding(db,proof)
+            body=json.loads(receipt)
+            now,og,js=body["accepted_at"],body["observation_generation"],body["journal_sequence"]
+            account=proof.ref.scope.account_ref
+            hi=db.execute("SELECT observation_generation,clock_hi FROM training_account_watermarks WHERE account_ref=?",(account,)).fetchone()
+            prev=boundaries.get(account,(-1,-1,-1))
+            if ((aid,producer,obs,seq)!=(proof.claim_id,proof.producer_id,proof.observation_id,proof.sequence)
+                    or rd!=sha256(raw).hexdigest() or receipt_sha!=sha256(receipt).hexdigest()
+                    or claim[7]!="SETTLED" or aid in settled
+                    or seq<=sequences.get(producer,0) or not _int(now,proof.observed_at)
+                    or now-proof.observed_at>MAX_AGE_SECONDS or hi is None
+                    or not _int(og,claim[3],hi[0]) or now>hi[1] or not _int(js,1)
+                    or now<prev[0] or og<prev[1] or js<=prev[2]
+                    or receipt!=_settlement_receipt(proof,raw,now,og,js)):
+                raise ContractError("SETTLEMENT_LEDGER")
+            settled.add(aid);sequences[producer]=seq;boundaries[account]=(now,og,js)
+        if settled!={r[0] for r in db.execute("SELECT attempt_id FROM training_quota_claims WHERE settlement_state='SETTLED'")}:
+            raise ContractError("SETTLEMENT_LEDGER")
+        return settled,boundaries
+    except (ValueError,TypeError,KeyError,IndexError,OverflowError) as exc:
+        if isinstance(exc,ContractError):raise
+        raise ContractError("SETTLEMENT_LEDGER") from exc
+
+
+def _check_extension_history(db,guard,proposed=None):
+    """Exact receipt commitments in the existing journal, including absence
+    under an unresolved COMMIT. No synthesized ACK or rollback inference."""
+    expected={}
+    pending=None
+    for seq,(account,op,rd,outcome) in guard.extension_transactions.items():
+        key=(account,op,rd)
+        if outcome=="COMMITTED":
+            if key in expected:raise ContractError("RESUME_SETTLEMENT_HISTORY")
+            expected[key]=seq
+        elif outcome is None:
+            if pending is not None or guard.tx_pending!=(seq,account):
+                raise ContractError("RESUME_SETTLEMENT_HISTORY")
+            pending=(key,seq)
+    if proposed is not None:
+        key,seq=proposed
+        if key in expected or pending is not None:raise ContractError("RESUME_SETTLEMENT_HISTORY")
+        expected[key]=seq
+    actual={}
+    for table,column,op in (("training_settlements","receipt_payload","QS_SETTLE"),
+            ("training_resume_bindings","payload","RESUME_T1"),
+            ("training_resume_claim_receipts","payload","RESUME_T2")):
+        sha_col="receipt_sha256" if op=="QS_SETTLE" else "sha256"
+        for account,raw,rd in db.execute(f"""SELECT a.account_ref,x.{column},x.{sha_col}
+            FROM {table} x LEFT JOIN training_attempts a ON a.id=x.attempt_id"""):
+            try:
+                body=json.loads(raw)
+                seq=body["journal_sequence"]
+                key=(account,op,rd)
+                if (not _id(account) or type(raw) is not bytes or rd!=sha256(raw).hexdigest()
+                        or _guard_bytes(body)!=raw or not _int(seq,1) or key in actual):
+                    raise ContractError("RESUME_SETTLEMENT_HISTORY")
+                actual[key]=seq
+            except (TypeError,ValueError,KeyError) as exc:
+                if isinstance(exc,ContractError):raise
+                raise ContractError("RESUME_SETTLEMENT_HISTORY") from exc
+    if any(actual.get(k)!=v for k,v in expected.items()):
+        raise ContractError("RESUME_SETTLEMENT_HISTORY")
+    extra={k:v for k,v in actual.items() if k not in expected}
+    if extra and (pending is None or extra!={pending[0]:pending[1]}):
+        raise ContractError("RESUME_SETTLEMENT_HISTORY")
+    return actual
+
+
+def _resume_info(db,aid):
+    row=db.execute("SELECT predecessor_id,payload,sha256 FROM training_resume_bindings WHERE attempt_id=?",(aid,)).fetchone()
+    if row is None:return None
+    predecessor,raw,rd=row
+    body=json.loads(raw)
+    if (type(raw) is not bytes or rd!=sha256(raw).hexdigest() or _guard_bytes(body)!=raw
+            or set(body)!={"schema","kind","origin","attempt_id","predecessor_id","predecessor",
+                "checkpoint_id","revision","manifest_sha256","step","next_optimizer_step","source_attempt_id",
+                "permit_sha256","journal_sequence","live_allowed"}
+            or type(body["schema"]) is not int or body["schema"]!=1 or body["kind"]!="RESUME_T1"
+            or body["origin"]!="SYNTHETIC_FIXTURE" or body["live_allowed"] is not False
+            or not _int(body["attempt_id"],1) or body["attempt_id"]!=aid
+            or not _int(body["predecessor_id"],1) or body["predecessor_id"]!=predecessor
+            or not _id(body["checkpoint_id"]) or not _hex(body["revision"],32)
+            or not _hex(body["manifest_sha256"],64) or not _hex(body["permit_sha256"],64)
+            or not _int(body["step"],1,MAX_GENERATION-1)
+            or not _int(body["next_optimizer_step"],2) or body["next_optimizer_step"]!=body["step"]+1
+            or not _int(body["source_attempt_id"],1)
+            or not _int(body["journal_sequence"],1)):
+        raise ContractError("RESERVATION_INCONSISTENT")
+    return body,_parse_ref(body["predecessor"]),rd
+
+
+def _resume_claim_payload(aid,binding_sha,incarnation,now,seq):
+    return _guard_bytes({"schema":1,"kind":"RESUME_T2","origin":"SYNTHETIC_FIXTURE",
+        "attempt_id":aid,"binding_sha256":binding_sha,"incarnation":incarnation,
+        "accepted_at":now,"journal_sequence":seq,"live_allowed":False})
+
+
 class IsolatedTrainingLedger:
     """Trusted local fixture harness. Not suitable for untrusted filesystem/clients."""
 
-    def __init__(self, directory, *, operator, observer, reader, resource_map, clock, source, stop=None, recovery=None, terminal_producers=None, create=False):
+    def __init__(self, directory, *, operator, observer, reader, resource_map, clock, source, stop=None, recovery=None, terminal_producers=None, settlement_producers=None, create=False):
         _roles(operator,observer,reader,stop,recovery)
         if (type(resource_map) is not dict or not resource_map or len(resource_map)>256
                 or any(type(s) is not BackendScope or not s.valid() or not _id(k)
@@ -595,6 +879,7 @@ class IsolatedTrainingLedger:
         self._stop,self._recovery=stop,recovery
         self._map, self._clock, self._source = dict(resource_map), clock, source
         self._terminal_config=_terminal_config(terminal_producers,self._map)
+        self._settlement_config=_settlement_config(settlement_producers,self._map,self._terminal_config,(operator,observer,reader,stop,recovery))
         if create:
             if (self.guard_path.exists() or self.guard_path.is_symlink() or
                     os.path.lexists(self.path.with_name(_IDENTITY_NAME))):
@@ -613,7 +898,7 @@ class IsolatedTrainingLedger:
                 db.execute("INSERT INTO training_store_policy VALUES (1,?)",(CHECKPOINT_STORE_CAP_BYTES,))
                 db.executemany("INSERT INTO training_resources VALUES (?,0)",[(k,) for k in sorted(set(self._map.values()))])
                 db.executemany("INSERT INTO training_resource_map VALUES (?,?,?,?)",self._map_rows())
-            _init_store_identity(self.path,self._map,store_uuid,self._terminal_config)
+            _init_store_identity(self.path,self._map,store_uuid,self._terminal_config,self._settlement_config)
             # A missing guard on reopen is HOLD, never regenerated from SQLite.
             with closing(os.fdopen(os.open(self.guard_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb")) as stream:
                 header = {**self._guard_header(os.fstat(stream.fileno())),"store_uuid":store_uuid}
@@ -626,7 +911,7 @@ class IsolatedTrainingLedger:
                 os.fsync(dirfd)
             finally:
                 os.close(dirfd)
-        self._identity,self._store_uuid=_load_store_identity(self.path,self._map,self._terminal_config)
+        self._identity,self._store_uuid=_load_store_identity(self.path,self._map,self._terminal_config,self._settlement_config)
         with self._guard():
             with self._read() as db:
                 self._check_reservations(db)
@@ -638,10 +923,10 @@ class IsolatedTrainingLedger:
 
     def control(self):
         return FixtureStopRecovery(self.path.parent,operator=self._operator,observer=self._observer,
-            reader=self._reader,stop=self._stop,recovery=self._recovery,resource_map=self._map,terminal_producers=self._terminal_config)
+            reader=self._reader,stop=self._stop,recovery=self._recovery,resource_map=self._map,terminal_producers=self._terminal_config,settlement_producers=self._settlement_config)
 
     def _check_store_file(self):
-        if _load_store_identity(self.path,self._map,self._terminal_config)!=(self._identity,self._store_uuid):
+        if _load_store_identity(self.path,self._map,self._terminal_config,self._settlement_config)!=(self._identity,self._store_uuid):
             raise ContractError("FIXTURE_STORE_IDENTITY")
 
     def _guard_header(self,guard_stat):
@@ -652,8 +937,9 @@ class IsolatedTrainingLedger:
         return {"schema":2,"device":ident["device"],"inode":ident["inode"],
                 "guard_device":guard_stat.st_dev,"guard_inode":guard_stat.st_ino,
                 "source":"trusted-synchronous-fixture-v2",
-                "receipt_history":1,"checkpoint_history":1,"store_schema":_STORE_SCHEMA,
-                "mapping":_map_digest(self._map),"terminal_config":_terminal_config_digest(self._terminal_config)}
+                "receipt_history":1,"checkpoint_history":1,"settlement_resume_history":1,"store_schema":_STORE_SCHEMA,
+                "mapping":_map_digest(self._map),"terminal_config":_terminal_config_digest(self._terminal_config),
+                "settlement_config":_terminal_config_digest(self._settlement_config)}
 
     @contextmanager
     def _guard(self):
@@ -687,6 +973,7 @@ class IsolatedTrainingLedger:
             self._prepare_db()
             with self._read() as db:
                 self._check_receipts(db,guard)
+                _check_extension_history(db,guard)
             yield guard
         except OSError as exc:
             raise ContractError("ADMISSION_GUARD_HOLD") from exc
@@ -804,8 +1091,30 @@ class IsolatedTrainingLedger:
             a.profile_sha256,a.issued_at,a.expires_at,a.state,a.state_rev,t.account_ref,t.backend,t.resource_ref,
             t.lineage_sha256,t.current_attempt_id
             FROM training_attempts a LEFT JOIN training_tasks t ON t.task_id=a.task_id""").fetchall()
-        if db.execute("SELECT count(*) FROM training_tasks").fetchone()[0] != len(attempts):
+        # Multiple attempts are allowed only as one linear, terminal-fenced
+        # chain with a single root and exactly one current head.
+        if {a[1] for a in attempts}!={t[0] for t in db.execute("SELECT task_id FROM training_tasks")}:
             raise ContractError("RESERVATION_INCONSISTENT")
+        settled,_=_check_settlements(db,self._settlement_config,self._store_uuid)
+        expected_bindings=set()
+        expected_resume_claims=set()
+        chains={}
+        for attempt_row in attempts:
+            chains.setdefault(attempt_row[1],[]).append(attempt_row)
+        for chain in chains.values():
+            chain.sort(key=lambda a:a[6])
+        predecessor_by_id={}
+        ancestors_by_id={}
+        for chain in chains.values():
+            if chain[-1][24]!=chain[-1][0]:
+                raise ContractError("RESERVATION_INCONSISTENT")
+            ancestors=set()
+            for i,a in enumerate(chain):
+                if i and (chain[i-1][6]>=a[6] or chain[i-1][18]!="STOPPED"):
+                    raise ContractError("RESERVATION_INCONSISTENT")
+                predecessor_by_id[a[0]]=chain[i-1] if i else None
+                ancestors_by_id[a[0]]=frozenset(ancestors)
+                ancestors.add(a[0])
         expected_locks, expected_claims = set(), set()
         expected_stops,expected_recoveries=set(),set()
         expected_executions,expected_terminals=set(),set()
@@ -816,9 +1125,30 @@ class IsolatedTrainingLedger:
                 request = json.loads(payload)
                 plan = request["plan"]
                 rref = AttemptRef(scope,task,op,attempt,lease,gen)
-                permit = AdmissionPermit(SCHEMA,"submit",request_sha,evidence_sha,rref,issued,expires,oid,og,profile_sha)
+                previous=predecessor_by_id[aid]
+                binding=_resume_info(db,aid)
+                if previous is None:
+                    if binding is not None:raise ContractError("RESERVATION_INCONSISTENT")
+                    permit=AdmissionPermit(SCHEMA,"submit",request_sha,evidence_sha,rref,issued,expires,oid,og,profile_sha)
+                else:
+                    if binding is None:raise ContractError("RESERVATION_INCONSISTENT")
+                    info,pref,bd=binding
+                    previous_ref=AttemptRef(scope,task,previous[3],previous[4],previous[12],previous[6])
+                    if (info["predecessor_id"]!=previous[0] or pref!=previous_ref
+                            or info["source_attempt_id"] not in ancestors_by_id[aid]
+                            or info["permit_sha256"]!=permit_sha
+                            or previous[15]!=profile_sha or previous[23]!=lineage
+                            or previous[2]!=account or previous[5]!=resource
+                            or previous[16]>issued):
+                        raise ContractError("RESERVATION_INCONSISTENT")
+                    previous_binding=_resume_info(db,previous[0])
+                    if previous_binding is not None and info["step"]<previous_binding[0]["step"]:
+                        raise ContractError("RESERVATION_INCONSISTENT")
+                    expected_bindings.add(aid)
+                    permit=AdmissionPermit(SCHEMA,"resume",request_sha,evidence_sha,rref,issued,expires,oid,og,profile_sha,
+                        info["manifest_sha256"],pref)
                 if (not scope.valid() or not rref.valid() or scope.backend is not Backend.ZEROGPU
-                        or ta != account or head != aid or self._map.get(scope) != resource
+                        or ta != account or (head != aid and state not in ("STOPPED","COMPLETED")) or self._map.get(scope) != resource
                         or _guard_bytes(request) != payload or sha256(payload).hexdigest() != request_sha
                         or (request["task_id"],request["account_ref"],request["backend"],request["resource_ref"],
                             request["operation_id"],request["attempt_id"]) != (task,account,backend,ref,op,attempt)
@@ -843,6 +1173,15 @@ class IsolatedTrainingLedger:
                             or execution[0]!=_incarnation(self._store_uuid,rref,request_sha,execution[1],execution[2])):
                         raise ContractError("RESERVATION_INCONSISTENT")
                     expected_executions.add(aid)
+                    if binding is not None:
+                        cr=db.execute("SELECT payload,sha256 FROM training_resume_claim_receipts WHERE attempt_id=?",(aid,)).fetchone()
+                        if cr is None:raise ContractError("RESERVATION_INCONSISTENT")
+                        cb=json.loads(cr[0])
+                        if (not _int(cb["journal_sequence"],info["journal_sequence"]+2)
+                                or cr[0]!=_resume_claim_payload(aid,bd,execution[0],execution[1],cb["journal_sequence"])
+                                or cr[1]!=sha256(cr[0]).hexdigest()):
+                            raise ContractError("RESERVATION_INCONSISTENT")
+                        expected_resume_claims.add(aid)
                 if terminal and claimed:
                     row=db.execute("""SELECT producer_id,observation_id,sequence,payload,sha256,previous_state,previous_rev,accepted_at,
                         receipt_payload,receipt_sha256 FROM training_terminal_observations WHERE attempt_id=?""",(aid,)).fetchone()
@@ -882,7 +1221,8 @@ class IsolatedTrainingLedger:
                 if not terminal:
                     expected_locks.update((kind,key,aid,gen) for kind,key in (("backend",backend),("account",account),("resource",resource)))
                 seconds = (plan["work_seconds"]+plan["reserve_seconds"])*(2 if plan["hardware"]=="xlarge" else 1)
-                expected_claims.add((account,oid,aid,og,seconds,1,claimed,"UNCERTAIN" if claimed else "CANCELLED_UNCONSUMED" if terminal else "RESERVED"))
+                expected_claims.add((account,oid,aid,og,seconds,1,claimed,
+                    "SETTLED" if aid in settled else "UNCERTAIN" if claimed else "CANCELLED_UNCONSUMED" if terminal else "RESERVED"))
         except (ValueError, TypeError, KeyError, OverflowError) as exc:
             if isinstance(exc, ContractError):
                 raise
@@ -892,7 +1232,9 @@ class IsolatedTrainingLedger:
                 or {r[0] for r in db.execute("SELECT attempt_id FROM training_stop_intents")}!=expected_stops
                 or {r[0] for r in db.execute("SELECT attempt_id FROM training_recovery_receipts")}!=expected_recoveries
                 or {r[0] for r in db.execute("SELECT attempt_id FROM training_execution_claims")}!=expected_executions
-                or {r[0] for r in db.execute("SELECT attempt_id FROM training_terminal_observations")}!=expected_terminals):
+                or {r[0] for r in db.execute("SELECT attempt_id FROM training_terminal_observations")}!=expected_terminals
+                or {r[0] for r in db.execute("SELECT attempt_id FROM training_resume_bindings")}!=expected_bindings
+                or {r[0] for r in db.execute("SELECT attempt_id FROM training_resume_claim_receipts")}!=expected_resume_claims):
             raise ContractError("RESERVATION_INCONSISTENT")
         seqs={}
         for producer,seq in db.execute("SELECT producer_id,sequence FROM training_terminal_observations ORDER BY id"):
@@ -1017,6 +1359,12 @@ class IsolatedTrainingLedger:
                     or cost.observed_at<accepted[1] or cost.observed_at<=max(chi,failed)
                     or db.execute("SELECT 1 FROM training_seen_observations WHERE account_ref=? AND observation_id=?",(account,quota.observation_id)).fetchone()):
                     raise ContractError("OBSERVATION_INVALID_OR_REPLAY")
+                _,boundaries=_check_settlements(db,self._settlement_config,self._store_uuid)
+                if account in boundaries:
+                    settled_at,settled_generation,settled_seq=boundaries[account]
+                    if (ticket<=settled_seq+1 or og<=settled_generation
+                            or min(quota.observed_at,cost.observed_at)<=settled_at):
+                        raise ContractError("OBSERVATION_INVALID_OR_REPLAY")
                 qd,cd=digest(quota),digest(cost)
                 qb,cb=_canonical(quota),_canonical(cost)
                 if len(qb)>65536 or len(cb)>65536:
@@ -1062,7 +1410,7 @@ class IsolatedTrainingLedger:
         if len(_canonical(request))>65536:
             raise ContractError("REQUEST_TOO_LARGE")
 
-    def _eligible(self,db,r,q,c,p,now):
+    def _eligible(self,db,r,q,c,p,now,guard):
         decision=preflight(r,q,c,now,p)
         if decision.verdict!="MOCK_ELIGIBLE" or decision.live_allowed or r.plan.allocations!=1:
             raise ContractError("PREFLIGHT_HOLD")
@@ -1077,6 +1425,18 @@ class IsolatedTrainingLedger:
                 FROM training_seen_observations WHERE account_ref=? AND observation_id=?""",
                 (r.account_ref,q.observation_id)).fetchone()!=(obs[0],digest(q),digest(c),_canonical(q),_canonical(c)):
             raise ContractError("OBSERVATION_LEDGER_MISMATCH")
+        _,boundaries=_check_settlements(db,self._settlement_config,self._store_uuid)
+        if r.account_ref in boundaries:
+            settled_at,generation,seq=boundaries[r.account_ref]
+            matching=[]
+            for ticket,raw in db.execute("SELECT ticket,payload FROM training_observation_receipts"):
+                state=json.loads(raw)
+                if state["scope"]==list(self._scope_key(r.scope)) and state["error"] is None and state["state"][:2]==[obs[0],q.observation_id]:
+                    matching.append(ticket)
+            if (obs[0]<=generation or q.observed_at<=settled_at or c.observed_at<=settled_at
+                    or len(matching)!=1 or matching[0]<=seq+1
+                    or guard.terminal.get(matching[0],(None,))[0]!="OBSERVATION_COMMITTED"):
+                raise ContractError("QUOTA_POST_SETTLEMENT_HOLD")
         return decision,obs[0]
 
     @staticmethod
@@ -1087,11 +1447,13 @@ class IsolatedTrainingLedger:
             WHERE account_ref=? AND operation_id=?""",(r.account_ref,r.operation_id)).fetchone()
 
     @staticmethod
-    def _receipt(r,row):
+    def _receipt(r,row,db):
         if (row[1]!=r.task_id or row[2]!=r.attempt_id or row[5]!=digest(r) or row[16]!=_canonical(r)):
             raise ContractError("ID_CONFLICT")
         ref=AttemptRef(r.scope,r.task_id,r.operation_id,r.attempt_id,row[3],row[4])
-        permit=AdmissionPermit(SCHEMA,"submit",row[5],row[6],ref,row[10],row[11],row[8],row[9],row[7])
+        binding=_resume_info(db,row[0])
+        permit=AdmissionPermit(SCHEMA,"resume" if binding else "submit",row[5],row[6],ref,row[10],row[11],row[8],row[9],row[7],
+            binding[0]["manifest_sha256"] if binding else None,binding[1] if binding else None)
         if not ref.valid() or digest(permit)!=row[12]:
             raise ContractError("LEDGER_BINDING")
         return FixtureReservation(permit,row[13],row[14])
@@ -1108,7 +1470,8 @@ class IsolatedTrainingLedger:
             self._check_reservations(db)
             row=self._row(db,r)
             if row:
-                return self._receipt(r,row)
+                if _resume_info(db,row[0]) is not None:raise ContractError("ID_CONFLICT")
+                return self._receipt(r,row,db)
             with self._timed(db,r.account_ref,guard) as now:
                 if db.execute("SELECT 1 FROM training_attempts WHERE account_ref=? AND external_attempt_id=?",(r.account_ref,r.attempt_id)).fetchone():
                     raise ContractError("ID_CONFLICT")
@@ -1116,7 +1479,7 @@ class IsolatedTrainingLedger:
                     raise ContractError("TASK_REQUIRES_RESUME")
                 if r.account_ref in guard.pending:
                     raise ContractError("OBSERVATION_UNCERTAIN")
-                decision,og=self._eligible(db,r,q,c,p,now)
+                decision,og=self._eligible(db,r,q,c,p,now,guard)
                 resource=self._map[r.scope]
                 locks=self._locks(r,resource)
                 if any(db.execute("SELECT 1 FROM training_active_locks WHERE lock_kind=? AND lock_key=?",k).fetchone() for k in locks):
@@ -1126,30 +1489,52 @@ class IsolatedTrainingLedger:
                 # A terminal compute release is not proof of provider settlement.
                 if db.execute("SELECT 1 FROM training_quota_claims WHERE account_ref=? AND settlement_state='UNCERTAIN'",(r.account_ref,)).fetchone():
                     raise ContractError("QUOTA_SETTLEMENT_HOLD")
-                ah=db.execute("SELECT generation_hi FROM training_account_watermarks WHERE account_ref=?",(r.account_ref,)).fetchone()[0]
-                rh=db.execute("SELECT generation_hi FROM training_resources WHERE resource_id=?",(resource,)).fetchone()[0]
-                generation=max(ah,rh)+1
-                if generation>MAX_GENERATION:
-                    raise ContractError("GENERATION_EXHAUSTED")
-                ref=AttemptRef(r.scope,r.task_id,r.operation_id,r.attempt_id,secrets.token_hex(32),generation)
-                permit=AdmissionPermit(SCHEMA,"submit",digest(r),decision.evidence_sha256,ref,now,decision.valid_until,q.observation_id,og,digest(p))
-                db.execute("INSERT INTO training_tasks VALUES (?,?,?,?,?,NULL,?)",(r.task_id,*self._scope_key(r.scope),lineage_digest(r),now))
-                cur=db.execute("""INSERT INTO training_attempts(task_id,account_ref,operation_id,external_attempt_id,resource_id,mapping_rev,
-                    lease_id,generation,request_sha256,request_payload,permit_sha256,evidence_sha256,profile_sha256,observation_id,
-                    observation_generation,issued_at,expires_at,state,state_rev,dispatch_claim)
-                    VALUES (?,?,?,?,?,1,?,?,?,?,?,?,?,?,?,?,?,'RESERVED',0,0)""",
-                    (r.task_id,r.account_ref,r.operation_id,r.attempt_id,resource,ref.lease_id,generation,digest(r),_canonical(r),
-                     digest(permit),permit.evidence_sha256,permit.profile_sha256,q.observation_id,og,now,permit.expires_at))
-                aid=cur.lastrowid
-                db.execute("UPDATE training_tasks SET current_attempt_id=? WHERE task_id=?",(aid,r.task_id))
-                db.executemany("INSERT INTO training_active_locks VALUES (?,?,?,?)",[(k,v,aid,generation) for k,v in locks])
-                # Same #615 charge formula; authoritative quota checks are preflight().
-                seconds=(r.plan.work_seconds+r.plan.reserve_seconds)*(2 if r.plan.hardware=="xlarge" else 1)*r.plan.allocations
-                db.execute("INSERT INTO training_quota_claims VALUES (?,?,?,?,?,?,0,'RESERVED')",(r.account_ref,q.observation_id,aid,og,seconds,r.plan.allocations))
-                db.execute("UPDATE training_resources SET generation_hi=? WHERE resource_id=?",(generation,resource))
-                db.execute("UPDATE training_account_watermarks SET generation_hi=? WHERE account_ref=?",(generation,r.account_ref))
-                receipt=self._receipt(r,self._row(db,r))
-                return receipt
+                return self._allocate(db,r,q,p,decision,og,now,resource,locks)
+
+    def _allocate(self,db,r,q,p,decision,og,now,resource,locks,*,resume=None,guard=None,action=None):
+        """One atomic T1 allocation. Resume can only arrive through the
+        checkpoint store's qualified metadata CAS under its storage lock."""
+        ah=db.execute("SELECT generation_hi FROM training_account_watermarks WHERE account_ref=?",(r.account_ref,)).fetchone()[0]
+        rh=db.execute("SELECT generation_hi FROM training_resources WHERE resource_id=?",(resource,)).fetchone()[0]
+        generation=max(ah,rh)+1
+        if generation>MAX_GENERATION:
+            raise ContractError("GENERATION_EXHAUSTED")
+        ref=AttemptRef(r.scope,r.task_id,r.operation_id,r.attempt_id,secrets.token_hex(32),generation)
+        permit=AdmissionPermit(SCHEMA,"resume" if resume else "submit",digest(r),decision.evidence_sha256,ref,now,
+            decision.valid_until,q.observation_id,og,digest(p),resume["manifest_sha256"] if resume else None,
+            resume["predecessor"] if resume else None)
+        if resume is None:
+            db.execute("INSERT INTO training_tasks VALUES (?,?,?,?,?,NULL,?)",(r.task_id,*self._scope_key(r.scope),lineage_digest(r),now))
+        cur=db.execute("""INSERT INTO training_attempts(task_id,account_ref,operation_id,external_attempt_id,resource_id,mapping_rev,
+            lease_id,generation,request_sha256,request_payload,permit_sha256,evidence_sha256,profile_sha256,observation_id,
+            observation_generation,issued_at,expires_at,state,state_rev,dispatch_claim)
+            VALUES (?,?,?,?,?,1,?,?,?,?,?,?,?,?,?,?,?,'RESERVED',0,0)""",
+            (r.task_id,r.account_ref,r.operation_id,r.attempt_id,resource,ref.lease_id,generation,digest(r),_canonical(r),
+             digest(permit),permit.evidence_sha256,permit.profile_sha256,q.observation_id,og,now,permit.expires_at))
+        aid=cur.lastrowid
+        if resume is None:
+            db.execute("UPDATE training_tasks SET current_attempt_id=? WHERE task_id=?",(aid,r.task_id))
+        else:
+            binding={**resume,"predecessor":asdict(resume["predecessor"]),"schema":1,"kind":"RESUME_T1",
+                "origin":"SYNTHETIC_FIXTURE","attempt_id":aid,"permit_sha256":digest(permit),
+                "journal_sequence":guard.seq+1,"live_allowed":False}
+            raw=_guard_bytes(binding);rd=sha256(raw).hexdigest()
+            if db.execute("UPDATE training_tasks SET current_attempt_id=? WHERE task_id=? AND current_attempt_id=?",
+                    (aid,r.task_id,resume["predecessor_id"])).rowcount!=1:
+                raise ContractError("RESUME_FENCED")
+            db.execute("INSERT INTO training_resume_bindings VALUES (?,?,?,?)",(aid,resume["predecessor_id"],raw,rd))
+            db.execute("INSERT INTO training_checkpoint_pins VALUES (?,?)",(aid,resume["checkpoint_id"]))
+            action[3]=rd
+            _check_extension_history(db,guard,((r.account_ref,"RESUME_T1",rd),guard.seq+1))
+        db.executemany("INSERT INTO training_active_locks VALUES (?,?,?,?)",[(k,v,aid,generation) for k,v in locks])
+        # Same #615 charge formula; authoritative quota checks are preflight().
+        seconds=(r.plan.work_seconds+r.plan.reserve_seconds)*(2 if r.plan.hardware=="xlarge" else 1)*r.plan.allocations
+        db.execute("INSERT INTO training_quota_claims VALUES (?,?,?,?,?,?,0,'RESERVED')",(r.account_ref,q.observation_id,aid,og,seconds,r.plan.allocations))
+        db.execute("UPDATE training_resources SET generation_hi=? WHERE resource_id=?",(generation,resource))
+        db.execute("UPDATE training_account_watermarks SET generation_hi=? WHERE account_ref=?",(generation,r.account_ref))
+        receipt=self._receipt(r,self._row(db,r),db)
+        if resume is not None:self._check_reservations(db)
+        return receipt
 
     def read(self,r,*,authority):
         self._request(r)
@@ -1157,58 +1542,85 @@ class IsolatedTrainingLedger:
             self._auth(authority,self._reader,r.scope)
             self._check_reservations(db)
             row=self._row(db,r)
-            return self._receipt(r,row) if row else None
+            return self._receipt(r,row,db) if row else None
 
     def claim_fixture(self,r,permit,q,c,p,*,expected_rev,authority):
-        """T2: consume a synthetic claim, never call a backend or grant live START."""
+        """T2 for a root submit. Resume must use the checkpoint store."""
+        return self._claim_fixture(r,permit,q,c,p,expected_rev=expected_rev,authority=authority)
+
+    def _claim_fixture(self,r,permit,q,c,p,*,expected_rev,authority,resume_check=None):
         self._request(r)
-        with self._guard() as guard, self._write((guard,r.account_ref,"T2",digest(r))) as db:
-            self._auth(authority,self._operator,r.scope)
-            with self._timed(db,r.account_ref,guard) as now:
-                row=self._row(db,r)
-                if row is None:
-                    raise ContractError("ATTEMPT_UNKNOWN")
-                receipt=self._receipt(r,row)
-                if (type(permit) is not AdmissionPermit or permit.synthetic is not True
-                        or type(permit.ref) is not AttemptRef or not permit.ref.valid()
-                        or permit!=receipt.permit or digest(permit)!=digest(receipt.permit)
-                        or type(expected_rev) is not int or expected_rev!=0):
-                    raise ContractError("CLAIM_FENCED")
-                aid=row[0]
-                if db.execute("SELECT 1 FROM training_stop_intents WHERE attempt_id=?",(aid,)).fetchone():
-                    raise ContractError("STOP_LATCHED")
-                if receipt.state_rev!=expected_rev:
-                    raise ContractError("CLAIM_FENCED")
-                if not permit.issued_at<=now<=permit.expires_at:
-                    raise ContractError("PERMIT_EXPIRED")
-                if r.account_ref in guard.pending:
-                    raise ContractError("OBSERVATION_UNCERTAIN")
-                decision,og=self._eligible(db,r,q,c,p,now)
-                if og!=permit.observation_generation or decision.evidence_sha256!=permit.evidence_sha256 or digest(p)!=permit.profile_sha256:
-                    raise ContractError("OBSERVATION_SUPERSEDED")
-                if db.execute("SELECT account_ref,backend,resource_ref,lineage_sha256,current_attempt_id FROM training_tasks WHERE task_id=?",(r.task_id,)).fetchone()!=(*self._scope_key(r.scope),lineage_digest(r),aid):
-                    raise ContractError("CLAIM_FENCED")
-                locks=set(db.execute("SELECT lock_kind,lock_key,generation FROM training_active_locks WHERE attempt_id=?",(aid,)))
-                if locks!={(k,v,permit.ref.generation) for k,v in self._locks(r,row[15])} or row[15]!=self._map[r.scope]:
-                    raise ContractError("CLAIM_FENCED")
-                if (db.execute("SELECT generation_hi FROM training_resources WHERE resource_id=?",(row[15],)).fetchone()!=(permit.ref.generation,)
-                    or db.execute("SELECT generation_hi FROM training_account_watermarks WHERE account_ref=?",(r.account_ref,)).fetchone()!=(permit.ref.generation,)):
-                    raise ContractError("CLAIM_FENCED")
-                seconds=(r.plan.work_seconds+r.plan.reserve_seconds)*(2 if r.plan.hardware=="xlarge" else 1)*r.plan.allocations
-                if db.execute("SELECT account_ref,observation_id,observation_generation,seconds_reserved,runs_reserved,dispatch_consumed,settlement_state FROM training_quota_claims WHERE attempt_id=?",(aid,)).fetchone()!=(r.account_ref,permit.quota_observation_id,og,seconds,r.plan.allocations,0,"RESERVED"):
-                    raise ContractError("QUOTA_CLAIM_FENCED")
+        with self._guard() as guard:
+            action=[guard,r.account_ref,"RESUME_T2" if resume_check else "T2",digest(r)]
+            with self._write(action) as db:
+                return self._claim_transaction(db,guard,action,r,permit,q,c,p,expected_rev,authority,resume_check)
+
+    def _claim_transaction(self,db,guard,action,r,permit,q,c,p,expected_rev,authority,resume_check):
+        self._auth(authority,self._operator,r.scope)
+        with self._timed(db,r.account_ref,guard) as now:
+            row=self._row(db,r)
+            if row is None:
+                raise ContractError("ATTEMPT_UNKNOWN")
+            receipt=self._receipt(r,row,db)
+            if (type(permit) is not AdmissionPermit or permit.synthetic is not True
+                    or type(permit.ref) is not AttemptRef or not permit.ref.valid()
+                    or permit!=receipt.permit or digest(permit)!=digest(receipt.permit)
+                    or type(expected_rev) is not int or expected_rev!=0):
+                raise ContractError("CLAIM_FENCED")
+            aid=row[0]
+            binding=_resume_info(db,aid)
+            if binding is not None and resume_check is None:
+                raise ContractError("RESUME_STORAGE_REQUIRED")
+            if binding is None and resume_check is not None:
+                raise ContractError("CLAIM_FENCED")
+            if db.execute("SELECT 1 FROM training_stop_intents WHERE attempt_id=?",(aid,)).fetchone():
+                raise ContractError("STOP_LATCHED")
+            if receipt.state_rev!=expected_rev:
+                raise ContractError("CLAIM_FENCED")
+            if not permit.issued_at<=now<=permit.expires_at:
+                raise ContractError("PERMIT_EXPIRED")
+            if r.account_ref in guard.pending:
+                raise ContractError("OBSERVATION_UNCERTAIN")
+            decision,og=self._eligible(db,r,q,c,p,now,guard)
+            if og!=permit.observation_generation or decision.evidence_sha256!=permit.evidence_sha256 or digest(p)!=permit.profile_sha256:
+                raise ContractError("OBSERVATION_SUPERSEDED")
+            if db.execute("SELECT account_ref,backend,resource_ref,lineage_sha256,current_attempt_id FROM training_tasks WHERE task_id=?",(r.task_id,)).fetchone()!=(*self._scope_key(r.scope),lineage_digest(r),aid):
+                raise ContractError("CLAIM_FENCED")
+            locks=set(db.execute("SELECT lock_kind,lock_key,generation FROM training_active_locks WHERE attempt_id=?",(aid,)))
+            if locks!={(k,v,permit.ref.generation) for k,v in self._locks(r,row[15])} or row[15]!=self._map[r.scope]:
+                raise ContractError("CLAIM_FENCED")
+            if (db.execute("SELECT generation_hi FROM training_resources WHERE resource_id=?",(row[15],)).fetchone()!=(permit.ref.generation,)
+                or db.execute("SELECT generation_hi FROM training_account_watermarks WHERE account_ref=?",(r.account_ref,)).fetchone()!=(permit.ref.generation,)):
+                raise ContractError("CLAIM_FENCED")
+            seconds=(r.plan.work_seconds+r.plan.reserve_seconds)*(2 if r.plan.hardware=="xlarge" else 1)*r.plan.allocations
+            if db.execute("SELECT account_ref,observation_id,observation_generation,seconds_reserved,runs_reserved,dispatch_consumed,settlement_state FROM training_quota_claims WHERE attempt_id=?",(aid,)).fetchone()!=(r.account_ref,permit.quota_observation_id,og,seconds,r.plan.allocations,0,"RESERVED"):
+                raise ContractError("QUOTA_CLAIM_FENCED")
+            self._check_reservations(db)
+            if db.execute("SELECT 1 FROM training_quota_claims WHERE account_ref=? AND settlement_state='UNCERTAIN'",(r.account_ref,)).fetchone():
+                raise ContractError("QUOTA_SETTLEMENT_HOLD")
+            if binding is not None:
+                resume_check(db,guard,row,receipt,binding)
+            if db.execute("UPDATE training_quota_claims SET dispatch_consumed=1,settlement_state='UNCERTAIN' WHERE attempt_id=? AND account_ref=? AND observation_id=? AND observation_generation=? AND dispatch_consumed=0",
+                          (aid,r.account_ref,permit.quota_observation_id,og)).rowcount!=1:
+                raise ContractError("QUOTA_CLAIM_FENCED")
+            if db.execute("UPDATE training_attempts SET state='DISPATCH_PENDING',state_rev=1,dispatch_claim=1 WHERE id=? AND generation=? AND state_rev=0 AND dispatch_claim=0",
+                          (aid,permit.ref.generation)).rowcount!=1:
+                raise ContractError("CLAIM_FENCED")
+            nonce=secrets.token_hex(32)
+            incarnation=_incarnation(self._store_uuid,permit.ref,permit.request_sha256,now,nonce)
+            db.execute("INSERT INTO training_execution_claims VALUES (?,?,?,?)",(aid,incarnation,now,nonce))
+            if binding is not None:
+                raw=_resume_claim_payload(aid,binding[2],incarnation,now,guard.seq+1)
+                rd=sha256(raw).hexdigest()
+                db.execute("INSERT INTO training_resume_claim_receipts VALUES (?,?,?)",(aid,raw,rd))
+                action[3]=rd
+                _check_extension_history(db,guard,((r.account_ref,"RESUME_T2",rd),guard.seq+1))
                 self._check_reservations(db)
-                if db.execute("UPDATE training_quota_claims SET dispatch_consumed=1,settlement_state='UNCERTAIN' WHERE attempt_id=? AND account_ref=? AND observation_id=? AND observation_generation=? AND dispatch_consumed=0",
-                              (aid,r.account_ref,permit.quota_observation_id,og)).rowcount!=1:
-                    raise ContractError("QUOTA_CLAIM_FENCED")
-                if db.execute("UPDATE training_attempts SET state='DISPATCH_PENDING',state_rev=1,dispatch_claim=1 WHERE id=? AND generation=? AND state_rev=0 AND dispatch_claim=0",
-                              (aid,permit.ref.generation)).rowcount!=1:
-                    raise ContractError("CLAIM_FENCED")
-                nonce=secrets.token_hex(32)
-                db.execute("INSERT INTO training_execution_claims VALUES (?,?,?,?)",
-                    (aid,_incarnation(self._store_uuid,permit.ref,permit.request_sha256,now,nonce),now,nonce))
-                receipt=self._receipt(r,self._row(db,r))
-                return receipt
+                # Revalidate metadata envelope and pin after the new receipt;
+                # no checkpoint file operations inside the writer.
+                resume_check(db,guard,row,receipt,binding)
+            receipt=self._receipt(r,self._row(db,r),db)
+            return receipt
 
     def accept_terminal_fixture(self,proof):
         """Accept only independently authenticated, synthetic terminal facts."""
@@ -1249,8 +1661,43 @@ class IsolatedTrainingLedger:
                     raise ContractError("TERMINAL_FENCED")
                 if db.execute("DELETE FROM training_active_locks WHERE attempt_id=? AND generation=?",(aid,proof.ref.generation)).rowcount!=3:
                     raise ContractError("RESERVATION_INCONSISTENT")
+                db.execute("DELETE FROM training_checkpoint_pins WHERE attempt_id=? AND EXISTS (SELECT 1 FROM training_resume_bindings WHERE attempt_id=?)",(aid,aid))
                 self._check_reservations(db)
                 return FixtureTerminalReceipt(proof.ref,proof.observation_id,proof.terminal_state,rev+1,proof.evidence_sha256)
+
+    def accept_settlement_fixture(self,proof):
+        """QS: independent final synthetic accounting; no refund or balance grant."""
+        _verify_settlement(proof,self._settlement_config,self._store_uuid)
+        raw=_guard_bytes(asdict(proof));account=proof.ref.scope.account_ref
+        with self._guard() as guard:
+            action=[guard,account,"QS_SETTLE",None]
+            with self._write(action) as db:
+                _verify_settlement(proof,self._settlement_config,self._store_uuid)
+                self._check_reservations(db)
+                prior=db.execute("SELECT payload,receipt_sha256 FROM training_settlements WHERE observation_id=?",(proof.observation_id,)).fetchone()
+                if prior is not None:
+                    if prior[0]!=raw:raise ContractError("SETTLEMENT_CONFLICT")
+                    return FixtureSettlementReceipt(proof.ref,proof.observation_id,prior[1])
+                with self._timed(db,account,guard) as now:
+                    claim=_settlement_binding(db,proof)
+                    if claim[7]!="UNCERTAIN":
+                        raise ContractError("SETTLEMENT_FENCED")
+                    if not 0<=now-proof.observed_at<=MAX_AGE_SECONDS:
+                        raise ContractError("SETTLEMENT_STALE")
+                    if db.execute("SELECT 1 FROM training_settlements WHERE producer_id=? AND sequence>=?",(proof.producer_id,proof.sequence)).fetchone():
+                        raise ContractError("SETTLEMENT_REPLAY")
+                    og=db.execute("SELECT observation_generation FROM training_account_watermarks WHERE account_ref=?",(account,)).fetchone()[0]
+                    receipt=_settlement_receipt(proof,raw,now,og,guard.seq+1)
+                    rd=sha256(receipt).hexdigest()
+                    db.execute("""INSERT INTO training_settlements(attempt_id,producer_id,observation_id,sequence,payload,sha256,receipt_payload,receipt_sha256)
+                        VALUES (?,?,?,?,?,?,?,?)""",(proof.claim_id,proof.producer_id,proof.observation_id,proof.sequence,raw,sha256(raw).hexdigest(),receipt,rd))
+                    if db.execute("UPDATE training_quota_claims SET settlement_state='SETTLED' WHERE attempt_id=? AND settlement_state='UNCERTAIN' AND dispatch_consumed=1",(proof.claim_id,)).rowcount!=1:
+                        raise ContractError("SETTLEMENT_FENCED")
+                    self._check_reservations(db)
+                    action[3]=rd
+                    _check_extension_history(db,guard,((account,"QS_SETTLE",rd),guard.seq+1))
+                    return FixtureSettlementReceipt(proof.ref,proof.observation_id,rd)
+
 
 class FixtureStopRecovery:
     """Independent, clock-free control of an explicitly initialized fixture.
@@ -1267,7 +1714,7 @@ class FixtureStopRecovery:
     _check_store_file=IsolatedTrainingLedger._check_store_file
     _auth=IsolatedTrainingLedger._auth
 
-    def __init__(self,directory,*,operator,observer,reader,stop,recovery,resource_map,terminal_producers=None):
+    def __init__(self,directory,*,operator,observer,reader,stop,recovery,resource_map,terminal_producers=None,settlement_producers=None):
         _roles(operator,observer,reader,stop,recovery)
         directory=Path(directory)
         if directory.is_symlink() or not directory.is_dir():
@@ -1277,8 +1724,9 @@ class FixtureStopRecovery:
         self.path=directory.resolve()/_DB_NAME
         self._map=dict(resource_map)
         self._terminal_config=_terminal_config(terminal_producers,self._map)
+        self._settlement_config=_settlement_config(settlement_producers,self._map,self._terminal_config,(operator,observer,reader,stop,recovery))
         self._stop,self._recovery=stop,recovery
-        self._identity,self._store_uuid=_load_store_identity(self.path,self._map,self._terminal_config)
+        self._identity,self._store_uuid=_load_store_identity(self.path,self._map,self._terminal_config,self._settlement_config)
 
     def _prepare_control_db(self):
         try:
@@ -1330,6 +1778,7 @@ class FixtureStopRecovery:
                     raise ContractError("QUOTA_CLAIM_FENCED")
                 if db.execute("DELETE FROM training_active_locks WHERE attempt_id=? AND generation=?",(aid,ref.generation)).rowcount!=3:
                     raise ContractError("RESERVATION_INCONSISTENT")
+                db.execute("DELETE FROM training_checkpoint_pins WHERE attempt_id=? AND EXISTS (SELECT 1 FROM training_resume_bindings WHERE attempt_id=?)",(aid,aid))
             self._check_reservations(db)
             return FixtureStopReceipt(ref,stop_id,new,rev+1,True,not claimed)
 

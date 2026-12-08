@@ -23,9 +23,9 @@ import sqlite3
 import threading
 import time
 
-from training_backend import AttemptRef, Backend, BackendScope, ContractError, _id, _int, MAX_AGE_SECONDS
+from training_backend import AdmissionPermit, AttemptRef, Backend, BackendScope, ContractError, _id, _int, MAX_AGE_SECONDS, digest, lineage_digest, ProfileEvidence
 from training_lifecycle import (
-    CHECKPOINT_STORE_CAP_BYTES, IsolatedTrainingLedger, _ACTIVE, _guard_bytes, _hex, fcntl,
+    CHECKPOINT_STORE_CAP_BYTES, IsolatedTrainingLedger, _ACTIVE, _guard_bytes, _hex, fcntl, _resume_info,
 )
 
 # Conservative logical charging model for this explicit synthetic store:
@@ -267,7 +267,7 @@ class FixtureCheckpointStore:
                 or type(keys) is not dict or set(keys) != {"producer", "readback", "inventory", "delete"}
                 or any(type(k) is not bytes or len(k) != 32 for k in keys.values())
                 or len(set(keys.values())) != 4
-                or set(keys.values()) & {x[0] for x in ledger._terminal_config.values()}
+                or set(keys.values()) & {x[0] for x in (*ledger._terminal_config.values(),*ledger._settlement_config.values())}
                 or any(type(role) is bytes and role in keys.values() for role in
                     (ledger._operator,ledger._observer,ledger._reader,ledger._stop,ledger._recovery))
                 or not _safe_source(readback_source) or not _safe_source(inventory_source)):
@@ -599,7 +599,7 @@ class FixtureCheckpointStore:
             if page!=4096:
                 _deny("STORAGE_HOLD")
             allocated=db.execute("""SELECT coalesce(sum(pgsize),0) FROM dbstat WHERE name IN
-                (SELECT name FROM sqlite_master WHERE tbl_name LIKE 'training_checkpoint%' OR tbl_name='training_storage_charges')""").fetchone()[0]
+                (SELECT name FROM sqlite_master WHERE tbl_name LIKE 'training_checkpoint%' OR tbl_name LIKE 'training_resume%' OR tbl_name='training_storage_charges')""").fetchone()[0]
             free=db.execute("PRAGMA freelist_count").fetchone()[0]*page
             if (not _int(allocated) or not _int(free) or
                     4*(allocated+free)+ROOT_BYTES+2*1024*1024+STATE_MAX+ALLOCATION_BYTES > BASE_BYTES+count*METADATA_BYTES):
@@ -640,6 +640,9 @@ class FixtureCheckpointStore:
                         or row["revision"] != revision or row["sha256"] != _sha(row["manifest"])
                         or row["step"] != body["step"] or row["reserved_rev"] != body["expected_rev"]
                         or not _int(row["reserved_at"]) or not 0 <= row["reserved_at"] - body["observed_at"] <= MAX_AGE_SECONDS):
+                    _deny("STORAGE_LEDGER")
+                binding=_resume_info(db,aid)
+                if binding is not None and row["step"]<=binding[0]["step"]:
                     _deny("STORAGE_LEDGER")
                 charge = charges[cp]
                 budget = _file_charge(body["files"], len(row["manifest"]))
@@ -720,8 +723,26 @@ class FixtureCheckpointStore:
                             db.execute("SELECT task_id,checkpoint_id,step,manifest_sha256 FROM training_checkpoint_heads")}
             if heads != actual_heads:
                 _deny("STORAGE_LEDGER")
-            # B3D will own pin issuance and lineage. Until then every
-            # recorded pin is conservative protection, never a resume grant.
+            # Check every historical resume binding, but require a payload
+            # pin only while the attempt can still execute. Metadata survives
+            # deletion of a terminal ancestor's no-longer-protected payload.
+            for aid,state,task in db.execute("""SELECT a.id,a.state,a.task_id FROM training_attempts a
+                    JOIN training_resume_bindings b ON b.attempt_id=a.id"""):
+                info,predecessor,_=_resume_info(db,aid)
+                source=rows.get(info["checkpoint_id"])
+                if (source is None or source["committed"] is None
+                        or (source["task_id"],source["revision"],source["sha256"],source["step"],source["attempt_id"])
+                        !=(task,info["revision"],info["manifest_sha256"],info["step"],info["source_attempt_id"])
+                        or source["step"]>=source["profile"].max_steps):
+                    _deny("STORAGE_LEDGER")
+                pin=db.execute("SELECT checkpoint_id FROM training_checkpoint_pins WHERE attempt_id=?",(aid,)).fetchone()
+                if state not in ("STOPPED","COMPLETED"):
+                    if pin!=(info["checkpoint_id"],) or source["state"]!="COMMITTED":
+                        _deny("STORAGE_LEDGER")
+                elif pin is not None:
+                    # An unexpected retained pin may only reduce availability.
+                    _deny("STORAGE_LEDGER")
+            # Existing fixture protection remains conservative, not a grant.
             for aid, cp in db.execute("SELECT attempt_id,checkpoint_id FROM training_checkpoint_pins"):
                 if (cp not in rows or rows[cp]["state"] != "COMMITTED"
                         or db.execute("SELECT 1 FROM training_attempts WHERE id=?", (aid,)).fetchone() is None):
@@ -1382,3 +1403,180 @@ class FixtureCheckpointStore:
                 self._record(db,row,"DELETED",absence=proof,intent_sha256=intent_digest)
                 self._graph(db)
             return self._answer(row,"DELETED")
+
+
+class FixtureResumeAdmission:
+    """Storage-qualified facade over the ONE lifecycle ledger.
+
+    No restore copies, loader, actual execution or additional scheduler.
+    The public root T2 does not accept resume permits. The two resume
+    operations hold the same storage flock through their ledger COMMIT.
+    """
+
+    def __init__(self,store):
+        if type(store) is not FixtureCheckpointStore:
+            _deny("RESUME_CONFIGURATION")
+        self.store=store
+        self.ledger=store.ledger
+
+    @staticmethod
+    def _checkpoint_identity(receipt):
+        if (type(receipt) is not CheckpointReceiptV1 or receipt.state!="COMMITTED"
+                or not _id(receipt.checkpoint_id) or not _hex(receipt.revision,32)
+                or not _hex(receipt.manifest_sha256,64) or not _int(receipt.step,1)):
+            _deny("RESUME_CHECKPOINT")
+        return (receipt.checkpoint_id,receipt.revision,receipt.manifest_sha256,receipt.step)
+
+    def _source(self,graph,r,p,checkpoint):
+        cp,revision,manifest_sha,step=self._checkpoint_identity(checkpoint)
+        if type(p) is not ProfileEvidence:
+            _deny("RESUME_PROFILE")
+        row=graph["rows"].get(cp)
+        profile=self.store._profiles.get((r.scope,lineage_digest(r),digest(p)))
+        if (row is None or row["state"]!="COMMITTED" or row["committed"] is None
+                or (row["revision"],row["sha256"],row["step"])!=(revision,manifest_sha,step)
+                or graph["heads"].get(r.task_id)!=(cp,step,manifest_sha)
+                or row["task_id"]!=r.task_id or row["ref"].scope!=r.scope
+                or row["body"]["lineage_sha256"]!=lineage_digest(r)
+                or profile is None or row["profile"]!=profile or step>=profile.max_steps):
+            _deny("RESUME_CHECKPOINT")
+        return row
+
+    def _readback(self,root,graph,row):
+        # Re-read the complete current inventory on each T1 and T2, with
+        # exact historical committed proof and immutable inode binding.
+        statuses=self.store._inventory(root,graph)
+        item=statuses[row["checkpoint_id"]]
+        _,immutable=self.store._names(row)
+        if item["name"]!=immutable or not item["complete"]:
+            _deny("CHECKPOINT_READBACK")
+        def scan():
+            complete,observed=self.store._scan_dir(root,immutable,row,sync=True)
+            os.fsync(root)
+            if not complete:_deny("CHECKPOINT_READBACK")
+            return {"files_sha256":_digest(self.store._expected_files(row,row["body"])),
+                "observed_bytes":observed,
+                "inventory_sha256":_digest(self.store._deletion_inventory(root,row,item))}
+        proof=self.store._observe_proof(row,"readback",scan)
+        committed=row["committed"]["readback"]["payload"]["result"]
+        if proof["payload"]["result"]!=committed:
+            _deny("CHECKPOINT_READBACK")
+        self.store._inventory(root,graph)
+        return proof
+
+    def _predecessor(self,db,r,predecessor,source,*,current):
+        if type(predecessor) is not AttemptRef or not predecessor.valid() or predecessor.scope!=r.scope or predecessor.task_id!=r.task_id:
+            _deny("RESUME_FENCED")
+        row=db.execute("""SELECT a.id,a.external_attempt_id,a.lease_id,a.generation,a.state,a.profile_sha256,
+                t.current_attempt_id,t.lineage_sha256,t.account_ref,t.backend,t.resource_ref
+                FROM training_attempts a JOIN training_tasks t ON t.task_id=a.task_id
+                WHERE a.account_ref=? AND a.operation_id=? AND a.task_id=?""",
+                (r.account_ref,predecessor.operation_id,r.task_id)).fetchone()
+        if (row is None or row[1:5]!=(predecessor.attempt_id,predecessor.lease_id,predecessor.generation,"STOPPED")
+                or row[6]!=(row[0] if current is None else current)
+                or row[7:]!=(lineage_digest(r),*self.ledger._scope_key(r.scope))
+                or row[5]!=source["body"]["profile_sha256"]
+                or source["ref"].generation>predecessor.generation):
+            _deny("RESUME_FENCED")
+        # Full linear-chain validator already ran in the same writer.
+        return row[0]
+
+    def _historical(self,db,r,row,predecessor,checkpoint):
+        binding=_resume_info(db,row[0])
+        if binding is None:
+            _deny("ID_CONFLICT")
+        info,pref,_=binding
+        if (pref!=predecessor or
+                (info["checkpoint_id"],info["revision"],info["manifest_sha256"],info["step"])!=self._checkpoint_identity(checkpoint)):
+            _deny("ID_CONFLICT")
+        return self.ledger._receipt(r,row,db)
+
+    def resume_fixture(self,r,predecessor,checkpoint,q,c,p,*,authority):
+        ledger=self.ledger;store=self.store
+        ledger._request(r)
+        ledger._auth(authority,ledger._operator,r.scope)
+        if type(predecessor) is not AttemptRef or not predecessor.valid():
+            _deny("RESUME_FENCED")
+        self._checkpoint_identity(checkpoint)
+        with store._lock() as root:
+            graph=store._snapshot()
+            # Exact historical response is not a new reservation or permission
+            # to load the old checkpoint; it need not still have payload.
+            with ledger._guard(),ledger._read() as db:
+                ledger._auth(authority,ledger._operator,r.scope)
+                ledger._check_reservations(db)
+                existing=ledger._row(db,r)
+                if existing:
+                    return self._historical(db,r,existing,predecessor,checkpoint)
+            source=self._source(graph,r,p,checkpoint)
+            proof=self._readback(root,graph,source)
+            with ledger._guard() as guard:
+                action=[guard,r.account_ref,"RESUME_T1",None]
+                with ledger._write(action) as db:
+                    ledger._auth(authority,ledger._operator,r.scope)
+                    store._check_history(db,guard)
+                    current=store._graph(db)
+                    existing=ledger._row(db,r)
+                    if existing:
+                        return self._historical(db,r,existing,predecessor,checkpoint)
+                    with ledger._timed(db,r.account_ref,guard) as now:
+                        fresh=self._source(current,r,p,checkpoint)
+                        if fresh["sha256"]!=source["sha256"]:
+                            _deny("RESUME_CHECKPOINT")
+                        store._check_proof(fresh,"readback",proof,fresh["committed"]["readback"]["payload"]["result"])
+                        predecessor_id=self._predecessor(db,r,predecessor,fresh,current=None)
+                        if db.execute("SELECT 1 FROM training_attempts WHERE account_ref=? AND external_attempt_id=?",(r.account_ref,r.attempt_id)).fetchone():
+                            _deny("ID_CONFLICT")
+                        if db.execute("SELECT 1 FROM training_quota_claims WHERE account_ref=? AND settlement_state='UNCERTAIN'",(r.account_ref,)).fetchone():
+                            _deny("QUOTA_SETTLEMENT_HOLD")
+                        if r.account_ref in guard.pending:
+                            _deny("OBSERVATION_UNCERTAIN")
+                        decision,og=ledger._eligible(db,r,q,c,p,now,guard)
+                        resource=ledger._map[r.scope]
+                        locks=ledger._locks(r,resource)
+                        if any(db.execute("SELECT 1 FROM training_active_locks WHERE lock_kind=? AND lock_key=?",k).fetchone() for k in locks):
+                            _deny("RESOURCE_BUSY")
+                        if db.execute("SELECT 1 FROM training_quota_claims WHERE account_ref=? AND observation_id=?",(r.account_ref,q.observation_id)).fetchone():
+                            _deny("QUOTA_OBSERVATION_REPLAY")
+                        resume={"predecessor":predecessor,"predecessor_id":predecessor_id,
+                            "checkpoint_id":fresh["checkpoint_id"],"revision":fresh["revision"],
+                             "manifest_sha256":fresh["sha256"],"step":fresh["step"],"next_optimizer_step":fresh["step"]+1,
+                            "source_attempt_id":fresh["attempt_id"]}
+                        result=ledger._allocate(db,r,q,p,decision,og,now,resource,locks,
+                            resume=resume,guard=guard,action=action)
+                        store._graph(db)
+                        return result
+
+    def claim_fixture(self,r,permit,q,c,p,*,expected_rev,authority):
+        ledger=self.ledger;store=self.store
+        ledger._request(r);ledger._auth(authority,ledger._operator,r.scope)
+        if type(permit) is not AdmissionPermit or permit.operation!="resume":
+            _deny("CLAIM_FENCED")
+        with store._lock() as root:
+            graph=store._snapshot()
+            with ledger._read() as db:
+                row=ledger._row(db,r)
+                if row is None:_deny("ATTEMPT_UNKNOWN")
+                result=ledger._receipt(r,row,db)
+                binding=_resume_info(db,row[0])
+                if result.permit!=permit or binding is None:
+                    _deny("CLAIM_FENCED")
+                if db.execute("SELECT 1 FROM training_stop_intents WHERE attempt_id=?",(row[0],)).fetchone():
+                    _deny("STOP_LATCHED")
+                if result.state!="RESERVED":_deny("CLAIM_FENCED")
+                info,predecessor,rd=binding
+            checkpoint=CheckpointReceiptV1(info["checkpoint_id"],info["revision"],info["manifest_sha256"],"COMMITTED",info["step"])
+            source=self._source(graph,r,p,checkpoint)
+            proof=self._readback(root,graph,source)
+            def recheck(db,guard,current,receipt,fresh_binding):
+                # Called only by the existing T2 writer, no filesystem I/O.
+                if fresh_binding!=binding:
+                    _deny("RESUME_FENCED")
+                store._check_history(db,guard)
+                current_graph=store._graph(db)
+                fresh=self._source(current_graph,r,p,checkpoint)
+                store._check_proof(fresh,"readback",proof,fresh["committed"]["readback"]["payload"]["result"])
+                if (self._predecessor(db,r,predecessor,fresh,current=current[0])!=info["predecessor_id"]
+                        or db.execute("SELECT checkpoint_id FROM training_checkpoint_pins WHERE attempt_id=?",(current[0],)).fetchone()!=(info["checkpoint_id"],)):
+                    _deny("RESUME_FENCED")
+            return ledger._claim_fixture(r,permit,q,c,p,expected_rev=expected_rev,authority=authority,resume_check=recheck)
