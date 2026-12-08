@@ -15,6 +15,7 @@ import hmac
 import ctypes
 import inspect
 import json
+import training_shared_resources as sr
 import os
 from pathlib import Path
 import secrets
@@ -33,13 +34,13 @@ from training_lifecycle import (
 # ticket retains a fixed metadata envelope even after its data is deleted.
 # File/directory allocation allowance is checked against st_blocks, with
 # filesystem capacity/inodes separately checked before any data growth.
-BASE_BYTES = 8 * 1024 * 1024
-ROOT_BYTES = 1024 * 1024
-METADATA_BYTES = 4 * 1024 * 1024
-ALLOCATION_BYTES = 65536
+BASE_BYTES = sr.CP_BASE_BYTES
+ROOT_BYTES = sr.CP_ROOT_BYTES
+METADATA_BYTES = sr.CP_METADATA_BYTES
+ALLOCATION_BYTES = sr.CP_ALLOCATION_BYTES
 DIR_BYTES = 4 * ALLOCATION_BYTES
 MANIFEST_MAX = 256 * 1024
-STATE_MAX = 65536
+STATE_MAX = sr.CP_STATE_MAX
 MAX_FILES = 256
 MAX_RECORDS = (CHECKPOINT_STORE_CAP_BYTES - BASE_BYTES) // METADATA_BYTES
 ROOT_NAME = "training-checkpoints-fixture"
@@ -267,7 +268,7 @@ class FixtureCheckpointStore:
                 or type(keys) is not dict or set(keys) != {"producer", "readback", "inventory", "delete"}
                 or any(type(k) is not bytes or len(k) != 32 for k in keys.values())
                 or len(set(keys.values())) != 4
-                or set(keys.values()) & {x[0] for x in (*ledger._terminal_config.values(),*ledger._settlement_config.values())}
+                or set(keys.values()) & {x[0] for x in (*ledger._terminal_config.values(),*ledger._settlement_config.values(),*ledger._local_producers.values())}
                 or any(type(role) is bytes and role in keys.values() for role in
                     (ledger._operator,ledger._observer,ledger._reader,ledger._stop,ledger._recovery))
                 or not _safe_source(readback_source) or not _safe_source(inventory_source)):
@@ -588,24 +589,7 @@ class FixtureCheckpointStore:
             _deny("CHECKPOINT_DELETE_BINDING")
         _verify(self._keys["delete"], "delete", _guard_bytes(body), proof["signature"])
 
-    @staticmethod
-    def _metadata_budget(db,count):
-        # Count actual CP table and index pages plus all freelist pages.
-        # Fourfold envelope covers main pages, rollback copies, index/split
-        # allowance and journal headers; base includes root/anchor and
-        # bounded admission journal/control pages. Unknown accounting HOLD.
-        try:
-            page=db.execute("PRAGMA page_size").fetchone()[0]
-            if page!=4096:
-                _deny("STORAGE_HOLD")
-            allocated=db.execute("""SELECT coalesce(sum(pgsize),0) FROM dbstat WHERE name IN
-                (SELECT name FROM sqlite_master WHERE tbl_name LIKE 'training_checkpoint%' OR tbl_name LIKE 'training_resume%' OR tbl_name='training_storage_charges')""").fetchone()[0]
-            free=db.execute("PRAGMA freelist_count").fetchone()[0]*page
-            if (not _int(allocated) or not _int(free) or
-                    4*(allocated+free)+ROOT_BYTES+2*1024*1024+STATE_MAX+ALLOCATION_BYTES > BASE_BYTES+count*METADATA_BYTES):
-                _deny("STORAGE_HOLD")
-        except sqlite3.Error as exc:
-            raise ContractError("STORAGE_HOLD") from exc
+    _metadata_budget=staticmethod(sr.check_metadata_budget)
 
     def _graph(self, db):
         """Metadata only. No storage lock acquisition or file I/O here.

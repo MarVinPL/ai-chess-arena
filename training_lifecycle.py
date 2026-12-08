@@ -34,13 +34,13 @@ CHECKPOINT_STORE_CAP_BYTES = 2_000_000_000
 MAX_GENERATION = 2**53 - 1
 _DB_NAME = "training-lifecycle-fixture.sqlite3"
 _APP_ID = 0x41544C32
-_STORE_SCHEMA = 7
+_STORE_SCHEMA = 8
 _IDENTITY_NAME = "training-lifecycle-fixture.identity"
 _GUARD_LIMIT = 1024 * 1024
 _GUARD_NAME = "training-lifecycle-fixture.guard"
 _ACTIVE = threading.local()
 _DDL = """
-CREATE TABLE training_schema(version INTEGER PRIMARY KEY CHECK(version=7), store_uuid TEXT NOT NULL);
+CREATE TABLE training_schema(version INTEGER PRIMARY KEY CHECK(version=8), store_uuid TEXT NOT NULL);
 CREATE TABLE training_observation_receipts(ticket INTEGER PRIMARY KEY, payload BLOB NOT NULL, sha256 TEXT NOT NULL);
 CREATE TABLE training_store_policy(store_id INTEGER PRIMARY KEY CHECK(store_id=1),
  cap_bytes INTEGER NOT NULL CHECK(cap_bytes=2000000000));
@@ -133,6 +133,10 @@ CREATE TABLE training_resume_claim_receipts(attempt_id INTEGER PRIMARY KEY REFER
  payload BLOB NOT NULL, sha256 TEXT NOT NULL);
 """
 
+import training_shared_resources as sr
+import training_local_resources as lr
+_DDL += sr.DDL
+
 def _canonical(value):
     return json.dumps(asdict(value), sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
 
@@ -166,6 +170,7 @@ class _AdmissionGuard:
         # this projection; STOP never needs checkpoint metadata or this log.
         self.cp_transactions = {}
         self.extension_transactions = {}
+        self.shared_transactions = {}
         self.pending = {}
         self.tickets = {}
         self.terminal = {}
@@ -258,8 +263,12 @@ class _AdmissionGuard:
                 raise ContractError("ADMISSION_GUARD_HOLD")
             self.terminal[ref]=(kind,receipt)
             del self.pending[account]
-        elif kind=="TX_PENDING" and len(args)==2 and self.tx_pending is None and self.clock_pending is None:
-            operation,request_sha=args
+        elif kind=="TX_PENDING" and len(args) in (2,3) and self.tx_pending is None and self.clock_pending is None:
+            operation,request_sha=args[:2]
+            if operation in sr.GRANT_OPS:
+                if len(args)!=3 or not _hex(args[2],64):raise ContractError("ADMISSION_GUARD_HOLD")
+                self.shared_transactions[seq]=(account,operation,args[2],None,request_sha)
+            elif len(args)!=2:raise ContractError("ADMISSION_GUARD_HOLD")
             if (operation not in ("T1","T2","T3","CP_INIT","CP_RESERVE","CP_PROMOTE","CP_DELETE_INTENT","CP_DELETE_DONE","QS_SETTLE","RESUME_T1","RESUME_T2")
                     or (operation in ("T1","T2","RESUME_T1","RESUME_T2") and account in self.pending) or not _hex(request_sha,64)):
                 raise ContractError("ADMISSION_GUARD_HOLD")
@@ -278,6 +287,9 @@ class _AdmissionGuard:
             if ref in self.extension_transactions:
                 entry=self.extension_transactions[ref]
                 self.extension_transactions[ref]=(*entry[:3],outcome)
+            if ref in self.shared_transactions:
+                entry=self.shared_transactions[ref]
+                self.shared_transactions[ref]=(*entry[:3],outcome,entry[4])
             self.tx_pending=None
         else:
             raise ContractError("ADMISSION_GUARD_HOLD")
@@ -342,7 +354,13 @@ class _AdmissionGuard:
     def commit_action(self,db,account,operation,request_sha):
         # This is an uncertainty fence, not a second attempt ledger. An
         # interrupted COMMIT cannot give a second right to claim.
-        self._append(["TX_PENDING",account,operation,request_sha])
+        event=["TX_PENDING",account,operation,request_sha]
+        if operation in sr.GRANT_OPS:
+            row=db.execute("SELECT sha256 FROM execution_training_history WHERE journal_sequence=?",(self.seq+1,)).fetchone()
+            if row is None:raise ContractError("SHARED_RESOURCE_HISTORY")
+            sr.check_training_commitments(db,self,(self.seq+1,account,operation,row[0],request_sha))
+            event.append(row[0])
+        self._append(event)
         ref=self.seq
         try:
             db.commit()
@@ -398,7 +416,7 @@ def _file_identity(path):
     except OSError as exc:raise ContractError("FIXTURE_DATABASE") from exc
 
 
-def _load_store_identity(path,mapping,terminal_config,settlement_config):
+def _load_store_identity(path,mapping,terminal_config,settlement_config,aliases=None,local_producers=None):
     # This file is trusted initialization configuration, independent of the
     # admission journal. It is never reconstructed from a database on reopen.
     try:
@@ -409,7 +427,9 @@ def _load_store_identity(path,mapping,terminal_config,settlement_config):
                 raise ContractError("FIXTURE_STORE_IDENTITY")
             raw=f.read(4097)
         data=json.loads(raw)
-        expected={**_file_identity(path),"mapping_sha256":_map_digest(mapping),"terminal_config_sha256":_terminal_config_digest(terminal_config),"settlement_config_sha256":_terminal_config_digest(settlement_config),"store_uuid":data["store_uuid"]}
+        pins=lr.check_pins(data["local_journals"],aliases or {})
+        expected={**_file_identity(path),"mapping_sha256":_map_digest(mapping),"local_aliases_sha256":sr.config_digest(aliases or {}),
+            "local_producers_sha256":lr.config_digest(local_producers or {}),"local_journals":pins,"terminal_config_sha256":_terminal_config_digest(terminal_config),"settlement_config_sha256":_terminal_config_digest(settlement_config),"store_uuid":data["store_uuid"]}
         if not _hex(data["store_uuid"],32) or _guard_bytes(expected)!=raw:
             raise ContractError("FIXTURE_SCHEMA_OR_MAPPING")
         return raw,data["store_uuid"]
@@ -418,8 +438,11 @@ def _load_store_identity(path,mapping,terminal_config,settlement_config):
         raise ContractError("FIXTURE_STORE_IDENTITY") from exc
 
 
-def _init_store_identity(path,mapping,uuid,terminal_config,settlement_config):
-    raw=_guard_bytes({**_file_identity(path),"mapping_sha256":_map_digest(mapping),"terminal_config_sha256":_terminal_config_digest(terminal_config),"settlement_config_sha256":_terminal_config_digest(settlement_config),"store_uuid":uuid})
+def _init_store_identity(path,mapping,uuid,terminal_config,settlement_config,aliases=None,local_producers=None):
+    identity=_file_identity(path)
+    pins=lr.initialize_anchors(path.parent,aliases or {},uuid,local_producers or {},identity["schema_sha256"])
+    raw=_guard_bytes({**identity,"mapping_sha256":_map_digest(mapping),"local_aliases_sha256":sr.config_digest(aliases or {}),
+        "local_producers_sha256":lr.config_digest(local_producers or {}),"local_journals":pins,"terminal_config_sha256":_terminal_config_digest(terminal_config),"settlement_config_sha256":_terminal_config_digest(settlement_config),"store_uuid":uuid})
     with os.fdopen(os.open(path.with_name(_IDENTITY_NAME),os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600),"wb") as stream:
         stream.write(raw);stream.flush();os.fsync(stream.fileno())
     fd=os.open(path.parent,os.O_RDONLY|os.O_DIRECTORY)
@@ -862,7 +885,7 @@ def _resume_claim_payload(aid,binding_sha,incarnation,now,seq):
 class IsolatedTrainingLedger:
     """Trusted local fixture harness. Not suitable for untrusted filesystem/clients."""
 
-    def __init__(self, directory, *, operator, observer, reader, resource_map, clock, source, stop=None, recovery=None, terminal_producers=None, settlement_producers=None, create=False):
+    def __init__(self, directory, *, operator, observer, reader, resource_map, clock, source, stop=None, recovery=None, terminal_producers=None, settlement_producers=None, local_aliases=None, local_terminal_producers=None, create=False):
         _roles(operator,observer,reader,stop,recovery)
         if (type(resource_map) is not dict or not resource_map or len(resource_map)>256
                 or any(type(s) is not BackendScope or not s.valid() or not _id(k)
@@ -878,8 +901,12 @@ class IsolatedTrainingLedger:
         self._operator, self._observer, self._reader = operator, observer, reader
         self._stop,self._recovery=stop,recovery
         self._map, self._clock, self._source = dict(resource_map), clock, source
+        self._local_aliases=sr.normalize_aliases(local_aliases,self._map)
         self._terminal_config=_terminal_config(terminal_producers,self._map)
         self._settlement_config=_settlement_config(settlement_producers,self._map,self._terminal_config,(operator,observer,reader,stop,recovery))
+        self._local_producers=lr.producers(local_terminal_producers,self._local_aliases,
+            tuple(v[0] for v in (*self._terminal_config.values(),*self._settlement_config.values()))+
+            tuple(x for x in (operator,observer,reader,stop,recovery) if type(x) is bytes))
         if create:
             if (self.guard_path.exists() or self.guard_path.is_symlink() or
                     os.path.lexists(self.path.with_name(_IDENTITY_NAME))):
@@ -896,9 +923,11 @@ class IsolatedTrainingLedger:
                 db.execute(f"PRAGMA user_version={_STORE_SCHEMA}")
                 db.execute("INSERT INTO training_schema VALUES (?,?)",(_STORE_SCHEMA,store_uuid))
                 db.execute("INSERT INTO training_store_policy VALUES (1,?)",(CHECKPOINT_STORE_CAP_BYTES,))
-                db.executemany("INSERT INTO training_resources VALUES (?,0)",[(k,) for k in sorted(set(self._map.values()))])
+                db.executemany("INSERT INTO training_resources VALUES (?,0)",[(k,) for k in sr.resource_ids(self._map,self._local_aliases)])
+                db.executemany("INSERT INTO execution_resource_aliases VALUES (?,?,?)",sr.alias_rows(self._local_aliases))
                 db.executemany("INSERT INTO training_resource_map VALUES (?,?,?,?)",self._map_rows())
-            _init_store_identity(self.path,self._map,store_uuid,self._terminal_config,self._settlement_config)
+                sr.check_metadata_budget(db,0)
+            _init_store_identity(self.path,self._map,store_uuid,self._terminal_config,self._settlement_config,self._local_aliases,self._local_producers)
             # A missing guard on reopen is HOLD, never regenerated from SQLite.
             with closing(os.fdopen(os.open(self.guard_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb")) as stream:
                 header = {**self._guard_header(os.fstat(stream.fileno())),"store_uuid":store_uuid}
@@ -911,11 +940,11 @@ class IsolatedTrainingLedger:
                 os.fsync(dirfd)
             finally:
                 os.close(dirfd)
-        self._identity,self._store_uuid=_load_store_identity(self.path,self._map,self._terminal_config,self._settlement_config)
+        self._identity,self._store_uuid=_load_store_identity(self.path,self._map,self._terminal_config,self._settlement_config,self._local_aliases,self._local_producers)
         with self._guard():
             with self._read() as db:
                 self._check_reservations(db)
-                needs_recovery=db.execute("SELECT 1 FROM training_attempts WHERE state='DISPATCH_PENDING'").fetchone()
+                needs_recovery=db.execute("SELECT 1 FROM execution_resource_claims WHERE state='DISPATCH_PENDING'").fetchone()
             if needs_recovery:
                 # Trusted initialization, before this ledger can accept admission.
                 # Same writer serialization as T4, never sample admission clock.
@@ -923,10 +952,10 @@ class IsolatedTrainingLedger:
 
     def control(self):
         return FixtureStopRecovery(self.path.parent,operator=self._operator,observer=self._observer,
-            reader=self._reader,stop=self._stop,recovery=self._recovery,resource_map=self._map,terminal_producers=self._terminal_config,settlement_producers=self._settlement_config)
+            reader=self._reader,stop=self._stop,recovery=self._recovery,resource_map=self._map,terminal_producers=self._terminal_config,settlement_producers=self._settlement_config,local_aliases=self._local_aliases,local_terminal_producers=self._local_producers)
 
     def _check_store_file(self):
-        if _load_store_identity(self.path,self._map,self._terminal_config,self._settlement_config)!=(self._identity,self._store_uuid):
+        if _load_store_identity(self.path,self._map,self._terminal_config,self._settlement_config,self._local_aliases,self._local_producers)!=(self._identity,self._store_uuid):
             raise ContractError("FIXTURE_STORE_IDENTITY")
 
     def _guard_header(self,guard_stat):
@@ -937,9 +966,9 @@ class IsolatedTrainingLedger:
         return {"schema":2,"device":ident["device"],"inode":ident["inode"],
                 "guard_device":guard_stat.st_dev,"guard_inode":guard_stat.st_ino,
                 "source":"trusted-synchronous-fixture-v2",
-                "receipt_history":1,"checkpoint_history":1,"settlement_resume_history":1,"store_schema":_STORE_SCHEMA,
+                "receipt_history":1,"checkpoint_history":1,"settlement_resume_history":1,"shared_resource_history":1,"store_schema":_STORE_SCHEMA,
                 "mapping":_map_digest(self._map),"terminal_config":_terminal_config_digest(self._terminal_config),
-                "settlement_config":_terminal_config_digest(self._settlement_config)}
+                "settlement_config":_terminal_config_digest(self._settlement_config),"local_aliases":sr.config_digest(self._local_aliases),"local_producers":lr.config_digest(self._local_producers)}
 
     @contextmanager
     def _guard(self):
@@ -974,6 +1003,7 @@ class IsolatedTrainingLedger:
             with self._read() as db:
                 self._check_receipts(db,guard)
                 _check_extension_history(db,guard)
+                sr.check_training_commitments(db,guard)
             yield guard
         except OSError as exc:
             raise ContractError("ADMISSION_GUARD_HOLD") from exc
@@ -1015,7 +1045,8 @@ class IsolatedTrainingLedger:
                 or db.execute("SELECT version,store_uuid FROM training_schema").fetchall()!=[(_STORE_SCHEMA,self._store_uuid)]
                 or db.execute("SELECT * FROM training_store_policy").fetchall()!=[(1,CHECKPOINT_STORE_CAP_BYTES)]
                 or db.execute("SELECT * FROM training_resource_map ORDER BY account_ref,backend,resource_ref").fetchall()!=self._map_rows()
-                or db.execute("SELECT resource_id FROM training_resources ORDER BY resource_id").fetchall()!=[(k,) for k in sorted(set(self._map.values()))]):
+                or db.execute("SELECT resource_id FROM training_resources ORDER BY resource_id").fetchall()!=[(k,) for k in sr.resource_ids(self._map,self._local_aliases)]
+                or db.execute("SELECT * FROM execution_resource_aliases ORDER BY namespace,worker_id").fetchall()!=sr.alias_rows(self._local_aliases)):
             raise ContractError("FIXTURE_SCHEMA_OR_MAPPING")
 
     def _check_receipts(self,db,guard):
@@ -1241,6 +1272,8 @@ class IsolatedTrainingLedger:
             if not _int(seq,1) or seq<=seqs.get(producer,0):
                 raise ContractError("RESERVATION_INCONSISTENT")
             seqs[producer]=seq
+        sr.check_training(db,self._store_uuid)
+        lr.check_graph(db,self._store_uuid,self._local_aliases,self._local_producers)
 
     @contextmanager
     def _connection(self,mode,action=None):
@@ -1489,7 +1522,7 @@ class IsolatedTrainingLedger:
                 # A terminal compute release is not proof of provider settlement.
                 if db.execute("SELECT 1 FROM training_quota_claims WHERE account_ref=? AND settlement_state='UNCERTAIN'",(r.account_ref,)).fetchone():
                     raise ContractError("QUOTA_SETTLEMENT_HOLD")
-                return self._allocate(db,r,q,p,decision,og,now,resource,locks)
+                return self._allocate(db,r,q,p,decision,og,now,resource,locks,guard=guard)
 
     def _allocate(self,db,r,q,p,decision,og,now,resource,locks,*,resume=None,guard=None,action=None):
         """One atomic T1 allocation. Resume can only arrive through the
@@ -1532,6 +1565,9 @@ class IsolatedTrainingLedger:
         db.execute("INSERT INTO training_quota_claims VALUES (?,?,?,?,?,?,0,'RESERVED')",(r.account_ref,q.observation_id,aid,og,seconds,r.plan.allocations))
         db.execute("UPDATE training_resources SET generation_hi=? WHERE resource_id=?",(generation,resource))
         db.execute("UPDATE training_account_watermarks SET generation_hi=? WHERE account_ref=?",(generation,r.account_ref))
+        sr.apply_training(db,self._store_uuid,aid,"GRANT",guard.seq+1)
+        # Metadata-only accounting before issuing a new owner; never in STOP.
+        sr.check_metadata_budget(db,db.execute("SELECT count(*) FROM training_checkpoints").fetchone()[0])
         receipt=self._receipt(r,self._row(db,r),db)
         if resume is not None:self._check_reservations(db)
         return receipt
@@ -1609,6 +1645,7 @@ class IsolatedTrainingLedger:
             nonce=secrets.token_hex(32)
             incarnation=_incarnation(self._store_uuid,permit.ref,permit.request_sha256,now,nonce)
             db.execute("INSERT INTO training_execution_claims VALUES (?,?,?,?)",(aid,incarnation,now,nonce))
+            sr.apply_training(db,self._store_uuid,aid,"CLAIM",guard.seq+1)
             if binding is not None:
                 raw=_resume_claim_payload(aid,binding[2],incarnation,now,guard.seq+1)
                 rd=sha256(raw).hexdigest()
@@ -1662,6 +1699,7 @@ class IsolatedTrainingLedger:
                 if db.execute("DELETE FROM training_active_locks WHERE attempt_id=? AND generation=?",(aid,proof.ref.generation)).rowcount!=3:
                     raise ContractError("RESERVATION_INCONSISTENT")
                 db.execute("DELETE FROM training_checkpoint_pins WHERE attempt_id=? AND EXISTS (SELECT 1 FROM training_resume_bindings WHERE attempt_id=?)",(aid,aid))
+                sr.apply_training(db,self._store_uuid,aid,"TERMINAL")
                 self._check_reservations(db)
                 return FixtureTerminalReceipt(proof.ref,proof.observation_id,proof.terminal_state,rev+1,proof.evidence_sha256)
 
@@ -1714,7 +1752,7 @@ class FixtureStopRecovery:
     _check_store_file=IsolatedTrainingLedger._check_store_file
     _auth=IsolatedTrainingLedger._auth
 
-    def __init__(self,directory,*,operator,observer,reader,stop,recovery,resource_map,terminal_producers=None,settlement_producers=None):
+    def __init__(self,directory,*,operator,observer,reader,stop,recovery,resource_map,terminal_producers=None,settlement_producers=None,local_aliases=None,local_terminal_producers=None):
         _roles(operator,observer,reader,stop,recovery)
         directory=Path(directory)
         if directory.is_symlink() or not directory.is_dir():
@@ -1723,10 +1761,18 @@ class FixtureStopRecovery:
             raise ContractError("FIXTURE_CONFIGURATION")
         self.path=directory.resolve()/_DB_NAME
         self._map=dict(resource_map)
+        self._local_aliases=sr.normalize_aliases(local_aliases,self._map)
         self._terminal_config=_terminal_config(terminal_producers,self._map)
         self._settlement_config=_settlement_config(settlement_producers,self._map,self._terminal_config,(operator,observer,reader,stop,recovery))
+        self._local_producers=lr.producers(local_terminal_producers,self._local_aliases,
+            tuple(v[0] for v in (*self._terminal_config.values(),*self._settlement_config.values()))+
+            tuple(x for x in (operator,observer,reader,stop,recovery) if type(x) is bytes))
+        self._operator,self._reader=operator,reader
         self._stop,self._recovery=stop,recovery
-        self._identity,self._store_uuid=_load_store_identity(self.path,self._map,self._terminal_config,self._settlement_config)
+        self._identity,self._store_uuid=_load_store_identity(self.path,self._map,self._terminal_config,self._settlement_config,self._local_aliases,self._local_producers)
+
+    def local_resources(self,clock):
+        return lr.LocalResourceFixture(self,clock)
 
     def _prepare_control_db(self):
         try:
@@ -1779,6 +1825,7 @@ class FixtureStopRecovery:
                 if db.execute("DELETE FROM training_active_locks WHERE attempt_id=? AND generation=?",(aid,ref.generation)).rowcount!=3:
                     raise ContractError("RESERVATION_INCONSISTENT")
                 db.execute("DELETE FROM training_checkpoint_pins WHERE attempt_id=? AND EXISTS (SELECT 1 FROM training_resume_bindings WHERE attempt_id=?)",(aid,aid))
+            sr.apply_training(db,self._store_uuid,aid,"STOP")
             self._check_reservations(db)
             return FixtureStopReceipt(ref,stop_id,new,rev+1,True,not claimed)
 
@@ -1802,6 +1849,8 @@ class FixtureStopRecovery:
             db.execute("INSERT INTO training_recovery_receipts VALUES (?,?,?)",(aid,payload,sha256(payload).hexdigest()))
             if db.execute("UPDATE training_attempts SET state='UNKNOWN',state_rev=2 WHERE id=? AND generation=? AND state='DISPATCH_PENDING' AND state_rev=1 AND dispatch_claim=1",(aid,gen)).rowcount!=1:
                 raise ContractError("RECOVERY_FENCED")
+            sr.apply_training(db,self._store_uuid,aid,"RECOVERY")
             changed+=1
+        changed+=lr.recover_all(db,self._store_uuid,self._local_aliases,self._local_producers)
         self._check_reservations(db)
         return changed
