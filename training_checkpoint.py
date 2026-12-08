@@ -8,6 +8,7 @@ an OS sandbox for arbitrary Python callbacks or a production storage quota.
 from __future__ import annotations
 
 from contextlib import contextmanager, closing
+from collections import Counter
 from dataclasses import asdict, dataclass
 from hashlib import sha256
 import hmac
@@ -45,6 +46,8 @@ ROOT_NAME = "training-checkpoints-fixture"
 ANCHOR_NAME = "training-checkpoints-fixture.identity"
 LOCK_NAME = "store.lock"
 MANIFEST_NAME = "manifest.json"
+_CP_RECEIPT_KINDS = {"CP_RESERVE":"RESERVED", "CP_PROMOTE":"COMMITTED",
+                     "CP_DELETE_INTENT":"DELETE_INTENT", "CP_DELETE_DONE":"DELETED"}
 _STORAGE_ACTIVE = threading.local()
 _DTYPES = {"bf16": 2, "f32": 4, "i64": 8}
 _TENSOR_ROLES = ("adapter", "optimizer-m", "optimizer-v")
@@ -279,11 +282,11 @@ class FixtureCheckpointStore:
                                 "key_fingerprints": {k: _sha(v) for k, v in keys.items()}})
         self._readback_source, self._inventory_source = readback_source, inventory_source
         self._identity = None
+        self._init_account = min(p.scope.account_ref for p in profiles)
         if create:
-            self._initialize(profiles[0].scope.account_ref)
+            self._initialize(self._init_account)
         with self._lock() as root:
-            with ledger._read() as db:
-                graph = self._graph(db)
+            graph = self._snapshot()
             self._inventory(root, graph)
 
     def _identity_body(self, root, lock):
@@ -331,11 +334,13 @@ class FixtureCheckpointStore:
                 self._create_anchor(self._identity)
                 with self.ledger._guard() as guard, self.ledger._write((guard, account, "CP_INIT", _sha(self._identity))) as db:
                     guard.ensure(2)
+                    self._check_history(db,guard)
                     self.ledger._check_reservations(db)
                     if db.execute("SELECT 1 FROM training_checkpoint_store").fetchone():
                         _deny("STORAGE_IDENTITY")
                     db.execute("INSERT INTO training_checkpoint_store VALUES (1,?,?)",
                                (self._identity, _sha(self._identity)))
+                    self._check_history(db,guard,proposed=(account,"CP_INIT",_sha(self._identity)))
         except OSError as exc:
             raise ContractError("STORAGE_HOLD") from exc
 
@@ -743,31 +748,95 @@ class FixtureCheckpointStore:
                 or (head is not None and body["previous_checkpoint"] == head[0]
                     and body["previous_manifest_sha256"] == head[2] and body["step"] > head[1]))
 
+    def _check_history(self, db, guard, *, proposed=None):
+        """Reconcile the complete journal history, not merely surviving rows.
+
+        A pending COMMIT may have its exact receipt or no receipt. Neither
+        case clears the uncertainty fence. Every acknowledged COMMIT must
+        still have its exact receipt, and an unjournaled receipt is invalid.
+        CP_INIT is bound to the identity record; all other operations bind
+        the full canonical receipt, including proof, revision and outcome.
+        """
+        expected=Counter()
+        pending=None
+        for seq,(account,operation,receipt_sha,outcome) in guard.cp_transactions.items():
+            entry=(account,operation,receipt_sha)
+            if outcome=="COMMITTED":
+                expected[entry]+=1
+            elif outcome is None:
+                if pending is not None or guard.tx_pending!=(seq,account):
+                    _deny("STORAGE_LEDGER")
+                pending=entry
+            elif outcome!="ROLLED_BACK":
+                _deny("STORAGE_LEDGER")
+        if proposed is not None:
+            if pending is not None or proposed in expected:
+                _deny("STORAGE_LEDGER")
+            expected[proposed]+=1
+        if any(n!=1 for n in expected.values()) or pending in expected:
+            _deny("STORAGE_LEDGER")
+        actual=Counter()
+        for raw,receipt_sha in db.execute("SELECT identity,sha256 FROM training_checkpoint_store"):
+            if type(raw) is not bytes or _sha(raw)!=receipt_sha:
+                _deny("STORAGE_LEDGER")
+            actual[(self._init_account,"CP_INIT",receipt_sha)]+=1
+        operations={kind:op for op,kind in _CP_RECEIPT_KINDS.items()}
+        for account,kind,raw,receipt_sha in db.execute("""SELECT a.account_ref,r.kind,r.payload,r.sha256
+                FROM training_checkpoint_receipts r LEFT JOIN training_checkpoints c ON c.checkpoint_id=r.checkpoint_id
+                LEFT JOIN training_attempts a ON a.id=c.attempt_id"""):
+            if not _id(account) or kind not in operations or type(raw) is not bytes or _sha(raw)!=receipt_sha:
+                _deny("STORAGE_LEDGER")
+            actual[(account,operations[kind],receipt_sha)]+=1
+        if expected-actual or (actual-expected and actual-expected!=Counter([pending])):
+            _deny("STORAGE_LEDGER")
+        return pending is not None
+
     def _snapshot(self):
-        with self.ledger._read() as db:
-            return self._graph(db)
+        # Same arbiter snapshot as the observation receipt history; no file
+        # scan or storage lock acquisition while this arbiter is held.
+        with self.ledger._guard() as guard, self.ledger._read() as db:
+            graph=self._graph(db)
+            pending=self._check_history(db,guard)
+            graph["cp_pending"]=pending
+            return graph
 
     @staticmethod
     def _answer(row, state):
         return CheckpointReceiptV1(row["checkpoint_id"], row["revision"], row["sha256"], state, row["step"])
 
     @contextmanager
-    def _mutation(self, row, operation, *, timed=True, evidence=None):
+    def _mutation(self, row, operation, *, timed=True):
         account = row["ref"].scope.account_ref
-        action_sha=_digest({"operation":operation,"manifest_sha256":row["sha256"],"evidence":evidence})
-        with self.ledger._guard() as guard, self.ledger._write((guard, account, operation, action_sha)) as db:
-            if timed:
-                with self.ledger._timed(db, account, guard) as now:
-                    yield db, now
-            else:
-                guard.ensure(2)
-                yield db, None
+        # The existing writer consumes this action only on successful exit.
+        # Seal it with the exact receipt written inside the same transaction,
+        # before commit_action durably appends TX_PENDING.
+        with self.ledger._guard() as guard:
+            action=[guard,account,operation,None]
+            with self.ledger._write(action) as db:
+                self._check_history(db,guard)
+                def seal():
+                    receipt=db.execute("""SELECT payload,sha256 FROM training_checkpoint_receipts
+                        WHERE checkpoint_id=? AND kind=?""",(row["checkpoint_id"],_CP_RECEIPT_KINDS[operation])).fetchone()
+                    if receipt is None or _sha(receipt[0])!=receipt[1]:
+                        _deny("STORAGE_LEDGER")
+                    action[3]=receipt[1]
+                    self._check_history(db,guard,proposed=(account,operation,receipt[1]))
+                if timed:
+                    with self.ledger._timed(db, account, guard) as now:
+                        yield db, now
+                        seal()
+                else:
+                    guard.ensure(2)
+                    yield db, None
+                    seal()
 
     def _barrier(self):
         # Before any file creation/unlink, verify a definite durable intent
         # and do not continue through CLOCK/TX uncertainty. No file I/O here.
         with self.ledger._guard() as guard:
             guard.ensure(0)
+            with self.ledger._read() as db:
+                self._check_history(db,guard)
 
     @staticmethod
     def _names(row):
@@ -927,6 +996,8 @@ class FixtureCheckpointStore:
         """Inventory-only recovery; no auto promotion, write, release or delete."""
         with self._lock() as root:
             graph = self._snapshot()
+            if graph["cp_pending"]:
+                _deny("COMMIT_HOLD")
             inventory = self._inventory(root, graph)
             return {"used_bytes": graph["used"], "cap_bytes": CHECKPOINT_STORE_CAP_BYTES,
                     "checkpoints": {cp: {"state": row["state"], **inventory[cp],
@@ -996,7 +1067,12 @@ class FixtureCheckpointStore:
             _deny("CHECKPOINT_FENCED")
         return state,rev
 
-    def _write_file(self, folder, name, data):
+    def _write_file(self, folder, name, data, spec):
+        # No writes (not even create) from mutable caller state. Check the
+        # per-file bound from the durable manifest, not just len(data).
+        if (type(data) is not bytes or name!=spec["name"]
+                or len(data)!=spec["size"] or _sha(data)!=spec["sha256"]):
+            _deny("CHECKPOINT_READBACK")
         with closing_fd(os.open(name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=folder)) as fd:
             view=memoryview(data)
             for offset in range(0,len(view),65536):
@@ -1004,7 +1080,7 @@ class FixtureCheckpointStore:
                 if os.write(fd,chunk)!=len(chunk):
                     _deny("STORAGE_SHORT_WRITE")
             st=os.fstat(fd)
-            if st.st_size!=len(data) or st.st_blocks*512>len(data)+ALLOCATION_BYTES:
+            if st.st_size!=spec["size"] or st.st_blocks*512>spec["size"]+ALLOCATION_BYTES:
                 _deny("STORAGE_HOLD")
             os.fsync(fd)
 
@@ -1012,11 +1088,17 @@ class FixtureCheckpointStore:
         """Explicit bounded write; never grants a checkpoint or resume."""
         body,ref,profile=self._manifest(statement)
         expected={f["name"]:f for f in body["files"]}
-        if (type(files) is not dict or set(files)!=set(expected)
-                or any(type(data) is not bytes or len(data)!=expected[n]["size"]
-                       or _sha(data)!=expected[n]["sha256"] for n,data in files.items())):
+        if type(files) is not dict:
             _deny("CHECKPOINT_READBACK")
-        for name,data in files.items():
+        # A plain-dict copy under the trusted CPython fixture captures
+        # immutable bytes references; never consult the caller map again.
+        snapshot=tuple(files.copy().items())
+        if (any(type(n) is not str for n,_ in snapshot)
+                or {n for n,_ in snapshot}!=set(expected)
+                or any(type(data) is not bytes or len(data)!=expected[n]["size"]
+                       or _sha(data)!=expected[n]["sha256"] for n,data in snapshot)):
+            _deny("CHECKPOINT_READBACK")
+        for name,data in snapshot:
             f=expected[name]
             if f["format"]=="canonical-json-v1":
                 self._state_file(data,f["role"],body)
@@ -1032,15 +1114,23 @@ class FixtureCheckpointStore:
             with self.ledger._read() as db:
                 current=self._graph(db)
                 self._current_candidate(db,current,row)
+            # Rebind the frozen payload (including the wrapper manifest) to
+            # the exact durable revision and its full copy charge before IO.
+            specs={f["name"]:f for f in self._expected_files(row,row["body"])}
+            payloads=(*snapshot,(MANIFEST_NAME,row["manifest"]))
+            budget=_file_charge(row["body"]["files"],len(row["manifest"]))
+            if (budget!=row["charge"]["reserved_bytes"] or row["charge"]["released"]
+                    or {n for n,_ in payloads}!=set(specs)
+                    or any(len(data)!=specs[n]["size"] or _sha(data)!=specs[n]["sha256"] for n,data in payloads)):
+                _deny("STORAGE_LEDGER")
             self._barrier()
-            self._free(root,row["charge"]["reserved_bytes"],len(files)+2)
+            self._free(root,budget,len(payloads)+1)
             stage,_=self._names(row)
             os.mkdir(stage,0o700,dir_fd=root)
             os.fsync(root)
             with self._directory(root,stage) as folder:
-                for name,data in sorted(files.items()):
-                    self._write_file(folder,name,data)
-                self._write_file(folder,MANIFEST_NAME,row["manifest"])
+                for name,data in sorted(payloads):
+                    self._write_file(folder,name,data,specs[name])
                 os.fsync(folder)
             os.fsync(root)
             return self._answer(row,"STAGING")
@@ -1123,7 +1213,7 @@ class FixtureCheckpointStore:
             if (final!={"name":immutable,"complete":True,"observed_bytes":observed}
                     or _digest(self._deletion_inventory(root,row,final))!=proof["payload"]["result"]["inventory_sha256"]):
                 _deny("CHECKPOINT_READBACK")
-            with self._mutation(row,"CP_PROMOTE",evidence=proof) as (db,now):
+            with self._mutation(row,"CP_PROMOTE") as (db,now):
                 if self._manifest(statement)!=(body,ref,profile):
                     _deny("CHECKPOINT_BINDING")
                 self._check_proof(row,"readback",proof)
@@ -1250,7 +1340,7 @@ class FixtureCheckpointStore:
                 plan=self._delete_plan(root,graph,row,statuses)
                 if _digest(plan)!=body["plan_sha256"]:
                     _deny("CHECKPOINT_DELETE_BINDING")
-                with self._mutation(row,"CP_DELETE_INTENT",timed=False,evidence={"authorization":authorization,"plan":plan}) as (db,_):
+                with self._mutation(row,"CP_DELETE_INTENT",timed=False) as (db,_):
                     self._check_delete(row,authorization)
                     self._validate_delete_plan(row,plan,authorization,row["body"])
                     current=self._graph(db)
@@ -1279,7 +1369,7 @@ class FixtureCheckpointStore:
             proof=self._observe_proof(fresh,"inventory",absent)
             if self._inventory(root,current)[row["checkpoint_id"]]["name"] is not None:
                 _deny("STORAGE_INVENTORY")
-            with self._mutation(fresh,"CP_DELETE_DONE",timed=False,evidence={"absence":proof,"intent_sha256":intent_digest}) as (db,_):
+            with self._mutation(fresh,"CP_DELETE_DONE",timed=False) as (db,_):
                 self._check_proof(fresh,"inventory",proof,{"absent":True,"readers_drained":True,"intent_sha256":intent_digest})
                 g=self._graph(db);r=g["rows"][row["checkpoint_id"]]
                 if (r["state"]!="DELETING" or _digest(r["intent"])!=intent_digest

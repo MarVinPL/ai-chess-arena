@@ -815,3 +815,214 @@ def test_cp47_48_no_resume_settlement_or_live_entry(f):
     assert r.synthetic and not r.live_allowed
     assert f.h.rows("SELECT dispatch_consumed,settlement_state FROM training_quota_claims")==[(1,"UNCERTAIN")]
     assert len(locks(f.h))==3
+
+
+# B3C.1: only R1 (immutable input/bounded writes) and R2 (complete CP history).
+@pytest.mark.parametrize("change",["over-reservation","same-size","added-name","removed-name"])
+def test_cp09_10_13_14_15_16_19_r1_snapshot_before_lock(f,change,monkeypatch):
+    import threading
+    m,files=f.statement()
+    original_files=dict(files)
+    r=f.store.reserve_fixture(m)
+    charge=f.h.rows("SELECT reserved_bytes FROM training_storage_charges")[0][0]
+    before=f.store.recover_fixture()["used_bytes"]
+    original=f.store._lock
+    entered=threading.Event()
+    result=[];errors=[]
+    @contextmanager
+    def mark(*args,**kw):
+        entered.set()
+        with original(*args,**kw) as root:yield root
+    def writer():
+        try:result.append(f.store.stage_fixture(m,files))
+        except BaseException as e:errors.append(str(e))
+    with original():
+        monkeypatch.setattr(f.store,"_lock",mark)
+        t=threading.Thread(target=writer);t.start()
+        assert entered.wait(1)
+        if change=="over-reservation":files["adapter.bin"]=b"x"*(charge+1)
+        elif change=="same-size":files["adapter.bin"]=b"x"*len(files["adapter.bin"])
+        elif change=="added-name":files["extra.bin"]=b"x"
+        else:del files["adapter.bin"]
+    t.join(5);assert not t.is_alive()
+    assert len(result)==1 and result[0]==r and not errors
+    root=f.store.root/("s-"+r.revision)
+    assert set(x.name for x in root.iterdir())==set(original_files)|{cp.MANIFEST_NAME}
+    assert all((root/n).read_bytes()==data for n,data in original_files.items())
+    assert f.store.recover_fixture()["used_bytes"]==before
+    assert f.store.promote_fixture(m).state=="COMMITTED"
+    assert stop(f.h,f.x).state=="STOPPING" and len(locks(f.h))==3
+
+
+@pytest.mark.parametrize("kind",["too-large","wrong-hash","wrong-name"])
+def test_cp06_19_r1_writer_checks_exact_durable_file_bound_before_create(f,kind):
+    m,files=f.statement();r=f.store.reserve_fixture(m)
+    row=f.store._snapshot()["rows"][r.checkpoint_id]
+    spec=next(x for x in f.store._expected_files(row,row["body"]) if x["name"]=="adapter.bin")
+    data=files["adapter.bin"];name=spec["name"]
+    if kind=="too-large":data+=b"x"
+    elif kind=="wrong-hash":data=b"x"*len(data)
+    else:name="unreserved.bin"
+    with f.store._lock() as root:
+        deny(lambda:f.store._write_file(root,name,data,spec),"CHECKPOINT_READBACK")
+        assert os.listdir(root)==[cp.LOCK_NAME]
+    assert f.h.rows("SELECT state FROM training_checkpoints")==[("STAGING",)]
+
+
+def test_cp06_19_r1_reject_mutable_payload_and_nonplain_key(f):
+    m,files=f.statement();f.store.reserve_fixture(m)
+    bad=dict(files);bad["adapter.bin"]=bytearray(bad["adapter.bin"])
+    deny(lambda:f.store.stage_fixture(m,bad),"CHECKPOINT_READBACK")
+    class String(str):pass
+    bad=dict(files);value=bad.pop("adapter.bin");bad[String("adapter.bin")]=value
+    deny(lambda:f.store.stage_fixture(m,bad),"CHECKPOINT_READBACK")
+    assert set(x.name for x in f.store.root.iterdir())=={cp.LOCK_NAME}
+
+
+def r2_remove_checkpoint_metadata(f,r):
+    # Localized loss of a related set. No changes to guard, identity,
+    # other claims, signatures, or the remaining graph.
+    with closing(sqlite3.connect(f.h.ledger.path)) as db,db:
+        for table in ("training_checkpoint_receipts","training_storage_charges","training_checkpoints"):
+            db.execute("DELETE FROM "+table+" WHERE checkpoint_id=?",(r.checkpoint_id,))
+
+
+@pytest.mark.parametrize("phase",["reserved","deleted","deleted-committed"])
+def test_cp18_23_25_26_30_r2_whole_acknowledged_record_loss(f,phase):
+    m,files=f.statement()
+    r=f.store.reserve_fixture(m)
+    if phase=="deleted":
+        f.store.stage_fixture(m,files)
+        f.store.delete_fixture(f.auth_delete(f.store.plan_delete_fixture(r.checkpoint_id)))
+    elif phase=="deleted-committed":
+        f.store.stage_fixture(m,files);f.store.promote_fixture(m)
+        f.publish(2);f.publish(3)
+        f.store.delete_fixture(f.auth_delete(f.store.plan_delete_fixture(r.checkpoint_id)))
+        assert f.h.rows("SELECT checkpoint_id FROM training_checkpoint_heads")==[("checkpoint-3",)]
+    journal=f.h.ledger.guard_path.read_bytes()
+    r2_remove_checkpoint_metadata(f,r)
+    deny(f.store.recover_fixture,"STORAGE_LEDGER")
+    deny(lambda:f.store.reserve_fixture(m),"STORAGE_LEDGER")
+    f.h.ledger=f.h.open()
+    deny(f.open,"STORAGE_LEDGER")
+    assert f.h.ledger.guard_path.read_bytes().startswith(journal)
+    assert stop(f.h,f.x).state=="STOPPING"
+    assert len(locks(f.h))==3
+    assert f.h.rows("SELECT settlement_state FROM training_quota_claims")==[("UNCERTAIN",)]
+
+
+@pytest.mark.parametrize("kind,field",[("RESERVED","reserved_at"),("COMMITTED","accepted_at")])
+def test_cp23_24_r2_rehashed_receipt_and_matching_metadata_still_denied(f,kind,field):
+    m,files=f.statement();r=f.store.reserve_fixture(m)
+    if kind=="COMMITTED":
+        f.store.stage_fixture(m,files);f.store.promote_fixture(m)
+    raw=f.h.rows("SELECT payload FROM training_checkpoint_receipts WHERE kind=?",(kind,))[0][0]
+    receipt=cp._json(raw);receipt[field]+=1
+    raw=state_json(receipt)
+    with closing(sqlite3.connect(f.h.ledger.path)) as db,db:
+        if kind=="RESERVED":
+            db.execute("UPDATE training_checkpoints SET reserved_at=reserved_at+1")
+        db.execute("UPDATE training_checkpoint_receipts SET payload=?,sha256=? WHERE kind=?",(raw,cp._sha(raw),kind))
+    deny(f.store.recover_fixture,"STORAGE_LEDGER")
+    deny(f.open,"STORAGE_LEDGER")
+    assert stop(f.h,f.x).state=="STOPPING"
+
+
+def test_cp30_r2_alternate_validly_signed_absence_cannot_replace_receipt(f):
+    m,files=f.statement();r=f.store.reserve_fixture(m);f.store.stage_fixture(m,files)
+    f.store.delete_fixture(f.auth_delete(f.store.plan_delete_fixture(r.checkpoint_id)))
+    raw=f.h.rows("SELECT payload FROM training_checkpoint_receipts WHERE kind='DELETED'")[0][0]
+    receipt=cp._json(raw)
+    proof=receipt["absence"];proof["payload"]["challenge"]["nonce"]=secrets.token_hex(32)
+    proof["signature"]=cp._signature(f.keys["inventory"],"inventory",state_json(proof["payload"]))
+    raw=state_json(receipt)
+    f.h.fixture_sql("UPDATE training_checkpoint_receipts SET payload=?,sha256=? WHERE kind='DELETED'",(raw,cp._sha(raw)))
+    deny(f.store.recover_fixture,"STORAGE_LEDGER")
+    assert stop(f.h,f.x).state=="STOPPING"
+
+
+def test_cp18_25_r2_initialization_history_cannot_be_recreated(f):
+    # No checkpoint files exist. Losing CP_INIT identity rows and namespace
+    # does not authorize creation of a different store in the same epoch.
+    (f.store.root/cp.LOCK_NAME).unlink();f.store.root.rmdir()
+    (f.store.root.parent/cp.ANCHOR_NAME).unlink()
+    f.h.fixture_sql("DELETE FROM training_checkpoint_store")
+    deny(lambda:f.open(create=True),"STORAGE_LEDGER")
+    assert not f.store.root.exists()
+    assert stop(f.h,f.x).state=="STOPPING"
+
+
+@pytest.mark.parametrize("phase",["before","after","after-metadata-loss"])
+def test_cp18_23_24_25_r2_pending_commit_exact_or_absent_remains_hold(f,phase):
+    m,files=f.statement()
+    def child():
+        old=lc._AdmissionGuard._append
+        def append(self,event):
+            if phase=="before" and event[0]=="TX_PENDING" and event[2]=="CP_RESERVE":
+                old(self,event);os._exit(64)
+            if phase!="before" and event[0]=="TX_RESOLVED":os._exit(64)
+            return old(self,event)
+        lc._AdmissionGuard._append=append
+        f.store.reserve_fixture(m)
+    child_exit(child,64)
+    if phase=="after-metadata-loss":
+        identifier=cp._json(m.payload)["checkpoint_id"]
+        with closing(sqlite3.connect(f.h.ledger.path)) as db,db:
+            for table in ("training_checkpoint_receipts","training_storage_charges","training_checkpoints"):
+                db.execute("DELETE FROM "+table+" WHERE checkpoint_id=?",(identifier,))
+    f.h.ledger=f.h.open();f.store=f.open()
+    deny(f.store.recover_fixture,"COMMIT_HOLD")
+    if phase=="after":
+        r=f.store.reserve_fixture(m)
+        assert r.state=="STAGING"
+        deny(lambda:f.store.stage_fixture(m,files),"COMMIT_HOLD")
+    else:
+        deny(lambda:f.store.reserve_fixture(m),"COMMIT_HOLD")
+    assert set(x.name for x in f.store.root.iterdir())=={cp.LOCK_NAME}
+    assert stop(f.h,f.x).state=="STOPPING"
+
+
+def test_cp23_24_30_r2_exact_journal_binding_all_cp_operations(f):
+    m,files=f.statement();r=f.store.reserve_fixture(m);f.store.stage_fixture(m,files)
+    f.store.promote_fixture(m)
+    f.publish(2);f.publish(3)
+    f.store.delete_fixture(f.auth_delete(f.store.plan_delete_fixture(r.checkpoint_id)))
+    identity=f.h.rows("SELECT sha256 FROM training_checkpoint_store")[0][0]
+    expected={(f.h.r.account_ref,"CP_INIT",identity)}
+    expected.update((account,op,sha) for account,kind,sha in f.h.rows("""
+        SELECT a.account_ref,r.kind,r.sha256 FROM training_checkpoint_receipts r
+        JOIN training_checkpoints c ON c.checkpoint_id=r.checkpoint_id
+        JOIN training_attempts a ON a.id=c.attempt_id""")
+        for op,k in cp._CP_RECEIPT_KINDS.items() if k==kind)
+    with f.h.ledger._guard() as guard:
+        actual=[x[:3] for x in guard.cp_transactions.values() if x[3]=="COMMITTED"]
+        assert len(actual)==len(expected) and set(actual)==expected
+        assert {x[1] for x in actual}=={"CP_INIT",*cp._CP_RECEIPT_KINDS}
+    assert f.open().recover_fixture()["checkpoints"][r.checkpoint_id]["state"]=="DELETED"
+
+
+def test_cp23_24_r2_unjournaled_receipt_denied(f):
+    m,files=f.statement();f.store.reserve_fixture(m)
+    lines=f.h.ledger.guard_path.read_bytes().splitlines(keepends=True)
+    assert cp._json(b'{}')=={}
+    import json
+    assert json.loads(lines[-2])[0][1:4]==["TX_PENDING",f.h.r.account_ref,"CP_RESERVE"]
+    assert json.loads(lines[-1])[0][1]=="TX_RESOLVED"
+    f.h.ledger.guard_path.write_bytes(b"".join(lines[:-2]))
+    deny(f.store.recover_fixture,"STORAGE_LEDGER")
+    deny(f.open,"STORAGE_LEDGER")
+    assert stop(f.h,f.x).state=="STOPPING"
+
+
+def test_cp23_24_r2_old_journal_format_not_reinterpreted(f):
+    import json
+    lines=[json.loads(line)[0] for line in f.h.ledger.guard_path.read_bytes().splitlines()]
+    assert lines[0].pop("checkpoint_history")==1
+    # Same trusted fixture, explicitly simulate the previous header format.
+    last="0"*64;raw=b""
+    for event in lines:
+        last=cp._sha(last.encode()+state_json(event))
+        raw+=state_json([event,last])+b"\n"
+    f.h.ledger.guard_path.write_bytes(raw)
+    deny(f.h.open,"FIXTURE_SCHEMA_OR_MAPPING")
+    assert stop(f.h,f.x).state=="STOPPING"

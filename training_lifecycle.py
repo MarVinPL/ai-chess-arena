@@ -153,6 +153,9 @@ class _AdmissionGuard:
         self.clock_pending = None
         self.clock_records = {}
         self.tx_pending = None
+        # CP entries bind exact committed receipt digests. Only CP consumes
+        # this projection; STOP never needs checkpoint metadata or this log.
+        self.cp_transactions = {}
         self.pending = {}
         self.tickets = {}
         self.terminal = {}
@@ -251,10 +254,15 @@ class _AdmissionGuard:
                     or (operation in ("T1","T2") and account in self.pending) or not _hex(request_sha,64)):
                 raise ContractError("ADMISSION_GUARD_HOLD")
             self.tx_pending=(seq,account)
+            if operation.startswith("CP_"):
+                self.cp_transactions[seq]=(account,operation,request_sha,None)
         elif kind=="TX_RESOLVED" and len(args)==2:
             ref,outcome=args
             if type(ref) is not int or self.tx_pending!=(ref,account) or outcome not in ("COMMITTED","ROLLED_BACK"):
                 raise ContractError("ADMISSION_GUARD_HOLD")
+            if ref in self.cp_transactions:
+                entry=self.cp_transactions[ref]
+                self.cp_transactions[ref]=(*entry[:3],outcome)
             self.tx_pending=None
         else:
             raise ContractError("ADMISSION_GUARD_HOLD")
@@ -644,7 +652,7 @@ class IsolatedTrainingLedger:
         return {"schema":2,"device":ident["device"],"inode":ident["inode"],
                 "guard_device":guard_stat.st_dev,"guard_inode":guard_stat.st_ino,
                 "source":"trusted-synchronous-fixture-v2",
-                "receipt_history":1,"store_schema":_STORE_SCHEMA,
+                "receipt_history":1,"checkpoint_history":1,"store_schema":_STORE_SCHEMA,
                 "mapping":_map_digest(self._map),"terminal_config":_terminal_config_digest(self._terminal_config)}
 
     @contextmanager
