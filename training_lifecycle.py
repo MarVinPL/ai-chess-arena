@@ -136,7 +136,8 @@ CREATE TABLE training_resume_claim_receipts(attempt_id INTEGER PRIMARY KEY REFER
 import training_shared_resources as sr
 import training_local_resources as lr
 import training_worker_identity as wi
-_DDL += sr.DDL + wi.DDL
+import training_inference_fixture as inf
+_DDL += sr.DDL + wi.DDL + inf.DDL
 
 def _canonical(value):
     return json.dumps(asdict(value), sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
@@ -935,6 +936,8 @@ class IsolatedTrainingLedger:
                                [(r,) for r in sorted({a[2] for a in sr.alias_rows(self._local_aliases)})])
                 db.executemany("INSERT INTO training_resource_map VALUES (?,?,?,?)",self._map_rows())
                 wi.initialize(db,self._worker_identities)
+                inf.initialize(db,self._worker_identities)
+                inf.budget(db)
                 sr.check_metadata_budget(db,0)
             _init_store_identity(self.path,self._map,store_uuid,self._terminal_config,self._settlement_config,self._local_aliases,self._local_producers,self._worker_identities)
             # A missing guard on reopen is HOLD, never regenerated from SQLite.
@@ -1802,6 +1805,9 @@ class FixtureStopRecovery:
 
     def worker_identities(self,clock):
         return wi.WorkerIdentityFixture(self,clock)
+
+    def inference_fixture(self,clock):
+        return inf.InferenceFixture(self,clock)
 
     def _prepare_control_db(self,*,local=False):
         try:

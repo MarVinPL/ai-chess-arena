@@ -3,7 +3,7 @@
 No worker protocol, real execution, network, provider or local training grant.
 All domain events and ownership changes are committed by the one shared DB.
 """
-from contextlib import contextmanager
+from contextlib import contextmanager,nullcontext
 from dataclasses import dataclass,asdict
 try:
     import fcntl
@@ -151,13 +151,24 @@ class _Journal:
             if self.pending is not None or proposed[0] in expected:deny("LOCAL_COMMIT_HOLD")
             expected[proposed[0]]=proposed[1]
         actual={}
-        for seq,payload,rd in db.execute("""SELECT journal_sequence,payload,sha256 FROM execution_local_history
-                    WHERE resource_id=? AND journal_sequence IS NOT NULL""",(resource,)):
+        import training_inference_fixture as inf
+        for seq,payload,rd,gen in db.execute("""SELECT journal_sequence,payload,sha256,generation FROM execution_local_history
+                    WHERE resource_id=? AND journal_sequence IS NOT NULL ORDER BY generation,revision""",(resource,)):
             if not _int(seq,1) or type(payload) is not bytes or digest(payload)!=rd or seq in actual:deny()
-            actual[seq]=rd
+            body=json.loads(payload)
+            if set(body["details"])=={"inference_sha256"}:
+                pair=db.execute("SELECT payload,sha256,journal_sequence FROM execution_local_history WHERE resource_id=? AND generation=? AND revision=1",(resource,gen)).fetchone()
+                if pair is None or pair[2] is not None or digest(pair[0])!=pair[1]:deny()
+                claim=json.loads(pair[0])
+                if claim["event"]!="CLAIM" or claim["ref"]!=body["ref"] or claim["previous_sha256"]!=rd:deny()
+                actual[seq]=inf.composite(rd,pair[1])
+            else:actual[seq]=rd
         if self.control is not None:
             import training_worker_identity as wi
             for seq,rd in wi.journal_records(db,self.control,resource).items():
+                if seq in actual:deny()
+                actual[seq]=rd
+            for seq,rd in inf.journal_records(db,self.control,resource).items():
                 if seq in actual:deny()
                 actual[seq]=rd
         if any(actual.get(seq)!=rd for seq,rd in expected.items()):deny()
@@ -329,7 +340,7 @@ def check_graph(db,uuid,aliases,config):
             prior=active.get(resource)
             if event=="GRANT":
                 if (prior is not None or gen!=high[resource]+1 or state!="RESERVED" or rev!=0
-                        or not _int(seq,1) or details!={} or (resource,ref.operation_id) in operations
+                        or not _int(seq,1) or (details!={} and not (ref.kind=="INFERENCE" and set(details)=={"inference_sha256"} and _hex(details["inference_sha256"],64))) or (resource,ref.operation_id) in operations
                         or ref.lease in leases or gen>MAX_GRANTS):
                     deny()
                 high[resource]=gen;operations.add((resource,ref.operation_id));leases.add(ref.lease)
@@ -337,7 +348,8 @@ def check_graph(db,uuid,aliases,config):
                 if prior is None or prior[0]!=ref or rev!=prior[1]["revision"]+1:deny()
                 old=prior[1]["state"]
                 if event=="CLAIM":
-                    if (old!="RESERVED" or state!="DISPATCH_PENDING" or not _int(seq,1)
+                    paired=set(prior[1]["details"])=={"inference_sha256"}
+                    if (old!="RESERVED" or state!="DISPATCH_PENDING" or (seq is not None if paired else not _int(seq,1))
                             or set(details)!={"incarnation","claimed_at","nonce"} or not _int(details["claimed_at"])
                             or not _hex(details["nonce"],64)
                             or details["claimed_at"]<time_hi.get(resource,0)
@@ -378,6 +390,8 @@ def check_graph(db,uuid,aliases,config):
         expected={r:_owner(*v) for r,v in active.items()}
         if actual!=expected or any(r[0] in resources for r in db.execute("SELECT resource_id FROM execution_resource_claims WHERE kind='TRAINING'")):
             deny("RESERVATION_INCONSISTENT")
+        from training_inference_fixture import check_projection
+        check_projection(db,history,active)
         return history,active,last
     except (ValueError,TypeError,KeyError,IndexError,OverflowError) as exc:
         if isinstance(exc,ContractError):raise
@@ -390,7 +404,8 @@ def _budget(db):
         (SELECT name FROM sqlite_master WHERE tbl_name='execution_local_history')""").fetchone()[0]
     if not _int(n) or not _int(used) or 4*used>HISTORY_BYTES*(n+1) or HISTORY_BYTES*(n+1)>HISTORY_CAP:
         deny("LOCAL_STORAGE_HOLD")
-    sr.check_metadata_budget(db,db.execute("SELECT count(*) FROM training_checkpoints").fetchone()[0])
+    from training_inference_fixture import budget
+    budget(db)
 
 
 def _append(db,ref,event,state,rev,prev,seq,details,old):
@@ -462,7 +477,8 @@ class LocalResourceFixture:
                      for (r,_,_),(_,b,_) in history.items()
                      if r==resource and b["event"] in ("CLAIM","TERMINAL")),default=0)
         from training_worker_identity import minimum_time
-        minimum=max(minimum,minimum_time(db,resource))
+        from training_inference_fixture import minimum_time as inference_time
+        minimum=max(minimum,minimum_time(db,resource),inference_time(db,resource))
         row=db.execute("SELECT clock_hi FROM execution_local_clock WHERE resource_id=?",(resource,)).fetchone()
         if row is None or not _int(row[0],minimum):deny("LOCAL_CLOCK_HOLD")
         return row[0]
@@ -590,21 +606,34 @@ class LocalResourceFixture:
             history,_,_=self._graph(db)
             old_receipt=self._terminal_history(history,proof)
             if old_receipt is not None:return old_receipt
-        with c._connection("rw") as db:
-            _verify(proof,c._store_uuid,c._local_aliases,c._local_producers)
-            history,active,last=self._graph(db)
-            old_receipt=self._terminal_history(history,proof)
-            if old_receipt is not None:return old_receipt
-            old=active.get(resource)
-            if old is None or old[0]!=ref or old[1]["state"] not in ("DISPATCH_PENDING","UNKNOWN","STOPPING") or old[1]["revision"]!=proof.expected_rev:
-                deny("LOCAL_FENCED")
-            claim=history[(resource,ref.generation,1)][1]["details"]
-            if proof.incarnation!=claim["incarnation"] or proof.observed_at<claim["claimed_at"]:
-                deny("LOCAL_TERMINAL_BINDING")
-            with self._timed(db,resource,history) as now:
-                if not 0<=now-proof.observed_at<=MAX_AGE:
+            grant=history.get((resource,ref.generation,0))
+            bound=grant is not None and set(grant[1]["details"])=={"inference_sha256"}
+            if bound and db.execute("SELECT 1 FROM execution_inference_jobs WHERE resource_id=? AND generation=? AND result_json IS NOT NULL AND applied_checkpoint IS NULL",(resource,ref.generation)).fetchone():
+                deny("INFERENCE_RESULT_PENDING")
+        # Inference release additionally proves complete staged/apply history.
+        # This is NOT a STOP/T6 prerequisite; a lost journal fences release,
+        # while independent STOP continues to retain the potentially live owner.
+        with (_journal(c,resource) if bound else nullcontext(None)) as j:
+            with c._connection("rw") as db:
+                _verify(proof,c._store_uuid,c._local_aliases,c._local_producers)
+                history,active,last=self._graph(db)
+                old_receipt=self._terminal_history(history,proof)
+                if old_receipt is not None:return old_receipt
+                old=active.get(resource)
+                if old is None or old[0]!=ref or old[1]["state"] not in ("DISPATCH_PENDING","UNKNOWN","STOPPING") or old[1]["revision"]!=proof.expected_rev:
+                    deny("LOCAL_FENCED")
+                actual_bound=set(history[(resource,ref.generation,0)][1]["details"])=={"inference_sha256"}
+                if actual_bound!=bound:deny("LOCAL_FENCED")
+                if j is not None:
+                    j.check(db,resource)
+                    if j.pending is not None:deny("LOCAL_COMMIT_HOLD")
+                claim=history[(resource,ref.generation,1)][1]["details"]
+                if proof.incarnation!=claim["incarnation"] or proof.observed_at<claim["claimed_at"]:
                     deny("LOCAL_TERMINAL_BINDING")
-                rev=proof.expected_rev+1
-                rd=_append(db,ref,"TERMINAL","STOPPED",rev,last[resource],None,{"proof":asdict(proof),"accepted_at":now},old)
-                self._graph(db)
-                return LocalReceipt(ref,"STOPPED",rev,rd)
+                with self._timed(db,resource,history) as now:
+                    if not 0<=now-proof.observed_at<=MAX_AGE:
+                        deny("LOCAL_TERMINAL_BINDING")
+                    rev=proof.expected_rev+1
+                    rd=_append(db,ref,"TERMINAL","STOPPED",rev,last[resource],None,{"proof":asdict(proof),"accepted_at":now},old)
+                    self._graph(db)
+                    return LocalReceipt(ref,"STOPPED",rev,rd)
