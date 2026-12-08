@@ -427,6 +427,7 @@
         "hf_training_preflight.py",
         "lora_runtime_contract.py",
         "training_lifecycle.py",
+        "training_checkpoint.py",
         "configs/issue-450/**",
         "configs/issue-618/**"
       ],

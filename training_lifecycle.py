@@ -1,7 +1,6 @@
-"""#451 B2D: isolated fixture-only admission, STOP/recovery and terminal evidence.
+"""#451 B3C: isolated fixture lifecycle and checkpoint metadata.
 
-No production entry point, transport, STOP delivery, real terminal evidence, resume,
-or checkpoint storage. Fixture principals/clock/resource map are trusted test
+No production entry point, transport, STOP delivery, real terminal evidence or resume. Fixture principals/clock/resource map are trusted test
 inputs, not real authentication or provider evidence.
 """
 from __future__ import annotations
@@ -35,13 +34,13 @@ CHECKPOINT_STORE_CAP_BYTES = 2_000_000_000
 MAX_GENERATION = 2**53 - 1
 _DB_NAME = "training-lifecycle-fixture.sqlite3"
 _APP_ID = 0x41544C32
-_STORE_SCHEMA = 5
+_STORE_SCHEMA = 6
 _IDENTITY_NAME = "training-lifecycle-fixture.identity"
 _GUARD_LIMIT = 1024 * 1024
 _GUARD_NAME = "training-lifecycle-fixture.guard"
 _ACTIVE = threading.local()
 _DDL = """
-CREATE TABLE training_schema(version INTEGER PRIMARY KEY CHECK(version=5), store_uuid TEXT NOT NULL);
+CREATE TABLE training_schema(version INTEGER PRIMARY KEY CHECK(version=6), store_uuid TEXT NOT NULL);
 CREATE TABLE training_observation_receipts(ticket INTEGER PRIMARY KEY, payload BLOB NOT NULL, sha256 TEXT NOT NULL);
 CREATE TABLE training_store_policy(store_id INTEGER PRIMARY KEY CHECK(store_id=1),
  cap_bytes INTEGER NOT NULL CHECK(cap_bytes=2000000000));
@@ -105,6 +104,24 @@ CREATE TABLE training_terminal_observations(id INTEGER PRIMARY KEY, attempt_id I
  producer_id TEXT NOT NULL, observation_id TEXT NOT NULL UNIQUE, sequence INTEGER NOT NULL,
  payload BLOB NOT NULL, sha256 TEXT NOT NULL, previous_state TEXT NOT NULL, previous_rev INTEGER NOT NULL,
  accepted_at INTEGER NOT NULL, receipt_payload BLOB NOT NULL, receipt_sha256 TEXT NOT NULL, UNIQUE(producer_id,sequence));
+CREATE TABLE training_checkpoint_store(store_id INTEGER PRIMARY KEY CHECK(store_id=1),
+ identity BLOB NOT NULL, sha256 TEXT NOT NULL);
+CREATE TABLE training_checkpoints(checkpoint_id TEXT PRIMARY KEY NOT NULL, task_id TEXT NOT NULL,
+ attempt_id INTEGER NOT NULL, step INTEGER NOT NULL CHECK(step>0),
+ revision TEXT NOT NULL UNIQUE, manifest BLOB NOT NULL, sha256 TEXT NOT NULL,
+ reserved_at INTEGER NOT NULL, reserved_rev INTEGER NOT NULL,
+ state TEXT NOT NULL CHECK(state IN ('STAGING','COMMITTED','DELETING','DELETED')),
+ UNIQUE(task_id,step));
+CREATE TABLE training_storage_charges(checkpoint_id TEXT PRIMARY KEY NOT NULL,
+ reserved_bytes INTEGER NOT NULL CHECK(reserved_bytes>0), metadata_bytes INTEGER NOT NULL CHECK(metadata_bytes>0),
+ observed_bytes INTEGER NOT NULL CHECK(observed_bytes>=0), released INTEGER NOT NULL CHECK(released IN (0,1)));
+CREATE TABLE training_checkpoint_receipts(checkpoint_id TEXT NOT NULL,
+ kind TEXT NOT NULL CHECK(kind IN ('RESERVED','COMMITTED','DELETE_INTENT','DELETED')),
+ payload BLOB NOT NULL, sha256 TEXT NOT NULL, PRIMARY KEY(checkpoint_id,kind));
+CREATE TABLE training_checkpoint_heads(task_id TEXT PRIMARY KEY NOT NULL,
+ checkpoint_id TEXT NOT NULL UNIQUE, step INTEGER NOT NULL, manifest_sha256 TEXT NOT NULL);
+CREATE TABLE training_checkpoint_pins(attempt_id INTEGER PRIMARY KEY,
+ checkpoint_id TEXT NOT NULL);
 """
 
 def _canonical(value):
@@ -230,7 +247,8 @@ class _AdmissionGuard:
             del self.pending[account]
         elif kind=="TX_PENDING" and len(args)==2 and self.tx_pending is None and self.clock_pending is None:
             operation,request_sha=args
-            if operation not in ("T1","T2","T3") or (operation!="T3" and account in self.pending) or not _hex(request_sha,64):
+            if (operation not in ("T1","T2","T3","CP_INIT","CP_RESERVE","CP_PROMOTE","CP_DELETE_INTENT","CP_DELETE_DONE")
+                    or (operation in ("T1","T2") and account in self.pending) or not _hex(request_sha,64)):
                 raise ContractError("ADMISSION_GUARD_HOLD")
             self.tx_pending=(seq,account)
         elif kind=="TX_RESOLVED" and len(args)==2:
