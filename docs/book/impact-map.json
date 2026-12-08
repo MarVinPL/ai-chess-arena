@@ -430,6 +430,7 @@
         "training_checkpoint.py",
         "training_shared_resources.py",
         "training_local_resources.py",
+        "training_worker_identity.py",
         "configs/issue-450/**",
         "configs/issue-618/**"
       ],

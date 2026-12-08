@@ -100,7 +100,9 @@ def check_pins(pins,aliases):
 
 
 class _Journal:
-    def __init__(self,fd,header):
+    def __init__(self,fd,header,control=None):
+        self.control=control
+        self.resource=header.get("resource")
         self.fd=fd;self.last="0"*64;self.seq=-1;self.pending=None;self.committed={}
         st=os.fstat(fd)
         if not 0<st.st_size<=JOURNAL_LIMIT:deny("LOCAL_JOURNAL_HOLD")
@@ -153,6 +155,11 @@ class _Journal:
                     WHERE resource_id=? AND journal_sequence IS NOT NULL""",(resource,)):
             if not _int(seq,1) or type(payload) is not bytes or digest(payload)!=rd or seq in actual:deny()
             actual[seq]=rd
+        if self.control is not None:
+            import training_worker_identity as wi
+            for seq,rd in wi.journal_records(db,self.control,resource).items():
+                if seq in actual:deny()
+                actual[seq]=rd
         if any(actual.get(seq)!=rd for seq,rd in expected.items()):deny()
         extra={s:r for s,r in actual.items() if s not in expected}
         if extra and (self.pending is None or extra!={self.pending[0]:self.pending[1]}):deny()
@@ -203,9 +210,11 @@ def _journal(control,resource):
         fs=os.statvfs(path.parent)
         # Separate local-only history and journal envelope. This is a
         # logical reservation plus independent current filesystem check.
-        if fs.f_bavail*fs.f_frsize < JOURNAL_AGGREGATE+HISTORY_CAP or fs.f_favail<32:
+        from training_worker_identity import IDENTITY_CAP
+        reserve=IDENTITY_CAP if control._worker_identities else 0
+        if fs.f_bavail*fs.f_frsize < JOURNAL_AGGREGATE+HISTORY_CAP+reserve or fs.f_favail<32:
             deny("LOCAL_STORAGE_HOLD")
-        yield _Journal(fd,header)
+        yield _Journal(fd,header,control)
     except OSError as exc:raise ContractError("LOCAL_JOURNAL_HOLD") from exc
     finally:
         if fd is not None:os.close(fd)
@@ -448,6 +457,8 @@ class LocalResourceFixture:
         minimum=max((b["details"]["claimed_at" if b["event"]=="CLAIM" else "accepted_at"]
                      for (r,_,_),(_,b,_) in history.items()
                      if r==resource and b["event"] in ("CLAIM","TERMINAL")),default=0)
+        from training_worker_identity import minimum_time
+        minimum=max(minimum,minimum_time(db,resource))
         row=db.execute("SELECT clock_hi FROM execution_local_clock WHERE resource_id=?",(resource,)).fetchone()
         if row is None or not _int(row[0],minimum):deny("LOCAL_CLOCK_HOLD")
         return row[0]

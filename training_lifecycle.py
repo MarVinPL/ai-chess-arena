@@ -135,7 +135,8 @@ CREATE TABLE training_resume_claim_receipts(attempt_id INTEGER PRIMARY KEY REFER
 
 import training_shared_resources as sr
 import training_local_resources as lr
-_DDL += sr.DDL
+import training_worker_identity as wi
+_DDL += sr.DDL + wi.DDL
 
 def _canonical(value):
     return json.dumps(asdict(value), sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
@@ -416,7 +417,7 @@ def _file_identity(path):
     except OSError as exc:raise ContractError("FIXTURE_DATABASE") from exc
 
 
-def _load_store_identity(path,mapping,terminal_config,settlement_config,aliases=None,local_producers=None):
+def _load_store_identity(path,mapping,terminal_config,settlement_config,aliases=None,local_producers=None,worker_identities=None):
     # This file is trusted initialization configuration, independent of the
     # admission journal. It is never reconstructed from a database on reopen.
     try:
@@ -429,7 +430,7 @@ def _load_store_identity(path,mapping,terminal_config,settlement_config,aliases=
         data=json.loads(raw)
         pins=lr.check_pins(data["local_journals"],aliases or {})
         expected={**_file_identity(path),"mapping_sha256":_map_digest(mapping),"local_aliases_sha256":sr.config_digest(aliases or {}),
-            "local_producers_sha256":lr.config_digest(local_producers or {}),"local_journals":pins,"terminal_config_sha256":_terminal_config_digest(terminal_config),"settlement_config_sha256":_terminal_config_digest(settlement_config),"store_uuid":data["store_uuid"]}
+            "local_producers_sha256":lr.config_digest(local_producers or {}),"worker_identities_sha256":wi.config_digest(worker_identities or {}),"local_journals":pins,"terminal_config_sha256":_terminal_config_digest(terminal_config),"settlement_config_sha256":_terminal_config_digest(settlement_config),"store_uuid":data["store_uuid"]}
         if not _hex(data["store_uuid"],32) or _guard_bytes(expected)!=raw:
             raise ContractError("FIXTURE_SCHEMA_OR_MAPPING")
         return raw,data["store_uuid"]
@@ -438,11 +439,11 @@ def _load_store_identity(path,mapping,terminal_config,settlement_config,aliases=
         raise ContractError("FIXTURE_STORE_IDENTITY") from exc
 
 
-def _init_store_identity(path,mapping,uuid,terminal_config,settlement_config,aliases=None,local_producers=None):
+def _init_store_identity(path,mapping,uuid,terminal_config,settlement_config,aliases=None,local_producers=None,worker_identities=None):
     identity=_file_identity(path)
     pins=lr.initialize_anchors(path.parent,aliases or {},uuid,local_producers or {},identity["schema_sha256"])
     raw=_guard_bytes({**identity,"mapping_sha256":_map_digest(mapping),"local_aliases_sha256":sr.config_digest(aliases or {}),
-        "local_producers_sha256":lr.config_digest(local_producers or {}),"local_journals":pins,"terminal_config_sha256":_terminal_config_digest(terminal_config),"settlement_config_sha256":_terminal_config_digest(settlement_config),"store_uuid":uuid})
+        "local_producers_sha256":lr.config_digest(local_producers or {}),"worker_identities_sha256":wi.config_digest(worker_identities or {}),"local_journals":pins,"terminal_config_sha256":_terminal_config_digest(terminal_config),"settlement_config_sha256":_terminal_config_digest(settlement_config),"store_uuid":uuid})
     with os.fdopen(os.open(path.with_name(_IDENTITY_NAME),os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600),"wb") as stream:
         stream.write(raw);stream.flush();os.fsync(stream.fileno())
     fd=os.open(path.parent,os.O_RDONLY|os.O_DIRECTORY)
@@ -885,7 +886,7 @@ def _resume_claim_payload(aid,binding_sha,incarnation,now,seq):
 class IsolatedTrainingLedger:
     """Trusted local fixture harness. Not suitable for untrusted filesystem/clients."""
 
-    def __init__(self, directory, *, operator, observer, reader, resource_map, clock, source, stop=None, recovery=None, terminal_producers=None, settlement_producers=None, local_aliases=None, local_terminal_producers=None, create=False):
+    def __init__(self, directory, *, operator, observer, reader, resource_map, clock, source, stop=None, recovery=None, terminal_producers=None, settlement_producers=None, local_aliases=None, local_terminal_producers=None, worker_identities=None, create=False):
         _roles(operator,observer,reader,stop,recovery)
         if (type(resource_map) is not dict or not resource_map or len(resource_map)>256
                 or any(type(s) is not BackendScope or not s.valid() or not _id(k)
@@ -902,12 +903,17 @@ class IsolatedTrainingLedger:
         self._stop,self._recovery=stop,recovery
         self._map, self._clock, self._source = dict(resource_map), clock, source
         self._local_aliases=sr.normalize_aliases(local_aliases,self._map)
+        self._worker_identities=wi.normalize(worker_identities,self._local_aliases)
         self._terminal_config=_terminal_config(terminal_producers,self._map)
         self._settlement_config=_settlement_config(settlement_producers,self._map,self._terminal_config,(operator,observer,reader,stop,recovery))
         self._local_producers=lr.producers(local_terminal_producers,self._local_aliases,
             tuple(v[0] for v in (*self._terminal_config.values(),*self._settlement_config.values()))+
             tuple(x for x in (operator,observer,reader,stop,recovery) if type(x) is bytes))
         if create:
+            if self._worker_identities:
+                fs=os.statvfs(self.path.parent)
+                if fs.f_bavail*fs.f_frsize<wi.IDENTITY_CAP+lr.JOURNAL_AGGREGATE+lr.HISTORY_CAP:
+                    raise ContractError("WORKER_IDENTITY_STORAGE_HOLD")
             if (self.guard_path.exists() or self.guard_path.is_symlink() or
                     os.path.lexists(self.path.with_name(_IDENTITY_NAME))):
                 raise FileExistsError(self.guard_path)
@@ -928,8 +934,9 @@ class IsolatedTrainingLedger:
                 db.executemany("INSERT INTO execution_local_clock VALUES (?,0)",
                                [(r,) for r in sorted({a[2] for a in sr.alias_rows(self._local_aliases)})])
                 db.executemany("INSERT INTO training_resource_map VALUES (?,?,?,?)",self._map_rows())
+                wi.initialize(db,self._worker_identities)
                 sr.check_metadata_budget(db,0)
-            _init_store_identity(self.path,self._map,store_uuid,self._terminal_config,self._settlement_config,self._local_aliases,self._local_producers)
+            _init_store_identity(self.path,self._map,store_uuid,self._terminal_config,self._settlement_config,self._local_aliases,self._local_producers,self._worker_identities)
             # A missing guard on reopen is HOLD, never regenerated from SQLite.
             with closing(os.fdopen(os.open(self.guard_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb")) as stream:
                 header = {**self._guard_header(os.fstat(stream.fileno())),"store_uuid":store_uuid}
@@ -942,7 +949,7 @@ class IsolatedTrainingLedger:
                 os.fsync(dirfd)
             finally:
                 os.close(dirfd)
-        self._identity,self._store_uuid=_load_store_identity(self.path,self._map,self._terminal_config,self._settlement_config,self._local_aliases,self._local_producers)
+        self._identity,self._store_uuid=_load_store_identity(self.path,self._map,self._terminal_config,self._settlement_config,self._local_aliases,self._local_producers,self._worker_identities)
         with self._guard():
             with self._read() as db:
                 self._check_reservations(db)
@@ -954,10 +961,10 @@ class IsolatedTrainingLedger:
 
     def control(self):
         return FixtureStopRecovery(self.path.parent,operator=self._operator,observer=self._observer,
-            reader=self._reader,stop=self._stop,recovery=self._recovery,resource_map=self._map,terminal_producers=self._terminal_config,settlement_producers=self._settlement_config,local_aliases=self._local_aliases,local_terminal_producers=self._local_producers)
+            reader=self._reader,stop=self._stop,recovery=self._recovery,resource_map=self._map,terminal_producers=self._terminal_config,settlement_producers=self._settlement_config,local_aliases=self._local_aliases,local_terminal_producers=self._local_producers,worker_identities=self._worker_identities)
 
     def _check_store_file(self):
-        if _load_store_identity(self.path,self._map,self._terminal_config,self._settlement_config,self._local_aliases,self._local_producers)!=(self._identity,self._store_uuid):
+        if _load_store_identity(self.path,self._map,self._terminal_config,self._settlement_config,self._local_aliases,self._local_producers,self._worker_identities)!=(self._identity,self._store_uuid):
             raise ContractError("FIXTURE_STORE_IDENTITY")
 
     def _guard_header(self,guard_stat):
@@ -970,7 +977,7 @@ class IsolatedTrainingLedger:
                 "source":"trusted-synchronous-fixture-v2",
                 "receipt_history":1,"checkpoint_history":1,"settlement_resume_history":1,"shared_resource_history":1,"store_schema":_STORE_SCHEMA,
                 "mapping":_map_digest(self._map),"terminal_config":_terminal_config_digest(self._terminal_config),
-                "settlement_config":_terminal_config_digest(self._settlement_config),"local_aliases":sr.config_digest(self._local_aliases),"local_producers":lr.config_digest(self._local_producers)}
+                "settlement_config":_terminal_config_digest(self._settlement_config),"local_aliases":sr.config_digest(self._local_aliases),"local_producers":lr.config_digest(self._local_producers),"worker_identities":wi.config_digest(self._worker_identities)}
 
     @contextmanager
     def _guard(self):
@@ -1050,6 +1057,7 @@ class IsolatedTrainingLedger:
                 or db.execute("SELECT resource_id FROM training_resources ORDER BY resource_id").fetchall()!=[(k,) for k in sr.resource_ids(self._map,self._local_aliases)]
                 or db.execute("SELECT * FROM execution_resource_aliases ORDER BY namespace,worker_id").fetchall()!=sr.alias_rows(self._local_aliases)):
             raise ContractError("FIXTURE_SCHEMA_OR_MAPPING")
+        wi.check_config(db,self._worker_identities)
 
     def _check_receipts(self,db,guard):
         """Cross-bind immutable observation outcomes and current account pointers."""
@@ -1754,7 +1762,7 @@ class FixtureStopRecovery:
     _check_store_file=IsolatedTrainingLedger._check_store_file
     _auth=IsolatedTrainingLedger._auth
 
-    def __init__(self,directory,*,operator,observer,reader,stop,recovery,resource_map,terminal_producers=None,settlement_producers=None,local_aliases=None,local_terminal_producers=None):
+    def __init__(self,directory,*,operator,observer,reader,stop,recovery,resource_map,terminal_producers=None,settlement_producers=None,local_aliases=None,local_terminal_producers=None,worker_identities=None):
         _roles(operator,observer,reader,stop,recovery)
         directory=Path(directory)
         if directory.is_symlink() or not directory.is_dir():
@@ -1764,17 +1772,21 @@ class FixtureStopRecovery:
         self.path=directory.resolve()/_DB_NAME
         self._map=dict(resource_map)
         self._local_aliases=sr.normalize_aliases(local_aliases,self._map)
+        self._worker_identities=wi.normalize(worker_identities,self._local_aliases)
         self._terminal_config=_terminal_config(terminal_producers,self._map)
         self._settlement_config=_settlement_config(settlement_producers,self._map,self._terminal_config,(operator,observer,reader,stop,recovery))
         self._local_producers=lr.producers(local_terminal_producers,self._local_aliases,
             tuple(v[0] for v in (*self._terminal_config.values(),*self._settlement_config.values()))+
             tuple(x for x in (operator,observer,reader,stop,recovery) if type(x) is bytes))
-        self._operator,self._reader=operator,reader
+        self._operator,self._reader,self._observer=operator,reader,observer
         self._stop,self._recovery=stop,recovery
-        self._identity,self._store_uuid=_load_store_identity(self.path,self._map,self._terminal_config,self._settlement_config,self._local_aliases,self._local_producers)
+        self._identity,self._store_uuid=_load_store_identity(self.path,self._map,self._terminal_config,self._settlement_config,self._local_aliases,self._local_producers,self._worker_identities)
 
     def local_resources(self,clock):
         return lr.LocalResourceFixture(self,clock)
+
+    def worker_identities(self,clock):
+        return wi.WorkerIdentityFixture(self,clock)
 
     def _prepare_control_db(self,*,local=False):
         try:
