@@ -87,8 +87,26 @@ def check_selected_dependencies(metadata: dict) -> int:
 
 def validate_candidate(profile: dict, metadata_raw: bytes, dataset_raw: bytes) -> int:
     """Only candidate provenance and consistency; never live admission."""
-    if (type(profile) is not dict or type(profile.get("schema_version")) is not int
-        or profile.get("schema_version") != 2 or profile.get("status") != "DRAFT"
+    # Closed, exact-type schema for this immutable candidate version.
+    types = {
+        "schema_version": int, "profile_id": str, "status": str,
+        "training_enabled": bool, "model_id": str, "model_revision": str,
+        "tokenizer_revision": str, "dataset_id": str, "dataset_sha256": str,
+        "split": str, "max_seq_length": int, "truncation_policy": str,
+        "precision": str, "lora_r": int, "lora_alpha": int, "lora_dropout": float,
+        "load_in_4bit": bool, "batch_size": int, "max_optimizer_steps": int,
+        "hardware": str, "allocations": int, "work_seconds": int,
+        "reserve_seconds": int, "learning_rate": float, "target_modules": list,
+        "subset": list, "seed": int, "runtime_lock": type(None), "optimizer": str,
+        "subset_sha256": str, "runtime_compatibility_verified": bool,
+        "live_allowed": bool, "metadata_sha256": str,
+    }
+    if (type(profile) is not dict or any(type(k) is not str for k in profile)
+        or profile.keys() != types.keys()
+        or any(type(profile[k]) is not t for k, t in types.items())
+        or any(type(v) is not str for k in ("target_modules", "subset") for v in profile[k])):
+        raise CandidateError("PROFILE_SCHEMA")
+    if (profile.get("schema_version") != 2 or profile.get("status") != "DRAFT"
         or profile.get("profile_id") != "smollm2-uci-zerogpu-p1-v2-candidate"
         or profile.get("training_enabled") is not False
         or profile.get("runtime_lock") is not None

@@ -147,3 +147,60 @@ def test_exact_length_and_reject_truncation():
 def test_mask_rejects_bad_alignment(changes):
     with pytest.raises(CandidateError):
         fixture(**changes)
+
+
+@pytest.mark.parametrize("key", sorted(PROFILE))
+def test_closed_schema_requires_every_field(key):
+    candidate = {k: v for k, v in PROFILE.items() if k != key}
+    with pytest.raises(CandidateError, match="PROFILE_SCHEMA"):
+        validate_candidate(candidate, META, DATASET)
+
+
+@pytest.mark.parametrize("key,value", [
+    ("gradient_accumulation_steps", 8),
+    ("unknown", None),
+    ("hf_jobs_enabled", False),
+    (123, False),
+])
+def test_closed_schema_rejects_additional_fields(key, value):
+    with pytest.raises(CandidateError, match="PROFILE_SCHEMA"):
+        validate_candidate({**PROFILE, key: value}, META, DATASET)
+
+
+class _StringSubclass(str):
+    pass
+
+
+class _ListSubclass(list):
+    pass
+
+
+class _DictSubclass(dict):
+    pass
+
+
+@pytest.mark.parametrize("key,value", [
+    ("seed", 618.0),
+    ("schema_version", 2.0),
+    ("batch_size", 1.0),
+    ("allocations", True),
+    ("training_enabled", 0),
+    ("learning_rate", "0.0002"),
+    ("lora_dropout", "0.05"),
+    ("model_revision", _StringSubclass(PROFILE["model_revision"])),
+    ("target_modules", _ListSubclass(PROFILE["target_modules"])),
+    ("subset", tuple(PROFILE["subset"])),
+    ("target_modules", [_StringSubclass("q_proj"), "v_proj"]),
+    ("subset", [_StringSubclass(PROFILE["subset"][0]), *PROFILE["subset"][1:]]),
+    ("runtime_lock", False),
+    ("metadata_sha256", _StringSubclass(PROFILE["metadata_sha256"])),
+])
+def test_closed_schema_requires_exact_types(key, value):
+    with pytest.raises(CandidateError, match="PROFILE_SCHEMA"):
+        validate_candidate({**PROFILE, key: value}, META, DATASET)
+
+
+def test_closed_schema_rejects_noncanonical_mapping_and_keys():
+    for candidate in (_DictSubclass(PROFILE), {_StringSubclass(k): v for k,v in PROFILE.items()}):
+        with pytest.raises(CandidateError, match="PROFILE_SCHEMA"):
+            validate_candidate(candidate, META, DATASET)
