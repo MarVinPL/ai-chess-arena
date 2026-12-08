@@ -161,8 +161,14 @@ class _Journal:
         if self.pending is not None:deny("LOCAL_COMMIT_HOLD")
         if os.fstat(self.fd).st_size+2*RECORD_MAX>JOURNAL_LIMIT:deny("LOCAL_JOURNAL_FULL")
 
-    def commit(self,db,resource,rd):
+    def _qualify_commit(self,db,resource,rd):
         self.check(db,resource,(self.seq+1,rd));self.ensure()
+
+    def commit(self,db,resource,rd):
+        self._qualify_commit(db,resource,rd)
+        self._commit_qualified(db,rd)
+
+    def _commit_qualified(self,db,rd):
         self.append("PENDING",rd);seq=self.seq
         try:db.commit()
         except sqlite3.Error as exc:
@@ -458,6 +464,24 @@ class LocalResourceFixture:
             deny("LOCAL_CLOCK_HOLD")
         return now
 
+    @contextmanager
+    def _timed(self,db,resource,history):
+        # Like cloud admission: persist the qualified sample independently
+        # of a deterministic rejection of the proposed domain mutation.
+        # This savepoint must end BEFORE journal PENDING/COMMIT; ambiguous
+        # commit outcomes and unexpected database errors are not rejections.
+        now=self._time(db,resource,history)
+        db.execute("SAVEPOINT local_action")
+        try:
+            yield now
+        except ContractError:
+            db.execute("ROLLBACK TO local_action")
+            db.execute("RELEASE local_action")
+            db.commit()
+            raise
+        else:
+            db.execute("RELEASE local_action")
+
     def reserve(self,namespace,worker,kind,operation_id,request_sha256,*,authority):
         c=self.control;resource=self._auth(namespace,worker,authority,c._operator)
         if type(kind) is not str or kind not in KINDS or not _id(operation_id) or not _hex(request_sha256,64):
@@ -495,11 +519,13 @@ class LocalResourceFixture:
                 history,active,last=self._graph(db);j.check(db,resource);j.ensure()
                 old=active.get(resource)
                 if old is None or old[0]!=ref or old[1]["state"]!="RESERVED":deny("LOCAL_FENCED")
-                now=self._time(db,resource,history)
-                nonce=secrets.token_hex(32);inc=digest(raw([asdict(ref),now,nonce]))
-                rd=_append(db,ref,"CLAIM","DISPATCH_PENDING",1,last[resource],j.seq+1,
-                           {"claimed_at":now,"nonce":nonce,"incarnation":inc},old)
-                self._graph(db);_budget(db);j.commit(db,resource,rd)
+                with self._timed(db,resource,history) as now:
+                    nonce=secrets.token_hex(32);inc=digest(raw([asdict(ref),now,nonce]))
+                    rd=_append(db,ref,"CLAIM","DISPATCH_PENDING",1,last[resource],j.seq+1,
+                               {"claimed_at":now,"nonce":nonce,"incarnation":inc},old)
+                    self._graph(db);_budget(db)
+                    j._qualify_commit(db,resource,rd)
+                j._commit_qualified(db,rd)
                 return LocalReceipt(ref,"DISPATCH_PENDING",1,rd,inc)
 
     def stop(self,ref,stop_id,*,authority):
@@ -560,12 +586,10 @@ class LocalResourceFixture:
             claim=history[(resource,ref.generation,1)][1]["details"]
             if proof.incarnation!=claim["incarnation"] or proof.observed_at<claim["claimed_at"]:
                 deny("LOCAL_TERMINAL_BINDING")
-            now=self._time(db,resource,history)
-            if 0<=now-proof.observed_at<=MAX_AGE:
+            with self._timed(db,resource,history) as now:
+                if not 0<=now-proof.observed_at<=MAX_AGE:
+                    deny("LOCAL_TERMINAL_BINDING")
                 rev=proof.expected_rev+1
                 rd=_append(db,ref,"TERMINAL","STOPPED",rev,last[resource],None,{"proof":asdict(proof),"accepted_at":now},old)
                 self._graph(db)
                 return LocalReceipt(ref,"STOPPED",rev,rd)
-            # A qualified sample that rejected a stale/future proof is
-            # itself durable. Commit only the watermark, not a release.
-        deny("LOCAL_TERMINAL_BINDING")

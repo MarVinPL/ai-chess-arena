@@ -282,6 +282,20 @@ CP_STATIC_PAGES=CP_ROOT_PAGES+2+8*(MAX_TRAINING_ATTEMPTS-1)
 # <=64 KiB + <=1024 B each: <=17 overflow + 4 B-tree pages each;
 # charge 4 pages, head 6 pages. Total <=167; 192 is conservative.
 CP_TICKET_PAGES=192
+# The 256-KiB parser ceiling is not the reachable manifest width. The
+# closed fixture has <=10 fixed roles, each entry <=512 canonical bytes
+# (including eight bounded decimal tensor dimensions); non-files body
+# <=STATE_MAX, and array/key/outer wrapper overhead <=512 bytes.
+CP_BOUND_MANIFEST_BYTES=CP_STATE_MAX+10*512+512
+# Including <=1024 bytes of SQLite row overhead: 18 overflow pages
+# for a manifest and 17 per receipt. At most two B-tree pages per row
+# per tree, excluding the already charged roots: 18+8 + 4*(17+4)
+# +4 (charge) +6 (head) = 120. Round to 128, and reserve another
+# 128 pages for rewrite/rebalance/free-page growth. The wider 192-page
+# live check remains a separate conservative sizing guard.
+CP_TICKET_FUTURE_PAGES=128
+CP_TICKET_REWRITE_PAGES=128
+CP_TICKET_ROOT_PAGES=11
 
 def check_metadata_budget(db,count):
     try:
@@ -306,10 +320,22 @@ def check_metadata_budget(db,count):
             ('training_checkpoints','training_storage_charges','training_checkpoint_receipts','training_checkpoint_heads'))""").fetchone()[0]
         free=db.execute("PRAGMA freelist_count").fetchone()[0]*4096
         if (not _int(static) or not _int(tickets) or not _int(free)
-                or static>(CP_STATIC_PAGES-11)*4096
-                or tickets>(11+count*CP_TICKET_PAGES)*4096
-                or 4*(CP_STATIC_PAGES*4096+free)+CP_ROOT_BYTES+2*1024*1024+CP_STATE_MAX+CP_ALLOCATION_BYTES>CP_ONLY_BASE_BYTES
+                or static>(CP_STATIC_PAGES-CP_TICKET_ROOT_PAGES)*4096
+                or not CP_TICKET_ROOT_PAGES*4096<=tickets<=(CP_TICKET_ROOT_PAGES+count*CP_TICKET_PAGES)*4096
+                or 4*(CP_TICKET_FUTURE_PAGES+CP_TICKET_REWRITE_PAGES)*4096>CP_METADATA_BYTES
                 or 4*CP_TICKET_PAGES*4096>CP_METADATA_BYTES):
+            deny("STORAGE_HOLD")
+        base_fixed=4*CP_STATIC_PAGES*4096+CP_ROOT_BYTES+2*1024*1024+CP_STATE_MAX+CP_ALLOCATION_BYTES
+        if base_fixed>CP_ONLY_BASE_BYTES:deny("STORAGE_HOLD")
+        # All actual freelist pages are charged once: CP base slack first,
+        # then the precharged retained CP-ticket arena. No SR borrowing.
+        # Reserve ALL future live metadata even when few receipts exist;
+        # use the larger actual footprint if wider than the proof bound.
+        free_charge=4*free
+        ticket_free=max(0,free_charge-(CP_ONLY_BASE_BYTES-base_fixed))
+        ticket_live=4*max(tickets-CP_TICKET_ROOT_PAGES*4096,
+                          count*CP_TICKET_FUTURE_PAGES*4096)
+        if ticket_live+ticket_free>count*CP_METADATA_BYTES:
             deny("STORAGE_HOLD")
     except sqlite3.Error as exc:
         raise ContractError("STORAGE_HOLD") from exc
