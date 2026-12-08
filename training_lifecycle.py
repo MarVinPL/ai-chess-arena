@@ -1,6 +1,6 @@
-"""#451 B1: isolated fixture-only durable T1/T2 ledger, not a dispatcher.
+"""#451 B2C: isolated fixture-only durable admission and STOP/recovery.
 
-No production entry point, transport, STOP delivery, terminal release, resume,
+No production entry point, transport, STOP delivery, external terminal release, resume,
 or checkpoint storage. Fixture principals/clock/resource map are trusted test
 inputs, not real authentication or provider evidence.
 """
@@ -34,11 +34,13 @@ CHECKPOINT_STORE_CAP_BYTES = 2_000_000_000
 MAX_GENERATION = 2**53 - 1
 _DB_NAME = "training-lifecycle-fixture.sqlite3"
 _APP_ID = 0x41544C32
+_STORE_SCHEMA = 4
+_IDENTITY_NAME = "training-lifecycle-fixture.identity"
 _GUARD_LIMIT = 1024 * 1024
 _GUARD_NAME = "training-lifecycle-fixture.guard"
 _ACTIVE = threading.local()
 _DDL = """
-CREATE TABLE training_schema(version INTEGER PRIMARY KEY CHECK(version=2), store_uuid TEXT NOT NULL);
+CREATE TABLE training_schema(version INTEGER PRIMARY KEY CHECK(version=4), store_uuid TEXT NOT NULL);
 CREATE TABLE training_observation_receipts(ticket INTEGER PRIMARY KEY, payload BLOB NOT NULL, sha256 TEXT NOT NULL);
 CREATE TABLE training_store_policy(store_id INTEGER PRIMARY KEY CHECK(store_id=1),
  cap_bytes INTEGER NOT NULL CHECK(cap_bytes=2000000000));
@@ -72,11 +74,14 @@ CREATE TABLE training_attempts(id INTEGER PRIMARY KEY, task_id TEXT NOT NULL REF
  permit_sha256 TEXT NOT NULL, evidence_sha256 TEXT NOT NULL, profile_sha256 TEXT NOT NULL,
  observation_id TEXT NOT NULL, observation_generation INTEGER NOT NULL,
  issued_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
- state TEXT NOT NULL CHECK(state IN ('RESERVED','DISPATCH_PENDING')),
- state_rev INTEGER NOT NULL CHECK(state_rev IN (0,1)),
+ state TEXT NOT NULL CHECK(state IN ('RESERVED','DISPATCH_PENDING','UNKNOWN','STOPPING','STOPPED')),
+ state_rev INTEGER NOT NULL CHECK(state_rev BETWEEN 0 AND 3),
  dispatch_claim INTEGER NOT NULL CHECK(dispatch_claim IN (0,1)),
  CHECK((state='RESERVED' AND state_rev=0 AND dispatch_claim=0) OR
-       (state='DISPATCH_PENDING' AND state_rev=1 AND dispatch_claim=1)),
+       (state='DISPATCH_PENDING' AND state_rev=1 AND dispatch_claim=1) OR
+       (state='UNKNOWN' AND state_rev=2 AND dispatch_claim=1) OR
+       (state='STOPPING' AND state_rev IN (2,3) AND dispatch_claim=1) OR
+       (state='STOPPED' AND state_rev=1 AND dispatch_claim=0)),
  UNIQUE(account_ref,operation_id), UNIQUE(account_ref,external_attempt_id), UNIQUE(account_ref,generation));
 CREATE TABLE training_active_locks(lock_kind TEXT NOT NULL CHECK(lock_kind IN ('backend','account','resource')),
  lock_key TEXT NOT NULL, attempt_id INTEGER NOT NULL REFERENCES training_attempts,
@@ -85,11 +90,12 @@ CREATE TABLE training_quota_claims(account_ref TEXT NOT NULL, observation_id TEX
  attempt_id INTEGER NOT NULL UNIQUE REFERENCES training_attempts, observation_generation INTEGER NOT NULL,
  seconds_reserved INTEGER NOT NULL CHECK(seconds_reserved>0), runs_reserved INTEGER NOT NULL CHECK(runs_reserved=1),
  dispatch_consumed INTEGER NOT NULL CHECK(dispatch_consumed IN (0,1)),
- settlement_state TEXT NOT NULL CHECK(settlement_state IN ('RESERVED','UNCERTAIN')),
+ settlement_state TEXT NOT NULL CHECK(settlement_state IN ('RESERVED','UNCERTAIN','CANCELLED_UNCONSUMED')),
  PRIMARY KEY(account_ref,observation_id));
--- B2 owns insertion, STOP semantics and terminal release; B1 only checks presence.
 CREATE TABLE training_stop_intents(attempt_id INTEGER PRIMARY KEY REFERENCES training_attempts,
- stop_id TEXT NOT NULL UNIQUE);
+ stop_id TEXT NOT NULL UNIQUE, payload BLOB NOT NULL, sha256 TEXT NOT NULL);
+CREATE TABLE training_recovery_receipts(attempt_id INTEGER PRIMARY KEY REFERENCES training_attempts,
+ payload BLOB NOT NULL, sha256 TEXT NOT NULL);
 """
 
 def _canonical(value):
@@ -318,13 +324,95 @@ class FixtureReservation:
         return True
 
 
+def _roles(operator,observer,reader,stop,recovery):
+    roles=(operator,observer,reader,stop,recovery)
+    if any(x is None for x in roles) or len({id(x) for x in roles})!=len(roles):
+        raise ContractError("AUTHORITY_SEPARATION")
+
+
+def _map_digest(mapping):
+    return sha256(_guard_bytes(sorted((s.account_ref,s.backend.value,s.resource_ref,k)
+                                      for s,k in mapping.items()))).hexdigest()
+
+
+def _file_identity(path):
+    # Never open/close an extra descriptor for the DB inode. POSIX advisory
+    # locks are process-wide; closing any such fd can drop SQLite's locks.
+    # Header/app ID/schema/UUID are validated through SQLite, not raw reads.
+    try:
+        st=os.stat(path,follow_symlinks=False)
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink!=1 or st.st_mode&0o077:
+            raise ContractError("FIXTURE_DATABASE")
+        return {"device":st.st_dev,"inode":st.st_ino,"application_id":_APP_ID,
+                "schema_version":_STORE_SCHEMA,"schema_sha256":sha256(_guard_bytes(_EXPECTED_SCHEMA)).hexdigest()}
+    except OSError as exc:raise ContractError("FIXTURE_DATABASE") from exc
+
+
+def _load_store_identity(path,mapping):
+    # This file is trusted initialization configuration, independent of the
+    # admission journal. It is never reconstructed from a database on reopen.
+    try:
+        fd=os.open(path.with_name(_IDENTITY_NAME),os.O_RDONLY|os.O_NOFOLLOW)
+        with os.fdopen(fd,"rb") as f:
+            st=os.fstat(f.fileno())
+            if not stat.S_ISREG(st.st_mode) or st.st_nlink!=1 or st.st_mode&0o077 or not 0<st.st_size<=4096:
+                raise ContractError("FIXTURE_STORE_IDENTITY")
+            raw=f.read(4097)
+        data=json.loads(raw)
+        expected={**_file_identity(path),"mapping_sha256":_map_digest(mapping),"store_uuid":data["store_uuid"]}
+        if not _hex(data["store_uuid"],32) or _guard_bytes(expected)!=raw:
+            raise ContractError("FIXTURE_SCHEMA_OR_MAPPING")
+        return raw,data["store_uuid"]
+    except (OSError,ValueError,TypeError,KeyError) as exc:
+        if isinstance(exc,ContractError):raise
+        raise ContractError("FIXTURE_STORE_IDENTITY") from exc
+
+
+def _init_store_identity(path,mapping,uuid):
+    raw=_guard_bytes({**_file_identity(path),"mapping_sha256":_map_digest(mapping),"store_uuid":uuid})
+    with os.fdopen(os.open(path.with_name(_IDENTITY_NAME),os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600),"wb") as stream:
+        stream.write(raw);stream.flush();os.fsync(stream.fileno())
+    fd=os.open(path.parent,os.O_RDONLY|os.O_DIRECTORY)
+    try:os.fsync(fd)
+    finally:os.close(fd)
+
+
+@dataclass(frozen=True)
+class FixtureStopReceipt:
+    ref: AttemptRef
+    stop_id: str
+    state: str
+    state_rev: int
+    accepted: bool
+    release_allowed: bool
+    @property
+    def synthetic(self):return True
+    @property
+    def live_allowed(self):return False
+
+
+def _stop_payload(uuid,ref,resource,request_sha,stop_id,prior,rev,claimed):
+    state="STOPPING" if claimed else "STOPPED"
+    return _guard_bytes({"schema":1,"store_uuid":uuid,"ref":asdict(ref),"resource_id":resource,
+        "mapping_rev":1,"request_sha256":request_sha,"stop_id":stop_id,
+        "principal":"fixture-stop","previous_state":prior,"previous_rev":rev,
+        "state":state,"state_rev":rev+1,"dispatch_claim":claimed,
+        "delivery_state":"PENDING" if claimed else "NOT_REQUIRED",
+        "local_no_dispatch":not claimed,"origin":"SYNTHETIC_FIXTURE"})
+
+
+def _recovery_payload(uuid,ref,resource,request_sha):
+    return _guard_bytes({"schema":1,"store_uuid":uuid,"ref":asdict(ref),"resource_id":resource,
+        "mapping_rev":1,"request_sha256":request_sha,"principal":"fixture-recovery",
+        "previous_state":"DISPATCH_PENDING","previous_rev":1,"state":"UNKNOWN","state_rev":2,
+        "origin":"SYNTHETIC_FIXTURE"})
+
+
 class IsolatedTrainingLedger:
     """Trusted local fixture harness. Not suitable for untrusted filesystem/clients."""
 
-    def __init__(self, directory, *, operator, observer, reader, resource_map, clock, source, create=False):
-        if (any(x is None for x in (operator, observer, reader))
-                or len({id(x) for x in (operator, observer, reader)}) != 3):
-            raise ContractError("AUTHORITY_SEPARATION")
+    def __init__(self, directory, *, operator, observer, reader, resource_map, clock, source, stop=None, recovery=None, create=False):
+        _roles(operator,observer,reader,stop,recovery)
         if (type(resource_map) is not dict or not resource_map or len(resource_map)>256
                 or any(type(s) is not BackendScope or not s.valid() or not _id(k)
                        for s,k in resource_map.items()) or not callable(clock) or not callable(source) or inspect.iscoroutinefunction(source) or inspect.isgeneratorfunction(source) or inspect.isasyncgenfunction(source)):
@@ -337,9 +425,11 @@ class IsolatedTrainingLedger:
         self.path = directory.resolve() / _DB_NAME
         self.guard_path = self.path.with_name(_GUARD_NAME)
         self._operator, self._observer, self._reader = operator, observer, reader
+        self._stop,self._recovery=stop,recovery
         self._map, self._clock, self._source = dict(resource_map), clock, source
         if create:
-            if self.guard_path.exists() or self.guard_path.is_symlink():
+            if (self.guard_path.exists() or self.guard_path.is_symlink() or
+                    os.path.lexists(self.path.with_name(_IDENTITY_NAME))):
                 raise FileExistsError(self.guard_path)
             # Explicit new file only, never migrate/open an existing DB for initialization.
             fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
@@ -350,11 +440,12 @@ class IsolatedTrainingLedger:
                 db.execute("PRAGMA synchronous=FULL")
                 db.executescript(_DDL)
                 db.execute(f"PRAGMA application_id={_APP_ID}")
-                db.execute("PRAGMA user_version=2")
-                db.execute("INSERT INTO training_schema VALUES (2,?)",(store_uuid,))
+                db.execute(f"PRAGMA user_version={_STORE_SCHEMA}")
+                db.execute("INSERT INTO training_schema VALUES (?,?)",(_STORE_SCHEMA,store_uuid))
                 db.execute("INSERT INTO training_store_policy VALUES (1,?)",(CHECKPOINT_STORE_CAP_BYTES,))
                 db.executemany("INSERT INTO training_resources VALUES (?,0)",[(k,) for k in sorted(set(self._map.values()))])
                 db.executemany("INSERT INTO training_resource_map VALUES (?,?,?,?)",self._map_rows())
+            _init_store_identity(self.path,self._map,store_uuid)
             # A missing guard on reopen is HOLD, never regenerated from SQLite.
             with closing(os.fdopen(os.open(self.guard_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb")) as stream:
                 header = {**self._guard_header(os.fstat(stream.fileno())),"store_uuid":store_uuid}
@@ -367,28 +458,34 @@ class IsolatedTrainingLedger:
                 os.fsync(dirfd)
             finally:
                 os.close(dirfd)
+        self._identity,self._store_uuid=_load_store_identity(self.path,self._map)
         with self._guard():
             with self._read() as db:
                 self._check_reservations(db)
+                needs_recovery=db.execute("SELECT 1 FROM training_attempts WHERE state='DISPATCH_PENDING'").fetchone()
+            if needs_recovery:
+                # Trusted initialization, before this ledger can accept admission.
+                # Same writer serialization as T4, never sample admission clock.
+                self.control().recover_fixture(authority=self._recovery)
+
+    def control(self):
+        return FixtureStopRecovery(self.path.parent,operator=self._operator,observer=self._observer,
+            reader=self._reader,stop=self._stop,recovery=self._recovery,resource_map=self._map)
+
+    def _check_store_file(self):
+        if _load_store_identity(self.path,self._map)!=(self._identity,self._store_uuid):
+            raise ContractError("FIXTURE_STORE_IDENTITY")
 
     def _guard_header(self,guard_stat):
-        # Before any writable SQLite open, identify the exact fixture file.
-        # SQLite header offsets: user_version 60, application_id 68.
-        if self.path.is_symlink() or not self.path.is_file():
-            raise ContractError("FIXTURE_DATABASE")
-        with self.path.open("rb") as stream:
-            st = os.fstat(stream.fileno())
-            raw = stream.read(100)
-        if (not stat.S_ISREG(st.st_mode) or st.st_nlink != 1
-                or len(raw) != 100 or raw[:16] != b"SQLite format 3\x00"
-                or int.from_bytes(raw[60:64], "big") != 2
-                or int.from_bytes(raw[68:72], "big") != _APP_ID):
-            raise ContractError("FIXTURE_DATABASE")
-        return {"schema": 2, "device": st.st_dev, "inode": st.st_ino,
+        # The independently initialized identity pins the inode. Never open
+        # a raw descriptor of the DB (even before BEGIN: another thread may
+        # hold a SQLite transaction in this process).
+        ident=_file_identity(self.path)
+        return {"schema":2,"device":ident["device"],"inode":ident["inode"],
                 "guard_device":guard_stat.st_dev,"guard_inode":guard_stat.st_ino,
                 "source":"trusted-synchronous-fixture-v2",
-                "receipt_history":1,
-                "mapping": sha256(_guard_bytes(self._map_rows())).hexdigest()}
+                "receipt_history":1,"store_schema":_STORE_SCHEMA,
+                "mapping":_map_digest(self._map)}
 
     @contextmanager
     def _guard(self):
@@ -417,7 +514,8 @@ class IsolatedTrainingLedger:
             if getattr(self,"_guard_identity",identity)!=identity:
                 raise ContractError("FIXTURE_SCHEMA_OR_MAPPING")
             self._guard_identity=identity
-            self._store_uuid=guard.uuid
+            if self._store_uuid!=guard.uuid:
+                raise ContractError("FIXTURE_SCHEMA_OR_MAPPING")
             self._prepare_db()
             with self._read() as db:
                 self._check_receipts(db,guard)
@@ -457,9 +555,9 @@ class IsolatedTrainingLedger:
 
     def _validate_db(self,db):
         if (db.execute("PRAGMA application_id").fetchone()!=(_APP_ID,)
-                or db.execute("PRAGMA user_version").fetchone()!=(2,)
+                or db.execute("PRAGMA user_version").fetchone()!=(_STORE_SCHEMA,)
                 or _schema_rows(db)!=_EXPECTED_SCHEMA
-                or db.execute("SELECT version,store_uuid FROM training_schema").fetchall()!=[(2,self._store_uuid)]
+                or db.execute("SELECT version,store_uuid FROM training_schema").fetchall()!=[(_STORE_SCHEMA,self._store_uuid)]
                 or db.execute("SELECT * FROM training_store_policy").fetchall()!=[(1,CHECKPOINT_STORE_CAP_BYTES)]
                 or db.execute("SELECT * FROM training_resource_map ORDER BY account_ref,backend,resource_ref").fetchall()!=self._map_rows()
                 or db.execute("SELECT resource_id FROM training_resources ORDER BY resource_id").fetchall()!=[(k,) for k in sorted(set(self._map.values()))]):
@@ -530,20 +628,21 @@ class IsolatedTrainingLedger:
             raise ContractError("OBSERVATION_RECEIPT_MISMATCH") from exc
 
     def _check_reservations(self, db):
-        """B1 has no terminal release: all existing attempts must own 3 locks."""
+        """Verify active fences and immutable local terminal/recovery history."""
         self._check_integrity(db)
         attempts = db.execute("""SELECT a.id,a.task_id,a.account_ref,a.operation_id,a.external_attempt_id,
             a.resource_id,a.generation,a.request_sha256,a.request_payload,a.observation_id,
             a.observation_generation,a.dispatch_claim,a.lease_id,a.permit_sha256,a.evidence_sha256,
-            a.profile_sha256,a.issued_at,a.expires_at,t.account_ref,t.backend,t.resource_ref,
+            a.profile_sha256,a.issued_at,a.expires_at,a.state,a.state_rev,t.account_ref,t.backend,t.resource_ref,
             t.lineage_sha256,t.current_attempt_id
             FROM training_attempts a LEFT JOIN training_tasks t ON t.task_id=a.task_id""").fetchall()
         if db.execute("SELECT count(*) FROM training_tasks").fetchone()[0] != len(attempts):
             raise ContractError("RESERVATION_INCONSISTENT")
         expected_locks, expected_claims = set(), set()
+        expected_stops,expected_recoveries=set(),set()
         try:
             for (aid,task,account,op,attempt,resource,gen,request_sha,payload,oid,og,claimed,
-                 lease,permit_sha,evidence_sha,profile_sha,issued,expires,ta,backend,ref,lineage,head) in attempts:
+                 lease,permit_sha,evidence_sha,profile_sha,issued,expires,state,rev,ta,backend,ref,lineage,head) in attempts:
                 scope = BackendScope(account, Backend(backend), ref)
                 request = json.loads(payload)
                 plan = request["plan"]
@@ -561,23 +660,46 @@ class IsolatedTrainingLedger:
                 del request["operation_id"], request["attempt_id"]
                 if sha256(_guard_bytes(request)).hexdigest() != lineage:
                     raise ContractError("RESERVATION_INCONSISTENT")
-                if (db.execute("SELECT generation_hi FROM training_resources WHERE resource_id=?",(resource,)).fetchone()!=(gen,)
-                        or db.execute("SELECT generation_hi FROM training_account_watermarks WHERE account_ref=?",(account,)).fetchone()!=(gen,)
+                rh=db.execute("SELECT generation_hi FROM training_resources WHERE resource_id=?",(resource,)).fetchone()
+                ah=db.execute("SELECT generation_hi FROM training_account_watermarks WHERE account_ref=?",(account,)).fetchone()
+                terminal=state=="STOPPED"
+                if (rh is None or ah is None or (min(rh[0],ah[0])<gen if terminal else (rh!=(gen,) or ah!=(gen,)))
                         or db.execute("SELECT observation_generation FROM training_seen_observations WHERE account_ref=? AND observation_id=?",(account,oid)).fetchone()!=(og,)):
                     raise ContractError("RESERVATION_INCONSISTENT")
-                expected_locks.update((kind,key,aid,gen) for kind,key in (("backend",backend),("account",account),("resource",resource)))
+                if (state,rev,claimed) not in (("RESERVED",0,0),("DISPATCH_PENDING",1,1),
+                        ("UNKNOWN",2,1),("STOPPING",2,1),("STOPPING",3,1),("STOPPED",1,0)):
+                    raise ContractError("RESERVATION_INCONSISTENT")
+                if state in ("STOPPING","STOPPED"):
+                    stop=db.execute("SELECT stop_id,payload,sha256 FROM training_stop_intents WHERE attempt_id=?",(aid,)).fetchone()
+                    if stop is None or not _id(stop[0]):
+                        raise ContractError("RESERVATION_INCONSISTENT")
+                    prior="RESERVED" if terminal else ("UNKNOWN" if rev==3 else "DISPATCH_PENDING")
+                    payload=_stop_payload(self._store_uuid,rref,resource,request_sha,stop[0],prior,rev-1,claimed)
+                    if stop[1:]!=(payload,sha256(payload).hexdigest()):
+                        raise ContractError("RESERVATION_INCONSISTENT")
+                    expected_stops.add(aid)
+                if state=="UNKNOWN" or state=="STOPPING" and rev==3:
+                    payload=_recovery_payload(self._store_uuid,rref,resource,request_sha)
+                    if db.execute("SELECT payload,sha256 FROM training_recovery_receipts WHERE attempt_id=?",(aid,)).fetchone()!=(payload,sha256(payload).hexdigest()):
+                        raise ContractError("RESERVATION_INCONSISTENT")
+                    expected_recoveries.add(aid)
+                if not terminal:
+                    expected_locks.update((kind,key,aid,gen) for kind,key in (("backend",backend),("account",account),("resource",resource)))
                 seconds = (plan["work_seconds"]+plan["reserve_seconds"])*(2 if plan["hardware"]=="xlarge" else 1)
-                expected_claims.add((account,oid,aid,og,seconds,1,claimed,"UNCERTAIN" if claimed else "RESERVED"))
+                expected_claims.add((account,oid,aid,og,seconds,1,claimed,"UNCERTAIN" if claimed else "CANCELLED_UNCONSUMED" if terminal else "RESERVED"))
         except (ValueError, TypeError, KeyError, OverflowError) as exc:
             if isinstance(exc, ContractError):
                 raise
             raise ContractError("RESERVATION_INCONSISTENT") from exc
         if (set(db.execute("SELECT * FROM training_active_locks")) != expected_locks
-                or set(db.execute("SELECT * FROM training_quota_claims")) != expected_claims):
+                or set(db.execute("SELECT * FROM training_quota_claims")) != expected_claims
+                or {r[0] for r in db.execute("SELECT attempt_id FROM training_stop_intents")}!=expected_stops
+                or {r[0] for r in db.execute("SELECT attempt_id FROM training_recovery_receipts")}!=expected_recoveries):
             raise ContractError("RESERVATION_INCONSISTENT")
 
     @contextmanager
     def _connection(self,mode,action=None):
+        self._check_store_file()
         if not self.path.is_file() or self.path.is_symlink():
             raise ContractError("FIXTURE_DATABASE")
         try:
@@ -586,6 +708,7 @@ class IsolatedTrainingLedger:
                 if mode=="rw":
                     db.execute("PRAGMA synchronous=FULL")
                 db.execute("BEGIN IMMEDIATE" if mode=="rw" else "BEGIN")
+                self._check_store_file()
                 self._validate_db(db)
                 with db:
                     yield db
@@ -826,6 +949,7 @@ class IsolatedTrainingLedger:
         self._request(r)
         with self._guard(), self._read() as db:
             self._auth(authority,self._reader,r.scope)
+            self._check_reservations(db)
             row=self._row(db,r)
             return self._receipt(r,row) if row else None
 
@@ -842,11 +966,13 @@ class IsolatedTrainingLedger:
                 if (type(permit) is not AdmissionPermit or permit.synthetic is not True
                         or type(permit.ref) is not AttemptRef or not permit.ref.valid()
                         or permit!=receipt.permit or digest(permit)!=digest(receipt.permit)
-                        or type(expected_rev) is not int or expected_rev!=0 or receipt.state_rev!=expected_rev):
+                        or type(expected_rev) is not int or expected_rev!=0):
                     raise ContractError("CLAIM_FENCED")
                 aid=row[0]
                 if db.execute("SELECT 1 FROM training_stop_intents WHERE attempt_id=?",(aid,)).fetchone():
                     raise ContractError("STOP_LATCHED")
+                if receipt.state_rev!=expected_rev:
+                    raise ContractError("CLAIM_FENCED")
                 if not permit.issued_at<=now<=permit.expires_at:
                     raise ContractError("PERMIT_EXPIRED")
                 if r.account_ref in guard.pending:
@@ -874,3 +1000,107 @@ class IsolatedTrainingLedger:
                     raise ContractError("CLAIM_FENCED")
                 receipt=self._receipt(r,self._row(db,r))
                 return receipt
+
+class FixtureStopRecovery:
+    """Independent, clock-free control of an explicitly initialized fixture.
+
+    Not a dispatcher or external terminal observer. Trust the same protected
+    local fixture configuration as admission, never accept caller paths in STOP.
+    """
+    _map_rows=IsolatedTrainingLedger._map_rows
+    _scope_key=staticmethod(IsolatedTrainingLedger._scope_key)
+    _check_integrity=staticmethod(IsolatedTrainingLedger._check_integrity)
+    _validate_db=IsolatedTrainingLedger._validate_db
+    _check_reservations=IsolatedTrainingLedger._check_reservations
+    _connection=IsolatedTrainingLedger._connection
+    _check_store_file=IsolatedTrainingLedger._check_store_file
+    _auth=IsolatedTrainingLedger._auth
+
+    def __init__(self,directory,*,operator,observer,reader,stop,recovery,resource_map):
+        _roles(operator,observer,reader,stop,recovery)
+        directory=Path(directory)
+        if directory.is_symlink() or not directory.is_dir():
+            raise ContractError("FIXTURE_DIRECTORY")
+        if type(resource_map) is not dict or not resource_map or len(resource_map)>256 or any(type(s) is not BackendScope or not s.valid() or not _id(k) for s,k in resource_map.items()):
+            raise ContractError("FIXTURE_CONFIGURATION")
+        self.path=directory.resolve()/_DB_NAME
+        self._map=dict(resource_map)
+        self._stop,self._recovery=stop,recovery
+        self._identity,self._store_uuid=_load_store_identity(self.path,self._map)
+
+    def _prepare_control_db(self):
+        try:
+            with self._connection("ro"):
+                pass
+        except ContractError as exc:
+            if getattr(exc.__cause__,"sqlite_errorcode",None)!=sqlite3.SQLITE_READONLY_ROLLBACK:
+                raise
+            # Identity is already pinned; SQLite may recover its own hot
+            # journal. No arbitrary repair, no mutation before full validation.
+            with self._connection("rw") as db:
+                self._check_reservations(db)
+
+    def stop_fixture(self,ref,request_sha256,stop_id,*,authority):
+        if type(ref) is not AttemptRef or not ref.valid() or not _hex(request_sha256,64) or not _id(stop_id):
+            raise ContractError("INVALID_STOP_REQUEST")
+        self._auth(authority,self._stop,ref.scope)
+        self._prepare_control_db()
+        with self._connection("rw") as db:
+            self._auth(authority,self._stop,ref.scope)
+            self._check_reservations(db)
+            row=db.execute("""SELECT a.id,a.state,a.state_rev,a.dispatch_claim,a.resource_id,a.request_sha256,
+                a.task_id,a.external_attempt_id,a.lease_id,a.generation,t.backend,t.resource_ref
+                FROM training_attempts a JOIN training_tasks t ON t.task_id=a.task_id
+                WHERE a.account_ref=? AND a.operation_id=?""",(ref.scope.account_ref,ref.operation_id)).fetchone()
+            if row is None or row[6:]!=(ref.task_id,ref.attempt_id,ref.lease_id,ref.generation,ref.scope.backend.value,ref.scope.resource_ref):
+                return FixtureStopReceipt(ref,stop_id,"UNKNOWN",0,False,False)
+            aid,state,rev,claimed,resource,request_sha=row[:6]
+            if request_sha!=request_sha256 or resource!=self._map[ref.scope]:
+                raise ContractError("STOP_BINDING")
+            existing=db.execute("SELECT stop_id,payload,sha256 FROM training_stop_intents WHERE attempt_id=?",(aid,)).fetchone()
+            if existing is not None:
+                if existing[0]!=stop_id:raise ContractError("STOP_ID_CONFLICT")
+                body=json.loads(existing[1])
+                return FixtureStopReceipt(ref,stop_id,body["state"],body["state_rev"],True,body["local_no_dispatch"])
+            if db.execute("SELECT 1 FROM training_stop_intents WHERE stop_id=?",(stop_id,)).fetchone():
+                raise ContractError("STOP_ID_CONFLICT")
+            if (state,rev,claimed) not in (("RESERVED",0,0),("DISPATCH_PENDING",1,1),("UNKNOWN",2,1)):
+                raise ContractError("STOP_FENCED")
+            payload=_stop_payload(self._store_uuid,ref,resource,request_sha,stop_id,state,rev,claimed)
+            new="STOPPING" if claimed else "STOPPED"
+            db.execute("INSERT INTO training_stop_intents VALUES (?,?,?,?)",(aid,stop_id,payload,sha256(payload).hexdigest()))
+            if db.execute("""UPDATE training_attempts SET state=?,state_rev=state_rev+1
+                    WHERE id=? AND generation=? AND state=? AND state_rev=? AND dispatch_claim=?""",
+                    (new,aid,ref.generation,state,rev,claimed)).rowcount!=1:
+                raise ContractError("STOP_FENCED")
+            if not claimed:
+                if db.execute("UPDATE training_quota_claims SET settlement_state='CANCELLED_UNCONSUMED' WHERE attempt_id=? AND dispatch_consumed=0 AND settlement_state='RESERVED'",(aid,)).rowcount!=1:
+                    raise ContractError("QUOTA_CLAIM_FENCED")
+                if db.execute("DELETE FROM training_active_locks WHERE attempt_id=? AND generation=?",(aid,ref.generation)).rowcount!=3:
+                    raise ContractError("RESERVATION_INCONSISTENT")
+            self._check_reservations(db)
+            return FixtureStopReceipt(ref,stop_id,new,rev+1,True,not claimed)
+
+    def recover_fixture(self,*,authority):
+        if authority is not self._recovery:raise ContractError("UNAUTHORIZED")
+        self._prepare_control_db()
+        with self._connection("rw") as db:
+            if authority is not self._recovery:raise ContractError("UNAUTHORIZED")
+            return self._recover_transaction(db)
+
+    def _recover_transaction(self,db):
+        self._check_reservations(db)
+        changed=0
+        for aid,account,op,task,attempt,lease,gen,resource,request_sha,backend,resource_ref in db.execute(
+            """SELECT a.id,a.account_ref,a.operation_id,a.task_id,a.external_attempt_id,a.lease_id,
+            a.generation,a.resource_id,a.request_sha256,t.backend,t.resource_ref
+            FROM training_attempts a JOIN training_tasks t ON t.task_id=a.task_id
+            WHERE a.state='DISPATCH_PENDING' AND a.dispatch_claim=1""").fetchall():
+            ref=AttemptRef(BackendScope(account,Backend(backend),resource_ref),task,op,attempt,lease,gen)
+            payload=_recovery_payload(self._store_uuid,ref,resource,request_sha)
+            db.execute("INSERT INTO training_recovery_receipts VALUES (?,?,?)",(aid,payload,sha256(payload).hexdigest()))
+            if db.execute("UPDATE training_attempts SET state='UNKNOWN',state_rev=2 WHERE id=? AND generation=? AND state='DISPATCH_PENDING' AND state_rev=1 AND dispatch_claim=1",(aid,gen)).rowcount!=1:
+                raise ContractError("RECOVERY_FENCED")
+            changed+=1
+        self._check_reservations(db)
+        return changed

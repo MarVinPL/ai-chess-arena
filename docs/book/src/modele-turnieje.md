@@ -47,3 +47,5 @@ B1 (#451, arena-training-lifecycle-v1): izolowany rejestr SQLite zachowuje tożs
 B1.1 (#451): niepewny zapis obserwacji quota lub cofnięcie zegara po błędzie transakcji nie kwalifikuje poprzedniego permitu. Odtworzenie izolowanej bazy nie ponawia dispatch ani nie zwalnia rezerwacji; polityka 2 000 000 000 B pozostaje bez zmian.
 
 B1.2C (#451): źródło fixture jest wywoływane dopiero po trwałym przyjęciu ticketu, pod wspólną blokadą admission; brak starego publicznego API z gotową parą quota/cost. Nowsza przyjęta obserwacja blokuje stary permit, a nieprzyjęta próba odczytu nie tworzy nowej obserwacji. Brak HF, live dispatch, resume i zmian polityki 2 000 000 000 B.
+
+B2C (#451): syntetyczny STOP działa bez ważnego permitu i bez zegara admission. Niezużyta próba może stać się STOPPED z lokalnym dowodem braku dispatch; zużyta przechodzi do STOPPING i zachowuje blokady i niepewne rozliczenie obu budżetów. Recovery zużytego claim przechodzi do UNKNOWN, bez ponowienia dispatch. Lokalny release nie zwraca quota ani nie przywraca użytej obserwacji. Zewnętrzna obserwacja terminalna B2D, checkpointy/resume B3 i integracja B4 pozostają niewykonane; P1 oraz HF Jobs OFF.

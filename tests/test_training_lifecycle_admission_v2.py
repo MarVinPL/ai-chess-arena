@@ -351,7 +351,7 @@ def test_at14_32_ambiguous_commit_process_death(h,stage):
     assert h.rows("SELECT dispatch_claim FROM training_attempts")==[(expected,)]
     assert h.rows("SELECT dispatch_consumed FROM training_quota_claims")==[(expected,)]
     with pytest.raises(ContractError,match="COMMIT_HOLD"):h.claim(x)
-    assert h.ledger.read(h.r,authority=h.reader).state==("DISPATCH_PENDING" if expected else "RESERVED")
+    assert h.ledger.read(h.r,authority=h.reader).state==("UNKNOWN" if expected else "RESERVED")
 
 
 def test_at33_delayed_commit_historical_only(h,monkeypatch):

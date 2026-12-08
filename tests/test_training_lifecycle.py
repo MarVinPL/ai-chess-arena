@@ -21,6 +21,7 @@ class Harness:
     def __init__(self, path):
         self.path = path
         self.op, self.obs, self.reader = object(), object(), object()
+        self.stop,self.recovery=object(),object()
         self.now = 100
         self.r, self.q, self.c, self.p = self.inputs()
         self.mapping = {
@@ -47,7 +48,7 @@ class Harness:
 
     def open(self, create=False, **kwargs):
         config=dict(operator=self.op, observer=self.obs, reader=self.reader,
-                    resource_map=self.mapping, clock=lambda:self.now, source=self.source, create=create)
+                    resource_map=self.mapping, clock=lambda:self.now, source=self.source, create=create, stop=self.stop,recovery=self.recovery)
         config.update(kwargs)
         return IsolatedTrainingLedger(self.path, **config)
 
@@ -107,8 +108,9 @@ def test_t2_consumed_once_and_restart(h):
     assert y.state=="DISPATCH_PENDING" and y.state_rev==1 and not y.live_allowed
     assert h.rows("SELECT dispatch_consumed,settlement_state FROM training_quota_claims")==[(1,"UNCERTAIN")]
     h.ledger=h.open()
-    assert h.reserve()==y
-    assert h.ledger.read(h.r,authority=h.reader)==y
+    recovered=replace(y,state="UNKNOWN",state_rev=2)
+    assert h.reserve()==recovered
+    assert h.ledger.read(h.r,authority=h.reader)==recovered
     with pytest.raises(ContractError,match="CLAIM_FENCED"): h.claim(x)
     assert len(h.rows("SELECT * FROM training_active_locks"))==3
 
@@ -274,7 +276,8 @@ def test_inconsistent_fixture_state_denies_claim(h,sql,reason):
 
 def test_existing_stop_barrier_blocks_t2_without_implementing_stop(h):
     x=h.reserve()
-    h.fixture_sql("INSERT INTO training_stop_intents SELECT id,'fixture-stop' FROM training_attempts")
+    receipt=h.ledger.control().stop_fixture(x.permit.ref,x.permit.request_sha256,"fixture-stop",authority=h.stop)
+    assert receipt.state=="STOPPED" and receipt.release_allowed
     with pytest.raises(ContractError,match="STOP_LATCHED"): h.claim(x)
 
 
@@ -308,7 +311,7 @@ def test_foreign_db_not_migrated(tmp_path):
     before=path.read_bytes()
     with pytest.raises(ContractError):
         IsolatedTrainingLedger(tmp_path,operator=object(),observer=object(),reader=object(),
-            resource_map={BackendScope("account",Backend.ZEROGPU,"space"):"device"},clock=lambda:100,source=lambda scope:(None,None))
+            resource_map={BackendScope("account",Backend.ZEROGPU,"space"):"device"},clock=lambda:100,source=lambda scope:(None,None),stop=object(),recovery=object())
     assert path.read_bytes()==before
 
 
@@ -367,7 +370,7 @@ def test_process_death_after_claim_no_replay(h):
     if proc.is_alive():proc.terminate();proc.join();pytest.fail("child timeout")
     assert proc.exitcode==17
     h.ledger=h.open()
-    assert h.reserve().state=="DISPATCH_PENDING"
+    assert h.reserve().state=="UNKNOWN"
     with pytest.raises(ContractError,match="CLAIM_FENCED"):h.claim(x)
     assert len(h.rows("SELECT * FROM training_active_locks"))==3
 
@@ -721,6 +724,6 @@ def test_review_r4_contending_observer_holds_inflight_t2(h,monkeypatch):
         assert h.rows("SELECT dispatch_claim FROM training_attempts")==[(1,)]
         assert h.rows("SELECT dispatch_consumed FROM training_quota_claims")==[(1,)]
         h.ledger=h.open()
-        assert h.reserve().state=="DISPATCH_PENDING"
+        assert h.reserve().state=="UNKNOWN"
     finally:
         if proc.is_alive():proc.terminate();proc.join()
