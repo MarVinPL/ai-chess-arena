@@ -28,6 +28,8 @@ class Harness:
             BackendScope("account", Backend.ZEROGPU, "space-alias"): "physical-a",
             BackendScope("account-b", Backend.ZEROGPU, "space-b"): "physical-b",
         }
+        self.pair = (self.q,self.c)
+        self.source_calls = 0
         self.ledger = self.open(create=True)
 
     def inputs(self, *, account="account", resource="space", suffix="", hardware="large"):
@@ -45,14 +47,22 @@ class Harness:
 
     def open(self, create=False, **kwargs):
         config=dict(operator=self.op, observer=self.obs, reader=self.reader,
-                    resource_map=self.mapping, clock=lambda:self.now, create=create)
+                    resource_map=self.mapping, clock=lambda:self.now, source=self.source, create=create)
         config.update(kwargs)
         return IsolatedTrainingLedger(self.path, **config)
+
+    def source(self,scope):
+        self.source_calls+=1
+        return self.pair
+
+    def observe(self,scope,q,c,*,authority):
+        self.pair=(q,c)
+        return self.ledger.observe_fixture(scope,authority=authority)
 
     def prepare(self, inputs=None):
         r,q,c,p = inputs or (self.r,self.q,self.c,self.p)
         self.ledger.register_fixture_profile(r,p,authority=self.obs)
-        self.ledger.observe_fixture(r.scope,q,c,authority=self.obs)
+        self.observe(r.scope,q,c,authority=self.obs)
 
     def reserve(self, inputs=None, **kw):
         return self.ledger.reserve(*(inputs or (self.r,self.q,self.c,self.p)),authority=kw.pop("authority",self.op),**kw)
@@ -159,7 +169,7 @@ def test_operator_authorization_even_idempotent(h,role):
 def test_read_and_observe_roles(h):
     with pytest.raises(ContractError,match="UNAUTHORIZED"): h.ledger.read(h.r,authority=h.op)
     with pytest.raises(ContractError,match="UNAUTHORIZED"):
-        h.ledger.observe_fixture(h.r.scope,None,None,authority=h.op)
+        h.observe(h.r.scope,None,None,authority=h.op)
     assert h.reserve().state=="RESERVED"
 
 
@@ -176,7 +186,7 @@ def test_negative_or_invalid_quota(h,changed):
     h.now=101
     q=replace(h.q,observed_at=101,observation_id="negative",**changed)
     c=replace(h.c,observed_at=101)
-    try: h.ledger.observe_fixture(h.r.scope,q,c,authority=h.obs)
+    try: h.observe(h.r.scope,q,c,authority=h.obs)
     except ContractError: pass
     with pytest.raises(ContractError): h.reserve((h.r,q,c,h.p))
     assert h.rows("SELECT * FROM training_attempts")==[]
@@ -187,7 +197,7 @@ def test_negative_cost(h,change):
     h.now=101
     q=replace(h.q,observed_at=101,observation_id="negative")
     c=replace(h.c,observed_at=101,**change)
-    h.ledger.observe_fixture(h.r.scope,q,c,authority=h.obs)
+    h.observe(h.r.scope,q,c,authority=h.obs)
     with pytest.raises(ContractError,match="PREFLIGHT_HOLD"): h.reserve((h.r,q,c,h.p))
 
 
@@ -195,19 +205,19 @@ def test_supersession_and_failed_read_survive_restart(h):
     x=h.reserve()
     h.now=101
     with pytest.raises(ContractError):
-        h.ledger.observe_fixture(h.r.scope,None,None,authority=h.obs)
+        h.observe(h.r.scope,None,None,authority=h.obs)
     h.ledger=h.open()
     with pytest.raises(ContractError,match="OBSERVATION_SUPERSEDED"): h.claim(x)
     q=replace(h.q,observed_at=101,observation_id="same-boundary")
     c=replace(h.c,observed_at=101)
-    with pytest.raises(ContractError): h.ledger.observe_fixture(h.r.scope,q,c,authority=h.obs)
+    with pytest.raises(ContractError): h.observe(h.r.scope,q,c,authority=h.obs)
     assert h.rows("SELECT failed_read_boundary FROM training_account_watermarks")==[(101,)]
 
 
 def test_replayed_observation_revokes_current(h):
     x=h.reserve()
     with pytest.raises(ContractError):
-        h.ledger.observe_fixture(h.r.scope,h.q,h.c,authority=h.obs)
+        h.observe(h.r.scope,h.q,h.c,authority=h.obs)
     with pytest.raises(ContractError,match="OBSERVATION_SUPERSEDED"): h.claim(x)
 
 
@@ -298,7 +308,7 @@ def test_foreign_db_not_migrated(tmp_path):
     before=path.read_bytes()
     with pytest.raises(ContractError):
         IsolatedTrainingLedger(tmp_path,operator=object(),observer=object(),reader=object(),
-            resource_map={BackendScope("account",Backend.ZEROGPU,"space"):"device"},clock=lambda:100)
+            resource_map={BackendScope("account",Backend.ZEROGPU,"space"):"device"},clock=lambda:100,source=lambda scope:(None,None))
     assert path.read_bytes()==before
 
 
@@ -312,7 +322,7 @@ def test_changed_mapping_denied(h):
 
 
 def test_schema_version_denied(h):
-    h.fixture_sql("PRAGMA user_version=2")
+    h.fixture_sql("PRAGMA user_version=3")
     with pytest.raises(ContractError): h.open()
 
 
@@ -375,7 +385,7 @@ def test_observation_counter_saturation_invalidates_prior(h):
     h.fixture_sql("UPDATE training_account_watermarks SET observation_generation=?",(MAX_GENERATION,))
     h.now=101
     with pytest.raises(ContractError):
-        h.ledger.observe_fixture(h.r.scope,replace(h.q,observed_at=101,observation_id="new"),replace(h.c,observed_at=101),authority=h.obs)
+        h.observe(h.r.scope,replace(h.q,observed_at=101,observation_id="new"),replace(h.c,observed_at=101),authority=h.obs)
     assert h.rows("SELECT observation_generation,current_observation_id FROM training_account_watermarks")==[(MAX_GENERATION,None)]
     with pytest.raises(ContractError):h.claim(x)
 
@@ -503,7 +513,7 @@ def test_review_r4_real_busy_persists_supersession(h,prior_reservation):
         db.execute("BEGIN")
         db.execute("SELECT * FROM training_account_watermarks").fetchall()
         with pytest.raises(ContractError,match="DATABASE_HOLD") as err:
-            h.ledger.observe_fixture(h.r.scope,q,c,authority=h.obs)
+            h.observe(h.r.scope,q,c,authority=h.obs)
         assert err.value.__cause__.sqlite_errorcode==sqlite3.SQLITE_BUSY
     h.ledger=h.open()
     assert h.rows("SELECT observation_generation,current_observation_id FROM training_account_watermarks")==[(1,h.q.observation_id)]
@@ -514,12 +524,12 @@ def test_review_r4_real_busy_persists_supersession(h,prior_reservation):
         assert h.rows("SELECT dispatch_claim FROM training_attempts")==[(0,)]
     # A same-boundary pair must not resolve the uncertainty.
     with pytest.raises(ContractError,match="OBSERVATION_INVALID_OR_REPLAY"):
-        h.ledger.observe_fixture(h.r.scope,replace(q,remaining_gpu_seconds=300),c,authority=h.obs)
+        h.observe(h.r.scope,replace(q,remaining_gpu_seconds=300),c,authority=h.obs)
     assert h.rows("SELECT current_observation_id,failed_read_boundary FROM training_account_watermarks")==[(None,101)]
     h.now=102
     q=replace(h.q,observed_at=102,observation_id="fresh")
     c=replace(h.c,observed_at=102)
-    h.ledger.observe_fixture(h.r.scope,q,c,authority=h.obs)
+    h.observe(h.r.scope,q,c,authority=h.obs)
     h.ledger=h.open()
     if x:
         with pytest.raises(ContractError,match="OBSERVATION_SUPERSEDED"):
@@ -540,7 +550,7 @@ def test_review_observer_death_before_commit_leaves_intent(h):
             orig(*args)
             os._exit(24)
         h.ledger._time=die
-        h.ledger.observe_fixture(h.r.scope,replace(h.q,observed_at=101,observation_id="new"),replace(h.c,observed_at=101),authority=h.obs)
+        h.observe(h.r.scope,replace(h.q,observed_at=101,observation_id="new"),replace(h.c,observed_at=101),authority=h.obs)
     proc=ctx.Process(target=child);proc.start();proc.join(10)
     if proc.is_alive():proc.terminate();proc.join();pytest.fail("child timeout")
     assert proc.exitcode==24
@@ -567,25 +577,28 @@ def test_review_guard_missing_partial_foreign_denied(h,damage):
 
 
 def test_review_guard_contention_authorized_observation_latches_hold(h):
+    # v2: contention before admission is NOT_ACCEPTED; no source or clock sample.
     import fcntl
     x=h.reserve()
+    before=h.ledger.guard_path.read_bytes()
+    calls=h.source_calls
     with h.ledger.guard_path.open("rb") as stream:
         fcntl.flock(stream,fcntl.LOCK_EX)
         h.now=101
         with pytest.raises(ContractError,match="ADMISSION_GUARD_BUSY"):
-            h.ledger.observe_fixture(h.r.scope,None,None,authority=h.obs)
-    assert h.ledger.hold_path.is_file()
-    with pytest.raises(ContractError,match="ADMISSION_GUARD_HOLD"):h.open()
-    with pytest.raises(ContractError,match="ADMISSION_GUARD_HOLD"):h.claim(x)
-
+            h.observe(h.r.scope,None,None,authority=h.obs)
+    assert h.source_calls==calls
+    assert h.ledger.guard_path.read_bytes()==before
+    h.ledger=h.open()
+    assert h.claim(x).state=="DISPATCH_PENDING"
 
 def test_review_unauthorized_observation_does_not_poison_guard(h):
     x=h.reserve()
     before=h.ledger.guard_path.read_bytes()
     with pytest.raises(ContractError,match="UNAUTHORIZED"):
-        h.ledger.observe_fixture(h.r.scope,None,None,authority=h.op)
+        h.observe(h.r.scope,None,None,authority=h.op)
     assert h.ledger.guard_path.read_bytes()==before
-    assert not h.ledger.hold_path.exists()
+    assert not h.ledger.path.with_name("training-lifecycle-fixture.hold").exists()
     assert h.claim(x).state=="DISPATCH_PENDING"
 
 
@@ -602,7 +615,7 @@ def test_review_r4_busy_before_observation_writer_acquired(h):
     with closing(sqlite3.connect(h.ledger.path)) as db:
         db.execute("BEGIN IMMEDIATE")
         with pytest.raises(ContractError,match="DATABASE_HOLD") as err:
-            h.ledger.observe_fixture(h.r.scope,None,None,authority=h.obs)
+            h.observe(h.r.scope,None,None,authority=h.obs)
         assert err.value.__cause__.sqlite_errorcode==sqlite3.SQLITE_BUSY
     h.ledger=h.open()
     with pytest.raises(ContractError,match="OBSERVATION_UNCERTAIN"):h.claim(x)
@@ -616,7 +629,7 @@ def test_review_observer_death_after_commit_before_guard_ack(h):
         import training_lifecycle as module
         h.ledger=h.open()
         module._AdmissionGuard.finish_observation=lambda *_:os._exit(25)
-        h.ledger.observe_fixture(h.r.scope,replace(h.q,observed_at=101,observation_id="new"),replace(h.c,observed_at=101),authority=h.obs)
+        h.observe(h.r.scope,replace(h.q,observed_at=101,observation_id="new"),replace(h.c,observed_at=101),authority=h.obs)
     proc=ctx.Process(target=child);proc.start();proc.join(10)
     if proc.is_alive():proc.terminate();proc.join();pytest.fail("child timeout")
     assert proc.exitcode==25
@@ -630,39 +643,46 @@ def test_review_guard_full_clock_permanently_holds(h,monkeypatch):
     import training_lifecycle as module
     x=h.reserve()
     h.now=120
-    with monkeypatch.context() as m:
-        m.setattr(module,"_GUARD_LIMIT",h.ledger.guard_path.stat().st_size)
-        with pytest.raises(ContractError,match="ADMISSION_GUARD_FULL"):h.claim(x)
-    assert h.ledger.hold_path.is_file()
+    before=h.ledger.guard_path.read_bytes()
+    monkeypatch.setattr(module,"_GUARD_LIMIT",len(before))
+    with pytest.raises(ContractError,match="ADMISSION_GUARD_FULL"):h.claim(x)
     h.now=100
-    with pytest.raises(ContractError,match="ADMISSION_GUARD_HOLD"):h.open()
-
+    h.ledger=h.open()
+    with pytest.raises(ContractError,match="ADMISSION_GUARD_FULL"):h.claim(x)
+    assert h.ledger.guard_path.read_bytes()==before
+    assert h.rows("SELECT dispatch_claim FROM training_attempts")==[(0,)]
 
 def test_review_guard_write_error_before_clock_persist_holds(h,monkeypatch):
     import training_lifecycle as module
     x=h.reserve()
     h.now=120
-    def fail(*args):raise OSError("fixture guard write failure")
+    old=module._AdmissionGuard._append
+    def fail(self,event):
+        if event[0]=="CLOCK_COMMITTED":raise OSError("fixture guard write failure")
+        return old(self,event)
     with monkeypatch.context() as m:
         m.setattr(module._AdmissionGuard,"_append",fail)
         with pytest.raises(ContractError,match="ADMISSION_GUARD_HOLD"):h.claim(x)
-    assert h.ledger.hold_path.is_file()
     h.now=100
-    with pytest.raises(ContractError,match="ADMISSION_GUARD_HOLD"):h.open()
-
+    h.ledger=h.open()
+    with pytest.raises(ContractError,match="CLOCK_HOLD"):h.claim(x)
 
 def test_review_guard_observation_intent_write_error_holds(h,monkeypatch):
     import training_lifecycle as module
     x=h.reserve()
     h.now=101
-    def fail(*args):raise OSError("fixture guard write failure")
+    old=module._AdmissionGuard._append
+    calls=h.source_calls
+    def fail(self,event):
+        if event[0]=="OBSERVATION_PENDING":raise OSError("fixture guard write failure")
+        return old(self,event)
     with monkeypatch.context() as m:
         m.setattr(module._AdmissionGuard,"_append",fail)
         with pytest.raises(ContractError,match="ADMISSION_GUARD_HOLD"):
-            h.ledger.observe_fixture(h.r.scope,None,None,authority=h.obs)
-    assert h.ledger.hold_path.is_file()
-    with pytest.raises(ContractError,match="ADMISSION_GUARD_HOLD"):h.open()
-
+            h.observe(h.r.scope,None,None,authority=h.obs)
+    assert h.source_calls==calls
+    h.ledger=h.open()
+    assert h.claim(x).state=="DISPATCH_PENDING"
 
 def test_review_r4_contending_observer_holds_inflight_t2(h,monkeypatch):
     x=h.reserve()
@@ -670,15 +690,16 @@ def test_review_r4_contending_observer_holds_inflight_t2(h,monkeypatch):
     entered=ctx.Event()
     finished=ctx.Event()
     def observer():
-        # Reuse the already-open fixture; contend for its process guard.
         assert entered.wait(5)
         h.now=101
+        calls=h.source_calls
         try:
-            h.ledger.observe_fixture(h.r.scope,None,None,authority=h.obs)
+            h.observe(h.r.scope,None,None,authority=h.obs)
         except ContractError as e:
             assert str(e)=="ADMISSION_GUARD_BUSY"
         else:
             raise AssertionError("observation unexpectedly acquired guard")
+        assert h.source_calls==calls
         finished.set()
     proc=ctx.Process(target=observer)
     proc.start()
@@ -694,11 +715,12 @@ def test_review_r4_contending_observer_holds_inflight_t2(h,monkeypatch):
         return receipt
     monkeypatch.setattr(h.ledger,"_receipt",pause_last)
     try:
-        with pytest.raises(ContractError,match="ADMISSION_GUARD_HOLD"):h.claim(x)
+        assert h.claim(x).state=="DISPATCH_PENDING"
         proc.join(5)
         assert proc.exitcode==0
-        assert h.rows("SELECT dispatch_claim FROM training_attempts")==[(0,)]
-        assert h.rows("SELECT dispatch_consumed FROM training_quota_claims")==[(0,)]
-        with pytest.raises(ContractError,match="ADMISSION_GUARD_HOLD"):h.open()
+        assert h.rows("SELECT dispatch_claim FROM training_attempts")==[(1,)]
+        assert h.rows("SELECT dispatch_consumed FROM training_quota_claims")==[(1,)]
+        h.ledger=h.open()
+        assert h.reserve().state=="DISPATCH_PENDING"
     finally:
         if proc.is_alive():proc.terminate();proc.join()

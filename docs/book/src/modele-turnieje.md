@@ -45,3 +45,5 @@ C3B (#618): wersjonowany kandydat P1 v2 w configs/issue-618 zachowuje DRAFT/OFF;
 B1 (#451, arena-training-lifecycle-v1): izolowany rejestr SQLite zachowuje tożsamość zadania/próby, idempotencję i rezerwacje przed syntetycznym dispatch claim. Obowiązuje limit polityki checkpointów 2 000 000 000 B łącznie z historią i stagingiem; faktyczne rozliczanie bajtów i checkpoint CAS należą do B3. Nie zmieniono wcześniejszego manifestu #618. Brak adaptera live, resume, schedulerów i treningu.
 
 B1.1 (#451): niepewny zapis obserwacji quota lub cofnięcie zegara po błędzie transakcji nie kwalifikuje poprzedniego permitu. Odtworzenie izolowanej bazy nie ponawia dispatch ani nie zwalnia rezerwacji; polityka 2 000 000 000 B pozostaje bez zmian.
+
+B1.2C (#451): źródło fixture jest wywoływane dopiero po trwałym przyjęciu ticketu, pod wspólną blokadą admission; brak starego publicznego API z gotową parą quota/cost. Nowsza przyjęta obserwacja blokuje stary permit, a nieprzyjęta próba odczytu nie tworzy nowej obserwacji. Brak HF, live dispatch, resume i zmian polityki 2 000 000 000 B.
