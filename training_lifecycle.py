@@ -8,11 +8,18 @@ from __future__ import annotations
 
 from contextlib import contextmanager, closing
 from dataclasses import asdict, dataclass
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
 import secrets
 import sqlite3
+import stat
+import time
+try:
+    import fcntl
+except ImportError:  # Linux fixture only; no Windows/live implementation.
+    fcntl = None
 
 from training_backend import (
     AdmissionPermit, AttemptRef, Backend, BackendScope, ContractError,
@@ -25,6 +32,9 @@ CHECKPOINT_STORE_CAP_BYTES = 2_000_000_000
 MAX_GENERATION = 2**53 - 1
 _DB_NAME = "training-lifecycle-fixture.sqlite3"
 _APP_ID = 0x41544C31
+_GUARD_LIMIT = 1024 * 1024
+_GUARD_NAME = "training-lifecycle-fixture.guard"
+_GUARD_HOLD = "training-lifecycle-fixture.hold"
 _DDL = """
 CREATE TABLE training_schema(version INTEGER PRIMARY KEY CHECK(version=1));
 CREATE TABLE training_store_policy(store_id INTEGER PRIMARY KEY CHECK(store_id=1),
@@ -92,6 +102,100 @@ with closing(sqlite3.connect(":memory:")) as _schema_db:
     _EXPECTED_SCHEMA = _schema_rows(_schema_db)
 
 
+
+def _guard_bytes(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+
+
+class _AdmissionGuard:
+    """Append-only fixture uncertainty barrier, not a second lifecycle ledger.
+
+    A newer clock sample is fsynced before any following SQL statement;
+    an observation intent before SQLite is opened for the update. No implicit creation, truncation, repair or compaction.
+    The trusted test directory and durable filesystem are part of the boundary.
+    """
+
+    def __init__(self, fd, header, accounts):
+        self.fd = fd
+        self.accounts = accounts
+        self.clock = {a: -1 for a in accounts}
+        self.pending = {}
+        self.last = "0" * 64
+        size = os.fstat(fd).st_size
+        if not 0 < size <= _GUARD_LIMIT:
+            raise ContractError("ADMISSION_GUARD_HOLD")
+        os.lseek(fd, 0, os.SEEK_SET)
+        raw = bytearray()
+        while len(raw) < size:
+            part = os.read(fd, size - len(raw))
+            if not part:
+                raise ContractError("ADMISSION_GUARD_HOLD")
+            raw.extend(part)
+        if not raw.endswith(b"\n"):
+            raise ContractError("ADMISSION_GUARD_HOLD")
+        try:
+            for i, line in enumerate(raw.splitlines()):
+                event, chain = json.loads(line)
+                expected = self._line(event)
+                if line + b"\n" != expected:
+                    raise ContractError("ADMISSION_GUARD_HOLD")
+                self.last = chain
+                if i == 0:
+                    if event != header or _guard_bytes(event) != _guard_bytes(header):
+                        raise ContractError("FIXTURE_SCHEMA_OR_MAPPING")
+                else:
+                    self._apply(event)
+        except (ValueError, TypeError, KeyError, OverflowError) as exc:
+            if isinstance(exc, ContractError):
+                raise
+            raise ContractError("ADMISSION_GUARD_HOLD") from exc
+
+    def _line(self, event):
+        chain = sha256(self.last.encode() + _guard_bytes(event)).hexdigest()
+        return _guard_bytes([event, chain]) + b"\n"
+
+    def _apply(self, event):
+        if type(event) is not list or len(event) != 3:
+            raise ContractError("ADMISSION_GUARD_HOLD")
+        kind, account, boundary = event
+        if (type(account) is not str or account not in self.accounts
+                or type(boundary) is not int or not -1 <= boundary <= MAX_GENERATION):
+            raise ContractError("ADMISSION_GUARD_HOLD")
+        if kind == "clock" and boundary > self.clock[account]:
+            self.clock[account] = boundary
+        elif kind == "observe" and boundary >= self.clock[account]:
+            self.clock[account] = boundary
+            self.pending[account] = boundary
+        elif kind == "committed" and self.pending.get(account) == boundary:
+            del self.pending[account]
+        else:
+            raise ContractError("ADMISSION_GUARD_HOLD")
+
+    def _append(self, event):
+        raw = self._line(event)
+        if os.fstat(self.fd).st_size + len(raw) > _GUARD_LIMIT:
+            raise ContractError("ADMISSION_GUARD_FULL")
+        if os.write(self.fd, raw) != len(raw):
+            raise ContractError("ADMISSION_GUARD_HOLD")
+        os.fsync(self.fd)
+        self.last = json.loads(raw)[1]
+        self._apply(event)
+
+    def advance(self, account, now):
+        if not _int(now) or now < self.clock[account]:
+            raise ContractError("CLOCK_REGRESSION")
+        if now > self.clock[account]:
+            self._append(["clock", account, now])
+
+    def begin_observation(self, account, now):
+        prior = self.pending.get(account, -1)
+        boundary = max(self.clock[account], now if _int(now) else -1)
+        self._append(["observe", account, boundary])
+        return prior
+
+    def finish_observation(self, account):
+        self._append(["committed", account, self.pending[account]])
+
 @dataclass(frozen=True)
 class FixtureReservation:
     permit: AdmissionPermit
@@ -121,10 +225,17 @@ class IsolatedTrainingLedger:
         directory = Path(directory)
         if not directory.is_dir() or directory.is_symlink() or type(create) is not bool:
             raise ContractError("FIXTURE_DIRECTORY")
+        if fcntl is None:
+            raise ContractError("FIXTURE_PLATFORM_HOLD")
         self.path = directory.resolve() / _DB_NAME
+        self.guard_path = self.path.with_name(_GUARD_NAME)
+        self.hold_path = self.path.with_name(_GUARD_HOLD)
         self._operator, self._observer, self._reader = operator, observer, reader
         self._map, self._clock = dict(resource_map), clock
         if create:
+            if (self.guard_path.exists() or self.guard_path.is_symlink()
+                    or self.hold_path.exists() or self.hold_path.is_symlink()):
+                raise FileExistsError(self.guard_path)
             # Explicit new file only, never migrate/open an existing DB for initialization.
             fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
             os.close(fd)
@@ -138,9 +249,109 @@ class IsolatedTrainingLedger:
                 db.execute("INSERT INTO training_store_policy VALUES (1,?)",(CHECKPOINT_STORE_CAP_BYTES,))
                 db.executemany("INSERT INTO training_resources VALUES (?,0)",[(k,) for k in sorted(set(self._map.values()))])
                 db.executemany("INSERT INTO training_resource_map VALUES (?,?,?,?)",self._map_rows())
-        with self._read() as db:
-            if db.execute("PRAGMA quick_check").fetchall()!=[("ok",)] or db.execute("PRAGMA foreign_key_check").fetchone():
-                raise ContractError("DATABASE_HOLD")
+            # A missing guard on reopen is HOLD, never regenerated from SQLite.
+            header = self._guard_header()
+            raw = _guard_bytes([header, sha256(b"0"*64 + _guard_bytes(header)).hexdigest()]) + b"\n"
+            with closing(os.fdopen(os.open(self.guard_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb")) as stream:
+                stream.write(raw)
+                stream.flush()
+                os.fsync(stream.fileno())
+            dirfd = os.open(self.path.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(dirfd)
+            finally:
+                os.close(dirfd)
+        with self._guard():
+            self._prepare_db()
+            with self._read() as db:
+                self._check_integrity(db)
+                self._check_reservations(db)
+
+    def _guard_header(self):
+        # Before any writable SQLite open, identify the exact fixture file.
+        # SQLite header offsets: user_version 60, application_id 68.
+        if self.path.is_symlink() or not self.path.is_file():
+            raise ContractError("FIXTURE_DATABASE")
+        with self.path.open("rb") as stream:
+            st = os.fstat(stream.fileno())
+            raw = stream.read(100)
+        if (not stat.S_ISREG(st.st_mode) or st.st_nlink != 1
+                or len(raw) != 100 or raw[:16] != b"SQLite format 3\x00"
+                or int.from_bytes(raw[60:64], "big") != 1
+                or int.from_bytes(raw[68:72], "big") != _APP_ID):
+            raise ContractError("FIXTURE_DATABASE")
+        return {"schema": 1, "device": st.st_dev, "inode": st.st_ino,
+                "mapping": sha256(_guard_bytes(self._map_rows())).hexdigest()}
+
+    @contextmanager
+    def _guard(self):
+        fd = None
+        try:
+            if self.hold_path.exists() or self.hold_path.is_symlink():
+                raise ContractError("ADMISSION_GUARD_HOLD")
+            fd = os.open(self.guard_path, os.O_RDWR | os.O_APPEND | os.O_NOFOLLOW)
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_mode & 0o077:
+                raise ContractError("ADMISSION_GUARD_HOLD")
+            deadline = time.monotonic() + 2
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        raise ContractError("ADMISSION_GUARD_BUSY")
+                    time.sleep(0.01)
+            if self.hold_path.exists() or self.hold_path.is_symlink():
+                raise ContractError("ADMISSION_GUARD_HOLD")
+            guard = _AdmissionGuard(fd, self._guard_header(), {s.account_ref for s in self._map})
+            yield guard
+        except OSError as exc:
+            raise ContractError("ADMISSION_GUARD_HOLD") from exc
+        finally:
+            if fd is not None:
+                os.close(fd)
+
+    def _latch_guard_hold(self):
+        # If an authorized observation cannot even record its intent, retain a
+        # permanent fixture HOLD. Never remove this marker automatically.
+        try:
+            fd = os.open(self.hold_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            return
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        dirfd = os.open(self.path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(dirfd)
+        finally:
+            os.close(dirfd)
+
+    def _sample_clock(self):
+        try:
+            return self._clock()
+        except Exception:
+            return None
+
+    @staticmethod
+    def _check_integrity(db):
+        if db.execute("PRAGMA quick_check").fetchall()!=[("ok",)] or db.execute("PRAGMA foreign_key_check").fetchone():
+            raise ContractError("DATABASE_HOLD")
+
+    def _prepare_db(self):
+        # A normal read-only preflight cannot roll back a hot journal.
+        # Recovery is allowed ONLY under the verified, inode-bound fixture guard.
+        try:
+            with self._read():
+                pass
+        except ContractError as exc:
+            if getattr(exc.__cause__, "sqlite_errorcode", None) != sqlite3.SQLITE_READONLY_ROLLBACK:
+                raise
+            with self._connection("rw") as db:
+                self._check_integrity(db)
+                self._check_reservations(db)
 
     def _map_rows(self):
         return sorted((s.account_ref,s.backend.value,s.resource_ref,k) for s,k in self._map.items())
@@ -154,6 +365,53 @@ class IsolatedTrainingLedger:
                 or db.execute("SELECT * FROM training_resource_map ORDER BY account_ref,backend,resource_ref").fetchall()!=self._map_rows()
                 or db.execute("SELECT resource_id FROM training_resources ORDER BY resource_id").fetchall()!=[(k,) for k in sorted(set(self._map.values()))]):
             raise ContractError("FIXTURE_SCHEMA_OR_MAPPING")
+
+    def _check_reservations(self, db):
+        """B1 has no terminal release: all existing attempts must own 3 locks."""
+        self._check_integrity(db)
+        attempts = db.execute("""SELECT a.id,a.task_id,a.account_ref,a.operation_id,a.external_attempt_id,
+            a.resource_id,a.generation,a.request_sha256,a.request_payload,a.observation_id,
+            a.observation_generation,a.dispatch_claim,a.lease_id,a.permit_sha256,a.evidence_sha256,
+            a.profile_sha256,a.issued_at,a.expires_at,t.account_ref,t.backend,t.resource_ref,
+            t.lineage_sha256,t.current_attempt_id
+            FROM training_attempts a LEFT JOIN training_tasks t ON t.task_id=a.task_id""").fetchall()
+        if db.execute("SELECT count(*) FROM training_tasks").fetchone()[0] != len(attempts):
+            raise ContractError("RESERVATION_INCONSISTENT")
+        expected_locks, expected_claims = set(), set()
+        try:
+            for (aid,task,account,op,attempt,resource,gen,request_sha,payload,oid,og,claimed,
+                 lease,permit_sha,evidence_sha,profile_sha,issued,expires,ta,backend,ref,lineage,head) in attempts:
+                scope = BackendScope(account, Backend(backend), ref)
+                request = json.loads(payload)
+                plan = request["plan"]
+                rref = AttemptRef(scope,task,op,attempt,lease,gen)
+                permit = AdmissionPermit(SCHEMA,"submit",request_sha,evidence_sha,rref,issued,expires,oid,og,profile_sha)
+                if (not scope.valid() or not rref.valid() or scope.backend is not Backend.ZEROGPU
+                        or ta != account or head != aid or self._map.get(scope) != resource
+                        or _guard_bytes(request) != payload or sha256(payload).hexdigest() != request_sha
+                        or (request["task_id"],request["account_ref"],request["backend"],request["resource_ref"],
+                            request["operation_id"],request["attempt_id"]) != (task,account,backend,ref,op,attempt)
+                        or digest(permit) != permit_sha or type(plan["allocations"]) is not int or plan["allocations"] != 1
+                        or plan["hardware"] not in ("large","xlarge")
+                        or not _int(plan["work_seconds"],1,86400) or not _int(plan["reserve_seconds"],1,86400)):
+                    raise ContractError("RESERVATION_INCONSISTENT")
+                del request["operation_id"], request["attempt_id"]
+                if sha256(_guard_bytes(request)).hexdigest() != lineage:
+                    raise ContractError("RESERVATION_INCONSISTENT")
+                if (db.execute("SELECT generation_hi FROM training_resources WHERE resource_id=?",(resource,)).fetchone()!=(gen,)
+                        or db.execute("SELECT generation_hi FROM training_account_watermarks WHERE account_ref=?",(account,)).fetchone()!=(gen,)
+                        or db.execute("SELECT observation_generation FROM training_seen_observations WHERE account_ref=? AND observation_id=?",(account,oid)).fetchone()!=(og,)):
+                    raise ContractError("RESERVATION_INCONSISTENT")
+                expected_locks.update((kind,key,aid,gen) for kind,key in (("backend",backend),("account",account),("resource",resource)))
+                seconds = (plan["work_seconds"]+plan["reserve_seconds"])*(2 if plan["hardware"]=="xlarge" else 1)
+                expected_claims.add((account,oid,aid,og,seconds,1,claimed,"UNCERTAIN" if claimed else "RESERVED"))
+        except (ValueError, TypeError, KeyError, OverflowError) as exc:
+            if isinstance(exc, ContractError):
+                raise
+            raise ContractError("RESERVATION_INCONSISTENT") from exc
+        if (set(db.execute("SELECT * FROM training_active_locks")) != expected_locks
+                or set(db.execute("SELECT * FROM training_quota_claims")) != expected_claims):
+            raise ContractError("RESERVATION_INCONSISTENT")
 
     @contextmanager
     def _connection(self,mode):
@@ -177,8 +435,7 @@ class IsolatedTrainingLedger:
     @contextmanager
     def _write(self):
         # Reject foreign DB/schema with read-only open before acquiring writer.
-        with self._read():
-            pass
+        self._prepare_db()
         with self._connection("rw") as db:
             yield db
 
@@ -190,9 +447,15 @@ class IsolatedTrainingLedger:
     def _account(db,account):
         db.execute("INSERT OR IGNORE INTO training_account_watermarks(account_ref) VALUES (?)",(account,))
 
-    def _time(self,db,account):
+    def _time(self,db,account,guard,now):
+        # Record the observed clock before even the first SQL statement.
+        try:
+            guard.advance(account, now)
+        except (ContractError, OSError) as exc:
+            if not isinstance(exc, ContractError) or str(exc) != "CLOCK_REGRESSION":
+                self._latch_guard_hold()
+            raise
         self._account(db,account)
-        now=self._clock()
         hi=db.execute("SELECT clock_hi FROM training_account_watermarks WHERE account_ref=?",(account,)).fetchone()[0]
         if not _int(now) or now<hi:
             raise ContractError("CLOCK_REGRESSION")
@@ -200,9 +463,9 @@ class IsolatedTrainingLedger:
         return now
 
     @contextmanager
-    def _timed(self,db,account):
+    def _timed(self,db,account,guard):
         # A rejected request must not roll back an already observed clock high-water mark.
-        now=self._time(db,account)
+        now=self._time(db,account,guard,self._sample_clock())
         db.execute("SAVEPOINT action")
         try:
             yield now
@@ -216,9 +479,30 @@ class IsolatedTrainingLedger:
 
     def observe_fixture(self,scope,quota,cost,*,authority):
         """Persist latest pair or a failed-read boundary, using #615 evidence types."""
+        # No unauthorized caller can create a persistent uncertainty marker.
+        self._auth(authority,self._observer,scope)
+        recorded=False
+        try:
+            with self._guard() as guard:
+                self._auth(authority,self._observer,scope)
+                account=scope.account_ref
+                now=self._sample_clock()
+                prior=guard.begin_observation(account,now)
+                recorded=True
+                error=self._observe_transaction(scope,quota,cost,guard,now,prior)
+                # Only a successfully committed update (including durable rejection)
+                # can clear the external uncertainty barrier.
+                guard.finish_observation(account)
+        except (ContractError, OSError):
+            if not recorded:
+                self._latch_guard_hold()
+            raise
+        if error is not None:
+            raise error
+
+    def _observe_transaction(self,scope,quota,cost,guard,now,prior):
         error=None
         with self._write() as db:
-            self._auth(authority,self._observer,scope)
             account=scope.account_ref
             self._account(db,account)
             db.execute("""UPDATE training_account_watermarks SET observation_generation=min(observation_generation+1,9007199254740991),
@@ -226,7 +510,8 @@ class IsolatedTrainingLedger:
             og,qhi,chi,failed=db.execute("""SELECT observation_generation,quota_watermark,cost_watermark,failed_read_boundary
                 FROM training_account_watermarks WHERE account_ref=?""",(account,)).fetchone()
             try:
-                now=self._time(db,account)
+                now=self._time(db,account,guard,now)
+                failed=max(failed,prior)
                 if (og>=MAX_GENERATION or scope.backend is not Backend.ZEROGPU or type(quota) is not QuotaSnapshot or not quota.valid()
                     or quota.account_ref!=account or quota.resource_ref!=scope.resource_ref
                     or not 0<=now-quota.observed_at<=MAX_AGE_SECONDS or quota.observed_at<=max(qhi,failed)
@@ -246,14 +531,13 @@ class IsolatedTrainingLedger:
                     current_observation_id=?,quota_digest=?,cost_digest=? WHERE account_ref=?""",
                     (quota.observed_at,cost.observed_at,quota.observation_id,qd,cd,account))
             except (ContractError,TypeError,ValueError) as exc:
-                db.execute("UPDATE training_account_watermarks SET failed_read_boundary=max(failed_read_boundary,clock_hi) WHERE account_ref=?",(account,))
+                db.execute("UPDATE training_account_watermarks SET failed_read_boundary=max(failed_read_boundary,clock_hi,?) WHERE account_ref=?",(max(prior,guard.clock[account]),account))
                 error=exc if isinstance(exc,ContractError) else ContractError("OBSERVATION_INVALID_OR_REPLAY")
-        if error is not None:
-            raise error
+        return error
 
     def register_fixture_profile(self,request,profile,*,authority):
         self._request(request)
-        with self._write() as db:
+        with self._guard(), self._write() as db:
             self._auth(authority,self._observer,request.scope)
             if type(profile) is not ProfileEvidence or not profile.matches(request):
                 raise ContractError("PROFILE_UNQUALIFIED")
@@ -318,16 +602,21 @@ class IsolatedTrainingLedger:
     def reserve(self,r,q,c,p,*,authority):
         """T1: record one synthetic reservation. No execution side effect."""
         self._request(r)
-        with self._write() as db:
+        with self._guard() as guard, self._write() as db:
             self._auth(authority,self._operator,r.scope)
+            self._check_reservations(db)
             row=self._row(db,r)
             if row:
                 return self._receipt(r,row)
-            with self._timed(db,r.account_ref) as now:
+            with self._timed(db,r.account_ref,guard) as now:
                 if db.execute("SELECT 1 FROM training_attempts WHERE account_ref=? AND external_attempt_id=?",(r.account_ref,r.attempt_id)).fetchone():
                     raise ContractError("ID_CONFLICT")
                 if db.execute("SELECT 1 FROM training_tasks WHERE task_id=?",(r.task_id,)).fetchone():
                     raise ContractError("TASK_REQUIRES_RESUME")
+                if self.hold_path.exists() or self.hold_path.is_symlink():
+                    raise ContractError("ADMISSION_GUARD_HOLD")
+                if r.account_ref in guard.pending:
+                    raise ContractError("OBSERVATION_UNCERTAIN")
                 decision,og=self._eligible(db,r,q,c,p,now)
                 resource=self._map[r.scope]
                 locks=self._locks(r,resource)
@@ -357,11 +646,14 @@ class IsolatedTrainingLedger:
                 db.execute("INSERT INTO training_quota_claims VALUES (?,?,?,?,?,?,0,'RESERVED')",(r.account_ref,q.observation_id,aid,og,seconds,r.plan.allocations))
                 db.execute("UPDATE training_resources SET generation_hi=? WHERE resource_id=?",(generation,resource))
                 db.execute("UPDATE training_account_watermarks SET generation_hi=? WHERE account_ref=?",(generation,r.account_ref))
-                return self._receipt(r,self._row(db,r))
+                receipt=self._receipt(r,self._row(db,r))
+                if self.hold_path.exists() or self.hold_path.is_symlink():
+                    raise ContractError("ADMISSION_GUARD_HOLD")
+                return receipt
 
     def read(self,r,*,authority):
         self._request(r)
-        with self._read() as db:
+        with self._guard(), self._read() as db:
             self._auth(authority,self._reader,r.scope)
             row=self._row(db,r)
             return self._receipt(r,row) if row else None
@@ -369,9 +661,9 @@ class IsolatedTrainingLedger:
     def claim_fixture(self,r,permit,q,c,p,*,expected_rev,authority):
         """T2: consume a synthetic claim, never call a backend or grant live START."""
         self._request(r)
-        with self._write() as db:
+        with self._guard() as guard, self._write() as db:
             self._auth(authority,self._operator,r.scope)
-            with self._timed(db,r.account_ref) as now:
+            with self._timed(db,r.account_ref,guard) as now:
                 row=self._row(db,r)
                 if row is None:
                     raise ContractError("ATTEMPT_UNKNOWN")
@@ -386,6 +678,10 @@ class IsolatedTrainingLedger:
                     raise ContractError("STOP_LATCHED")
                 if not permit.issued_at<=now<=permit.expires_at:
                     raise ContractError("PERMIT_EXPIRED")
+                if self.hold_path.exists() or self.hold_path.is_symlink():
+                    raise ContractError("ADMISSION_GUARD_HOLD")
+                if r.account_ref in guard.pending:
+                    raise ContractError("OBSERVATION_UNCERTAIN")
                 decision,og=self._eligible(db,r,q,c,p,now)
                 if og!=permit.observation_generation or decision.evidence_sha256!=permit.evidence_sha256 or digest(p)!=permit.profile_sha256:
                     raise ContractError("OBSERVATION_SUPERSEDED")
@@ -400,10 +696,16 @@ class IsolatedTrainingLedger:
                 seconds=(r.plan.work_seconds+r.plan.reserve_seconds)*(2 if r.plan.hardware=="xlarge" else 1)*r.plan.allocations
                 if db.execute("SELECT account_ref,observation_id,observation_generation,seconds_reserved,runs_reserved,dispatch_consumed,settlement_state FROM training_quota_claims WHERE attempt_id=?",(aid,)).fetchone()!=(r.account_ref,permit.quota_observation_id,og,seconds,r.plan.allocations,0,"RESERVED"):
                     raise ContractError("QUOTA_CLAIM_FENCED")
+                self._check_reservations(db)
+                if self.hold_path.exists() or self.hold_path.is_symlink():
+                    raise ContractError("ADMISSION_GUARD_HOLD")
                 if db.execute("UPDATE training_quota_claims SET dispatch_consumed=1,settlement_state='UNCERTAIN' WHERE attempt_id=? AND account_ref=? AND observation_id=? AND observation_generation=? AND dispatch_consumed=0",
                               (aid,r.account_ref,permit.quota_observation_id,og)).rowcount!=1:
                     raise ContractError("QUOTA_CLAIM_FENCED")
                 if db.execute("UPDATE training_attempts SET state='DISPATCH_PENDING',state_rev=1,dispatch_claim=1 WHERE id=? AND generation=? AND state_rev=0 AND dispatch_claim=0",
                               (aid,permit.ref.generation)).rowcount!=1:
                     raise ContractError("CLAIM_FENCED")
-                return self._receipt(r,self._row(db,r))
+                receipt=self._receipt(r,self._row(db,r))
+                if self.hold_path.exists() or self.hold_path.is_symlink():
+                    raise ContractError("ADMISSION_GUARD_HOLD")
+                return receipt

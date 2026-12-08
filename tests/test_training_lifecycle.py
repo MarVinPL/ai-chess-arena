@@ -418,3 +418,287 @@ def test_multiplier_and_two_budgets(h):
     x=h.reserve((r,q,c,p))
     assert h.rows("SELECT seconds_reserved,runs_reserved FROM training_quota_claims")==[(240,1)]
     assert h.claim(x,(r,q,c,p)).state=="DISPATCH_PENDING"
+
+
+# B1.1 independent review regressions. All original 52 cases remain unchanged.
+@pytest.mark.parametrize("sql", [
+    "DELETE FROM training_active_locks",
+    "DELETE FROM training_active_locks WHERE lock_kind='account'",
+    "DELETE FROM training_quota_claims",
+    "UPDATE training_quota_claims SET seconds_reserved=1",
+    "UPDATE training_quota_claims SET settlement_state='RESERVED' WHERE dispatch_consumed=1",
+    "UPDATE training_tasks SET current_attempt_id=NULL",
+    "UPDATE training_resources SET generation_hi=0 WHERE resource_id='physical-a'",
+])
+def test_review_r1_reopen_and_t1_deny_incomplete_reservations(h,sql):
+    x=h.reserve()
+    h.claim(x)
+    h.fixture_sql(sql)
+    with pytest.raises(ContractError,match="RESERVATION_INCONSISTENT"):
+        h.open()
+    h.now+=1
+    second=h.inputs(suffix="-second")
+    h.prepare(second)
+    with pytest.raises(ContractError,match="RESERVATION_INCONSISTENT"):
+        h.reserve(second)
+    assert h.rows("SELECT state FROM training_attempts")==[("DISPATCH_PENDING",)]
+
+
+def test_review_r2_real_hot_journal_recovery(h):
+    x=h.reserve()
+    ctx=mp.get_context("fork")
+    def crash():
+        db=sqlite3.connect(h.ledger.path)
+        db.execute("PRAGMA journal_mode=DELETE")
+        db.execute("PRAGMA synchronous=FULL")
+        db.execute("PRAGMA cache_size=3")
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("UPDATE training_attempts SET request_payload=?",(b'x'*2000000,))
+        db.execute("UPDATE training_account_watermarks SET clock_hi=999")
+        db.execute("UPDATE training_quota_claims SET seconds_reserved=999")
+        db.execute("UPDATE training_active_locks SET generation=999")
+        os._exit(23)
+    proc=ctx.Process(target=crash)
+    proc.start();proc.join(10)
+    if proc.is_alive():proc.terminate();proc.join();pytest.fail("child timeout")
+    assert proc.exitcode==23
+    journal=h.ledger.path.with_name(h.ledger.path.name+"-journal")
+    assert journal.read_bytes()[:8]==bytes.fromhex("d9d505f920a163d7")
+    # Prove this is a genuine hot journal, not just an empty leftover file.
+    with closing(sqlite3.connect(h.ledger.path.as_uri()+"?mode=ro",uri=True)) as db:
+        with pytest.raises(sqlite3.OperationalError) as err:
+            db.execute("SELECT * FROM training_attempts").fetchall()
+        assert err.value.sqlite_errorcode==sqlite3.SQLITE_READONLY_ROLLBACK
+    h.ledger=h.open()
+    assert h.ledger.read(h.r,authority=h.reader)==x
+    assert h.rows("SELECT clock_hi FROM training_account_watermarks")==[(100,)]
+    assert h.rows("SELECT seconds_reserved FROM training_quota_claims")==[(120,)]
+    assert h.claim(x).state=="DISPATCH_PENDING"
+
+
+@pytest.mark.parametrize("failure_point",["_eligible","_account"])
+def test_review_r3_clock_survives_sqlite_error(h,monkeypatch,failure_point):
+    x=h.reserve()
+    h.now=120
+    def fail(*a): raise sqlite3.OperationalError("isolated injected I/O failure")
+    monkeypatch.setattr(h.ledger,failure_point,fail)
+    with pytest.raises(ContractError,match="DATABASE_HOLD"):h.claim(x)
+    assert h.rows("SELECT clock_hi FROM training_account_watermarks")==[(100,)]
+    h.now=100
+    h.ledger=h.open()
+    with pytest.raises(ContractError,match="CLOCK_REGRESSION"):h.claim(x)
+    assert h.rows("SELECT dispatch_claim FROM training_attempts")==[(0,)]
+    h.now=120
+    # Synthetic transaction provably rolled back. No stale clock, no live retry.
+    assert h.claim(x).state=="DISPATCH_PENDING"
+
+
+@pytest.mark.parametrize("prior_reservation",[False,True])
+def test_review_r4_real_busy_persists_supersession(h,prior_reservation):
+    x=h.reserve() if prior_reservation else None
+    h.now=101
+    q=replace(h.q,observed_at=101,observation_id="new-negative",remaining_gpu_seconds=0)
+    c=replace(h.c,observed_at=101)
+    with closing(sqlite3.connect(h.ledger.path)) as db:
+        db.execute("BEGIN")
+        db.execute("SELECT * FROM training_account_watermarks").fetchall()
+        with pytest.raises(ContractError,match="DATABASE_HOLD") as err:
+            h.ledger.observe_fixture(h.r.scope,q,c,authority=h.obs)
+        assert err.value.__cause__.sqlite_errorcode==sqlite3.SQLITE_BUSY
+    h.ledger=h.open()
+    assert h.rows("SELECT observation_generation,current_observation_id FROM training_account_watermarks")==[(1,h.q.observation_id)]
+    with pytest.raises(ContractError,match="OBSERVATION_UNCERTAIN"):
+        h.claim(x) if x else h.reserve()
+    if x:
+        assert h.reserve()==x  # historical receipt is not a new claim
+        assert h.rows("SELECT dispatch_claim FROM training_attempts")==[(0,)]
+    # A same-boundary pair must not resolve the uncertainty.
+    with pytest.raises(ContractError,match="OBSERVATION_INVALID_OR_REPLAY"):
+        h.ledger.observe_fixture(h.r.scope,replace(q,remaining_gpu_seconds=300),c,authority=h.obs)
+    assert h.rows("SELECT current_observation_id,failed_read_boundary FROM training_account_watermarks")==[(None,101)]
+    h.now=102
+    q=replace(h.q,observed_at=102,observation_id="fresh")
+    c=replace(h.c,observed_at=102)
+    h.ledger.observe_fixture(h.r.scope,q,c,authority=h.obs)
+    h.ledger=h.open()
+    if x:
+        with pytest.raises(ContractError,match="OBSERVATION_SUPERSEDED"):
+            h.claim(x,(h.r,q,c,h.p))
+        assert len(h.rows("SELECT * FROM training_active_locks"))==3
+    else:
+        assert h.reserve((h.r,q,c,h.p)).state=="RESERVED"
+
+
+def test_review_observer_death_before_commit_leaves_intent(h):
+    x=h.reserve()
+    h.now=101
+    ctx=mp.get_context("fork")
+    def child():
+        h.ledger=h.open()
+        orig=h.ledger._time
+        def die(*args):
+            orig(*args)
+            os._exit(24)
+        h.ledger._time=die
+        h.ledger.observe_fixture(h.r.scope,replace(h.q,observed_at=101,observation_id="new"),replace(h.c,observed_at=101),authority=h.obs)
+    proc=ctx.Process(target=child);proc.start();proc.join(10)
+    if proc.is_alive():proc.terminate();proc.join();pytest.fail("child timeout")
+    assert proc.exitcode==24
+    h.ledger=h.open()
+    with pytest.raises(ContractError,match="OBSERVATION_UNCERTAIN"): h.claim(x)
+
+
+@pytest.mark.parametrize("damage",["missing","partial","foreign"])
+def test_review_guard_missing_partial_foreign_denied(h,damage):
+    x=h.reserve()
+    guard=h.ledger.guard_path
+    if damage=="missing":guard.unlink()
+    elif damage=="partial":
+        with guard.open("ab") as stream:stream.write(b'{"truncated"')
+    else:
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            other=Harness(Path(d))
+            guard.write_bytes(other.ledger.guard_path.read_bytes())
+    with pytest.raises(ContractError):h.open()
+    with pytest.raises(ContractError):h.claim(x)
+    assert h.rows("SELECT dispatch_claim FROM training_attempts")==[(0,)]
+
+
+def test_review_guard_contention_authorized_observation_latches_hold(h):
+    import fcntl
+    x=h.reserve()
+    with h.ledger.guard_path.open("rb") as stream:
+        fcntl.flock(stream,fcntl.LOCK_EX)
+        h.now=101
+        with pytest.raises(ContractError,match="ADMISSION_GUARD_BUSY"):
+            h.ledger.observe_fixture(h.r.scope,None,None,authority=h.obs)
+    assert h.ledger.hold_path.is_file()
+    with pytest.raises(ContractError,match="ADMISSION_GUARD_HOLD"):h.open()
+    with pytest.raises(ContractError,match="ADMISSION_GUARD_HOLD"):h.claim(x)
+
+
+def test_review_unauthorized_observation_does_not_poison_guard(h):
+    x=h.reserve()
+    before=h.ledger.guard_path.read_bytes()
+    with pytest.raises(ContractError,match="UNAUTHORIZED"):
+        h.ledger.observe_fixture(h.r.scope,None,None,authority=h.op)
+    assert h.ledger.guard_path.read_bytes()==before
+    assert not h.ledger.hold_path.exists()
+    assert h.claim(x).state=="DISPATCH_PENDING"
+
+
+def test_review_r1_orphan_task_denies_t2(h):
+    x=h.reserve()
+    h.fixture_sql("INSERT INTO training_tasks VALUES ('orphan','account','zerogpu','space',?,NULL,100)",("a"*64,))
+    with pytest.raises(ContractError,match="RESERVATION_INCONSISTENT"):h.claim(x)
+    assert h.rows("SELECT dispatch_claim FROM training_attempts")==[(0,)]
+
+
+def test_review_r4_busy_before_observation_writer_acquired(h):
+    x=h.reserve()
+    h.now=101
+    with closing(sqlite3.connect(h.ledger.path)) as db:
+        db.execute("BEGIN IMMEDIATE")
+        with pytest.raises(ContractError,match="DATABASE_HOLD") as err:
+            h.ledger.observe_fixture(h.r.scope,None,None,authority=h.obs)
+        assert err.value.__cause__.sqlite_errorcode==sqlite3.SQLITE_BUSY
+    h.ledger=h.open()
+    with pytest.raises(ContractError,match="OBSERVATION_UNCERTAIN"):h.claim(x)
+
+
+def test_review_observer_death_after_commit_before_guard_ack(h):
+    x=h.reserve()
+    h.now=101
+    ctx=mp.get_context("fork")
+    def child():
+        import training_lifecycle as module
+        h.ledger=h.open()
+        module._AdmissionGuard.finish_observation=lambda *_:os._exit(25)
+        h.ledger.observe_fixture(h.r.scope,replace(h.q,observed_at=101,observation_id="new"),replace(h.c,observed_at=101),authority=h.obs)
+    proc=ctx.Process(target=child);proc.start();proc.join(10)
+    if proc.is_alive():proc.terminate();proc.join();pytest.fail("child timeout")
+    assert proc.exitcode==25
+    h.ledger=h.open()
+    assert h.rows("SELECT current_observation_id FROM training_account_watermarks")==[("new",)]
+    with pytest.raises(ContractError,match="OBSERVATION_UNCERTAIN"):h.claim(x)
+    assert h.rows("SELECT dispatch_claim FROM training_attempts")==[(0,)]
+
+
+def test_review_guard_full_clock_permanently_holds(h,monkeypatch):
+    import training_lifecycle as module
+    x=h.reserve()
+    h.now=120
+    with monkeypatch.context() as m:
+        m.setattr(module,"_GUARD_LIMIT",h.ledger.guard_path.stat().st_size)
+        with pytest.raises(ContractError,match="ADMISSION_GUARD_FULL"):h.claim(x)
+    assert h.ledger.hold_path.is_file()
+    h.now=100
+    with pytest.raises(ContractError,match="ADMISSION_GUARD_HOLD"):h.open()
+
+
+def test_review_guard_write_error_before_clock_persist_holds(h,monkeypatch):
+    import training_lifecycle as module
+    x=h.reserve()
+    h.now=120
+    def fail(*args):raise OSError("fixture guard write failure")
+    with monkeypatch.context() as m:
+        m.setattr(module._AdmissionGuard,"_append",fail)
+        with pytest.raises(ContractError,match="ADMISSION_GUARD_HOLD"):h.claim(x)
+    assert h.ledger.hold_path.is_file()
+    h.now=100
+    with pytest.raises(ContractError,match="ADMISSION_GUARD_HOLD"):h.open()
+
+
+def test_review_guard_observation_intent_write_error_holds(h,monkeypatch):
+    import training_lifecycle as module
+    x=h.reserve()
+    h.now=101
+    def fail(*args):raise OSError("fixture guard write failure")
+    with monkeypatch.context() as m:
+        m.setattr(module._AdmissionGuard,"_append",fail)
+        with pytest.raises(ContractError,match="ADMISSION_GUARD_HOLD"):
+            h.ledger.observe_fixture(h.r.scope,None,None,authority=h.obs)
+    assert h.ledger.hold_path.is_file()
+    with pytest.raises(ContractError,match="ADMISSION_GUARD_HOLD"):h.open()
+
+
+def test_review_r4_contending_observer_holds_inflight_t2(h,monkeypatch):
+    x=h.reserve()
+    ctx=mp.get_context("fork")
+    entered=ctx.Event()
+    finished=ctx.Event()
+    def observer():
+        # Reuse the already-open fixture; contend for its process guard.
+        assert entered.wait(5)
+        h.now=101
+        try:
+            h.ledger.observe_fixture(h.r.scope,None,None,authority=h.obs)
+        except ContractError as e:
+            assert str(e)=="ADMISSION_GUARD_BUSY"
+        else:
+            raise AssertionError("observation unexpectedly acquired guard")
+        finished.set()
+    proc=ctx.Process(target=observer)
+    proc.start()
+    original=h.ledger._receipt
+    count=0
+    def pause_last(*args):
+        nonlocal count
+        count+=1
+        receipt=original(*args)
+        if count==2:
+            entered.set()
+            assert finished.wait(7)
+        return receipt
+    monkeypatch.setattr(h.ledger,"_receipt",pause_last)
+    try:
+        with pytest.raises(ContractError,match="ADMISSION_GUARD_HOLD"):h.claim(x)
+        proc.join(5)
+        assert proc.exitcode==0
+        assert h.rows("SELECT dispatch_claim FROM training_attempts")==[(0,)]
+        assert h.rows("SELECT dispatch_consumed FROM training_quota_claims")==[(0,)]
+        with pytest.raises(ContractError,match="ADMISSION_GUARD_HOLD"):h.open()
+    finally:
+        if proc.is_alive():proc.terminate();proc.join()
