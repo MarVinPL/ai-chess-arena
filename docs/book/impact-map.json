@@ -426,6 +426,7 @@
         "training_backend.py",
         "hf_training_preflight.py",
         "lora_runtime_contract.py",
+        "training_lifecycle.py",
         "configs/issue-450/**",
         "configs/issue-618/**"
       ],
