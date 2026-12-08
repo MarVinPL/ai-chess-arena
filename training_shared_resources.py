@@ -13,6 +13,9 @@ CREATE TABLE execution_resource_aliases(
  namespace TEXT NOT NULL, worker_id TEXT NOT NULL,
  resource_id TEXT NOT NULL REFERENCES training_resources,
  PRIMARY KEY(namespace,worker_id));
+CREATE TABLE execution_local_clock(
+ resource_id TEXT PRIMARY KEY NOT NULL REFERENCES training_resources,
+ clock_hi INTEGER NOT NULL CHECK(clock_hi BETWEEN 0 AND 9007199254740991));
 CREATE TABLE execution_resource_claims(
  resource_id TEXT PRIMARY KEY NOT NULL REFERENCES training_resources,
  kind TEXT NOT NULL CHECK(kind IN ('TRAINING','LOCAL_TRAINING_PROBE','INFERENCE','BENCHMARK','PREPARE_GGUF','UPDATE','MAINTENANCE')),
@@ -238,7 +241,7 @@ def metadata_reserve(db):
     try:
         fixed=db.execute("""SELECT coalesce(sum(pgsize),0) FROM dbstat WHERE name IN
             (SELECT name FROM sqlite_master WHERE tbl_name IN
-            ('execution_resource_aliases','execution_resource_claims','training_resources','training_resource_map'))""").fetchone()[0]
+            ('execution_resource_aliases','execution_local_clock','execution_resource_claims','training_resources','training_resource_map'))""").fetchone()[0]
         used=db.execute("""SELECT coalesce(sum(pgsize),0) FROM dbstat WHERE name IN
             (SELECT name FROM sqlite_master WHERE tbl_name='execution_training_history')""").fetchone()[0]
         attempts=db.execute("SELECT count(*) FROM training_attempts").fetchone()[0]
@@ -260,16 +263,53 @@ CP_METADATA_BYTES=4*1024*1024
 CP_STATE_MAX=65536
 CP_ALLOCATION_BYTES=65536
 
+# Disjoint subdivisions of the unchanged CP base charge. Neither a new
+# ticket nor a deleted ticket can finance a new training history receipt.
+SR_BASE_BYTES=4*1024*1024
+CP_ONLY_BASE_BYTES=CP_BASE_BYTES-SR_BASE_BYTES
+MAX_TRAINING_ATTEMPTS=(SR_BASE_BYTES-SHARED_FIXED_BYTES)//TRAINING_HISTORY_BYTES-1
+# Root pages of the eight CP tables and their automatic indexes:
+# store=1, checkpoints=4, charges=2, receipts=2, heads=3, pins=1,
+# resume binding=2, resume claim=1.
+CP_ROOT_PAGES=16
+# One canonical identity row <=2048 B, at most two non-root resume
+# attempts, each with a binding (2 B-trees), claim and pin (1 each).
+# Two non-overflow B-tree pages per row per tree, plus the roots.
+CP_BASE_ROW_MAX=2048
+CP_STATIC_PAGES=CP_ROOT_PAGES+2+8*(MAX_TRAINING_ATTEMPTS-1)
+# Per immutable ticket: manifest <=256 KiB + <=1024 B row overhead,
+# <=65 overflow pages, 8 B-tree pages (four trees); four receipts
+# <=64 KiB + <=1024 B each: <=17 overflow + 4 B-tree pages each;
+# charge 4 pages, head 6 pages. Total <=167; 192 is conservative.
+CP_TICKET_PAGES=192
+
 def check_metadata_budget(db,count):
     try:
-        if db.execute("PRAGMA page_size").fetchone()!=(4096,):
+        if (db.execute("PRAGMA page_size").fetchone()!=(4096,)
+                or not _int(count)
+                or db.execute("SELECT count(*) FROM training_checkpoints").fetchone()!=(count,)):
             deny("STORAGE_HOLD")
-        allocated=db.execute("""SELECT coalesce(sum(pgsize),0) FROM dbstat WHERE name IN
-            (SELECT name FROM sqlite_master WHERE tbl_name LIKE 'training_checkpoint%' OR tbl_name LIKE 'training_resume%' OR tbl_name='training_storage_charges')""").fetchone()[0]
+        reserve=metadata_reserve(db)
+        if reserve>SR_BASE_BYTES:deny("STORAGE_HOLD")
+        # These closed payloads are bounded separately from ticket metadata.
+        # Check actual lengths; no optimistic estimate from current usage.
+        for table,col in (("training_checkpoint_store","identity"),
+                          ("training_resume_bindings","payload"),
+                          ("training_resume_claim_receipts","payload")):
+            if db.execute("SELECT 1 FROM "+table+" WHERE length("+col+")>? LIMIT 1",(CP_BASE_ROW_MAX,)).fetchone():
+                deny("STORAGE_HOLD")
+        static=db.execute("""SELECT coalesce(sum(pgsize),0) FROM dbstat WHERE name IN
+            (SELECT name FROM sqlite_master WHERE tbl_name IN
+            ('training_checkpoint_store','training_checkpoint_pins','training_resume_bindings','training_resume_claim_receipts'))""").fetchone()[0]
+        tickets=db.execute("""SELECT coalesce(sum(pgsize),0) FROM dbstat WHERE name IN
+            (SELECT name FROM sqlite_master WHERE tbl_name IN
+            ('training_checkpoints','training_storage_charges','training_checkpoint_receipts','training_checkpoint_heads'))""").fetchone()[0]
         free=db.execute("PRAGMA freelist_count").fetchone()[0]*4096
-        if (not _int(allocated) or not _int(free) or not _int(count)
-                or 4*(allocated+free)+CP_ROOT_BYTES+2*1024*1024+CP_STATE_MAX+CP_ALLOCATION_BYTES+
-                   metadata_reserve(db)>CP_BASE_BYTES+count*CP_METADATA_BYTES):
+        if (not _int(static) or not _int(tickets) or not _int(free)
+                or static>(CP_STATIC_PAGES-11)*4096
+                or tickets>(11+count*CP_TICKET_PAGES)*4096
+                or 4*(CP_STATIC_PAGES*4096+free)+CP_ROOT_BYTES+2*1024*1024+CP_STATE_MAX+CP_ALLOCATION_BYTES>CP_ONLY_BASE_BYTES
+                or 4*CP_TICKET_PAGES*4096>CP_METADATA_BYTES):
             deny("STORAGE_HOLD")
     except sqlite3.Error as exc:
         raise ContractError("STORAGE_HOLD") from exc

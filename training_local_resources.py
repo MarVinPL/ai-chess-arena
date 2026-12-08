@@ -292,7 +292,7 @@ def check_graph(db,uuid,aliases,config):
     receipts. No anchor, clock or filesystem access; used by independent STOP.
     """
     history={};active={};last={};operations=set();leases=set();observations=set();sequences={}
-    journal_hi={};stop_ids=set()
+    journal_hi={};stop_ids=set();time_hi={}
     resources={r[2] for r in sr.alias_rows(aliases)}
     high={r:0 for r in resources}
     try:
@@ -321,8 +321,10 @@ def check_graph(db,uuid,aliases,config):
                     if (old!="RESERVED" or state!="DISPATCH_PENDING" or not _int(seq,1)
                             or set(details)!={"incarnation","claimed_at","nonce"} or not _int(details["claimed_at"])
                             or not _hex(details["nonce"],64)
+                            or details["claimed_at"]<time_hi.get(resource,0)
                             or details["incarnation"]!=digest(raw([asdict(ref),details["claimed_at"],details["nonce"]]))):
                         deny()
+                    time_hi[resource]=details["claimed_at"]
                 elif event=="RECOVERY":
                     if old!="DISPATCH_PENDING" or state!="UNKNOWN" or seq is not None or details!={}:deny()
                 elif event=="STOP":
@@ -340,10 +342,12 @@ def check_graph(db,uuid,aliases,config):
                     if (proof.ref!=ref or proof.expected_rev!=rev-1 or proof.incarnation!=claim["incarnation"]
                             or proof.observed_at<claim["claimed_at"] or not _int(details["accepted_at"],proof.observed_at)
                             or details["accepted_at"]-proof.observed_at>MAX_AGE
+                            or details["accepted_at"]<time_hi.get(resource,0)
                             or (proof.producer_id,proof.observation_id) in observations
                             or proof.sequence<=sequences.get(key,0)):
                         deny()
                     observations.add((proof.producer_id,proof.observation_id));sequences[key]=proof.sequence
+                    time_hi[resource]=details["accepted_at"]
                 else:deny()
             history[(resource,gen,rev)]=(ref,b,rd)
             last[resource]=rd
@@ -431,10 +435,27 @@ class LocalResourceFixture:
         incarnation=next((v[1]["details"]["incarnation"] for v in records if v[1]["event"]=="CLAIM"),None)
         return LocalReceipt(ref,b["state"],b["revision"],rd,incarnation)
 
-    def _time(self):
+    @staticmethod
+    def _clock_boundary(db,resource,history):
+        # A missing watermark never defaults to zero. Accepted history
+        # supplies an independent minimum for this SQL-only clock fence.
+        minimum=max((b["details"]["claimed_at" if b["event"]=="CLAIM" else "accepted_at"]
+                     for (r,_,_),(_,b,_) in history.items()
+                     if r==resource and b["event"] in ("CLAIM","TERMINAL")),default=0)
+        row=db.execute("SELECT clock_hi FROM execution_local_clock WHERE resource_id=?",(resource,)).fetchone()
+        if row is None or not _int(row[0],minimum):deny("LOCAL_CLOCK_HOLD")
+        return row[0]
+
+    def _time(self,db,resource,history):
+        # Only the trusted synchronous fixture clock, after writer and
+        # exact authorization/identity checks. Never called by STOP/T6.
+        previous=self._clock_boundary(db,resource,history)
         try:now=self.clock()
         except Exception as exc:raise ContractError("LOCAL_CLOCK_HOLD") from exc
-        if not _int(now):deny("LOCAL_CLOCK_HOLD")
+        if not _int(now,previous):deny("LOCAL_CLOCK_HOLD")
+        if db.execute("UPDATE execution_local_clock SET clock_hi=? WHERE resource_id=? AND clock_hi=?",
+                      (now,resource,previous)).rowcount!=1:
+            deny("LOCAL_CLOCK_HOLD")
         return now
 
     def reserve(self,namespace,worker,kind,operation_id,request_sha256,*,authority):
@@ -442,7 +463,7 @@ class LocalResourceFixture:
         if type(kind) is not str or kind not in KINDS or not _id(operation_id) or not _hex(request_sha256,64):
             deny("LOCAL_REQUEST")
         with _journal(c,resource) as j:
-            c._prepare_control_db()
+            c._prepare_control_db(local=True)
             with c._connection("rw") as db:
                 self._auth(namespace,worker,authority,c._operator)
                 history,active,last=self._graph(db);j.check(db,resource)
@@ -452,6 +473,7 @@ class LocalResourceFixture:
                             deny("ID_CONFLICT")
                         return self._receipt(history,ref)
                 j.ensure()
+                self._clock_boundary(db,resource,history)
                 if resource in active or db.execute("SELECT 1 FROM execution_resource_claims WHERE resource_id=?",(resource,)).fetchone():
                     deny("RESOURCE_BUSY")
                 hi=db.execute("SELECT generation_hi FROM training_resources WHERE resource_id=?",(resource,)).fetchone()[0]
@@ -465,14 +487,15 @@ class LocalResourceFixture:
                 return LocalReceipt(ref,"RESERVED",0,rd)
 
     def claim(self,ref,*,authority):
-        c=self.control;resource=self._ref(ref,authority,c._operator);now=self._time()
+        c=self.control;resource=self._ref(ref,authority,c._operator)
         with _journal(c,resource) as j:
-            c._prepare_control_db()
+            c._prepare_control_db(local=True)
             with c._connection("rw") as db:
                 self._ref(ref,authority,c._operator)
                 history,active,last=self._graph(db);j.check(db,resource);j.ensure()
                 old=active.get(resource)
                 if old is None or old[0]!=ref or old[1]["state"]!="RESERVED":deny("LOCAL_FENCED")
+                now=self._time(db,resource,history)
                 nonce=secrets.token_hex(32);inc=digest(raw([asdict(ref),now,nonce]))
                 rd=_append(db,ref,"CLAIM","DISPATCH_PENDING",1,last[resource],j.seq+1,
                            {"claimed_at":now,"nonce":nonce,"incarnation":inc},old)
@@ -482,7 +505,7 @@ class LocalResourceFixture:
     def stop(self,ref,stop_id,*,authority):
         c=self.control;resource=self._ref(ref,authority,c._stop)
         if not _id(stop_id):deny("LOCAL_REQUEST")
-        c._prepare_control_db()
+        c._prepare_control_db(local=True)
         with c._connection("rw") as db:
             self._ref(ref,authority,c._stop)
             history,active,last=self._graph(db)
@@ -499,7 +522,7 @@ class LocalResourceFixture:
 
     def recover(self,ref,*,authority):
         c=self.control;resource=self._ref(ref,authority,c._recovery)
-        c._prepare_control_db()
+        c._prepare_control_db(local=True)
         with c._connection("rw") as db:
             self._ref(ref,authority,c._recovery)
             history,active,last=self._graph(db);old=active.get(resource)
@@ -520,13 +543,12 @@ class LocalResourceFixture:
     def terminal(self,proof):
         c=self.control;_verify(proof,c._store_uuid,c._local_aliases,c._local_producers)
         ref=proof.ref;resource=ref.resource
-        c._prepare_control_db()
+        c._prepare_control_db(local=True)
         with c._connection("ro") as db:
             _verify(proof,c._store_uuid,c._local_aliases,c._local_producers)
             history,_,_=self._graph(db)
             old_receipt=self._terminal_history(history,proof)
             if old_receipt is not None:return old_receipt
-        now=self._time()
         with c._connection("rw") as db:
             _verify(proof,c._store_uuid,c._local_aliases,c._local_producers)
             history,active,last=self._graph(db)
@@ -536,9 +558,14 @@ class LocalResourceFixture:
             if old is None or old[0]!=ref or old[1]["state"] not in ("DISPATCH_PENDING","UNKNOWN","STOPPING") or old[1]["revision"]!=proof.expected_rev:
                 deny("LOCAL_FENCED")
             claim=history[(resource,ref.generation,1)][1]["details"]
-            if proof.incarnation!=claim["incarnation"] or proof.observed_at<claim["claimed_at"] or not 0<=now-proof.observed_at<=MAX_AGE:
+            if proof.incarnation!=claim["incarnation"] or proof.observed_at<claim["claimed_at"]:
                 deny("LOCAL_TERMINAL_BINDING")
-            rev=proof.expected_rev+1
-            rd=_append(db,ref,"TERMINAL","STOPPED",rev,last[resource],None,{"proof":asdict(proof),"accepted_at":now},old)
-            self._graph(db)
-            return LocalReceipt(ref,"STOPPED",rev,rd)
+            now=self._time(db,resource,history)
+            if 0<=now-proof.observed_at<=MAX_AGE:
+                rev=proof.expected_rev+1
+                rd=_append(db,ref,"TERMINAL","STOPPED",rev,last[resource],None,{"proof":asdict(proof),"accepted_at":now},old)
+                self._graph(db)
+                return LocalReceipt(ref,"STOPPED",rev,rd)
+            # A qualified sample that rejected a stale/future proof is
+            # itself durable. Commit only the watermark, not a release.
+        deny("LOCAL_TERMINAL_BINDING")

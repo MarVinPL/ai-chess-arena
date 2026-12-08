@@ -925,6 +925,8 @@ class IsolatedTrainingLedger:
                 db.execute("INSERT INTO training_store_policy VALUES (1,?)",(CHECKPOINT_STORE_CAP_BYTES,))
                 db.executemany("INSERT INTO training_resources VALUES (?,0)",[(k,) for k in sr.resource_ids(self._map,self._local_aliases)])
                 db.executemany("INSERT INTO execution_resource_aliases VALUES (?,?,?)",sr.alias_rows(self._local_aliases))
+                db.executemany("INSERT INTO execution_local_clock VALUES (?,0)",
+                               [(r,) for r in sorted({a[2] for a in sr.alias_rows(self._local_aliases)})])
                 db.executemany("INSERT INTO training_resource_map VALUES (?,?,?,?)",self._map_rows())
                 sr.check_metadata_budget(db,0)
             _init_store_identity(self.path,self._map,store_uuid,self._terminal_config,self._settlement_config,self._local_aliases,self._local_producers)
@@ -1774,17 +1776,22 @@ class FixtureStopRecovery:
     def local_resources(self,clock):
         return lr.LocalResourceFixture(self,clock)
 
-    def _prepare_control_db(self):
+    def _prepare_control_db(self,*,local=False):
         try:
             with self._connection("ro"):
                 pass
         except ContractError as exc:
             if getattr(exc.__cause__,"sqlite_errorcode",None)!=sqlite3.SQLITE_READONLY_ROLLBACK:
                 raise
-            # Identity is already pinned; SQLite may recover its own hot
-            # journal. No arbitrary repair, no mutation before full validation.
+            # SQLite alone may roll back its hot journal on this pinned
+            # inode. Validate the same schema and integrity in both paths,
+            # then the appropriate domain graph, not cloud quota in local.
             with self._connection("rw") as db:
-                self._check_reservations(db)
+                if local is True:
+                    self._check_integrity(db)
+                    lr.check_graph(db,self._store_uuid,self._local_aliases,self._local_producers)
+                else:
+                    self._check_reservations(db)
 
     def stop_fixture(self,ref,request_sha256,stop_id,*,authority):
         if type(ref) is not AttemptRef or not ref.valid() or not _hex(request_sha256,64) or not _id(stop_id):
