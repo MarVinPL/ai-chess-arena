@@ -556,3 +556,185 @@ def test_at08_10_source_holds_arbiter_until_observation_commit(h):
     finally:
         release.set()
         if p.is_alive():p.terminate();p.join()
+
+
+# B1.3: R7 / AT26-AT27. Preserve all original 53 cases above.
+def _r7_lost_ack(h,monkeypatch,negative=True):
+    h.now+=1
+    def fail(*args):raise OSError("isolated lost ACK")
+    with monkeypatch.context() as mm:
+        mm.setattr(m._AdmissionGuard,"finish_observation",fail)
+        with pytest.raises(ContractError,match="ADMISSION_GUARD_HOLD"):
+            if negative:h.observe(h.r.scope,None,None,authority=h.obs)
+            else:
+                h.observe(h.r.scope,replace(h.q,observed_at=h.now,observation_id="lost-positive"),
+                          replace(h.c,observed_at=h.now),authority=h.obs)
+    ticket,payload,rd=h.rows("SELECT ticket,payload,sha256 FROM training_observation_receipts ORDER BY ticket DESC LIMIT 1")[0]
+    assert json.loads(payload)["error"]==("REJECTED" if negative else None)
+    return ticket,payload,rd
+
+
+def _r7_recover(h,observation_id):
+    h.now+=1
+    def source(scope):
+        assert scope==h.r.scope
+        h.now+=1
+        return replace(h.q,observed_at=h.now,observation_id=observation_id),replace(h.c,observed_at=h.now)
+    h.ledger=h.open(source=source)
+    h.ledger.observe_fixture(h.r.scope,authority=h.obs)
+    return h.r,replace(h.q,observed_at=h.now,observation_id=observation_id),replace(h.c,observed_at=h.now),h.p
+
+
+@pytest.mark.parametrize("negative",[False,True])
+def test_at26_27_r7_supersession_binds_unacknowledged_outcome(h,monkeypatch,negative):
+    ticket,payload,rd=_r7_lost_ack(h,monkeypatch,negative)
+    inputs=_r7_recover(h,"recovered")
+    binding=next(event for event in records(h) if type(event) is list and event[1]=="OBSERVATION_PENDING" and event[7]==ticket)
+    assert binding[-1]==["OBSERVATION_REJECTED" if negative else "OBSERVATION_COMMITTED",rd]
+    h.ledger=h.open()
+    assert h.rows("SELECT ticket,payload,sha256 FROM training_observation_receipts WHERE ticket=?",(ticket,))==[(ticket,payload,rd)]
+    generations=[json.loads(b)["state"][0] for b, in h.rows("SELECT payload FROM training_observation_receipts ORDER BY ticket")]
+    assert generations==[1,2,3]
+    assert h.claim(h.reserve(inputs),inputs).state=="DISPATCH_PENDING"
+
+
+@pytest.mark.parametrize("damage",["missing","rehashed","generation-gap"])
+@pytest.mark.parametrize("phase",["before-supersession","after-supersession"])
+def test_at26_r7_lost_ack_history_damage_denies(h,monkeypatch,damage,phase):
+    ticket,payload,rd=_r7_lost_ack(h,monkeypatch)
+    inputs=_r7_recover(h,"recovered") if phase=="after-supersession" else None
+    if damage=="missing":
+        h.fixture_sql("DELETE FROM training_observation_receipts WHERE ticket=?",(ticket,))
+    else:
+        body=json.loads(payload)
+        if damage=="rehashed":
+            # A changed historical rejection with a recomputed hash. Before
+            # supersession the DB watermark still binds it; afterwards the
+            # successor's durable predecessor commitment binds it.
+            body["state"][6]-=1
+        else:body["state"][0]+=1
+        changed=m._guard_bytes(body)
+        h.fixture_sql("UPDATE training_observation_receipts SET payload=?,sha256=? WHERE ticket=?",
+                      (changed,m.sha256(changed).hexdigest(),ticket))
+    before=h.ledger.guard_path.read_bytes()
+    with pytest.raises(ContractError,match="OBSERVATION_RECEIPT_MISMATCH"):h.open()
+    if inputs:
+        with pytest.raises(ContractError,match="OBSERVATION_RECEIPT_MISMATCH"):h.reserve(inputs)
+    else:
+        with pytest.raises(ContractError,match="OBSERVATION_RECEIPT_MISMATCH"):
+            h.ledger.observe_fixture(h.r.scope,authority=h.obs)
+    assert h.ledger.guard_path.read_bytes()==before
+    assert h.rows("SELECT * FROM training_attempts")==[]
+
+
+def test_at26_r7_claim_denied_after_historical_loss(h,monkeypatch):
+    ticket,_,_=_r7_lost_ack(h,monkeypatch)
+    inputs=_r7_recover(h,"recovered")
+    x=h.reserve(inputs)
+    h.fixture_sql("DELETE FROM training_observation_receipts WHERE ticket=?",(ticket,))
+    with pytest.raises(ContractError,match="OBSERVATION_RECEIPT_MISMATCH"):h.claim(x,inputs)
+    assert h.rows("SELECT dispatch_claim FROM training_attempts")==[(0,)]
+    assert h.rows("SELECT dispatch_consumed FROM training_quota_claims")==[(0,)]
+    assert len(h.rows("SELECT * FROM training_active_locks"))==3
+
+
+def test_at27_r7_explicit_absent_predecessor_and_late_receipt(h):
+    h.now=101
+    def die(scope):os._exit(61)
+    def observer():
+        h.ledger._source=die
+        h.ledger.observe_fixture(h.r.scope,authority=h.obs)
+    child_exit(observer,61)
+    pending=records(h)[-1]
+    assert pending[1]=="OBSERVATION_PENDING"
+    ticket=pending[0]
+    assert not h.rows("SELECT * FROM training_observation_receipts WHERE ticket=?",(ticket,))
+    inputs=_r7_recover(h,"recovered")
+    binding=next(event for event in records(h) if type(event) is list and event[1]=="OBSERVATION_PENDING" and event[7]==ticket)
+    assert binding[-1] is None
+    assert [json.loads(b)["state"][0] for b, in h.rows("SELECT payload FROM training_observation_receipts ORDER BY ticket")]==[1,2]
+    h.ledger=h.open()
+    assert h.reserve(inputs).state=="RESERVED"
+    # A late receipt for a conclusively absent predecessor is inconsistent.
+    # This is isolated fault injection, not a supported completion API.
+    with h.ledger._guard() as guard:accepted=guard.tickets[ticket]
+    body={"ticket":ticket,"acceptance":accepted[3],"scope":accepted[0],
+          "state":[2,None,None,None,100,100,101],"error":"REJECTED"}
+    payload=m._guard_bytes(body)
+    h.fixture_sql("INSERT INTO training_observation_receipts VALUES (?,?,?)",(ticket,payload,m.sha256(payload).hexdigest()))
+    with pytest.raises(ContractError,match="OBSERVATION_RECEIPT_MISMATCH"):h.open()
+
+
+def test_at27_r7_successor_death_preserves_predecessor_commitment(h,monkeypatch):
+    ticket,_,rd=_r7_lost_ack(h,monkeypatch)
+    h.now+=1
+    def observer():
+        h.ledger._source=lambda scope:os._exit(62)
+        h.ledger.observe_fixture(h.r.scope,authority=h.obs)
+    child_exit(observer,62)
+    pending=records(h)[-1]
+    assert pending[1]=="OBSERVATION_PENDING" and pending[7]==ticket
+    assert pending[-1]==["OBSERVATION_REJECTED",rd]
+    h.ledger=h.open()
+    h.fixture_sql("DELETE FROM training_observation_receipts WHERE ticket=?",(ticket,))
+    with pytest.raises(ContractError,match="OBSERVATION_RECEIPT_MISMATCH"):h.open()
+
+
+def test_at27_r7_multiple_supersessions_keep_all_history(h,monkeypatch):
+    first,_,rd=_r7_lost_ack(h,monkeypatch)
+    # First replacement also commits a rejection with lost ACK.
+    h.now+=1
+    def fail(*args):raise OSError("second lost ACK")
+    with monkeypatch.context() as mm:
+        mm.setattr(m._AdmissionGuard,"finish_observation",fail)
+        with pytest.raises(ContractError,match="ADMISSION_GUARD_HOLD"):
+            h.observe(h.r.scope,None,None,authority=h.obs)
+    second,_,rd2=h.rows("SELECT ticket,payload,sha256 FROM training_observation_receipts ORDER BY ticket DESC LIMIT 1")[0]
+    inputs=_r7_recover(h,"third-recovery")
+    bindings={e[7]:e[-1] for e in records(h) if type(e) is list and e[1]=="OBSERVATION_PENDING"}
+    assert bindings[first]==["OBSERVATION_REJECTED",rd]
+    assert bindings[second]==["OBSERVATION_REJECTED",rd2]
+    assert [json.loads(b)["state"][0] for b, in h.rows("SELECT payload FROM training_observation_receipts ORDER BY ticket")]==[1,2,3,4]
+    h.ledger=h.open()
+    assert h.reserve(inputs).state=="RESERVED"
+    h.fixture_sql("DELETE FROM training_observation_receipts WHERE ticket=?",(first,))
+    with pytest.raises(ContractError,match="OBSERVATION_RECEIPT_MISMATCH"):h.open()
+
+
+def test_at26_r7_generation_continuity_is_per_account(h):
+    h.now=101
+    other=h.inputs(account="account-b",resource="space-b",suffix="-b")
+    h.prepare(other)
+    h.now=102
+    h.observe(h.r.scope,replace(h.q,observed_at=102,observation_id="next"),replace(h.c,observed_at=102),authority=h.obs)
+    h.ledger=h.open()
+    rows=[(json.loads(b)["scope"][0],json.loads(b)["state"][0]) for b, in h.rows("SELECT payload FROM training_observation_receipts ORDER BY ticket")]
+    assert rows==[("account",1),("account-b",1),("account",2)]
+
+
+def test_at26_r7_artificial_saturation_cannot_hide_generation_gap(h):
+    x=h.reserve()
+    h.fixture_sql("UPDATE training_account_watermarks SET observation_generation=?",(m.MAX_GENERATION,))
+    h.now=101
+    with pytest.raises(ContractError):
+        h.observe(h.r.scope,replace(h.q,observed_at=101,observation_id="saturated"),replace(h.c,observed_at=101),authority=h.obs)
+    assert h.rows("SELECT observation_generation,current_observation_id FROM training_account_watermarks")==[(m.MAX_GENERATION,None)]
+    with pytest.raises(ContractError,match="OBSERVATION_RECEIPT_MISMATCH"):h.open()
+    with pytest.raises(ContractError,match="OBSERVATION_RECEIPT_MISMATCH"):h.claim(x)
+    assert h.rows("SELECT dispatch_claim FROM training_attempts")==[(0,)]
+
+
+def test_at27_r7_old_v2_history_format_not_reconstructed(h):
+    raw=h.ledger.guard_path.read_bytes()
+    events=[json.loads(line)[0] for line in raw.splitlines()]
+    del events[0]["receipt_history"]
+    previous="0"*64
+    lines=[]
+    for event in events:
+        if type(event) is list and event[1]=="OBSERVATION_PENDING":event=event[:-1]
+        previous=m.sha256(previous.encode()+m._guard_bytes(event)).hexdigest()
+        lines.append(m._guard_bytes([event,previous])+b"\n")
+    prior_format=b"".join(lines)
+    h.ledger.guard_path.write_bytes(prior_format)
+    with pytest.raises(ContractError,match="FIXTURE_SCHEMA_OR_MAPPING"):h.open()
+    assert h.ledger.guard_path.read_bytes()==prior_format

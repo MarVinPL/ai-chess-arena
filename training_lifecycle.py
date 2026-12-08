@@ -124,6 +124,10 @@ class _AdmissionGuard:
         self.pending = {}
         self.tickets = {}
         self.terminal = {}
+        # Reconciliation of a predecessor is not an ACK: the replacement
+        # ticket stays pending and must earn fresh evidence in its own right.
+        self.superseded = {}
+        self.checked_receipts = {}
         self.seq = -1
         self.last = "0"*64
         size = os.fstat(fd).st_size
@@ -181,8 +185,8 @@ class _AdmissionGuard:
             elif type(value) is not int or not 0<=value<max(self.clock.values()):
                 raise ContractError("ADMISSION_GUARD_HOLD")
             self.clock_pending=None
-        elif kind=="OBSERVATION_PENDING" and len(args)==6 and self.clock_pending is None and self.tx_pending is None:
-            backend,resource,now,boundary,prev,clock_ref=args
+        elif kind=="OBSERVATION_PENDING" and len(args)==7 and self.clock_pending is None and self.tx_pending is None:
+            backend,resource,now,boundary,prev,clock_ref,predecessor=args
             scope=(account,backend,resource)
             old=self.pending.get(account)
             if (scope not in self.scopes or not _int(now) or now!=self.clock[account]
@@ -191,6 +195,15 @@ class _AdmissionGuard:
                     or type(prev) is not int or prev!=(old if old is not None else -1)
                     or boundary!=(now if old is not None else -1)):
                 raise ContractError("ADMISSION_GUARD_HOLD")
+            if (predecessor is not None
+                    and (old is None or type(predecessor) is not list or len(predecessor)!=2
+                         or predecessor[0] not in ("OBSERVATION_COMMITTED","OBSERVATION_REJECTED")
+                         or not _hex(predecessor[1],64))):
+                raise ContractError("ADMISSION_GUARD_HOLD")
+            if old is not None:
+                # None is explicit evidence of no committed receipt at the
+                # reconciliation snapshot, not an omitted verification.
+                self.superseded[old]=tuple(predecessor) if predecessor is not None else None
             self.tickets[seq]=(scope,now,boundary,chain)
             self.pending[account]=seq
         elif kind in ("OBSERVATION_COMMITTED","OBSERVATION_REJECTED") and len(args)==2 and self.clock_pending is None and self.tx_pending is None:
@@ -256,7 +269,12 @@ class _AdmissionGuard:
     def begin_observation(self,scope,now):
         account,backend,resource=scope
         prev=self.pending.get(account,-1)
-        self._append(["OBSERVATION_PENDING",account,backend,resource,now,now if prev!=-1 else -1,prev,self.clock_records[account]])
+        # checked_receipts is populated only by the validated SQLite snapshot
+        # under this same arbiter. The new fsynced record binds the predecessor's
+        # exact outcome/digest (or absence) before invoking any fresh source.
+        predecessor=self.checked_receipts.get(prev) if prev!=-1 else None
+        self._append(["OBSERVATION_PENDING",account,backend,resource,now,now if prev!=-1 else -1,prev,self.clock_records[account],
+                      list(predecessor) if predecessor is not None else None])
         return self.seq
 
     def finish_observation(self,account,ticket,error,receipt):
@@ -369,6 +387,7 @@ class IsolatedTrainingLedger:
         return {"schema": 2, "device": st.st_dev, "inode": st.st_ino,
                 "guard_device":guard_stat.st_dev,"guard_inode":guard_stat.st_ino,
                 "source":"trusted-synchronous-fixture-v2",
+                "receipt_history":1,
                 "mapping": sha256(_guard_bytes(self._map_rows())).hexdigest()}
 
     @contextmanager
@@ -466,7 +485,14 @@ class IsolatedTrainingLedger:
                         or any(type(v) is not int or not -1<=v<=MAX_GENERATION for v in state[4:])):
                     raise ContractError("OBSERVATION_RECEIPT_MISMATCH")
                 account=accepted[0][0]
+                previous=latest.get(account,(0,None,None,None,-1,-1,-1))
+                if (state[0]!=min(previous[0]+1,MAX_GENERATION)
+                        or state[6]<previous[6]
+                        or (state[0]==MAX_GENERATION and body["error"] is None)):
+                    raise ContractError("OBSERVATION_RECEIPT_MISMATCH")
                 if body["error"] is None:
+                    if state[4]<=previous[4] or state[5]<=previous[5]:
+                        raise ContractError("OBSERVATION_RECEIPT_MISMATCH")
                     if not _id(state[1]) or not _hex(state[2],64) or not _hex(state[3],64):
                         raise ContractError("OBSERVATION_RECEIPT_MISMATCH")
                     pair=db.execute("""SELECT observation_generation,quota_digest,cost_digest,quota_payload,cost_payload FROM training_seen_observations
@@ -475,11 +501,18 @@ class IsolatedTrainingLedger:
                             or sha256(pair[3]).hexdigest()!=state[2] or sha256(pair[4]).hexdigest()!=state[3]):
                         raise ContractError("OBSERVATION_LEDGER_MISMATCH")
                     seen.add((account,state[1]))
-                elif state[1:4]!=[None,None,None]:
+                elif state[1:4]!=[None,None,None] or tuple(state[4:6])!=previous[4:6]:
                     raise ContractError("OBSERVATION_RECEIPT_MISMATCH")
                 receipts[ticket]=("OBSERVATION_REJECTED" if body["error"] else "OBSERVATION_COMMITTED",rd)
                 latest[account]=tuple(state)
             if any(receipts.get(ticket)!=value for ticket,value in guard.terminal.items()):
+                raise ContractError("OBSERVATION_RECEIPT_MISMATCH")
+            # A superseded ticket must retain precisely the outcome observed
+            # during reconciliation, including an explicit absence. A missing
+            # historical rejection cannot disappear behind a newer good pair.
+            if any(receipts.get(ticket)!=value for ticket,value in guard.superseded.items()):
+                raise ContractError("OBSERVATION_RECEIPT_MISMATCH")
+            if set(receipts)-set(guard.terminal)-set(guard.superseded)-set(guard.pending.values()):
                 raise ContractError("OBSERVATION_RECEIPT_MISMATCH")
             if seen!=set(db.execute("SELECT account_ref,observation_id FROM training_seen_observations")):
                 raise ContractError("OBSERVATION_RECEIPT_MISMATCH")
@@ -491,6 +524,7 @@ class IsolatedTrainingLedger:
                     raise ContractError("OBSERVATION_RECEIPT_MISMATCH")
             if latest:
                 raise ContractError("OBSERVATION_RECEIPT_MISMATCH")
+            guard.checked_receipts=dict(receipts)
         except (ValueError,TypeError,KeyError,IndexError) as exc:
             if isinstance(exc,ContractError):raise
             raise ContractError("OBSERVATION_RECEIPT_MISMATCH") from exc
