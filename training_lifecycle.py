@@ -1291,7 +1291,14 @@ class IsolatedTrainingLedger:
         if not self.path.is_file() or self.path.is_symlink():
             raise ContractError("FIXTURE_DATABASE")
         try:
-            with closing(sqlite3.connect(self.path.as_uri()+"?mode="+mode, uri=True, timeout=2)) as db:
+            # Only the isolated identity control writer can own the auth
+            # clock savepoint. Ordinary cloud/local/STOP connections retain
+            # the previous transaction behavior.
+            identity_writer=(mode=="rw" and action is None and type(self) is FixtureStopRecovery
+                             and bool(self._worker_identities))
+            options={"factory":wi._AuthorizationWriter} if identity_writer else {}
+            with closing(sqlite3.connect(self.path.as_uri()+"?mode="+mode, uri=True, timeout=2, **options)) as db:
+                if identity_writer:db._auth_control=self
                 db.execute("PRAGMA foreign_keys=ON")
                 if mode=="rw":
                     db.execute("PRAGMA synchronous=FULL")
@@ -1299,7 +1306,15 @@ class IsolatedTrainingLedger:
                 self._check_store_file()
                 self._validate_db(db)
                 with db:
-                    yield db
+                    try:
+                        yield db
+                    except ContractError as exc:
+                        # SQL/COMMIT failures wrapped as ContractError are
+                        # not deterministic domain denials.
+                        if identity_writer and not isinstance(exc.__cause__,sqlite3.Error):
+                            db._reject_auth()
+                        raise
+                    if identity_writer:db._finish_auth()
                     if action is not None and db.in_transaction and db.total_changes:
                         guard,account,kind,request_sha=action
                         guard.commit_action(db,account,kind,request_sha)

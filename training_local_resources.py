@@ -176,6 +176,10 @@ class _Journal:
         self._commit_qualified(db,rd)
 
     def _commit_qualified(self,db,rd):
+        # The caller must close the qualified authorization savepoint
+        # before any irreversible journal action.
+        if getattr(db,"_auth_journal",None) is not None:
+            deny("WORKER_AUTH_TRANSACTION")
         self.append("PENDING",rd);seq=self.seq
         try:db.commit()
         except sqlite3.Error as exc:

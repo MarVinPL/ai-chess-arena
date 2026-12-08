@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import hmac
 import re
 import secrets
+import sqlite3
 import struct
 from hashlib import sha256
 from training_backend import ContractError, _id, _int
@@ -139,6 +140,47 @@ def minimum_time(db,resource):
             if revoke:minimum=max(minimum,revoked_at)
     return minimum
 
+class _AuthorizationWriter(sqlite3.Connection):
+    """Owned by the pinned fixture connection factory, not a public API.
+
+    Authorization must precede all domain changes. The outer connection
+    scope owns COMMIT, including the clock-only deterministic rejection.
+    No adapter may start its journal PENDING while this savepoint is open.
+    """
+    _auth_journal=None
+    _auth_control=None
+
+    def _begin_auth(self,control,j,ctl,resource,history):
+        if (self._auth_control is not control or self._auth_journal is not None
+                or not self.in_transaction or self.total_changes):
+            deny("WORKER_AUTH_TRANSACTION")
+        now=ctl._time(self,resource,history)
+        self.execute("SAVEPOINT worker_auth_action")
+        self._auth_journal=j
+        return now
+
+    def commit(self):
+        if self._auth_journal is not None:
+            deny("WORKER_AUTH_TRANSACTION")
+        return super().commit()
+
+    def _finish_auth(self):
+        if self._auth_journal is not None:
+            # Finalization must remain outside the authorization savepoint;
+            # never disguise a journal/COMMIT fault as domain rejection.
+            if not self.in_transaction or self._auth_journal.pending is not None:
+                deny("WORKER_AUTH_TRANSACTION")
+            self.execute("RELEASE worker_auth_action")
+            self._auth_journal=None
+
+    def _reject_auth(self):
+        if self._auth_journal is not None and self.in_transaction and self._auth_journal.pending is None:
+            self.execute("ROLLBACK TO worker_auth_action")
+            self.execute("RELEASE worker_auth_action")
+            self._auth_journal=None
+            self.commit()
+
+
 @dataclass(frozen=True)
 class IdentityObservation:
     store_uuid:str
@@ -220,14 +262,16 @@ class WorkerIdentityFixture:
             deny("UNAUTHORIZED")
         with lr._journal(c,r) as j:
             c._prepare_control_db(local=True)
-            with c._connection("ro") as db:
+            with c._connection("rw") as db:
                 return self._authenticate_in_snapshot(db,j,scope,origin,token,authority=authority)
 
     def _authenticate_in_snapshot(self,db,j,scope,origin,token,*,authority):
-        """Internal observation for a caller-owned qualified read/writer.
-        Future rights-increasing adapters must also validate the exact
-        owner and domain barriers in that SAME transaction. Never expose
-        the returned observation as a transferable authorization.
+        """Internal observation in a caller-owned BEGIN IMMEDIATE snapshot.
+
+        Even poll requires a writer for the durable clock only. The caller
+        must perform any domain read/write in this same transaction, before
+        leaving the factory scope. No transferable authorization, nested
+        transaction, external work or journal PENDING inside the savepoint.
         """
         import training_local_resources as lr
         c=self.control;r=self._scope(scope,origin,authority,c._reader)
@@ -242,9 +286,8 @@ class WorkerIdentityFixture:
         history,_,_=ctl._graph(db);j.check(db,r);j.ensure()
         rows,_,_=records(db,c._store_uuid,c._worker_identities,c._local_aliases)
         cursor,_,slots=rows[scope];g=cursor[0]
-        try:now=self.clock()
-        except Exception as exc:raise ContractError("LOCAL_CLOCK_HOLD") from exc
-        if not _int(now,ctl._clock_boundary(db,r,history)):deny("LOCAL_CLOCK_HOLD")
+        if type(db) is not _AuthorizationWriter:deny("WORKER_AUTH_TRANSACTION")
+        now=db._begin_auth(c,j,ctl,r,history)
         if not g:deny("UNAUTHORIZED")
         dg,expires,_,revoked,issued_at,_=slots[g-1]
         if revoked or not issued_at<=now<expires or not hmac.compare_digest(dg,sha256(token.encode("ascii")).digest()):
