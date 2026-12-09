@@ -412,7 +412,12 @@ class InferenceFixture:
                     if revoked or not issued_at<=now<expires:deny("UNAUTHORIZED")
                     ready,_=readiness(db,c);rc,_,rs=ready[scope]
                     if not rc[0]:deny("INFERENCE_NOT_READY")
-                    model,checked,_,cg=rs[rc[0]-1]
+                    model,checked,ready_seq,cg=rs[rc[0]-1]
+                    if c._d_profile is not None:
+                        from training_d_operations import readiness_boundary
+                        hi=db.execute("SELECT generation_hi FROM training_resources WHERE resource_id=?",(r,)).fetchone()[0]
+                        boundary,terminal_at=readiness_boundary(db,r,hi+1)
+                        if boundary and (ready_seq<=boundary or checked<terminal_at):deny("INFERENCE_NOT_READY")
                     if cg!=cred or model.hex()!=draft["model_sha256"] or not 0<=now-checked<=30:deny("INFERENCE_NOT_READY")
                     if db.execute("SELECT 1 FROM execution_inference_jobs WHERE job_id=?",(draft["job_id"],)).fetchone():deny("ID_CONFLICT")
                     if any(db.execute("SELECT 1 FROM execution_inference_jobs WHERE resource_id=? AND generation=? AND tournament_id=?",

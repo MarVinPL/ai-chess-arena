@@ -224,10 +224,13 @@ class _Journal:
     def _qualify_commit(self,db,resource,rd):
         self.check(db,resource,(self.seq+1,rd));self.ensure()
         # Every writer of a resource journal preserves a second pair while
-        # a D owner awaits its (not yet implemented) seal. This check is in
-        # the caller writer, after the proposed atomic grant/claim.
+        # a D owner awaits its immutable seal. Only the exact proposed seal
+        # may consume that pair, after the complete SQL graph check.
         if self.control is not None and self.control._d_profile is not None:
-            if db.execute("SELECT 1 FROM execution_resource_claims WHERE resource_id=? AND kind IN ('PREPARE_GGUF','BENCHMARK','MAINTENANCE')",(resource,)).fetchone():
+            if db.execute("""SELECT 1 FROM execution_resource_claims c JOIN d_history d
+                    ON c.resource_id=d.resource_id AND c.generation=d.generation
+                    WHERE c.resource_id=? AND c.kind IN ('PREPARE_GGUF','BENCHMARK','MAINTENANCE')
+                    AND d.seal=zeroblob(3072)""",(resource,)).fetchone():
                 if os.fstat(self.fd).st_size+4*RECORD_MAX>JOURNAL_LIMIT:deny("D_SEAL_RESERVE")
 
     def commit(self,db,resource,rd):
@@ -419,21 +422,28 @@ def check_graph(db,uuid,aliases,config,control=None):
                             or (resource,details["stop_id"]) in stop_ids):deny()
                     stop_ids.add((resource,details["stop_id"]))
                 elif event=="TERMINAL":
-                    if d_selected and ref.kind in dp.D_KINDS:deny("D_ADAPTER_NOT_QUALIFIED")
                     if (old not in ("DISPATCH_PENDING","UNKNOWN","STOPPING") or state!="STOPPED"
-                            or seq is not None or set(details)!={"proof","accepted_at"}):deny()
-                    pd=dict(details["proof"]);pd["ref"]=LocalRef(**pd["ref"]);proof=LocalTerminalEvidenceV1(**pd)
-                    _verify(proof,uuid,aliases,config)
-                    claim=history[(resource,gen,1)][1]["details"]
-                    key=(proof.producer_id,resource)
-                    if (proof.ref!=ref or proof.expected_rev!=rev-1 or proof.incarnation!=claim["incarnation"]
-                            or proof.observed_at<claim["claimed_at"] or not _int(details["accepted_at"],proof.observed_at)
-                            or details["accepted_at"]-proof.observed_at>MAX_AGE
-                            or details["accepted_at"]<time_hi.get(resource,0)
-                            or (proof.producer_id,proof.observation_id) in observations
-                            or proof.sequence<=sequences.get(key,0)):
-                        deny()
-                    observations.add((proof.producer_id,proof.observation_id));sequences[key]=proof.sequence
+                            or seq is not None):deny()
+                    if d_selected and ref.kind in dp.D_KINDS:
+                        # Full signature, exact slot and historical state binding
+                        # are checked by D projection below. Generic terminal
+                        # remains forbidden for D in this profile.
+                        if (set(details)!={"d_terminal_sha256","accepted_at"} or not _hex(details["d_terminal_sha256"],64)
+                                or not _int(details["accepted_at"],time_hi.get(resource,0))):deny()
+                    else:
+                        if set(details)!={"proof","accepted_at"}:deny()
+                        pd=dict(details["proof"]);pd["ref"]=LocalRef(**pd["ref"]);proof=LocalTerminalEvidenceV1(**pd)
+                        _verify(proof,uuid,aliases,config)
+                        claim=history[(resource,gen,1)][1]["details"]
+                        key=(proof.producer_id,resource)
+                        if (proof.ref!=ref or proof.expected_rev!=rev-1 or proof.incarnation!=claim["incarnation"]
+                                or proof.observed_at<claim["claimed_at"] or not _int(details["accepted_at"],proof.observed_at)
+                                or details["accepted_at"]-proof.observed_at>MAX_AGE
+                                or details["accepted_at"]<time_hi.get(resource,0)
+                                or (proof.producer_id,proof.observation_id) in observations
+                                or proof.sequence<=sequences.get(key,0)):
+                            deny()
+                        observations.add((proof.producer_id,proof.observation_id));sequences[key]=proof.sequence
                     time_hi[resource]=details["accepted_at"]
                 else:deny()
             history[(resource,gen,rev)]=(ref,b,rd)
@@ -661,7 +671,7 @@ class LocalResourceFixture:
     @staticmethod
     def _terminal_history(history,proof):
         for (r,g,rev),(oldref,b,rd) in history.items():
-            if b["event"]=="TERMINAL" and b["details"]["proof"]["producer_id"]==proof.producer_id and b["details"]["proof"]["observation_id"]==proof.observation_id:
+            if b["event"]=="TERMINAL" and "proof" in b["details"] and b["details"]["proof"]["producer_id"]==proof.producer_id and b["details"]["proof"]["observation_id"]==proof.observation_id:
                 if raw(b["details"]["proof"])!=raw(asdict(proof)):deny("LOCAL_TERMINAL_CONFLICT")
                 return LocalReceipt(oldref,"STOPPED",rev,rd)
         return None
