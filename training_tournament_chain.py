@@ -268,7 +268,7 @@ def _active_binding(db,r):
 class _Chain:
     def __init__(self,t,r,anchor,journals,binding):
         self.t=t;self.target=r;self.anchor=anchor;self.journals=journals
-        self.binding=binding;self.j=journals[r]
+        self.binding=binding;self.j=journals[r];self._e_before=None
 
     def _ordered(self,db,history,events):
         tip=None;previous=None;phase=None;seen=set();seqs={};assignment=None
@@ -341,7 +341,7 @@ class _Chain:
         self._ordered(db,history,events)
         for r,j in self.journals.items():
             if j.pending is not None:deny("LOCAL_COMMIT_HOLD")
-            if proposed is not None and r==self.target:j._qualify_commit(db,r,proposed[1])
+            if proposed is not None and r==self.target:j._qualify_commit(db,r,proposed[1],tournament_event=new)
             else:j.check(db,r)
         # Every historical outcome, including a rollback-only dependency,
         # must pair with the exact resource sequence, hash and disposition.
@@ -358,7 +358,13 @@ class _Chain:
             self.anchor.ensure()
             if self.j.control._e_profile is not None:
                 from training_e_interrupted import reserve_tournament
-                reserve_tournament(db,self.t,self.anchor,events)
+                before=self._e_before
+                if (before is None or before[0] is not db or before[1]!=self.anchor.seq
+                        or not db.in_transaction):deny("E_JOURNAL_RESERVE")
+                reserve_tournament(db,self.t,self.anchor,events,before[2],new)
+        elif self.j.control._e_profile is not None and db.in_transaction:
+            from training_e_interrupted import reservation_state
+            self._e_before=(db,self.anchor.seq,reservation_state(db,tournament=self.t))
         return new
 
     def commit(self,db,event):

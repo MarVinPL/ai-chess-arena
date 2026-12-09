@@ -140,6 +140,7 @@ class _Journal:
             data.extend(part)
         if not data.endswith(b"\n"):deny("LOCAL_JOURNAL_HOLD")
         self.snapshot_sha256=digest(data)
+        self._e_before=None
         self.pin=(header["device"],header["inode"])
         try:
             for i,line in enumerate(data.splitlines(keepends=True)):
@@ -233,12 +234,16 @@ class _Journal:
         if any(actual.get(seq)!=rd for seq,rd in expected.items()):deny()
         extra={s:r for s,r in actual.items() if s not in expected}
         if extra and (self.pending is None or extra!={self.pending[0]:self.pending[1]}):deny()
+        if (proposed is None and self.pending is None and db.in_transaction
+                and self.control is not None and self.control._e_profile is not None):
+            from training_e_interrupted import reservation_state
+            self._e_before=(db,self.seq,reservation_state(db,resource=resource))
 
     def ensure(self):
         if self.pending is not None:deny("LOCAL_COMMIT_HOLD")
         if os.fstat(self.fd).st_size+2*RECORD_MAX>JOURNAL_LIMIT:deny("LOCAL_JOURNAL_FULL")
 
-    def _qualify_commit(self,db,resource,rd):
+    def _qualify_commit(self,db,resource,rd,*,tournament_event=None):
         self.check(db,resource,(self.seq+1,rd));self.ensure()
         # Every writer of a resource journal preserves a second pair while
         # a D owner awaits its immutable seal. Only the exact proposed seal
@@ -252,7 +257,13 @@ class _Journal:
 
         if self.control is not None and self.control._e_profile is not None:
             from training_e_interrupted import reserve_local
-            reserve_local(db,resource,self.fd)
+            before=self._e_before
+            if (before is None or before[0] is not db or before[1]!=self.seq
+                    or not db.in_transaction):deny("E_JOURNAL_RESERVE")
+            if tournament_event is not None and (
+                    tournament_event["resource"],tournament_event["resource_sequence"],tournament_event["resource_receipt_sha256"]
+                    )!=(resource,self.seq+1,rd):deny("E_JOURNAL_RESERVE")
+            reserve_local(db,resource,self.fd,before[2],tournament_event)
             # One completion pair and one contingency pair, in addition to
             # this writer's pair. Derived from exact admitted fixed history.
             if db.execute("""SELECT 1 FROM e_history WHERE resource_id=? AND subtype!='INTERRUPTED'

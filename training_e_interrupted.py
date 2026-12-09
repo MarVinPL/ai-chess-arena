@@ -104,14 +104,14 @@ def counts(db):
         count(CASE WHEN subtype='INTERRUPTED' THEN 1 END),
         count(CASE WHEN subtype='INTERRUPTED' AND transfer_in!=zeroblob(3072) THEN 1 END) FROM e_history""").fetchone()
 
-def remaining_successes(db,*,resource=None,tournament=None):
-    """Future successful pairs retained until exact terminal.
+def reservation_state(db,*,resource=None,tournament=None):
+    """Exact active lane identity and remaining successful pairs.
     Unused transfer pairs are not retired when RESULT/APPLY wins.
     Final SQL graph must already have been qualified by caller.
     """
     if (resource is None)==(tournament is None):deny()
     where,argument=("h.resource_id",resource) if resource is not None else ("h.tournament_id",tournament)
-    rows=db.execute("""SELECT i.result_json IS NOT NULL,i.applied_checkpoint IS NOT NULL,h.transfer_in!=zeroblob(3072),
+    rows=db.execute("""SELECT h.resource_id,h.source_generation,h.tournament_id,i.result_json IS NOT NULL,i.applied_checkpoint IS NOT NULL,h.transfer_in!=zeroblob(3072),
         h.recovery!=zeroblob(4096),h.transfer_out!=zeroblob(3072),
         j.result_json IS NOT NULL,j.applied_checkpoint IS NOT NULL
        FROM e_history h JOIN execution_inference_jobs i ON i.resource_id=h.resource_id AND i.generation=h.source_generation
@@ -122,17 +122,49 @@ def remaining_successes(db,*,resource=None,tournament=None):
         (c.generation=h.source_generation+2 AND h.transfer_out!=zeroblob(3072)))
        WHERE h.subtype='INTERRUPTED' AND """+where+"=?",(argument,)).fetchall()
     if len(rows)>1:deny()
-    return 0 if not rows else 5-sum(rows[0])
+    if not rows:return None
+    r,g,t,*flags=rows[0];q=5-sum(flags)
+    if not _int(q,0,5):deny("E_JOURNAL_RESERVE")
+    return r,g,t,q
 
-def reserve_local(db,r,fd):
+def remaining_successes(db,*,resource=None,tournament=None):
+    state=reservation_state(db,resource=resource,tournament=tournament)
+    return 0 if state is None else state[3]
+
+def _required_pairs(before,after,event):
+    """Use a qualified pre-image in the same writer and exact new event.
+    No caller-controlled designation: chain supplies its unique projected
+    event only after both projections and prior anchored history match.
+    """
+    if event is not None and event["kind"]=="E_ASSIGN":
+        if before is not None or after is None or after[:2]!=(event["resource"],event["generation"]) or after[3]!=5:
+            deny("E_JOURNAL_RESERVE")
+        return 7
+    if before is not None and event is not None:
+        r,g,t,q=before;kind=event["kind"]
+        allowed={"E_TRANSFER":(g+1,),"E_RECOVERY":(g+1,),"E_RESUME":(g+2,),
+                 "RESULT":(g,g+2),"APPLY":(g,g+2)}
+        if (q<1 or after!=(r,g,t,q-1) or event["resource"]!=r or
+                event["generation"] not in allowed.get(kind,())):
+            deny("E_JOURNAL_RESERVE")
+        return q+1
+    if before!=after or (event is not None and event["kind"] not in ("ASSIGN","RESULT","APPLY")):
+        deny("E_JOURNAL_RESERVE")
+    q=0 if after is None else after[3]
+    return q+2 if q else 1
+
+def reserve_local(db,r,fd,before,event):
     import os
-    q=remaining_successes(db,resource=r)
-    if q and os.fstat(fd).st_size+(q+2)*2*lr.RECORD_MAX>lr.JOURNAL_LIMIT:
+    after=reservation_state(db,resource=r)
+    pairs=_required_pairs(before,after,event)
+    if os.fstat(fd).st_size+pairs*2*lr.RECORD_MAX>lr.JOURNAL_LIMIT:
         deny("E_JOURNAL_RESERVE")
 
-def reserve_tournament(db,t,anchor,events):
+def reserve_tournament(db,t,anchor,events,before,event):
     import os
     import training_tournament_chain as tc
-    q=remaining_successes(db,tournament=t)
-    if q and (len(events)+q>96 or os.fstat(anchor.fd).st_size+(q+2)*2*tc.RECORD_MAX>tc.CAP):
+    after=reservation_state(db,tournament=t)
+    pairs=_required_pairs(before,after,event)
+    q=0 if after is None else after[3]
+    if len(events)+q>96 or os.fstat(anchor.fd).st_size+pairs*2*tc.RECORD_MAX>tc.CAP:
         deny("E_JOURNAL_RESERVE")
