@@ -104,7 +104,7 @@ def projection_row(c,ref,body,grant,history,active,seal_raw,terminal_raw,creds):
     return seal,terminal
 
 def readiness_boundary(db,r,g):
-    row=db.execute("SELECT recovery,transfer_out FROM e_history WHERE resource_id=? AND source_generation<? ORDER BY source_generation DESC LIMIT 1",(r,g)).fetchone()
+    row=db.execute("SELECT recovery,transfer_out FROM e_history WHERE resource_id=? AND source_generation<? AND subtype!='INTERRUPTED' ORDER BY source_generation DESC LIMIT 1",(r,g)).fetchone()
     if row is None:return 0,0
     seal,terminal=e.unpack(row[0],4096),e.unpack(row[1],3072)
     return seal["journal_sequence"],terminal["accepted_at"]

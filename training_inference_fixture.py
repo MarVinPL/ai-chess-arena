@@ -201,7 +201,11 @@ def check_projection(db,history,active):
     for (resource,g,rev),(ref,b,rd) in history.items():
         if rev==0 and b["details"]:
             if set(b["details"]) in ({"d_request_sha256"},{"e_request_sha256"}):continue
-            if set(b["details"])!={"inference_sha256"} or ref.kind!="INFERENCE":deny()
+            details=set(b["details"])
+            if details!={"inference_sha256"}:
+                from training_e_profile import selected as e_selected
+                if not e_selected(db) or details!={"inference_sha256","e_intent_sha256"}:deny()
+            if ref.kind!="INFERENCE":deny()
             assignments[(resource,g)]=(ref,b["details"]["inference_sha256"])
     jobs={};chains={};active_tournaments=set()
     for row in db.execute("SELECT * FROM execution_inference_jobs"):
@@ -314,9 +318,10 @@ def budget(db):
     if ep.selected(db):
         from training_e_admission import precheck
         precheck(db)
-        e=db.execute("SELECT count(*) FROM e_history").fetchone()[0]
-        used+=ep.static_budget(db)+ep.domain_budget(db,e)
-        charge=lr.HISTORY_BYTES*(1+ep.weighted(n,bound,d,e))
+        from training_e_interrupted import counts
+        e,interrupted=counts(db)
+        used+=ep.static_budget(db)+ep.domain_budget(db,e+interrupted)
+        charge=lr.HISTORY_BYTES*(1+ep.weighted(n,bound,d,e,4*interrupted))
     else:
         charge=lr.HISTORY_BYTES*(n+bound+d+1+(dp.STATIC_SLOTS if d_selected else 0))
     if 4*used>charge or charge>lr.HISTORY_CAP:
@@ -384,7 +389,7 @@ class InferenceFixture:
                 self._commit(db,j,r,rd)
                 return InferenceObservation("ready",receipt_sha256=rd)
 
-    def assign_fixture(self,scope,origin,operation_id,job,checkpoint,*,authority):
+    def assign_fixture(self,scope,origin,operation_id,job,checkpoint,*,authority,interrupted=None):
         import training_local_resources as lr
         import training_worker_identity as wi
         c=self.control;r=self._scope(scope,origin,authority,c._operator)
@@ -398,6 +403,10 @@ class InferenceFixture:
         t=cp.get("tournament_id");p=cp.get("pairing",{}).get("id") if type(cp.get("pairing")) is dict else None
         if not _int(t,1) or not _int(p,1):deny("INFERENCE_CHECKPOINT")
         _checkpoint(cp,draft,t,p)
+        from training_e_interrupted import options as e_options,checkpoint_projection as e_checkpoint
+        if interrupted is not None and c._e_profile is None:deny("E_ADAPTER_NOT_QUALIFIED")
+        params=e_options(interrupted) if interrupted is not None else None
+        position_e=e_checkpoint(cp_raw,draft,t,p) if params is not None else None
         request=digest(raw([draft,digest(cp_raw),t,p]))
         ctl=lr.LocalResourceFixture(c,self.clock)
         with tc.locked_chain(c,r,t) as chain:
@@ -409,6 +418,13 @@ class InferenceFixture:
                 for (resource,g,rev),(ref,b,rd) in history.items():
                     if resource==r and rev==0 and ref.operation_id==operation_id:
                         if (ref.namespace,ref.worker_id,ref.kind,ref.request_sha256)!=(*scope,"INFERENCE",request):deny("ID_CONFLICT")
+                        is_e=set(b["details"])=={"inference_sha256","e_intent_sha256"}
+                        if is_e!=(params is not None):deny("ID_CONFLICT")
+                        if is_e:
+                            from training_e_admission import unpack
+                            from training_e_interrupted import bound
+                            stored=unpack(bound(db,resource,g)[0],4096)
+                            if any(stored[k]!=v for k,v in params.items()):deny("ID_CONFLICT")
                         # History only; never returns a wire payload or a new lease.
                         return ctl._receipt(history,ref)
                 if r in active:deny("RESOURCE_BUSY")
@@ -440,21 +456,35 @@ class InferenceFixture:
                     elif position!=(cp_raw,digest(cp_raw)):deny("INFERENCE_CHECKPOINT")
                     hi=db.execute("SELECT generation_hi FROM training_resources WHERE resource_id=?",(r,)).fetchone()[0]
                     if hi>=lr.MAX_GRANTS:deny("LOCAL_HISTORY_FULL")
+                    if params is not None and hi>lr.MAX_GRANTS-3:deny("E_GENERATION_RESERVE")
                     lease=secrets.token_hex(32)
                     ref=lr.LocalRef(c._store_uuid,*scope,r,"INFERENCE",operation_id,request,hi+1,lease)
                     payload=_bytes(_job({**draft,"lease_token":lease}),JOB_MAX)
                     rd=_assignment_digest(db,ref,payload,cp_raw,t,p,now,cred)
+                    details={"inference_sha256":rd}
+                    if params is not None:
+                        from training_e_interrupted import intent
+                        from training_e_admission import pack,ZERO4,ZERO3
+                        value=intent(ref,origin,draft,t,p,now,cred,rd,params,position_e)
+                        details["e_intent_sha256"]=digest(raw(value))
+                        intent_blob=pack(value,4096)
                     if db.execute("UPDATE training_resources SET generation_hi=? WHERE resource_id=? AND generation_hi=?",(hi+1,r,hi)).rowcount!=1:deny()
                     seq=j.seq+1
-                    grant=lr._append(db,ref,"GRANT","RESERVED",0,last.get(r),seq,{"inference_sha256":rd},None)
-                    old=(ref,json.loads(lr._payload(ref,"GRANT","RESERVED",0,last.get(r),seq,{"inference_sha256":rd})),grant)
+                    grant=lr._append(db,ref,"GRANT","RESERVED",0,last.get(r),seq,details,None)
+                    old=(ref,json.loads(lr._payload(ref,"GRANT","RESERVED",0,last.get(r),seq,details)),grant)
                     nonce=secrets.token_hex(32);inc=digest(raw([asdict(ref),now,nonce]))
                     claim=lr._append(db,ref,"CLAIM","DISPATCH_PENDING",1,grant,None,{"claimed_at":now,"nonce":nonce,"incarnation":inc},old)
                     db.execute("""INSERT INTO execution_inference_jobs
                         (resource_id,generation,namespace,worker_id,job_id,lease_id,assigned_at,credential_generation,tournament_id,pairing_id,job_json,predecessor,assignment_sha256)
                         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",(r,hi+1,*scope,draft["job_id"],lease,now,cred,t,p,payload,cp_raw,rd))
-                    history,_,_=self._graph(db);budget(db);combined=composite(grant,claim)
-                    event=chain.check(db,history,("ASSIGN",combined))
+                    if params is not None:
+                        from training_e_interrupted import composite as e_composite
+                        db.execute("INSERT INTO e_history VALUES (?,?,?,?,?,?,?,?,?,?)",(r,hi+1,t,"INTERRUPTED",intent_blob,ZERO4,ZERO4,ZERO4,ZERO3,ZERO3))
+                        combined=e_composite(grant,claim,details["e_intent_sha256"]);kind="E_ASSIGN"
+                    else:
+                        combined=composite(grant,claim);kind="ASSIGN"
+                    history,_,_=self._graph(db);budget(db)
+                    event=chain.check(db,history,(kind,combined))
                 chain.commit(db,event)
                 return lr.LocalReceipt(ref,"DISPATCH_PENDING",1,claim,inc)
 

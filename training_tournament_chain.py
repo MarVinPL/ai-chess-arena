@@ -100,17 +100,17 @@ def initialize(directory,ids,uuid,map_sha,schema_sha):
         finally:os.close(fd)
     return pack_pins(pins)
 
-def _valid(event,resources):
+def _valid(event,resources,e_enabled=False):
     return (type(event) is dict and set(event)==_FIELDS
             and type(event["resource"]) is str and event["resource"] in resources
             and _int(event["generation"],1,lr.MAX_GRANTS)
-            and event["kind"] in _KINDS
+            and event["kind"] in (_KINDS+("E_ASSIGN",) if e_enabled else _KINDS)
             and _int(event["resource_sequence"],1) and event["resource_sequence"]%2==1
             and all(_hex(event[k],64) for k in _FIELDS-{"resource","generation","kind","resource_sequence"}))
 
 class _Anchor:
-    def __init__(self,fd,header,resources):
-        self.fd=fd;self.resources=resources
+    def __init__(self,fd,header,resources,e_enabled=False):
+        self.fd=fd;self.resources=resources;self.e_enabled=e_enabled
         self.last="0"*64;self.seq=-1;self.pending=None;self.events=[];self.outcomes=[]
         st=os.fstat(fd)
         if not 0<st.st_size<=CAP:deny()
@@ -139,7 +139,7 @@ class _Anchor:
     def _apply(self,event):
         if type(event) is not list or len(event)!=3 or not _int(event[0],1) or event[0]!=self.seq+1:deny()
         seq,kind,body=event
-        if kind=="PENDING" and self.pending is None and _valid(body,self.resources):
+        if kind=="PENDING" and self.pending is None and _valid(body,self.resources,self.e_enabled):
             self.pending=(seq,body)
         elif kind in ("COMMITTED","ROLLED_BACK") and self.pending is not None and type(body) is int and body==self.pending[0]:
             self.outcomes.append((body,kind,self.pending[1]))
@@ -191,7 +191,7 @@ def _anchor(control,t,deadline):
         if not os.path.samestat(st,os.stat(path,follow_symlinks=False)):deny()
         header=_header(t,control._store_uuid,identity["mapping_sha256"],identity["schema_sha256"],
                        identity["tournament_config_sha256"],pin)
-        yield _Anchor(fd,header,{p[0] for p in identity["local_journals"]})
+        yield _Anchor(fd,header,{p[0] for p in identity["local_journals"]},control._e_profile is not None)
     except OSError as exc:raise ContractError("TOURNAMENT_CHAIN_HOLD") from exc
     finally:
         if fd is not None:os.close(fd)
@@ -203,8 +203,17 @@ def projection(db,t,history):
         r,g=row[:2];grant=history.get((r,g,0));claim=history.get((r,g,1))
         if grant is None or claim is None:deny()
         old=lr.digest(row[11]);asgn=row[12]
+        details=grant[1]["details"]
+        if "e_intent_sha256" in details:
+            from training_e_profile import selected
+            from training_e_interrupted import composite as e_composite
+            if not selected(db):deny()
+            intent=details["e_intent_sha256"]
+            initial=("E_ASSIGN",grant[1]["journal_sequence"],e_composite(grant[2],claim[2],intent),old,intent)
+        else:
+            initial=("ASSIGN",grant[1]["journal_sequence"],composite(grant[2],claim[2]),old,asgn)
         for kind,seq,receipt,position,event_rd in (
-            ("ASSIGN",grant[1]["journal_sequence"],composite(grant[2],claim[2]),old,asgn),
+            initial,
             ("RESULT",row[16],row[17],old,row[17]),
             ("APPLY",row[20],row[21],lr.digest(row[18]) if row[18] is not None else None,row[21])):
             if seq is not None:
@@ -231,7 +240,7 @@ class _Chain:
             r=e["resource"];seq=e["resource_sequence"]
             if seq<=seqs.get(r,0):deny()
             seqs[r]=seq
-            if kind=="ASSIGN":
+            if kind in ("ASSIGN","E_ASSIGN"):
                 if key in seen:deny()
                 if previous is not None:
                     if phase=="RESULT":deny()
@@ -240,7 +249,7 @@ class _Chain:
                 if tip is not None and e["predecessor_sha256"]!=tip:deny()
                 tip=e["predecessor_sha256"];previous=key;phase=kind;seen.add(key)
             elif (previous!=key or e["predecessor_sha256"]!=tip
-                    or (kind=="RESULT" and phase!="ASSIGN") or (kind=="APPLY" and phase!="RESULT")):
+                    or (kind=="RESULT" and phase not in ("ASSIGN","E_ASSIGN")) or (kind=="APPLY" and phase!="RESULT")):
                 deny()
             else:
                 if kind=="APPLY":tip=e["position_sha256"]
@@ -292,7 +301,11 @@ class _Chain:
             seqs[r]=seq
             if j.outcomes.get(seq)!=(kind,e["resource_receipt_sha256"]):deny()
             if kind=="ROLLED_BACK" and seq in j.committed:deny()
-        if new is not None:self.anchor.ensure()
+        if new is not None:
+            self.anchor.ensure()
+            if self.j.control._e_profile is not None:
+                from training_e_interrupted import reserve_tournament
+                reserve_tournament(db,self.t,self.anchor,events)
         return new
 
     def commit(self,db,event):

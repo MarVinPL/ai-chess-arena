@@ -94,7 +94,9 @@ def precheck(db):
     # Bounded preliminary stage gate; full graph validates binding/history.
     if not _int(db.execute("SELECT count(*) FROM e_history").fetchone()[0],0,28) or not _int(db.execute("SELECT count(*) FROM e_baseline").fetchone()[0],0,8):deny()
     for r,g,t,k,intent,stop,recovery,resume,ti,to in db.execute("SELECT * FROM e_history"):
-        if t is not None or k not in KINDS or (stop,resume,ti)!=(ZERO4,ZERO4,ZERO3):deny()
+        if k=="INTERRUPTED":
+            if not _int(t,1) or (stop,recovery,resume,ti,to)!=(ZERO4,ZERO4,ZERO4,ZERO3,ZERO3):deny()
+        elif t is not None or k not in KINDS or (stop,resume,ti)!=(ZERO4,ZERO4,ZERO3):deny()
         unpack(intent,4096)
         if recovery!=ZERO4:unpack(recovery,4096)
         if to!=ZERO3:unpack(to,3072)
@@ -143,7 +145,7 @@ def projection(db,c,history,active):
         events.setdefault(r,[]).append((g,2,0,b))
     expected={(r,g):v for (r,g,rev),v in history.items() if rev==0 and set(v[1]["details"])=={MARKER}}
     seen=set()
-    for r,g,t,k,intent,stop,recovery,resume,ti,to in db.execute("SELECT * FROM e_history ORDER BY resource_id,source_generation"):
+    for r,g,t,k,intent,stop,recovery,resume,ti,to in db.execute("SELECT * FROM e_history WHERE subtype!='INTERRUPTED' ORDER BY resource_id,source_generation"):
         if (r,g) not in expected or (r,g) in seen:deny()
         ref,b,rd=expected[(r,g)];body=unpack(intent,4096)
         if set(body)!={"schema","origin","ref","subtype","parameters","worker_origin","credential_generation","issued_at","expires_at","incarnation","idle_sha256","pair_marker"}:deny()
@@ -186,6 +188,8 @@ def projection(db,c,history,active):
         seen.add((r,g))
     if seen!=set(expected):deny()
     d._check_producer_order(events)
+    from training_e_interrupted import projection as interrupted_projection
+    interrupted_projection(db,c,history,active,creds)
     if expected:
         from training_e_completion import check_readiness_history
         check_readiness_history(db,c,history)
