@@ -432,6 +432,7 @@
         "training_local_resources.py",
         "training_worker_identity.py",
         "training_inference_fixture.py",
+        "training_tournament_chain.py",
         "configs/issue-450/**",
         "configs/issue-618/**"
       ],

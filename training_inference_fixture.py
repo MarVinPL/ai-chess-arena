@@ -10,6 +10,7 @@ import struct
 from hashlib import sha256
 from training_backend import ContractError, _id, _int, _hex
 import training_shared_resources as sr
+import training_tournament_chain as tc
 
 # Closed, intentionally narrower fixture profile. Never truncate a source
 # checkpoint to fit. Larger/other source profiles remain unqualified.
@@ -383,11 +384,12 @@ class InferenceFixture:
         _checkpoint(cp,draft,t,p)
         request=digest(raw([draft,digest(cp_raw),t,p]))
         ctl=lr.LocalResourceFixture(c,self.clock)
-        with lr._journal(c,r) as j:
+        with tc.locked_chain(c,r,t) as chain:
+            j=chain.j
             c._prepare_control_db(local=True)
             with c._connection("rw") as db:
                 self._scope(scope,origin,authority,c._operator)
-                history,active,last=self._graph(db);j.check(db,r);j.ensure()
+                history,active,last=self._graph(db);chain.check(db,history);j.ensure()
                 for (resource,g,rev),(ref,b,rd) in history.items():
                     if resource==r and rev==0 and ref.operation_id==operation_id:
                         if (ref.namespace,ref.worker_id,ref.kind,ref.request_sha256)!=(*scope,"INFERENCE",request):deny("ID_CONFLICT")
@@ -425,8 +427,9 @@ class InferenceFixture:
                     db.execute("""INSERT INTO execution_inference_jobs
                         (resource_id,generation,namespace,worker_id,job_id,lease_id,assigned_at,credential_generation,tournament_id,pairing_id,job_json,predecessor,assignment_sha256)
                         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",(r,hi+1,*scope,draft["job_id"],lease,now,cred,t,p,payload,cp_raw,rd))
-                    self._graph(db);budget(db);combined=composite(grant,claim);j._qualify_commit(db,r,combined)
-                j._commit_qualified(db,combined)
+                    history,_,_=self._graph(db);budget(db);combined=composite(grant,claim)
+                    event=chain.check(db,history,("ASSIGN",combined))
+                chain.commit(db,event)
                 return lr.LocalReceipt(ref,"DISPATCH_PENDING",1,claim,inc)
 
     def _active_job(self,db,scope,r,now):
@@ -446,10 +449,11 @@ class InferenceFixture:
     def poll_fixture(self,scope,origin,token,*,authority):
         import training_local_resources as lr
         c=self.control;r=self._scope(scope,origin,authority,c._reader)
-        with lr._journal(c,r) as j:
-            c._prepare_control_db(local=True)
+        with tc.route(c,r) as chain:
+            j=chain.j
             with c._connection("rw") as db:
                 obs,now=self._auth(db,j,scope,origin,token,authority)
+                history,_,_=self._graph(db);chain.check(db,history)
                 state,row=self._active_job(db,scope,r,now)
                 return InferenceObservation(state,_decode(row[10],JOB_MAX) if state=="assigned" else None)
 
@@ -460,10 +464,11 @@ class InferenceFixture:
         # only after auth so deterministic #608 denials retain the clock.
         try:frozen=_bytes(result,RESULT_MAX);value=_decode(frozen,RESULT_MAX)
         except ContractError:value=None
-        with lr._journal(c,r) as j:
-            c._prepare_control_db(local=True)
+        with tc.route(c,r) as chain:
+            j=chain.j
             with c._connection("rw") as db:
                 obs,now=self._auth(db,j,scope,origin,token,authority)
+                history,_,_=self._graph(db);chain.check(db,history)
                 if type(value) is not dict:deny("INFERENCE_RESULT")
                 state,row=self._active_job(db,scope,r,now)
                 if state not in ("assigned","awaiting_arena") or row is None:deny("INFERENCE_FENCED")
@@ -480,7 +485,9 @@ class InferenceFixture:
                 if db.execute("""UPDATE execution_inference_jobs SET result_json=?,result_at=?,result_credential=?,result_sequence=?,result_sha256=?
                     WHERE resource_id=? AND generation=? AND result_json IS NULL""",
                     (canonical,now,obs.credential_generation,seq,rd,r,row[1])).rowcount!=1:deny()
-                self._graph(db);self._commit(db,j,r,rd)
+                history,_,_=self._graph(db);budget(db)
+                event=chain.check(db,history,("RESULT",rd))
+                db._finish_auth();chain.commit(db,event)
                 return InferenceObservation("received_not_applied",receipt_sha256=rd)
 
     def read_result_fixture(self,scope,origin,job_id,*,authority):
@@ -489,11 +496,11 @@ class InferenceFixture:
         c=self.control;r=self._scope(scope,origin,authority,c._operator)
         if not _id(job_id):deny("INFERENCE_JOB")
         ctl=lr.LocalResourceFixture(c,self.clock)
-        with lr._journal(c,r) as j:
-            c._prepare_control_db(local=True)
+        with tc.route(c,r) as chain:
+            j=chain.j
             with c._connection("rw") as db:
                 self._scope(scope,origin,authority,c._operator)
-                history,active,last=self._graph(db);j.check(db,r);j.ensure()
+                history,active,last=self._graph(db);chain.check(db,history);j.ensure()
                 with ctl._timed(db,r,history) as now:
                     state,row=self._active_job(db,scope,r,now)
                     if row is None or row[4]!=job_id or now>=row[6]+_decode(row[10],JOB_MAX)["timeout_seconds"]:
@@ -507,11 +514,11 @@ class InferenceFixture:
         c=self.control;r=self._scope(scope,origin,authority,c._operator)
         proposed=_bytes(checkpoint,CHECKPOINT_MAX)
         ctl=lr.LocalResourceFixture(c,self.clock)
-        with lr._journal(c,r) as j:
-            c._prepare_control_db(local=True)
+        with tc.route(c,r) as chain:
+            j=chain.j
             with c._connection("rw") as db:
                 self._scope(scope,origin,authority,c._operator)
-                history,active,last=self._graph(db);j.check(db,r);j.ensure()
+                history,active,last=self._graph(db);chain.check(db,history);j.ensure()
                 with ctl._timed(db,r,history) as now:
                     state,row=self._active_job(db,scope,r,now)
                     if row is None or row[4]!=job_id:deny("INFERENCE_FENCED")
@@ -526,7 +533,8 @@ class InferenceFixture:
                     seq=j.seq+1;rd=_event_digest(row[12],"APPLY",proposed,now,seq,previous=row[17])
                     if db.execute("""UPDATE execution_inference_jobs SET applied_checkpoint=?,applied_at=?,applied_sequence=?,applied_sha256=?
                         WHERE resource_id=? AND generation=? AND applied_checkpoint IS NULL""",(proposed,now,seq,rd,r,row[1])).rowcount!=1:deny()
-                    self._graph(db);budget(db);j._qualify_commit(db,r,rd)
-                j._commit_qualified(db,rd)
+                    history,_,_=self._graph(db);budget(db)
+                    event=chain.check(db,history,("APPLY",rd))
+                chain.commit(db,event)
                 # Independent terminal proof still required, even after CAS.
                 return InferenceObservation("applied_owner_retained",receipt_sha256=rd)

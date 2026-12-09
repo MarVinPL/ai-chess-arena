@@ -201,7 +201,7 @@ class _Journal:
 
 
 @contextmanager
-def _journal(control,resource):
+def _journal(control,resource,deadline=None):
     if fcntl is None:deny("FIXTURE_PLATFORM_HOLD")
     identity=json.loads(control._identity)
     pin=next((x[1:] for x in identity["local_journals"] if x[0]==resource),None)
@@ -213,7 +213,7 @@ def _journal(control,resource):
         if (not stat.S_ISREG(st.st_mode) or st.st_nlink!=1 or st.st_mode&0o077
                 or [st.st_dev,st.st_ino]!=pin or st.st_blocks*512>JOURNAL_LIMIT+65536):
             deny("LOCAL_JOURNAL_HOLD")
-        deadline=time.monotonic()+2
+        deadline=time.monotonic()+2 if deadline is None else deadline
         while True:
             try:fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB);break
             except BlockingIOError:
@@ -610,10 +610,12 @@ class LocalResourceFixture:
             bound=grant is not None and set(grant[1]["details"])=={"inference_sha256"}
             if bound and db.execute("SELECT 1 FROM execution_inference_jobs WHERE resource_id=? AND generation=? AND result_json IS NOT NULL AND applied_checkpoint IS NULL",(resource,ref.generation)).fetchone():
                 deny("INFERENCE_RESULT_PENDING")
-        # Inference release additionally proves complete staged/apply history.
-        # This is NOT a STOP/T6 prerequisite; a lost journal fences release,
-        # while independent STOP continues to retain the potentially live owner.
-        with (_journal(c,resource) if bound else nullcontext(None)) as j:
+            binding=db.execute("SELECT tournament_id,generation,lease_id FROM execution_inference_jobs WHERE resource_id=? AND generation=?",(resource,ref.generation)).fetchone() if bound else None
+            if bound and binding is None:deny("LOCAL_FENCED")
+        # Inference release qualifies the entire tournament chain, not
+        # only the terminal resource. STOP/T6 do not acquire these locks.
+        from training_tournament_chain import locked_chain
+        with (locked_chain(c,resource,binding=binding) if bound else nullcontext(None)) as chain:
             with c._connection("rw") as db:
                 _verify(proof,c._store_uuid,c._local_aliases,c._local_producers)
                 history,active,last=self._graph(db)
@@ -624,9 +626,8 @@ class LocalResourceFixture:
                     deny("LOCAL_FENCED")
                 actual_bound=set(history[(resource,ref.generation,0)][1]["details"])=={"inference_sha256"}
                 if actual_bound!=bound:deny("LOCAL_FENCED")
-                if j is not None:
-                    j.check(db,resource)
-                    if j.pending is not None:deny("LOCAL_COMMIT_HOLD")
+                if chain is not None:
+                    chain.check(db,history)
                 claim=history[(resource,ref.generation,1)][1]["details"]
                 if proof.incarnation!=claim["incarnation"] or proof.observed_at<claim["claimed_at"]:
                     deny("LOCAL_TERMINAL_BINDING")
