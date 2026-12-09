@@ -235,7 +235,7 @@ def check_projection(db,c,history,active):
     # open anchors, consult a clock or require current credentials for STOP.
     if c is None or c._d_profile is None:deny()
     idle,receipts,creds=_idle_rows(db,c,history,active)
-    expected={(r,g):v for (r,g,rev),v in history.items() if rev==0 and v[0].kind in dp.D_KINDS}
+    expected={(r,g):v for (r,g,rev),v in history.items() if rev==0 and v[0].kind in dp.D_KINDS and set(v[1]["details"])=={MARKER}}
     if not _int(db.execute("SELECT count(*) FROM d_history").fetchone()[0],0,30):deny()
     events={r:[(x["proof"]["owner_generation"],2,i,x) for i,(_,x) in enumerate(rows)]
             for r,rows in idle.items()}

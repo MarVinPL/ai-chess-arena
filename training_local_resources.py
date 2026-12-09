@@ -190,13 +190,16 @@ class _Journal:
                     WHERE resource_id=? AND journal_sequence IS NOT NULL ORDER BY generation,revision""",(resource,)):
             if not _int(seq,1) or type(payload) is not bytes or digest(payload)!=rd or seq in actual:deny()
             body=json.loads(payload)
-            if set(body["details"]) in ({"inference_sha256"},{"d_request_sha256"}):
+            if set(body["details"]) in ({"inference_sha256"},{"d_request_sha256"},{"e_request_sha256"}):
                 pair=db.execute("SELECT payload,sha256,journal_sequence FROM execution_local_history WHERE resource_id=? AND generation=? AND revision=1",(resource,gen)).fetchone()
                 if pair is None or pair[2] is not None or digest(pair[0])!=pair[1]:deny()
                 claim=json.loads(pair[0])
                 if claim["event"]!="CLAIM" or claim["ref"]!=body["ref"] or claim["previous_sha256"]!=rd:deny()
                 if "d_request_sha256" in body["details"]:
                     from training_d_operations import composite
+                    actual[seq]=composite(rd,pair[1])
+                elif "e_request_sha256" in body["details"]:
+                    from training_e_admission import composite
                     actual[seq]=composite(rd,pair[1])
                 else:actual[seq]=inf.composite(rd,pair[1])
             else:actual[seq]=rd
@@ -211,6 +214,11 @@ class _Journal:
         if self.control is not None and self.control._d_profile is not None:
             from training_d_operations import journal_records
             for seq,rd in journal_records(db,self.control,resource).items():
+                if seq in actual:deny()
+                actual[seq]=rd
+        if self.control is not None and self.control._e_profile is not None:
+            from training_e_admission import journal_records
+            for seq,rd in journal_records(db,resource).items():
                 if seq in actual:deny()
                 actual[seq]=rd
         if any(actual.get(seq)!=rd for seq,rd in expected.items()):deny()
@@ -232,6 +240,13 @@ class _Journal:
                     WHERE c.resource_id=? AND c.kind IN ('PREPARE_GGUF','BENCHMARK','MAINTENANCE')
                     AND d.seal=zeroblob(3072)""",(resource,)).fetchone():
                 if os.fstat(self.fd).st_size+4*RECORD_MAX>JOURNAL_LIMIT:deny("D_SEAL_RESERVE")
+
+        if self.control is not None and self.control._e_profile is not None:
+            # One completion pair and one contingency pair, in addition to
+            # this writer's pair. Derived from exact admitted fixed history.
+            if db.execute("""SELECT 1 FROM e_history WHERE resource_id=?
+                    AND recovery=zeroblob(4096) AND transfer_out=zeroblob(3072)""",(resource,)).fetchone():
+                if os.fstat(self.fd).st_size+6*RECORD_MAX>JOURNAL_LIMIT:deny("E_JOURNAL_RESERVE")
 
     def commit(self,db,resource,rd):
         self._qualify_commit(db,resource,rd)
@@ -376,7 +391,8 @@ def check_graph(db,uuid,aliases,config,control=None):
     import training_e_profile as ep
     if ep.selected(db):
         if control is None or control._e_profile is None:deny("E_PROFILE_HOLD")
-        ep.check_inactive(db)
+        from training_e_admission import precheck
+        precheck(db)
     d_selected=dp.selected(db)
     if d_selected and (control is None or control._d_profile is None):deny()
     history={};active={};last={};operations=set();leases=set();observations=set();sequences={}
@@ -397,8 +413,10 @@ def check_graph(db,uuid,aliases,config,control=None):
                 journal_hi[resource]=seq
             prior=active.get(resource)
             if event=="GRANT":
-                if ep.selected(db) and ref.kind=="UPDATE":deny("E_ADAPTER_NOT_QUALIFIED")
-                if d_selected and ref.kind in dp.D_KINDS:
+                if ep.selected(db) and ref.kind in ("UPDATE","MAINTENANCE") and set(details)=={"e_request_sha256"}:
+                    valid_details=_hex(details["e_request_sha256"],64)
+                elif ep.selected(db) and ref.kind=="UPDATE":deny("E_ADAPTER_NOT_QUALIFIED")
+                elif d_selected and ref.kind in dp.D_KINDS:
                     valid_details=set(details)=={"d_request_sha256"} and _hex(details["d_request_sha256"],64)
                 else:
                     valid_details=details=={} or (ref.kind=="INFERENCE" and set(details)=={"inference_sha256"} and _hex(details["inference_sha256"],64))
@@ -411,7 +429,7 @@ def check_graph(db,uuid,aliases,config,control=None):
                 if prior is None or prior[0]!=ref or rev!=prior[1]["revision"]+1:deny()
                 old=prior[1]["state"]
                 if event=="CLAIM":
-                    paired=set(prior[1]["details"]) in ({"inference_sha256"},{"d_request_sha256"})
+                    paired=set(prior[1]["details"]) in ({"inference_sha256"},{"d_request_sha256"},{"e_request_sha256"})
                     if (old!="RESERVED" or state!="DISPATCH_PENDING" or (seq is not None if paired else not _int(seq,1))
                             or set(details)!={"incarnation","claimed_at","nonce"} or not _int(details["claimed_at"])
                             or not _hex(details["nonce"],64)
@@ -466,6 +484,9 @@ def check_graph(db,uuid,aliases,config,control=None):
         if d_selected:
             from training_d_operations import check_projection as check_d
             check_d(db,control,history,active)
+        if ep.selected(db):
+            from training_e_admission import projection
+            projection(db,control,history,active)
         return history,active,last
     except (ValueError,TypeError,KeyError,IndexError,OverflowError) as exc:
         if isinstance(exc,ContractError):raise
@@ -485,12 +506,21 @@ def _budget(db):
 def _append(db,ref,event,state,rev,prev,seq,details,old):
     payload=_payload(ref,event,state,rev,prev,seq,details);rd=digest(payload)
     if len(payload)>MAX_LOCAL_PAYLOAD:deny("LOCAL_STORAGE_HOLD")
-    if old is not None:
+    # JI's retained history fences new INSERT even if the owner disappears.
+    # Only the existing STOP/T6 transition may update its exact owner in place.
+    from training_e_profile import selected as e_selected
+    in_place=(old is not None and event in ("STOP","RECOVERY") and e_selected(db)
+              and db.execute("SELECT 1 FROM e_history WHERE resource_id=? AND source_generation=? AND subtype='JOURNAL_INIT' AND transfer_out=zeroblob(3072)",(ref.resource,ref.generation)).fetchone() is not None)
+    if in_place:
+        if state not in ("UNKNOWN","STOPPING") or db.execute("""UPDATE execution_resource_claims SET state=?,state_rev=?,receipt_sha256=?
+            WHERE resource_id=? AND kind=? AND owner_id=? AND generation=? AND lease_id=? AND state=? AND state_rev=? AND receipt_sha256=?""",
+            (state,rev,rd,*_owner(*old))).rowcount!=1:deny("LOCAL_FENCED")
+    elif old is not None:
         if db.execute("""DELETE FROM execution_resource_claims WHERE resource_id=? AND kind=? AND owner_id=?
                 AND generation=? AND lease_id=? AND state=? AND state_rev=? AND receipt_sha256=?""",_owner(*old)).rowcount!=1:
             deny("LOCAL_FENCED")
     db.execute("INSERT INTO execution_local_history VALUES (?,?,?,?,?,?)",(ref.resource,ref.generation,rev,payload,rd,seq))
-    if state!="STOPPED":
+    if state!="STOPPED" and not in_place:
         db.execute("INSERT INTO execution_resource_claims VALUES (?,?,?,?,?,?,?,?)",_owner(ref,json.loads(payload),rd))
     return rd
 
@@ -557,6 +587,10 @@ class LocalResourceFixture:
         if selected(db):
             from training_d_operations import minimum_time as d_time
             minimum=max(minimum,d_time(db,resource))
+        from training_e_profile import selected as e_selected
+        if e_selected(db):
+            from training_e_admission import minimum_time as e_time
+            minimum=max(minimum,e_time(db,resource))
         row=db.execute("SELECT clock_hi FROM execution_local_clock WHERE resource_id=?",(resource,)).fetchone()
         if row is None or not _int(row[0],minimum):deny("LOCAL_CLOCK_HOLD")
         return row[0]
@@ -686,6 +720,7 @@ class LocalResourceFixture:
     def terminal(self,proof):
         c=self.control;_verify(proof,c._store_uuid,c._local_aliases,c._local_producers)
         ref=proof.ref;resource=ref.resource
+        if c._e_profile is not None and ref.kind=="UPDATE":deny("E_ADAPTER_NOT_QUALIFIED")
         if c._d_profile is not None:
             from training_d_profile import D_KINDS
             if ref.kind in D_KINDS:deny("D_ADAPTER_NOT_QUALIFIED")

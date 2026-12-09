@@ -1102,7 +1102,9 @@ class IsolatedTrainingLedger:
                 or db.execute("SELECT * FROM execution_resource_aliases ORDER BY namespace,worker_id").fetchall()!=sr.alias_rows(self._local_aliases)):
             raise ContractError("FIXTURE_SCHEMA_OR_MAPPING")
         wi.check_config(db,self._worker_identities)
-        if self._e_profile is not None:ep.check_inactive(db)
+        if self._e_profile is not None:
+            from training_e_admission import precheck
+            precheck(db)
 
     def _check_receipts(self,db,guard):
         """Cross-bind immutable observation outcomes and current account pointers."""
@@ -1858,6 +1860,10 @@ class FixtureStopRecovery:
 
     def inference_fixture(self,clock):
         return inf.InferenceFixture(self,clock)
+
+    def e_admission_fixture(self,clock):
+        from training_e_admission import EAdmissionFixture
+        return EAdmissionFixture(self,clock)
 
     def d_operations_fixture(self,clock):
         from training_d_operations import DOperationsFixture

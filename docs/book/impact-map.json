@@ -435,6 +435,7 @@
         "training_tournament_chain.py",
         "training_d_profile.py",
         "training_e_profile.py",
+        "training_e_admission.py",
         "training_d_operations.py",
         "configs/issue-450/**",
         "configs/issue-618/**"

@@ -200,7 +200,7 @@ def check_projection(db,history,active):
     assignments={}
     for (resource,g,rev),(ref,b,rd) in history.items():
         if rev==0 and b["details"]:
-            if set(b["details"])=={"d_request_sha256"}:continue
+            if set(b["details"]) in ({"d_request_sha256"},{"e_request_sha256"}):continue
             if set(b["details"])!={"inference_sha256"} or ref.kind!="INFERENCE":deny()
             assignments[(resource,g)]=(ref,b["details"]["inference_sha256"])
     jobs={};chains={};active_tournaments=set()
@@ -312,9 +312,11 @@ def budget(db):
         used+=dp.static_budget(db)+max(0,d_pages-3*4096)
     import training_e_profile as ep
     if ep.selected(db):
-        ep.check_inactive(db)
-        used+=ep.static_budget(db)+ep.domain_budget(db,0)
-        charge=lr.HISTORY_BYTES*(1+ep.weighted(n,bound,d))
+        from training_e_admission import precheck
+        precheck(db)
+        e=db.execute("SELECT count(*) FROM e_history").fetchone()[0]
+        used+=ep.static_budget(db)+ep.domain_budget(db,e)
+        charge=lr.HISTORY_BYTES*(1+ep.weighted(n,bound,d,e))
     else:
         charge=lr.HISTORY_BYTES*(n+bound+d+1+(dp.STATIC_SLOTS if d_selected else 0))
     if 4*used>charge or charge>lr.HISTORY_CAP:
