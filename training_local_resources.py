@@ -373,6 +373,10 @@ def check_graph(db,uuid,aliases,config,control=None):
     receipts. No anchor, clock or filesystem access; used by independent STOP.
     """
     import training_d_profile as dp
+    import training_e_profile as ep
+    if ep.selected(db):
+        if control is None or control._e_profile is None:deny("E_PROFILE_HOLD")
+        ep.check_inactive(db)
     d_selected=dp.selected(db)
     if d_selected and (control is None or control._d_profile is None):deny()
     history={};active={};last={};operations=set();leases=set();observations=set();sequences={}
@@ -393,6 +397,7 @@ def check_graph(db,uuid,aliases,config,control=None):
                 journal_hi[resource]=seq
             prior=active.get(resource)
             if event=="GRANT":
+                if ep.selected(db) and ref.kind=="UPDATE":deny("E_ADAPTER_NOT_QUALIFIED")
                 if d_selected and ref.kind in dp.D_KINDS:
                     valid_details=set(details)=={"d_request_sha256"} and _hex(details["d_request_sha256"],64)
                 else:
@@ -590,6 +595,8 @@ class LocalResourceFixture:
         c=self.control;resource=self._auth(namespace,worker,authority,c._operator)
         if type(kind) is not str or kind not in KINDS or not _id(operation_id) or not _hex(request_sha256,64):
             deny("LOCAL_REQUEST")
+        if getattr(c,"_e_profile",None) is not None and kind=="UPDATE":
+            deny("E_ADAPTER_NOT_QUALIFIED")
         if c._d_profile is not None:
             from training_d_profile import D_KINDS
             if kind in D_KINDS:deny("D_ADAPTER_NOT_QUALIFIED")

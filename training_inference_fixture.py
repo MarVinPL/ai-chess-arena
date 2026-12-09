@@ -310,7 +310,13 @@ def budget(db):
         d,d_pages=dp.domain_budget(db)
         if d>n-bound:deny("INFERENCE_STORAGE_HOLD")
         used+=dp.static_budget(db)+max(0,d_pages-3*4096)
-    charge=lr.HISTORY_BYTES*(n+bound+d+1+(dp.STATIC_SLOTS if d_selected else 0))
+    import training_e_profile as ep
+    if ep.selected(db):
+        ep.check_inactive(db)
+        used+=ep.static_budget(db)+ep.domain_budget(db,0)
+        charge=lr.HISTORY_BYTES*(1+ep.weighted(n,bound,d))
+    else:
+        charge=lr.HISTORY_BYTES*(n+bound+d+1+(dp.STATIC_SLOTS if d_selected else 0))
     if 4*used>charge or charge>lr.HISTORY_CAP:
         deny("INFERENCE_STORAGE_HOLD")
     # Distinct bounded partitions, not a way to fund static readiness

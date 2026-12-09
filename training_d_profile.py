@@ -164,7 +164,14 @@ def resolve(db,profile,artifact):
 
 
 def selected(db):
-    return db.execute("PRAGMA user_version").fetchone()==(SCHEMA,)
+    version=db.execute("PRAGMA user_version").fetchone()
+    if version==(10,):
+        # E includes D only in the exact new schema; never interpret an
+        # arbitrary version flag as a qualified D catalogue.
+        from training_lifecycle import _schema_rows,_E_EXPECTED_SCHEMA
+        if _schema_rows(db)!=_E_EXPECTED_SCHEMA:deny("FIXTURE_SCHEMA_OR_MAPPING")
+        return True
+    return version==(SCHEMA,)
 
 
 def static_budget(db):
