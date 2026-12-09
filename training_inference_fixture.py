@@ -426,6 +426,11 @@ class InferenceFixture:
                         hi=db.execute("SELECT generation_hi FROM training_resources WHERE resource_id=?",(r,)).fetchone()[0]
                         boundary,terminal_at=readiness_boundary(db,r,hi+1)
                         if boundary and (ready_seq<=boundary or checked<terminal_at):deny("INFERENCE_NOT_READY")
+                    if c._e_profile is not None:
+                        from training_e_completion import readiness_boundary as e_boundary
+                        hi=db.execute("SELECT generation_hi FROM training_resources WHERE resource_id=?",(r,)).fetchone()[0]
+                        boundary,terminal_at=e_boundary(db,r,hi+1)
+                        if boundary and (ready_seq<=boundary or checked<terminal_at):deny("INFERENCE_NOT_READY")
                     if cg!=cred or model.hex()!=draft["model_sha256"] or not 0<=now-checked<=30:deny("INFERENCE_NOT_READY")
                     if db.execute("SELECT 1 FROM execution_inference_jobs WHERE job_id=?",(draft["job_id"],)).fetchone():deny("ID_CONFLICT")
                     if any(db.execute("SELECT 1 FROM execution_inference_jobs WHERE resource_id=? AND generation=? AND tournament_id=?",

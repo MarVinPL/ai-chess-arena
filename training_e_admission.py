@@ -1,4 +1,4 @@
-"""Isolated E single-operation admission. No completion, release or transfer."""
+"""Isolated E single-operation admission and retained projection."""
 from dataclasses import asdict, dataclass
 import json
 import re
@@ -94,8 +94,10 @@ def precheck(db):
     # Bounded preliminary stage gate; full graph validates binding/history.
     if not _int(db.execute("SELECT count(*) FROM e_history").fetchone()[0],0,28) or not _int(db.execute("SELECT count(*) FROM e_baseline").fetchone()[0],0,8):deny()
     for r,g,t,k,intent,stop,recovery,resume,ti,to in db.execute("SELECT * FROM e_history"):
-        if t is not None or k not in KINDS or (stop,recovery,resume,ti,to)!=(ZERO4,ZERO4,ZERO4,ZERO3,ZERO3):deny()
+        if t is not None or k not in KINDS or (stop,resume,ti)!=(ZERO4,ZERO4,ZERO3):deny()
         unpack(intent,4096)
+        if recovery!=ZERO4:unpack(recovery,4096)
+        if to!=ZERO3:unpack(to,3072)
     for r,b in db.execute("SELECT * FROM e_baseline"):unpack(b,1536)
     if db.execute("""SELECT 1 FROM execution_resource_claims c WHERE c.kind='UPDATE' AND NOT EXISTS
                   (SELECT 1 FROM e_history h WHERE h.resource_id=c.resource_id AND h.source_generation=c.generation AND h.subtype='IDLE_UPDATE')""").fetchone():deny()
@@ -119,7 +121,7 @@ def projection(db,c,history,active):
     """Complete SQL-only E admission projection; no current clock or journal."""
     precheck(db)
     idle,_,creds=d._idle_rows(db,c,history,active)
-    bases={};out={}
+    bases={};out={};events={}
     for r,payload in db.execute("SELECT * FROM e_baseline"):
         b=unpack(payload,1536)
         if set(b)!={"proof","accepted_at","journal_sequence"}:deny()
@@ -138,9 +140,10 @@ def projection(db,c,history,active):
             claim=history.get((r,g+1,1))
             if claim and at>claim[1]["details"]["claimed_at"]:deny()
         rd=baseline_digest(b);out[(r,seq)]=rd;bases[r]=(rd,b)
+        events.setdefault(r,[]).append((g,2,0,b))
     expected={(r,g):v for (r,g,rev),v in history.items() if rev==0 and set(v[1]["details"])=={MARKER}}
     seen=set()
-    for r,g,t,k,intent,*empty in db.execute("SELECT * FROM e_history ORDER BY resource_id,source_generation"):
+    for r,g,t,k,intent,stop,recovery,resume,ti,to in db.execute("SELECT * FROM e_history ORDER BY resource_id,source_generation"):
         if (r,g) not in expected or (r,g) in seen:deny()
         ref,b,rd=expected[(r,g)];body=unpack(intent,4096)
         if set(body)!={"schema","origin","ref","subtype","parameters","worker_origin","credential_generation","issued_at","expires_at","incarnation","idle_sha256","pair_marker"}:deny()
@@ -154,7 +157,7 @@ def projection(db,c,history,active):
                 or not _int(at) or (k=="IDLE_UPDATE" and not _int(exp,at+30,min(at+900,2**53-1)))
                 or (k=="JOURNAL_INIT" and exp is not None)
                 or ref.request_sha256!=request_hash(s,body["worker_origin"],k,ref.operation_id,par,None if exp is None else exp-at,cg)
-                or r not in active or active[r][0]!=ref or active[r][1]["state"] not in ("DISPATCH_PENDING","UNKNOWN","STOPPING")):deny()
+):deny()
         d._credential_at(creds,s,cg,seq,at)
         if body["idle_sha256"]!=_idle(idle,r,s,g-1,cg,at,seq):deny()
         if k=="JOURNAL_INIT":
@@ -166,18 +169,46 @@ def projection(db,c,history,active):
                     or not 0<=at-p["observed_at"]<=30
                     or body["pair_marker"]!=pair_marker(body["worker_origin"],s[1],creds[s][2][cg-1][0],p["nonce"])):deny()
         elif body["pair_marker"] is not None:deny()
+        from training_e_completion import projection_row,seal_digest,check_readiness_history
+        seal,terminal=projection_row(c,ref,body,b,history,active,recovery,to,creds)
+        if seal is not None:
+            sq=seal["journal_sequence"]
+            if (r,sq) in out:deny()
+            out[(r,sq)]=seal_digest(seal)
+            events.setdefault(r,[]).append((g,0,0,seal))
+            if terminal is not None:
+                if raw(terminal["proof"])!=raw(seal["proof"]):events.setdefault(r,[]).append((g,1,0,terminal))
+                for _,slot in idle.get(r,[]):
+                    if slot["proof"]["owner_generation"]>=g and (slot["journal_sequence"]<=sq or slot["proof"]["observed_at"]<terminal["accepted_at"]):deny()
+                if r in bases and bases[r][1]["proof"]["owner_generation"]>=g:
+                    ba=bases[r][1]
+                    if ba["journal_sequence"]<=sq or ba["proof"]["observed_at"]<terminal["accepted_at"]:deny()
         seen.add((r,g))
     if seen!=set(expected):deny()
+    d._check_producer_order(events)
+    if expected:
+        from training_e_completion import check_readiness_history
+        check_readiness_history(db,c,history)
     return bases,out
 
 def journal_records(db,resource):
     out={}
     for payload, in db.execute("SELECT approval FROM e_baseline WHERE resource_id=?",(resource,)):
         b=unpack(payload,1536);out[b["journal_sequence"]]=baseline_digest(b)
+    from training_e_completion import seal_digest
+    for recovery, in db.execute("SELECT recovery FROM e_history WHERE resource_id=?",(resource,)):
+        if recovery==ZERO4:continue
+        b=unpack(recovery,4096);seq=b["journal_sequence"]
+        if seq in out:deny()
+        out[seq]=seal_digest(b)
     return out
 
 def minimum_time(db,resource):
-    return max((unpack(p,1536)["accepted_at"] for p, in db.execute("SELECT approval FROM e_baseline WHERE resource_id=?",(resource,))),default=0)
+    times=[unpack(p,1536)["accepted_at"] for p, in db.execute("SELECT approval FROM e_baseline WHERE resource_id=?",(resource,))]
+    for recovery,terminal in db.execute("SELECT recovery,transfer_out FROM e_history WHERE resource_id=?",(resource,)):
+        if recovery!=ZERO4:times.append(unpack(recovery,4096)["accepted_at"])
+        if terminal!=ZERO3:times.append(unpack(terminal,3072)["accepted_at"])
+    return max(times,default=0)
 
 @dataclass(frozen=True)
 class EObservation:
@@ -283,8 +314,8 @@ class EAdmissionFixture:
                 _,active,_=self.local._graph(db)
                 old=active.get(r)
                 if old is None or old[0]!=ref or old[1]["state"]!="DISPATCH_PENDING":deny("E_FENCED")
-                row=db.execute("SELECT intent FROM e_history WHERE resource_id=? AND source_generation=?",(r,ref.generation)).fetchone()
-                if not row:deny("E_FENCED")
+                row=db.execute("SELECT intent,recovery,transfer_out FROM e_history WHERE resource_id=? AND source_generation=?",(r,ref.generation)).fetchone()
+                if not row or row[1:]!=(ZERO4,ZERO3):deny("E_FENCED")
                 b=unpack(row[0],4096)
                 if (b["credential_generation"]!=obs.credential_generation
                         or b["parameters"]!=parameters(b["subtype"],params)

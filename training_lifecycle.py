@@ -1861,6 +1861,10 @@ class FixtureStopRecovery:
     def inference_fixture(self,clock):
         return inf.InferenceFixture(self,clock)
 
+    def e_completion_fixture(self,clock):
+        from training_e_completion import ECompletionFixture
+        return ECompletionFixture(self,clock)
+
     def e_admission_fixture(self,clock):
         from training_e_admission import EAdmissionFixture
         return EAdmissionFixture(self,clock)

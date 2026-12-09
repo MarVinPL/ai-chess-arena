@@ -247,6 +247,16 @@ class _Journal:
             if db.execute("""SELECT 1 FROM e_history WHERE resource_id=?
                     AND recovery=zeroblob(4096) AND transfer_out=zeroblob(3072)""",(resource,)).fetchone():
                 if os.fstat(self.fd).st_size+6*RECORD_MAX>JOURNAL_LIMIT:deny("E_JOURNAL_RESERVE")
+            else:
+                # The sole designated completion can spend its reserved pair
+                # only while one contingency pair remains available. Check
+                # the exact proposed anchored record, not a caller flag.
+                from training_e_admission import unpack
+                from training_e_completion import seal_digest
+                for blob, in db.execute("SELECT recovery FROM e_history WHERE resource_id=? AND recovery!=zeroblob(4096)",(resource,)):
+                    record=unpack(blob,4096)
+                    if record["journal_sequence"]==self.seq+1:
+                        if seal_digest(record)!=rd or os.fstat(self.fd).st_size+4*RECORD_MAX>JOURNAL_LIMIT:deny("E_JOURNAL_RESERVE")
 
     def commit(self,db,resource,rd):
         self._qualify_commit(db,resource,rd)
@@ -447,7 +457,10 @@ def check_graph(db,uuid,aliases,config,control=None):
                 elif event=="TERMINAL":
                     if (old not in ("DISPATCH_PENDING","UNKNOWN","STOPPING") or state!="STOPPED"
                             or seq is not None):deny()
-                    if d_selected and ref.kind in dp.D_KINDS:
+                    if ep.selected(db) and set(history[(resource,gen,0)][1]["details"])=={"e_request_sha256"}:
+                        if (set(details)!={"e_terminal_sha256","accepted_at"} or not _hex(details["e_terminal_sha256"],64)
+                                or not _int(details["accepted_at"],time_hi.get(resource,0))):deny()
+                    elif d_selected and ref.kind in dp.D_KINDS:
                         # Full signature, exact slot and historical state binding
                         # are checked by D projection below. Generic terminal
                         # remains forbidden for D in this profile.
