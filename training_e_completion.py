@@ -105,14 +105,27 @@ def projection_row(c,ref,body,grant,history,active,seal_raw,terminal_raw,creds):
 
 def readiness_boundary(db,r,g):
     row=db.execute("SELECT recovery,transfer_out FROM e_history WHERE resource_id=? AND source_generation<? AND subtype!='INTERRUPTED' ORDER BY source_generation DESC LIMIT 1",(r,g)).fetchone()
-    if row is None:return 0,0
-    seal,terminal=e.unpack(row[0],4096),e.unpack(row[1],3072)
-    return seal["journal_sequence"],terminal["accepted_at"]
+    boundary=(0,0)
+    if row is not None:
+        seal,terminal=e.unpack(row[0],4096),e.unpack(row[1],3072)
+        boundary=(seal["journal_sequence"],terminal["accepted_at"])
+    # Ordinary inference after a completed resumed owner needs a new readiness.
+    prior=db.execute("""SELECT source_generation,transfer_out FROM e_history WHERE resource_id=?
+        AND subtype='INTERRUPTED' AND source_generation+2<? AND transfer_out!=zeroblob(3072)
+        ORDER BY source_generation DESC LIMIT 1""",(r,g)).fetchone()
+    if prior:
+        tr=e.unpack(prior[1],3072)
+        tail=db.execute("SELECT payload FROM execution_local_history WHERE resource_id=? AND generation=? ORDER BY revision DESC LIMIT 1",(r,prior[0]+2)).fetchone()
+        if not tail:deny()
+        b=json.loads(tail[0])
+        if b["state"]!="STOPPED":deny()
+        boundary=(max(boundary[0],tr["journal_sequence"]),max(boundary[1],b["details"]["accepted_at"]))
+    return boundary
 
 def check_readiness_history(db,c,history):
     rows=None
     for (r,g,rev),(ref,b,rd) in history.items():
-        if rev!=0 or ref.kind!="INFERENCE" or not b["details"]:continue
+        if rev!=0 or ref.kind!="INFERENCE" or not b["details"] or "e_resume_sha256" in b["details"]:continue
         boundary,when=readiness_boundary(db,r,g)
         if not boundary:continue
         if rows is None:rows,_=inf.readiness(db,c)

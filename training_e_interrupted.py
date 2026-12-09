@@ -1,4 +1,4 @@
-"""Opt-in E_ASSIGN and retained E_TRANSFER projection; no recovery/resume."""
+"""Opt-in interrupted cycle and complete retained E projection."""
 from dataclasses import asdict
 import json
 import re
@@ -58,9 +58,10 @@ def bound(db,r,g):
 
 def projection(db,c,history,active,creds,events):
     expected={(r,g):v for (r,g,rev),v in history.items() if rev==0 and set(v[1]["details"])==DETAILS}
-    seen=set();readiness=None;transferred=set()
+    seen=set();readiness=None;transferred=set();resumed=set()
     expected_transfers={(r,g) for (r,g,rev),v in history.items() if rev==0 and set(v[1]["details"])=={"e_transfer_sha256"}}
-    for r,g,t,payload,stop,transfer in db.execute("SELECT resource_id,source_generation,tournament_id,intent,stop_proof,transfer_in FROM e_history WHERE subtype='INTERRUPTED' ORDER BY resource_id,source_generation"):
+    expected_resumes={(r,g) for (r,g,rev),v in history.items() if rev==0 and set(v[1]["details"])=={"inference_sha256","e_resume_sha256"}}
+    for r,g,t,payload,stop,transfer,recovery,resume,out in db.execute("SELECT resource_id,source_generation,tournament_id,intent,stop_proof,transfer_in,recovery,resume,transfer_out FROM e_history WHERE subtype='INTERRUPTED' ORDER BY resource_id,source_generation"):
         if (r,g) not in expected or (r,g) in seen:deny()
         ref,b,rd=expected[(r,g)];value=e.unpack(payload,4096)
         row=db.execute("SELECT * FROM execution_inference_jobs WHERE resource_id=? AND generation=?",(r,g)).fetchone()
@@ -87,12 +88,16 @@ def projection(db,c,history,active,creds,events):
         if transfer!=e.ZERO3:
             from training_e_transfer import projection_row
             if tail["state"]!="STOPPED":deny()
-            transferred.add(projection_row(db,c,ref,value,row,history,active,creds,stop,transfer,events))
+            transferred.add(projection_row(db,c,ref,value,row,history,active,creds,stop,transfer,events,resumed=out!=e.ZERO3))
+            from training_e_resume import projection_row as resume_projection
+            tr=e.unpack(transfer,3072);dest=lr.LocalRef(**tr["successor_ref"])
+            new=resume_projection(db,c,dest,value,row,history,active,creds,tr,recovery,resume,out,events)
+            if new is not None:resumed.add(new)
         elif tail["state"]=="STOPPED":
             if tail["event"]!="TERMINAL" or row[18] is None or "proof" not in tail["details"]:deny()
         elif r not in active or active[r][0]!=ref:deny()
         seen.add((r,g))
-    if seen!=set(expected) or transferred!=expected_transfers:deny()
+    if seen!=set(expected) or transferred!=expected_transfers or resumed!=expected_resumes:deny()
 
 def counts(db):
     return db.execute("""SELECT count(CASE WHEN subtype!='INTERRUPTED' THEN 1 END),
@@ -106,11 +111,15 @@ def remaining_successes(db,*,resource=None,tournament=None):
     """
     if (resource is None)==(tournament is None):deny()
     where,argument=("h.resource_id",resource) if resource is not None else ("h.tournament_id",tournament)
-    rows=db.execute("""SELECT i.result_json IS NOT NULL,i.applied_checkpoint IS NOT NULL,h.transfer_in!=zeroblob(3072)
+    rows=db.execute("""SELECT i.result_json IS NOT NULL,i.applied_checkpoint IS NOT NULL,h.transfer_in!=zeroblob(3072),
+        h.recovery!=zeroblob(4096),h.transfer_out!=zeroblob(3072),
+        j.result_json IS NOT NULL,j.applied_checkpoint IS NOT NULL
        FROM e_history h JOIN execution_inference_jobs i ON i.resource_id=h.resource_id AND i.generation=h.source_generation
+       LEFT JOIN execution_inference_jobs j ON j.resource_id=h.resource_id AND j.generation=h.source_generation+2
        JOIN execution_resource_claims c ON c.resource_id=h.resource_id AND
        ((c.generation=h.source_generation AND h.transfer_in=zeroblob(3072)) OR
-        (c.generation=h.source_generation+1 AND h.transfer_in!=zeroblob(3072)))
+        (c.generation=h.source_generation+1 AND h.transfer_in!=zeroblob(3072) AND h.transfer_out=zeroblob(3072)) OR
+        (c.generation=h.source_generation+2 AND h.transfer_out!=zeroblob(3072)))
        WHERE h.subtype='INTERRUPTED' AND """+where+"=?",(argument,)).fetchall()
     if len(rows)>1:deny()
     return 0 if not rows else 5-sum(rows[0])

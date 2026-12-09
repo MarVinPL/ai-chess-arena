@@ -100,13 +100,13 @@ def initialize(directory,ids,uuid,map_sha,schema_sha):
         finally:os.close(fd)
     return pack_pins(pins)
 
-def _valid(event,resources,e_enabled=False,*,transfer_enabled=False):
+def _valid(event,resources,e_enabled=False,*,transfer_enabled=False,resume_enabled=False):
     # The E_ASSIGN-only parser remains the default compatibility revision.
     # Only an explicitly qualified schema10 anchor selects the transfer revision.
     return (type(event) is dict and set(event)==_FIELDS
             and type(event["resource"]) is str and event["resource"] in resources
             and _int(event["generation"],1,lr.MAX_GRANTS)
-            and event["kind"] in (_KINDS+("E_ASSIGN",)+(("E_TRANSFER",) if transfer_enabled else ()) if e_enabled else _KINDS)
+            and event["kind"] in (_KINDS+("E_ASSIGN",)+(("E_TRANSFER",) if transfer_enabled else ())+(("E_RECOVERY","E_RESUME") if transfer_enabled and resume_enabled else ()) if e_enabled else _KINDS)
             and _int(event["resource_sequence"],1) and event["resource_sequence"]%2==1
             and all(_hex(event[k],64) for k in _FIELDS-{"resource","generation","kind","resource_sequence"}))
 
@@ -141,7 +141,7 @@ class _Anchor:
     def _apply(self,event):
         if type(event) is not list or len(event)!=3 or not _int(event[0],1) or event[0]!=self.seq+1:deny()
         seq,kind,body=event
-        if kind=="PENDING" and self.pending is None and _valid(body,self.resources,self.e_enabled,transfer_enabled=self.e_enabled):
+        if kind=="PENDING" and self.pending is None and _valid(body,self.resources,self.e_enabled,transfer_enabled=self.e_enabled,resume_enabled=self.e_enabled):
             self.pending=(seq,body)
         elif kind in ("COMMITTED","ROLLED_BACK") and self.pending is not None and type(body) is int and body==self.pending[0]:
             self.outcomes.append((body,kind,self.pending[1]))
@@ -212,6 +212,15 @@ def projection(db,t,history):
             if not selected(db):deny()
             intent=details["e_intent_sha256"]
             initial=("E_ASSIGN",grant[1]["journal_sequence"],e_composite(grant[2],claim[2],intent),old,intent)
+        elif "e_resume_sha256" in details:
+            from training_e_profile import selected
+            from training_e_admission import unpack
+            from training_e_resume import composite as resume_composite,transfer_digest
+            if not selected(db):deny()
+            rec=db.execute("SELECT transfer_out FROM e_history WHERE resource_id=? AND source_generation=? AND subtype='INTERRUPTED'",(r,g-2)).fetchone()
+            if not rec:deny()
+            tr=unpack(rec[0],3072)
+            initial=("E_RESUME",grant[1]["journal_sequence"],resume_composite(tr),old,transfer_digest(tr))
         else:
             initial=("ASSIGN",grant[1]["journal_sequence"],composite(grant[2],claim[2]),old,asgn)
         for kind,seq,receipt,position,event_rd in (
@@ -226,13 +235,20 @@ def projection(db,t,history):
     if selected(db):
         from training_e_admission import unpack
         from training_e_transfer import transfer_digest,composite as transfer_composite
-        for r,g,intent,ti in db.execute("""SELECT resource_id,source_generation,intent,transfer_in FROM e_history
+        for r,g,intent,ti,recovery in db.execute("""SELECT resource_id,source_generation,intent,transfer_in,recovery FROM e_history
                 WHERE tournament_id=? AND subtype='INTERRUPTED' AND transfer_in!=zeroblob(3072)""",(t,)):
             value=unpack(intent,4096);tr=unpack(ti,3072)
             out.append({"resource":r,"generation":g+1,"kind":"E_TRANSFER","resource_sequence":tr["journal_sequence"],
                         "resource_receipt_sha256":transfer_composite(tr),"assignment_sha256":value["assignment_sha256"],
                         "predecessor_sha256":value["position_sha256"],"position_sha256":value["position_sha256"],
                         "event_receipt_sha256":transfer_digest(tr)})
+            if recovery!=bytes(4096):
+                from training_e_resume import recovery_digest,recovery_composite
+                rec=unpack(recovery,4096)
+                out.append({"resource":r,"generation":g+1,"kind":"E_RECOVERY","resource_sequence":rec["journal_sequence"],
+                            "resource_receipt_sha256":recovery_composite(rec),"assignment_sha256":value["assignment_sha256"],
+                            "predecessor_sha256":value["position_sha256"],"position_sha256":value["position_sha256"],
+                            "event_receipt_sha256":recovery_digest(rec)})
     return out
 
 def _active_binding(db,r):
@@ -275,8 +291,18 @@ class _Chain:
                 last=max((rev for rr,g,rev in history if (rr,g)==previous),default=-1)
                 if last<0 or history[(*previous,last)][1]["event"]!="TERMINAL":deny()
                 previous=key;phase=kind;seen.add(key)
+            elif kind=="E_RECOVERY":
+                if (phase!="E_TRANSFER" or previous!=key or e["assignment_sha256"]!=assignment
+                        or e["predecessor_sha256"]!=tip or e["position_sha256"]!=tip):deny()
+                phase=kind
+            elif kind=="E_RESUME":
+                if (phase!="E_RECOVERY" or previous!=(r,key[1]-1) or key in seen
+                        or e["predecessor_sha256"]!=tip or e["position_sha256"]!=tip):deny()
+                last=max((rev for rr,g,rev in history if (rr,g)==previous),default=-1)
+                if last<0 or history[(*previous,last)][1]["event"]!="TERMINAL":deny()
+                previous=key;phase=kind;seen.add(key);assignment=e["assignment_sha256"]
             elif (previous!=key or e["predecessor_sha256"]!=tip
-                    or (kind=="RESULT" and phase not in ("ASSIGN","E_ASSIGN")) or (kind=="APPLY" and phase!="RESULT")):
+                    or (kind=="RESULT" and phase not in ("ASSIGN","E_ASSIGN","E_RESUME")) or (kind=="APPLY" and phase!="RESULT")):
                 deny()
             else:
                 if kind=="APPLY":tip=e["position_sha256"]

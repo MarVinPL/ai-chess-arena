@@ -204,7 +204,7 @@ def check_projection(db,history,active):
             details=set(b["details"])
             if details!={"inference_sha256"}:
                 from training_e_profile import selected as e_selected
-                if not e_selected(db) or details!={"inference_sha256","e_intent_sha256"}:deny()
+                if not e_selected(db) or details not in ({"inference_sha256","e_intent_sha256"},{"inference_sha256","e_resume_sha256"}):deny()
             if ref.kind!="INFERENCE":deny()
             assignments[(resource,g)]=(ref,b["details"]["inference_sha256"])
     jobs={};chains={};active_tournaments=set()
@@ -327,7 +327,8 @@ def budget(db):
         from training_e_interrupted import counts
         e,interrupted,transferred=counts(db)
         used+=ep.static_budget(db)+ep.domain_budget(db,e+interrupted)
-        charge=lr.HISTORY_BYTES*(1+ep.weighted(n,bound,d,e+transferred,4*interrupted-2*transferred))
+        resumed=db.execute("SELECT count(*) FROM e_history WHERE subtype='INTERRUPTED' AND transfer_out!=zeroblob(3072)").fetchone()[0]
+        charge=lr.HISTORY_BYTES*(1+ep.weighted(n,bound,d,e+transferred,4*interrupted-2*transferred-2*resumed))
     else:
         charge=lr.HISTORY_BYTES*(n+bound+d+1+(dp.STATIC_SLOTS if d_selected else 0))
     if 4*used>charge or charge>lr.HISTORY_CAP:
@@ -424,6 +425,7 @@ class InferenceFixture:
                 for (resource,g,rev),(ref,b,rd) in history.items():
                     if resource==r and rev==0 and ref.operation_id==operation_id:
                         if (ref.namespace,ref.worker_id,ref.kind,ref.request_sha256)!=(*scope,"INFERENCE",request):deny("ID_CONFLICT")
+                        if "e_resume_sha256" in b["details"]:deny("ID_CONFLICT")
                         is_e=set(b["details"])=={"inference_sha256","e_intent_sha256"}
                         if is_e!=(params is not None):deny("ID_CONFLICT")
                         if is_e:

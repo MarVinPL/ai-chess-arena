@@ -95,8 +95,12 @@ def precheck(db):
     if not _int(db.execute("SELECT count(*) FROM e_history").fetchone()[0],0,28) or not _int(db.execute("SELECT count(*) FROM e_baseline").fetchone()[0],0,8):deny()
     for r,g,t,k,intent,stop,recovery,resume,ti,to in db.execute("SELECT * FROM e_history"):
         if k=="INTERRUPTED":
-            if not _int(t,1) or (recovery,resume,to)!=(ZERO4,ZERO4,ZERO3) or (stop==ZERO4)!=(ti==ZERO3):deny()
+            if (not _int(t,1) or (stop==ZERO4)!=(ti==ZERO3)
+                    or (resume==ZERO4)!=(to==ZERO3)
+                    or (recovery!=ZERO4 and ti==ZERO3)
+                    or (resume!=ZERO4 and recovery==ZERO4)):deny()
             if stop!=ZERO4:unpack(stop,4096);unpack(ti,3072)
+            if resume!=ZERO4:unpack(resume,4096)
         elif t is not None or k not in KINDS or (stop,resume,ti)!=(ZERO4,ZERO4,ZERO3):deny()
         unpack(intent,4096)
         if recovery!=ZERO4:unpack(recovery,4096)
@@ -193,9 +197,8 @@ def projection(db,c,history,active):
     from training_e_interrupted import projection as interrupted_projection
     interrupted_projection(db,c,history,active,creds,events)
     d._check_producer_order(events)
-    if expected:
-        from training_e_completion import check_readiness_history
-        check_readiness_history(db,c,history)
+    from training_e_completion import check_readiness_history
+    check_readiness_history(db,c,history)
     return bases,out
 
 def journal_records(db,resource):
@@ -203,11 +206,12 @@ def journal_records(db,resource):
     for payload, in db.execute("SELECT approval FROM e_baseline WHERE resource_id=?",(resource,)):
         b=unpack(payload,1536);out[b["journal_sequence"]]=baseline_digest(b)
     from training_e_completion import seal_digest
-    for recovery, in db.execute("SELECT recovery FROM e_history WHERE resource_id=?",(resource,)):
+    from training_e_resume import recovery_composite
+    for subtype,recovery in db.execute("SELECT subtype,recovery FROM e_history WHERE resource_id=?",(resource,)):
         if recovery==ZERO4:continue
         b=unpack(recovery,4096);seq=b["journal_sequence"]
         if seq in out:deny()
-        out[seq]=seal_digest(b)
+        out[seq]=recovery_composite(b) if subtype=="INTERRUPTED" else seal_digest(b)
     return out
 
 def minimum_time(db,resource):

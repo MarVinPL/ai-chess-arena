@@ -215,7 +215,7 @@ def readiness_boundary(db,r,g):
 def _check_readiness_history(db,c,history):
     rows=None
     for (r,g,rev),(ref,b,rd) in history.items():
-        if rev!=0 or ref.kind!="INFERENCE" or not b["details"]:continue
+        if rev!=0 or ref.kind!="INFERENCE" or not b["details"] or "e_resume_sha256" in b["details"]:continue
         boundary,when=readiness_boundary(db,r,g)
         if not boundary:continue
         if rows is None:rows,_=inf.readiness(db,c)

@@ -1865,6 +1865,10 @@ class FixtureStopRecovery:
         from training_e_completion import ECompletionFixture
         return ECompletionFixture(self,clock)
 
+    def e_resume_fixture(self,clock):
+        from training_e_resume import EResumeFixture
+        return EResumeFixture(self,clock)
+
     def e_interrupted_fixture(self,clock):
         from training_e_transfer import EInterruptedFixture
         return EInterruptedFixture(self,clock)

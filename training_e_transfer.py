@@ -92,7 +92,7 @@ def transfer_record(ref,dest,value,record,terminal,grant,claim):
             "position_sha256":value["position_sha256"],"accepted_at":record["accepted_at"],
             "journal_sequence":record["journal_sequence"]}
 
-def projection_row(db,c,ref,value,row,history,active,creds,stop_blob,transfer_blob,events):
+def projection_row(db,c,ref,value,row,history,active,creds,stop_blob,transfer_blob,events,*,resumed=False):
     r,g=ref.resource,ref.generation
     record=e.unpack(stop_blob,4096);tr=e.unpack(transfer_blob,3072)
     if set(record)!={"proof","accepted_at","journal_sequence","credential_generation","expires_at"}:deny()
@@ -101,7 +101,7 @@ def projection_row(db,c,ref,value,row,history,active,creds,stop_blob,transfer_bl
     if not _int(record["expires_at"],at+30,min(at+900,2**53-1)) or not _int(seq,history[(r,g,0)][1]["journal_sequence"]+2) or seq%2!=1:deny()
     d._credential_at(creds,(ref.namespace,ref.worker_id),cg,seq,at)
     if row[13] is not None or row[18] is not None:deny()
-    if db.execute("SELECT payload,sha256 FROM execution_inference_positions WHERE tournament_id=?",(row[8],)).fetchone()!=(row[11],value["position_sha256"]):deny()
+    if not resumed and db.execute("SELECT payload,sha256 FROM execution_inference_positions WHERE tournament_id=?",(row[8],)).fetchone()!=(row[11],value["position_sha256"]):deny()
     terminal=history.get((r,g,p["expected_rev"]+1));grant=history.get((r,g+1,0));claim=history.get((r,g+1,1))
     if terminal is None or grant is None or claim is None:deny()
     dest=successor_ref(ref,value,record,grant[0].lease)
@@ -111,8 +111,8 @@ def projection_row(db,c,ref,value,row,history,active,creds,stop_blob,transfer_bl
             or grant[1]["details"]!={MARKER:stop_digest(record)} or grant[1]["journal_sequence"]!=seq
             or grant[1]["event"]!="GRANT" or claim[1]["event"]!="CLAIM" or claim[1]["journal_sequence"] is not None
             or claim[1]["details"]["claimed_at"]!=at or dest.lease==ref.lease
-            or r not in active or active[r][0]!=dest
-            or active[r][1]["state"] not in ("DISPATCH_PENDING","UNKNOWN","STOPPING")
+            or (not resumed and (r not in active or active[r][0]!=dest
+                or active[r][1]["state"] not in ("DISPATCH_PENDING","UNKNOWN","STOPPING")))
             or raw(tr)!=raw(transfer_record(ref,dest,value,record,terminal[2],grant[2],claim[2]))):deny()
     events.setdefault(r,[]).append((g,0,0,record))
     return (r,g+1)

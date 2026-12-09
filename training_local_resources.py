@@ -190,7 +190,7 @@ class _Journal:
                     WHERE resource_id=? AND journal_sequence IS NOT NULL ORDER BY generation,revision""",(resource,)):
             if not _int(seq,1) or type(payload) is not bytes or digest(payload)!=rd or seq in actual:deny()
             body=json.loads(payload)
-            if set(body["details"]) in ({"inference_sha256"},{"d_request_sha256"},{"e_request_sha256"},{"inference_sha256","e_intent_sha256"},{"e_transfer_sha256"}):
+            if set(body["details"]) in ({"inference_sha256"},{"d_request_sha256"},{"e_request_sha256"},{"inference_sha256","e_intent_sha256"},{"e_transfer_sha256"},{"inference_sha256","e_resume_sha256"}):
                 pair=db.execute("SELECT payload,sha256,journal_sequence FROM execution_local_history WHERE resource_id=? AND generation=? AND revision=1",(resource,gen)).fetchone()
                 if pair is None or pair[2] is not None or digest(pair[0])!=pair[1]:deny()
                 claim=json.loads(pair[0])
@@ -207,6 +207,9 @@ class _Journal:
                 elif "e_transfer_sha256" in body["details"]:
                     from training_e_transfer import journal_composite
                     actual[seq]=journal_composite(db,resource,gen,rd,pair[1],body["details"]["e_transfer_sha256"])
+                elif "e_resume_sha256" in body["details"]:
+                    from training_e_resume import journal_composite
+                    actual[seq]=journal_composite(db,resource,gen,rd,pair[1],body["details"]["e_resume_sha256"])
                 else:actual[seq]=inf.composite(rd,pair[1])
             else:actual[seq]=rd
         if self.control is not None:
@@ -261,7 +264,7 @@ class _Journal:
                 # the exact proposed anchored record, not a caller flag.
                 from training_e_admission import unpack
                 from training_e_completion import seal_digest
-                for blob, in db.execute("SELECT recovery FROM e_history WHERE resource_id=? AND recovery!=zeroblob(4096)",(resource,)):
+                for blob, in db.execute("SELECT recovery FROM e_history WHERE resource_id=? AND subtype!='INTERRUPTED' AND recovery!=zeroblob(4096)",(resource,)):
                     record=unpack(blob,4096)
                     if record["journal_sequence"]==self.seq+1:
                         if seal_digest(record)!=rd or os.fstat(self.fd).st_size+4*RECORD_MAX>JOURNAL_LIMIT:deny("E_JOURNAL_RESERVE")
@@ -431,7 +434,7 @@ def check_graph(db,uuid,aliases,config,control=None):
                 journal_hi[resource]=seq
             prior=active.get(resource)
             if event=="GRANT":
-                if ep.selected(db) and ref.kind=="INFERENCE" and set(details)=={"inference_sha256","e_intent_sha256"}:
+                if ep.selected(db) and ref.kind=="INFERENCE" and set(details) in ({"inference_sha256","e_intent_sha256"},{"inference_sha256","e_resume_sha256"}):
                     valid_details=all(_hex(v,64) for v in details.values())
                 elif ep.selected(db) and ref.kind in ("UPDATE","MAINTENANCE") and set(details)=={"e_request_sha256"}:
                     valid_details=_hex(details["e_request_sha256"],64)
@@ -451,7 +454,7 @@ def check_graph(db,uuid,aliases,config,control=None):
                 if prior is None or prior[0]!=ref or rev!=prior[1]["revision"]+1:deny()
                 old=prior[1]["state"]
                 if event=="CLAIM":
-                    paired=set(prior[1]["details"]) in ({"inference_sha256"},{"d_request_sha256"},{"e_request_sha256"},{"inference_sha256","e_intent_sha256"},{"e_transfer_sha256"})
+                    paired=set(prior[1]["details"]) in ({"inference_sha256"},{"d_request_sha256"},{"e_request_sha256"},{"inference_sha256","e_intent_sha256"},{"e_transfer_sha256"},{"inference_sha256","e_resume_sha256"})
                     if (old!="RESERVED" or state!="DISPATCH_PENDING" or (seq is not None if paired else not _int(seq,1))
                             or set(details)!={"incarnation","claimed_at","nonce"} or not _int(details["claimed_at"])
                             or not _hex(details["nonce"],64)
@@ -470,7 +473,7 @@ def check_graph(db,uuid,aliases,config,control=None):
                     if (old not in ("DISPATCH_PENDING","UNKNOWN","STOPPING") or state!="STOPPED"
                             or seq is not None):deny()
                     marker=set(history[(resource,gen,0)][1]["details"])
-                    if ep.selected(db) and (marker=={"e_request_sha256"} or
+                    if ep.selected(db) and (marker in ({"e_request_sha256"},{"e_transfer_sha256"}) or
                             (marker=={"inference_sha256","e_intent_sha256"} and set(details)=={"e_terminal_sha256","accepted_at"})):
                         if (set(details)!={"e_terminal_sha256","accepted_at"} or not _hex(details["e_terminal_sha256"],64)
                                 or not _int(details["accepted_at"],time_hi.get(resource,0))):deny()
@@ -757,10 +760,11 @@ class LocalResourceFixture:
             history,_,_=self._graph(db)
             old_receipt=self._terminal_history(history,proof)
             grant=history.get((resource,ref.generation,0))
-            e_bound=grant is not None and set(grant[1]["details"])=={"inference_sha256","e_intent_sha256"}
+            e_source=grant is not None and set(grant[1]["details"])=={"inference_sha256","e_intent_sha256"}
+            e_bound=e_source or (grant is not None and set(grant[1]["details"])=={"inference_sha256","e_resume_sha256"})
             if old_receipt is not None and not e_bound:return old_receipt
             bound=grant is not None and (set(grant[1]["details"])=={"inference_sha256"} or e_bound)
-            if e_bound and db.execute("SELECT applied_checkpoint FROM execution_inference_jobs WHERE resource_id=? AND generation=?",(resource,ref.generation)).fetchone() in (None,(None,)):
+            if e_source and db.execute("SELECT applied_checkpoint FROM execution_inference_jobs WHERE resource_id=? AND generation=?",(resource,ref.generation)).fetchone() in (None,(None,)):
                 deny("E_TRANSFER_NOT_QUALIFIED")
             if bound and db.execute("SELECT 1 FROM execution_inference_jobs WHERE resource_id=? AND generation=? AND result_json IS NOT NULL AND applied_checkpoint IS NULL",(resource,ref.generation)).fetchone():
                 deny("INFERENCE_RESULT_PENDING")
@@ -783,9 +787,9 @@ class LocalResourceFixture:
                 if old is None or old[0]!=ref or old[1]["state"] not in ("DISPATCH_PENDING","UNKNOWN","STOPPING") or old[1]["revision"]!=proof.expected_rev:
                     deny("LOCAL_FENCED")
                 actual_details=set(history[(resource,ref.generation,0)][1]["details"])
-                actual_bound=actual_details in ({"inference_sha256"},{"inference_sha256","e_intent_sha256"})
-                if e_bound!=(actual_details=={"inference_sha256","e_intent_sha256"}):deny("LOCAL_FENCED")
-                if e_bound and db.execute("SELECT applied_checkpoint FROM execution_inference_jobs WHERE resource_id=? AND generation=?",(resource,ref.generation)).fetchone() in (None,(None,)):
+                actual_bound=actual_details in ({"inference_sha256"},{"inference_sha256","e_intent_sha256"},{"inference_sha256","e_resume_sha256"})
+                if e_bound!=(actual_details in ({"inference_sha256","e_intent_sha256"},{"inference_sha256","e_resume_sha256"})) or e_source!=(actual_details=={"inference_sha256","e_intent_sha256"}):deny("LOCAL_FENCED")
+                if e_source and db.execute("SELECT applied_checkpoint FROM execution_inference_jobs WHERE resource_id=? AND generation=?",(resource,ref.generation)).fetchone() in (None,(None,)):
                     deny("E_TRANSFER_NOT_QUALIFIED")
                 if actual_bound!=bound:deny("LOCAL_FENCED")
                 if chain is not None:
