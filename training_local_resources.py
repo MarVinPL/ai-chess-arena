@@ -551,6 +551,9 @@ class LocalResourceFixture:
         c=self.control;resource=self._auth(namespace,worker,authority,c._operator)
         if type(kind) is not str or kind not in KINDS or not _id(operation_id) or not _hex(request_sha256,64):
             deny("LOCAL_REQUEST")
+        if c._d_profile is not None:
+            from training_d_profile import D_KINDS
+            if kind in D_KINDS:deny("D_ADAPTER_NOT_QUALIFIED")
         with _journal(c,resource) as j:
             c._prepare_control_db(local=True)
             with c._connection("rw") as db:

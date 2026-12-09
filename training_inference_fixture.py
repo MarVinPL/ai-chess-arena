@@ -302,7 +302,12 @@ def budget(db):
         ('execution_local_history','execution_inference_readiness','execution_inference_jobs','execution_inference_positions'))""").fetchone()[0]
     if not _int(n) or not _int(bound,0,n) or not _int(used):
         deny("INFERENCE_STORAGE_HOLD")
-    charge=lr.HISTORY_BYTES*(n+bound+1)
+    import training_d_profile as dp
+    d_selected=dp.selected(db)
+    if d_selected:
+        dp.check_inactive(db)
+        used+=dp.static_budget(db)
+    charge=lr.HISTORY_BYTES*(n+bound+1+(dp.STATIC_SLOTS if d_selected else 0))
     if 4*used>charge or charge>lr.HISTORY_CAP:
         deny("INFERENCE_STORAGE_HOLD")
     # Distinct bounded partitions, not a way to fund static readiness

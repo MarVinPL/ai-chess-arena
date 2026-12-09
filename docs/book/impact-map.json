@@ -433,6 +433,7 @@
         "training_worker_identity.py",
         "training_inference_fixture.py",
         "training_tournament_chain.py",
+        "training_d_profile.py",
         "configs/issue-450/**",
         "configs/issue-618/**"
       ],

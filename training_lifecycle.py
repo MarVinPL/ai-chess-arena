@@ -138,6 +138,7 @@ import training_local_resources as lr
 import training_worker_identity as wi
 import training_inference_fixture as inf
 import training_tournament_chain as tc
+import training_d_profile as dp
 _DDL += sr.DDL + wi.DDL + inf.DDL
 
 def _canonical(value):
@@ -151,6 +152,14 @@ def _schema_rows(db):
 with closing(sqlite3.connect(":memory:")) as _schema_db:
     _schema_db.executescript(_DDL)
     _EXPECTED_SCHEMA = _schema_rows(_schema_db)
+
+_D_DDL=_DDL.replace("CHECK(version=8)","CHECK(version=9)",1)+dp.DDL
+with closing(sqlite3.connect(":memory:")) as _schema_db:
+    _schema_db.executescript(_D_DDL)
+    _D_EXPECTED_SCHEMA=_schema_rows(_schema_db)
+
+def _profile_schema(profile):
+    return (_STORE_SCHEMA,_EXPECTED_SCHEMA,_DDL) if profile is None else (dp.SCHEMA,_D_EXPECTED_SCHEMA,_D_DDL)
 
 
 
@@ -406,7 +415,7 @@ def _map_digest(mapping):
                                       for s,k in mapping.items()))).hexdigest()
 
 
-def _file_identity(path):
+def _file_identity(path,profile=None):
     # Never open/close an extra descriptor for the DB inode. POSIX advisory
     # locks are process-wide; closing any such fd can drop SQLite's locks.
     # Header/app ID/schema/UUID are validated through SQLite, not raw reads.
@@ -414,12 +423,14 @@ def _file_identity(path):
         st=os.stat(path,follow_symlinks=False)
         if not stat.S_ISREG(st.st_mode) or st.st_nlink!=1 or st.st_mode&0o077:
             raise ContractError("FIXTURE_DATABASE")
+        version,schema,_=_profile_schema(profile)
         return {"device":st.st_dev,"inode":st.st_ino,"application_id":_APP_ID,
-                "schema_version":_STORE_SCHEMA,"schema_sha256":sha256(_guard_bytes(_EXPECTED_SCHEMA)).hexdigest()}
+                "schema_version":version,"schema_sha256":sha256(_guard_bytes(schema)).hexdigest(),
+                **({} if profile is None else {"d_profile_sha256":dp.pin(profile)})}
     except OSError as exc:raise ContractError("FIXTURE_DATABASE") from exc
 
 
-def _load_store_identity(path,mapping,terminal_config,settlement_config,aliases=None,local_producers=None,worker_identities=None,tournaments=()):
+def _load_store_identity(path,mapping,terminal_config,settlement_config,aliases=None,local_producers=None,worker_identities=None,tournaments=(),profile=None):
     # This file is trusted initialization configuration, independent of the
     # admission journal. It is never reconstructed from a database on reopen.
     try:
@@ -432,7 +443,7 @@ def _load_store_identity(path,mapping,terminal_config,settlement_config,aliases=
         data=json.loads(raw)
         pins=lr.check_pins(data["local_journals"],aliases or {})
         tc.check_pins(data["tournament_pins_v1"],tournaments,pins,(data["device"],data["inode"]))
-        expected={**_file_identity(path),"mapping_sha256":_map_digest(mapping),"local_aliases_sha256":sr.config_digest(aliases or {}),
+        expected={**_file_identity(path,profile),"mapping_sha256":_map_digest(mapping),"local_aliases_sha256":sr.config_digest(aliases or {}),
             "local_producers_sha256":lr.config_digest(local_producers or {}),"worker_identities_sha256":wi.config_digest(worker_identities or {}),"local_journals":pins,"tournament_pins_v1":data["tournament_pins_v1"],"tournament_config_sha256":tc.config_digest(tournaments),"terminal_config_sha256":_terminal_config_digest(terminal_config),"settlement_config_sha256":_terminal_config_digest(settlement_config),"store_uuid":data["store_uuid"]}
         if not _hex(data["store_uuid"],32) or _guard_bytes(expected)!=raw:
             raise ContractError("FIXTURE_SCHEMA_OR_MAPPING")
@@ -442,8 +453,8 @@ def _load_store_identity(path,mapping,terminal_config,settlement_config,aliases=
         raise ContractError("FIXTURE_STORE_IDENTITY") from exc
 
 
-def _init_store_identity(path,mapping,uuid,terminal_config,settlement_config,aliases=None,local_producers=None,worker_identities=None,tournaments=()):
-    identity=_file_identity(path)
+def _init_store_identity(path,mapping,uuid,terminal_config,settlement_config,aliases=None,local_producers=None,worker_identities=None,tournaments=(),profile=None):
+    identity=_file_identity(path,profile)
     pins=lr.initialize_anchors(path.parent,aliases or {},uuid,local_producers or {},identity["schema_sha256"])
     tournament_pins=tc.initialize(path.parent,tournaments,uuid,_map_digest(mapping),identity["schema_sha256"])
     raw=_guard_bytes({**identity,"mapping_sha256":_map_digest(mapping),"local_aliases_sha256":sr.config_digest(aliases or {}),
@@ -891,7 +902,7 @@ def _resume_claim_payload(aid,binding_sha,incarnation,now,seq):
 class IsolatedTrainingLedger:
     """Trusted local fixture harness. Not suitable for untrusted filesystem/clients."""
 
-    def __init__(self, directory, *, operator, observer, reader, resource_map, clock, source, stop=None, recovery=None, terminal_producers=None, settlement_producers=None, local_aliases=None, local_terminal_producers=None, worker_identities=None, tournaments=None, create=False):
+    def __init__(self, directory, *, operator, observer, reader, resource_map, clock, source, stop=None, recovery=None, terminal_producers=None, settlement_producers=None, local_aliases=None, local_terminal_producers=None, worker_identities=None, tournaments=None, d_profile=None, create=False):
         _roles(operator,observer,reader,stop,recovery)
         if (type(resource_map) is not dict or not resource_map or len(resource_map)>256
                 or any(type(s) is not BackendScope or not s.valid() or not _id(k)
@@ -915,6 +926,9 @@ class IsolatedTrainingLedger:
         self._local_producers=lr.producers(local_terminal_producers,self._local_aliases,
             tuple(v[0] for v in (*self._terminal_config.values(),*self._settlement_config.values()))+
             tuple(x for x in (operator,observer,reader,stop,recovery) if type(x) is bytes))
+        self._d_profile=dp.normalize(d_profile,self._local_aliases,
+            tuple(v[0] for v in (*self._terminal_config.values(),*self._settlement_config.values(),*self._local_producers.values()))+
+            tuple(x for x in (operator,observer,reader,stop,recovery) if type(x) is bytes))
         if create:
             tc.reserve_bootstrap(self.path.parent,self._local_aliases,self._tournaments,self._worker_identities)
             if self._worker_identities:
@@ -931,10 +945,11 @@ class IsolatedTrainingLedger:
             with closing(sqlite3.connect(self.path)) as db, db:
                 db.execute("PRAGMA foreign_keys=ON")
                 db.execute("PRAGMA synchronous=FULL")
-                db.executescript(_DDL)
+                version,_,ddl=_profile_schema(self._d_profile)
+                db.executescript(ddl)
                 db.execute(f"PRAGMA application_id={_APP_ID}")
-                db.execute(f"PRAGMA user_version={_STORE_SCHEMA}")
-                db.execute("INSERT INTO training_schema VALUES (?,?)",(_STORE_SCHEMA,store_uuid))
+                db.execute(f"PRAGMA user_version={version}")
+                db.execute("INSERT INTO training_schema VALUES (?,?)",(version,store_uuid))
                 db.execute("INSERT INTO training_store_policy VALUES (1,?)",(CHECKPOINT_STORE_CAP_BYTES,))
                 db.executemany("INSERT INTO training_resources VALUES (?,0)",[(k,) for k in sr.resource_ids(self._map,self._local_aliases)])
                 db.executemany("INSERT INTO execution_resource_aliases VALUES (?,?,?)",sr.alias_rows(self._local_aliases))
@@ -943,9 +958,10 @@ class IsolatedTrainingLedger:
                 db.executemany("INSERT INTO training_resource_map VALUES (?,?,?,?)",self._map_rows())
                 wi.initialize(db,self._worker_identities)
                 inf.initialize(db,self._worker_identities)
+                if self._d_profile is not None:dp.initialize(db,self._d_profile)
                 inf.budget(db)
                 sr.check_metadata_budget(db,0)
-            _init_store_identity(self.path,self._map,store_uuid,self._terminal_config,self._settlement_config,self._local_aliases,self._local_producers,self._worker_identities,self._tournaments)
+            _init_store_identity(self.path,self._map,store_uuid,self._terminal_config,self._settlement_config,self._local_aliases,self._local_producers,self._worker_identities,self._tournaments,self._d_profile)
             # A missing guard on reopen is HOLD, never regenerated from SQLite.
             with closing(os.fdopen(os.open(self.guard_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb")) as stream:
                 header = {**self._guard_header(os.fstat(stream.fileno())),"store_uuid":store_uuid}
@@ -959,7 +975,7 @@ class IsolatedTrainingLedger:
             finally:
                 os.close(dirfd)
         if create and self._tournaments:tc.check_root(self.path.parent)
-        self._identity,self._store_uuid=_load_store_identity(self.path,self._map,self._terminal_config,self._settlement_config,self._local_aliases,self._local_producers,self._worker_identities,self._tournaments)
+        self._identity,self._store_uuid=_load_store_identity(self.path,self._map,self._terminal_config,self._settlement_config,self._local_aliases,self._local_producers,self._worker_identities,self._tournaments,self._d_profile)
         with self._guard():
             with self._read() as db:
                 self._check_reservations(db)
@@ -971,23 +987,24 @@ class IsolatedTrainingLedger:
 
     def control(self):
         return FixtureStopRecovery(self.path.parent,operator=self._operator,observer=self._observer,
-            reader=self._reader,stop=self._stop,recovery=self._recovery,resource_map=self._map,terminal_producers=self._terminal_config,settlement_producers=self._settlement_config,local_aliases=self._local_aliases,local_terminal_producers=self._local_producers,worker_identities=self._worker_identities,tournaments=self._tournaments)
+            reader=self._reader,stop=self._stop,recovery=self._recovery,resource_map=self._map,terminal_producers=self._terminal_config,settlement_producers=self._settlement_config,local_aliases=self._local_aliases,local_terminal_producers=self._local_producers,worker_identities=self._worker_identities,tournaments=self._tournaments,d_profile=self._d_profile)
 
     def _check_store_file(self):
-        if _load_store_identity(self.path,self._map,self._terminal_config,self._settlement_config,self._local_aliases,self._local_producers,self._worker_identities,self._tournaments)!=(self._identity,self._store_uuid):
+        if _load_store_identity(self.path,self._map,self._terminal_config,self._settlement_config,self._local_aliases,self._local_producers,self._worker_identities,self._tournaments,self._d_profile)!=(self._identity,self._store_uuid):
             raise ContractError("FIXTURE_STORE_IDENTITY")
 
     def _guard_header(self,guard_stat):
         # The independently initialized identity pins the inode. Never open
         # a raw descriptor of the DB (even before BEGIN: another thread may
         # hold a SQLite transaction in this process).
-        ident=_file_identity(self.path)
+        ident=_file_identity(self.path,self._d_profile)
         return {"schema":2,"device":ident["device"],"inode":ident["inode"],
                 "guard_device":guard_stat.st_dev,"guard_inode":guard_stat.st_ino,
                 "source":"trusted-synchronous-fixture-v2",
-                "receipt_history":1,"checkpoint_history":1,"settlement_resume_history":1,"shared_resource_history":1,"store_schema":_STORE_SCHEMA,
+                "receipt_history":1,"checkpoint_history":1,"settlement_resume_history":1,"shared_resource_history":1,"store_schema":ident["schema_version"],
                 "mapping":_map_digest(self._map),"terminal_config":_terminal_config_digest(self._terminal_config),
-                "settlement_config":_terminal_config_digest(self._settlement_config),"local_aliases":sr.config_digest(self._local_aliases),"local_producers":lr.config_digest(self._local_producers),"worker_identities":wi.config_digest(self._worker_identities),"tournament_chain_v1":tc.config_digest(self._tournaments)}
+                "settlement_config":_terminal_config_digest(self._settlement_config),"local_aliases":sr.config_digest(self._local_aliases),"local_producers":lr.config_digest(self._local_producers),"worker_identities":wi.config_digest(self._worker_identities),"tournament_chain_v1":tc.config_digest(self._tournaments),
+                **({} if self._d_profile is None else {"d_profile_sha256":dp.pin(self._d_profile)})}
 
     @contextmanager
     def _guard(self):
@@ -1058,16 +1075,18 @@ class IsolatedTrainingLedger:
         return sorted((s.account_ref,s.backend.value,s.resource_ref,k) for s,k in self._map.items())
 
     def _validate_db(self,db):
+        version,schema,_=_profile_schema(self._d_profile)
         if (db.execute("PRAGMA application_id").fetchone()!=(_APP_ID,)
-                or db.execute("PRAGMA user_version").fetchone()!=(_STORE_SCHEMA,)
-                or _schema_rows(db)!=_EXPECTED_SCHEMA
-                or db.execute("SELECT version,store_uuid FROM training_schema").fetchall()!=[(_STORE_SCHEMA,self._store_uuid)]
+                or db.execute("PRAGMA user_version").fetchone()!=(version,)
+                or _schema_rows(db)!=schema
+                or db.execute("SELECT version,store_uuid FROM training_schema").fetchall()!=[(version,self._store_uuid)]
                 or db.execute("SELECT * FROM training_store_policy").fetchall()!=[(1,CHECKPOINT_STORE_CAP_BYTES)]
                 or db.execute("SELECT * FROM training_resource_map ORDER BY account_ref,backend,resource_ref").fetchall()!=self._map_rows()
                 or db.execute("SELECT resource_id FROM training_resources ORDER BY resource_id").fetchall()!=[(k,) for k in sr.resource_ids(self._map,self._local_aliases)]
                 or db.execute("SELECT * FROM execution_resource_aliases ORDER BY namespace,worker_id").fetchall()!=sr.alias_rows(self._local_aliases)):
             raise ContractError("FIXTURE_SCHEMA_OR_MAPPING")
         wi.check_config(db,self._worker_identities)
+        if self._d_profile is not None:dp.check_inactive(db)
 
     def _check_receipts(self,db,guard):
         """Cross-bind immutable observation outcomes and current account pointers."""
@@ -1787,7 +1806,7 @@ class FixtureStopRecovery:
     _check_store_file=IsolatedTrainingLedger._check_store_file
     _auth=IsolatedTrainingLedger._auth
 
-    def __init__(self,directory,*,operator,observer,reader,stop,recovery,resource_map,terminal_producers=None,settlement_producers=None,local_aliases=None,local_terminal_producers=None,worker_identities=None,tournaments=None):
+    def __init__(self,directory,*,operator,observer,reader,stop,recovery,resource_map,terminal_producers=None,settlement_producers=None,local_aliases=None,local_terminal_producers=None,worker_identities=None,tournaments=None,d_profile=None):
         _roles(operator,observer,reader,stop,recovery)
         directory=Path(directory)
         if directory.is_symlink() or not directory.is_dir():
@@ -1804,9 +1823,12 @@ class FixtureStopRecovery:
         self._local_producers=lr.producers(local_terminal_producers,self._local_aliases,
             tuple(v[0] for v in (*self._terminal_config.values(),*self._settlement_config.values()))+
             tuple(x for x in (operator,observer,reader,stop,recovery) if type(x) is bytes))
+        self._d_profile=dp.normalize(d_profile,self._local_aliases,
+            tuple(v[0] for v in (*self._terminal_config.values(),*self._settlement_config.values(),*self._local_producers.values()))+
+            tuple(x for x in (operator,observer,reader,stop,recovery) if type(x) is bytes))
         self._operator,self._reader,self._observer=operator,reader,observer
         self._stop,self._recovery=stop,recovery
-        self._identity,self._store_uuid=_load_store_identity(self.path,self._map,self._terminal_config,self._settlement_config,self._local_aliases,self._local_producers,self._worker_identities,self._tournaments)
+        self._identity,self._store_uuid=_load_store_identity(self.path,self._map,self._terminal_config,self._settlement_config,self._local_aliases,self._local_producers,self._worker_identities,self._tournaments,self._d_profile)
 
     def local_resources(self,clock):
         return lr.LocalResourceFixture(self,clock)
