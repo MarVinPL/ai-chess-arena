@@ -190,7 +190,7 @@ class _Journal:
                     WHERE resource_id=? AND journal_sequence IS NOT NULL ORDER BY generation,revision""",(resource,)):
             if not _int(seq,1) or type(payload) is not bytes or digest(payload)!=rd or seq in actual:deny()
             body=json.loads(payload)
-            if set(body["details"]) in ({"inference_sha256"},{"d_request_sha256"},{"e_request_sha256"},{"inference_sha256","e_intent_sha256"}):
+            if set(body["details"]) in ({"inference_sha256"},{"d_request_sha256"},{"e_request_sha256"},{"inference_sha256","e_intent_sha256"},{"e_transfer_sha256"}):
                 pair=db.execute("SELECT payload,sha256,journal_sequence FROM execution_local_history WHERE resource_id=? AND generation=? AND revision=1",(resource,gen)).fetchone()
                 if pair is None or pair[2] is not None or digest(pair[0])!=pair[1]:deny()
                 claim=json.loads(pair[0])
@@ -204,6 +204,9 @@ class _Journal:
                 elif "e_intent_sha256" in body["details"]:
                     from training_e_interrupted import composite
                     actual[seq]=composite(rd,pair[1],body["details"]["e_intent_sha256"])
+                elif "e_transfer_sha256" in body["details"]:
+                    from training_e_transfer import journal_composite
+                    actual[seq]=journal_composite(db,resource,gen,rd,pair[1],body["details"]["e_transfer_sha256"])
                 else:actual[seq]=inf.composite(rd,pair[1])
             else:actual[seq]=rd
         if self.control is not None:
@@ -432,6 +435,8 @@ def check_graph(db,uuid,aliases,config,control=None):
                     valid_details=all(_hex(v,64) for v in details.values())
                 elif ep.selected(db) and ref.kind in ("UPDATE","MAINTENANCE") and set(details)=={"e_request_sha256"}:
                     valid_details=_hex(details["e_request_sha256"],64)
+                elif ep.selected(db) and ref.kind=="UPDATE" and set(details)=={"e_transfer_sha256"}:
+                    valid_details=_hex(details["e_transfer_sha256"],64)
                 elif ep.selected(db) and ref.kind=="UPDATE":deny("E_ADAPTER_NOT_QUALIFIED")
                 elif d_selected and ref.kind in dp.D_KINDS:
                     valid_details=set(details)=={"d_request_sha256"} and _hex(details["d_request_sha256"],64)
@@ -446,7 +451,7 @@ def check_graph(db,uuid,aliases,config,control=None):
                 if prior is None or prior[0]!=ref or rev!=prior[1]["revision"]+1:deny()
                 old=prior[1]["state"]
                 if event=="CLAIM":
-                    paired=set(prior[1]["details"]) in ({"inference_sha256"},{"d_request_sha256"},{"e_request_sha256"},{"inference_sha256","e_intent_sha256"})
+                    paired=set(prior[1]["details"]) in ({"inference_sha256"},{"d_request_sha256"},{"e_request_sha256"},{"inference_sha256","e_intent_sha256"},{"e_transfer_sha256"})
                     if (old!="RESERVED" or state!="DISPATCH_PENDING" or (seq is not None if paired else not _int(seq,1))
                             or set(details)!={"incarnation","claimed_at","nonce"} or not _int(details["claimed_at"])
                             or not _hex(details["nonce"],64)
@@ -464,7 +469,9 @@ def check_graph(db,uuid,aliases,config,control=None):
                 elif event=="TERMINAL":
                     if (old not in ("DISPATCH_PENDING","UNKNOWN","STOPPING") or state!="STOPPED"
                             or seq is not None):deny()
-                    if ep.selected(db) and set(history[(resource,gen,0)][1]["details"])=={"e_request_sha256"}:
+                    marker=set(history[(resource,gen,0)][1]["details"])
+                    if ep.selected(db) and (marker=={"e_request_sha256"} or
+                            (marker=={"inference_sha256","e_intent_sha256"} and set(details)=={"e_terminal_sha256","accepted_at"})):
                         if (set(details)!={"e_terminal_sha256","accepted_at"} or not _hex(details["e_terminal_sha256"],64)
                                 or not _int(details["accepted_at"],time_hi.get(resource,0))):deny()
                     elif d_selected and ref.kind in dp.D_KINDS:

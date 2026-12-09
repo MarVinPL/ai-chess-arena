@@ -1,4 +1,4 @@
-"""Opt-in E_ASSIGN projection only; no transfer/recovery/resume operations."""
+"""Opt-in E_ASSIGN and retained E_TRANSFER projection; no recovery/resume."""
 from dataclasses import asdict
 import json
 import re
@@ -56,10 +56,11 @@ def composite(grant,claim,intent_sha):
 def bound(db,r,g):
     return db.execute("SELECT intent FROM e_history WHERE resource_id=? AND source_generation=? AND subtype='INTERRUPTED'",(r,g)).fetchone()
 
-def projection(db,c,history,active,creds):
+def projection(db,c,history,active,creds,events):
     expected={(r,g):v for (r,g,rev),v in history.items() if rev==0 and set(v[1]["details"])==DETAILS}
-    seen=set();readiness=None
-    for r,g,t,payload in db.execute("SELECT resource_id,source_generation,tournament_id,intent FROM e_history WHERE subtype='INTERRUPTED' ORDER BY resource_id,source_generation"):
+    seen=set();readiness=None;transferred=set()
+    expected_transfers={(r,g) for (r,g,rev),v in history.items() if rev==0 and set(v[1]["details"])=={"e_transfer_sha256"}}
+    for r,g,t,payload,stop,transfer in db.execute("SELECT resource_id,source_generation,tournament_id,intent,stop_proof,transfer_in FROM e_history WHERE subtype='INTERRUPTED' ORDER BY resource_id,source_generation"):
         if (r,g) not in expected or (r,g) in seen:deny()
         ref,b,rd=expected[(r,g)];value=e.unpack(payload,4096)
         row=db.execute("SELECT * FROM execution_inference_jobs WHERE resource_id=? AND generation=?",(r,g)).fetchone()
@@ -83,15 +84,20 @@ def projection(db,c,history,active,creds):
         # Ordinary result that wins first can complete through existing APPLY.
         records=[v for (rr,gg,_),v in history.items() if (rr,gg)==(r,g)]
         tail=records[-1][1]
-        if tail["state"]=="STOPPED":
+        if transfer!=e.ZERO3:
+            from training_e_transfer import projection_row
+            if tail["state"]!="STOPPED":deny()
+            transferred.add(projection_row(db,c,ref,value,row,history,active,creds,stop,transfer,events))
+        elif tail["state"]=="STOPPED":
             if tail["event"]!="TERMINAL" or row[18] is None or "proof" not in tail["details"]:deny()
         elif r not in active or active[r][0]!=ref:deny()
         seen.add((r,g))
-    if seen!=set(expected):deny()
+    if seen!=set(expected) or transferred!=expected_transfers:deny()
 
 def counts(db):
-    single,interrupted=db.execute("SELECT count(CASE WHEN subtype!='INTERRUPTED' THEN 1 END),count(CASE WHEN subtype='INTERRUPTED' THEN 1 END) FROM e_history").fetchone()
-    return single,interrupted
+    return db.execute("""SELECT count(CASE WHEN subtype!='INTERRUPTED' THEN 1 END),
+        count(CASE WHEN subtype='INTERRUPTED' THEN 1 END),
+        count(CASE WHEN subtype='INTERRUPTED' AND transfer_in!=zeroblob(3072) THEN 1 END) FROM e_history""").fetchone()
 
 def remaining_successes(db,*,resource=None,tournament=None):
     """Future successful pairs retained until exact terminal.
@@ -100,9 +106,11 @@ def remaining_successes(db,*,resource=None,tournament=None):
     """
     if (resource is None)==(tournament is None):deny()
     where,argument=("h.resource_id",resource) if resource is not None else ("h.tournament_id",tournament)
-    rows=db.execute("""SELECT i.result_json IS NOT NULL,i.applied_checkpoint IS NOT NULL
+    rows=db.execute("""SELECT i.result_json IS NOT NULL,i.applied_checkpoint IS NOT NULL,h.transfer_in!=zeroblob(3072)
        FROM e_history h JOIN execution_inference_jobs i ON i.resource_id=h.resource_id AND i.generation=h.source_generation
-       JOIN execution_resource_claims c ON c.resource_id=h.resource_id AND c.generation=h.source_generation
+       JOIN execution_resource_claims c ON c.resource_id=h.resource_id AND
+       ((c.generation=h.source_generation AND h.transfer_in=zeroblob(3072)) OR
+        (c.generation=h.source_generation+1 AND h.transfer_in!=zeroblob(3072)))
        WHERE h.subtype='INTERRUPTED' AND """+where+"=?",(argument,)).fetchall()
     if len(rows)>1:deny()
     return 0 if not rows else 5-sum(rows[0])

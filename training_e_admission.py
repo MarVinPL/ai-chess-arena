@@ -95,14 +95,17 @@ def precheck(db):
     if not _int(db.execute("SELECT count(*) FROM e_history").fetchone()[0],0,28) or not _int(db.execute("SELECT count(*) FROM e_baseline").fetchone()[0],0,8):deny()
     for r,g,t,k,intent,stop,recovery,resume,ti,to in db.execute("SELECT * FROM e_history"):
         if k=="INTERRUPTED":
-            if not _int(t,1) or (stop,recovery,resume,ti,to)!=(ZERO4,ZERO4,ZERO4,ZERO3,ZERO3):deny()
+            if not _int(t,1) or (recovery,resume,to)!=(ZERO4,ZERO4,ZERO3) or (stop==ZERO4)!=(ti==ZERO3):deny()
+            if stop!=ZERO4:unpack(stop,4096);unpack(ti,3072)
         elif t is not None or k not in KINDS or (stop,resume,ti)!=(ZERO4,ZERO4,ZERO3):deny()
         unpack(intent,4096)
         if recovery!=ZERO4:unpack(recovery,4096)
         if to!=ZERO3:unpack(to,3072)
     for r,b in db.execute("SELECT * FROM e_baseline"):unpack(b,1536)
     if db.execute("""SELECT 1 FROM execution_resource_claims c WHERE c.kind='UPDATE' AND NOT EXISTS
-                  (SELECT 1 FROM e_history h WHERE h.resource_id=c.resource_id AND h.source_generation=c.generation AND h.subtype='IDLE_UPDATE')""").fetchone():deny()
+                  (SELECT 1 FROM e_history h WHERE h.resource_id=c.resource_id AND
+                    ((h.source_generation=c.generation AND h.subtype='IDLE_UPDATE') OR
+                     (h.source_generation+1=c.generation AND h.subtype='INTERRUPTED' AND h.transfer_in!=zeroblob(3072))))""").fetchone():deny()
 
 def _free(db,r,active):
     if r in active or db.execute("SELECT 1 FROM execution_resource_claims WHERE resource_id=?",(r,)).fetchone():deny("RESOURCE_BUSY")
@@ -187,9 +190,9 @@ def projection(db,c,history,active):
                     if ba["journal_sequence"]<=sq or ba["proof"]["observed_at"]<terminal["accepted_at"]:deny()
         seen.add((r,g))
     if seen!=set(expected):deny()
-    d._check_producer_order(events)
     from training_e_interrupted import projection as interrupted_projection
-    interrupted_projection(db,c,history,active,creds)
+    interrupted_projection(db,c,history,active,creds,events)
+    d._check_producer_order(events)
     if expected:
         from training_e_completion import check_readiness_history
         check_readiness_history(db,c,history)

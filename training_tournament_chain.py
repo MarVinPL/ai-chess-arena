@@ -100,11 +100,13 @@ def initialize(directory,ids,uuid,map_sha,schema_sha):
         finally:os.close(fd)
     return pack_pins(pins)
 
-def _valid(event,resources,e_enabled=False):
+def _valid(event,resources,e_enabled=False,*,transfer_enabled=False):
+    # The E_ASSIGN-only parser remains the default compatibility revision.
+    # Only an explicitly qualified schema10 anchor selects the transfer revision.
     return (type(event) is dict and set(event)==_FIELDS
             and type(event["resource"]) is str and event["resource"] in resources
             and _int(event["generation"],1,lr.MAX_GRANTS)
-            and event["kind"] in (_KINDS+("E_ASSIGN",) if e_enabled else _KINDS)
+            and event["kind"] in (_KINDS+("E_ASSIGN",)+(("E_TRANSFER",) if transfer_enabled else ()) if e_enabled else _KINDS)
             and _int(event["resource_sequence"],1) and event["resource_sequence"]%2==1
             and all(_hex(event[k],64) for k in _FIELDS-{"resource","generation","kind","resource_sequence"}))
 
@@ -139,7 +141,7 @@ class _Anchor:
     def _apply(self,event):
         if type(event) is not list or len(event)!=3 or not _int(event[0],1) or event[0]!=self.seq+1:deny()
         seq,kind,body=event
-        if kind=="PENDING" and self.pending is None and _valid(body,self.resources,self.e_enabled):
+        if kind=="PENDING" and self.pending is None and _valid(body,self.resources,self.e_enabled,transfer_enabled=self.e_enabled):
             self.pending=(seq,body)
         elif kind in ("COMMITTED","ROLLED_BACK") and self.pending is not None and type(body) is int and body==self.pending[0]:
             self.outcomes.append((body,kind,self.pending[1]))
@@ -220,13 +222,32 @@ def projection(db,t,history):
                 out.append({"resource":r,"generation":g,"kind":kind,"resource_sequence":seq,
                             "resource_receipt_sha256":receipt,"assignment_sha256":asgn,
                             "predecessor_sha256":old,"position_sha256":position,"event_receipt_sha256":event_rd})
+    from training_e_profile import selected
+    if selected(db):
+        from training_e_admission import unpack
+        from training_e_transfer import transfer_digest,composite as transfer_composite
+        for r,g,intent,ti in db.execute("""SELECT resource_id,source_generation,intent,transfer_in FROM e_history
+                WHERE tournament_id=? AND subtype='INTERRUPTED' AND transfer_in!=zeroblob(3072)""",(t,)):
+            value=unpack(intent,4096);tr=unpack(ti,3072)
+            out.append({"resource":r,"generation":g+1,"kind":"E_TRANSFER","resource_sequence":tr["journal_sequence"],
+                        "resource_receipt_sha256":transfer_composite(tr),"assignment_sha256":value["assignment_sha256"],
+                        "predecessor_sha256":value["position_sha256"],"position_sha256":value["position_sha256"],
+                        "event_receipt_sha256":transfer_digest(tr)})
     return out
 
 def _active_binding(db,r):
-    return db.execute("""SELECT i.tournament_id,i.generation,i.lease_id
+    ordinary=db.execute("""SELECT i.tournament_id,i.generation,i.lease_id
         FROM execution_inference_jobs i JOIN execution_resource_claims c
         ON c.resource_id=i.resource_id AND c.generation=i.generation
         WHERE i.resource_id=?""",(r,)).fetchone()
+    from training_e_profile import selected
+    if not selected(db):return ordinary
+    transfers=db.execute("""SELECT h.tournament_id,c.generation,c.lease_id
+        FROM e_history h JOIN execution_resource_claims c ON c.resource_id=h.resource_id
+        AND c.generation=h.source_generation+1 WHERE h.resource_id=? AND h.subtype='INTERRUPTED'
+        AND h.transfer_in!=zeroblob(3072) AND c.kind='UPDATE'""",(r,)).fetchall()
+    if len(transfers)>1 or (ordinary is not None and transfers):deny()
+    return transfers[0] if transfers else ordinary
 
 class _Chain:
     def __init__(self,t,r,anchor,journals,binding):
@@ -234,7 +255,7 @@ class _Chain:
         self.binding=binding;self.j=journals[r]
 
     def _ordered(self,db,history,events):
-        tip=None;previous=None;phase=None;seen=set();seqs={}
+        tip=None;previous=None;phase=None;seen=set();seqs={};assignment=None
         for e in events:
             key=(e["resource"],e["generation"]);kind=e["kind"]
             r=e["resource"];seq=e["resource_sequence"]
@@ -247,7 +268,13 @@ class _Chain:
                     last=max((rev for rr,g,rev in history if (rr,g)==previous),default=-1)
                     if last<0 or history[(*previous,last)][1]["event"]!="TERMINAL":deny()
                 if tip is not None and e["predecessor_sha256"]!=tip:deny()
-                tip=e["predecessor_sha256"];previous=key;phase=kind;seen.add(key)
+                tip=e["predecessor_sha256"];previous=key;phase=kind;seen.add(key);assignment=e["assignment_sha256"]
+            elif kind=="E_TRANSFER":
+                if (phase!="E_ASSIGN" or previous!=(r,key[1]-1) or key in seen
+                        or e["assignment_sha256"]!=assignment or e["predecessor_sha256"]!=tip or e["position_sha256"]!=tip):deny()
+                last=max((rev for rr,g,rev in history if (rr,g)==previous),default=-1)
+                if last<0 or history[(*previous,last)][1]["event"]!="TERMINAL":deny()
+                previous=key;phase=kind;seen.add(key)
             elif (previous!=key or e["predecessor_sha256"]!=tip
                     or (kind=="RESULT" and phase not in ("ASSIGN","E_ASSIGN")) or (kind=="APPLY" and phase!="RESULT")):
                 deny()

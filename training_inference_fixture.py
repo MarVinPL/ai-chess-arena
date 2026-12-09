@@ -200,7 +200,7 @@ def check_projection(db,history,active):
     assignments={}
     for (resource,g,rev),(ref,b,rd) in history.items():
         if rev==0 and b["details"]:
-            if set(b["details"]) in ({"d_request_sha256"},{"e_request_sha256"}):continue
+            if set(b["details"]) in ({"d_request_sha256"},{"e_request_sha256"},{"e_transfer_sha256"}):continue
             details=set(b["details"])
             if details!={"inference_sha256"}:
                 from training_e_profile import selected as e_selected
@@ -241,6 +241,12 @@ def check_projection(db,history,active):
                     or not _int(new_seq,result_seq+1) or new_seq%2!=1
                     or new_sha!=_event_digest(assignment,"APPLY",new_raw,new_at,new_seq,previous=result_sha)):deny()
         current=(r in active and active[r][0]==ref)
+        if not current and r in active and active[r][0].kind=="UPDATE":
+            from training_e_profile import selected as e_selected
+            if e_selected(db):
+                current=(active[r][0].generation==g+1 and db.execute("""SELECT 1 FROM e_history
+                    WHERE resource_id=? AND source_generation=? AND subtype='INTERRUPTED'
+                    AND transfer_in!=zeroblob(3072)""",(r,g)).fetchone() is not None)
         if current:
             if t in active_tournaments:deny()
             active_tournaments.add(t)
@@ -319,9 +325,9 @@ def budget(db):
         from training_e_admission import precheck
         precheck(db)
         from training_e_interrupted import counts
-        e,interrupted=counts(db)
+        e,interrupted,transferred=counts(db)
         used+=ep.static_budget(db)+ep.domain_budget(db,e+interrupted)
-        charge=lr.HISTORY_BYTES*(1+ep.weighted(n,bound,d,e,4*interrupted))
+        charge=lr.HISTORY_BYTES*(1+ep.weighted(n,bound,d,e+transferred,4*interrupted-2*transferred))
     else:
         charge=lr.HISTORY_BYTES*(n+bound+d+1+(dp.STATIC_SLOTS if d_selected else 0))
     if 4*used>charge or charge>lr.HISTORY_CAP:
@@ -449,8 +455,8 @@ class InferenceFixture:
                         if boundary and (ready_seq<=boundary or checked<terminal_at):deny("INFERENCE_NOT_READY")
                     if cg!=cred or model.hex()!=draft["model_sha256"] or not 0<=now-checked<=30:deny("INFERENCE_NOT_READY")
                     if db.execute("SELECT 1 FROM execution_inference_jobs WHERE job_id=?",(draft["job_id"],)).fetchone():deny("ID_CONFLICT")
-                    if any(db.execute("SELECT 1 FROM execution_inference_jobs WHERE resource_id=? AND generation=? AND tournament_id=?",
-                        (ar,ref.generation,t)).fetchone() for ar,(ref,_,_) in active.items()):deny("INFERENCE_POSITION_BUSY")
+                    if any((binding:=tc._active_binding(db,ar)) is not None and binding[0]==t
+                           for ar in active):deny("INFERENCE_POSITION_BUSY")
                     position=db.execute("SELECT payload,sha256 FROM execution_inference_positions WHERE tournament_id=?",(t,)).fetchone()
                     if position is None:db.execute("INSERT INTO execution_inference_positions VALUES (?,?,?)",(t,cp_raw,digest(cp_raw)))
                     elif position!=(cp_raw,digest(cp_raw)):deny("INFERENCE_CHECKPOINT")
