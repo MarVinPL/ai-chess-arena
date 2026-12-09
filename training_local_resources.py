@@ -190,12 +190,15 @@ class _Journal:
                     WHERE resource_id=? AND journal_sequence IS NOT NULL ORDER BY generation,revision""",(resource,)):
             if not _int(seq,1) or type(payload) is not bytes or digest(payload)!=rd or seq in actual:deny()
             body=json.loads(payload)
-            if set(body["details"])=={"inference_sha256"}:
+            if set(body["details"]) in ({"inference_sha256"},{"d_request_sha256"}):
                 pair=db.execute("SELECT payload,sha256,journal_sequence FROM execution_local_history WHERE resource_id=? AND generation=? AND revision=1",(resource,gen)).fetchone()
                 if pair is None or pair[2] is not None or digest(pair[0])!=pair[1]:deny()
                 claim=json.loads(pair[0])
                 if claim["event"]!="CLAIM" or claim["ref"]!=body["ref"] or claim["previous_sha256"]!=rd:deny()
-                actual[seq]=inf.composite(rd,pair[1])
+                if "d_request_sha256" in body["details"]:
+                    from training_d_operations import composite
+                    actual[seq]=composite(rd,pair[1])
+                else:actual[seq]=inf.composite(rd,pair[1])
             else:actual[seq]=rd
         if self.control is not None:
             import training_worker_identity as wi
@@ -203,6 +206,11 @@ class _Journal:
                 if seq in actual:deny()
                 actual[seq]=rd
             for seq,rd in inf.journal_records(db,self.control,resource).items():
+                if seq in actual:deny()
+                actual[seq]=rd
+        if self.control is not None and self.control._d_profile is not None:
+            from training_d_operations import journal_records
+            for seq,rd in journal_records(db,self.control,resource).items():
                 if seq in actual:deny()
                 actual[seq]=rd
         if any(actual.get(seq)!=rd for seq,rd in expected.items()):deny()
@@ -215,6 +223,12 @@ class _Journal:
 
     def _qualify_commit(self,db,resource,rd):
         self.check(db,resource,(self.seq+1,rd));self.ensure()
+        # Every writer of a resource journal preserves a second pair while
+        # a D owner awaits its (not yet implemented) seal. This check is in
+        # the caller writer, after the proposed atomic grant/claim.
+        if self.control is not None and self.control._d_profile is not None:
+            if db.execute("SELECT 1 FROM execution_resource_claims WHERE resource_id=? AND kind IN ('PREPARE_GGUF','BENCHMARK','MAINTENANCE')",(resource,)).fetchone():
+                if os.fstat(self.fd).st_size+4*RECORD_MAX>JOURNAL_LIMIT:deny("D_SEAL_RESERVE")
 
     def commit(self,db,resource,rd):
         self._qualify_commit(db,resource,rd)
@@ -351,10 +365,13 @@ def _payload(ref,event,state,revision,previous,sequence,details):
         "details":details,"live_allowed":False})
 
 
-def check_graph(db,uuid,aliases,config):
+def check_graph(db,uuid,aliases,config,control=None):
     """Validate complete local history and active projection from immutable
     receipts. No anchor, clock or filesystem access; used by independent STOP.
     """
+    import training_d_profile as dp
+    d_selected=dp.selected(db)
+    if d_selected and (control is None or control._d_profile is None):deny()
     history={};active={};last={};operations=set();leases=set();observations=set();sequences={}
     journal_hi={};stop_ids=set();time_hi={}
     resources={r[2] for r in sr.alias_rows(aliases)}
@@ -373,8 +390,12 @@ def check_graph(db,uuid,aliases,config):
                 journal_hi[resource]=seq
             prior=active.get(resource)
             if event=="GRANT":
+                if d_selected and ref.kind in dp.D_KINDS:
+                    valid_details=set(details)=={"d_request_sha256"} and _hex(details["d_request_sha256"],64)
+                else:
+                    valid_details=details=={} or (ref.kind=="INFERENCE" and set(details)=={"inference_sha256"} and _hex(details["inference_sha256"],64))
                 if (prior is not None or gen!=high[resource]+1 or state!="RESERVED" or rev!=0
-                        or not _int(seq,1) or (details!={} and not (ref.kind=="INFERENCE" and set(details)=={"inference_sha256"} and _hex(details["inference_sha256"],64))) or (resource,ref.operation_id) in operations
+                        or not _int(seq,1) or not valid_details or (resource,ref.operation_id) in operations
                         or ref.lease in leases or gen>MAX_GRANTS):
                     deny()
                 high[resource]=gen;operations.add((resource,ref.operation_id));leases.add(ref.lease)
@@ -382,7 +403,7 @@ def check_graph(db,uuid,aliases,config):
                 if prior is None or prior[0]!=ref or rev!=prior[1]["revision"]+1:deny()
                 old=prior[1]["state"]
                 if event=="CLAIM":
-                    paired=set(prior[1]["details"])=={"inference_sha256"}
+                    paired=set(prior[1]["details"]) in ({"inference_sha256"},{"d_request_sha256"})
                     if (old!="RESERVED" or state!="DISPATCH_PENDING" or (seq is not None if paired else not _int(seq,1))
                             or set(details)!={"incarnation","claimed_at","nonce"} or not _int(details["claimed_at"])
                             or not _hex(details["nonce"],64)
@@ -398,6 +419,7 @@ def check_graph(db,uuid,aliases,config):
                             or (resource,details["stop_id"]) in stop_ids):deny()
                     stop_ids.add((resource,details["stop_id"]))
                 elif event=="TERMINAL":
+                    if d_selected and ref.kind in dp.D_KINDS:deny("D_ADAPTER_NOT_QUALIFIED")
                     if (old not in ("DISPATCH_PENDING","UNKNOWN","STOPPING") or state!="STOPPED"
                             or seq is not None or set(details)!={"proof","accepted_at"}):deny()
                     pd=dict(details["proof"]);pd["ref"]=LocalRef(**pd["ref"]);proof=LocalTerminalEvidenceV1(**pd)
@@ -426,6 +448,9 @@ def check_graph(db,uuid,aliases,config):
             deny("RESERVATION_INCONSISTENT")
         from training_inference_fixture import check_projection
         check_projection(db,history,active)
+        if d_selected:
+            from training_d_operations import check_projection as check_d
+            check_d(db,control,history,active)
         return history,active,last
     except (ValueError,TypeError,KeyError,IndexError,OverflowError) as exc:
         if isinstance(exc,ContractError):raise
@@ -455,16 +480,16 @@ def _append(db,ref,event,state,rev,prev,seq,details,old):
     return rd
 
 
-def recover_all(db,uuid,aliases,config):
+def recover_all(db,uuid,aliases,config,control=None):
     """Trusted restart boundary; never poll, replay or read a journal."""
-    _,active,last=check_graph(db,uuid,aliases,config)
+    _,active,last=check_graph(db,uuid,aliases,config,control)
     changed=0
     for resource,old in active.items():
         ref,b,_=old
         if b["state"]=="DISPATCH_PENDING":
             _append(db,ref,"RECOVERY","UNKNOWN",2,last[resource],None,{},old)
             changed+=1
-    check_graph(db,uuid,aliases,config)
+    check_graph(db,uuid,aliases,config,control)
     return changed
 
 
@@ -493,7 +518,7 @@ class LocalResourceFixture:
         c=self.control;c._check_integrity(db)
         # Namespace-specific graph: local admission must not read cloud
         # quota/cost or need a functioning cloud admission journal.
-        return check_graph(db,c._store_uuid,c._local_aliases,c._local_producers)
+        return check_graph(db,c._store_uuid,c._local_aliases,c._local_producers,c)
 
     @staticmethod
     def _receipt(history,ref):
@@ -513,6 +538,10 @@ class LocalResourceFixture:
         from training_worker_identity import minimum_time
         from training_inference_fixture import minimum_time as inference_time
         minimum=max(minimum,minimum_time(db,resource),inference_time(db,resource))
+        from training_d_profile import selected
+        if selected(db):
+            from training_d_operations import minimum_time as d_time
+            minimum=max(minimum,d_time(db,resource))
         row=db.execute("SELECT clock_hi FROM execution_local_clock WHERE resource_id=?",(resource,)).fetchone()
         if row is None or not _int(row[0],minimum):deny("LOCAL_CLOCK_HOLD")
         return row[0]
@@ -580,6 +609,9 @@ class LocalResourceFixture:
 
     def claim(self,ref,*,authority):
         c=self.control;resource=self._ref(ref,authority,c._operator)
+        if c._d_profile is not None:
+            from training_d_profile import D_KINDS
+            if ref.kind in D_KINDS:deny("D_ADAPTER_NOT_QUALIFIED")
         with _journal(c,resource) as j:
             c._prepare_control_db(local=True)
             with c._connection("rw") as db:
@@ -637,6 +669,9 @@ class LocalResourceFixture:
     def terminal(self,proof):
         c=self.control;_verify(proof,c._store_uuid,c._local_aliases,c._local_producers)
         ref=proof.ref;resource=ref.resource
+        if c._d_profile is not None:
+            from training_d_profile import D_KINDS
+            if ref.kind in D_KINDS:deny("D_ADAPTER_NOT_QUALIFIED")
         c._prepare_control_db(local=True)
         with c._connection("ro") as db:
             _verify(proof,c._store_uuid,c._local_aliases,c._local_producers)

@@ -1,8 +1,4 @@
-"""Group-D fixture bootstrap and static accounting.
-
-Only a fresh, explicitly provisioned profile. D operations are disabled until
-the corresponding history, idle and cleanup adapter is qualified.
-"""
+"""Group-D fixture bootstrap and bounded static/domain accounting."""
 from dataclasses import dataclass, field
 import json
 import re
@@ -27,7 +23,7 @@ CREATE TABLE d_history(resource_id TEXT NOT NULL REFERENCES training_resources(r
 _TABLES=("league_models","model_versions","model_admission_decisions","model_admission_history")
 _WIDTH=(4,13,5,6)
 _CAP=(8,16,8,32)
-_STATIC=(*_TABLES,"d_idle","d_history")
+_STATIC=(*_TABLES,"d_idle")
 
 
 def deny(code="D_PROFILE_HOLD"):
@@ -144,7 +140,12 @@ def check_catalogue(db,profile):
 
 def resolve(db,profile,artifact):
     """Internal snapshot check only; not a grant or an executable receipt."""
-    if not db.in_transaction or profile is None or not selected(db) or len(db.execute("PRAGMA database_list").fetchall())!=1:deny()
+    if not db.in_transaction or profile is None or not selected(db):deny()
+    databases=db.execute("PRAGMA database_list").fetchall()
+    # dbstat may initialize SQLite's internal empty temp schema. No ATTACH,
+    # temporary tables or shadowing of authoritative source rows.
+    if not databases or databases[0][0:2]!=(0,"main") or databases[1:] not in ([],[(1,"temp","")]):deny()
+    if len(databases)==2 and db.execute("SELECT 1 FROM sqlite_temp_schema LIMIT 1").fetchone():deny()
     check_catalogue(db,profile)
     from model_allowlist import resolve_admitted_artifact,AllowlistError
     from remote_worker_resource_reservations import canonical_admission
@@ -166,17 +167,15 @@ def selected(db):
     return db.execute("PRAGMA user_version").fetchone()==(SCHEMA,)
 
 
-def check_inactive(db):
-    # This first implementation slice has no D grant/idle/terminal writers.
-    # An injected side row or D history cannot be treated as a valid owner.
-    for table in ("d_idle","d_history"):
-        if db.execute("SELECT 1 FROM "+table+" LIMIT 1").fetchone():deny("D_ADAPTER_NOT_QUALIFIED")
-    if db.execute("SELECT 1 FROM execution_resource_claims WHERE kind IN ('PREPARE_GGUF','BENCHMARK','MAINTENANCE') LIMIT 1").fetchone():
-        deny("D_ADAPTER_NOT_QUALIFIED")
-
-
 def static_budget(db):
     n=db.execute("SELECT coalesce(sum(pgsize),0) FROM dbstat WHERE name IN (SELECT name FROM sqlite_master WHERE tbl_name IN ("+
         ",".join("?" for _ in _STATIC)+"))",_STATIC).fetchone()[0]
-    if not _int(n) or n>STATIC_LOGICAL:deny("D_STORAGE_HOLD")
-    return n
+    # Static reserve includes three precharged D-history root pages.
+    if not _int(n) or n+3*4096>STATIC_LOGICAL:deny("D_STORAGE_HOLD")
+    return n+3*4096
+
+def domain_budget(db):
+    n=db.execute("SELECT count(*) FROM d_history").fetchone()[0]
+    p=db.execute("SELECT coalesce(sum(pgsize),0) FROM dbstat WHERE name IN (SELECT name FROM sqlite_master WHERE tbl_name='d_history')").fetchone()[0]
+    if not _int(n,0,30) or not _int(p) or p>(3+32*n)*4096:deny("D_STORAGE_HOLD")
+    return n,p

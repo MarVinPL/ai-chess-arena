@@ -200,6 +200,7 @@ def check_projection(db,history,active):
     assignments={}
     for (resource,g,rev),(ref,b,rd) in history.items():
         if rev==0 and b["details"]:
+            if set(b["details"])=={"d_request_sha256"}:continue
             if set(b["details"])!={"inference_sha256"} or ref.kind!="INFERENCE":deny()
             assignments[(resource,g)]=(ref,b["details"]["inference_sha256"])
     jobs={};chains={};active_tournaments=set()
@@ -304,10 +305,12 @@ def budget(db):
         deny("INFERENCE_STORAGE_HOLD")
     import training_d_profile as dp
     d_selected=dp.selected(db)
+    d=0
     if d_selected:
-        dp.check_inactive(db)
-        used+=dp.static_budget(db)
-    charge=lr.HISTORY_BYTES*(n+bound+1+(dp.STATIC_SLOTS if d_selected else 0))
+        d,d_pages=dp.domain_budget(db)
+        if d>n-bound:deny("INFERENCE_STORAGE_HOLD")
+        used+=dp.static_budget(db)+max(0,d_pages-3*4096)
+    charge=lr.HISTORY_BYTES*(n+bound+d+1+(dp.STATIC_SLOTS if d_selected else 0))
     if 4*used>charge or charge>lr.HISTORY_CAP:
         deny("INFERENCE_STORAGE_HOLD")
     # Distinct bounded partitions, not a way to fund static readiness

@@ -1086,7 +1086,6 @@ class IsolatedTrainingLedger:
                 or db.execute("SELECT * FROM execution_resource_aliases ORDER BY namespace,worker_id").fetchall()!=sr.alias_rows(self._local_aliases)):
             raise ContractError("FIXTURE_SCHEMA_OR_MAPPING")
         wi.check_config(db,self._worker_identities)
-        if self._d_profile is not None:dp.check_inactive(db)
 
     def _check_receipts(self,db,guard):
         """Cross-bind immutable observation outcomes and current account pointers."""
@@ -1312,7 +1311,7 @@ class IsolatedTrainingLedger:
                 raise ContractError("RESERVATION_INCONSISTENT")
             seqs[producer]=seq
         sr.check_training(db,self._store_uuid)
-        lr.check_graph(db,self._store_uuid,self._local_aliases,self._local_producers)
+        lr.check_graph(db,self._store_uuid,self._local_aliases,self._local_producers,self)
 
     @contextmanager
     def _connection(self,mode,action=None):
@@ -1839,6 +1838,10 @@ class FixtureStopRecovery:
     def inference_fixture(self,clock):
         return inf.InferenceFixture(self,clock)
 
+    def d_operations_fixture(self,clock):
+        from training_d_operations import DOperationsFixture
+        return DOperationsFixture(self,clock)
+
     def _prepare_control_db(self,*,local=False):
         try:
             with self._connection("ro"):
@@ -1852,7 +1855,7 @@ class FixtureStopRecovery:
             with self._connection("rw") as db:
                 if local is True:
                     self._check_integrity(db)
-                    lr.check_graph(db,self._store_uuid,self._local_aliases,self._local_producers)
+                    lr.check_graph(db,self._store_uuid,self._local_aliases,self._local_producers,self)
                 else:
                     self._check_reservations(db)
 
@@ -1921,6 +1924,6 @@ class FixtureStopRecovery:
                 raise ContractError("RECOVERY_FENCED")
             sr.apply_training(db,self._store_uuid,aid,"RECOVERY")
             changed+=1
-        changed+=lr.recover_all(db,self._store_uuid,self._local_aliases,self._local_producers)
+        changed+=lr.recover_all(db,self._store_uuid,self._local_aliases,self._local_producers,self)
         self._check_reservations(db)
         return changed
