@@ -111,7 +111,7 @@ def _valid(event,resources):
 class _Anchor:
     def __init__(self,fd,header,resources):
         self.fd=fd;self.resources=resources
-        self.last="0"*64;self.seq=-1;self.pending=None;self.events=[]
+        self.last="0"*64;self.seq=-1;self.pending=None;self.events=[];self.outcomes=[]
         st=os.fstat(fd)
         if not 0<st.st_size<=CAP:deny()
         os.lseek(fd,0,os.SEEK_SET);data=bytearray()
@@ -120,6 +120,9 @@ class _Anchor:
             if not b:deny()
             data.extend(b)
         if not data.endswith(b"\n"):deny()
+        self.snapshot_sha256=lr.digest(data)
+        self.pin=(header["device"],header["inode"])
+        self.t=header["tournament_id"]
         try:
             for i,line in enumerate(data.splitlines(keepends=True)):
                 event,chain=json.loads(line)
@@ -139,11 +142,19 @@ class _Anchor:
         if kind=="PENDING" and self.pending is None and _valid(body,self.resources):
             self.pending=(seq,body)
         elif kind in ("COMMITTED","ROLLED_BACK") and self.pending is not None and type(body) is int and body==self.pending[0]:
+            self.outcomes.append((body,kind,self.pending[1]))
             if kind=="COMMITTED":
                 if len(self.events)>=3*MAX_TOURNAMENTS:deny()
                 self.events.append(self.pending[1])
             self.pending=None
         else:deny()
+
+    def recheck(self,control):
+        lr._recheck_snapshot(self.fd,_path(control.path.parent,self.t),self.pin,
+                             CAP,OVERHEAD,self.snapshot_sha256,"TOURNAMENT_CHAIN_HOLD")
+
+    def participants(self):
+        return {event["resource"] for _,_,event in self.outcomes}
 
     def ensure(self):
         if self.pending is not None:deny("LOCAL_COMMIT_HOLD")
@@ -246,6 +257,10 @@ class _Chain:
             if self.j.pending is not None:deny("LOCAL_COMMIT_HOLD")
             return
         if self.anchor.pending is not None:deny("LOCAL_COMMIT_HOLD")
+        # No persistent qualification or authority: every caller holds the
+        # exact descriptors and validates their current bytes in this writer.
+        self.anchor.recheck(self.j.control)
+        for j in self.journals.values():j.recheck()
         events=list(self.anchor.events)
         actual=projection(db,self.t,history)
         prior={lr.raw(e) for e in events};observed={lr.raw(e) for e in actual}
@@ -260,15 +275,23 @@ class _Chain:
                 deny()
             events.append(new)
         if {lr.raw(e) for e in events}!=observed:deny("SHARED_RESOURCE_HISTORY")
-        if {e["resource"] for e in events}|{self.target}!=set(self.journals):deny()
+        if self.anchor.participants()|{self.target}!=set(self.journals):deny()
         self._ordered(db,history,events)
         for r,j in self.journals.items():
             if j.pending is not None:deny("LOCAL_COMMIT_HOLD")
             if proposed is not None and r==self.target:j._qualify_commit(db,r,proposed[1])
             else:j.check(db,r)
-        for e in events:
-            if e is new:continue
-            if self.journals[e["resource"]].committed.get(e["resource_sequence"])!=e["resource_receipt_sha256"]:deny()
+        # Every historical outcome, including a rollback-only dependency,
+        # must pair with the exact resource sequence, hash and disposition.
+        # j.check above proves all committed resource sequences against SQL;
+        # with no pending it also rejects any SQL receipt at rolled-back seq.
+        seqs={}
+        for _,kind,e in self.anchor.outcomes:
+            r=e["resource"];seq=e["resource_sequence"];j=self.journals[r]
+            if seq<=seqs.get(r,0):deny()
+            seqs[r]=seq
+            if j.outcomes.get(seq)!=(kind,e["resource_receipt_sha256"]):deny()
+            if kind=="ROLLED_BACK" and seq in j.committed:deny()
         if new is not None:self.anchor.ensure()
         return new
 
@@ -298,7 +321,7 @@ def locked_chain(control,r,t=None,binding=_UNSET):
     with ExitStack() as stack:
         anchor=stack.enter_context(_anchor(control,t,deadline)) if t is not None else None
         if anchor is not None and anchor.pending is not None:deny("LOCAL_COMMIT_HOLD")
-        resources=sorted({r}|({e["resource"] for e in anchor.events} if anchor else set()))
+        resources=sorted({r}|(anchor.participants() if anchor else set()))
         journals={v:stack.enter_context(lr._journal(control,v,deadline=deadline)) for v in resources}
         yield _Chain(t,r,anchor,journals,binding)
 

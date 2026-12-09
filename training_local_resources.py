@@ -99,11 +99,38 @@ def check_pins(pins,aliases):
     return pins
 
 
+def _snapshot(fd,cap):
+    # Bounded read of the already locked descriptor, never reopen by path.
+    st=os.fstat(fd)
+    if not 0<st.st_size<=cap:deny("LOCAL_JOURNAL_HOLD")
+    os.lseek(fd,0,os.SEEK_SET);data=bytearray()
+    while len(data)<st.st_size:
+        part=os.read(fd,st.st_size-len(data))
+        if not part:deny("LOCAL_JOURNAL_HOLD")
+        data.extend(part)
+    if os.fstat(fd).st_size!=st.st_size:deny("LOCAL_JOURNAL_HOLD")
+    return data
+
+
+def _recheck_snapshot(fd,path,pin,cap,overhead,expected,code):
+    # Fresh durability of already-existing bytes; not an ACK or a repair.
+    try:
+        for sync in (True,False):
+            st=os.fstat(fd)
+            if (not stat.S_ISREG(st.st_mode) or st.st_nlink!=1 or st.st_mode&0o077
+                    or (st.st_dev,st.st_ino)!=tuple(pin) or st.st_blocks*512>cap+overhead
+                    or not os.path.samestat(st,os.stat(path,follow_symlinks=False))
+                    or digest(_snapshot(fd,cap))!=expected):
+                deny(code)
+            if sync:os.fsync(fd)
+    except OSError as exc:raise ContractError(code) from exc
+
+
 class _Journal:
     def __init__(self,fd,header,control=None):
         self.control=control
         self.resource=header.get("resource")
-        self.fd=fd;self.last="0"*64;self.seq=-1;self.pending=None;self.committed={}
+        self.fd=fd;self.last="0"*64;self.seq=-1;self.pending=None;self.committed={};self.outcomes={}
         st=os.fstat(fd)
         if not 0<st.st_size<=JOURNAL_LIMIT:deny("LOCAL_JOURNAL_HOLD")
         os.lseek(fd,0,os.SEEK_SET);data=bytearray()
@@ -112,6 +139,8 @@ class _Journal:
             if not part:deny("LOCAL_JOURNAL_HOLD")
             data.extend(part)
         if not data.endswith(b"\n"):deny("LOCAL_JOURNAL_HOLD")
+        self.snapshot_sha256=digest(data)
+        self.pin=(header["device"],header["inode"])
         try:
             for i,line in enumerate(data.splitlines(keepends=True)):
                 event,chain=json.loads(line)
@@ -132,9 +161,14 @@ class _Journal:
         if kind=="PENDING" and self.pending is None and _hex(value,64):
             self.pending=(seq,value)
         elif kind in ("COMMITTED","ROLLED_BACK") and self.pending is not None and type(value) is int and value==self.pending[0]:
+            self.outcomes[value]=(kind,self.pending[1])
             if kind=="COMMITTED":self.committed[value]=self.pending[1]
             self.pending=None
         else:deny("LOCAL_JOURNAL_HOLD")
+
+    def recheck(self):
+        _recheck_snapshot(self.fd,_path(self.control.path.parent,self.resource),
+                          self.pin,JOURNAL_LIMIT,65536,self.snapshot_sha256,"LOCAL_JOURNAL_HOLD")
 
     def append(self,kind,value):
         event=[self.seq+1,kind,value];line=_line(event,self.last)
