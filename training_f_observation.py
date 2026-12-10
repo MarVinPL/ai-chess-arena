@@ -141,6 +141,21 @@ class FObservationFixture:
         except _ERRORS:
             return _hold("GRAPH_HOLD"),None
 
+    def inventory_fixture(self,scopes,*,authority):
+        """Bounded sequential observations after caller-owned startup/T6.
+
+        All scopes and the role are checked before any journal access.
+        Order matches the request, including redacted HOLD entries. This
+        tuple is not a globally atomic snapshot or an admission permit.
+        """
+        if (authority is not self._control._reader or type(scopes) is not tuple
+                or not 1<=len(scopes)<=8):
+            raise ContractError("UNAUTHORIZED")
+        resources=tuple(self._scope(s,authority) for s in scopes)
+        if len(set(resources))!=len(resources):
+            raise ContractError("F_INVENTORY_SCOPE")
+        return tuple(self.observe_fixture(s,authority=authority) for s in scopes)
+
     def observe_fixture(self,scope,*,authority):
         r=self._scope(scope,authority);c=self._control
         # No global lock set: T first then sorted R for each existing chain,
