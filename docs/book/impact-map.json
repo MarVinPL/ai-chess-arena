@@ -440,6 +440,7 @@
         "training_e_interrupted.py",
         "training_e_transfer.py",
         "training_e_resume.py",
+        "training_f_observation.py",
         "training_d_operations.py",
         "configs/issue-450/**",
         "configs/issue-618/**"
