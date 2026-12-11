@@ -43,3 +43,19 @@ class AndroidDecisionTests(unittest.TestCase):
             raise TimeoutError()
 
         self.assertEqual(self.decide(read=unavailable), BUILD)
+
+    def test_producer_binds_verified_package_to_reusable_proof(self):
+        from scripts.worker_build_producer import proof_after_verification
+
+        badging = ("package: name='pl.arena.worker' versionCode='1005' versionName='1.2.3'\n"
+                   "native-code: 'arm64-v8a'")
+        args = dict(event="pull_request", verified=True, badging=badging)
+        payload = proof_after_verification(IDENTITY, inputs(), **args)
+        self.assertIsInstance(payload, bytes)
+        self.assertEqual(self.decide(read=lambda _: snapshot(archive_for(payload))), "REUSE")
+        for change in (dict(verified=False), dict(event="push"),
+                       dict(badging=badging.replace("1005", "1006")),
+                       dict(badging=badging.replace("arm64-v8a", "x86")),
+                       dict(badging=badging + "\n" + badging)):
+            with self.subTest(change=change):
+                self.assertIsNone(proof_after_verification(IDENTITY, inputs(), **(args | change)))
