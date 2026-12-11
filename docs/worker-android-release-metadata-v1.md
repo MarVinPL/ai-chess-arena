@@ -501,3 +501,36 @@ No production writer/CLI/workflow activation, real reservation, actual
 GitHub OIDC token, publication or installation is exercised. Current
 authorization transport, independent real APK inspection and recovery
 claim/receipt integration remain open; observations are not atomic.
+
+
+### APK-5C.2 — anchored isolated recovery claim and receipt
+
+Read-only recovery claim planning uses the original signed bundle and
+existing schema-2 recovery envelope under the schema-3 reservation.
+It requires a prepared unpublished tag pointing to the reserved source,
+a distinct current recovery workflow SHA, the original signing origin
+and intent, and exact original byte digests. It binds the same operation
+key and code, includes the tag object SHA, and rechecks the bundle,
+reservation, tag and main before returning a plan.
+
+A test-only FakeGitHub adapter uses the existing synthetic RS256 identity
+verification and durable SQLite approval/attempt ledger. Claim and
+receipt are independently approved, and normal/recovery attempts share
+the operation key. Last reliable observations and approval precede
+create-only ref creation. Exact response ACK, durable tag/ref and
+validated history are required. Lost/malformed ACK or uncertain attempt
+is reconcile-only. A later main move is recorded in the in-session
+snapshot decision; changed bytes/tag or unavailable main require
+reconciliation, and revoked approval stops the decision. No atomic
+cross-system operation is claimed.
+
+Recovery receipt planning observes an existing final release and all
+pinned asset IDs, sizes and digests, including the original tag object.
+It supports a separately approved current workflow anchor while preserving
+any existing receipt anchor. The test adapter rechecks evidence and
+approval immediately before reference creation; exact readback can recover
+a lost receipt response but cannot recreate claim authority. Public V1
+still refers to the original source/workflow/operation and signed digest.
+Prepared tags and published metadata are injected fixture observations;
+there is no real publisher, APK signer, OIDC grant, CLI writer route,
+production migration or release action. TR-T20 is isolated PASS only.

@@ -1606,7 +1606,7 @@ def configure(path, code):
     path.write_text(json.dumps(config, indent=2) + "\n")
 
 
-def plan_manual_recovery(api, request, code, directory, recovery_workflow_sha):
+def plan_manual_recovery(api, request, code, directory, recovery_workflow_sha, *, prepared=False):
     """Read-only plan for separately authorized original-byte recovery.
 
     Historical signing evidence and an observed current recovery workflow
@@ -1618,7 +1618,7 @@ def plan_manual_recovery(api, request, code, directory, recovery_workflow_sha):
     operation = records.operation_keys[code]
     identity = records.source_identities[operation]
     require("signed" in stages, "recovery requires active SIGNED operation")
-    signed = verify_recovered_signed(api, request, code, directory)
+    signed = verify_recovered_signed(api, request, code, directory, prepared=prepared)
     require(signed == stages["signed"][0], "recovery evidence changed")
     origin = verify_manual_signed_origin(api, request, signed)
     require((code, str(origin["run_id"])) in intents, "missing original signing intent")
@@ -1632,7 +1632,7 @@ def plan_manual_recovery(api, request, code, directory, recovery_workflow_sha):
             and {k: v for k, v in current_intents.items() if k[0] == code}
             == {k: v for k, v in intents.items() if k[0] == code},
             "recovery reservation changed")
-    require(verify_recovered_signed(api, request, code, directory) == signed,
+    require(verify_recovered_signed(api, request, code, directory, prepared=prepared) == signed,
             "recovered bytes changed")
     require(observe_main(api) == recovery_workflow_sha, "recovery workflow changed")
     return {"key": "diagnostic-recovery-" + operation, "target": recovery_workflow_sha,
@@ -1640,6 +1640,82 @@ def plan_manual_recovery(api, request, code, directory, recovery_workflow_sha):
                        "source_identity": identity, "signed_evidence": signed,
                        "recovery_workflow_sha": recovery_workflow_sha,
                        "release_authorized": False, "writer_activation": "HOLD"}, "existing": False}
+
+
+def manual_recovery_assets(request, directory):
+    """Observe exactly the original recovery bundle, without renaming or writing."""
+    require(directory.is_dir() and not directory.is_symlink()
+            and {p.name for p in directory.iterdir()} ==
+            {"worker-arm64.apk", "PROVENANCE.txt", "SHA256SUMS"}, "unsafe recovery bundle")
+    assets = {}
+    for name in expected_names(request):
+        path = directory / ("worker-arm64.apk" if name == apk_name(request) else name)
+        require(path.is_file() and not path.is_symlink(), "unsafe recovered asset")
+        with path.open("rb") as stream:
+            size = path.stat().st_size
+            require(0 < size < 209715200, "recovered asset size differs from policy")
+            assets[name] = {"size": size, "sha256": hashlib.file_digest(stream, "sha256").hexdigest()}
+    return assets
+
+
+def plan_manual_recovery_claim(api, request, code, directory, recovery_workflow_sha):
+    """Read-only anchored recovery claim using the original signed artifact."""
+    require(recovery_workflow_sha != request["workflow_sha"], "recovery requires a new workflow")
+    recovery = plan_manual_recovery(api, request, code, directory, recovery_workflow_sha,
+                                    prepared=True)
+    records, _, _ = manual_write_plan_context(api, request, code)
+    signed = recovery["record"]["signed_evidence"]
+    tag_sha = verify_unpublished_release(api, records, request, prepared=True)
+    assets = manual_recovery_assets(request, directory)
+    claim = {"schema": 2, "version_code": code, "release_tag": request["release_tag"],
+             "signed_sha256": signed["signed_sha256"], "assets": assets,
+             "recovery": {"source_sha": request["source_sha"],
+                          "workflow_sha": recovery_workflow_sha, "tag_sha": tag_sha}}
+    verify_claim(claim, request)
+    require(assets["PROVENANCE.txt"]["sha256"] == signed["provenance_sha256"],
+            "recovered provenance differs")
+    require(plan_manual_recovery(api, request, code, directory, recovery_workflow_sha,
+                                 prepared=True) == recovery,
+            "recovery changed during claim planning")
+    require(manual_recovery_assets(request, directory) == assets,
+            "recovered asset evidence changed")
+    require(verify_unpublished_release(api, records, request, prepared=True) == tag_sha
+            and observe_main(api) == recovery_workflow_sha, "recovery claim anchor changed")
+    return {"key": records.evidence_key("publish", code), "target": recovery_workflow_sha,
+            "record": claim, "existing": False}
+
+
+def plan_manual_recovery_receipt(api, request, code, workflow_sha):
+    """Read-only receipt for an observed publication of an anchored recovery."""
+    require(reservation_identity(request) == request and code_ok(code)
+            and request["channel"] == "Pre-release"
+            and request["source_sha"] == request["workflow_sha"],
+            "invalid recovery receipt identity")
+    require(isinstance(workflow_sha, str) and re.fullmatch(SHA, workflow_sha)
+            and workflow_sha != request["workflow_sha"], "invalid receipt workflow")
+    _, records, claims, receipts, abandoned = read_registry(api, include_abandoned=True)
+    require(records.get(code) == request and code not in abandoned,
+            "recovery receipt reservation differs")
+    operation = records.operation_keys.get(code)
+    identity = records.source_identities.get(operation, {})
+    require(identity.get("source_kind") == "merged-main"
+            and identity.get("source_policy_version") == 1, "recovery receipt requires schema 3")
+    claim = claims.get(code, (None,))[0]
+    require(claim is not None and claim["schema"] == 2 and "recovery" in claim,
+            "durable recovery claim required")
+    require(release_tag_sha(api, request) == claim["recovery"]["tag_sha"],
+            "prepared release tag changed after claim")
+    target = receipts[code][0]["recovery_workflow_sha"] if code in receipts else workflow_sha
+    release = api(f"releases/tags/{request['release_tag']}")
+    receipt = publication_receipt(api, request, code, claim, release,
+                                  recovery_workflow_sha=target)
+    if code in receipts:
+        require(receipts[code] == (receipt, target), "published release or asset IDs changed")
+    require(observe_main(api) == workflow_sha, "receipt workflow is not current main")
+    require(release_tag_sha(api, request) == claim["recovery"]["tag_sha"],
+            "prepared release tag changed after claim")
+    return {"key": records.evidence_key("published", code), "target": target,
+            "record": receipt, "existing": code in receipts}
 
 
 def fingerprint_for(request, code, unsigned_sha256, build_fingerprint):

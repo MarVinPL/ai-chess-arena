@@ -298,3 +298,15 @@ CI lub cofnięcie zgody przed callbackiem zatrzymuje build.
 Dowody builda i podpisanych bajtów są sprawdzane niezależnie
 w syntetycznym środowisku. To nie jest rzeczywisty build APK,
 autoryzacja GitHub OIDC ani uruchomienie produkcyjnego writera.
+
+
+### #623 APK-5C.2 — recovery claim i receipt w izolacji
+
+Odczytowe plany wymagają przygotowanego tagu pierwotnego źródła,
+oryginalnego zestawu plików, podpisanego dowodu i nowego SHA workflow.
+Testowy adapter zapisuje wyłącznie w FakeGitHub, stosując odrębne
+autoryzacje claim i receipt oraz wspólną trwałą blokadę próby.
+Przed zapisem referencji ponownie sprawdza dowody i autoryzację.
+Brak ACK oznacza RECONCILE; poprawny ACK nie daje nowej sesji
+prawa publikacji. Receipt dotyczy wyłącznie zaobserwowanego
+wydania z dokładnymi assetami i nie jest operacją wydawniczą.

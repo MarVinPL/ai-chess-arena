@@ -69,7 +69,7 @@ SQLite approval/attempt store is temporary and uses synthetic authority.
 | TR-T17 | I-PASS | O signed synthetic JWT rejects wrong repo/ref/workflow SHA/event/audience; current writer rejects schema3. |
 | TR-T18 | I-PASS | APK-5C: authenticated test admission before build callback, original reserve origin and exact CI, main/CI/revocation recheck immediately before callback; changed main causes STOP without build or write. Live route still HOLD. |
 | TR-T19 | I-PASS | R lost release/receipt responses; M lost receipt ACK exact readback. |
-| TR-T20 | PARTIAL | APK-5C: separately authenticated diagnostic recovery of original bytes after main move, exact sign origin/intent/artifact, changed evidence denied, existing/uncertain claim reconcile-only. Recovery claim/receipt writer integration remains absent. |
+| TR-T20 | I-PASS | APK-5C.2: separately authenticated original-byte recovery with anchored claim/receipt in FakeGitHub, exact ACK/readback, original operation and V1 projection, distinct recovery and receipt workflow anchors; unknown outcomes remain reconcile-only. Live recovery writer remains HOLD. |
 | TR-T21 | I-PASS | M uncertain ACK, restart, competing subprocess and replay tests. |
 | TR-T22 | I-PASS | No runtime/source changes; dispatch, update-hold and resume regressions pass. |
 | TR-T23 | I-PASS | M missing independent synthetic approval, changed actor/bytes, revocation denied; no production grant. |
@@ -124,12 +124,12 @@ SQLite approval/attempt store is temporary and uses synthetic authority.
 
 | Group | Rows | I-PASS | PARTIAL |
 |---|---:|---:|---:|
-| TR | 24 | 19 | 5 |
+| TR | 24 | 20 | 4 |
 | D1 | 16 | 13 | 3 |
 | D2 | 18 | 16 | 2 |
-| Total | 58 | 48 | 10 |
+| Total | 58 | 49 | 9 |
 
-All rows reviewed; D4 PARTIAL. The 48 isolated passes are not formal
+All rows reviewed; D4 PARTIAL. The 49 isolated passes are not formal
 end-to-end acceptance of the Issue. In particular D2-T01/T05/T06
 describe synthetic admission/checkout/routing proof; TR-T10 still
 requires an actual manual dispatch. No checklist is marked complete
@@ -145,9 +145,10 @@ merely because its isolated evidence passed.
   distinct synthetic build/attest/sign roles and actual fixture hashes.
   Real GitHub OIDC job/phase binding, production-compatible transport/fencing,
   and actual signed APK path are not established; no activation/signing.
-- I05/I06: APK-5C pre-build checkpoint and separately approved original-byte
-  recovery diagnostic preserve TR08-B and ACK/receipt distinction. Recovery
-  claim/receipt integration remains open. No atomic cross-system observation.
+- I05/I06: APK-5C/5C.2 pre-build checkpoint and separately approved
+  original-byte recovery including anchored claim/receipt in FakeGitHub
+  preserve TR08-B and ACK/receipt distinction. Live recovery integration
+  remains HOLD. No atomic cross-system observation.
 - I07: readers-first inventory, compatible readers, controlled rollback and
   exact writer SHA; actual migration F remains separately authorized HOLD.
 - I08: independent free resource/storage admission and real queue contention
@@ -232,3 +233,26 @@ claim remains RECONCILE. Recovery claim/receipt writer integration is
 still absent. TR-T16 and TR-T18 gain isolated PASS; TR-T20 remains PARTIAL.
 Total: 48 I-PASS / 10 PARTIAL. All original HOLDs remain; no live workflow,
 writer, reservation, signing, production, publication or paid operation.
+
+
+## APK-5C.2 follow-up — anchored isolated recovery journal
+
+Input HEAD 39f38afe43f2d745ec9b454591010180d43974b9 passed all five
+existing PR CI workflows (Python 48877365042, ARM64 48877365174,
+Rust 48877365157, docs 48877365037, Browser 48877365113). No rerun.
+Used existing debian-local administrative session and exact clean checkout.
+Added read-only prepared recovery claim and observed receipt plans,
+and a test-only journal adapter using FakeGitHub, existing synthetic
+RS256 verifier and the shared durable SQLite attempt ledger.
+Original operation ID/code/source/workflow and V1 projection are preserved;
+claim and receipt have separate approved workflow anchors. The claim
+requires original bytes, signing origin, intent, prepared unpublished
+tag and current recovery workflow. Exact ACK/readback, no repeated
+attempt, recheck of main/tag/bytes/approval, and reconcile-only handling
+of unknown outcome are exercised. Receipt requires observed final
+release and exact asset metadata; lost receipt response recovers by
+exact readback only. No actual prepared tag creation or release API.
+26 new tests; expanded local regression 664/664 PASS (expected duplicate
+ZIP fixture warning). TR-T20 gains I-PASS; total 49 I-PASS / 9 PARTIAL.
+Real authentication, publication/recovery writer and migration remain
+HOLD. No production, signing, release, actual reservation or paid action.

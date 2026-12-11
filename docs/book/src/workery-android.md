@@ -160,3 +160,14 @@ wymaga odrębnej aktualnej zgody; wcześniejszy token podpisywania
 nie wystarcza. Niepewny lub potwierdzony claim nadal oznacza
 RECONCILE, bez ponowienia publikacji. Pomyślny odczyt oryginalnych
 bajtów nie uruchamia podpisywania, instalacji, writera ani wydania.
+
+
+### #623 APK-5C.2 — pełny izolowany cykl recovery
+
+Pierwotne release_operation_id, versionCode, source SHA i projekcja
+V1 są zachowane. Claim ma odrębną kotwicę workflow recovery, receipt
+może mieć kolejną kotwicę bieżącego workflow. Brak lub zmiana tagu,
+bajtów, autoryzacji lub dowodów zatrzymuje decyzję. Utrata odpowiedzi
+receipt może zostać rozliczona przez dokładny readback bez ponowienia
+publikacji. Wszystkie dane wydania są syntetyczne. Produkcyjne
+podpisywanie, writer i publikacja pozostają HOLD.
