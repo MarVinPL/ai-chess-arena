@@ -15,7 +15,7 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts/gradle_dependency_cache_
 SPEC = importlib.util.spec_from_file_location("gradle_cache_key", SCRIPT)
 MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
-TOOLS = {"node": "v24.23.0", "npm": "12.2.3",
+TOOLS = {"node": "v26.15.0", "npm": "12.2.3",
          "rustc": "rustc 1.100.1 (fixture 2026-11-25)",
          "cargo": "cargo 1.100.1 (fixture 2026-11-05)",
          "java": 'openjdk version "21.0.13" 2026-11-17'}
@@ -82,8 +82,8 @@ version = "1.0.0"
         self.write("sdk/ndk/27.2.12479018/source.properties", "Pkg.Revision = 27.2.12479018\n")
         expected = observe(TOOLS)
         self.assertEqual(expected["android_platform"], "37.0")
-        self.assertEqual(expected["node"], "v24.23.0")
-        for tool, old in (("node", "v22.23.5"), ("npm", "10.9.9"),
+        self.assertEqual(expected["node"], "v26.15.0")
+        for tool, old in (("node", "v24.23.0"), ("node", "v22.23.5"), ("npm", "10.9.9"),
                           ("rustc", "rustc 1.100.0 (fixture)"),
                           ("cargo", "cargo 1.100.0 (fixture)"),
                           ("java", 'openjdk version "17.0.1"')):
@@ -107,6 +107,10 @@ version = "1.0.0"
         tools = dict(TOOLS, android_platform="37.0", platform_revision="2", build_tools="36.0.0", ndk="27.2.12479018")
         key = self.key(toolchain=tools)
         self.assertTrue(key.startswith("arena-gradle-modules-v3-"))
+        legacy_tools = dict(tools, node="v24.23.0")
+        self.assertNotEqual(key, self.key(toolchain=legacy_tools))
+        self.assertEqual(self.key(toolchain=legacy_tools), self.key(toolchain=legacy_tools))
+
         for field in tools:
             with self.subTest(field=field):
                 self.assertNotEqual(key, self.key(toolchain=dict(tools, **{field: tools[field] + "-changed"})))

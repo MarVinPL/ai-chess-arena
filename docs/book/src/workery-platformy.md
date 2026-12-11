@@ -69,6 +69,8 @@ Pomiar wejść #442 działa w wybranym przez istniejący selektor jobie Android 
 
 ## Przypięte narzędzia kompilacji (#508)
 
-Wspólne wersje CI/VPS to Node.js 24.23.0 LTS, npm/npx 12.2.3 i Rust/Cargo 1.100.1. Zmiana deklaracji w jobach Linux/Windows nie wznawia tych platform, ich warunki pause zachowano. Kontrole Rust i Android nadal nie publikują aplikacji ani nie zmieniają jej wersji; odbiór rzeczywistego builda i regresji pozostaje w istniejącym EPIC #505.
+Docelowe wspólne przypięcia CI/VPS to Node.js 26.15.0 LTS, npm/npx 12.2.3 i Rust/Cargo 1.100.1. Zmiana deklaracji w jobach Linux/Windows nie wznawia tych platform, ich warunki pause zachowano. Kontrole Rust i Android nadal nie publikują aplikacji ani nie zmieniają jej wersji; odbiór rzeczywistego builda i regresji pozostaje w istniejącym EPIC #505.
 
 Wybór Rust/Cargo odbywa się przez rustup bez zewnętrznej akcji, a oddzielny manualny tryb toolchain_only sprawdza Linux/Windows bez kompilacji i bez wznowienia zatrzymanych buildów.
+
+C5.2C synchronizuje źródłowo Node 26.15.0 LTS; nie oznacza instalacji na VPS ani odbioru runtime platform desktopowych.

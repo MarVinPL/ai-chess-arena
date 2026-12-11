@@ -6,7 +6,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 
-const NODE = '24.23.0';
+const NODE = '26.15.0';
 const NPM = '12.2.3';
 const INTEGRITY = 'ovmNRRe76Jvcp1E6iOePQ6H9Zr4XMOrqgfaeGNhtRvP3XSl2Lo/a9C1N5/jRlLLrsqCem/omgGdZHpZ5a6yn1Q==';
 const URL = 'https://registry.npmjs.org/npm/-/npm-12.2.3.tgz';

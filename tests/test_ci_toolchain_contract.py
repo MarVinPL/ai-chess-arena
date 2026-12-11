@@ -29,7 +29,7 @@ class CiToolchainContractTests(unittest.TestCase):
         for name, count in NODE_WORKFLOWS.items():
             source = (WF / name).read_text()
             with self.subTest(workflow=name):
-                self.assertEqual(source.count("node-version: '24.23.0'"), count)
+                self.assertEqual(source.count("node-version: '26.15.0'"), count)
                 self.assertEqual(source.count("Install verified npm 12.2.3"), count)
                 self.assertEqual(source.count('test "$(npm --version)" = 12.2.3'), count)
                 self.assertEqual(source.count('test "$(npx --version)" = 12.2.3'), count)

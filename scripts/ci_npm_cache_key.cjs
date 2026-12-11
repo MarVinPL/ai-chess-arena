@@ -24,7 +24,7 @@ function main() {
   // select the installed npm shim with the same PATH (Windows uses cmd.exe).
   const npm = spawnSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['--version'],
     { encoding: 'utf8', shell: process.platform === 'win32', timeout: 15000 });
-  if (npm.error || npm.status !== 0 || process.versions.node !== '24.23.0' ||
+  if (npm.error || npm.status !== 0 || process.versions.node !== '26.15.0' ||
       npm.stdout.trim() !== '12.2.3') throw new Error('Unexpected npm toolchain');
   const bytes = fs.readFileSync(lock);
   const parsed = JSON.parse(bytes.toString('utf8'));

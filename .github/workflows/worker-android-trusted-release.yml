@@ -225,7 +225,7 @@ jobs:
           PY
       - uses: actions/setup-node@v6
         with:
-          node-version: '24.23.0'
+          node-version: '26.15.0'
           package-manager-cache: false
       - name: Install verified npm 12.2.3 in runner-local prefix
         working-directory: .
@@ -234,7 +234,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(node --version)" = v24.23.0
+          test "$(node --version)" = v26.15.0
           test "$(npm --version)" = 12.2.3
           test "$(npx --version)" = 12.2.3
       - name: Select versioned npm dependency cache

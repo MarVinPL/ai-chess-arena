@@ -9,7 +9,7 @@ import re
 import subprocess
 import tomllib
 
-NODE_VERSION = "v24.23.0"
+NODE_VERSION = "v26.15.0"
 NPM_VERSION = "12.2.3"
 RUST_VERSION = "1.100.1"
 
