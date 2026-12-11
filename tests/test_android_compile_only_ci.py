@@ -13,6 +13,7 @@ WF = ROOT / ".github/workflows"
 CALLER = (WF / "worker-multiplatform.yml").read_text()
 BUILD = (WF / "android-worker-apk.yml").read_text()
 POLICY = {".github/workflows/android-worker-apk.yml", ".github/workflows/worker-multiplatform.yml"}
+ANDROID_POLICY = POLICY | {".github/gradle-cache/gradle-wrapper.properties"}
 CERT = "3f0449ec3a2399ec669cce2dcbd6aa7262671345dfb983c33e2cadf4d1b0da12"
 
 
@@ -22,12 +23,15 @@ def test_compile_only_exact_routing_and_real_build_on_both_events():
         section = trigger.split(f"  {event}:\n", 1)[1].split("\n  pull_request:", 1)[0]
         assert "branches: [main]" in section
         assert {p for p in re.findall(r"^      - '([^']+)'$", section, re.M)
-                if p.startswith(".github/")} == POLICY
+                if p.startswith(".github/")} == ANDROID_POLICY
     filters = CALLER.split("          filters: |\n", 1)[1].split("      - name: Select", 1)[0]
     android = filters.split("            android:\n", 1)[1]
     assert {p for p in re.findall(r"^              - '([^']+)'$", android, re.M)
-            if p.startswith(".github/")} == POLICY
+            if p.startswith(".github/")} == ANDROID_POLICY
     assert ".github/workflows/" not in filters.split("            android:\n", 1)[0]
+    assert ".github/gradle-cache/" not in filters.split("            android:\n", 1)[0]
+    assert "scripts/gradle_toolchain.py" not in filters.split("            android:\n", 1)[0]
+    assert "'scripts/gradle_toolchain.py'" in android
     selector = textwrap.dedent(CALLER.split("      - name: Select only changed platforms\n", 1)[1]
                               .split("        run: |\n", 1)[1].split("\n\n  linux:", 1)[0])
     with tempfile.TemporaryDirectory() as td:

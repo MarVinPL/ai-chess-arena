@@ -202,7 +202,9 @@ jobs:
         run: |
           npm ci
           # ARM64 is installed above by rustup; avoid fetching 3 unused Android targets.
+          python3 -I ../scripts/gradle_toolchain.py stage --pin ../.github/gradle-cache/gradle-wrapper.properties --staging "$RUNNER_TEMP/arena-gradle-toolchain"
           npx tauri android init --ci --skip-targets-install
+          python3 -I ../scripts/gradle_toolchain.py prepare --worker . --pin ../.github/gradle-cache/gradle-wrapper.properties --staging "$RUNNER_TEMP/arena-gradle-toolchain"
           # Generated Android sources are recreated on CI; install the
           # version-controlled PackageInstaller receiver before compiling.
           python3 android/inject_package_installer.py
@@ -215,7 +217,10 @@ jobs:
       - name: Fingerprint generated Gradle dependency inputs
         id: modules
         working-directory: .
-        run: python3 scripts/gradle_dependency_cache_key.py --android-platform 37.0
+        run: |
+          set -euo pipefail
+          python3 -I scripts/gradle_toolchain.py verify --worker remote_worker_gui --pin .github/gradle-cache/gradle-wrapper.properties
+          python3 scripts/gradle_dependency_cache_key.py --android-platform 37.0
       - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
         id: modules-cache
         with:
@@ -229,7 +234,11 @@ jobs:
           GRADLE_KEY: ${{ steps.modules.outputs.key }}
         run: python3 scripts/worker_build_measurements.py "$GRADLE_KEY"
       - name: Compile Android Worker
-        run: python3 ../scripts/retry_http_429.py npx --no-install tauri android build --apk --target aarch64 --ci --debug
+        run: |
+          set -euo pipefail
+          python3 -I ../scripts/gradle_toolchain.py verify --worker . --pin ../.github/gradle-cache/gradle-wrapper.properties
+          python3 ../scripts/retry_http_429.py npx --no-install tauri android build --apk --target aarch64 --ci --debug
+          python3 -I ../scripts/gradle_toolchain.py verify-resolved --worker . --pin ../.github/gradle-cache/gradle-wrapper.properties --gradle-home "${GRADLE_USER_HOME:-$HOME/.gradle}"
       - name: Verify signature and SHA-256
         shell: bash
         run: |

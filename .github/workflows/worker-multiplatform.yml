@@ -25,6 +25,8 @@ on:
       - 'scripts/ci_npm_toolchain.cjs'
       - 'scripts/ci_npm_cache_key.cjs'
       - 'scripts/gradle_dependency_cache_key.py'
+      - 'scripts/gradle_toolchain.py'
+      - '.github/gradle-cache/gradle-wrapper.properties'
   pull_request:
     branches: [main]
     paths:
@@ -47,6 +49,8 @@ on:
       - 'scripts/ci_npm_toolchain.cjs'
       - 'scripts/ci_npm_cache_key.cjs'
       - 'scripts/gradle_dependency_cache_key.py'
+      - 'scripts/gradle_toolchain.py'
+      - '.github/gradle-cache/gradle-wrapper.properties'
 
 permissions:
   contents: read
@@ -111,6 +115,8 @@ jobs:
               - 'scripts/ci_npm_toolchain.cjs'
               - 'scripts/ci_npm_cache_key.cjs'
               - 'scripts/gradle_dependency_cache_key.py'
+              - 'scripts/gradle_toolchain.py'
+              - '.github/gradle-cache/gradle-wrapper.properties'
       - name: Select only changed platforms
         id: select
         shell: bash

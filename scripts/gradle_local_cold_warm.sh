@@ -32,6 +32,9 @@ export NPM_CONFIG_CACHE="$base/npm"
 export GRADLE_OPTS="${GRADLE_OPTS:-} -Dorg.gradle.daemon=false -Dorg.gradle.caching=false"
 export GRADLE_USER_HOME="$cold"
 export CARGO_BUILD_JOBS=2
+helper="$root/scripts/gradle_toolchain.py"
+pin="$root/.github/gradle-cache/gradle-wrapper.properties"
+python3 -I "$helper" stage --pin "$pin" --staging "$base/toolchain"
 # Setup/checkout from exact commit; warm regenerates from clean source.
 git -C "$root" worktree add --detach "$second" "$EXPECTED_SHA"
 test "$(git -C "$second" rev-parse HEAD)" = "$EXPECTED_SHA"
@@ -41,20 +44,10 @@ prepare() {
   python3 android/inject_package_installer.py
   python3 android/force_extracted_native_libs.py
   bash android/install_pawn_icons.sh
-  # The existing wrapper warmup pins this same official distribution checksum.
-  python3 - <<'PY_WRAPPER'
-from pathlib import Path
-p=Path("src-tauri/gen/android/gradle/wrapper/gradle-wrapper.properties")
-s=p.read_text()
-url=r"distributionUrl=https\://services.gradle.org/distributions/gradle-9.6.1-bin.zip"
-sha="distributionSha256Sum=9c0f7faeeb306cb14e4279a3e084ca6b596894089a0638e68a07c945a32c9e14"
-assert s.splitlines().count(url)==1
-existing=[l for l in s.splitlines() if l.startswith("distributionSha256Sum=")]
-assert existing in ([],[sha])
-if not existing: p.write_text(s.rstrip("\n")+"\n"+sha+"\n")
-PY_WRAPPER
+  python3 -I "$helper" prepare --worker . --pin "$pin" --staging "$base/toolchain"
 }
 fingerprint() {
+  python3 -I "$helper" verify --worker "$1/remote_worker_gui" --pin "$pin"
   (cd "$1"; GITHUB_OUTPUT="$base/fingerprint.out" python3 scripts/gradle_dependency_cache_key.py --android-platform 37.0)
 }
 apk=src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
@@ -67,7 +60,9 @@ cold_key="$(fingerprint "$root")"
 [[ "$cold_key" =~ ^arena-gradle-modules-v3-Linux-X64-[a-f0-9]{64}$ ]]
 test ! -e "$cold/caches/modules-2"
 test ! -e "$apk"
+python3 -I "$helper" verify --worker . --pin "$pin"
 python3 ../scripts/retry_http_429.py npx --no-install tauri android build --apk --target aarch64 --ci --debug
+python3 -I "$helper" verify-resolved --worker . --pin "$pin" --gradle-home "$GRADLE_USER_HOME"
 test -s "$apk"
 echo COLD_APK_VERIFICATION
 bash "$root/scripts/gradle_local_verify_apk.sh"
@@ -107,7 +102,9 @@ gradle.settingsEvaluated {
     println("ARENA_LOCAL_GRADLE_OFFLINE_ENFORCED=true")
 }
 GRADLE
+python3 -I "$helper" verify --worker . --pin "$pin"
 npx --no-install tauri android build --apk --target aarch64 --ci --debug 2>&1 | tee "$base/warm.log"
+python3 -I "$helper" verify-resolved --worker . --pin "$pin" --gradle-home "$GRADLE_USER_HOME"
 grep -Fx 'ARENA_LOCAL_GRADLE_OFFLINE_ENFORCED=true' "$base/warm.log"
 test -s "$apk"
 # Use the existing compile-only verifier body, not the release signer.

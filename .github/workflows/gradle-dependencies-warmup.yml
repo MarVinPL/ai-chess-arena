@@ -5,6 +5,9 @@ on:
     paths:
       - '.github/workflows/gradle-dependencies-warmup.yml'
       - 'scripts/gradle_dependency_cache_key.py'
+      - 'scripts/gradle_toolchain.py'
+      - '.github/gradle-cache/gradle-wrapper.properties'
+      - 'tests/test_gradle_toolchain.py'
       - 'tests/test_gradle_cold_warm_gate.py'
       - 'scripts/gradle_cold_warm_gate.py'
       - 'tests/test_gradle_local_snapshot.py'
@@ -23,6 +26,9 @@ on:
     paths:
       - '.github/workflows/gradle-dependencies-warmup.yml'
       - 'scripts/gradle_dependency_cache_key.py'
+      - 'scripts/gradle_toolchain.py'
+      - '.github/gradle-cache/gradle-wrapper.properties'
+      - 'tests/test_gradle_toolchain.py'
       - 'tests/test_gradle_cold_warm_gate.py'
       - 'scripts/gradle_cold_warm_gate.py'
       - 'tests/test_gradle_local_snapshot.py'
@@ -268,7 +274,9 @@ jobs:
         run: |
           npm ci
           # ARM64 is installed above by rustup; avoid fetching 3 unused Android targets.
+          python3 -I ../scripts/gradle_toolchain.py stage --pin ../.github/gradle-cache/gradle-wrapper.properties --staging "$RUNNER_TEMP/arena-gradle-toolchain"
           npx tauri android init --ci --skip-targets-install
+          python3 -I ../scripts/gradle_toolchain.py prepare --worker . --pin ../.github/gradle-cache/gradle-wrapper.properties --staging "$RUNNER_TEMP/arena-gradle-toolchain"
           python3 android/inject_package_installer.py
           python3 android/force_extracted_native_libs.py
       - name: Build and bundle pinned embedded llama.cpp for ARM64
@@ -287,7 +295,10 @@ jobs:
       - name: Fingerprint generated Gradle dependency inputs
         id: modules
         working-directory: .
-        run: python3 scripts/gradle_dependency_cache_key.py --android-platform 37.0
+        run: |
+          set -euo pipefail
+          python3 -I scripts/gradle_toolchain.py verify --worker remote_worker_gui --pin .github/gradle-cache/gradle-wrapper.properties
+          python3 scripts/gradle_dependency_cache_key.py --android-platform 37.0
       - name: Derive isolated exact proof key
         if: env.CONTROLLED_PROOF == 'true'
         id: proof-key
@@ -319,7 +330,11 @@ jobs:
         run: bash android/install_pawn_icons.sh
       - name: Populate dependencies with representative Android build
         if: steps.modules-cache.outputs.cache-hit != 'true'
-        run: python3 ../scripts/retry_http_429.py npx --no-install tauri android build --apk --target aarch64 --ci --debug
+        run: |
+          set -euo pipefail
+          python3 -I ../scripts/gradle_toolchain.py verify --worker . --pin ../.github/gradle-cache/gradle-wrapper.properties
+          python3 ../scripts/retry_http_429.py npx --no-install tauri android build --apk --target aarch64 --ci --debug
+          python3 -I ../scripts/gradle_toolchain.py verify-resolved --worker . --pin ../.github/gradle-cache/gradle-wrapper.properties --gradle-home "${GRADLE_USER_HOME:-$HOME/.gradle}"
       - name: Verify Gradle offline APK build
         shell: bash
         run: |
@@ -337,7 +352,9 @@ jobs:
           println("ARENA_GRADLE_OFFLINE_ENFORCED=" + gradle.startParameter.offline)
           GRADLE
           rm -f src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
+          python3 -I ../scripts/gradle_toolchain.py verify --worker . --pin ../.github/gradle-cache/gradle-wrapper.properties
           npx --no-install tauri android build --apk --target aarch64 --ci --debug 2>&1 | tee "$RUNNER_TEMP/gradle-offline-build.log"
+          python3 -I ../scripts/gradle_toolchain.py verify-resolved --worker . --pin ../.github/gradle-cache/gradle-wrapper.properties --gradle-home "${GRADLE_USER_HOME:-$HOME/.gradle}"
           grep -Fx 'ARENA_GRADLE_OFFLINE_ENFORCED=true' "$RUNNER_TEMP/gradle-offline-build.log"
           test -s src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
           echo GRADLE_OFFLINE_APK_OK
@@ -345,7 +362,6 @@ jobs:
         shell: bash
         run: |
           du -sh "$HOME/.gradle/caches/modules-2"
-          find "$HOME/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin" -maxdepth 2 -type d -name 2.3.21 | grep -q .
       - name: Save versioned npm dependency cache
         if: steps.npm-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && env.CONTROLLED_PROOF != 'true'
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
@@ -356,7 +372,10 @@ jobs:
         if: env.CONTROLLED_PROOF == 'true'
         working-directory: remote_worker_gui/src-tauri/gen/android
         shell: bash
-        run: bash ./gradlew --offline --stop
+        run: |
+          set -euo pipefail
+          python3 -I ../../../../scripts/gradle_toolchain.py verify --worker ../../.. --pin ../../../../.github/gradle-cache/gradle-wrapper.properties
+          bash ./gradlew --offline --stop
       - name: Recheck controlled proof capacity and archive estimate
         id: proof-presave
         if: env.CONTROLLED_PROOF == 'true'
@@ -587,7 +606,9 @@ jobs:
         run: |
           npm ci
           # ARM64 is installed above by rustup; avoid fetching 3 unused Android targets.
+          python3 -I ../scripts/gradle_toolchain.py stage --pin ../.github/gradle-cache/gradle-wrapper.properties --staging "$RUNNER_TEMP/arena-gradle-toolchain"
           npx tauri android init --ci --skip-targets-install
+          python3 -I ../scripts/gradle_toolchain.py prepare --worker . --pin ../.github/gradle-cache/gradle-wrapper.properties --staging "$RUNNER_TEMP/arena-gradle-toolchain"
           python3 android/inject_package_installer.py
           python3 android/force_extracted_native_libs.py
       - name: Build and bundle pinned embedded llama.cpp for ARM64
@@ -613,7 +634,10 @@ jobs:
       - name: Fingerprint generated Gradle dependency inputs
         id: modules
         working-directory: .
-        run: python3 scripts/gradle_dependency_cache_key.py --android-platform 37.0
+        run: |
+          set -euo pipefail
+          python3 -I scripts/gradle_toolchain.py verify --worker remote_worker_gui --pin .github/gradle-cache/gradle-wrapper.properties
+          python3 scripts/gradle_dependency_cache_key.py --android-platform 37.0
       - name: Derive isolated exact proof key
         if: env.CONTROLLED_PROOF == 'true'
         id: proof-key
@@ -651,6 +675,7 @@ jobs:
           cp "$file" "$backup"
           trap 'cp "$backup" "$file"; rm -f "$backup"' EXIT
           printf '\n// fingerprint-change-test\n' >> "$file"
+          python3 -I scripts/gradle_toolchain.py verify --worker remote_worker_gui --pin .github/gradle-cache/gradle-wrapper.properties
           python3 scripts/gradle_dependency_cache_key.py --android-platform 37.0
       - name: Derive mutated proof key
         if: env.CONTROLLED_PROOF == 'true'
@@ -706,7 +731,9 @@ jobs:
           println("ARENA_GRADLE_OFFLINE_ENFORCED=" + gradle.startParameter.offline)
           GRADLE
           rm -f src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
+          python3 -I ../scripts/gradle_toolchain.py verify --worker . --pin ../.github/gradle-cache/gradle-wrapper.properties
           npx --no-install tauri android build --apk --target aarch64 --ci --debug 2>&1 | tee "$RUNNER_TEMP/gradle-offline-build.log"
+          python3 -I ../scripts/gradle_toolchain.py verify-resolved --worker . --pin ../.github/gradle-cache/gradle-wrapper.properties --gradle-home "${GRADLE_USER_HOME:-$HOME/.gradle}"
           grep -Fx 'ARENA_GRADLE_OFFLINE_ENFORCED=true' "$RUNNER_TEMP/gradle-offline-build.log"
           test -s src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
           echo GRADLE_OFFLINE_APK_OK
@@ -714,7 +741,6 @@ jobs:
         shell: bash
         run: |
           du -sh "$GRADLE_USER_HOME/caches/modules-2"
-          find "$GRADLE_USER_HOME/caches/modules-2/files-2.1/org.jetbrains.kotlin" -maxdepth 2 -type d -name 2.3.21 | grep -q .
 
 
   local-cold-warm:
@@ -761,6 +787,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
           PYTHONDONTWRITEBYTECODE=1 python3 tests/test_gradle_local_snapshot.py
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_gradle_toolchain.py
           node tests/test_gradle_local_cache_gate.cjs
           echo LOCAL_CACHE_DENIAL_SYNTHETIC_OK
       - name: Read and validate setup-node gitlink
