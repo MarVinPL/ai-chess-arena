@@ -49,7 +49,7 @@ class GitHubBuildProof:
     archive: bytes
 
 
-def _valid_identity(identity: BuildIdentity) -> bool:
+def valid_identity(identity: BuildIdentity) -> bool:
     return (
         isinstance(identity, BuildIdentity)
         and isinstance(identity.repository, str)
@@ -70,6 +70,7 @@ def read_verified_proof(
     job_name: str,
     now: datetime,
     max_age: timedelta,
+    expected_fingerprint: str | None = None,
 ) -> BuildIdentity | Literal["BUILD"]:
     """Return verified provenance or the fail-closed BUILD result.
 
@@ -77,7 +78,7 @@ def read_verified_proof(
     A verified proof alone does not establish equality of build inputs.
     """
     if (
-        not _valid_identity(expected)
+        not valid_identity(expected)
         or not isinstance(workflow_path, str) or not workflow_path
         or not isinstance(job_name, str) or not job_name
         or not isinstance(now, datetime) or now.utcoffset() is None
@@ -89,7 +90,7 @@ def read_verified_proof(
         proof = read(expected)
         if (
             not isinstance(proof, GitHubBuildProof)
-            or not _valid_identity(proof.identity)
+            or not valid_identity(proof.identity)
             or proof.identity != expected
             or proof.event != "pull_request"
             or proof.workflow_path != workflow_path
@@ -121,11 +122,18 @@ def read_verified_proof(
 
     # Compare canonical bytes to reject duplicate keys, alternate types and
     # ambiguous payloads before any future consumer can interpret them.
-    return expected if payload == encode_proof(expected) else BUILD
+    try:
+        canonical = encode_proof(expected, expected_fingerprint)
+    except ValueError:
+        return BUILD
+    return expected if payload == canonical else BUILD
 
 
-def encode_proof(identity: BuildIdentity) -> bytes:
+def encode_proof(identity: BuildIdentity, fingerprint: str | None = None) -> bytes:
     """Canonical JSON contract for the small proof produced by the build job."""
-    return json.dumps(
-        {"version": 1, **asdict(identity)}, sort_keys=True, separators=(",", ":")
-    ).encode("ascii")
+    fields = {"version": 1, **asdict(identity)}
+    if fingerprint is not None:
+        if not isinstance(fingerprint, str) or not re.fullmatch(r"android-pr-v1:[0-9a-f]{64}", fingerprint):
+            raise ValueError("Invalid Android PR fingerprint")
+        fields.update(version=2, fingerprint=fingerprint)
+    return json.dumps(fields, sort_keys=True, separators=(",", ":")).encode("ascii")

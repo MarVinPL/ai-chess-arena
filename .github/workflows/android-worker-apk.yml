@@ -191,6 +191,11 @@ jobs:
           key: ${{ steps.modules.outputs.key }}
       - name: Install branded Android pawn launcher resources
         run: bash android/install_pawn_icons.sh
+      - name: Measure generated inputs for build evidence
+        working-directory: .
+        env:
+          GRADLE_KEY: ${{ steps.modules.outputs.key }}
+        run: python3 scripts/worker_build_measurements.py "$GRADLE_KEY"
       - name: Compile Android Worker
         run: python3 ../scripts/retry_http_429.py npx --no-install tauri android build --apk --target aarch64 --ci --debug
       - name: Verify signature and SHA-256
