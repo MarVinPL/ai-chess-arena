@@ -85,7 +85,7 @@ def installed_inputs(project):
         try:
             if not root.is_absolute() or root == Path("/"):
                 raise ValueError("Missing installation root")
-            external = {Path("/etc/ssl/certs/java/cacerts")} if key == "jdk" else set()
+            external = {Path("/etc/ssl/certs/adoptium/cacerts")} if key == "jdk" else set()
             measured[key] = tree_digest(root, external_files=external)
         except (OSError, ValueError, RuntimeError) as error:
             print(f"Unavailable installed input {key}: {error}", file=sys.stderr)

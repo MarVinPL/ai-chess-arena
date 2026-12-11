@@ -191,7 +191,7 @@ jobs:
           key: ${{ steps.modules.outputs.key }}
           # Seed Gradle's content-addressed modules from the warm-up fixture on
           # a miss. Gradle still resolves this project's declared dependencies.
-          restore-keys: arena-gradle-modules-v2-${{ runner.os }}-${{ runner.arch }}-
+          restore-keys: arena-gradle-modules-v2-${{ runner.os }}-${{ runner.arch }}-539db62dc9d6da7ffd8946e06402c4d7834abc4e92fca1325106b2cd9a701148
       - name: Install branded Android pawn launcher resources
         run: bash android/install_pawn_icons.sh
       - name: Measure generated inputs for build evidence
