@@ -1,0 +1,175 @@
+# Issue #623 — D4 acceptance audit (APK-5A)
+
+Baseline reviewed: `6dcdc758168288058619ee62fed32d0712f443f1`, PR #630,
+main `58aae00059c60ccfc2bcc6e04cf193e3c4ca3ba1`.
+This audit adds isolated regression evidence; it does not authorize or certify a release.
+
+## Evidence and classification
+
+- I-PASS: the stated expected result has isolated executable or source-level evidence
+  in the approved scope. It is not a production or migration certificate.
+- PARTIAL: some evidence exists, but an essential integration or operational observation
+  is missing. Do not mark the corresponding Issue checklist item fully accepted.
+- The authoritative matrix in #623 is TR (24), D1 (16), D2 (18), total 58.
+  D3-I01–I08 are integration obligations, not an additional eight matrix rows.
+
+Existing CI for the baseline: Python 48864425259, job 150263720739
+(4340 passed, 4 skipped, 1058 subtests); Rust 48864425265, job 150263721031
+(292 passed); ARM64 48864425517, job 150263822314 (actual compile and
+signature/SHA-256 check, versionName 0.1.5, zero uploaded artifacts);
+docs 48864425472, job 150263722094 (impact/build PASS, deploy skipped);
+Browser 48864425434, job 150263720795 (headless and axe PASS).
+All five conclusions SUCCESS. This ARM64 evidence is PR compile-only,
+not manual dispatch on merged main and not a signed release.
+
+New APK-5A isolated changes:
+- Combined manual CI rechecks the selected run/attempt of every workflow after
+  qualification of all three workflows. Reject a newer failure, retry or newer
+  success without its own job verification. Observations remain non-atomic.
+- Test checked-in mandatory step names; preserve historical Latest source policy.
+- Test schema-3 next-code after both legacy channels, conflicting allocation
+  plans and exact recovery of synthetic signed bytes.
+- 81 cases across manual CI and isolated lifecycle, including 12 added cases.
+- Expanded regression suite: 554 passed, one expected duplicate ZIP fixture warning.
+  No manual CI dispatch or live write.
+
+Evidence references below use the following files (test names are abbreviated
+only where unambiguous):
+R = tests/test_android_release_registry.py;
+C = tests/test_android_manual_ci_evidence.py;
+M = tests/test_android_manual_write_lifecycle.py;
+A = tests/test_android_compile_only_ci.py;
+T = tests/test_worker_android_trusted_release.py;
+O = tests/test_android_release_registry_remote.py;
+F = tests/test_android_release_fingerprint.py.
+All new writer-side operations occur only in FakeGitHub test fixtures; the
+SQLite approval/attempt store is temporary and uses synthetic authority.
+
+
+## TR — policy matrix (24)
+
+| ID | Status | Evidence / limitation |
+|---|---|---|
+| TR-T01 | I-PASS | T preflight Pre-release valid; C explicit source-kind PR-head. |
+| TR-T02 | PARTIAL | C exact merged PR/main and M isolated allocation; trusted-release dispatch lacks this integrated source route. |
+| TR-T03 | I-PASS | T valid Latest; C explicit Latest historical policy test. |
+| TR-T04 | I-PASS | T fork; C fork/base-repo denials. |
+| TR-T05 | I-PASS | C merge_sha mismatch denied. |
+| TR-T06 | I-PASS | C explicit source-kind / invalid combinations; T invalid channel. |
+| TR-T07 | PARTIAL | C exact manual CI run/attempt/job and combined recheck; real manual CI, scoped docs/Browser and legacy evidence strictness remain. |
+| TR-T08 | I-PASS | C run_sha/job_sha; T wrong_ci_sha. |
+| TR-T09 | I-PASS | C job_skipped/job_failed; T skipped_job. |
+| TR-T10 | PARTIAL | A guard and selector; successful PR compile-only CI is not a real manual main dispatch. |
+| TR-T11 | I-PASS | R manual lifecycle independent build/attestation required, build_skipped denied; F isolated build handoff. |
+| TR-T12 | I-PASS | R shared sequence, M schema3 next code after both legacy channels and competing allocation revision. |
+| TR-T13 | I-PASS | M active/unreconciled allocation denial; R withdrawal and abandonment regressions. |
+| TR-T14 | I-PASS | R mixed history and rollback; M reviewed reuse preserves history. |
+| TR-T15 | I-PASS | R schema3 V1 projection, feed/Visual Preview regressions; Rust candidate tests. |
+| TR-T16 | PARTIAL | F fingerprint mismatch denied; trusted certificate checks retained in workflow, but new signed release path not exercised. |
+| TR-T17 | I-PASS | O signed synthetic JWT rejects wrong repo/ref/workflow SHA/event/audience; current writer rejects schema3. |
+| TR-T18 | PARTIAL | M main change before synthetic built stage and claim stops; actual new release build admission is not wired. |
+| TR-T19 | I-PASS | R lost release/receipt responses; M lost receipt ACK exact readback. |
+| TR-T20 | PARTIAL | R original artifact recovery; M schema3 exact recovered bytes read-only; separate authorized merged-main recovery writer integration missing. |
+| TR-T21 | I-PASS | M uncertain ACK, restart, competing subprocess and replay tests. |
+| TR-T22 | I-PASS | No runtime/source changes; dispatch, update-hold and resume regressions pass. |
+| TR-T23 | I-PASS | M missing independent synthetic approval, changed actor/bytes, revocation denied; no production grant. |
+| TR-T24 | PARTIAL | A unconfirmed resources STOP; actual free-resource/storage proof missing. |
+
+## D1 — source identity and migration (16)
+
+| ID | Status | Evidence / limitation |
+|---|---|---|
+| D1-T01 | I-PASS | R historical schema1/2 source policy. |
+| D1-T02 | I-PASS | R historical schema1/2 source policy. |
+| D1-T03 | I-PASS | R schema3 read preserves operation ID (pr-head). |
+| D1-T04 | I-PASS | R schema3 read preserves operation ID (merged-main); M allocation. |
+| D1-T05 | I-PASS | R mixed history and V1 operation ID, unchanged algorithm. |
+| D1-T06 | I-PASS | R schema3 public V1 projection; native selector/feed/Visual Preview. |
+| D1-T07 | I-PASS | R historical operation collision and distinct request collision tests. |
+| D1-T08 | I-PASS | R unknown envelopes and schema downgrade denied. |
+| D1-T09 | I-PASS | R exact retry cannot replace authorization; M changed origin denied. |
+| D1-T10 | I-PASS | R historical recovery/V1 projection; original signed bytes checks. |
+| D1-T11 | I-PASS | R #515 journal reuse; M reviewed legacy reuse preserves history. |
+| D1-T12 | I-PASS | O wrong pinned workflow SHA denied with synthetic JWT. |
+| D1-T13 | PARTIAL | O current writer denies schema3, R legacy write fencing; active reader inventory and coordinated activation gate missing. |
+| D1-T14 | PARTIAL | R rollback model before schema3; actual quiescence/reconciliation and coordinated rollback not performed. |
+| D1-T15 | PARTIAL | R mixed history/rollback preserves records after schema3; real migration and rollback not performed. |
+| D1-T16 | I-PASS | R lost claim response/main race; M durable attempts and post-ACK main change. |
+
+
+## D2 — independent CI matrix (18)
+
+| ID | Status | Evidence / limitation |
+|---|---|---|
+| D2-T01 | I-PASS | A test_manual_dispatch_guard_and_changed_main: valid synthetic main dispatch with exact full SHA. No live dispatch. |
+| D2-T02 | I-PASS | A guard rejects feature ref, wrong repo and event. |
+| D2-T03 | I-PASS | A guard rejects malformed SHA and event/workflow SHA mismatch. |
+| D2-T04 | I-PASS | A guard rejects changed remote main; guards before compilation in reusable workflow. |
+| D2-T05 | I-PASS | A guard compares actual git rev-parse HEAD to expected SHA using fake git; rejects mismatch. Real manual checkout still unqualified. |
+| D2-T06 | I-PASS | A executable selector routes manual event to ARM64 only; C rejects desktop/prune success; baseline PR CI actual ARM64. |
+| D2-T07 | I-PASS | A routing, existing push/PR filters and desktop-pause regression. |
+| D2-T08 | PARTIAL | A same-checkout queue source contract; no actual competing manual/automatic scheduler observation. |
+| D2-T09 | I-PASS | A no binary publication/pruning tests; baseline ARM64 artifacts count zero and prune skipped. |
+| D2-T10 | I-PASS | A compile-only source and signing regressions; no historical signing environment or release write permissions. |
+| D2-T11 | I-PASS | A source asserts standard runner, timeout, Cargo jobs, Gradle workers/parallel/JVM limits. |
+| D2-T12 | I-PASS | C exact run/attempt/job mismatch denials and combined workflow recheck. |
+| D2-T13 | I-PASS | C skipped/failed Android job and missing/skipped mandatory step denials. |
+| D2-T14 | PARTIAL | T shared historical gate; C explicit new read-only gate. New source-kind not wired through both trusted release entry points. |
+| D2-T15 | I-PASS | Base-to-head cache configuration unchanged; source/restore-only tests; #577 implementation not imported. Final coordination is D5. |
+| D2-T16 | PARTIAL | A unconfirmed free-resources guard rejects; actual budget/storage independent admission not proven. |
+| D2-T17 | I-PASS | M last observation before ref commit STOP and zero claim attempts. |
+| D2-T18 | I-PASS | M exact ACK/readback then main move PINNED SNAPSHOT; later revocation STOP; fresh session RECONCILE. |
+
+## Totals and disposition
+
+| Group | Rows | I-PASS | PARTIAL |
+|---|---:|---:|---:|
+| TR | 24 | 17 | 7 |
+| D1 | 16 | 13 | 3 |
+| D2 | 18 | 15 | 3 |
+| Total | 58 | 45 | 13 |
+
+All rows reviewed; D4 PARTIAL. The 45 isolated passes are not formal
+end-to-end acceptance of the Issue. In particular D2-T01/T05/T06
+describe synthetic admission/checkout/routing proof; TR-T10 still
+requires an actual manual dispatch. No checklist is marked complete
+merely because its isolated evidence passed.
+
+## Integration gates and next work
+
+- I01/I02: wire the explicit merged-main Pre-release source route into both
+  release admission gates; qualify exact manual runs, scoped docs/Browser,
+  and latest-attempt evidence. Keep historical Latest policy unchanged.
+- I03/I04: current authenticated authorization and production-compatible
+  transport/fencing, distinct secret-free build/attestation/sign path and
+  signed artifact identity; do not activate or sign in this audit.
+- I05/I06: preserve TR08-B checkpoints and ACK/receipt distinction; isolate
+  recovery with separate authorization. No atomic cross-system ref/claim
+  observation is asserted.
+- I07: readers-first inventory, compatible readers, controlled rollback and
+  exact writer SHA; actual migration F remains separately authorized HOLD.
+- I08: independent free resource/storage admission and real queue contention
+  proof; retain all runtime and release holds. Coordinate #577 in D5.
+
+
+## Closed dependency regressions and retained HOLDs
+
+- #461 CLOSED: shared global versionCode, create-only allocation,
+  build/attestation/signing evidence, publication/receipt and exact retry
+  regression. The new synthetic allocation plans use the same journal.
+- #515 CLOSED: reviewed withdrawal, reusable code floor, separate operation
+  identity, stale request denial, and legacy-to-schema3 reuse with history
+  preserved. No change to historical #513 decisions.
+- #462 CLOSED: public V1, feed, Visual Preview and candidate projection
+  unchanged; six native selector tests in the existing Rust suite.
+  This is no installation or physical Worker acceptance.
+- #223/#439/#440 and #295 retain their existing HOLDs; #338/#339 remain
+  OPEN/PARTIAL PASS as recorded in #623; native dispatch, supervisor handoff,
+  and resume v4 (#308/#309) remain OFF; #407 remains NO-GO.
+- #463/#526/#464 installer scope remains separate; physical #473 deferred
+  until the end. No automatic installation, additional platform, paid
+  resources, production migration F, first release G, writer activation,
+  actual reservation, signature, publication or deployment authorized here.
+- Prior external Maven HTTP 429 evidence is retained. The successful ARM64
+  baseline does not waive positive ARM64 on the final merge candidate.
+  No merge. No manual dispatch or rerun of already-qualified CI.

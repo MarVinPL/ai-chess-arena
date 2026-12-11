@@ -253,3 +253,49 @@ def test_source_kind_is_explicit_not_inferred_from_equal_sha():
         registry.qualify_release_source(api, latest, "pr-head")
     with pytest.raises(registry.RegistryError, match="unknown source"):
         registry.qualify_release_source(api, request(), "unknown")
+
+
+@pytest.mark.parametrize("fault", ["new_failure", "new_attempt", "new_success"])
+def test_combined_ci_rechecks_earlier_workflows(fault):
+    api = FakeManualCI()
+    changed = False
+
+    def reader(route):
+        nonlocal changed
+        result = api(route)
+        if route.startswith("actions/runs/300/") and not changed:
+            changed = True
+            listing = api.runs["python-tests.yml"]
+            last = listing["workflow_runs"][-1]
+            if fault == "new_attempt":
+                last["run_attempt"] += 1
+            else:
+                listing["workflow_runs"].append({
+                    **last, "id": 101, "run_number": 3,
+                    "conclusion": "failure" if fault == "new_failure" else "success",
+                })
+                listing["total_count"] += 1
+        return result
+
+    with pytest.raises(registry.RegistryError):
+        registry.verify_test_ci(reader, request(), source_kind="merged-main")
+    assert changed
+
+
+def test_manual_ci_step_names_match_checked_in_workflows():
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1] / ".github/workflows"
+    for workflow, (_, _, steps) in SPECS.items():
+        path = "android-worker-apk.yml" if workflow == "worker-multiplatform.yml" else workflow
+        names = {line.strip().removeprefix("- name: ") for line in (root / path).read_text().splitlines()
+                 if line.strip().startswith("- name: ")}
+        assert set(steps) <= names
+    assert "- name: Admit exact-main manual compile-only" in (root / "worker-multiplatform.yml").read_text()
+
+
+def test_explicit_latest_source_retains_historical_policy():
+    api = FakeManualCI()
+    latest = registry.release_identity("623", SHA, SHA, "0.1.5", "Latest", "7")
+    api.data["git/ref/heads/main"]["object"]["sha"] = "b" * 40
+    assert registry.qualify_release_source(api, latest, "merged-main")["source_kind"] == "merged-main"
+    assert "git/ref/heads/main" not in api.routes

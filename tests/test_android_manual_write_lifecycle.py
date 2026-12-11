@@ -683,3 +683,87 @@ def test_receipt_response_loss_is_exact_readback_not_publication(isolated, monke
     assert reopened(model).reconcile_receipt() == plan["record"]
     assert calls == [plan["key"]]
     assert reopened(model).claim(claim)["decision"] == "RECONCILE"
+
+
+@pytest.mark.parametrize("old_channel", ["Pre-release", "Latest"])
+def test_schema3_next_code_shares_legacy_published_floor(tmp_path, old_channel):
+    from test_android_release_registry import prepare_claimed_release
+    journal = initialized()
+    previous = registry.release_identity("511", "b" * 40, "b" * 40, "0.1.4", old_channel, "6")
+    old_code = prepare_claimed_release(journal, previous, tmp_path)
+    old_receipt = registry.reconcile_publication(journal, previous, old_code)
+    history = deepcopy(journal.refs)
+    old_tags = deepcopy(journal.tags)
+    operation = request()
+    actor = {"repository": registry.REPOSITORY, "workflow_ref": registry.SOURCE_WORKFLOW_REF,
+             "workflow_sha": operation["workflow_sha"], "run_id": 41, "run_attempt": 2, "job_id": 51}
+    model = IsolatedLifecycle(journal, FakeManualCI(), SyntheticAuthority(tmp_path / "authority.sqlite"),
+                              operation, old_code + 1, actor)
+    origin = {**actor, "pr": operation["pr"], "source_sha": operation["source_sha"]}
+    plan = registry.plan_manual_allocation(model.read, operation, origin)
+    assert plan["record"]["version_code"] == old_code + 1
+    model.authority.approve(model.operation, "allocation", actor, plan)
+    assert model.allocate(origin) == plan["record"]
+    assert registry.reconcile_publication(model.read, previous, old_code, read_only=True) == old_receipt
+    assert all(journal.refs[k] == v for k, v in history.items())
+    assert all(journal.tags[k] == v for k, v in old_tags.items())
+
+
+def test_competing_schema3_allocation_plans_share_one_revision(tmp_path):
+    journal = initialized()
+    operation = request()
+    actor = {"repository": registry.REPOSITORY, "workflow_ref": registry.SOURCE_WORKFLOW_REF,
+             "workflow_sha": operation["workflow_sha"], "run_id": 41, "run_attempt": 2, "job_id": 51}
+    authority = SyntheticAuthority(tmp_path / "authority.sqlite")
+    first = IsolatedLifecycle(journal, FakeManualCI(), authority, operation, 1004, actor)
+    other_request = registry.release_identity(operation["pr"], operation["source_sha"],
+                    operation["workflow_sha"], operation["version"], "Pre-release", "8")
+    second = IsolatedLifecycle(journal, first.ci, authority, other_request, 1004, actor)
+    origin = {**actor, "pr": operation["pr"], "source_sha": operation["source_sha"]}
+    plans = [registry.plan_manual_allocation(m.read, m.request, origin) for m in (first, second)]
+    assert plans[0]["key"] == plans[1]["key"] == "allocation-1"
+    assert plans[0]["record"] != plans[1]["record"]
+    first.authority.approve(first.operation, "allocation", actor, plans[0])
+    first.allocate(origin)
+    refs = deepcopy(journal.refs)
+    with pytest.raises(registry.RegistryError, match="active allocation"):
+        second.allocate(origin)
+    with pytest.raises(registry.RegistryError):
+        registry.create_or_confirm(journal, plans[1]["key"], plans[1]["target"], plans[1]["record"])
+    assert journal.refs == refs
+    assert registry.read_registry(first.read)[1] == {1004: operation}
+
+
+@pytest.mark.parametrize("fault", [None, "apk", "provenance", "checksum"])
+def test_schema3_recovery_reads_only_original_signed_bytes(isolated, tmp_path, fault):
+    model = isolated
+    for stage in ("built", "verified"):
+        approve_stage(model, stage, stage_record(model, stage))
+    intent = registry.sign_intent_record(model.request, model.code, "41",
+                                         stage_record(model, "verified")["fingerprint"])
+    approve_stage(model, "intent", intent)
+    directory = tmp_path / "synthetic-recovery"
+    directory.mkdir()
+    apk = directory / "worker-arm64.apk"
+    provenance = directory / "PROVENANCE.txt"
+    sums = directory / "SHA256SUMS"
+    apk.write_bytes(b"synthetic-not-an-apk")
+    provenance.write_bytes(b"synthetic-provenance")
+    signed = stage_record(model, "signed")
+    signed.update(signed_sha256=sha256(apk.read_bytes()).hexdigest(),
+                  provenance_sha256=sha256(provenance.read_bytes()).hexdigest())
+    sums.write_text(signed["signed_sha256"] + "  worker-arm64.apk\n")
+    approve_stage(model, "signed", signed)
+    fresh = reopened(model)
+    if fault:
+        {"apk": apk, "provenance": provenance, "checksum": sums}[fault].write_bytes(b"changed")
+    before = deepcopy(model.journal.refs)
+    if fault:
+        with pytest.raises(registry.RegistryError):
+            registry.verify_recovered_signed(fresh.read, fresh.request, fresh.code, directory)
+    else:
+        assert registry.verify_recovered_signed(fresh.read, fresh.request, fresh.code, directory) == signed
+        assert registry.recovery_status(fresh.read, fresh.request, fresh.code)["action"] == "recover-original-signed-artifact"
+    assert model.journal.refs == before
+    assert not fresh.authority.attempted
+    assert not model.journal.releases

@@ -585,6 +585,7 @@ def manual_ci_jobs(api, source):
     """Exact-main evidence only; this read grants no release or allocation authority."""
     require(isinstance(source, str) and re.fullmatch(SHA, source), "invalid CI source SHA")
     evidence = []
+    final_checks = []
     specs = (
         ("python-tests.yml", "tests", "ubuntu-latest", ("Checkout", "Run complete test suite")),
         ("worker-rust-tests.yml", "rust-unit-tests", "ubuntu-24.04",
@@ -601,7 +602,7 @@ def manual_ci_jobs(api, source):
                 "unexpected CI workflow identity")
         route = f"actions/workflows/{workflow}/runs?head_sha={source}&event=workflow_dispatch&per_page=100"
 
-        def latest():
+        def latest(route=route, path=path, workflow_id=meta["id"]):
             page = api(route)
             runs = page["workflow_runs"]
             require(isinstance(runs, list) and page.get("total_count") == len(runs)
@@ -609,7 +610,7 @@ def manual_ci_jobs(api, source):
             for run in runs:
                 require(run.get("head_sha") == source and run.get("event") == "workflow_dispatch"
                         and run.get("head_branch") == "main" and run.get("path") == path
-                        and run.get("workflow_id") == meta["id"]
+                        and run.get("workflow_id") == workflow_id
                         and run.get("repository", {}).get("full_name") == REPOSITORY
                         and run.get("head_repository", {}).get("full_name") == REPOSITORY
                         and all(positive_integer(run.get(k)) for k in ("id", "run_number", "run_attempt")),
@@ -661,6 +662,13 @@ def manual_ci_jobs(api, source):
         evidence.append({"repository": REPOSITORY, "workflow": path, "workflow_id": meta["id"],
                          "event": "workflow_dispatch", "source_sha": source, "run_id": run["id"],
                          "run_attempt": run["run_attempt"], "job_id": job["id"]})
+        final_checks.append((latest, run["id"], run["run_attempt"]))
+    # Reject a newer failure/retry in an earlier workflow while a later
+    # workflow was being qualified. These observations are not atomic.
+    for latest, run_id, attempt in final_checks:
+        fresh = latest()
+        require((fresh["id"], fresh["run_attempt"]) == (run_id, attempt),
+                "manual CI changed during combined verification")
     return evidence
 
 
