@@ -40,7 +40,9 @@ def main():
     checkout, tree = subprocess.check_output(
         ["git", "rev-parse", "HEAD", "HEAD^{tree}"], text=True
     ).splitlines()
-    print(json.dumps({"checkout_sha": checkout, "source_tree": tree, "materials": materials},
+    from scripts.worker_installed_inputs import installed_inputs
+    installed = installed_inputs(Path("remote_worker_gui"))
+    print(json.dumps({"installed": installed, "checkout_sha": checkout, "source_tree": tree, "materials": materials},
                      sort_keys=True))
 
 
