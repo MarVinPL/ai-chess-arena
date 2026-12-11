@@ -171,3 +171,155 @@ kontroli GitHub. Publikacja HF pozostaje wyłączona; osobny odbiór musi
 potwierdzić przypięty oficjalny SDK/CLI, zaufany publisher OIDC z main,
 allowlistę danych, niezmienną wersję i odczyt SHA-256 po publikacji oraz
 bezpłatność. Nie dodano workflow publikacji ani HF Jobs.
+
+
+## Android Trusted Release: migracja czytników (#623 D1)
+
+Wewnętrzny dziennik alokacji obsługuje odczyt schema 1/2/3. Schema 3 wiąże
+rodzaj źródła i wersję polityki z dokładną tożsamością repozytorium, PR,
+SHA źródła i workflow oraz run/attempt/job. To walidacja strukturalna,
+nie dowód sukcesu CI ani zgoda na wydanie. Publiczny kontrakt V1 oraz
+algorytm operation ID pozostają niezmienione.
+
+Kolejność readers-first/writer-last: przed aktywacją należy zatrzymać nowe
+operacje wydawnicze, rozliczyć istniejące, zinwentaryzować i odebrać wszystkie
+aktywne czytniki oraz odciąć niezgodnych pisarzy. Dopiero wtedy osobno
+zatwierdzić dokładny SHA zaufanego workflow writera, bez poszerzania OIDC.
+Obecny writer odmawia schema 3. Po pierwszym trwałym wpisie schema 3
+nie wolno przywracać niezgodnych czytników ani resetować licznika; zachować
+całą historię i zablokować nowe alokacje. Przed tym wpisem rollback wymaga
+rozliczenia operacji i potwierdzenia nieobecności schema 3. Nieznany wynik
+publikacji pozostaje reconcile-only. D2/D3, rzeczywiste przełączenie i
+publikacja nadal HOLD. Szczegóły: docs/worker-android-release-metadata-v1.md.
+
+
+### #623 D2 — ręczna kwalifikacja compile-only
+
+Istniejący caller Worker otrzymuje ręczne wejście exact-main z pełnym SHA i
+jawnym potwierdzeniem darmowych zasobów. Guard porównuje repozytorium, event,
+ref, SHA workflow, checkout i aktualny main przed dopuszczeniem, po wejściu
+do joba oraz bezpośrednio przed kompilacją. Ręczna ścieżka używa istniejącego
+reusable ARM64; desktop, PR Android i prune są pomijane. Automatyczne
+filtry push/PR, limity, cache i istniejące narzędzia pozostają bez zmian.
+
+Ręczne przebiegi mają odrębne grupy workflow. Wspólna kolejka joba ARM64
+dla SHA ma cancel-in-progress=false i queue=max (maksymalnie 100
+oczekujących; nadmiar może zostać anulowany). To kontrakt źródłowy, nie
+potwierdzenie rzeczywistej współbieżności schedulera. Potwierdzenie darmowych
+zasobów przed dispatch, dokładny odbiór run/attempt/job, integracja obu
+bramek CI, D3 i odbiór operacyjny pozostają wymagane. Nie uruchomiono
+ręcznej kompilacji, nie aktywowano writera ani wydania.
+
+### #623 D2-B — wspólna bramka dowodów CI
+
+Rezerwacja i preflight buildu korzystają z jednego weryfikatora rejestru.
+Preflight pobiera kod z dokładnego zaufanego SHA workflow i wywołuje
+wyłącznie verify-ci; nie uzyskuje możliwości zapisu. Dotychczasowe zestawy
+wymaganych jobów dla Pre-release PR oraz Latest pozostają bez zmian.
+
+Nowa, na razie wyłącznie odczytowa kwalifikacja merged-main Pre-release
+wymaga trzech workflow dispatch na tym samym SHA main: Python, Rust i
+Android. Weryfikuje tożsamość workflow, repozytorium i runu, najnowszy
+run oraz jego dokładny attempt, job, runner i wymagane zakończone kroki.
+Brak pełnych danych, nowszy nieudany run, pominięta kompilacja, niespójny
+attempt lub aktywny desktop/prune oznaczają odmowę. D3 dopiero zintegruje
+ten wynik z autoryzacją release i TR08-B. Nie włączono trybu wydawniczego.
+
+### #623 D3-A — kwalifikacja źródła i model TR08-B
+
+Odczytowa kwalifikacja merged-main Pre-release sprawdza rzeczywisty PR
+z tego repozytorium i jego merge SHA oraz aktualny ref main przed
+i po kwalifikacji CI. Nie nadaje autoryzacji wydawniczej. Zmiana main
+przed claim oznacza STOP; niepewny wynik claim oznacza RECONCILE.
+Potwierdzony claim z niezmiennym snapshotem pozwala modelowi rozróżnić
+późniejszą zmianę main od zmiany tożsamości. Odwołana autoryzacja nadal
+oznacza STOP. To izolowany model odczytowy, a nie aktywna ścieżka zapisu.
+Obserwacja ref i zapis claim nie są atomowe. Integracja rzeczywistego
+ACK claim, autoryzacji i lifecycle oraz writer pozostają nieodebrane.
+
+### #623 D3-B — inspekcja pochodzenia lifecycle
+
+Odczytowa operacja inspect-manual-lifecycle wiąże rezerwację schema 3
+z zapisanym pochodzeniem workflow oraz dokładnym run/attempt/job.
+Sprawdza rzeczywiste kroki niezależnego builda, atestacji i podpisu,
+powiązany sign-intent oraz tożsamość dostępnego artefaktu. Powtarza
+odczyt rejestru i main przed końcem inspekcji. Wcześniejszy lub
+współbieżny claim wymaga RECONCILE; poprawna inspekcja nadal zwraca HOLD.
+Metadane Actions i trwała historia nie dowodzą bieżącej zgody właściciela
+ani otrzymania ACK claim przez ten sam proces. Oba tryby writera są
+odrzucane przez tę operację; bez zmian przypięcia OIDC i produkcji.
+
+### #623 D3-C — izolowany zapis lifecycle i ACK claim
+
+Plany zapisu schema 3 są odczytowe i weryfikują aktualną rezerwację,
+kolejność etapów, sign-intent, niezmienne digests oraz aktualny main.
+Izolowany adapter testowy zapisuje wyłącznie w FakeGitHub; osobny
+syntetyczny magazyn zgód wiąże operację, etap, wykonawcę i dokładną
+treść rekordu. Przed utworzeniem referencji claim ponownie sprawdza
+zgodę i main. Po potwierdzeniu odpowiedzi oraz zgodnego readback model
+może zwrócić PINNED SNAPSHOT. Utrata lub błędna odpowiedź wymaga
+RECONCILE; odwołanie zgody wymaga STOP. Nie ma ścieżki publikacji.
+Odczyt main i utworzenie referencji nie są atomowe.
+
+### #623 D3-D — trwała koordynacja w izolacji
+
+Testowy magazyn zgód i prób claim korzysta z osobnych połączeń SQLite
+w katalogu tymczasowym. BEGIN IMMEDIATE, synchronous=FULL i unikalny
+klucz operacji zapobiegają ponowieniu próby po restarcie i konkurencji
+procesów. Utrwalony ACK ma znaczenie audytowe; nowy wykonawca nie
+odzyskuje prawa publikacji. Alokacja i receipt mają osobne zgody
+związane z dokładną treścią rekordu. Receipt wymaga obserwacji
+istniejącego wydania, tagu i wszystkich assetów. Produkcyjny writer,
+rzeczywiste OIDC i wydawanie pozostają nieaktywne.
+
+### #623 APK-5B — wspólna bramka CI i zakres zmian
+
+Bramki rezerwacji i builda korzystają z jednego kwalifikatora CI.
+Tryb diagnostyczny merged-main Pre-release wymaga exact-SHA oraz
+bieżącego main; faza build dodatkowo sprawdza aktualną alokację schema 3
+przed i po kwalifikacji. Scope pochodzi z porównania dokładnego commita
+z pierwszym rodzicem, bez deklaracji operatora. Niepełna lista zmian
+blokuje kwalifikację. Docs są wymagane zawsze, Browser E2E można
+pominąć tylko dla udowodnionej zmiany wyłącznie dokumentacji Markdown;
+niejednoznaczny squash/rebase wymaga Browser E2E. Wszystkie wymagane
+joby i kroki muszą rzeczywiście zakończyć się sukcesem, z recheck
+run/attempt. Dotychczasowy Latest pozostaje bez zmian.
+Nowe fazy są odczytowe i nie uruchamiają writera ani wydania.
+
+
+### #623 APK-5C — admission i oddzielna autoryzacja w izolacji
+
+Odczytowy plan admission wiąże aktywną rezerwację schema 3,
+jej oryginalny run/attempt/job, dokładne CI i aktualny main przed
+buildem. Testowy adapter używa istniejącego weryfikatora RS256,
+jednorazowego klucza testowego i oddzielnych trwałych zgód dla
+builda, atestacji, podpisanego dowodu i recovery. Zmiana main,
+CI lub cofnięcie zgody przed callbackiem zatrzymuje build.
+Dowody builda i podpisanych bajtów są sprawdzane niezależnie
+w syntetycznym środowisku. To nie jest rzeczywisty build APK,
+autoryzacja GitHub OIDC ani uruchomienie produkcyjnego writera.
+
+
+### #623 APK-5C.2 — recovery claim i receipt w izolacji
+
+Odczytowe plany wymagają przygotowanego tagu pierwotnego źródła,
+oryginalnego zestawu plików, podpisanego dowodu i nowego SHA workflow.
+Testowy adapter zapisuje wyłącznie w FakeGitHub, stosując odrębne
+autoryzacje claim i receipt oraz wspólną trwałą blokadę próby.
+Przed zapisem referencji ponownie sprawdza dowody i autoryzację.
+Brak ACK oznacza RECONCILE; poprawny ACK nie daje nowej sesji
+prawa publikacji. Receipt dotyczy wyłącznie zaobserwowanego
+wydania z dokładnymi assetami i nie jest operacją wydawniczą.
+
+
+### #623 APK-5D — readers-first i fencing (kontrakt izolowany)
+
+Kontrakt odczytowy wymaga kompletnej inwentaryzacji ról czytników
+i writerów, zgodnej projekcji V1, dokładnego SHA czytnika, zamkniętego
+admission oraz dowodu wyłączenia writerów. Przed przygotowaniem
+kandydata schema 3 i przed rollbackiem do starego czytnika wymaga
+rozliczenia operacji i niepewnych prób. W modelu SQLite generacja
+fence rośnie przy każdym zatwierdzonym przejściu, a stara generacja
+jest odrzucana także po restarcie i rollbacku. Żadna decyzja nie
+uruchamia writera; writer_sha pozostaje null. Dowody aktywnych
+usług i rzeczywista migracja wymagają oddzielnego odbioru.

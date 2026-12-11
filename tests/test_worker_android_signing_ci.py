@@ -43,4 +43,8 @@ def test_android_only_no_irrelevant_rebuilds():
     assert "false && needs.detect.outputs.linux == 'true'" in caller
     assert "false && needs.detect.outputs.windows == 'true'" in caller
     assert "    paths:" in caller
-    assert not any(line.strip() == "workflow_dispatch:" for line in caller.splitlines())
+    assert caller.count("  workflow_dispatch:") == 1
+    assert "scripts/android_manual_ci_guard.sh" in caller
+    assert "free_resources_confirmed:" in caller
+    assert "id-token: write" not in CALLED.read_text()
+    assert "contents: write" not in CALLED.read_text()

@@ -19,7 +19,9 @@ def test_android_sdk_installer_uses_available_api_36_platform():
 
 def test_only_reviewed_android_workflow_changes_trigger_builds():
     parent = (ROOT / ".github/workflows/worker-multiplatform.yml").read_text(encoding="utf-8")
-    assert "workflow_dispatch:" not in parent
+    assert parent.count("  workflow_dispatch:") == 1
+    assert "expected_source_sha:" in parent
+    assert "scripts/android_manual_ci_guard.sh" in parent
     assert "    paths:" in parent
     assert "      - '.github/workflows/android-worker-apk.yml'" in parent
     assert "      - '.github/workflows/worker-multiplatform.yml'" in parent

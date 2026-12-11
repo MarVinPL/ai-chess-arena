@@ -252,6 +252,8 @@ class RegistryRecords(dict):
     def __init__(self):
         super().__init__()
         self.operation_keys = {}
+        self.source_identities = {}
+        self.schema3_seen = False
         self.current_code = None
         self.revision = 0
         self.reusable = set()
@@ -265,6 +267,43 @@ class RegistryRecords(dict):
 def reservation_identity(record):
     return release_identity(record["pr"], record["source_sha"], record["workflow_sha"],
                             record["version"], record["channel"], record["sequence"])
+
+
+SOURCE_AUTH_FIELDS = {"repository", "pr", "source_sha", "workflow_sha",
+                      "run_id", "run_attempt", "job_id", "workflow_ref"}
+SOURCE_WORKFLOW_REF = (REPOSITORY +
+                       "/.github/workflows/worker-android-trusted-release.yml@refs/heads/main")
+
+
+def allocation_source_identity(record, request):
+    """Validate the immutable internal source envelope without changing V1."""
+    if record["schema"] in (1, 2):
+        return {"source_kind": ("merged-main" if request["channel"] == "Latest" else "pr-head"),
+                "source_policy_version": 0, "source_authorization": None}
+    require(record["schema"] == 3, "unknown allocation schema")
+    kind = record.get("source_kind")
+    version = record.get("source_policy_version")
+    auth = record.get("source_authorization")
+    require(kind in ("pr-head", "merged-main") and type(version) is int and version == 1,
+            "unknown source policy")
+    require((kind == "pr-head" and request["channel"] == "Pre-release") or
+            (kind == "merged-main" and request["source_sha"] == request["workflow_sha"]),
+            "source kind and release identity differ")
+    require(isinstance(auth, dict) and auth.keys() == SOURCE_AUTH_FIELDS,
+            "invalid source authorization fields")
+    require(auth["repository"] == REPOSITORY and auth["pr"] == request["pr"]
+            and auth["source_sha"] == request["source_sha"]
+            and auth["workflow_sha"] == request["workflow_sha"]
+            and auth["workflow_ref"] == SOURCE_WORKFLOW_REF
+            and all(positive_integer(auth[k]) for k in ("run_id", "run_attempt", "job_id")),
+            "source authorization does not bind allocation")
+    return {"source_kind": kind, "source_policy_version": version,
+            "source_authorization": dict(auth)}
+
+
+def require_legacy_writer(records):
+    # Readers-first rollout: no old-policy writes after a schema-3 allocation.
+    require(not records.schema3_seen, "schema 3 writer activation is on HOLD")
 
 
 def read_registry(api, *, include_lifecycle=False, include_abandoned=False,
@@ -284,7 +323,7 @@ def read_registry(api, *, include_lifecycle=False, include_abandoned=False,
         record = strict_json(tag["message"])
         target = tag["object"]
         require(tag["tag"] == f"{NAMESPACE}/{key}" and target["type"] == "commit"
-                and type(record["schema"]) is int and record["schema"] in (1, 2),
+                and type(record["schema"]) is int and record["schema"] in (1, 2, 3),
                 "invalid reservation tag object")
         code = record["version_code"]
         sha = target["sha"]
@@ -300,16 +339,20 @@ def read_registry(api, *, include_lifecycle=False, include_abandoned=False,
             identity = reservation_identity(record)
             require(code not in legacy and record == {"schema": 1, "version_code": code, **identity}
                     and sha == identity["source_sha"], "invalid or duplicate reservation")
-            legacy[code] = identity
+            legacy[code] = (identity, allocation_source_identity(record, identity))
         elif match := re.fullmatch(rf"allocation-({NUMBER})", key):
             identity = reservation_identity(record)
             revision = int(match[1])
+            require(record["schema"] in (2, 3), "invalid allocation schema")
+            source_identity = allocation_source_identity(record, identity)
+            extension = source_identity if record["schema"] == 3 else {}
             require(revision not in allocations and type(record.get("revision")) is int
-                    and record == {"schema": 2, "version_code": code,
-                    "revision": revision, **identity} and sha == identity["source_sha"],
+                    and record == {"schema": record["schema"], "version_code": code,
+                    "revision": revision, **identity, **extension} and sha == identity["source_sha"],
                     "invalid or duplicate allocation")
-            allocations[revision] = (code, identity)
+            allocations[revision] = (code, identity, record["schema"], source_identity)
         else:
+            require(record["schema"] in (1, 2), "schema 3 only applies to allocations")
             require(key not in evidence, "duplicate operation evidence")
             evidence[key] = (record, sha)
 
@@ -320,9 +363,16 @@ def read_registry(api, *, include_lifecycle=False, include_abandoned=False,
 
     claims, receipts, abandoned, lifecycle, sign_intents = {}, {}, {}, {}, {}
     high = floor = baseline
-    ordered = [(code, request, False) for code, request in sorted(legacy.items())]
-    ordered += [(code, request, True) for _, (code, request) in sorted(allocations.items())]
-    for code, request, routed in ordered:
+    ordered = [(code, request, 1, source_identity)
+               for code, (request, source_identity) in sorted(legacy.items())]
+    ordered += [entry for _, entry in sorted(allocations.items())]
+    for code, request, schema, source_identity in ordered:
+        routed = schema != 1
+        require(not records.schema3_seen or schema == 3, "allocation schema downgrade")
+        records.schema3_seen |= schema == 3
+        operation_id = release_operation_id(request, code)
+        require(operation_id not in records.source_identities, "duplicate allocation operation identity")
+        records.source_identities[operation_id] = source_identity
         current = records.current_code
         require(current is None or current in abandoned or current in receipts,
                 "older reservation remains unresolved")
@@ -336,7 +386,7 @@ def read_registry(api, *, include_lifecycle=False, include_abandoned=False,
         records[code] = request
         records.reusable.discard(code)
         if routed:
-            records.operation_keys[code] = release_operation_id(request, code)
+            records.operation_keys[code] = operation_id
         prefix = f"op-{records.operation_keys[code]}-" if routed else ""
         for mapping in (claims, receipts, abandoned, lifecycle):
             mapping.pop(code, None)
@@ -426,6 +476,7 @@ def record_stage(api, request, code, stage, *, fingerprint, unsigned_sha256, bui
     """Append a create-only stage; exact retries are idempotent."""
     require(stage in STAGES, "unknown lifecycle stage")
     baseline, records, claims, _, lifecycle, abandoned = read_registry(api, include_lifecycle=True, include_abandoned=True)
+    require_legacy_writer(records)
     require(baseline is not None and records.get(code) == request
             and code == records.current_code, "lifecycle reservation is not current")
     require(code not in abandoned, "release is abandoned")
@@ -514,6 +565,7 @@ def abandonment_record(request, code, reason):
 
 def abandon_release(api, request, code, reason):
     baseline, records, claims, _, abandoned = read_registry(api, include_abandoned=True)
+    require_legacy_writer(records)
     require(records.get(code) == request and baseline is not None, "abandonment reservation differs")
     decision = abandonment_record(request, code, reason)
     require(code not in claims, "publication already claimed; reconcile instead")
@@ -529,9 +581,182 @@ def abandon_release(api, request, code, reason):
     return decision
 
 
-def verify_test_ci(api, request):
-    """Require successful runs and actual jobs for the exact authorized source."""
+def manual_ci_scope(api, request):
+    """Conservative scope from the immutable main commit, including renames.
+
+    The compare endpoint caps its file list at 300. Reject that boundary
+    and incomplete commit listings instead of treating a partial diff as safe.
+    """
     source = request["source_sha"]
+    require(isinstance(source, str) and re.fullmatch(SHA, source), "invalid CI source SHA")
+    pr = api("pulls/" + request["pr"])
+    require(type(pr.get("number")) is int and str(pr["number"]) == request["pr"]
+            and pr.get("merged") is True and pr.get("state") == "closed"
+            and pr.get("merge_commit_sha") == source
+            and pr.get("base", {}).get("ref") == "main"
+            and pr.get("base", {}).get("repo", {}).get("full_name") == REPOSITORY
+            and pr.get("head", {}).get("repo", {}).get("full_name") == REPOSITORY,
+            "invalid merged PR for scope evidence")
+    commit = api(f"commits/{source}")
+    parents = commit.get("parents")
+    require(commit.get("sha") == source and isinstance(parents, list)
+            and len(parents) in (1, 2)
+            and all(isinstance(item.get("sha"), str) and re.fullmatch(SHA, item["sha"])
+                    and item["sha"] != source for item in parents)
+            and len({item["sha"] for item in parents}) == len(parents),
+            "missing exact source parent")
+    parent = parents[0]["sha"]
+    require(isinstance(parent, str) and re.fullmatch(SHA, parent) and parent != source,
+            "invalid source parent")
+    comparison = api(f"compare/{parent}...{source}")
+    commits = comparison.get("commits")
+    files = comparison.get("files")
+    require(comparison.get("base_commit", {}).get("sha") == parent
+            and comparison.get("merge_base_commit", {}).get("sha") == parent
+            and comparison.get("status") == "ahead"
+            and comparison.get("behind_by") == 0
+            and isinstance(commits, list) and 0 < len(commits) <= 250
+            and comparison.get("ahead_by") == comparison.get("total_commits") == len(commits)
+            and commits[-1].get("sha") == source
+            and isinstance(files, list) and 0 < len(files) < 300,
+            "incomplete exact-main scope evidence")
+    paths = set()
+    for entry in files:
+        status = entry.get("status")
+        require(status in ("added", "removed", "modified", "renamed", "copied", "changed"),
+                "unknown scope file status")
+        names = [entry.get("filename")]
+        if status in ("renamed", "copied"):
+            names.append(entry.get("previous_filename"))
+        for name in names:
+            require(isinstance(name, str) and name and not name.startswith("/")
+                    and all(part not in ("", ".", "..") for part in name.split("/"))
+                    and not any(ord(ch) < 32 for ch in name), "invalid scope path")
+            paths.add(name)
+    # Match the conservative Browser E2E routing: only documentation Markdown
+    # can skip browser tests. Documentation build is always required here;
+    # exact-main docs evidence does not replace the earlier PR impact gate.
+    # For single-parent merges with multiple (or unknown) PR commits we
+    # cannot distinguish squash from rebase. The last diff alone may not
+    # represent the whole PR; require Browser E2E even for Markdown paths.
+    whole_pr_scope = len(parents) == 2 or (type(pr.get("commits")) is int and pr["commits"] == 1)
+    browser = not whole_pr_scope or any(not (path.endswith(".md") and
+                       (path.startswith("docs/") or path in ("README.md", "CONTRIBUTING.md")))
+                  for path in paths)
+    return {"parent_sha": parent, "source_sha": source, "paths": sorted(paths),
+            "docs": True, "browser": browser}
+
+
+def manual_ci_jobs(api, request):
+    """Exact-main evidence only; this read grants no release or allocation authority."""
+    source = request["source_sha"]
+    require(isinstance(source, str) and re.fullmatch(SHA, source), "invalid CI source SHA")
+    evidence = []
+    final_checks = []
+    scope = manual_ci_scope(api, request)
+    specs = [
+        ("python-tests.yml", "tests", "ubuntu-latest", ("Checkout", "Run complete test suite")),
+        ("worker-rust-tests.yml", "rust-unit-tests", "ubuntu-24.04",
+         ("Run Rust library tests (no desktop packaging)",)),
+        ("worker-multiplatform.yml", "android_main / apk", "ubuntu-24.04",
+         ("Recheck manual exact-main admission after queue",
+          "Recheck manual exact main immediately before compilation",
+          "Compile Android Worker", "Verify signature and SHA-256")),
+        ("docs-check.yml", "docs", "ubuntu-24.04",
+         ("Run documentation-only regressions", "Validate public source scope before generating proposals",
+          "Check generated fragments", "Build HTML and native print view")),
+    ]
+    if scope["browser"]:
+        specs.append(("browser-e2e-v2.yml", "Browser E2E", "ubuntu-24.04",
+                      ("Verify live sandbox", "Existing desktop and mobile smoke",
+                       "Existing 11 headless regressions (including synthetic Android UI)",
+                       "Native browser zoom 200% under Xvfb", "axe-core WCAG A/AA and negative regression")))
+    for workflow, name, runner, steps in specs:
+        path = ".github/workflows/" + workflow
+        meta = api("actions/workflows/" + workflow)
+        require(meta.get("path") == path and positive_integer(meta.get("id")),
+                "unexpected CI workflow identity")
+        route = f"actions/workflows/{workflow}/runs?head_sha={source}&event=workflow_dispatch&per_page=100"
+
+        def latest(route=route, path=path, workflow_id=meta["id"]):
+            page = api(route)
+            runs = page["workflow_runs"]
+            require(isinstance(runs, list) and page.get("total_count") == len(runs)
+                    and 0 < len(runs) <= 100, "missing or incomplete manual CI runs")
+            for run in runs:
+                require(run.get("head_sha") == source and run.get("event") == "workflow_dispatch"
+                        and run.get("head_branch") == "main" and run.get("path") == path
+                        and run.get("workflow_id") == workflow_id
+                        and run.get("repository", {}).get("full_name") == REPOSITORY
+                        and run.get("head_repository", {}).get("full_name") == REPOSITORY
+                        and all(positive_integer(run.get(k)) for k in ("id", "run_number", "run_attempt")),
+                        "manual CI run identity mismatch")
+            require(len({r["run_number"] for r in runs}) == len(runs)
+                    and len({r["id"] for r in runs}) == len(runs), "ambiguous manual CI runs")
+            run = max(runs, key=lambda row: row["run_number"])
+            require(run.get("status") == "completed" and run.get("conclusion") == "success",
+                    "latest manual CI did not pass")
+            return run
+
+        run = latest()
+        jobs_page = api(f"actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs?per_page=100")
+        jobs = jobs_page["jobs"]
+        require(isinstance(jobs, list) and jobs_page.get("total_count") == len(jobs)
+                and 0 < len(jobs) <= 100, "missing or incomplete manual CI jobs")
+        require(len({j.get("id") for j in jobs}) == len(jobs), "duplicate manual CI job ID")
+        for job in jobs:
+            require(positive_integer(job.get("id")) and job.get("run_id") == run["id"]
+                    and job.get("run_attempt") == run["run_attempt"] and job.get("head_sha") == source
+                    and job.get("head_branch") == "main", "manual CI job identity mismatch")
+
+        def unique_job(job_name):
+            selected = [j for j in jobs if j.get("name") == job_name]
+            require(len(selected) == 1, "missing or ambiguous manual CI job")
+            return selected[0]
+
+        def successful(job, required_steps, label):
+            require(job.get("status") == "completed" and job.get("conclusion") == "success"
+                    and job.get("labels") == [label]
+                    and isinstance(job.get("runner_name"), str)
+                    and job["runner_name"].startswith("GitHub Actions "), "required manual CI job did not pass")
+            for step_name in required_steps:
+                matches = [s for s in job.get("steps", []) if s.get("name") == step_name]
+                require(len(matches) == 1 and matches[0].get("status") == "completed"
+                        and matches[0].get("conclusion") == "success", "required manual CI step did not pass")
+
+        job = unique_job(name)
+        successful(job, steps, runner)
+        if workflow == "worker-multiplatform.yml":
+            successful(unique_job("detect"), ("Admit exact-main manual compile-only",), runner)
+            for skipped in ("linux", "windows", "android", "prune"):
+                unused = unique_job(skipped)
+                require(unused.get("status") == "completed" and unused.get("conclusion") == "skipped",
+                        "manual CI selected unexpected platform or prune")
+        fresh = latest()
+        require((fresh["id"], fresh["run_attempt"]) == (run["id"], run["run_attempt"]),
+                "manual CI changed during verification")
+        evidence.append({"repository": REPOSITORY, "workflow": path, "workflow_id": meta["id"],
+                         "event": "workflow_dispatch", "source_sha": source, "run_id": run["id"],
+                         "run_attempt": run["run_attempt"], "job_id": job["id"]})
+        final_checks.append((latest, run["id"], run["run_attempt"]))
+    # Reject a newer failure/retry in an earlier workflow while a later
+    # workflow was being qualified. These observations are not atomic.
+    for latest, run_id, attempt in final_checks:
+        fresh = latest()
+        require((fresh["id"], fresh["run_attempt"]) == (run_id, attempt),
+                "manual CI changed during combined verification")
+    return evidence
+
+
+def verify_test_ci(api, request, *, source_kind=None):
+    """Shared read gate; historical source policy remains unchanged until D3."""
+    source = request["source_sha"]
+    if source_kind == "merged-main" and request["channel"] == "Pre-release":
+        require(source == request["workflow_sha"], "merged-main CI requires exact workflow SHA")
+        return manual_ci_jobs(api, request)
+    require(source_kind is None or
+            (source_kind == "pr-head" and request["channel"] == "Pre-release") or
+            (source_kind == "merged-main" and request["channel"] == "Latest"), "invalid CI source kind")
     expected = [("python-tests.yml", "push", "tests"),
                 ("python-tests.yml", "pull_request", "tests"),
                 ("worker-multiplatform.yml", "pull_request", "android / apk")]
@@ -551,6 +776,416 @@ def verify_test_ci(api, request):
                     for item in jobs["jobs"]), "required test CI job did not pass")
 
 
+def observe_main(api):
+    ref = api("git/ref/heads/main")
+    require(ref.get("ref") == "refs/heads/main", "main reference identity differs")
+    target = ref.get("object", {})
+    sha = target.get("sha")
+    require(target.get("type") == "commit" and isinstance(sha, str)
+            and re.fullmatch(SHA, sha), "invalid main commit")
+    return sha
+
+
+def qualify_release_source(api, request, source_kind):
+    """Read-only D3 source qualification; not permission to allocate or publish."""
+    require(reservation_identity(request) == request, "invalid source request")
+    require(source_kind in ("pr-head", "merged-main"), "unknown source kind")
+    pr = api("pulls/" + request["pr"])
+    require(type(pr.get("number")) is int and str(pr["number"]) == request["pr"],
+            "source PR identity differs")
+    base, head = pr.get("base", {}), pr.get("head", {})
+    require(base.get("ref") == "main" and base.get("repo", {}).get("full_name") == REPOSITORY
+            and head.get("repo", {}).get("full_name") == REPOSITORY, "foreign source PR")
+    if source_kind == "pr-head":
+        require(request["channel"] == "Pre-release" and pr.get("state") == "open"
+                and pr.get("merged") is False and head.get("sha") == request["source_sha"],
+                "PR head not qualified")
+    else:
+        require(pr.get("state") == "closed" and pr.get("merged") is True
+                and pr.get("merge_commit_sha") == request["source_sha"] == request["workflow_sha"],
+                "merged source not qualified")
+        if request["channel"] == "Pre-release":
+            require(observe_main(api) == request["source_sha"], "main changed before qualification")
+    return {"repository": REPOSITORY, "pr": request["pr"], "source_kind": source_kind,
+            "source_sha": request["source_sha"], "workflow_sha": request["workflow_sha"]}
+
+
+def qualify_manual_release(api, request):
+    """Combine source and CI qualification, bracketed by live source observations."""
+    require(request["channel"] == "Pre-release", "manual qualification is Pre-release only")
+    source = qualify_release_source(api, request, "merged-main")
+    evidence = verify_test_ci(api, request, source_kind="merged-main")
+    require(qualify_release_source(api, request, "merged-main") == source,
+            "source changed during CI qualification")
+    return {"source": source, "ci": evidence, "release_authorized": False}
+
+
+def qualify_release_ci_gate(api, request, *, phase, source_kind=None, code=None):
+    """Common read-only CI admission for reservation and build.
+
+    The new source route remains diagnostic. Legacy release callers keep
+    their existing policy; the gate does not activate a writer.
+    """
+    require(phase in ("reserve", "build"), "invalid CI gate phase")
+    if source_kind != "merged-main" or request["channel"] != "Pre-release":
+        require(code is None, "explicit code is only for manual merged-main build")
+        return verify_test_ci(api, request, source_kind=source_kind)
+    require((phase == "reserve" and code is None)
+            or (phase == "build" and code_ok(code)), "invalid manual CI gate code")
+    if phase == "build":
+        manual_write_plan_context(api, request, code)
+    result = qualify_manual_release(api, request)
+    if phase == "build":
+        manual_write_plan_context(api, request, code)
+        require(observe_main(api) == request["source_sha"], "main changed after build gate")
+    return {**result, "gate": phase, "writer_activation": "HOLD"}
+
+
+def plan_manual_build_admission(api, request, code):
+    """Read-only pre-build checkpoint, not permission to execute a build.
+
+    Bind the original reservation and exact CI evidence before a caller
+    seeks independent approval. Never reuse an already-built operation.
+    """
+    records, stages, intents = manual_write_plan_context(api, request, code)
+    require(not stages and not any(k[0] == code for k in intents),
+            "build already started; review existing evidence")
+    operation = records.operation_keys[code]
+    identity = records.source_identities[operation]
+    origin = verify_trusted_job_origin(
+        api, request, identity["source_authorization"], "reserve",
+        "Reserve an Android versionCode for the exact source", completed_run=True)
+    qualification = qualify_release_ci_gate(api, request, phase="build",
+                                             source_kind="merged-main", code=code)
+    current, current_stages, current_intents = manual_write_plan_context(api, request, code)
+    require(current.operation_keys[code] == operation
+            and current.source_identities[operation] == identity
+            and not current_stages and not any(k[0] == code for k in current_intents)
+            and observe_main(api) == request["source_sha"], "build admission changed")
+    return {"key": "diagnostic-build-admission-" + operation, "target": request["source_sha"],
+            "record": {"operation_id": operation, "version_code": code, "request": request,
+                       "reservation_origin": origin, "qualification": qualification}, "existing": False}
+
+
+def tr08_snapshot_decision(api, request, code, *, claim_outcome, authorization_valid,
+                           confirmed_claim=None):
+    """Read-only decision model for the new source policy, not a publication grant.
+
+    Unknown claim outcomes must never become another publication attempt.
+    A confirmed claim is accepted only from matching durable journal evidence.
+    The future caller must independently verify current authorization.
+    """
+    require(request["channel"] == "Pre-release"
+            and request["source_sha"] == request["workflow_sha"], "TR08-B source policy differs")
+    require(claim_outcome in ("not-attempted", "unknown", "confirmed"), "unknown claim outcome")
+    if claim_outcome == "unknown":
+        return {"decision": "RECONCILE", "main_changed": None}
+    _, records, claims, receipts, abandoned = read_registry(api, include_abandoned=True)
+    require(records.get(code) == request and code not in abandoned, "snapshot reservation differs")
+    op_id = records.operation_keys.get(code)
+    identity = records.source_identities.get(op_id, {})
+    require(identity.get("source_kind") == "merged-main"
+            and identity.get("source_policy_version") == 1, "TR08-B requires schema 3 identity")
+    if code in receipts or (code in claims and claim_outcome != "confirmed"):
+        return {"decision": "RECONCILE", "main_changed": None}
+    if authorization_valid is not True:
+        return {"decision": "STOP", "main_changed": None}
+    if claim_outcome == "confirmed":
+        require(code in claims and code == records.current_code
+                and claims[code][0].get("schema") == 2
+                and confirmed_claim == claims[code][0],
+                "confirmed claim lacks matching durable evidence")
+        require("recovery" not in claims[code][0], "recovery requires separate authorization")
+    else:
+        require(code == records.current_code, "snapshot reservation is not current")
+    try:
+        changed = observe_main(api) != request["source_sha"]
+    except (RegistryError, OSError, KeyError, TypeError, ValueError):
+        return {"decision": "STOP" if claim_outcome == "not-attempted" else "RECONCILE",
+                "main_changed": None}
+    if claim_outcome == "confirmed":
+        return {"decision": "PINNED SNAPSHOT", "main_changed": changed}
+    return {"decision": "STOP" if changed else "ELIGIBLE", "main_changed": changed}
+
+
+def verify_trusted_job_origin(api, request, origin, name, step, *, completed_run):
+    """Corroborate an immutable journal origin against GitHub Actions metadata.
+
+    Historical evidence is not a current authorization or an OIDC token.
+    """
+    require(origin.get("repository") == REPOSITORY
+            and all(positive_integer(origin.get(k)) for k in ("run_id", "run_attempt", "job_id")),
+            "invalid trusted job origin")
+    run_id, attempt, job_id = (origin[k] for k in ("run_id", "run_attempt", "job_id"))
+    path = ".github/workflows/worker-android-trusted-release.yml"
+    workflow = api("actions/workflows/worker-android-trusted-release.yml")
+    require(workflow.get("path") == path and positive_integer(workflow.get("id")),
+            "trusted workflow identity differs")
+    run = api(f"actions/runs/{run_id}/attempts/{attempt}")
+    require(all(positive_integer(run.get(k)) for k in ("id", "run_attempt", "workflow_id"))
+            and run["id"] == run_id and run["run_attempt"] == attempt
+            and run["workflow_id"] == workflow["id"] and run.get("path") == path
+            and run.get("event") == "workflow_dispatch" and run.get("head_branch") == "main"
+            and run.get("head_sha") == request["workflow_sha"]
+            and run.get("repository", {}).get("full_name") == REPOSITORY
+            and run.get("head_repository", {}).get("full_name") == REPOSITORY,
+            "trusted origin run identity differs")
+    if completed_run:
+        require(run.get("status") == "completed" and run.get("conclusion") == "success",
+                "reservation origin run did not pass")
+    else:
+        require(run.get("status") in ("in_progress", "completed"),
+                "signing origin run is unavailable")
+    page = api(f"actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")
+    jobs = page["jobs"]
+    require(isinstance(jobs, list) and page.get("total_count") == len(jobs)
+            and 0 < len(jobs) <= 100, "incomplete trusted job listing")
+    require(all(positive_integer(j.get("id")) for j in jobs)
+            and len({j["id"] for j in jobs}) == len(jobs), "duplicate or invalid trusted job ID")
+
+    def verify_job(job_name, required_steps, expected_id=None):
+        matches = [job for job in jobs if job.get("name") == job_name]
+        require(len(matches) == 1, "ambiguous trusted origin job")
+        job = matches[0]
+        require((expected_id is None or job["id"] == expected_id)
+                and positive_integer(job.get("run_id")) and job["run_id"] == run_id
+                and positive_integer(job.get("run_attempt")) and job["run_attempt"] == attempt
+                and job.get("head_sha") == request["workflow_sha"] and job.get("head_branch") == "main"
+                and job.get("status") == "completed" and job.get("conclusion") == "success"
+                and job.get("labels") == ["ubuntu-24.04"]
+                and isinstance(job.get("runner_name"), str)
+                and job["runner_name"].startswith("GitHub Actions "), "trusted origin job did not pass")
+        for required_step in required_steps:
+            steps = [item for item in job.get("steps", []) if item.get("name") == required_step]
+            require(len(steps) == 1 and steps[0].get("status") == "completed"
+                    and steps[0].get("conclusion") == "success", "trusted origin step did not pass")
+
+    if name == "sign":
+        verify_job("build", ("Compile Android Worker in an untrusted job WITHOUT secrets",
+                             "Verify unsigned-by-original APK identity and make content-addressed artifact"))
+        verify_job("attest", ("Independently verify build APK before attestation",
+                              "Record independently verified build evidence"))
+        verify_job(name, ("Verify immutable attestation before accessing signing secrets", step,
+                          "Independently verify original signature, version and provenance"), job_id)
+    else:
+        verify_job(name, (step,), job_id)
+    return {"run_id": run_id, "run_attempt": attempt, "job_id": job_id}
+
+
+def verify_manual_signed_origin(api, request, signed):
+    """Corroborate original signing metadata, not a fresh grant."""
+    origin = signed.get("sign_origin")
+    validate_sign_origin(origin)
+    verify_trusted_job_origin(api, request, origin, "sign",
+                              SIGNING_STEP, completed_run=False)
+    artifact = api(f"actions/artifacts/{origin['artifact_id']}")
+    require(artifact.get("id") == origin["artifact_id"]
+            and artifact.get("name") == SIGNED_ARTIFACT and artifact.get("expired") is False
+            and artifact.get("workflow_run", {}).get("id") == origin["run_id"]
+            and artifact.get("workflow_run", {}).get("head_sha") == request["workflow_sha"]
+            and positive_integer(artifact.get("size_in_bytes")),
+            "signed origin artifact differs")
+    return origin
+
+
+def inspect_manual_lifecycle(api, request, code):
+    """Review schema-3 evidence without granting, renewing or exercising write authority."""
+    require(reservation_identity(request) == request and request["channel"] == "Pre-release"
+            and request["source_sha"] == request["workflow_sha"] and code_ok(code),
+            "invalid manual lifecycle request")
+    _, records, claims, receipts, stages, abandoned, intents = read_registry(
+        api, include_lifecycle=True, include_abandoned=True, include_sign_intents=True)
+    require(records.get(code) == request, "manual lifecycle reservation differs")
+    operation = records.operation_keys.get(code)
+    identity = records.source_identities.get(operation, {})
+    require(identity.get("source_kind") == "merged-main"
+            and identity.get("source_policy_version") == 1, "manual lifecycle requires schema 3")
+    result = {"operation_id": operation, "version_code": code, "release_authorized": False,
+              "writer_activation": "HOLD"}
+    if code in abandoned:
+        return {**result, "decision": "STOP", "state": "ABANDONED"}
+    if code in receipts or code in claims:
+        # Durable history alone does not establish that THIS caller received
+        # a successful claim response. Recovery is deliberately read-only.
+        return {**result, "decision": "RECONCILE",
+                "state": "PUBLISHED" if code in receipts else "PUBLICATION_CLAIMED"}
+    require(code == records.current_code, "manual lifecycle reservation is not current")
+    qualification = qualify_manual_release(api, request)
+    origin = verify_trusted_job_origin(
+        api, request, identity["source_authorization"], "reserve",
+        "Reserve an Android versionCode for the exact source", completed_run=True)
+    lifecycle = stages.get(code, {})
+    stage = next((name for name in reversed(STAGES) if name in lifecycle), None)
+    if stage == "signed":
+        signed = lifecycle["signed"][0]
+        sign_origin = signed.get("sign_origin")
+        validate_sign_origin(sign_origin)
+        require((code, str(sign_origin["run_id"])) in intents,
+                "signed lifecycle has no matching signing intent")
+        verify_manual_signed_origin(api, request, signed)
+    # Repeat the registry observation; a concurrent claim, supersession,
+    # withdrawal or new lifecycle record invalidates this review.
+    _, current, current_claims, current_receipts, current_stages, current_abandoned, current_intents = read_registry(
+        api, include_lifecycle=True, include_abandoned=True, include_sign_intents=True)
+    require(current.current_code == code and current.get(code) == request
+            and current.operation_keys.get(code) == operation
+            and current.source_identities.get(operation) == identity
+            and current_stages.get(code, {}) == lifecycle
+            and {k: v for k, v in current_intents.items() if k[0] == code}
+            == {k: v for k, v in intents.items() if k[0] == code}
+            and code not in current_abandoned, "manual lifecycle changed during review")
+    if code in current_claims or code in current_receipts:
+        return {**result, "decision": "RECONCILE",
+                "state": "PUBLISHED" if code in current_receipts else "PUBLICATION_CLAIMED"}
+    require(observe_main(api) == request["source_sha"], "main changed during lifecycle review")
+    return {**result, "decision": "HOLD", "state": stage.upper() if stage else "RESERVED",
+            "source": qualification["source"], "ci": qualification["ci"],
+            "reservation_origin": origin, "lifecycle_evidence": lifecycle[stage][0] if stage else None}
+
+
+def manual_write_plan_context(api, request, code):
+    """Read-only preconditions for isolated D3 write-side qualification.
+
+    Plans are not authorizations. No production writer consumes these plans.
+    """
+    require(reservation_identity(request) == request and code_ok(code)
+            and request["channel"] == "Pre-release"
+            and request["source_sha"] == request["workflow_sha"], "invalid manual write request")
+    _, records, claims, receipts, stages, abandoned, intents = read_registry(
+        api, include_lifecycle=True, include_abandoned=True, include_sign_intents=True)
+    require(records.current_code == code and records.get(code) == request
+            and code not in abandoned, "inactive manual reservation")
+    operation = records.operation_keys.get(code)
+    identity = records.source_identities.get(operation, {})
+    require(identity.get("source_kind") == "merged-main"
+            and identity.get("source_policy_version") == 1, "manual plan requires schema 3")
+    require(code not in claims and code not in receipts, "existing claim; reconcile only")
+    return records, stages.get(code, {}), intents
+
+
+def plan_manual_stage(api, request, code, stage, record):
+    """Plan a create-only stage using existing schema-2 lifecycle envelopes."""
+    records, stages, intents = manual_write_plan_context(api, request, code)
+    require(stage in STAGES, "unknown lifecycle stage")
+    require(isinstance(record, dict) and type(record.get("schema")) is int
+            and type(record.get("version_code")) is int, "invalid manual stage envelope")
+    index = STAGES.index(stage)
+    previous = stages.get(STAGES[index - 1], (None, None))[0] if index else None
+    validate_stage(record, request, code, stage, previous)
+    if stage == "signed":
+        origin = record.get("sign_origin")
+        validate_sign_origin(origin)
+        require((code, str(origin["run_id"])) in intents,
+                "signed lifecycle has no matching signing intent")
+    if stage in stages:
+        require(stages[stage][0] == record, "immutable lifecycle evidence changed")
+    else:
+        require(not any(name in stages for name in STAGES[index+1:]),
+                "later lifecycle stage already exists")
+    require(observe_main(api) == request["source_sha"], "main changed before stage plan")
+    return {"key": records.evidence_key(stage, code), "target": request["source_sha"],
+            "record": strict_json(json.dumps(record)), "existing": stage in stages}
+
+
+def plan_manual_sign_intent(api, request, code, run_id):
+    """Plan a signing intent for the independently verified build only."""
+    records, stages, intents = manual_write_plan_context(api, request, code)
+    require("verified" in stages and "signed" not in stages, "signing requires verified unsigned build")
+    record = sign_intent_record(request, code, run_id, stages["verified"][0]["fingerprint"])
+    previous = intents.get((code, run_id))
+    require(previous is None or previous == (record, request["source_sha"]),
+            "immutable signing intent changed")
+    require(observe_main(api) == request["source_sha"], "main changed before intent plan")
+    return {"key": records.evidence_key(f"sign-intent-{run_id}", code),
+            "target": request["source_sha"], "record": record, "existing": previous is not None}
+
+
+def plan_manual_claim(api, request, code, claim):
+    """Validate a proposed claim; never submit it or grant publication rights."""
+    records, stages, intents = manual_write_plan_context(api, request, code)
+    require(isinstance(claim, dict) and type(claim.get("schema")) is int
+            and claim["schema"] == 2 and type(claim.get("version_code")) is int
+            and claim["version_code"] == code and "recovery" not in claim,
+            "manual claim identity differs")
+    verify_claim(claim, request)
+    signed = stages.get("signed", (None, None))[0]
+    require(signed is not None and signed["signed_sha256"] == claim["signed_sha256"]
+            and signed["provenance_sha256"] == claim["assets"]["PROVENANCE.txt"]["sha256"],
+            "manual claim differs from signed lifecycle")
+    origin = signed.get("sign_origin")
+    validate_sign_origin(origin)
+    require((code, str(origin["run_id"])) in intents,
+            "signed lifecycle has no matching signing intent")
+    verify_unpublished_release(api, records, request)
+    require(observe_main(api) == request["source_sha"], "main changed before claim plan")
+    return {"key": records.evidence_key("publish", code), "target": request["source_sha"],
+            "record": strict_json(json.dumps(claim)), "existing": False}
+
+
+def plan_manual_allocation(api, request, authorization, *, reuse_code=None):
+    """Read-only schema-3 allocation plan; no real code is reserved."""
+    require(reservation_identity(request) == request and request["channel"] == "Pre-release"
+            and request["source_sha"] == request["workflow_sha"], "invalid manual allocation")
+    baseline, records, claims, receipts, abandoned = read_registry(api, include_abandoned=True)
+    require(baseline is not None, "registry baseline required")
+    published = check_release_history(api, records)
+    current = records.current_code
+    require(request["release_tag"] not in published, "release already exists")
+    envelope = {"schema": 3, "source_kind": "merged-main", "source_policy_version": 1,
+                "source_authorization": authorization}
+    identity = allocation_source_identity(envelope, request)
+    if current is not None and records.get(current) == request:
+        require(current not in abandoned and current not in claims
+                and (reuse_code is None or reuse_code == current), "allocation is no longer active")
+        operation = records.operation_keys.get(current)
+        require(records.source_identities.get(operation) == identity,
+                "allocation authorization differs")
+        code, revision, existing = current, records.revision, True
+    else:
+        require(not (set(claims) - set(receipts)), "unreconciled claim blocks allocation")
+        require(current is None or current in abandoned or current in receipts,
+                "active allocation blocks new allocation")
+        require(request["release_tag"] not in records.release_tags, "release tag already reserved")
+        if reuse_code is None:
+            code = max(records, default=baseline) + 1
+        else:
+            require(code_ok(reuse_code) and reuse_code in records.reusable
+                    and records[reuse_code]["release_tag"] not in published,
+                    "code is not eligible for reviewed reuse")
+            code = reuse_code
+        revision, existing = records.revision + 1, False
+        require(code_ok(code) and code_ok(revision), "allocation limit reached")
+        require(release_operation_id(request, code) not in records.source_identities,
+                "historical operation identity collision")
+    require(observe_main(api) == request["source_sha"], "main changed before allocation plan")
+    record = {**envelope, "version_code": code, "revision": revision, **request}
+    return {"key": f"allocation-{revision}", "target": request["source_sha"],
+            "record": strict_json(json.dumps(record)), "existing": existing}
+
+
+def plan_manual_receipt(api, request, code):
+    """Read-only receipt projection; permits reconciliation after main moves."""
+    require(reservation_identity(request) == request and code_ok(code)
+            and request["channel"] == "Pre-release"
+            and request["source_sha"] == request["workflow_sha"], "invalid manual receipt request")
+    _, records, claims, receipts, abandoned = read_registry(api, include_abandoned=True)
+    require(records.get(code) == request and code not in abandoned, "receipt reservation differs")
+    operation = records.operation_keys.get(code)
+    identity = records.source_identities.get(operation, {})
+    require(identity.get("source_kind") == "merged-main"
+            and identity.get("source_policy_version") == 1, "manual receipt requires schema 3")
+    claim = claims.get(code, (None,))[0]
+    require(claim is not None and claim["schema"] == 2 and "recovery" not in claim,
+            "normal durable claim required")
+    release_tag_sha(api, request)
+    release = api(f"releases/tags/{request['release_tag']}")
+    receipt = publication_receipt(api, request, code, claim, release)
+    if code in receipts:
+        require(receipts[code][0] == receipt, "published release or asset IDs changed")
+    return {"key": records.evidence_key("published", code), "target": request["source_sha"],
+            "record": receipt, "existing": code in receipts}
+
+
 def initialize(api, baseline_code, evidence):
     baseline, records, _, _ = read_registry(api)
     require(baseline is None, "registry already initialized")
@@ -563,6 +1198,7 @@ def initialize(api, baseline_code, evidence):
 
 def process_release(api, request, *, reserve, expected=None, journal=False, reuse_code=None):
     baseline, records, claims, receipts, abandoned = read_registry(api, include_abandoned=True)
+    require_legacy_writer(records)
     require(baseline is not None, "review and initialize historical baseline first")
     published = check_release_history(api, records)
     require(request["release_tag"] not in published, "release tag already exists")
@@ -570,7 +1206,7 @@ def process_release(api, request, *, reserve, expected=None, journal=False, reus
     require(reuse_code is None or (reserve and journal and code_ok(reuse_code)),
             "explicit reuse requires journal reservation and a valid code")
     if reserve:
-        verify_test_ci(api, request)
+        qualify_release_ci_gate(api, request, phase="reserve")
     if reserve and request not in records.values():
         require(not (set(claims) - set(receipts)),
                 "unreconciled publication blocks new reservation")
@@ -616,6 +1252,7 @@ def clear_abandoned_code(api, request, code, evidence_sha):
     baseline, records, _, receipts, lifecycle, abandoned, intents = read_registry(
         api, include_lifecycle=True, include_abandoned=True, include_sign_intents=True,
     )
+    require_legacy_writer(records)
     require(code in records.operation_keys and records.get(code) == request and code in abandoned
             and code > max(receipts, default=baseline), "reservation is not eligible for reuse clearance")
     require(request["release_tag"] not in check_release_history(api, records),
@@ -693,6 +1330,7 @@ def claim_publication(api, request, code, signed_sha256, directory, *, recovery_
     claim = {"schema": 2, "version_code": code, "release_tag": request["release_tag"],
              "signed_sha256": signed_sha256, "assets": assets}
     baseline, records, claims, _, lifecycle, abandoned = read_registry(api, include_lifecycle=True, include_abandoned=True)
+    require_legacy_writer(records)
     require(records.get(code) == request and code == records.current_code,
             "publication reservation differs or is not current")
     require(code not in abandoned, "release is abandoned")
@@ -753,6 +1391,7 @@ def reconcile_publication(api, request, code, *, read_only=False, recovery_workf
         require(receipts[code][0] == receipt, "published release or asset IDs changed")
     else:
         require(not read_only, "published receipt required")
+        require_legacy_writer(records)
         create_record(api, records.evidence_key("published", code),
                       receipt.get("recovery_workflow_sha", request["source_sha"]), receipt)
     return receipt
@@ -967,6 +1606,118 @@ def configure(path, code):
     path.write_text(json.dumps(config, indent=2) + "\n")
 
 
+def plan_manual_recovery(api, request, code, directory, recovery_workflow_sha, *, prepared=False):
+    """Read-only plan for separately authorized original-byte recovery.
+
+    Historical signing evidence and an observed current recovery workflow
+    are necessary but never grant new publication or signing authority.
+    """
+    require(isinstance(recovery_workflow_sha, str)
+            and re.fullmatch(SHA, recovery_workflow_sha), "invalid recovery workflow SHA")
+    records, stages, intents = manual_write_plan_context(api, request, code)
+    operation = records.operation_keys[code]
+    identity = records.source_identities[operation]
+    require("signed" in stages, "recovery requires active SIGNED operation")
+    signed = verify_recovered_signed(api, request, code, directory, prepared=prepared)
+    require(signed == stages["signed"][0], "recovery evidence changed")
+    origin = verify_manual_signed_origin(api, request, signed)
+    require((code, str(origin["run_id"])) in intents, "missing original signing intent")
+    require(0 < (directory / "worker-arm64.apk").stat().st_size < 209715200,
+            "recovered APK size differs from policy")
+    require(observe_main(api) == recovery_workflow_sha, "recovery workflow is not current main")
+    current, current_stages, current_intents = manual_write_plan_context(api, request, code)
+    require(current.operation_keys[code] == operation
+            and current.source_identities[operation] == identity
+            and current_stages == stages
+            and {k: v for k, v in current_intents.items() if k[0] == code}
+            == {k: v for k, v in intents.items() if k[0] == code},
+            "recovery reservation changed")
+    require(verify_recovered_signed(api, request, code, directory, prepared=prepared) == signed,
+            "recovered bytes changed")
+    require(observe_main(api) == recovery_workflow_sha, "recovery workflow changed")
+    return {"key": "diagnostic-recovery-" + operation, "target": recovery_workflow_sha,
+            "record": {"operation_id": operation, "version_code": code, "request": request,
+                       "source_identity": identity, "signed_evidence": signed,
+                       "recovery_workflow_sha": recovery_workflow_sha,
+                       "release_authorized": False, "writer_activation": "HOLD"}, "existing": False}
+
+
+def manual_recovery_assets(request, directory):
+    """Observe exactly the original recovery bundle, without renaming or writing."""
+    require(directory.is_dir() and not directory.is_symlink()
+            and {p.name for p in directory.iterdir()} ==
+            {"worker-arm64.apk", "PROVENANCE.txt", "SHA256SUMS"}, "unsafe recovery bundle")
+    assets = {}
+    for name in expected_names(request):
+        path = directory / ("worker-arm64.apk" if name == apk_name(request) else name)
+        require(path.is_file() and not path.is_symlink(), "unsafe recovered asset")
+        with path.open("rb") as stream:
+            size = path.stat().st_size
+            require(0 < size < 209715200, "recovered asset size differs from policy")
+            assets[name] = {"size": size, "sha256": hashlib.file_digest(stream, "sha256").hexdigest()}
+    return assets
+
+
+def plan_manual_recovery_claim(api, request, code, directory, recovery_workflow_sha):
+    """Read-only anchored recovery claim using the original signed artifact."""
+    require(recovery_workflow_sha != request["workflow_sha"], "recovery requires a new workflow")
+    recovery = plan_manual_recovery(api, request, code, directory, recovery_workflow_sha,
+                                    prepared=True)
+    records, _, _ = manual_write_plan_context(api, request, code)
+    signed = recovery["record"]["signed_evidence"]
+    tag_sha = verify_unpublished_release(api, records, request, prepared=True)
+    assets = manual_recovery_assets(request, directory)
+    claim = {"schema": 2, "version_code": code, "release_tag": request["release_tag"],
+             "signed_sha256": signed["signed_sha256"], "assets": assets,
+             "recovery": {"source_sha": request["source_sha"],
+                          "workflow_sha": recovery_workflow_sha, "tag_sha": tag_sha}}
+    verify_claim(claim, request)
+    require(assets["PROVENANCE.txt"]["sha256"] == signed["provenance_sha256"],
+            "recovered provenance differs")
+    require(plan_manual_recovery(api, request, code, directory, recovery_workflow_sha,
+                                 prepared=True) == recovery,
+            "recovery changed during claim planning")
+    require(manual_recovery_assets(request, directory) == assets,
+            "recovered asset evidence changed")
+    require(verify_unpublished_release(api, records, request, prepared=True) == tag_sha
+            and observe_main(api) == recovery_workflow_sha, "recovery claim anchor changed")
+    return {"key": records.evidence_key("publish", code), "target": recovery_workflow_sha,
+            "record": claim, "existing": False}
+
+
+def plan_manual_recovery_receipt(api, request, code, workflow_sha):
+    """Read-only receipt for an observed publication of an anchored recovery."""
+    require(reservation_identity(request) == request and code_ok(code)
+            and request["channel"] == "Pre-release"
+            and request["source_sha"] == request["workflow_sha"],
+            "invalid recovery receipt identity")
+    require(isinstance(workflow_sha, str) and re.fullmatch(SHA, workflow_sha)
+            and workflow_sha != request["workflow_sha"], "invalid receipt workflow")
+    _, records, claims, receipts, abandoned = read_registry(api, include_abandoned=True)
+    require(records.get(code) == request and code not in abandoned,
+            "recovery receipt reservation differs")
+    operation = records.operation_keys.get(code)
+    identity = records.source_identities.get(operation, {})
+    require(identity.get("source_kind") == "merged-main"
+            and identity.get("source_policy_version") == 1, "recovery receipt requires schema 3")
+    claim = claims.get(code, (None,))[0]
+    require(claim is not None and claim["schema"] == 2 and "recovery" in claim,
+            "durable recovery claim required")
+    require(release_tag_sha(api, request) == claim["recovery"]["tag_sha"],
+            "prepared release tag changed after claim")
+    target = receipts[code][0]["recovery_workflow_sha"] if code in receipts else workflow_sha
+    release = api(f"releases/tags/{request['release_tag']}")
+    receipt = publication_receipt(api, request, code, claim, release,
+                                  recovery_workflow_sha=target)
+    if code in receipts:
+        require(receipts[code] == (receipt, target), "published release or asset IDs changed")
+    require(observe_main(api) == workflow_sha, "receipt workflow is not current main")
+    require(release_tag_sha(api, request) == claim["recovery"]["tag_sha"],
+            "prepared release tag changed after claim")
+    return {"key": records.evidence_key("published", code), "target": target,
+            "record": receipt, "existing": code in receipts}
+
+
 def fingerprint_for(request, code, unsigned_sha256, build_fingerprint):
     require(re.fullmatch(SHA256, unsigned_sha256 or ""), "invalid unsigned digest")
     require(isinstance(build_fingerprint, str) and re.fullmatch(SHA256, build_fingerprint),
@@ -982,6 +1733,7 @@ def verify_stage(api, request, code, stage, unsigned_sha256, build_fingerprint, 
     baseline, records, claims, _, lifecycle, abandoned, intents = read_registry(
         api, include_lifecycle=True, include_abandoned=True, include_sign_intents=True,
     )
+    require_legacy_writer(records)
     require(records.get(code) == request and code == records.current_code
             and code not in claims and code not in abandoned, "invalid lifecycle reservation")
     require(not before_sign or "signed" not in lifecycle.get(code, {}),
@@ -1001,6 +1753,7 @@ def authorize_signing(api, request, code, unsigned_sha256, build_fingerprint, ru
                             before_sign=True)
     intent = sign_intent_record(request, code, run_id, verified["fingerprint"])
     _, records, _, _ = read_registry(api)
+    require_legacy_writer(records)
     require(records.get(code) == request and code == records.current_code, "signing reservation changed")
     create_or_confirm(api, records.evidence_key(f"sign-intent-{run_id}", code), request["source_sha"], intent)
     verify_stage(api, request, code, "verified", unsigned_sha256, build_fingerprint,
@@ -1010,13 +1763,16 @@ def authorize_signing(api, request, code, unsigned_sha256, build_fingerprint, ru
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("operation", choices=[
-        "initialize", "reserve", "verify", "verify-rulesets", "configure", "claim-publication", "reconcile-publication", "attest", "verify-attestation", "record-signed", "abandon", "clear-abandoned-code", "recovery-status", "verify-recovered-signed", "verify-recovered-draft", "claim-recovered-publication", "metadata",
+        "initialize", "reserve", "verify", "verify-rulesets", "configure", "claim-publication", "reconcile-publication", "attest", "verify-attestation", "record-signed", "abandon", "clear-abandoned-code", "recovery-status", "verify-recovered-signed", "verify-recovered-draft", "claim-recovered-publication", "metadata", "verify-ci", "inspect-manual-lifecycle",
     ])
     writers = cli.add_mutually_exclusive_group()
     writers.add_argument("--app-writes", action="store_true",
                          help="use the local VPS registry App for tag writes")
     writers.add_argument("--remote-writes", action="store_true",
                          help="authenticate tag writes to the VPS registry with GitHub Actions OIDC")
+    cli.add_argument("--ci-source-kind", choices=("pr-head", "merged-main"))
+    cli.add_argument("--ci-phase", choices=("reserve", "build"),
+                     help="read-only merged-main Pre-release admission checkpoint")
     cli.add_argument("--sign-origin")
     cli.add_argument("--prepared-recovery", action="store_true")
     cli.add_argument("--record-signing-intent", action="store_true")
@@ -1052,6 +1808,37 @@ def main():
             configure(args.config, args.code)
             return
         repository = os.environ["GITHUB_REPOSITORY"]
+        require(args.ci_source_kind is None or args.operation == "verify-ci", "CI source kind is read-only")
+        require(args.ci_phase is None or (args.operation == "verify-ci"
+                and args.ci_source_kind == "merged-main"), "CI phase is read-only")
+        if args.operation == "inspect-manual-lifecycle":
+            require(repository == REPOSITORY and not (args.app_writes or args.remote_writes)
+                    and code_ok(args.code), "manual lifecycle inspection requires read-only access and code")
+            request = release_identity(*(os.environ[k] for k in (
+                "PR_NUMBER", "SOURCE_SHA", "RESERVATION_WORKFLOW_SHA", "APP_VERSION",
+                "RELEASE_CHANNEL", "TEST_NUMBER",
+            )))
+            print(json.dumps(inspect_manual_lifecycle(GitHub(repository).api, request, args.code),
+                             sort_keys=True))
+            return
+        if args.operation == "verify-ci":
+            require(repository == REPOSITORY and not (args.app_writes or args.remote_writes),
+                    "CI qualification requires read-only repository access")
+            request = release_identity(*(os.environ[k] for k in (
+                "PR_NUMBER", "SOURCE_SHA", "GITHUB_SHA", "APP_VERSION", "RELEASE_CHANNEL", "TEST_NUMBER",
+            )))
+            api = GitHub(repository).api
+            if args.ci_phase is not None:
+                require(request["channel"] == "Pre-release", "manual CI phase requires Pre-release")
+                evidence = qualify_release_ci_gate(api, request, phase=args.ci_phase,
+                                                   source_kind=args.ci_source_kind, code=args.code)
+            elif args.ci_source_kind == "merged-main" and request["channel"] == "Pre-release":
+                evidence = qualify_manual_release(api, request)
+            else:
+                evidence = qualify_release_ci_gate(api, request, phase="build",
+                                                   source_kind=args.ci_source_kind)
+            print(json.dumps(evidence if evidence is not None else {"verified": True}, sort_keys=True))
+            return
         if args.app_writes:
             require(repository == REPOSITORY, "unexpected registry repository")
             from android_release_registry_app import RegistryAppWriter

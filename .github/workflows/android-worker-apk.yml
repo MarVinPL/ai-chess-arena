@@ -1,9 +1,16 @@
 name: Android Worker ARM64 APK (reusable)
 
 # Compile-only: both callers build and verify locally; never publish an APK.
-# No workflow_dispatch: unchanged code cannot request a build.
+# Manual qualification is admitted only by the existing caller.
 on:
   workflow_call:
+    inputs:
+      expected_source_sha:
+        type: string
+        default: ''
+      free_resources_confirmed:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -12,6 +19,12 @@ jobs:
   apk:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    # Serialize actual builds of the same checkout; do not replace pending
+    # automatic jobs with a manual dispatch. The queue is bounded by GitHub.
+    concurrency:
+      group: android-arm64-build-${{ github.sha }}
+      cancel-in-progress: false
+      queue: max
     defaults:
       run:
         working-directory: remote_worker_gui
@@ -20,6 +33,15 @@ jobs:
       GRADLE_OPTS: '-Dorg.gradle.workers.max=2 -Dorg.gradle.parallel=false -Dorg.gradle.jvmargs=-Xmx1536m'
     steps:
       - uses: actions/checkout@v7
+      - name: Recheck manual exact-main admission after queue
+        if: github.event_name == 'workflow_dispatch'
+        working-directory: .
+        env:
+          EXPECTED_SOURCE_SHA: ${{ inputs.expected_source_sha }}
+          CALLER_WORKFLOW_SHA: ${{ github.workflow_sha }}
+          FREE_RESOURCES_CONFIRMED: ${{ inputs.free_resources_confirmed }}
+          PUBLIC_REPOSITORY: ${{ !github.event.repository.private }}
+        run: bash scripts/android_manual_ci_guard.sh
       - name: Read and validate setup-node gitlink
         id: node-pin
         working-directory: .
@@ -196,6 +218,15 @@ jobs:
         env:
           GRADLE_KEY: ${{ steps.modules.outputs.key }}
         run: python3 scripts/worker_build_measurements.py "$GRADLE_KEY"
+      - name: Recheck manual exact main immediately before compilation
+        if: github.event_name == 'workflow_dispatch'
+        working-directory: .
+        env:
+          EXPECTED_SOURCE_SHA: ${{ inputs.expected_source_sha }}
+          CALLER_WORKFLOW_SHA: ${{ github.workflow_sha }}
+          FREE_RESOURCES_CONFIRMED: ${{ inputs.free_resources_confirmed }}
+          PUBLIC_REPOSITORY: ${{ !github.event.repository.private }}
+        run: bash scripts/android_manual_ci_guard.sh
       - name: Compile Android Worker
         run: python3 ../scripts/retry_http_429.py npx --no-install tauri android build --apk --target aarch64 --ci --debug
       - name: Verify signature and SHA-256

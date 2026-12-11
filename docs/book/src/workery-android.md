@@ -87,3 +87,98 @@ Lokalna projekcja resource_revisions w istniejącym RuntimeSnapshot zawiera osob
 Przycisk „Sprawdź silnik i pamięć” korzysta nadal z dotychczasowych dwóch IPC: inspect_embedded_llama_engine i inspect_phone_model_storage. RuntimeSnapshot v1 zawiera osobne resource_revisions, cache_observation (null przy braku dowodu) i cache_observed_at_ms. Czytnik C1 korzysta z istniejącego prywatnego katalogu GGUF, nie tworzy katalogu, nie inicjalizuje modelu ani nie odczytuje treści pliku. UI pokazuje zapisane, sprawdzone przy odczycie i nieznane zastosowane rewizje, ostatni historyczny prepare/reuse oraz dowód cache w chwili odczytu. Oryginalne identyfikatory model/version/decision/digest/size są widoczne osobno; wspólny digest nie wiąże właścicieli ani sesji. Zapisane limity pozostają oddzielone od historycznych i rzeczywiście zastosowanych. Ręczne odczyty nie dodają IPC, pollingu, kolektora ani żądania sieciowego.
 
 Po instalacji ikon i przed kompilacją job Android wylicza SHA-256 wygenerowanego projektu, manifestu i klucza Gradle. W logu pomiarowi towarzyszą SHA checkoutu i drzewa Git.
+
+
+## Zgodność metadanych wydania (#623 D1)
+
+Wewnętrzna schema 3 rejestru alokacji nie zmienia ReleaseMetadataV1,
+versionCode, identyfikatora operacji, selektora ani instalatora. Historyczne
+schema 1/2 zachowują pierwotną politykę źródła niezależnie od późniejszego
+stanu PR. Feed i Visual Preview otrzymują tę samą projekcję V1.
+Nieznana lub niespójna autoryzacja wewnętrzna oznacza niedostępność
+zweryfikowanego wyniku, nie nowe wydanie. Zgodność odczytu jest warunkiem
+przyszłej migracji, a nie uruchomieniem nowego kanału Pre-release z main.
+Writer schema 3 pozostaje nieaktywny; odbiór fizyczny, runtime, native
+dispatch, resume i pozostałe HOLD pozostają bez zmian.
+
+
+### Ręczne ARM64 compile-only (#623 D2)
+
+Ręczna kwalifikacja z dokładnego main używa tego samego reusable builda,
+z dotychczasowym podpisem debug, limitami i kontrolami APK. Nie publikuje
+pliku ani nie rezerwuje versionCode; nie jest uprawnieniem do instalacji
+lub wydania. Wymaga aktualnego SHA i jawnego potwierdzenia darmowych
+zasobów. Zmiana main przed kompilacją oznacza STOP. Odbiór rzeczywistych
+przebiegów i integracja bramek trusted release pozostają odrębnymi krokami.
+
+### #623 D3-A — źródło merged-main
+
+Kwalifikacja odczytowa rozróżnia jawny rodzaj źródła od przypadkowej
+równości SHA; sprawdza rzeczywisty merge PR i aktualny main przed oraz
+po weryfikacji CI. Nie tworzy wydania i nie zmienia metadanych V1.
+TR08-B ma izolowane dowody STOP/RECONCILE/PINNED SNAPSHOT. Integracja
+autoryzacji i lifecycle, aktywacja writera oraz wydanie pozostają HOLD.
+
+### #623 D3-B — dowód pochodzenia wydania
+
+Inspekcja lifecycle weryfikuje zapisany run rezerwacji oraz powiązanie
+sign-intent, builda, atestacji, podpisu i artefaktu. Nie pobiera APK,
+nie nadaje uprawnień instalacyjnych ani wydawniczych. Istniejący claim
+oznacza wyłącznie RECONCILE. Wszystkie blokady pozostają aktywne.
+
+### #623 D3-C — izolowana próba cyklu zapisu
+
+Testowy rejestr w pamięci przechodzi etapy built, verified, sign-intent,
+signed i claim, bez rzeczywistej rezerwacji lub podpisywania APK.
+Niezależna zgoda testowa i jednoznaczne ACK są konieczne do decyzji
+modelu PINNED SNAPSHOT. Ponowienie niepewnego claim jest blokowane.
+Produkcyjny writer, instalacja oraz publikacja nadal pozostają HOLD.
+
+### #623 D3-D — alokacja i receipt w izolacji
+
+Plany schema 3 zachowują historię i zasadę ponownego użycia kodu po
+udokumentowanym wycofaniu (#515). Testowy cykl obejmuje teraz
+alokację, wszystkie etapy, claim i receipt. Receipt nie jest poleceniem
+publikacji i nie wymaga ponownego claim przy zmianie main. Wszystkie
+operacje zapisujące wykonuje wyłącznie syntetyczny rejestr.
+
+### #623 APK-5B — kwalifikacja przed rezerwacją i buildem
+
+Odczytowe fazy reserve/build używają tej samej kwalifikacji merged-main
+oraz wymagań CI ustalanych z dokładnego zakresu zmian. Faza build wymaga
+istniejącej aktywnej alokacji schema 3. Pomyślna kwalifikacja nadal
+zwraca release_authorized=false oraz writer_activation=HOLD.
+Brak nowej ścieżki zapisującej w workflow trusted release.
+
+
+### #623 APK-5C — odrębna kwalifikacja recovery
+
+Plan recovery sprawdza istniejący SIGNED, oryginalne SHA-256 APK
+i provenance, checksum, signing intent, dokładny origin oraz artefakt,
+a także bieżący SHA osobnego workflow recovery. Testowy wykonawca
+wymaga odrębnej aktualnej zgody; wcześniejszy token podpisywania
+nie wystarcza. Niepewny lub potwierdzony claim nadal oznacza
+RECONCILE, bez ponowienia publikacji. Pomyślny odczyt oryginalnych
+bajtów nie uruchamia podpisywania, instalacji, writera ani wydania.
+
+
+### #623 APK-5C.2 — pełny izolowany cykl recovery
+
+Pierwotne release_operation_id, versionCode, source SHA i projekcja
+V1 są zachowane. Claim ma odrębną kotwicę workflow recovery, receipt
+może mieć kolejną kotwicę bieżącego workflow. Brak lub zmiana tagu,
+bajtów, autoryzacji lub dowodów zatrzymuje decyzję. Utrata odpowiedzi
+receipt może zostać rozliczona przez dokładny readback bez ponowienia
+publikacji. Wszystkie dane wydania są syntetyczne. Produkcyjne
+podpisywanie, writer i publikacja pozostają HOLD.
+
+
+### #623 APK-5D — rollback przed i po schema 3
+
+Przed pierwszym trwałym schema 3 dopuszczalny jest izolowany plan
+powrotu do starego czytnika wyłącznie po rozliczeniu operacji
+i potwierdzeniu zgodności V1. Po trwałym schema 3 pozostają zgodne
+czytniki, zamknięte nowe alokacje, cała historia oraz licznik
+versionCode; niepewne claim i próby pozostają reconcile-only.
+Kontrakt sprawdza niezmienność dowodów ref/tag, operacji i licznika.
+Nie wykonuje migracji, rollbacku rzeczywistych usług ani publikacji.
