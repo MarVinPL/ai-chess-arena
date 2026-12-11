@@ -180,7 +180,7 @@ async function checkViewport(browser, width, height, zoom = 1) {
     }
     await activate(page.locator('[data-view-link="live"]'));
     await checkContent('#live-panel [data-execution-resources]', 'CPU hosta: 18.4%');
-    await checkContent('#live-worker-resources', 'Bateria 0%');
+    await checkContent('#live-worker-resources', 'Bateria: 0%');
     await page.getByLabel('Numer turnieju').fill('7');
     await activate(page.getByRole('button', {name: 'Pokaż zdarzenia'}));
     await checkContent('#event-journal-list', 'Partia rozpoczęta');
