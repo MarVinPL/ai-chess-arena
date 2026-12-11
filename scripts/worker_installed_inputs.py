@@ -8,9 +8,10 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 
 
-def tree_digest(root):
+def tree_digest(root, *, external_files=frozenset()):
     """Hash entries and in-tree link targets using installation-relative names."""
     root = root.resolve(strict=True)
     if not root.is_dir():
@@ -27,9 +28,14 @@ def tree_digest(root):
         mode = path.lstat().st_mode
         if stat.S_ISLNK(mode):
             target = path.resolve(strict=True)
-            if not target.is_relative_to(root):
-                raise ValueError("External installation link")
-            content = target.relative_to(root).as_posix()
+            if target.is_relative_to(root):
+                content = target.relative_to(root).as_posix()
+            elif target in external_files and target.is_file():
+                with target.open("rb") as stream:
+                    content = [str(target), target.stat().st_mode, hashlib.file_digest(stream, "sha256").hexdigest()]
+                count += 1
+            else:
+                raise ValueError(f"Unmeasured link {path.relative_to(root)} -> {target}")
         elif stat.S_ISREG(mode):
             with path.open("rb") as stream:
                 content = hashlib.file_digest(stream, "sha256").hexdigest()
@@ -79,7 +85,9 @@ def installed_inputs(project):
         try:
             if not root.is_absolute() or root == Path("/"):
                 raise ValueError("Missing installation root")
-            measured[key] = tree_digest(root)
-        except (OSError, ValueError, RuntimeError):
+            external = {Path("/etc/ssl/certs/java/cacerts")} if key == "jdk" else set()
+            measured[key] = tree_digest(root, external_files=external)
+        except (OSError, ValueError, RuntimeError) as error:
+            print(f"Unavailable installed input {key}: {error}", file=sys.stderr)
             measured[key] = None
     return measured

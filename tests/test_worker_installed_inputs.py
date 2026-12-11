@@ -25,6 +25,19 @@ class InstalledInputsTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 tree_digest(root)
 
+    def test_allowed_external_file_contents_contribute_to_digest(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory) / "jdk"
+            root.mkdir()
+            store = root.parent / "truststore"
+            store.write_bytes(b"first")
+            (root / "cacerts").symlink_to(store)
+            with self.assertRaises(ValueError):
+                tree_digest(root)
+            before = tree_digest(root, external_files={store})
+            store.write_bytes(b"second")
+            self.assertNotEqual(before, tree_digest(root, external_files={store}))
+
     def test_relative_project_measures_npm_dependencies(self):
         import os
         from unittest.mock import patch
