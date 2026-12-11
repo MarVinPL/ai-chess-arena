@@ -356,3 +356,40 @@ concurrent claim, and both writer flags refused before API access.
 Actual D3 write-side lifecycle and authorization/claim-ACK integration,
 scope-dependent CI, operational D2 queue proof, D4/D5 acceptance and
 all activation decisions remain open. No D1-T16 operational acceptance.
+
+### D3-C — isolated write-side prototype and claim acknowledgement
+
+The read-only planning functions validate the current schema-3 reservation,
+stage sequencing, immutable stage evidence, matching signing intent,
+claim asset digests and main freshness. They return exact create-only
+key/target/record plans, not permission to write. No production writer,
+service, CLI or workflow consumes them.
+
+The test-only IsolatedLifecycle adapter accepts only FakeGitHub,
+FakeManualCI and SyntheticAuthority. The synthetic authority independently
+binds approval to operation, phase, actor and exact immutable plan bytes.
+The fixture writes actual journal records in memory through create_record
+and validates them with read_registry. Identical stage retries are
+idempotent. Approval is rechecked and main observed immediately before
+claim ref creation. A matching returned ref/tag ACK plus exact durable
+readback is required; a later caller cannot reconstruct ACK from history.
+Unknown transport outcome before or after ref commit, malformed ACK or
+competing attempt is reconcile-only. Revocation after commit still
+stops the decision. Claim remains pinned despite a subsequent main move.
+The pre-claim observation and ref creation are not atomic.
+
+The test authority and attempted-operation ledger live in memory only.
+They are not production authentication, durable cross-process fencing or
+proof of a fresh OIDC grant. Synthetic digests are not real APK verification.
+D3 still needs independently authenticated current authorization,
+durable attempt/ACK integration and writer-side controls, allocation and
+receipt integration, scope-specific CI and final review. The eleven new
+test cases provide integrated isolated evidence for D1-T16 and D2-T17/T18,
+not operational acceptance. All activation HOLDs remain.
+
+CI exception: prior HEAD 63ceae4baf1b0455e135b499195757def6b5ed0a
+had Python/Rust/Browser/docs PASS and ARM64 run 48858188733 failed
+at Maven Central HTTP 429 resolving Kotlin 2.3.21. Both compared builds
+had identical Android workflow/source trees and Gradle module cache key.
+The owner approved isolated continuation without retrying that run.
+A successful ARM64 build on the final merge candidate is still required.

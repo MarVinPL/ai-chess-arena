@@ -125,3 +125,11 @@ Inspekcja lifecycle weryfikuje zapisany run rezerwacji oraz powiązanie
 sign-intent, builda, atestacji, podpisu i artefaktu. Nie pobiera APK,
 nie nadaje uprawnień instalacyjnych ani wydawniczych. Istniejący claim
 oznacza wyłącznie RECONCILE. Wszystkie blokady pozostają aktywne.
+
+### #623 D3-C — izolowana próba cyklu zapisu
+
+Testowy rejestr w pamięci przechodzi etapy built, verified, sign-intent,
+signed i claim, bez rzeczywistej rezerwacji lub podpisywania APK.
+Niezależna zgoda testowa i jednoznaczne ACK są konieczne do decyzji
+modelu PINNED SNAPSHOT. Ponowienie niepewnego claim jest blokowane.
+Produkcyjny writer, instalacja oraz publikacja nadal pozostają HOLD.

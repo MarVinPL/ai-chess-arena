@@ -248,3 +248,15 @@ współbieżny claim wymaga RECONCILE; poprawna inspekcja nadal zwraca HOLD.
 Metadane Actions i trwała historia nie dowodzą bieżącej zgody właściciela
 ani otrzymania ACK claim przez ten sam proces. Oba tryby writera są
 odrzucane przez tę operację; bez zmian przypięcia OIDC i produkcji.
+
+### #623 D3-C — izolowany zapis lifecycle i ACK claim
+
+Plany zapisu schema 3 są odczytowe i weryfikują aktualną rezerwację,
+kolejność etapów, sign-intent, niezmienne digests oraz aktualny main.
+Izolowany adapter testowy zapisuje wyłącznie w FakeGitHub; osobny
+syntetyczny magazyn zgód wiąże operację, etap, wykonawcę i dokładną
+treść rekordu. Przed utworzeniem referencji claim ponownie sprawdza
+zgodę i main. Po potwierdzeniu odpowiedzi oraz zgodnego readback model
+może zwrócić PINNED SNAPSHOT. Utrata lub błędna odpowiedź wymaga
+RECONCILE; odwołanie zgody wymaga STOP. Nie ma ścieżki publikacji.
+Odczyt main i utworzenie referencji nie są atomowe.

@@ -904,6 +904,85 @@ def inspect_manual_lifecycle(api, request, code):
             "reservation_origin": origin, "lifecycle_evidence": lifecycle[stage][0] if stage else None}
 
 
+def manual_write_plan_context(api, request, code):
+    """Read-only preconditions for isolated D3 write-side qualification.
+
+    Plans are not authorizations. No production writer consumes these plans.
+    """
+    require(reservation_identity(request) == request and code_ok(code)
+            and request["channel"] == "Pre-release"
+            and request["source_sha"] == request["workflow_sha"], "invalid manual write request")
+    _, records, claims, receipts, stages, abandoned, intents = read_registry(
+        api, include_lifecycle=True, include_abandoned=True, include_sign_intents=True)
+    require(records.current_code == code and records.get(code) == request
+            and code not in abandoned, "inactive manual reservation")
+    operation = records.operation_keys.get(code)
+    identity = records.source_identities.get(operation, {})
+    require(identity.get("source_kind") == "merged-main"
+            and identity.get("source_policy_version") == 1, "manual plan requires schema 3")
+    require(code not in claims and code not in receipts, "existing claim; reconcile only")
+    return records, stages.get(code, {}), intents
+
+
+def plan_manual_stage(api, request, code, stage, record):
+    """Plan a create-only stage using existing schema-2 lifecycle envelopes."""
+    records, stages, intents = manual_write_plan_context(api, request, code)
+    require(stage in STAGES, "unknown lifecycle stage")
+    require(isinstance(record, dict) and type(record.get("schema")) is int
+            and type(record.get("version_code")) is int, "invalid manual stage envelope")
+    index = STAGES.index(stage)
+    previous = stages.get(STAGES[index - 1], (None, None))[0] if index else None
+    validate_stage(record, request, code, stage, previous)
+    if stage == "signed":
+        origin = record.get("sign_origin")
+        validate_sign_origin(origin)
+        require((code, str(origin["run_id"])) in intents,
+                "signed lifecycle has no matching signing intent")
+    if stage in stages:
+        require(stages[stage][0] == record, "immutable lifecycle evidence changed")
+    else:
+        require(not any(name in stages for name in STAGES[index+1:]),
+                "later lifecycle stage already exists")
+    require(observe_main(api) == request["source_sha"], "main changed before stage plan")
+    return {"key": records.evidence_key(stage, code), "target": request["source_sha"],
+            "record": strict_json(json.dumps(record)), "existing": stage in stages}
+
+
+def plan_manual_sign_intent(api, request, code, run_id):
+    """Plan a signing intent for the independently verified build only."""
+    records, stages, intents = manual_write_plan_context(api, request, code)
+    require("verified" in stages and "signed" not in stages, "signing requires verified unsigned build")
+    record = sign_intent_record(request, code, run_id, stages["verified"][0]["fingerprint"])
+    previous = intents.get((code, run_id))
+    require(previous is None or previous == (record, request["source_sha"]),
+            "immutable signing intent changed")
+    require(observe_main(api) == request["source_sha"], "main changed before intent plan")
+    return {"key": records.evidence_key(f"sign-intent-{run_id}", code),
+            "target": request["source_sha"], "record": record, "existing": previous is not None}
+
+
+def plan_manual_claim(api, request, code, claim):
+    """Validate a proposed claim; never submit it or grant publication rights."""
+    records, stages, intents = manual_write_plan_context(api, request, code)
+    require(isinstance(claim, dict) and type(claim.get("schema")) is int
+            and claim["schema"] == 2 and type(claim.get("version_code")) is int
+            and claim["version_code"] == code and "recovery" not in claim,
+            "manual claim identity differs")
+    verify_claim(claim, request)
+    signed = stages.get("signed", (None, None))[0]
+    require(signed is not None and signed["signed_sha256"] == claim["signed_sha256"]
+            and signed["provenance_sha256"] == claim["assets"]["PROVENANCE.txt"]["sha256"],
+            "manual claim differs from signed lifecycle")
+    origin = signed.get("sign_origin")
+    validate_sign_origin(origin)
+    require((code, str(origin["run_id"])) in intents,
+            "signed lifecycle has no matching signing intent")
+    verify_unpublished_release(api, records, request)
+    require(observe_main(api) == request["source_sha"], "main changed before claim plan")
+    return {"key": records.evidence_key("publish", code), "target": request["source_sha"],
+            "record": strict_json(json.dumps(claim)), "existing": False}
+
+
 def initialize(api, baseline_code, evidence):
     baseline, records, _, _ = read_registry(api)
     require(baseline is None, "registry already initialized")
