@@ -171,3 +171,14 @@ bajtów, autoryzacji lub dowodów zatrzymuje decyzję. Utrata odpowiedzi
 receipt może zostać rozliczona przez dokładny readback bez ponowienia
 publikacji. Wszystkie dane wydania są syntetyczne. Produkcyjne
 podpisywanie, writer i publikacja pozostają HOLD.
+
+
+### #623 APK-5D — rollback przed i po schema 3
+
+Przed pierwszym trwałym schema 3 dopuszczalny jest izolowany plan
+powrotu do starego czytnika wyłącznie po rozliczeniu operacji
+i potwierdzeniu zgodności V1. Po trwałym schema 3 pozostają zgodne
+czytniki, zamknięte nowe alokacje, cała historia oraz licznik
+versionCode; niepewne claim i próby pozostają reconcile-only.
+Kontrakt sprawdza niezmienność dowodów ref/tag, operacji i licznika.
+Nie wykonuje migracji, rollbacku rzeczywistych usług ani publikacji.

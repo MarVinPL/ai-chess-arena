@@ -91,9 +91,9 @@ SQLite approval/attempt store is temporary and uses synthetic authority.
 | D1-T10 | I-PASS | R historical recovery/V1 projection; original signed bytes checks. |
 | D1-T11 | I-PASS | R #515 journal reuse; M reviewed legacy reuse preserves history. |
 | D1-T12 | I-PASS | O wrong pinned workflow SHA denied with synthetic JWT. |
-| D1-T13 | PARTIAL | O current writer denies schema3, R legacy write fencing; active reader inventory and coordinated activation gate missing. |
-| D1-T14 | PARTIAL | R rollback model before schema3; actual quiescence/reconciliation and coordinated rollback not performed. |
-| D1-T15 | PARTIAL | R mixed history/rollback preserves records after schema3; real migration and rollback not performed. |
+| D1-T13 | I-PASS | APK-5D: complete source-role reader/writer inventory contract, exact compatible reader pin and projection, closed admission, quiescence and fenced writer generation; incompatible or missing reader blocks the isolated candidate. Actual deployed inventory/fence remains HOLD. |
+| D1-T14 | I-PASS | APK-5D: exact old reader local comparison, quiescence including unresolved/uncertain operations, immutable snapshot and durable monotonic fence; legacy reader rollback only before durable schema3, no writer activation. |
+| D1-T15 | I-PASS | APK-5D: post-schema3 read-only rollback retains compatible readers, byte-bound history, versionCode and unresolved claims/attempts; rejects history deletion, downgrade, counter reset and stale generation. Actual rollback remains HOLD. |
 | D1-T16 | I-PASS | R lost claim response/main race; M durable attempts and post-ACK main change. |
 
 
@@ -125,11 +125,11 @@ SQLite approval/attempt store is temporary and uses synthetic authority.
 | Group | Rows | I-PASS | PARTIAL |
 |---|---:|---:|---:|
 | TR | 24 | 20 | 4 |
-| D1 | 16 | 13 | 3 |
+| D1 | 16 | 16 | 0 |
 | D2 | 18 | 16 | 2 |
-| Total | 58 | 49 | 9 |
+| Total | 58 | 52 | 6 |
 
-All rows reviewed; D4 PARTIAL. The 49 isolated passes are not formal
+All rows reviewed; D4 PARTIAL. The 52 isolated passes are not formal
 end-to-end acceptance of the Issue. In particular D2-T01/T05/T06
 describe synthetic admission/checkout/routing proof; TR-T10 still
 requires an actual manual dispatch. No checklist is marked complete
@@ -149,8 +149,10 @@ merely because its isolated evidence passed.
   original-byte recovery including anchored claim/receipt in FakeGitHub
   preserve TR08-B and ACK/receipt distinction. Live recovery integration
   remains HOLD. No atomic cross-system observation.
-- I07: readers-first inventory, compatible readers, controlled rollback and
-  exact writer SHA; actual migration F remains separately authorized HOLD.
+- I07: APK-5D read-only migration contract and durable isolated generation
+  model cover readers-first, quiescence, exact candidate pin, writer fencing,
+  pre/post-schema3 rollback and immutable history. Independently attested
+  deployed inventory, actual writer fencing and migration F remain HOLD.
 - I08: independent free resource/storage admission and real queue contention
   proof; retain all runtime and release holds. Coordinate #577 in D5.
 
@@ -256,3 +258,29 @@ exact readback only. No actual prepared tag creation or release API.
 ZIP fixture warning). TR-T20 gains I-PASS; total 49 I-PASS / 9 PARTIAL.
 Real authentication, publication/recovery writer and migration remain
 HOLD. No production, signing, release, actual reservation or paid action.
+
+
+## APK-5D follow-up — isolated migration contract
+
+Input HEAD 39553b3a34b2d14d643a1cca31200f193ae803cb passed all five
+existing PR CI workflows, including Python 48880302441 and ARM64
+48880302502. No requalification or rerun. Existing debian-local checkout
+and remote base confirmed; filesystem reserve observed at 33,997,238,272
+available bytes and 4,301,388 free inodes before work.
+
+Added tools/android_release_migration_contract.py and isolated tests.
+The read-only contract binds complete source-role inventory, candidate
+reader pin, schema1/2/3 compatibility, exact V1 projection and immutable
+journal snapshot, closed admission, drained/fenced writer roles and
+monotonic generation. The SQLite model rejects stale/competing generations
+and wrong writer pins; all plans remain HOLD even on a matching pin.
+Pre-schema3 rollback requires complete quiescence and legacy V1 parity;
+after schema3 it retains compatible readers, history, counter and
+reconcile-only claims/uncertain attempts. The exact old reader comparison
+passed locally; it skips if a shallow checkout lacks the pinned base.
+37 new tests, expanded local regression 701/701 PASS (one expected
+duplicate ZIP fixture warning). D1-T13/T14/T15 gain I-PASS; total
+52 I-PASS / 6 PARTIAL. These are source-role and fixture proofs, not
+attested active readers, actual effective writer fencing or migration F.
+All HOLDs preserved. No production service, writer pin, migration,
+actual reservation, signing, release, merge or paid operation.

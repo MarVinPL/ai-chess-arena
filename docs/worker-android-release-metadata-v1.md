@@ -534,3 +534,41 @@ still refers to the original source/workflow/operation and signed digest.
 Prepared tags and published metadata are injected fixture observations;
 there is no real publisher, APK signer, OIDC grant, CLI writer route,
 production migration or release action. TR-T20 is isolated PASS only.
+
+
+### APK-5D — isolated readers-first, rollback and fencing contract
+
+The offline read-only migration contract snapshots validated journal
+refs/tags (canonical digests include the original serialized tag message),
+operation identities, baseline, high code, revision and public V1
+projection. Repeated ref observations reject a changed journal; they
+are not atomic with external writes. It requires the complete source-role
+inventory (metadata CLI, candidate feed, Visual Preview, native selector,
+trusted release, recovery, administrative App and remote writer);
+each reader observation binds the candidate SHA, schema compatibility,
+projection, journal digest and fence generation. All four writer roles
+must be drained and fenced. These are fixture observations, not actual
+deployed-service attestations.
+
+The contract yields only a candidate, legacy-reader rollback or
+schema3-read-only diagnostic, with writer_sha null, admission closed,
+writer_activation HOLD and release_authorized false. Preparation and
+pre-schema3 rollback require no unresolved reservation, unreconciled claim,
+inflight operation or uncertain attempt. Pre-schema3 rollback also requires
+legacy projection parity; the exact historical reader comparison runs
+locally when the pinned base is present (skipped on shallow checkouts).
+After durable schema3, compatible readers are retained, all new writes
+remain closed and unresolved/uncertain operations stay reconcile-only.
+Baseline, high code, revision, original refs/tag messages and operation
+identities cannot regress or disappear. The model never resets versionCode
+or removes historical records.
+
+The isolated SQLite fence model persists the generation, snapshot and
+unknown attempts, rejects stale generation and wrong candidate pin,
+and admits only one competing transition at a generation. Reopening the
+database cannot restore earlier state; uncertain attempts cannot silently
+disappear. Even a matching candidate pin is diagnostic HOLD, not a grant.
+No production service consumes these contracts. Actual reader inventory,
+authenticated deployment attestations, writer SHA change, effective
+transport fencing and migration F still require separate approval and
+evidence. D1-T13/T14/T15 have isolated evidence only.

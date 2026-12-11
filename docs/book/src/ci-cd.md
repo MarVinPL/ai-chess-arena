@@ -310,3 +310,16 @@ Przed zapisem referencji ponownie sprawdza dowody i autoryzację.
 Brak ACK oznacza RECONCILE; poprawny ACK nie daje nowej sesji
 prawa publikacji. Receipt dotyczy wyłącznie zaobserwowanego
 wydania z dokładnymi assetami i nie jest operacją wydawniczą.
+
+
+### #623 APK-5D — readers-first i fencing (kontrakt izolowany)
+
+Kontrakt odczytowy wymaga kompletnej inwentaryzacji ról czytników
+i writerów, zgodnej projekcji V1, dokładnego SHA czytnika, zamkniętego
+admission oraz dowodu wyłączenia writerów. Przed przygotowaniem
+kandydata schema 3 i przed rollbackiem do starego czytnika wymaga
+rozliczenia operacji i niepewnych prób. W modelu SQLite generacja
+fence rośnie przy każdym zatwierdzonym przejściu, a stara generacja
+jest odrzucana także po restarcie i rollbacku. Żadna decyzja nie
+uruchamia writera; writer_sha pozostaje null. Dowody aktywnych
+usług i rzeczywista migracja wymagają oddzielnego odbioru.
