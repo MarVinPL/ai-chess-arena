@@ -195,7 +195,7 @@ jobs:
         working-directory: .
         env:
           GRADLE_KEY: ${{ steps.modules.outputs.key }}
-        run: python3 scripts/worker_build_measurements.py "$GRADLE_KEY"
+        run: python3 -m scripts.worker_build_measurements "$GRADLE_KEY"
       - name: Compile Android Worker
         run: python3 ../scripts/retry_http_429.py npx --no-install tauri android build --apk --target aarch64 --ci --debug
       - name: Verify signature and SHA-256

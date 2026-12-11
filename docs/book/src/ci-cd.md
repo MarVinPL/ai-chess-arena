@@ -171,3 +171,5 @@ kontroli GitHub. Publikacja HF pozostaje wyłączona; osobny odbiór musi
 potwierdzić przypięty oficjalny SDK/CLI, zaufany publisher OIDC z main,
 allowlistę danych, niezmienną wersję i odczyt SHA-256 po publikacji oraz
 bezpłatność. Nie dodano workflow publikacji ani HF Jobs.
+
+Przed kompilacją job mierzy bajty lokalnych dystrybucji SDK, NDK, JDK, Rust i zależności npm. Dla Gradle wybiera pojedynczą instalację zgodną z dystrybucją wrappera. Wpisy niezmierzone pozostają nieznane przy ocenie REUSE.

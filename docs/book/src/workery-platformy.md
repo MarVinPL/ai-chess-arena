@@ -66,3 +66,5 @@ Bramka etapu A dotyczy istniejącego natywnego wykonawcy i przygotowania modeli 
 Analiza jest przeznaczona dla zreviewowanej polityki natywnego Android CPU ARM64, a nie dla Termux, Windows, Linux czy macOS. Współdzielone testy hosta nie dowodzą rzeczywistych alokacji na urządzeniu.
 
 Pomiar wejść #442 działa w wybranym przez istniejący selektor jobie Android ARM64, zarówno dla PR, jak i dla main. Przy niedostępnym pomiarze job kontynuuje kompilację.
+
+Job Android zapisuje w logu także pomiary zainstalowanych narzędzi i drzewa node_modules. Inwentarz służy do kwalifikacji wejść przed uruchomieniem selektora BUILD/REUSE.
