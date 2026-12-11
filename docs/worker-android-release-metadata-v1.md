@@ -432,3 +432,33 @@ reconcile the entire acceptance matrix with these limitations. Positive
 ARM64 on the final merge candidate is still required. Prior HEAD
 51dbc685388d690f17c10b5cdbf22a252175b57e passed all five CI workflows,
 including ARM64 48861376189 without the prior Maven Central 429 failure.
+
+### APK-5B — shared isolated CI admission and exact-main scope
+
+The common qualify_release_ci_gate is used by existing reservation and
+build CI entry points without changing historical channel/event policy.
+The merged-main Pre-release diagnostic phase is explicit:
+verify-ci --ci-source-kind merged-main --ci-phase reserve, or
+--ci-phase build --code with an existing active schema-3 reservation.
+Both phases requalify source and exact CI independently; build rechecks
+reservation identity and main. Both writer flags remain rejected.
+A successful diagnostic response is not a release grant.
+
+Scope is derived from the exact merged commit and its first parent.
+The compare response must bind base/merge-base/source and contain a
+complete bounded commit list and fewer than 300 changed files; incomplete
+or ambiguous evidence is denied. Renames/copies include the old path.
+Docs validation is conservatively mandatory; Browser E2E is required
+unless the entire change is proven documentation Markdown only.
+Single-parent merges with multiple or unknown original PR commits cannot
+prove whole-PR scope from the last diff, so require Browser E2E.
+Required docs/Browser steps must actually succeed on the selected latest
+exact-main workflow_dispatch run/attempt/job, with the combined recheck.
+The actual PR Documentation Impact Gate remains separate.
+
+This is source-level and isolated fixture integration only. No manual
+workflow was dispatched, including docs-check (which can publish Pages
+under its existing settings). The trusted-release workflow and writer
+activation remain unchanged. Actual merged-main release routing,
+authenticated authorization, full historical CI strictness, real
+manual-main CI and resource/queue qualification remain open.

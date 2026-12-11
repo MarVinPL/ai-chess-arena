@@ -581,12 +581,80 @@ def abandon_release(api, request, code, reason):
     return decision
 
 
-def manual_ci_jobs(api, source):
+def manual_ci_scope(api, request):
+    """Conservative scope from the immutable main commit, including renames.
+
+    The compare endpoint caps its file list at 300. Reject that boundary
+    and incomplete commit listings instead of treating a partial diff as safe.
+    """
+    source = request["source_sha"]
+    require(isinstance(source, str) and re.fullmatch(SHA, source), "invalid CI source SHA")
+    pr = api("pulls/" + request["pr"])
+    require(type(pr.get("number")) is int and str(pr["number"]) == request["pr"]
+            and pr.get("merged") is True and pr.get("state") == "closed"
+            and pr.get("merge_commit_sha") == source
+            and pr.get("base", {}).get("ref") == "main"
+            and pr.get("base", {}).get("repo", {}).get("full_name") == REPOSITORY
+            and pr.get("head", {}).get("repo", {}).get("full_name") == REPOSITORY,
+            "invalid merged PR for scope evidence")
+    commit = api(f"commits/{source}")
+    parents = commit.get("parents")
+    require(commit.get("sha") == source and isinstance(parents, list)
+            and len(parents) in (1, 2)
+            and all(isinstance(item.get("sha"), str) and re.fullmatch(SHA, item["sha"])
+                    and item["sha"] != source for item in parents)
+            and len({item["sha"] for item in parents}) == len(parents),
+            "missing exact source parent")
+    parent = parents[0]["sha"]
+    require(isinstance(parent, str) and re.fullmatch(SHA, parent) and parent != source,
+            "invalid source parent")
+    comparison = api(f"compare/{parent}...{source}")
+    commits = comparison.get("commits")
+    files = comparison.get("files")
+    require(comparison.get("base_commit", {}).get("sha") == parent
+            and comparison.get("merge_base_commit", {}).get("sha") == parent
+            and comparison.get("status") == "ahead"
+            and comparison.get("behind_by") == 0
+            and isinstance(commits, list) and 0 < len(commits) <= 250
+            and comparison.get("ahead_by") == comparison.get("total_commits") == len(commits)
+            and commits[-1].get("sha") == source
+            and isinstance(files, list) and 0 < len(files) < 300,
+            "incomplete exact-main scope evidence")
+    paths = set()
+    for entry in files:
+        status = entry.get("status")
+        require(status in ("added", "removed", "modified", "renamed", "copied", "changed"),
+                "unknown scope file status")
+        names = [entry.get("filename")]
+        if status in ("renamed", "copied"):
+            names.append(entry.get("previous_filename"))
+        for name in names:
+            require(isinstance(name, str) and name and not name.startswith("/")
+                    and all(part not in ("", ".", "..") for part in name.split("/"))
+                    and not any(ord(ch) < 32 for ch in name), "invalid scope path")
+            paths.add(name)
+    # Match the conservative Browser E2E routing: only documentation Markdown
+    # can skip browser tests. Documentation build is always required here;
+    # exact-main docs evidence does not replace the earlier PR impact gate.
+    # For single-parent merges with multiple (or unknown) PR commits we
+    # cannot distinguish squash from rebase. The last diff alone may not
+    # represent the whole PR; require Browser E2E even for Markdown paths.
+    whole_pr_scope = len(parents) == 2 or (type(pr.get("commits")) is int and pr["commits"] == 1)
+    browser = not whole_pr_scope or any(not (path.endswith(".md") and
+                       (path.startswith("docs/") or path in ("README.md", "CONTRIBUTING.md")))
+                  for path in paths)
+    return {"parent_sha": parent, "source_sha": source, "paths": sorted(paths),
+            "docs": True, "browser": browser}
+
+
+def manual_ci_jobs(api, request):
     """Exact-main evidence only; this read grants no release or allocation authority."""
+    source = request["source_sha"]
     require(isinstance(source, str) and re.fullmatch(SHA, source), "invalid CI source SHA")
     evidence = []
     final_checks = []
-    specs = (
+    scope = manual_ci_scope(api, request)
+    specs = [
         ("python-tests.yml", "tests", "ubuntu-latest", ("Checkout", "Run complete test suite")),
         ("worker-rust-tests.yml", "rust-unit-tests", "ubuntu-24.04",
          ("Run Rust library tests (no desktop packaging)",)),
@@ -594,7 +662,15 @@ def manual_ci_jobs(api, source):
          ("Recheck manual exact-main admission after queue",
           "Recheck manual exact main immediately before compilation",
           "Compile Android Worker", "Verify signature and SHA-256")),
-    )
+        ("docs-check.yml", "docs", "ubuntu-24.04",
+         ("Run documentation-only regressions", "Validate public source scope before generating proposals",
+          "Check generated fragments", "Build HTML and native print view")),
+    ]
+    if scope["browser"]:
+        specs.append(("browser-e2e-v2.yml", "Browser E2E", "ubuntu-24.04",
+                      ("Verify live sandbox", "Existing desktop and mobile smoke",
+                       "Existing 11 headless regressions (including synthetic Android UI)",
+                       "Native browser zoom 200% under Xvfb", "axe-core WCAG A/AA and negative regression")))
     for workflow, name, runner, steps in specs:
         path = ".github/workflows/" + workflow
         meta = api("actions/workflows/" + workflow)
@@ -677,7 +753,7 @@ def verify_test_ci(api, request, *, source_kind=None):
     source = request["source_sha"]
     if source_kind == "merged-main" and request["channel"] == "Pre-release":
         require(source == request["workflow_sha"], "merged-main CI requires exact workflow SHA")
-        return manual_ci_jobs(api, source)
+        return manual_ci_jobs(api, request)
     require(source_kind is None or
             (source_kind == "pr-head" and request["channel"] == "Pre-release") or
             (source_kind == "merged-main" and request["channel"] == "Latest"), "invalid CI source kind")
@@ -742,6 +818,27 @@ def qualify_manual_release(api, request):
     require(qualify_release_source(api, request, "merged-main") == source,
             "source changed during CI qualification")
     return {"source": source, "ci": evidence, "release_authorized": False}
+
+
+def qualify_release_ci_gate(api, request, *, phase, source_kind=None, code=None):
+    """Common read-only CI admission for reservation and build.
+
+    The new source route remains diagnostic. Legacy release callers keep
+    their existing policy; the gate does not activate a writer.
+    """
+    require(phase in ("reserve", "build"), "invalid CI gate phase")
+    if source_kind != "merged-main" or request["channel"] != "Pre-release":
+        require(code is None, "explicit code is only for manual merged-main build")
+        return verify_test_ci(api, request, source_kind=source_kind)
+    require((phase == "reserve" and code is None)
+            or (phase == "build" and code_ok(code)), "invalid manual CI gate code")
+    if phase == "build":
+        manual_write_plan_context(api, request, code)
+    result = qualify_manual_release(api, request)
+    if phase == "build":
+        manual_write_plan_context(api, request, code)
+        require(observe_main(api) == request["source_sha"], "main changed after build gate")
+    return {**result, "gate": phase, "writer_activation": "HOLD"}
 
 
 def tr08_snapshot_decision(api, request, code, *, claim_outcome, authorization_valid,
@@ -1075,7 +1172,7 @@ def process_release(api, request, *, reserve, expected=None, journal=False, reus
     require(reuse_code is None or (reserve and journal and code_ok(reuse_code)),
             "explicit reuse requires journal reservation and a valid code")
     if reserve:
-        verify_test_ci(api, request)
+        qualify_release_ci_gate(api, request, phase="reserve")
     if reserve and request not in records.values():
         require(not (set(claims) - set(receipts)),
                 "unreconciled publication blocks new reservation")
@@ -1528,6 +1625,8 @@ def main():
     writers.add_argument("--remote-writes", action="store_true",
                          help="authenticate tag writes to the VPS registry with GitHub Actions OIDC")
     cli.add_argument("--ci-source-kind", choices=("pr-head", "merged-main"))
+    cli.add_argument("--ci-phase", choices=("reserve", "build"),
+                     help="read-only merged-main Pre-release admission checkpoint")
     cli.add_argument("--sign-origin")
     cli.add_argument("--prepared-recovery", action="store_true")
     cli.add_argument("--record-signing-intent", action="store_true")
@@ -1564,6 +1663,8 @@ def main():
             return
         repository = os.environ["GITHUB_REPOSITORY"]
         require(args.ci_source_kind is None or args.operation == "verify-ci", "CI source kind is read-only")
+        require(args.ci_phase is None or (args.operation == "verify-ci"
+                and args.ci_source_kind == "merged-main"), "CI phase is read-only")
         if args.operation == "inspect-manual-lifecycle":
             require(repository == REPOSITORY and not (args.app_writes or args.remote_writes)
                     and code_ok(args.code), "manual lifecycle inspection requires read-only access and code")
@@ -1581,10 +1682,15 @@ def main():
                 "PR_NUMBER", "SOURCE_SHA", "GITHUB_SHA", "APP_VERSION", "RELEASE_CHANNEL", "TEST_NUMBER",
             )))
             api = GitHub(repository).api
-            if args.ci_source_kind == "merged-main" and request["channel"] == "Pre-release":
+            if args.ci_phase is not None:
+                require(request["channel"] == "Pre-release", "manual CI phase requires Pre-release")
+                evidence = qualify_release_ci_gate(api, request, phase=args.ci_phase,
+                                                   source_kind=args.ci_source_kind, code=args.code)
+            elif args.ci_source_kind == "merged-main" and request["channel"] == "Pre-release":
                 evidence = qualify_manual_release(api, request)
             else:
-                evidence = verify_test_ci(api, request, source_kind=args.ci_source_kind)
+                evidence = qualify_release_ci_gate(api, request, phase="build",
+                                                   source_kind=args.ci_source_kind)
             print(json.dumps(evidence if evidence is not None else {"verified": True}, sort_keys=True))
             return
         if args.app_writes:

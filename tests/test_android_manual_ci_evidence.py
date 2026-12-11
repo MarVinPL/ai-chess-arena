@@ -17,6 +17,13 @@ SPECS = {
                                  ["Recheck manual exact-main admission after queue",
                                   "Recheck manual exact main immediately before compilation",
                                   "Compile Android Worker", "Verify signature and SHA-256"]),
+    "docs-check.yml": ("docs", "ubuntu-24.04", ["Run documentation-only regressions",
+                          "Validate public source scope before generating proposals",
+                          "Check generated fragments", "Build HTML and native print view"]),
+    "browser-e2e-v2.yml": ("Browser E2E", "ubuntu-24.04", ["Verify live sandbox",
+                          "Existing desktop and mobile smoke",
+                          "Existing 11 headless regressions (including synthetic Android UI)",
+                          "Native browser zoom 200% under Xvfb", "axe-core WCAG A/AA and negative regression"]),
 }
 
 
@@ -25,12 +32,19 @@ class FakeManualCI:
         self.routes = []
         self.data = {
             "pulls/623": {"number": 623, "state": "closed", "merged": True,
-                          "merge_commit_sha": SHA,
+                          "merge_commit_sha": SHA, "commits": 1,
                           "base": {"ref": "main", "repo": {"full_name": REPO}},
                           "head": {"sha": "c" * 40, "repo": {"full_name": REPO}}},
             "git/ref/heads/main": {"ref": "refs/heads/main",
                                    "object": {"type": "commit", "sha": SHA}},
         }
+        parent = "d" * 40
+        self.data[f"commits/{SHA}"] = {"sha": SHA, "parents": [{"sha": parent}]}
+        self.comparison = {"base_commit": {"sha": parent}, "merge_base_commit": {"sha": parent},
+                           "status": "ahead", "ahead_by": 1, "behind_by": 0, "total_commits": 1,
+                           "commits": [{"sha": SHA}],
+                           "files": [{"filename": "tools/android_release_registry.py", "status": "modified"}]}
+        self.data[f"compare/{parent}...{SHA}"] = self.comparison
         self.runs = {}
         self.jobs = {}
         for number, (workflow, (name, label, steps)) in enumerate(SPECS.items(), 1):
@@ -75,9 +89,9 @@ def request():
 def test_exact_manual_run_attempt_job_and_read_only_cli(monkeypatch, capsys):
     api = FakeManualCI()
     evidence = registry.verify_test_ci(api, request(), source_kind="merged-main")
-    assert len(evidence) == 3
+    assert len(evidence) == 5
     assert [(row["run_id"], row["run_attempt"], row["job_id"]) for row in evidence] == [
-        (100, 3, 1000), (200, 3, 2000), (300, 3, 3000)]
+        (100, 3, 1000), (200, 3, 2000), (300, 3, 3000), (400, 3, 4000), (500, 3, 5000)]
     assert all(row["repository"] == REPO and row["source_sha"] == SHA
                and row["event"] == "workflow_dispatch" for row in evidence)
     monkeypatch.setattr(registry.GitHub, "api", lambda self, route: api(route))
@@ -94,8 +108,8 @@ def test_exact_manual_run_attempt_job_and_read_only_cli(monkeypatch, capsys):
                                       "source_kind": "merged-main", "source_sha": SHA,
                                       "workflow_sha": SHA}
     assert api.routes.count("git/ref/heads/main") == 2
-    assert all(route.startswith("actions/") or route in ("pulls/623", "git/ref/heads/main")
-               for route in api.routes)
+    assert all(route.startswith(("actions/", "commits/", "compare/"))
+               or route in ("pulls/623", "git/ref/heads/main") for route in api.routes)
 
 
 @pytest.mark.parametrize("fault", [
@@ -299,3 +313,82 @@ def test_explicit_latest_source_retains_historical_policy():
     api.data["git/ref/heads/main"]["object"]["sha"] = "b" * 40
     assert registry.qualify_release_source(api, latest, "merged-main")["source_kind"] == "merged-main"
     assert "git/ref/heads/main" not in api.routes
+
+
+@pytest.mark.parametrize("filename,status,previous,parents,pr_commits,requires_browser", [
+    ("docs/review.md", "modified", None, 1, 1, False),
+    ("README.md", "removed", None, 2, 4, False),
+    ("docs/review.md", "renamed", "web/panel.js", 1, 1, True),
+    ("docs/review.md", "copied", "tools/build.py", 2, 4, True),
+    ("docs/review.md", "modified", None, 1, 4, True),
+    ("docs/book/impact.py", "modified", None, 1, 1, True),
+    ("web/panel.js", "modified", None, 2, 4, True),
+])
+def test_exact_scope_routes_docs_and_browser(filename, status, previous, parents, pr_commits, requires_browser):
+    api = FakeManualCI()
+    api.data["pulls/623"]["commits"] = pr_commits
+    if parents == 2:
+        api.data[f"commits/{SHA}"]["parents"].append({"sha": "c" * 40})
+    entry = {"filename": filename, "status": status}
+    if previous:
+        entry["previous_filename"] = previous
+    api.comparison["files"] = [entry]
+    scope = registry.manual_ci_scope(api, request())
+    assert scope["docs"] is True and scope["browser"] is requires_browser
+    assert scope["paths"] == sorted({filename, *([previous] if previous else [])})
+    result = registry.qualify_manual_release(api, request())
+    workflows = [row["workflow"] for row in result["ci"]]
+    assert ".github/workflows/docs-check.yml" in workflows
+    assert (".github/workflows/browser-e2e-v2.yml" in workflows) is requires_browser
+    assert result["release_authorized"] is False
+    if not requires_browser:
+        assert not any("browser-e2e" in route for route in api.routes)
+
+
+@pytest.mark.parametrize("fault", ["wrong_parent", "wrong_base", "wrong_merge_base", "wrong_source",
+                                   "truncated_commits", "too_many_files", "missing_files",
+                                   "rename_missing_origin", "invalid_path", "unknown_status"])
+def test_scope_incomplete_or_ambiguous_evidence_denied(fault):
+    api = FakeManualCI()
+    comparison = api.comparison
+    if fault == "wrong_parent":
+        api.data[f"commits/{SHA}"]["parents"] = [{"sha": SHA}]
+    elif fault == "wrong_base":
+        comparison["base_commit"]["sha"] = "b" * 40
+    elif fault == "wrong_merge_base":
+        comparison["merge_base_commit"]["sha"] = "b" * 40
+    elif fault == "wrong_source":
+        comparison["commits"][-1]["sha"] = "b" * 40
+    elif fault == "truncated_commits":
+        comparison["total_commits"] += 1
+    elif fault == "too_many_files":
+        comparison["files"] = [{"filename": f"docs/{i}.md", "status": "modified"} for i in range(300)]
+    elif fault == "missing_files":
+        comparison["files"] = []
+    elif fault == "rename_missing_origin":
+        comparison["files"][0]["status"] = "renamed"
+    elif fault == "invalid_path":
+        comparison["files"][0]["filename"] = "docs/../web/panel.js"
+    else:
+        comparison["files"][0]["status"] = "unknown"
+    with pytest.raises(registry.RegistryError):
+        registry.qualify_manual_release(api, request())
+    assert not any(route.startswith("actions/") for route in api.routes)
+
+
+@pytest.mark.parametrize("workflow", ["docs-check.yml", "browser-e2e-v2.yml"])
+@pytest.mark.parametrize("fault", ["step_skipped", "job_failed", "newer_failed", "wrong_attempt"])
+def test_scoped_ci_must_actually_pass(workflow, fault):
+    api = FakeManualCI()
+    job = api.jobs[workflow]["jobs"][0]
+    run = api.runs[workflow]["workflow_runs"][-1]
+    if fault == "step_skipped":
+        job["steps"][-1]["conclusion"] = "skipped"
+    elif fault == "job_failed":
+        job["conclusion"] = "failure"
+    elif fault == "newer_failed":
+        run["conclusion"] = "failure"
+    else:
+        job["run_attempt"] += 1
+    with pytest.raises(registry.RegistryError):
+        registry.qualify_release_ci_gate(api, request(), phase="reserve", source_kind="merged-main")

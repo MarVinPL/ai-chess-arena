@@ -271,3 +271,17 @@ odzyskuje prawa publikacji. Alokacja i receipt mają osobne zgody
 związane z dokładną treścią rekordu. Receipt wymaga obserwacji
 istniejącego wydania, tagu i wszystkich assetów. Produkcyjny writer,
 rzeczywiste OIDC i wydawanie pozostają nieaktywne.
+
+### #623 APK-5B — wspólna bramka CI i zakres zmian
+
+Bramki rezerwacji i builda korzystają z jednego kwalifikatora CI.
+Tryb diagnostyczny merged-main Pre-release wymaga exact-SHA oraz
+bieżącego main; faza build dodatkowo sprawdza aktualną alokację schema 3
+przed i po kwalifikacji. Scope pochodzi z porównania dokładnego commita
+z pierwszym rodzicem, bez deklaracji operatora. Niepełna lista zmian
+blokuje kwalifikację. Docs są wymagane zawsze, Browser E2E można
+pominąć tylko dla udowodnionej zmiany wyłącznie dokumentacji Markdown;
+niejednoznaczny squash/rebase wymaga Browser E2E. Wszystkie wymagane
+joby i kroki muszą rzeczywiście zakończyć się sukcesem, z recheck
+run/attempt. Dotychczasowy Latest pozostaje bez zmian.
+Nowe fazy są odczytowe i nie uruchamiają writera ani wydania.

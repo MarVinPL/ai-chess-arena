@@ -127,7 +127,7 @@ class IsolatedLifecycle:
                          "main changed before write")
 
     def allocate(self, source_authorization, *, reuse_code=None):
-        registry.qualify_manual_release(self.read, self.request)
+        registry.qualify_release_ci_gate(self.read, self.request, phase="reserve", source_kind="merged-main")
         plan = registry.plan_manual_allocation(self.read, self.request, source_authorization,
                                               reuse_code=reuse_code)
         registry.require(plan["record"]["version_code"] == self.code,
@@ -159,7 +159,11 @@ class IsolatedLifecycle:
         return confirmed["record"]
 
     def write_stage(self, phase, record):
-        registry.qualify_manual_release(self.read, self.request)
+        if phase == "built":
+            registry.qualify_release_ci_gate(self.read, self.request, phase="build",
+                                             source_kind="merged-main", code=self.code)
+        else:
+            registry.qualify_manual_release(self.read, self.request)
         if phase == "intent":
             registry.require(record["run_id"] == str(self.actor["run_id"]), "intent actor run differs")
             plan = registry.plan_manual_sign_intent(self.read, self.request, self.code, record["run_id"])
@@ -767,3 +771,64 @@ def test_schema3_recovery_reads_only_original_signed_bytes(isolated, tmp_path, f
     assert model.journal.refs == before
     assert not fresh.authority.attempted
     assert not model.journal.releases
+
+
+def test_both_manual_ci_gates_share_exact_scope_and_keep_writer_hold(isolated):
+    model = isolated
+    before = deepcopy(model.journal.refs)
+    reserve = registry.qualify_release_ci_gate(model.read, model.request,
+                                               phase="reserve", source_kind="merged-main")
+    build = registry.qualify_release_ci_gate(model.read, model.request,
+                                             phase="build", source_kind="merged-main", code=model.code)
+    assert reserve["gate"] == "reserve" and build["gate"] == "build"
+    assert reserve["ci"] == build["ci"] and reserve["source"] == build["source"]
+    assert len(build["ci"]) == 5
+    assert reserve["release_authorized"] is build["release_authorized"] is False
+    assert reserve["writer_activation"] == build["writer_activation"] == "HOLD"
+    for phase, code in (("reserve", None), ("build", model.code)):
+        model.ci.jobs["docs-check.yml"]["jobs"][0]["steps"][-1]["conclusion"] = "skipped"
+        with pytest.raises(registry.RegistryError):
+            registry.qualify_release_ci_gate(model.read, model.request,
+                                            phase=phase, source_kind="merged-main", code=code)
+    assert model.journal.refs == before
+
+
+def test_manual_build_gate_requires_exact_active_allocation(isolated):
+    model = isolated
+    before = deepcopy(model.journal.refs)
+    for code in (None, model.code + 1):
+        with pytest.raises(registry.RegistryError):
+            registry.qualify_release_ci_gate(model.read, model.request, phase="build",
+                                             source_kind="merged-main", code=code)
+    with pytest.raises(registry.RegistryError):
+        registry.qualify_release_ci_gate(model.read, model.request, phase="reserve",
+                                         source_kind="merged-main", code=model.code)
+    assert model.journal.refs == before
+
+
+@pytest.mark.parametrize("phase", ["reserve", "build"])
+def test_manual_gate_cli_is_read_only(isolated, monkeypatch, capsys, phase):
+    import sys
+    model = isolated
+    before = deepcopy(model.journal.refs)
+    monkeypatch.setattr(registry.GitHub, "api", lambda self, route, **kwargs: model.read(route, **kwargs))
+    for key, value in {"GITHUB_REPOSITORY": registry.REPOSITORY, "PR_NUMBER": model.request["pr"],
+                       "SOURCE_SHA": model.request["source_sha"], "GITHUB_SHA": model.request["workflow_sha"],
+                       "APP_VERSION": model.request["version"], "RELEASE_CHANNEL": "Pre-release",
+                       "TEST_NUMBER": model.request["sequence"]}.items():
+        monkeypatch.setenv(key, value)
+    args = ["registry", "verify-ci", "--ci-source-kind", "merged-main", "--ci-phase", phase]
+    if phase == "build":
+        args += ["--code", str(model.code)]
+    monkeypatch.setattr(sys, "argv", args)
+    registry.main()
+    output = json.loads(capsys.readouterr().out)
+    assert output["gate"] == phase and output["writer_activation"] == "HOLD"
+    assert output["release_authorized"] is False and len(output["ci"]) == 5
+    assert model.journal.refs == before
+    for option in ("--remote-writes", "--app-writes"):
+        monkeypatch.setattr(sys, "argv", args + [option])
+        with pytest.raises(SystemExit) as exc:
+            registry.main()
+        assert exc.value.code != 0
+    assert model.journal.refs == before

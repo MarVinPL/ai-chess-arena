@@ -51,12 +51,12 @@ SQLite approval/attempt store is temporary and uses synthetic authority.
 | ID | Status | Evidence / limitation |
 |---|---|---|
 | TR-T01 | I-PASS | T preflight Pre-release valid; C explicit source-kind PR-head. |
-| TR-T02 | PARTIAL | C exact merged PR/main and M isolated allocation; trusted-release dispatch lacks this integrated source route. |
+| TR-T02 | PARTIAL | APK-5B: exact merged-main source integrated into both read-only phases and isolated allocation/build. The live trusted-release dispatch still lacks the new release route. |
 | TR-T03 | I-PASS | T valid Latest; C explicit Latest historical policy test. |
 | TR-T04 | I-PASS | T fork; C fork/base-repo denials. |
 | TR-T05 | I-PASS | C merge_sha mismatch denied. |
 | TR-T06 | I-PASS | C explicit source-kind / invalid combinations; T invalid channel. |
-| TR-T07 | PARTIAL | C exact manual CI run/attempt/job and combined recheck; real manual CI, scoped docs/Browser and legacy evidence strictness remain. |
+| TR-T07 | PARTIAL | APK-5B: C exact parent comparison, required docs and scoped Browser, latest exact run/attempt/job and combined recheck. Real manual CI and historical evidence strictness remain. |
 | TR-T08 | I-PASS | C run_sha/job_sha; T wrong_ci_sha. |
 | TR-T09 | I-PASS | C job_skipped/job_failed; T skipped_job. |
 | TR-T10 | PARTIAL | A guard and selector; successful PR compile-only CI is not a real manual main dispatch. |
@@ -114,7 +114,7 @@ SQLite approval/attempt store is temporary and uses synthetic authority.
 | D2-T11 | I-PASS | A source asserts standard runner, timeout, Cargo jobs, Gradle workers/parallel/JVM limits. |
 | D2-T12 | I-PASS | C exact run/attempt/job mismatch denials and combined workflow recheck. |
 | D2-T13 | I-PASS | C skipped/failed Android job and missing/skipped mandatory step denials. |
-| D2-T14 | PARTIAL | T shared historical gate; C explicit new read-only gate. New source-kind not wired through both trusted release entry points. |
+| D2-T14 | I-PASS | APK-5B: common qualify_release_ci_gate used by historical reserve and verify-ci; C/M explicit merged-main reserve/build diagnostics and identical scoped evidence. Live new release routing remains HOLD. |
 | D2-T15 | I-PASS | Base-to-head cache configuration unchanged; source/restore-only tests; #577 implementation not imported. Final coordination is D5. |
 | D2-T16 | PARTIAL | A unconfirmed free-resources guard rejects; actual budget/storage independent admission not proven. |
 | D2-T17 | I-PASS | M last observation before ref commit STOP and zero claim attempts. |
@@ -126,10 +126,10 @@ SQLite approval/attempt store is temporary and uses synthetic authority.
 |---|---:|---:|---:|
 | TR | 24 | 17 | 7 |
 | D1 | 16 | 13 | 3 |
-| D2 | 18 | 15 | 3 |
-| Total | 58 | 45 | 13 |
+| D2 | 18 | 16 | 2 |
+| Total | 58 | 46 | 12 |
 
-All rows reviewed; D4 PARTIAL. The 45 isolated passes are not formal
+All rows reviewed; D4 PARTIAL. The 46 isolated passes are not formal
 end-to-end acceptance of the Issue. In particular D2-T01/T05/T06
 describe synthetic admission/checkout/routing proof; TR-T10 still
 requires an actual manual dispatch. No checklist is marked complete
@@ -137,9 +137,10 @@ merely because its isolated evidence passed.
 
 ## Integration gates and next work
 
-- I01/I02: wire the explicit merged-main Pre-release source route into both
-  release admission gates; qualify exact manual runs, scoped docs/Browser,
-  and latest-attempt evidence. Keep historical Latest policy unchanged.
+- I01/I02: APK-5B shares both read-only phases and implements exact scope,
+  mandatory docs/required Browser and latest-attempt checks. Live merged-main
+  trusted-release routing, actual manual CI and historical evidence strictness
+  remain open. Keep historical Latest policy unchanged.
 - I03/I04: current authenticated authorization and production-compatible
   transport/fencing, distinct secret-free build/attestation/sign path and
   signed artifact identity; do not activate or sign in this audit.
@@ -173,3 +174,28 @@ merely because its isolated evidence passed.
 - Prior external Maven HTTP 429 evidence is retained. The successful ARM64
   baseline does not waive positive ARM64 on the final merge candidate.
   No merge. No manual dispatch or rerun of already-qualified CI.
+
+
+## APK-5B follow-up — shared CI gate and scope
+
+Input HEAD 579aef4c3f0fb6b319e0117cf05274dbf146f954: existing five
+CI workflows SUCCESS, including Python 48868377780 and ARM64
+48868377910. The common gate now supports explicit read-only reserve
+and build phases for merged-main Pre-release. Build checks the exact
+active schema-3 allocation before and after CI. Existing legacy
+reservation and verify-ci share the gate, with unchanged Latest policy.
+The isolated adapter uses these new phases at allocation and built.
+
+Scope uses the exact merged commit and first parent, fails closed on
+incomplete comparison, includes rename/copy origins, and requires
+docs validation for every scope plus Browser E2E for all but proven
+documentation-only changes. Ambiguous squash/rebase requires Browser.
+Both scoped workflows require successful latest exact-main run/attempt,
+job and mandatory steps. The PR documentation impact gate is separate.
+29 added cases; expanded Python regression 583/583 PASS (one expected
+duplicate ZIP fixture warning), targeted gate/registry suite 328/328.
+D2-T14 gains isolated PASS; TR-T02 and TR-T07 remain PARTIAL. The real
+merged-main release dispatch, actual manual CI evidence and production
+authorization are not enabled. No manual dispatch, Pages publication,
+reservation or writer activation. All HOLDs and final ARM64 requirement
+remain.

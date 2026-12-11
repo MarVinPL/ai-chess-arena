@@ -141,3 +141,11 @@ udokumentowanym wycofaniu (#515). Testowy cykl obejmuje teraz
 alokację, wszystkie etapy, claim i receipt. Receipt nie jest poleceniem
 publikacji i nie wymaga ponownego claim przy zmianie main. Wszystkie
 operacje zapisujące wykonuje wyłącznie syntetyczny rejestr.
+
+### #623 APK-5B — kwalifikacja przed rezerwacją i buildem
+
+Odczytowe fazy reserve/build używają tej samej kwalifikacji merged-main
+oraz wymagań CI ustalanych z dokładnego zakresu zmian. Faza build wymaga
+istniejącej aktywnej alokacji schema 3. Pomyślna kwalifikacja nadal
+zwraca release_authorized=false oraz writer_activation=HOLD.
+Brak nowej ścieżki zapisującej w workflow trusted release.
