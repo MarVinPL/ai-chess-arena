@@ -87,3 +87,16 @@ Lokalna projekcja resource_revisions w istniejącym RuntimeSnapshot zawiera osob
 Przycisk „Sprawdź silnik i pamięć” korzysta nadal z dotychczasowych dwóch IPC: inspect_embedded_llama_engine i inspect_phone_model_storage. RuntimeSnapshot v1 zawiera osobne resource_revisions, cache_observation (null przy braku dowodu) i cache_observed_at_ms. Czytnik C1 korzysta z istniejącego prywatnego katalogu GGUF, nie tworzy katalogu, nie inicjalizuje modelu ani nie odczytuje treści pliku. UI pokazuje zapisane, sprawdzone przy odczycie i nieznane zastosowane rewizje, ostatni historyczny prepare/reuse oraz dowód cache w chwili odczytu. Oryginalne identyfikatory model/version/decision/digest/size są widoczne osobno; wspólny digest nie wiąże właścicieli ani sesji. Zapisane limity pozostają oddzielone od historycznych i rzeczywiście zastosowanych. Ręczne odczyty nie dodają IPC, pollingu, kolektora ani żądania sieciowego.
 
 Po instalacji ikon i przed kompilacją job Android wylicza SHA-256 wygenerowanego projektu, manifestu i klucza Gradle. W logu pomiarowi towarzyszą SHA checkoutu i drzewa Git.
+
+
+## Zgodność metadanych wydania (#623 D1)
+
+Wewnętrzna schema 3 rejestru alokacji nie zmienia ReleaseMetadataV1,
+versionCode, identyfikatora operacji, selektora ani instalatora. Historyczne
+schema 1/2 zachowują pierwotną politykę źródła niezależnie od późniejszego
+stanu PR. Feed i Visual Preview otrzymują tę samą projekcję V1.
+Nieznana lub niespójna autoryzacja wewnętrzna oznacza niedostępność
+zweryfikowanego wyniku, nie nowe wydanie. Zgodność odczytu jest warunkiem
+przyszłej migracji, a nie uruchomieniem nowego kanału Pre-release z main.
+Writer schema 3 pozostaje nieaktywny; odbiór fizyczny, runtime, native
+dispatch, resume i pozostałe HOLD pozostają bez zmian.

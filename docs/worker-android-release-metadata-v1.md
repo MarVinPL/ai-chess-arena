@@ -226,3 +226,50 @@ exists. After a durable schema-3 allocation, disable new allocations and
 retain schema-3-compatible readers and the full immutable journal. Never
 delete or rewrite the history or reset versionCode. Unknown publication
 outcomes remain reconcile-only; do not authorize a second publication.
+
+
+### D1 isolated acceptance evidence (#623, APK-2B)
+
+Reader/writer inventory at source level: the registry metadata CLI and the
+trusted-release workflow (including its reserve, verify, lifecycle, signing
+intent, abandonment and recovery calls) use `tools/android_release_registry.py`;
+the remote write path uses `android_release_registry_remote.py`,
+`android_release_registry_service.py` and `android_release_registry_app.py`.
+The local administrative App path handles bootstrap and reuse clearance.
+The Arena feed calls `release_candidates` in `android_release_feed.py`;
+Visual Preview maps V1 using `source_from_release`, and the Android native
+selector consumes the V1 feed. No deployment, service inspection, credential
+read or operational inventory/attestation is implied by this source list.
+
+| Case | Isolated result | Evidence / limit |
+| --- | --- | --- |
+| D1-T01 / T02 | PASS | Schema 1/2 history and mixed journal; original records unchanged. |
+| D1-T03 / T04 | PASS (structure) | Schema 3 pr-head and merged-main read; all source/channel projections. Real PR and CI qualification belongs to D3. |
+| D1-T05 / T06 | PASS | Same operation ID and V1 projection; mixed-history feed and Visual Preview regressions. |
+| D1-T07 | DENY | Historical duplicate allocation and deliberately injected hash collision between distinct requests. |
+| D1-T08 / T09 | DENY | Unknown schema/source/policy, invalid evidence/authorization; changed authorization cannot replace exact retry. |
+| D1-T10 | PASS | Existing signed/prepared recovery and receipt replay; schema 3 read-only recovery state. |
+| D1-T11 | PASS | Reviewed withdrawal and eligible reuse retain old identity/evidence; new operation ID. |
+| D1-T12 | DENY | Synthetic OIDC tests: wrong approved SHA/ref/repository rejected; current exact pin does not authorize schema 3. |
+| D1-T13 | BLOCKED | Exact old reader rejects schema 3; current authenticated remote writer also refuses schema 3 before audit/create. Operational reader attestation and writer fencing remain HOLD. |
+| D1-T14 | PASS (isolated) | Exact old and new readers agree on reconciled schema 1/2 history before a schema 3 entry. Real rollback requires separately approved operational checks. |
+| D1-T15 | PRESERVED (isolated) | After synthetic schema 3, old reader refuses it; current reader preserves prior V1/history and rejects legacy writes/downgrade. Real rollback remains HOLD. |
+| D1-T16 | PARTIAL / HOLD | Lost claim response and reconcile-only recovery, including pending schema 3 receipt with a changed recovery SHA, are tested. Full concurrent main-change / TR08-B qualification and publication claim integration belong to D3. |
+
+The local baseline comparison used the exact file from
+`git show 58aae00059c60ccfc2bcc6e04cf193e3c4ca3ba1:tools/android_release_registry.py`
+as a separate module. A FakeGitHub history was built with a published schema 1
+entry, a terminal schema 2 entry with reviewed clearance, then a synthetic
+schema 3 allocation reusing the eligible code. Before schema 3, the old and
+new modules returned identical requests, operation IDs and V1 candidates.
+After schema 3, the old reader rejected both registry and candidate reads;
+the new reader retained V1 and refused legacy allocations. Exact serialized
+mock journal snapshots were unchanged by read/deny operations. The isolated
+comparison passed (one test); its temporary source was removed after testing.
+Permanent regression coverage lives in the existing registry and remote writer
+test modules. No production tag, versionCode, signing or release operation
+was performed.
+
+DD06/DD07 source-level and isolated rollback evidence is distinct from the
+operational migration gate. DD08 cannot be marked fully accepted until D1-T16
+is integrated and verified. Do not mark the entire Issue or EPIC complete.

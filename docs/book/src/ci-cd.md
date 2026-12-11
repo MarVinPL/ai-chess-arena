@@ -171,3 +171,23 @@ kontroli GitHub. Publikacja HF pozostaje wyłączona; osobny odbiór musi
 potwierdzić przypięty oficjalny SDK/CLI, zaufany publisher OIDC z main,
 allowlistę danych, niezmienną wersję i odczyt SHA-256 po publikacji oraz
 bezpłatność. Nie dodano workflow publikacji ani HF Jobs.
+
+
+## Android Trusted Release: migracja czytników (#623 D1)
+
+Wewnętrzny dziennik alokacji obsługuje odczyt schema 1/2/3. Schema 3 wiąże
+rodzaj źródła i wersję polityki z dokładną tożsamością repozytorium, PR,
+SHA źródła i workflow oraz run/attempt/job. To walidacja strukturalna,
+nie dowód sukcesu CI ani zgoda na wydanie. Publiczny kontrakt V1 oraz
+algorytm operation ID pozostają niezmienione.
+
+Kolejność readers-first/writer-last: przed aktywacją należy zatrzymać nowe
+operacje wydawnicze, rozliczyć istniejące, zinwentaryzować i odebrać wszystkie
+aktywne czytniki oraz odciąć niezgodnych pisarzy. Dopiero wtedy osobno
+zatwierdzić dokładny SHA zaufanego workflow writera, bez poszerzania OIDC.
+Obecny writer odmawia schema 3. Po pierwszym trwałym wpisie schema 3
+nie wolno przywracać niezgodnych czytników ani resetować licznika; zachować
+całą historię i zablokować nowe alokacje. Przed tym wpisem rollback wymaga
+rozliczenia operacji i potwierdzenia nieobecności schema 3. Nieznany wynik
+publikacji pozostaje reconcile-only. D2/D3, rzeczywiste przełączenie i
+publikacja nadal HOLD. Szczegóły: docs/worker-android-release-metadata-v1.md.

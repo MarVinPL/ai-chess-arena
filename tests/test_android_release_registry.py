@@ -1366,3 +1366,111 @@ def test_schema3_exact_retry_does_not_replace_authorization():
     assert registry.read_registry(api)[1].source_identities[
         registry.release_operation_id(operation, 1004)
     ]["source_authorization"]["run_id"] == 41
+
+
+def test_schema3_mixed_history_consumers_and_rollback(tmp_path):
+    import android_release_feed as feed
+    from tools.visual_preview import source_from_release
+
+    api = initialized()
+    first = request()
+    first_code = prepare_claimed_release(api, first, tmp_path, release_id=81)
+    registry.reconcile_publication(api, first, first_code)
+    second = request("7", source=WORKFLOW, channel="Latest")
+    second_code = registry.process_release(api, second, reserve=True, journal=True)
+    registry.abandon_release(api, second, second_code, "operator-cancelled")
+    reviewed_withdrawal(api, second, second_code)
+    old_refs = json.dumps(api.refs, sort_keys=True)
+    old_tags = dict(api.tags)
+    expected = registry.release_candidates(api)
+    assert len(expected) == 1
+    old_source = source_from_release(expected[0])
+    before = registry.read_registry(api)[1]
+    assert not before.schema3_seen
+    registry.require_legacy_writer(before)
+
+    third = request("8", source=WORKFLOW)
+    append_fake_allocation(api, schema3_allocation(third, second_code, revision=2, kind="merged-main"))
+    records = registry.read_registry(api)[1]
+    assert records.schema3_seen
+    assert records.current_code == second_code and records.revision == 2
+    assert len(records.source_identities) == 3
+    assert all(api.tags[key] == value for key, value in old_tags.items())
+    assert json.dumps({k: api.refs[k] for k in json.loads(old_refs)}, sort_keys=True) == old_refs
+
+    snapshot = json.dumps([api.refs, api.tags], sort_keys=True)
+    with pytest.raises(registry.RegistryError, match="writer activation is on HOLD"):
+        registry.require_legacy_writer(records)
+    assert registry.release_candidates(api) == expected
+    cache = feed.ReleaseCandidateFeed(lambda: registry.release_candidates(api))
+    assert cache.read()["candidates"] == expected
+    assert source_from_release(expected[0]) == old_source
+    assert registry.recovery_status(api, first, first_code)["state"] == "PUBLISHED"
+    assert registry.recovery_status(api, third, second_code)["state"] == "RESERVED"
+    with pytest.raises(registry.RegistryError, match="writer activation is on HOLD"):
+        registry.process_release(api, request("9"), reserve=True, journal=True)
+    assert json.dumps([api.refs, api.tags], sort_keys=True) == snapshot
+
+
+def test_historical_pr_head_with_equal_shas_is_not_reclassified():
+    api = initialized()
+    operation = request(source=WORKFLOW)
+    code = registry.process_release(api, operation, reserve=True, journal=True)
+    records = registry.read_registry(api)[1]
+    identity = records.source_identities[registry.release_operation_id(operation, code)]
+    assert identity["source_kind"] == "pr-head"
+    assert identity["source_authorization"] is None
+
+
+def test_schema3_is_not_a_lifecycle_evidence_schema():
+    api = initialized()
+    record = schema3_allocation(request(), 1004)
+    append_fake_allocation(api, record)
+    op_id = registry.release_operation_id(request(), 1004)
+    registry.create_record(api, f"op-{op_id}-built-1004", SOURCE, record)
+    with pytest.raises(registry.RegistryError, match="schema 3 only applies to allocations"):
+        registry.read_registry(api)
+
+
+def test_schema3_rejects_operation_id_collision_between_distinct_requests(monkeypatch):
+    api = initialized()
+    first = request()
+    first_code = registry.process_release(api, first, reserve=True)
+    registry.abandon_release(api, first, first_code, "operator-cancelled")
+    second = request("7", source=WORKFLOW)
+    second_code = first_code + 1
+    append_fake_allocation(api, schema3_allocation(second, second_code, kind="merged-main"))
+    original = registry.release_operation_id
+    collision = original(first, first_code)
+
+    def collision_for_second(operation, code):
+        if operation == second and code == second_code:
+            return collision
+        return original(operation, code)
+
+    snapshot = json.dumps([api.refs, api.tags], sort_keys=True)
+    monkeypatch.setattr(registry, "release_operation_id", collision_for_second)
+    with pytest.raises(registry.RegistryError, match="duplicate allocation operation identity"):
+        registry.read_registry(api)
+    assert json.dumps([api.refs, api.tags], sort_keys=True) == snapshot
+
+
+def test_schema3_pending_receipt_does_not_authorize_legacy_write(prepared_recovery):
+    api, operation, code, signed, directory = prepared_recovery
+    anchor = "c" * 40
+    registry.claim_publication(api, operation, code, signed, directory, recovery_workflow_sha=anchor)
+    api.releases.append({"id": 81, "tag_name": operation["release_tag"],
+                         "draft": False, "prerelease": False})
+    # Synthetic persisted history: not an update to any real journal.
+    allocation = api.refs[registry.PREFIX + "allocation-1"]["object"]["sha"]
+    api.tags[allocation]["message"] = json.dumps(schema3_allocation(operation, code, kind="merged-main"))
+    snapshot = json.dumps([api.refs, api.tags], sort_keys=True)
+    assert registry.recovery_status(api, operation, code) == {
+        "state": "PUBLICATION_CLAIMED", "action": "reconcile-only"
+    }
+    with pytest.raises(registry.RegistryError, match="receipt required"):
+        registry.reconcile_publication(api, operation, code, read_only=True, recovery_workflow_sha=anchor)
+    with pytest.raises(registry.RegistryError, match="writer activation is on HOLD"):
+        registry.reconcile_publication(api, operation, code, recovery_workflow_sha="d" * 40)
+    assert registry.read_registry(api)[3] == {}
+    assert json.dumps([api.refs, api.tags], sort_keys=True) == snapshot
