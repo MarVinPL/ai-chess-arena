@@ -1052,8 +1052,11 @@ def test_publication_journal_keeps_a_deleted_release_above_the_reuse_floor(tmp_p
 
 @pytest.fixture
 def prepared_recovery(tmp_path):
+    return prepare_journal_recovery(tmp_path, request(source=WORKFLOW, channel="Latest"))
+
+
+def prepare_journal_recovery(tmp_path, operation):
     api = initialized()
-    operation = request(source=WORKFLOW, channel="Latest")
     code = registry.process_release(api, operation, reserve=True, journal=True)
     contents = {name: name.encode() for name in registry.expected_names(operation)}
     for name, data in contents.items():
@@ -1069,7 +1072,7 @@ def prepared_recovery(tmp_path):
                                        "run_attempt": 2, "job_id": 51, "artifact_id": 61})
     tag = operation["release_tag"]
     api.worker_tags.append(tag)
-    api.published_refs[tag] = {"ref": f"refs/tags/{tag}", "object": {"type": "commit", "sha": WORKFLOW}}
+    api.published_refs[tag] = {"ref": f"refs/tags/{tag}", "object": {"type": "commit", "sha": operation["source_sha"]}}
     api.published_assets[81] = [
         {"id": 10 + i, "name": name, "state": "uploaded", "size": len(data),
          "digest": "sha256:" + sha256(data).hexdigest()}
@@ -1155,3 +1158,211 @@ def test_prepared_recovery_lost_claim_response_does_not_authorize_another_publis
     assert registry.recovery_status(api, operation, code, prepared=True)["state"] == "PUBLICATION_CLAIMED"
     with pytest.raises(registry.RegistryError, match="publication already claimed"):
         registry.claim_publication(api, operation, code, signed, directory, recovery_workflow_sha=anchor)
+
+
+def schema3_allocation(operation, code, revision=1, kind="pr-head"):
+    return {
+        "schema": 3, "version_code": code, "revision": revision, **operation,
+        "source_kind": kind, "source_policy_version": 1,
+        "source_authorization": {
+            "repository": registry.REPOSITORY, "pr": operation["pr"],
+            "source_sha": operation["source_sha"],
+            "workflow_sha": operation["workflow_sha"],
+            "workflow_ref": registry.SOURCE_WORKFLOW_REF,
+            "run_id": 41, "run_attempt": 2, "job_id": 51,
+        },
+    }
+
+
+def append_fake_allocation(api, record):
+    registry.create_record(api, f"allocation-{record['revision']}",
+                           record["source_sha"], record)
+
+
+@pytest.mark.parametrize("kind", ["pr-head", "merged-main"])
+def test_schema3_read_preserves_operation_id(kind):
+    api = initialized()
+    operation = request(source=SOURCE if kind == "pr-head" else WORKFLOW)
+    record = schema3_allocation(operation, 1004, kind=kind)
+    append_fake_allocation(api, record)
+    before = json.dumps(api.tags, sort_keys=True)
+    records = registry.read_registry(api)[1]
+    op_id = registry.release_operation_id(operation, 1004)
+    assert records[1004] == operation
+    assert records.operation_keys[1004] == op_id
+    assert records.source_identities[op_id] == {
+        key: record[key] for key in ("source_kind", "source_policy_version", "source_authorization")
+    }
+    assert records.schema3_seen
+    assert registry.read_registry(api)[1].source_identities == records.source_identities
+    assert json.dumps(api.tags, sort_keys=True) == before
+
+
+@pytest.mark.parametrize("field,value", [
+    ("schema", 4), ("source_kind", "unknown"), ("source_policy_version", True),
+    ("source_policy_version", 2), ("source_kind", "merged-main"),
+    ("source_authorization", {}), ("extra", True),
+])
+def test_schema3_rejects_unknown_envelopes(field, value):
+    api = initialized()
+    record = schema3_allocation(request(), 1004)
+    record[field] = value
+    append_fake_allocation(api, record)
+    with pytest.raises(registry.RegistryError):
+        registry.read_registry(api)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("repository", "other/repo"), ("pr", "512"), ("source_sha", "c" * 40),
+    ("workflow_sha", "c" * 40), ("run_id", True), ("run_attempt", 0),
+    ("job_id", "51"), ("workflow_ref", "other/workflow"),
+    ("token", "unexpected"),
+])
+def test_schema3_rejects_mismatched_authorization(field, value):
+    api = initialized()
+    record = schema3_allocation(request(), 1004)
+    record["source_authorization"][field] = value
+    append_fake_allocation(api, record)
+    with pytest.raises(registry.RegistryError):
+        registry.read_registry(api)
+
+
+def test_schema3_preserves_legacy_history_and_reused_code_identity():
+    api = initialized()
+    old = request("1")
+    code = registry.process_release(api, old, reserve=True, journal=True)
+    registry.abandon_release(api, old, code, "operator-cancelled")
+    reviewed_withdrawal(api, old, code)
+    before = dict(api.refs)
+    old_id = registry.release_operation_id(old, code)
+    new = request("2")
+    append_fake_allocation(api, schema3_allocation(new, code, revision=2))
+    records = registry.read_registry(api)[1]
+    new_id = registry.release_operation_id(new, code)
+    assert old_id != new_id and records.operation_keys[code] == new_id
+    assert records.source_identities[old_id]["source_kind"] == "pr-head"
+    assert records.source_identities[old_id]["source_authorization"] is None
+    assert records.source_identities[new_id]["source_policy_version"] == 1
+    assert all(api.refs[key] == value for key, value in before.items())
+
+
+def test_schema3_rejects_historical_operation_collision():
+    api = initialized()
+    operation = request()
+    code = registry.process_release(api, operation, reserve=True, journal=True)
+    registry.abandon_release(api, operation, code, "operator-cancelled")
+    reviewed_withdrawal(api, operation, code)
+    append_fake_allocation(api, schema3_allocation(operation, code, revision=2))
+    with pytest.raises(registry.RegistryError, match="duplicate allocation operation identity"):
+        registry.read_registry(api)
+
+
+def test_schema3_blocks_old_writer_and_keeps_history():
+    api = initialized()
+    operation = request()
+    code = 1004
+    append_fake_allocation(api, schema3_allocation(operation, code))
+    before = json.dumps(api.tags, sort_keys=True)
+    for action in (
+        lambda: registry.process_release(api, operation, reserve=True, journal=True),
+        lambda: registry.process_release(api, operation, reserve=False, expected=code),
+        lambda: registry.abandon_release(api, operation, code, "operator-cancelled"),
+        lambda: registry.record_stage(api, operation, code, "built",
+                                      fingerprint=BUILD, unsigned_sha256=BUILD, build_fingerprint=BUILD),
+        lambda: registry.verify_stage(api, operation, code, "verified", BUILD, BUILD),
+    ):
+        with pytest.raises(registry.RegistryError, match="writer activation is on HOLD"):
+            action()
+    assert registry.recovery_status(api, operation, code)["state"] == "RESERVED"
+    assert json.dumps(api.tags, sort_keys=True) == before
+
+
+def test_schema3_rejects_journal_downgrade():
+    api = initialized()
+    operation = request()
+    code = 1004
+    append_fake_allocation(api, schema3_allocation(operation, code))
+    key = f"op-{registry.release_operation_id(operation, code)}-publish-{code}"
+    registry.create_record(api, key, SOURCE,
+                           registry.abandonment_record(operation, code, "operator-cancelled"))
+    append_fake_allocation(api, {"schema": 2, "version_code": 1005, "revision": 2, **request("7")})
+    with pytest.raises(registry.RegistryError, match="schema downgrade"):
+        registry.read_registry(api)
+
+
+def test_schema1_and_schema2_keep_historical_source_policy():
+    api = initialized()
+    first = request()
+    registry.process_release(api, first, reserve=True)
+    registry.abandon_release(api, first, 1004, "operator-cancelled")
+    second = request(source=WORKFLOW, channel="Latest")
+    registry.process_release(api, second, reserve=True, journal=True)
+    before = json.dumps(api.tags, sort_keys=True)
+    records = registry.read_registry(api)[1]
+    assert not records.schema3_seen
+    for operation, code, kind in ((first, 1004, "pr-head"), (second, 1005, "merged-main")):
+        op_id = registry.release_operation_id(operation, code)
+        assert records.source_identities[op_id] == {
+            "source_kind": kind, "source_policy_version": 0, "source_authorization": None
+        }
+        assert records[code] == operation
+    assert json.dumps(api.tags, sort_keys=True) == before
+
+
+@pytest.mark.parametrize("kind,channel", [
+    ("pr-head", "Pre-release"), ("merged-main", "Pre-release"), ("merged-main", "Latest"),
+])
+def test_schema3_public_v1_projection_and_recovery(tmp_path, kind, channel):
+    operation = request(source=SOURCE if kind == "pr-head" else WORKFLOW, channel=channel)
+    api, operation, code, signed, directory = prepare_journal_recovery(tmp_path, operation)
+    anchor = "c" * 40
+    registry.claim_publication(api, operation, code, signed, directory, recovery_workflow_sha=anchor)
+    api.releases.append({"id": 81, "tag_name": operation["release_tag"],
+                         "draft": False, "prerelease": channel == "Pre-release"})
+    registry.reconcile_publication(api, operation, code, recovery_workflow_sha=anchor)
+    expected = registry.release_metadata(api, code)
+    # Construct a synthetic historical snapshot, not a registry update.
+    allocation = api.refs[registry.PREFIX + "allocation-1"]["object"]["sha"]
+    api.tags[allocation]["message"] = json.dumps(schema3_allocation(operation, code, kind=kind))
+    before = json.dumps(api.tags, sort_keys=True)
+    assert registry.release_metadata(api, code) == expected
+    assert registry.release_candidates(api) == [expected]
+    assert registry.recovery_status(api, operation, code) == {
+        "state": "PUBLISHED", "action": "reconcile-only"
+    }
+    assert json.dumps(api.tags, sort_keys=True) == before
+
+
+def test_schema3_pending_claim_remains_reconcile_only(prepared_recovery):
+    api, operation, code, signed, directory = prepared_recovery
+    anchor = "c" * 40
+    registry.claim_publication(api, operation, code, signed, directory, recovery_workflow_sha=anchor)
+    allocation = api.refs[registry.PREFIX + "allocation-1"]["object"]["sha"]
+    api.tags[allocation]["message"] = json.dumps(schema3_allocation(operation, code, kind="merged-main"))
+    before = json.dumps(api.tags, sort_keys=True)
+    assert registry.recovery_status(api, operation, code) == {
+        "state": "PUBLICATION_CLAIMED", "action": "reconcile-only"
+    }
+    with pytest.raises(registry.RegistryError, match="writer activation is on HOLD"):
+        registry.claim_publication(api, operation, code, signed, directory, recovery_workflow_sha=anchor)
+    assert json.dumps(api.tags, sort_keys=True) == before
+
+
+def test_schema3_exact_retry_does_not_replace_authorization():
+    api = initialized()
+    operation = request()
+    record = schema3_allocation(operation, 1004)
+    append_fake_allocation(api, record)
+    ref = api.refs[registry.PREFIX + "allocation-1"]
+    original = api.tags[ref["object"]["sha"]]["message"]
+    registry.create_or_confirm(api, "allocation-1", SOURCE, record)
+    changed = {**record, "source_authorization": {
+        **record["source_authorization"], "run_id": 42
+    }}
+    with pytest.raises(registry.RegistryError):
+        registry.create_or_confirm(api, "allocation-1", SOURCE, changed)
+    assert api.refs[registry.PREFIX + "allocation-1"] == ref
+    assert api.tags[ref["object"]["sha"]]["message"] == original
+    assert registry.read_registry(api)[1].source_identities[
+        registry.release_operation_id(operation, 1004)
+    ]["source_authorization"]["run_id"] == 41

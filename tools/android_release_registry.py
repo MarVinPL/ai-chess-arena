@@ -252,6 +252,8 @@ class RegistryRecords(dict):
     def __init__(self):
         super().__init__()
         self.operation_keys = {}
+        self.source_identities = {}
+        self.schema3_seen = False
         self.current_code = None
         self.revision = 0
         self.reusable = set()
@@ -265,6 +267,43 @@ class RegistryRecords(dict):
 def reservation_identity(record):
     return release_identity(record["pr"], record["source_sha"], record["workflow_sha"],
                             record["version"], record["channel"], record["sequence"])
+
+
+SOURCE_AUTH_FIELDS = {"repository", "pr", "source_sha", "workflow_sha",
+                      "run_id", "run_attempt", "job_id", "workflow_ref"}
+SOURCE_WORKFLOW_REF = (REPOSITORY +
+                       "/.github/workflows/worker-android-trusted-release.yml@refs/heads/main")
+
+
+def allocation_source_identity(record, request):
+    """Validate the immutable internal source envelope without changing V1."""
+    if record["schema"] in (1, 2):
+        return {"source_kind": ("merged-main" if request["channel"] == "Latest" else "pr-head"),
+                "source_policy_version": 0, "source_authorization": None}
+    require(record["schema"] == 3, "unknown allocation schema")
+    kind = record.get("source_kind")
+    version = record.get("source_policy_version")
+    auth = record.get("source_authorization")
+    require(kind in ("pr-head", "merged-main") and type(version) is int and version == 1,
+            "unknown source policy")
+    require((kind == "pr-head" and request["channel"] == "Pre-release") or
+            (kind == "merged-main" and request["source_sha"] == request["workflow_sha"]),
+            "source kind and release identity differ")
+    require(isinstance(auth, dict) and auth.keys() == SOURCE_AUTH_FIELDS,
+            "invalid source authorization fields")
+    require(auth["repository"] == REPOSITORY and auth["pr"] == request["pr"]
+            and auth["source_sha"] == request["source_sha"]
+            and auth["workflow_sha"] == request["workflow_sha"]
+            and auth["workflow_ref"] == SOURCE_WORKFLOW_REF
+            and all(positive_integer(auth[k]) for k in ("run_id", "run_attempt", "job_id")),
+            "source authorization does not bind allocation")
+    return {"source_kind": kind, "source_policy_version": version,
+            "source_authorization": dict(auth)}
+
+
+def require_legacy_writer(records):
+    # Readers-first rollout: no old-policy writes after a schema-3 allocation.
+    require(not records.schema3_seen, "schema 3 writer activation is on HOLD")
 
 
 def read_registry(api, *, include_lifecycle=False, include_abandoned=False,
@@ -284,7 +323,7 @@ def read_registry(api, *, include_lifecycle=False, include_abandoned=False,
         record = strict_json(tag["message"])
         target = tag["object"]
         require(tag["tag"] == f"{NAMESPACE}/{key}" and target["type"] == "commit"
-                and type(record["schema"]) is int and record["schema"] in (1, 2),
+                and type(record["schema"]) is int and record["schema"] in (1, 2, 3),
                 "invalid reservation tag object")
         code = record["version_code"]
         sha = target["sha"]
@@ -300,16 +339,20 @@ def read_registry(api, *, include_lifecycle=False, include_abandoned=False,
             identity = reservation_identity(record)
             require(code not in legacy and record == {"schema": 1, "version_code": code, **identity}
                     and sha == identity["source_sha"], "invalid or duplicate reservation")
-            legacy[code] = identity
+            legacy[code] = (identity, allocation_source_identity(record, identity))
         elif match := re.fullmatch(rf"allocation-({NUMBER})", key):
             identity = reservation_identity(record)
             revision = int(match[1])
+            require(record["schema"] in (2, 3), "invalid allocation schema")
+            source_identity = allocation_source_identity(record, identity)
+            extension = source_identity if record["schema"] == 3 else {}
             require(revision not in allocations and type(record.get("revision")) is int
-                    and record == {"schema": 2, "version_code": code,
-                    "revision": revision, **identity} and sha == identity["source_sha"],
+                    and record == {"schema": record["schema"], "version_code": code,
+                    "revision": revision, **identity, **extension} and sha == identity["source_sha"],
                     "invalid or duplicate allocation")
-            allocations[revision] = (code, identity)
+            allocations[revision] = (code, identity, record["schema"], source_identity)
         else:
+            require(record["schema"] in (1, 2), "schema 3 only applies to allocations")
             require(key not in evidence, "duplicate operation evidence")
             evidence[key] = (record, sha)
 
@@ -320,9 +363,16 @@ def read_registry(api, *, include_lifecycle=False, include_abandoned=False,
 
     claims, receipts, abandoned, lifecycle, sign_intents = {}, {}, {}, {}, {}
     high = floor = baseline
-    ordered = [(code, request, False) for code, request in sorted(legacy.items())]
-    ordered += [(code, request, True) for _, (code, request) in sorted(allocations.items())]
-    for code, request, routed in ordered:
+    ordered = [(code, request, 1, source_identity)
+               for code, (request, source_identity) in sorted(legacy.items())]
+    ordered += [entry for _, entry in sorted(allocations.items())]
+    for code, request, schema, source_identity in ordered:
+        routed = schema != 1
+        require(not records.schema3_seen or schema == 3, "allocation schema downgrade")
+        records.schema3_seen |= schema == 3
+        operation_id = release_operation_id(request, code)
+        require(operation_id not in records.source_identities, "duplicate allocation operation identity")
+        records.source_identities[operation_id] = source_identity
         current = records.current_code
         require(current is None or current in abandoned or current in receipts,
                 "older reservation remains unresolved")
@@ -336,7 +386,7 @@ def read_registry(api, *, include_lifecycle=False, include_abandoned=False,
         records[code] = request
         records.reusable.discard(code)
         if routed:
-            records.operation_keys[code] = release_operation_id(request, code)
+            records.operation_keys[code] = operation_id
         prefix = f"op-{records.operation_keys[code]}-" if routed else ""
         for mapping in (claims, receipts, abandoned, lifecycle):
             mapping.pop(code, None)
@@ -426,6 +476,7 @@ def record_stage(api, request, code, stage, *, fingerprint, unsigned_sha256, bui
     """Append a create-only stage; exact retries are idempotent."""
     require(stage in STAGES, "unknown lifecycle stage")
     baseline, records, claims, _, lifecycle, abandoned = read_registry(api, include_lifecycle=True, include_abandoned=True)
+    require_legacy_writer(records)
     require(baseline is not None and records.get(code) == request
             and code == records.current_code, "lifecycle reservation is not current")
     require(code not in abandoned, "release is abandoned")
@@ -514,6 +565,7 @@ def abandonment_record(request, code, reason):
 
 def abandon_release(api, request, code, reason):
     baseline, records, claims, _, abandoned = read_registry(api, include_abandoned=True)
+    require_legacy_writer(records)
     require(records.get(code) == request and baseline is not None, "abandonment reservation differs")
     decision = abandonment_record(request, code, reason)
     require(code not in claims, "publication already claimed; reconcile instead")
@@ -563,6 +615,7 @@ def initialize(api, baseline_code, evidence):
 
 def process_release(api, request, *, reserve, expected=None, journal=False, reuse_code=None):
     baseline, records, claims, receipts, abandoned = read_registry(api, include_abandoned=True)
+    require_legacy_writer(records)
     require(baseline is not None, "review and initialize historical baseline first")
     published = check_release_history(api, records)
     require(request["release_tag"] not in published, "release tag already exists")
@@ -616,6 +669,7 @@ def clear_abandoned_code(api, request, code, evidence_sha):
     baseline, records, _, receipts, lifecycle, abandoned, intents = read_registry(
         api, include_lifecycle=True, include_abandoned=True, include_sign_intents=True,
     )
+    require_legacy_writer(records)
     require(code in records.operation_keys and records.get(code) == request and code in abandoned
             and code > max(receipts, default=baseline), "reservation is not eligible for reuse clearance")
     require(request["release_tag"] not in check_release_history(api, records),
@@ -693,6 +747,7 @@ def claim_publication(api, request, code, signed_sha256, directory, *, recovery_
     claim = {"schema": 2, "version_code": code, "release_tag": request["release_tag"],
              "signed_sha256": signed_sha256, "assets": assets}
     baseline, records, claims, _, lifecycle, abandoned = read_registry(api, include_lifecycle=True, include_abandoned=True)
+    require_legacy_writer(records)
     require(records.get(code) == request and code == records.current_code,
             "publication reservation differs or is not current")
     require(code not in abandoned, "release is abandoned")
@@ -753,6 +808,7 @@ def reconcile_publication(api, request, code, *, read_only=False, recovery_workf
         require(receipts[code][0] == receipt, "published release or asset IDs changed")
     else:
         require(not read_only, "published receipt required")
+        require_legacy_writer(records)
         create_record(api, records.evidence_key("published", code),
                       receipt.get("recovery_workflow_sha", request["source_sha"]), receipt)
     return receipt
@@ -982,6 +1038,7 @@ def verify_stage(api, request, code, stage, unsigned_sha256, build_fingerprint, 
     baseline, records, claims, _, lifecycle, abandoned, intents = read_registry(
         api, include_lifecycle=True, include_abandoned=True, include_sign_intents=True,
     )
+    require_legacy_writer(records)
     require(records.get(code) == request and code == records.current_code
             and code not in claims and code not in abandoned, "invalid lifecycle reservation")
     require(not before_sign or "signed" not in lifecycle.get(code, {}),
@@ -1001,6 +1058,7 @@ def authorize_signing(api, request, code, unsigned_sha256, build_fingerprint, ru
                             before_sign=True)
     intent = sign_intent_record(request, code, run_id, verified["fingerprint"])
     _, records, _, _ = read_registry(api)
+    require_legacy_writer(records)
     require(records.get(code) == request and code == records.current_code, "signing reservation changed")
     create_or_confirm(api, records.evidence_key(f"sign-intent-{run_id}", code), request["source_sha"], intent)
     verify_stage(api, request, code, "verified", unsigned_sha256, build_fingerprint,

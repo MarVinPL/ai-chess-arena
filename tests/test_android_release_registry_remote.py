@@ -202,3 +202,22 @@ def test_workflow_uses_oidc_for_every_write_but_not_build_sign_or_readback():
     assert "attest --remote-writes --record-signing-intent" in jobs["attest"]
     assert jobs["sign"].index("verify-attestation --require-signing-intent") < jobs["sign"].index("KEYSTORE_B64:")
     assert {name for name, job in jobs.items() if "contents: write" in job} == {"publish", "recover_signed"}
+
+
+def test_schema3_allocation_is_not_accepted_by_current_writer(modules):
+    service, _ = modules
+    registry = import_module("android_release_registry")
+    request = registry.release_identity("623", TARGET, PIN, "0.1.4", "Pre-release", "6")
+    record = {
+        "schema": 3, "version_code": 1005, "revision": 1, **request,
+        "source_kind": "pr-head", "source_policy_version": 1,
+        "source_authorization": {
+            "repository": registry.REPOSITORY, "pr": request["pr"],
+            "source_sha": TARGET, "workflow_sha": PIN,
+            "workflow_ref": registry.SOURCE_WORKFLOW_REF,
+            "run_id": 41, "run_attempt": 2, "job_id": 51,
+        },
+    }
+    body = json.dumps({"key": "allocation-1", "target": TARGET, "record": record}).encode()
+    with pytest.raises(ValueError, match="invalid registry record"):
+        service.parse_record(body)

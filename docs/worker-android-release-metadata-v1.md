@@ -167,3 +167,62 @@ parsing/selection and Arena SQLite/API/cache integration belong to #462 and
 #375 respectively. Their implementations must enforce equivalent validation.
 Real release, ruleset initialization and physical Worker verification remain
 separate approval gates.
+
+
+## #623 D1 — internal allocation source identity (readers-first)
+
+Schema 3 applies only to journal allocation records. The existing schema-2
+allocation fields and protected create-only revision key are unchanged.
+The new fields are:
+
+| Field | Internal invariant |
+| --- | --- |
+| source_kind | pr-head for Pre-release; merged-main for a real merged PR, with source_sha equal to workflow_sha |
+| source_policy_version | integer 1; unknown values are rejected |
+| source_authorization | exact object: repository, pr, source_sha, workflow_sha, workflow_ref, run_id, run_attempt, job_id |
+
+The authorization binds the same repository, canonical PR string and both
+SHAs as the original allocation. The workflow reference is the existing
+trusted release workflow on main; run, attempt and job IDs are positive
+integers. This is a structural reader contract, not live verification that
+a PR or CI job qualified. The later trusted qualification must establish
+those facts before any schema-3 write is permitted. No credentials or raw
+OIDC token are persisted.
+
+Historical schema 1 and 2 entries remain unchanged; their source kind is
+derived from their original channel (Pre-release: pr-head, Latest:
+merged-main), never from the current status of the PR. Their internal policy
+version is 0 and authorization is absent (null in the reader projection).
+The authorization map is keyed by the existing release_operation_id across
+all allocations, including retired/reused codes. A second allocation with
+the same operation identity is rejected. Exact retries of the same
+create-only reference cannot replace its record. Reuse of an eligible
+versionCode still requires the existing #515 withdrawal evidence and a
+different operation identity.
+
+The public ReleaseMetadataV1 request, operation ID, fingerprint and wire
+fields are unchanged. Feed, native selector and Visual Preview must continue
+using V1, not the internal authorization envelope. Lifecycle evidence retains
+its existing schema and key routing.
+
+### Rollout and rollback — HOLD
+
+No writer activation is included in this reader change. The existing remote
+writer still rejects schema-3 allocations and retains its exact OIDC policy
+and approved workflow SHA. A reader that sees any schema-3 allocation
+rejects subsequent schema-2 journal entries and blocks legacy operational
+writes; read-only metadata and recovery inspection remain available.
+
+Before a future separately approved activation, inventory and upgrade every
+reader (metadata CLI, feed producer, Visual Preview and recovery paths),
+prove V1 compatibility, stop new release operations and reconcile in-flight
+operations. Review the qualification and lifecycle integration; fence old
+writers and update the exact approved writer SHA only after all reader gates
+pass. An unverified or incompatible reader or writer is a STOP condition.
+
+Before the first durable schema-3 allocation, rollback to the old reader is
+possible only after reconciling all operations and proving no schema-3 entry
+exists. After a durable schema-3 allocation, disable new allocations and
+retain schema-3-compatible readers and the full immutable journal. Never
+delete or rewrite the history or reset versionCode. Unknown publication
+outcomes remain reconcile-only; do not authorize a second publication.
