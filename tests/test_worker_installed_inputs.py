@@ -89,3 +89,30 @@ class InstalledInputsTests(unittest.TestCase):
             package["source"] = None
             with self.assertRaises(ValueError):
                 measure_crates(graph, home)
+
+    def test_compare_crate_archive_to_installed_files(self):
+        import hashlib
+        import io
+        import tarfile
+        from scripts.worker_cargo_inputs import compare_crate_archive
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "example-1"
+            source.mkdir()
+            archive = root / "example-1.crate"
+            with tarfile.open(archive, "w:gz") as out:
+                for name in ("unchanged", "changed", "missing"):
+                    entry = tarfile.TarInfo(f"example-1/{name}")
+                    entry.size = 3
+                    out.addfile(entry, io.BytesIO(b"old"))
+            (source / "added").write_bytes(b"new")
+            (source / "changed").write_bytes(b"new")
+            (source / "unchanged").write_bytes(b"old")
+            digest = hashlib.sha256(b"new").hexdigest()
+            checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
+            self.assertEqual(compare_crate_archive(source, archive, checksum), [
+                ["added", "added", digest], ["changed", "modified", digest], ["missing", "missing", None],
+            ])
+            with self.assertRaisesRegex(ValueError, "checksum"):
+                compare_crate_archive(source, archive, "0" * 64)

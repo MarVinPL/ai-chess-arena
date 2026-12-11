@@ -95,3 +95,5 @@ Po weryfikacji APK runner wykonuje `cargo metadata --locked --offline` dla ARM64
 Przy braku dokładnego trafienia cache Gradle job compile-only może odtworzyć moduły z potwierdzonego cache joba warm-up dla tej samej wersji cache, systemu i architektury. Gradle nadal rozwiązuje zależności projektu i kompiluje APK. Pomiar JDK obejmuje również bajty systemowego magazynu certyfikatów, gdy instalacja wskazuje na `/etc/ssl/certs/adoptium/cacerts`. Przy innym zewnętrznym łączu log wskazuje przyczynę braku pomiaru.
 
 W logu joba Android każdy wpis `android_cargo_package` zawiera nazwę, wersję, identyfikator Cargo, aktywne cechy, bezpośrednie zależności i SHA-256 rozpakowanego drzewa plików. Przy zmianie skrótu zbiorczego można porównać wersje pakietów, a następnie graf i zawartość drzew.
+
+Po kompilacji porównujemy pliki pakietu tauri z lokalnym archiwum Cargo po sprawdzeniu jego SHA-256 z Cargo.lock. Log zawiera ścieżki dodanych, usuniętych i zmienionych plików oraz skróty ich aktualnej treści. Pomiar służy wyjaśnianiu różnic między przebiegami.
