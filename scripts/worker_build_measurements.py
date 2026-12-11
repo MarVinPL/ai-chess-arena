@@ -14,7 +14,9 @@ def file_digest(path):
 
 
 def measure_generated_project(root, gradle_key):
-    if not re.fullmatch(r"arena-gradle-modules-v2-[A-Za-z0-9_-]+-[0-9a-f]{64}", gradle_key):
+    # Accept both canonical key families without rewriting the key or its digest.
+    # This measures the requested key, not a restored cache or resolved dependencies.
+    if not re.fullmatch(r"arena-gradle-modules-v[23]-[A-Za-z0-9_-]+-[0-9a-f]{64}", gradle_key):
         raise ValueError("Missing or invalid Gradle dependency key")
     manifest = root / "app/src/main/AndroidManifest.xml"
     inventory = []
