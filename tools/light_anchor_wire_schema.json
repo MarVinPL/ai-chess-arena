@@ -1,0 +1,1499 @@
+{
+  "limits": {
+    "archive": 4194304,
+    "array": 4096,
+    "body": 16777216,
+    "depth": 32,
+    "keys": 128,
+    "nodes": 262144,
+    "string": 8388608
+  },
+  "profile": "arena-light",
+  "signatures": {
+    "CommitReceipt": {
+      "domain": "arena-light-journal-commit-v1",
+      "role": "storage"
+    },
+    "Event": {
+      "domain": "arena-light-lifecycle-event-v1",
+      "role": "observer"
+    },
+    "FinalReceipt": {
+      "domain": "arena-light-wire-final-v2",
+      "role": "anchor"
+    },
+    "Intent": {
+      "domain": "arena-light-store-intent-v1",
+      "role": "anchor"
+    },
+    "LocalReadback": {
+      "domain": "arena-light-wire-local-readback-v2",
+      "role": "storage"
+    },
+    "Observation": {
+      "domain": "arena-light-observation-v1",
+      "role": "observer"
+    },
+    "PendingReceipt": {
+      "domain": "arena-light-wire-pending-v2",
+      "role": "anchor"
+    },
+    "Pins": {
+      "domain": "arena-light-pins-v1",
+      "role": "owner"
+    },
+    "Policy": {
+      "domain": "arena-light-lifecycle-policy-v1",
+      "role": "owner"
+    },
+    "Rebind": {
+      "domain": "arena-light-mount-rebind-v1",
+      "role": "owner"
+    },
+    "RebindObservation": {
+      "domain": "arena-light-mount-rebind-observer-v1",
+      "role": "observer"
+    },
+    "RemoteHead": {
+      "domain": "arena-light-wire-remote-head-v2",
+      "role": "anchor"
+    },
+    "Seal": {
+      "domain": "arena-light-evidence-seal-v1",
+      "role": "storage"
+    },
+    "StageReceipt": {
+      "domain": "arena-light-wire-stage-v2",
+      "role": "storage"
+    },
+    "View": {
+      "domain": "arena-light-store-view-v1",
+      "role": "storage"
+    },
+    "WireRequest": {
+      "domain": "arena-light-wire-request-v1",
+      "role": "storage"
+    },
+    "WireResponse": {
+      "domain": "arena-light-wire-response-v1",
+      "role": "anchor"
+    },
+    "Witness": {
+      "domain": "arena-light-store-head-v1",
+      "role": "anchor"
+    }
+  },
+  "signatures_v2": {
+    "AcceptanceEvidence": {
+      "domain": "arena-light-wire-acceptance-v1",
+      "role": "storage"
+    },
+    "HoldEvidence": {
+      "domain": "arena-light-wire-hold-evidence-v1",
+      "role": "observer"
+    },
+    "WireRequestV2": {
+      "domain": "arena-light-wire-request-v2",
+      "role": "storage"
+    },
+    "WireResponseV2": {
+      "domain": "arena-light-wire-response-v2",
+      "role": "anchor"
+    }
+  },
+  "types": {
+    "AcceptanceEvidence": {
+      "fields": {
+        "accepted_at_ns": "uint",
+        "begin_sha256": "nonzero_hex64",
+        "consumed_sha256": "nonzero_hex64",
+        "initial_sha256": "nonzero_hex64",
+        "intent_sha256": "nonzero_hex64",
+        "local_sha256": "nonzero_hex64",
+        "old_view_sha256": "nonzero_hex64",
+        "pending_sha256": "nonzero_hex64",
+        "remote_sha256": "nonzero_hex64"
+      }
+    },
+    "Anchor": {
+      "fields": {
+        "journal_sha256": "hex64",
+        "revision": "uint",
+        "store_id": "uuid"
+      }
+    },
+    "Attempt": {
+      "fields": {
+        "attempt_sha256": "hex64",
+        "boot_id": "uuid",
+        "boundary": {
+          "nullable": {
+            "ref": "Boundary"
+          }
+        },
+        "evidence_ns": "uint",
+        "execution_seconds": "uint",
+        "finished_ns": "uint",
+        "first_ns": "uint",
+        "held_from": {
+          "nullable": {
+            "enum": [
+              "reserved",
+              "preflight",
+              "sandbox",
+              "running",
+              "stopping",
+              "quiescent",
+              "sealed",
+              "complete",
+              "hold"
+            ]
+          }
+        },
+        "hold_reason": {
+          "nullable": "string"
+        },
+        "key": {
+          "ref": "Used"
+        },
+        "last_ns": "uint",
+        "phase": {
+          "enum": [
+            "reserved",
+            "preflight",
+            "sandbox",
+            "running",
+            "stopping",
+            "quiescent",
+            "sealed",
+            "complete",
+            "hold"
+          ]
+        },
+        "pin_sha256": "hex64",
+        "pin_valid_until_ns": "uint",
+        "policy_sha256": "hex64",
+        "polls_ns": {
+          "array": "uint",
+          "max": 128
+        },
+        "prefix_sha256": "hex64",
+        "preflight_sha256": "hex64",
+        "process": {
+          "nullable": {
+            "ref": "Process"
+          }
+        },
+        "reserved_ns": "uint",
+        "sandbox_ns": "uint",
+        "sandbox_sha256": "hex64",
+        "seal": {
+          "nullable": {
+            "ref": "Seal"
+          }
+        },
+        "seal_prefix_bytes": {
+          "uint_max": 4194304
+        },
+        "sequence": {
+          "uint_max": 128
+        },
+        "signed_bytes": {
+          "uint_max": 4194304
+        },
+        "started_ns": "uint",
+        "stop_seconds": "uint",
+        "stopped_ns": "uint",
+        "total_seconds": "uint",
+        "usage": {
+          "nullable": {
+            "ref": "Usage"
+          }
+        }
+      }
+    },
+    "BeginHoldV2": {
+      "fields": {
+        "archive_b64": "archive",
+        "base_archive_b64": {
+          "nullable": "archive"
+        },
+        "failure": {
+          "signed": "HoldEvidence"
+        },
+        "old_journal": {
+          "ref": "Journal"
+        },
+        "operation": {
+          "enum": [
+            "hold"
+          ]
+        },
+        "proposed_next_sha256": "hex64",
+        "view": {
+          "signed": "View"
+        }
+      }
+    },
+    "BeginOrdinaryV2": {
+      "fields": {
+        "archive_b64": "archive",
+        "base_archive_b64": {
+          "nullable": "archive"
+        },
+        "event": {
+          "nullable": {
+            "signed": "Event"
+          }
+        },
+        "final_observation": {
+          "nullable": {
+            "signed": "Observation"
+          }
+        },
+        "old_journal": {
+          "ref": "Journal"
+        },
+        "operation": {
+          "enum": [
+            "reserve",
+            "advance"
+          ]
+        },
+        "pins": {
+          "signed": "Pins"
+        },
+        "plan": {
+          "ref": "Plan"
+        },
+        "policy": {
+          "signed": "Policy"
+        },
+        "proposed_next_sha256": "hex64",
+        "view": {
+          "signed": "View"
+        }
+      }
+    },
+    "BeginPayload": {
+      "fields": {
+        "archive_b64": "archive",
+        "base_archive_b64": {
+          "nullable": "archive"
+        },
+        "context_facts": {
+          "fields": {
+            "boot_id": "uuid",
+            "challenge": "hex64",
+            "invocation_id": "uuid",
+            "now_ns": "uint"
+          }
+        },
+        "event": {
+          "nullable": {
+            "signed": "Event"
+          }
+        },
+        "final_observation": {
+          "nullable": {
+            "signed": "Observation"
+          }
+        },
+        "old_journal": {
+          "ref": "Journal"
+        },
+        "operation": {
+          "enum": [
+            "reserve",
+            "advance"
+          ]
+        },
+        "pins": {
+          "signed": "Pins"
+        },
+        "plan": {
+          "ref": "Plan"
+        },
+        "policy": {
+          "signed": "Policy"
+        },
+        "proposed_next_sha256": "hex64",
+        "view": {
+          "signed": "View"
+        }
+      }
+    },
+    "BeginPayloadV2": {
+      "choices": {
+        "advance": {
+          "ref": "BeginOrdinaryV2"
+        },
+        "hold": {
+          "ref": "BeginHoldV2"
+        },
+        "reserve": {
+          "ref": "BeginOrdinaryV2"
+        }
+      },
+      "tag": "operation"
+    },
+    "Boundary": {
+      "fields": {
+        "cgroup_device": {
+          "tuple": [
+            "uint",
+            "uint"
+          ]
+        },
+        "cgroup_inode": "uint",
+        "cgroup_mount_id": "uint",
+        "cgroup_path": "string",
+        "fs_type": "string",
+        "namespaces": {
+          "ref": "Namespaces"
+        }
+      }
+    },
+    "CommitPayload": {
+      "fields": {
+        "archive_b64": "archive",
+        "base_archive_b64": {
+          "nullable": "archive"
+        },
+        "candidate_journal": {
+          "ref": "Journal"
+        },
+        "intent": {
+          "signed": "Intent"
+        },
+        "old_journal": {
+          "ref": "Journal"
+        },
+        "pending": {
+          "signed": "PendingReceipt"
+        },
+        "stage": {
+          "signed": "StageReceipt"
+        },
+        "view": {
+          "signed": "View"
+        }
+      }
+    },
+    "CommitPayloadV2": {
+      "fields": {
+        "archive_b64": "archive",
+        "base_archive_b64": {
+          "nullable": "archive"
+        },
+        "candidate_journal": {
+          "ref": "Journal"
+        },
+        "old_journal": {
+          "ref": "Journal"
+        },
+        "proof": {
+          "ref": "StageInputV2"
+        }
+      }
+    },
+    "CommitReceipt": {
+      "fields": {
+        "anchor_advanced": "bool",
+        "archive_fsynced_and_readback": "bool",
+        "archive_subject_sha256": "hex64",
+        "compare_and_swap": "bool",
+        "fsync_directory": "bool",
+        "fsync_file": "bool",
+        "independent_readback": "bool",
+        "new_revision": "uint",
+        "new_sha256": "hex64",
+        "old_revision": "uint",
+        "old_sha256": "hex64",
+        "store_id": "uuid"
+      }
+    },
+    "CompletionFacts": {
+      "fields": {
+        "binding_sha256": "hex64",
+        "boot_id": "uuid",
+        "controls_intact": "bool",
+        "elapsed_seconds": "uint",
+        "evidence_bytes": "uint",
+        "evidence_files": "uint",
+        "evidence_verified": "bool",
+        "evidence_verified_before_cleanup": "bool",
+        "exit_code": "uint",
+        "inputs_unchanged": "bool",
+        "max_poll_gap_seconds": "uint",
+        "no_writers": "bool",
+        "output_truncated": "bool",
+        "output_verified": "bool",
+        "retention_days": "uint",
+        "scratch_removed": "bool",
+        "stop_confirmed": "bool"
+      }
+    },
+    "Dependency": {
+      "fields": {
+        "source": "string",
+        "target": "string"
+      }
+    },
+    "Event": {
+      "fields": {
+        "at_ns": "uint",
+        "attempt_sha256": "hex64",
+        "boundary": {
+          "nullable": {
+            "ref": "Boundary"
+          }
+        },
+        "final_observation_sha256": {
+          "nullable": "hex64"
+        },
+        "kind": {
+          "enum": [
+            "preflight",
+            "sandbox",
+            "start",
+            "checkpoint",
+            "exit",
+            "stopped",
+            "seal",
+            "cleaned"
+          ]
+        },
+        "observer_code_sha256": "hex64",
+        "observer_gid": "uint",
+        "observer_uid": "uint",
+        "previous_sha256": "hex64",
+        "process": {
+          "nullable": {
+            "ref": "Process"
+          }
+        },
+        "protected_observer": "bool",
+        "sample": {
+          "nullable": {
+            "ref": "Sample"
+          }
+        },
+        "seal": {
+          "nullable": {
+            "ref": "Seal"
+          }
+        },
+        "seal_signature_hex": {
+          "nullable": "hex128"
+        },
+        "sequence": {
+          "uint_max": 128
+        },
+        "stop": {
+          "nullable": {
+            "ref": "Stop"
+          }
+        }
+      }
+    },
+    "Expected": {
+      "fields": {
+        "binding_sha256": "hex64",
+        "boot_id": "uuid",
+        "data": {
+          "ref": "MountIdentity"
+        },
+        "data_growth_bytes": "uint",
+        "data_growth_inodes": "uint",
+        "data_inode_floor": "uint",
+        "executable": {
+          "ref": "PathIdentity"
+        },
+        "executor_gid": "uint",
+        "executor_uid": "uint",
+        "root": {
+          "ref": "MountIdentity"
+        },
+        "root_growth_bytes": "uint",
+        "root_growth_inodes": "uint",
+        "root_inode_floor": "uint",
+        "rustup": {
+          "ref": "PathIdentity"
+        },
+        "sdk": {
+          "ref": "PathIdentity"
+        }
+      }
+    },
+    "FileFact": {
+      "fields": {
+        "fsynced_directory": "bool",
+        "fsynced_file": "bool",
+        "independent_readback": "bool",
+        "protected_regular": "bool",
+        "sha256": "string",
+        "size": {
+          "uint_max": 4194304
+        },
+        "state": {
+          "enum": [
+            "absent",
+            "partial",
+            "durable"
+          ]
+        }
+      }
+    },
+    "FinalBundleV2": {
+      "fields": {
+        "final": {
+          "signed": "FinalReceipt"
+        },
+        "stage_proof": {
+          "proof": "StageProof"
+        }
+      }
+    },
+    "FinalReceipt": {
+      "fields": {
+        "archive_bytes": {
+          "uint_max": 4194304
+        },
+        "archive_sha256": "hex64",
+        "cas_readback_confirmed": "bool",
+        "clock_epoch": "uuid",
+        "commit_request": {
+          "ref": "Request"
+        },
+        "committed_head_sha256": "hex64",
+        "committed_remote_ms": "uint",
+        "committed_serial": "uint",
+        "intent_sha256": "hex64",
+        "journal_sha256": "hex64",
+        "pending_head_sha256": "hex64",
+        "pending_receipt_sha256": "hex64",
+        "stage_proof_sha256": "hex64"
+      }
+    },
+    "Head": {
+      "fields": {
+        "archive_bytes": {
+          "uint_max": 4194304
+        },
+        "archive_sha256": "hex64",
+        "current": {
+          "ref": "Anchor"
+        },
+        "last_intent_sha256": "hex64",
+        "pending_sha256": "hex64",
+        "protection_sha256": "hex64",
+        "serial": "uint",
+        "store_id": "uuid"
+      }
+    },
+    "HoldEvidence": {
+      "fields": {
+        "attempt_sha256": "nonzero_hex64",
+        "boot_id": "uuid",
+        "head_sha256": "nonzero_hex64",
+        "observed_ns": "uint",
+        "policy_sha256": "nonzero_hex64",
+        "read_challenge": "nonzero_hex64",
+        "reason": {
+          "enum": [
+            "deadline",
+            "recovery"
+          ]
+        },
+        "request_id": "uuid",
+        "serial": "uint",
+        "store_id": "uuid",
+        "writer_epoch": "uuid"
+      }
+    },
+    "InputEntry": {
+      "fields": {
+        "identity": {
+          "ref": "PathIdentity"
+        },
+        "links": "uint",
+        "role": {
+          "enum": [
+            "directory",
+            "executable",
+            "loader",
+            "library",
+            "target"
+          ]
+        },
+        "size": {
+          "uint_max": 536870912
+        }
+      }
+    },
+    "Intent": {
+      "fields": {
+        "archive_bytes": {
+          "uint_max": 4194304
+        },
+        "archive_sha256": "hex64",
+        "archive_subject_sha256": "hex64",
+        "base_head_sha256": "hex64",
+        "boot_id": "uuid",
+        "budget_qualified": "bool",
+        "deadline_ns": "uint",
+        "issued_ns": "uint",
+        "next_journal": {
+          "ref": "Anchor"
+        },
+        "proposal_sha256": "hex64",
+        "transition_reviewed": "bool",
+        "writer_epoch": "uuid"
+      }
+    },
+    "Journal": {
+      "fields": {
+        "active": {
+          "nullable": {
+            "ref": "Attempt"
+          }
+        },
+        "last_completed_sha256": "hex64",
+        "previous_sha256": "hex64",
+        "revision": "uint",
+        "store_id": "uuid",
+        "used": {
+          "array": {
+            "ref": "Used"
+          },
+          "max": 4096
+        }
+      },
+      "max_bytes": 2097152
+    },
+    "LocalReadback": {
+      "fields": {
+        "protected_reader": "bool",
+        "received_ns": "uint",
+        "remote_sha256": "hex64",
+        "request": {
+          "ref": "Request"
+        },
+        "sent_ns": "uint",
+        "tls_peer_verified": "bool",
+        "verified_ns": "uint"
+      }
+    },
+    "Member": {
+      "fields": {
+        "boundary_sha256": "hex64",
+        "gid": "uint",
+        "start_ticks": "uint",
+        "tgid": "uint",
+        "tid": "uint",
+        "uid": "uint"
+      }
+    },
+    "MountIdentity": {
+      "fields": {
+        "device": {
+          "tuple": [
+            "uint",
+            "uint"
+          ]
+        },
+        "fs_root": "string",
+        "fs_type": "string",
+        "host_rw": "bool",
+        "mount_id": "uint",
+        "target": "string",
+        "uuid": "uuid"
+      }
+    },
+    "Namespaces": {
+      "fields": {
+        "cgroup": "uint",
+        "mount": "uint",
+        "network": "uint",
+        "pid": "uint",
+        "user": "uint"
+      }
+    },
+    "Observation": {
+      "fields": {
+        "challenge": "hex64",
+        "cleanup_ns": "uint",
+        "closure_complete": "bool",
+        "completion": {
+          "ref": "CompletionFacts"
+        },
+        "dependencies_after": {
+          "array": {
+            "ref": "Dependency"
+          },
+          "max": 1024
+        },
+        "dependencies_before": {
+          "array": {
+            "ref": "Dependency"
+          },
+          "max": 1024
+        },
+        "evidence_ns": "uint",
+        "finished_ns": "uint",
+        "inputs_after": {
+          "array": {
+            "ref": "InputEntry"
+          },
+          "max": 256
+        },
+        "inputs_before": {
+          "array": {
+            "ref": "InputEntry"
+          },
+          "max": 256
+        },
+        "invocation_id": "uuid",
+        "observer_code_sha256": "hex64",
+        "observer_gid": "uint",
+        "observer_uid": "uint",
+        "pin_sha256": "hex64",
+        "polls_ns": {
+          "array": "uint",
+          "max": 256
+        },
+        "preflight": {
+          "ref": "Snapshot"
+        },
+        "protected_observer": "bool",
+        "sandbox": {
+          "ref": "SandboxFacts"
+        },
+        "sandbox_ns": "uint",
+        "started_ns": "uint",
+        "stderr": {
+          "ascii_bytes": 4096
+        },
+        "stdout": {
+          "ascii_bytes": 4096
+        },
+        "stopped_ns": "uint"
+      },
+      "max_bytes": 2097152
+    },
+    "PathIdentity": {
+      "fields": {
+        "acl_sha256": "hex64",
+        "content_sha256": {
+          "nullable": "hex64"
+        },
+        "device": {
+          "tuple": [
+            "uint",
+            "uint"
+          ]
+        },
+        "gid": "uint",
+        "inode": "uint",
+        "kind": "string",
+        "mode": "uint",
+        "mount_id": "uint",
+        "path": "string",
+        "realpath": "string",
+        "uid": "uint"
+      }
+    },
+    "PendingProof": {
+      "fields": {
+        "begin": {
+          "ref": "Request"
+        },
+        "initial": {
+          "ref": "ReadContext"
+        },
+        "intent": {
+          "ref": "Intent"
+        },
+        "intent_sig": "hex128",
+        "local": {
+          "ref": "LocalReadback"
+        },
+        "local_sig": "hex128",
+        "pending": {
+          "ref": "PendingReceipt"
+        },
+        "pending_sig": "hex128",
+        "remote": {
+          "ref": "RemoteHead"
+        },
+        "remote_sig": "hex128"
+      }
+    },
+    "PendingReceipt": {
+      "fields": {
+        "begin_request": {
+          "ref": "Request"
+        },
+        "cas_readback_confirmed": "bool",
+        "clock_epoch": "uuid",
+        "committed_remote_ms": "uint",
+        "deadline_remote_ms": "uint",
+        "intent_sha256": "hex64",
+        "pending_head_sha256": "hex64",
+        "pending_serial": "uint",
+        "previous_head_sha256": "hex64"
+      }
+    },
+    "Pins": {
+      "fields": {
+        "challenge": "hex64",
+        "dependencies": {
+          "array": {
+            "ref": "Dependency"
+          },
+          "max": 1024
+        },
+        "expected": {
+          "ref": "Expected"
+        },
+        "inputs": {
+          "array": {
+            "ref": "InputEntry"
+          },
+          "max": 256
+        },
+        "invocation_id": "uuid",
+        "observer_code_sha256": "hex64",
+        "observer_gid": "uint",
+        "observer_key_hex": "hex64",
+        "observer_uid": "uint",
+        "operation": {
+          "enum": [
+            "rust-version",
+            "cargo-version",
+            "rust-target",
+            "adb-version",
+            "aapt-version",
+            "clang-version"
+          ]
+        },
+        "source_sha": "hex40",
+        "stdout_sha256": "hex64",
+        "valid_from_ns": "uint",
+        "valid_until_ns": "uint"
+      },
+      "max_bytes": 524288
+    },
+    "Plan": {
+      "fields": {
+        "argv": {
+          "array": "string",
+          "max": 4096
+        },
+        "binding_sha256": "hex64",
+        "cwd": "string",
+        "environment": {
+          "array": {
+            "tuple": [
+              "string",
+              "string"
+            ]
+          },
+          "max": 4096
+        },
+        "executable_sha256": "hex64",
+        "inventory_sha256": "hex64",
+        "operation": {
+          "enum": [
+            "rust-version",
+            "cargo-version",
+            "rust-target",
+            "adb-version",
+            "aapt-version",
+            "clang-version"
+          ]
+        },
+        "policy_sha256": "hex64",
+        "source_sha": "hex40",
+        "task_id": "string"
+      }
+    },
+    "Policy": {
+      "fields": {
+        "cgroup_path": "string",
+        "host_namespaces": {
+          "ref": "Namespaces"
+        },
+        "output_bytes_max": {
+          "uint_max": 8192
+        },
+        "pin_sha256": "hex64",
+        "read_bytes_max": "uint",
+        "root_log_bytes_max": "uint",
+        "storage_key_hex": "hex64",
+        "store_id": "uuid",
+        "write_bytes_max": "uint"
+      }
+    },
+    "Process": {
+      "fields": {
+        "boundary": {
+          "ref": "Boundary"
+        },
+        "executable": {
+          "ref": "PathIdentity"
+        },
+        "gid": "uint",
+        "pid": "uint",
+        "pidfd_token_sha256": "hex64",
+        "start_ticks": "uint",
+        "uid": "uint"
+      }
+    },
+    "ReadContext": {
+      "fields": {
+        "accepted_pending_sha256": "hex64",
+        "accepted_readback_sha256": "hex64",
+        "challenge_unused": "bool",
+        "expected_remote_epoch": "uuid",
+        "expected_request": {
+          "ref": "Request"
+        },
+        "remote_floor_ms": "uint",
+        "trust": {
+          "ref": "Trust"
+        },
+        "uninterrupted_reader": "bool"
+      }
+    },
+    "ReadPayload": {
+      "fields": {
+        "lookup_request_id": {
+          "nullable": "uuid"
+        }
+      }
+    },
+    "Rebind": {
+      "fields": {
+        "archive_bytes": {
+          "uint_max": 4194304
+        },
+        "archive_sha256": "hex64",
+        "deadline_ns": "uint",
+        "issued_ns": "uint",
+        "journal_sha256": "hex64",
+        "new_boot_id": "uuid",
+        "new_store": {
+          "ref": "StoreIdentity"
+        },
+        "next_journal_sha256": "hex64",
+        "old_head_sha256": "hex64",
+        "old_serial": "uint",
+        "old_store_sha256": "hex64",
+        "previous_boot_id": "uuid",
+        "readback_sha256": "hex64",
+        "store_id": "uuid",
+        "writer_epoch": "uuid"
+      }
+    },
+    "RebindObservation": {
+      "fields": {
+        "ancestry_verified": "bool",
+        "authorization_sha256": "hex64",
+        "boot_id": "uuid",
+        "complete_visibility": "bool",
+        "history_verified": "bool",
+        "no_active_tasks": "bool",
+        "no_writers": "bool",
+        "observed_ns": "uint",
+        "writer_epoch": "uuid"
+      }
+    },
+    "RemoteClock": {
+      "fields": {
+        "current_head_sha256": "hex64",
+        "current_serial": "uint",
+        "epoch": "uuid",
+        "lower_ms": "uint",
+        "monotonic_floor_ms": "uint",
+        "qualified": "bool",
+        "upper_ms": "uint"
+      }
+    },
+    "RemoteHead": {
+      "fields": {
+        "clock_epoch": "uuid",
+        "expires_remote_ms": "uint",
+        "head": {
+          "ref": "Head"
+        },
+        "observed_remote_ms": "uint",
+        "pending_receipt_sha256": "hex64",
+        "request": {
+          "ref": "Request"
+        }
+      }
+    },
+    "Request": {
+      "fields": {
+        "boot_id": "uuid",
+        "expected_head_sha256": "nonzero_hex64",
+        "expected_serial": "uint",
+        "method": {
+          "enum": [
+            "read",
+            "begin",
+            "commit"
+          ]
+        },
+        "read_challenge": "nonzero_hex64",
+        "request_id": "uuid",
+        "request_sha256": "nonzero_hex64",
+        "store_id": "uuid",
+        "writer_epoch": "uuid"
+      }
+    },
+    "Sample": {
+      "fields": {
+        "complete_visibility": "bool",
+        "host": {
+          "ref": "Snapshot"
+        },
+        "identity_verified": "bool",
+        "inputs_intact": "bool",
+        "members": {
+          "array": {
+            "ref": "Member"
+          },
+          "max": 32
+        },
+        "no_foreign_or_escaped_tasks": "bool",
+        "sandbox": {
+          "ref": "SandboxFacts"
+        },
+        "usage": {
+          "ref": "Usage"
+        }
+      }
+    },
+    "SandboxFacts": {
+      "fields": {
+        "binding_sha256": "hex64",
+        "boot_id": "uuid",
+        "cpu_quota_percent": "uint",
+        "execution_seconds": "uint",
+        "expected_identity": "bool",
+        "gid": "uint",
+        "host_sockets_hidden": "bool",
+        "memory_max_bytes": "uint",
+        "network_isolated": "bool",
+        "no_admin_or_sudo": "bool",
+        "no_capabilities": "bool",
+        "no_delegation_or_restart": "bool",
+        "no_new_privileges": "bool",
+        "one_task_exclusive": "bool",
+        "only_private_scratch_writable": "bool",
+        "output_and_io_bounded": "bool",
+        "private_mount_namespace": "bool",
+        "scratch_bytes": "uint",
+        "scratch_inodes": "uint",
+        "stop_seconds": "uint",
+        "swap_max_bytes": "uint",
+        "tasks_max": "uint",
+        "toolchain_ro": "bool",
+        "total_seconds": "uint",
+        "uid": "uint",
+        "unrelated_paths_hidden": "bool"
+      }
+    },
+    "Seal": {
+      "fields": {
+        "attempt_sha256": "hex64",
+        "bytes": {
+          "uint_max": 4194304
+        },
+        "files": {
+          "uint_max": 16
+        },
+        "fsynced_and_readback": "bool",
+        "manifest_sha256": "hex64",
+        "prefix_sha256": "hex64",
+        "retention_days": "uint",
+        "verified_at_ns": "uint"
+      }
+    },
+    "Snapshot": {
+      "fields": {
+        "available_ram_bytes": "uint",
+        "backup_clear": "bool",
+        "backup_clear_until_ns": "uint",
+        "backup_observed_ns": "uint",
+        "binding_sha256": "hex64",
+        "boot_id": "uuid",
+        "consumers_clear": "bool",
+        "cpus": "uint",
+        "data": {
+          "ref": "MountIdentity"
+        },
+        "data_free_bytes": "uint",
+        "data_free_inodes": "uint",
+        "executable": {
+          "ref": "PathIdentity"
+        },
+        "free_swap_bytes": "uint",
+        "growth_budget_bounded": "bool",
+        "inputs_requalified": "bool",
+        "load1_milli": "uint",
+        "no_nested_mounts_or_aliases": "bool",
+        "observed_ns": "uint",
+        "psi_cpu_some": "uint",
+        "psi_io_full": "uint",
+        "psi_io_some": "uint",
+        "psi_memory_full": "uint",
+        "psi_memory_some": "uint",
+        "root": {
+          "ref": "MountIdentity"
+        },
+        "root_free_bytes": "uint",
+        "root_free_inodes": "uint",
+        "rustup": {
+          "ref": "PathIdentity"
+        },
+        "sdk": {
+          "ref": "PathIdentity"
+        },
+        "services_healthy": "bool"
+      }
+    },
+    "StageInputV2": {
+      "fields": {
+        "acceptance": {
+          "signed": "AcceptanceEvidence"
+        },
+        "intent": {
+          "signed": "Intent"
+        },
+        "local": {
+          "signed": "LocalReadback"
+        },
+        "old_view": {
+          "signed": "View"
+        },
+        "pending": {
+          "signed": "PendingReceipt"
+        },
+        "remote": {
+          "signed": "RemoteHead"
+        },
+        "stage": {
+          "signed": "StageReceipt"
+        },
+        "view": {
+          "signed": "View"
+        }
+      }
+    },
+    "StageProof": {
+      "fields": {
+        "accepted": {
+          "ref": "ReadContext"
+        },
+        "clock": {
+          "ref": "RemoteClock"
+        },
+        "pending": {
+          "ref": "PendingProof"
+        },
+        "stage": {
+          "ref": "StageReceipt"
+        },
+        "stage_sig": "hex128",
+        "view": {
+          "ref": "View"
+        },
+        "view_sig": "hex128"
+      }
+    },
+    "StageReceipt": {
+      "fields": {
+        "accepted_readback_sha256": "hex64",
+        "archive_durable_ns": "uint",
+        "archive_started_ns": "uint",
+        "boot_id": "uuid",
+        "intent_sha256": "hex64",
+        "journal_durable_ns": "uint",
+        "journal_started_ns": "uint",
+        "pending_readback_ns": "uint",
+        "pending_receipt_sha256": "hex64",
+        "pending_serial": "uint",
+        "staged_archive_bytes": {
+          "uint_max": 4194304
+        },
+        "staged_archive_sha256": "hex64",
+        "staged_journal_bytes": {
+          "uint_max": 2097152
+        },
+        "staged_journal_sha256": "hex64",
+        "store_id": "uuid",
+        "writer_epoch": "uuid"
+      }
+    },
+    "Stop": {
+      "fields": {
+        "cgroup_populated": "bool",
+        "complete_visibility": "bool",
+        "exit_code": "uint",
+        "members": {
+          "array": "uint",
+          "max": 32
+        },
+        "no_writers": "bool",
+        "pidfd_exit_confirmed": "bool",
+        "process": {
+          "ref": "Process"
+        },
+        "same_cgroup": "bool"
+      }
+    },
+    "StoreIdentity": {
+      "fields": {
+        "directory": {
+          "ref": "PathIdentity"
+        },
+        "mount": {
+          "ref": "MountIdentity"
+        }
+      }
+    },
+    "Trust": {
+      "fields": {
+        "anchor_key_hex": "hex64",
+        "anchor_outside_restore_domain": "bool",
+        "boot_id": "uuid",
+        "expected_store": {
+          "ref": "StoreIdentity"
+        },
+        "latest_serial": "uint",
+        "latest_sha256": "hex64",
+        "now_ns": "uint",
+        "observer_key_hex": "hex64",
+        "owner_key_hex": "hex64",
+        "read_challenge": "hex64",
+        "storage_key_hex": "hex64",
+        "store_id": "uuid",
+        "writer_epoch": "uuid"
+      }
+    },
+    "Usage": {
+      "fields": {
+        "block_write_bytes": "uint",
+        "cpu_usec": "uint",
+        "memory_current": "uint",
+        "memory_peak": "uint",
+        "output_bytes": "uint",
+        "read_bytes": "uint",
+        "root_log_bytes": "uint",
+        "scratch_bytes": "uint",
+        "scratch_inodes": "uint",
+        "swap_current": "uint",
+        "tasks_current": "uint",
+        "write_bytes": "uint"
+      }
+    },
+    "Used": {
+      "fields": {
+        "challenge": "hex64",
+        "invocation_id": "uuid"
+      }
+    },
+    "View": {
+      "fields": {
+        "archive_durable_ns": "uint",
+        "boot_id": "uuid",
+        "budget_intact": "bool",
+        "complete_visibility": "bool",
+        "current_archive": {
+          "ref": "FileFact"
+        },
+        "current_journal": {
+          "ref": "FileFact"
+        },
+        "exclusive_writer": "bool",
+        "head_sha256": "hex64",
+        "journal_durable_ns": "uint",
+        "journal_started_ns": "uint",
+        "no_alias_or_fallback": "bool",
+        "no_unclassified_objects": "bool",
+        "observed_ns": "uint",
+        "protected_store": "bool",
+        "read_challenge": "hex64",
+        "staged_archive": {
+          "ref": "FileFact"
+        },
+        "staged_journal": {
+          "ref": "FileFact"
+        },
+        "store": {
+          "ref": "StoreIdentity"
+        }
+      }
+    },
+    "WireRequest": {
+      "fields": {
+        "boot_id": "uuid",
+        "expected_head_sha256": "nonzero_hex64",
+        "expected_serial": "uint",
+        "method": {
+          "enum": [
+            "read",
+            "begin",
+            "commit"
+          ]
+        },
+        "payload": {
+          "request_payload": true
+        },
+        "protocol": {
+          "literal": 1
+        },
+        "read_challenge": "nonzero_hex64",
+        "request_id": "uuid",
+        "store_id": "uuid",
+        "writer_epoch": "uuid"
+      }
+    },
+    "WireRequestV2": {
+      "fields": {
+        "boot_id": "uuid",
+        "expected_head_sha256": "nonzero_hex64",
+        "expected_serial": "uint",
+        "method": {
+          "enum": [
+            "read",
+            "begin",
+            "commit"
+          ]
+        },
+        "payload": {
+          "request_payload": {
+            "begin": "BeginPayloadV2",
+            "commit": "CommitPayloadV2",
+            "read": "ReadPayload"
+          }
+        },
+        "protocol": {
+          "literal": 2
+        },
+        "read_challenge": "nonzero_hex64",
+        "request_id": "uuid",
+        "store_id": "uuid",
+        "writer_epoch": "uuid"
+      }
+    },
+    "WireResponse": {
+      "fields": {
+        "head": {
+          "ref": "Head"
+        },
+        "method": {
+          "enum": [
+            "read",
+            "begin",
+            "commit"
+          ]
+        },
+        "protocol": {
+          "literal": 1
+        },
+        "read_challenge": "nonzero_hex64",
+        "reason": {
+          "nullable": {
+            "enum": [
+              "invalid_request",
+              "stale_head",
+              "conflicting_request",
+              "pending",
+              "held",
+              "expired",
+              "budget",
+              "unsupported",
+              "unavailable"
+            ]
+          }
+        },
+        "receipt": {
+          "response_receipt": true
+        },
+        "request_id": "uuid",
+        "request_sha256": "nonzero_hex64",
+        "status": {
+          "enum": [
+            "readback",
+            "pending",
+            "committed",
+            "refused"
+          ]
+        },
+        "store_id": "uuid"
+      }
+    },
+    "WireResponseV2": {
+      "fields": {
+        "head": {
+          "ref": "Head"
+        },
+        "method": {
+          "enum": [
+            "read",
+            "begin",
+            "commit"
+          ]
+        },
+        "protocol": {
+          "literal": 2
+        },
+        "read_challenge": "nonzero_hex64",
+        "reason": {
+          "nullable": {
+            "enum": [
+              "invalid_request",
+              "stale_head",
+              "conflicting_request",
+              "pending",
+              "held",
+              "expired",
+              "budget",
+              "unsupported",
+              "unavailable"
+            ]
+          }
+        },
+        "receipt": {
+          "response_receipt_v2": true
+        },
+        "request_id": "uuid",
+        "request_sha256": "nonzero_hex64",
+        "status": {
+          "enum": [
+            "readback",
+            "pending",
+            "committed",
+            "refused"
+          ]
+        },
+        "store_id": "uuid"
+      }
+    },
+    "Witness": {
+      "fields": {
+        "boot_id": "uuid",
+        "head": {
+          "ref": "Head"
+        },
+        "observed_ns": "uint",
+        "read_challenge": "hex64"
+      }
+    }
+  }
+}

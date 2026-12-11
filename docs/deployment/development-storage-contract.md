@@ -762,3 +762,659 @@ shared lock. Recovery classifies ambiguity without automatic adoption
 or clearing; no real release deletion or materialization API. Existing
 v1 tests preserved; no automatic migration. Actual #584/#585
 consumer/backup proof, independent head and deployment remain gates.
+
+## Stage 3A — source-only light SDK/Rustup contract (#586)
+
+After #582 / PR #596 merged, this first independent implementation step
+defines a pure review model in tools/light_development_contract.py.
+The only operation IDs are rust-version, cargo-version, rust-target,
+adb-version, aapt-version and clang-version. Paths and argv are fixed to
+the 2D toolchain versions; use direct Rust binaries, resolved clang-18,
+no rustup proxy, shell, install, adb server/device commands or builds.
+The exact Android ARM64 target-libdir is specified; target library
+existence/content still requires independent qualification. Additional
+SDK package metadata reads and reviewed small test fixtures can be
+specified in later explicitly reviewed scopes, not arbitrary commands.
+No live profile file, daemon, executor, systemd unit or CLI is installed.
+
+A plan binds exact source SHA, policy and inventory digests, task ID,
+operation, binary digest, fixed argv and an explicit minimal environment
+with scratch-only HOME/CARGO_HOME/TMPDIR/XDG/Android user home. These are
+descriptions, not commands authorized to execute. The host review model
+compares independently supplied boot, root/data mount identity (UUID,
+device, mount ID, ext4, fs root, RW host), exact canonical SDK/Rustup and
+binary identities (device/inode/mode/UID/GID/ACL digest and executable
+hash); unknown aliases, stale observations or unqualified inputs fail.
+Do not publish actual host identity or private receipts in the repository.
+The trusted observer and protected pin provenance are deliberately absent;
+matching caller-provided facts do not authenticate anything.
+
+Preflight retains 11 GiB root and 6 GiB data reserves *after* declared
+growth, at least 200000 free inodes and any separately pinned stricter
+floors, explicit nonzero root log/metadata allowance, at least 4 MiB/16
+inodes for evidence on data. These are checks on planned allocation,
+not quotas or proof of a bounded writer. Require backup clearance covering
+300 s, fresh observation within 5 s, reviewed health and no conflicting
+consumers. Numeric source proposal retains 2J/2K (2 CPUs, 2560 MiB RAM,
+2 GiB free swap, load1 <=1, PSI avg10 <=1%); multiple stable host samples
+and enforceable monitoring are still required before live use.
+
+Separate review functions check declared effective sandbox and completion
+facts: exact pinned unprivileged UID/GID, no sudo/capability/delegation,
+read-only toolchains, hidden unrelated paths/host sockets, no network,
+exclusive one-task boundary, CPU <=25% one core, memory <=256 MiB,
+swap 0, tasks <=32, scratch <=64 MiB/4096 inodes within memory,
+300 s total (<=270+<=30), bounded I/O/output. Ambiguous stop, changed
+boot, missed poll, truncated output, failed operation, missing intact
+inputs or lack of evidence verification before cleanup => HOLD. Receipt max
+4 MiB/16 files, min 90-day retention; active Issue holds remain.
+These fact models are intentionally not a state machine, enforcement,
+authentication, observation, durable HOLD or release authority.
+Every result, even a successful fixture, has execution_authorized=False.
+The expected UID/GID in fixtures are fabricated, not accounts to create.
+
+Before any actual pilot, independently qualify protected policy and
+observer, mount/namespace/cgroup enforcement and exact complete input
+closure (including dynamic libraries, loader, target libraries and
+parent ACL/path ancestry), measured I/O/log/metadata budgets, output
+content validator and reliable monotonic lifecycle with bounded stop,
+quiescence, durable HOLD and protected receipts. Source model accepts
+typed synthetic evidence for review only; it cannot prove the evidence
+is truthful or that these independent checks occurred in order. Retain
+2C/2D receipts, no recopy; requalify only selected inputs as needed.
+#583 controls release slots; #584 owns future unit/deployment policy;
+#585 owns durable backup/evidence storage. None is superseded or closed
+by this source step. No global heavy admission/controller. No actual
+task, mount, account, profile, service, receipt cleanup or data migration
+in 3A. Source tests are isolated pure fixtures, not a physical Worker test.
+
+## Stage 3B — protected pins, observer and exact input/output evidence (#586)
+
+Independent review of 3A (c6d19cf) confirms the six fixed operations and
+non-authorizing review type are useful, but matching caller-supplied facts,
+a single executable hash and the output_verified flag cannot establish
+provenance, dependency closure or output content. 3A's 139 tests and its
+source model are retained byte-for-byte. The additive
+tools/light_development_evidence.py implements a pure typed-data contract;
+it cannot collect a file, inspect a kernel, execute a command or grant
+authority. No live pin or receipt is issued by this stage.
+
+### Signature and trust boundary
+
+Owner-signed Ed25519 pins bind the exact source SHA and operation,
+canonical plan, policy digest (including expected host/resource facts,
+declared dependency graph, output digest, observer key/code digest and
+UID/GID, invocation ID and bounded validity), canonical input inventory
+digest and a fresh per-attempt challenge. Owner and observer keys must
+differ; the observer identity and primary group must differ from the
+task's pinned executor identity and group. Separate signature domains
+prevent substitution of an observation for owner approval. The observer
+signs the complete pin digest, challenge, invocation, its code digest and
+identity, preflight/sandbox/completion facts, both input inventories and
+dependency graphs, monotonic chronology and exact captured stdout/stderr.
+
+The verifier must receive the owner public key, expected challenge, boot
+ID, invocation ID and current boot-relative time from an independently
+protected context, never from a submitted payload. Signature success
+proves possession of the respective signing key relative to that anchor,
+not the truth of kernel observations or isolation of that key. The
+protected observer flag and complete-closure flag are signed claims,
+not measured facts in 3B. No key loading/provisioning, trusted collector,
+wire decoder or durable replay store is implemented. Repeated pure review
+is possible and is explicitly not acceptance or release. A future
+protected authority must bind fresh one-use challenges and invocations
+to durable state, reject replays across restarts, protect key provenance
+and separate observer from the task. Fixture keys and identities are
+fabricated and must never be installed. Existing cryptography dependency
+is used; no additional package or service required by this source change.
+
+### Exact selected inputs and outputs
+
+Each operation requires a canonical ordered, unique inventory including
+the SDK/Rustup roots, exact executable, parent directories, the pinned
+ELF loader and all declared libraries; target operation also includes
+the exact Android ARM64 target library directory and at least a pinned
+libstd rlib. Every entry binds canonical path, physical mount and device,
+inode, owner, mode, ACL digest and (for regular files) size, single link
+and SHA-256. No unexpected path, alias, duplicate inode or hardlink,
+unlisted parent, device crossing, changed entry, missing target library
+or unreachable declared dependency is accepted. A canonical dependency
+graph must reach every declared loader/library from the executable;
+before/after inventories and graphs must equal protected pins exactly.
+These checks validate the *declared* closure. They do not discover ELF
+DT_NEEDED, RPATH/RUNPATH, interpreter aliases, dynamically loaded files,
+loader configuration or the real complete target library set. Real
+canonical alias/ancestry qualification and independent resolution of
+the full transitive runtime/target closure, protected against concurrent
+mutation, remain mandatory before a pilot. Unknown aliases are denied;
+do not weaken this rule to fit existing symlinks.
+
+For each of rust-version, cargo-version, rust-target, adb-version,
+aapt-version and clang-version the verifier requires bounded printable
+ASCII stdout with exact newline/field structure and reference values
+from 2D; stderr must be empty and output must match the owner-pinned
+SHA-256. Rust target requires the exact pinned aarch64-linux-android
+libdir, not merely a plausible path. ADB kernel release is format-checked
+and exact-hash pinned. Versions/build fingerprints are pinned to 2D;
+changes require a new qualified reference, not permissive regexes.
+A correct-looking output does not replace binary/input verification.
+2D's historical combined log provides reference content, not proof of
+separate live stdout/stderr or exact bytes; future qualified capture
+must confirm stream boundaries and content without relaxation.
+
+New conservative source-model bounds (not observed host limits):
+256 manifest entries, 1024 declared edges, 512 MiB logical regular-file
+closure, 4096 bytes stdout, 512 KiB canonical pins, 2 MiB canonical
+observation, 256 poll timestamps. These are maximum accepted review
+shapes, not authorization to read/hash 512 MiB during a light task.
+Real input qualification must use its own approved bounded maintenance
+step and assess whether these proposals fit. The actual signed payloads
+plus signatures must fit the declared evidence byte budget and 4 MiB
+overall cap; the protected writer must account for complete receipt,
+file count and filesystem overhead separately. No wire-input allocation
+guarantee is claimed: a future bounded decoder must validate before
+constructing typed objects, reject duplicate/unknown fields and oversized
+raw inputs. No plaintext secrets or real host-specific pins in Git.
+
+### Observer chronology and remaining gates
+
+Signed chronology is boot-relative and ordered: fresh preflight,
+sandbox, start, finish, stop, evidence verification, cleanup. Actual
+start must still fall within the 5 s freshness interval and backup
+clearance must cover the whole worst-case window. Timestamp gaps must
+be positive and at most 5 s until confirmed stop, and durations must
+fit both the 300/270/30 s proposal and any stricter effective sandbox
+time budgets. Receipt must have intact controls, verified outputs,
+quiescence, unchanged inputs and evidence before cleanup, with 90-day
+retention. Mismatch, bad signature, stale or incomplete evidence,
+invalid output or timing => HOLD. These are checks on signed supplied
+timestamps, not a real watchdog, checkpoint health measurement or proof
+of PID/cgroup identity, stop, persistence or cleanup. Next source stage
+must bind the actual process/namespace/cgroup observation contract,
+checkpoint measurements, protected pin reader/issuer, one-use lifecycle
+and durable HOLD/evidence interface before any separately approved live
+executor. #584/#585 own their independent deployment and durable-data
+contracts; no duplicate heavy admission authority. Even a completely
+valid signed review has execution_authorized=False.
+
+No actual SDK/Rustup probe, key creation on host, file-content hash of
+toolchain, new copy, account, mount, service, CI dispatch, merge or
+activation in 3B. All new tests use fabricated Ed25519 keys and synthetic
+inputs, not real secrets or live outputs. The historical 2C/2D evidence
+remains preserved; no full-tree verification repeated.
+
+## Stage 3C — observer lifecycle and durable HOLD contract (#586)
+
+Additive source-only model in tools/light_development_lifecycle.py.
+The 3A/3B modules and their 286 tests are preserved byte-for-byte.
+3C fixes the integration boundary left by 3B: a final signed observation
+alone cannot reserve an attempt, establish continuity of the observed
+process, prove intermediate health, or prevent replay. The model accepts
+typed synthetic inputs, returns immutable CAS proposals, and checks
+signed storage receipts. It neither performs nor authorizes any launch,
+stop, release, write, archive, timer, mount, signal or key operation.
+
+### Reservation, trust and replay
+
+Before reservation, validate the original owner-signed 3B pins and a
+separate owner-signed lifecycle policy in their distinct signature
+domains. Policy binds the exact pin digest, protected store identity and
+storage public key, independently known host namespace identities, exact
+proposed invocation-specific cgroup path, and finite per-task I/O,
+logical scratch-write, root-log and output byte budgets. Owner,
+observer and storage signing keys must be distinct. Trusted context
+must independently supply those keys, boot ID, challenge, invocation
+ID, current boot-relative time and a current journal anchor
+(store UUID, revision, digest); never obtain these from task payloads.
+The proposed cgroup path ends in the invocation UUID. This is a new
+source contract for the light profile, not an installed unit path.
+Actual manager/namespace mapping remains to be qualified.
+
+The journal has one active attempt, monotonic revision, previous
+journal digest, a completion digest and durable tombstones for both
+challenge and invocation ID. Reservation consumes both identifiers
+in the same proposed transition that occupies the slot; either reused
+identifier, active attempt, uncertain anchor or exhausted tombstone
+capacity blocks reservation. The attempt digest also binds old journal
+head, new revision, reservation time, boot and both signed policies.
+There is no reset, rotation or tombstone eviction API. Proposed source
+bounds: 4096 used identifiers, 128 signed events per attempt and a
+2 MiB canonical journal. These are review-shape bounds, not operational
+storage quotas. A full history/compaction policy requires separate
+acceptance without loss of anti-replay guarantees.
+
+### Lifecycle and exact observed identity
+
+Ordered successful transitions: RESERVED, PREFLIGHT, SANDBOX, RUNNING,
+STOPPING, QUIESCENT, SEALED, COMPLETE. Checkpoints are allowed during
+RUNNING and STOPPING. Each event binds the attempt, next sequence,
+previous signed-body digest, strict monotonic time and pinned observer
+code/UID/GID, with a separate observer signature domain. Unexpected
+fields or transition, missing sequence, stale or substituted event
+proposes HOLD on the independently anchored active attempt. If that
+anchor is not trustworthy, return no candidate and freeze instead of
+writing a potentially incorrect HOLD.
+
+At SANDBOX bind the exact cgroup2 path, device, mount ID and inode,
+and namespace identities for PID, mount, network, user and cgroup.
+PID/mount/network namespace identities must differ from the
+independently pinned host ones; user/cgroup identities may match host
+but cannot change after binding. START binds host PID, start ticks,
+protected opaque pidfd identity token, executable path/device/inode/
+hash and exact executor UID/GID to that boundary. A reused PID is not
+the same process. Checkpoints carry the complete declared cgroup task
+membership and match pids.current, each host TID/TGID/start ticks,
+boundary digest and credentials. This deliberately narrow initial
+proposal admits only threads of the pinned leader, no child process
+or new TGID. A live command needing another TGID must be refused and
+reviewed rather than silently widening the policy. Before start the
+declared task set is empty. RUNNING requires the original leader; in
+STOPPING the retained original handle is used even when the leader
+has gone. Namespace or cgroup substitution, extra/escaped member or
+unavailable observation is not acceptance. These identities are
+signed declared observations, not actual procfs/pidfd or cgroup reads.
+Independent real kernel membership, actual exec identity, handle
+retention and prevention of concurrent mutation remain future gates.
+
+### Checkpoints, time and bounded stop
+
+Every observation sample repeats the 3A host and effective sandbox
+checks (mount and input identity, bytes/inodes after growth, CPU/RAM/
+swap/PSI, consumer and service health, isolation and limits).
+This conservative proposal requires refreshed backup clearance
+covering 300 s from each sample, not just the remaining task time.
+The sandbox control digest must stay unchanged after binding.
+Check observed current/peak memory, zero swap, tasks, private scratch
+bytes/inodes, cumulative CPU/read/logical scratch-write/log/output
+counters against the effective limits and separately owner-pinned
+budgets. Cumulative counters may not decrease; task cgroup physical
+block writes must stay zero. Host journal/receipt writes are outside
+the task and need independent protected budgets. The example test
+I/O values are fabricated and do not establish feasible real limits.
+CPU quota is a verified effective-control claim, not inferred from
+average CPU consumption. Actual counter sources and accounting
+(including logical read/write versus cgroup block I/O) must be
+qualified independently; signed flags cannot substitute for them.
+
+Keep the 5 s observation ceiling even during STOPPING: phase markers
+do not replace explicit polls. Check the original 300/270/30 s bounds
+and any tighter effective sandbox deadlines, measured from reservation
+as appropriate, plus pin expiry. An independent deadline-review
+interface can propose HOLD on missing checkpoints, expired pins,
+clock/boot mismatch or deadline breach even without an observer event.
+It has no live timer or ability to terminate tasks. An eventual
+executor must stop only its own pinned boundary on uncertainty.
+STOPPED requires retained original pidfd-exit evidence, same cgroup
+identity, populated=false, complete empty membership, no writers,
+complete visibility and successful exit status. Nonzero exit,
+ambiguous or unconfirmed stop => HOLD, not release or cleanup.
+
+### Durable transition and receipt contract
+
+The state machine returns a candidate and the exact previous anchor;
+a candidate is NOT persisted. Storage must atomically compare the
+prior revision/digest, durably write and read back the candidate and
+its referenced signed event archive, then advance an independently
+protected anti-rollback anchor. Separate storage signature binds
+store, old/new revisions and digests, CAS success, file/directory
+fsync, independent readback, anchor advancement and archive subject
+digest/readback. The confirmation routine only verifies these signed
+claims against the independently supplied current anchor. No storage
+or actual fsync is implemented. Failed/unknown CAS or confirmation
+means freeze: do not use the proposed candidate, retry blindly,
+launch, release or assume that either state is durable. An actual
+storage adapter must specify atomic crash recovery across the journal,
+archive and protected anchor, independently trusted latest-head lookup
+and the identity of its protected signer.
+
+QUIESCENT is not permission to clean up. Before cleanup, SEALED
+requires a separately storage-signed manifest digest bound to the
+attempt and exact stopped prefix, verified readback/fsync claim,
+4 MiB/16-file cap and minimum 90-day retention. The seal's declared
+size must cover the signed prefix. CLEANED requires the actual final
+3B signed observation as input to review_signed, matches its original
+preflight/sandbox digests, exact phase timestamps and explicit poll
+list, pinned output byte count and previously sealed prefix. The
+combined signed payload lower bound, including final observation,
+must fit the declared evidence allocation and overall cap. Full
+manifest content, actual archive overhead, files and retention/holds
+must still be checked by the protected writer in #585. Completion
+proposes clearing the active slot and preserving replay tombstones
+only after successful complete review; a separate matching durable
+receipt and protected readback remain necessary. None of these
+results grants actual execution or release authority.
+
+HOLD is sticky: retain the original phase, process/boundary identity,
+attempt, replay tombstones, previous accepted prefix and reason.
+A failed/missing/invalid observation or restart with any active attempt
+proposes HOLD rather than inferring quiescence. A latched HOLD cannot
+resume, clear itself or reserve another attempt in this model.
+Recovery with unknown or rolled-back anchor has no writable candidate.
+Manual reconciliation/authorized release after independent terminal
+proof, persistent storage implementation, boot/key rotation and
+trusted readback are deliberately absent. No global heavyweight
+admission or additional live controller is created.
+
+3C is pure contract review. Real observer, protected policy/anchor
+readers, bounded wire decoder, actual namespace/pidfd/cgroup and
+dependency qualification, durable replay/HOLD and evidence adapter,
+independent timer and measured limits must be implemented and
+reviewed in subsequent stages before any separately approved live
+pilot. #584/#585 keep deployment and durable-data ownership;
+#506 remains operational NO-GO. No real process, service, key,
+configuration, migration, toolchain copy, CI dispatch or merge here.
+
+## Stage 3D — protected persistence and crash-recovery contract (#586)
+
+Independent review of 3C: the signed CAS receipt binds journal revisions
+and an archive subject digest, but not the exact durable archive bytes;
+an independently current anchor is an assumption, and the receipt flags
+do not establish the order of writes or distinguish a crash before/after
+anchor advancement. A stale signed journal and receipt remain valid
+signatures. The public Proposal type is constructible, so a storage
+adapter must never treat an arbitrary submitted Proposal as authorization.
+The additive pure model tools/light_development_persistence.py preserves
+all 3A–3C modules and 462 tests. It reviews a separately authenticated
+two-phase anchor protocol and synthetic crash snapshots, not a disk
+backend, trusted anchor service, key provisioner or live executor.
+
+### Protected storage and authority boundary
+
+Proposed, not created, private store root:
+ /data/evidence/ai-chess-arena/light-development (mode 0700, independently
+pinned owner/group, directory inode, ACL digest and canonical realpath,
+exact ext4 /data UUID/device/mount ID, no alias or fallback).
+No actual host identities or credentials in repository fixtures.
+The eventual #585 storage implementation must independently establish
+protection of the whole path ancestry, file types, ACL and absence of
+task/executor access, exclusive writer, bounded bytes and inodes, complete
+visibility of staging, durable immutable generation objects and their
+referenced archive. Signed observations in 3D declare these facts; they
+are not filesystem or ACL measurements. Unknown protection fails closed.
+Changed mount identity, even after reboot, requires separately authorized
+requalification, never initialization of an empty replacement store.
+
+Add a fourth distinct key (anchor/transition authority), separate from
+owner, observer and storage signer; the anchored protection digest binds
+the entire keyset and exact expected store identity. No implicit rotation
+or recovery by changing those pins. The anchor authority must independently
+recompute the exact 3C transition using the authenticated original inputs,
+owner/observer signatures, lifecycle policy and matching keyset before
+signing the intent, not simply sign a client-generated Proposal. The 3D
+structural cross-check also preserves all used IDs, prevents clearing HOLD
+or premature completion, and checks prior revision, digest and legal
+phase/sequence. It does not duplicate the full 3C validation. No real
+transition reviewer or signer is implemented.
+
+The independent anti-rollback head contains store UUID, strictly
+increasing serial, committed journal revision/digest, exact committed
+archive SHA-256 and length, previous committed intent digest, pending
+intent digest (or zero) and protection digest. Serial advances twice per
+journal revision (begin and commit). Trust must independently supply the
+latest serial/digest, keyset and expected store, fresh read challenge,
+boot-relative time and protected writer epoch. Anchor witness and
+storage readback have separate signature domains and the same fresh
+challenge, boot and head digest. A signed historical head is not freshness.
+The anchor must exist outside the data disk's restore/rollback domain;
+a file, backup or second partition restored with the VPS is insufficient.
+No actual independent durable authority is selected or installed here.
+A lost or unavailable independently current anchor freezes all work.
+If both local storage and the supposedly independent trusted head can
+be rolled back together, the model cannot detect the rollback. This
+is a hard operational NO-GO, not waived by successful fixtures.
+
+### Proposed transaction protocol
+
+1. Recompute 3C candidate on the exact committed head. Independently
+   approve canonical proposal digest, next journal revision/digest,
+   archive subject, exact opaque archive delta bytes/hash/length,
+   protected writer epoch, boot and a finite write window. Intent uses
+   its own signature domain. No arbitrary proposal or missing old
+   archive accepted; verify the exact current journal and archive bytes.
+2. CAS independent anchor from stable to pending, consuming the next
+   serial and recording the exact signed intent digest BEFORE any local
+   writes. Require confirmed latest-head readback before local staging.
+   An uncertain CAS freezes; no blind retry, new intent or local write.
+   Pending is a durable store-wide block, including before reservation
+   is committed. A restore of local files cannot clear it.
+3. Write only the intent-bound immutable archive generation, fsync
+   content and parent directory and independently read back exact bytes.
+   Then stage the intent-bound journal generation with the same
+   durability checks. Retain the old generation. Do not overwrite
+   current or mutate old evidence. Signed facts distinguish absent,
+   protected partial and durable objects; record original writer-epoch
+   archive durability and journal start/durability ordering. A matching
+   hash without file AND directory fsync/readback is insufficient.
+4. Only the original uninterrupted protected writer epoch in the same
+   boot within the approved window may propose final anchor CAS. Require
+   exact old and staged journal/archive bytes and authenticated ordered
+   readback. Advance serial, commit the candidate journal and archive
+   digests, clear pending in that one independent CAS. Generation
+   classification changes logically by anchor; no later mutable pointer
+   rename is relied on for correctness. Do not perform post-CAS removal.
+5. Confirm the final independently current anchor and exact committed
+   bytes with a fresh storage view, then verify the 3C receipt against
+   that anchor, prior revision and archive subject. An acknowledgement
+   lost after final CAS is inspected, not replayed as a new transition.
+
+New conservative source proposals: a 5 s maximum intent window
+(including staging and anchor round trip, not a measured achievable
+latency), a fresh read within 5 s, and a writer epoch that must rotate
+on restart or uncertain ownership. Pending readback can be classified
+across boots without interpreting old monotonic timestamps as the new
+boot's clock. Original timestamp ordering is signed claimed history;
+actual external CAS, exclusive ownership, clock and durable timestamps
+remain to be established. Normal commit cannot use a different epoch,
+boot or expired intent. Recovery never calls normal commit.
+
+The journal shape remains capped at 2 MiB. The opaque per-transition
+archive delta is capped at 4 MiB; this is NOT an extra 4 MiB entitlement
+per event or authorization to allocate that amount. Independent
+budget qualification must account for the original 3C total evidence
+4 MiB/16 files, retention minimum 90 days, active holds and separate
+journal/intent/generation metadata and inode/temporary costs, including
+retained predecessor objects. #585 must verify complete archive manifest,
+actual signed event chain and historical reachability, redaction,
+retention/backup/restore and aggregate quotas before a real writer.
+The opaque bytes are exact hash commitments, not proof of complete
+archive content. This module does not parse a manifest or implement
+retention, offsite backup, wire decoding, filesystem access or compaction.
+Do not evict tombstones or unique data to fit a budget.
+
+### Fault and recovery disposition
+
+| Observation after fault | Disposition |
+| --- | --- |
+| Stable anchor, exact old journal/archive, no staging | Stable readback only; active attempt requires HOLD |
+| Pending intent, no/partial archive, no journal | Preserve pending; incomplete, no retry |
+| Pending, durable exact archive, absent/partial journal | Preserve pending; incomplete, no retry |
+| Pending, both durable and ordered, exact signed intent | Pending verified; manual reconciliation required |
+| Journal staged before durable archive, wrong digest, missing intent, unclassified objects, unreadable/rolled-back anchor or protection mismatch | Freeze, no writable candidate |
+| Final CAS committed, acknowledgement lost, exact committed pair | Inspect only; active attempt requires HOLD, latched HOLD remains latched |
+| Final CAS committed, new journal/archive missing or corrupt | Freeze; never fall back to previous head |
+
+Recovery returns only a classification, never a candidate head. A
+pending anchor is not a successfully written HOLD journal; it is an
+independent block that prevents another reservation or slot reuse.
+When an active committed attempt is recovered, 3C can propose HOLD
+using the same protected two-phase protocol only after separately
+authorized reconciliation. Unknown anchor or ambiguous pending
+transaction cannot be "repaired" by writing an unanchored HOLD,
+clearing pending, restoring older journal or claiming termination.
+A latched HOLD and replay tombstones are preserved; no automatic
+resume, release, cancellation, rollback or deletion API. Even an
+exact committed readback does not establish operational stop or
+authorization; every Result has execution_authorized=False,
+release_authorized=False and persisted=False. The last property
+describes the pure review, not a claim about a real disk.
+
+#585 owns the actual protected archive/manifest, aggregate budget,
+journal retention, independent backup/restore and recovery implementation;
+its SQLite code/DB pair and active production database are unchanged.
+#584 owns future deployment/systemd and #583 release slots. Coordinate
+source interfaces; do not create a duplicate backup/retention service
+or global admission controller. Before live use independently resolve
+the anchor's real failure domain and durability, protected signer and
+3C recomputation, bounded decoder, manifest closure, transaction lease,
+actual fsync/atomic CAS under crashes, store ACLs, measurable total
+budgets and authorized manual reconciliation. No store, anchor, key,
+account, unit, timer, real file write test, tool execution, copy,
+activation, heavy build, CI dispatch or merge in 3D.
+
+## Stage 3G — Cloudflare wire contract (design only)
+
+See docs/deployment/light-anchor-wire-contract.md for the proposed
+bounded canonical transport, signed request/response and CAS receipts,
+exact Python 3A–3D mapping, synthetic-only disclosure, replay/failure
+semantics and Free budgets. A remote anchor cannot sign a measured
+VPS monotonic observation by itself: fresh-witness/clock compatibility
+and pending receipt ordering must be resolved and tested offline
+before claiming parity. No resource or implementation approved.
+
+## Stage 3H — dual-clock and pending-CAS evidence (source only)
+
+The additive tools/light_development_clock_bridge.py separates remote
+signed head/clock evidence from storage-signed VPS readback and adds
+pre-staging pending review, consumed acceptance binding, strict
+archive-start-after-pending chronology and independent remote CAS
+clock/head gate. See the 3H extension in
+docs/deployment/light-anchor-wire-contract.md. Existing 3A–3D
+domains and tests remain unchanged. No live authority, clock, ledger,
+storage, backend, final-readback/recovery bridge or actual CAS.
+
+## Stage 3I — final readback, recovery and E5 (source only)
+
+See the 3I extension in docs/deployment/light-anchor-wire-contract.md
+and tools/light_development_recovery_bridge.py. Exact historical
+final-receipt proof plus fresh current head is separate from restart
+disposition; pending cannot auto-commit and active/HOLD cannot release.
+Owner and observer signed narrow mount-ID-only preflight for a
+completed stable store preserves archive commitments and replay
+history; maintenance CAS/write/readback and reconciliation remain
+unimplemented. Existing modules, signature domains and tests retained.
+
+## Stage 3J — frozen implementation and acceptance plan
+
+See docs/deployment/light-anchor-implementation-acceptance.md for
+the consolidated 3A–3I audit, exact source baseline, finite packages
+A–G, ownership #584/#585/#586 and measurable acceptance/failure gates.
+No further speculative model is required before the bounded offline
+implementation slice. Operational NO-GO remains; no deployment,
+real-data export, resource creation or merge authorized.
+
+## W1 — shared development workspace and single-filesystem clarification
+
+This additive clarification records the owner-approved direction in
+#581/#586 for one used system filesystem. The historical additional-disk
+inventory and 2C–3J evidence remain history, not current capacity or
+permission to copy, activate or mount a second disk. This section does
+not change any executable admission rule or frozen VP1.1 wire contract.
+
+### W1.1 — layout and roles (WS01–WS04)
+
+The development-only workspace is `/home/debian/workspace`, with logical
+subdirectories `repositories/`, `worktrees/`, `cache/`, `logs/`,
+`artifacts/`, `locks/`, `state/` and `tmp/`. The existing developer
+identity owns the structure (directories 0700, private documents 0600,
+per-operation creation umask 0077). Its local WORKSPACE.md and task schema
+are planning records, not an installed executor or protected ledger.
+Remote Shell MCP and SSH MCP v2 admin-work may share the workspace
+subject to existing policy and task approval. Admin-view retains its
+read scope; Termalin is operationally read-only, SentinelX monitoring-only,
+Agent Browser HOLD and Codex Cloud independent. No account, ACL, global
+umask, MCP configuration or permission widening is approved. A shared
+UID is not a security boundary or protected observer/anchor authority.
+
+### W1.2 — Git and cooperative coordination (WS05–WS09)
+
+Prefer one qualified common Git directory per project and distinct
+worktrees for new implementation Issues/branches with one PR each.
+This is a forward adoption target, not a mandatory legacy migration.
+Existing active tasks may finish in their present paths. Do not copy
+or move an old checkout merely to conform to the new layout. When a
+legacy task ends, separately qualify preservation and removal; recreate
+a needed clean checkout in the new workspace only from verified refs
+or preserved local evidence under separate approval.
+
+Before mutation verify repository, Issue/PR, current main and PR HEAD,
+effective author/committer identity and authorized operation. Synchronize
+with main before implementation and merge under the applicable approval;
+never rewrite local-only commits or change global identity. Bind each
+task to project, Issue, PR, stage, attempt, expected HEAD and executor.
+Require exclusive cooperative ownership of the affected worktree and
+coordination of common-dir/ref mutation, shared cache updates, disk
+reservations and cleanup. Advisory locks among the same UID are only
+cooperative; review stable lock identity/order and two-client exclusion
+before relying on them. A filename, empty lock directory, PID alone
+or stale RUNNING record proves neither ownership nor quiescence. Never
+unlink a held lock. Unknown ownership or consumer visibility means HOLD,
+not automatic takeover, retry, release or reset. No second controller,
+daemon, ledger or global admission authority is proposed. The existing
+protected six-operation light profile and its single slot remain separate;
+ordinary Git coordination grants no execution or protected writer authority.
+
+### W1.3 — single physical pool (WS10–WS11)
+
+The current layout uses one system filesystem for root, workspace and
+/data (bind mount sourced from /srv/arena-data on that filesystem).
+Distinct mount IDs and a loop-backed logical store do not establish
+independent physical capacity. An unused extra disk is not available
+capacity and its presence does not prove provider cancellation.
+Observe canonical paths, mount and backing filesystem identity, bytes
+and inodes. Account for physical free capacity once, while qualifying
+each mount/namespace separately. Include aggregate peak new growth and
+outstanding allocations, logs, staging, caches, metadata and evidence;
+do not count existing allocated bytes twice or credit speculative cleanup.
+
+Preserve the 11 GiB system floor (11811160064 bytes) after planned growth,
+the existing 6 GiB data gate, 200000-inode floor, evidence allowances and
+all stronger applicable limits. Neither sum nor collapse previously
+independent-filesystem thresholds into a new authorized admission limit.
+Scopes requiring independent filesystems stay HOLD pending a versioned
+review of shared-pool semantics. Planning budgets are not additional
+free capacity or permission to execute. Unknown growth, mount, consumer
+or reservation facts fail closed. Keep existing pinned toolchains and
+compatible cache fingerprints; isolate outputs. No SDK/Rustup recopy,
+cache relocation, reinstall or activation. #508/PR #577 retains its own
+acceptance, and #506/PR #510 heavy local builds remain operational NO-GO,
+including manual and runner fallback.
+
+### W1.4 — legacy retirement and custody (WS05–WS07, WS12–WS15)
+
+Requalify the common-dir/worktree graph, stale registrations, all
+relevant local refs, untracked and ignored evidence, submodules, actual
+consumers and independently current remote reachability. Clean status,
+matching HEAD or a closed Issue does not establish that a checkout is
+disposable. Preserve production, rollback roots, shared Git parents,
+divergent histories and other HOLD resources. Do not move a common
+directory, edit Git pointers, prune, stash, reset or discard unknown state.
+No blanket migration of legacy workspaces is required. Retirement may
+be scheduled as a task finishes, but only after its individual acceptance,
+consumer exclusion, evidence preservation, rollback qualification and
+separate deletion approval. Keep the source until these gates pass.
+Reconstruct fresh worktrees for subsequent tasks when qualified rather
+than moving redundant historical checkouts. Automatic cleanup stays HOLD.
+
+Private per-attempt records and redacted durable logs may reference the
+exact source/head, task identity, result, manifest and preserved evidence;
+they are not protected authority. #585 owns protected custody, backup,
+retention and recovery; #584 owns actual observer, isolation and STOP.
+Before approved cleanup preserve the exact local commits/refs and required
+non-reconstructible data in a verified private bundle or qualified
+equivalent, verify manifest/object integrity, and demonstrate bounded
+isolated recovery. A bundle header, pack trailer or checksum alone is
+not a restore test. The #508 C2.2/C3.2 example preserves local commits
+and manifests after isolated checkout cleanup; C3.2 remains PARTIAL/HOLD
+for full I01–I12, seed, BUILD/REUSE and #442 integration. Do not publish
+private bundles, inventories, logs or credentials. After interruption,
+reconcile actual processes, held locks, refs, reservations and evidence
+before resuming. Uncertain state remains HOLD; no automatic release.
+
+### W1.5 — acceptance boundary (WS01–WS16)
+
+See light-anchor-implementation-acceptance.md, W1 mapping. This is a
+documentation-only clarification: no change to VP1.1, packages A–G,
+existing tests, signature domains, CAS, receipt or wire semantics.
+#583 release slots remain separate; #584/#585 keep their responsibilities.
+No live profile, runner change, anchor deployment, production migration,
+automated cleanup, paid resource or permission to execute is introduced.
