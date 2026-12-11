@@ -283,3 +283,54 @@ actual independent record acquisition, transactional one-use/CAS,
 stop and durable writer are still B/C/D gates. R4 actual Free-tier
 limits are not established. Required remote CI remains the separately
 approved frozen 3J gate. No resource/merge/activation/deployment.
+
+## W1 — workspace documentation mapping (additive, no new package)
+
+W1 records the forward adoption of the shared developer workspace in
+development-storage-contract.md and the infrastructure handbook. Existing
+legacy checkouts need not be moved; finish or reconcile their tasks in
+place, preserve evidence and retire them only after independent
+qualification and explicit removal approval. New tasks use the qualified
+workspace; no automatic cleanup or relocation is authorized. The
+frozen A–G packages and VP1.1, including all 836 existing test cases,
+remain unchanged. Source review is not operational acceptance.
+
+| Criterion | Owner / existing boundary | Operational acceptance gate (future) |
+| --- | --- | --- |
+| WS01 | #586 layout | Canonical development path, no production overlap |
+| WS02 | #586 layout, #584 protected boundary | Owner/mode and path ancestry verified, no widening |
+| WS03 | #586 ordinary developer coordination | Both authorized MCP clients tested, exclusive task ownership |
+| WS04 | #586 role boundary | Existing read/monitor roles unchanged; Agent Browser HOLD |
+| WS05 | #586 repository inventory | Qualified common-dir graph, forward adoption; legacy retirement optional |
+| WS06 | #586 worktree lifecycle | Isolated task checkout, exact refs and rollback mapping |
+| WS07 | #586 Git custody, #585 protected evidence | Local refs/data preserved and bounded restore proven before retirement |
+| WS08 | #586 Git preflight | Correct effective identity, Issue/PR/head, no global change |
+| WS09 | #586 coordination, #584 protected observer | Cooperative exclusion and independent protected authority kept distinct |
+| WS10 | #508 toolchain, #586 selected inputs | Pinned inputs and compatible cache fingerprints, no recopy |
+| WS11 | #581/#586 storage, #506 separate heavy gate | One physical pool, 11 GiB floor, all legacy/stronger gates preserved |
+| WS12 | #586 task records, #585 custody | Redacted durable logs, per-attempt binding and retention |
+| WS13 | #586 B/E, #585 C, #584 D | Independent reconciliation, sticky HOLD and no blind retry |
+| WS14 | #585 protected evidence, #586 review | Exact manifests and independent restore/receipt evidence |
+| WS15 | #586 legacy retirement, #585 retention, #583 release slots | Consumer exclusion, verified preservation and separate deletion approval |
+| WS16 | #581/#586 scope and A–G approvals | No production change, heavy build, unapproved activation or cost |
+
+W1 source review checklist (all are documentation checks, not authority):
+
+- W1-01: #586/PR #600 remains the existing owner of the light lifecycle.
+- W1-02: no new global controller, daemon, database or parallel ledger.
+- W1-03: WS01–WS16 map to named owners and future acceptance gates.
+- W1-04: one physical capacity pool, distinct mount identities qualified.
+- W1-05: 11 GiB (11811160064 bytes), existing data/inode/stronger gates
+  retained; independent-filesystem scopes remain HOLD.
+- W1-06: protect common dirs, local commits, legacy evidence and C3.2;
+  no mandatory relocation, no retirement before verified restore/approval.
+- W1-07: every existing HOLD retained, including Agent Browser, heavy
+  builds, automatic cleanup, C3.2 partial acceptance and live anchor.
+- W1-08: documentation only; existing source, tests and VP1.1/A–G unchanged.
+- W1-09: preserve #581/#583/#584/#585/#586/#506 ownership boundaries and
+  reconcile current main/PR changes before publication or implementation.
+- W1-10: no execution authorization, migration, production, CI dispatch,
+  deployment, resource creation or additional cost.
+
+W1 does not close #586 or any operational gate, alter threshold semantics,
+grant a protected signing/writer role to MCP, or supersede packages A–G.

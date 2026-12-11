@@ -1268,3 +1268,120 @@ A–G, ownership #584/#585/#586 and measurable acceptance/failure gates.
 No further speculative model is required before the bounded offline
 implementation slice. Operational NO-GO remains; no deployment,
 real-data export, resource creation or merge authorized.
+
+## W1 — shared development workspace and single-filesystem clarification
+
+This additive clarification records the owner-approved direction in
+#581/#586 for one used system filesystem. The historical additional-disk
+inventory and 2C–3J evidence remain history, not current capacity or
+permission to copy, activate or mount a second disk. This section does
+not change any executable admission rule or frozen VP1.1 wire contract.
+
+### W1.1 — layout and roles (WS01–WS04)
+
+The development-only workspace is `/home/debian/workspace`, with logical
+subdirectories `repositories/`, `worktrees/`, `cache/`, `logs/`,
+`artifacts/`, `locks/`, `state/` and `tmp/`. The existing developer
+identity owns the structure (directories 0700, private documents 0600,
+per-operation creation umask 0077). Its local WORKSPACE.md and task schema
+are planning records, not an installed executor or protected ledger.
+Remote Shell MCP and SSH MCP v2 admin-work may share the workspace
+subject to existing policy and task approval. Admin-view retains its
+read scope; Termalin is operationally read-only, SentinelX monitoring-only,
+Agent Browser HOLD and Codex Cloud independent. No account, ACL, global
+umask, MCP configuration or permission widening is approved. A shared
+UID is not a security boundary or protected observer/anchor authority.
+
+### W1.2 — Git and cooperative coordination (WS05–WS09)
+
+Prefer one qualified common Git directory per project and distinct
+worktrees for new implementation Issues/branches with one PR each.
+This is a forward adoption target, not a mandatory legacy migration.
+Existing active tasks may finish in their present paths. Do not copy
+or move an old checkout merely to conform to the new layout. When a
+legacy task ends, separately qualify preservation and removal; recreate
+a needed clean checkout in the new workspace only from verified refs
+or preserved local evidence under separate approval.
+
+Before mutation verify repository, Issue/PR, current main and PR HEAD,
+effective author/committer identity and authorized operation. Synchronize
+with main before implementation and merge under the applicable approval;
+never rewrite local-only commits or change global identity. Bind each
+task to project, Issue, PR, stage, attempt, expected HEAD and executor.
+Require exclusive cooperative ownership of the affected worktree and
+coordination of common-dir/ref mutation, shared cache updates, disk
+reservations and cleanup. Advisory locks among the same UID are only
+cooperative; review stable lock identity/order and two-client exclusion
+before relying on them. A filename, empty lock directory, PID alone
+or stale RUNNING record proves neither ownership nor quiescence. Never
+unlink a held lock. Unknown ownership or consumer visibility means HOLD,
+not automatic takeover, retry, release or reset. No second controller,
+daemon, ledger or global admission authority is proposed. The existing
+protected six-operation light profile and its single slot remain separate;
+ordinary Git coordination grants no execution or protected writer authority.
+
+### W1.3 — single physical pool (WS10–WS11)
+
+The current layout uses one system filesystem for root, workspace and
+/data (bind mount sourced from /srv/arena-data on that filesystem).
+Distinct mount IDs and a loop-backed logical store do not establish
+independent physical capacity. An unused extra disk is not available
+capacity and its presence does not prove provider cancellation.
+Observe canonical paths, mount and backing filesystem identity, bytes
+and inodes. Account for physical free capacity once, while qualifying
+each mount/namespace separately. Include aggregate peak new growth and
+outstanding allocations, logs, staging, caches, metadata and evidence;
+do not count existing allocated bytes twice or credit speculative cleanup.
+
+Preserve the 11 GiB system floor (11811160064 bytes) after planned growth,
+the existing 6 GiB data gate, 200000-inode floor, evidence allowances and
+all stronger applicable limits. Neither sum nor collapse previously
+independent-filesystem thresholds into a new authorized admission limit.
+Scopes requiring independent filesystems stay HOLD pending a versioned
+review of shared-pool semantics. Planning budgets are not additional
+free capacity or permission to execute. Unknown growth, mount, consumer
+or reservation facts fail closed. Keep existing pinned toolchains and
+compatible cache fingerprints; isolate outputs. No SDK/Rustup recopy,
+cache relocation, reinstall or activation. #508/PR #577 retains its own
+acceptance, and #506/PR #510 heavy local builds remain operational NO-GO,
+including manual and runner fallback.
+
+### W1.4 — legacy retirement and custody (WS05–WS07, WS12–WS15)
+
+Requalify the common-dir/worktree graph, stale registrations, all
+relevant local refs, untracked and ignored evidence, submodules, actual
+consumers and independently current remote reachability. Clean status,
+matching HEAD or a closed Issue does not establish that a checkout is
+disposable. Preserve production, rollback roots, shared Git parents,
+divergent histories and other HOLD resources. Do not move a common
+directory, edit Git pointers, prune, stash, reset or discard unknown state.
+No blanket migration of legacy workspaces is required. Retirement may
+be scheduled as a task finishes, but only after its individual acceptance,
+consumer exclusion, evidence preservation, rollback qualification and
+separate deletion approval. Keep the source until these gates pass.
+Reconstruct fresh worktrees for subsequent tasks when qualified rather
+than moving redundant historical checkouts. Automatic cleanup stays HOLD.
+
+Private per-attempt records and redacted durable logs may reference the
+exact source/head, task identity, result, manifest and preserved evidence;
+they are not protected authority. #585 owns protected custody, backup,
+retention and recovery; #584 owns actual observer, isolation and STOP.
+Before approved cleanup preserve the exact local commits/refs and required
+non-reconstructible data in a verified private bundle or qualified
+equivalent, verify manifest/object integrity, and demonstrate bounded
+isolated recovery. A bundle header, pack trailer or checksum alone is
+not a restore test. The #508 C2.2/C3.2 example preserves local commits
+and manifests after isolated checkout cleanup; C3.2 remains PARTIAL/HOLD
+for full I01–I12, seed, BUILD/REUSE and #442 integration. Do not publish
+private bundles, inventories, logs or credentials. After interruption,
+reconcile actual processes, held locks, refs, reservations and evidence
+before resuming. Uncertain state remains HOLD; no automatic release.
+
+### W1.5 — acceptance boundary (WS01–WS16)
+
+See light-anchor-implementation-acceptance.md, W1 mapping. This is a
+documentation-only clarification: no change to VP1.1, packages A–G,
+existing tests, signature domains, CAS, receipt or wire semantics.
+#583 release slots remain separate; #584/#585 keep their responsibilities.
+No live profile, runner change, anchor deployment, production migration,
+automated cleanup, paid resource or permission to execute is introduced.

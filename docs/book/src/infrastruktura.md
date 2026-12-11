@@ -101,3 +101,28 @@ staging; remote clock must be acquired by the anchor at CAS.
 Independent controller stop does not depend on transport success.
 The old Visual Preview domain remains HOLD; separate new enrollment
 and future Free-tier qualification are still required.
+
+## Wspólny obszar developerski — W1 (#586)
+
+Docelowa ścieżka nowych prac to `/home/debian/workspace` (katalogi
+prywatne 0700, dokumenty 0600): logiczne obszary repozytoriów, worktrees,
+cache, logów, dowodów, blokad, stanu i danych tymczasowych. Remote Shell
+MCP i SSH MCP v2 admin-work współpracują w ramach istniejącej tożsamości;
+blokady kooperacyjne nie stanowią granicy bezpieczeństwa. Pozostałe role
+MCP nie zmieniają się, Agent Browser pozostaje HOLD.
+
+Nie wymaga się przenoszenia historycznych checkoutów. Aktywne zadania
+mogą zakończyć się w dotychczasowych ścieżkach; nowe zadania korzystają
+z docelowego układu po kwalifikacji. Usunięcie starego obszaru dopiero
+po odbiorze zadania, kontroli konsumentów, zachowaniu unikalnych danych
+i referencji, zweryfikowanym odtworzeniu oraz osobnej zgodzie. Bez
+automatycznego sprzątania i bez zmian produkcyjnych.
+
+Aktualny kierunek #581 to jedna używana fizyczna pula systemowa:
+workspace oraz bind mount /data współdzielą pojemność. Nie liczymy
+jej dwukrotnie. Rezerwa systemowa 11 GiB i wszystkie silniejsze bramy
+pozostają; nie zmieniamy semantyki wcześniejszej bramy 6 GiB dla /data.
+Operacje wymagające odrębnych systemów plików nadal HOLD do wersjonowanej
+kwalifikacji. Nie powtarzamy kopiowania SDK/Rustup ani nie uruchamiamy
+ciężkich buildów. W1 jest uzupełnieniem dokumentacji #586/PR #600,
+nie aktywacją lifecycle, anchora ani zgodą na migrację lub koszty.
