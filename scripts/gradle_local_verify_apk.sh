@@ -7,8 +7,8 @@ for name in llama ggml ggml-base ggml-cpu arena_llama_bridge; do
   grep -Fxq "lib/arm64-v8a/lib${name}.so" <<< "$entries"
 done
 python3 android/verify_apk_launcher.py "$apk"
-python3 android/verify_apk_backup.py "$ANDROID_HOME/build-tools/36.0.0/aapt" "$apk"
-signer="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+python3 android/verify_apk_backup.py "$ANDROID_HOME/build-tools/37.0.0/aapt" "$apk"
+signer="$ANDROID_HOME/build-tools/37.0.0/apksigner"
 test -x "$signer"
 verified="$("$signer" verify --verbose "$apk")"
 printf '%s\n' "$verified"
@@ -20,7 +20,7 @@ debug_cert="$(keytool -exportcert -alias androiddebugkey -keystore "$HOME/.andro
 test "$signed_cert" = "$debug_cert"
 # Read the actual version from the built Android package,
 # never a hardcoded workflow version or an untrusted PR input.
-badging="$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk")"
+badging="$("$ANDROID_HOME/build-tools/37.0.0/aapt" dump badging "$apk")"
 version="$(sed -n "s/^package:.*versionName='\([^']*\)'.*/\1/p" <<< "$badging" | head -n 1)"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
   echo "::error::Unsupported Android APK versionName"; exit 1;

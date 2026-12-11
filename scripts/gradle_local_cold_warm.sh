@@ -48,7 +48,7 @@ prepare() {
 }
 fingerprint() {
   python3 -I "$helper" verify --worker "$1/remote_worker_gui" --pin "$pin"
-  (cd "$1"; GITHUB_OUTPUT="$base/fingerprint.out" python3 scripts/gradle_dependency_cache_key.py --android-platform 37.0)
+  (cd "$1"; GITHUB_OUTPUT="$base/fingerprint.out" python3 scripts/gradle_dependency_cache_key.py --android-platform 37.2)
 }
 apk=src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
 native=src-tauri/gen/android/app/src/main/jniLibs/arm64-v8a

@@ -257,27 +257,40 @@ jobs:
           archive="$RUNNER_TEMP/android-commandline-tools.zip"
           staging="$(mktemp -d "$RUNNER_TEMP/android-cli.XXXXXX")"
           curl --fail --location --retry 3 --silent --show-error \
-            https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip \
+            https://dl.google.com/android/repository/commandlinetools-linux-17093898_latest.zip \
             --output "$archive"
-          echo "4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583  $archive" | sha256sum --check -
+          echo "c71a5ad028f8cd0ed744b0876beb0007f93d082a7ba3e215685bb2b6420da9d3  $archive" | sha256sum --check -
+          echo "004febf4fc1c08a429c3a8bb9811ce5b48c69652  $archive" | sha1sum --check -
           unzip -q "$archive" -d "$staging"
           mkdir -p "$ANDROID_HOME/cmdline-tools"
-          test ! -e "$ANDROID_HOME/cmdline-tools/22.0"
-          mv "$staging/cmdline-tools" "$ANDROID_HOME/cmdline-tools/22.0"
-          echo "$ANDROID_HOME/cmdline-tools/22.0/bin" >> "$GITHUB_PATH"
-      - name: Install Android 17 API37 and pinned NDK
+          test ! -e "$ANDROID_HOME/cmdline-tools/24.0"
+          mv "$staging/cmdline-tools" "$ANDROID_HOME/cmdline-tools/24.0"
+          test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/cmdline-tools/24.0/source.properties")" = "24.0"
+          echo "$ANDROID_HOME/cmdline-tools/24.0/bin" >> "$GITHUB_PATH"
+      - name: Install Android 17 API37.2 and pinned NDK
         shell: bash
         run: |
           set -euo pipefail
-          android="$ANDROID_HOME/cmdline-tools/22.0/bin/android"
+          android="$ANDROID_HOME/cmdline-tools/24.0/bin/android"
           test -x "$android"
           set +o pipefail
           yes | "$android" --sdk="$ANDROID_HOME" sdk install \
-            platform-tools platforms/android-37.0 build-tools/36.0.0 ndk/27.2.12479018
+            platform-tools@37.0.3 platforms/android-37.2@2 platforms/android-36@2 build-tools/37.0.0@37.0.0 build-tools/36.0.0@36.0.0 ndk/27.2.12479018@27.2.12479018
           set -o pipefail
-          test -s "$ANDROID_HOME/platforms/android-37.0/android.jar"
+          test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/cmdline-tools/24.0/source.properties")" = "24.0"
+          test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/platform-tools/source.properties")" = "37.0.3"
+          test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/platforms/android-37.2/source.properties")" = "2"
+          test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/platforms/android-36/source.properties")" = "2"
+          test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/build-tools/37.0.0/source.properties")" = "37.0.0"
+          test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/build-tools/36.0.0/source.properties")" = "36.0.0"
+          test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/ndk/27.2.12479018/source.properties")" = "27.2.12479018"
+          test "$(sed -n 's/^[[:space:]]*AndroidVersion[.]ApiLevel[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/platforms/android-37.2/source.properties")" = "37.2"
+          test "$(sed -n 's/^[[:space:]]*AndroidVersion[.]ExtensionLevel[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/platforms/android-37.2/source.properties")" = "24"
+          test "$(sed -n 's/^[[:space:]]*AndroidVersion[.]PreviewSdkInt[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/platforms/android-37.2/source.properties")" = "0"
+          test -s "$ANDROID_HOME/platforms/android-37.2/android.jar"
+          test -s "$ANDROID_HOME/platforms/android-36/android.jar"
           test -d "$ANDROID_HOME/ndk/27.2.12479018"
-          test -x "$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          test -x "$ANDROID_HOME/build-tools/37.0.0/apksigner"
           echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
       - name: Install pinned Rust toolchain using rustup
         shell: bash
@@ -338,7 +351,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tools="$ANDROID_HOME/build-tools/36.0.0"
+          tools="$ANDROID_HOME/build-tools/37.0.0"
           apk=src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
           test -s "$apk" && test ! -L "$apk"
           python3 android/verify_apk_launcher.py "$apk"
@@ -414,20 +427,24 @@ jobs:
           archive="$RUNNER_TEMP/android-commandline-tools.zip"
           staging="$(mktemp -d "$RUNNER_TEMP/android-cli.XXXXXX")"
           curl --fail --location --retry 3 --silent --show-error \
-            https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip \
+            https://dl.google.com/android/repository/commandlinetools-linux-17093898_latest.zip \
             --output "$archive"
-          echo "4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583  $archive" | sha256sum --check -
+          echo "c71a5ad028f8cd0ed744b0876beb0007f93d082a7ba3e215685bb2b6420da9d3  $archive" | sha256sum --check -
+          echo "004febf4fc1c08a429c3a8bb9811ce5b48c69652  $archive" | sha1sum --check -
           unzip -q "$archive" -d "$staging"
           mkdir -p "$ANDROID_HOME/cmdline-tools"
-          test ! -e "$ANDROID_HOME/cmdline-tools/22.0"
-          mv "$staging/cmdline-tools" "$ANDROID_HOME/cmdline-tools/22.0"
-          android="$ANDROID_HOME/cmdline-tools/22.0/bin/android"
+          test ! -e "$ANDROID_HOME/cmdline-tools/24.0"
+          mv "$staging/cmdline-tools" "$ANDROID_HOME/cmdline-tools/24.0"
+          test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/cmdline-tools/24.0/source.properties")" = "24.0"
+          android="$ANDROID_HOME/cmdline-tools/24.0/bin/android"
+          test -x "$android"
           set +o pipefail
-          yes | "$android" --sdk="$ANDROID_HOME" sdk install build-tools/36.0.0
+          yes | "$android" --sdk="$ANDROID_HOME" sdk install build-tools/37.0.0@37.0.0
           set -o pipefail
-          test -x "$ANDROID_HOME/build-tools/36.0.0/apksigner"
-          test -x "$ANDROID_HOME/build-tools/36.0.0/aapt"
-          test -x "$ANDROID_HOME/build-tools/36.0.0/zipalign"
+          test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/build-tools/37.0.0/source.properties")" = "37.0.0"
+          test -x "$ANDROID_HOME/build-tools/37.0.0/apksigner"
+          test -x "$ANDROID_HOME/build-tools/37.0.0/aapt"
+          test -x "$ANDROID_HOME/build-tools/37.0.0/zipalign"
       - name: Independently verify build APK before attestation
         shell: bash
         env:
@@ -445,7 +462,7 @@ jobs:
           test "$(sha256sum "$apk" | cut -d ' ' -f 1)" = "$UNSIGNED_SHA256"
           test "$(stat -c %s "$apk")" -gt 1024
           test "$(stat -c %s "$apk")" -lt 209715200
-          tools="$ANDROID_HOME/build-tools/36.0.0"
+          tools="$ANDROID_HOME/build-tools/37.0.0"
           "$tools/apksigner" verify --verbose "$apk"
           "$tools/zipalign" -c -p 4 "$apk"
           badging="$("$tools/aapt" dump badging "$apk")"
@@ -532,20 +549,24 @@ jobs:
           archive="$RUNNER_TEMP/android-commandline-tools.zip"
           staging="$(mktemp -d "$RUNNER_TEMP/android-cli.XXXXXX")"
           curl --fail --location --retry 3 --silent --show-error \
-            https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip \
+            https://dl.google.com/android/repository/commandlinetools-linux-17093898_latest.zip \
             --output "$archive"
-          echo "4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583  $archive" | sha256sum --check -
+          echo "c71a5ad028f8cd0ed744b0876beb0007f93d082a7ba3e215685bb2b6420da9d3  $archive" | sha256sum --check -
+          echo "004febf4fc1c08a429c3a8bb9811ce5b48c69652  $archive" | sha1sum --check -
           unzip -q "$archive" -d "$staging"
           mkdir -p "$ANDROID_HOME/cmdline-tools"
-          test ! -e "$ANDROID_HOME/cmdline-tools/22.0"
-          mv "$staging/cmdline-tools" "$ANDROID_HOME/cmdline-tools/22.0"
-          android="$ANDROID_HOME/cmdline-tools/22.0/bin/android"
+          test ! -e "$ANDROID_HOME/cmdline-tools/24.0"
+          mv "$staging/cmdline-tools" "$ANDROID_HOME/cmdline-tools/24.0"
+          test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/cmdline-tools/24.0/source.properties")" = "24.0"
+          android="$ANDROID_HOME/cmdline-tools/24.0/bin/android"
+          test -x "$android"
           set +o pipefail
-          yes | "$android" --sdk="$ANDROID_HOME" sdk install build-tools/36.0.0
+          yes | "$android" --sdk="$ANDROID_HOME" sdk install build-tools/37.0.0@37.0.0
           set -o pipefail
-          test -x "$ANDROID_HOME/build-tools/36.0.0/apksigner"
-          test -x "$ANDROID_HOME/build-tools/36.0.0/aapt"
-          test -x "$ANDROID_HOME/build-tools/36.0.0/zipalign"
+          test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/build-tools/37.0.0/source.properties")" = "37.0.0"
+          test -x "$ANDROID_HOME/build-tools/37.0.0/apksigner"
+          test -x "$ANDROID_HOME/build-tools/37.0.0/aapt"
+          test -x "$ANDROID_HOME/build-tools/37.0.0/zipalign"
       - name: Reject invalid or swapped APK before loading the original keystore
         shell: bash
         env:
@@ -563,7 +584,7 @@ jobs:
           test "$(sha256sum "$apk" | cut -d ' ' -f 1)" = "$UNSIGNED_SHA256"
           test "$(stat -c %s "$apk")" -gt 1024
           test "$(stat -c %s "$apk")" -lt 209715200
-          tools="$ANDROID_HOME/build-tools/36.0.0"
+          tools="$ANDROID_HOME/build-tools/37.0.0"
           "$tools/apksigner" verify --verbose "$apk"
           "$tools/zipalign" -c -p 4 "$apk"
           badging="$("$tools/aapt" dump badging "$apk")"
@@ -618,7 +639,7 @@ jobs:
             sed -n 's/^[[:space:]]*SHA256: //p' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
           test "$cert" = 3f0449ec3a2399ec669cce2dcbd6aa7262671345dfb983c33e2cadf4d1b0da12
           mkdir -p dist
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" sign \
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" sign \
             --ks "$ks" --ks-key-alias androiddebugkey \
             --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD \
             --v4-signing-enabled false \
@@ -633,7 +654,7 @@ jobs:
           BUILD_FINGERPRINT: ${{ needs.attest.outputs.build_fingerprint }}
         run: |
           set -euo pipefail
-          tools="$ANDROID_HOME/build-tools/36.0.0"
+          tools="$ANDROID_HOME/build-tools/37.0.0"
           apk=dist/worker-arm64.apk
           test -s "$apk"
           "$tools/apksigner" verify --verbose "$apk"

@@ -67,6 +67,14 @@ class ToolchainTests(unittest.TestCase):
         (android / "gradle.properties").write_bytes(self.flags)
         (android / "app").mkdir(exist_ok=True)
         (android / "app/AndroidManifest.xml").write_bytes(b"untouched")
+        (android / gt.APP_GRADLE).write_bytes(
+            b'android {\n' + gt.APP_SDK_OLD +
+            b'    namespace = "pl.marvin.aichessarena.worker"\n'
+            b'    defaultConfig {\n'
+            b'        applicationId = "pl.marvin.aichessarena.worker"\n'
+            b'        minSdk = 24\n        targetSdk = 37\n'
+            b'    }\n}\n')
+
 
     def snapshot(self):
         return {p.relative_to(self.android).as_posix(): (p.read_bytes(), p.stat().st_mode)
@@ -87,6 +95,10 @@ class ToolchainTests(unittest.TestCase):
             self.assertEqual(first["gradle.properties"][0], self.flags)
             self.assertEqual(first["app/AndroidManifest.xml"][0], b"untouched")
             self.assertEqual(first[gt.PROPERTIES][0], gt.PIN_BYTES)
+            self.assertIn(gt.APP_SDK_NEW, first[gt.APP_GRADLE][0])
+            self.assertIn(b"minSdk = 24", first[gt.APP_GRADLE][0])
+            self.assertIn(b"targetSdk = 37", first[gt.APP_GRADLE][0])
+
             self.assertEqual(first["gradlew"][1] & 0o777, 0o755)
             for name in gt.AGP_FILES:
                 self.assertEqual(first[name][0], self.original[name].replace(b":9.5.2", b":9.5.3"))
@@ -95,6 +107,30 @@ class ToolchainTests(unittest.TestCase):
             self.regenerate(self.android)
             self.prepare()
             self.assertEqual(self.snapshot(), first)
+
+    def test_sdk_transform_preserves_other_app_changes(self):
+        p = self.android / gt.APP_GRADLE
+        original = p.read_bytes().replace(b"android {\n",
+            b"android {\n    packaging {\n        jniLibs.useLegacyPackaging = true\n    }\n")
+        p.write_bytes(original)
+        self.prepare()
+        self.assertEqual(p.read_bytes(), original.replace(gt.APP_SDK_OLD, gt.APP_SDK_NEW))
+        p.write_bytes(p.read_bytes() + b"\n// fingerprint-change-test\n")
+        gt.verify(self.worker, self.pin)
+
+    def test_unknown_app_sdk_refused_before_any_write(self):
+        p = self.android / gt.APP_GRADLE
+        for old, new in ((b"compileSdk = 37", b"compileSdk = 36"),
+                         (b"targetSdk = 37", b"targetSdk = 38"),
+                         (gt.APP_SDK_OLD, gt.APP_SDK_NEW),
+                         (gt.APP_SDK_OLD, gt.APP_SDK_OLD * 2)):
+            with self.subTest(new=new):
+                self.regenerate(self.android)
+                p.write_bytes(p.read_bytes().replace(old, new))
+                before = self.snapshot()
+                with self.assertRaises(ValueError):
+                    self.prepare()
+                self.assertEqual(before, self.snapshot())
 
     def test_verify_refuses_unprepared(self):
         with self.assertRaisesRegex(ValueError, "not prepared"):
@@ -225,7 +261,7 @@ class WorkflowTests(unittest.TestCase):
         for name, count in (("android-worker-apk.yml", 1), ("gradle-dependencies-warmup.yml", 3)):
             lines = (WF / name).read_text().splitlines()
             positions = [i for i, line in enumerate(lines) if
-                         "python3 scripts/gradle_dependency_cache_key.py --android-platform 37.0" in line]
+                         "python3 scripts/gradle_dependency_cache_key.py --android-platform 37.2" in line]
             self.assertEqual(len(positions), count)
             for i in positions:
                 self.assertIn("gradle_toolchain.py verify", lines[i-1])

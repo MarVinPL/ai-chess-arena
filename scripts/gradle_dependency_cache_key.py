@@ -20,24 +20,36 @@ def sdk_revisions(sdk, android_platform):
         result = {}
         for line in (sdk / relative / "source.properties").read_text(encoding="utf-8").splitlines():
             if "=" in line and not line.lstrip().startswith("#"):
-                key, value = line.split("=", 1)
-                result[key.strip()] = value.strip()
+                key, value = (x.strip() for x in line.split("=", 1))
+                if key in result:
+                    raise SystemExit("Duplicate Android SDK metadata")
+                result[key] = value
         return result
-    platform = props(f"platforms/android-{android_platform}")
-    build_tools = props("build-tools/36.0.0")
-    ndk = props("ndk/27.2.12479018")
-    if (platform.get("AndroidVersion.ApiLevel") != android_platform or
-        not re.fullmatch(r"[0-9]+(?:[.][0-9]+)*", platform.get("Pkg.Revision", "")) or
-        build_tools.get("Pkg.Revision") != "36.0.0" or
-        ndk.get("Pkg.Revision") != "27.2.12479018"):
+    expected = {
+        "platforms/android-37.2": "2",
+        "platforms/android-36": "2",
+        "build-tools/37.0.0": "37.0.0",
+        "build-tools/36.0.0": "36.0.0",
+        "ndk/27.2.12479018": "27.2.12479018",
+        "cmdline-tools/24.0": "24.0",
+        "platform-tools": "37.0.3",
+    }
+    installed = {name: props(name) for name in expected}
+    platform = installed["platforms/android-37.2"]
+    if (android_platform != "37.2" or
+        platform.get("AndroidVersion.ApiLevel") != android_platform or
+        platform.get("AndroidVersion.ExtensionLevel") != "24" or
+        platform.get("AndroidVersion.PreviewSdkInt") != "0" or
+        any(installed[name].get("Pkg.Revision") != revision for name, revision in expected.items())):
         raise SystemExit("Installed Android SDK metadata differs from cache contract")
     return dict(android_platform=android_platform, platform_revision=platform["Pkg.Revision"],
-                build_tools=build_tools["Pkg.Revision"], ndk=ndk["Pkg.Revision"])
+                build_tools=installed["build-tools/37.0.0"]["Pkg.Revision"],
+                ndk=installed["ndk/27.2.12479018"]["Pkg.Revision"])
 
 
 def observe_toolchain(android_platform):
     """Observe the tools actually selected on PATH; refuse drift before restore."""
-    if android_platform != "37.0":
+    if android_platform != "37.2":
         raise ValueError("Unsupported Android platform")
     versions = {}
     for tool, arg in (("node", "--version"), ("npm", "--version"),
@@ -99,7 +111,7 @@ def cache_key(workspace, runner_os, runner_arch, toolchain):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--android-platform", required=True, choices=["37.0"])
+    parser.add_argument("--android-platform", required=True, choices=["37.2"])
     args = parser.parse_args()
     toolchain = observe_toolchain(args.android_platform)
     key = cache_key(Path("."), os.environ["RUNNER_OS"], os.environ["RUNNER_ARCH"], toolchain)

@@ -126,7 +126,7 @@ def test_compile_only_verifier_success_and_refusal_without_android_runtime():
     subprocess.run(["bash", "-n"], input=body, text=True, check=True)
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
-        sdk = root / "sdk/build-tools/36.0.0"
+        sdk = root / "sdk/build-tools/37.0.0"
         sdk.mkdir(parents=True)
         for name, body_text in {
             "apksigner": '#!/bin/sh\nif [ "$2" = "--print-certs" ]; then printf "Signer #1 certificate SHA-256 digest: %s\\n" "$MOCK_CERT"; else test "$MOCK_SIGN" = yes; fi\n',

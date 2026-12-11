@@ -119,17 +119,36 @@ def command_version(cwd, *command):
 def collect_toolchain(worker, sdk):
     worker, sdk = Path(worker), Path(sdk)
     android = worker / "src-tauri/gen/android"
-    def revision(path):
-        lines = path.read_text().splitlines()
-        values = [line.split("=", 1)[1].strip() for line in lines
-                  if line.split("=", 1)[0].strip() == "Pkg.Revision" and "=" in line]
-        require(len(values) == 1 and re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", values[0]),
-                "missing or ambiguous SDK package revision")
-        return values[0]
+    def properties(relative):
+        result = {}
+        path = sdk / relative / "source.properties"
+        for line in path.read_text().splitlines():
+            if "=" in line and not line.lstrip().startswith("#"):
+                key, value = (x.strip() for x in line.split("=", 1))
+                require(key not in result, "duplicate SDK metadata")
+                result[key] = value
+        return result
+    expected = {
+        "platforms/android-37.2": "2",
+        "platforms/android-36": "2",
+        "build-tools/37.0.0": "37.0.0",
+        "build-tools/36.0.0": "36.0.0",
+        "ndk/27.2.12479018": "27.2.12479018",
+        "cmdline-tools/24.0": "24.0",
+        "platform-tools": "37.0.3",
+    }
+    installed = {name: properties(name) for name in expected}
+    platform = installed["platforms/android-37.2"]
+    require(all(installed[name].get("Pkg.Revision") == revision
+                for name, revision in expected.items()), "unqualified SDK package revision")
+    require(platform.get("AndroidVersion.ApiLevel") == "37.2" and
+            platform.get("AndroidVersion.ExtensionLevel") == "24" and
+            platform.get("AndroidVersion.PreviewSdkInt") == "0",
+            "unqualified Android platform")
     return {
-        "sdk": revision(sdk / "platforms/android-37.0/source.properties"),
-        "ndk": revision(sdk / "ndk/27.2.12479018/source.properties"),
-        "build_tools": revision(sdk / "build-tools/36.0.0/source.properties"),
+        "sdk": platform["Pkg.Revision"],
+        "ndk": installed["ndk/27.2.12479018"]["Pkg.Revision"],
+        "build_tools": installed["build-tools/37.0.0"]["Pkg.Revision"],
         "java": command_version(worker, "java", "-version"),
         "node": command_version(worker, "node", "--version"),
         "npm": command_version(worker, "npm", "--version"),

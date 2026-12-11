@@ -68,10 +68,10 @@ class CiToolchainContractTests(unittest.TestCase):
     def test_gradle_platform_is_not_mislabeled(self):
         apk = (WF / "android-worker-apk.yml").read_text()
         warm = (WF / "gradle-dependencies-warmup.yml").read_text()
-        self.assertIn("gradle_dependency_cache_key.py --android-platform 37.0", apk)
-        self.assertEqual(warm.count("gradle_dependency_cache_key.py --android-platform 37.0"), 3)
-        self.assertIn("platforms/android-37.0", apk)
-        self.assertIn("platforms/android-37.0", warm)
+        self.assertIn("gradle_dependency_cache_key.py --android-platform 37.2", apk)
+        self.assertEqual(warm.count("gradle_dependency_cache_key.py --android-platform 37.2"), 3)
+        self.assertIn("platforms/android-37.2", apk)
+        self.assertIn("platforms/android-37.2", warm)
         self.assertNotIn("Fetch pinned Worker fixture", warm)
         self.assertEqual(warm.count('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"'), 2)
         for step in ("android/inject_package_installer.py", "android/force_extracted_native_libs.py", "android/build_embedded_llama.sh"):
@@ -102,7 +102,7 @@ class CiToolchainContractTests(unittest.TestCase):
             steps[positions[i]] for i in (2, 3, 5, 6)
         )
         self.assertIn("id: modules", producer)
-        self.assertIn("gradle_dependency_cache_key.py --android-platform 37.0", producer)
+        self.assertIn("gradle_dependency_cache_key.py --android-platform 37.2", producer)
         self.assertIn("path: ~/.gradle/caches/modules-2", restore)
         self.assertIn("key: ${{ steps.modules.outputs.key }}", restore)
         self.assertNotIn("restore-keys:", restore)

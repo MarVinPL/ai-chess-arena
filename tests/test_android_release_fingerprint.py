@@ -143,16 +143,36 @@ def test_collect_prepared_inputs(tmp_path, monkeypatch):
 
 
 def test_collect_toolchain_reads_actual_revisions(tmp_path, monkeypatch):
-    for package in ("platforms/android-37.0", "ndk/27.2.12479018", "build-tools/36.0.0"):
+    packages = {"platforms/android-37.2": "2", "platforms/android-36": "2",
+                "ndk/27.2.12479018": "27.2.12479018", "build-tools/37.0.0": "37.0.0",
+                "build-tools/36.0.0": "36.0.0", "cmdline-tools/24.0": "24.0",
+                "platform-tools": "37.0.3"}
+    for package, version in packages.items():
         path = tmp_path / package / "source.properties"
         path.parent.mkdir(parents=True)
-        path.write_text("Pkg.Revision=1.2.3\n")
+        path.write_text("Pkg.Revision = " + version + "\n")
+    platform = tmp_path / "platforms/android-37.2/source.properties"
+    platform.write_text("Pkg.Revision=2\nAndroidVersion.ApiLevel=37.2\n"
+                        "AndroidVersion.ExtensionLevel=24\nAndroidVersion.PreviewSdkInt=0\n")
     monkeypatch.setattr(fp, "command_version", lambda cwd, *args: " ".join(args) + " 1.2.3")
     result = fp.collect_toolchain(tmp_path, tmp_path)
     assert set(result) == fp.TOOLCHAIN
-    assert result["ndk"] == "1.2.3"
+    assert result["ndk"] == "27.2.12479018"
+    assert result["build_tools"] == "37.0.0"
+    assert result["sdk"] == "2"
     assert result["gradle"].startswith("./gradlew")
-    (tmp_path / "ndk/27.2.12479018/source.properties").write_text("Pkg.Revision=unknown")
+    for package, value in packages.items():
+        path = tmp_path / package / "source.properties"
+        previous = path.read_text()
+        path.write_text("Pkg.Revision=unknown\n")
+        with pytest.raises(fp.FingerprintError):
+            fp.collect_toolchain(tmp_path, tmp_path)
+        path.write_text(previous)
+    previous = platform.read_text()
+    platform.write_text(previous.replace("ApiLevel=37.2", "ApiLevel=37.0"))
+    with pytest.raises(fp.FingerprintError):
+        fp.collect_toolchain(tmp_path, tmp_path)
+    platform.write_text(previous + "Pkg.Revision=2\n")
     with pytest.raises(fp.FingerprintError):
         fp.collect_toolchain(tmp_path, tmp_path)
 

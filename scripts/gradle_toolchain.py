@@ -1,4 +1,4 @@
-"""GradleToolchainV1: prepare only the reviewed Tauri Android wrapper.
+"""GradleToolchainV1: prepare the reviewed wrapper, AGP and app SDK declarations.
 
 No Gradle execution or dependency resolution. Stage the official wrapper files
 once; prepare/verify operate offline. Unknown or partially changed templates
@@ -8,6 +8,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import stat
 import tempfile
@@ -61,6 +62,36 @@ SOURCE_HASHES = {
 # Compatibility exceptions LE01-LE06: do not modify the existing flags.
 FLAGS_SHA256 = "02a22057efb36491da460e4ecee89db4961b14c2aa48db9a33108748418a480d"
 MAX_FILE = 2_000_000
+APP_GRADLE = "app/build.gradle.kts"
+APP_SDK_OLD = b"    compileSdk = 37\n"
+APP_SDK_NEW = (
+    b"    compileSdk {\n"
+    b"        version = release(37) {\n"
+    b"            minorApiLevel = 2\n"
+    b"        }\n"
+    b"    }\n"
+    b'    buildToolsVersion = "37.0.0"\n'
+)
+
+
+def app_sdk_state(data):
+    """Recognize only the reviewed declarations; keep other transforms intact."""
+    require(data.count(b"android {\n") == 1, "unexpected app Android block")
+    for line in (b'    namespace = "pl.marvin.aichessarena.worker"',
+                 b'        applicationId = "pl.marvin.aichessarena.worker"',
+                 b"        targetSdk = 37"):
+        require(data.splitlines().count(line) == 1, "unexpected app identity or targetSdk")
+    require(len(re.findall(rb"(?m)^\s*minSdk = [0-9]+$", data)) == 1,
+            "unexpected app minSdk")
+    require(len(re.findall(rb"(?m)^\s*targetSdk\b", data)) == 1 and
+            len(re.findall(rb"(?m)^\s*compileSdk\b", data)) == 1,
+            "ambiguous SDK declarations")
+    build_tools = re.findall(rb"(?m)^\s*buildToolsVersion\b", data)
+    if data.count(APP_SDK_OLD) == 1 and not build_tools:
+        return False
+    require(data.count(APP_SDK_NEW) == 1 and len(build_tools) == 1,
+            "unknown or partial app SDK transformation")
+    return True
 
 
 def require(condition, message):
@@ -165,7 +196,11 @@ def inspect(worker, pin):
     files = {name: read_regular(android / name) for name in old}
     require(files["gradlew"][1] & stat.S_IXUSR, "non-executable Gradle launcher")
     actual = {name: digest(value[0]) for name, value in files.items()}
-    require(actual == old or actual == new, "unknown or partially changed Gradle template")
+    app = read_regular(android / APP_GRADLE)
+    app_ready = app_sdk_state(app[0])
+    require((actual == old and not app_ready) or (actual == new and app_ready),
+            "unknown or partially changed Gradle template")
+    files[APP_GRADLE] = app
     return android, files, actual == new, new
 
 
@@ -201,6 +236,8 @@ def prepare(worker, pin, directory):
         target[name] = previous.replace(old, new, 1)
     require({name: digest(data) for name, data in target.items()} == expected,
             "transformation differs from qualified output")
+    target[APP_GRADLE] = files[APP_GRADLE][0].replace(APP_SDK_OLD, APP_SDK_NEW, 1)
+    require(app_sdk_state(target[APP_GRADLE]), "unqualified app SDK output")
     for name, data in target.items():
         replace_file(android / name, data, files[name][1])
     verify(worker, pin)
