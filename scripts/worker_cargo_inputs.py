@@ -82,7 +82,29 @@ def compare_crate_archive(source, archive, checksum):
     return differences
 
 
-def report_tauri_sources(metadata, cargo_home):
+TAURI_2_12_7_ARCHIVE = "30fbfbb9dc9a2697b0e96d909ddc295fb18d2d82a58ed542ab8d9eba2edbe6da"
+TAURI_GENERATED_OUTPUTS = {
+    "mobile/android/build/intermediates/incremental/debug/packageDebugResources/compile-file-map.properties",
+    "mobile/android/build/kotlin/compileDebugKotlin/cacheable/last-build.bin",
+}
+
+
+def comparison_digest(measurement, package_id, source, checksum, differences):
+    added = {path for path, status, _ in differences if status == "added"}
+    masked = TAURI_GENERATED_OUTPUTS & added if checksum == TAURI_2_12_7_ARCHIVE else set()
+    normalized_tree = tree_digest(source, diagnostic_output_paths=masked)
+    records = [
+        [p["id"], p["features"], p["dependencies"],
+         normalized_tree if p["id"] == package_id else p["tree_sha256"]]
+        for p in measurement["packages"]
+    ]
+    if sum(record[0] == package_id for record in records) != 1:
+        raise ValueError("Missing or ambiguous measured Tauri crate")
+    data = json.dumps([measurement["root"], sorted(records)], separators=(",", ":")).encode()
+    return hashlib.sha256(data).hexdigest()
+
+
+def report_tauri_sources(metadata, cargo_home, measurement):
     lock = tomllib.loads(Path("remote_worker_gui/src-tauri/Cargo.lock").read_text())
     for package in metadata["packages"]:
         if package["name"] != "tauri":
@@ -94,6 +116,8 @@ def report_tauri_sources(metadata, cargo_home):
         index, directory = source.relative_to(registry).parts
         archive = cargo_home / "registry/cache" / index / (directory + ".crate")
         differences = compare_crate_archive(source, archive, pin["checksum"])
+        digest = comparison_digest(measurement, package["id"], source, pin["checksum"], differences)
+        print(json.dumps({"android_cargo_comparison_sha256": digest, "tauri_package_id": package["id"]}))
         for difference in differences:
             print(json.dumps({"tauri_source_difference": difference}))
         print(json.dumps({"tauri_archive_sha256": pin["checksum"], "file_differences": len(differences)}))
@@ -109,11 +133,11 @@ def main():
     cargo_home = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo"))
     metadata = json.loads(result.stdout)
     measurement = measure_crates(metadata, cargo_home)
-    for package in measurement.pop("packages"):
+    for package in measurement["packages"]:
         print(json.dumps({"android_cargo_package": package}, separators=(",", ":")))
-    print(json.dumps({"android_cargo_metadata": measurement}))
+    print(json.dumps({"android_cargo_metadata": {k: v for k, v in measurement.items() if k != "packages"}}))
     try:
-        report_tauri_sources(metadata, cargo_home)
+        report_tauri_sources(metadata, cargo_home, measurement)
     except (OSError, ValueError, tarfile.TarError) as error:
         print(json.dumps({"tauri_archive_unavailable": str(error)}))
 

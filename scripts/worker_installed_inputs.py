@@ -11,7 +11,7 @@ import subprocess
 import sys
 
 
-def tree_digest(root, *, external_files=frozenset()):
+def tree_digest(root, *, external_files=frozenset(), diagnostic_output_paths=frozenset()):
     """Hash entries and in-tree link targets using installation-relative names."""
     root = root.resolve(strict=True)
     if not root.is_dir():
@@ -39,6 +39,8 @@ def tree_digest(root, *, external_files=frozenset()):
         elif stat.S_ISREG(mode):
             with path.open("rb") as stream:
                 content = hashlib.file_digest(stream, "sha256").hexdigest()
+            if path.relative_to(root).as_posix() in diagnostic_output_paths:
+                content = "generated-output-content"
             count += 1
         elif stat.S_ISDIR(mode):
             content = ""

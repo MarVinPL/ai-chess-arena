@@ -116,3 +116,31 @@ class InstalledInputsTests(unittest.TestCase):
             ])
             with self.assertRaisesRegex(ValueError, "checksum"):
                 compare_crate_archive(source, archive, "0" * 64)
+
+    def test_comparison_masks_only_confirmed_generated_contents_for_known_archive(self):
+        from scripts.worker_cargo_inputs import comparison_digest, TAURI_2_12_7_ARCHIVE, TAURI_GENERATED_OUTPUTS
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = sorted(TAURI_GENERATED_OUTPUTS)[0]
+            generated = root / path
+            generated.parent.mkdir(parents=True)
+            generated.write_bytes(b"first")
+            crate = {"id": "tauri", "features": [], "dependencies": [], "tree_sha256": ""}
+            measurement = {"root": ["worker", "1", [], ["tauri"]], "packages": [crate]}
+
+            def compare(checksum=TAURI_2_12_7_ARCHIVE, status="added"):
+                return comparison_digest(measurement, "tauri", root, checksum, [[path, status, ""]])
+
+            before = compare()
+            unknown = compare(checksum="another archive")
+            packaged = compare(status="modified")
+            generated.write_bytes(b"second")
+            self.assertEqual(compare(), before)
+            self.assertNotEqual(compare(checksum="another archive"), unknown)
+            self.assertNotEqual(compare(status="modified"), packaged)
+            generated.chmod(0o700)
+            self.assertNotEqual(compare(), before)
+            after_mode = compare()
+            (root / "unexpected").write_bytes(b"new")
+            self.assertNotEqual(compare(), after_mode)
