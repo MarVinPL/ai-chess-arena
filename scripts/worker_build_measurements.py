@@ -13,11 +13,17 @@ def file_digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def gradle_cache_schema(gradle_key):
+    match = re.fullmatch(r"arena-gradle-modules-(v[23])-[A-Za-z0-9_-]+-[0-9a-f]{64}", gradle_key)
+    if match is None:
+        raise ValueError("Missing or invalid Gradle dependency key")
+    return match.group(1)
+
+
 def measure_generated_project(root, gradle_key):
     # Accept both canonical key families without rewriting the key or its digest.
     # This measures the requested key, not a restored cache or resolved dependencies.
-    if not re.fullmatch(r"arena-gradle-modules-v[23]-[A-Za-z0-9_-]+-[0-9a-f]{64}", gradle_key):
-        raise ValueError("Missing or invalid Gradle dependency key")
+    gradle_cache_schema(gradle_key)
     manifest = root / "app/src/main/AndroidManifest.xml"
     inventory = []
     for path in sorted(root.rglob("*")):
@@ -38,11 +44,14 @@ def measure_generated_project(root, gradle_key):
 
 def main():
     root = Path("remote_worker_gui/src-tauri/gen/android")
-    materials = measure_generated_project(root, sys.argv[1])
+    gradle_key = sys.argv[1] if len(sys.argv) > 1 else ""
+    materials = measure_generated_project(root, gradle_key)
     checkout, tree = subprocess.check_output(
         ["git", "rev-parse", "HEAD", "HEAD^{tree}"], text=True
     ).splitlines()
-    print(json.dumps({"checkout_sha": checkout, "source_tree": tree, "materials": materials},
+    print(json.dumps({"checkout_sha": checkout, "source_tree": tree, "materials": materials,
+                      "gradle_cache_request": {"schema": gradle_cache_schema(gradle_key),
+                                               "requested_key": gradle_key}},
                      sort_keys=True))
 
 

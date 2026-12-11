@@ -1,10 +1,15 @@
+import contextlib
 import hashlib
+import io
 import json
 from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest import mock
+
+from scripts import worker_build_measurements
 
 from scripts.worker_build_measurements import measure_generated_project
 
@@ -70,3 +75,38 @@ class GeneratedMeasurementsTests(unittest.TestCase):
                                          cwd=directory, text=True, capture_output=True,
                                          check=True, timeout=10)
                     self.assertEqual(json.loads(run.stdout), {"measurement": "unavailable", "decision": "BUILD"})
+
+    def test_report_contains_requested_key_metadata_outside_materials(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = root / "app/src/main/AndroidManifest.xml"
+            manifest.parent.mkdir(parents=True)
+            manifest.write_bytes(b"<manifest/>")
+            checkout, tree = "a" * 40, "b" * 40
+            for version in (2, 3):
+                key = f"arena-gradle-modules-v{version}-Linux-X64-" + "c" * 64
+                output = io.StringIO()
+                with self.subTest(version=version), \
+                        mock.patch.object(worker_build_measurements, "Path", return_value=root), \
+                        mock.patch.object(sys, "argv", ["worker_build_measurements.py", key]), \
+                        mock.patch.object(worker_build_measurements.subprocess, "check_output",
+                                          return_value=f"{checkout}\n{tree}\n"), \
+                        contextlib.redirect_stdout(output):
+                    worker_build_measurements.main()
+                report = json.loads(output.getvalue())
+                self.assertEqual(report, {
+                    "checkout_sha": checkout,
+                    "source_tree": tree,
+                    "materials": measure_generated_project(root, key),
+                    "gradle_cache_request": {"schema": f"v{version}", "requested_key": key},
+                })
+                self.assertEqual(report["materials"]["gradle_cache_key"],
+                                 hashlib.sha256(key.encode()).hexdigest())
+
+    def test_missing_key_retains_build_fallback_without_metadata(self):
+        script = Path(__file__).resolve().parents[1] / "scripts/worker_build_measurements.py"
+        with TemporaryDirectory() as directory:
+            run = subprocess.run([sys.executable, "-I", "-B", str(script)],
+                                 cwd=directory, text=True, capture_output=True,
+                                 check=True, timeout=10)
+            self.assertEqual(json.loads(run.stdout), {"measurement": "unavailable", "decision": "BUILD"})
