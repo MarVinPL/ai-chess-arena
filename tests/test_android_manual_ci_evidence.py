@@ -23,7 +23,14 @@ SPECS = {
 class FakeManualCI:
     def __init__(self):
         self.routes = []
-        self.data = {}
+        self.data = {
+            "pulls/623": {"number": 623, "state": "closed", "merged": True,
+                          "merge_commit_sha": SHA,
+                          "base": {"ref": "main", "repo": {"full_name": REPO}},
+                          "head": {"sha": "c" * 40, "repo": {"full_name": REPO}}},
+            "git/ref/heads/main": {"ref": "refs/heads/main",
+                                   "object": {"type": "commit", "sha": SHA}},
+        }
         self.runs = {}
         self.jobs = {}
         for number, (workflow, (name, label, steps)) in enumerate(SPECS.items(), 1):
@@ -80,8 +87,15 @@ def test_exact_manual_run_attempt_job_and_read_only_cli(monkeypatch, capsys):
                        "RELEASE_CHANNEL": "Pre-release", "TEST_NUMBER": "7"}.items():
         monkeypatch.setenv(key, value)
     registry.main()
-    assert json.loads(capsys.readouterr().out) == evidence
-    assert all(route.startswith("actions/") for route in api.routes)
+    qualification = json.loads(capsys.readouterr().out)
+    assert qualification["ci"] == evidence
+    assert qualification["release_authorized"] is False
+    assert qualification["source"] == {"repository": REPO, "pr": "623",
+                                      "source_kind": "merged-main", "source_sha": SHA,
+                                      "workflow_sha": SHA}
+    assert api.routes.count("git/ref/heads/main") == 2
+    assert all(route.startswith("actions/") or route in ("pulls/623", "git/ref/heads/main")
+               for route in api.routes)
 
 
 @pytest.mark.parametrize("fault", [
@@ -182,3 +196,60 @@ def test_manual_ci_requires_exact_workflow_sha():
     with pytest.raises(registry.RegistryError, match="exact workflow SHA"):
         registry.verify_test_ci(FakeManualCI(), {**request(), "workflow_sha": "b" * 40},
                                 source_kind="merged-main")
+
+
+@pytest.mark.parametrize("fault", ["wrong_pr", "fork", "base_repo", "base_ref", "unmerged",
+                                   "merge_sha", "main_sha", "main_ref", "main_type"])
+def test_manual_source_qualification_denies_invalid_source(fault):
+    api = FakeManualCI()
+    pr = api.data["pulls/623"]
+    main = api.data["git/ref/heads/main"]
+    if fault == "wrong_pr":
+        pr["number"] = 624
+    elif fault == "fork":
+        pr["head"]["repo"]["full_name"] = "other/repo"
+    elif fault == "base_repo":
+        pr["base"]["repo"]["full_name"] = "other/repo"
+    elif fault == "base_ref":
+        pr["base"]["ref"] = "feature"
+    elif fault == "unmerged":
+        pr["merged"] = False
+    elif fault == "merge_sha":
+        pr["merge_commit_sha"] = "b" * 40
+    elif fault == "main_sha":
+        main["object"]["sha"] = "b" * 40
+    elif fault == "main_ref":
+        main["ref"] = "refs/heads/feature"
+    elif fault == "main_type":
+        main["object"]["type"] = "tag"
+    with pytest.raises(registry.RegistryError):
+        registry.qualify_manual_release(api, request())
+    assert not any(route.startswith("actions/") for route in api.routes)
+
+
+def test_main_changes_while_ci_is_being_qualified():
+    api = FakeManualCI()
+
+    def reader(route):
+        result = api(route)
+        if route.startswith("actions/runs/300/"):
+            api.data["git/ref/heads/main"]["object"]["sha"] = "b" * 40
+        return result
+
+    with pytest.raises(registry.RegistryError, match="main changed"):
+        registry.qualify_manual_release(reader, request())
+
+
+def test_source_kind_is_explicit_not_inferred_from_equal_sha():
+    api = FakeManualCI()
+    pr = api.data["pulls/623"]
+    pr.update(state="open", merged=False)
+    pr["head"]["sha"] = SHA
+    assert registry.qualify_release_source(api, request(), "pr-head")["source_kind"] == "pr-head"
+    with pytest.raises(registry.RegistryError, match="merged source"):
+        registry.qualify_release_source(api, request(), "merged-main")
+    latest = registry.release_identity("623", SHA, SHA, "0.1.5", "Latest", "7")
+    with pytest.raises(registry.RegistryError, match="PR head"):
+        registry.qualify_release_source(api, latest, "pr-head")
+    with pytest.raises(registry.RegistryError, match="unknown source"):
+        registry.qualify_release_source(api, request(), "unknown")

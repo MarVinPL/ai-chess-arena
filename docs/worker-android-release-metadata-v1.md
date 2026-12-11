@@ -296,3 +296,34 @@ manual dispatch, actual scheduler contention, budget confirmation for that
 dispatch, optional docs/Browser scope gates and TR08-B integration remain
 unaccepted until separately verified. D1-T16 remains D3 scope. No change
 to writer admission, schema-3 activation, APK distribution or runtime HOLDs.
+
+### D3-A — read-only source qualification and TR08-B model
+
+Explicit merged-main Pre-release qualification now reads the actual
+same-repository merged PR and exact main ref both before and after the
+existing manual CI evidence check. The read-only CLI response contains
+source and CI evidence and release_authorized=false. It grants no
+reservation, build, signing or publication authority. Existing workflow
+inputs, legacy reserve/build gate calls, source records and writer fencing
+remain unchanged. Equal SHA values alone do not infer a new source kind.
+
+The isolated TR08-B decision model distinguishes a known unattempted
+claim from an unknown claim result and a confirmed matching durable
+claim. Unknown outcomes and already claimed operations return RECONCILE;
+a changed or unavailable main before claim yields STOP. With a matching
+durable claim, valid authorization and a known confirmed outcome, a later
+main change yields PINNED SNAPSHOT. Revocation still yields STOP. The
+model's authorization/outcome inputs are assumptions supplied by a future
+trusted lifecycle caller, not authenticated evidence on their own.
+No production path calls the model to authorize a write. Ref observation
+and claim creation are not atomic.
+
+Isolated D1-T16/D2-T17/T18 evidence includes a synthetic committed claim
+whose response is lost while main changes, immutable journal snapshots,
+no second claim, reconcile-only recovery, refusal of mismatched claims,
+and the existing schema-3 writer HOLD. D3-I01/I02 have initial read-only
+integration; I05/I06 have model-level evidence. Remaining integration
+includes actual independently authenticated authorization and claim ACK,
+scope-dependent CI, checkpoints before reservation/build/claim, lifecycle
+binding, signed APK verification, operational migration and full review.
+The simulated outcomes do not constitute formal acceptance of D1-T16.

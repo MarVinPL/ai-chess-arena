@@ -224,3 +224,15 @@ run oraz jego dokładny attempt, job, runner i wymagane zakończone kroki.
 Brak pełnych danych, nowszy nieudany run, pominięta kompilacja, niespójny
 attempt lub aktywny desktop/prune oznaczają odmowę. D3 dopiero zintegruje
 ten wynik z autoryzacją release i TR08-B. Nie włączono trybu wydawniczego.
+
+### #623 D3-A — kwalifikacja źródła i model TR08-B
+
+Odczytowa kwalifikacja merged-main Pre-release sprawdza rzeczywisty PR
+z tego repozytorium i jego merge SHA oraz aktualny ref main przed
+i po kwalifikacji CI. Nie nadaje autoryzacji wydawniczej. Zmiana main
+przed claim oznacza STOP; niepewny wynik claim oznacza RECONCILE.
+Potwierdzony claim z niezmiennym snapshotem pozwala modelowi rozróżnić
+późniejszą zmianę main od zmiany tożsamości. Odwołana autoryzacja nadal
+oznacza STOP. To izolowany model odczytowy, a nie aktywna ścieżka zapisu.
+Obserwacja ref i zapis claim nie są atomowe. Integracja rzeczywistego
+ACK claim, autoryzacji i lifecycle oraz writer pozostają nieodebrane.

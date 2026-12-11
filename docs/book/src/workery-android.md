@@ -110,3 +110,11 @@ pliku ani nie rezerwuje versionCode; nie jest uprawnieniem do instalacji
 lub wydania. Wymaga aktualnego SHA i jawnego potwierdzenia darmowych
 zasobów. Zmiana main przed kompilacją oznacza STOP. Odbiór rzeczywistych
 przebiegów i integracja bramek trusted release pozostają odrębnymi krokami.
+
+### #623 D3-A — źródło merged-main
+
+Kwalifikacja odczytowa rozróżnia jawny rodzaj źródła od przypadkowej
+równości SHA; sprawdza rzeczywisty merge PR i aktualny main przed oraz
+po weryfikacji CI. Nie tworzy wydania i nie zmienia metadanych V1.
+TR08-B ma izolowane dowody STOP/RECONCILE/PINNED SNAPSHOT. Integracja
+autoryzacji i lifecycle, aktywacja writera oraz wydanie pozostają HOLD.

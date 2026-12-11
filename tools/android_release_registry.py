@@ -692,6 +692,91 @@ def verify_test_ci(api, request, *, source_kind=None):
                     for item in jobs["jobs"]), "required test CI job did not pass")
 
 
+def observe_main(api):
+    ref = api("git/ref/heads/main")
+    require(ref.get("ref") == "refs/heads/main", "main reference identity differs")
+    target = ref.get("object", {})
+    sha = target.get("sha")
+    require(target.get("type") == "commit" and isinstance(sha, str)
+            and re.fullmatch(SHA, sha), "invalid main commit")
+    return sha
+
+
+def qualify_release_source(api, request, source_kind):
+    """Read-only D3 source qualification; not permission to allocate or publish."""
+    require(reservation_identity(request) == request, "invalid source request")
+    require(source_kind in ("pr-head", "merged-main"), "unknown source kind")
+    pr = api("pulls/" + request["pr"])
+    require(type(pr.get("number")) is int and str(pr["number"]) == request["pr"],
+            "source PR identity differs")
+    base, head = pr.get("base", {}), pr.get("head", {})
+    require(base.get("ref") == "main" and base.get("repo", {}).get("full_name") == REPOSITORY
+            and head.get("repo", {}).get("full_name") == REPOSITORY, "foreign source PR")
+    if source_kind == "pr-head":
+        require(request["channel"] == "Pre-release" and pr.get("state") == "open"
+                and pr.get("merged") is False and head.get("sha") == request["source_sha"],
+                "PR head not qualified")
+    else:
+        require(pr.get("state") == "closed" and pr.get("merged") is True
+                and pr.get("merge_commit_sha") == request["source_sha"] == request["workflow_sha"],
+                "merged source not qualified")
+        if request["channel"] == "Pre-release":
+            require(observe_main(api) == request["source_sha"], "main changed before qualification")
+    return {"repository": REPOSITORY, "pr": request["pr"], "source_kind": source_kind,
+            "source_sha": request["source_sha"], "workflow_sha": request["workflow_sha"]}
+
+
+def qualify_manual_release(api, request):
+    """Combine source and CI qualification, bracketed by live source observations."""
+    require(request["channel"] == "Pre-release", "manual qualification is Pre-release only")
+    source = qualify_release_source(api, request, "merged-main")
+    evidence = verify_test_ci(api, request, source_kind="merged-main")
+    require(qualify_release_source(api, request, "merged-main") == source,
+            "source changed during CI qualification")
+    return {"source": source, "ci": evidence, "release_authorized": False}
+
+
+def tr08_snapshot_decision(api, request, code, *, claim_outcome, authorization_valid,
+                           confirmed_claim=None):
+    """Read-only decision model for the new source policy, not a publication grant.
+
+    Unknown claim outcomes must never become another publication attempt.
+    A confirmed claim is accepted only from matching durable journal evidence.
+    The future caller must independently verify current authorization.
+    """
+    require(request["channel"] == "Pre-release"
+            and request["source_sha"] == request["workflow_sha"], "TR08-B source policy differs")
+    require(claim_outcome in ("not-attempted", "unknown", "confirmed"), "unknown claim outcome")
+    if claim_outcome == "unknown":
+        return {"decision": "RECONCILE", "main_changed": None}
+    _, records, claims, receipts, abandoned = read_registry(api, include_abandoned=True)
+    require(records.get(code) == request and code not in abandoned, "snapshot reservation differs")
+    op_id = records.operation_keys.get(code)
+    identity = records.source_identities.get(op_id, {})
+    require(identity.get("source_kind") == "merged-main"
+            and identity.get("source_policy_version") == 1, "TR08-B requires schema 3 identity")
+    if code in receipts or (code in claims and claim_outcome != "confirmed"):
+        return {"decision": "RECONCILE", "main_changed": None}
+    if authorization_valid is not True:
+        return {"decision": "STOP", "main_changed": None}
+    if claim_outcome == "confirmed":
+        require(code in claims and code == records.current_code
+                and claims[code][0].get("schema") == 2
+                and confirmed_claim == claims[code][0],
+                "confirmed claim lacks matching durable evidence")
+        require("recovery" not in claims[code][0], "recovery requires separate authorization")
+    else:
+        require(code == records.current_code, "snapshot reservation is not current")
+    try:
+        changed = observe_main(api) != request["source_sha"]
+    except (RegistryError, OSError, KeyError, TypeError, ValueError):
+        return {"decision": "STOP" if claim_outcome == "not-attempted" else "RECONCILE",
+                "main_changed": None}
+    if claim_outcome == "confirmed":
+        return {"decision": "PINNED SNAPSHOT", "main_changed": changed}
+    return {"decision": "STOP" if changed else "ELIGIBLE", "main_changed": changed}
+
+
 def initialize(api, baseline_code, evidence):
     baseline, records, _, _ = read_registry(api)
     require(baseline is None, "registry already initialized")
@@ -1207,7 +1292,11 @@ def main():
             request = release_identity(*(os.environ[k] for k in (
                 "PR_NUMBER", "SOURCE_SHA", "GITHUB_SHA", "APP_VERSION", "RELEASE_CHANNEL", "TEST_NUMBER",
             )))
-            evidence = verify_test_ci(GitHub(repository).api, request, source_kind=args.ci_source_kind)
+            api = GitHub(repository).api
+            if args.ci_source_kind == "merged-main" and request["channel"] == "Pre-release":
+                evidence = qualify_manual_release(api, request)
+            else:
+                evidence = verify_test_ci(api, request, source_kind=args.ci_source_kind)
             print(json.dumps(evidence if evidence is not None else {"verified": True}, sort_keys=True))
             return
         if args.app_writes:

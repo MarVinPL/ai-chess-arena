@@ -1474,3 +1474,106 @@ def test_schema3_pending_receipt_does_not_authorize_legacy_write(prepared_recove
         registry.reconcile_publication(api, operation, code, recovery_workflow_sha="d" * 40)
     assert registry.read_registry(api)[3] == {}
     assert json.dumps([api.refs, api.tags], sort_keys=True) == snapshot
+
+
+def test_tr08_snapshot_model_preserves_journal_and_never_grants_write(tmp_path):
+    operation = request(source=WORKFLOW, channel="Pre-release")
+    api, _, code, signed, directory = prepare_journal_recovery(tmp_path, operation)
+    # A normal unclaimed synthetic release, not prepared-tag recovery.
+    api.worker_tags.clear()
+    api.published_refs.clear()
+    allocation_sha = api.refs[registry.PREFIX + "allocation-1"]["object"]["sha"]
+    legacy = api.tags[allocation_sha]["message"]
+    schema3 = json.dumps(schema3_allocation(operation, code, kind="merged-main"))
+    api.tags[allocation_sha]["message"] = schema3
+    main = [WORKFLOW]
+
+    def read_only(route, *, body=None, pages=False):
+        assert body is None, "decision model must never write"
+        if route == "git/ref/heads/main":
+            if main[0] is None:
+                raise registry.RegistryError("main unavailable")
+            return {"ref": "refs/heads/main",
+                    "object": {"type": "commit", "sha": main[0]}}
+        return api(route, pages=pages)
+
+    def decide(outcome, valid=True, claim=None):
+        return registry.tr08_snapshot_decision(
+            read_only, operation, code, claim_outcome=outcome,
+            authorization_valid=valid, confirmed_claim=claim)
+
+    before = json.dumps([api.refs, api.tags], sort_keys=True)
+    assert decide("not-attempted") == {"decision": "ELIGIBLE", "main_changed": False}
+    main[0] = "c" * 40
+    assert decide("not-attempted") == {"decision": "STOP", "main_changed": True}
+    assert decide("unknown") == {"decision": "RECONCILE", "main_changed": None}
+    main[0] = None
+    assert decide("not-attempted") == {"decision": "STOP", "main_changed": None}
+    assert decide("not-attempted", valid=False)["decision"] == "STOP"
+    with pytest.raises(registry.RegistryError, match="matching durable evidence"):
+        decide("confirmed")
+    assert json.dumps([api.refs, api.tags], sort_keys=True) == before
+
+    # Generate a synthetic claim using the existing fixture writer, then
+    # represent the same history as schema 3 for read-only decision tests.
+    api.tags[allocation_sha]["message"] = legacy
+    registry.claim_publication(api, operation, code, signed, directory)
+    claim = registry.read_registry(api)[2][code][0]
+    api.tags[allocation_sha]["message"] = schema3
+    snapshot = json.dumps([api.refs, api.tags], sort_keys=True)
+    main[0] = "d" * 40
+    assert decide("confirmed", claim=claim) == {"decision": "PINNED SNAPSHOT", "main_changed": True}
+    assert decide("unknown", claim=claim) == {"decision": "RECONCILE", "main_changed": None}
+    assert decide("not-attempted")["decision"] == "RECONCILE"
+    assert decide("confirmed", valid=False, claim=claim)["decision"] == "STOP"
+    with pytest.raises(registry.RegistryError, match="matching durable evidence"):
+        decide("confirmed", claim={**claim, "signed_sha256": "f" * 64})
+    main[0] = None
+    assert decide("confirmed", claim=claim)["decision"] == "RECONCILE"
+    with pytest.raises(registry.RegistryError, match="writer activation is on HOLD"):
+        registry.claim_publication(api, operation, code, signed, directory)
+    assert json.dumps([api.refs, api.tags], sort_keys=True) == snapshot
+
+
+def test_tr08_lost_claim_response_and_concurrent_main_change(tmp_path):
+    operation = request(source=WORKFLOW, channel="Pre-release")
+    api, _, code, signed, directory = prepare_journal_recovery(tmp_path, operation)
+    api.worker_tags.clear()
+    api.published_refs.clear()
+    main = [WORKFLOW]
+    claims_attempted = []
+
+    def lost_response(route, *, body=None, pages=False):
+        result = api(route, body=body, pages=pages)
+        if route == "git/refs" and body and "-publish-" in body.get("ref", ""):
+            claims_attempted.append(body["ref"])
+            main[0] = "d" * 40
+            raise registry.RegistryError("synthetic claim response lost")
+        return result
+
+    # Existing fixture writer models a committed claim with a lost ACK.
+    with pytest.raises(registry.RegistryError, match="claim response lost"):
+        registry.claim_publication(lost_response, operation, code, signed, directory)
+    assert len(claims_attempted) == 1
+    allocation_sha = api.refs[registry.PREFIX + "allocation-1"]["object"]["sha"]
+    api.tags[allocation_sha]["message"] = json.dumps(
+        schema3_allocation(operation, code, kind="merged-main"))
+    snapshot = json.dumps([api.refs, api.tags], sort_keys=True)
+
+    def reader(route, *, body=None, pages=False):
+        assert body is None
+        if route == "git/ref/heads/main":
+            return {"ref": "refs/heads/main", "object": {"type": "commit", "sha": main[0]}}
+        return api(route, pages=pages)
+
+    assert registry.tr08_snapshot_decision(
+        reader, operation, code, claim_outcome="unknown",
+        authorization_valid=True)["decision"] == "RECONCILE"
+    assert registry.tr08_snapshot_decision(
+        reader, operation, code, claim_outcome="not-attempted",
+        authorization_valid=True)["decision"] == "RECONCILE"
+    assert registry.recovery_status(api, operation, code)["action"] == "reconcile-only"
+    with pytest.raises(registry.RegistryError, match="writer activation is on HOLD"):
+        registry.claim_publication(lost_response, operation, code, signed, directory)
+    assert len(claims_attempted) == 1
+    assert json.dumps([api.refs, api.tags], sort_keys=True) == snapshot
