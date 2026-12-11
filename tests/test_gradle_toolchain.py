@@ -270,7 +270,7 @@ class WorkflowTests(unittest.TestCase):
     def test_trusted_release_policy_is_from_workflow_sha(self):
         source = (WF / "worker-android-trusted-release.yml").read_text()
         build, tail = source.split("\n  build:", 1)[1].split("\n  attest:", 1)
-        self.assertIn("for file in scripts/gradle_toolchain.py .github/gradle-cache/gradle-wrapper.properties; do", build)
+        self.assertIn("for file in scripts/gradle_toolchain.py scripts/tauri_android_module.py .github/gradle-cache/gradle-wrapper.properties; do", build)
         self.assertIn("contents/$file?ref=$GITHUB_SHA", build)
         calls = [line for line in build.splitlines()
                  if 'python3 -I "$RUNNER_TEMP/gradle_toolchain.py"' in line]

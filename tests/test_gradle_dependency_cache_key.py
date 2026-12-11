@@ -63,6 +63,7 @@ version = "1.0.0"
                              build_tools="37.0.0", ndk="27.2.12479018")
         with mock.patch.dict(os.environ, env), mock.patch.object(sys, "argv", [str(SCRIPT), "--android-platform", "37.2"]), \
                 mock.patch.object(MODULE, "observe_toolchain", return_value=toolchain), \
+                mock.patch.object(MODULE.isolated, "verify"), \
                 mock.patch.object(MODULE, "Path", side_effect=lambda _: self.root), \
                 contextlib.redirect_stdout(io.StringIO()) as stdout:
             MODULE.main()
@@ -190,6 +191,18 @@ version = "1.0.0"
         key = self.key()
         self.assertNotEqual(key, self.key("Windows"))
         self.assertNotEqual(key, self.key(arch="ARM64"))
+
+    def test_active_cli_refuses_unprepared_module(self):
+        output = self.root / "output"
+        output.write_text("")
+        with mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(output)}), \
+                mock.patch.object(sys, "argv", [str(SCRIPT), "--android-platform", "37.2"]), \
+                mock.patch.object(MODULE, "Path", side_effect=lambda _: self.root), \
+                mock.patch.object(MODULE, "observe_toolchain") as observe:
+            with self.assertRaises((ValueError, OSError)):
+                MODULE.main()
+            observe.assert_not_called()
+        self.assertEqual(output.read_text(), "")
 
     def test_missing_generated_project_fails(self):
         (self.root / self.inputs[0]).unlink()

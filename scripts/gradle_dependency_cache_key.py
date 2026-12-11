@@ -9,6 +9,11 @@ import re
 import subprocess
 import tomllib
 
+if __name__ == "__main__":
+    import tauri_android_module as isolated
+else:
+    from scripts import tauri_android_module as isolated
+
 NODE_VERSION = "v26.15.0"
 NPM_VERSION = "12.2.3"
 RUST_VERSION = "1.100.1"
@@ -116,6 +121,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--android-platform", required=True, choices=["37.2"])
     args = parser.parse_args()
+    isolated.verify(Path(".") / "remote_worker_gui")
     toolchain = observe_toolchain(args.android_platform)
     key = cache_key(Path("."), os.environ["RUNNER_OS"], os.environ["RUNNER_ARCH"], toolchain)
     print(key)

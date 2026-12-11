@@ -26,6 +26,7 @@ on:
       - 'scripts/ci_npm_cache_key.cjs'
       - 'scripts/gradle_dependency_cache_key.py'
       - 'scripts/gradle_toolchain.py'
+      - 'scripts/tauri_android_module.py'
       - '.github/gradle-cache/gradle-wrapper.properties'
   pull_request:
     branches: [main]
@@ -50,6 +51,7 @@ on:
       - 'scripts/ci_npm_cache_key.cjs'
       - 'scripts/gradle_dependency_cache_key.py'
       - 'scripts/gradle_toolchain.py'
+      - 'scripts/tauri_android_module.py'
       - '.github/gradle-cache/gradle-wrapper.properties'
 
 permissions:
@@ -116,6 +118,7 @@ jobs:
               - 'scripts/ci_npm_cache_key.cjs'
               - 'scripts/gradle_dependency_cache_key.py'
               - 'scripts/gradle_toolchain.py'
+              - 'scripts/tauri_android_module.py'
               - '.github/gradle-cache/gradle-wrapper.properties'
       - name: Select only changed platforms
         id: select

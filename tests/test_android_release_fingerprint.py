@@ -132,7 +132,21 @@ def test_collect_prepared_inputs(tmp_path, monkeypatch):
     kwargs = dict(source=source, workflow_sha="d" * 40, workflow_file=workflow,
                   sdk=tmp_path, native_source=tmp_path, native_sha="a" * 40,
                   dependency_files=["resolved.txt"], version_code=1005, version_name="0.1.4")
+    from scripts import tauri_android_module as isolated
+    module = worker / "src-tauri/gen/android" / isolated.MODULE / "src/main/Test.kt"
+    write(module, "isolated Kotlin")
+    manifest = write(worker / "src-tauri/gen/android" / isolated.MANIFEST, "verified manifest")
+    def module_inputs(*args, **kw):
+        assert kw == {"generated": True, "allow_build": True}
+        base = worker / "src-tauri/gen/android"
+        return {str(p.relative_to(base)): fp.file_digest(p) for p in (module, manifest)}
+    monkeypatch.setattr(isolated, "verify", module_inputs)
     first = fp.collect_build_inputs(root, **kwargs)
+    assert first["files"]["generated_gradle"][module.relative_to(root).as_posix()] == fp.file_digest(module)
+    write(module, "changed isolated Kotlin")
+    assert fp.build_fingerprint(fp.collect_build_inputs(root, **kwargs)) != fp.build_fingerprint(first)
+    write(module, "isolated Kotlin")
+
     write(root / "resolved.txt", "changed")
     second = fp.collect_build_inputs(root, **kwargs)
     assert fp.build_fingerprint(first) != fp.build_fingerprint(second)

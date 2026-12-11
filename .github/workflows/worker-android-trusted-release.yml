@@ -205,7 +205,7 @@ jobs:
             gh api "repos/$GITHUB_REPOSITORY/contents/$file?ref=$GITHUB_SHA" --jq '.content' | base64 --decode > "$RUNNER_TEMP/${file##*/}"
             test -s "$RUNNER_TEMP/${file##*/}"
           done
-          for file in scripts/gradle_toolchain.py .github/gradle-cache/gradle-wrapper.properties; do
+          for file in scripts/gradle_toolchain.py scripts/tauri_android_module.py .github/gradle-cache/gradle-wrapper.properties; do
             gh api "repos/$GITHUB_REPOSITORY/contents/$file?ref=$GITHUB_SHA" --jq '.content' | base64 --decode > "$RUNNER_TEMP/${file##*/}"
             test -s "$RUNNER_TEMP/${file##*/}"
           done
@@ -359,13 +359,17 @@ jobs:
           python3 -I "$RUNNER_TEMP/gradle_toolchain.py" stage --pin "$RUNNER_TEMP/gradle-wrapper.properties" --staging "$RUNNER_TEMP/arena-gradle-toolchain"
           npx tauri android init --ci --skip-targets-install
           python3 -I "$RUNNER_TEMP/gradle_toolchain.py" prepare --worker . --pin "$RUNNER_TEMP/gradle-wrapper.properties" --staging "$RUNNER_TEMP/arena-gradle-toolchain"
+          python3 -I "$RUNNER_TEMP/tauri_android_module.py" stage --staging "$RUNNER_TEMP/arena-gradle-toolchain"
+          python3 -I "$RUNNER_TEMP/tauri_android_module.py" prepare --worker . --staging "$RUNNER_TEMP/arena-gradle-toolchain"
           python3 android/inject_package_installer.py
           python3 android/force_extracted_native_libs.py
           bash android/build_embedded_llama.sh
           bash android/install_pawn_icons.sh
           python3 -I "$RUNNER_TEMP/gradle_toolchain.py" verify --worker . --pin "$RUNNER_TEMP/gradle-wrapper.properties"
+          python3 -I "$RUNNER_TEMP/tauri_android_module.py" verify --worker . --allow-build
           npx --no-install tauri android build --apk --target aarch64 --ci --debug
           python3 -I "$RUNNER_TEMP/gradle_toolchain.py" verify-resolved --worker . --pin "$RUNNER_TEMP/gradle-wrapper.properties" --gradle-home "${GRADLE_USER_HOME:-$HOME/.gradle}"
+          python3 -I "$RUNNER_TEMP/tauri_android_module.py" verify --worker . --generated --allow-build
       - name: Capture resolved dependencies from generated Android project
         shell: bash
         run: |

@@ -219,6 +219,19 @@ def collect_build_inputs(root, *, source, workflow_sha, workflow_file,
                                                "gradle/wrapper/*", "gradle/*.toml",
                                                "gradle.properties", "gradlew", "app/tauri.properties",
                                                "app/*.pro", "buildSrc/*.gradle*", "buildSrc/src/**/*.kt"))
+    if __package__ == "tools":
+        from scripts import tauri_android_module as isolated
+    else:
+        import tauri_android_module as isolated
+    try:
+        module_inputs = isolated.verify(worker, generated=True, allow_build=True)
+    except (OSError, ValueError, KeyError) as exc:
+        raise FingerprintError("unqualified isolated Tauri Android inputs") from exc
+    module_paths = [relative(android / name) for name in module_inputs]
+    require(collect_files(root, module_paths) ==
+            {relative(android / name).as_posix(): sha for name, sha in module_inputs.items()},
+            "isolated module changed during collection")
+    generated_gradle = sorted(set(generated_gradle) | set(module_paths))
     require(any(p.name == "gradle-wrapper.properties" for p in generated_gradle),
             "missing Gradle wrapper configuration")
     props = android / "app/tauri.properties"
@@ -247,6 +260,8 @@ def collect_build_inputs(root, *, source, workflow_sha, workflow_file,
         "native_sources": {"llama-source": canonical_digest(native),
                            **collect_files(root, [relative(worker / "android/arena_llama_bridge.cpp")])},
     }
+    require(all(groups["generated_gradle"].get(relative(android / name).as_posix()) == sha
+                for name, sha in module_inputs.items()), "isolated module changed during evidence collection")
     evidence = {"schema": 1, "source": source, "workflow_sha": workflow_sha,
                 "version_code": version_code, "version_name": version_name,
                 "package": PACKAGE, "abi": "arm64-v8a", "mode": "debug",

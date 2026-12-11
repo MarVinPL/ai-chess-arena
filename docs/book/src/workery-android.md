@@ -97,3 +97,5 @@ Aktualizacja źródłowa C5.1B/C5.2B: Tauri 2.13.0, Gradle 9.9.4 i AGP 9.5.3. Ws
 C5.3A jest odbiorem źródłowym; LE03/LE05/LE06 pozostają do odbioru rzeczywistych instalacji, regeneracji i kompilacji. Platform Tools 37.0.4 nie są wybierane, dopóki oficjalny indeks nie zakwalifikuje ich na kanał Stable.
 
 C5.3B synchronizuje źródłowo osiem ścieżek JDK; nie zmienia Java/Kotlin JVM 1.8, --release 11 Supervisora, JNI ani NDK. Nie instalowano JDK 27 na VPS i nie wykonywano buildów.
+
+C5.3C.1 przygotowuje prywatną, zweryfikowaną kopię :tauri-android z Tauri 2.13.0 i stałe projectDir w wygenerowanym projekcie. Oryginalny Cargo.lock, cache Cargo, kod Kotlin, bytecode, JNI, SDK/NDK i flagi zgodności pozostają bez zmian. Nowe wejścia mają pełne digesty; faktyczna regeneracja, Gradle i migracja built-in Kotlin pozostają do odbioru.

@@ -1,0 +1,319 @@
+"""Offline source contracts; no Gradle, Cargo, Tauri or network execution."""
+import hashlib
+import io
+import os
+from pathlib import Path
+import tarfile
+import tempfile
+import unittest
+from unittest import mock
+
+from scripts import tauri_android_module as mod
+from scripts import gradle_dependency_cache_key as cache
+
+ROOT = Path(__file__).resolve().parents[1]
+WF = ROOT / ".github/workflows"
+
+
+class IsolationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.worker = self.root / "remote_worker_gui"
+        self.android = self.worker / "src-tauri/gen/android"
+        self.staging = self.root / "stage"
+        self.staging.mkdir()
+        (self.android / "app").mkdir(parents=True)
+        self.sources = {"build.gradle.kts": b'plugins { id("org.jetbrains.kotlin.android") }\n',
+                        "src/main/java/app/tauri/Test.kt": b"// unchanged Kotlin source\n",
+                        "consumer-rules.pro": b"# keep\n"}
+        self.archive = self.make_archive()
+        for name, value in (("ARCHIVE_SIZE", len(self.archive)),
+                            ("ARCHIVE_SHA256", mod.digest(self.archive)),
+                            ("EXPECTED", {p: mod.digest(b) for p, b in self.sources.items()})):
+            patch = mock.patch.object(mod, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.write_project(self.worker)
+        (self.staging / mod.ARCHIVE).write_bytes(self.archive)
+
+    def make_archive(self, extras=()):
+        with io.BytesIO() as data:
+            with tarfile.open(fileobj=data, mode="w:gz") as t:
+                for name, content in self.sources.items():
+                    info = tarfile.TarInfo(mod.PREFIX + name)
+                    info.mode = 0o644
+                    info.size = len(content)
+                    t.addfile(info, io.BytesIO(content))
+                for info, payload in extras:
+                    t.addfile(info, io.BytesIO(payload) if info.isfile() else None)
+            return data.getvalue()
+
+    def write_project(self, worker):
+        android = worker / "src-tauri/gen/android"
+        (android / "app").mkdir(parents=True, exist_ok=True)
+        (android / "settings.gradle").write_bytes(mod.OLD_SETTINGS)
+        (android / "gradle.properties").write_text("android.builtInKotlin=false\nandroid.newDsl=false\n")
+        (android / "app/build.gradle.kts").write_text(
+            'compileSdk = 37\napply(from = file("tauri.build.gradle.kts"))\n')
+        (worker / "src-tauri/Cargo.lock").write_text(
+            '[[package]]\nname = "tauri"\nversion = "' + mod.VERSION +
+            '"\nchecksum = "' + mod.ARCHIVE_SHA256 +
+            '"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n')
+        with (worker / "src-tauri/Cargo.lock").open("a") as f:
+            for name, version, checksum in (
+                ("tauri-build", "2.8.0", "97cc0781e9d66f684d7150507d5423fc05322312ddfd12f24c30e833cf183153"),
+                ("tauri-utils", "2.11.0", "4b3bb2217a2c5632f25a375c305f5a1f9b3beaa7b0614a21e79f297b6b3cbc92"),
+            ):
+                f.write(f'\n[[package]]\nname = "{name}"\nversion = "{version}"\n'
+                        f'checksum = "{checksum}"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n')
+        (worker / "package-lock.json").write_text(
+            '{"packages":{"node_modules/@tauri-apps/cli":{"version":"2.13.0","integrity":"sha512-fixture"}}}')
+
+    def generated(self, path="/cargo/registry/src/index/tauri-2.13.0/mobile/android"):
+        (self.android / "tauri.settings.gradle").write_text(
+            mod.DECLARATION_START + path + mod.DECLARATION_END)
+        (self.android / "app/tauri.build.gradle.kts").write_text(mod.DEPENDENCIES)
+
+    def prepare(self):
+        mod.prepare(self.worker, self.staging)
+
+    def snapshot(self):
+        return {p.relative_to(self.android).as_posix(): (p.read_bytes(), p.stat().st_mtime_ns)
+                for p in self.android.rglob("*") if p.is_file()}
+
+    def test_isolation_and_idempotence(self):
+        lock = (self.worker / "src-tauri/Cargo.lock").read_bytes()
+        before = self.snapshot()
+        fake_cargo = self.root / "cargo"
+        fake_cargo.mkdir()
+        original = fake_cargo / "build.gradle.kts"
+        original.write_bytes(b"untouched registry")
+        with mock.patch.dict(os.environ, {"CARGO_HOME": str(fake_cargo)}), \
+                mock.patch.object(mod.urllib.request, "urlopen", side_effect=AssertionError("network forbidden")):
+            self.prepare()
+            first = self.snapshot()
+            self.prepare()
+            self.assertEqual(self.snapshot(), first)
+        self.assertEqual(original.read_bytes(), b"untouched registry")
+        self.assertEqual((self.worker / "src-tauri/Cargo.lock").read_bytes(), lock)
+        for name, data in before.items():
+            if name != "settings.gradle":
+                self.assertEqual(first[name], data)
+        for name, data in self.sources.items():
+            self.assertEqual((self.android / mod.MODULE / name).read_bytes(), data)
+        self.assertEqual(mod.verify(self.worker)[mod.MANIFEST], mod.digest(mod.manifest_bytes()))
+        self.assertIn(b"new File(settingsDir, 'arena-tauri-android')", mod.SETTINGS)
+        self.assertIn(b"project(':tauri-android').projectDir = arenaModuleDir", mod.SETTINGS)
+        self.assertNotIn(b"apply from", mod.SETTINGS)
+
+    def test_independent_regenerations_stable_key(self):
+        self.prepare()
+        first = cache.cache_key(self.root, "Linux", "X64", {"fixture": "toolchain"})
+        other = self.root / "other"
+        worker = other / "remote_worker_gui"
+        self.write_project(worker)
+        mod.prepare(worker, self.staging)
+        self.assertEqual(first, cache.cache_key(other, "Linux", "X64", {"fixture": "toolchain"}))
+        self.assertEqual(mod.verify(self.worker), mod.verify(worker))
+
+    def test_generated_path_rewrites_are_data_not_binding_changes(self):
+        self.generated()
+        self.prepare()
+        before = mod.verify(self.worker, generated=True)
+        self.generated("/different/cargo/tauri-2.13.0/mobile/android")
+        self.assertEqual(mod.verify(self.worker, generated=True), before)
+        self.assertEqual((self.android / "settings.gradle").read_bytes(), mod.SETTINGS)
+        self.generated("/wrong/tauri-2.12.7/mobile/android")
+        with self.assertRaisesRegex(ValueError, "unqualified generated"):
+            mod.verify(self.worker, generated=True)
+
+    def test_unknown_module_or_dependency_refused_before_write(self):
+        self.generated()
+        for name, extra in (("tauri.settings.gradle", "\ninclude ':unreviewed'\n"),
+                            ("app/tauri.build.gradle.kts", "\n// unexpected dependency code\n")):
+            with self.subTest(name=name):
+                self.generated()
+                p = self.android / name
+                p.write_text(p.read_text() + extra)
+                before = self.snapshot()
+                with self.assertRaises(ValueError):
+                    self.prepare()
+                self.assertEqual(before, self.snapshot())
+
+    def test_missing_and_partial_generation_refused(self):
+        self.prepare()
+        with self.assertRaisesRegex(ValueError, "incomplete generated"):
+            mod.verify(self.worker, generated=True)
+        self.generated()
+        (self.android / "app/tauri.build.gradle.kts").unlink()
+        with self.assertRaisesRegex(ValueError, "incomplete generated"):
+            mod.verify(self.worker)
+
+    def test_bad_archive_and_lock_refused(self):
+        path = self.staging / mod.ARCHIVE
+        path.write_bytes(b"wrong")
+        before = self.snapshot()
+        with self.assertRaisesRegex(ValueError, "archive identity"):
+            self.prepare()
+        self.assertEqual(before, self.snapshot())
+        path.write_bytes(self.archive)
+        lock = self.worker / "src-tauri/Cargo.lock"
+        lock.write_text(lock.read_text() + '\n[[package]]\nname="tauri-plugin-unknown"\nversion="1"\n')
+        with self.assertRaisesRegex(ValueError, "plugin graph"):
+            self.prepare()
+
+    def test_archive_traversal_duplicate_and_link_refused(self):
+        for name, kind in (("../outside", tarfile.REGTYPE),
+                           ("build.gradle.kts", tarfile.REGTYPE),
+                           ("src/link", tarfile.SYMTYPE)):
+            with self.subTest(name=name):
+                info = tarfile.TarInfo(mod.PREFIX + name)
+                info.type = kind
+                info.mode = 0o644
+                info.linkname = "/outside"
+                bad = self.make_archive([(info, b"")])
+                with mock.patch.object(mod, "ARCHIVE_SIZE", len(bad)), \
+                        mock.patch.object(mod, "ARCHIVE_SHA256", mod.digest(bad)):
+                    with self.assertRaises(ValueError):
+                        mod.archive_files(bad)
+
+    def test_unqualified_generator_and_missing_app_binding_refused(self):
+        lock = self.worker / "src-tauri/Cargo.lock"
+        original = lock.read_text()
+        lock.write_text(original.replace('version = "2.8.0"', 'version = "2.8.1"'))
+        with self.assertRaisesRegex(ValueError, "tauri-build crate lock"):
+            self.prepare()
+        lock.write_text(original)
+        app = self.android / "app/build.gradle.kts"
+        old = app.read_text()
+        for value in ("compileSdk = 37\n", old + old):
+            app.write_text(value)
+            before = self.snapshot()
+            with self.assertRaisesRegex(ValueError, "app dependency binding"):
+                self.prepare()
+            self.assertEqual(self.snapshot(), before)
+        app.write_text(old)
+        self.prepare()
+
+    def test_partial_and_unknown_settings_refused(self):
+        (self.android / mod.MODULE).mkdir()
+        with self.assertRaisesRegex(ValueError, "partial"):
+            self.prepare()
+        (self.android / mod.MODULE).rmdir()
+        settings = self.android / "settings.gradle"
+        settings.write_bytes(b"unknown")
+        with self.assertRaisesRegex(ValueError, "unknown source"):
+            self.prepare()
+        settings.write_bytes(mod.OLD_SETTINGS)
+        (self.android / "settings.gradle.kts").write_bytes(b"other")
+        with self.assertRaisesRegex(ValueError, "ambiguous"):
+            self.prepare()
+
+    def test_actual_bytes_and_manifest_drift_refused(self):
+        self.prepare()
+        for name in (mod.MANIFEST, mod.MODULE + "/src/main/java/app/tauri/Test.kt", "settings.gradle"):
+            with self.subTest(name=name):
+                path = self.android / name
+                previous = path.read_bytes()
+                path.write_bytes(previous + b"\nchanged")
+                with self.assertRaises(ValueError):
+                    mod.verify(self.worker)
+                path.write_bytes(previous)
+        extra = self.android / mod.MODULE / "unexpected.kt"
+        extra.write_text("extra")
+        with self.assertRaisesRegex(ValueError, "unknown module file"):
+            mod.verify(self.worker)
+        extra.unlink()
+        self.assertEqual(mod.verify(self.worker)[mod.MANIFEST], mod.digest(mod.manifest_bytes()))
+
+    def test_links_and_output_scope(self):
+        self.prepare()
+        p = self.android / mod.MODULE / "consumer-rules.pro"
+        original = p.read_bytes()
+        p.unlink()
+        target = self.root / "external"
+        target.write_bytes(original)
+        p.symlink_to(target)
+        with self.assertRaises(ValueError):
+            mod.verify(self.worker)
+        p.unlink()
+        os.link(target, p)
+        with self.assertRaises(ValueError):
+            mod.verify(self.worker)
+        p.unlink()
+        p.write_bytes(original)
+        p.chmod(0o644)
+        build = self.android / mod.MODULE / "build"
+        build.mkdir()
+        (build / "output").write_bytes(b"not a source input")
+        with self.assertRaises(ValueError):
+            mod.verify(self.worker)
+        before = mod.verify(self.worker, allow_build=True)
+        (build / "output").write_bytes(b"changed")
+        self.assertEqual(mod.verify(self.worker, allow_build=True), before)
+
+    def test_forged_manifest_does_not_authorize_changed_source(self):
+        self.prepare()
+        source = self.android / mod.MODULE / "consumer-rules.pro"
+        old = mod.digest(source.read_bytes())
+        source.write_bytes(b"changed")
+        manifest = self.android / mod.MANIFEST
+        manifest.write_text(manifest.read_text().replace(old, mod.digest(source.read_bytes())))
+        with self.assertRaisesRegex(ValueError, "manifest differs"):
+            mod.verify(self.worker)
+
+    def test_changed_module_bytes_are_seen_in_generated_project_measurement(self):
+        from scripts import worker_build_measurements as measurement
+        self.prepare()
+        (self.android / "app/src/main").mkdir(parents=True)
+        (self.android / "app/src/main/AndroidManifest.xml").write_text("manifest")
+        key = cache.cache_key(self.root, "Linux", "X64", {})
+        before = measurement.measure_generated_project(self.android, key)
+        (self.android / mod.MODULE / "consumer-rules.pro").write_bytes(b"changed")
+        after = measurement.measure_generated_project(self.android, key)
+        self.assertNotEqual(before["generated_project"], after["generated_project"])
+        with self.assertRaises(ValueError):
+            mod.verify(self.worker)
+
+    def test_v3_manifest_is_actual_input(self):
+        self.prepare()
+        key = cache.cache_key(self.root, "Linux", "X64", {})
+        manifest = self.android / mod.MANIFEST
+        manifest.write_bytes(manifest.read_bytes() + b"\n# different source identity")
+        self.assertNotEqual(cache.cache_key(self.root, "Linux", "X64", {}), key)
+        with self.assertRaises(ValueError):
+            mod.verify(self.worker)
+
+
+class WorkflowTests(unittest.TestCase):
+    def test_active_build_paths(self):
+        for name, prep, builds in (("android-worker-apk.yml", 1, 1),
+                                    ("gradle-dependencies-warmup.yml", 2, 3),
+                                    ("worker-android-trusted-release.yml", 1, 1)):
+            with self.subTest(workflow=name):
+                s = (WF / name).read_text()
+                self.assertEqual(s.count("tauri_android_module.py" + ('"' if name.startswith("worker-android-trusted") else '') + " prepare"), prep)
+                self.assertEqual(s.count(" verify --worker . --generated --allow-build"), builds)
+                for i, line in enumerate(s.splitlines()):
+                    if "npx --no-install tauri android build --apk" in line:
+                        self.assertIn("tauri_android_module.py", s.splitlines()[i-1])
+                        self.assertIn("verify --worker .", s.splitlines()[i-1])
+        release = (WF / "worker-android-trusted-release.yml").read_text()
+        build, tail = release.split("\n  attest:", 1)
+        self.assertIn("scripts/tauri_android_module.py", build)
+        self.assertIn("contents/$file?ref=$GITHUB_SHA", build)
+        self.assertNotIn("../scripts/tauri_android_module.py", build)
+        self.assertNotIn("tauri_android_module.py", tail)
+
+    def test_warm_stages_once(self):
+        local = (ROOT / "scripts/gradle_local_cold_warm.sh").read_text()
+        self.assertEqual(local.count('"$module_helper" stage'), 1)
+        self.assertNotIn('"$module_helper" stage', local.split("export CARGO_NET_OFFLINE=true", 1)[1])
+        self.assertIn('"$module_helper" prepare --worker . --staging "$base/toolchain"', local)
+        self.assertEqual(local.count('"$module_helper" verify --worker . --generated --allow-build'), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

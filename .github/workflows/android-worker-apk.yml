@@ -252,6 +252,8 @@ jobs:
           python3 -I ../scripts/gradle_toolchain.py stage --pin ../.github/gradle-cache/gradle-wrapper.properties --staging "$RUNNER_TEMP/arena-gradle-toolchain"
           npx tauri android init --ci --skip-targets-install
           python3 -I ../scripts/gradle_toolchain.py prepare --worker . --pin ../.github/gradle-cache/gradle-wrapper.properties --staging "$RUNNER_TEMP/arena-gradle-toolchain"
+          python3 -I ../scripts/tauri_android_module.py stage --staging "$RUNNER_TEMP/arena-gradle-toolchain"
+          python3 -I ../scripts/tauri_android_module.py prepare --worker . --staging "$RUNNER_TEMP/arena-gradle-toolchain"
           # Generated Android sources are recreated on CI; install the
           # version-controlled PackageInstaller receiver before compiling.
           python3 android/inject_package_installer.py
@@ -284,8 +286,10 @@ jobs:
         run: |
           set -euo pipefail
           python3 -I ../scripts/gradle_toolchain.py verify --worker . --pin ../.github/gradle-cache/gradle-wrapper.properties
+          python3 -I ../scripts/tauri_android_module.py verify --worker . --allow-build
           python3 ../scripts/retry_http_429.py npx --no-install tauri android build --apk --target aarch64 --ci --debug
           python3 -I ../scripts/gradle_toolchain.py verify-resolved --worker . --pin ../.github/gradle-cache/gradle-wrapper.properties --gradle-home "${GRADLE_USER_HOME:-$HOME/.gradle}"
+          python3 -I ../scripts/tauri_android_module.py verify --worker . --generated --allow-build
       - name: Verify signature and SHA-256
         shell: bash
         run: |

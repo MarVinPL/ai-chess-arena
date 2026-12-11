@@ -6,6 +6,8 @@ on:
       - '.github/workflows/gradle-dependencies-warmup.yml'
       - 'scripts/gradle_dependency_cache_key.py'
       - 'scripts/gradle_toolchain.py'
+      - 'scripts/tauri_android_module.py'
+      - 'tests/test_tauri_android_module.py'
       - '.github/gradle-cache/gradle-wrapper.properties'
       - 'tests/test_gradle_toolchain.py'
       - 'tests/test_gradle_cold_warm_gate.py'
@@ -27,6 +29,8 @@ on:
       - '.github/workflows/gradle-dependencies-warmup.yml'
       - 'scripts/gradle_dependency_cache_key.py'
       - 'scripts/gradle_toolchain.py'
+      - 'scripts/tauri_android_module.py'
+      - 'tests/test_tauri_android_module.py'
       - '.github/gradle-cache/gradle-wrapper.properties'
       - 'tests/test_gradle_toolchain.py'
       - 'tests/test_gradle_cold_warm_gate.py'
@@ -323,6 +327,8 @@ jobs:
           python3 -I ../scripts/gradle_toolchain.py stage --pin ../.github/gradle-cache/gradle-wrapper.properties --staging "$RUNNER_TEMP/arena-gradle-toolchain"
           npx tauri android init --ci --skip-targets-install
           python3 -I ../scripts/gradle_toolchain.py prepare --worker . --pin ../.github/gradle-cache/gradle-wrapper.properties --staging "$RUNNER_TEMP/arena-gradle-toolchain"
+          python3 -I ../scripts/tauri_android_module.py stage --staging "$RUNNER_TEMP/arena-gradle-toolchain"
+          python3 -I ../scripts/tauri_android_module.py prepare --worker . --staging "$RUNNER_TEMP/arena-gradle-toolchain"
           python3 android/inject_package_installer.py
           python3 android/force_extracted_native_libs.py
       - name: Build and bundle pinned embedded llama.cpp for ARM64
@@ -379,8 +385,10 @@ jobs:
         run: |
           set -euo pipefail
           python3 -I ../scripts/gradle_toolchain.py verify --worker . --pin ../.github/gradle-cache/gradle-wrapper.properties
+          python3 -I ../scripts/tauri_android_module.py verify --worker . --allow-build
           python3 ../scripts/retry_http_429.py npx --no-install tauri android build --apk --target aarch64 --ci --debug
           python3 -I ../scripts/gradle_toolchain.py verify-resolved --worker . --pin ../.github/gradle-cache/gradle-wrapper.properties --gradle-home "${GRADLE_USER_HOME:-$HOME/.gradle}"
+          python3 -I ../scripts/tauri_android_module.py verify --worker . --generated --allow-build
       - name: Verify Gradle offline APK build
         shell: bash
         run: |
@@ -399,8 +407,10 @@ jobs:
           GRADLE
           rm -f src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
           python3 -I ../scripts/gradle_toolchain.py verify --worker . --pin ../.github/gradle-cache/gradle-wrapper.properties
+          python3 -I ../scripts/tauri_android_module.py verify --worker . --allow-build
           npx --no-install tauri android build --apk --target aarch64 --ci --debug 2>&1 | tee "$RUNNER_TEMP/gradle-offline-build.log"
           python3 -I ../scripts/gradle_toolchain.py verify-resolved --worker . --pin ../.github/gradle-cache/gradle-wrapper.properties --gradle-home "${GRADLE_USER_HOME:-$HOME/.gradle}"
+          python3 -I ../scripts/tauri_android_module.py verify --worker . --generated --allow-build
           grep -Fx 'ARENA_GRADLE_OFFLINE_ENFORCED=true' "$RUNNER_TEMP/gradle-offline-build.log"
           test -s src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
           echo GRADLE_OFFLINE_APK_OK
@@ -701,6 +711,8 @@ jobs:
           python3 -I ../scripts/gradle_toolchain.py stage --pin ../.github/gradle-cache/gradle-wrapper.properties --staging "$RUNNER_TEMP/arena-gradle-toolchain"
           npx tauri android init --ci --skip-targets-install
           python3 -I ../scripts/gradle_toolchain.py prepare --worker . --pin ../.github/gradle-cache/gradle-wrapper.properties --staging "$RUNNER_TEMP/arena-gradle-toolchain"
+          python3 -I ../scripts/tauri_android_module.py stage --staging "$RUNNER_TEMP/arena-gradle-toolchain"
+          python3 -I ../scripts/tauri_android_module.py prepare --worker . --staging "$RUNNER_TEMP/arena-gradle-toolchain"
           python3 android/inject_package_installer.py
           python3 android/force_extracted_native_libs.py
       - name: Build and bundle pinned embedded llama.cpp for ARM64
@@ -824,8 +836,10 @@ jobs:
           GRADLE
           rm -f src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
           python3 -I ../scripts/gradle_toolchain.py verify --worker . --pin ../.github/gradle-cache/gradle-wrapper.properties
+          python3 -I ../scripts/tauri_android_module.py verify --worker . --allow-build
           npx --no-install tauri android build --apk --target aarch64 --ci --debug 2>&1 | tee "$RUNNER_TEMP/gradle-offline-build.log"
           python3 -I ../scripts/gradle_toolchain.py verify-resolved --worker . --pin ../.github/gradle-cache/gradle-wrapper.properties --gradle-home "${GRADLE_USER_HOME:-$HOME/.gradle}"
+          python3 -I ../scripts/tauri_android_module.py verify --worker . --generated --allow-build
           grep -Fx 'ARENA_GRADLE_OFFLINE_ENFORCED=true' "$RUNNER_TEMP/gradle-offline-build.log"
           test -s src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
           echo GRADLE_OFFLINE_APK_OK
@@ -880,6 +894,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
           PYTHONDONTWRITEBYTECODE=1 python3 tests/test_gradle_local_snapshot.py
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_gradle_toolchain.py
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_tauri_android_module.py
           node tests/test_gradle_local_cache_gate.cjs
           echo LOCAL_CACHE_DENIAL_SYNTHETIC_OK
       - name: Read and validate setup-node gitlink

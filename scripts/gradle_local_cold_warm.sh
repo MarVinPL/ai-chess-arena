@@ -35,6 +35,8 @@ export CARGO_BUILD_JOBS=2
 helper="$root/scripts/gradle_toolchain.py"
 pin="$root/.github/gradle-cache/gradle-wrapper.properties"
 python3 -I "$helper" stage --pin "$pin" --staging "$base/toolchain"
+module_helper="$root/scripts/tauri_android_module.py"
+python3 -I "$module_helper" stage --staging "$base/toolchain"
 # Setup/checkout from exact commit; warm regenerates from clean source.
 git -C "$root" worktree add --detach "$second" "$EXPECTED_SHA"
 test "$(git -C "$second" rev-parse HEAD)" = "$EXPECTED_SHA"
@@ -45,6 +47,7 @@ prepare() {
   python3 android/force_extracted_native_libs.py
   bash android/install_pawn_icons.sh
   python3 -I "$helper" prepare --worker . --pin "$pin" --staging "$base/toolchain"
+  python3 -I "$module_helper" prepare --worker . --staging "$base/toolchain"
 }
 fingerprint() {
   python3 -I "$helper" verify --worker "$1/remote_worker_gui" --pin "$pin"
@@ -61,8 +64,10 @@ cold_key="$(fingerprint "$root")"
 test ! -e "$cold/caches/modules-2"
 test ! -e "$apk"
 python3 -I "$helper" verify --worker . --pin "$pin"
+python3 -I "$module_helper" verify --worker .
 python3 ../scripts/retry_http_429.py npx --no-install tauri android build --apk --target aarch64 --ci --debug
 python3 -I "$helper" verify-resolved --worker . --pin "$pin" --gradle-home "$GRADLE_USER_HOME"
+python3 -I "$module_helper" verify --worker . --generated --allow-build
 test -s "$apk"
 echo COLD_APK_VERIFICATION
 bash "$root/scripts/gradle_local_verify_apk.sh"
@@ -103,8 +108,10 @@ gradle.settingsEvaluated {
 }
 GRADLE
 python3 -I "$helper" verify --worker . --pin "$pin"
+python3 -I "$module_helper" verify --worker .
 npx --no-install tauri android build --apk --target aarch64 --ci --debug 2>&1 | tee "$base/warm.log"
 python3 -I "$helper" verify-resolved --worker . --pin "$pin" --gradle-home "$GRADLE_USER_HOME"
+python3 -I "$module_helper" verify --worker . --generated --allow-build
 grep -Fx 'ARENA_LOCAL_GRADLE_OFFLINE_ENFORCED=true' "$base/warm.log"
 test -s "$apk"
 # Use the existing compile-only verifier body, not the release signer.
