@@ -327,3 +327,32 @@ includes actual independently authenticated authorization and claim ACK,
 scope-dependent CI, checkpoints before reservation/build/claim, lifecycle
 binding, signed APK verification, operational migration and full review.
 The simulated outcomes do not constitute formal acceptance of D1-T16.
+
+### D3-B — read-only lifecycle origin inspection
+
+The inspect-manual-lifecycle CLI reviews an existing merged-main
+Pre-release schema-3 reservation by original workflow SHA and explicit
+versionCode. It rejects both writer modes. It checks the immutable
+reservation origin against exact Actions workflow, repository, dispatch
+branch, run, attempt and successful reserve job/step metadata. For SIGNED,
+it also checks the corresponding sign-intent, exact successful build,
+attest and sign jobs and mandatory steps, and the original signed
+artifact ID, run, source and availability. It re-reads lifecycle, intent,
+reservation and main before returning. A prior or concurrent claim is
+reconcile-only, never an authorization to publish again.
+
+The new command is deliberately diagnostic. Successful inspection returns
+release_authorized=false and writer_activation=HOLD, not a permission to
+build or publish. Actions metadata corroborates recorded historical
+origin but does not independently prove dispatch input values, the
+current owner's release consent, a fresh OIDC grant, actual APK bytes,
+or that this process received an unambiguous claim ACK. Existing
+legacy writer, OIDC service, release workflow and public V1 are unchanged.
+
+Isolated fixtures cover mismatched run/attempt/job/workflow/repository/SHA,
+failed or skipped independent build/attestation/signing steps, missing
+intent, expired or foreign artifact, concurrent main change, prior and
+concurrent claim, and both writer flags refused before API access.
+Actual D3 write-side lifecycle and authorization/claim-ACK integration,
+scope-dependent CI, operational D2 queue proof, D4/D5 acceptance and
+all activation decisions remain open. No D1-T16 operational acceptance.

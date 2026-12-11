@@ -1577,3 +1577,227 @@ def test_tr08_lost_claim_response_and_concurrent_main_change(tmp_path):
         registry.claim_publication(lost_response, operation, code, signed, directory)
     assert len(claims_attempted) == 1
     assert json.dumps([api.refs, api.tags], sort_keys=True) == snapshot
+
+
+@pytest.fixture
+def manual_lifecycle(tmp_path, monkeypatch):
+    from copy import deepcopy
+    operation = request(source=WORKFLOW, channel="Pre-release")
+    api, _, code, signed, directory = prepare_journal_recovery(tmp_path, operation)
+    api.worker_tags.clear()
+    api.published_refs.clear()
+    allocation_sha = api.refs[registry.PREFIX + "allocation-1"]["object"]["sha"]
+    legacy = api.tags[allocation_sha]["message"]
+    allocation = schema3_allocation(operation, code, kind="merged-main")
+    allocation["source_authorization"].update(run_id=31, run_attempt=1, job_id=35)
+    # Model the independently recorded signing intent in synthetic history only.
+    records = registry.read_registry(api)[1]
+    registry.create_record(api, records.evidence_key("sign-intent-41", code), WORKFLOW,
+                           registry.sign_intent_record(operation, code, "41",
+                                                       registry.fingerprint_for(operation, code, BUILD, BUILD)))
+    api.tags[allocation_sha]["message"] = json.dumps(allocation)
+    repo = registry.REPOSITORY
+    path = ".github/workflows/worker-android-trusted-release.yml"
+    data = {
+        "pulls/" + operation["pr"]: {"number": int(operation["pr"]),
+            "state": "closed", "merged": True, "merge_commit_sha": WORKFLOW,
+            "base": {"ref": "main", "repo": {"full_name": repo}},
+            "head": {"repo": {"full_name": repo}, "sha": SOURCE}},
+        "git/ref/heads/main": {"ref": "refs/heads/main",
+                              "object": {"type": "commit", "sha": WORKFLOW}},
+        "actions/workflows/worker-android-trusted-release.yml": {"id": 77, "path": path},
+        "actions/artifacts/61": {"id": 61, "name": registry.SIGNED_ARTIFACT,
+                                 "expired": False, "size_in_bytes": 1000,
+                                 "workflow_run": {"id": 41, "head_sha": WORKFLOW}},
+    }
+    for run_id, attempt, job_id, name, step in (
+        (31, 1, 35, "reserve", "Reserve an Android versionCode for the exact source"),
+        (41, 2, 51, "sign", registry.SIGNING_STEP),
+    ):
+        route = f"actions/runs/{run_id}/attempts/{attempt}"
+        data[route] = {"id": run_id, "run_attempt": attempt, "workflow_id": 77,
+                       "path": path, "event": "workflow_dispatch", "head_branch": "main",
+                       "head_sha": WORKFLOW, "repository": {"full_name": repo},
+                       "head_repository": {"full_name": repo},
+                       "status": "completed" if name == "reserve" else "in_progress",
+                       "conclusion": "success" if name == "reserve" else None}
+        data[route + "/jobs?per_page=100"] = {"total_count": 1, "jobs": [
+            {"id": job_id, "name": name, "run_id": run_id, "run_attempt": attempt,
+             "head_sha": WORKFLOW, "head_branch": "main", "status": "completed",
+             "conclusion": "success", "labels": ["ubuntu-24.04"],
+             "runner_name": "GitHub Actions 1",
+             "steps": [{"name": step, "status": "completed", "conclusion": "success"}]}]}
+    sign_page = data["actions/runs/41/attempts/2/jobs?per_page=100"]
+    sign_job = sign_page["jobs"][0]
+    def completed_steps(*names):
+        return [{"name": name, "status": "completed", "conclusion": "success"} for name in names]
+    sign_job["steps"] = completed_steps("Verify immutable attestation before accessing signing secrets",
+                                       registry.SIGNING_STEP,
+                                       "Independently verify original signature, version and provenance")
+    sign_page["jobs"] += [
+        {**sign_job, "id": 49, "name": "build",
+         "steps": completed_steps("Compile Android Worker in an untrusted job WITHOUT secrets",
+                                   "Verify unsigned-by-original APK identity and make content-addressed artifact")},
+        {**sign_job, "id": 50, "name": "attest",
+         "steps": completed_steps("Independently verify build APK before attestation",
+                                   "Record independently verified build evidence")},
+    ]
+    sign_page["total_count"] = 3
+    routes = []
+
+    def reader(route, *, body=None, pages=False):
+        assert body is None, "inspection is read-only"
+        routes.append(route)
+        if route in data:
+            return deepcopy(data[route])
+        return api(route, pages=pages)
+
+    def verify_ci(reader, request, *, source_kind=None):
+        assert request == operation and source_kind == "merged-main"
+        return [{"source_sha": WORKFLOW, "run_id": 10}]
+
+    monkeypatch.setattr(registry, "verify_test_ci", verify_ci)
+    return api, reader, data, routes, operation, code, signed, directory, allocation_sha, legacy
+
+
+def test_manual_lifecycle_inspection_binds_origin_and_preserves_hold(manual_lifecycle, monkeypatch, capsys):
+    import sys
+    api, reader, _, routes, operation, code, *_ = manual_lifecycle
+    snapshot = json.dumps([api.refs, api.tags], sort_keys=True)
+    result = registry.inspect_manual_lifecycle(reader, operation, code)
+    assert result["decision"] == "HOLD" and result["state"] == "SIGNED"
+    assert result["release_authorized"] is False and result["writer_activation"] == "HOLD"
+    assert result["operation_id"] == registry.release_operation_id(operation, code)
+    assert result["reservation_origin"] == {"run_id": 31, "run_attempt": 1, "job_id": 35}
+    assert result["lifecycle_evidence"]["sign_origin"]["artifact_id"] == 61
+    assert routes.count("git/ref/heads/main") == 3
+    assert json.dumps([api.refs, api.tags], sort_keys=True) == snapshot
+    monkeypatch.setattr(registry.GitHub, "api", lambda self, route, **kwargs: reader(route, **kwargs))
+    monkeypatch.setattr(sys, "argv", ["registry", "inspect-manual-lifecycle", "--code", str(code)])
+    for key, value in {"GITHUB_REPOSITORY": registry.REPOSITORY, "PR_NUMBER": operation["pr"],
+                       "SOURCE_SHA": WORKFLOW, "RESERVATION_WORKFLOW_SHA": WORKFLOW,
+                       "APP_VERSION": operation["version"], "RELEASE_CHANNEL": operation["channel"],
+                       "TEST_NUMBER": operation["sequence"]}.items():
+        monkeypatch.setenv(key, value)
+    registry.main()
+    assert json.loads(capsys.readouterr().out) == result
+    assert json.dumps([api.refs, api.tags], sort_keys=True) == snapshot
+
+
+@pytest.mark.parametrize("fault", ["wrong_run", "wrong_attempt", "wrong_workflow", "foreign_repo",
+                                  "wrong_sha", "reserve_failed", "job_failed", "job_id", "step_skipped",
+                                  "sign_job", "artifact_expired", "artifact_run", "artifact_sha",
+                                  "artifact_size", "missing_job", "main_changed"])
+def test_manual_lifecycle_origin_denials(manual_lifecycle, fault):
+    api, reader, data, _, operation, code, *_ = manual_lifecycle
+    run = data["actions/runs/31/attempts/1"]
+    page = data["actions/runs/31/attempts/1/jobs?per_page=100"]
+    job = page["jobs"][0]
+    artifact = data["actions/artifacts/61"]
+    if fault == "wrong_run":
+        run["id"] = 32
+    elif fault == "wrong_attempt":
+        run["run_attempt"] = 2
+    elif fault == "wrong_workflow":
+        run["workflow_id"] = 78
+    elif fault == "foreign_repo":
+        run["repository"]["full_name"] = "other/repo"
+    elif fault == "wrong_sha":
+        run["head_sha"] = SOURCE
+    elif fault == "reserve_failed":
+        run["conclusion"] = "failure"
+    elif fault == "job_failed":
+        job["conclusion"] = "failure"
+    elif fault == "job_id":
+        job["id"] = 36
+    elif fault == "step_skipped":
+        job["steps"][0]["conclusion"] = "skipped"
+    elif fault == "sign_job":
+        data["actions/runs/41/attempts/2/jobs?per_page=100"]["jobs"][0]["conclusion"] = "skipped"
+    elif fault == "artifact_expired":
+        artifact["expired"] = True
+    elif fault == "artifact_run":
+        artifact["workflow_run"]["id"] = 42
+    elif fault == "artifact_sha":
+        artifact["workflow_run"]["head_sha"] = SOURCE
+    elif fault == "artifact_size":
+        artifact["size_in_bytes"] = 0
+    elif fault == "missing_job":
+        page["total_count"] = 2
+    else:
+        def reader_with_race(route, **kwargs):
+            result = reader(route, **kwargs)
+            if route == "actions/artifacts/61":
+                data["git/ref/heads/main"]["object"]["sha"] = SOURCE
+            return result
+    snapshot = json.dumps([api.refs, api.tags], sort_keys=True)
+    with pytest.raises(registry.RegistryError):
+        registry.inspect_manual_lifecycle(reader_with_race if fault == "main_changed" else reader,
+                                          operation, code)
+    assert json.dumps([api.refs, api.tags], sort_keys=True) == snapshot
+
+
+@pytest.mark.parametrize("concurrent", [False, True])
+def test_manual_lifecycle_existing_or_concurrent_claim_is_reconcile_only(manual_lifecycle, concurrent):
+    api, reader, _, routes, operation, code, signed, directory, allocation_sha, legacy = manual_lifecycle
+    schema3 = api.tags[allocation_sha]["message"]
+
+    def commit_synthetic_claim():
+        api.tags[allocation_sha]["message"] = legacy
+        try:
+            registry.claim_publication(api, operation, code, signed, directory)
+        finally:
+            api.tags[allocation_sha]["message"] = schema3
+
+    if not concurrent:
+        commit_synthetic_claim()
+    def observed(route, **kwargs):
+        result = reader(route, **kwargs)
+        if concurrent and route == "actions/artifacts/61":
+            commit_synthetic_claim()
+        return result
+
+    result = registry.inspect_manual_lifecycle(observed, operation, code)
+    assert result["decision"] == "RECONCILE" and result["state"] == "PUBLICATION_CLAIMED"
+    assert result["release_authorized"] is False
+    if not concurrent:
+        assert not any(route.startswith("actions/") for route in routes)
+    snapshot = json.dumps([api.refs, api.tags], sort_keys=True)
+    assert registry.inspect_manual_lifecycle(reader, operation, code) == result
+    assert json.dumps([api.refs, api.tags], sort_keys=True) == snapshot
+
+
+@pytest.mark.parametrize("option", ["--app-writes", "--remote-writes"])
+def test_manual_lifecycle_cli_rejects_writers_before_api(option, monkeypatch):
+    import sys
+    monkeypatch.setenv("GITHUB_REPOSITORY", registry.REPOSITORY)
+    monkeypatch.setattr(sys, "argv", ["registry", "inspect-manual-lifecycle", "--code", "1004", option])
+    def no_api(*args, **kwargs):
+        pytest.fail("unexpected API access")
+    monkeypatch.setattr(registry.GitHub, "__init__", no_api)
+    with pytest.raises(SystemExit) as exc:
+        registry.main()
+    assert exc.value.code != 0
+
+
+@pytest.mark.parametrize("fault", ["build_skipped", "attest_skipped", "sign_verifier_skipped",
+                                   "missing_sign_intent", "duplicate_job_id"])
+def test_manual_lifecycle_requires_independent_attestation(manual_lifecycle, fault):
+    api, reader, data, _, operation, code, *_ = manual_lifecycle
+    jobs = data["actions/runs/41/attempts/2/jobs?per_page=100"]["jobs"]
+    if fault == "build_skipped":
+        jobs[1]["conclusion"] = "skipped"
+    elif fault == "attest_skipped":
+        jobs[2]["steps"][-1]["conclusion"] = "skipped"
+    elif fault == "sign_verifier_skipped":
+        jobs[0]["steps"][-1]["conclusion"] = "skipped"
+    elif fault == "duplicate_job_id":
+        jobs[2]["id"] = jobs[1]["id"]
+    else:
+        # Simulate incomplete imported history; no actual journal mutation.
+        key = registry.read_registry(api)[1].evidence_key("sign-intent-41", code)
+        api.refs.pop(registry.PREFIX + key)
+    snapshot = json.dumps([api.refs, api.tags], sort_keys=True)
+    with pytest.raises(registry.RegistryError):
+        registry.inspect_manual_lifecycle(reader, operation, code)
+    assert json.dumps([api.refs, api.tags], sort_keys=True) == snapshot

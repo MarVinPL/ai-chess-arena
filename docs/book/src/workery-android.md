@@ -118,3 +118,10 @@ równości SHA; sprawdza rzeczywisty merge PR i aktualny main przed oraz
 po weryfikacji CI. Nie tworzy wydania i nie zmienia metadanych V1.
 TR08-B ma izolowane dowody STOP/RECONCILE/PINNED SNAPSHOT. Integracja
 autoryzacji i lifecycle, aktywacja writera oraz wydanie pozostają HOLD.
+
+### #623 D3-B — dowód pochodzenia wydania
+
+Inspekcja lifecycle weryfikuje zapisany run rezerwacji oraz powiązanie
+sign-intent, builda, atestacji, podpisu i artefaktu. Nie pobiera APK,
+nie nadaje uprawnień instalacyjnych ani wydawniczych. Istniejący claim
+oznacza wyłącznie RECONCILE. Wszystkie blokady pozostają aktywne.

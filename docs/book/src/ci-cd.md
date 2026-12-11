@@ -236,3 +236,15 @@ późniejszą zmianę main od zmiany tożsamości. Odwołana autoryzacja nadal
 oznacza STOP. To izolowany model odczytowy, a nie aktywna ścieżka zapisu.
 Obserwacja ref i zapis claim nie są atomowe. Integracja rzeczywistego
 ACK claim, autoryzacji i lifecycle oraz writer pozostają nieodebrane.
+
+### #623 D3-B — inspekcja pochodzenia lifecycle
+
+Odczytowa operacja inspect-manual-lifecycle wiąże rezerwację schema 3
+z zapisanym pochodzeniem workflow oraz dokładnym run/attempt/job.
+Sprawdza rzeczywiste kroki niezależnego builda, atestacji i podpisu,
+powiązany sign-intent oraz tożsamość dostępnego artefaktu. Powtarza
+odczyt rejestru i main przed końcem inspekcji. Wcześniejszy lub
+współbieżny claim wymaga RECONCILE; poprawna inspekcja nadal zwraca HOLD.
+Metadane Actions i trwała historia nie dowodzą bieżącej zgody właściciela
+ani otrzymania ACK claim przez ten sam proces. Oba tryby writera są
+odrzucane przez tę operację; bez zmian przypięcia OIDC i produkcji.

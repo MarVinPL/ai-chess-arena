@@ -777,6 +777,133 @@ def tr08_snapshot_decision(api, request, code, *, claim_outcome, authorization_v
     return {"decision": "STOP" if changed else "ELIGIBLE", "main_changed": changed}
 
 
+def verify_trusted_job_origin(api, request, origin, name, step, *, completed_run):
+    """Corroborate an immutable journal origin against GitHub Actions metadata.
+
+    Historical evidence is not a current authorization or an OIDC token.
+    """
+    require(origin.get("repository") == REPOSITORY
+            and all(positive_integer(origin.get(k)) for k in ("run_id", "run_attempt", "job_id")),
+            "invalid trusted job origin")
+    run_id, attempt, job_id = (origin[k] for k in ("run_id", "run_attempt", "job_id"))
+    path = ".github/workflows/worker-android-trusted-release.yml"
+    workflow = api("actions/workflows/worker-android-trusted-release.yml")
+    require(workflow.get("path") == path and positive_integer(workflow.get("id")),
+            "trusted workflow identity differs")
+    run = api(f"actions/runs/{run_id}/attempts/{attempt}")
+    require(all(positive_integer(run.get(k)) for k in ("id", "run_attempt", "workflow_id"))
+            and run["id"] == run_id and run["run_attempt"] == attempt
+            and run["workflow_id"] == workflow["id"] and run.get("path") == path
+            and run.get("event") == "workflow_dispatch" and run.get("head_branch") == "main"
+            and run.get("head_sha") == request["workflow_sha"]
+            and run.get("repository", {}).get("full_name") == REPOSITORY
+            and run.get("head_repository", {}).get("full_name") == REPOSITORY,
+            "trusted origin run identity differs")
+    if completed_run:
+        require(run.get("status") == "completed" and run.get("conclusion") == "success",
+                "reservation origin run did not pass")
+    else:
+        require(run.get("status") in ("in_progress", "completed"),
+                "signing origin run is unavailable")
+    page = api(f"actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")
+    jobs = page["jobs"]
+    require(isinstance(jobs, list) and page.get("total_count") == len(jobs)
+            and 0 < len(jobs) <= 100, "incomplete trusted job listing")
+    require(all(positive_integer(j.get("id")) for j in jobs)
+            and len({j["id"] for j in jobs}) == len(jobs), "duplicate or invalid trusted job ID")
+
+    def verify_job(job_name, required_steps, expected_id=None):
+        matches = [job for job in jobs if job.get("name") == job_name]
+        require(len(matches) == 1, "ambiguous trusted origin job")
+        job = matches[0]
+        require((expected_id is None or job["id"] == expected_id)
+                and positive_integer(job.get("run_id")) and job["run_id"] == run_id
+                and positive_integer(job.get("run_attempt")) and job["run_attempt"] == attempt
+                and job.get("head_sha") == request["workflow_sha"] and job.get("head_branch") == "main"
+                and job.get("status") == "completed" and job.get("conclusion") == "success"
+                and job.get("labels") == ["ubuntu-24.04"]
+                and isinstance(job.get("runner_name"), str)
+                and job["runner_name"].startswith("GitHub Actions "), "trusted origin job did not pass")
+        for required_step in required_steps:
+            steps = [item for item in job.get("steps", []) if item.get("name") == required_step]
+            require(len(steps) == 1 and steps[0].get("status") == "completed"
+                    and steps[0].get("conclusion") == "success", "trusted origin step did not pass")
+
+    if name == "sign":
+        verify_job("build", ("Compile Android Worker in an untrusted job WITHOUT secrets",
+                             "Verify unsigned-by-original APK identity and make content-addressed artifact"))
+        verify_job("attest", ("Independently verify build APK before attestation",
+                              "Record independently verified build evidence"))
+        verify_job(name, ("Verify immutable attestation before accessing signing secrets", step,
+                          "Independently verify original signature, version and provenance"), job_id)
+    else:
+        verify_job(name, (step,), job_id)
+    return {"run_id": run_id, "run_attempt": attempt, "job_id": job_id}
+
+
+def inspect_manual_lifecycle(api, request, code):
+    """Review schema-3 evidence without granting, renewing or exercising write authority."""
+    require(reservation_identity(request) == request and request["channel"] == "Pre-release"
+            and request["source_sha"] == request["workflow_sha"] and code_ok(code),
+            "invalid manual lifecycle request")
+    _, records, claims, receipts, stages, abandoned, intents = read_registry(
+        api, include_lifecycle=True, include_abandoned=True, include_sign_intents=True)
+    require(records.get(code) == request, "manual lifecycle reservation differs")
+    operation = records.operation_keys.get(code)
+    identity = records.source_identities.get(operation, {})
+    require(identity.get("source_kind") == "merged-main"
+            and identity.get("source_policy_version") == 1, "manual lifecycle requires schema 3")
+    result = {"operation_id": operation, "version_code": code, "release_authorized": False,
+              "writer_activation": "HOLD"}
+    if code in abandoned:
+        return {**result, "decision": "STOP", "state": "ABANDONED"}
+    if code in receipts or code in claims:
+        # Durable history alone does not establish that THIS caller received
+        # a successful claim response. Recovery is deliberately read-only.
+        return {**result, "decision": "RECONCILE",
+                "state": "PUBLISHED" if code in receipts else "PUBLICATION_CLAIMED"}
+    require(code == records.current_code, "manual lifecycle reservation is not current")
+    qualification = qualify_manual_release(api, request)
+    origin = verify_trusted_job_origin(
+        api, request, identity["source_authorization"], "reserve",
+        "Reserve an Android versionCode for the exact source", completed_run=True)
+    lifecycle = stages.get(code, {})
+    stage = next((name for name in reversed(STAGES) if name in lifecycle), None)
+    if stage == "signed":
+        signed = lifecycle["signed"][0]
+        sign_origin = signed.get("sign_origin")
+        validate_sign_origin(sign_origin)
+        require((code, str(sign_origin["run_id"])) in intents,
+                "signed lifecycle has no matching signing intent")
+        verify_trusted_job_origin(api, request, sign_origin, "sign",
+                                  SIGNING_STEP, completed_run=False)
+        artifact = api(f"actions/artifacts/{sign_origin['artifact_id']}")
+        require(artifact.get("id") == sign_origin["artifact_id"]
+                and artifact.get("name") == SIGNED_ARTIFACT and artifact.get("expired") is False
+                and artifact.get("workflow_run", {}).get("id") == sign_origin["run_id"]
+                and artifact.get("workflow_run", {}).get("head_sha") == request["workflow_sha"]
+                and positive_integer(artifact.get("size_in_bytes")),
+                "signed origin artifact differs")
+    # Repeat the registry observation; a concurrent claim, supersession,
+    # withdrawal or new lifecycle record invalidates this review.
+    _, current, current_claims, current_receipts, current_stages, current_abandoned, current_intents = read_registry(
+        api, include_lifecycle=True, include_abandoned=True, include_sign_intents=True)
+    require(current.current_code == code and current.get(code) == request
+            and current.operation_keys.get(code) == operation
+            and current.source_identities.get(operation) == identity
+            and current_stages.get(code, {}) == lifecycle
+            and {k: v for k, v in current_intents.items() if k[0] == code}
+            == {k: v for k, v in intents.items() if k[0] == code}
+            and code not in current_abandoned, "manual lifecycle changed during review")
+    if code in current_claims or code in current_receipts:
+        return {**result, "decision": "RECONCILE",
+                "state": "PUBLISHED" if code in current_receipts else "PUBLICATION_CLAIMED"}
+    require(observe_main(api) == request["source_sha"], "main changed during lifecycle review")
+    return {**result, "decision": "HOLD", "state": stage.upper() if stage else "RESERVED",
+            "source": qualification["source"], "ci": qualification["ci"],
+            "reservation_origin": origin, "lifecycle_evidence": lifecycle[stage][0] if stage else None}
+
+
 def initialize(api, baseline_code, evidence):
     baseline, records, _, _ = read_registry(api)
     require(baseline is None, "registry already initialized")
@@ -1242,7 +1369,7 @@ def authorize_signing(api, request, code, unsigned_sha256, build_fingerprint, ru
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("operation", choices=[
-        "initialize", "reserve", "verify", "verify-rulesets", "configure", "claim-publication", "reconcile-publication", "attest", "verify-attestation", "record-signed", "abandon", "clear-abandoned-code", "recovery-status", "verify-recovered-signed", "verify-recovered-draft", "claim-recovered-publication", "metadata", "verify-ci",
+        "initialize", "reserve", "verify", "verify-rulesets", "configure", "claim-publication", "reconcile-publication", "attest", "verify-attestation", "record-signed", "abandon", "clear-abandoned-code", "recovery-status", "verify-recovered-signed", "verify-recovered-draft", "claim-recovered-publication", "metadata", "verify-ci", "inspect-manual-lifecycle",
     ])
     writers = cli.add_mutually_exclusive_group()
     writers.add_argument("--app-writes", action="store_true",
@@ -1286,6 +1413,16 @@ def main():
             return
         repository = os.environ["GITHUB_REPOSITORY"]
         require(args.ci_source_kind is None or args.operation == "verify-ci", "CI source kind is read-only")
+        if args.operation == "inspect-manual-lifecycle":
+            require(repository == REPOSITORY and not (args.app_writes or args.remote_writes)
+                    and code_ok(args.code), "manual lifecycle inspection requires read-only access and code")
+            request = release_identity(*(os.environ[k] for k in (
+                "PR_NUMBER", "SOURCE_SHA", "RESERVATION_WORKFLOW_SHA", "APP_VERSION",
+                "RELEASE_CHANNEL", "TEST_NUMBER",
+            )))
+            print(json.dumps(inspect_manual_lifecycle(GitHub(repository).api, request, args.code),
+                             sort_keys=True))
+            return
         if args.operation == "verify-ci":
             require(repository == REPOSITORY and not (args.app_writes or args.remote_writes),
                     "CI qualification requires read-only repository access")
