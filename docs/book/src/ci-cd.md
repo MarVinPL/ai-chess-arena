@@ -285,3 +285,16 @@ niejednoznaczny squash/rebase wymaga Browser E2E. Wszystkie wymagane
 joby i kroki muszą rzeczywiście zakończyć się sukcesem, z recheck
 run/attempt. Dotychczasowy Latest pozostaje bez zmian.
 Nowe fazy są odczytowe i nie uruchamiają writera ani wydania.
+
+
+### #623 APK-5C — admission i oddzielna autoryzacja w izolacji
+
+Odczytowy plan admission wiąże aktywną rezerwację schema 3,
+jej oryginalny run/attempt/job, dokładne CI i aktualny main przed
+buildem. Testowy adapter używa istniejącego weryfikatora RS256,
+jednorazowego klucza testowego i oddzielnych trwałych zgód dla
+builda, atestacji, podpisanego dowodu i recovery. Zmiana main,
+CI lub cofnięcie zgody przed callbackiem zatrzymuje build.
+Dowody builda i podpisanych bajtów są sprawdzane niezależnie
+w syntetycznym środowisku. To nie jest rzeczywisty build APK,
+autoryzacja GitHub OIDC ani uruchomienie produkcyjnego writera.

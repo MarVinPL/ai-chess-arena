@@ -149,3 +149,14 @@ oraz wymagań CI ustalanych z dokładnego zakresu zmian. Faza build wymaga
 istniejącej aktywnej alokacji schema 3. Pomyślna kwalifikacja nadal
 zwraca release_authorized=false oraz writer_activation=HOLD.
 Brak nowej ścieżki zapisującej w workflow trusted release.
+
+
+### #623 APK-5C — odrębna kwalifikacja recovery
+
+Plan recovery sprawdza istniejący SIGNED, oryginalne SHA-256 APK
+i provenance, checksum, signing intent, dokładny origin oraz artefakt,
+a także bieżący SHA osobnego workflow recovery. Testowy wykonawca
+wymaga odrębnej aktualnej zgody; wcześniejszy token podpisywania
+nie wystarcza. Niepewny lub potwierdzony claim nadal oznacza
+RECONCILE, bez ponowienia publikacji. Pomyślny odczyt oryginalnych
+bajtów nie uruchamia podpisywania, instalacji, writera ani wydania.

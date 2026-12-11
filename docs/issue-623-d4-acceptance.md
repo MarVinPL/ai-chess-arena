@@ -65,11 +65,11 @@ SQLite approval/attempt store is temporary and uses synthetic authority.
 | TR-T13 | I-PASS | M active/unreconciled allocation denial; R withdrawal and abandonment regressions. |
 | TR-T14 | I-PASS | R mixed history and rollback; M reviewed reuse preserves history. |
 | TR-T15 | I-PASS | R schema3 V1 projection, feed/Visual Preview regressions; Rust candidate tests. |
-| TR-T16 | PARTIAL | F fingerprint mismatch denied; trusted certificate checks retained in workflow, but new signed release path not exercised. |
+| TR-T16 | I-PASS | APK-5C: independently pinned fixture build evidence, actual fixture-byte hashes and fingerprint verifier; mismatched certificate/identity observation and fingerprint denied before signed record. Actual APK signature validation on new route remains HOLD. |
 | TR-T17 | I-PASS | O signed synthetic JWT rejects wrong repo/ref/workflow SHA/event/audience; current writer rejects schema3. |
-| TR-T18 | PARTIAL | M main change before synthetic built stage and claim stops; actual new release build admission is not wired. |
+| TR-T18 | I-PASS | APK-5C: authenticated test admission before build callback, original reserve origin and exact CI, main/CI/revocation recheck immediately before callback; changed main causes STOP without build or write. Live route still HOLD. |
 | TR-T19 | I-PASS | R lost release/receipt responses; M lost receipt ACK exact readback. |
-| TR-T20 | PARTIAL | R original artifact recovery; M schema3 exact recovered bytes read-only; separate authorized merged-main recovery writer integration missing. |
+| TR-T20 | PARTIAL | APK-5C: separately authenticated diagnostic recovery of original bytes after main move, exact sign origin/intent/artifact, changed evidence denied, existing/uncertain claim reconcile-only. Recovery claim/receipt writer integration remains absent. |
 | TR-T21 | I-PASS | M uncertain ACK, restart, competing subprocess and replay tests. |
 | TR-T22 | I-PASS | No runtime/source changes; dispatch, update-hold and resume regressions pass. |
 | TR-T23 | I-PASS | M missing independent synthetic approval, changed actor/bytes, revocation denied; no production grant. |
@@ -124,12 +124,12 @@ SQLite approval/attempt store is temporary and uses synthetic authority.
 
 | Group | Rows | I-PASS | PARTIAL |
 |---|---:|---:|---:|
-| TR | 24 | 17 | 7 |
+| TR | 24 | 19 | 5 |
 | D1 | 16 | 13 | 3 |
 | D2 | 18 | 16 | 2 |
-| Total | 58 | 46 | 12 |
+| Total | 58 | 48 | 10 |
 
-All rows reviewed; D4 PARTIAL. The 46 isolated passes are not formal
+All rows reviewed; D4 PARTIAL. The 48 isolated passes are not formal
 end-to-end acceptance of the Issue. In particular D2-T01/T05/T06
 describe synthetic admission/checkout/routing proof; TR-T10 still
 requires an actual manual dispatch. No checklist is marked complete
@@ -141,12 +141,13 @@ merely because its isolated evidence passed.
   mandatory docs/required Browser and latest-attempt checks. Live merged-main
   trusted-release routing, actual manual CI and historical evidence strictness
   remain open. Keep historical Latest policy unchanged.
-- I03/I04: current authenticated authorization and production-compatible
-  transport/fencing, distinct secret-free build/attestation/sign path and
-  signed artifact identity; do not activate or sign in this audit.
-- I05/I06: preserve TR08-B checkpoints and ACK/receipt distinction; isolate
-  recovery with separate authorization. No atomic cross-system ref/claim
-  observation is asserted.
+- I03/I04: APK-5C exercises existing RS256 verifier, durable test approvals,
+  distinct synthetic build/attest/sign roles and actual fixture hashes.
+  Real GitHub OIDC job/phase binding, production-compatible transport/fencing,
+  and actual signed APK path are not established; no activation/signing.
+- I05/I06: APK-5C pre-build checkpoint and separately approved original-byte
+  recovery diagnostic preserve TR08-B and ACK/receipt distinction. Recovery
+  claim/receipt integration remains open. No atomic cross-system observation.
 - I07: readers-first inventory, compatible readers, controlled rollback and
   exact writer SHA; actual migration F remains separately authorized HOLD.
 - I08: independent free resource/storage admission and real queue contention
@@ -199,3 +200,35 @@ merged-main release dispatch, actual manual CI evidence and production
 authorization are not enabled. No manual dispatch, Pages publication,
 reservation or writer activation. All HOLDs and final ARM64 requirement
 remain.
+
+
+## APK-5C follow-up — authenticated isolated admission and recovery
+
+Input HEAD fe5474de7d19266296d34663eadccb7b18054b61: all five CI workflows
+SUCCESS, including Python 48872656229 and ARM64 48872656238. No rerun.
+The original admin-work connector was unavailable; existing debian-local
+administrative SSH session verified the same VPS/checkout and exact
+branch/main, without changing connection configuration.
+
+Evidence: tests/test_android_manual_authenticated_lifecycle.py adds 55
+isolated cases, expanded regression 638/638 PASS (one expected duplicate
+ZIP fixture warning). The actual existing RS256 identity verifier is
+exercised with ephemeral local test keys and synthetic claims, with durable
+SQLite approvals and independent fixture job catalog. No real OIDC token.
+The new read-only admission plan binds original reserve origin, exact CI,
+active schema-3 reservation and current main before any build callback.
+Test executor requires same-session admission to record built evidence.
+Independent attestation verifies real fixture bytes and the existing
+fingerprint verifier against pinned fixture observations. Signed review
+rejects mismatched certificate observation/fingerprint, bytes, identity,
+size, native libraries, zipalign, backup and provenance before synthetic
+write. No real APK certificate validation or signing is claimed.
+
+Recovery diagnostic verifies original signed bytes and trusted origin,
+requires independently approved current recovery workflow/actor/plan,
+and rechecks data and approval. It returns RECOVERED_BYTES_VERIFIED
+with writer HOLD and no release authorization; uncertain or existing
+claim remains RECONCILE. Recovery claim/receipt writer integration is
+still absent. TR-T16 and TR-T18 gain isolated PASS; TR-T20 remains PARTIAL.
+Total: 48 I-PASS / 10 PARTIAL. All original HOLDs remain; no live workflow,
+writer, reservation, signing, production, publication or paid operation.

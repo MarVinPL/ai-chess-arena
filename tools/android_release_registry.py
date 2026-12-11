@@ -841,6 +841,32 @@ def qualify_release_ci_gate(api, request, *, phase, source_kind=None, code=None)
     return {**result, "gate": phase, "writer_activation": "HOLD"}
 
 
+def plan_manual_build_admission(api, request, code):
+    """Read-only pre-build checkpoint, not permission to execute a build.
+
+    Bind the original reservation and exact CI evidence before a caller
+    seeks independent approval. Never reuse an already-built operation.
+    """
+    records, stages, intents = manual_write_plan_context(api, request, code)
+    require(not stages and not any(k[0] == code for k in intents),
+            "build already started; review existing evidence")
+    operation = records.operation_keys[code]
+    identity = records.source_identities[operation]
+    origin = verify_trusted_job_origin(
+        api, request, identity["source_authorization"], "reserve",
+        "Reserve an Android versionCode for the exact source", completed_run=True)
+    qualification = qualify_release_ci_gate(api, request, phase="build",
+                                             source_kind="merged-main", code=code)
+    current, current_stages, current_intents = manual_write_plan_context(api, request, code)
+    require(current.operation_keys[code] == operation
+            and current.source_identities[operation] == identity
+            and not current_stages and not any(k[0] == code for k in current_intents)
+            and observe_main(api) == request["source_sha"], "build admission changed")
+    return {"key": "diagnostic-build-admission-" + operation, "target": request["source_sha"],
+            "record": {"operation_id": operation, "version_code": code, "request": request,
+                       "reservation_origin": origin, "qualification": qualification}, "existing": False}
+
+
 def tr08_snapshot_decision(api, request, code, *, claim_outcome, authorization_valid,
                            confirmed_claim=None):
     """Read-only decision model for the new source policy, not a publication grant.
@@ -946,6 +972,22 @@ def verify_trusted_job_origin(api, request, origin, name, step, *, completed_run
     return {"run_id": run_id, "run_attempt": attempt, "job_id": job_id}
 
 
+def verify_manual_signed_origin(api, request, signed):
+    """Corroborate original signing metadata, not a fresh grant."""
+    origin = signed.get("sign_origin")
+    validate_sign_origin(origin)
+    verify_trusted_job_origin(api, request, origin, "sign",
+                              SIGNING_STEP, completed_run=False)
+    artifact = api(f"actions/artifacts/{origin['artifact_id']}")
+    require(artifact.get("id") == origin["artifact_id"]
+            and artifact.get("name") == SIGNED_ARTIFACT and artifact.get("expired") is False
+            and artifact.get("workflow_run", {}).get("id") == origin["run_id"]
+            and artifact.get("workflow_run", {}).get("head_sha") == request["workflow_sha"]
+            and positive_integer(artifact.get("size_in_bytes")),
+            "signed origin artifact differs")
+    return origin
+
+
 def inspect_manual_lifecycle(api, request, code):
     """Review schema-3 evidence without granting, renewing or exercising write authority."""
     require(reservation_identity(request) == request and request["channel"] == "Pre-release"
@@ -980,15 +1022,7 @@ def inspect_manual_lifecycle(api, request, code):
         validate_sign_origin(sign_origin)
         require((code, str(sign_origin["run_id"])) in intents,
                 "signed lifecycle has no matching signing intent")
-        verify_trusted_job_origin(api, request, sign_origin, "sign",
-                                  SIGNING_STEP, completed_run=False)
-        artifact = api(f"actions/artifacts/{sign_origin['artifact_id']}")
-        require(artifact.get("id") == sign_origin["artifact_id"]
-                and artifact.get("name") == SIGNED_ARTIFACT and artifact.get("expired") is False
-                and artifact.get("workflow_run", {}).get("id") == sign_origin["run_id"]
-                and artifact.get("workflow_run", {}).get("head_sha") == request["workflow_sha"]
-                and positive_integer(artifact.get("size_in_bytes")),
-                "signed origin artifact differs")
+        verify_manual_signed_origin(api, request, signed)
     # Repeat the registry observation; a concurrent claim, supersession,
     # withdrawal or new lifecycle record invalidates this review.
     _, current, current_claims, current_receipts, current_stages, current_abandoned, current_intents = read_registry(
@@ -1570,6 +1604,42 @@ def configure(path, code):
     android = config.setdefault("bundle", {}).setdefault("android", {})
     android.update(versionCode=code, autoIncrementVersionCode=False)
     path.write_text(json.dumps(config, indent=2) + "\n")
+
+
+def plan_manual_recovery(api, request, code, directory, recovery_workflow_sha):
+    """Read-only plan for separately authorized original-byte recovery.
+
+    Historical signing evidence and an observed current recovery workflow
+    are necessary but never grant new publication or signing authority.
+    """
+    require(isinstance(recovery_workflow_sha, str)
+            and re.fullmatch(SHA, recovery_workflow_sha), "invalid recovery workflow SHA")
+    records, stages, intents = manual_write_plan_context(api, request, code)
+    operation = records.operation_keys[code]
+    identity = records.source_identities[operation]
+    require("signed" in stages, "recovery requires active SIGNED operation")
+    signed = verify_recovered_signed(api, request, code, directory)
+    require(signed == stages["signed"][0], "recovery evidence changed")
+    origin = verify_manual_signed_origin(api, request, signed)
+    require((code, str(origin["run_id"])) in intents, "missing original signing intent")
+    require(0 < (directory / "worker-arm64.apk").stat().st_size < 209715200,
+            "recovered APK size differs from policy")
+    require(observe_main(api) == recovery_workflow_sha, "recovery workflow is not current main")
+    current, current_stages, current_intents = manual_write_plan_context(api, request, code)
+    require(current.operation_keys[code] == operation
+            and current.source_identities[operation] == identity
+            and current_stages == stages
+            and {k: v for k, v in current_intents.items() if k[0] == code}
+            == {k: v for k, v in intents.items() if k[0] == code},
+            "recovery reservation changed")
+    require(verify_recovered_signed(api, request, code, directory) == signed,
+            "recovered bytes changed")
+    require(observe_main(api) == recovery_workflow_sha, "recovery workflow changed")
+    return {"key": "diagnostic-recovery-" + operation, "target": recovery_workflow_sha,
+            "record": {"operation_id": operation, "version_code": code, "request": request,
+                       "source_identity": identity, "signed_evidence": signed,
+                       "recovery_workflow_sha": recovery_workflow_sha,
+                       "release_authorized": False, "writer_activation": "HOLD"}, "existing": False}
 
 
 def fingerprint_for(request, code, unsigned_sha256, build_fingerprint):

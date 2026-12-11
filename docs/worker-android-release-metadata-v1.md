@@ -462,3 +462,42 @@ under its existing settings). The trusted-release workflow and writer
 activation remain unchanged. Actual merged-main release routing,
 authenticated authorization, full historical CI strictness, real
 manual-main CI and resource/queue qualification remain open.
+
+
+### APK-5C — authenticated isolated admission, attestation and recovery
+
+The read-only build admission plan requires an active exact schema-3
+reservation with no lifecycle or signing intent, independently observed
+completed reserve origin, exact scoped CI and current main. It rechecks
+reservation identity, stages and main. The test executor binds a separate
+approval and synthetic RS256 token to the exact plan, actor and phase,
+rechecks immediately before a fixture build callback and after return,
+and records built evidence only after same-session admission and local
+byte/manifest verification.
+
+The isolated test executor uses the existing verify_identity implementation
+and a locally generated RSA key with a fixture public-key resolver. The
+test-only phase/job claims and independent role catalog are deliberately
+synthetic; no assertion is made that GitHub OIDC supplies these claims.
+The approval ledger remains SQLite in pytest temporary directories.
+The builder and attester have distinct fixture job identities. Actual
+fixture byte hashes and verify_build_evidence are checked against
+independently pinned expected inputs. Signed fixture review validates
+exact historical certificate observation, package, ABI, version, native
+libraries, zipalign, backup policy, size, signature observation, original
+artifact/job origin, signing intent, checksum and complete provenance
+before writing a simulated signed record. No actual APK signing or
+cryptographic verification of an APK certificate is performed.
+
+The read-only recovery plan uses the existing original-byte verifier
+and shared signed-origin corroboration, retains source/operation identity,
+checks original intent, size and current recovery workflow SHA, and
+rechecks the evidence. A separate authenticated test approval is required;
+the original signer token cannot authorize recovery. Existing or uncertain
+claim attempts remain reconcile-only. A successful diagnostic reports
+RECOVERED_BYTES_VERIFIED with release_authorized=false and
+writer_activation=HOLD. It does not create a recovery claim or receipt.
+No production writer/CLI/workflow activation, real reservation, actual
+GitHub OIDC token, publication or installation is exercised. Current
+authorization transport, independent real APK inspection and recovery
+claim/receipt integration remain open; observations are not atomic.
