@@ -69,11 +69,15 @@ class InstalledInputsTests(unittest.TestCase):
             crate.mkdir(parents=True)
             manifest = crate / "Cargo.toml"
             manifest.write_text("[package]")
-            package = dict(id="crate", manifest_path=str(manifest),
+            package = dict(id="crate", name="example", version="1", manifest_path=str(manifest),
                            source="registry+https://github.com/rust-lang/crates.io-index")
             graph = dict(packages=[dict(id="root", name="worker", version="1"), package], resolve=dict(root="root", nodes=[
                 dict(id="root", features=[], dependencies=["crate"]), dict(id="crate", features=[], dependencies=[])]))
             baseline = measure_crates(graph, home)
+            self.assertEqual(baseline["packages"], [
+                dict(name="example", version="1", id="crate", features=[], dependencies=[],
+                     tree_sha256=tree_digest(crate))
+            ])
             (crate.parent / "unrelated").write_bytes(b"other cache entry")
             self.assertEqual(measure_crates(graph, home), baseline)
             root_features = graph["resolve"]["nodes"][0]["features"]

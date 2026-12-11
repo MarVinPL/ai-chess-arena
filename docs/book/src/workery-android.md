@@ -93,3 +93,5 @@ Inwentarz instalacji obejmuje nazwy względne, tryby plików, SHA-256 zawartośc
 Po weryfikacji APK runner wykonuje `cargo metadata --locked --offline` dla ARM64. W logu zapisuje liczbę zewnętrznych skrzynek i skrót ich plików, zależności oraz cech grafu. Wynik opisuje graf zwrócony przez Cargo z domyślnymi cechami. Do decyzji o ponownym użyciu APK potrzebne jest jeszcze potwierdzenie cech rzeczywiście użytych przez Tauri.
 
 Przy braku dokładnego trafienia cache Gradle job compile-only może odtworzyć moduły z potwierdzonego cache joba warm-up dla tej samej wersji cache, systemu i architektury. Gradle nadal rozwiązuje zależności projektu i kompiluje APK. Pomiar JDK obejmuje również bajty systemowego magazynu certyfikatów, gdy instalacja wskazuje na `/etc/ssl/certs/adoptium/cacerts`. Przy innym zewnętrznym łączu log wskazuje przyczynę braku pomiaru.
+
+W logu joba Android każdy wpis `android_cargo_package` zawiera nazwę, wersję, identyfikator Cargo, aktywne cechy, bezpośrednie zależności i SHA-256 rozpakowanego drzewa plików. Przy zmianie skrótu zbiorczego można porównać wersje pakietów, a następnie graf i zawartość drzew.

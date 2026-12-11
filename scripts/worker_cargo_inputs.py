@@ -32,7 +32,13 @@ def measure_crates(metadata, cargo_home):
     if not records:
         raise ValueError("No external crates measured")
     data = json.dumps([root, sorted(records)], separators=(",", ":")).encode()
-    return {"external_crates": len(records), "sha256": hashlib.sha256(data).hexdigest()}
+    inventory = [
+        {"name": packages[key]["name"], "version": packages[key]["version"],
+         "id": key, "features": features, "dependencies": dependencies, "tree_sha256": digest}
+        for key, features, dependencies, digest in sorted(records)
+    ]
+    return {"external_crates": len(records), "sha256": hashlib.sha256(data).hexdigest(),
+            "root": root, "packages": inventory}
 
 
 def main():
@@ -43,7 +49,10 @@ def main():
         check=True, timeout=90,
     )
     cargo_home = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo"))
-    print(json.dumps({"android_cargo_metadata": measure_crates(json.loads(result.stdout), cargo_home)}))
+    measurement = measure_crates(json.loads(result.stdout), cargo_home)
+    for package in measurement.pop("packages"):
+        print(json.dumps({"android_cargo_package": package}, separators=(",", ":")))
+    print(json.dumps({"android_cargo_metadata": measurement}))
 
 
 if __name__ == "__main__":
