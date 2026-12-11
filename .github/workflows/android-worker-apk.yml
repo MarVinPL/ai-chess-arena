@@ -231,3 +231,6 @@ jobs:
           sha256sum --check "$checksum"
           printf 'compile-only: verified versionName=%s\n' "$version"
           cat "$checksum"
+      - name: Measure locked Android Cargo dependencies after verified build
+        working-directory: .
+        run: python3 -m scripts.worker_cargo_inputs

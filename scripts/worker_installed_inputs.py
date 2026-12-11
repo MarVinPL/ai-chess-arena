@@ -17,7 +17,13 @@ def tree_digest(root):
         raise ValueError("Expected an installation directory")
     digest = hashlib.sha256(b"arena-installed-tree-v1\0")
     count = 0
-    for path in sorted(root.rglob("*")):
+    def fail_walk(error):
+        raise error
+
+    paths = []
+    for directory, directories, files in os.walk(root, onerror=fail_walk):
+        paths.extend(Path(directory) / name for name in directories + files)
+    for path in sorted(paths):
         mode = path.lstat().st_mode
         if stat.S_ISLNK(mode):
             target = path.resolve(strict=True)
@@ -48,7 +54,7 @@ def installed_inputs(project):
         "android_platform_tools": sdk / "platform-tools",
         "ndk": Path(os.environ["NDK_HOME"]),
         "jdk": Path(os.environ["JAVA_HOME"]),
-        "npm_dependencies": project / "node_modules",
+        "npm_dependencies": project.absolute() / "node_modules",
     }
     node = shutil.which("node")
     tool_cache = os.environ.get("RUNNER_TOOL_CACHE")

@@ -89,3 +89,5 @@ Przycisk „Sprawdź silnik i pamięć” korzysta nadal z dotychczasowych dwóc
 Po instalacji ikon i przed kompilacją job Android wylicza SHA-256 wygenerowanego projektu, manifestu i klucza Gradle. W logu pomiarowi towarzyszą SHA checkoutu i drzewa Git.
 
 Inwentarz instalacji obejmuje nazwy względne, tryby plików, SHA-256 zawartości i cele dowiązań w obrębie instalacji. Dowiązanie poza katalog, brak plików lub brak dostępu daje nieznany wynik dla tej instalacji.
+
+Po weryfikacji APK runner wykonuje `cargo metadata --locked --offline` dla ARM64. W logu zapisuje liczbę zewnętrznych skrzynek i skrót ich plików, zależności oraz cech grafu. Wynik opisuje graf zwrócony przez Cargo z domyślnymi cechami. Do decyzji o ponownym użyciu APK potrzebne jest jeszcze potwierdzenie cech rzeczywiście użytych przez Tauri.
