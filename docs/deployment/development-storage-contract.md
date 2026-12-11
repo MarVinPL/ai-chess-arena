@@ -730,6 +730,39 @@ production rollback requires separate owner approval.
   operational acceptance of #586. #510 remains dormant and will need
   synchronization/review if ever resumed.
 
+## #583 stage 1 — bounded release inventory and dry-run
+
+See docs/deployment/release-retention-contract.md and
+tools/release_retention.py. Stage 1 observes actual directory metadata
+and bounded manifest commitments without following release/selector
+symlinks or recursively scanning content. It does not authenticate
+manifest/consumer claims, reserve slots, authorize deletion or implement
+selector changes. Retention target 3, hard limit 5 including staging and
+pinned; unknown or incomplete inventory fails closed. #584/#585 retain
+their responsibilities. No operational change.
+
+## #583 stage 2 — protected reservation
+
+See tools/release_slots.py and docs/deployment/release-retention-contract.md.
+Preprovisioned pinned lock and append-only bounded ledger, shared
+flock, exact mount/boot/device/UUID checks and descriptor-based actual
+capacity preflight. Count staged and outstanding slots without double
+counting; preserve independent 11 GiB root reserve and inode floors.
+Durable append/fsync/readback tested on isolated fixtures; no
+materialization or cleanup authority, no provisioning, no deployment.
+Trusted qualification, real recovery and writer enforcement remain gates.
+
+## #583 stage 3 — qualified lifecycle and retention revalidation
+
+See tools/release_lifecycle.py and docs/deployment/release-retention-contract.md.
+Versioned append-only v2 reservations/staging/publication/cancellation/
+retirement observations, actual bounded tree verification against
+independent manifest pins, exact dry-run hash and revalidation under
+shared lock. Recovery classifies ambiguity without automatic adoption
+or clearing; no real release deletion or materialization API. Existing
+v1 tests preserved; no automatic migration. Actual #584/#585
+consumer/backup proof, independent head and deployment remain gates.
+
 ## Stage 3A — source-only light SDK/Rustup contract (#586)
 
 After #582 / PR #596 merged, this first independent implementation step

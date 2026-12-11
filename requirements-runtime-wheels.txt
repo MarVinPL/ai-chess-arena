@@ -1,0 +1,2 @@
+-r requirements-crypto.txt
+python-chess==1.999 --hash=sha256:93b562f8f1124cb7bf56fb095e18743758e69dc6a028ccda0badcaa5c59d88c8

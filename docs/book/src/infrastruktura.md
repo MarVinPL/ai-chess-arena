@@ -20,6 +20,8 @@ Wersjonowane pliki `deploy/systemd/` opisują wydzieloną usługę Arena API i w
 
 Dokumenty deploymentowe przewidują bramkę instalacji, walidację, rollback i kontrolę zapisywalności ścieżki SQLite. Testy jednostek systemd, ścieżki zapisu SQLite i modułu Caddy są źródłami regresji. Przed rzeczywistą zmianą wymagany jest osobny przegląd konfiguracji, kopii zapasowej, uprawnień i planu wycofania. Nie publikujemy wewnętrznych adresów, portów, kont usługowych ani konkretnych ścieżek produkcyjnych.
 
+Przygotowanie zależności Python (#609) rozdziela świeże środowiska runtime (9 przypięć, także dla testów WWW), dev (15) oraz registry (9). Profil serwerowego rejestru wydań Androida zachowuje PyJWT[crypto] 2.15.1 i gunicorn 27.0.1, bez chess i pytest. [Bootstrap](https://github.com/MarVinPL/ai-chess-arena/blob/8f195530676a56c79355ce2ec40c140dc03da25f/tools/bootstrap_python.py) odmawia nadpisania istniejącego środowiska; nowy staging venv wymaga uprzedniej kontroli zasobów, a przełączenie usługi osobnej zgody na wdrożenie. Kwalifikacja na Linux x86_64/Python 3.13 nie potwierdza działania na pozostałych platformach, nawet przy przypiętych hashach ich wheel. Nie jest to globalna aktualizacja Pythona ani potwierdzenie zmiany aktywnego środowiska.
+
 Źródła i testy: [deploy/systemd/README.md](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/deploy/systemd/README.md), [deploy/caddy/README.md](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/deploy/caddy/README.md), [tests/test_systemd_unit.py](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/tests/test_systemd_unit.py), [tests/test_sqlite_systemd_write_path.py](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/tests/test_sqlite_systemd_write_path.py), [tests/test_caddy_module.py](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/tests/test_caddy_module.py).
 
 ## Izolowane środowisko testów WWW
@@ -70,6 +72,12 @@ state, lock and monotonic reservation floor. Import cannot authorize
 reader access; serving cannot authorize import/recovery. Actual SSH
 acceptance remains a distinct gate for serving. No new daemon, account,
 mount, configuration or time-state change in this source stage.
+
+#583 etap 1: planowana struktura /opt/ai-chess-arena/releases, chronione current/previous, staging liczone osobno; nieznane wpisy i brak pełnej kwalifikacji blokują kandydatów retencji. Ograniczony skaner tylko do odczytu, bez tworzenia katalogów wydań i zmian produkcji. #584/#585 zachowują granice odpowiedzialności.
+
+#583 etap 2: proponowany chroniony /opt/ai-chess-arena/slot-state (0700), istniejące lock i reservations.jsonl (0600), bez automatycznego tworzenia ani zerowania. Rezerwacje i staging liczone łącznie do 5, zapas 11 GiB na / i rzeczywiste inode/mount; pełna weryfikacja konsumentów i rekoncyliacja pozostają bramkami. Nie utworzono tych zasobów produkcyjnych.
+
+#583 etap 3: rejestr v2 nie migruje automatycznie v1; wymagany niezależny aktualny hash, jawne potwierdzenie rezygnacji/wycofania, brak zwolnienia slotu na podstawie samego zniknięcia katalogu. Chronione pin/rollback/current/previous i kwalifikacja konsumentów, pełny zakres w docs/deployment/release-retention-contract.md. Nie utworzono produkcyjnego rejestru.
 
 3A (#586): czysty model źródłowy lekkiego profilu SDK/Rustup (tools/light_development_contract.py), sześć zamkniętych operacji wersji/targetu, kontrola danych preflight, limitów sandboxu i HOLD na podstawie syntetycznych faktów. Każdy wynik ma execution_authorized=False. Bez launchera, konta, jednostki systemd, aktywacji i ponownego kopiowania; chroniony obserwator, rzeczywiste wymuszanie limitów, walidacja wyników i trwałe dowody wymagają następnych etapów. #583–#585 zachowują własne granice odpowiedzialności.
 
