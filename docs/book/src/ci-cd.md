@@ -209,3 +209,18 @@ potwierdzenie rzeczywistej współbieżności schedulera. Potwierdzenie darmowyc
 zasobów przed dispatch, dokładny odbiór run/attempt/job, integracja obu
 bramek CI, D3 i odbiór operacyjny pozostają wymagane. Nie uruchomiono
 ręcznej kompilacji, nie aktywowano writera ani wydania.
+
+### #623 D2-B — wspólna bramka dowodów CI
+
+Rezerwacja i preflight buildu korzystają z jednego weryfikatora rejestru.
+Preflight pobiera kod z dokładnego zaufanego SHA workflow i wywołuje
+wyłącznie verify-ci; nie uzyskuje możliwości zapisu. Dotychczasowe zestawy
+wymaganych jobów dla Pre-release PR oraz Latest pozostają bez zmian.
+
+Nowa, na razie wyłącznie odczytowa kwalifikacja merged-main Pre-release
+wymaga trzech workflow dispatch na tym samym SHA main: Python, Rust i
+Android. Weryfikuje tożsamość workflow, repozytorium i runu, najnowszy
+run oraz jego dokładny attempt, job, runner i wymagane zakończone kroki.
+Brak pełnych danych, nowszy nieudany run, pominięta kompilacja, niespójny
+attempt lub aktywny desktop/prune oznaczają odmowę. D3 dopiero zintegruje
+ten wynik z autoryzacją release i TR08-B. Nie włączono trybu wydawniczego.

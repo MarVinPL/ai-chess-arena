@@ -581,9 +581,98 @@ def abandon_release(api, request, code, reason):
     return decision
 
 
-def verify_test_ci(api, request):
-    """Require successful runs and actual jobs for the exact authorized source."""
+def manual_ci_jobs(api, source):
+    """Exact-main evidence only; this read grants no release or allocation authority."""
+    require(isinstance(source, str) and re.fullmatch(SHA, source), "invalid CI source SHA")
+    evidence = []
+    specs = (
+        ("python-tests.yml", "tests", "ubuntu-latest", ("Checkout", "Run complete test suite")),
+        ("worker-rust-tests.yml", "rust-unit-tests", "ubuntu-24.04",
+         ("Run Rust library tests (no desktop packaging)",)),
+        ("worker-multiplatform.yml", "android_main / apk", "ubuntu-24.04",
+         ("Recheck manual exact-main admission after queue",
+          "Recheck manual exact main immediately before compilation",
+          "Compile Android Worker", "Verify signature and SHA-256")),
+    )
+    for workflow, name, runner, steps in specs:
+        path = ".github/workflows/" + workflow
+        meta = api("actions/workflows/" + workflow)
+        require(meta.get("path") == path and positive_integer(meta.get("id")),
+                "unexpected CI workflow identity")
+        route = f"actions/workflows/{workflow}/runs?head_sha={source}&event=workflow_dispatch&per_page=100"
+
+        def latest():
+            page = api(route)
+            runs = page["workflow_runs"]
+            require(isinstance(runs, list) and page.get("total_count") == len(runs)
+                    and 0 < len(runs) <= 100, "missing or incomplete manual CI runs")
+            for run in runs:
+                require(run.get("head_sha") == source and run.get("event") == "workflow_dispatch"
+                        and run.get("head_branch") == "main" and run.get("path") == path
+                        and run.get("workflow_id") == meta["id"]
+                        and run.get("repository", {}).get("full_name") == REPOSITORY
+                        and run.get("head_repository", {}).get("full_name") == REPOSITORY
+                        and all(positive_integer(run.get(k)) for k in ("id", "run_number", "run_attempt")),
+                        "manual CI run identity mismatch")
+            require(len({r["run_number"] for r in runs}) == len(runs)
+                    and len({r["id"] for r in runs}) == len(runs), "ambiguous manual CI runs")
+            run = max(runs, key=lambda row: row["run_number"])
+            require(run.get("status") == "completed" and run.get("conclusion") == "success",
+                    "latest manual CI did not pass")
+            return run
+
+        run = latest()
+        jobs_page = api(f"actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs?per_page=100")
+        jobs = jobs_page["jobs"]
+        require(isinstance(jobs, list) and jobs_page.get("total_count") == len(jobs)
+                and 0 < len(jobs) <= 100, "missing or incomplete manual CI jobs")
+        require(len({j.get("id") for j in jobs}) == len(jobs), "duplicate manual CI job ID")
+        for job in jobs:
+            require(positive_integer(job.get("id")) and job.get("run_id") == run["id"]
+                    and job.get("run_attempt") == run["run_attempt"] and job.get("head_sha") == source
+                    and job.get("head_branch") == "main", "manual CI job identity mismatch")
+
+        def unique_job(job_name):
+            selected = [j for j in jobs if j.get("name") == job_name]
+            require(len(selected) == 1, "missing or ambiguous manual CI job")
+            return selected[0]
+
+        def successful(job, required_steps, label):
+            require(job.get("status") == "completed" and job.get("conclusion") == "success"
+                    and job.get("labels") == [label]
+                    and isinstance(job.get("runner_name"), str)
+                    and job["runner_name"].startswith("GitHub Actions "), "required manual CI job did not pass")
+            for step_name in required_steps:
+                matches = [s for s in job.get("steps", []) if s.get("name") == step_name]
+                require(len(matches) == 1 and matches[0].get("status") == "completed"
+                        and matches[0].get("conclusion") == "success", "required manual CI step did not pass")
+
+        job = unique_job(name)
+        successful(job, steps, runner)
+        if workflow == "worker-multiplatform.yml":
+            successful(unique_job("detect"), ("Admit exact-main manual compile-only",), runner)
+            for skipped in ("linux", "windows", "android", "prune"):
+                unused = unique_job(skipped)
+                require(unused.get("status") == "completed" and unused.get("conclusion") == "skipped",
+                        "manual CI selected unexpected platform or prune")
+        fresh = latest()
+        require((fresh["id"], fresh["run_attempt"]) == (run["id"], run["run_attempt"]),
+                "manual CI changed during verification")
+        evidence.append({"repository": REPOSITORY, "workflow": path, "workflow_id": meta["id"],
+                         "event": "workflow_dispatch", "source_sha": source, "run_id": run["id"],
+                         "run_attempt": run["run_attempt"], "job_id": job["id"]})
+    return evidence
+
+
+def verify_test_ci(api, request, *, source_kind=None):
+    """Shared read gate; historical source policy remains unchanged until D3."""
     source = request["source_sha"]
+    if source_kind == "merged-main" and request["channel"] == "Pre-release":
+        require(source == request["workflow_sha"], "merged-main CI requires exact workflow SHA")
+        return manual_ci_jobs(api, source)
+    require(source_kind is None or
+            (source_kind == "pr-head" and request["channel"] == "Pre-release") or
+            (source_kind == "merged-main" and request["channel"] == "Latest"), "invalid CI source kind")
     expected = [("python-tests.yml", "push", "tests"),
                 ("python-tests.yml", "pull_request", "tests"),
                 ("worker-multiplatform.yml", "pull_request", "android / apk")]
@@ -1068,13 +1157,14 @@ def authorize_signing(api, request, code, unsigned_sha256, build_fingerprint, ru
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("operation", choices=[
-        "initialize", "reserve", "verify", "verify-rulesets", "configure", "claim-publication", "reconcile-publication", "attest", "verify-attestation", "record-signed", "abandon", "clear-abandoned-code", "recovery-status", "verify-recovered-signed", "verify-recovered-draft", "claim-recovered-publication", "metadata",
+        "initialize", "reserve", "verify", "verify-rulesets", "configure", "claim-publication", "reconcile-publication", "attest", "verify-attestation", "record-signed", "abandon", "clear-abandoned-code", "recovery-status", "verify-recovered-signed", "verify-recovered-draft", "claim-recovered-publication", "metadata", "verify-ci",
     ])
     writers = cli.add_mutually_exclusive_group()
     writers.add_argument("--app-writes", action="store_true",
                          help="use the local VPS registry App for tag writes")
     writers.add_argument("--remote-writes", action="store_true",
                          help="authenticate tag writes to the VPS registry with GitHub Actions OIDC")
+    cli.add_argument("--ci-source-kind", choices=("pr-head", "merged-main"))
     cli.add_argument("--sign-origin")
     cli.add_argument("--prepared-recovery", action="store_true")
     cli.add_argument("--record-signing-intent", action="store_true")
@@ -1110,6 +1200,16 @@ def main():
             configure(args.config, args.code)
             return
         repository = os.environ["GITHUB_REPOSITORY"]
+        require(args.ci_source_kind is None or args.operation == "verify-ci", "CI source kind is read-only")
+        if args.operation == "verify-ci":
+            require(repository == REPOSITORY and not (args.app_writes or args.remote_writes),
+                    "CI qualification requires read-only repository access")
+            request = release_identity(*(os.environ[k] for k in (
+                "PR_NUMBER", "SOURCE_SHA", "GITHUB_SHA", "APP_VERSION", "RELEASE_CHANNEL", "TEST_NUMBER",
+            )))
+            evidence = verify_test_ci(GitHub(repository).api, request, source_kind=args.ci_source_kind)
+            print(json.dumps(evidence if evidence is not None else {"verified": True}, sort_keys=True))
+            return
         if args.app_writes:
             require(repository == REPOSITORY, "unexpected registry repository")
             from android_release_registry_app import RegistryAppWriter

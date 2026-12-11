@@ -1,0 +1,184 @@
+"""Read-only qualification of manual CI evidence on synthetic GitHub responses."""
+from copy import deepcopy
+import json
+import sys
+
+import pytest
+
+from tools import android_release_registry as registry
+
+SHA = "a" * 40
+REPO = registry.REPOSITORY
+SPECS = {
+    "python-tests.yml": ("tests", "ubuntu-latest", ["Checkout", "Run complete test suite"]),
+    "worker-rust-tests.yml": ("rust-unit-tests", "ubuntu-24.04",
+                             ["Run Rust library tests (no desktop packaging)"]),
+    "worker-multiplatform.yml": ("android_main / apk", "ubuntu-24.04",
+                                 ["Recheck manual exact-main admission after queue",
+                                  "Recheck manual exact main immediately before compilation",
+                                  "Compile Android Worker", "Verify signature and SHA-256"]),
+}
+
+
+class FakeManualCI:
+    def __init__(self):
+        self.routes = []
+        self.data = {}
+        self.runs = {}
+        self.jobs = {}
+        for number, (workflow, (name, label, steps)) in enumerate(SPECS.items(), 1):
+            path = ".github/workflows/" + workflow
+            self.data["actions/workflows/" + workflow] = {"id": number, "path": path}
+            run = {"id": number * 100, "run_number": 2, "run_attempt": 3,
+                   "workflow_id": number, "path": path, "event": "workflow_dispatch",
+                   "head_sha": SHA, "head_branch": "main", "status": "completed",
+                   "conclusion": "success", "repository": {"full_name": REPO},
+                   "head_repository": {"full_name": REPO}}
+            old = {**run, "id": run["id"] - 1, "run_number": 1}
+            listing = {"total_count": 2, "workflow_runs": [old, run]}
+            self.runs[workflow] = listing
+            self.data[f"actions/workflows/{workflow}/runs?head_sha={SHA}&event=workflow_dispatch&per_page=100"] = listing
+
+            def job(job_id, job_name, required_steps, conclusion="success"):
+                return {"id": job_id, "name": job_name, "run_id": run["id"],
+                        "run_attempt": 3, "head_sha": SHA, "head_branch": "main",
+                        "status": "completed", "conclusion": conclusion, "labels": [label],
+                        "runner_name": "GitHub Actions 1",
+                        "steps": [{"name": step, "status": "completed", "conclusion": "success"}
+                                  for step in required_steps]}
+
+            jobs = [job(number * 1000, name, steps)]
+            if workflow == "worker-multiplatform.yml":
+                jobs += [job(3001, "detect", ["Admit exact-main manual compile-only"])]
+                jobs += [job(3002 + i, skipped, [], "skipped")
+                         for i, skipped in enumerate(("linux", "windows", "android", "prune"))]
+            self.jobs[workflow] = {"total_count": len(jobs), "jobs": jobs}
+            self.data[f"actions/runs/{run['id']}/attempts/3/jobs?per_page=100"] = self.jobs[workflow]
+
+    def __call__(self, route, *, body=None, pages=False):
+        assert body is None and not pages
+        self.routes.append(route)
+        return deepcopy(self.data[route])
+
+
+def request():
+    return registry.release_identity("623", SHA, SHA, "0.1.5", "Pre-release", "7")
+
+
+def test_exact_manual_run_attempt_job_and_read_only_cli(monkeypatch, capsys):
+    api = FakeManualCI()
+    evidence = registry.verify_test_ci(api, request(), source_kind="merged-main")
+    assert len(evidence) == 3
+    assert [(row["run_id"], row["run_attempt"], row["job_id"]) for row in evidence] == [
+        (100, 3, 1000), (200, 3, 2000), (300, 3, 3000)]
+    assert all(row["repository"] == REPO and row["source_sha"] == SHA
+               and row["event"] == "workflow_dispatch" for row in evidence)
+    monkeypatch.setattr(registry.GitHub, "api", lambda self, route: api(route))
+    monkeypatch.setattr(sys, "argv", ["registry", "verify-ci", "--ci-source-kind", "merged-main"])
+    for key, value in {"GITHUB_REPOSITORY": REPO, "PR_NUMBER": "623",
+                       "SOURCE_SHA": SHA, "GITHUB_SHA": SHA, "APP_VERSION": "0.1.5",
+                       "RELEASE_CHANNEL": "Pre-release", "TEST_NUMBER": "7"}.items():
+        monkeypatch.setenv(key, value)
+    registry.main()
+    assert json.loads(capsys.readouterr().out) == evidence
+    assert all(route.startswith("actions/") for route in api.routes)
+
+
+@pytest.mark.parametrize("fault", [
+    "workflow", "run_sha", "run_repo", "head_repo", "branch", "event",
+    "workflow_id", "latest_fail", "latest_pending", "run_attempt",
+    "incomplete_runs", "duplicate_run", "incomplete_jobs", "duplicate_job",
+    "job_id", "job_run", "job_attempt", "job_sha", "job_branch",
+    "job_skipped", "job_failed", "runner", "step_skipped", "step_missing",
+    "detect_failed", "desktop_selected", "prune_selected", "race",
+])
+def test_manual_ci_fail_closed(fault):
+    api = FakeManualCI()
+    wf = "worker-multiplatform.yml"
+    listing = api.runs[wf]
+    run = listing["workflow_runs"][-1]
+    page = api.jobs[wf]
+    job = page["jobs"][0]
+    if fault == "workflow":
+        api.data["actions/workflows/" + wf]["path"] = ".github/workflows/other.yml"
+    elif fault == "run_sha":
+        run["head_sha"] = "b" * 40
+    elif fault == "run_repo":
+        run["repository"] = {"full_name": "other/repo"}
+    elif fault == "head_repo":
+        run["head_repository"] = {"full_name": "other/repo"}
+    elif fault == "branch":
+        run["head_branch"] = "other"
+    elif fault == "event":
+        run["event"] = "push"
+    elif fault == "workflow_id":
+        run["workflow_id"] = 99
+    elif fault == "latest_fail":
+        run["conclusion"] = "failure"
+    elif fault == "latest_pending":
+        run["status"] = "in_progress"
+    elif fault == "run_attempt":
+        run["run_attempt"] = 0
+    elif fault == "incomplete_runs":
+        listing["total_count"] += 1
+    elif fault == "duplicate_run":
+        listing["workflow_runs"][0]["run_number"] = 2
+    elif fault == "incomplete_jobs":
+        page["total_count"] += 1
+    elif fault == "duplicate_job":
+        page["jobs"].append({**job, "id": 9999})
+        page["total_count"] += 1
+    elif fault == "job_id":
+        job["id"] = 0
+    elif fault == "job_run":
+        job["run_id"] = 9999
+    elif fault == "job_attempt":
+        job["run_attempt"] = 2
+    elif fault == "job_sha":
+        job["head_sha"] = "b" * 40
+    elif fault == "job_branch":
+        job["head_branch"] = "other"
+    elif fault == "job_skipped":
+        job["conclusion"] = "skipped"
+    elif fault == "job_failed":
+        job["conclusion"] = "failure"
+    elif fault == "runner":
+        job["labels"] = ["self-hosted"]
+    elif fault == "step_skipped":
+        job["steps"][-2]["conclusion"] = "skipped"
+    elif fault == "step_missing":
+        job["steps"].pop()
+    elif fault == "detect_failed":
+        page["jobs"][1]["conclusion"] = "failure"
+    elif fault == "desktop_selected":
+        page["jobs"][2]["conclusion"] = "success"
+    elif fault == "prune_selected":
+        page["jobs"][-1]["conclusion"] = "success"
+    reader = api
+    if fault == "race":
+        def reader(route):
+            result = api(route)
+            if route.startswith("actions/runs/300/"):
+                run["run_attempt"] += 1
+            return result
+    with pytest.raises(registry.RegistryError):
+        registry.verify_test_ci(reader, request(), source_kind="merged-main")
+
+
+def test_manual_ci_not_available_to_mutating_cli(monkeypatch):
+    monkeypatch.setenv("GITHUB_REPOSITORY", REPO)
+    monkeypatch.setattr(sys, "argv",
+                        ["registry", "reserve", "--remote-writes", "--allocation-journal",
+                         "--ci-source-kind", "merged-main"])
+    def no_api(*args, **kwargs):
+        pytest.fail("unexpected API access")
+    monkeypatch.setattr(registry.GitHub, "__init__", no_api)
+    with pytest.raises(SystemExit) as exc:
+        registry.main()
+    assert exc.value.code != 0
+
+
+def test_manual_ci_requires_exact_workflow_sha():
+    with pytest.raises(registry.RegistryError, match="exact workflow SHA"):
+        registry.verify_test_ci(FakeManualCI(), {**request(), "workflow_sha": "b" * 40},
+                                source_kind="merged-main")

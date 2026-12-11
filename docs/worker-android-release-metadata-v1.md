@@ -273,3 +273,26 @@ was performed.
 DD06/DD07 source-level and isolated rollback evidence is distinct from the
 operational migration gate. DD08 cannot be marked fully accepted until D1-T16
 is integrated and verified. Do not mark the entire Issue or EPIC complete.
+
+### D2-B — CI qualification evidence (read-only)
+
+The build preflight now invokes the same registry verify_test_ci function
+as the reservation gate, through verify-ci using trusted workflow source.
+Legacy required workflow/event/job sets are unchanged. The explicit
+--ci-source-kind merged-main path is restricted to verify-ci and cannot
+be passed to reserve or another mutating operation.
+
+The new manual Pre-release qualification checks Python, Rust and actual
+ARM64 build jobs on the same main SHA, workflow path/ID, repository,
+event, latest run number, attempt-specific job listing, exact run/attempt/
+job IDs, hosted labels and successful required steps. The Android detect
+and both exact-main guards, actual compilation and APK verification must
+succeed, while PR Android, desktop and prune must be skipped. Incomplete
+listings, duplicate identities, wrong source, failed/skipped steps and
+a changed latest run/attempt during verification fail closed.
+
+The evidence is not a reservation or publication authorization. Real
+manual dispatch, actual scheduler contention, budget confirmation for that
+dispatch, optional docs/Browser scope gates and TR08-B integration remain
+unaccepted until separately verified. D1-T16 remains D3 scope. No change
+to writer admission, schema-3 activation, APK distribution or runtime HOLDs.
