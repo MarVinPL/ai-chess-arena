@@ -260,3 +260,14 @@ zgodę i main. Po potwierdzeniu odpowiedzi oraz zgodnego readback model
 może zwrócić PINNED SNAPSHOT. Utrata lub błędna odpowiedź wymaga
 RECONCILE; odwołanie zgody wymaga STOP. Nie ma ścieżki publikacji.
 Odczyt main i utworzenie referencji nie są atomowe.
+
+### #623 D3-D — trwała koordynacja w izolacji
+
+Testowy magazyn zgód i prób claim korzysta z osobnych połączeń SQLite
+w katalogu tymczasowym. BEGIN IMMEDIATE, synchronous=FULL i unikalny
+klucz operacji zapobiegają ponowieniu próby po restarcie i konkurencji
+procesów. Utrwalony ACK ma znaczenie audytowe; nowy wykonawca nie
+odzyskuje prawa publikacji. Alokacja i receipt mają osobne zgody
+związane z dokładną treścią rekordu. Receipt wymaga obserwacji
+istniejącego wydania, tagu i wszystkich assetów. Produkcyjny writer,
+rzeczywiste OIDC i wydawanie pozostają nieaktywne.

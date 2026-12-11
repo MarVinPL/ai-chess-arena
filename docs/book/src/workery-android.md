@@ -133,3 +133,11 @@ signed i claim, bez rzeczywistej rezerwacji lub podpisywania APK.
 Niezależna zgoda testowa i jednoznaczne ACK są konieczne do decyzji
 modelu PINNED SNAPSHOT. Ponowienie niepewnego claim jest blokowane.
 Produkcyjny writer, instalacja oraz publikacja nadal pozostają HOLD.
+
+### #623 D3-D — alokacja i receipt w izolacji
+
+Plany schema 3 zachowują historię i zasadę ponownego użycia kodu po
+udokumentowanym wycofaniu (#515). Testowy cykl obejmuje teraz
+alokację, wszystkie etapy, claim i receipt. Receipt nie jest poleceniem
+publikacji i nie wymaga ponownego claim przy zmianie main. Wszystkie
+operacje zapisujące wykonuje wyłącznie syntetyczny rejestr.

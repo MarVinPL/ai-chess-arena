@@ -393,3 +393,42 @@ at Maven Central HTTP 429 resolving Kotlin 2.3.21. Both compared builds
 had identical Android workflow/source trees and Gradle module cache key.
 The owner approved isolated continuation without retrying that run.
 A successful ARM64 build on the final merge candidate is still required.
+
+### D3-D — durable isolated authority, allocation and receipt
+
+Read-only allocation plans use the existing journal baseline, next-code,
+active-operation, unreconciled-claim, reviewed reuse and historical
+operation identity checks. An exact current schema-3 reservation retry
+must match the original authorization and cannot change it. Receipt
+plans require a normal durable claim, correct source tag, observed
+release identity and exact asset IDs, sizes and SHA-256 digests. An
+existing receipt must match completely; the receipt plan is not a
+publication request and can reconcile after main advances.
+
+The test-only adapter now actually creates synthetic allocations and
+receipts using create-or-confirm and exact readback. The independent
+test authority uses temporary SQLite databases, separate connections,
+BEGIN IMMEDIATE, synchronous=FULL and unique operation/phase keys.
+Approvals bind actor and immutable plan digest, cannot be overwritten
+or renewed after revocation, and each operation has one durable claim
+attempt. A returned ACK is persisted for audit only; a new session
+cannot acquire publication authority from the audit row or journal.
+A lost or failed ACK write remains reconcile-only. Tests exercise two
+independent subprocesses and abrupt exit after committed attempt.
+
+Evidence covers reviewed schema-2 code reuse with unchanged history,
+active/unreconciled allocation denial, exact retry, changed origin,
+restart with unknown and confirmed claim, revocation after reopen,
+receipt after lost ACK and main move, mismatched/draft/partial observed
+release and lost receipt response recovered by exact readback.
+
+SQLite stores synthetic approvals/attempts only; FakeGitHub remains an
+in-memory journal. No real credentials, authenticated owner approval,
+production writer, deployment, actual reservation, signature or release
+API is involved. No atomicity is claimed across SQLite and Git refs.
+Production authorization/transport, real scheduler and resource proof,
+scope-specific CI and operational migration remain unaccepted. D4 must
+reconcile the entire acceptance matrix with these limitations. Positive
+ARM64 on the final merge candidate is still required. Prior HEAD
+51dbc685388d690f17c10b5cdbf22a252175b57e passed all five CI workflows,
+including ARM64 48861376189 without the prior Maven Central 429 failure.

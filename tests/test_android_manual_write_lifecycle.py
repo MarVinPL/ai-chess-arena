@@ -6,13 +6,14 @@ This module is not a CLI, runtime adapter, or deployment artifact.
 from copy import deepcopy
 from hashlib import sha256
 import json
-from threading import Lock
+from contextlib import contextmanager
+import sqlite3
 
 import pytest
 
 from tools import android_release_registry as registry
 from test_android_manual_ci_evidence import FakeManualCI, request
-from test_android_release_registry import FakeGitHub, initialized, schema3_allocation, append_fake_allocation, BUILD
+from test_android_release_registry import FakeGitHub, initialized, BUILD, reviewed_withdrawal
 
 
 def digest(value):
@@ -21,32 +22,76 @@ def digest(value):
 
 
 class SyntheticAuthority:
-    """Independent, operation/phase/actor/bytes-bound approval ledger for tests."""
+    """Test-only independent durable approval and claim-attempt ledger."""
 
-    def __init__(self):
-        self.approvals = {}
-        self.attempted = set()
-        self.lock = Lock()
+    def __init__(self, path):
+        self.path = path
+        with self.transaction() as db:
+            db.execute("CREATE TABLE IF NOT EXISTS approvals (operation TEXT, phase TEXT, "
+                       "actor TEXT NOT NULL, plan TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0, "
+                       "PRIMARY KEY(operation, phase))")
+            db.execute("CREATE TABLE IF NOT EXISTS attempts (operation TEXT PRIMARY KEY, "
+                       "actor TEXT NOT NULL, plan TEXT NOT NULL, ack TEXT)")
+
+    @contextmanager
+    def transaction(self):
+        db = sqlite3.connect(self.path, timeout=5, isolation_level=None)
+        try:
+            db.execute("PRAGMA synchronous=FULL")
+            db.execute("BEGIN IMMEDIATE")
+            yield db
+            db.commit()
+        except BaseException:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
+    @staticmethod
+    def actor_json(actor):
+        return json.dumps(actor, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
     def approve(self, operation, phase, actor, plan):
-        with self.lock:
-            self.approvals[operation, phase] = (deepcopy(actor), digest(plan))
+        identity = (self.actor_json(actor), digest(plan), 0)
+        with self.transaction() as db:
+            db.execute("INSERT OR IGNORE INTO approvals VALUES (?, ?, ?, ?, ?)",
+                       (operation, phase, *identity))
+            actual = db.execute("SELECT actor, plan, revoked FROM approvals "
+                                "WHERE operation=? AND phase=?", (operation, phase)).fetchone()
+            registry.require(actual == identity, "immutable approval differs or revoked")
 
     def revoke(self, operation, phase):
-        with self.lock:
-            self.approvals.pop((operation, phase), None)
+        with self.transaction() as db:
+            db.execute("UPDATE approvals SET revoked=1 WHERE operation=? AND phase=?",
+                       (operation, phase))
+
+    def _check(self, db, operation, phase, actor, plan):
+        return db.execute("SELECT actor, plan, revoked FROM approvals WHERE operation=? AND phase=?",
+                          (operation, phase)).fetchone() == (self.actor_json(actor), digest(plan), 0)
 
     def check(self, operation, phase, actor, plan):
-        with self.lock:
-            return self.approvals.get((operation, phase)) == (actor, digest(plan))
+        with self.transaction() as db:
+            return self._check(db, operation, phase, actor, plan)
+
+    @property
+    def attempted(self):
+        with self.transaction() as db:
+            return {row[0] for row in db.execute("SELECT operation FROM attempts")}
 
     def begin_claim(self, operation, actor, plan):
-        with self.lock:
-            if (operation in self.attempted or
-                    self.approvals.get((operation, "claim")) != (actor, digest(plan))):
+        with self.transaction() as db:
+            if not self._check(db, operation, "claim", actor, plan):
                 return False
-            self.attempted.add(operation)
-            return True
+            return db.execute("INSERT OR IGNORE INTO attempts VALUES (?, ?, ?, NULL)",
+                              (operation, self.actor_json(actor), digest(plan))).rowcount == 1
+
+    def record_ack(self, operation, actor, plan, tag_sha):
+        # Audit only: another session never uses this persisted ACK as permission.
+        with self.transaction() as db:
+            registry.require(db.execute("UPDATE attempts SET ack=? WHERE operation=? AND actor=? "
+                                        "AND plan=? AND ack IS NULL",
+                                        (tag_sha, operation, self.actor_json(actor), digest(plan))).rowcount == 1,
+                             "claim acknowledgement is not owned by this attempt")
 
 
 class IsolatedLifecycle:
@@ -80,6 +125,38 @@ class IsolatedLifecycle:
     def main_is_current(self):
         registry.require(registry.observe_main(self.read) == self.request["source_sha"],
                          "main changed before write")
+
+    def allocate(self, source_authorization, *, reuse_code=None):
+        registry.qualify_manual_release(self.read, self.request)
+        plan = registry.plan_manual_allocation(self.read, self.request, source_authorization,
+                                              reuse_code=reuse_code)
+        registry.require(plan["record"]["version_code"] == self.code,
+                         "allocation code differs")
+        registry.require(source_authorization == {**self.actor, "pr": self.request["pr"],
+                                                 "source_sha": self.request["source_sha"]},
+                         "allocation origin differs from approved actor")
+        self.require_authorized("allocation", plan)
+        self.main_is_current()
+        if not plan["existing"]:
+            registry.create_or_confirm(self.journal, plan["key"], plan["target"], plan["record"])
+        confirmed = registry.plan_manual_allocation(self.read, self.request, source_authorization,
+                                                   reuse_code=reuse_code)
+        registry.require(confirmed["existing"] and digest(confirmed) == digest(plan),
+                         "allocation readback differs")
+        self.require_authorized("allocation", plan)
+        return plan["record"]
+
+    def reconcile_receipt(self):
+        # A receipt is observed evidence, not permission to publish.
+        plan = registry.plan_manual_receipt(self.read, self.request, self.code)
+        self.require_authorized("receipt", plan)
+        if not plan["existing"]:
+            registry.create_or_confirm(self.journal, plan["key"], plan["target"], plan["record"])
+        confirmed = registry.plan_manual_receipt(self.read, self.request, self.code)
+        registry.require(confirmed["existing"] and digest(confirmed) == digest(plan),
+                         "receipt readback differs")
+        self.require_authorized("receipt", plan)
+        return confirmed["record"]
 
     def write_stage(self, phase, record):
         registry.qualify_manual_release(self.read, self.request)
@@ -145,8 +222,9 @@ class IsolatedLifecycle:
                              and durable["object"] == {"type": "commit", "sha": plan["target"]}
                              and registry.strict_json(durable["message"]) == plan["record"],
                              "claim tag readback differs")
+            self.authority.record_ack(self.operation, self.actor, plan, ref["object"]["sha"])
             self.ack = deepcopy(plan)
-        except (registry.RegistryError, OSError, KeyError, TypeError, ValueError):
+        except (registry.RegistryError, OSError, KeyError, TypeError, ValueError, sqlite3.Error):
             return {"decision": "RECONCILE" if started else "STOP", "main_changed": None}
         return self.snapshot_decision(record)
 
@@ -163,16 +241,20 @@ class IsolatedLifecycle:
 
 
 @pytest.fixture
-def isolated():
+def isolated(tmp_path):
     operation = request()
     journal = initialized()
     code = 1004  # synthetic fixture only; no real reservation
-    append_fake_allocation(journal, schema3_allocation(operation, code, kind="merged-main"))
-    authority = SyntheticAuthority()
+    authority = SyntheticAuthority(tmp_path / "authority.sqlite")
     ci = FakeManualCI()
     actor = {"repository": registry.REPOSITORY, "workflow_ref": registry.SOURCE_WORKFLOW_REF,
              "workflow_sha": operation["workflow_sha"], "run_id": 41, "run_attempt": 2, "job_id": 51}
-    return IsolatedLifecycle(journal, ci, authority, operation, code, actor)
+    model = IsolatedLifecycle(journal, ci, authority, operation, code, actor)
+    origin = {**actor, "pr": operation["pr"], "source_sha": operation["source_sha"]}
+    plan = registry.plan_manual_allocation(model.read, operation, origin)
+    authority.approve(model.operation, "allocation", actor, plan)
+    model.allocate(origin)
+    return model
 
 
 def stage_record(model, stage):
@@ -347,8 +429,7 @@ def test_competing_claim_sessions_only_one_ref_attempt(isolated):
     model = isolated
     claim = complete_signed(model)
     approve_claim(model, claim)
-    other = IsolatedLifecycle(model.journal, model.ci, model.authority, model.request,
-                              model.code, model.actor)
+    other = reopened(model)
     entered, resume = Event(), Event()
 
     def before_ref():
@@ -365,3 +446,240 @@ def test_competing_claim_sessions_only_one_ref_attempt(isolated):
         assert future.result(timeout=3)["decision"] == "PINNED SNAPSHOT"
     assert model.ref_attempts == 1 and other.ref_attempts == 0
     assert other.snapshot_decision(claim)["decision"] == "RECONCILE"
+
+
+def reopened(model):
+    return IsolatedLifecycle(model.journal, model.ci, SyntheticAuthority(model.authority.path),
+                              model.request, model.code, model.actor)
+
+
+def synthetic_published_observation(model, claim):
+    """Inject independently observed release metadata, never call a publisher."""
+    tag = model.request["release_tag"]
+    model.journal.published_refs[tag] = {
+        "ref": f"refs/tags/{tag}", "object": {"type": "commit", "sha": model.request["source_sha"]}}
+    model.journal.releases.append({"id": 81, "tag_name": tag, "draft": False, "prerelease": True})
+    model.journal.published_assets[81] = [
+        {"id": 100 + i, "name": name, "state": "uploaded", "size": asset["size"],
+         "digest": "sha256:" + asset["sha256"]}
+        for i, (name, asset) in enumerate(sorted(claim["assets"].items()))]
+
+
+def test_allocation_exact_retry_and_changed_origin_denied_after_reopen(isolated):
+    model = reopened(isolated)
+    auth = {**model.actor, "pr": model.request["pr"], "source_sha": model.request["source_sha"]}
+    refs = deepcopy(model.journal.refs)
+    assert model.allocate(auth)["schema"] == 3
+    with pytest.raises(registry.RegistryError, match="authorization differs"):
+        model.allocate({**auth, "run_attempt": 3})
+    assert refs == model.journal.refs
+    with pytest.raises(registry.RegistryError, match="writer activation is on HOLD"):
+        registry.process_release(model.journal, model.request, reserve=True, journal=True)
+
+
+@pytest.mark.parametrize("fault", [None, "lost_ack", "lost_before_commit"])
+def test_claim_attempt_and_ack_survive_ledger_reopen(isolated, fault):
+    model = isolated
+    claim = complete_signed(model)
+    approve_claim(model, claim)
+    approved_plan = registry.plan_manual_claim(model.read, model.request, model.code, claim)
+    model.claim(claim, fault=fault)
+    fresh = reopened(model)
+    with fresh.authority.transaction() as db:
+        row = db.execute("SELECT actor, plan, ack FROM attempts WHERE operation=?",
+                         (model.operation,)).fetchone()
+    assert row is not None
+    assert (row[2] is not None) == (fault is None)
+    assert fresh.claim(claim)["decision"] == "RECONCILE"
+    assert fresh.snapshot_decision(claim)["decision"] == "RECONCILE"
+    assert fresh.ref_attempts == 0
+    assert fresh.authorized("claim", approved_plan)
+    fresh.authority.revoke(model.operation, "claim")
+    assert not reopened(model).authorized("claim", approved_plan)
+    with pytest.raises(registry.RegistryError, match="revoked"):
+        fresh.authority.approve(model.operation, "claim", model.actor, approved_plan)
+
+
+def test_receipt_requires_independent_approval_and_exact_observed_assets(isolated):
+    model = isolated
+    claim = complete_signed(model)
+    approve_claim(model, claim)
+    assert model.claim(claim, fault="lost_ack")["decision"] == "RECONCILE"
+    fresh = reopened(model)
+    with pytest.raises(registry.RegistryError, match="release tag missing"):
+        fresh.reconcile_receipt()
+    synthetic_published_observation(fresh, claim)
+    fresh.ci.data["git/ref/heads/main"]["object"]["sha"] = "d" * 40
+    plan = registry.plan_manual_receipt(fresh.read, fresh.request, fresh.code)
+    with pytest.raises(registry.RegistryError, match="approval"):
+        fresh.reconcile_receipt()
+    fresh.authority.approve(fresh.operation, "receipt", fresh.actor, plan)
+    receipt = fresh.reconcile_receipt()
+    assert receipt == plan["record"]
+    assert registry.reconcile_publication(fresh.read, fresh.request, fresh.code, read_only=True) == receipt
+    refs = deepcopy(fresh.journal.refs)
+    assert reopened(fresh).reconcile_receipt() == receipt
+    assert refs == fresh.journal.refs
+    assert fresh.claim(claim)["decision"] == "RECONCILE"
+    fresh.journal.published_assets[81][0]["id"] = 999
+    with pytest.raises(registry.RegistryError, match="IDs changed"):
+        fresh.reconcile_receipt()
+    assert refs == fresh.journal.refs
+
+
+def test_committed_attempt_survives_abrupt_subprocess_exit(isolated):
+    import os
+    from pathlib import Path
+    import subprocess
+    import sys
+
+    model = isolated
+    claim = complete_signed(model)
+    approve_claim(model, claim)
+    plan = registry.plan_manual_claim(model.read, model.request, model.code, claim)
+    payload = json.dumps([str(model.authority.path), model.operation, model.actor, plan])
+    script = """import json, os, sys
+sys.path.insert(0, sys.argv[1])
+from test_android_manual_write_lifecycle import SyntheticAuthority
+path, operation, actor, plan = json.loads(sys.argv[2])
+assert SyntheticAuthority(path).begin_claim(operation, actor, plan)
+os._exit(23)
+"""
+    result = subprocess.run([sys.executable, "-c", script,
+                             str(Path(__file__).parent.resolve()), payload],
+                            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+                            capture_output=True, text=True, timeout=15)
+    assert result.returncode == 23, result.stderr
+    fresh = reopened(model)
+    assert fresh.claim(claim)["decision"] == "RECONCILE"
+    assert fresh.ref_attempts == 0 and not registry.read_registry(fresh.read)[2]
+
+
+@pytest.mark.parametrize("fault", ["missing", "digest", "size", "draft", "tag"])
+def test_receipt_rejects_unproven_publication(isolated, fault):
+    model = isolated
+    claim = complete_signed(model)
+    approve_claim(model, claim)
+    model.claim(claim)
+    synthetic_published_observation(model, claim)
+    if fault == "missing":
+        model.journal.published_assets[81].pop()
+    elif fault == "digest":
+        model.journal.published_assets[81][0]["digest"] = "sha256:" + "f" * 64
+    elif fault == "size":
+        model.journal.published_assets[81][0]["size"] += 1
+    elif fault == "draft":
+        model.journal.releases[0]["draft"] = True
+    else:
+        model.journal.published_refs[model.request["release_tag"]]["object"]["sha"] = "f" * 40
+    refs = deepcopy(model.journal.refs)
+    with pytest.raises(registry.RegistryError):
+        model.reconcile_receipt()
+    assert refs == model.journal.refs
+    assert not registry.read_registry(model.read)[3]
+
+
+def test_ack_storage_failure_reconciles_without_second_claim(isolated, monkeypatch):
+    model = isolated
+    claim = complete_signed(model)
+    approve_claim(model, claim)
+    def failed_ack(*args):
+        raise sqlite3.OperationalError("synthetic ACK storage failure")
+    monkeypatch.setattr(model.authority, "record_ack", failed_ack)
+    assert model.claim(claim)["decision"] == "RECONCILE"
+    assert model.ack is None and model.ref_attempts == 1
+    assert registry.read_registry(model.read)[2]
+    assert reopened(model).claim(claim)["decision"] == "RECONCILE"
+
+
+def test_reviewed_legacy_reuse_preserves_history(tmp_path):
+    api = initialized()
+    previous = registry.release_identity("511", "b" * 40, "c" * 40, "0.1.4", "Pre-release", "6")
+    code = registry.process_release(api, previous, reserve=True, journal=True)
+    registry.abandon_release(api, previous, code, "operator-cancelled")
+    reviewed_withdrawal(api, previous, code)
+    history = deepcopy(api.refs)
+    old_tags = deepcopy(api.tags)
+    operation = request()
+    actor = {"repository": registry.REPOSITORY, "workflow_ref": registry.SOURCE_WORKFLOW_REF,
+             "workflow_sha": operation["workflow_sha"], "run_id": 41, "run_attempt": 2, "job_id": 51}
+    model = IsolatedLifecycle(api, FakeManualCI(), SyntheticAuthority(tmp_path / "authority.sqlite"),
+                              operation, code, actor)
+    origin = {**actor, "pr": operation["pr"], "source_sha": operation["source_sha"]}
+    plan = registry.plan_manual_allocation(model.read, operation, origin, reuse_code=code)
+    assert plan["record"]["revision"] == 2
+    model.authority.approve(model.operation, "allocation", actor, plan)
+    assert model.allocate(origin, reuse_code=code) == plan["record"]
+    records = registry.read_registry(model.read)[1]
+    assert records.get(code) == operation and records.current_code == code
+    assert records.source_identities[registry.release_operation_id(previous, code)]["source_policy_version"] == 0
+    assert records.source_identities[model.operation]["source_kind"] == "merged-main"
+    assert all(api.refs[key] == value for key, value in history.items())
+    assert all(api.tags[key] == value for key, value in old_tags.items())
+    assert model.allocate(origin, reuse_code=code) == plan["record"]
+    assert len(api.refs) == len(history) + 1
+
+
+def test_independent_processes_cannot_both_begin_claim(isolated):
+    import os
+    from pathlib import Path
+    import subprocess
+    import sys
+
+    model = isolated
+    claim = complete_signed(model)
+    approve_claim(model, claim)
+    plan = registry.plan_manual_claim(model.read, model.request, model.code, claim)
+    payload = json.dumps([str(model.authority.path), model.operation, model.actor, plan])
+    script = """import json, sys
+sys.path.insert(0, sys.argv[1])
+from test_android_manual_write_lifecycle import SyntheticAuthority
+path, operation, actor, plan = json.loads(sys.argv[2])
+sys.exit(0 if SyntheticAuthority(path).begin_claim(operation, actor, plan) else 7)
+"""
+    command = [sys.executable, "-c", script, str(Path(__file__).parent.resolve()), payload]
+    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+    with subprocess.Popen(command, env=env) as first, subprocess.Popen(command, env=env) as second:
+        assert sorted([first.wait(timeout=15), second.wait(timeout=15)]) == [0, 7]
+    assert reopened(model).claim(claim)["decision"] == "RECONCILE"
+    assert not registry.read_registry(model.read)[2]
+
+
+def test_allocation_blocked_by_active_or_unreconciled_operation(isolated):
+    model = isolated
+    other = registry.release_identity(model.request["pr"], model.request["source_sha"],
+                                     model.request["workflow_sha"], model.request["version"],
+                                     "Pre-release", str(int(model.request["sequence"]) + 1))
+    origin = {**model.actor, "pr": other["pr"], "source_sha": other["source_sha"]}
+    with pytest.raises(registry.RegistryError, match="active allocation"):
+        registry.plan_manual_allocation(model.read, other, origin)
+    claim = complete_signed(model)
+    approve_claim(model, claim)
+    model.claim(claim, fault="lost_ack")
+    with pytest.raises(registry.RegistryError, match="unreconciled claim"):
+        registry.plan_manual_allocation(model.read, other, origin)
+    assert len(registry.read_registry(model.read)[1]) == 1
+
+
+def test_receipt_response_loss_is_exact_readback_not_publication(isolated, monkeypatch):
+    model = isolated
+    claim = complete_signed(model)
+    approve_claim(model, claim)
+    model.claim(claim, fault="lost_ack")
+    synthetic_published_observation(model, claim)
+    plan = registry.plan_manual_receipt(model.read, model.request, model.code)
+    model.authority.approve(model.operation, "receipt", model.actor, plan)
+    original = registry.create_record
+    calls = []
+
+    def lost_response(api, key, target, record):
+        assert key == plan["key"] and record == plan["record"]
+        calls.append(key)
+        original(api, key, target, record)
+        raise registry.RegistryError("synthetic receipt response lost")
+
+    monkeypatch.setattr(registry, "create_record", lost_response)
+    assert reopened(model).reconcile_receipt() == plan["record"]
+    assert reopened(model).reconcile_receipt() == plan["record"]
+    assert calls == [plan["key"]]
+    assert reopened(model).claim(claim)["decision"] == "RECONCILE"

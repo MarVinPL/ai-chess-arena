@@ -983,6 +983,70 @@ def plan_manual_claim(api, request, code, claim):
             "record": strict_json(json.dumps(claim)), "existing": False}
 
 
+def plan_manual_allocation(api, request, authorization, *, reuse_code=None):
+    """Read-only schema-3 allocation plan; no real code is reserved."""
+    require(reservation_identity(request) == request and request["channel"] == "Pre-release"
+            and request["source_sha"] == request["workflow_sha"], "invalid manual allocation")
+    baseline, records, claims, receipts, abandoned = read_registry(api, include_abandoned=True)
+    require(baseline is not None, "registry baseline required")
+    published = check_release_history(api, records)
+    current = records.current_code
+    require(request["release_tag"] not in published, "release already exists")
+    envelope = {"schema": 3, "source_kind": "merged-main", "source_policy_version": 1,
+                "source_authorization": authorization}
+    identity = allocation_source_identity(envelope, request)
+    if current is not None and records.get(current) == request:
+        require(current not in abandoned and current not in claims
+                and (reuse_code is None or reuse_code == current), "allocation is no longer active")
+        operation = records.operation_keys.get(current)
+        require(records.source_identities.get(operation) == identity,
+                "allocation authorization differs")
+        code, revision, existing = current, records.revision, True
+    else:
+        require(not (set(claims) - set(receipts)), "unreconciled claim blocks allocation")
+        require(current is None or current in abandoned or current in receipts,
+                "active allocation blocks new allocation")
+        require(request["release_tag"] not in records.release_tags, "release tag already reserved")
+        if reuse_code is None:
+            code = max(records, default=baseline) + 1
+        else:
+            require(code_ok(reuse_code) and reuse_code in records.reusable
+                    and records[reuse_code]["release_tag"] not in published,
+                    "code is not eligible for reviewed reuse")
+            code = reuse_code
+        revision, existing = records.revision + 1, False
+        require(code_ok(code) and code_ok(revision), "allocation limit reached")
+        require(release_operation_id(request, code) not in records.source_identities,
+                "historical operation identity collision")
+    require(observe_main(api) == request["source_sha"], "main changed before allocation plan")
+    record = {**envelope, "version_code": code, "revision": revision, **request}
+    return {"key": f"allocation-{revision}", "target": request["source_sha"],
+            "record": strict_json(json.dumps(record)), "existing": existing}
+
+
+def plan_manual_receipt(api, request, code):
+    """Read-only receipt projection; permits reconciliation after main moves."""
+    require(reservation_identity(request) == request and code_ok(code)
+            and request["channel"] == "Pre-release"
+            and request["source_sha"] == request["workflow_sha"], "invalid manual receipt request")
+    _, records, claims, receipts, abandoned = read_registry(api, include_abandoned=True)
+    require(records.get(code) == request and code not in abandoned, "receipt reservation differs")
+    operation = records.operation_keys.get(code)
+    identity = records.source_identities.get(operation, {})
+    require(identity.get("source_kind") == "merged-main"
+            and identity.get("source_policy_version") == 1, "manual receipt requires schema 3")
+    claim = claims.get(code, (None,))[0]
+    require(claim is not None and claim["schema"] == 2 and "recovery" not in claim,
+            "normal durable claim required")
+    release_tag_sha(api, request)
+    release = api(f"releases/tags/{request['release_tag']}")
+    receipt = publication_receipt(api, request, code, claim, release)
+    if code in receipts:
+        require(receipts[code][0] == receipt, "published release or asset IDs changed")
+    return {"key": records.evidence_key("published", code), "target": request["source_sha"],
+            "record": receipt, "existing": code in receipts}
+
+
 def initialize(api, baseline_code, evidence):
     baseline, records, _, _ = read_registry(api)
     require(baseline is None, "registry already initialized")
