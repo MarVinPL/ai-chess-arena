@@ -145,11 +145,16 @@ def collect_toolchain(worker, sdk):
             platform.get("AndroidVersion.ExtensionLevel") == "24" and
             platform.get("AndroidVersion.PreviewSdkInt") == "0",
             "unqualified Android platform")
+    java_version = command_version(worker, "java", "-version")
+    lines = java_version.splitlines()
+    require(bool(lines) and bool(re.match(r'^openjdk version "27[.]0[.]1[.]1"(?: |$)', lines[0]))
+            and any("Temurin-27.0.1.1+4" in line and "(build 27.0.1.1+4)" in line
+                    for line in lines[1:]), "unqualified Temurin runtime")
     return {
         "sdk": platform["Pkg.Revision"],
         "ndk": installed["ndk/27.2.12479018"]["Pkg.Revision"],
         "build_tools": installed["build-tools/37.0.0"]["Pkg.Revision"],
-        "java": command_version(worker, "java", "-version"),
+        "java": java_version,
         "node": command_version(worker, "node", "--version"),
         "npm": command_version(worker, "npm", "--version"),
         "rustc": command_version(worker, "rustc", "-vV"),

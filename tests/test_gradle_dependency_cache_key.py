@@ -18,7 +18,7 @@ SPEC.loader.exec_module(MODULE)
 TOOLS = {"node": "v26.15.0", "npm": "12.2.3",
          "rustc": "rustc 1.100.1 (fixture 2026-11-25)",
          "cargo": "cargo 1.100.1 (fixture 2026-11-05)",
-         "java": 'openjdk version "21.0.13" 2026-11-17'}
+         "java": 'openjdk version "27.0.1.1" 2026-11-18\nOpenJDK Runtime Environment Temurin-27.0.1.1+4 (build 27.0.1.1+4)'}
 
 
 class GradleDependencyCacheKeyTests(unittest.TestCase):
@@ -83,7 +83,11 @@ version = "1.0.0"
         for tool, old in (("node", "v24.23.0"), ("node", "v22.23.5"), ("npm", "10.9.9"),
                           ("rustc", "rustc 1.100.0 (fixture)"),
                           ("cargo", "cargo 1.100.0 (fixture)"),
-                          ("java", 'openjdk version "17.0.1"')):
+                          ("java", 'openjdk version "17.0.1"'),
+                          ("java", 'openjdk version "21.0.13"'),
+                          ("java", TOOLS["java"].replace("+4", "+5")),
+                          ("java", TOOLS["java"].replace("Temurin", "Other")),
+                          ("java", "")):
             with self.subTest(tool=tool), self.assertRaises(SystemExit):
                 observe(dict(TOOLS, **{tool: old}))
 

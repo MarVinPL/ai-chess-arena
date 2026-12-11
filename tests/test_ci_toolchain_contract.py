@@ -35,6 +35,31 @@ class CiToolchainContractTests(unittest.TestCase):
                 self.assertEqual(source.count('test "$(npx --version)" = 12.2.3'), count)
                 self.assertEqual(len(re.findall(r"node-version:\s*", source)), count)
 
+    def test_exact_temurin_archive_and_guard(self):
+        for name, count in (("android-worker-apk.yml", 1),
+                            ("gradle-dependencies-warmup.yml", 3),
+                            ("gradle-wrapper-warmup.yml", 1),
+                            ("worker-android-trusted-release.yml", 3)):
+            source = (WF / name).read_text()
+            with self.subTest(workflow=name):
+                self.assertEqual(source.count("java-version: '27.0.1.1+4'"), count)
+                self.assertEqual(source.count("distribution: jdkfile"), count)
+                self.assertEqual(source.count("force-download: true"), count)
+                self.assertEqual(source.count("cache-jdk: false"), count)
+                self.assertEqual(source.count("005e57ee860978acfeeff1be2b30f770664fe2b941e9b803c61c76992086d107"), count)
+                self.assertEqual(source.count("Verify selected Temurin runtime and remove archive"), count)
+                self.assertNotIn("java-version: '21'", source)
+                for block in source.split("      - name: Fetch and verify exact Temurin JDK archive")[1:]:
+                    self.assertLess(block.index("sha256sum --check -"), block.index("distribution: jdkfile"))
+                    self.assertLess(block.index("distribution: jdkfile"), block.index("Verify selected Temurin runtime"))
+                if name == "worker-android-trusted-release.yml":
+                    self.assertEqual(source.count("uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880"), 3)
+                    self.assertNotIn("uses: actions/setup-java@v5", source)
+        warm = (WF / "gradle-dependencies-warmup.yml").read_text()
+        local = warm.rsplit("      - name: Fetch and verify exact Temurin JDK archive", 1)[1]
+        local = local.split("      - name: Install pinned official Android CLI", 1)[0]
+        self.assertEqual(local.count("if: ${{ !inputs.local_synthetic_only }}"), 3)
+
     def test_exact_rust_cargo_and_action_source(self):
         for name, count in RUST_WORKFLOWS.items():
             source = (WF / name).read_text()

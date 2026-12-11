@@ -62,7 +62,10 @@ def observe_toolchain(android_platform):
     for tool in ("rustc", "cargo"):
         if not versions[tool].startswith(f"{tool} {RUST_VERSION} "):
             raise SystemExit("Rust/Cargo toolchain differs from the cache contract")
-    if not re.search(r'version "21(?:[.+"]|$)', versions["java"].splitlines()[0]):
+    java = versions["java"].splitlines()
+    if (not java or not re.match(r'^openjdk version "27[.]0[.]1[.]1"(?: |$)', java[0])
+            or not any("Temurin-27.0.1.1+4" in line and "(build 27.0.1.1+4)" in line
+                       for line in java[1:])):
         raise SystemExit("JDK differs from the cache contract")
     return dict(versions, **sdk_revisions(Path(os.environ["ANDROID_HOME"]), android_platform))
 

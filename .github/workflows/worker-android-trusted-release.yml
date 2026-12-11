@@ -246,10 +246,44 @@ jobs:
         with:
           path: ${{ steps.npm-cache-key.outputs.path }}
           key: ${{ steps.npm-cache-key.outputs.key }}
-      - uses: actions/setup-java@v5
+      - name: Fetch and verify exact Temurin JDK archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_OS" = Linux
+          test "$RUNNER_ARCH" = X64
+          umask 077
+          archive="$RUNNER_TEMP/OpenJDK27U-jdk_x64_linux_hotspot_27.0.1.1_4.tar.gz"
+          test ! -e "$archive"
+          test ! -L "$archive"
+          curl --fail --location --retry 3 --silent --show-error \
+            "https://github.com/adoptium/temurin27-binaries/releases/download/jdk-27.0.1.1%2B4/OpenJDK27U-jdk_x64_linux_hotspot_27.0.1.1_4.tar.gz" --output "$archive"
+          test "$(stat -c %s "$archive")" = 142746421
+          echo "005e57ee860978acfeeff1be2b30f770664fe2b941e9b803c61c76992086d107  $archive" | sha256sum --check -
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
         with:
-          distribution: temurin
-          java-version: '21'
+          distribution: jdkfile
+          java-version: '27.0.1.1+4'
+          jdk-file: ${{ runner.temp }}/OpenJDK27U-jdk_x64_linux_hotspot_27.0.1.1_4.tar.gz
+          force-download: true
+          cache-jdk: false
+      - name: Verify selected Temurin runtime and remove archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(readlink -f "$(command -v java)")" = "$(readlink -f "$JAVA_HOME/bin/java")"
+          test "$(readlink -f "$(command -v javac)")" = "$(readlink -f "$JAVA_HOME/bin/javac")"
+          test -x "$JAVA_HOME/bin/keytool"
+          test "$(readlink -f "$(command -v keytool)")" = "$(readlink -f "$JAVA_HOME/bin/keytool")"
+          grep -Fx 'IMPLEMENTOR="Eclipse Adoptium"' "$JAVA_HOME/release"
+          grep -Fx 'JAVA_RUNTIME_VERSION="27.0.1.1+4"' "$JAVA_HOME/release"
+          grep -Fx 'JAVA_VERSION="27.0.1.1"' "$JAVA_HOME/release"
+          runtime="$(java -version 2>&1)"
+          printf '%s\n' "$runtime"
+          grep -E '^openjdk version "27[.]0[.]1[.]1"( |$)' <<<"$runtime"
+          grep -F 'Temurin-27.0.1.1+4' <<<"$runtime" | grep -F '(build 27.0.1.1+4)'
+          test "$(javac -version 2>&1)" = "javac 27.0.1.1"
+          rm -- "$RUNNER_TEMP/OpenJDK27U-jdk_x64_linux_hotspot_27.0.1.1_4.tar.gz"
       - name: Install pinned Android CLI without deprecated sdkmanager
         shell: bash
         run: |
@@ -416,10 +450,44 @@ jobs:
         with:
           name: worker-release-untrusted-build
           path: input
-      - uses: actions/setup-java@v5
+      - name: Fetch and verify exact Temurin JDK archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_OS" = Linux
+          test "$RUNNER_ARCH" = X64
+          umask 077
+          archive="$RUNNER_TEMP/OpenJDK27U-jdk_x64_linux_hotspot_27.0.1.1_4.tar.gz"
+          test ! -e "$archive"
+          test ! -L "$archive"
+          curl --fail --location --retry 3 --silent --show-error \
+            "https://github.com/adoptium/temurin27-binaries/releases/download/jdk-27.0.1.1%2B4/OpenJDK27U-jdk_x64_linux_hotspot_27.0.1.1_4.tar.gz" --output "$archive"
+          test "$(stat -c %s "$archive")" = 142746421
+          echo "005e57ee860978acfeeff1be2b30f770664fe2b941e9b803c61c76992086d107  $archive" | sha256sum --check -
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
         with:
-          distribution: temurin
-          java-version: '21'
+          distribution: jdkfile
+          java-version: '27.0.1.1+4'
+          jdk-file: ${{ runner.temp }}/OpenJDK27U-jdk_x64_linux_hotspot_27.0.1.1_4.tar.gz
+          force-download: true
+          cache-jdk: false
+      - name: Verify selected Temurin runtime and remove archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(readlink -f "$(command -v java)")" = "$(readlink -f "$JAVA_HOME/bin/java")"
+          test "$(readlink -f "$(command -v javac)")" = "$(readlink -f "$JAVA_HOME/bin/javac")"
+          test -x "$JAVA_HOME/bin/keytool"
+          test "$(readlink -f "$(command -v keytool)")" = "$(readlink -f "$JAVA_HOME/bin/keytool")"
+          grep -Fx 'IMPLEMENTOR="Eclipse Adoptium"' "$JAVA_HOME/release"
+          grep -Fx 'JAVA_RUNTIME_VERSION="27.0.1.1+4"' "$JAVA_HOME/release"
+          grep -Fx 'JAVA_VERSION="27.0.1.1"' "$JAVA_HOME/release"
+          runtime="$(java -version 2>&1)"
+          printf '%s\n' "$runtime"
+          grep -E '^openjdk version "27[.]0[.]1[.]1"( |$)' <<<"$runtime"
+          grep -F 'Temurin-27.0.1.1+4' <<<"$runtime" | grep -F '(build 27.0.1.1+4)'
+          test "$(javac -version 2>&1)" = "javac 27.0.1.1"
+          rm -- "$RUNNER_TEMP/OpenJDK27U-jdk_x64_linux_hotspot_27.0.1.1_4.tar.gz"
       - name: Install pinned Android CLI and signing tools
         shell: bash
         run: |
@@ -538,10 +606,44 @@ jobs:
         with:
           name: worker-release-untrusted-build
           path: input
-      - uses: actions/setup-java@v5
+      - name: Fetch and verify exact Temurin JDK archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_OS" = Linux
+          test "$RUNNER_ARCH" = X64
+          umask 077
+          archive="$RUNNER_TEMP/OpenJDK27U-jdk_x64_linux_hotspot_27.0.1.1_4.tar.gz"
+          test ! -e "$archive"
+          test ! -L "$archive"
+          curl --fail --location --retry 3 --silent --show-error \
+            "https://github.com/adoptium/temurin27-binaries/releases/download/jdk-27.0.1.1%2B4/OpenJDK27U-jdk_x64_linux_hotspot_27.0.1.1_4.tar.gz" --output "$archive"
+          test "$(stat -c %s "$archive")" = 142746421
+          echo "005e57ee860978acfeeff1be2b30f770664fe2b941e9b803c61c76992086d107  $archive" | sha256sum --check -
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
         with:
-          distribution: temurin
-          java-version: '21'
+          distribution: jdkfile
+          java-version: '27.0.1.1+4'
+          jdk-file: ${{ runner.temp }}/OpenJDK27U-jdk_x64_linux_hotspot_27.0.1.1_4.tar.gz
+          force-download: true
+          cache-jdk: false
+      - name: Verify selected Temurin runtime and remove archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(readlink -f "$(command -v java)")" = "$(readlink -f "$JAVA_HOME/bin/java")"
+          test "$(readlink -f "$(command -v javac)")" = "$(readlink -f "$JAVA_HOME/bin/javac")"
+          test -x "$JAVA_HOME/bin/keytool"
+          test "$(readlink -f "$(command -v keytool)")" = "$(readlink -f "$JAVA_HOME/bin/keytool")"
+          grep -Fx 'IMPLEMENTOR="Eclipse Adoptium"' "$JAVA_HOME/release"
+          grep -Fx 'JAVA_RUNTIME_VERSION="27.0.1.1+4"' "$JAVA_HOME/release"
+          grep -Fx 'JAVA_VERSION="27.0.1.1"' "$JAVA_HOME/release"
+          runtime="$(java -version 2>&1)"
+          printf '%s\n' "$runtime"
+          grep -E '^openjdk version "27[.]0[.]1[.]1"( |$)' <<<"$runtime"
+          grep -F 'Temurin-27.0.1.1+4' <<<"$runtime" | grep -F '(build 27.0.1.1+4)'
+          test "$(javac -version 2>&1)" = "javac 27.0.1.1"
+          rm -- "$RUNNER_TEMP/OpenJDK27U-jdk_x64_linux_hotspot_27.0.1.1_4.tar.gz"
       - name: Install pinned Android CLI and signing tools
         shell: bash
         run: |

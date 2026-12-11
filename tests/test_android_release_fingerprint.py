@@ -154,13 +154,23 @@ def test_collect_toolchain_reads_actual_revisions(tmp_path, monkeypatch):
     platform = tmp_path / "platforms/android-37.2/source.properties"
     platform.write_text("Pkg.Revision=2\nAndroidVersion.ApiLevel=37.2\n"
                         "AndroidVersion.ExtensionLevel=24\nAndroidVersion.PreviewSdkInt=0\n")
-    monkeypatch.setattr(fp, "command_version", lambda cwd, *args: " ".join(args) + " 1.2.3")
+    java = 'openjdk version "27.0.1.1" 2026-11-18\nOpenJDK Runtime Environment Temurin-27.0.1.1+4 (build 27.0.1.1+4)'
+    monkeypatch.setattr(fp, "command_version", lambda cwd, *args:
+                        java if args == ("java", "-version") else " ".join(args) + " 1.2.3")
     result = fp.collect_toolchain(tmp_path, tmp_path)
     assert set(result) == fp.TOOLCHAIN
     assert result["ndk"] == "27.2.12479018"
     assert result["build_tools"] == "37.0.0"
     assert result["sdk"] == "2"
     assert result["gradle"].startswith("./gradlew")
+    assert result["java"] == java
+    for wrong in ('openjdk version "21.0.13"', java.replace("+4", "+5"),
+                  java.replace("Temurin", "Other"), ""):
+        with monkeypatch.context() as m:
+            m.setattr(fp, "command_version", lambda *args: wrong)
+            with pytest.raises(fp.FingerprintError, match="unqualified Temurin"):
+                fp.collect_toolchain(tmp_path, tmp_path)
+
     for package, value in packages.items():
         path = tmp_path / package / "source.properties"
         previous = path.read_text()
