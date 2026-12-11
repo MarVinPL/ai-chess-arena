@@ -191,3 +191,21 @@ całą historię i zablokować nowe alokacje. Przed tym wpisem rollback wymaga
 rozliczenia operacji i potwierdzenia nieobecności schema 3. Nieznany wynik
 publikacji pozostaje reconcile-only. D2/D3, rzeczywiste przełączenie i
 publikacja nadal HOLD. Szczegóły: docs/worker-android-release-metadata-v1.md.
+
+
+### #623 D2 — ręczna kwalifikacja compile-only
+
+Istniejący caller Worker otrzymuje ręczne wejście exact-main z pełnym SHA i
+jawnym potwierdzeniem darmowych zasobów. Guard porównuje repozytorium, event,
+ref, SHA workflow, checkout i aktualny main przed dopuszczeniem, po wejściu
+do joba oraz bezpośrednio przed kompilacją. Ręczna ścieżka używa istniejącego
+reusable ARM64; desktop, PR Android i prune są pomijane. Automatyczne
+filtry push/PR, limity, cache i istniejące narzędzia pozostają bez zmian.
+
+Ręczne przebiegi mają odrębne grupy workflow. Wspólna kolejka joba ARM64
+dla SHA ma cancel-in-progress=false i queue=max (maksymalnie 100
+oczekujących; nadmiar może zostać anulowany). To kontrakt źródłowy, nie
+potwierdzenie rzeczywistej współbieżności schedulera. Potwierdzenie darmowych
+zasobów przed dispatch, dokładny odbiór run/attempt/job, integracja obu
+bramek CI, D3 i odbiór operacyjny pozostają wymagane. Nie uruchomiono
+ręcznej kompilacji, nie aktywowano writera ani wydania.

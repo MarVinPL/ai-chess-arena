@@ -20,9 +20,10 @@ def test_android_remains_active_and_requires_real_source_changes():
     assert "  android:\n    needs: detect" in src
     assert "  android_main:\n    needs: detect" in src
     assert "github.event_name == 'pull_request'" in src
-    assert "github.event_name == 'push' && github.ref == 'refs/heads/main'" in src
+    assert "(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'" in src
     assert "    paths:" in src
-    assert "workflow_dispatch:" not in src
+    assert src.count("  workflow_dispatch:") == 1
+    assert "scripts/android_manual_ci_guard.sh" in src
     assert "remote_worker_gui/src-tauri/gen/android/**" in src
 
 

@@ -23,6 +23,8 @@ def test_apk_is_verified_locally_without_artifact_upload():
 
 def test_android_policy_edits_trigger_real_build():
     parent = (ROOT / ".github/workflows/worker-multiplatform.yml").read_text(encoding="utf-8")
-    assert "workflow_dispatch:" not in parent
+    assert parent.count("  workflow_dispatch:") == 1
+    assert "expected_source_sha:" in parent
+    assert "scripts/android_manual_ci_guard.sh" in parent
     for name in ("android-worker-apk.yml", "worker-multiplatform.yml"):
         assert parent.count("      - '.github/workflows/" + name + "'") == 3

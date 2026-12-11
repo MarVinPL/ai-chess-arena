@@ -151,3 +151,82 @@ def test_compile_only_verifier_success_and_refusal_without_android_runtime():
             assert ("compile-only: verified versionName=1.2.3" in r.stdout) == (case == "valid")
             assert not (root / "dist").exists()
             assert not list(root.glob("android-ci-sha256.*"))
+
+
+def test_manual_dispatch_guard_and_changed_main(tmp_path):
+    guard = ROOT / "scripts/android_manual_ci_guard.sh"
+    # Local-only fake git: test exactly the two required read operations.
+    git = tmp_path / "git"
+    git.write_text("""#!/bin/bash
+case "$*" in
+  'rev-parse --verify HEAD') printf '%s\\n' "$MOCK_CHECKOUT" ;;
+  'ls-remote --exit-code origin refs/heads/main') printf '%s\\trefs/heads/main\\n' "$MOCK_MAIN" ;;
+  *) exit 99 ;;
+esac
+""")
+    git.chmod(0o755)
+    sha = "a" * 40
+    valid = dict(os.environ, PATH=str(tmp_path) + os.pathsep + os.environ["PATH"],
+                 GITHUB_REPOSITORY="MarVinPL/ai-chess-arena", GITHUB_EVENT_NAME="workflow_dispatch",
+                 GITHUB_REF="refs/heads/main",
+                 GITHUB_WORKFLOW_REF="MarVinPL/ai-chess-arena/.github/workflows/worker-multiplatform.yml@refs/heads/main",
+                 PUBLIC_REPOSITORY="true", FREE_RESOURCES_CONFIRMED="true",
+                 RUNNER_ENVIRONMENT="github-hosted", RUNNER_OS="Linux", RUNNER_ARCH="X64",
+                 EXPECTED_SOURCE_SHA=sha, GITHUB_SHA=sha, CALLER_WORKFLOW_SHA=sha,
+                 MOCK_CHECKOUT=sha, MOCK_MAIN=sha,
+                 GITHUB_RUN_ID="51", GITHUB_RUN_ATTEMPT="2", GITHUB_JOB="apk")
+    cases = [
+        ({}, None),
+        ({"GITHUB_REF": "refs/heads/feature"}, "ref"),
+        ({"GITHUB_REPOSITORY": "other/repo"}, "repository"),
+        ({"GITHUB_EVENT_NAME": "push"}, "event"),
+        ({"GITHUB_WORKFLOW_REF": "foreign/workflow"}, "workflow"),
+        ({"EXPECTED_SOURCE_SHA": "a" * 39}, "expected-sha"),
+        ({"EXPECTED_SOURCE_SHA": "A" * 40}, "expected-sha"),
+        ({"GITHUB_SHA": "b" * 40}, "event-workflow-sha"),
+        ({"CALLER_WORKFLOW_SHA": "b" * 40}, "event-workflow-sha"),
+        ({"MOCK_CHECKOUT": "b" * 40}, "checkout"),
+        ({"MOCK_MAIN": "b" * 40}, "current-main"),
+        ({"FREE_RESOURCES_CONFIRMED": "false"}, "free-resources"),
+        ({"PUBLIC_REPOSITORY": "false"}, "free-resources"),
+        ({"RUNNER_ENVIRONMENT": "self-hosted"}, "runner"),
+        ({"RUNNER_ARCH": "ARM64"}, "runner"),
+        ({"GITHUB_RUN_ATTEMPT": "0"}, "run-identity"),
+    ]
+    for override, reason in cases:
+        result = subprocess.run(["bash", str(guard)], env={**valid, **override},
+                                capture_output=True, text=True)
+        if reason is None:
+            assert result.returncode == 0, result.stderr
+            assert f"source={sha} run=51 attempt=2 job=apk" in result.stdout
+        else:
+            assert result.returncode != 0, override
+            assert result.stderr.strip().endswith(reason), result.stderr
+            assert "compile-only admission:" not in result.stdout
+
+
+def test_manual_dispatch_routing_and_same_checkout_queue():
+    assert "workflow_dispatch:" in CALLER
+    assert "workflow_dispatch:" not in BUILD
+    assert CALLER.count("uses: ./.github/workflows/android-worker-apk.yml") == 2
+    assert "format('manual-{0}', github.run_id)" in CALLER
+    assert "cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}" in CALLER
+    assert "group: android-arm64-build-${{ github.sha }}" in BUILD
+    assert "queue: max" in BUILD
+    assert "cancel-in-progress: false" in BUILD
+    assert BUILD.count("run: bash scripts/android_manual_ci_guard.sh") == 2
+    assert BUILD.index("Recheck manual exact-main admission after queue") < BUILD.index("Initialize Android Worker")
+    assert BUILD.index("Recheck manual exact main immediately before compilation") < BUILD.index("Compile Android Worker")
+    assert "timeout-minutes: 90" in BUILD
+    assert "CARGO_BUILD_JOBS: '2'" in BUILD
+    assert "-Dorg.gradle.workers.max=2 -Dorg.gradle.parallel=false -Dorg.gradle.jvmargs=-Xmx1536m" in BUILD
+    selector = textwrap.dedent(CALLER.split("      - name: Select only changed platforms\n", 1)[1]
+                              .split("        run: |\n", 1)[1].split("\n\n  linux:", 1)[0])
+    with tempfile.TemporaryDirectory() as td:
+        output = Path(td) / "output"
+        subprocess.run(["bash", "-e", "-c", selector], check=True,
+                       env={**os.environ, "GITHUB_OUTPUT": str(output), "MANUAL": "true",
+                            "SHARED": "true", "LINUX": "true", "WINDOWS": "true", "ANDROID": "false"})
+        assert output.read_text().splitlines() == ["linux=false", "windows=false", "android=true"]
+    assert "github.event_name == 'pull_request'" in CALLER.split("\n  android:\n", 1)[1].split("\n  android_main:", 1)[0]
+    assert "github.event_name == 'push'" in CALLER.split("\n  prune:\n", 1)[1]

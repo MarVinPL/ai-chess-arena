@@ -80,7 +80,16 @@ def gate_rows(source):
         rows.append((label, condition(jobs[platform], platform, expected)))
     expected = "needs.detect.outputs.worker_source == 'true' && needs.detect.outputs.android == 'true'"
     rows.append(("Android — PR", condition(jobs["android"], "android", expected + " && github.event_name == 'pull_request'")))
-    rows.append(("Android — main", condition(jobs["android_main"], "android_main", expected + " && github.event_name == 'push' && github.ref == 'refs/heads/main'")))
+    automatic = expected + " && github.event_name == 'push' && github.ref == 'refs/heads/main'"
+    manual = expected + " && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'"
+    value = jobs["android_main"].get("if", "")
+    if value.startswith("${{ ") and value.endswith(" }}"):
+        value = value[4:-3].strip()
+    selected = manual if value in (manual, "false && " + manual) else automatic
+    state = condition(jobs["android_main"], "android_main", selected)
+    if selected == manual and not value.startswith("false && "):
+        state += " (push / ręczna kwalifikacja)"
+    rows.append(("Android — main", state))
     rows.append(("macOS Apple Silicon", "Brak osobnego joba w tym workflow"))
     return rows
 

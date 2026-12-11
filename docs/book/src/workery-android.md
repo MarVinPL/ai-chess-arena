@@ -100,3 +100,13 @@ zweryfikowanego wyniku, nie nowe wydanie. Zgodność odczytu jest warunkiem
 przyszłej migracji, a nie uruchomieniem nowego kanału Pre-release z main.
 Writer schema 3 pozostaje nieaktywny; odbiór fizyczny, runtime, native
 dispatch, resume i pozostałe HOLD pozostają bez zmian.
+
+
+### Ręczne ARM64 compile-only (#623 D2)
+
+Ręczna kwalifikacja z dokładnego main używa tego samego reusable builda,
+z dotychczasowym podpisem debug, limitami i kontrolami APK. Nie publikuje
+pliku ani nie rezerwuje versionCode; nie jest uprawnieniem do instalacji
+lub wydania. Wymaga aktualnego SHA i jawnego potwierdzenia darmowych
+zasobów. Zmiana main przed kompilacją oznacza STOP. Odbiór rzeczywistych
+przebiegów i integracja bramek trusted release pozostają odrębnymi krokami.
