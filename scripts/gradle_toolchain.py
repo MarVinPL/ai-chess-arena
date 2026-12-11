@@ -61,6 +61,8 @@ SOURCE_HASHES = {
 }
 # Compatibility exceptions LE01-LE06: do not modify the existing flags.
 FLAGS_SHA256 = "02a22057efb36491da460e4ecee89db4961b14c2aa48db9a33108748418a480d"
+MIGRATED_FLAGS_SHA256 = "b1f435385a0129f8a5df18f1ad2ddb2137f9f2f407a3f2caa1b10ff070eacda0"
+MIGRATED_ROOT_SHA256 = "a7c3dab3e02cf898e7ad25a321843b25c49794a7a01e71aa2472301956c13648"
 MAX_FILE = 2_000_000
 APP_GRADLE = "app/build.gradle.kts"
 APP_SDK_OLD = b"    compileSdk = 37\n"
@@ -187,7 +189,8 @@ def inspect(worker, pin):
     source_identity(worker)
     props = pin_bytes(pin)
     android = safe_path(worker / "src-tauri/gen/android")
-    require(digest(read_regular(android / "gradle.properties")[0]) == FLAGS_SHA256,
+    flags = digest(read_regular(android / "gradle.properties")[0])
+    require(flags in (FLAGS_SHA256, MIGRATED_FLAGS_SHA256),
             "unexpected Kotlin/DSL compatibility properties")
     old = dict(SOURCE_HASHES, **{name: pair[0] for name, pair in AGP_FILES.items()})
     new = {path: sha for path, sha in WRAPPER_FILES.values()}
@@ -198,7 +201,10 @@ def inspect(worker, pin):
     actual = {name: digest(value[0]) for name, value in files.items()}
     app = read_regular(android / APP_GRADLE)
     app_ready = app_sdk_state(app[0])
-    require((actual == old and not app_ready) or (actual == new and app_ready),
+    if flags == MIGRATED_FLAGS_SHA256:
+        new["build.gradle.kts"] = MIGRATED_ROOT_SHA256
+        require(actual == new and app_ready, "partial Kotlin migration")
+    require((flags == FLAGS_SHA256 and actual == old and not app_ready) or (actual == new and app_ready),
             "unknown or partially changed Gradle template")
     files[APP_GRADLE] = app
     return android, files, actual == new, new

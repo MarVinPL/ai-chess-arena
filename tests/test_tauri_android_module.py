@@ -25,9 +25,28 @@ class IsolationTests(unittest.TestCase):
         self.staging = self.root / "stage"
         self.staging.mkdir()
         (self.android / "app").mkdir(parents=True)
-        self.sources = {"build.gradle.kts": b'plugins { id("org.jetbrains.kotlin.android") }\n',
+        self.sources = {"build.gradle.kts": b'plugins {\n    id("org.jetbrains.kotlin.android")\n}\n',
                         "src/main/java/app/tauri/Test.kt": b"// unchanged Kotlin source\n",
                         "consumer-rules.pro": b"# keep\n"}
+        self.root_gradle = b'buildscript {\n' + mod.KGP_CLASSPATH + b'}\n'
+        self.flags = b"android.proguard.failOnMissingFiles=false\n" + b"".join(mod.OPT_OUTS)
+        self.app = (b'plugins {\n' + mod.KOTLIN_PLUGIN + b'}\n'
+                    b'compileSdk = 37\napply(from = file("tauri.build.gradle.kts"))\n')
+        self.rust_plugin = b"fixture Rust plugin"
+        self.migrated_app = self.app.replace(mod.KOTLIN_PLUGIN, b"")
+        def pair(data, after):
+            return mod.digest(data), mod.digest(after)
+        for name, value in (
+            ("ROOT_SHA", pair(self.root_gradle, self.root_gradle.replace(mod.KGP_CLASSPATH, b""))),
+            ("FLAGS_SHA", pair(self.flags, b"android.proguard.failOnMissingFiles=false\n")),
+            ("APP_SHA", pair(self.app, self.migrated_app)),
+            ("LIB_MIGRATED_SHA", mod.digest(self.sources["build.gradle.kts"].replace(mod.KOTLIN_PLUGIN, b""))),
+            ("normalize_app", lambda data: data),
+            ("qualify_rust_plugin", lambda data: mod.require(data == self.rust_plugin, "unknown Rust plugin template")),
+        ):
+            patch = mock.patch.object(mod, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
         self.archive = self.make_archive()
         for name, value in (("ARCHIVE_SIZE", len(self.archive)),
                             ("ARCHIVE_SHA256", mod.digest(self.archive)),
@@ -54,9 +73,12 @@ class IsolationTests(unittest.TestCase):
         android = worker / "src-tauri/gen/android"
         (android / "app").mkdir(parents=True, exist_ok=True)
         (android / "settings.gradle").write_bytes(mod.OLD_SETTINGS)
-        (android / "gradle.properties").write_text("android.builtInKotlin=false\nandroid.newDsl=false\n")
-        (android / "app/build.gradle.kts").write_text(
-            'compileSdk = 37\napply(from = file("tauri.build.gradle.kts"))\n')
+        (android / "gradle.properties").write_bytes(self.flags)
+        (android / "build.gradle.kts").write_bytes(self.root_gradle)
+        (android / "app/build.gradle.kts").write_bytes(self.app)
+        rust = android / "buildSrc/src/main/kotlin/RustPlugin.kt"
+        rust.parent.mkdir(parents=True, exist_ok=True)
+        rust.write_bytes(self.rust_plugin)
         (worker / "src-tauri/Cargo.lock").write_text(
             '[[package]]\nname = "tauri"\nversion = "' + mod.VERSION +
             '"\nchecksum = "' + mod.ARCHIVE_SHA256 +
@@ -99,14 +121,48 @@ class IsolationTests(unittest.TestCase):
         self.assertEqual(original.read_bytes(), b"untouched registry")
         self.assertEqual((self.worker / "src-tauri/Cargo.lock").read_bytes(), lock)
         for name, data in before.items():
-            if name != "settings.gradle":
+            if name not in ("settings.gradle", "build.gradle.kts", "gradle.properties", "app/build.gradle.kts"):
                 self.assertEqual(first[name], data)
         for name, data in self.sources.items():
-            self.assertEqual((self.android / mod.MODULE / name).read_bytes(), data)
+            self.assertEqual((self.android / mod.MODULE / name).read_bytes(),
+                             data.replace(mod.KOTLIN_PLUGIN, b"") if name == "build.gradle.kts" else data)
         self.assertEqual(mod.verify(self.worker)[mod.MANIFEST], mod.digest(mod.manifest_bytes()))
         self.assertIn(b"new File(settingsDir, 'arena-tauri-android')", mod.SETTINGS)
         self.assertIn(b"project(':tauri-android').projectDir = arenaModuleDir", mod.SETTINGS)
         self.assertNotIn(b"apply from", mod.SETTINGS)
+
+    def test_migration_removes_only_qualified_lines(self):
+        self.prepare()
+        self.assertEqual((self.android / "app/build.gradle.kts").read_bytes(), self.migrated_app)
+        self.assertEqual((self.android / "gradle.properties").read_bytes(), b"android.proguard.failOnMissingFiles=false\n")
+        self.assertEqual((self.android / "build.gradle.kts").read_bytes(),
+                         self.root_gradle.replace(mod.KGP_CLASSPATH, b""))
+        self.assertEqual((self.android / "buildSrc/src/main/kotlin/RustPlugin.kt").read_bytes(), self.rust_plugin)
+        self.assertEqual(mod.verify(self.worker)[mod.MODULE + "/build.gradle.kts"], mod.LIB_MIGRATED_SHA)
+
+    def test_migration_unknown_or_partial_inputs_fail_before_writes(self):
+        for name in ("app/build.gradle.kts", "build.gradle.kts", "gradle.properties",
+                     "buildSrc/src/main/kotlin/RustPlugin.kt"):
+            with self.subTest(name=name):
+                p = self.android / name
+                original = p.read_bytes()
+                p.write_bytes(original + b"\nunknown input")
+                before = self.snapshot()
+                with self.assertRaises(ValueError):
+                    self.prepare()
+                self.assertEqual(self.snapshot(), before)
+                p.write_bytes(original)
+        (self.android / "gradle.properties").write_bytes(self.flags.replace(mod.OPT_OUTS[0], b""))
+        before = self.snapshot()
+        with self.assertRaises(ValueError):
+            self.prepare()
+        self.assertEqual(self.snapshot(), before)
+
+    def test_post_migration_reversion_is_refused(self):
+        self.prepare()
+        (self.android / "gradle.properties").write_bytes(self.flags)
+        with self.assertRaises(ValueError):
+            mod.verify(self.worker)
 
     def test_independent_regenerations_stable_key(self):
         self.prepare()
@@ -285,6 +341,49 @@ class IsolationTests(unittest.TestCase):
         self.assertNotEqual(cache.cache_key(self.root, "Linux", "X64", {}), key)
         with self.assertRaises(ValueError):
             mod.verify(self.worker)
+
+
+class MigrationNormalizationTests(unittest.TestCase):
+    def test_exact_app_variable_normalization(self):
+        data = (b'android {\n' + mod.NATIVE_PACKAGING +
+                b'    compileSdk {\n    }\n'
+                b'        minSdk = 24\n'
+                b'    rootDirRel = "../../.."\n' +
+                b"".join(b'                jniLibs.keepDebugSymbols.add("*/' + abi + b'/*.so")\n'
+                         for abi in (b"arm64-v8a", b"armeabi-v7a", b"x86", b"x86_64")) + mod.PROBE)
+        normalized = mod.normalize_app(data)
+        self.assertIn(b"minSdk = @MIN@", normalized)
+        self.assertIn(b'rootDirRel = "@ROOT@"', normalized)
+        self.assertIn(b"                @ABI@\n", normalized)
+        self.assertNotIn(mod.NATIVE_PACKAGING, normalized)
+        for malformed in (data.replace(b"minSdk = 24", b"minSdk = unknown"),
+                          data.replace(b'rootDirRel = "../../.."', b'rootDirRel = "/external"'),
+                          data.replace(b"arm64-v8a", b"x86"),
+                          data.replace(b"android {\n" + mod.NATIVE_PACKAGING,
+                                       mod.NATIVE_PACKAGING + b"android {\n")):
+            with self.subTest(data=malformed), self.assertRaises(ValueError):
+                mod.normalize_app(malformed)
+
+    def test_rust_mapping_and_source_identity(self):
+        template = (b"val defaultAbiList = listOf(@abi-list@);\n"
+                    b"val defaultArchList = listOf(@arch-list@);\n"
+                    b"targets ?: listOf(@target-list@)\n"
+                    b"extensions.configure<ApplicationExtension> { }\n")
+        rendered = (template.replace(b"@abi-list@", b'"arm64-v8a", "armeabi-v7a", "x86", "x86_64"')
+                    .replace(b"@arch-list@", b'"arm64", "arm", "x86", "x86_64"')
+                    .replace(b"@target-list@", b'"aarch64", "armv7", "i686", "x86_64"'))
+        with mock.patch.object(mod, "RUST_NORMALIZED_SHA", mod.digest(template)):
+            mod.qualify_rust_plugin(rendered)
+            for bad in (rendered.replace(b'"aarch64"', b'"aarch64-linux-android"'),
+                        rendered.replace(b'"arm64", "arm"', b'"arm", "arm64"'),
+                        rendered.replace(b'"arm64", "arm"', b'"arm64" "arm"'),
+                        rendered + b"\napplicationVariants.all {}\n"):
+                with self.subTest(data=bad), self.assertRaises(ValueError):
+                    mod.qualify_rust_plugin(bad)
+
+    def test_generator_dependency_script_has_no_final_newline(self):
+        self.assertTrue(mod.DEPENDENCIES.endswith("\n}"))
+        self.assertFalse(mod.DEPENDENCIES.endswith("\n"))
 
 
 class WorkflowTests(unittest.TestCase):

@@ -132,6 +132,28 @@ class ToolchainTests(unittest.TestCase):
                     self.prepare()
                 self.assertEqual(before, self.snapshot())
 
+    def test_exact_migrated_root_and_flags_pair(self):
+        self.prepare()
+        root = self.android / "build.gradle.kts"
+        flags = self.android / "gradle.properties"
+        old_root, old_flags = root.read_bytes(), flags.read_bytes()
+        new_root, new_flags = old_root + b"// migrated fixture\n", b"migrated flags\n"
+        with mock.patch.object(gt, "MIGRATED_ROOT_SHA256", gt.digest(new_root)), \
+                mock.patch.object(gt, "MIGRATED_FLAGS_SHA256", gt.digest(new_flags)):
+            root.write_bytes(new_root)
+            with self.assertRaises(ValueError):
+                gt.verify(self.worker, self.pin)
+            flags.write_bytes(new_flags)
+            gt.verify(self.worker, self.pin)
+            before = self.snapshot()
+            self.prepare()
+            self.assertEqual(self.snapshot(), before)
+            root.write_bytes(old_root)
+            with self.assertRaisesRegex(ValueError, "partial Kotlin migration"):
+                gt.verify(self.worker, self.pin)
+            flags.write_bytes(old_flags)
+            gt.verify(self.worker, self.pin)
+
     def test_verify_refuses_unprepared(self):
         with self.assertRaisesRegex(ValueError, "not prepared"):
             gt.verify(self.worker, self.pin)

@@ -1,7 +1,7 @@
-"""IsolatedTauriAndroidV1: byte-identical Android library, not a Cargo patch.
+"""IsolatedTauriAndroidV1 and BuiltInKotlinMigrationV1: local Android inputs.
 
-No build or toolchain installation. Stage only the exact registry archive,
-then prepare/verify in the generated Android tree. Gradle settings treats
+Source-only migration: stage the exact registry archive; preserve all Rust inputs.
+Prepare/verify only in the generated Android tree. Gradle settings treats
 Tauri's regenerating module declarations as data and binds a private project.
 """
 import argparse
@@ -39,7 +39,7 @@ DEPENDENCIES = (
     'dependencies {\n'
     '  implementation("androidx.lifecycle:lifecycle-process:2.10.0")\n'
     '  implementation(project(":tauri-android"))\n'
-    '}\n'
+    '}'
 )
 # Use Java regex, not eval/apply of the regenerated settings fragment.
 # This runs at each settings evaluation, even if Cargo regenerated the file.
@@ -172,11 +172,116 @@ def archive_files(data):
     return files
 
 
+# Exact qualified pre/post source identities. Only the two Android plugin
+# applications, the redundant root KGP pin and the two opt-outs are removed.
+KOTLIN_PLUGIN = b'    id("org.jetbrains.kotlin.android")\n'
+KGP_CLASSPATH = b'        classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.2.10")\n'
+OPT_OUTS = (b"android.builtInKotlin=false\n", b"android.newDsl=false\n")
+ROOT_SHA = ("40ddf9322a6c48b3e13a42f10795dc37a78e943ffe88d104a6fe104cfbc9edc0",
+            "a7c3dab3e02cf898e7ad25a321843b25c49794a7a01e71aa2472301956c13648")
+FLAGS_SHA = ("02a22057efb36491da460e4ecee89db4961b14c2aa48db9a33108748418a480d",
+             "b1f435385a0129f8a5df18f1ad2ddb2137f9f2f407a3f2caa1b10ff070eacda0")
+APP_SHA = ("414f1a3ee3a3115fba827ebb7a05deb30f8a1558e5f4393d1063d7abaccc2df0",
+           "e41dd96426a9be9112cfcb5bb9916bc83af21e8c1a6d84c4431777c1577939ab")
+LIB_MIGRATED_SHA = "9306f71a94473b2f6bc7e6aa3ba0a712fef189f99b5ad50ea2296fbdc0fc6e72"
+RUST_NORMALIZED_SHA = "11f4c937fcedfc2bdee528694a4c5c1ea27ec28c98a4015a6fdc419a142dd39f"
+NATIVE_PACKAGING = b"    packaging {\n        jniLibs.useLegacyPackaging = true\n    }\n"
+PROBE = b"\n// fingerprint-change-test\n"
+
+
+def remove_once(data, literal):
+    require(data.count(literal) == 1, "unknown or ambiguous Kotlin migration input")
+    return data.replace(literal, b"", 1)
+
+
+def normalize_app(data):
+    # Only known generator substitutions and existing packaging/probe edits.
+    if data.endswith(PROBE):
+        data = data[:-len(PROBE)]
+    if NATIVE_PACKAGING in data:
+        require(data.count(b"android {\n" + NATIVE_PACKAGING) == 1 and
+                data.count(NATIVE_PACKAGING) == 1, "unqualified native packaging placement")
+        data = data.replace(b"android {\n" + NATIVE_PACKAGING, b"android {\n", 1)
+    data, n = re.subn(rb"(?m)^        minSdk = (?:[1-9]|[1-3][0-9])$", b"        minSdk = @MIN@", data)
+    require(n == 1, "unqualified app minSdk")
+    data, n = re.subn(rb'(?m)^    rootDirRel = "(?:\.\./){1,6}\.\."$', b'    rootDirRel = "@ROOT@"', data)
+    require(n == 1, "unqualified Rust root path")
+    pattern = rb'(?m)(?:^                jniLibs\.keepDebugSymbols\.add\("\*/(?:arm64-v8a|armeabi-v7a|x86|x86_64)/\*\.so"\)\n)+'
+    blocks = re.findall(pattern, data)
+    require(len(blocks) == 1 and re.findall(rb"\*/([A-Za-z0-9_-]+)/", blocks[0]) ==
+            [b"arm64-v8a", b"armeabi-v7a", b"x86", b"x86_64"],
+            "unqualified ABI declarations")
+    return re.sub(pattern, b"                @ABI@\n", data)
+
+
+def qualify_rust_plugin(data):
+    # Rendered lists are the only variable inputs in this upstream plugin.
+    # Preserve the three lists, their order, and all existing task wiring.
+    values = {}
+    for prefix, marker in ((b"val defaultAbiList = listOf(", b"abi-list"),
+                           (b"val defaultArchList = listOf(", b"arch-list"),
+                           (b"?: listOf(", b"target-list")):
+        pattern = re.escape(prefix) + rb'("[A-Za-z0-9_-]+"(?:, *"[A-Za-z0-9_-]+")*)\)'
+        matches = re.findall(pattern, data)
+        require(len(matches) == 1, "unqualified Rust plugin target declaration")
+        values[marker] = re.findall(rb'"([A-Za-z0-9_-]+)"', matches[0])
+        data = re.sub(pattern, lambda m: prefix + b"@" + marker + b"@)", data)
+    mapping = {b"arm64-v8a": (b"arm64", b"aarch64"),
+               b"armeabi-v7a": (b"arm", b"armv7"),
+               b"x86": (b"x86", b"i686"),
+               b"x86_64": (b"x86_64", b"x86_64")}
+    abis = values[b"abi-list"]
+    require(abis == list(mapping) and
+            list(zip(values[b"arch-list"], values[b"target-list"], strict=True)) ==
+            [mapping[a] for a in abis], "unqualified Rust ABI mapping")
+    require(digest(data) == RUST_NORMALIZED_SHA, "unknown Rust plugin template")
+
+
+def migration_plan(android, migrated=False):
+    # All preconditions checked before any writes. Exact source-only
+    # qualification, not evidence that AGP's runtime task graph is compatible.
+    qualify_rust_plugin(read_regular(android / "buildSrc/src/main/kotlin/RustPlugin.kt"))
+    result = {}
+    for name, hashes, literals in (
+        ("build.gradle.kts", ROOT_SHA, (KGP_CLASSPATH,)),
+        ("gradle.properties", FLAGS_SHA, OPT_OUTS),
+        ("app/build.gradle.kts", APP_SHA, (KOTLIN_PLUGIN,)),
+    ):
+        path = android / name
+        data = read_regular(path)
+        measure = normalize_app if name.startswith("app/") else lambda x: x
+        require(digest(measure(data)) == hashes[int(migrated)], "unqualified Kotlin input: " + name)
+        target = data
+        if not migrated:
+            for literal in literals:
+                target = remove_once(target, literal)
+        require(digest(measure(target)) == hashes[1], "unqualified Kotlin output: " + name)
+        result[name] = target
+    return result
+
+
+def migrated_sources():
+    return dict(EXPECTED, **{"build.gradle.kts": LIB_MIGRATED_SHA})
+
+
+def migrate_library(files):
+    result = dict(files)
+    result["build.gradle.kts"] = remove_once(result["build.gradle.kts"], KOTLIN_PLUGIN)
+    require({p: digest(data) for p, data in result.items()} == migrated_sources(),
+            "unqualified migrated library output")
+    return result
+
+
 def manifest_bytes():
     lines = ['schema = "IsolatedTauriAndroidV1"', f'crate = "tauri-{VERSION}"',
              f'archive_sha256 = "{ARCHIVE_SHA256}"',
-             f'settings_sha256 = "{digest(SETTINGS)}"']
-    for name, sha in sorted(EXPECTED.items()):
+             f'settings_sha256 = "{digest(SETTINGS)}"',
+             'migration = "BuiltInKotlinMigrationV1"',
+             f'original_library_gradle_sha256 = "{EXPECTED["build.gradle.kts"]}"',
+             f'root_gradle_sha256 = "{ROOT_SHA[1]}"',
+             f'flags_sha256 = "{FLAGS_SHA[1]}"',
+             f'app_normalized_sha256 = "{APP_SHA[1]}"']
+    for name, sha in sorted(migrated_sources().items()):
         lines += ["", "[[files]]", f'path = "{name}"', f'sha256 = "{sha}"', "mode = 420"]
     return ("\n".join(lines) + "\n").encode()
 
@@ -235,7 +340,7 @@ def inventory(module, allow_build=False):
             data = read_regular(path)
             require(stat.S_IMODE(path.stat().st_mode) == 0o644, "module file mode differs")
             found[relative] = digest(data)
-    require(found == EXPECTED, "isolated module source differs")
+    require(found == migrated_sources(), "isolated module source differs")
     return found
 
 
@@ -248,9 +353,12 @@ def verify(worker, *, generated=False, allow_build=False):
     require(read_regular(android / "settings.gradle") == SETTINGS, "unqualified module binding")
     require(read_regular(android / MANIFEST) == manifest_bytes(), "module manifest differs")
     check_generated(android, required=generated)
+    migrated = migration_plan(android, migrated=True)
     files = inventory(android / MODULE, allow_build)
     return {f"{MODULE}/{name}": sha for name, sha in sorted(files.items())} | {
-        MANIFEST: digest(manifest_bytes()), "settings.gradle": digest(SETTINGS)}
+        MANIFEST: digest(manifest_bytes()), "settings.gradle": digest(SETTINGS),
+        **{name: digest(data) for name, data in migrated.items()},
+        "buildSrc/src/main/kotlin/RustPlugin.kt": digest(read_regular(android / "buildSrc/src/main/kotlin/RustPlugin.kt"))}
 
 
 def prepare(worker, directory):
@@ -268,7 +376,8 @@ def prepare(worker, directory):
     require(original == OLD_SETTINGS, "unknown source settings template")
     for path in (android / MODULE, android / MANIFEST):
         require(not path.exists() and not path.is_symlink(), "partial module preparation")
-    files = archive_files(read_regular(directory / ARCHIVE, ARCHIVE_SIZE))
+    target = migration_plan(android)
+    files = migrate_library(archive_files(read_regular(directory / ARCHIVE, ARCHIVE_SIZE)))
     # Write only the qualified files, never extract arbitrary tar paths.
     # An interruption after publication of any one component is fail-closed.
     with tempfile.TemporaryDirectory(prefix=".arena-module-", dir=android) as temp:
@@ -285,6 +394,12 @@ def prepare(worker, directory):
         (temp / "settings.gradle").write_bytes(SETTINGS)
         os.rename(module, android / MODULE)
         os.rename(temp / MANIFEST, android / MANIFEST)
+        for name, data in target.items():
+            dest = android / name
+            staged = temp / ("migration-" + name.replace("/", "-"))
+            staged.write_bytes(data)
+            staged.chmod(stat.S_IMODE(dest.stat().st_mode))
+            os.replace(staged, dest)
         os.replace(temp / "settings.gradle", settings)
     verify(worker)
 
