@@ -42,6 +42,7 @@ class RuntimeRevocationWatchdog:
         self._interval = float(interval_seconds)
         self._on_error = on_error
         self._stop_event = threading.Event()
+        self.scan_progress = threading.Event()
         self._thread: threading.Thread | None = None
         self.last_result = {"checked": 0, "stopped": [], "failed": []}
 
@@ -86,7 +87,9 @@ class RuntimeRevocationWatchdog:
         while not self._stop_event.is_set():
             try:
                 result = self.run_once()
-                if result["failed"] and self._on_error:
+                if not result["failed"]:
+                    self.scan_progress.set()
+                elif self._on_error:
                     self._on_error("One or more revoked runtime units could not be stopped.")
             except Exception:
                 if self._on_error:

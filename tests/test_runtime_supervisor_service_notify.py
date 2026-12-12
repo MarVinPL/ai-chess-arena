@@ -1,8 +1,17 @@
+import os
 import signal
 import socket
 import threading
 
+import pytest
+
 import runtime_supervisor_service as service
+
+
+@pytest.fixture(autouse=True)
+def watchdog_env(monkeypatch):
+    monkeypatch.setenv("WATCHDOG_USEC", "30000000")
+    monkeypatch.setenv("WATCHDOG_PID", str(os.getpid()))
 
 
 class _Watchdog:
@@ -18,10 +27,6 @@ class _Watchdog:
 
 
 class _Server:
-    def __init__(self):
-        self.ready = threading.Event()
-        self.revocation_watchdog = _Watchdog()
-
     def __init__(self):
         self.ready = threading.Event()
         self.revocation_watchdog = _Watchdog()
@@ -107,3 +112,40 @@ def test_main_signal_shutdown_closes_listener_and_stops_watchdog(monkeypatch):
     assert service.main() == 0
     assert server.shutdown_called
     assert server.revocation_watchdog.stopped
+
+
+@pytest.mark.parametrize("key,value", [("WATCHDOG_USEC", "0"), ("WATCHDOG_PID", "0")])
+def test_wrong_watchdog_contract_prevents_readiness(monkeypatch, key, value):
+    server = _Server()
+    monkeypatch.setenv(key, value)
+    monkeypatch.setattr(service, "build_service", lambda: server)
+    assert service.main() == 1
+    assert not server.revocation_watchdog.started
+
+
+@pytest.mark.parametrize("poll,scan", [(True, True), (False, True), (True, False)])
+def test_heartbeat_requires_fresh_progress_from_both_loops(monkeypatch, poll, scan):
+    server = _Server()
+    server.poll_progress = threading.Event()
+    watchdog = server.revocation_watchdog
+    watchdog.scan_progress = threading.Event()
+    shutdown = threading.Event()
+    messages = []
+    monkeypatch.setattr(service, "_notify_systemd", messages.append)
+
+    class Listener:
+        cycles = 0
+
+        def is_alive(self):
+            return self.cycles < 3
+
+        def join(self, timeout=None):
+            self.cycles += 1
+            if self.cycles == 1:
+                if poll:
+                    server.poll_progress.set()
+                if scan:
+                    watchdog.scan_progress.set()
+
+    service._monitor(Listener(), server, watchdog, shutdown)
+    assert messages == (["WATCHDOG=1"] if poll and scan else [])
