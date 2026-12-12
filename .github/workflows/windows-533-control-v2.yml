@@ -1,7 +1,7 @@
-name: Windows 533 single validation
+name: Windows 533 isolated validation v2
 on:
   push:
-    branches: ['validation/381-windows-533-once']
+    branches: ['validation/381-windows-533-control-v2']
 permissions:
   contents: read
   pull-requests: read
@@ -31,13 +31,23 @@ jobs:
               $pr.base.ref -cne 'main' -or $main.sha -ne $base) { throw 'Unexpected PR or main' }
           $cmp = Invoke-RestMethod "$repo/compare/$base...$env:GITHUB_SHA" -Headers $headers
           if ($pr.changed_files -ne 1 -or @($cmp.files).Count -ne 1 -or
-              $cmp.files[0].filename -cne '.github/workflows/windows-533-once.yml' -or
+              $cmp.files[0].filename -cne '.github/workflows/windows-533-control-v2.yml' -or
               $cmp.files[0].status -ne 'added') { throw 'Expected only the validation workflow' }
           if ($cmp.merge_base_commit.sha -ne $base -or $cmp.status -ne 'ahead') { throw 'Unsynchronized PR' }
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
+      - name: Materialize Worker only from public PR commit
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Join-Path $env:RUNNER_TEMP worker-input.zip
+          git init --quiet .
+          if ($LASTEXITCODE) { throw 'init failed' }
+          git fetch --no-tags --depth=1 https://github.com/MarVinPL/ai-chess-arena.git refs/heads/validation/381-windows-533-control-v2
+          if ($LASTEXITCODE) { throw 'fetch failed' }
+          if ((git rev-parse FETCH_HEAD) -ne $env:GITHUB_SHA) { throw 'Unexpected validation SHA' }
+          git archive --format=zip --output=$zip $env:GITHUB_SHA -- remote_worker_gui/
+          if ($LASTEXITCODE) { throw 'Worker export failed' }
+          Expand-Archive -LiteralPath $zip -DestinationPath $env:GITHUB_WORKSPACE
+          if (Test-Path deploy) { throw 'Unexpected deployment files' }
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: '22'
@@ -47,7 +57,7 @@ jobs:
         working-directory: remote_worker_gui
         run: |
           $ErrorActionPreference = 'Stop'
-          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'Wrong checkout' }
+          if ((git rev-parse FETCH_HEAD) -ne $env:GITHUB_SHA) { throw 'Wrong checkout' }
           if (!(Test-Path src-tauri/icons/icon.ico -PathType Leaf)) { throw 'Missing icon' }
           rustup default stable-x86_64-pc-windows-msvc
           if ($LASTEXITCODE) { throw 'Rust setup failed' }
@@ -88,7 +98,7 @@ jobs:
               $pr.base.ref -cne 'main' -or $main.sha -ne $base) { throw 'Unexpected PR or main' }
           $cmp = Invoke-RestMethod "$repo/compare/$base...$env:GITHUB_SHA" -Headers $headers
           if ($pr.changed_files -ne 1 -or @($cmp.files).Count -ne 1 -or
-              $cmp.files[0].filename -cne '.github/workflows/windows-533-once.yml' -or
+              $cmp.files[0].filename -cne '.github/workflows/windows-533-control-v2.yml' -or
               $cmp.files[0].status -ne 'added') { throw 'Expected only the validation workflow' }
           if ($cmp.merge_base_commit.sha -ne $base -or $cmp.status -ne 'ahead') { throw 'Unsynchronized PR' }
       - uses: actions/upload-artifact@v7
