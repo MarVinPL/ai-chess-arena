@@ -321,7 +321,12 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(source.count("'scripts/gradle_toolchain.py'"), 3)
         self.assertEqual(source.count("'.github/gradle-cache/gradle-wrapper.properties'"), 3)
         self.assertIn("false && needs.detect.outputs.linux", source)
-        self.assertIn("false && needs.detect.outputs.windows", source)
+        self.assertNotIn("false && needs.detect.outputs.windows", source)
+        self.assertIn("if: needs.detect.outputs.worker_source == 'true' && needs.detect.outputs.windows == 'true'", source)
+        self.assertIn("github.event.pull_request.number == 577", source)
+        windows = source.split("\n  windows:\n", 1)[1].split("\n  android:\n", 1)[0]
+        self.assertIn("needs: detect", windows)
+        self.assertNotIn("always()", windows)
         for name in ("worker-android-channels-test2-release.yml",
                      "worker-android-original-key-test-release.yml",
                      "worker-android-pr197-original-key-012-prerelease.yml",

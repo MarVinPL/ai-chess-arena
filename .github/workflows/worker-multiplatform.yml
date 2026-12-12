@@ -15,6 +15,9 @@ on:
       - 'remote_worker_gui/src-tauri/src/**'
       - 'remote_worker_gui/src-tauri/capabilities/**'
       - 'remote_worker_gui/src-tauri/icons/icon.png'
+      - 'remote_worker_gui/src-tauri/icons/icon.ico'
+      - 'remote_worker_gui/src-tauri/gen/windows/**'
+      - 'remote_worker_gui/src-tauri/windows/**'
       - 'remote_worker_gui/src-tauri/icons/android-pawn.svg'
       - 'remote_worker_gui/src-tauri/tauri.conf.json'
       - 'remote_worker_gui/src-tauri/gen/android/**'
@@ -42,6 +45,9 @@ on:
       - 'remote_worker_gui/src-tauri/src/**'
       - 'remote_worker_gui/src-tauri/capabilities/**'
       - 'remote_worker_gui/src-tauri/icons/icon.png'
+      - 'remote_worker_gui/src-tauri/icons/icon.ico'
+      - 'remote_worker_gui/src-tauri/gen/windows/**'
+      - 'remote_worker_gui/src-tauri/windows/**'
       - 'remote_worker_gui/src-tauri/icons/android-pawn.svg'
       - 'remote_worker_gui/src-tauri/tauri.conf.json'
       - 'remote_worker_gui/src-tauri/gen/android/**'
@@ -251,16 +257,40 @@ jobs:
 
   windows:
     needs: detect
-    # Temporarily paused by Issue #225. Keep the complete job for later review.
-    # To resume: remove 'false &&' in a dedicated PR.
-    if: ${{ false && needs.detect.outputs.windows == 'true' }}
+    # Issue #381: only real Windows/shared source changes; Linux stays paused.
+    if: needs.detect.outputs.worker_source == 'true' && needs.detect.outputs.windows == 'true'
     runs-on: windows-2022
     timeout-minutes: 70
     defaults:
       run:
         working-directory: remote_worker_gui
     steps:
-      - uses: actions/checkout@v7
+      - name: Export pinned Worker tree without checking out deployment paths
+        working-directory: .
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q .
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+          test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          git update-ref HEAD "$GITHUB_SHA"
+          tree=$(git rev-parse --verify "$GITHUB_SHA:remote_worker_gui")
+          test "$(git cat-file -t "$tree")" = tree
+          echo "Worker tree $tree at $GITHUB_SHA"
+          git archive --format=tar --prefix=remote_worker_gui/ "$tree" | tar -xf -
+          test -f remote_worker_gui/src-tauri/icons/icon.ico
+          test ! -e deploy
+          mkdir -p scripts .github/actions
+          git show HEAD:.gitmodules > .gitmodules
+          git show HEAD:scripts/verify_cached_setup_node.py > scripts/verify_cached_setup_node.py
+          for helper in scripts/ci_npm_toolchain.cjs scripts/ci_npm_cache_key.cjs; do
+            if git cat-file -e "HEAD:$helper" 2>/dev/null; then
+              git show "HEAD:$helper" > "$helper"
+            fi
+          done
+          git update-index --add --cacheinfo "100644,$(git rev-parse HEAD:.gitmodules),.gitmodules"
+          git update-index --add --cacheinfo "160000,$(git rev-parse HEAD:.github/actions/setup-node),.github/actions/setup-node"
       - name: Read and validate setup-node gitlink
         id: node-pin
         working-directory: .
@@ -345,12 +375,21 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npx tauri build --no-bundle
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $source = 'src-tauri/target/release/ai-chess-arena-worker.exe'
-          if (!(Test-Path $source) -or (Get-Item $source).Length -le 0) { throw 'Missing Windows binary' }
+          $exe = Get-Item src-tauri/target/release/ai-chess-arena-worker.exe
+          $data = [IO.File]::ReadAllBytes($exe.FullName)
+          if ($data.Length -lt 64 -or [BitConverter]::ToUInt16($data,0) -ne 0x5a4d) { throw 'Invalid EXE' }
+          $pe = [BitConverter]::ToInt32($data,60)
+          if ($pe -lt 64 -or [BitConverter]::ToUInt32($data,$pe) -ne 17744 -or
+              [BitConverter]::ToUInt16($data,($pe+4)) -ne 0x8664) { throw 'Expected PE x64' }
+          if ((Get-AuthenticodeSignature $exe.FullName).Status -ne 'NotSigned') { throw 'Unexpected signature status' }
+          $version = $exe.VersionInfo.ProductVersion
+          if (!$version) { throw 'Missing product version' }
+          $source = $exe.FullName
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item $source dist/ai-chess-arena-worker-windows.exe
           $hash = (Get-FileHash dist/ai-chess-arena-worker-windows.exe -Algorithm SHA256).Hash
-          "$hash  ai-chess-arena-worker-windows.exe" | Set-Content dist/SHA256SUMS
+          "$hash  ai-chess-arena-worker-windows.exe" | Set-Content dist/SHA256SUMS -Encoding ascii
+          Write-Host "HEAD=$env:GITHUB_SHA run=$env:GITHUB_RUN_ID version=$version bytes=$($exe.Length) SHA256=$hash"
       - uses: actions/upload-artifact@v7
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:

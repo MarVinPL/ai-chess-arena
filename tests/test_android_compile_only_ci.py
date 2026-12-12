@@ -49,8 +49,8 @@ def test_compile_only_exact_routing_and_real_build_on_both_events():
                      "LINUX": linux, "WINDOWS": windows, "ANDROID": android})
             assert output.read_text().splitlines() == [f"{k}={v}" for k, v in zip(
                 ("linux", "windows", "android"), expected)]
-    for name in ("linux", "windows"):
-        assert f"false && needs.detect.outputs.{name} == 'true'" in CALLER
+    assert "false && needs.detect.outputs.linux == 'true'" in CALLER
+    assert "if: needs.detect.outputs.worker_source == 'true' && needs.detect.outputs.windows == 'true'" in CALLER
     for job, event in (("android", "pull_request"), ("android_main", "push")):
         section = CALLER.split(f"\n  {job}:\n", 1)[1].split("\n\n  ", 1)[0]
         assert "needs.detect.outputs.worker_source == 'true'" in section

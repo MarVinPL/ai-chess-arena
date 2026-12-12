@@ -172,6 +172,15 @@ potwierdzić przypięty oficjalny SDK/CLI, zaufany publisher OIDC z main,
 allowlistę danych, niezmienną wersję i odczyt SHA-256 po publikacji oraz
 bezpłatność. Nie dodano workflow publikacji ani HF Jobs.
 
+## Selektywne kompilacje Workera
+
+Po odbiorze #381 zmiany specyficzne dla Windows, w tym icon.ico, uruchomią kompilację Windows x64. Wspólne źródła mogą uruchomić również Androida. Zmiany dokumentacji i testów pomijają obie platformy. Zmiana worker-multiplatform.yml lub android-worker-apk.yml uruchamia kontrolę Android ARM64, a sam plik workflow nie uruchamia Windows. Linux i macOS pozostają wstrzymane.
+
+Kontrolna kompilacja Windows wymaga osobnego zatwierdzenia. Job tworzy niepodpisany EXE i SHA-256. Wysyłanie artefaktu jest ograniczone do push na main. Podpisywanie Androida pozostaje odrębne.
+
+Git dla Windows odrzuca nazwy niektórych jednostek systemd. Zadanie sprawdza SHA zdarzenia i eksportuje bezpośrednio drzewo remote_worker_gui. Osobno pobiera metadane oraz skrypty weryfikujące setup-node. Przed zapisaniem sumy SHA-256 sprawdza format PE x64, wersję i brak podpisu. Przebieg kontrolny #48930216883 potwierdził wersję 0.1.5 na 22555f93. Docelowy workflow wymaga osobnego odbioru.
+
+
 ## Wspólny toolchain CI i VPS (#508)
 
 Aktywne ścieżki kompilacji Workerów, testów Rust i Browser E2E oraz proof/warmup cache używają dokładnie Node.js 26.15.0 LTS, npm/npx 12.2.3 i (tam, gdzie wymagany jest Rust) Rust/Cargo 1.100.1. Instalacja npm na runnerze w prywatnym katalogu tymczasowym weryfikuje przypięty SHA-512 oficjalnego archiwum przed instalacją offline, bez lifecycle scripts i bez modyfikacji globalnego toolchainu VPS. Rust jest instalowany bezpośrednio przez rustup z dokładną wersją i bez self-update; wybór przez RUSTUP_TOOLCHAIN dotyczy tylko joba, bez dodatkowej zewnętrznej akcji lub zmian allowlisty. Wersje są sprawdzane przed właściwą pracą. Dla lokalnej sesji kompilacyjnej należy jawnie wybrać `RUSTUP_TOOLCHAIN=1.100.1` (target ARM64 już zainstalowany na VPS); nie zastępuje to preflight/admission #506.
