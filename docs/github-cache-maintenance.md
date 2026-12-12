@@ -57,3 +57,16 @@ Active runs are paginated, deduplicated and sampled twice; only the current
 API-verified maintenance run is excluded. No DELETE transport or activation.
 21 local unittest tests PASS; live inventory 35 entries / 5519282716 bytes,
 aggregate usage consistent, possible writers detected. No CI dispatch.
+
+## Synchronization with current main — #338 / #339
+
+The controller and its read-only workflow are unchanged. Both standard and
+isolated Python CI retain the main branch's hosted-only runner and hash-locked
+dev bootstrap into a dedicated venv; neither requests remote pip caching.
+The bootstrap's explicit --no-cache-dir is authoritative in both modes (it
+filters inherited PIP_* environment variables). The historical isolated
+dispatch input remains available without new cache privileges. The complete
+pytest suite remains mandatory. No maintenance workflow was dispatched, no
+live inventory was repeated, and no cleanup or cache activation is authorized.
+The GitHub cache planning budget is independent of the VPS system reserve of
+10,000,000,000 bytes. Administrative quota and operational acceptance remain HOLD.

@@ -1,0 +1,42 @@
+{
+  "schema_version": 2,
+  "profile_id": "smollm2-uci-zerogpu-p1-v2-candidate",
+  "status": "DRAFT",
+  "training_enabled": false,
+  "model_id": "HuggingFaceTB/SmolLM2-360M-Instruct",
+  "model_revision": "a10cc1512eabd3dde888204e902eca88bddb4951",
+  "tokenizer_revision": "a10cc1512eabd3dde888204e902eca88bddb4951",
+  "dataset_id": "uci-format-only-v2",
+  "dataset_sha256": "973b1b3f6841270fad457475559acc0b239bec1c9bd0165d0e55f93f536ef9a4",
+  "split": "train",
+  "max_seq_length": 512,
+  "truncation_policy": "reject",
+  "precision": "bf16",
+  "lora_r": 8,
+  "lora_alpha": 16,
+  "lora_dropout": 0.05,
+  "load_in_4bit": false,
+  "batch_size": 1,
+  "max_optimizer_steps": 3,
+  "hardware": "large",
+  "allocations": 1,
+  "work_seconds": 90,
+  "reserve_seconds": 30,
+  "learning_rate": 0.0002,
+  "target_modules": [
+    "q_proj",
+    "v_proj"
+  ],
+  "subset": [
+    "uci-format-train-0042",
+    "uci-format-train-0229",
+    "uci-format-train-0341"
+  ],
+  "seed": 618,
+  "runtime_lock": null,
+  "optimizer": "AdamW",
+  "subset_sha256": "92bb5f8dcaba8f30eeb849b7dd5cbb99f7f25c6d72b7caac33e27adae2d5f2ac",
+  "runtime_compatibility_verified": false,
+  "live_allowed": false,
+  "metadata_sha256": "6c28ca76843af4faca53e6a12110c9d3cc4f84c9aa9a40ff3b4fdfa3f4204d6f"
+}
