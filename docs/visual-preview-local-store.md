@@ -136,3 +136,23 @@ Dotychczasowe testowe Store bez tej polityki nie zmienia zachowania.
 Dry-run używa istniejącego flock przez O_RDONLY; jednostki pozostają
 szablonami. Zobacz [plan i kontrakt wolumenu](visual-preview-volume.md).
 Nie ma fizycznej retencji, readera HTTP ani instalacji w tym PR.
+
+## #601: one historical WWW import (source only)
+
+See [visual-preview-historical.md](visual-preview-historical.md).
+The separate exact schema3 receipt and historical ledger mode
+authorize only the reviewed original artifact, after a fresh
+root-controlled handoff and qualified time. Transition only from
+an empty validated synthetic store through the existing durable
+journal; no reinit, mixed series, new producer, deletion or
+synthetic recovery/ACL downgrade. Actual provisioning/import
+remain separate approvals.
+
+## Purpose-bound historical admission (#603)
+
+Historical preparation, commit and explicit recovery require the
+historical-import scope of the shared durable clock. The root handoff
+schema 2 also binds generation and purpose; no stale approval reuse.
+Read-only historical audit accepts either valid scope with the same
+reservation throughout, never authorizing publication or deletion.
+Receipt, ledger, journal and ACL semantics remain unchanged.

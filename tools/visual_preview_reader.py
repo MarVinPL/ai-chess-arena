@@ -1,4 +1,4 @@
-"""Private, synthetic-only preview reader; systemd AF_UNIX activation only.
+"""Private preview reader; systemd AF_UNIX activation only.
 
 The root-owned configuration and trusted writer are trust boundaries.
 No bind(), writes to the store, producer, recovery, or retention transport.
@@ -15,15 +15,17 @@ import socket
 import stat
 import struct
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
 from tools import visual_preview as vp
 from tools import visual_preview_gallery as gallery
 from tools import visual_preview_local as local
+from tools import visual_preview_historical as historical
 from tools.visual_preview_local_store import Store, MAX_INDEX, utcnow
 from tools.visual_preview_access import load_access
+from tools.visual_preview_clock import LeaseClock, boot_tick, NS, SERVING
 from tools.visual_preview_volume import DedicatedVolume, STORE, root_owned
 
 SOCKET_PATH = Path("/run/arena-visual-preview-reader/gallery.sock")
@@ -58,6 +60,7 @@ class Response:
     body: bytes
     content_type: str
     expiry: datetime | None = None
+    grant: tuple | None = None
 
 
 def read_request(conn, deadline):
@@ -119,13 +122,25 @@ def parse_request(header):
 
 
 class Reader:
-    def __init__(self, store):
+    def __init__(self, store, *, qualification=None):
         self.store = store
+        self.qualification = qualification
+        self.lease_observation = None
         self.last = None
         self.anchor = None
         self._structure_cache = local.PNGStructureCache()
 
-    def now(self):
+    def now(self, *, grant=None):
+        if self.qualification is not None:
+            observation = self.qualification.observe()
+            vp.require(observation.purpose == SERVING and
+                       (grant is None or observation.grant == grant), "reader lease purpose or grant changed")
+            now = observation.now
+            vp.require(self.last is None or now >= self.last, "qualified clock rollback")
+            self.last = now
+            self.lease_observation = observation
+            return now
+        vp.require(self.store.volume_policy is None, "dedicated reader requires time qualification")
         now = self.store.clock()
         gallery.now_check(now)
         tick = time.monotonic()
@@ -141,18 +156,43 @@ class Reader:
         self.last = now
         return now
 
+    def send_budget(self, now, expiry):
+        limit = float("inf") if expiry is None else (expiry-now).total_seconds()
+        if self.qualification is not None:
+            observation = self.lease_observation
+            vp.require(observation is not None and observation.now == now,
+                       "missing send qualification")
+            tick = boot_tick()
+            vp.require(tick >= observation.sample_tick, "monotonic rollback during send")
+            stop = observation.deadline_tick
+            if expiry is not None:
+                delta = expiry-now
+                micros = (delta.days*86400+delta.seconds)*1_000_000 + delta.microseconds
+                stop = min(stop, observation.sample_tick + micros*1000*100//101)
+            limit = (stop-tick)/NS
+        return limit
+
     def response(self, path):
         # Validate every series including expired/protected evidence; do not
         # serve even an unrelated file if the inventory is inconsistent.
         with self.store._locked(read_only=True) as (fd, dev, state):
             start = self.now()
-            _, series, _ = self.store._inventory(fd, dev, state, start, self._structure_cache)
-            now = self.now()
+            grant = None if self.qualification is None else self.lease_observation.grant
+            # Use the lower UTC bound for admission of creation/ledger times;
+            # use the upper bound exclusively for expiry decisions.
+            inventory_now = start if self.qualification is None else self.lease_observation.lower
+            ledger, series, _ = self.store._inventory(fd, dev, state, inventory_now, self._structure_cache)
+            real = ledger["mode"] == historical.MODE
+            vp.require(not real or self.qualification is not None, "historical reader requires qualification")
+            now = self.now(grant=grant)
             valid = [s for s in series if now < s.expires]
             if path in ("/","/index.html"):
-                valid.sort(key=lambda s:(s.receipt["capture"]["created_at"],
-                                         s.receipt["capture"]["capture_id"]),reverse=True)
-                body = gallery.render_html(valid, [], now, local_synthetic=True).encode()
+                valid.sort(key=lambda s:(local.capture(s.receipt)["created_at"],
+                                         local.capture_id(s.receipt)),reverse=True)
+                unavailable = ([{"artifact_id":s.receipt["original"]["artifact_id"], "reason":"EXPIRED"}
+                                for s in series if now >= s.expires] if real else [])
+                body = gallery.render_html(valid, unavailable, now, local_synthetic=not real,
+                                           local_historical=real).encode()
                 vp.require(len(body) <= MAX_INDEX, "reader HTML exceeds limit")
                 expiry = min((s.expires for s in valid),default=None)
                 result = Response(body,"text/html; charset=utf-8",expiry)
@@ -164,13 +204,13 @@ class Reader:
                 if not local.ID.fullmatch(cid):
                     return None
                 selected = next((s for s in valid if
-                                 s.receipt["capture"]["platform"]==platform and
-                                 s.receipt["capture"]["capture_id"]==cid),None)
+                                 local.capture(s.receipt)["platform"]==platform and
+                                 local.capture_id(s.receipt)==cid),None)
                 if selected is None:
                     return None
                 pins = {i["path"]:(i["sha256"],i["size"],vp.MAX_PNG,"image/png")
                         for i in selected.manifest["images"]}
-                pins["manifest.json"]=(selected.receipt["manifest_sha256"],None,
+                pins["manifest.json"]=(local.manifest_pin(selected.receipt),None,
                                        vp.MAX_MANIFEST,"application/json")
                 sums = "".join(f"{h}  {n}\n" for n,(h,*_) in sorted(pins.items())).encode()
                 pins["SHA256SUMS"]=(gallery.digest(sums),len(sums),gallery.MAX_SUMS,"text/plain; charset=utf-8")
@@ -184,9 +224,10 @@ class Reader:
                 result = Response(body,content_type,selected.expires)
             if self.store.volume_policy is not None:
                 self.store.volume_policy.verify(fd)
-            if result.expiry is not None and self.now() >= result.expiry:
+            final_now = self.now(grant=grant)
+            if result.expiry is not None and final_now >= result.expiry:
                 return None
-            return result
+            return replace(result, grant=grant)
 
 
 def peer_allowed(conn, uid):
@@ -238,10 +279,12 @@ def serve_connection(conn, reader, uid):
         code,response = 503,None
     if response is not None:
         try:
-            now = reader.now()
+            vp.require(reader.qualification is None or response.grant is not None,
+                       "missing response grant")
+            now = reader.now(grant=response.grant)
             if response.expiry is not None and (response.expiry-now).total_seconds() <= 0:
                 code,response = 404,None
-        except vp.PreviewError:
+        except (OSError,ValueError,TypeError,KeyError,vp.PreviewError):
             code,response = 503,None
     if response is None:
         response = error_response(code)
@@ -249,14 +292,15 @@ def serve_connection(conn, reader, uid):
     # Do not keep the storage lock during socket I/O. Bound the total
     # transmission by monotonic deadline and recheck wall TTL for every chunk.
     try:
-        if response.expiry is not None:
-            stop = min(stop,time.monotonic()+(response.expiry-reader.now()).total_seconds())
+        if code == 200:
+            now = reader.now(grant=response.grant)
+            stop = min(stop,time.monotonic()+reader.send_budget(now,response.expiry))
         def send(data):
             for offset in range(0,len(data),65536):
                 remaining = stop-time.monotonic()
-                now = reader.now() if code == 200 else None
-                if response.expiry is not None:
-                    remaining = min(remaining,(response.expiry-now).total_seconds())
+                now = reader.now(grant=response.grant) if code == 200 else None
+                if code == 200:
+                    remaining = min(remaining,reader.send_budget(now,response.expiry))
                 if remaining <= 0:
                     raise RequestTimeout()
                 conn.settimeout(remaining)
@@ -264,11 +308,11 @@ def serve_connection(conn, reader, uid):
         send(header_bytes(code,response))
         if method != "HEAD":
             send(response.body)
-    except (OSError,RequestTimeout,vp.PreviewError):
+    except (OSError,ValueError,TypeError,KeyError,RequestTimeout,vp.PreviewError):
         pass
 
 
-def operator_uid():
+def operator_uid(*, relay=False):
     # A root-approved UID/GID pin prevents accidental account recreation from
     # inheriting authorization. No default or caller-supplied UID in main().
     root_owned(CONFIG.parent.parent,directory=True)
@@ -285,7 +329,9 @@ def operator_uid():
                and config["operator_uid"]==account.pw_uid
                and account.pw_uid not in (pwd.getpwnam("debian").pw_uid,pwd.getpwnam("caddy").pw_uid)
                and config["operator_gid"]==account.pw_gid==group.gr_gid
-               and account.pw_uid not in (0,os.geteuid()),"operator identity differs")
+               and account.pw_uid != 0
+               and ((account.pw_uid == os.geteuid()) if relay else (account.pw_uid != os.geteuid())),
+               "operator identity differs")
     parent = root_owned(SOCKET_PATH.parent,directory=True)
     st = SOCKET_PATH.lstat()
     vp.require(parent.st_gid==group.gr_gid and stat.S_IMODE(parent.st_mode)==0o751
@@ -321,11 +367,13 @@ def main():
         uid = operator_uid()
         access = load_access()
         vp.require(os.geteuid() == access.reader_uid and uid not in (access.writer_uid, access.reader_uid), "reader identity differs")
-        reader = Reader(Store(STORE,volume_policy=DedicatedVolume(),access=access))
+        reader = Reader(Store(STORE,volume_policy=DedicatedVolume(),access=access),
+                        qualification=LeaseClock(purposes=(SERVING,)))
+        reader.now()
         signal.signal(signal.SIGALRM,alarm)
         with inherited_socket() as listener:
-            # Keep the process clock high-water mark across idle requests.
-            # Restart/reboot still require trusted host clock qualification.
+            # Every response/chunk rechecks the durable boot-bound lease.
+            # A missing or expired lease never falls back to wall time.
             while True:
                 conn,_ = listener.accept()
                 with conn:

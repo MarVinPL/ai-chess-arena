@@ -226,3 +226,48 @@ UID/GID; writer keeps ownership and explicit ACL creation throughout
 staging/recovery. Reader has read-only DAC independently of systemd.
 Operator must never become reader UID. Actual migration and rollback
 remain separately approved; no change to deployed release or timer.
+
+## #593 — fixed SSH relay (source only)
+
+The earlier direct StreamLocalForwarding proposal is superseded by
+[visual-preview-ssh.md](visual-preview-ssh.md). Dedicated root-owned
+restricted login executable + ForceCommand, no arbitrary SSH
+forwarding, one canonical GET/HEAD per session to the fixed gallery
+UDS, reverse kernel peer check and stable one-relay lock; local
+loopback client with strict host key verification. Operator remains
+separate from writer and reader, no raw store access. Actual account,
+SSH config, login/peer credential/Android client and revocation
+acceptance remain separate. No runtime activation or changes to TTL,
+store, renderer or retention.
+
+## #594 — durable clock qualification (source only)
+
+Dedicated reader startup and all successful responses now require
+the bounded, root-owned boot-bound time lease in
+[visual-preview-clock.md](visual-preview-clock.md). Lower UTC is used
+for inventory admission and conservative upper UTC for TTL. Durable
+pending reservation before active grant, no overlap or fallback;
+boot change, lost qualification, interrupted/missing state and expiry
+refuse access. Reader stays read-only and checks lease/TTL per send
+chunk. Existing SSH buffer limits remain; delivered bytes cannot be
+recalled. Real first-use seed/issuer, time-source qualification,
+sandbox, renewal/rollback and common acceptance remain separate.
+
+## #601: historical WWW evidence
+
+The [restricted historical adapter](visual-preview-historical.md)
+preserves original v1 manifest/PNG/checksums and expiry. Reader
+qualifies UTC for all historical data and verifies stored expired
+evidence without serving it. Dynamic HTML labels actual historical
+WWW (offline synthetic data), reports expiry, and never serves raw
+receipt or ledger. No change to SSH, socket or resource limits;
+actual deployment and historical path acceptance remain gated.
+
+## Purpose-bound lease (#603)
+
+Production reader accepts only private-serving, at startup and for
+all successful responses including empty HTML, HEAD and every chunk.
+A historical-import lease is refused regardless of socket availability,
+peer identity or warm content cache. A response remains pinned to one
+complete reservation; a new generation or changed purpose cannot
+continue it. Actual private transport acceptance is separately gated.

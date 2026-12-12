@@ -1,10 +1,9 @@
-"""Private, single-writer synthetic storage library (6P.1).
+"""Private, single-writer preview storage library.
 
 No service, production initializer, capture, network or deletion transport.
-The trusted writer controls the scratch root and its parent. The ledger is
-the independent receipt store. Interrupted transactions fail closed; an
-explicit journal-bound recovery is synthetic-only. Real producer admission
-is a later stage.
+Synthetic v2 and one pinned historical v1 import have separate admission
+and recovery paths. The ledger and durable journal remain fail-closed.
+No real producer is authorized.
 """
 from __future__ import annotations
 
@@ -20,6 +19,7 @@ from pathlib import Path
 from tools import visual_preview as vp
 from tools import visual_preview_gallery as gallery
 from tools import visual_preview_local as local
+from tools import visual_preview_historical as historical
 from tools.visual_preview_retention import LOCK_NAME, local_lock
 
 BUDGET = 1024**3
@@ -311,7 +311,7 @@ class Store:
     def _ledger_rows(ledger, now):
         vp.fields(ledger, {"schema", "mode", "observed_at", "receipts", "index_sha256"})
         vp.require(type(ledger["schema"]) is int and ledger["schema"] == 1
-                   and ledger["mode"] == "synthetic-test"
+                   and ledger["mode"] in ("synthetic-test", historical.MODE)
                    and vp.strict_time(ledger["observed_at"]) <= now
                    and vp.valid_hex(ledger["index_sha256"], vp.DIGEST), "invalid ledger or clock rollback")
         rows = ledger["receipts"]
@@ -320,12 +320,15 @@ class Store:
         approved, executions = {}, set()
         for row in rows:
             local.validate_receipt(row, now)
-            c = row["capture"]
-            key = c["capture_id"]
-            vp.require(key not in approved and c["execution_id"] not in executions,
+            vp.require(local.is_historical(row) == (ledger["mode"] == historical.MODE),
+                       "receipt does not match ledger mode")
+            key, execution = local.capture_id(row), local.execution_key(row)
+            vp.require(key not in approved and execution not in executions,
                        "duplicate local capture or execution")
             approved[key] = row
-            executions.add(c["execution_id"])
+            executions.add(execution)
+        if ledger["mode"] == historical.MODE:
+            vp.require(len(approved) == 1, "historical ledger must contain exactly one approved series")
         return approved
 
     def _scan_series(self, fd, dev, approved, now, *, pending=None, structure_cache=None):
@@ -338,7 +341,7 @@ class Store:
                     vp.require(len(ids) <= gallery.LIMIT, "physical series limit exceeded")
                     for cid in sorted(ids):
                         vp.require(cid in approved and cid not in seen
-                                   and approved[cid]["capture"]["platform"] == platform,
+                                   and local.capture(approved[cid])["platform"] == platform,
                                    "unknown or misplaced series")
                         with self.directory(pf, cid, dev) as bundle:
                             manifest, expiry = local.validate_bundle(bundle, approved[cid], now,
@@ -366,11 +369,13 @@ class Store:
         return ledger, series, usage
 
     @staticmethod
-    def _publication(ledger, series, now):
-        series = sorted(series, key=lambda s: (s.receipt["capture"]["created_at"],
-                                                s.receipt["capture"]["capture_id"]), reverse=True)
-        html = gallery.render_html(series, [], now, local_synthetic=True).encode()
-        new = dict(ledger, observed_at=gallery.iso(now),
+    def _publication(ledger, series, now, *, mode=None):
+        mode = ledger["mode"] if mode is None else mode
+        series = sorted(series, key=lambda s: (local.capture(s.receipt)["created_at"],
+                                                local.capture_id(s.receipt)), reverse=True)
+        html = gallery.render_html(series, [], now, local_synthetic=mode=="synthetic-test",
+                                   local_historical=mode==historical.MODE).encode()
+        new = dict(ledger, mode=mode, observed_at=gallery.iso(now),
                    receipts=[s.receipt for s in series], index_sha256=gallery.digest(html))
         vp.require(len(html) <= MAX_INDEX and len(encode(new)) <= MAX_LEDGER,
                    "publication metadata too large")
@@ -399,17 +404,34 @@ class Store:
         else:
             self.replace(fd, name, data)
 
+    def _historical_admission(self):
+        from tools.visual_preview_volume import DedicatedVolume, STORE
+        from tools.visual_preview_access import load_access
+        vp.require(self.root == STORE and type(self.volume_policy) is DedicatedVolume
+                   and self.access == load_access(), "historical import requires dedicated split store")
+        self.access.actor(write=True)
+        return historical.Admission()
+
+    def recover_historical(self):
+        """Only explicit recovery of a previously approved historical import."""
+        return self._recover(self._historical_admission())
+
     def recover_synthetic(self):
         """Finish a fully verified journal-bound synthetic commit under the lock.
 
         Never infer authorization from a staged receipt, remove a series,
         repair unknown/partial data, or refresh its original expiry.
         """
+        return self._recover(None)
+
+    def _recover(self, admission):
         with self._locked() as (fd, dev, state):
-            now = self.clock()
+            now = self.clock() if admission is None else admission.observe().lower
             gallery.now_check(now)
             if JOURNAL not in entries(state):
-                self._inventory(fd, dev, state, now)
+                ledger, _, _ = self._inventory(fd, dev, state, now)
+                vp.require(ledger["mode"] == ("synthetic-test" if admission is None else historical.MODE),
+                           "wrong recovery mode")
                 return {"status": "clean", "deletion_authorized": False}
             vp.require(set(entries(fd)) in (ROOT_ENTRIES, ROOT_ENTRIES | {"index.html.next"})
                        and set(entries(state)) in (STATE_ENTRIES | {JOURNAL},
@@ -422,6 +444,10 @@ class Store:
             old, new, cid = j["previous"], j["proposed"], j["capture_id"]
             previous = self._ledger_rows(old, now)
             proposed = self._ledger_rows(new, now)
+            vp.require(old["mode"] == "synthetic-test"
+                       and new["mode"] == ("synthetic-test" if admission is None else historical.MODE)
+                       and (admission is None or not previous),
+                       "wrong recovery mode or nonempty historical transition")
             vp.require(vp.matches(cid, local.ID) and cid not in previous
                        and set(proposed) == set(previous) | {cid}
                        and all(proposed[k] == v for k,v in previous.items()),
@@ -432,8 +458,8 @@ class Store:
             # Verify all existing and proposed series from independent journal pins.
             series, seen = self._scan_series(fd, dev, proposed, now, pending=cid)
             receipt = proposed[cid]
-            platform = receipt["capture"]["platform"]
-            vp.require(sum(r["capture"]["platform"] == platform for r in proposed.values())
+            platform = local.capture(receipt)["platform"]
+            vp.require(sum(local.capture(r)["platform"] == platform for r in proposed.values())
                        <= gallery.LIMIT, "recovery capacity exceeded")
             with ExitStack() as stack:
                 staging = stack.enter_context(self.directory(fd, ".staging", dev))
@@ -445,11 +471,11 @@ class Store:
                     manifest, expiry = local.validate_bundle(target, receipt, now, stored=True, access=self.access)
                     series.append(LocalSeries(receipt, manifest, expiry))
                 vp.require(all(now < s.expires for s in series), "expired recovery evidence; preserve and report")
-                expected, html = self._publication(old, series, tx_time)
+                expected, html = self._publication(old, series, tx_time, mode=new["mode"])
                 vp.require(expected == new, "journal publication differs")
                 # Require the old index to be the deterministic view of the old
                 # approved series; this also checks the previous ledger's pin.
-                prior_series = [s for s in series if s.receipt["capture"]["capture_id"] != cid]
+                prior_series = [s for s in series if local.capture_id(s.receipt) != cid]
                 prior, _ = self._publication(old, prior_series, vp.strict_time(old["observed_at"]))
                 vp.require(prior == old, "previous publication differs")
                 current = self.json(state, "ledger.json", MAX_LEDGER)
@@ -472,8 +498,10 @@ class Store:
                 vp.require(cid in seen or (current == old and pin == old["index_sha256"]
                            and "ledger.json.next" not in entries(state)
                            and "index.html.next" not in entries(fd)), "invalid recovery order")
-                current_now = self.clock()
-                vp.require(now <= current_now and all(current_now < s.expires for s in series),
+                current_ob = None if admission is None else admission.observe()
+                current_now = self.clock() if current_ob is None else current_ob.lower
+                upper = current_now if current_ob is None else current_ob.now
+                vp.require(now <= current_now and all(upper < s.expires for s in series),
                            "clock or expiry changed during recovery")
                 self._metadata_reserve(fd, dev)
                 # A crash can happen after write but before fsync, or after
@@ -488,6 +516,9 @@ class Store:
                     for name in entries(target):
                         self.sync(target, name)
                     os.fsync(target)
+                    if admission is not None:
+                        admission.observe()
+                        self.volume_policy.verify(fd)
                     os.rename(cid, cid, src_dir_fd=staging, dst_dir_fd=pf)
                 else:
                     with self.directory(pf, cid, dev) as committed:
@@ -496,14 +527,20 @@ class Store:
                         os.fsync(committed)
                 os.fsync(pf)
                 os.fsync(staging)
+            if admission is not None:
+                admission.observe()
+                self.volume_policy.verify(fd)
             if current != new or "ledger.json.next" in entries(state):
                 self._resume_file(state, "ledger.json", encode(new))
             if pin != new["index_sha256"] or "index.html.next" in entries(fd):
                 self._resume_file(fd, "index.html", html)
-            self._finish_journal(fd, dev, state, now)
+            if admission is None:
+                self._finish_journal(fd, dev, state, now)
+            else:
+                self._finish_journal(fd, dev, state, now, admission=admission)
             return {"status": "recovered", "capture_id": cid, "deletion_authorized": False}
 
-    def _finish_journal(self, fd, dev, state, now):
+    def _finish_journal(self, fd, dev, state, now, *, admission=None):
         # Validate all committed files before removing only our transaction marker.
         vp.require(set(entries(fd)) == ROOT_ENTRIES
                    and set(entries(state)) == STATE_ENTRIES | {JOURNAL},
@@ -522,12 +559,17 @@ class Store:
         self.sync(fd, "index.html")
         os.fsync(fd)
         os.fsync(state)
+        if admission is not None:
+            current = admission.observe()
+            vp.require(now <= current.lower and all(current.now < s.expires for s in series),
+                       "historical expiry changed before journal finalization")
+            self.volume_policy.verify(fd)
         os.unlink(JOURNAL, dir_fd=state)  # own verified transaction metadata only
         os.fsync(state)
         self._inventory(fd, dev, state, now)
 
     def _plan(self, series, usage, now):
-        counts = {p: sum(s.receipt["capture"]["platform"] == p for s in series)
+        counts = {p: sum(local.capture(s.receipt)["platform"] == p for s in series)
                   for p in gallery.PLATFORMS}
         expired = [s for s in series if now >= s.expires]
         conflict = any(s.receipt["protected"] for s in expired)
@@ -540,9 +582,9 @@ class Store:
                 "physical_counts": counts, "logical_bytes": usage[0], "allocated_bytes": usage[1],
                 "entries": usage[2], "max_series_per_platform": gallery.LIMIT,
                 "max_retention_days": vp.RETENTION_DAYS, "budget_bytes": BUDGET,
-                "expired_capture_ids": sorted(s.receipt["capture"]["capture_id"] for s in expired),
+                "expired_capture_ids": sorted(local.capture_id(s.receipt) for s in expired),
                 "candidate_capture_ids": [] if conflict else sorted(
-                    s.receipt["capture"]["capture_id"] for s in expired),
+                    local.capture_id(s.receipt) for s in expired),
                 "capacity_available": {p: not blocked and n < gallery.LIMIT for p,n in counts.items()},
                 "blocked_reasons": blocked, "deletion_authorized": False,
                 "real_capture_authorized": False}
@@ -550,9 +592,22 @@ class Store:
     def dry_run(self):
         """No deletion, admission or index write. Invalid inventory raises."""
         with self._locked(read_only=True) as (fd, dev, state):
-            now = self.clock()
-            _, series, usage = self._inventory(fd, dev, state, now)
-            plan = self._plan(series, usage, now)
+            initial = self.json(state, "ledger.json", MAX_LEDGER)
+            vp.require(type(initial) is dict, "invalid audit ledger")
+            real = initial.get("mode") == historical.MODE
+            qualification = historical.clock.LeaseClock(purposes=historical.clock.PURPOSES) if real else None
+            first = None if qualification is None else qualification.observe()
+            now = self.clock() if first is None else first.lower
+            ledger, series, usage = self._inventory(fd, dev, state, now)
+            vp.require(ledger == initial, "audit ledger changed")
+            last = None if qualification is None else qualification.observe()
+            vp.require(last is None or (last.lower >= first.lower and last.now >= first.now
+                       and last.deadline_tick == first.deadline_tick and last.grant == first.grant), "audit time qualification changed")
+            upper = now if last is None else last.now
+            plan = self._plan(series, usage, upper)
+            if real:
+                plan["capacity_available"] = dict.fromkeys(gallery.PLATFORMS, False)
+                plan["time_qualified"] = True
             try:
                 self._resources(fd, usage)
             except vp.PreviewError:
@@ -577,25 +632,43 @@ class Store:
         receipt. A private copy is validated again after copying. No automatic
         rollback/deletion on failure; unresolved staging blocks admission.
         """
+        vp.require(not local.is_historical(trusted_receipt), "synthetic admission only")
+        return self._commit(candidate, trusted_receipt, None)
+
+    def commit_historical(self, candidate):
+        """Fixed artifact only; no network, producer or configurable receipt."""
+        return self._commit(candidate, historical.approved_receipt(), self._historical_admission())
+
+    def _commit(self, candidate, trusted_receipt, admission):
         receipt = json.loads(encode(trusted_receipt))
         with self._locked() as (fd, dev, state):
-            now = self.clock()
+            ob = None if admission is None else admission.observe()
+            now = self.clock() if ob is None else ob.lower
+            upper = now if ob is None else ob.now
             expiry = local.validate_receipt(receipt, now)
-            vp.require(now < expiry, "candidate expired")
+            vp.require(upper < expiry, "candidate expired")
             ledger, series, usage = self._inventory(fd, dev, state, now)
-            plan = self._plan(series, usage, now)
-            c = receipt["capture"]
-            cid, platform = c["capture_id"], c["platform"]
+            vp.require(ledger["mode"] == "synthetic-test"
+                       and (admission is None or not series), "wrong or nonempty import mode")
+            plan = self._plan(series, usage, upper)
+            c = local.capture(receipt)
+            cid, platform = local.capture_id(receipt), c["platform"]
             vp.require(plan["capacity_available"][platform], "local capacity blocked")
-            vp.require(all(s.receipt["capture"]["capture_id"] != cid
-                           and s.receipt["capture"]["execution_id"] != c["execution_id"]
+            vp.require(all(local.capture_id(s.receipt) != cid
+                           and local.execution_key(s.receipt) != local.execution_key(receipt)
                            for s in series), "duplicate local identity")
             self._resources(fd, usage)
             with ExitStack() as stack:
                 src = os.open(candidate, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
                 stack.callback(os.close, src)
                 manifest, _ = local.validate_bundle(src, receipt, now)
-                new, html = self._publication(ledger, series + [LocalSeries(receipt, manifest, expiry)], now)
+                if admission is not None:
+                    fresh = admission.observe()
+                    vp.require(now <= fresh.lower and fresh.now < expiry,
+                               "historical candidate expired during validation")
+                    now = fresh.lower
+                new, html = self._publication(ledger, series + [LocalSeries(receipt, manifest, expiry)], now,
+                                              mode=historical.MODE if admission is not None else "synthetic-test")
                 journal = encode({"schema": 1, "previous": ledger, "proposed": new,
                                   "capture_id": cid})
                 vp.require(len(journal) <= MAX_JOURNAL, "journal too large")
@@ -619,21 +692,32 @@ class Store:
                         total += size
                         vp.require(total <= vp.MAX_TOTAL, "staging exceeds series limit")
                     elif name == "manifest.json":
-                        vp.require(pin == receipt["manifest_sha256"], "manifest changed while copying")
+                        vp.require(pin == local.manifest_pin(receipt), "manifest changed while copying")
                     self.write(target, name, raw)
                 self.write(target, "receipt.json", encode(receipt))
-                final_now = self.clock()
-                vp.require(now <= final_now, "clock moved backwards")
+                final_ob = None if admission is None else admission.observe()
+                final_now = self.clock() if final_ob is None else final_ob.lower
+                final_upper = final_now if final_ob is None else final_ob.now
+                vp.require(now <= final_now and final_upper < expiry, "clock moved backwards or candidate expired")
                 manifest, expiry = local.validate_bundle(target, receipt, final_now, stored=True, access=self.access)
-                vp.require(all(final_now < s.expires for s in series), "existing series expired during commit")
+                vp.require(all(final_upper < s.expires for s in series), "existing series expired during commit")
                 os.fsync(target)
                 self._metadata_reserve(fd, dev)
                 # Same filesystem, private single writer under the stable lock.
                 vp.require(cid not in entries(pf), "destination appeared")
+                if admission is not None:
+                    admission.observe()
+                    self.volume_policy.verify(fd)
                 os.rename(cid, cid, src_dir_fd=staging, dst_dir_fd=pf)
                 os.fsync(pf)
                 os.fsync(staging)
+            if admission is not None:
+                admission.observe()
+                self.volume_policy.verify(fd)
             self.replace(state, "ledger.json", encode(new))
             self.replace(fd, "index.html", html)
-            self._finish_journal(fd, dev, state, final_now)
+            if admission is None:
+                self._finish_journal(fd, dev, state, final_now)
+            else:
+                self._finish_journal(fd, dev, state, final_now, admission=admission)
             return cid

@@ -162,7 +162,8 @@ def test_python_ci_is_hosted_only_preserving_job_and_suite():
     workflow=(root/".github/workflows/python-tests.yml").read_text()
     assert "  tests:" in workflow and "runs-on: ubuntu-latest" in workflow
     assert "self-hosted" not in workflow and "RUNNER_STATUS_TOKEN" not in workflow
-    assert "python -m pytest -q tests" in workflow
+    assert 'python -I tools/bootstrap_python.py --profile dev --venv "$RUNNER_TEMP/arena-python-venv"' in workflow
+    assert '"$RUNNER_TEMP/arena-python-venv/bin/python" -m pytest -q tests' in workflow
     assert "actions/checkout@v7" in workflow and "actions/setup-python@v7" in workflow
     for name in ("android-worker-apk.yml","worker-android-trusted-release.yml"):
         text=(root/".github/workflows"/name).read_text()

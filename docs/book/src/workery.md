@@ -20,6 +20,8 @@ Repozytorium zawiera aplikację Worker opartą na Tauri i Rust oraz moduły GUI.
 
 Zadanie zawiera tożsamość modelu, pozycję i limity inferencji; wynik jest sprawdzany przez koordynatora zgodnie z [kontraktem API](api.md). Szczegóły: [architektura i komunikacja](workery-wspolne.md), [backend inferencji](workery-inferencja.md).
 
+Pasywna diagnostyka poświadczeń Android (#465) pokazuje wyłącznie ostatnią zredagowaną obserwację istniejącego odczytu natywnego w bieżącym procesie. Nie wykonuje dodatkowego odczytu magazynu i nie potwierdza aktualnej autoryzacji ani gotowości Workera. Brak rozstrzygającej obserwacji oznacza UNKNOWN. Szczegóły: [Android Worker](workery-android.md). Wskazanie jest czyszczone po zakończeniu lokalnej zmiany poświadczeń, także gdy odczyt diagnostyczny wyprzedził jej zakończenie.
+
 ## Telemetria i platformy
 
 Walidacja telemetrii i zasobów jest wspólna dla mechanizmów koordynatora; zobacz [telemetrię](workery-telemetria.md). Workflow multiplatform zawiera selektywną kompilację źródeł Workera, a oddzielny workflow testuje Rust. Status każdej platformy wymaga niezależnych dowodów: [macierz platform](workery-platformy.md).
@@ -59,6 +61,16 @@ Etap A udostępnia natywny magazyn żądanych limitów z wersjonowaniem i atomow
 
 Używa istniejącego natywnego magazynu i jednego kolektora. Wyświetla rzeczywistą lokalną migawkę #394 oraz osobną historię pomiarów. Brak dowodu zastosowanych limitów pozostaje nieznany; #295 i transport dowodów do #400 są oddzielnymi zadaniami.
 
+## Lokalne limity natywnego wykonawcy (#295)
+
+Etap A egzekwuje jawne preferencje dysku i energii przy przygotowaniu oraz bramkuje natywne wykonanie, które pozostaje fail-closed bez estymacji RAM. Nie uruchamia dispatchu, benchmarku, publikacji ani nowych raportów. Rewizja preferencji nie jest jeszcze dowodem applied.
+
+## Estymator pamięci Android (#295)
+
+Ograniczona analiza metadanych pozwala rozliczyć nominalne payloady w wąskim podzbiorze GGUF. Nie jest estymatorem górnej granicy całego RAM i nie nadaje gotowości do wykonania. Żadna flaga wykonawcza nie jest aktywowana.
+
 ## Kontrakt lokalnego launchera Android (#506 / #582)
 
 Istniejący launcher, Handoff, preflight i nadzorca pozostają jedyną ścieżką lokalnego ciężkiego builda. Handoff v2 dla data-v1 oraz jawnego legacy wiąże chroniony profil i tożsamość montowania z próbą; historyczny v1 nie autoryzuje nowej jednostki. Rezerwa systemowa 11 GiB obowiązuje w obu profilach niezależnie od urządzenia worktree; zachowane są dotychczasowe progi, agregacja budżetów i mechanizm HOLD do niezależnego rozliczenia. Brak operacyjnej authority i odbioru rzeczywistej przestrzeni montowania nadal blokuje aktywację. Kontrakt nie zmienia inferencji, przydziałów ani produkcji.
+
+Aktualizacja decyzji właściciela (11.12.2026, #581 / #506): docelowa rezerwa systemowa to dokładnie 10 000 000 000 bajtów (10 GB). Powyższe 11 GiB opisuje niezmienioną historyczną bramkę wykonawczą, a nie nowy cel. / oraz /data współdzielą jedną fizyczną pulę; odrębność wymagana przez profil nie jest zakwalifikowana. Nie zmieniono progów kodu, budżetów ani warunków admission. Kwalifikacja wersjonowana i operacyjny HOLD pozostają obowiązkowe; bez ciężkich buildów.

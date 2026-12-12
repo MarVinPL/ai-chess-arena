@@ -45,6 +45,45 @@ const workerPage = path.resolve(__dirname, '../../remote_worker_gui/public/index
           window.nativeRecord=load;
           window.profileReads = 0;
           window.resourceReads = 0;
+          window.engineReads=0;window.nativeEvidenceMode='valid';
+          const resourceEvidence=()=>{
+            const now=Date.now(),rev=load()?.preferences_revision||'a'.repeat(32);
+            const artifact={model_id:7,version_id:8,decision_id:9,sha256:'d'.repeat(64),size_bytes:4096};
+            const limit=(state,desired,observed)=>({state,desired,observed});
+            const configured=value=>({state:'configured',value});
+            const h={schema_version:1,policy_version:1,owner_kind:'preparation_operation',
+              owner:{...artifact,session_id:'1'.repeat(32)},operation:'reuse',checked_revision:rev,
+              checked_at_ms:now-1000,energy_observed_at_ms:now-1100,
+              disk:{state:'checked',effective_reserve_bytes:10737418240,additional_bytes:0,
+                required_bytes:10737418240,usable_bytes:21474836480,observed_at_ms:now-1200},
+              desired_disk_reserve_bytes:configured(0),
+              min_battery_percent:limit('checked',configured(20),80),
+              max_thermal_status:limit('checked',configured(3),2),
+              require_charging:limit('not_required',configured(false),null),
+              ram_reserve_bytes:limit('not_applicable',configured(0),null),
+              max_execution_ram_bytes:limit('not_applicable',configured(0),null),
+              max_context_size:limit('not_applicable',{state:'not_configured'},null),
+              max_threads:limit('not_applicable',configured(3),null)};
+            const r={schema_version:1,scope:'local_preparation_history',desired_revision:rev,
+              checked_revision:rev,checked_state:'recent_preparation_history',applied_revision:null,
+              applied_state:'unknown',observed_at_ms:now,last_preparation_check:h};
+            const c={...artifact,schema_version:1,state:'verified_local',scope:'app_process_cache_observation',
+              verification_method:'sha256_size_gguf_magic',verification_id:'2'.repeat(32),
+              process_session_id:'3'.repeat(32),cache_generation:4,verified_at_ms:now-2000,
+              valid_until_ms:now+13000};
+            if(window.nativeEvidenceMode==='expired'){
+              h.checked_at_ms=now-16000;h.energy_observed_at_ms=now-16100;h.disk.observed_at_ms=now-16200;
+              c.verified_at_ms=now-17000;c.valid_until_ms=now-2000;
+            }else if(window.nativeEvidenceMode==='mismatch'){
+              r.desired_revision='e'.repeat(32);c.decision_id=10;
+            }else if(window.nativeEvidenceMode==='invalid'){
+              h.disk.usable_bytes=0;c.sha256='<img onerror=alert(1)>';
+            }else if(window.nativeEvidenceMode==='missing'){
+              return {resource_revisions:null,cache_observation:null,cache_observed_at_ms:null};
+            }
+            return {resource_revisions:r,cache_observation:c,cache_observed_at_ms:now};
+          };
+
           window.resourceEnabled = false;
           window.telemetryChanges = [];
           window.telemetryVisible = [];
@@ -71,8 +110,9 @@ const workerPage = path.resolve(__dirname, '../../remote_worker_gui/public/index
               if(window.preferenceFault==='lost_ack')throw Error('lost ACK');
               return view(saved);
             }
-            if(command==='inspect_embedded_llama_engine')return {abi_available:true,native_runtime_phase:'loaded',
+            if(command==='inspect_embedded_llama_engine'){window.engineReads++;return {abi_available:true,native_runtime_phase:'loaded',
               runtime_snapshot:{schema_version:1,scope:'app_process',observed_at_ms:Date.now(),history_available:true,observation_gaps:0,
+              ...resourceEvidence(),
               native:{phase:'loaded',build_identity:'a'.repeat(40)+':'+ 'b'.repeat(64),configured_backend:'llama.cpp-cpu',
                 backend_source:'compiled_cpu_policy',effective_context_source:'last_context_getters',effective_context_observed_at_ms:Date.now()-4000,
                 effective_context:{context_tokens:2112,batch_tokens:512,micro_batch_tokens:256,threads:3,batch_threads:4}},
@@ -80,7 +120,7 @@ const workerPage = path.resolve(__dirname, '../../remote_worker_gui/public/index
               verified_digest:'c'.repeat(64),verified_digest_source:'local_verified_owner',
               last_outcome:{outcome:'local_generation_cancelled',identity:{session_id:'cancelled'},observed_at_ms:Date.now()-2000},
               last_complete_measurement:{identity:{session_id:'historical'},observed_at_ms:Date.now()-10000,lifecycle:{load_ns:0},
-                measurement:{measurements:{schema_version:1,prompt_tokens:5,generated_tokens:4,decoded_tokens:3,generation_total_ns:1000000}}}}};
+                measurement:{measurements:{schema_version:1,prompt_tokens:5,generated_tokens:4,decoded_tokens:3,generation_total_ns:1000000}}}}};}
 
             if (command === 'sync_worker_telemetry') {
               window.telemetryVisible.push(args.foreground);
@@ -211,6 +251,36 @@ const workerPage = path.resolve(__dirname, '../../remote_worker_gui/public/index
         assert.match(await page.locator('#runtimeLastOutcome').textContent(),/Anulowano.*cancelled/);
         assert.match(await page.locator('#runtimeLastMeasurement').textContent(),/historical/);
         assert.match(await page.locator('#runtimeMeasurementStatus').textContent(),/historyczny|historyczn/);
+        assert.match(await page.locator('#runtimeRevisionValues').textContent(),/Sprawdzona.*Nieznana — brak dowodu wykonania/);
+        assert.match(await page.locator('#runtimePreparationValues').textContent(),/7 \/ 8 \/ 9/);
+        assert.match(await page.locator('#runtimePreparationValues').textContent(),/Nie dotyczy przygotowania/);
+        assert.match(await page.locator('#runtimeCacheValues').textContent(),/7 \/ 8 \/ 9/);
+        assert.match(await page.locator('#runtimeCacheStatus').textContent(),/potwierdzona w chwili odczytu/);
+        assert.equal(await page.evaluate(()=>window.engineReads),1);
+        for(const mode of ['expired','mismatch','invalid','missing','valid']){
+          const before=await page.evaluate(()=>{return window.engineReads;});
+          await page.evaluate(m=>window.nativeEvidenceMode=m,mode);
+          await page.locator('#checkNativeDiagnostics').click();
+          await page.waitForFunction(count=>window.engineReads===count+1&&
+            !document.querySelector('#checkNativeDiagnostics').disabled,before);
+          if(mode==='expired'||mode==='mismatch'){
+            assert.match(await page.locator('#runtimeRevisionValues').textContent(),/Nieznana \/ nieaktualna/);
+            assert.match(await page.locator('#runtimePreparationValues').textContent(),/Rewizja historyczna/);
+          }
+          if(mode==='expired'||mode==='invalid'||mode==='missing'){
+            assert.equal(await page.locator('#runtimeCacheValues').isVisible(),false);
+            assert.match(await page.locator('#runtimeCacheStatus').textContent(),/Brak ważnego dowodu/);
+          }
+          if(mode==='mismatch'){
+            assert.match(await page.locator('#runtimeCacheValues').textContent(),/7 \/ 8 \/ 10/);
+            assert.match(await page.locator('#runtimePreparationValues').textContent(),/7 \/ 8 \/ 9/);
+          }
+          if(mode==='invalid'||mode==='missing')assert.equal(await page.locator('#runtimePreparationValues').isVisible(),false);
+        }
+        assert.equal(await page.evaluate(()=>window.engineReads),6);
+        assert.ok(await page.locator('#runtimeCacheValues').evaluate(node=>node.scrollWidth<=node.clientWidth+1));
+        assert.ok(await page.locator('#runtimePreparationValues').evaluate(node=>node.scrollWidth<=node.clientWidth+1));
+
         if(nativeZoom){
           await page.bringToFront();
           const metrics=()=>page.evaluate(()=>({dpr:devicePixelRatio,width:innerWidth,scale:visualViewport.scale,css:getComputedStyle(document.documentElement).zoom}));
