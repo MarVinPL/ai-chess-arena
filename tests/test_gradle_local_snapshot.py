@@ -158,6 +158,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("uses: ./.github/actions/gradle-local-cache-gate", local)
         self.assertIn("phase: verify", local)
         self.assertIn("phase: build", local)
+        self.assertIn("phase: configure", local)
         self.assertNotIn("ACTIONS_CACHE_MODE: none", local)
         self.assertIn("runs-on: ubuntu-24.04", local)
         self.assertIn("package-manager-cache: false", local)
@@ -167,7 +168,7 @@ class WorkflowTests(unittest.TestCase):
                           "swatinem/rust-cache", "secrets.", "actions: write", "self-hosted", "gh release"):
             self.assertNotIn(forbidden, local)
         self.assertIn("local_synthetic_only:", normal)
-        self.assertIn("if: ${{ !inputs.local_synthetic_only }}", local)
+        self.assertIn("if: ${{ inputs.hosted_mode != 'synthetic' }}", local)
 
     def test_independent_homes_and_offline(self):
         s = (ROOT / "scripts/gradle_local_cold_warm.sh").read_text()

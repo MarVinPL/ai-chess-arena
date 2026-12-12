@@ -217,7 +217,7 @@ class NativeWorkflowTests(unittest.TestCase):
                             ("gradle-dependencies-warmup.yml", 3),
                             ("worker-android-trusted-release.yml", 1)):
             source = (ROOT / ".github/workflows" / name).read_text()
-            self.assertEqual(source.count(" bootstrap\n"), count)
+            self.assertEqual(len([line for line in source.splitlines() if "native_android_toolchain.py" in line and line.endswith(" bootstrap")]), count)
             self.assertEqual(source.count("name: Verify selected native toolchain"), count)
             self.assertNotIn("ndk/27.2.12479018", source)
             self.assertNotIn("ndk/30.0.16248370@", source)

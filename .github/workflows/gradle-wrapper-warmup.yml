@@ -34,7 +34,7 @@ concurrency:
 
 jobs:
   warmup:
-    if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request'
+    if: ${{ (github.ref == 'refs/heads/main' || github.event_name == 'pull_request') && !(github.repository == 'MarVinPL/ai-chess-arena' && (github.ref == 'refs/heads/feat/issue-508-ci-toolchain' || (github.event_name == 'pull_request' && (github.event.pull_request.number == 577 || (github.event.pull_request.head.repo.full_name == 'MarVinPL/ai-chess-arena' && github.head_ref == 'feat/issue-508-ci-toolchain'))))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

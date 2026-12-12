@@ -515,7 +515,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(local.count('"$module_helper" stage'), 1)
         self.assertNotIn('"$module_helper" stage', local.split("export CARGO_NET_OFFLINE=true", 1)[1])
         self.assertIn('"$module_helper" prepare --worker . --staging "$base/toolchain"', local)
-        self.assertEqual(local.count('"$module_helper" verify --worker . --generated --allow-build'), 2)
+        self.assertEqual(local.count('"$module_helper" verify --worker . --generated --allow-build'), 3)
 
 
 if __name__ == "__main__":

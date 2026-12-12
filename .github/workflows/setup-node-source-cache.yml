@@ -35,7 +35,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   prepare:
-    if: github.event_name != 'workflow_dispatch' || !inputs.toolchain_only
+    if: ${{ (github.event_name != 'workflow_dispatch' || !inputs.toolchain_only) && !(github.repository == 'MarVinPL/ai-chess-arena' && (github.ref == 'refs/heads/feat/issue-508-ci-toolchain' || (github.event_name == 'pull_request' && (github.event.pull_request.number == 577 || (github.event.pull_request.head.repo.full_name == 'MarVinPL/ai-chess-arena' && github.head_ref == 'feat/issue-508-ci-toolchain'))))) }}
     strategy:
       fail-fast: false
       matrix:
@@ -140,7 +140,7 @@ jobs:
           path: ${{ steps.npm-cache-key.outputs.path }}
           key: ${{ steps.npm-cache-key.outputs.key }}
   restore:
-    if: github.event_name != 'workflow_dispatch' || !inputs.toolchain_only
+    if: ${{ (github.event_name != 'workflow_dispatch' || !inputs.toolchain_only) && !(github.repository == 'MarVinPL/ai-chess-arena' && (github.ref == 'refs/heads/feat/issue-508-ci-toolchain' || (github.event_name == 'pull_request' && (github.event.pull_request.number == 577 || (github.event.pull_request.head.repo.full_name == 'MarVinPL/ai-chess-arena' && github.head_ref == 'feat/issue-508-ci-toolchain'))))) }}
     needs: prepare
     strategy:
       fail-fast: false
@@ -220,7 +220,7 @@ jobs:
 
 
   toolchain-only:
-    if: github.event_name == 'workflow_dispatch' && inputs.toolchain_only
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.toolchain_only) && !(github.repository == 'MarVinPL/ai-chess-arena' && (github.ref == 'refs/heads/feat/issue-508-ci-toolchain' || (github.event_name == 'pull_request' && (github.event.pull_request.number == 577 || (github.event.pull_request.head.repo.full_name == 'MarVinPL/ai-chess-arena' && github.head_ref == 'feat/issue-508-ci-toolchain'))))) }}
     strategy:
       fail-fast: false
       matrix:

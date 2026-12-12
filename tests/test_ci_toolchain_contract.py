@@ -57,8 +57,8 @@ class CiToolchainContractTests(unittest.TestCase):
                     self.assertNotIn("uses: actions/setup-java@v5", source)
         warm = (WF / "gradle-dependencies-warmup.yml").read_text()
         local = warm.rsplit("      - name: Fetch and verify exact Temurin JDK archive", 1)[1]
-        local = local.split("      - name: Install pinned official Android CLI", 1)[0]
-        self.assertEqual(local.count("if: ${{ !inputs.local_synthetic_only }}"), 3)
+        local = local.split("      - name: Recheck hosted disk reserve", 1)[0]
+        self.assertEqual(local.count("if: ${{ inputs.hosted_mode != 'synthetic' }}"), 3)
 
     def test_exact_rust_cargo_and_action_source(self):
         for name, count in RUST_WORKFLOWS.items():
@@ -139,8 +139,8 @@ class CiToolchainContractTests(unittest.TestCase):
     def test_toolchain_only_isolated(self):
         source = (WF / "setup-node-source-cache.yml").read_text()
         normal, light = source.split("\n  toolchain-only:", 1)
-        self.assertEqual(normal.count("if: github.event_name != 'workflow_dispatch' || !inputs.toolchain_only"), 2)
-        self.assertIn("if: github.event_name == 'workflow_dispatch' && inputs.toolchain_only", light)
+        self.assertEqual(normal.count("(github.event_name != 'workflow_dispatch' || !inputs.toolchain_only) && !("), 2)
+        self.assertIn("(github.event_name == 'workflow_dispatch' && inputs.toolchain_only) && !(", light)
         self.assertIn("os: [ubuntu-24.04, windows-2022]", light)
         self.assertIn('test "$EXPECTED_SHA" = "$GITHUB_SHA"', light)
         self.assertIn('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"', light)

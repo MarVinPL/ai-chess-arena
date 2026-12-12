@@ -3,6 +3,10 @@ const { execFileSync, spawnSync } = require('node:child_process');
 const path = require('node:path');
 function verify(env, sha) {
   const checks = [
+    ['GITHUB_ACTIONS', env.GITHUB_ACTIONS === 'true', env.GITHUB_ACTIONS],
+    ['ARENA_HOSTED_MODE', ['synthetic','configure','cold-warm'].includes(env.ARENA_HOSTED_MODE), env.ARENA_HOSTED_MODE],
+    ['GITHUB_WORKFLOW_REF', env.GITHUB_WORKFLOW_REF === 'MarVinPL/ai-chess-arena/.github/workflows/gradle-dependencies-warmup.yml@refs/heads/feat/issue-508-ci-toolchain', env.GITHUB_WORKFLOW_REF],
+    ['GITHUB_WORKFLOW_SHA', env.GITHUB_WORKFLOW_SHA === sha, env.GITHUB_WORKFLOW_SHA],
     ['ACTIONS_CACHE_MODE', env.ACTIONS_CACHE_MODE === 'none', env.ACTIONS_CACHE_MODE],
     ['RUNNER_ENVIRONMENT', env.RUNNER_ENVIRONMENT === 'github-hosted', env.RUNNER_ENVIRONMENT],
     ['RUNNER_OS', env.RUNNER_OS === 'Linux', env.RUNNER_OS],
@@ -21,13 +25,14 @@ function verify(env, sha) {
 }
 function main() {
   const phase = process.env.INPUT_PHASE;
-  if (!['verify','build'].includes(phase)) throw new Error('Invalid phase');
+  if (!['verify','configure','build'].includes(phase)) throw new Error('Invalid phase');
   const root = process.env.GITHUB_WORKSPACE;
   if (!root || !path.isAbsolute(root)) throw new Error('Missing workspace');
   const sha = execFileSync('git', ['rev-parse', 'HEAD'], {cwd: root, encoding: 'utf8'}).trim();
   if (!verify(process.env, sha)) throw new Error('Local Gradle admission refused');
   console.log('RUNNER_CACHE_MODE_NONE_VERIFIED');
-  if (phase === 'build') {
+  if (phase !== 'verify') {
+    if (process.env.ARENA_HOSTED_MODE !== (phase === 'configure' ? 'configure' : 'cold-warm')) throw new Error('Hosted phase/mode mismatch');
     // The child inherits the actual runner-injected mode. Never synthesize it.
     const result = spawnSync('bash', ['scripts/gradle_local_cold_warm.sh'], {cwd:root, stdio:'inherit'});
     if (result.error || result.status !== 0) throw new Error('Local Gradle proof failed');

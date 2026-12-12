@@ -54,6 +54,11 @@ on:
       - 'tests/test_gradle_dependency_cache_key.py'
   workflow_dispatch:
     inputs:
+      hosted_mode:
+        description: Explicit hosted-only acceptance mode (disabled by default)
+        type: choice
+        options: [disabled, synthetic, configure, cold-warm]
+        default: disabled
       local_cold_warm:
         description: Local two-home proof without GitHub cache
         type: boolean
@@ -79,10 +84,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   warmup:
-    if: >-
-      ${{ !inputs.local_cold_warm && ((github.event_name == 'workflow_dispatch' && inputs.controlled_cold_warm &&
-            github.ref == 'refs/heads/feat/issue-508-ci-toolchain' && github.run_attempt == 1) ||
-          (!inputs.controlled_cold_warm && (github.ref == 'refs/heads/main' || github.event_name == 'pull_request'))) }}
+    if: ${{ ((inputs.hosted_mode == '' || inputs.hosted_mode == 'disabled') && !inputs.local_cold_warm && ((github.event_name == 'workflow_dispatch' && inputs.controlled_cold_warm && github.ref == 'refs/heads/feat/issue-508-ci-toolchain' && github.run_attempt == 1) || (!inputs.controlled_cold_warm && (github.ref == 'refs/heads/main' || github.event_name == 'pull_request')))) && !(github.repository == 'MarVinPL/ai-chess-arena' && (github.ref == 'refs/heads/feat/issue-508-ci-toolchain' || (github.event_name == 'pull_request' && (github.event.pull_request.number == 577 || (github.event.pull_request.head.repo.full_name == 'MarVinPL/ai-chess-arena' && github.head_ref == 'feat/issue-508-ci-toolchain'))))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     outputs:
@@ -477,6 +479,7 @@ jobs:
           key: setup-java-${{ runner.os }}-x64-gradle-wrapper-${{ hashFiles('.github/gradle-cache/gradle-wrapper.properties') }}
 
   restore:
+    if: ${{ !(github.repository == 'MarVinPL/ai-chess-arena' && (github.ref == 'refs/heads/feat/issue-508-ci-toolchain' || (github.event_name == 'pull_request' && (github.event.pull_request.number == 577 || (github.event.pull_request.head.repo.full_name == 'MarVinPL/ai-chess-arena' && github.head_ref == 'feat/issue-508-ci-toolchain'))))) }}
     needs: warmup
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -872,9 +875,10 @@ jobs:
 
   local-cold-warm:
     if: >-
-      ${{ github.event_name == 'workflow_dispatch' && inputs.local_cold_warm &&
-          !inputs.controlled_cold_warm && github.ref == 'refs/heads/feat/issue-508-ci-toolchain' &&
-          github.run_attempt == 1 }}
+      ${{ github.event_name == 'workflow_dispatch' && github.repository == 'MarVinPL/ai-chess-arena' &&
+          contains(fromJSON('["synthetic","configure","cold-warm"]'), inputs.hosted_mode) &&
+          !inputs.local_cold_warm && !inputs.controlled_cold_warm && inputs.local_synthetic_only &&
+          github.ref == 'refs/heads/feat/issue-508-ci-toolchain' && github.run_attempt == 1 }}
     runs-on: ubuntu-24.04
     cache-mode: none
     timeout-minutes: 90
@@ -885,6 +889,7 @@ jobs:
         working-directory: remote_worker_gui
     env:
       EXPECTED_SHA: ${{ inputs.expected_sha }}
+      ARENA_HOSTED_MODE: ${{ inputs.hosted_mode }}
       CARGO_BUILD_JOBS: '2'
       GRADLE_OPTS: '-Dorg.gradle.workers.max=2 -Dorg.gradle.parallel=false -Dorg.gradle.jvmargs=-Xmx1536m'
     steps:
@@ -918,9 +923,15 @@ jobs:
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_tauri_android_module.py
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_native_android_toolchain.py
           node tests/test_gradle_local_cache_gate.cjs
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_hosted_disk_admission.py
+          python3 -I scripts/hosted_disk_admission.py inventory
           echo LOCAL_CACHE_DENIAL_SYNTHETIC_OK
+      - name: Require qualified image and setup capacity before installation
+        if: ${{ inputs.hosted_mode != 'synthetic' }}
+        working-directory: .
+        run: python3 -I scripts/hosted_disk_admission.py setup
       - name: Read and validate setup-node gitlink
-        if: ${{ !inputs.local_synthetic_only }}
+        if: ${{ inputs.hosted_mode != 'synthetic' }}
         id: node-pin
         working-directory: .
         shell: bash
@@ -932,7 +943,7 @@ jobs:
           test "$(git config -f .gitmodules --get submodule.setup-node.path)" = '.github/actions/setup-node'
           echo "key=action-source-v1-${RUNNER_OS}-${RUNNER_ARCH}-setup-node-$pin" >> "$GITHUB_OUTPUT"
       - name: Fetch pinned setup-node for local proof
-        if: ${{ !inputs.local_synthetic_only }}
+        if: ${{ inputs.hosted_mode != 'synthetic' }}
         working-directory: .
         shell: bash
         run: |
@@ -942,21 +953,21 @@ jobs:
           test -f .github/actions/setup-node/.git
           rm .github/actions/setup-node/.git
       - name: Verify setup-node source
-        if: ${{ !inputs.local_synthetic_only }}
+        if: ${{ inputs.hosted_mode != 'synthetic' }}
         working-directory: .
         shell: bash
         run: python scripts/verify_cached_setup_node.py
       - uses: ./.github/actions/setup-node
-        if: ${{ !inputs.local_synthetic_only }}
+        if: ${{ inputs.hosted_mode != 'synthetic' }}
         with:
           node-version: '26.15.0'
           package-manager-cache: false
       - name: Install verified npm 12.2.3 in runner-local prefix
-        if: ${{ !inputs.local_synthetic_only }}
+        if: ${{ inputs.hosted_mode != 'synthetic' }}
         working-directory: .
         run: node scripts/ci_npm_toolchain.cjs
       - name: Verify active Node.js and npm
-        if: ${{ !inputs.local_synthetic_only }}
+        if: ${{ inputs.hosted_mode != 'synthetic' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -964,7 +975,7 @@ jobs:
           test "$(npm --version)" = 12.2.3
           test "$(npx --version)" = 12.2.3
       - name: Read and validate setup-java gitlink
-        if: ${{ !inputs.local_synthetic_only }}
+        if: ${{ inputs.hosted_mode != 'synthetic' }}
         id: java-pin
         working-directory: .
         shell: bash
@@ -976,7 +987,7 @@ jobs:
           test "$(git config -f .gitmodules --get submodule.setup-java.path)" = '.github/actions/setup-java'
           echo "key=action-source-v1-${RUNNER_OS}-${RUNNER_ARCH}-setup-java-$pin" >> "$GITHUB_OUTPUT"
       - name: Fetch pinned setup-java for local proof
-        if: ${{ !inputs.local_synthetic_only }}
+        if: ${{ inputs.hosted_mode != 'synthetic' }}
         working-directory: .
         shell: bash
         run: |
@@ -986,11 +997,11 @@ jobs:
           test -f .github/actions/setup-java/.git
           rm .github/actions/setup-java/.git
       - name: Verify setup-java source
-        if: ${{ !inputs.local_synthetic_only }}
+        if: ${{ inputs.hosted_mode != 'synthetic' }}
         working-directory: .
         run: python3 scripts/verify_cached_setup_java.py
       - name: Isolate upstream test fixtures from Gradle cache discovery
-        if: ${{ !inputs.local_synthetic_only }}
+        if: ${{ inputs.hosted_mode != 'synthetic' }}
         working-directory: .
         shell: bash
         run: |
@@ -1002,7 +1013,7 @@ jobs:
           mv .github/actions/setup-java/__tests__ "$(mktemp -d "$RUNNER_TEMP/setup-java-fixtures.XXXXXX")/"
           test -z "$(find .github/actions/setup-java -name gradle-wrapper.properties -print -quit)"
       - name: Fetch and verify exact Temurin JDK archive
-        if: ${{ !inputs.local_synthetic_only }}
+        if: ${{ inputs.hosted_mode != 'synthetic' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -1017,7 +1028,7 @@ jobs:
           test "$(stat -c %s "$archive")" = 142746421
           echo "005e57ee860978acfeeff1be2b30f770664fe2b941e9b803c61c76992086d107  $archive" | sha256sum --check -
       - uses: ./.github/actions/setup-java
-        if: ${{ !inputs.local_synthetic_only }}
+        if: ${{ inputs.hosted_mode != 'synthetic' }}
         with:
           distribution: jdkfile
           java-version: '27.0.1.1+4'
@@ -1025,7 +1036,7 @@ jobs:
           force-download: true
           cache-jdk: false
       - name: Verify selected Temurin runtime and remove archive
-        if: ${{ !inputs.local_synthetic_only }}
+        if: ${{ inputs.hosted_mode != 'synthetic' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -1042,8 +1053,12 @@ jobs:
           grep -F 'Temurin-27.0.1.1+4' <<<"$runtime" | grep -F '(build 27.0.1.1+4)'
           test "$(javac -version 2>&1)" = "javac 27.0.1.1"
           rm -- "$RUNNER_TEMP/OpenJDK27U-jdk_x64_linux_hotspot_27.0.1.1_4.tar.gz"
+      - name: Recheck hosted disk reserve
+        if: ${{ inputs.hosted_mode != 'synthetic' }}
+        working-directory: .
+        run: python3 -I scripts/hosted_disk_admission.py checkpoint
       - name: Install pinned official Android CLI
-        if: ${{ !inputs.local_synthetic_only }}
+        if: ${{ inputs.hosted_mode != 'synthetic' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -1063,8 +1078,12 @@ jobs:
           test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/cmdline-tools/24.0/source.properties")" = "24.0"
           echo "$ANDROID_HOME/cmdline-tools/24.0/bin" >> "$GITHUB_PATH"
           test -x "$ANDROID_HOME/cmdline-tools/24.0/bin/android"
+      - name: Recheck hosted disk reserve
+        if: ${{ inputs.hosted_mode != 'synthetic' }}
+        working-directory: .
+        run: python3 -I scripts/hosted_disk_admission.py checkpoint
       - name: Install SDK and NDK using Android CLI
-        if: ${{ !inputs.local_synthetic_only }}
+        if: ${{ inputs.hosted_mode != 'synthetic' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -1083,7 +1102,9 @@ jobs:
           test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/platforms/android-36/source.properties")" = "2"
           test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/build-tools/37.0.0/source.properties")" = "37.0.0"
           test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/build-tools/36.0.0/source.properties")" = "36.0.0"
+          python3 -I ../scripts/hosted_disk_admission.py bootstrap
           python3 -I ../scripts/native_android_toolchain.py bootstrap
+          python3 -I ../scripts/hosted_disk_admission.py checkpoint
           test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/ndk/30.0.16248370/source.properties")" = "30.0.16248370"
           test "$(sed -n 's/^[[:space:]]*AndroidVersion[.]ApiLevel[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/platforms/android-37.2/source.properties")" = "37.2"
           test "$(sed -n 's/^[[:space:]]*AndroidVersion[.]ExtensionLevel[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/platforms/android-37.2/source.properties")" = "24"
@@ -1093,11 +1114,15 @@ jobs:
           test -d "$ANDROID_HOME/ndk/30.0.16248370"
           test -x "$ANDROID_HOME/build-tools/37.0.0/apksigner"
       - name: Verify selected native toolchain
-        if: ${{ !inputs.local_synthetic_only }}
+        if: ${{ inputs.hosted_mode != 'synthetic' }}
         shell: bash
         run: python3 -I ../scripts/native_android_toolchain.py verify
+      - name: Recheck hosted disk reserve
+        if: ${{ inputs.hosted_mode != 'synthetic' }}
+        working-directory: .
+        run: python3 -I scripts/hosted_disk_admission.py checkpoint
       - name: Install pinned Rust toolchain using rustup
-        if: ${{ !inputs.local_synthetic_only }}
+        if: ${{ inputs.hosted_mode != 'synthetic' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -1106,7 +1131,7 @@ jobs:
           printf 'RUSTUP_TOOLCHAIN=1.100.1\n' >> "$GITHUB_ENV"
           rustup target list --installed --toolchain 1.100.1 | grep -Fx aarch64-linux-android
       - name: Verify active Rust and Cargo
-        if: ${{ !inputs.local_synthetic_only }}
+        if: ${{ inputs.hosted_mode != 'synthetic' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -1114,8 +1139,17 @@ jobs:
           cargo --version
           test "$(rustc --version | cut -d ' ' -f 2)" = 1.100.1
           test "$(cargo --version | cut -d ' ' -f 2)" = 1.100.1
+      - name: Configure two independently generated projects
+        if: ${{ inputs.hosted_mode == 'configure' }}
+        uses: ./.github/actions/gradle-local-cache-gate
+        with:
+          phase: configure
       - name: Execute isolated local cold and warm Gradle proof
-        if: ${{ !inputs.local_synthetic_only }}
+        if: ${{ inputs.hosted_mode == 'cold-warm' }}
         uses: ./.github/actions/gradle-local-cache-gate
         with:
           phase: build
+      - name: Record final hosted disk state
+        if: always()
+        working-directory: .
+        run: python3 -I scripts/hosted_disk_admission.py final

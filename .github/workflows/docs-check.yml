@@ -24,6 +24,7 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
   docs:
+    cache-mode: none
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     outputs:
@@ -50,7 +51,7 @@ jobs:
           python3 docs/book/generated_facts.py --patch > "$RUNNER_TEMP/docs-generated.patch"
           test -s "$RUNNER_TEMP/docs-generated.patch"
       - name: Store generated patch proposal
-        if: failure() && steps.proposal.outcome == 'success'
+        if: ${{ (failure() && steps.proposal.outcome == 'success') && !(github.repository == 'MarVinPL/ai-chess-arena' && (github.ref == 'refs/heads/feat/issue-508-ci-toolchain' || (github.event_name == 'pull_request' && (github.event.pull_request.number == 577 || (github.event.pull_request.head.repo.full_name == 'MarVinPL/ai-chess-arena' && github.head_ref == 'feat/issue-508-ci-toolchain'))))) }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: docs-generated-proposal-${{ github.run_id }}-${{ github.run_attempt }}
@@ -66,7 +67,7 @@ jobs:
         if: github.event_name != 'pull_request' || steps.impact.outputs.build == 'true'
         uses: ./.github/actions/build-docs
       - name: Store temporary validation artifact
-        if: steps.build.outcome == 'success'
+        if: ${{ (steps.build.outcome == 'success') && !(github.repository == 'MarVinPL/ai-chess-arena' && (github.ref == 'refs/heads/feat/issue-508-ci-toolchain' || (github.event_name == 'pull_request' && (github.event.pull_request.number == 577 || (github.event.pull_request.head.repo.full_name == 'MarVinPL/ai-chess-arena' && github.head_ref == 'feat/issue-508-ci-toolchain'))))) }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: docs-validation-${{ github.run_id }}-${{ github.run_attempt }}
@@ -80,11 +81,11 @@ jobs:
         run: python3 docs/book/pages_gate.py
       - name: Name static Pages package
         id: package
-        if: steps.build.outcome == 'success'
+        if: ${{ (steps.build.outcome == 'success') && !(github.repository == 'MarVinPL/ai-chess-arena' && (github.ref == 'refs/heads/feat/issue-508-ci-toolchain' || (github.event_name == 'pull_request' && (github.event.pull_request.number == 577 || (github.event.pull_request.head.repo.full_name == 'MarVinPL/ai-chess-arena' && github.head_ref == 'feat/issue-508-ci-toolchain'))))) }}
         run: echo "name=docs-pages-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
       - name: Package static site for validation or deployment
         id: pages
-        if: steps.build.outcome == 'success'
+        if: ${{ (steps.build.outcome == 'success') && !(github.repository == 'MarVinPL/ai-chess-arena' && (github.ref == 'refs/heads/feat/issue-508-ci-toolchain' || (github.event_name == 'pull_request' && (github.event.pull_request.number == 577 || (github.event.pull_request.head.repo.full_name == 'MarVinPL/ai-chess-arena' && github.head_ref == 'feat/issue-508-ci-toolchain'))))) }}
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           name: ${{ steps.package.outputs.name }}

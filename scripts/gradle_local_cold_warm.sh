@@ -15,6 +15,12 @@ test "$EXPECTED_SHA" = "$GITHUB_SHA"
 root="$(git rev-parse --show-toplevel)"
 test "$(git -C "$root" rev-parse HEAD)" = "$EXPECTED_SHA"
 test -z "$(git -C "$root" status --porcelain --untracked-files=no --ignore-submodules=all)"
+admit() { python3 -I "$root/scripts/hosted_disk_admission.py" "$@"; }
+case "${ARENA_HOSTED_MODE:-}" in
+  configure) admit configure ;;
+  cold-warm) admit cold ;;
+  *) echo "Invalid hosted proof mode" >&2; exit 1 ;;
+esac
 base="$(mktemp -d "$RUNNER_TEMP/arena-gradle-local.XXXXXX")"
 cold="$base/cold"
 warm="$base/warm"
@@ -56,6 +62,26 @@ fingerprint() {
 }
 apk=src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
 native=src-tauri/gen/android/app/src/main/jniLibs/arm64-v8a
+if test "$ARENA_HOSTED_MODE" = configure; then
+  # Only configuration tasks. Never synthesize Tauri-generated declarations;
+  # if the real CLI does not emit them, this mode fails closed.
+  for source in "$root" "$second"; do
+    if test "$source" = "$root"; then export GRADLE_USER_HOME="$cold"; else export GRADLE_USER_HOME="$warm"; fi
+    cd "$source/remote_worker_gui"
+    admit configure
+    prepare
+    python3 -I "$module_helper" verify --worker . --generated
+    (cd src-tauri/gen/android
+     bash ./gradlew --no-daemon --warning-mode all -Pandroid.debug.obsoleteApi=true help tasks --all :app:buildEnvironment :tauri-android:buildEnvironment)
+    (cd src-tauri/gen/android
+     bash ./gradlew --no-daemon --dry-run --warning-mode all :app:assembleUniversalDebug)
+    python3 -I "$module_helper" verify --worker . --generated --allow-build
+    test ! -e "$apk"
+    admit checkpoint
+  done
+  echo CONFIGURE_ONLY_COMPLETED_NOT_APK_PROOF
+  exit 0
+fi
 cd "$root/remote_worker_gui"
 test ! -e "$cold/caches/modules-2"
 prepare
@@ -74,11 +100,14 @@ echo COLD_APK_VERIFICATION
 bash "$root/scripts/gradle_local_verify_apk.sh"
 (cd src-tauri/gen/android; bash ./gradlew --offline --stop)
 # Snapshot only modules-2 and wrapper/dists, not Gradle project outputs.
+admit snapshot --cold "$cold" --warm "$warm"
 python3 "$root/scripts/gradle_local_snapshot.py" "$cold" "$warm" "$base/manifest.json"
+admit checkpoint
 (cd "$native"; sha256sum lib{llama,ggml,ggml-base,ggml-cpu,arena_llama_bridge}.so) > "$base/native.sha256"
 # Prevent the warm build from silently using the original Gradle home.
 mv "$cold" "$base/cold-retired"
 rm -rf --one-file-system -- "$base/cold-retired"
+admit warm
 export GRADLE_USER_HOME="$warm"
 export CARGO_NET_OFFLINE=true
 cd "$second/remote_worker_gui"
@@ -124,5 +153,6 @@ from gradle_local_snapshot import inventory
 import sys
 print("WARM_DEPENDENCY_BYTES=" + str(inventory(Path(sys.argv[1]))["bytes"]))
 PY_BUDGET
+admit checkpoint
 echo "LOCAL_GRADLE_COLD_WARM_OFFLINE_OK fingerprint=$warm_key"
 # Cold Gradle home, snapshot and warm outputs remain ephemeral.
