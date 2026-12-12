@@ -66,3 +66,11 @@ Bramka etapu A dotyczy istniejącego natywnego wykonawcy i przygotowania modeli 
 Analiza jest przeznaczona dla zreviewowanej polityki natywnego Android CPU ARM64, a nie dla Termux, Windows, Linux czy macOS. Współdzielone testy hosta nie dowodzą rzeczywistych alokacji na urządzeniu.
 
 Pomiar wejść #442 działa w wybranym przez istniejący selektor jobie Android ARM64, zarówno dla PR, jak i dla main. Przy niedostępnym pomiarze job kontynuuje kompilację.
+
+## Przypięte narzędzia kompilacji (#508)
+
+Docelowe wspólne przypięcia CI/VPS to Node.js 26.15.0 LTS, npm/npx 12.2.3 i Rust/Cargo 1.100.1. Zmiana deklaracji w jobach Linux/Windows nie wznawia tych platform, ich warunki pause zachowano. Kontrole Rust i Android nadal nie publikują aplikacji ani nie zmieniają jej wersji; odbiór rzeczywistego builda i regresji pozostaje w istniejącym EPIC #505.
+
+Wybór Rust/Cargo odbywa się przez rustup bez zewnętrznej akcji, a oddzielny manualny tryb toolchain_only sprawdza Linux/Windows bez kompilacji i bez wznowienia zatrzymanych buildów.
+
+C5.2C synchronizuje źródłowo Node 26.15.0 LTS; nie oznacza instalacji na VPS ani odbioru runtime platform desktopowych.

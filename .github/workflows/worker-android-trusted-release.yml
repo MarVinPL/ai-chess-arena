@@ -201,7 +201,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          for file in tools/android_release_fingerprint.py .github/workflows/worker-android-trusted-release.yml; do
+          for file in tools/android_release_fingerprint.py .github/workflows/worker-android-trusted-release.yml scripts/ci_npm_toolchain.cjs scripts/ci_npm_cache_key.cjs; do
+            gh api "repos/$GITHUB_REPOSITORY/contents/$file?ref=$GITHUB_SHA" --jq '.content' | base64 --decode > "$RUNNER_TEMP/${file##*/}"
+            test -s "$RUNNER_TEMP/${file##*/}"
+          done
+          for file in scripts/gradle_toolchain.py scripts/tauri_android_module.py scripts/native_android_toolchain.py scripts/verify_android_native.py .github/gradle-cache/gradle-wrapper.properties; do
             gh api "repos/$GITHUB_REPOSITORY/contents/$file?ref=$GITHUB_SHA" --jq '.content' | base64 --decode > "$RUNNER_TEMP/${file##*/}"
             test -s "$RUNNER_TEMP/${file##*/}"
           done
@@ -221,13 +225,65 @@ jobs:
           PY
       - uses: actions/setup-node@v6
         with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: remote_worker_gui/package-lock.json
-      - uses: actions/setup-java@v5
+          node-version: '26.15.0'
+          package-manager-cache: false
+      - name: Install verified npm 12.2.3 in runner-local prefix
+        working-directory: .
+        run: node "$RUNNER_TEMP/ci_npm_toolchain.cjs"
+      - name: Verify active Node.js and npm
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node --version)" = v26.15.0
+          test "$(npm --version)" = 12.2.3
+          test "$(npx --version)" = 12.2.3
+      - name: Select versioned npm dependency cache
+        id: npm-cache-key
+        working-directory: .
+        run: node "$RUNNER_TEMP/ci_npm_cache_key.cjs" remote_worker_gui/package-lock.json
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        id: npm-cache
         with:
-          distribution: temurin
-          java-version: '21'
+          path: ${{ steps.npm-cache-key.outputs.path }}
+          key: ${{ steps.npm-cache-key.outputs.key }}
+      - name: Fetch and verify exact Temurin JDK archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_OS" = Linux
+          test "$RUNNER_ARCH" = X64
+          umask 077
+          archive="$RUNNER_TEMP/OpenJDK27U-jdk_x64_linux_hotspot_27.0.1.1_4.tar.gz"
+          test ! -e "$archive"
+          test ! -L "$archive"
+          curl --fail --location --retry 3 --silent --show-error \
+            "https://github.com/adoptium/temurin27-binaries/releases/download/jdk-27.0.1.1%2B4/OpenJDK27U-jdk_x64_linux_hotspot_27.0.1.1_4.tar.gz" --output "$archive"
+          test "$(stat -c %s "$archive")" = 142746421
+          echo "005e57ee860978acfeeff1be2b30f770664fe2b941e9b803c61c76992086d107  $archive" | sha256sum --check -
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: jdkfile
+          java-version: '27.0.1.1+4'
+          jdk-file: ${{ runner.temp }}/OpenJDK27U-jdk_x64_linux_hotspot_27.0.1.1_4.tar.gz
+          force-download: true
+          cache-jdk: false
+      - name: Verify selected Temurin runtime and remove archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(readlink -f "$(command -v java)")" = "$(readlink -f "$JAVA_HOME/bin/java")"
+          test "$(readlink -f "$(command -v javac)")" = "$(readlink -f "$JAVA_HOME/bin/javac")"
+          test -x "$JAVA_HOME/bin/keytool"
+          test "$(readlink -f "$(command -v keytool)")" = "$(readlink -f "$JAVA_HOME/bin/keytool")"
+          grep -Fx 'IMPLEMENTOR="Eclipse Adoptium"' "$JAVA_HOME/release"
+          grep -Fx 'JAVA_RUNTIME_VERSION="27.0.1.1+4"' "$JAVA_HOME/release"
+          grep -Fx 'JAVA_VERSION="27.0.1.1"' "$JAVA_HOME/release"
+          runtime="$(java -version 2>&1)"
+          printf '%s\n' "$runtime"
+          grep -E '^openjdk version "27[.]0[.]1[.]1"( |$)' <<<"$runtime"
+          grep -F 'Temurin-27.0.1.1+4' <<<"$runtime" | grep -F '(build 27.0.1.1+4)'
+          test "$(javac -version 2>&1)" = "javac 27.0.1.1"
+          rm -- "$RUNNER_TEMP/OpenJDK27U-jdk_x64_linux_hotspot_27.0.1.1_4.tar.gz"
       - name: Install pinned Android CLI without deprecated sdkmanager
         shell: bash
         run: |
@@ -235,35 +291,65 @@ jobs:
           archive="$RUNNER_TEMP/android-commandline-tools.zip"
           staging="$(mktemp -d "$RUNNER_TEMP/android-cli.XXXXXX")"
           curl --fail --location --retry 3 --silent --show-error \
-            https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip \
+            https://dl.google.com/android/repository/commandlinetools-linux-17093898_latest.zip \
             --output "$archive"
-          echo "4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583  $archive" | sha256sum --check -
+          echo "c71a5ad028f8cd0ed744b0876beb0007f93d082a7ba3e215685bb2b6420da9d3  $archive" | sha256sum --check -
+          echo "004febf4fc1c08a429c3a8bb9811ce5b48c69652  $archive" | sha1sum --check -
           unzip -q "$archive" -d "$staging"
           mkdir -p "$ANDROID_HOME/cmdline-tools"
-          test ! -e "$ANDROID_HOME/cmdline-tools/22.0"
-          mv "$staging/cmdline-tools" "$ANDROID_HOME/cmdline-tools/22.0"
-          echo "$ANDROID_HOME/cmdline-tools/22.0/bin" >> "$GITHUB_PATH"
-      - name: Install Android 17 API37 and pinned NDK
+          test ! -e "$ANDROID_HOME/cmdline-tools/24.0"
+          mv "$staging/cmdline-tools" "$ANDROID_HOME/cmdline-tools/24.0"
+          test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/cmdline-tools/24.0/source.properties")" = "24.0"
+          echo "$ANDROID_HOME/cmdline-tools/24.0/bin" >> "$GITHUB_PATH"
+      - name: Install Android 17 API37.2 and pinned NDK
         shell: bash
         run: |
           set -euo pipefail
-          android="$ANDROID_HOME/cmdline-tools/22.0/bin/android"
+          android="$ANDROID_HOME/cmdline-tools/24.0/bin/android"
           test -x "$android"
           set +o pipefail
           yes | "$android" --sdk="$ANDROID_HOME" sdk install \
-            platform-tools platforms/android-37.0 build-tools/36.0.0 ndk/27.2.12479018
+            platform-tools@37.0.3 platforms/android-37.2@2 platforms/android-36@2 build-tools/37.0.0@37.0.0 build-tools/36.0.0@36.0.0
           set -o pipefail
-          test -s "$ANDROID_HOME/platforms/android-37.0/android.jar"
-          test -d "$ANDROID_HOME/ndk/27.2.12479018"
-          test -x "$ANDROID_HOME/build-tools/36.0.0/apksigner"
-          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android
+          test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/cmdline-tools/24.0/source.properties")" = "24.0"
+          test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/platform-tools/source.properties")" = "37.0.3"
+          test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/platforms/android-37.2/source.properties")" = "2"
+          test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/platforms/android-36/source.properties")" = "2"
+          test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/build-tools/37.0.0/source.properties")" = "37.0.0"
+          test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/build-tools/36.0.0/source.properties")" = "36.0.0"
+          python3 -I "$RUNNER_TEMP/native_android_toolchain.py" bootstrap
+          test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/ndk/30.0.16248370/source.properties")" = "30.0.16248370"
+          test "$(sed -n 's/^[[:space:]]*AndroidVersion[.]ApiLevel[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/platforms/android-37.2/source.properties")" = "37.2"
+          test "$(sed -n 's/^[[:space:]]*AndroidVersion[.]ExtensionLevel[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/platforms/android-37.2/source.properties")" = "24"
+          test "$(sed -n 's/^[[:space:]]*AndroidVersion[.]PreviewSdkInt[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/platforms/android-37.2/source.properties")" = "0"
+          test -s "$ANDROID_HOME/platforms/android-37.2/android.jar"
+          test -s "$ANDROID_HOME/platforms/android-36/android.jar"
+          test -d "$ANDROID_HOME/ndk/30.0.16248370"
+          test -x "$ANDROID_HOME/build-tools/37.0.0/apksigner"
+      - name: Verify selected native toolchain
+        id: native-toolchain
+        shell: bash
+        run: python3 -I "$RUNNER_TEMP/native_android_toolchain.py" verify --github-output
+      - name: Install pinned Rust toolchain using rustup
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v rustup
+          rustup toolchain install 1.100.1 --profile minimal --no-self-update --target aarch64-linux-android
+          printf 'RUSTUP_TOOLCHAIN=1.100.1\n' >> "$GITHUB_ENV"
+          rustup target list --installed --toolchain 1.100.1 | grep -Fx aarch64-linux-android
+      - name: Verify active Rust and Cargo
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustc --version
+          cargo --version
+          test "$(rustc --version | cut -d ' ' -f 2)" = 1.100.1
+          test "$(cargo --version | cut -d ' ' -f 2)" = 1.100.1
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: remote_worker_gui/src-tauri
-          key: android-arm64-trusted-release
+          key: android-arm64-trusted-release-ndk30-cmake4.5.1-ninja1.13.2-${{ steps.native-toolchain.outputs.identity }}
       - name: Apply reserved versionCode before Android generation
         shell: bash
         run: |
@@ -274,16 +360,25 @@ jobs:
         run: |
           set -euo pipefail
           npm ci
+          python3 -I "$RUNNER_TEMP/gradle_toolchain.py" stage --pin "$RUNNER_TEMP/gradle-wrapper.properties" --staging "$RUNNER_TEMP/arena-gradle-toolchain"
           npx tauri android init --ci --skip-targets-install
+          python3 -I "$RUNNER_TEMP/gradle_toolchain.py" prepare --worker . --pin "$RUNNER_TEMP/gradle-wrapper.properties" --staging "$RUNNER_TEMP/arena-gradle-toolchain"
+          python3 -I "$RUNNER_TEMP/tauri_android_module.py" stage --staging "$RUNNER_TEMP/arena-gradle-toolchain"
+          python3 -I "$RUNNER_TEMP/tauri_android_module.py" prepare --worker . --staging "$RUNNER_TEMP/arena-gradle-toolchain"
           python3 android/inject_package_installer.py
           python3 android/force_extracted_native_libs.py
           bash android/build_embedded_llama.sh
           bash android/install_pawn_icons.sh
-          npx tauri android build --apk --target aarch64 --ci --debug
+          python3 -I "$RUNNER_TEMP/gradle_toolchain.py" verify --worker . --pin "$RUNNER_TEMP/gradle-wrapper.properties"
+          python3 -I "$RUNNER_TEMP/tauri_android_module.py" verify --worker . --allow-build
+          npx --no-install tauri android build --apk --target aarch64 --ci --debug
+          python3 -I "$RUNNER_TEMP/gradle_toolchain.py" verify-resolved --worker . --pin "$RUNNER_TEMP/gradle-wrapper.properties" --gradle-home "${GRADLE_USER_HOME:-$HOME/.gradle}"
+          python3 -I "$RUNNER_TEMP/tauri_android_module.py" verify --worker . --generated --allow-build
       - name: Capture resolved dependencies from generated Android project
         shell: bash
         run: |
           set -euo pipefail
+          python3 -I "$RUNNER_TEMP/gradle_toolchain.py" verify --worker . --pin "$RUNNER_TEMP/gradle-wrapper.properties"
           mkdir -p .release-inputs
           npm ls --all --json > .release-inputs/npm.json
           cargo metadata --locked --format-version 1 --manifest-path src-tauri/Cargo.toml --filter-platform aarch64-linux-android > .release-inputs/cargo.json
@@ -298,13 +393,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tools="$ANDROID_HOME/build-tools/36.0.0"
+          tools="$ANDROID_HOME/build-tools/37.0.0"
           apk=src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
           test -s "$apk" && test ! -L "$apk"
           python3 android/verify_apk_launcher.py "$apk"
           python3 android/verify_apk_backup.py "$tools/aapt" "$apk"
           "$tools/apksigner" verify --verbose "$apk"
-          "$tools/zipalign" -c -p 4 "$apk"
+          "$tools/zipalign" -c -P 16 4 "$apk"
+          python3 -I "$RUNNER_TEMP/verify_android_native.py" "$apk"
           badging="$("$tools/aapt" dump badging "$apk")"
           grep -Fq "package: name='pl.marvin.aichessarena.worker' versionCode='$VERSION_CODE' versionName='$APP_VERSION'" <<< "$badging"
           grep -Fq "native-code: 'arm64-v8a'" <<< "$badging"
@@ -316,6 +412,7 @@ jobs:
           cp "$apk" dist-original-key/worker-untrusted-debug.apk
           (cd dist-original-key && sha256sum worker-untrusted-debug.apk > SHA256SUMS)
           (cd dist-original-key && sha256sum --check SHA256SUMS)
+          python3 -I "$RUNNER_TEMP/gradle_toolchain.py" verify --worker . --pin "$RUNNER_TEMP/gradle-wrapper.properties"
           python3 -I - <<'PYCODE'
           import json, os, sys
           sys.path.insert(0, os.environ["RUNNER_TEMP"])
@@ -362,10 +459,44 @@ jobs:
         with:
           name: worker-release-untrusted-build
           path: input
-      - uses: actions/setup-java@v5
+      - name: Fetch and verify exact Temurin JDK archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_OS" = Linux
+          test "$RUNNER_ARCH" = X64
+          umask 077
+          archive="$RUNNER_TEMP/OpenJDK27U-jdk_x64_linux_hotspot_27.0.1.1_4.tar.gz"
+          test ! -e "$archive"
+          test ! -L "$archive"
+          curl --fail --location --retry 3 --silent --show-error \
+            "https://github.com/adoptium/temurin27-binaries/releases/download/jdk-27.0.1.1%2B4/OpenJDK27U-jdk_x64_linux_hotspot_27.0.1.1_4.tar.gz" --output "$archive"
+          test "$(stat -c %s "$archive")" = 142746421
+          echo "005e57ee860978acfeeff1be2b30f770664fe2b941e9b803c61c76992086d107  $archive" | sha256sum --check -
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
         with:
-          distribution: temurin
-          java-version: '21'
+          distribution: jdkfile
+          java-version: '27.0.1.1+4'
+          jdk-file: ${{ runner.temp }}/OpenJDK27U-jdk_x64_linux_hotspot_27.0.1.1_4.tar.gz
+          force-download: true
+          cache-jdk: false
+      - name: Verify selected Temurin runtime and remove archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(readlink -f "$(command -v java)")" = "$(readlink -f "$JAVA_HOME/bin/java")"
+          test "$(readlink -f "$(command -v javac)")" = "$(readlink -f "$JAVA_HOME/bin/javac")"
+          test -x "$JAVA_HOME/bin/keytool"
+          test "$(readlink -f "$(command -v keytool)")" = "$(readlink -f "$JAVA_HOME/bin/keytool")"
+          grep -Fx 'IMPLEMENTOR="Eclipse Adoptium"' "$JAVA_HOME/release"
+          grep -Fx 'JAVA_RUNTIME_VERSION="27.0.1.1+4"' "$JAVA_HOME/release"
+          grep -Fx 'JAVA_VERSION="27.0.1.1"' "$JAVA_HOME/release"
+          runtime="$(java -version 2>&1)"
+          printf '%s\n' "$runtime"
+          grep -E '^openjdk version "27[.]0[.]1[.]1"( |$)' <<<"$runtime"
+          grep -F 'Temurin-27.0.1.1+4' <<<"$runtime" | grep -F '(build 27.0.1.1+4)'
+          test "$(javac -version 2>&1)" = "javac 27.0.1.1"
+          rm -- "$RUNNER_TEMP/OpenJDK27U-jdk_x64_linux_hotspot_27.0.1.1_4.tar.gz"
       - name: Install pinned Android CLI and signing tools
         shell: bash
         run: |
@@ -373,20 +504,32 @@ jobs:
           archive="$RUNNER_TEMP/android-commandline-tools.zip"
           staging="$(mktemp -d "$RUNNER_TEMP/android-cli.XXXXXX")"
           curl --fail --location --retry 3 --silent --show-error \
-            https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip \
+            https://dl.google.com/android/repository/commandlinetools-linux-17093898_latest.zip \
             --output "$archive"
-          echo "4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583  $archive" | sha256sum --check -
+          echo "c71a5ad028f8cd0ed744b0876beb0007f93d082a7ba3e215685bb2b6420da9d3  $archive" | sha256sum --check -
+          echo "004febf4fc1c08a429c3a8bb9811ce5b48c69652  $archive" | sha1sum --check -
           unzip -q "$archive" -d "$staging"
           mkdir -p "$ANDROID_HOME/cmdline-tools"
-          test ! -e "$ANDROID_HOME/cmdline-tools/22.0"
-          mv "$staging/cmdline-tools" "$ANDROID_HOME/cmdline-tools/22.0"
-          android="$ANDROID_HOME/cmdline-tools/22.0/bin/android"
+          test ! -e "$ANDROID_HOME/cmdline-tools/24.0"
+          mv "$staging/cmdline-tools" "$ANDROID_HOME/cmdline-tools/24.0"
+          test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/cmdline-tools/24.0/source.properties")" = "24.0"
+          android="$ANDROID_HOME/cmdline-tools/24.0/bin/android"
+          test -x "$android"
           set +o pipefail
-          yes | "$android" --sdk="$ANDROID_HOME" sdk install build-tools/36.0.0
+          yes | "$android" --sdk="$ANDROID_HOME" sdk install build-tools/37.0.0@37.0.0
           set -o pipefail
-          test -x "$ANDROID_HOME/build-tools/36.0.0/apksigner"
-          test -x "$ANDROID_HOME/build-tools/36.0.0/aapt"
-          test -x "$ANDROID_HOME/build-tools/36.0.0/zipalign"
+          test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/build-tools/37.0.0/source.properties")" = "37.0.0"
+          test -x "$ANDROID_HOME/build-tools/37.0.0/apksigner"
+          test -x "$ANDROID_HOME/build-tools/37.0.0/aapt"
+          test -x "$ANDROID_HOME/build-tools/37.0.0/zipalign"
+      - name: Fetch native APK verifier from trusted workflow commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/contents/scripts/verify_android_native.py?ref=$GITHUB_SHA" --jq '.content' | base64 --decode > "$RUNNER_TEMP/verify_android_native.py"
+          test -s "$RUNNER_TEMP/verify_android_native.py"
       - name: Independently verify build APK before attestation
         shell: bash
         env:
@@ -404,9 +547,10 @@ jobs:
           test "$(sha256sum "$apk" | cut -d ' ' -f 1)" = "$UNSIGNED_SHA256"
           test "$(stat -c %s "$apk")" -gt 1024
           test "$(stat -c %s "$apk")" -lt 209715200
-          tools="$ANDROID_HOME/build-tools/36.0.0"
+          tools="$ANDROID_HOME/build-tools/37.0.0"
           "$tools/apksigner" verify --verbose "$apk"
-          "$tools/zipalign" -c -p 4 "$apk"
+          "$tools/zipalign" -c -P 16 4 "$apk"
+          python3 -I "$RUNNER_TEMP/verify_android_native.py" "$apk"
           badging="$("$tools/aapt" dump badging "$apk")"
           grep -Fq "package: name='pl.marvin.aichessarena.worker' versionCode='$VERSION_CODE' versionName='$APP_VERSION'" <<< "$badging"
           grep -Fq "native-code: 'arm64-v8a'" <<< "$badging"
@@ -446,13 +590,14 @@ jobs:
           import json, os, sys
           sys.path.insert(0, os.environ["RUNNER_TEMP"])
           from pathlib import Path
-          from android_release_fingerprint import verify_build_evidence
+          from android_release_fingerprint import verify_build_evidence, verify_native_record
           verify_build_evidence(Path("input/BUILD-EVIDENCE.json"),
               expected=os.environ["BUILD_FINGERPRINT"], source_sha=os.environ["SOURCE_SHA"],
               source_tree=os.environ["SOURCE_TREE"],
               source_tree_response=json.loads((Path(os.environ["RUNNER_TEMP"]) / "source-tree.json").read_text()), workflow_sha=os.environ["GITHUB_SHA"],
               workflow_file=Path(os.environ["RUNNER_TEMP"]) / "worker-android-trusted-release.yml",
               version_code=int(os.environ["VERSION_CODE"]), version_name=os.environ["APP_VERSION"])
+          verify_native_record(Path("input/BUILD-EVIDENCE.json"), os.environ["BUILD_FINGERPRINT"])
           PYCODE
           gh api "repos/$GITHUB_REPOSITORY/contents/tools/android_release_registry_remote.py?ref=$GITHUB_SHA" \
             --jq '.content' | base64 --decode > "$RUNNER_TEMP/android_release_registry_remote.py"
@@ -480,10 +625,44 @@ jobs:
         with:
           name: worker-release-untrusted-build
           path: input
-      - uses: actions/setup-java@v5
+      - name: Fetch and verify exact Temurin JDK archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_OS" = Linux
+          test "$RUNNER_ARCH" = X64
+          umask 077
+          archive="$RUNNER_TEMP/OpenJDK27U-jdk_x64_linux_hotspot_27.0.1.1_4.tar.gz"
+          test ! -e "$archive"
+          test ! -L "$archive"
+          curl --fail --location --retry 3 --silent --show-error \
+            "https://github.com/adoptium/temurin27-binaries/releases/download/jdk-27.0.1.1%2B4/OpenJDK27U-jdk_x64_linux_hotspot_27.0.1.1_4.tar.gz" --output "$archive"
+          test "$(stat -c %s "$archive")" = 142746421
+          echo "005e57ee860978acfeeff1be2b30f770664fe2b941e9b803c61c76992086d107  $archive" | sha256sum --check -
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
         with:
-          distribution: temurin
-          java-version: '21'
+          distribution: jdkfile
+          java-version: '27.0.1.1+4'
+          jdk-file: ${{ runner.temp }}/OpenJDK27U-jdk_x64_linux_hotspot_27.0.1.1_4.tar.gz
+          force-download: true
+          cache-jdk: false
+      - name: Verify selected Temurin runtime and remove archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(readlink -f "$(command -v java)")" = "$(readlink -f "$JAVA_HOME/bin/java")"
+          test "$(readlink -f "$(command -v javac)")" = "$(readlink -f "$JAVA_HOME/bin/javac")"
+          test -x "$JAVA_HOME/bin/keytool"
+          test "$(readlink -f "$(command -v keytool)")" = "$(readlink -f "$JAVA_HOME/bin/keytool")"
+          grep -Fx 'IMPLEMENTOR="Eclipse Adoptium"' "$JAVA_HOME/release"
+          grep -Fx 'JAVA_RUNTIME_VERSION="27.0.1.1+4"' "$JAVA_HOME/release"
+          grep -Fx 'JAVA_VERSION="27.0.1.1"' "$JAVA_HOME/release"
+          runtime="$(java -version 2>&1)"
+          printf '%s\n' "$runtime"
+          grep -E '^openjdk version "27[.]0[.]1[.]1"( |$)' <<<"$runtime"
+          grep -F 'Temurin-27.0.1.1+4' <<<"$runtime" | grep -F '(build 27.0.1.1+4)'
+          test "$(javac -version 2>&1)" = "javac 27.0.1.1"
+          rm -- "$RUNNER_TEMP/OpenJDK27U-jdk_x64_linux_hotspot_27.0.1.1_4.tar.gz"
       - name: Install pinned Android CLI and signing tools
         shell: bash
         run: |
@@ -491,20 +670,32 @@ jobs:
           archive="$RUNNER_TEMP/android-commandline-tools.zip"
           staging="$(mktemp -d "$RUNNER_TEMP/android-cli.XXXXXX")"
           curl --fail --location --retry 3 --silent --show-error \
-            https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip \
+            https://dl.google.com/android/repository/commandlinetools-linux-17093898_latest.zip \
             --output "$archive"
-          echo "4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583  $archive" | sha256sum --check -
+          echo "c71a5ad028f8cd0ed744b0876beb0007f93d082a7ba3e215685bb2b6420da9d3  $archive" | sha256sum --check -
+          echo "004febf4fc1c08a429c3a8bb9811ce5b48c69652  $archive" | sha1sum --check -
           unzip -q "$archive" -d "$staging"
           mkdir -p "$ANDROID_HOME/cmdline-tools"
-          test ! -e "$ANDROID_HOME/cmdline-tools/22.0"
-          mv "$staging/cmdline-tools" "$ANDROID_HOME/cmdline-tools/22.0"
-          android="$ANDROID_HOME/cmdline-tools/22.0/bin/android"
+          test ! -e "$ANDROID_HOME/cmdline-tools/24.0"
+          mv "$staging/cmdline-tools" "$ANDROID_HOME/cmdline-tools/24.0"
+          test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/cmdline-tools/24.0/source.properties")" = "24.0"
+          android="$ANDROID_HOME/cmdline-tools/24.0/bin/android"
+          test -x "$android"
           set +o pipefail
-          yes | "$android" --sdk="$ANDROID_HOME" sdk install build-tools/36.0.0
+          yes | "$android" --sdk="$ANDROID_HOME" sdk install build-tools/37.0.0@37.0.0
           set -o pipefail
-          test -x "$ANDROID_HOME/build-tools/36.0.0/apksigner"
-          test -x "$ANDROID_HOME/build-tools/36.0.0/aapt"
-          test -x "$ANDROID_HOME/build-tools/36.0.0/zipalign"
+          test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/build-tools/37.0.0/source.properties")" = "37.0.0"
+          test -x "$ANDROID_HOME/build-tools/37.0.0/apksigner"
+          test -x "$ANDROID_HOME/build-tools/37.0.0/aapt"
+          test -x "$ANDROID_HOME/build-tools/37.0.0/zipalign"
+      - name: Fetch native APK verifier from trusted workflow commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/contents/scripts/verify_android_native.py?ref=$GITHUB_SHA" --jq '.content' | base64 --decode > "$RUNNER_TEMP/verify_android_native.py"
+          test -s "$RUNNER_TEMP/verify_android_native.py"
       - name: Reject invalid or swapped APK before loading the original keystore
         shell: bash
         env:
@@ -522,9 +713,10 @@ jobs:
           test "$(sha256sum "$apk" | cut -d ' ' -f 1)" = "$UNSIGNED_SHA256"
           test "$(stat -c %s "$apk")" -gt 1024
           test "$(stat -c %s "$apk")" -lt 209715200
-          tools="$ANDROID_HOME/build-tools/36.0.0"
+          tools="$ANDROID_HOME/build-tools/37.0.0"
           "$tools/apksigner" verify --verbose "$apk"
-          "$tools/zipalign" -c -p 4 "$apk"
+          "$tools/zipalign" -c -P 16 4 "$apk"
+          python3 -I "$RUNNER_TEMP/verify_android_native.py" "$apk"
           badging="$("$tools/aapt" dump badging "$apk")"
           grep -Fq "package: name='pl.marvin.aichessarena.worker' versionCode='$VERSION_CODE' versionName='$APP_VERSION'" <<< "$badging"
           grep -Fq "native-code: 'arm64-v8a'" <<< "$badging"
@@ -577,7 +769,7 @@ jobs:
             sed -n 's/^[[:space:]]*SHA256: //p' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
           test "$cert" = 3f0449ec3a2399ec669cce2dcbd6aa7262671345dfb983c33e2cadf4d1b0da12
           mkdir -p dist
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" sign \
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" sign \
             --ks "$ks" --ks-key-alias androiddebugkey \
             --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD \
             --v4-signing-enabled false \
@@ -592,11 +784,12 @@ jobs:
           BUILD_FINGERPRINT: ${{ needs.attest.outputs.build_fingerprint }}
         run: |
           set -euo pipefail
-          tools="$ANDROID_HOME/build-tools/36.0.0"
+          tools="$ANDROID_HOME/build-tools/37.0.0"
           apk=dist/worker-arm64.apk
           test -s "$apk"
           "$tools/apksigner" verify --verbose "$apk"
-          "$tools/zipalign" -c -p 4 "$apk"
+          "$tools/zipalign" -c -P 16 4 "$apk"
+          python3 -I "$RUNNER_TEMP/verify_android_native.py" "$apk"
           cert="$("$tools/apksigner" verify --print-certs "$apk" |
             sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1)"
           test "$cert" = 3f0449ec3a2399ec669cce2dcbd6aa7262671345dfb983c33e2cadf4d1b0da12

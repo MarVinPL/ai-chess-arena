@@ -61,3 +61,7 @@ last_preparation_check zachowuje rewizję sprawdzoną przez Gate, policy_version
 ## Odrębne obserwacje przygotowania i silnika (#295, C3)
 
 Zakończony prepare/reuse może pozostawić historyczny dowód dysku i energii oraz zweryfikowany plik cache. UI nie wiąże tych danych z current_session ani verified_digest silnika; nie wnioskuje o rezydencji modelu, ready, wykonaniu lub kompletnym RAM. Oryginalne znaczniki czasu, rewizja, identyfikator przygotowania i weryfikacji pozostają odrębne. Pole applied_revision nadal null; RAM, kontekst i wątki z prepare/reuse to not_applicable. Brak dowodu nie zastępuje niezależnego cleanup observera ani nie zezwala na zwolnienie hold.
+
+## Aktualizacja receptury Android bez zmiany llama.cpp (#508)
+
+Receptura build_embedded_llama.sh zachowuje upstream b1b770d90d94cad9e9ea5b993bdbc383a522fb28, ARM64, native API 31 i C++17. Wymaga NDK 30.0.16248370 oraz zweryfikowanych CMake 4.5.1 i Ninja 1.13.2; weryfikuje natywny toolchain i zgodność ścieżek NDK przed budowaniem. CMake dostaje jawnie wybrane Ninja, a most zachowuje statyczne powiązanie biblioteki standardowej C++ i dodaje wymaganie linkera max-page-size=16384. Zaktualizowany hash receptury jest składnikiem identyfikacji polityki i build ID, nie dowodem obserwowanego runtime. Pełne ELF/PT_LOAD, pakowanie APK, rzeczywiste 16 KB oraz JNI wymagają niezależnego odbioru. Nie zmieniono modelu kosztu GGUF ani nie uzyskano dowodu szczytu pamięci; #295 pozostaje HOLD.

@@ -21,6 +21,7 @@ concurrency:
 
 jobs:
   tests:
+    cache-mode: none
     # Public-repository standard hosted runner. Online/idle is not admission.
     # Do not restore VPS selection until #506/#509 operational coverage passes.
     runs-on: ubuntu-latest
