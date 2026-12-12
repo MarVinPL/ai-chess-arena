@@ -39,3 +39,11 @@ Wersja schematu checkpointu w kodzie: **1**.
 ## Transport telemetrii (#396)
 
 Adapter `worker_telemetry_http.py` jest wywoływany wyłącznie z granicy Worker API, przed sesją WWW. Współdzieli parser, rate policy oraz autorytatywną SQLite z magazynem `worker_telemetry.py`. Ponowna autoryzacja i CAS odbywają się wewnątrz transakcji domenowej. Rotacja tokenu i zamknięcie epoki zgody są atomowe. Nie powstaje dodatkowy listener, proces, baza ani powiązanie z aktywacją inferencji.
+
+## Rekomendacje — granica odczytu (#400)
+
+`read_recommendation_telemetry` korzysta z transakcji przekazanej przez zaufanego koordynatora. Pobiera aktualny stan poświadczenia i epokę zgody oraz pomiary tej epoki w tym samym widoku SQLite, bez otwierania drugiej bazy, tworzenia schematu lub zapisu. Czas oceny jest przekazywany przez wywołującego. Funkcja rekomendująca pozostaje czysta; pełne pobranie dostępnych dowodów kolejki, admission i gotowości odbywa się w adapterze opisanym poniżej. Nie używać projekcji rejestru WWW jako dowodu gotowości.
+
+## Jedna transakcja rekomendacji (#400)
+
+`remote_worker_recommendation_snapshot.py` otwiera istniejącą SQLite w trybie `mode=ro`, ustawia `query_only=ON`, rozpoczyna jedną transakcję i ustala wspólny czas oceny. W tym samym widoku odczytuje kolejkę i kontrolę checkpointu, roster i dokładne admission, wspólną bramkę `check_assignment`, bieżące poświadczenie i epokę telemetrii. Funkcja rekomendująca działa przed zamknięciem połączenia. Nie wykonuje inicjalizacji schematu, zapisu, połączeń z Workerami, przygotowania modelu, tworzenia rozstawień ani przydziałów. Limit 256 kandydatów powoduje odrzucenie nadmiarowego wejścia zamiast częściowego rankingu. Pełne źródło kosztów runtime, limitów operatora i zweryfikowanego cache jest jeszcze niedostępne: zaufany opcjonalny czytnik ma korzystać z tej samej transakcji i wiązać dowody z selektorem, epoką, identyfikatorem próbki i terminem ważności. Bez czytnika brak pozytywnej oceny pełnego wykonania; nie tworzymy zastępczej bazy dowodów.

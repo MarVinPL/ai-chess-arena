@@ -70,15 +70,21 @@ def _text_list(items):
     return [_text(item) for item in items]
 
 
-def resource_sample_is_fresh(sample, now_ms):
-    """Apply the resources stream freshness window to a snapshot view."""
+def resource_sample_window(sample):
+    """Return the inclusive resource freshness window for a snapshot view."""
     if not isinstance(sample, dict) or not isinstance(sample.get('payload'), dict):
-        return False
+        return None
     observed, received = sample.get('observed_at_ms'), sample.get('received_at_ms')
     if type(observed) is not int or type(received) is not int:
-        return False
+        return None
     freshness = 15_000 if sample['payload'].get('active') is True else 60_000
-    return 0 <= now_ms - min(observed, received) <= freshness
+    start = min(observed, received)
+    return start, start + freshness
+
+
+def resource_sample_is_fresh(sample, now_ms):
+    window = resource_sample_window(sample)
+    return window is not None and window[0] <= now_ms <= window[1]
 
 
 def _resource_values(payload):
@@ -386,13 +392,19 @@ class WorkerTelemetryStore:
             db.execute('BEGIN')
             return self.snapshot_in_transaction(db, worker_id)
 
-    def snapshot_in_transaction(self, db, worker_id):
+    def snapshot_in_transaction(self, db, worker_id, *, now_ms=None):
         """Include telemetry in a caller-owned consistent Arena snapshot."""
         if not db.in_transaction:
             raise ValueError('Telemetry snapshot requires an active database transaction')
-        now = int(self.clock() * 1000)
+        now = int(self.clock() * 1000) if now_ms is None else now_ms
+        if type(now) is not int or now < 0:
+            raise ValueError('Invalid telemetry snapshot time')
+        # A caller-owned transaction may use tuple rows (assignment guards).
+        # Do not change the connection-wide row factory.
+        cursor = db.cursor()
+        cursor.row_factory = sqlite3.Row
         result = {'enabled': False, 'profile': None, 'resources': None}
-        preference = db.execute("""SELECT epoch FROM worker_telemetry_preferences
+        preference = cursor.execute("""SELECT epoch FROM worker_telemetry_preferences
             WHERE worker_id=? AND enabled=1""", (worker_id,)).fetchone()
         if not preference:
             return result
@@ -400,7 +412,7 @@ class WorkerTelemetryStore:
         for key, table in (
             ('profile','worker_telemetry_profiles'), ('resources','worker_telemetry_samples'),
         ):
-            row = db.execute(f"""SELECT sequence,sample_id,observed_at_ms,received_at_ms,payload
+            row = cursor.execute(f"""SELECT sequence,sample_id,observed_at_ms,received_at_ms,payload
                 FROM {table} WHERE worker_id=? AND epoch=? ORDER BY sequence DESC LIMIT 1
             """, (worker_id, preference['epoch'])).fetchone()
             if row is None or (key == 'resources' and row['received_at_ms'] < now - self.raw_ms):

@@ -68,3 +68,11 @@ Etap A egzekwuje jawne preferencje dysku i energii przy przygotowaniu oraz bramk
 ## Estymator pamięci Android (#295)
 
 Ograniczona analiza metadanych pozwala rozliczyć nominalne payloady w wąskim podzbiorze GGUF. Nie jest estymatorem górnej granicy całego RAM i nie nadaje gotowości do wykonania. Żadna flaga wykonawcza nie jest aktywowana.
+
+## Rekomendacje przydziałów (#400)
+
+Polityka v2 porządkuje wyłącznie kandydatów z kompletem aktualnych dowodów. Znana blokada oznacza `unavailable`, brak wystarczających dowodów `unknown`; remis rekomendowanych kandydatów rozstrzyga Worker ID, nie szacowana wydajność. Odbiór kontraktu i adaptera nie uruchamia dispatchu, nie zmienia kolejki i nie integruje jeszcze widoku WWW ani schedulera.
+
+## Migawka przydziałów (#400)
+
+Adapter odczytowy łączy gotowość zgłoszoną w maszynowym protokole z aktualną zgodą i dokładnym admission. Ocenia kandydatów wyłącznie dla wskazanego modelu/strony pary o aktualnym priorytecie. Samo zgłoszenie gotowości albo obecność w rejestrze nie potwierdza pełnej konfiguracji wykonania. Koszt pamięci, limity, obsługiwany backend oraz opcjonalne zweryfikowane GGUF wymagają rzeczywistego zaufanego źródła; bez niego wynik jest unknown lub znaną blokadą. Nawet pozytywny wynik nie oznacza gotowości obu stron partii ani aktywnego dispatchu.
