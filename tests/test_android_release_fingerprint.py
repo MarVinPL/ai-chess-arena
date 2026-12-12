@@ -128,7 +128,9 @@ def test_collect_prepared_inputs(tmp_path, monkeypatch):
     monkeypatch.setattr(fp, "git", lambda root, *args:
                         (source["tree"] if args[-1] == "HEAD^{tree}" else source["sha"]).encode())
     monkeypatch.setattr(fp, "source_snapshot", lambda *args: source)
-    monkeypatch.setattr(fp, "collect_toolchain", lambda *args: evidence()["toolchain"])
+    monkeypatch.setattr(fp, "collect_toolchain", lambda *args, **kw: evidence()["toolchain"])
+    observed = {"cmake": "cmake version 4.5.1", "ninja": "1.13.2", "native_tools_sha256": "a" * 64}
+    monkeypatch.setattr(fp, "observe_native", lambda *args: observed)
     kwargs = dict(source=source, workflow_sha="d" * 40, workflow_file=workflow,
                   sdk=tmp_path, native_source=tmp_path, native_sha="a" * 40,
                   dependency_files=["resolved.txt"], version_code=1005, version_name="0.1.4")
@@ -142,6 +144,10 @@ def test_collect_prepared_inputs(tmp_path, monkeypatch):
         return {str(p.relative_to(base)): fp.file_digest(p) for p in (module, manifest)}
     monkeypatch.setattr(isolated, "verify", module_inputs)
     first = fp.collect_build_inputs(root, **kwargs)
+    assert first["files"]["native_sources"]["native-toolchain-observed-v1"] == fp.canonical_digest(observed)
+    observed["native_tools_sha256"] = "b" * 64
+    assert fp.build_fingerprint(fp.collect_build_inputs(root, **kwargs)) != fp.build_fingerprint(first)
+    observed["native_tools_sha256"] = "a" * 64
     assert first["files"]["generated_gradle"][module.relative_to(root).as_posix()] == fp.file_digest(module)
     write(module, "changed isolated Kotlin")
     assert fp.build_fingerprint(fp.collect_build_inputs(root, **kwargs)) != fp.build_fingerprint(first)
@@ -158,7 +164,7 @@ def test_collect_prepared_inputs(tmp_path, monkeypatch):
 
 def test_collect_toolchain_reads_actual_revisions(tmp_path, monkeypatch):
     packages = {"platforms/android-37.2": "2", "platforms/android-36": "2",
-                "ndk/27.2.12479018": "27.2.12479018", "build-tools/37.0.0": "37.0.0",
+                "ndk/30.0.16248370": "30.0.16248370", "build-tools/37.0.0": "37.0.0",
                 "build-tools/36.0.0": "36.0.0", "cmdline-tools/24.0": "24.0",
                 "platform-tools": "37.0.3"}
     for package, version in packages.items():
@@ -171,9 +177,10 @@ def test_collect_toolchain_reads_actual_revisions(tmp_path, monkeypatch):
     java = 'openjdk version "27.0.1.1" 2026-11-18\nOpenJDK Runtime Environment Temurin-27.0.1.1+4 (build 27.0.1.1+4)'
     monkeypatch.setattr(fp, "command_version", lambda cwd, *args:
                         java if args == ("java", "-version") else " ".join(args) + " 1.2.3")
+    monkeypatch.setattr(fp, "observe_native", lambda *args: {"cmake": "cmake version 4.5.1", "ninja": "1.13.2"})
     result = fp.collect_toolchain(tmp_path, tmp_path)
     assert set(result) == fp.TOOLCHAIN
-    assert result["ndk"] == "27.2.12479018"
+    assert result["ndk"] == "30.0.16248370"
     assert result["build_tools"] == "37.0.0"
     assert result["sdk"] == "2"
     assert result["gradle"].startswith("./gradlew")
@@ -268,6 +275,27 @@ def test_workflow_build_evidence_isolation_and_handoff():
     for job in (build, attest, publish):
         assert "secrets." not in job
     assert "Build fingerprint: $BUILD_FINGERPRINT" in sign
+
+
+def test_current_native_record_gate_preserves_historical_validation(tmp_path):
+    import json
+    value = evidence()
+    original = fp.build_fingerprint(value)
+    path = tmp_path / "evidence.json"
+    path.write_text(json.dumps(value))
+    with pytest.raises(fp.FingerprintError, match="native toolchain record"):
+        fp.verify_native_record(path, original)
+    assert fp.build_fingerprint(value) == original
+    value["toolchain"].update(ndk="30.0.16248370", cmake="cmake version 4.5.1",
+                              ninja="1.13.2")
+    path.write_text(json.dumps(value))
+    with pytest.raises(fp.FingerprintError, match="missing observed"):
+        fp.verify_native_record(path, fp.build_fingerprint(value))
+    value["files"]["native_sources"]["native-toolchain-observed-v1"] = "a" * 64
+    path.write_text(json.dumps(value))
+    fp.verify_native_record(path, fp.build_fingerprint(value))
+    with pytest.raises(fp.FingerprintError, match="fingerprint differs"):
+        fp.verify_native_record(path, original)
 
 
 def test_gradle_report_normalization_removes_volatile_console_output():

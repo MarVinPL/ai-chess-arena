@@ -2,6 +2,8 @@
 set -euo pipefail
 apk=src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
 test -s "$apk"
+"$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -P 16 4 "$apk"
+python3 -I ../scripts/verify_android_native.py "$apk"
 entries="$(unzip -Z1 "$apk")"
 for name in llama ggml ggml-base ggml-cpu arena_llama_bridge; do
   grep -Fxq "lib/arm64-v8a/lib${name}.so" <<< "$entries"

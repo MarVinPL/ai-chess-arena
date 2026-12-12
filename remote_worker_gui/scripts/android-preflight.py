@@ -19,24 +19,28 @@ checks = {name: bool(shutil.which(binary)) for name, binary in (
 sdk = next((Path(value) for name in ('ANDROID_HOME', 'ANDROID_SDK_ROOT')
             if (value := os.environ.get(name)) and Path(value).is_dir()), None)
 checks['Android SDK'] = sdk is not None and (sdk / 'platforms').is_dir()
-ndk = Path(os.environ['NDK_HOME']) if os.environ.get('NDK_HOME') else None
-if ndk is None and sdk is not None and (sdk / 'ndk').is_dir():
-    ndk = next((item for item in (sdk / 'ndk').iterdir() if item.is_dir()), None)
-checks['Android NDK'] = bool(ndk and (ndk / 'toolchains' / 'llvm').is_dir())
+sys.path.insert(0, str(ROOT.parent / "scripts"))
+from native_android_toolchain import observe, RESERVE
+try:
+    if sdk is None:
+        raise ValueError("missing SDK")
+    observe(sdk)
+    checks["Android NDK / CMake / Ninja"] = True
+except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+    checks["Android NDK / CMake / Ninja"] = False
+    print("Native toolchain not qualified:", exc)
 checks['Rust Android target'] = False
 if shutil.which('rustup'):
     result = subprocess.run(['rustup', 'target', 'list', '--installed'],
                             capture_output=True, text=True, timeout=10, check=False)
-    checks['Rust Android target'] = result.returncode == 0 and any(
-        target in result.stdout.splitlines() for target in
-        ('aarch64-linux-android', 'armv7-linux-androideabi', 'x86_64-linux-android'))
+    checks['Rust Android target'] = result.returncode == 0 and "aarch64-linux-android" in result.stdout.splitlines()
 for name, ready in checks.items():
     print(f'{name}: {"OK" if ready else "MISSING"}')
-free_gib = shutil.disk_usage(ROOT).free / (1024 ** 3)
-print(f'Free disk: {free_gib:.1f} GiB')
+free_bytes = shutil.disk_usage(ROOT).free
+print(f"Free disk: {free_bytes} bytes")
 # Conservative safety margin for production VPS; no files are deleted.
-if free_gib < 10:
-    print('BLOCKED: less than 10 GiB free; do not install SDK/NDK and build caches on this VPS')
+if free_bytes < RESERVE:
+    print("BLOCKED: less than 10000000000 bytes free; do not install or build")
     sys.exit(3)
 if not all(checks.values()):
     print('NOT READY: missing free Android build dependencies; no APK built')

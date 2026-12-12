@@ -12,7 +12,7 @@ def test_android_worker_uses_verified_android_cli_without_sdkmanager():
     assert 'sha256sum --check -' in workflow
     assert '--sdk="$ANDROID_HOME" sdk install' in workflow
     for package in ('platform-tools', 'platforms/android-37.2', 'build-tools/37.0.0',
-                    'ndk/27.2.12479018'):
+                    'ndk/30.0.16248370'):
         assert package in workflow
     assert 'test -x "$ANDROID_HOME/build-tools/37.0.0/apksigner"' in workflow
     assert 'rustup toolchain install 1.100.1 --profile minimal --no-self-update --target aarch64-linux-android' in workflow

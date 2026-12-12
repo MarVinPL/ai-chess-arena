@@ -116,7 +116,19 @@ def command_version(cwd, *command):
     return value
 
 
-def collect_toolchain(worker, sdk):
+def observe_native(sdk):
+    if __package__ == "tools":
+        from scripts import native_android_toolchain as native
+    else:
+        import native_android_toolchain as native
+    try:
+        observed = native.observe(sdk)
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+        raise FingerprintError("unqualified native toolchain") from exc
+    return observed
+
+
+def collect_toolchain(worker, sdk, *, observed=None):
     worker, sdk = Path(worker), Path(sdk)
     android = worker / "src-tauri/gen/android"
     def properties(relative):
@@ -133,7 +145,7 @@ def collect_toolchain(worker, sdk):
         "platforms/android-36": "2",
         "build-tools/37.0.0": "37.0.0",
         "build-tools/36.0.0": "36.0.0",
-        "ndk/27.2.12479018": "27.2.12479018",
+        "ndk/30.0.16248370": "30.0.16248370",
         "cmdline-tools/24.0": "24.0",
         "platform-tools": "37.0.3",
     }
@@ -150,9 +162,10 @@ def collect_toolchain(worker, sdk):
     require(bool(lines) and bool(re.match(r'^openjdk version "27[.]0[.]1[.]1"(?: |$)', lines[0]))
             and any("Temurin-27.0.1.1+4" in line and "(build 27.0.1.1+4)" in line
                     for line in lines[1:]), "unqualified Temurin runtime")
+    observed = observe_native(sdk) if observed is None else observed
     return {
         "sdk": platform["Pkg.Revision"],
-        "ndk": installed["ndk/27.2.12479018"]["Pkg.Revision"],
+        "ndk": installed["ndk/30.0.16248370"]["Pkg.Revision"],
         "build_tools": installed["build-tools/37.0.0"]["Pkg.Revision"],
         "java": java_version,
         "node": command_version(worker, "node", "--version"),
@@ -161,8 +174,8 @@ def collect_toolchain(worker, sdk):
         "cargo": command_version(worker, "cargo", "--version"),
         "gradle": command_version(android, "./gradlew", "--version"),
         "tauri": command_version(worker, "./node_modules/.bin/tauri", "--version"),
-        "cmake": command_version(worker, "cmake", "--version"),
-        "ninja": command_version(worker, "ninja", "--version"),
+        "cmake": observed["cmake"],
+        "ninja": observed["ninja"],
     }
 
 
@@ -262,10 +275,12 @@ def collect_build_inputs(root, *, source, workflow_sha, workflow_file,
     }
     require(all(groups["generated_gradle"].get(relative(android / name).as_posix()) == sha
                 for name, sha in module_inputs.items()), "isolated module changed during evidence collection")
+    observed = observe_native(sdk)
+    groups["native_sources"]["native-toolchain-observed-v1"] = canonical_digest(observed)
     evidence = {"schema": 1, "source": source, "workflow_sha": workflow_sha,
                 "version_code": version_code, "version_name": version_name,
                 "package": PACKAGE, "abi": "arm64-v8a", "mode": "debug",
-                "toolchain": collect_toolchain(worker, sdk), "files": groups}
+                "toolchain": collect_toolchain(worker, sdk, observed=observed), "files": groups}
     build_fingerprint(evidence)
     return evidence
 
@@ -297,6 +312,27 @@ def verify_build_evidence(path, *, expected, source_sha, source_tree, workflow_s
     require(evidence["files"]["workflow"] == {"trusted-release.yml": file_digest(workflow_file)},
             "trusted workflow digest differs")
     return digest
+
+def verify_native_record(path, expected):
+    """Additional current-workflow gate, not a rewrite of historical v1."""
+    path = Path(path)
+    require(path.is_file() and not path.is_symlink() and 0 < path.stat().st_size <= 1048576,
+            "missing or unsafe native record")
+    def unique_pairs(pairs):
+        result = {}
+        for key, value in pairs:
+            require(key not in result, "duplicate native evidence key")
+            result[key] = value
+        return result
+    value = json.loads(path.read_text(), object_pairs_hook=unique_pairs)
+    require(build_fingerprint(value) == expected, "native record fingerprint differs")
+    tools = value["toolchain"]
+    require(tools["ndk"] == "30.0.16248370" and
+            tools["cmake"].splitlines()[0] == "cmake version 4.5.1" and
+            tools["ninja"] == "1.13.2", "native toolchain record differs")
+    require(valid_hex(value["files"]["native_sources"].get("native-toolchain-observed-v1"), DIGEST),
+            "missing observed native toolchain digest")
+
 
 def normalize_gradle_report(report, configuration):
     """Keep the resolved graph, not the volatile Gradle console envelope."""

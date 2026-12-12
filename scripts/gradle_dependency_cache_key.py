@@ -11,8 +11,10 @@ import tomllib
 
 if __name__ == "__main__":
     import tauri_android_module as isolated
+    import native_android_toolchain as native
 else:
     from scripts import tauri_android_module as isolated
+    from scripts import native_android_toolchain as native
 
 NODE_VERSION = "v26.15.0"
 NPM_VERSION = "12.2.3"
@@ -35,7 +37,7 @@ def sdk_revisions(sdk, android_platform):
         "platforms/android-36": "2",
         "build-tools/37.0.0": "37.0.0",
         "build-tools/36.0.0": "36.0.0",
-        "ndk/27.2.12479018": "27.2.12479018",
+        "ndk/30.0.16248370": "30.0.16248370",
         "cmdline-tools/24.0": "24.0",
         "platform-tools": "37.0.3",
     }
@@ -49,7 +51,7 @@ def sdk_revisions(sdk, android_platform):
         raise SystemExit("Installed Android SDK metadata differs from cache contract")
     return dict(android_platform=android_platform, platform_revision=platform["Pkg.Revision"],
                 build_tools=installed["build-tools/37.0.0"]["Pkg.Revision"],
-                ndk=installed["ndk/27.2.12479018"]["Pkg.Revision"])
+                ndk=installed["ndk/30.0.16248370"]["Pkg.Revision"])
 
 
 def observe_toolchain(android_platform):
@@ -72,7 +74,9 @@ def observe_toolchain(android_platform):
             or not any("Temurin-27.0.1.1+4" in line and "(build 27.0.1.1+4)" in line
                        for line in java[1:])):
         raise SystemExit("JDK differs from the cache contract")
-    return dict(versions, **sdk_revisions(Path(os.environ["ANDROID_HOME"]), android_platform))
+    sdk = Path(os.environ["ANDROID_HOME"])
+    revisions = sdk_revisions(sdk, android_platform)
+    return dict(versions, **revisions, **native.observe(sdk))
 
 
 def cache_key(workspace, runner_os, runner_arch, toolchain):

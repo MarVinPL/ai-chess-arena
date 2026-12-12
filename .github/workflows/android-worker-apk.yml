@@ -199,7 +199,7 @@ jobs:
           # Exit status must come from the installer, not the yes process.
           set +o pipefail
           yes | "$android" --sdk="$ANDROID_HOME" sdk install \
-            platform-tools@37.0.3 platforms/android-37.2@2 platforms/android-36@2 build-tools/37.0.0@37.0.0 build-tools/36.0.0@36.0.0 ndk/27.2.12479018@27.2.12479018
+            platform-tools@37.0.3 platforms/android-37.2@2 platforms/android-36@2 build-tools/37.0.0@37.0.0 build-tools/36.0.0@36.0.0
           set -o pipefail
           test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/cmdline-tools/24.0/source.properties")" = "24.0"
           test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/platform-tools/source.properties")" = "37.0.3"
@@ -207,15 +207,19 @@ jobs:
           test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/platforms/android-36/source.properties")" = "2"
           test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/build-tools/37.0.0/source.properties")" = "37.0.0"
           test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/build-tools/36.0.0/source.properties")" = "36.0.0"
-          test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/ndk/27.2.12479018/source.properties")" = "27.2.12479018"
+          python3 -I ../scripts/native_android_toolchain.py bootstrap
+          test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/ndk/30.0.16248370/source.properties")" = "30.0.16248370"
           test "$(sed -n 's/^[[:space:]]*AndroidVersion[.]ApiLevel[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/platforms/android-37.2/source.properties")" = "37.2"
           test "$(sed -n 's/^[[:space:]]*AndroidVersion[.]ExtensionLevel[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/platforms/android-37.2/source.properties")" = "24"
           test "$(sed -n 's/^[[:space:]]*AndroidVersion[.]PreviewSdkInt[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/platforms/android-37.2/source.properties")" = "0"
           test -s "$ANDROID_HOME/platforms/android-37.2/android.jar"
           test -s "$ANDROID_HOME/platforms/android-36/android.jar"
-          test -d "$ANDROID_HOME/ndk/27.2.12479018"
+          test -d "$ANDROID_HOME/ndk/30.0.16248370"
           test -x "$ANDROID_HOME/build-tools/37.0.0/apksigner"
-          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - name: Verify selected native toolchain
+        id: native-toolchain
+        shell: bash
+        run: python3 -I ../scripts/native_android_toolchain.py verify --github-output
       - name: Compile independent STOP supervisor and Worker Binder contract
         working-directory: .
         shell: bash
@@ -242,7 +246,7 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: remote_worker_gui/src-tauri
-          key: android-arm64
+          key: android-arm64-ndk30-cmake4.5.1-ninja1.13.2-${{ steps.native-toolchain.outputs.identity }}
           # Restore existing Rust dependencies, never save build outputs.
           save-if: 'false'
       - name: Initialize Android Worker
@@ -296,6 +300,8 @@ jobs:
           set -euo pipefail
           apk=src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
           test -s "$apk"
+          "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -P 16 4 "$apk"
+          python3 -I ../scripts/verify_android_native.py "$apk"
           entries="$(unzip -Z1 "$apk")"
           for name in llama ggml ggml-base ggml-cpu arena_llama_bridge; do
             grep -Fxq "lib/arm64-v8a/lib${name}.so" <<< "$entries"

@@ -7,6 +7,9 @@ on:
       - 'scripts/gradle_dependency_cache_key.py'
       - 'scripts/gradle_toolchain.py'
       - 'scripts/tauri_android_module.py'
+      - 'scripts/native_android_toolchain.py'
+      - 'scripts/verify_android_native.py'
+      - 'tests/test_native_android_toolchain.py'
       - 'tests/test_tauri_android_module.py'
       - '.github/gradle-cache/gradle-wrapper.properties'
       - 'tests/test_gradle_toolchain.py'
@@ -30,6 +33,9 @@ on:
       - 'scripts/gradle_dependency_cache_key.py'
       - 'scripts/gradle_toolchain.py'
       - 'scripts/tauri_android_module.py'
+      - 'scripts/native_android_toolchain.py'
+      - 'scripts/verify_android_native.py'
+      - 'tests/test_native_android_toolchain.py'
       - 'tests/test_tauri_android_module.py'
       - '.github/gradle-cache/gradle-wrapper.properties'
       - 'tests/test_gradle_toolchain.py'
@@ -287,7 +293,7 @@ jobs:
           # Exit status must come from the installer, not the yes process.
           set +o pipefail
           yes | "$android" --sdk="$ANDROID_HOME" sdk install \
-            platform-tools@37.0.3 platforms/android-37.2@2 platforms/android-36@2 build-tools/37.0.0@37.0.0 build-tools/36.0.0@36.0.0 ndk/27.2.12479018@27.2.12479018
+            platform-tools@37.0.3 platforms/android-37.2@2 platforms/android-36@2 build-tools/37.0.0@37.0.0 build-tools/36.0.0@36.0.0
           set -o pipefail
           test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/cmdline-tools/24.0/source.properties")" = "24.0"
           test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/platform-tools/source.properties")" = "37.0.3"
@@ -295,15 +301,18 @@ jobs:
           test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/platforms/android-36/source.properties")" = "2"
           test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/build-tools/37.0.0/source.properties")" = "37.0.0"
           test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/build-tools/36.0.0/source.properties")" = "36.0.0"
-          test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/ndk/27.2.12479018/source.properties")" = "27.2.12479018"
+          python3 -I ../scripts/native_android_toolchain.py bootstrap
+          test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/ndk/30.0.16248370/source.properties")" = "30.0.16248370"
           test "$(sed -n 's/^[[:space:]]*AndroidVersion[.]ApiLevel[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/platforms/android-37.2/source.properties")" = "37.2"
           test "$(sed -n 's/^[[:space:]]*AndroidVersion[.]ExtensionLevel[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/platforms/android-37.2/source.properties")" = "24"
           test "$(sed -n 's/^[[:space:]]*AndroidVersion[.]PreviewSdkInt[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/platforms/android-37.2/source.properties")" = "0"
           test -s "$ANDROID_HOME/platforms/android-37.2/android.jar"
           test -s "$ANDROID_HOME/platforms/android-36/android.jar"
-          test -d "$ANDROID_HOME/ndk/27.2.12479018"
+          test -d "$ANDROID_HOME/ndk/30.0.16248370"
           test -x "$ANDROID_HOME/build-tools/37.0.0/apksigner"
-          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - name: Verify selected native toolchain
+        shell: bash
+        run: python3 -I ../scripts/native_android_toolchain.py verify
       - name: Install pinned Rust toolchain using rustup
         shell: bash
         run: |
@@ -389,6 +398,9 @@ jobs:
           python3 ../scripts/retry_http_429.py npx --no-install tauri android build --apk --target aarch64 --ci --debug
           python3 -I ../scripts/gradle_toolchain.py verify-resolved --worker . --pin ../.github/gradle-cache/gradle-wrapper.properties --gradle-home "${GRADLE_USER_HOME:-$HOME/.gradle}"
           python3 -I ../scripts/tauri_android_module.py verify --worker . --generated --allow-build
+          apk=src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
+          "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -P 16 4 "$apk"
+          python3 -I ../scripts/verify_android_native.py "$apk"
       - name: Verify Gradle offline APK build
         shell: bash
         run: |
@@ -411,6 +423,9 @@ jobs:
           npx --no-install tauri android build --apk --target aarch64 --ci --debug 2>&1 | tee "$RUNNER_TEMP/gradle-offline-build.log"
           python3 -I ../scripts/gradle_toolchain.py verify-resolved --worker . --pin ../.github/gradle-cache/gradle-wrapper.properties --gradle-home "${GRADLE_USER_HOME:-$HOME/.gradle}"
           python3 -I ../scripts/tauri_android_module.py verify --worker . --generated --allow-build
+          apk=src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
+          "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -P 16 4 "$apk"
+          python3 -I ../scripts/verify_android_native.py "$apk"
           grep -Fx 'ARENA_GRADLE_OFFLINE_ENFORCED=true' "$RUNNER_TEMP/gradle-offline-build.log"
           test -s src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
           echo GRADLE_OFFLINE_APK_OK
@@ -671,7 +686,7 @@ jobs:
           # Exit status must come from the installer, not the yes process.
           set +o pipefail
           yes | "$android" --sdk="$ANDROID_HOME" sdk install \
-            platform-tools@37.0.3 platforms/android-37.2@2 platforms/android-36@2 build-tools/37.0.0@37.0.0 build-tools/36.0.0@36.0.0 ndk/27.2.12479018@27.2.12479018
+            platform-tools@37.0.3 platforms/android-37.2@2 platforms/android-36@2 build-tools/37.0.0@37.0.0 build-tools/36.0.0@36.0.0
           set -o pipefail
           test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/cmdline-tools/24.0/source.properties")" = "24.0"
           test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/platform-tools/source.properties")" = "37.0.3"
@@ -679,15 +694,18 @@ jobs:
           test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/platforms/android-36/source.properties")" = "2"
           test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/build-tools/37.0.0/source.properties")" = "37.0.0"
           test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/build-tools/36.0.0/source.properties")" = "36.0.0"
-          test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/ndk/27.2.12479018/source.properties")" = "27.2.12479018"
+          python3 -I ../scripts/native_android_toolchain.py bootstrap
+          test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/ndk/30.0.16248370/source.properties")" = "30.0.16248370"
           test "$(sed -n 's/^[[:space:]]*AndroidVersion[.]ApiLevel[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/platforms/android-37.2/source.properties")" = "37.2"
           test "$(sed -n 's/^[[:space:]]*AndroidVersion[.]ExtensionLevel[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/platforms/android-37.2/source.properties")" = "24"
           test "$(sed -n 's/^[[:space:]]*AndroidVersion[.]PreviewSdkInt[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/platforms/android-37.2/source.properties")" = "0"
           test -s "$ANDROID_HOME/platforms/android-37.2/android.jar"
           test -s "$ANDROID_HOME/platforms/android-36/android.jar"
-          test -d "$ANDROID_HOME/ndk/27.2.12479018"
+          test -d "$ANDROID_HOME/ndk/30.0.16248370"
           test -x "$ANDROID_HOME/build-tools/37.0.0/apksigner"
-          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - name: Verify selected native toolchain
+        shell: bash
+        run: python3 -I ../scripts/native_android_toolchain.py verify
       - name: Install pinned Rust toolchain using rustup
         shell: bash
         run: |
@@ -840,6 +858,9 @@ jobs:
           npx --no-install tauri android build --apk --target aarch64 --ci --debug 2>&1 | tee "$RUNNER_TEMP/gradle-offline-build.log"
           python3 -I ../scripts/gradle_toolchain.py verify-resolved --worker . --pin ../.github/gradle-cache/gradle-wrapper.properties --gradle-home "${GRADLE_USER_HOME:-$HOME/.gradle}"
           python3 -I ../scripts/tauri_android_module.py verify --worker . --generated --allow-build
+          apk=src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
+          "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -P 16 4 "$apk"
+          python3 -I ../scripts/verify_android_native.py "$apk"
           grep -Fx 'ARENA_GRADLE_OFFLINE_ENFORCED=true' "$RUNNER_TEMP/gradle-offline-build.log"
           test -s src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
           echo GRADLE_OFFLINE_APK_OK
@@ -895,6 +916,7 @@ jobs:
           PYTHONDONTWRITEBYTECODE=1 python3 tests/test_gradle_local_snapshot.py
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_gradle_toolchain.py
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_tauri_android_module.py
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_native_android_toolchain.py
           node tests/test_gradle_local_cache_gate.cjs
           echo LOCAL_CACHE_DENIAL_SYNTHETIC_OK
       - name: Read and validate setup-node gitlink
@@ -1053,7 +1075,7 @@ jobs:
           # Exit status must come from the installer, not the yes process.
           set +o pipefail
           yes | "$android" --sdk="$ANDROID_HOME" sdk install \
-            platform-tools@37.0.3 platforms/android-37.2@2 platforms/android-36@2 build-tools/37.0.0@37.0.0 build-tools/36.0.0@36.0.0 ndk/27.2.12479018@27.2.12479018
+            platform-tools@37.0.3 platforms/android-37.2@2 platforms/android-36@2 build-tools/37.0.0@37.0.0 build-tools/36.0.0@36.0.0
           set -o pipefail
           test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/cmdline-tools/24.0/source.properties")" = "24.0"
           test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/platform-tools/source.properties")" = "37.0.3"
@@ -1061,15 +1083,19 @@ jobs:
           test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/platforms/android-36/source.properties")" = "2"
           test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/build-tools/37.0.0/source.properties")" = "37.0.0"
           test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/build-tools/36.0.0/source.properties")" = "36.0.0"
-          test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/ndk/27.2.12479018/source.properties")" = "27.2.12479018"
+          python3 -I ../scripts/native_android_toolchain.py bootstrap
+          test "$(sed -n 's/^[[:space:]]*Pkg[.]Revision[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/ndk/30.0.16248370/source.properties")" = "30.0.16248370"
           test "$(sed -n 's/^[[:space:]]*AndroidVersion[.]ApiLevel[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/platforms/android-37.2/source.properties")" = "37.2"
           test "$(sed -n 's/^[[:space:]]*AndroidVersion[.]ExtensionLevel[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/platforms/android-37.2/source.properties")" = "24"
           test "$(sed -n 's/^[[:space:]]*AndroidVersion[.]PreviewSdkInt[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$ANDROID_HOME/platforms/android-37.2/source.properties")" = "0"
           test -s "$ANDROID_HOME/platforms/android-37.2/android.jar"
           test -s "$ANDROID_HOME/platforms/android-36/android.jar"
-          test -d "$ANDROID_HOME/ndk/27.2.12479018"
+          test -d "$ANDROID_HOME/ndk/30.0.16248370"
           test -x "$ANDROID_HOME/build-tools/37.0.0/apksigner"
-          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - name: Verify selected native toolchain
+        if: ${{ !inputs.local_synthetic_only }}
+        shell: bash
+        run: python3 -I ../scripts/native_android_toolchain.py verify
       - name: Install pinned Rust toolchain using rustup
         if: ${{ !inputs.local_synthetic_only }}
         shell: bash

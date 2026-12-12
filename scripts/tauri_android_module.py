@@ -174,6 +174,16 @@ def archive_files(data):
 
 # Exact qualified pre/post source identities. Only the two Android plugin
 # applications, the redundant root KGP pin and the two opt-outs are removed.
+NDK_DECLARATION = b'    ndkVersion = "30.0.16248370"\n'
+APP_NDK_ANCHOR = b'    buildToolsVersion = "37.0.0"\n'
+LIB_NDK_ANCHOR = b"    compileSdk = 36\n"
+
+
+def pin_ndk(data, anchor):
+    require(data.count(anchor) == 1 and b"ndkVersion" not in data, "unqualified NDK declaration")
+    return data.replace(anchor, anchor + NDK_DECLARATION, 1)
+
+
 KOTLIN_PLUGIN = b'    id("org.jetbrains.kotlin.android")\n'
 KGP_CLASSPATH = b'        classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.2.10")\n'
 OPT_OUTS = (b"android.builtInKotlin=false\n", b"android.newDsl=false\n")
@@ -182,8 +192,8 @@ ROOT_SHA = ("40ddf9322a6c48b3e13a42f10795dc37a78e943ffe88d104a6fe104cfbc9edc0",
 FLAGS_SHA = ("02a22057efb36491da460e4ecee89db4961b14c2aa48db9a33108748418a480d",
              "b1f435385a0129f8a5df18f1ad2ddb2137f9f2f407a3f2caa1b10ff070eacda0")
 APP_SHA = ("414f1a3ee3a3115fba827ebb7a05deb30f8a1558e5f4393d1063d7abaccc2df0",
-           "e41dd96426a9be9112cfcb5bb9916bc83af21e8c1a6d84c4431777c1577939ab")
-LIB_MIGRATED_SHA = "9306f71a94473b2f6bc7e6aa3ba0a712fef189f99b5ad50ea2296fbdc0fc6e72"
+           "c337fa9627cd50f252f32acbf25f000fac1f11258e0c5b3941adfea838ca3d0a")
+LIB_MIGRATED_SHA = "a877cf966893f041821263ace53178ebc2960cc1264d1b1928eb8995b7a5fd04"
 RUST_NORMALIZED_SHA = "11f4c937fcedfc2bdee528694a4c5c1ea27ec28c98a4015a6fdc419a142dd39f"
 NATIVE_PACKAGING = b"    packaging {\n        jniLibs.useLegacyPackaging = true\n    }\n"
 PROBE = b"\n// fingerprint-change-test\n"
@@ -255,6 +265,8 @@ def migration_plan(android, migrated=False):
         if not migrated:
             for literal in literals:
                 target = remove_once(target, literal)
+            if name == "app/build.gradle.kts":
+                target = pin_ndk(target, APP_NDK_ANCHOR)
         require(digest(measure(target)) == hashes[1], "unqualified Kotlin output: " + name)
         result[name] = target
     return result
@@ -266,7 +278,7 @@ def migrated_sources():
 
 def migrate_library(files):
     result = dict(files)
-    result["build.gradle.kts"] = remove_once(result["build.gradle.kts"], KOTLIN_PLUGIN)
+    result["build.gradle.kts"] = pin_ndk(remove_once(result["build.gradle.kts"], KOTLIN_PLUGIN), LIB_NDK_ANCHOR)
     require({p: digest(data) for p, data in result.items()} == migrated_sources(),
             "unqualified migrated library output")
     return result
@@ -277,6 +289,8 @@ def manifest_bytes():
              f'archive_sha256 = "{ARCHIVE_SHA256}"',
              f'settings_sha256 = "{digest(SETTINGS)}"',
              'migration = "BuiltInKotlinMigrationV1"',
+             'native_toolchain = "NativeToolchainMigrationV1"',
+             'ndk_version = "30.0.16248370"',
              f'original_library_gradle_sha256 = "{EXPECTED["build.gradle.kts"]}"',
              f'root_gradle_sha256 = "{ROOT_SHA[1]}"',
              f'flags_sha256 = "{FLAGS_SHA[1]}"',

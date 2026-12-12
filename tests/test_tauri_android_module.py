@@ -25,22 +25,22 @@ class IsolationTests(unittest.TestCase):
         self.staging = self.root / "stage"
         self.staging.mkdir()
         (self.android / "app").mkdir(parents=True)
-        self.sources = {"build.gradle.kts": b'plugins {\n    id("org.jetbrains.kotlin.android")\n}\n',
+        self.sources = {"build.gradle.kts": b'plugins {\n    id("org.jetbrains.kotlin.android")\n}\n' + mod.LIB_NDK_ANCHOR,
                         "src/main/java/app/tauri/Test.kt": b"// unchanged Kotlin source\n",
                         "consumer-rules.pro": b"# keep\n"}
         self.root_gradle = b'buildscript {\n' + mod.KGP_CLASSPATH + b'}\n'
         self.flags = b"android.proguard.failOnMissingFiles=false\n" + b"".join(mod.OPT_OUTS)
-        self.app = (b'plugins {\n' + mod.KOTLIN_PLUGIN + b'}\n'
-                    b'compileSdk = 37\napply(from = file("tauri.build.gradle.kts"))\n')
+        self.app = (b'plugins {\n' + mod.KOTLIN_PLUGIN + b'}\n' +
+                    mod.APP_NDK_ANCHOR + b'compileSdk = 37\napply(from = file("tauri.build.gradle.kts"))\n')
         self.rust_plugin = b"fixture Rust plugin"
-        self.migrated_app = self.app.replace(mod.KOTLIN_PLUGIN, b"")
+        self.migrated_app = mod.pin_ndk(self.app.replace(mod.KOTLIN_PLUGIN, b""), mod.APP_NDK_ANCHOR)
         def pair(data, after):
             return mod.digest(data), mod.digest(after)
         for name, value in (
             ("ROOT_SHA", pair(self.root_gradle, self.root_gradle.replace(mod.KGP_CLASSPATH, b""))),
             ("FLAGS_SHA", pair(self.flags, b"android.proguard.failOnMissingFiles=false\n")),
             ("APP_SHA", pair(self.app, self.migrated_app)),
-            ("LIB_MIGRATED_SHA", mod.digest(self.sources["build.gradle.kts"].replace(mod.KOTLIN_PLUGIN, b""))),
+            ("LIB_MIGRATED_SHA", mod.digest(mod.pin_ndk(self.sources["build.gradle.kts"].replace(mod.KOTLIN_PLUGIN, b""), mod.LIB_NDK_ANCHOR))),
             ("normalize_app", lambda data: data),
             ("qualify_rust_plugin", lambda data: mod.require(data == self.rust_plugin, "unknown Rust plugin template")),
         ):
@@ -125,7 +125,7 @@ class IsolationTests(unittest.TestCase):
                 self.assertEqual(first[name], data)
         for name, data in self.sources.items():
             self.assertEqual((self.android / mod.MODULE / name).read_bytes(),
-                             data.replace(mod.KOTLIN_PLUGIN, b"") if name == "build.gradle.kts" else data)
+                             mod.pin_ndk(data.replace(mod.KOTLIN_PLUGIN, b""), mod.LIB_NDK_ANCHOR) if name == "build.gradle.kts" else data)
         self.assertEqual(mod.verify(self.worker)[mod.MANIFEST], mod.digest(mod.manifest_bytes()))
         self.assertIn(b"new File(settingsDir, 'arena-tauri-android')", mod.SETTINGS)
         self.assertIn(b"project(':tauri-android').projectDir = arenaModuleDir", mod.SETTINGS)

@@ -19,7 +19,7 @@ same isolation model. The signed transport is available in the separate sandbox
 instrumentation case below.
 
 Build with a Linux x86-64 host, JDK 21, Android SDK Platform 36, Build Tools
-36.0.0, NDK 27.2.12479018 and `zip`. The build runs the host-side observation
+36.0.0, qualified NDK 30.0.16248370, CMake 4.5.1, Ninja 1.13.2 and `zip`. The build runs the host-side observation
 regressions and signs the output with a disposable debug certificate.
 
 ```sh
@@ -144,3 +144,5 @@ The supervisor receives the job ID and lease digest directly from Arena.
 The Worker token and raw lease stay on the Worker side. The Worker build can
 offer from its native v4 path behind a closed compile-time gate. The sandbox
 harness exercises the route before activating production supervised execution.
+
+Both NDK_HOME and ANDROID_NDK_HOME must select the same qualified NDK. NativeToolchainMigrationV1 requires 16 KiB ELF load alignment and verifies the assembled APK as data; actual runtime qualification is pending.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Offline-safe-to-inspect, reproducible upstream Android llama.cpp packaging.
-# Requires GitHub Actions runner tools, Android NDK 27.2 and Ninja/CMake.
+# Requires GitHub Actions runner tools, Android NDK r30 and pinned Ninja/CMake.
 # No tokens, model downloads, executable servers or arbitrary caller URL.
 set -euo pipefail
 umask 022
@@ -8,7 +8,10 @@ umask 022
 LLAMA_COMMIT=b1b770d90d94cad9e9ea5b993bdbc383a522fb28
 LLAMA_REPO=https://github.com/ggml-org/llama.cpp.git
 : "${ANDROID_HOME:?Android SDK is required}"
-NDK="${ANDROID_HOME}/ndk/27.2.12479018"
+NDK="$ANDROID_HOME/ndk/30.0.16248370"
+python3 -I ../scripts/native_android_toolchain.py verify
+test "$(realpath "$NDK_HOME")" = "$(realpath "$NDK")"
+test "$(realpath "$ANDROID_NDK_HOME")" = "$(realpath "$NDK")"
 test -f "$NDK/build/cmake/android.toolchain.cmake"
 
 # Invoked from remote_worker_gui after tauri android init.
@@ -27,7 +30,7 @@ test -s "$STAGING/source/LICENSE"
 test -f "$STAGING/source/CMakeLists.txt"
 
 cmake -S "$STAGING/source" -B "$STAGING/build" -G Ninja \
-  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_BUILD_TYPE=Release -DCMAKE_MAKE_PROGRAM="$(command -v ninja)" \
   -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
   -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-31 \
   -DCMAKE_ANDROID_STL_TYPE=c++_static \
@@ -60,7 +63,7 @@ BRIDGE_INPUT_SHA=$( { sha256sum android/arena_llama_bridge.cpp android/build_emb
 } | sha256sum | cut -d' ' -f1)
 BUILD_ID="$LLAMA_COMMIT:$BRIDGE_INPUT_SHA"
 "$CXX" -std=c++17 -O2 -fPIC -shared -fvisibility=hidden \
-  -static-libstdc++ "-DARENA_LLAMA_BUILD_ID=\"$BUILD_ID\"" \
+  -static-libstdc++ -Wl,-z,max-page-size=16384 "-DARENA_LLAMA_BUILD_ID=\"$BUILD_ID\"" \
   -I"$STAGING/source/include" \
   -I"$STAGING/source/ggml/include" \
   android/arena_llama_bridge.cpp \

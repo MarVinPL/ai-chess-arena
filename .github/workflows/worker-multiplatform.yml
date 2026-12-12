@@ -27,6 +27,8 @@ on:
       - 'scripts/gradle_dependency_cache_key.py'
       - 'scripts/gradle_toolchain.py'
       - 'scripts/tauri_android_module.py'
+      - 'scripts/native_android_toolchain.py'
+      - 'scripts/verify_android_native.py'
       - '.github/gradle-cache/gradle-wrapper.properties'
   pull_request:
     branches: [main]
@@ -52,6 +54,8 @@ on:
       - 'scripts/gradle_dependency_cache_key.py'
       - 'scripts/gradle_toolchain.py'
       - 'scripts/tauri_android_module.py'
+      - 'scripts/native_android_toolchain.py'
+      - 'scripts/verify_android_native.py'
       - '.github/gradle-cache/gradle-wrapper.properties'
 
 permissions:
@@ -119,6 +123,8 @@ jobs:
               - 'scripts/gradle_dependency_cache_key.py'
               - 'scripts/gradle_toolchain.py'
               - 'scripts/tauri_android_module.py'
+              - 'scripts/native_android_toolchain.py'
+              - 'scripts/verify_android_native.py'
               - '.github/gradle-cache/gradle-wrapper.properties'
       - name: Select only changed platforms
         id: select

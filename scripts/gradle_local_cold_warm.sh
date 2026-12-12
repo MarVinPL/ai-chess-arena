@@ -50,6 +50,7 @@ prepare() {
   python3 -I "$module_helper" prepare --worker . --staging "$base/toolchain"
 }
 fingerprint() {
+  python3 -I "$root/scripts/native_android_toolchain.py" verify >&2
   python3 -I "$helper" verify --worker "$1/remote_worker_gui" --pin "$pin"
   (cd "$1"; GITHUB_OUTPUT="$base/fingerprint.out" python3 scripts/gradle_dependency_cache_key.py --android-platform 37.2)
 }

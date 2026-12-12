@@ -60,7 +60,7 @@ version = "1.0.0"
         env = dict(RUNNER_OS=runner_os, RUNNER_ARCH=arch, GITHUB_OUTPUT=str(output))
         if toolchain is None:
             toolchain = dict(TOOLS, android_platform="37.2", platform_revision="2",
-                             build_tools="37.0.0", ndk="27.2.12479018")
+                             build_tools="37.0.0", ndk="30.0.16248370")
         with mock.patch.dict(os.environ, env), mock.patch.object(sys, "argv", [str(SCRIPT), "--android-platform", "37.2"]), \
                 mock.patch.object(MODULE, "observe_toolchain", return_value=toolchain), \
                 mock.patch.object(MODULE.isolated, "verify"), \
@@ -75,6 +75,7 @@ version = "1.0.0"
         def observe(values):
             with mock.patch.object(MODULE.subprocess, "check_output",
                                    side_effect=lambda args, **kw: values[args[0]]), \
+                    mock.patch.object(MODULE.native, "observe", return_value={"native_tools_sha256": "a" * 64}), \
                     mock.patch.dict(os.environ, {"ANDROID_HOME": str(self.root / "sdk")}):
                 return MODULE.observe_toolchain("37.2")
         self.write_sdk_metadata()
@@ -98,7 +99,7 @@ version = "1.0.0"
             "platforms/android-36": "2",
             "build-tools/37.0.0": "37.0.0",
             "build-tools/36.0.0": "36.0.0",
-            "ndk/27.2.12479018": "27.2.12479018",
+            "ndk/30.0.16248370": "30.0.16248370",
             "cmdline-tools/24.0": "24.0",
             "platform-tools": "37.0.3",
         }.items():
@@ -117,7 +118,7 @@ version = "1.0.0"
             ("cmdline-tools/24.0", "Pkg.Revision=22.0\n"),
             ("build-tools/37.0.0", "Pkg.Revision=36.0.0\n"),
             ("platforms/android-36", "Pkg.Revision=1\n"),
-            ("ndk/27.2.12479018", "Pkg.Revision=28.0\n"),
+            ("ndk/30.0.16248370", "Pkg.Revision=28.0\n"),
             ("build-tools/36.0.0", "Pkg.Revision=36.0.0\nPkg.Revision=36.0.0\n"),
         ):
             with self.subTest(path=path):
@@ -130,10 +131,10 @@ version = "1.0.0"
             MODULE.sdk_revisions(self.root / "sdk", "37.0")
 
     def test_toolchain_and_android_platform_invalidate(self):
-        tools = dict(TOOLS, android_platform="37.2", platform_revision="2", build_tools="37.0.0", ndk="27.2.12479018")
+        tools = dict(TOOLS, android_platform="37.2", platform_revision="2", build_tools="37.0.0", ndk="30.0.16248370")
         key = self.key(toolchain=tools)
         self.assertTrue(key.startswith("arena-gradle-modules-v3-"))
-        legacy_tools = dict(tools, node="v24.23.0")
+        legacy_tools = dict(tools, node="v24.23.0", ndk="27.2.12479018")
         self.assertNotEqual(key, self.key(toolchain=legacy_tools))
         self.assertEqual(self.key(toolchain=legacy_tools), self.key(toolchain=legacy_tools))
 

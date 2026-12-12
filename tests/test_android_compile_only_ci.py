@@ -121,16 +121,22 @@ def test_compile_only_prune_no_replacement_no_delete():
 
 
 def test_compile_only_verifier_success_and_refusal_without_android_runtime():
+    from test_native_android_toolchain import elf_fixture
     body = textwrap.dedent(BUILD.split("      - name: Verify signature and SHA-256\n", 1)[1]
                            .split("        run: |\n", 1)[1])
     subprocess.run(["bash", "-n"], input=body, text=True, check=True)
     with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
+        root = Path(td) / "remote_worker_gui"
+        root.mkdir()
+        scripts = root.parent / "scripts"
+        scripts.mkdir()
+        (scripts / "verify_android_native.py").write_bytes((ROOT / "scripts/verify_android_native.py").read_bytes())
         sdk = root / "sdk/build-tools/37.0.0"
         sdk.mkdir(parents=True)
         for name, body_text in {
             "apksigner": '#!/bin/sh\nif [ "$2" = "--print-certs" ]; then printf "Signer #1 certificate SHA-256 digest: %s\\n" "$MOCK_CERT"; else test "$MOCK_SIGN" = yes; fi\n',
             "aapt": '#!/bin/sh\nprintf "package: name=\x27synthetic\x27 versionName=\x27%s\x27\\n" "$MOCK_VERSION"\n',
+            "zipalign": '#!/bin/sh\n[ "$1 $2 $3 $4" = "-c -P 16 4" ] && [ "$MOCK_ALIGN" = yes ]\n',
         }.items():
             p = sdk / name
             p.write_text(body_text)
@@ -140,18 +146,19 @@ def test_compile_only_verifier_success_and_refusal_without_android_runtime():
             (root / "android" / name).write_text('import os; assert os.environ["MOCK_MANIFEST"] == "yes"\n')
         apk = root / "src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk"
         apk.parent.mkdir(parents=True)
-        for case in ("valid", "missing", "cert", "signature", "version", "manifest", "library"):
+        for case in ("valid", "missing", "cert", "signature", "version", "manifest", "library", "elf", "alignment"):
             apk.unlink(missing_ok=True)
             if case != "missing":
                 with zipfile.ZipFile(apk, "w") as z:
-                    for lib in ("llama", "ggml", "ggml-base", "ggml-cpu", "arena_llama_bridge"):
+                    for lib in ("llama", "ggml", "ggml-base", "ggml-cpu", "arena_llama_bridge", "arena_worker_lib"):
                         if case != "library" or lib != "ggml":
-                            z.writestr(f"lib/arm64-v8a/lib{lib}.so", b"synthetic-not-executable")
+                            z.writestr(f"lib/arm64-v8a/lib{lib}.so", elf_fixture(align=4096 if case == "elf" and lib == "llama" else 16384))
             env = dict(os.environ, ANDROID_HOME=str(root / "sdk"), RUNNER_TEMP=td,
                        MOCK_CERT=CERT if case == "cert" else "a"*64,
                        MOCK_SIGN="no" if case == "signature" else "yes",
                        MOCK_VERSION="bad" if case == "version" else "1.2.3",
-                       MOCK_MANIFEST="no" if case == "manifest" else "yes")
+                       MOCK_MANIFEST="no" if case == "manifest" else "yes",
+                       MOCK_ALIGN="no" if case == "alignment" else "yes")
             r = subprocess.run(["bash", "-c", body], cwd=root, env=env, text=True, capture_output=True)
             assert (r.returncode == 0) == (case == "valid"), (case, r.stdout, r.stderr)
             assert ("compile-only: verified versionName=1.2.3" in r.stdout) == (case == "valid")
