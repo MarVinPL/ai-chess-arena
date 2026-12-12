@@ -1,7 +1,7 @@
-name: Windows 533 isolated validation v2
+name: Windows 533 isolated validation v3
 on:
   push:
-    branches: ['validation/381-windows-533-control-v2']
+    branches: ['validation/381-windows-533-control-v3']
 permissions:
   contents: read
   pull-requests: read
@@ -31,7 +31,7 @@ jobs:
               $pr.base.ref -cne 'main' -or $main.sha -ne $base) { throw 'Unexpected PR or main' }
           $cmp = Invoke-RestMethod "$repo/compare/$base...$env:GITHUB_SHA" -Headers $headers
           if ($pr.changed_files -ne 1 -or @($cmp.files).Count -ne 1 -or
-              $cmp.files[0].filename -cne '.github/workflows/windows-533-control-v2.yml' -or
+              $cmp.files[0].filename -cne '.github/workflows/windows-533-control-v3.yml' -or
               $cmp.files[0].status -ne 'added') { throw 'Expected only the validation workflow' }
           if ($cmp.merge_base_commit.sha -ne $base -or $cmp.status -ne 'ahead') { throw 'Unsynchronized PR' }
       - name: Materialize Worker only from public PR commit
@@ -41,10 +41,14 @@ jobs:
           $zip = Join-Path $env:RUNNER_TEMP worker-input.zip
           git init --quiet .
           if ($LASTEXITCODE) { throw 'init failed' }
-          git fetch --no-tags --depth=1 https://github.com/MarVinPL/ai-chess-arena.git refs/heads/validation/381-windows-533-control-v2
+          git fetch --no-tags --depth=1 https://github.com/MarVinPL/ai-chess-arena.git refs/heads/validation/381-windows-533-control-v3
           if ($LASTEXITCODE) { throw 'fetch failed' }
           if ((git rev-parse FETCH_HEAD) -ne $env:GITHUB_SHA) { throw 'Unexpected validation SHA' }
-          git archive --format=zip --output=$zip $env:GITHUB_SHA -- remote_worker_gui/
+          $tree = git rev-parse --verify "$($env:GITHUB_SHA):remote_worker_gui"
+          if ($LASTEXITCODE -or $tree -cnotmatch '^[0-9a-f]{40}$') { throw 'Worker tree missing' }
+          if ((git cat-file -t $tree) -ne 'tree') { throw 'Unexpected Worker object type' }
+          Write-Host "Worker tree $tree"
+          git archive --format=zip --prefix=remote_worker_gui/ --output=$zip $tree
           if ($LASTEXITCODE) { throw 'Worker export failed' }
           Expand-Archive -LiteralPath $zip -DestinationPath $env:GITHUB_WORKSPACE
           if (Test-Path deploy) { throw 'Unexpected deployment files' }
@@ -98,7 +102,7 @@ jobs:
               $pr.base.ref -cne 'main' -or $main.sha -ne $base) { throw 'Unexpected PR or main' }
           $cmp = Invoke-RestMethod "$repo/compare/$base...$env:GITHUB_SHA" -Headers $headers
           if ($pr.changed_files -ne 1 -or @($cmp.files).Count -ne 1 -or
-              $cmp.files[0].filename -cne '.github/workflows/windows-533-control-v2.yml' -or
+              $cmp.files[0].filename -cne '.github/workflows/windows-533-control-v3.yml' -or
               $cmp.files[0].status -ne 'added') { throw 'Expected only the validation workflow' }
           if ($cmp.merge_base_commit.sha -ne $base -or $cmp.status -ne 'ahead') { throw 'Unsynchronized PR' }
       - uses: actions/upload-artifact@v7
