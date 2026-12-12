@@ -10,7 +10,11 @@ Workflow `docs-check.yml` używa standardowego runnera GitHub-hosted Linux, bez 
 
 ## Wymagana kontrola Python (#582 / #506)
 
-PR #596 wykorzystuje istniejące rozwiązanie źródłowe #510: stały standardowy runner ubuntu-latest w publicznym repozytorium, bez selektora VPS i tokena statusu runnera. Job tests nadal instaluje te same zależności i wykonuje python -m pytest -q tests, z tym samym limitem 15 minut; nie zastępuje testów kontrolą syntetyczną. Usunięto opcjonalne wejścia cache pip akcji setup-python, bez kasowania istniejącego cache, zmiany limitu lub polityki #578. Ochrona main nadal wymaga tests i docs dla dokładnego HEAD; lokalny wynik nie zastępuje wymaganej kontroli GitHub. Ciężkie lokalne buildy i operacyjny admission #506 pozostają niedopuszczone. Ręczna walidacja gałęzi PR nie publikuje Pages ani nie aktywuje aplikacji. Zwykły merge może uruchomić istniejące workflow main, w tym publikację Pages, Advisor i provenance; ich rozliczenie wymaga osobnego odbioru.
+PR #596 wykorzystuje istniejące rozwiązanie źródłowe #510: stały standardowy runner ubuntu-latest w publicznym repozytorium, bez selektora VPS i tokena statusu runnera. Job tests wykonuje `python -m pytest -q tests` w świeżym środowisku dev, z tym samym limitem 15 minut; nie zastępuje testów kontrolą syntetyczną. Usunięto opcjonalne wejścia cache pip akcji setup-python, bez kasowania istniejącego cache, zmiany limitu lub polityki #578. Ochrona main nadal wymaga tests i docs dla dokładnego HEAD; lokalny wynik nie zastępuje wymaganej kontroli GitHub. Ciężkie lokalne buildy i operacyjny admission #506 pozostają niedopuszczone. Ręczna walidacja gałęzi PR nie publikuje Pages ani nie aktywuje aplikacji. Zwykły merge może uruchomić istniejące workflow main, w tym publikację Pages, Advisor i provenance; ich rozliczenie wymaga osobnego odbioru.
+
+### Przypięte zależności Python (#609)
+
+Wspólny [bootstrap Python](https://github.com/MarVinPL/ai-chess-arena/blob/8f195530676a56c79355ce2ec40c140dc03da25f/tools/bootstrap_python.py) przygotowuje nowy venv bez ensurepip: profil dev dla pełnej regresji Python, runtime dla fixture Browser E2E. Przypięto pip 26.3, setuptools 84.2.1, wheel 0.48.0, packaging 26.4, cryptography 51.0.1, pytest 9.2.0, chess 1.11.2 i python-chess 1.999 oraz pozostałe zależności tych profili. Bootstrap weryfikuje SHA-256 wejść i instaluje z lokalnego wheelhouse. Jedynym wyjątkiem od gotowych wheel jest zweryfikowane źródło chess 1.11.2, budowane przez PEP 517 jako pure-Python wheel; brak natywnego fallbacku i automatycznego downgrade'u. Obowiązują pip check i zgodność kompletnego inwentarza z przypięciami. Wyłączenie indeksu podczas instalacji nie stanowi izolacji sieciowej systemu. Nie zmieniono zakresu regresji, STOP, bramek podglądu ani polityki wydań. Dowody kwalifikacji zależności nie są zgodą na wdrożenie.
 
 ## Rozróżnienie przebiegów
 
@@ -44,6 +48,8 @@ Implementacja generatora i regresje: [docs/book/generated_facts.py](https://gith
 
 Workflow `Browser E2E` uruchamia kontrolę sandboxa i istniejący smoke Playwright na standardowym GitHub-hosted Ubuntu 24.04, używając Chrome z obrazu runnera. Zależności npm są przypięte w istniejącym lockfile; nie pobieramy drugiej przeglądarki. PR wyłącznie dokumentacyjny pomija testy przeglądarkowe (NOT APPLICABLE), pozostałe zmiany są klasyfikowane konserwatywnie; lekkie testy routingu i walidacji dowodów sandboxa są zawsze uruchamiane. Niespełnienie kryteriów sandboxa przerywa job, bez obejścia. Workflow integruje 11 regresji headless (w tym syntetyczne UI Android), oddzielny natywny zoom 200% w Xvfb z kontrolą rzeczywistego sandboxa, 36 skanów axe-core 4.14.1 (desktop/mobile, pięć widoków, podwidoki i stany dynamiczne) oraz negatywny test dostępności. Potwierdzone naruszenia axe blokują CI; wyniki incomplete wymagają oceny. Integracja nie oznacza odbioru pełnego WCAG, testu fizycznego ani wdrożenia.
 
+Izolowane fixture Python używają profilu runtime ze wspólnego bootstrapu opisanego w sekcji przypięć #609; nie zmienia to sandboxa przeglądarki ani bramki publikacji podglądów.
+
 Generator dokumentacji sprawdza także jawnie obsługiwane warunki jobów Workerów i literalną stałą natywnego dispatchu ([macierz platform](workery-platformy.md#bramki-z-kodu)). Nie wykonuje wyrażeń CI; nierozpoznana składnia blokuje odbiór do czasu przeglądu generatora. Zmiany obu źródeł wyzwalają kontrolę dokumentacji na main; nie zmienia to filtrów kompilacji Workerów.
 
 ## Documentation Advisor (dry-run)
@@ -55,6 +61,20 @@ Rozszerzenie Advisor o SPLIT/MERGE/MOVE/REMOVE analizuje zależności wyrenderow
 ## Walidacja nadzorcy STOP
 
 Istniejąca selektywna kompilacja Android uruchamia kontrolę Java, DEX, manifestu, składni JNI ARM64 i wektorów podpisów dla niezależnego nadzorcy oraz klienta Binder Workera. Używa nieprodukcyjnej konfiguracji publicznej, bez kluczy podpisujących. Osobny build nadzorcy przygotowuje wyłącznie niepodpisany APK z tego samego przypiętego źródła llama.cpp. Podpisywanie, dystrybucja, instalacja oraz włączenie dispatchu nie należą do tej walidacji.
+
+## Walidacja dowodu kompilacji PR (#439)
+
+Walidator offline przyjmuje niezależnie ustalone metadane od adaptera odczytu. Sprawdza dokładne repozytorium, PR, run, attempt, job, checkout, workflow, sukces kompilacji i ważność dowodu. Digest SHA-256 musi odpowiadać bajtom archiwum zawierającego wyłącznie mały, kanoniczny manifest. Brak lub błąd dowodu zwraca `BUILD`. Zgodność wejść kompilacji wymaga odrębnego fingerprintu #440 przed integracją #442.
+
+## Fingerprint kompilacji Android PR (#440)
+
+Kontrakt offline wiąże pomiary z dokładnym checkoutem zweryfikowanym przez #439. Fingerprint obejmuje pełne drzewo Git, rzeczywiste parametry pakietu ARM64 debug oraz digesty wygenerowanego projektu, manifestu, zawartości submodułów, akcji, środowiska, rozstrzygniętych zależności i faktycznych rewizji narzędzi. Klucz Gradle #342 jest jednym ze składników. Inny commit z identycznym drzewem i kompletem identycznych pomiarów daje ten sam fingerprint. Brak lub nieznane wejście daje `BUILD`.
+
+Zaufane zebranie pomiarów, ich powiązanie z dowodem kompilacji i decyzja o pominięciu kompilacji pozostają etapem integracji #442. Kontrakt obsługuje Android PR w trybie debug. Proces wydawniczy ma osobną politykę i wejścia.
+
+## Decyzja BUILD/REUSE (#442)
+
+Selektor offline wymaga uprawnionego PR i zgodnego fingerprintu w małym manifeście v2 z poprzedniej udanej kompilacji tego samego PR. Sprawdza archiwum, digest, dokładny job i TTL przez walidator #439. Push na main, niepełne pomiary, manifest v1 i błąd odczytu dają `BUILD`. Podłączenie do joba wymaga wiarygodnego pomiaru wejść i dostarczenia manifestu po weryfikacji APK.
 
 ## Android CI compile-only (#441 A)
 
@@ -137,3 +157,17 @@ No historical download, real lease or service activation in CI.
 ## Regresja CacheObservation C1 (#295)
 
 Android i Linux używają nieblokującego inotify przez jawne odwołanie do już przypiętej pośrednio biblioteki libc 0.2.191. W Cargo.lock dodano wyłącznie krawędź zależności Workera, bez zmiany wersji, checksum, źródeł lub workflow. Syntetyczne testy sprawdzają także zapis o tej samej długości w tym samym oknie znaczników czasu, utratę watch, wyścig generacji i granice oryginalnego readbacku. Kontrola ARM64 pozostaje kompilacyjna; obsługa watch na fizycznym Androidzie do końcowego odbioru. Brak wsparcia lub uprawnień daje brak dowodu, nie obejście weryfikacji. Nie wprowadzono publikacji APK ani nowego kroku aktywacji.
+
+## Walidacja datasetu UCI (#449)
+
+Generator scripts/build_uci_format_dataset.py i testy
+tests/test_issue_190_uci_dataset.py korzystają z istniejącego przypięcia
+chess 1.11.2 i reguł EliminationBoard. Regresja sprawdza zapisane 600 rekordów,
+kompletność legal_moves, format UCI, rozdzielenie pozycji i grup, odtwarzalność
+bajtową manifestu/danych, trzy konfiguracje oraz szczególny przypadek en passant.
+Nie są wymagane GPU, pobranie wag ani zmiana grafu zależności. Mapa wpływu
+obejmuje konfiguracje eksperymentu, a lokalny wynik nie zastępuje wymaganych
+kontroli GitHub. Publikacja HF pozostaje wyłączona; osobny odbiór musi
+potwierdzić przypięty oficjalny SDK/CLI, zaufany publisher OIDC z main,
+allowlistę danych, niezmienną wersję i odczyt SHA-256 po publikacji oraz
+bezpłatność. Nie dodano workflow publikacji ani HF Jobs.

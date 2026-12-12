@@ -37,8 +37,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt -r tools/android_release_registry_service.requirements.txt pytest
+          python -I tools/bootstrap_python.py --profile dev --venv "$RUNNER_TEMP/arena-python-venv"
 
       - name: Run complete test suite
-        run: python -m pytest -q tests
+        run: '"$RUNNER_TEMP/arena-python-venv/bin/python" -m pytest -q tests'

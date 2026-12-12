@@ -52,3 +52,7 @@ Zapisane limity #398 są konsumowane przez bramkę przygotowania, cache i natywn
 ## Budżet pamięci przed wykonaniem (#295, etap B)
 
 Dostępny jest częściowy odczyt payloadów z istniejącego zweryfikowanego pliku. Zawsze pozostaje unknown jako pełna estymacja szczytu RAM; pozytywna autoryzacja wymagałaby oddzielnych wiarygodnych dowodów kosztów. Natywne wykonanie i benchmark nadal odmawiane, bez zmiany legacy lub koordynatora.
+
+## Autoryzacja transakcyjna G3A (#467)
+
+G3A (#467): zachowano rozdzielenie zaufanych wywołań wewnętrznych od transportu sieciowego, aktualne sprawdzenie uprawnień i idempotencję receipt. Synchronizacja B7 nie rozszerza zakresu G3A ani nie zmienia produkcji.

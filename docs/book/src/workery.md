@@ -68,3 +68,7 @@ Etap A egzekwuje jawne preferencje dysku i energii przy przygotowaniu oraz bramk
 ## Estymator pamięci Android (#295)
 
 Ograniczona analiza metadanych pozwala rozliczyć nominalne payloady w wąskim podzbiorze GGUF. Nie jest estymatorem górnej granicy całego RAM i nie nadaje gotowości do wykonania. Żadna flaga wykonawcza nie jest aktywowana.
+
+## Autoryzacja transakcyjna G3A (#467)
+
+G3A (#467): źródłowa autoryzacja transakcyjna S01/S02, bez aktywacji dispatch/handoff/benchmark, zmiany bazy lub nowych uprawnień. G3B/S03, G3C/S04 i G4 oraz #295 pozostają HOLD; wymagany odrębny odbiór CI i operacyjny.
