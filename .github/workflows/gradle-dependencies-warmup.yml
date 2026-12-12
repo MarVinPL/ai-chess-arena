@@ -925,6 +925,17 @@ jobs:
           node tests/test_gradle_local_cache_gate.cjs
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_hosted_disk_admission.py
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_hosted_synthetic_inventory.py
+      - name: Observe synthetic hosted disk and NDK inventory
+        if: ${{ inputs.hosted_mode == 'synthetic' }}
+        uses: ./.github/actions/gradle-local-cache-gate
+        with:
+          phase: inventory
+      - name: Preserve non-synthetic inventory gate
+        if: ${{ inputs.hosted_mode != 'synthetic' }}
+        working-directory: .
+        shell: bash
+        run: |
+          set -euo pipefail
           python3 -I -B scripts/hosted_disk_admission.py inventory
           echo LOCAL_CACHE_DENIAL_SYNTHETIC_OK
       - name: Require qualified image and setup capacity before installation
@@ -1150,7 +1161,12 @@ jobs:
         uses: ./.github/actions/gradle-local-cache-gate
         with:
           phase: build
-      - name: Record final hosted disk state
-        if: always()
+      - name: Preserve non-synthetic final disk gate
+        if: ${{ always() && inputs.hosted_mode != 'synthetic' }}
         working-directory: .
         run: python3 -I scripts/hosted_disk_admission.py final
+      - name: Record final hosted disk state
+        if: ${{ always() && inputs.hosted_mode == 'synthetic' }}
+        uses: ./.github/actions/gradle-local-cache-gate
+        with:
+          phase: final

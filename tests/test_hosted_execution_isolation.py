@@ -112,5 +112,39 @@ class IsolationTests(unittest.TestCase):
         self.assertLess(build.index("admit warm"), build.index("prepare --offline"))
 
 
+    def test_synthetic_inventory_and_final_use_runner_action_only(self):
+        job = load("gradle-dependencies-warmup")["jobs"]["local-cold-warm"]
+        steps = job["steps"]
+        expr = chr(36) + "{{"
+        action = "./.github/actions/gradle-local-cache-gate"
+        routed = {}
+        for phase in ("verify", "inventory", "final", "configure", "build"):
+            matches = [s for s in steps if s.get("with", {}).get("phase") == phase]
+            self.assertEqual(len(matches), 1)
+            step = matches[0]
+            self.assertEqual(step["uses"], action)
+            self.assertNotIn("run", step)
+            self.assertNotIn("continue-on-error", step)
+            self.assertNotIn("env", step)
+            routed[phase] = step
+        self.assertEqual(routed["inventory"]["if"], expr + " inputs.hosted_mode == 'synthetic' }}")
+        self.assertEqual(routed["final"]["if"], expr + " always() && inputs.hosted_mode == 'synthetic' }}")
+        names = [s.get("name", "") for s in steps]
+        self.assertLess(steps.index(routed["verify"]), names.index("Verify local snapshot contract without builds"))
+        self.assertLess(names.index("Verify local snapshot contract without builds"), steps.index(routed["inventory"]))
+        self.assertLess(steps.index(routed["inventory"]), names.index("Require qualified image and setup capacity before installation"))
+        self.assertEqual(steps[-1], routed["final"])
+        for phase in ("inventory", "final"):
+            shell_steps = [s for s in steps if "hosted_disk_admission.py " + phase in s.get("run", "")]
+            self.assertEqual(len(shell_steps), 1)
+            self.assertIn("inputs.hosted_mode != 'synthetic'", shell_steps[0]["if"])
+        self.assertNotIn("ACTIONS_CACHE_MODE", job.get("env", {}))
+        for step in steps:
+            self.assertNotIn("ACTIONS_CACHE_MODE", step.get("env", {}))
+        action_yaml = yaml.load((ROOT / ".github/actions/gradle-local-cache-gate/action.yml").read_text(), Loader=Strict)
+        self.assertEqual(action_yaml["runs"], {"using": "node24", "main": "index.cjs"})
+        self.assertEqual(set(action_yaml["inputs"]), {"phase"})
+
+
 if __name__ == "__main__":
     unittest.main()

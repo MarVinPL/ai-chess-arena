@@ -12,6 +12,7 @@ function verify(env, sha) {
     ['RUNNER_OS', env.RUNNER_OS === 'Linux', env.RUNNER_OS],
     ['RUNNER_ARCH', env.RUNNER_ARCH === 'X64', env.RUNNER_ARCH],
     ['GITHUB_EVENT_NAME', env.GITHUB_EVENT_NAME === 'workflow_dispatch', env.GITHUB_EVENT_NAME],
+    ['GITHUB_RUN_ID', /^[1-9][0-9]*$/.test(env.GITHUB_RUN_ID || ''), env.GITHUB_RUN_ID],
     ['GITHUB_RUN_ATTEMPT', env.GITHUB_RUN_ATTEMPT === '1', env.GITHUB_RUN_ATTEMPT],
     ['GITHUB_REPOSITORY', env.GITHUB_REPOSITORY === 'MarVinPL/ai-chess-arena', env.GITHUB_REPOSITORY],
     ['GITHUB_REF', env.GITHUB_REF === 'refs/heads/feat/issue-508-ci-toolchain', env.GITHUB_REF],
@@ -23,22 +24,32 @@ function verify(env, sha) {
   }
   return checks.every(([, passed]) => passed);
 }
-function main() {
-  const phase = process.env.INPUT_PHASE;
-  if (!['verify','configure','build'].includes(phase)) throw new Error('Invalid phase');
-  const root = process.env.GITHUB_WORKSPACE;
+function run(env, readHead = execFileSync, spawn = spawnSync) {
+  const phase = env.INPUT_PHASE;
+  if (!['verify','inventory','final','configure','build'].includes(phase)) throw new Error('Invalid phase');
+  const root = env.GITHUB_WORKSPACE;
   if (!root || !path.isAbsolute(root)) throw new Error('Missing workspace');
-  const sha = execFileSync('git', ['rev-parse', 'HEAD'], {cwd: root, encoding: 'utf8'}).trim();
-  if (!verify(process.env, sha)) throw new Error('Local Gradle admission refused');
+  const sha = readHead('git', ['rev-parse', 'HEAD'], {cwd: root, encoding: 'utf8'}).trim();
+  if (!verify(env, sha)) throw new Error('Local Gradle admission refused');
   console.log('RUNNER_CACHE_MODE_NONE_VERIFIED');
-  if (phase !== 'verify') {
-    if (process.env.ARENA_HOSTED_MODE !== (phase === 'configure' ? 'configure' : 'cold-warm')) throw new Error('Hosted phase/mode mismatch');
+  if (phase === 'inventory' || phase === 'final') {
+    if (env.ARENA_HOSTED_MODE !== 'synthetic') throw new Error('Hosted phase/mode mismatch');
+    // Keep this a direct child of the JavaScript action. GitHub injects
+    // ACTIONS_CACHE_MODE into this context, not into workflow run steps.
+    // Forward the same environment unchanged; no shell, output or env-file handoff.
+    const result = spawn('python3', ['-I', '-B', 'scripts/hosted_disk_admission.py', phase],
+                         {cwd: root, stdio: 'inherit', env, shell: false});
+    if (result.error || result.signal || result.status !== 0) throw new Error('Hosted disk ' + phase + ' failed');
+    if (phase === 'inventory') console.log('LOCAL_CACHE_DENIAL_SYNTHETIC_OK');
+  } else if (phase !== 'verify') {
+    if (env.ARENA_HOSTED_MODE !== (phase === 'configure' ? 'configure' : 'cold-warm')) throw new Error('Hosted phase/mode mismatch');
     // The child inherits the actual runner-injected mode. Never synthesize it.
-    const result = spawnSync('bash', ['scripts/gradle_local_cold_warm.sh'], {cwd:root, stdio:'inherit'});
+    const result = spawn('bash', ['scripts/gradle_local_cold_warm.sh'], {cwd:root, stdio:'inherit', env});
     if (result.error || result.status !== 0) throw new Error('Local Gradle proof failed');
   }
 }
-module.exports = { verify };
+function main() { run(process.env); }
+module.exports = { verify, run };
 if (require.main === module) {
   try { main(); } catch (e) { console.error(e.message); process.exitCode = 1; }
 }
