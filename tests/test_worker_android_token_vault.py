@@ -53,7 +53,18 @@ def test_secure_android_token_is_encrypted_authenticated_and_persistent():
     ]:
         assert expected in KOTLIN
     assert "return null" in KOTLIN
-    assert "catch (" not in KOTLIN
+    import re
+    catches = re.findall(r"catch\s*\([^)]*\)\s*\{[^}]*\}", KOTLIN)
+    assert catches == [
+        "catch (_: ClassCastException) { throw EnvelopeTypeInvalid() }",
+        "catch (_: IllegalArgumentException) { throw EnvelopeInvalid() }",
+    ]
+    assert "catch (Throwable" not in KOTLIN
+    assert "catch (Exception" not in KOTLIN
+    assert "diagnosticReadFailure" in KOTLIN
+    classifier = KOTLIN.split("fun diagnosticReadFailure", 1)[1].split("private fun requireCertain", 1)[0]
+    assert ".message" not in classifier and ".cause" not in classifier
+    assert "else -> 0" in classifier
     assert "MODE_WORLD_READABLE" not in KOTLIN
     assert "EncryptedSharedPreferences" not in KOTLIN
     assert "Log." not in KOTLIN and "System.out" not in KOTLIN

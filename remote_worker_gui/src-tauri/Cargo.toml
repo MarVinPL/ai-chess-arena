@@ -32,3 +32,8 @@ tokio = { version = "1", features = ["sync", "time"] }
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "=0.21.1"
 ndk-context = "=0.1.1"
+
+
+# Already locked transitively; nonblocking inotify for local cache evidence.
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
+libc = "=0.2.191"

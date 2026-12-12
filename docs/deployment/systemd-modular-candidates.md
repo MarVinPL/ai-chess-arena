@@ -204,3 +204,14 @@ The two parallel suites are superseded by the consolidated suite,
 not mechanically added together. Protected environment, external
 runtime closure, live mount/namespace proof and safe handoff are
 still unresolved. Only source acceptance is possible at this stage.
+
+## Current storage decision — #581 / #584, 2026-12-11
+
+The owner-set target system reserve is exactly 10,000,000,000 bytes (10 GB).
+The current / and /data bind mount share one physical capacity and inode pool;
+never add their free-space counters. The existing 11 GiB executable floor and
+distinct-device light-development admission checks are preserved, not redefined
+by this documentation. The current topology does not qualify that separate-device
+profile. Shared-pool admission, actual runtime/observer custody, deployment and
+rollback remain unqualified. No threshold reduction, mount changes, unit
+activation or operational authorization is made by this source synchronization.
