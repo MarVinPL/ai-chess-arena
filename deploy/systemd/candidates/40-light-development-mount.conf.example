@@ -1,0 +1,9 @@
+# Only for the future separately approved SDK/Rustup consumer of #586.
+# NEVER attach to the API, registry, supervisor, preview or runners.
+[Unit]
+RequiresMountsFor=@RESOURCES@
+
+[Service]
+# Until actual host AND unit mount preflight and controller are integrated.
+ExecStartPre=/usr/bin/false
+ReadOnlyPaths=/data

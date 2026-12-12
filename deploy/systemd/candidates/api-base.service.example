@@ -1,0 +1,47 @@
+# SOURCE ONLY: deliberately non-startable until separate operational review.
+[Unit]
+Description=AI Chess Arena API candidate (not approved for installation)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=debian
+Group=debian
+# Preserve the observed reference, not the unreadable file's contents.
+EnvironmentFile=/etc/ai-chess-arena/auth.env
+# Candidate path; protected effective environment must be verified before start.
+Environment=ARENA_DATABASE_PATH=/var/lib/ai-chess-arena/arena.sqlite3
+# Blocking sentinel: no later fragment may reset ExecStartPre.
+ExecStartPre=/usr/bin/false
+ExecStart=/usr/bin/false
+Restart=on-failure
+RestartSec=5s
+TimeoutStartSec=90s
+TimeoutStopSec=30s
+KillSignal=SIGTERM
+KillMode=control-group
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=full
+ProtectHome=read-only
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+AmbientCapabilities=
+ReadWritePaths=/var/lib/ai-chess-arena /var/lib/ai-chess-arena/managed-models
+ReadOnlyPaths=/home/debian/ai-agent/bin/llamafile /opt/ai-chess-arena
+InaccessiblePaths=/home/debian/ai-agent/models
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=ai-chess-arena
