@@ -28,7 +28,9 @@ class IsolationTests(unittest.TestCase):
         self.sources = {"build.gradle.kts": b'plugins {\n    id("org.jetbrains.kotlin.android")\n}\n' + mod.LIB_NDK_ANCHOR,
                         "src/main/java/app/tauri/Test.kt": b"// unchanged Kotlin source\n",
                         "consumer-rules.pro": b"# keep\n",
-                        mod.REFLECTION: b"// fixture traversal\n" + mod.REFLECTION_OLD}
+                        mod.REFLECTION: b"// fixture traversal\n" + mod.REFLECTION_OLD,
+                        mod.BACK_PLUGIN: b"// fixture delegation\n          this.isEnabled = false\n" +
+                                         mod.BACK_OLD + b"          updateCallback()\n"}
         self.root_gradle = b'buildscript {\n' + mod.KGP_CLASSPATH + b'}\n'
         self.flags = b"# unchanged properties\n" + mod.PROGUARD_OPT_OUT + b"".join(mod.OPT_OUTS)
         self.app_rules = b"# original app rules\n"
@@ -43,6 +45,7 @@ class IsolationTests(unittest.TestCase):
             ("FLAGS_SHA", pair(self.flags, b"# unchanged properties\n")),
             ("APP_RULES_SHA", mod.digest(self.app_rules)),
             ("REFLECTION_SHA", mod.digest(self.sources[mod.REFLECTION].replace(mod.REFLECTION_OLD, mod.REFLECTION_NEW))),
+            ("BACK_SHA", mod.digest(self.sources[mod.BACK_PLUGIN].replace(mod.BACK_OLD, mod.BACK_NEW))),
             ("APP_SHA", pair(self.app, self.migrated_app)),
             ("LIB_MIGRATED_SHA", mod.digest(mod.pin_ndk(self.sources["build.gradle.kts"].replace(mod.KOTLIN_PLUGIN, b""), mod.LIB_NDK_ANCHOR))),
             ("normalize_app", lambda data: data),
@@ -130,7 +133,7 @@ class IsolationTests(unittest.TestCase):
                 self.assertEqual(first[name], data)
         for name, data in self.sources.items():
             self.assertEqual((self.android / mod.MODULE / name).read_bytes(),
-                             mod.pin_ndk(data.replace(mod.KOTLIN_PLUGIN, b""), mod.LIB_NDK_ANCHOR) if name == "build.gradle.kts" else data.replace(mod.REFLECTION_OLD, mod.REFLECTION_NEW) if name == mod.REFLECTION else data)
+                             mod.pin_ndk(data.replace(mod.KOTLIN_PLUGIN, b""), mod.LIB_NDK_ANCHOR) if name == "build.gradle.kts" else data.replace(mod.REFLECTION_OLD, mod.REFLECTION_NEW) if name == mod.REFLECTION else data.replace(mod.BACK_OLD, mod.BACK_NEW) if name == mod.BACK_PLUGIN else data)
         self.assertEqual(mod.verify(self.worker)[mod.MANIFEST], mod.digest(mod.manifest_bytes()))
         self.assertIn(b"new File(settingsDir, 'arena-tauri-android')", mod.SETTINGS)
         self.assertIn(b"project(':tauri-android').projectDir = arenaModuleDir", mod.SETTINGS)
@@ -173,6 +176,41 @@ class IsolationTests(unittest.TestCase):
         rules.write_bytes(b"changed")
         with self.assertRaisesRegex(ValueError, "app ProGuard"):
             mod.verify(self.worker)
+
+    def test_back_exact_delta_and_manifest(self):
+        self.prepare()
+        target = self.android / mod.MODULE / mod.BACK_PLUGIN
+        original = self.sources[mod.BACK_PLUGIN]
+        self.assertEqual(target.read_bytes().replace(mod.BACK_NEW, mod.BACK_OLD, 1), original)
+        self.assertIn(b"          this.isEnabled = false\n" + mod.BACK_NEW +
+                      b"          updateCallback()\n", target.read_bytes())
+        self.assertEqual(mod.verify(self.worker)[mod.MODULE + "/" + mod.BACK_PLUGIN], mod.BACK_SHA)
+        self.assertIn(mod.BACK_SHA.encode(), mod.manifest_bytes())
+        self.assertIn(mod.EXPECTED[mod.BACK_PLUGIN].encode(), mod.manifest_bytes())
+        self.assertNotIn(b"finally", target.read_bytes())
+        target.write_bytes(original)
+        with self.assertRaisesRegex(ValueError, "isolated module source differs"):
+            mod.verify(self.worker)
+
+    def test_unknown_back_and_partial_delegation_refused(self):
+        source = self.sources[mod.BACK_PLUGIN]
+        for data in (source + b"// drift", source.replace(mod.BACK_OLD, mod.BACK_NEW),
+                     source.replace(b"this.isEnabled = false", b"this.isEnabled = true"),
+                     source + mod.BACK_OLD):
+            with self.subTest(data=data), self.assertRaises(ValueError):
+                mod.migrate_back(data)
+        # Even a qualified input digest is insufficient without the exact
+        # disable/dispatch/update sequence.
+        drift = source.replace(b"          updateCallback()\n", b"")
+        with mock.patch.object(mod, "EXPECTED", dict(mod.EXPECTED, **{mod.BACK_PLUGIN: mod.digest(drift)})):
+            with self.assertRaisesRegex(ValueError, "delegation sequence"):
+                mod.migrate_back(drift)
+
+    def test_back_missing_from_archive_refused(self):
+        files = dict(self.sources)
+        del files[mod.BACK_PLUGIN]
+        with self.assertRaises((KeyError, ValueError)):
+            mod.migrate_library(files)
 
     def test_extra_rule_refused_before_writes_and_build_outputs_excluded(self):
         extra = self.android / "app/src/extra.pro"

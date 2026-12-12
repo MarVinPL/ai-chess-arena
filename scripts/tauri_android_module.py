@@ -203,6 +203,26 @@ REFLECTION_NEW = b'      pluginCursor = checkNotNull(pluginCursor.superclass) { 
 REFLECTION_SHA = "f0caf712351240a3455c882499068d081b748ed7709db383acb6194d4068f0e6"
 
 
+# W10: the admitted Activity hierarchy inherits ComponentActivity's
+# delegation. Keep the existing disable/dispatch/update sequence exactly;
+# in particular, do not catch downstream exceptions or restore on failure.
+BACK_PLUGIN = "src/main/java/app/tauri/AppPlugin.kt"
+BACK_OLD = b"          this@AppPlugin.activity.onBackPressed()\n"
+BACK_NEW = b"          (this@AppPlugin.activity as AppCompatActivity).onBackPressedDispatcher.onBackPressed()\n"
+BACK_SHA = "fa9153f2381ade52ff3e907caa174ae1e23a05eeada86e5a9d1dd96b3afc8b35"
+
+
+def migrate_back(data):
+    require(digest(data) == EXPECTED[BACK_PLUGIN] and data.count(BACK_OLD) == 1,
+            "unqualified Back callback input")
+    require(data.count(b"          this.isEnabled = false\n" + BACK_OLD +
+                       b"          updateCallback()\n") == 1,
+            "unqualified Back callback delegation sequence")
+    target = data.replace(BACK_OLD, BACK_NEW, 1)
+    require(digest(target) == BACK_SHA, "unqualified Back callback output")
+    return target
+
+
 def verify_app_rules(android):
     require(digest(read_regular(android / APP_RULES)) == APP_RULES_SHA,
             "unqualified app ProGuard rules")
@@ -314,7 +334,8 @@ def migration_plan(android, migrated=False):
 
 
 def migrated_sources():
-    return dict(EXPECTED, **{"build.gradle.kts": LIB_MIGRATED_SHA, REFLECTION: REFLECTION_SHA})
+    return dict(EXPECTED, **{"build.gradle.kts": LIB_MIGRATED_SHA,
+                             REFLECTION: REFLECTION_SHA, BACK_PLUGIN: BACK_SHA})
 
 
 def migrate_library(files):
@@ -323,6 +344,7 @@ def migrate_library(files):
     require(digest(result[REFLECTION]) == EXPECTED[REFLECTION] and
             result[REFLECTION].count(REFLECTION_OLD) == 1, "unqualified reflection input")
     result[REFLECTION] = result[REFLECTION].replace(REFLECTION_OLD, REFLECTION_NEW, 1)
+    result[BACK_PLUGIN] = migrate_back(result[BACK_PLUGIN])
     require(digest(result["consumer-rules.pro"]) == EXPECTED["consumer-rules.pro"],
             "unqualified consumer ProGuard rules")
     require({p: digest(data) for p, data in result.items()} == migrated_sources(),
@@ -337,7 +359,8 @@ def manifest_bytes():
              'migration = "BuiltInKotlinMigrationV1"',
              'native_toolchain = "NativeToolchainMigrationV1"',
              'ndk_version = "30.0.16248370"',
-             'warnings = "WarningResolutionV1-W01-W12"',
+             'warnings = "WarningResolutionV1-W01-W10-W12"',
+             f'original_back_plugin_sha256 = "{EXPECTED[BACK_PLUGIN]}"',
              f'app_proguard_sha256 = "{APP_RULES_SHA}"',
              f'original_reflection_sha256 = "{EXPECTED[REFLECTION]}"',
              f'original_library_gradle_sha256 = "{EXPECTED["build.gradle.kts"]}"',
