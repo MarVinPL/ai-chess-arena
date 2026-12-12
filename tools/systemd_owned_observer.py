@@ -445,6 +445,10 @@ class Watchdog:
     def __init__(self,latch):
         s.require(type(latch) is ArmedLatch,"missing armed latch")
         latch.intact()
+        self._latch=latch
+        self._first_cycle=threading.Event()
+        self._ended=threading.Event()
+        self._sample_lock=threading.Lock()
         self.handle=latch.handle
         self.window=latch.window
         with latch._watch_guard:
@@ -459,6 +463,31 @@ class Watchdog:
         self._fault=threading.Event()
         self._started=False
         self._last=latch.window.last_checkpoint_ns
+
+    def prelaunch_sample(self):
+        """One local observation only. Never releases a child or grants START."""
+        s.require(os.getpid()==self._owner_pid,"foreign observer process")
+        try:
+            s.require(self._sample_lock.acquire(blocking=False),"sample already consumed")
+            s.require(self._first_cycle.is_set(),"watchdog has no valid cycle")
+            s.require(not self._ended.is_set() and not self._fault.is_set(),
+                      "watchdog stopped or faulted")
+            # No disk or procfs access on the independent STOP loop.
+            self._latch.intact()
+            self.handle.sample()
+            self._latch.intact()
+            with self._guard:
+                last=self._last
+            now=time.monotonic_ns()
+            w=self.window
+            s.require(last<=now<min(last+o.POLL_NS,w.pin_valid_until_ns,
+                      w.execution_deadline_ns,w.total_deadline_ns),"expired sample")
+            s.require(not self._ended.is_set() and not self._fault.is_set(),
+                      "watchdog stopped or faulted")
+            return (hashlib.sha256(self._latch.record).hexdigest(),now)
+        except BaseException:
+            self.fault()
+            raise
 
     def fault(self):
         self._fault.set()
@@ -506,6 +535,7 @@ class Watchdog:
             time.sleep(min(.01,remaining/o.NS))
 
     def _stop(self,reason):
+        self._ended.set()
         self.fault()
         try:
             if not _pidfd_exited(self._stop_fd):
@@ -536,6 +566,7 @@ class Watchdog:
         try:
             return self._run()
         finally:
+            self._ended.set()
             fd=self._stop_fd
             self._stop_fd=None
             os.close(fd)
@@ -564,6 +595,7 @@ class Watchdog:
                 previously_stopped_or_required=self._fault.is_set())
             if d.stop_required:
                 return self._stop(d.reason)
+            self._first_cycle.set()
             until=min(last+o.POLL_NS,w.pin_valid_until_ns,w.execution_deadline_ns,w.total_deadline_ns)
             self._wake.wait(min(.05,max(0,(until-now)/o.NS)))
             self._wake.clear()

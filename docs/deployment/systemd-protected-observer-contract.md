@@ -298,3 +298,19 @@ by this documentation. The current topology does not qualify that separate-devic
 profile. Shared-pool admission, actual runtime/observer custody, deployment and
 rollback remain unqualified. No threshold reduction, mount changes, unit
 activation or operational authorization is made by this source synchronization.
+
+## Stage 3C.1 — local first-cycle sample (#584)
+
+A trusted coordinator can request one prelaunch_sample after the retained
+watchdog completes a valid decision cycle. The sample binds the SHA-256
+of the durable marker to a local monotonic observation time. The caller
+rechecks marker custody around an owned-child sample, checkpoint age,
+absolute deadlines and terminal state. A premature, repeated or failed
+sample faults the local watchdog. The coordinator must still start the
+watchdog or contain the child independently if startup fails.
+
+This point-in-time diagnostic does not establish continued liveness.
+A concurrent exit, STOP or controller crash can invalidate it immediately.
+No task release, execution permission, durable prelaunch barrier, PID1
+handoff, writer exclusion or change to the storage floors. Operational
+NO-GO remains in force.

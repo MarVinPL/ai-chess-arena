@@ -363,3 +363,49 @@ def test_incomplete_cgroup_member_view_refuses(owned,tmp_path,monkeypatch):
     monkeypatch.setattr(v,"_group_records",lambda fd:(f"{p.pid}\n".encode(),b"",b"populated 1\n"))
     with pytest.raises(s.Refused):
         v.collect_light(h)
+
+
+@pytest.mark.parametrize("case",["valid","early","fault","marker","closed","ended","expired"])
+def test_prelaunch_sample(owned,tmp_path,case):
+    p,h=owned
+    d,fd,pin=marker(tmp_path)
+    try:
+        with arm(fd,pin,h) as a:
+            w=v.Watchdog(a)
+            if case=="early":
+                with pytest.raises(s.Refused,match="valid cycle"):
+                    w.prelaunch_sample()
+                assert w.run().pidfd_exited
+                return
+            results=[]
+            thread=threading.Thread(target=lambda:results.append(w.run()))
+            thread.start()
+            try:
+                assert w._first_cycle.wait(1)
+                if case=="valid":
+                    digest,stamp=w.prelaunch_sample()
+                    assert digest==v.hashlib.sha256(a.record).hexdigest()
+                    assert stamp>=w.window.reserved_ns and p.poll() is None
+                elif case=="fault":
+                    w.fault()
+                elif case=="marker":
+                    (d/"armed").write_bytes(b"changed")
+                elif case=="closed":
+                    a.close()
+                elif case=="ended":
+                    p.stdin.close()
+                    thread.join(2)
+                    assert w._ended.is_set()
+                elif case=="expired":
+                    with w._guard:
+                        w._last-=o.POLL_NS
+                with pytest.raises(s.Refused):
+                    w.prelaunch_sample()
+                assert w._fault.is_set()
+            finally:
+                w.fault()
+                thread.join(3)
+            assert not thread.is_alive() and results[0].pidfd_exited
+            assert results[0].freeze_required and not results[0].execution_authorized
+    finally:
+        os.close(fd)
