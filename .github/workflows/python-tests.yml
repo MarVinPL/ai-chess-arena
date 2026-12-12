@@ -8,6 +8,11 @@ on:
       - "feat/**"
       - "fix/**"
   workflow_dispatch:
+    inputs:
+      isolated:
+        description: Run full Python tests without pip cache
+        type: boolean
+        default: false
 
 # Use GitHub-approved Node 24 actions (checkout and setup-python v7).
 # Repository Actions allowlist must permit both pinned major versions.
@@ -29,12 +34,21 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Set up Python
+      - name: Set up Python (standard)
+        if: github.event_name != 'workflow_dispatch' || !inputs.isolated
         uses: actions/setup-python@v7
         with:
           python-version: '3.13'
           # No remote pip cache writes while shared cache admission is unresolved.
 
+      - name: Set up Python (isolated)
+        if: github.event_name == 'workflow_dispatch' && inputs.isolated
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Disable pip local cache in isolated mode
+        if: github.event_name == 'workflow_dispatch' && inputs.isolated
+        run: echo "PIP_NO_CACHE_DIR=1" >> "$GITHUB_ENV"
       - name: Install dependencies
         run: |
           python -I tools/bootstrap_python.py --profile dev --venv "$RUNNER_TEMP/arena-python-venv"
