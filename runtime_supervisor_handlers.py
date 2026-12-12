@@ -6,6 +6,7 @@ not create sockets, directories, accounts, systemd units, or model processes.
 from __future__ import annotations
 
 import re
+import time
 from pathlib import Path
 
 from runtime_artifact_handoff import (
@@ -131,11 +132,22 @@ class RuntimeSupervisorHandlers:
             runtime_seconds=authorization.timeout_seconds,
         )
 
-    def start(self, job_id: int) -> dict:
+    def start(self, job_id: int, *, on_progress: Callable[[], None] | None = None) -> dict:
         if not self._allow_start:
             raise RuntimeSupervisorHandlerError("Runtime start is disabled in recovery-only test profile.")
         if type(job_id) is not int or job_id < 1:
             raise RuntimeSupervisorHandlerError("Invalid job ID.")
+        deadline = time.monotonic() + 1800.0
+
+        def check_deadline():
+            if time.monotonic() >= deadline:
+                raise RuntimeSupervisorHandlerError("Supervisor START deadline expired.")
+
+        def copied_block():
+            check_deadline()
+            if on_progress is not None:
+                on_progress()
+
         if self._leases.get(job_id) is not None:
             raise RuntimeSupervisorHandlerError("A durable runtime lease already exists for this job.")
 
@@ -149,6 +161,7 @@ class RuntimeSupervisorHandlers:
                 raise RuntimeSupervisorHandlerError("Authority resolved a different job ID.")
 
             handoff = prepare_artifact_handoff(
+                on_progress=copied_block,
                 job_id=job_id, source_root=self._quarantine_root,
                 source_path=authorization.source_path,
                 expected_sha256=authorization.artifact_sha256,
@@ -157,6 +170,7 @@ class RuntimeSupervisorHandlers:
                 runtime_uid=self._runtime_uid, supervisor_gid=self._supervisor_gid,
                 supervisor_uid=self._supervisor_uid,
             )
+            check_deadline()
             socket_handoff = self._create_socket_handoff(job_id)
 
             # Re-read all grants, batch state, preflight and host reserves after
@@ -173,6 +187,7 @@ class RuntimeSupervisorHandlers:
             )
             def final_authorization_check():
                 final = self._authority.resolve_start(job_id)
+                check_deadline()
                 if (_authorization_identity(authorization)
                         != _authorization_identity(final)):
                     raise RuntimeSupervisorHandlerError(
@@ -292,9 +307,15 @@ class RuntimeSupervisorHandlers:
                         socket_gid: int | None = None) -> RuntimeSupervisorIPCServer:
         if type(allowed_uid) is not int or allowed_uid != self._api_uid:
             raise RuntimeSupervisorHandlerError("IPC peer UID must match the configured API identity.")
-        return RuntimeSupervisorIPCServer(
+        # Only the synchronous IPC handler can report a completed copy block.
+        # A blocked read/write cannot refresh the listener progress event.
+        def start(job_id):
+            return self.start(job_id, on_progress=server.poll_progress.set)
+
+        server = RuntimeSupervisorIPCServer(
             socket_path, allowed_uid=allowed_uid,
-            start=self.start, stop=self.stop, status=self.status,
+            start=start, stop=self.stop, status=self.status,
             recover=self.recover_for_ipc, socket_mode=socket_mode,
             socket_gid=socket_gid,
         )
+        return server

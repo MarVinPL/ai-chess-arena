@@ -345,3 +345,38 @@ def test_recovery_only_handler_rejects_runtime_start(tmp_path):
     handlers._allow_start = False
     with pytest.raises(RuntimeSupervisorHandlerError, match="recovery-only"):
         handlers.start(7)
+
+
+def test_ipc_start_reports_each_completed_copy_block(tmp_path, monkeypatch):
+    import runtime_artifact_handoff as artifact
+
+    handlers, store, backend, authority, *_ = harness(tmp_path)
+    server = handlers.make_ipc_server(tmp_path / "ipc.sock", allowed_uid=os.getuid())
+    monkeypatch.setattr(artifact, "_CHUNK_BYTES", 8)
+    progress = []
+    monkeypatch.setattr(server.poll_progress, "set", lambda: progress.append(authority.calls))
+    server.handlers["start"](7)
+    assert progress == [1] * ((authority.auth.size_bytes + 7) // 8)
+    assert authority.calls == 3 and len(backend.started) == 1
+    assert store.get(7).state == "active"
+
+
+@pytest.mark.parametrize("expire_at", ["copy", "final"])
+def test_expired_start_cannot_launch_or_refresh_watchdog(tmp_path, monkeypatch, expire_at):
+    from types import SimpleNamespace
+    import runtime_supervisor_handlers as module
+
+    handlers, store, backend, authority, handoff, output = harness(tmp_path)
+    def clock():
+        expired = authority.calls >= (1 if expire_at == "copy" else 3)
+        return 1800.0 if expired else 0.0
+
+    monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=clock))
+    progress = []
+    with pytest.raises(RuntimeSupervisorHandlerError, match="deadline"):
+        handlers.start(7, on_progress=lambda: progress.append(True))
+    assert progress == ([] if expire_at == "copy" else [True])
+    assert not backend.started
+    assert store.get(7) is None or store.get(7).state == "stopped"
+    assert not (handoff / "job-7").exists()
+    assert not (output / "job-7").exists()

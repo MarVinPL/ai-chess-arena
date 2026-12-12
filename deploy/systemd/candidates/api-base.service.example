@@ -18,7 +18,8 @@ ExecStart=/usr/bin/false
 Restart=on-failure
 RestartSec=5s
 TimeoutStartSec=90s
-TimeoutStopSec=30s
+# Allow the 1930s API worker drain and broker shutdown (server.py).
+TimeoutStopSec=1960s
 KillSignal=SIGTERM
 KillMode=control-group
 UMask=0077

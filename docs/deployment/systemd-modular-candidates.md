@@ -11,8 +11,11 @@ bind mount, release materialization, credential read or database change.
 deploy/systemd/candidates/api-base.service.example records the
 observed API sandbox and lifecycle baseline plus explicitly read-only
 /opt/ai-chess-arena and the existing absolute SQLite path. Preserve debian:debian, simple service, on-failure,
-restart 5s, SIGTERM/control-group, 90s start and 30s stop (the latter
-is the observed effective timeout, NOT a resolved drain policy).
+restart 5s, SIGTERM/control-group and 90s start. The blocked candidate uses
+the tracked API stop budget of 1960s. server.py allows 1930s for worker
+shutdown and 5s for the broker thread join. Cancellation and broker shutdown
+also take time. Actual drain remains unqualified. The observed legacy
+timeout stays at 30s in the historical comparison.
 Keep the exact two observed writable data paths, private tmp/devices,
 ProtectSystem=full, ProtectHome=read-only, NoNewPrivileges, kernel and
 cgroup/clock/hostname protections, restricted syscall architecture

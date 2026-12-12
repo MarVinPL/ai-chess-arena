@@ -58,7 +58,10 @@ def test_candidate_base_preserves_observed_sandbox_and_data():
     assert set(actual["ReadOnlyPaths"].split())==set(baseline.SETS["ReadOnlyPaths"])|{"/opt/ai-chess-arena"}
     assert actual["InaccessiblePaths"]=="/home/debian/ai-agent/models"
     assert actual["EnvironmentFile"]=="/etc/ai-chess-arena/auth.env"
-    assert actual["TimeoutStopSec"]=="30s" and actual["TimeoutStartSec"]=="90s"
+    tracked = dict((k, v) for sec, k, v in fields(
+        (CAND.parent / "ai-chess-arena.service").read_text()) if sec == "[Service]")
+    assert actual["TimeoutStopSec"] == tracked["TimeoutStopSec"] == "1960s"
+    assert actual["TimeoutStartSec"] == "90s"
     assert actual["KillSignal"]=="SIGTERM" and actual["RestartSec"]=="5s"
     assert actual["ExecStartPre"]==actual["ExecStart"]=="/usr/bin/false"
     assert "RuntimeDirectory" not in actual and "BindPaths" not in actual
