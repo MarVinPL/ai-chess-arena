@@ -924,7 +924,8 @@ jobs:
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_native_android_toolchain.py
           node tests/test_gradle_local_cache_gate.cjs
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_hosted_disk_admission.py
-          python3 -I scripts/hosted_disk_admission.py inventory
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_hosted_synthetic_inventory.py
+          python3 -I -B scripts/hosted_disk_admission.py inventory
           echo LOCAL_CACHE_DENIAL_SYNTHETIC_OK
       - name: Require qualified image and setup capacity before installation
         if: ${{ inputs.hosted_mode != 'synthetic' }}

@@ -85,7 +85,7 @@ def measure(path):
     mount_id, dev, root, point = max(candidates, key=lambda m: len(m[3].parts))
     require(dev == f"{os.major(st.st_dev)}:{os.minor(st.st_dev)}", "mount/device mismatch")
     return {"device": st.st_dev, "bytes": v.f_bavail * v.f_frsize,
-            "inodes": v.f_favail, "path": str(p), "mount_id": mount_id,
+            "inodes": v.f_favail, "block_bytes": v.f_frsize, "path": str(p), "mount_id": mount_id,
             "mountpoint": str(point), "mount_root": root}
 
 
@@ -188,9 +188,20 @@ def main():
               "run_id": env["GITHUB_RUN_ID"], "attempt": 1, "resources": rows}
     print(json.dumps(report, sort_keys=True), flush=True)
     if args.phase == "inventory":
-        admit(rows)
-        print(json.dumps({"candidates": candidate_plan(env, rows), "reclaim": "HOLD"},
-                         sort_keys=True))
+        if env["ARENA_HOSTED_MODE"] == "synthetic":
+            # Isolated invocation imports only adjacent, reviewed source.
+            sys.dont_write_bytecode = True
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            import hosted_synthetic_inventory as synthetic
+            import native_android_toolchain as native
+            result, stable = synthetic.synthetic_report(env, sha, rows, sys.modules[__name__], native)
+            for line in synthetic.report_lines(result):
+                print(line, flush=True)
+            require(stable, "synthetic observation drift or reserve refusal")
+        else:
+            admit(rows)
+            print(json.dumps({"candidates": candidate_plan(env, rows), "reclaim": "HOLD"},
+                             sort_keys=True))
     elif args.phase in ("setup", "configure", "cold", "warm"):
         if args.phase in ("cold", "warm"):
             require(env["ARENA_HOSTED_MODE"] == "cold-warm", "build mode required")
