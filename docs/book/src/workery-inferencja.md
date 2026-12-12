@@ -61,3 +61,7 @@ last_preparation_check zachowuje rewizję sprawdzoną przez Gate, policy_version
 ## Odrębne obserwacje przygotowania i silnika (#295, C3)
 
 Zakończony prepare/reuse może pozostawić historyczny dowód dysku i energii oraz zweryfikowany plik cache. UI nie wiąże tych danych z current_session ani verified_digest silnika; nie wnioskuje o rezydencji modelu, ready, wykonaniu lub kompletnym RAM. Oryginalne znaczniki czasu, rewizja, identyfikator przygotowania i weryfikacji pozostają odrębne. Pole applied_revision nadal null; RAM, kontekst i wątki z prepare/reuse to not_applicable. Brak dowodu nie zastępuje niezależnego cleanup observera ani nie zezwala na zwolnienie hold.
+
+## Autoryzacja transakcyjna G3A (#467)
+
+G3A (#467): powiązanie odczytu przydziału i dzierżawy oraz zapisu receipt z aktualną autoryzacją. Nie zmieniono stosowania checkpointów, przejść idle ani dispatchu. G3B/G3C/G4 nadal poza zakresem.

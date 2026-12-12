@@ -222,10 +222,21 @@ class WorkerInferenceDelivery:
         return validated["job_id"]
 
     def poll_assigned_job(self, worker_id):
-        """Read-only. Never starts, retries, extends or revives an expired job."""
+        """Trusted in-process coordinator/test read, never a Worker HTTP entry."""
         self.jobs._id(worker_id)
         with closing(self.jobs._db()) as db, db:
             db.execute("BEGIN")
+            return self.poll_assigned_job_in_snapshot(db, worker_id, self.clock())
+
+    def poll_authenticated_assignment(self, worker_id, *, machine_token):
+        """Authenticate and read the assignment in one SQLite snapshot."""
+        self.jobs._id(worker_id)
+        with closing(self.jobs._db()) as db, db:
+            db.execute("BEGIN")
+            if not table_exists(db, 'worker_tokens') or not WorkerTokenStore.authenticate_in_snapshot(
+                db, worker_id, machine_token, clock=self.clock,
+            ):
+                raise PermissionError("Invalid worker credentials")
             return self.poll_assigned_job_in_snapshot(db, worker_id, self.clock())
 
     @staticmethod
@@ -447,42 +458,56 @@ class WorkerInferenceDelivery:
         return move
 
     def submit_inference_result(self, worker_id, result):
-        """Validate a proposed UCI using Arena's authoritative FEN.
-
-        This stores only the result in Arena's database. Applying a move and
-        committing a chess checkpoint belong to the trusted tournament runner,
-        NOT this Worker HTTP endpoint. Duplicate acknowledgments are safe.
-        """
+        """Trusted in-process coordinator/test submission, never Worker HTTP."""
         self.jobs._id(worker_id)
-        if not isinstance(result, dict):
-            raise ValueError("Invalid inference result")
-        now = self.clock()
         with closing(self.jobs._db()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            self.jobs._reject_update_hold(db, worker_id)
-            self.jobs._reject_pending_pause(db, worker_id)
-            self.jobs._reject_pending_resume(db, worker_id)
-            row = db.execute(
-                "SELECT job_id,job_json FROM worker_inference_assignments WHERE worker_id=?",
-                (worker_id,),
-            ).fetchone()
-            lease = db.execute(
-                "SELECT job_id,state,deadline FROM worker_job_safety WHERE worker_id=?",
-                (worker_id,),
-            ).fetchone()
-            if not row or not lease or lease[0] != row[0] or (
-                lease[1] != "running" or lease[2] is None or lease[2] <= now
+            return self._submit_inference_result_in_snapshot(
+                db, worker_id, result, self.clock(),
+            )
+
+    def submit_authenticated_inference_result(self, worker_id, result, *, machine_token):
+        """Authenticate after taking the writer lock, then validate/store atomically."""
+        self.jobs._id(worker_id)
+        with closing(self.jobs._db()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            now = self.clock()
+            if not table_exists(db, 'worker_tokens') or not WorkerTokenStore.authenticate_in_snapshot(
+                db, worker_id, machine_token, clock=lambda: now,
             ):
-                raise ValueError("Inference result has no valid execution lease")
-            job = validate_job(json.loads(row[1]))
-            if job["job_id"] != row[0]:
-                raise ValueError("Inference job was changed")
-            if job["version"] == 4 and table_exists(db, "worker_native_stop_handoffs") and db.execute(
-                "SELECT 1 FROM worker_native_stop_handoffs WHERE worker_id=? AND job_id=? AND lease_sha256=?",
-                (worker_id, job["job_id"], hashlib.sha256(job["lease_token"].encode("ascii")).hexdigest()),
-            ).fetchone():
-                raise ValueError("Inference was handed off to the STOP supervisor")
-            return self._store_result_in_snapshot(db, worker_id, job, result, now)
+                raise PermissionError("Invalid worker credentials")
+            return self._submit_inference_result_in_snapshot(db, worker_id, result, now)
+
+    def _submit_inference_result_in_snapshot(self, db, worker_id, result, now):
+        """Validate UCI and store only a receipt; Arena owns checkpoint/lease completion."""
+        if not db.in_transaction:
+            raise ValueError("Inference result requires an active coordinator transaction")
+        if not isinstance(result, dict):
+            raise ValueError("Invalid inference result")
+        self.jobs._reject_update_hold(db, worker_id)
+        self.jobs._reject_pending_pause(db, worker_id)
+        self.jobs._reject_pending_resume(db, worker_id)
+        row = db.execute(
+            "SELECT job_id,job_json FROM worker_inference_assignments WHERE worker_id=?",
+            (worker_id,),
+        ).fetchone()
+        lease = db.execute(
+            "SELECT job_id,state,deadline FROM worker_job_safety WHERE worker_id=?",
+            (worker_id,),
+        ).fetchone()
+        if not row or not lease or lease[0] != row[0] or (
+            lease[1] != "running" or lease[2] is None or lease[2] <= now
+        ):
+            raise ValueError("Inference result has no valid execution lease")
+        job = validate_job(json.loads(row[1]))
+        if job["job_id"] != row[0]:
+            raise ValueError("Inference job was changed")
+        if job["version"] == 4 and table_exists(db, "worker_native_stop_handoffs") and db.execute(
+            "SELECT 1 FROM worker_native_stop_handoffs WHERE worker_id=? AND job_id=? AND lease_sha256=?",
+            (worker_id, job["job_id"], hashlib.sha256(job["lease_token"].encode("ascii")).hexdigest()),
+        ).fetchone():
+            raise ValueError("Inference was handed off to the STOP supervisor")
+        return self._store_result_in_snapshot(db, worker_id, job, result, now)
 
     @staticmethod
     def _store_result_in_snapshot(db, worker_id, job, result, now):
