@@ -1,0 +1,44 @@
+#!/usr/bin/python3 -I
+"""Root-owned restricted login executable; never a general shell."""
+import os
+import stat
+import sys
+from pathlib import Path
+
+TOKEN = "arena-preview-relay-v1"
+if (sys.argv[1:] != ["-c", TOKEN]
+        or os.environ.get("SSH_ORIGINAL_COMMAND") != TOKEN
+        or os.getuid() != os.geteuid() or os.geteuid() == 0
+        or os.isatty(0) or os.isatty(1)):
+    raise SystemExit(1)
+# Ignore session environment and user Python paths. The executable and
+# installed release are root-controlled, verified at provisioning.
+os.environ.clear()
+sys.dont_write_bytecode = True
+try:
+    base = Path("/opt/arena-visual-preview")
+    link = base / "current"
+    info = link.lstat()
+    if not stat.S_ISLNK(info.st_mode) or info.st_uid != 0:
+        raise ValueError()
+    release = link.resolve(strict=True)
+    if release.parent != base / "releases" or len(release.name) != 40 or any(c not in "0123456789abcdef" for c in release.name):
+        raise ValueError()
+    for path in (Path("/"), Path("/opt"), base, base / "releases", release, release / "tools"):
+        info = path.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+            raise ValueError()
+    modules = list((release / "tools").iterdir())
+    if not modules or len(modules) > 64:
+        raise ValueError()
+    for path in modules:
+        info = path.lstat()
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0
+                or info.st_mode & 0o022 or info.st_nlink != 1
+                or path.suffix != ".py"):
+            raise ValueError()
+    sys.path.insert(0, str(release))
+    from tools.visual_preview_relay import main
+    raise SystemExit(main())
+except (OSError, ValueError, ImportError):
+    raise SystemExit(1)

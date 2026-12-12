@@ -48,3 +48,21 @@ Android release zweryfikowano przez publiczne [metadane Latest](https://github.c
 ## Granica nadzorowanego dispatchu (#291)
 
 Oprócz generowanej powyżej bramki NATIVE_DISPATCH_ENABLED kod Android zawiera osobną stałą SUPERVISOR_HANDOFF_ENABLED, również ustawioną na false. Kontrolna kompilacja nadzorcy i kontraktu Binder nie jest dowodem aktywacji ani podpisanego wydania osobnego pakietu. Nie zmienia statusu Windows, Linux i macOS Apple Silicon ani wymagań fizycznego odbioru #473. Zobacz [walidację nadzorcy](ci-cd.md#walidacja-nadzorcy-stop).
+
+## Diagnostyka natywnego Androida (#394)
+
+Etap 1 dodaje pasywny odczyt fazy, build identity i efektywnego kontekstu istniejącego mostu. Nie zmienia macierzy platform, flag dispatchu, ręcznego benchmarku ani przekazania do nadzorcy. Kontrolna kompilacja nie jest testem fizycznym ani wydaniem APK.
+
+## Polityka Android CI (#441 A)
+
+Joby Android PR i main zachowują selektywne rzeczywiste buildy, ale nie udostępniają plików APK. Zmiana jednego z dwóch plików polityki selektywnego/reusable Android CI uruchamia Android także bez zmiany kodu aplikacji. Linux/Windows pozostają w dotychczasowym stanie; retencja desktopu bez zmian, kompilacja Android nie zastępuje istniejącego artefaktu. Osobny release wymaga dotychczasowej autoryzacji.
+
+## Zakres bramki zasobów Android (#295)
+
+Bramka etapu A dotyczy istniejącego natywnego wykonawcy i przygotowania modeli Android. Nie zmienia polityki Windows, Linux, macOS ani legacy Termux; nie deklaruje zastosowania limitów w tych środowiskach. Wszystkie flagi natywnego wykonania i benchmarku pozostają wyłączone.
+
+## Zakres estymatora #295
+
+Analiza jest przeznaczona dla zreviewowanej polityki natywnego Android CPU ARM64, a nie dla Termux, Windows, Linux czy macOS. Współdzielone testy hosta nie dowodzą rzeczywistych alokacji na urządzeniu.
+
+Pomiar wejść #442 działa w wybranym przez istniejący selektor jobie Android ARM64, zarówno dla PR, jak i dla main. Przy niedostępnym pomiarze job kontynuuje kompilację.

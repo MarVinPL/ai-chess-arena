@@ -21,3 +21,25 @@ finalize_arena_result zapisuje autorytatywny checkpoint i zwalnia dzierżawę w 
 ## Nadzorowany STOP i recovery (#291)
 
 Trwała oferta przypina dokładny przydział i dzierżawę, a niezależny obserwator podpisuje rejestrację, ukończenie albo zakończenie izolowanego executora. Dla przydziału powiązanego ze stanem Areny ACK wymaga zaufanego dowodu i zgodności kanonicznego checkpointu; sam STOP2 receipt nie jest ACK. Podpisane ukończenie dostarczone po STOP może zostać zapisane jako dowód wyłącznie dla STOP, bez zapisu wyniku inferencji; ponowienia po restarcie i utracie odpowiedzi są idempotentne. Brak dowodu lub niezgodność dzierżawy, podpisu albo checkpointu pozostawia blokadę. Fizyczny odbiór i aktywacja pozostają odrębnymi etapami.
+
+## Obserwacja lokalnego join (#394)
+
+Rejestr diagnostyczny wiąże pomiary z właścicielem sesji i zachowuje ostatni wynik po join. Wynik błędu/anulowania nie zawiera wymyślonych pomiarów. To nie jest nowy dowód STOP, quiescence ani potwierdzenie zastosowania ruchu: dotychczasowe bramki i trwały outbox STOP są niezależne i niezmienione.
+
+Wynik lokalny odróżnia sukces pomiaru, znaną odmowę, znane anulowanie/przekroczenie czasu i błąd; dla wymuszonego join bez rozpoznanej przyczyny pozostaje interrupted_cause_unknown. Nie klasyfikuje przyczyny przez analizę tekstu błędu ani nie opisuje potwierdzenia ruchu/STOP przez serwer.
+
+## Zmiana preferencji a odzyskiwanie (#295)
+
+Odmowa bramki zasobów lub zmiana rewizji preferencji nie oznacza potwierdzenia STOP, idle, ACK checkpointu ani zwolnienia hold. Zachowano dotychczasowe ścieżki join, cleanup, fencing i recovery, w tym odrębne odzyskiwanie istniejącego nadzorcy. Nowa transmisja modelu do nadzorcy nie omija bramki.
+
+## Analiza GGUF podczas końcowego readback (#295)
+
+Częściowy wynik pamięci nie zmienia istniejącej tożsamości local cleanup evidence. Gdy deskryptor zmieni się podczas odczytu, przygotowanie nie jest potwierdzane. Nie zwalniamy hold ani lease, nie odtwarzamy zadań na podstawie estymacji.
+
+## CacheObservation po restarcie i cleanup (#295, C1)
+
+Stan dowodu nie jest zapisywany na dysku. Restart oznacza pusty wpis i nowy losowy identyfikator sesji przy następnej weryfikacji; odzyskana ścieżka, inventory, zapisany partial ani stary cleanup receipt nie przywracają dowodu. Reconcile i konserwacja unieważniają stan przed mutacją. Częściowy dowód nie potwierdza STOP, ACK, idle, gotowości nadzorcy ani niezależnego zakończenia operacji. Bez zmian mechanizmu hold/recovery i właściciela sesji.
+
+## Diagnostyka po invalidation (#295, C3)
+
+Po restarcie, mutacji lub braku zaufanego dowodu cache_observation jest null; kolejne ręczne odczytanie usuwa poprzedni widok. Poprawne historyczne sprawdzenie przygotowania może pozostać odrębnym dowodem z oryginalnym czasem, lecz nie odtwarza cache, applied revision, readiness, lease ani uprawnień do cleanup. Fizyczna obsługa watch Android nadal wymaga testów końcowych.

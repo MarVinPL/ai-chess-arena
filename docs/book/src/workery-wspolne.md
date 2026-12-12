@@ -12,6 +12,9 @@ Worker jest aplikacją wykonawczą Tauri/Rust z GUI. Koordynator przydziela zada
 
 PairingRegistry obsługuje jednorazowe kody, jawne zatwierdzenie administratora, wygasające poświadczenia i odwołanie. Wywołanie approve wymaga wcześniejszej autoryzacji serwerowej. WorkerSessions wiąże sesję z zadaniami; testy obejmują powtórzenie przydziału, odwołanie sesji i nieuprawniony wynik. Wygaśnięcie nie dowodzi bezczynności. Regresje Tauri obejmują brak trwałego zapisu tokenu w plaintext przez onboarding i brak eksportu sekretu przez natywny magazyn.
 
+
+Istniejące IPC stanu tokenu zachowuje saved/missing/unavailable; wynik bool nie jest dowodem braku wpisu. Androidowy, bezargumentowy CredentialDiagnosticV1 (#465) przekazuje odrębny, zamknięty kod historycznej obserwacji, maksymalnie 512 B kanonicznego JSON. Brak dowodu lub nieobsługiwana komenda oznacza UNKNOWN. Nie przekazuje tokenu, identyfikatorów powiązania ani danych dzienników; nie stanowi uprawnienia do rejestracji, transmisji, przydziału lub odzyskania. Zobacz [diagnostykę Android](workery-android.md#pasywna-diagnostyka-poświadczeń-465). Wskazanie GUI jest czyszczone przy zmianach rewizji oraz zakończeniu istniejących operacji poświadczeń, niezależnie od kolejności odpowiedzi IPC.
+
 ## Zasady przydziału
 
 Protokół akceptuje określone pola i weryfikuje korelację wyniku oraz legalność UCI. Szczegóły wersji i limitu: [API](api.md). Odczyt gotowości nie jest przydziałem; właściwy przydział wymaga ponownej walidacji transakcyjnej. Zobacz [inferencję](workery-inferencja.md), [telemetrię](workery-telemetria.md) i [odzyskiwanie](workery-recovery.md).
@@ -29,6 +32,26 @@ Przydział v4 może zostać trwale powiązany przez Arenę z konkretnym poprzedn
 ### Powiązanie zgody z poświadczeniem
 
 Transport #396 używa generacji CredentialVault razem z kanonicznym origin i Worker ID. Rzeczywista wymiana lub odwołanie tokenu zamyka aktywną epokę zgody w tej samej transakcji SQLite. Ponowna rejestracja identycznego tokenu zachowuje generację; nowa generacja nie przenosi lokalnej zgody. Brak zgodności nie zmienia gotowości, przydziałów ani recovery STOP. Zobacz [telemetrię](workery-telemetria.md#transport-i-zgoda-396).
+
+## Lokalny kontrakt snapshotu runtime (#394)
+
+Diagnostyka Androida rozszerza istniejące IPC, bez nowej trasy maszynowej i bez ingerencji w CredentialVault. Identyfikator sesji jest lokalny i losowy; gotowość koordynatora pozostaje nieznana w tym odczycie. Transport dowodów do Areny wymaga odrębnego uzgodnienia wersjonowanego kontraktu i zgody.
+
+## Kontrakt lokalnych preferencji Android (#398)
+
+Natywne IPC zwraca wersję, rewizję, żądane preferencje i jawne enforcement=not_verified/background_supported=false. Nie ma zdalnej zmiany ustawień, nie jest to potwierdzenie zastosowania limitów przez wykonawcę. Desktop zwraca brak obsługi; istniejąca ścieżka UI jest nietknięta do etapu B.
+
+## Status preferencji w panelu (#398)
+
+Edytor Android działa offline i pokazuje zapisany stan oraz niezweryfikowany applied. Zmiana preferencji nie modyfikuje zadań, autoryzacji ani egzekwowania #295. Dotychczasowe poglądowe suwaki pozostają wyłącznie w widoku innych platform.
+
+## Natywne bramki zasobów (#295, etap A)
+
+Zapisane limity #398 są konsumowane przez bramkę przygotowania, cache i natywnego wykonania. Niezależne źródła bezpieczeństwa nie wymagają zgody na raportowanie. Nie ma jeszcze pozytywnej autoryzacji pamięci ani applied revision; pozostają kolejne etapy. Istniejące kontrakty admission, rezerwacji i STOP/ACK są nadrzędne.
+
+## Budżet pamięci przed wykonaniem (#295, etap B)
+
+Dostępny jest częściowy odczyt payloadów z istniejącego zweryfikowanego pliku. Zawsze pozostaje unknown jako pełna estymacja szczytu RAM; pozytywna autoryzacja wymagałaby oddzielnych wiarygodnych dowodów kosztów. Natywne wykonanie i benchmark nadal odmawiane, bez zmiany legacy lub koordynatora.
 
 ## Dowody na potrzeby rekomendacji (#400)
 

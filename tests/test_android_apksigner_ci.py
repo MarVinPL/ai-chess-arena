@@ -13,15 +13,16 @@ def test_android_apksigner_comes_from_installed_sdk_build_tools():
     assert '          apksigner verify --verbose "$apk"' not in text
 
 
-def test_apk_is_verified_before_artifact_upload():
+def test_apk_is_verified_locally_without_artifact_upload():
     text = WORKFLOW.read_text(encoding="utf-8")
-    assert text.index('"$signer" verify --verbose "$apk"') < text.index("actions/upload-artifact@v7")
-    assert 'if-no-files-found: error' in text
+    assert text.index('"$signer" verify --verbose "$apk"') < text.index('sha256sum -- "$apk"')
+    assert 'sha256sum --check "$checksum"' in text
+    assert "actions/upload-artifact" not in text
     assert not any(line.strip() == "workflow_dispatch:" for line in text.splitlines())
 
 
-def test_workflow_only_edits_do_not_build_application():
+def test_android_policy_edits_trigger_real_build():
     parent = (ROOT / ".github/workflows/worker-multiplatform.yml").read_text(encoding="utf-8")
     assert "workflow_dispatch:" not in parent
-    assert "      - '.github/workflows/android-worker-apk.yml'" not in parent
-    assert "      - '.github/workflows/worker-multiplatform.yml'" not in parent
+    for name in ("android-worker-apk.yml", "worker-multiplatform.yml"):
+        assert parent.count("      - '.github/workflows/" + name + "'") == 3

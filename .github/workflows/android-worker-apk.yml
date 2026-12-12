@@ -1,6 +1,6 @@
 name: Android Worker ARM64 APK (reusable)
 
-# Only called by the selective source-change workflow.
+# Compile-only: both callers build and verify locally; never publish an APK.
 # No workflow_dispatch: unchanged code cannot request a build.
 on:
   workflow_call:
@@ -58,8 +58,8 @@ jobs:
       - uses: ./.github/actions/setup-node
         with:
           node-version: '22'
-          cache: npm
-          cache-dependency-path: remote_worker_gui/package-lock.json
+          # No post-job cache save from the APK build workspace.
+          package-manager-cache: false
       - name: Read and validate setup-java gitlink
         id: java-pin
         working-directory: .
@@ -164,6 +164,8 @@ jobs:
         with:
           workspaces: remote_worker_gui/src-tauri
           key: android-arm64
+          # Restore existing Rust dependencies, never save build outputs.
+          save-if: 'false'
       - name: Initialize Android Worker
         run: |
           npm ci
@@ -189,6 +191,11 @@ jobs:
           key: ${{ steps.modules.outputs.key }}
       - name: Install branded Android pawn launcher resources
         run: bash android/install_pawn_icons.sh
+      - name: Measure generated inputs for build evidence
+        working-directory: .
+        env:
+          GRADLE_KEY: ${{ steps.modules.outputs.key }}
+        run: python3 scripts/worker_build_measurements.py "$GRADLE_KEY"
       - name: Compile Android Worker
         run: python3 ../scripts/retry_http_429.py npx --no-install tauri android build --apk --target aarch64 --ci --debug
       - name: Verify signature and SHA-256
@@ -209,24 +216,18 @@ jobs:
           signed_cert="$("$signer" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1)"
           [[ "$signed_cert" =~ ^[0-9a-f]{64}$ ]]
           test "$signed_cert" != 3f0449ec3a2399ec669cce2dcbd6aa7262671345dfb983c33e2cadf4d1b0da12
-          # Derive the public filename from the actual built Android package,
+          # Read the actual version from the built Android package,
           # never a hardcoded workflow version or an untrusted PR input.
           badging="$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk")"
           version="$(sed -n "s/^package:.*versionName='\([^']*\)'.*/\1/p" <<< "$badging" | head -n 1)"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
             echo "::error::Unsupported Android APK versionName"; exit 1;
           }
-          # CI/debug artifacts are pre-release builds, even on main.
-          # A separately approved release workflow may omit the pre suffix.
-          name="ai-chess-arena-worker-v${version}-pre${GITHUB_RUN_NUMBER}-arm64.apk"
-          mkdir -p dist
-          cp "$apk" "dist/$name"
-          (cd dist && sha256sum "$name" > SHA256SUMS)
-          (cd dist && sha256sum --check SHA256SUMS)
-      - uses: actions/upload-artifact@v7
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        with:
-          name: ai-chess-arena-worker-arm64-ci-debug
-          path: remote_worker_gui/dist/
-          if-no-files-found: error
-          retention-days: 90
+          # Keep the actual version and SHA-256 in the job log; no binary
+          # artifact or build directory leaves this runner.
+          checksum="$(mktemp "$RUNNER_TEMP/android-ci-sha256.XXXXXX")"
+          trap 'rm -f -- "$checksum"' EXIT
+          sha256sum -- "$apk" > "$checksum"
+          sha256sum --check "$checksum"
+          printf 'compile-only: verified versionName=%s\n' "$version"
+          cat "$checksum"

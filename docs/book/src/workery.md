@@ -20,6 +20,8 @@ Repozytorium zawiera aplikację Worker opartą na Tauri i Rust oraz moduły GUI.
 
 Zadanie zawiera tożsamość modelu, pozycję i limity inferencji; wynik jest sprawdzany przez koordynatora zgodnie z [kontraktem API](api.md). Szczegóły: [architektura i komunikacja](workery-wspolne.md), [backend inferencji](workery-inferencja.md).
 
+Pasywna diagnostyka poświadczeń Android (#465) pokazuje wyłącznie ostatnią zredagowaną obserwację istniejącego odczytu natywnego w bieżącym procesie. Nie wykonuje dodatkowego odczytu magazynu i nie potwierdza aktualnej autoryzacji ani gotowości Workera. Brak rozstrzygającej obserwacji oznacza UNKNOWN. Szczegóły: [Android Worker](workery-android.md). Wskazanie jest czyszczone po zakończeniu lokalnej zmiany poświadczeń, także gdy odczyt diagnostyczny wyprzedził jej zakończenie.
+
 ## Telemetria i platformy
 
 Walidacja telemetrii i zasobów jest wspólna dla mechanizmów koordynatora; zobacz [telemetrię](workery-telemetria.md). Workflow multiplatform zawiera selektywną kompilację źródeł Workera, a oddzielny workflow testuje Rust. Status każdej platformy wymaga niezależnych dowodów: [macierz platform](workery-platformy.md).
@@ -46,6 +48,26 @@ Kod przygotowuje oddzielny pakiet nadzorcy z izolowanym executorem oraz wzajemn�
 ## Dobrowolny transport telemetrii (#396)
 
 Android ma odrębną zgodę na transmisję profilu i lokalnych pomiarów. Transport korzysta z istniejącego kolektora, trwałego outboxa oraz osobnych operacji Worker API. Nie uruchamia obliczeń i nie jest dowodem gotowości. [Kontrakt i ograniczenia telemetrii](workery-telemetria.md#transport-i-zgoda-396).
+
+## Metryki istniejącego runtime (#394)
+
+Lokalna diagnostyka Androida udostępnia spójny snapshot oraz ostatnią obserwację sesji, bez dodatkowego kolektora i transportu. Rzeczywista dostępność zasobów, limity operatora i koszt pamięci pozostają odrębnymi dowodami. Nie zmieniono przydziałów ani gotowości.
+
+## Trwałe preferencje lokalne Android (#398)
+
+Etap A udostępnia natywny magazyn żądanych limitów z wersjonowaniem i atomową aktualizacją CAS. Nie zmienia aktywacji Workerów, UI, zgody raportowania, gotowości ani egzekwowania limitów przez wykonawcę. Integracja panelu i zastosowanie limitów mają odrębne etapy.
+
+## Panel lokalny preferencji (#398, etap B)
+
+Używa istniejącego natywnego magazynu i jednego kolektora. Wyświetla rzeczywistą lokalną migawkę #394 oraz osobną historię pomiarów. Brak dowodu zastosowanych limitów pozostaje nieznany; #295 i transport dowodów do #400 są oddzielnymi zadaniami.
+
+## Lokalne limity natywnego wykonawcy (#295)
+
+Etap A egzekwuje jawne preferencje dysku i energii przy przygotowaniu oraz bramkuje natywne wykonanie, które pozostaje fail-closed bez estymacji RAM. Nie uruchamia dispatchu, benchmarku, publikacji ani nowych raportów. Rewizja preferencji nie jest jeszcze dowodem applied.
+
+## Estymator pamięci Android (#295)
+
+Ograniczona analiza metadanych pozwala rozliczyć nominalne payloady w wąskim podzbiorze GGUF. Nie jest estymatorem górnej granicy całego RAM i nie nadaje gotowości do wykonania. Żadna flaga wykonawcza nie jest aktywowana.
 
 ## Rekomendacje przydziałów (#400)
 
