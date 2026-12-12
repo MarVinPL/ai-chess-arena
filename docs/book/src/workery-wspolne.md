@@ -1,0 +1,54 @@
+# Architektura i komunikacja
+
+Dokumentacja robocza, kod main z 02.12.2026 (`bf8bed2`). Nie jest dowodem instalacji, aktywacji ani fizycznego E2E. Odbiór końcowy: [#498](https://github.com/MarVinPL/ai-chess-arena/issues/498).
+
+[Workery — przegląd](workery.md).
+
+## Podział odpowiedzialności
+
+Worker jest aplikacją wykonawczą Tauri/Rust z GUI. Koordynator przydziela zadanie, przechowuje stan rozgrywki i zatwierdza wynik. Zadanie przekazuje tożsamość modelu, pozycję i limity inferencji; Worker proponuje ruch UCI, nie zapisuje samodzielnie autorytatywnego stanu partii. Wersje manifestów znajdują się w [rozdziale nadrzędnym](workery.md#aplikacja-i-kontrakt).
+
+## Parowanie i poświadczenia
+
+PairingRegistry obsługuje jednorazowe kody, jawne zatwierdzenie administratora, wygasające poświadczenia i odwołanie. Wywołanie approve wymaga wcześniejszej autoryzacji serwerowej. WorkerSessions wiąże sesję z zadaniami; testy obejmują powtórzenie przydziału, odwołanie sesji i nieuprawniony wynik. Wygaśnięcie nie dowodzi bezczynności. Regresje Tauri obejmują brak trwałego zapisu tokenu w plaintext przez onboarding i brak eksportu sekretu przez natywny magazyn.
+
+
+Istniejące IPC stanu tokenu zachowuje saved/missing/unavailable; wynik bool nie jest dowodem braku wpisu. Androidowy, bezargumentowy CredentialDiagnosticV1 (#465) przekazuje odrębny, zamknięty kod historycznej obserwacji, maksymalnie 512 B kanonicznego JSON. Brak dowodu lub nieobsługiwana komenda oznacza UNKNOWN. Nie przekazuje tokenu, identyfikatorów powiązania ani danych dzienników; nie stanowi uprawnienia do rejestracji, transmisji, przydziału lub odzyskania. Zobacz [diagnostykę Android](workery-android.md#pasywna-diagnostyka-poświadczeń-465). Wskazanie GUI jest czyszczone przy zmianach rewizji oraz zakończeniu istniejących operacji poświadczeń, niezależnie od kolejności odpowiedzi IPC.
+
+## Zasady przydziału
+
+Protokół akceptuje określone pola i weryfikuje korelację wyniku oraz legalność UCI. Szczegóły wersji i limitu: [API](api.md). Odczyt gotowości nie jest przydziałem; właściwy przydział wymaga ponownej walidacji transakcyjnej. Zobacz [inferencję](workery-inferencja.md), [telemetrię](workery-telemetria.md) i [odzyskiwanie](workery-recovery.md).
+
+Źródła kodu i testów (main): [remote_worker_protocol.py](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_protocol.py), [remote_worker_pairing.py](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_pairing.py), [remote_worker_sessions.py](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_sessions.py), [remote_worker_inference_delivery.py](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_inference_delivery.py), [remote_worker_gui/src-tauri/src/credential_vault.rs](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_gui/src-tauri/src/credential_vault.rs), [tests/test_remote_worker_pairing.py](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/tests/test_remote_worker_pairing.py), [tests/test_remote_worker_sessions.py](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/tests/test_remote_worker_sessions.py), [tests/test_remote_worker_tauri.py](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/tests/test_remote_worker_tauri.py).
+
+## Granice zaufania nadzorowanego zadania (#291)
+
+Przydział v4 może zostać trwale powiązany przez Arenę z konkretnym poprzednikiem checkpointu. Worker i niezależny obserwator mają odrębne granice zaufania; token Workera nie zastępuje podpisu obserwatora ani nie jest przekazywany do izolowanego executora. Nierozliczone przekazanie blokuje zwykłą zmianę poświadczeń i kolejną lokalną operację. Uwierzytelniony odczyt statusu dokładnej dzierżawy nie zatwierdza ruchu, nie zwalnia dzierżawy Areny i nie stanowi zgody na instalację. Zobacz [API](api.md#nadzorowana-inferencja-android-v4) i [recovery](workery-recovery.md#nadzorowany-stop-i-recovery-291).
+
+## Granica koordynatora HTTP (#314)
+
+`worker_backend.py` konsumuje 26 znanych operacji maszynowych i osobną operację podpisanego obserwatora STOP. Korzysta z dotychczasowego Handlera, parsera, limitera i autorytatywnej bazy oraz stanu koordynatora. Wspólne moduły domenowe nie są przenoszone do pakietów wykonawczych. Odmienne flagi Phone API, obserwatora, inferencji i informacyjnego feedu wydań pozostają niezależne. Refaktoryzacja #314 nie zmieniała klienta Android. #396 dodaje natywny transport telemetrii bez rozszerzenia izolowanych pakietów runtime.
+
+### Powiązanie zgody z poświadczeniem
+
+Transport #396 używa generacji CredentialVault razem z kanonicznym origin i Worker ID. Rzeczywista wymiana lub odwołanie tokenu zamyka aktywną epokę zgody w tej samej transakcji SQLite. Ponowna rejestracja identycznego tokenu zachowuje generację; nowa generacja nie przenosi lokalnej zgody. Brak zgodności nie zmienia gotowości, przydziałów ani recovery STOP. Zobacz [telemetrię](workery-telemetria.md#transport-i-zgoda-396).
+
+## Lokalny kontrakt snapshotu runtime (#394)
+
+Diagnostyka Androida rozszerza istniejące IPC, bez nowej trasy maszynowej i bez ingerencji w CredentialVault. Identyfikator sesji jest lokalny i losowy; gotowość koordynatora pozostaje nieznana w tym odczycie. Transport dowodów do Areny wymaga odrębnego uzgodnienia wersjonowanego kontraktu i zgody.
+
+## Kontrakt lokalnych preferencji Android (#398)
+
+Natywne IPC zwraca wersję, rewizję, żądane preferencje i jawne enforcement=not_verified/background_supported=false. Nie ma zdalnej zmiany ustawień, nie jest to potwierdzenie zastosowania limitów przez wykonawcę. Desktop zwraca brak obsługi; istniejąca ścieżka UI jest nietknięta do etapu B.
+
+## Status preferencji w panelu (#398)
+
+Edytor Android działa offline i pokazuje zapisany stan oraz niezweryfikowany applied. Zmiana preferencji nie modyfikuje zadań, autoryzacji ani egzekwowania #295. Dotychczasowe poglądowe suwaki pozostają wyłącznie w widoku innych platform.
+
+## Natywne bramki zasobów (#295, etap A)
+
+Zapisane limity #398 są konsumowane przez bramkę przygotowania, cache i natywnego wykonania. Niezależne źródła bezpieczeństwa nie wymagają zgody na raportowanie. Nie ma jeszcze pozytywnej autoryzacji pamięci ani applied revision; pozostają kolejne etapy. Istniejące kontrakty admission, rezerwacji i STOP/ACK są nadrzędne.
+
+## Budżet pamięci przed wykonaniem (#295, etap B)
+
+Dostępny jest częściowy odczyt payloadów z istniejącego zweryfikowanego pliku. Zawsze pozostaje unknown jako pełna estymacja szczytu RAM; pozytywna autoryzacja wymagałaby oddzielnych wiarygodnych dowodów kosztów. Natywne wykonanie i benchmark nadal odmawiane, bez zmiany legacy lub koordynatora.

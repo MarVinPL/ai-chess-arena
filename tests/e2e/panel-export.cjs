@@ -24,7 +24,7 @@ async function run(browser, empty) {
     assert.ok(Number.isInteger(port) && port > 0);
     const origin = 'http://127.0.0.1:' + port;
     for (const width of [320,1280]) {
-      context = await browser.newContext({viewport:{width,height:800},acceptDownloads:true});
+      context = await browser.newContext({serviceWorkers:"block",viewport:{width,height:800},acceptDownloads:true});
       await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
       const page = await context.newPage();
       await page.addInitScript(() => localStorage.setItem('arena.piece-style','unicode'));

@@ -35,7 +35,7 @@ class ModelSearchTests(unittest.TestCase):
         from pathlib import Path
         root = Path(server.__file__).parent
         self.assertFalse(hasattr(server, 'random_hf_model'))
-        for path in ('server.py', 'index.html', 'web/js/arena.js'):
+        for path in ('server.py', 'web_panel_read_api.py', 'web_panel_write_api.py', 'index.html', 'web/js/arena.js'):
             content = (root / path).read_text()
             self.assertNotIn('/api/models/random', content)
             self.assertNotIn('model-random-button', content)

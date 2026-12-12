@@ -3,15 +3,17 @@ const path = require('node:path');
 const {execFileSync} = require('node:child_process');
 const {chromium} = require('playwright');
 const {fixture} = require('./panel-interaction.cjs');
+const {verifyBrowserSandbox} = require('./sandbox-check.cjs');
 
 (async()=>{
   assert.ok(process.env.DISPLAY, 'Run with xvfb-run -a');
   const browser = await chromium.launch({
     executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE||'/usr/bin/chromium',
-    headless:false,chromiumSandbox:true,args:['--window-size=1280,900','--window-position=0,0'],
+    headless:false,chromiumSandbox:true,args:['--enable-automation','--window-size=1280,900','--window-position=0,0'],
   });
   try {
-    const context=await browser.newContext({viewport:null});
+    await verifyBrowserSandbox(browser);
+    const context=await browser.newContext({serviceWorkers:"block",viewport:null});
     const page=await context.newPage();
     await page.route('**/*',fixture);
     await page.addInitScript(()=>localStorage.setItem('arena.piece-style','unicode'));

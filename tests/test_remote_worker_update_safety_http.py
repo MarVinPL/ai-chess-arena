@@ -495,6 +495,8 @@ def test_journal_evidence_blocks_each_unresolved_record(endpoint, table, values,
     db, token, post = endpoint
     journal_idle(db)
     with sqlite3.connect(db) as conn:
+        if table == "worker_inference_assignments":
+            table += " (worker_id,job_id,job_json,created_at)"
         conn.execute(f"INSERT INTO {table} VALUES ({','.join('?' for _ in range(len(values)+1))})",
                      (WORKER_ID, *values))
     status, data = post(request_data(token), route="update-journal-evidence")
@@ -650,7 +652,7 @@ def test_journal_init_blocks_direct_sql_for_the_fenced_worker(endpoint):
             ("UPDATE worker_job_safety SET updated_at=? WHERE worker_id=?", (time.time(), WORKER_ID)),
             ("INSERT OR REPLACE INTO worker_job_safety VALUES (?,?,'running',?,?)",
              (WORKER_ID, "job_12345678", time.time() + 30, time.time())),
-            ("INSERT INTO worker_inference_assignments VALUES (?,?,?,?)",
+            ("INSERT INTO worker_inference_assignments (worker_id,job_id,job_json,created_at) VALUES (?,?,?,?)",
              (WORKER_ID, "job_12345678", "{}", 1)),
             ("INSERT INTO worker_inference_capabilities VALUES (?,?,?,?)", (WORKER_ID, "a"*64, 1, 2)),
             ("INSERT INTO worker_update_holds VALUES (?,?,?,?)", (WORKER_ID, "a"*64, 1, 2)),

@@ -1,0 +1,89 @@
+# Android Worker
+
+Dokumentacja robocza, kod main z 02.12.2026 (`bf8bed2`). Nie jest dowodem instalacji, aktywacji ani fizycznego E2E. Odbiór końcowy: [#498](https://github.com/MarVinPL/ai-chess-arena/issues/498).
+
+[Workery — przegląd](workery.md).
+
+## Status i zakres
+
+Bramki jobów Android ARM64 dla PR i main: [generowana macierz](workery-platformy.md#bramki-z-kodu). Publiczny release Latest worker-v0.1.5 zawiera APK ARM64; versionCode 1006 wynika z odbioru [#461](https://github.com/MarVinPL/ai-chess-arena/issues/461). To dowód wydania, nie instalacji ani zgodności każdego aktualnego commita.
+
+## Instalacja i konfiguracja
+
+Do fizycznego odbioru stosować wyłącznie zatwierdzone, właściwie podpisane wydanie i konfigurację zgodną z koordynatorem. GUI zawiera obsługę poświadczeń, wersji i stanu urządzenia. Parowanie i autoryzacja: [mechanizmy wspólne](workery-wspolne.md). Artefakt kontrolnego CI nie jest autoryzowaną aktualizacją. Końcowy zestaw APK/backend oraz instalacja wymagają odbioru [#473](https://github.com/MarVinPL/ai-chess-arena/issues/473).
+
+## Inferencja i modele
+
+W kodzie znajdują się moduły osadzonego llama.cpp, natywnego executora, cyklu życia modelu, preflight, cache, pobierania i QUIC. Aktualną wartość źródłowej bramki natywnego dispatchu podaje [generowana macierz](workery-platformy.md#bramki-z-kodu). Według rozliczenia [#295](https://github.com/MarVinPL/ai-chess-arena/issues/295) domyślna ścieżka używa lokalnej usługi llama.cpp; działająca ścieżka bez Termux pozostaje do odbioru. Obecność modułu nie jest dowodem jego aktywacji. Zobacz [inferencję](workery-inferencja.md) i [telemetrię](workery-telemetria.md).
+
+## Aktualizacje i diagnostyka
+
+Kod rozdziela rozpoznanie kandydata, pobieranie, tożsamość pakietu, stan instalacji, dziennik i recovery. Aktualizacja wymaga właściwej weryfikacji pakietu i koordynatorowego zezwolenia; sam stan online lub deklaracja idle nie wystarcza. Podpisywanie i wydanie są odrębne od zwykłego CI (zobacz [CI/CD](ci-cd.md)). Testy feedu sprawdzają brak podawania starych kandydatów po awarii, współdzielenie odświeżenia i kontrolę paginacji, nie fizyczną instalację. Przy nierozliczonym STOP lub checkpoint obowiązuje [blokada odzyskiwania](workery-recovery.md). Lokalny trening poza Windows pozostaje odłożonym zakresem [#502](https://github.com/MarVinPL/ai-chess-arena/issues/502).
+
+Źródła kodu i testów (main): [.github/workflows/worker-multiplatform.yml](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/.github/workflows/worker-multiplatform.yml), [remote_worker_gui/src-tauri/src/android_native_executor.rs](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_gui/src-tauri/src/android_native_executor.rs), [remote_worker_gui/src-tauri/src/android_embedded_llama.rs](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_gui/src-tauri/src/android_embedded_llama.rs), [remote_worker_gui/src-tauri/src/android_model_lifecycle.rs](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_gui/src-tauri/src/android_model_lifecycle.rs), [remote_worker_gui/src-tauri/src/android_model_cache.rs](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_gui/src-tauri/src/android_model_cache.rs), [remote_worker_gui/src-tauri/src/android_model_quic.rs](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_gui/src-tauri/src/android_model_quic.rs), [remote_worker_gui/src-tauri/src/android_update_coordinator.rs](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_gui/src-tauri/src/android_update_coordinator.rs), [remote_worker_gui/src-tauri/src/android_update_identity.rs](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_gui/src-tauri/src/android_update_identity.rs), [android_release_feed.py](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/android_release_feed.py), [tests/test_android_release_feed.py](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/tests/test_android_release_feed.py), [tests/test_android_release_registry.py](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/tests/test_android_release_registry.py).
+
+## Pasywna diagnostyka poświadczeń (#465)
+
+Profil CredentialDiagnosticV1 pokazuje ostatni opublikowany wynik zwykłego natywnego odczytu tokenu w bieżącym procesie. Ręczne IPC `inspect_worker_credential_diagnostic` czyta wyłącznie atomową obserwację z RAM: bez otwierania SharedPreferences/Keystore, odszyfrowywania, ponowienia odczytu, dzienników i sieci. Po restarcie albo przy niejednoznacznym dowodzie wynik to UNKNOWN. Starszy poprawnie odszyfrowany format pozostaje zablokowany (LEGACY_UNBOUND oznacza zgodność składniową, nie dowód pochodzenia); MISSING i KEY_MISSING nie są emitowane w tym profilu. COMMIT_UNCERTAIN dotyczy wspólnej niepewności zapisu, nie jest dowodem awarii konkretnego rekordu. Diagnostyka nie zmienia zgód, gotowości, tożsamości, STOP ani ścieżek aktualizacji i nie jest bieżącym stanem lub autoryzacją. Nie resetować danych aplikacji; migracja i odzyskanie starszego poświadczenia pozostają poza tym zakresem. Fizyczny odbiór #473 pozostaje odrębny.
+
+Wskazanie diagnostyczne jest unieważniane również po zakończeniu istniejącego zapisu, usunięcia i odświeżenia stanu tokenu (także przy błędzie). Nie uruchamia to żadnej dodatkowej operacji natywnej.
+
+## Niezależny nadzorca STOP (#291)
+
+Ścieżka nadzorowana wykorzystuje osobny pakiet Android z izolowanym executorem, wzajemną weryfikacją certyfikatów i UID oraz przekazaniem zweryfikowanego deskryptora GGUF przez Binder. Obie bramki wykonania są domyślnie wyłączone. Brak przypiętych produkcyjnych certyfikatów, niepodpisany nadzorca i nieodebrane fizycznie wykonanie nie pozwalają uznać tej ścieżki za gotową do instalacji lub dispatchu. Odbiór fizyczny pozostaje w #473; szczegóły w [recovery](workery-recovery.md#nadzorowany-stop-i-recovery-291).
+
+## Udostępnianie telemetrii (#396)
+
+Pomiary lokalne i transmisja do Areny mają odrębne kontrolki. Włączenie raportowania wymaga jawnego działania, potwierdzonej epoki i trwałego zapisu sesji. Raporty tylko na pierwszym planie, bez dodatkowego kolektora. Wyłączenie zatrzymuje lokalne próby przed uzgodnieniem z serwerem; status rozróżnia stan lokalny, potwierdzenie Areny i niepewność. Po restarcie procesu lub zmianie powiązania należy jawnie uzgodnić stan i ponownie wyrazić zgodę. Nie resetować danych aplikacji w celu obejścia niepewnego dziennika. [Telemetria](workery-telemetria.md#transport-i-zgoda-396) nie zastępuje STOP, ACK ani rezerwacji aktualizatora.
+
+## Pasywny odczyt runtime (#394, etap 1)
+
+Istniejąca diagnostyka `inspect_embedded_llama_engine` otrzymuje lokalny `runtime_snapshot` v1. Odróżnia dostępność ABI, fazę natywnego mostu, legacy generation i lokalną tożsamość właściciela sesji. Parametry efektywnego kontekstu pochodzą z getterów przypiętego llama.cpp, a nie deklarowanych ustawień sprzętu. Brak kontekstu, niestabilna obserwacja albo brak powiązania właściciela oznacza nieznane pola. Odczyt nie ładuje GGUF, nie inicjuje inferencji i nie wywołuje benchmarku. Obejmuje proces aplikacji; nie jest atestacją izolowanego executora ani potwierdzeniem gotowości Areny. Obie bramki wykonawcze pozostają wyłączone.
+
+## Natywne preferencje zasobów (#398, etap A)
+
+Wersjonowany magazyn v1 `worker-resource-preferences-v1.json` w prywatnym katalogu no-backup zapisuje żądane preferencje lokalnego operatora. Każdy z ośmiu limitów ma osobny stan configured/not_configured/unknown: rezerwy RAM i dysku, maksymalna pamięć wykonania, maksymalny kontekst i wątki, minimalna bateria, maksymalny stan termiczny i wymóg ładowania. Bajty są całkowite od 0 do 2^53−1; zero maksymalnej pamięci jest świadomym zakazem dodatniego zapotrzebowania. Kontekst i wątki: 1..2147483647, bateria 0..100, termika 0..6, ładowanie boolean. To granice reprezentacji/kontraktu, nie deklaracja obsługi wszystkich wartości przez runtime. Brak konfiguracji nie jest automatycznie zgodą na dowolne zużycie.
+
+Etap A udostępnia natywne IPC `read_local_resource_preferences`, `initialize_local_resource_preferences` i `save_local_resource_preferences` tylko na Androidzie. Zapis przyjmuje dokładną poprzednią rewizję i ścisły dokument JSON desired, bez arbitralnych wartości limitów. Lokalny monitoring jest jedynym polem migrowanym z dotychczasowego WebView: tylko dosłowne "1" oznacza ON, pozostałe wartości OFF; istniejący rekord nie jest nadpisywany migracją. Etap B dopiero po odczycie trwałego rekordu przełączy UI i usunie stary klucz. Stare suwaki i stan raportowania nie są migrowane. Nie zmieniono dotychczasowego UI ani kolektora.
+
+## Integracja preferencji z panelem (#398, etap B)
+
+Panel Android zastępuje poglądowe suwaki osiem razy wersjonowanymi stanami limitów, z etykietami i jednostkami. Wartości żądane w edytorze, zapisane w natywnym rekordzie oraz niezweryfikowane zastosowanie przez runtime są rozdzielone. Walidacja UI nie zastępuje zamkniętego schematu Rust; błędna wartość wskazuje pole i przenosi fokus. Zapis działa offline. Konflikt CAS lub brak potwierdzenia nie nadpisuje nowszej rewizji ani nie odtwarza poprzednich deklaracji; wymagany jest ponowny odczyt. Wczytanie natywnych preferencji obejmuje potwierdzony odczyt zwrotny przed usunięciem jedynego migrowanego klucza localStorage; awaria pozostawia stary klucz, ale nie uruchamia pomiarów. Brak pliku oznacza inicjalizację z unknown limitami. Nie migrujemy suwaków ani zgody raportowania. Background nadal nieobsługiwany.
+
+## Automatyczna kompilacja bez dystrybucji (#441 A)
+
+PR i main wykonują pełne kontrolne buildy Android ARM64, z podpisem debug, kontrolą historycznego certyfikatu, wersji i sumy SHA-256, bez publikacji APK. Wynik compile-only nie stanowi wydania, autoryzacji instalacji ani dowodu fizycznego działania Workera. Autoryzowany Trusted Release nadal odrębny; nie zmienia się wersjonowanie, rejestr ani chronione klucze.
+
+## Natywne bramki preferencji (#295, etap A)
+
+W istniejącym magazynie #398 natywna operacja odczytuje typowany snapshot ośmiu limitów i rewizję. Brak pliku, korupcja, stan niepewny lub nieznana obowiązkowa rezerwa oznaczają odmowę. Przygotowanie i ponowne użycie wymagają jawnej rezerwy dysku i rozstrzygniętych preferencji baterii, termiki i ładowania; nie wymagają jeszcze estymacji RAM potrzebnej dla inferencji. Efektywna rezerwa dysku to maksimum 10 GiB i jawnej rezerwy operatora, wspólne dla HTTPS i QUIC/JNI. Istniejąca ścieżka HTTPS sprawdza rezerwę także przed i po pełnej weryfikacji cache; HttpEngine nadal odmawia nadpisania istniejącego modelu. Nie uruchamiamy automatycznego GC lub transferu.
+
+Load, inferencja i benchmark dodatkowo wymagają jawnej rezerwy RAM, zgodności stałego kontekstu 2048 i dwóch wątków oraz znanego limitu pamięci. Do dostarczenia wiarygodnego estymatora etap B odmawia tych operacji, także przy świadomie nieskonfigurowanym limicie maksymalnej pamięci. Zero maksymalnej pamięci odmawia dodatniego zapotrzebowania. Nie zmieniono parametrów C++ ani flag. Nie deklarujemy zastosowania rewizji ani twardego limitu alokacji. Legacy Termux nie jest dowodem egzekwowania tych limitów; izolowany nadzorca pozostaje nieaktywny i nie ma jeszcze kontraktu applied.
+
+## Ograniczony estymator pamięci (#295, etap B)
+
+W ramach istniejącego przygotowania GGUF, dopiero po dołączeniu transportu oraz pełnym lokalnym readback SHA-256/rozmiaru/magic, ten sam deskryptor dostarcza metadane do ograniczonej analizy. Nie otwieramy dodatkowego pliku, nie uruchamiamy llama.cpp, nie pobieramy modelu dla estymacji, nie przechowujemy dodatkowego cache i nie uruchamiamy pollingu. Wynik należy wyłącznie do tego odczytu i konkretnego artefaktu (model/version/decision/digest/size), nie dowodzi aktualnego cache ani applied revision. Istniejące IPC `prepare_reserved_phone_gguf` zwraca obiekt z dotychczasowym statusem `prepared_local_hold_retained` i lokalnym `memory_estimate` zamiast samego statusu tekstowego; istniejący panel nie wywołuje tej komendy. Nie dodano komendy, HTTP ani raportowania. Hold nadal pozostaje u koordynatora.
+
+Obsługiwany podzbiór to GGUF v3 little-endian, jeden plik, alignment 32, zwykła architektura llama ze skalarnymi wymiarami, bez specjalnych wariantów. Sześć formatów tensorów: F32, F16, Q4_0, Q8_0, Q4_K, Q6_K. Metadane, liczby i tablica tensorów są ograniczone i walidowane; zakres parsera jest celowo wąski. Nie jest to walidator kompletnej topologii lub tokenizera ani dowód, że plik będzie się ładował. Pozostałe przypadki zwracają unknown bez liczb częściowych.
+
+## Walidacja topologii GGUF Llama CPU (#295, B3a)
+
+Dotychczasowy analizator B nadal podaje nominalne rozmiary danych tensorów, bez dowodu ich alokacji. Opcjonalna lokalna diagnostyka dense_spm_topology ma węższy zakres: zwykła gęsta Llama z jawnym output.weight (bez związania wag), oddzielnymi Q/K/V, bez biasów i dodatkowych tensorów, F32/F16 (normy F32), pełnym zgodnym wymiarem głów i FFN. Wymaga dokładnej listy 3 + 9 * liczba warstw tensorów i tych samych wymiarów co przypięty loader. Zwykły tokenizer SentencePiece llama: 259–65536 unikalnych niepustych tokenów UTF-8, max 256 bajtów na token, 4 MiB łącznie, skończone F32 scores, równoliczne typy int32, domyślne specjalne ID 0/1/2 oraz wszystkie 256 kanonicznych tokenów bajtowych. Niestandardowe normalizacje, merges, typy i ustawienia nie uzyskują ścisłej diagnostyki. Są to granice obsługi parsera, nie gwarancja uruchomienia modelu. Brak ścisłej zgodności pozostawia wynik unknown, zachowując istniejący nominalny wynik B, jeśli jego własna walidacja przechodzi.
+
+## ABI metadanych syntetycznych (#295, B3b)
+
+Dwie funkcje sizing GGML są sprawdzane w dotychczas dołączanej libggml-base.so i linkowane bezpośrednio w istniejącym libarena_llama_bridge.so. Nowy symbol arena_llama_planner_metadata_v1 ma wersjonowaną, stałą długość wyniku i nie zmienia wcześniejszych ABI. Źródłowe SHA mostu i przepisu budowania zaktualizowano po przeglądzie tej ograniczonej zmiany; nie oznaczają obserwacji nowego builda na urządzeniu. Żaden produkcyjny konsument nie wywołuje nowego symbolu. Dispatch, benchmark i handoff nadal OFF.
+
+## Lokalny CacheObservation (#295, C1)
+
+Po zakończonym transferze albo reuse, istniejący readback SHA-256, dokładnego rozmiaru i sygnatury GGUF tworzy opcjonalnego kandydata dowodu w tej samej sesji wyłącznej operacji. To nie jest dodatkowe hashowanie: kandydat pochodzi z dotychczasowej pełnej weryfikacji. Oryginalny czas zapisujemy bezpośrednio po jej zakończeniu. Kandydat trzyma duplikat tego samego deskryptora przez analizę metadanych i końcową kontrolę zasobów oraz reautoryzację dzierżawy; dopiero po ich sukcesie może opublikować jeden lokalny dowód. Brak lub błąd diagnostyki nie zmienia istniejącej lokalnej procedury readback/cleanup i nie zastępuje niezależnego cleanup observera ani nie zwalnia hold. Otwieranie digest-only i recovery nadzorcy nie wystawia dowodu pełnej tożsamości admission; unieważnia stary dowód, nie zmienia dotychczasowych kontroli loadera. Wszystkie flagi wykonawcze pozostają wyłączone.
+
+## Rewizja sprawdzenia a rewizja zastosowana (#295, C2)
+
+Lokalna projekcja resource_revisions w istniejącym RuntimeSnapshot zawiera osobne desired_revision (trwały odczyt LocalResourcePreferences i kontrola generacji Store), checked_revision (najnowsze zgodne, świeże sprawdzenie zakończonego prepare/reuse) i applied_revision (null, applied_state=unknown). Identyfikator właściciela przygotowania jest nowym lokalnym nonce operacji w istniejącym LocalOperationPermit, nie jest sesją inferencji ani tokenem rezerwacji. Dokładne model/version/decision/digest/size pochodzą z ApprovedGguf. Gate zachowuje jedynie rzeczywistą próbkę energii z udanej wymuszonej kontroli, nie z krótkiego cache streamingu. Końcowy odczyt usable bytes pozostaje pojedynczym odczytem; zapisuje rzeczywistą wartość i efektywną rezerwę max(10 GiB, operator), additional=0 po readback. Zapis dowodu tylko po końcowym powodzeniu reautoryzacji i sprawdzeniu rewizji. Nie potwierdza kosztu szczytu podczas pobrania ani bieżącego uprawnienia do kolejnej operacji.
+
+## Ręczna diagnostyka dowodów (#295, C3)
+
+Przycisk „Sprawdź silnik i pamięć” korzysta nadal z dotychczasowych dwóch IPC: inspect_embedded_llama_engine i inspect_phone_model_storage. RuntimeSnapshot v1 zawiera osobne resource_revisions, cache_observation (null przy braku dowodu) i cache_observed_at_ms. Czytnik C1 korzysta z istniejącego prywatnego katalogu GGUF, nie tworzy katalogu, nie inicjalizuje modelu ani nie odczytuje treści pliku. UI pokazuje zapisane, sprawdzone przy odczycie i nieznane zastosowane rewizje, ostatni historyczny prepare/reuse oraz dowód cache w chwili odczytu. Oryginalne identyfikatory model/version/decision/digest/size są widoczne osobno; wspólny digest nie wiąże właścicieli ani sesji. Zapisane limity pozostają oddzielone od historycznych i rzeczywiście zastosowanych. Ręczne odczyty nie dodają IPC, pollingu, kolektora ani żądania sieciowego.
+
+Po instalacji ikon i przed kompilacją job Android wylicza SHA-256 wygenerowanego projektu, manifestu i klucza Gradle. W logu pomiarowi towarzyszą SHA checkoutu i drzewa Git.

@@ -7,7 +7,7 @@ const root=path.resolve(__dirname,'../..');
  const browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE||'/usr/bin/chromium',headless:true,chromiumSandbox:true});
  try{
   for(const [name,options] of [['mobile',devices['Pixel 7']],['desktop',{viewport:{width:1280,height:800}}]]){
-   const ctx=await browser.newContext(options);
+   const ctx=await browser.newContext({...options,serviceWorkers:"block"});
    try{
     let state='planned',posts=0,reject=false;
     const page=await ctx.newPage();
@@ -18,7 +18,7 @@ const root=path.resolve(__dirname,'../..');
     page.on('dialog',d=>d.accept());
     await ctx.route('**/*',async r=>{
      const u=new URL(r.request().url());
-     if(u.hostname!=='arena.test')return r.abort();
+     if(u.origin!=='http://arena.test')return r.abort();
      if(u.pathname==='/')return r.fulfill({contentType:'text/html',body:readFileSync(path.join(root,'index.html'))});
      const asset={'/assets/arena.js':'web/js/arena.js','/assets/navigation.js':'web/js/navigation.js','/assets/panel-icons.js':'web/js/panel-icons.js','/assets/arena.css':'web/css/arena.css','/assets/navigation.css':'web/css/navigation.css','/assets/board-redesign.css':'web/css/board-redesign.css'}[u.pathname];
      if(asset)return r.fulfill({contentType:asset.endsWith('.css')?'text/css':'application/javascript',body:readFileSync(path.join(root,asset))});
@@ -41,6 +41,7 @@ const root=path.resolve(__dirname,'../..');
      }
      else if(u.pathname.endsWith('/preflight'))data={ready:true,entrants:[],blocked:[]};
      else if(['/api/tournaments/start','/api/tournaments/stop'].includes(u.pathname)){
+      assert.equal(r.request().method(),'POST');
       posts++;
       if(reject)return r.fulfill({status:409,json:{error:'Test odmowy'}});
       data={status:u.pathname.endsWith('/stop')?'stop_requested':'starting'};
@@ -75,7 +76,10 @@ const root=path.resolve(__dirname,'../..');
     await page.waitForFunction(()=>document.querySelector('#live-panel [data-execution-resources]').textContent.includes('próbka nieaktualna'));
     await page.locator('[data-view-link="tournaments"]').click();
     const card=page.locator('.tournament-card').first();
-    const waitButton=async label=>{const b=card.getByRole('button',{name:label,exact:true});await b.waitFor({state:'visible',timeout:6000});return b;};
+    const actions=card.getByRole('group',{name:'Akcje turnieju Test E2E',exact:true});
+    await actions.waitFor();
+    assert.match(await actions.ariaSnapshot(),/button "Tabela i drabinka"/);
+    const waitButton=async label=>{const b=actions.getByRole('button',{name:label,exact:true});await b.waitFor({state:'visible',timeout:6000});return b;};
     await page.getByRole('tab',{name:'Terminarz'}).click();
     const queue=page.locator('#tournament-queue');
     await queue.getByText(/Zapisany checkpoint/).waitFor();
@@ -88,22 +92,29 @@ const root=path.resolve(__dirname,'../..');
      assert(await queue.evaluate(node=>node.scrollWidth<=node.clientWidth+1));
     }
     await page.setViewportSize(originalViewport);
-    await (await waitButton('Uruchom turniej')).click();
-    assert(await (await waitButton('Uruchamianie…')).isDisabled());
-    assert.equal(posts,1);
+    // Pending UI is rendered before the asynchronous POST reaches the fixture.
+    // Wait for the exact response as well as the existing disabled-state assertion.
+    const action=async(label,pending,endpoint,status,expectedPosts)=>{
+     const [response]=await Promise.all([
+      page.waitForResponse(r=>r.url()==='http://arena.test'+endpoint && r.request().method()==='POST'),
+      (async()=>{
+       await (await waitButton(label)).click();
+       if(pending) assert(await (await waitButton(pending)).isDisabled());
+      })()
+     ]);
+     assert.equal(response.status(),status);
+     assert.equal(posts,expectedPosts);
+    };
+    await action('Uruchom turniej','Uruchamianie…','/api/tournaments/start',200,1);
     state='running';
-    await (await waitButton('Zatrzymaj turniej')).click();
-    assert(await (await waitButton('Zatrzymywanie…')).isDisabled());
-    assert.equal(posts,2);
+    await action('Zatrzymaj turniej','Zatrzymywanie…','/api/tournaments/stop',200,2);
     state='stopped';
     await waitButton('Wznów turniej');
     reject=true;
-    await (await waitButton('Wznów turniej')).click();
+    await action('Wznów turniej',null,'/api/tournaments/start',409,3);
     await waitButton('Wznów turniej');
-    assert.equal(posts,3);
     reject=false;
-    await (await waitButton('Wznów turniej')).click();
-    assert(await (await waitButton('Wznawianie…')).isDisabled());
+    await action('Wznów turniej','Wznawianie…','/api/tournaments/start',200,4);
     await page.locator('[data-view-link="live"]').click();
     state='running';
     await page.locator('[data-view-link="tournaments"]').click();

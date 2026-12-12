@@ -54,11 +54,33 @@ pub(crate) fn open_verified_session(
 pub(crate) fn open_verified_session_cancellable(
     root: &Path, digest: &str, expected_size: u64, cancelled: impl Fn() -> bool,
 ) -> Result<ModelSession, String> {
+    #[cfg(target_os = "android")]
+    crate::android_supervisor_handoff::require_clear()?;
+    open_verified_session_inner(root, digest, expected_size, cancelled)
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn reopen_supervised_session(
+    root: &Path, digest: &str, expected_size: u64,
+    handoff: &crate::android_supervisor_handoff::Handoff,
+    _permit: &crate::android_local_llama::LocalGenerationPermit,
+    cancelled: impl Fn() -> bool,
+) -> Result<ModelSession, String> {
+    if crate::android_supervisor_handoff::read()?.as_ref() != Some(handoff) {
+        return Err("Niezgodna generacja odzyskiwania GGUF".into());
+    }
+    open_verified_session_inner(root, digest, expected_size, cancelled)
+}
+
+fn open_verified_session_inner(
+    root: &Path, digest: &str, expected_size: u64, cancelled: impl Fn() -> bool,
+) -> Result<ModelSession, String> {
     let mut active = sessions().lock()
         .map_err(|_| "Nieustalona lista aktywnych modeli".to_owned())?;
     if MAINTENANCE_ACTIVE.load(Ordering::SeqCst) {
         return Err("Trwa wyłączna konserwacja GGUF".into());
     }
+    crate::android_cache_observation::invalidate();
     let target = model_path(root, digest)?;
     let root_meta = fs::symlink_metadata(root)
         .map_err(|_| "Brak prywatnego katalogu GGUF".to_owned())?;
@@ -92,7 +114,14 @@ pub(crate) fn open_verified_session_cancellable(
 /// This does not substitute for Arena's authenticated STOP/ACK or persistent
 /// coordinator hold and cannot control external Termux processes.
 #[must_use = "Keep the update gate alive until the installer handoff finishes"]
-pub(crate) struct ExclusiveUpdateGate;
+pub(crate) struct ExclusiveUpdateGate {
+    _cache_mutation: crate::android_cache_observation::Mutation<'static>,
+}
+impl ExclusiveUpdateGate {
+    pub(crate) fn cache_mutation(&self) -> &crate::android_cache_observation::Mutation<'static> {
+        &self._cache_mutation
+    }
+}
 impl Drop for ExclusiveUpdateGate {
     fn drop(&mut self) {
         MAINTENANCE_ACTIVE.store(false, Ordering::SeqCst);
@@ -103,7 +132,9 @@ pub(crate) fn begin_exclusive_update() -> Result<ExclusiveUpdateGate, String> {
     MAINTENANCE_ACTIVE.compare_exchange(
         false, true, Ordering::SeqCst, Ordering::SeqCst,
     ).map_err(|_| "Inna konserwacja lub instalacja GGUF już trwa".to_owned())?;
-    let gate = ExclusiveUpdateGate;
+    let gate = ExclusiveUpdateGate { _cache_mutation: crate::android_cache_observation::begin_mutation() };
+    #[cfg(target_os = "android")]
+    crate::android_supervisor_handoff::require_clear()?;
     let active = sessions().lock()
         .map_err(|_| "Nieustalony stan aktywnych plików GGUF".to_owned())?;
     if !active.is_empty() {

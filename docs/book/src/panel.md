@@ -1,5 +1,39 @@
 # Panel WWW
 
-Status: do opracowania i weryfikacji.
+Status: dokumentacja robocza, zweryfikowana względem analizowanego kodu i testów; końcowy odbiór pozostaje w #498. Nie potwierdza wdrożenia ani fizycznego E2E.
 
 Zakres: widoki, operacje, dostępność, stany oraz ograniczenia interfejsu.
+
+## Nawigacja
+
+Moduł `navigation.js` organizuje istniejące elementy DOM w pięciu widokach, zachowując ich identyfikatory i obsługę zdarzeń.
+
+| Widok | Przeznaczenie |
+| --- | --- |
+| Na żywo | Plansza, przebieg bieżącej partii i sterowanie rozgrywką |
+| Turnieje | Plan, tabela i drabinka |
+| Modele | Rejestr, katalog Hugging Face, audyty, pobieranie, cache i historia |
+| Historia | Zapisane partie oraz rankingi Elo |
+| Ustawienia | Obszar ustawień i operacji administracyjnych |
+
+Osobny widok `remote_workers.html` pokazuje zarejestrowane urządzenia oraz historię zadań. Nie jest to dowód, że konkretne urządzenie jest dostępne.
+
+## Szachownica i dostępność
+
+W panelu przewidziano operacje następnego ruchu, autoplay, stop i rozpoczęcia partii. Testy interfejsu obejmują etykiety dostępności szachownicy, współrzędne, warstwę analizy, responsywny układ i inwentarz figur wyliczany z FEN. Test nawigacji sprawdza zachowanie istniejących węzłów i łącz. Nie należy traktować tych testów jako pełnego audytu WCAG ani fizycznego testu mobilnego.
+
+Źródła i testy: [index.html](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/index.html), [remote_workers.html](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/remote_workers.html), [web/js/navigation.js](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/web/js/navigation.js), [tests/test_five_view_navigation.py](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/tests/test_five_view_navigation.py), [tests/test_board_ui.py](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/tests/test_board_ui.py).
+
+## Dostępność formularzy i szachownicy
+
+Cztery pola wyboru formatu turnieju, formatu zawodnika, trybu rozumowania i zakresu uprawnienia modelu mają jednoznaczne polskie dostępne nazwy. Szachownica pozostaje pojedynczym obiektem graficznym (role=img); jej dostępna nazwa opisuje kolor, rodzaj i współrzędne wszystkich bierek na podstawie renderowanej pozycji, również przy braku bierek. Pola zachowują współrzędne w atrybutach data i wygląd, bez odrębnych nieprawidłowych nazw ARIA. Nie oznacza to pełnego odbioru WCAG ani testu fizycznego czytnika ekranu.
+
+Karty zawodników i grupy akcji turniejowych zachowują dostępne nazwy oraz potomne treści i przyciski dzięki semantyce nazwanej grupy. Każdy symbol inwentarza ma alternatywę tekstową rodzaju i liczby bierek, również dla zera i króla; podgląd stylu opisuje aktualny styl oraz oba zestawy figur jako jedną grafikę. Dotyczy SVG, Unicode i fallbacku; wygląd, kontrast i działanie kontrolek nie zmieniają się.
+
+## Status nadzorowanego zadania
+
+GUI Workera rozróżnia oczekiwanie na nadzorcę od potwierdzonego uzgodnienia przekazania. Uzgodnienie dokładnej dzierżawy oznacza zwolnienie lokalnej blokady, nie gotowość Areny do instalacji, zatwierdzenie ruchu ani zmianę stanu turnieju. Brak dowodu pozostawia zadanie w stanie oczekiwania lub błędu; interfejs nie zastępuje decyzji koordynatora.
+
+## Backend panelu (#314)
+
+Obsługa sesji i Origin znajduje się w `web_panel_backend.py`, odczyty i eksporty w `web_panel_read_api.py`, operacje zapisu w `web_panel_write_api.py`. Pliki panelu są wydawane przez `web_panel_assets.py` z dotychczasową ścisłą allowlistą 8 CSS/JS i 48 SVG, bez interpolowania ścieżki wejściowej. Zachowano typy MIME, długości, no-store i nosniff, dotychczasową treść HTML i eksportów oraz stan turniejów i przycisków. Nie zmieniono HTML, CSS ani JS; regresje panelu i dostępności pozostają częścią odbioru zintegrowanego kodu.

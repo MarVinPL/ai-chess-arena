@@ -31,6 +31,7 @@
         "existing_model_metadata_check.py",
         "manifests/**",
         "datasets/**",
+        "configs/issue-190/**",
         "upstream_llama_runtime.py"
       ],
       "chapters": [
@@ -143,6 +144,310 @@
       ],
       "chapters": [
         "ci-cd.md"
+      ]
+    },
+    {
+      "paths": [
+        "tournament_checkpoint.py"
+      ],
+      "chapters": [
+        "architektura.md"
+      ]
+    },
+    {
+      "paths": [
+        "remote_worker_gui/package.json",
+        "remote_worker_gui/src-tauri/Cargo.toml",
+        "remote_worker_gui/src-tauri/tauri.conf.json"
+      ],
+      "chapters": [
+        "workery.md"
+      ]
+    },
+    {
+      "paths": [
+        "remote_worker_gui/package*.json",
+        "remote_worker_gui/public/**",
+        "remote_worker_gui/src-tauri/Cargo.*",
+        "remote_worker_gui/src-tauri/build.rs",
+        "remote_worker_gui/src-tauri/capabilities/**",
+        "remote_worker_gui/src-tauri/tauri.conf.json",
+        "remote_worker_gui/src-tauri/icons/icon.png",
+        "remote_worker_gui/src-tauri/src/lib.rs",
+        "remote_worker_gui/src-tauri/src/main.rs",
+        "remote_worker_gui/src-tauri/src/credential_*.rs",
+        "remote_worker_*.py"
+      ],
+      "chapters": [
+        "workery-wspolne.md"
+      ]
+    },
+    {
+      "paths": [
+        "remote_worker_gui/android/**",
+        "remote_worker_gui/scripts/android-*.py",
+        "remote_worker_gui/src-tauri/gen/android/**",
+        "remote_worker_gui/src-tauri/android/**",
+        "remote_worker_gui/src-tauri/icons/android-pawn.svg",
+        "remote_worker_gui/src-tauri/src/android_*.rs",
+        "android_*.py",
+        "remote_worker_phone_*.py",
+        ".github/workflows/android-worker-apk.yml",
+        ".github/workflows/worker-android-*.yml",
+        ".github/workflows/gradle-*-warmup.yml",
+        "scripts/gradle_dependency_cache_key.py",
+        "tools/android_release_*.py",
+        "remote_worker_gui/ANDROID_LOCAL_INFERENCE.md",
+        "remote_worker_gui/UPDATER_SECURITY.md"
+      ],
+      "chapters": [
+        "workery-android.md"
+      ]
+    },
+    {
+      "paths": [
+        "remote_worker_gui/src-tauri/gen/windows/**",
+        "remote_worker_gui/src-tauri/windows/**",
+        "remote_worker_gui/windows/**",
+        "remote_worker_gui/src-tauri/icons/icon.ico",
+        "remote_worker_gui/src-tauri/src/windows_*.rs"
+      ],
+      "chapters": [
+        "workery-windows.md"
+      ]
+    },
+    {
+      "paths": [
+        "remote_worker_gui/src-tauri/gen/linux/**",
+        "remote_worker_gui/src-tauri/linux/**",
+        "remote_worker_gui/linux/**",
+        "remote_worker_gui/src-tauri/icons/32x32.png",
+        "remote_worker_gui/src-tauri/icons/128x128.png",
+        "remote_worker_gui/src-tauri/icons/128x128@2x.png",
+        "remote_worker_gui/src-tauri/src/linux_*.rs"
+      ],
+      "chapters": [
+        "workery-linux.md"
+      ]
+    },
+    {
+      "paths": [
+        "remote_worker_gui/src-tauri/gen/macos/**",
+        "remote_worker_gui/src-tauri/macos/**",
+        "remote_worker_gui/macos/**",
+        "remote_worker_gui/src-tauri/icons/*.icns",
+        "remote_worker_gui/src-tauri/src/macos_*.rs"
+      ],
+      "chapters": [
+        "workery-macos.md"
+      ]
+    },
+    {
+      "paths": [
+        "runtime_*.py",
+        "upstream_llama_runtime.py",
+        "engine_runner.py",
+        "remote_worker_model_registry.py",
+        "remote_worker_readiness.py",
+        "remote_worker_inference_delivery.py",
+        "remote_worker_runner_*.py",
+        "remote_worker_execution_session.py",
+        "remote_worker_gui/src-tauri/src/android_model_*.rs",
+        "remote_worker_gui/src-tauri/src/android_*llama*.rs",
+        "remote_worker_gui/src-tauri/src/android_native_executor.rs",
+        "remote_worker_gui/android/arena_llama_bridge.cpp",
+        "remote_worker_gui/android/build_embedded_llama.sh"
+      ],
+      "chapters": [
+        "workery-inferencja.md"
+      ]
+    },
+    {
+      "paths": [
+        "worker_telemetry.py",
+        "remote_worker_metrics.py",
+        "remote_worker_heartbeat.py",
+        "remote_worker_assignment.py",
+        "remote_worker_resource_reservations.py",
+        "remote_worker_readiness.py",
+        "runtime_resource_policy.py",
+        "android_model_resource_policy.py",
+        "remote_worker_gui/src-tauri/src/android_hardware_profile.rs",
+        "remote_worker_gui/src-tauri/src/android_resource_snapshot.rs",
+        "remote_worker_gui/src-tauri/src/android_model_preflight.rs",
+        "remote_worker_gui/src-tauri/src/android_model_runtime_guard.rs"
+      ],
+      "chapters": [
+        "workery-telemetria.md"
+      ]
+    },
+    {
+      "paths": [
+        "tournament_checkpoint.py",
+        "remote_worker_checkpoint_verifier.py",
+        "remote_worker_jobs.py",
+        "remote_worker_job_*.py",
+        "remote_worker_result_journal.py",
+        "remote_worker_update_pause.py",
+        "remote_worker_recovery_report.py",
+        "remote_worker_cleanup_observer.py",
+        "remote_worker_coordinator_lock.py",
+        "remote_worker_execution_session.py",
+        "remote_worker_dispatch_policy.py",
+        "runtime_lease_broker.py",
+        "runtime_revocation_watchdog.py",
+        "remote_worker_gui/src-tauri/src/android_native_stop_outbox.rs",
+        "remote_worker_gui/src-tauri/src/android_native_executor.rs"
+      ],
+      "chapters": [
+        "workery-recovery.md"
+      ]
+    },
+    {
+      "paths": [
+        ".github/workflows/worker-multiplatform.yml",
+        ".github/workflows/worker-rust-tests.yml",
+        ".github/workflows/android-worker-apk.yml",
+        ".github/workflows/worker-android-*.yml",
+        "scripts/prune_worker_ci_artifacts.py",
+        "remote_worker_gui/package.json",
+        "remote_worker_gui/src-tauri/Cargo.toml",
+        "remote_worker_gui/src-tauri/tauri.conf.json",
+        "remote_worker_gui/src-tauri/src/android_native_executor.rs"
+      ],
+      "chapters": [
+        "workery-platformy.md"
+      ]
+    },
+    {
+      "paths": [
+        "web_panel_backend.py",
+        "web_panel_assets.py",
+        "web_panel_read_api.py",
+        "web_panel_write_api.py"
+      ],
+      "chapters": [
+        "architektura.md",
+        "api.md",
+        "panel.md",
+        "bezpieczenstwo.md"
+      ]
+    },
+    {
+      "paths": [
+        "worker_backend.py"
+      ],
+      "chapters": [
+        "architektura.md",
+        "api.md",
+        "bezpieczenstwo.md",
+        "workery-wspolne.md"
+      ]
+    },
+    {
+      "paths": [
+        "worker_telemetry_http.py"
+      ],
+      "chapters": [
+        "api.md",
+        "bezpieczenstwo.md",
+        "workery.md",
+        "workery-telemetria.md"
+      ]
+    },
+    {
+      "paths": [
+        "remote_worker_gui/src-tauri/src/android_telemetry.rs",
+        "remote_worker_gui/src-tauri/src/android_telemetry/**"
+      ],
+      "chapters": [
+        "workery-android.md",
+        "workery-telemetria.md",
+        "bezpieczenstwo.md"
+      ]
+    },
+    {
+      "paths": [
+        "remote_worker_gui/src-tauri/src/android_runtime_observation.rs"
+      ],
+      "chapters": [
+        "workery-android.md",
+        "workery-inferencja.md",
+        "workery-telemetria.md",
+        "bezpieczenstwo.md"
+      ]
+    },
+    {
+      "paths": [
+        "remote_worker_gui/src-tauri/src/android_resource_preferences.rs"
+      ],
+      "chapters": [
+        "workery-android.md",
+        "workery-telemetria.md",
+        "bezpieczenstwo.md"
+      ]
+    },
+    {
+      "paths": [
+        "remote_worker_gui/src-tauri/src/android_resource_gate.rs"
+      ],
+      "chapters": [
+        "workery-android.md",
+        "workery-telemetria.md",
+        "workery-inferencja.md",
+        "bezpieczenstwo.md"
+      ]
+    },
+    {
+      "paths": [
+        "remote_worker_gui/src-tauri/src/android_memory_estimate.rs"
+      ],
+      "chapters": [
+        "workery-android.md",
+        "workery-inferencja.md",
+        "workery-telemetria.md",
+        "bezpieczenstwo.md"
+      ]
+    },
+    {
+      "paths": [
+        "remote_worker_gui/src-tauri/src/android_cache_observation.rs"
+      ],
+      "chapters": [
+        "workery-android.md",
+        "workery-inferencja.md",
+        "workery-telemetria.md",
+        "bezpieczenstwo.md",
+        "workery-recovery.md"
+      ]
+    },
+    {
+      "paths": [
+        "training_backend.py",
+        "hf_training_preflight.py",
+        "lora_runtime_contract.py",
+        "training_lifecycle.py",
+        "training_checkpoint.py",
+        "training_shared_resources.py",
+        "training_local_resources.py",
+        "training_worker_identity.py",
+        "training_inference_fixture.py",
+        "training_tournament_chain.py",
+        "training_d_profile.py",
+        "training_e_profile.py",
+        "training_e_admission.py",
+        "training_e_completion.py",
+        "training_e_interrupted.py",
+        "training_e_transfer.py",
+        "training_e_resume.py",
+        "training_f_observation.py",
+        "training_d_operations.py",
+        "configs/issue-450/**",
+        "configs/issue-618/**"
+      ],
+      "chapters": [
+        "modele-turnieje.md",
+        "bezpieczenstwo.md"
       ]
     }
   ]

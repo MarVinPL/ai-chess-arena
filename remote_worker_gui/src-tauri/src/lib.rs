@@ -4,6 +4,12 @@ mod android_native_stop_outbox;
 #[cfg(any(target_os = "android", test))]
 #[allow(dead_code, unused_imports)]
 mod android_native_executor;
+#[cfg(any(target_os = "android", test))]
+#[allow(dead_code)]
+mod android_supervisor_handoff;
+#[cfg(target_os = "android")]
+#[allow(dead_code)]
+mod android_supervisor_bridge;
 #[cfg(any(target_os = "android", all(test, unix)))]
 #[allow(dead_code)]
 mod credential_journal;
@@ -35,9 +41,15 @@ mod android_embedded_llama;
 #[allow(dead_code)]
 mod android_model_cache;
 #[allow(dead_code)]
+mod android_cache_observation;
+#[allow(dead_code)]
 mod android_model_download;
 #[allow(dead_code)]
 mod android_model_lifecycle;
+#[allow(dead_code)]
+mod android_memory_estimate;
+#[allow(dead_code)]
+mod android_runtime_observation;
 #[allow(dead_code)]
 mod android_model_preflight;
 #[allow(dead_code)]
@@ -53,8 +65,16 @@ mod android_llama_runtime;
 mod android_local_llama;
 mod android_hardware_profile;
 mod android_resource_snapshot;
+#[cfg(any(target_os = "android", all(test, unix)))]
+mod android_resource_preferences;
+#[cfg(any(target_os = "android", all(test, unix)))]
+mod android_resource_gate;
+#[cfg(any(target_os = "android", test))]
+mod android_telemetry;
 #[cfg(target_os = "android")]
 mod android_worker_token_store;
+#[cfg(any(target_os = "android", test))]
+mod credential_diagnostic;
 mod credential_vault;
 mod credential_vault_native;
 #[allow(dead_code)]
@@ -69,16 +89,91 @@ fn inspect_android_hardware_profile() -> Result<android_hardware_profile::Hardwa
     android_hardware_profile::inspect()
 }
 
+// Stage A: native desired preferences. The existing UI and collector are
+// unchanged until the separately approved integration stage.
 #[tauri::command]
-fn set_local_resource_monitoring(enabled: bool) -> Result<(), String> {
-    android_resource_snapshot::set_enabled(enabled)
+async fn read_local_resource_preferences() -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "android")]
+    return tauri::async_runtime::spawn_blocking(|| {
+        serde_json::to_value(android_resource_preferences::read()?)
+            .map_err(|_| "Preferencje niedostępne".into())
+    }).await.map_err(|_| "Odczyt preferencji przerwany".to_owned())?;
+    #[cfg(not(target_os = "android"))]
+    Err("Preferencje dostępne tylko na Androidzie".into())
+}
+
+#[tauri::command]
+async fn initialize_local_resource_preferences(legacy_monitoring: Option<String>) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "android")]
+    return tauri::async_runtime::spawn_blocking(move || {
+        serde_json::to_value(android_resource_preferences::initialize(legacy_monitoring.as_deref())?)
+            .map_err(|_| "Preferencje niedostępne".into())
+    }).await.map_err(|_| "Inicjalizacja preferencji przerwana".to_owned())?;
+    #[cfg(not(target_os = "android"))]
+    { let _ = legacy_monitoring; Err("Preferencje dostępne tylko na Androidzie".into()) }
+}
+
+#[tauri::command]
+async fn save_local_resource_preferences(expected_revision: String, document: String) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "android")]
+    return tauri::async_runtime::spawn_blocking(move || {
+        serde_json::to_value(android_resource_preferences::save(&expected_revision, &document)?)
+            .map_err(|_| "Preferencje niedostępne".into())
+    }).await.map_err(|_| "Zapis preferencji przerwany".to_owned())?;
+    #[cfg(not(target_os = "android"))]
+    { let _ = (expected_revision, document); Err("Preferencje dostępne tylko na Androidzie".into()) }
+}
+
+#[tauri::command]
+async fn set_local_resource_monitoring(enabled: bool, expected_revision: Option<String>) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    return tauri::async_runtime::spawn_blocking(move || {
+        if !enabled { return android_resource_snapshot::set_enabled(false); }
+        android_resource_preferences::enable_monitoring(
+            expected_revision.as_deref().ok_or("Brak rewizji preferencji")?)
+    }).await.map_err(|_| "Zmiana monitoringu przerwana".to_owned())?;
+    #[cfg(not(target_os = "android"))]
+    { let _ = expected_revision; android_resource_snapshot::set_enabled(enabled) }
 }
 
 #[tauri::command]
 async fn inspect_android_resource_snapshot(foreground: bool) -> Result<Option<android_resource_snapshot::ResourceSnapshot>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        android_resource_snapshot::sample(foreground, android_local_llama::generation_active())
+        android_resource_snapshot::sample_with_activity(foreground, android_resource_snapshot::activity_now())
     }).await.map_err(|_| "Nie można odczytać pomiaru Androida.".to_owned())?
+}
+
+#[tauri::command]
+async fn set_telemetry_sharing(server: String, worker_id: String, enabled: bool) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "android")]
+    return serde_json::to_value(android_telemetry::set_sharing(server, worker_id, enabled).await?)
+        .map_err(|_| "Stan telemetrii niedostępny".into());
+    #[cfg(not(target_os = "android"))]
+    { let _ = (server, worker_id, enabled); Err("Telemetria dostępna tylko na Androidzie".into()) }
+}
+
+#[tauri::command]
+async fn sync_worker_telemetry(server: String, worker_id: String, foreground: bool) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "android")]
+    return serde_json::to_value(android_telemetry::sync(server, worker_id, foreground).await?)
+        .map_err(|_| "Stan telemetrii niedostępny".into());
+    #[cfg(not(target_os = "android"))]
+    { let _ = (server, worker_id, foreground); Err("Telemetria dostępna tylko na Androidzie".into()) }
+}
+
+#[tauri::command]
+async fn reconcile_telemetry_consent(server: String, worker_id: String) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "android")]
+    return serde_json::to_value(android_telemetry::reconcile(server, worker_id).await?)
+        .map_err(|_| "Stan telemetrii niedostępny".into());
+    #[cfg(not(target_os = "android"))]
+    { let _ = (server, worker_id); Err("Telemetria dostępna tylko na Androidzie".into()) }
+}
+
+#[tauri::command]
+fn pause_worker_telemetry() {
+    #[cfg(target_os = "android")]
+    android_telemetry::pause();
 }
 
 // A native request takes a shared permit before loading a bound token.
@@ -102,6 +197,8 @@ pub(crate) fn credential_change_gate() -> Result<std::sync::MutexGuard<'static, 
 // A pending coordinator hold requires the *original* machine token for
 // explicit authenticated release. Never let webview rotation/deletion orphan it.
 fn ensure_no_pending_update() -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    android_supervisor_handoff::require_clear()?;
     #[cfg(target_os = "android")]
     if android_native_stop_outbox::StopOutbox.load().map_err(|_| "Dziennik STOP niedostępny")?.is_some() {
         return Err("Nierozliczony raport STOP".into());
@@ -276,11 +373,28 @@ fn has_saved_worker_token() -> bool {
 // No secret crosses IPC; distinguish missing from inaccessible storage.
 #[tauri::command]
 fn worker_token_state() -> &'static str {
-    match token_entry().and_then(|entry| entry.has_credential()) {
+    #[cfg(target_os = "android")]
+    let result = {
+        let (result, observation) = match token_entry() {
+            Ok(entry) => entry.observed_credential_state(|backend| backend.read_optional_observed()),
+            Err(error) => (Err(error), credential_diagnostic::Observation::Unknown),
+        };
+        credential_diagnostic::publish(observation);
+        result
+    };
+    #[cfg(not(target_os = "android"))]
+    let result = token_entry().and_then(|entry| entry.has_credential());
+    match result {
         Ok(true) => "saved",
         Ok(false) => "missing",
         Err(_) => "unavailable",
     }
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+fn inspect_worker_credential_diagnostic() -> &'static str {
+    credential_diagnostic::snapshot()
 }
 
 #[tauri::command]
@@ -357,10 +471,13 @@ async fn inspect_embedded_llama_engine() -> Result<serde_json::Value, String> {
     {
         tauri::async_runtime::spawn_blocking(|| {
             android_embedded_llama::probe_embedded_llama_library()?;
+            let snapshot = android_runtime_observation::read_runtime_snapshot(
+                android_llama_runtime::observed_native_runtime);
             Ok(serde_json::json!({"abi_available": true,
                 "native_dispatch_enabled": android_native_executor::NATIVE_DISPATCH_ENABLED,
-                "native_runtime_phase": android_llama_runtime::observed_runtime_phase().unwrap_or("unknown"),
-                "legacy_generation_active": android_local_llama::generation_active()}))
+                "native_runtime_phase": snapshot.phase(),
+                "legacy_generation_active": android_local_llama::generation_active(),
+                "runtime_snapshot": snapshot}))
         }).await.map_err(|_| "Diagnostyka silnika przerwana")?
     }
     #[cfg(not(target_os = "android"))]
@@ -370,13 +487,15 @@ async fn inspect_embedded_llama_engine() -> Result<serde_json::Value, String> {
 // Explicit manual command, never called by polling or automatic dispatch.
 // Only a coordinator-issued preparation reservation can authorize transfer.
 #[tauri::command]
-async fn prepare_reserved_phone_gguf(server: String, worker_id: String) -> Result<&'static str, String> {
+async fn prepare_reserved_phone_gguf(server: String, worker_id: String) -> Result<serde_json::Value, String> {
     #[cfg(target_os = "android")]
     {
-        let (_path, _protocol, _local_proof) =
+        let (_path, _protocol, _local_proof, memory_estimate) =
             android_model_quic::download_reserved_preparation(server, worker_id, |_, _| {}).await?;
         // Local success is not independent cleanup evidence or a release.
-        Ok("prepared_local_hold_retained")
+        // Partial payloads are not a RAM authorization or applied evidence.
+        Ok(serde_json::json!({"status":"prepared_local_hold_retained",
+            "memory_estimate":memory_estimate}))
     }
     #[cfg(not(target_os = "android"))]
     {
@@ -1114,13 +1233,50 @@ async fn execute_phone_inference_once(
         // The default path preserves legacy behavior. If a reviewed future
         // build opens the gate, route only the authenticated v4 assignment
         // to the native executor while retaining local and credential permits.
-        let mut permit = if android_native_executor::NATIVE_DISPATCH_ENABLED {
-            android_local_llama::acquire_native_generation()?
-        } else {
-            android_local_llama::acquire_generation()?
-        };
+        // This entry alone may recover a pending handoff. No new generation,
+        // credential change or maintenance may use the recovery permit.
+        let mut permit = android_local_llama::acquire_supervisor_recovery()?;
         let _credential_use = credential_use_permit()?;
         let token = token_entry()?.get_password(&server, &worker_id)?;
+        if let Some(handoff) = android_supervisor_handoff::read()? {
+            handoff.verify_binding(&server, &worker_id)?;
+            let outbox = android_native_stop_outbox::StopOutbox;
+            outbox.drain_pending(&permit, &server, &worker_id, &token).await?;
+            if let Some(proof) = android_update_coordinator::fetch_supervised_stop_proof(
+                &server, &worker_id, &token,
+            ).await? {
+                // The recovered STOP must belong to this exact journaled generation.
+                proof.verify_handoff(&server, &worker_id, &handoff)?;
+                outbox.persist_supervised_stop(&permit, proof)?;
+                outbox.drain_pending(&permit, &server, &worker_id, &token).await?;
+            }
+            use android_supervisor_handoff::HandoffStatus;
+            match android_update_coordinator::fetch_supervised_handoff_status(
+                &server, &worker_id, &token, &handoff,
+            ).await? {
+                HandoffStatus::Terminated(proof) => {
+                    // Local Binder reply is never a termination proof.
+                    android_supervisor_bridge::release(&handoff)?;
+                    android_supervisor_handoff::clear(proof)?;
+                    return Ok(serde_json::json!({"state": "supervisor_reconciled"}));
+                }
+                HandoffStatus::Registered => {
+                    // Replay already signed evidence, never launch a replacement.
+                    let _ = tauri::async_runtime::spawn_blocking(move ||
+                        android_supervisor_bridge::recover(&handoff)
+                    ).await.map_err(|_| "Nie można odzyskać sesji nadzorcy")??;
+                }
+                HandoffStatus::Pending => {
+                    android_native_executor::retry_unregistered_handoff(
+                        server, worker_id, token, permit, _credential_use, handoff,
+                    ).await?;
+                }
+            }
+            return Ok(serde_json::json!({"state": "awaiting_supervisor"}));
+        }
+        if !android_native_executor::NATIVE_DISPATCH_ENABLED {
+            permit.mark_legacy_generation();
+        }
         if android_native_stop_outbox::StopOutbox
             .drain_pending(&permit, &server, &worker_id, &token).await? {
             return Ok(serde_json::json!({"state": "stop_report_delivered"}));
@@ -1128,6 +1284,20 @@ async fn execute_phone_inference_once(
         if android_update_recovery::load_pending()?.is_some()
             || android_update_install_journal::load()?.is_some() {
             return Err("Trwa aktualizacja APK — inferencja zablokowana".into());
+        }
+        if android_native_executor::NATIVE_DISPATCH_ENABLED
+            && android_native_executor::SUPERVISOR_HANDOFF_ENABLED
+        {
+            if let Some(proof) = android_update_coordinator::fetch_supervised_stop_proof(
+                &server, &worker_id, &token,
+            ).await? {
+                let outbox = android_native_stop_outbox::StopOutbox;
+                outbox.persist_supervised_stop(&permit, proof)?;
+                if outbox.drain_pending(&permit, &server, &worker_id, &token).await? {
+                    return Ok(serde_json::json!({"state": "stop_report_delivered"}));
+                }
+                return Err("Brak trwałego raportu nadzorowanego STOP".into());
+            }
         }
         let assignment = if android_native_executor::NATIVE_DISPATCH_ENABLED {
             android_update_coordinator::fetch_native_inference_job(&server, &worker_id, &token).await?
@@ -1139,6 +1309,7 @@ async fn execute_phone_inference_once(
             DispatchRoute::NativeV4 => {
                 // A native error returns directly. No Termux fallback.
                 return match android_native_executor::run(server, worker_id, permit, _credential_use, assignment).await? {
+                    android_native_executor::Outcome::AwaitingSupervisor => Ok(serde_json::json!({"state": "awaiting_supervisor"})),
                     android_native_executor::Outcome::MoveReceived(state) => Ok(serde_json::json!({"state": state})),
                     android_native_executor::Outcome::StopReportDelivered => Ok(serde_json::json!({"state": "stop_report_delivered"})),
                 };
@@ -1543,7 +1714,7 @@ mod version_tests {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![worker_version, worker_status, inspect_phone_model_storage, inspect_embedded_llama_engine, prepare_reserved_phone_gguf, benchmark_reserved_phone_gguf, inspect_phone_quic_protocol, inspect_phone_local_model, inspect_android_hardware_profile, set_local_resource_monitoring, inspect_android_resource_snapshot, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, report_worker_version, preview_worker_job, check_worker_release, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, execute_phone_inference_once, phone_inference_supported, reconcile_idle_phone_after_update])
+        .invoke_handler(tauri::generate_handler![worker_version, worker_status, inspect_phone_model_storage, inspect_embedded_llama_engine, prepare_reserved_phone_gguf, benchmark_reserved_phone_gguf, inspect_phone_quic_protocol, inspect_phone_local_model, inspect_android_hardware_profile, read_local_resource_preferences, initialize_local_resource_preferences, save_local_resource_preferences, set_local_resource_monitoring, inspect_android_resource_snapshot, set_telemetry_sharing, sync_worker_telemetry, reconcile_telemetry_consent, pause_worker_telemetry, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, report_worker_version, preview_worker_job, check_worker_release, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, execute_phone_inference_once, phone_inference_supported, reconcile_idle_phone_after_update, #[cfg(target_os = "android")] inspect_worker_credential_diagnostic])
         .run(tauri::generate_context!())
         .expect("failed to run remote worker GUI");
 }

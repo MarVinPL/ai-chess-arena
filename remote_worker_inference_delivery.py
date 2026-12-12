@@ -5,6 +5,7 @@ checkpoints. This module gives an authenticated worker a read-only copy of a
 specifically assigned inference request; it never runs an LLM or moves pieces.
 """
 from contextlib import closing
+import hashlib
 import json
 import secrets
 import sqlite3
@@ -49,6 +50,17 @@ class WorkerInferenceDelivery:
             db.execute("BEGIN IMMEDIATE")
             if 'protocol_version' not in {row[1] for row in db.execute('PRAGMA table_info(worker_inference_capabilities)')}:
                 db.execute('ALTER TABLE worker_inference_capabilities ADD COLUMN protocol_version INTEGER NOT NULL DEFAULT 2')
+
+            assignment_columns = {
+                row[1] for row in db.execute('PRAGMA table_info(worker_inference_assignments)')
+            }
+            for name, sql_type in (
+                ('stop_tournament_id', 'INTEGER'),
+                ('stop_pairing_id', 'INTEGER'),
+                ('stop_predecessor_sha256', 'TEXT'),
+            ):
+                if name not in assignment_columns:
+                    db.execute(f'ALTER TABLE worker_inference_assignments ADD COLUMN {name} {sql_type}')
 
     def register_local_ready(self, worker_id, model_sha256, protocol_version=2, *, machine_token):
         """Machine-token authenticated, fail-closed readiness from a phone.
@@ -157,11 +169,13 @@ class WorkerInferenceDelivery:
                 return worker_id
         return None
 
-    def assign_from_arena(self, worker_id, job):
+    def assign_from_arena(self, worker_id, job, *, stop_checkpoint=None):
         """Trusted Arena-only transaction; NOT exposed as a worker HTTP method.
 
         Insert the payload and execution lease in ONE SQLite transaction,
         guarded by all of the existing update/pause/resume barriers.
+        A STOP-capable v4 caller supplies its trusted tournament ID, pairing
+        ID and predecessor digest. Those values stay off the Worker wire.
         """
         self.jobs._id(worker_id)
         if isinstance(job, dict) and job.get("version") == 4:
@@ -178,9 +192,23 @@ class WorkerInferenceDelivery:
             db.execute("BEGIN IMMEDIATE")
             now = self.clock()
             check_assignment(db, worker_id, now, phone_job=validated)
+            binding = (None, None, None)
+            if stop_checkpoint is not None:
+                from remote_worker_checkpoint_verifier import native_stop_checkpoint_from_arena
+
+                if not isinstance(stop_checkpoint, tuple) or len(stop_checkpoint) != 3:
+                    raise ValueError("Invalid Arena STOP checkpoint binding")
+                tournament_id, pairing_id, predecessor_sha256 = stop_checkpoint
+                native_stop_checkpoint_from_arena(
+                    db, validated, tournament_id=tournament_id,
+                    pairing_id=pairing_id, predecessor_sha256=predecessor_sha256,
+                )
+                binding = stop_checkpoint
             db.execute(
-                "INSERT INTO worker_inference_assignments VALUES (?,?,?,?)",
-                (worker_id, validated["job_id"], encoded, now),
+                """INSERT INTO worker_inference_assignments
+                (worker_id,job_id,job_json,created_at,stop_tournament_id,
+                 stop_pairing_id,stop_predecessor_sha256) VALUES (?,?,?,?,?,?,?)""",
+                (worker_id, validated["job_id"], encoded, now, *binding),
             )
             result = db.execute(
                 """UPDATE worker_job_safety
@@ -326,6 +354,18 @@ class WorkerInferenceDelivery:
             ):
                 raise ValueError("No live remote result to finalize")
             job = validate_job(json.loads(row[0]))
+            if job["version"] == 4:
+                binding = db.execute(
+                    "SELECT stop_tournament_id,stop_pairing_id,stop_predecessor_sha256 "
+                    "FROM worker_inference_assignments WHERE worker_id=? AND job_id=?",
+                    (worker_id, job_id),
+                ).fetchone()
+                if binding is not None and any(value is not None for value in binding):
+                    from remote_worker_checkpoint_verifier import native_stop_checkpoint_from_arena
+                    if binding[0] != tournament_id:
+                        raise ValueError("Arena result belongs to another tournament")
+                    native_stop_checkpoint_from_arena(db, job, tournament_id=binding[0],
+                        pairing_id=binding[1], predecessor_sha256=binding[2])
             before_board = board_for_variant(job["fen"], job.get("variant", "standard"))
             move = validate_result(json.loads(received[0]), job, before_board)
             if move.uci() != uci:
@@ -437,24 +477,36 @@ class WorkerInferenceDelivery:
             job = validate_job(json.loads(row[1]))
             if job["job_id"] != row[0]:
                 raise ValueError("Inference job was changed")
-            move = validate_result(result, job, board_for_variant(job["fen"], job.get("variant", "standard")))
-            receipt = {"version": 1, "job_id": job["job_id"], "uci": move.uci()}
-            if job["version"] == 4:
-                receipt.update(version=2, lease_token=job["lease_token"])
-            canonical = json.dumps(
-                receipt,
-                sort_keys=True, separators=(",", ":"), allow_nan=False,
-            )
-            existing = db.execute(
-                "SELECT worker_id,result_json FROM worker_inference_results WHERE job_id=?",
-                (job["job_id"],),
-            ).fetchone()
-            if existing:
-                if existing != (worker_id, canonical):
-                    raise ValueError("Conflicting inference result for same job")
-                return {"state": "already_received", "job_id": job["job_id"]}
-            db.execute(
-                "INSERT INTO worker_inference_results VALUES (?,?,?,?)",
-                (worker_id, job["job_id"], canonical, now),
-            )
+            if job["version"] == 4 and table_exists(db, "worker_native_stop_handoffs") and db.execute(
+                "SELECT 1 FROM worker_native_stop_handoffs WHERE worker_id=? AND job_id=? AND lease_sha256=?",
+                (worker_id, job["job_id"], hashlib.sha256(job["lease_token"].encode("ascii")).hexdigest()),
+            ).fetchone():
+                raise ValueError("Inference was handed off to the STOP supervisor")
+            return self._store_result_in_snapshot(db, worker_id, job, result, now)
+
+    @staticmethod
+    def _store_result_in_snapshot(db, worker_id, job, result, now):
+        """Shared legal-UCI receipt write after caller's active lease/auth checks."""
+        if not db.in_transaction:
+            raise ValueError("Result requires an active coordinator transaction")
+        move = validate_result(result, job, board_for_variant(job["fen"], job.get("variant", "standard")))
+        receipt = {"version": 1, "job_id": job["job_id"], "uci": move.uci()}
+        if job["version"] == 4:
+            receipt.update(version=2, lease_token=job["lease_token"])
+        canonical = json.dumps(
+            receipt,
+            sort_keys=True, separators=(",", ":"), allow_nan=False,
+        )
+        existing = db.execute(
+            "SELECT worker_id,result_json FROM worker_inference_results WHERE job_id=?",
+            (job["job_id"],),
+        ).fetchone()
+        if existing:
+            if existing != (worker_id, canonical):
+                raise ValueError("Conflicting inference result for same job")
+            return {"state": "already_received", "job_id": job["job_id"]}
+        db.execute(
+            "INSERT INTO worker_inference_results VALUES (?,?,?,?)",
+            (worker_id, job["job_id"], canonical, now),
+        )
         return {"state": "received_not_applied", "job_id": job["job_id"]}

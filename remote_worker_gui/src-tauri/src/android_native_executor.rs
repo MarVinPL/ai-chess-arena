@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 
 // Deliberate source-level opt-in; no IPC or remote switch.
 pub(crate) const NATIVE_DISPATCH_ENABLED: bool = false;
+// Activation requires a production supervisor that owns the actual executor.
+pub(crate) const SUPERVISOR_HANDOFF_ENABLED: bool = false;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum DispatchRoute {
@@ -88,7 +90,7 @@ impl<T, S: Fn() -> Result<(), String>> Drop for EngineThread<'_, T, S> {
             let started = Instant::now();
             let _ = (self.signal)();
             let _ = owner.join();
-            self.observations.cancelled_and_joined(started);
+            self.observations.interrupted_and_joined(started);
         }
     }
 }
@@ -103,7 +105,9 @@ pub(crate) fn join_resource_owner<T>(owner: JoinHandle<T>,
         check()?;
         thread::sleep(Duration::from_millis(50));
     }
-    engine.owner.take().expect("resource owner").join().map_err(|_| "Resource owner panicked".into())
+    let joined = engine.owner.take().expect("resource owner").join();
+    observations.joined(joined.is_ok());
+    joined.map_err(|_| "Resource owner panicked".into())
 }
 
 fn supervise<T>(
@@ -121,6 +125,7 @@ fn supervise<T>(
     let digest = format!("{:x}", Sha256::digest(lease_token.as_bytes()));
     let completion = loop {
         if cancelled.load(Ordering::Acquire) || Instant::now() >= deadline {
+            observations.mark_outcome(crate::android_model_lifecycle::OwnerOutcome::Cancelled);
             return Err("Przerwano lokalne wykonanie lub upłynął jego czas".into());
         }
         // Snapshot BEFORE polling so generation finishing during a poll
@@ -131,6 +136,7 @@ fn supervise<T>(
             break Completion::Stop(id);
         }
         if cancelled.load(Ordering::Acquire) || Instant::now() >= deadline {
+            observations.mark_outcome(crate::android_model_lifecycle::OwnerOutcome::Cancelled);
             return Err("Przerwano lokalne wykonanie lub upłynął jego czas".into());
         }
         if finished {
@@ -141,7 +147,9 @@ fn supervise<T>(
     match completion {
         Completion::Move => {
             let owner = engine.owner.take().expect("supervisor owns the engine");
-            owner.join().map(|value| Supervised::Finished(value, JoinedOwner { _private: () }))
+            let joined = owner.join();
+            observations.joined(joined.is_ok());
+            joined.map(|value| Supervised::Finished(value, JoinedOwner { _private: () }))
                 .map_err(|_| "Błąd wątku llama.cpp".into())
         }
         Completion::Stop(id) => {
@@ -241,6 +249,7 @@ mod android {
     }
 
     pub(crate) enum Outcome {
+        AwaitingSupervisor,
         MoveReceived(&'static str),
         StopReportDelivered,
     }
@@ -250,6 +259,108 @@ mod android {
         fn drop(&mut self) {
             self.0.store(true, Ordering::Release);
         }
+    }
+
+    async fn transfer_to_supervisor(
+        base: String, worker_id: String, token: String,
+        permit: crate::android_local_llama::LocalGenerationPermit,
+        credential: tokio::sync::RwLockReadGuard<'static, ()>,
+        assignment: serde_json::Value, model: ApprovedGguf, job: Job,
+        retry: Option<crate::android_supervisor_handoff::Handoff>,
+    ) -> Result<Outcome, String> {
+        use crate::android_update_coordinator as coordinator;
+        use crate::android_supervisor_handoff::Handoff;
+        let handoff = Handoff::new(&base, &worker_id, &job.job_id, &job.lease_token, &assignment, &model)?;
+        if retry.as_ref().is_some_and(|previous| *previous != handoff) {
+            return Err("Przydział lub admission GGUF zmieniło się od przekazania".into());
+        }
+        crate::android_supervisor_bridge::check_peer()?;
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let _waiter = CancelWaiter(Arc::clone(&cancelled));
+        let runtime = tokio::runtime::Handle::current();
+        tauri::async_runtime::spawn_blocking(move || {
+            // Local and credential permits are retained through verification and IPC.
+            let _credential = credential;
+            let mut gate = crate::android_resource_gate::platform::Gate::new()?;
+            gate.verify(crate::android_resource_gate::Operation::Inference, true)?;
+            // Isolated supervisor has no applied-resource contract yet.
+            // Keep the existing handoff flag OFF; no policy bypass via recovery.
+            let deadline = Instant::now() + Duration::from_secs(job.timeout_seconds);
+            let interrupted = || cancelled.load(Ordering::Acquire) || Instant::now() >= deadline;
+            let root = crate::android_model_quic::android_gguf_cache_root()?;
+            let session = if retry.is_some() {
+                crate::android_model_runtime_guard::reopen_supervised_session(
+                    &root, &model.sha256, model.size_bytes, &handoff, &permit, interrupted,
+                )?
+            } else {
+                crate::android_model_runtime_guard::open_verified_session_cancellable(
+                    &root, &model.sha256, model.size_bytes, interrupted,
+                )?
+            };
+            let current = runtime.block_on(async {
+                tokio::time::timeout_at(deadline.into(), coordinator::fetch_my_approved_gguf(
+                    &base, &worker_id, &token, &assignment,
+                )).await.map_err(|_| "Admission timeout".to_owned())?
+            })?;
+            same_admission(&model, &current)?;
+            if interrupted() { return Err("Przekazanie anulowane".into()); }
+            if retry.is_none() {
+                crate::android_supervisor_handoff::persist(&handoff)?;
+            }
+            runtime.block_on(async {
+                tokio::time::timeout_at(deadline.into(), coordinator::offer_supervisor_handoff(
+                    &base, &worker_id, &token, &job.job_id, &job.lease_token,
+                )).await.map_err(|_| "Brak potwierdzenia przekazania".to_owned())?
+            })?;
+            if interrupted() { return Err("Przekazanie wymaga uzgodnienia".into()); }
+            gate.storage(0)?;
+            gate.verify(crate::android_resource_gate::Operation::Inference, true)?;
+            crate::android_supervisor_bridge::transfer(&handoff, &current, &session)?;
+            // The remote FD is now owned by the independent companion. The
+            // persistent local fence survives dropping these process-local guards.
+            drop(session);
+            drop(permit);
+            Ok(Outcome::AwaitingSupervisor)
+        }).await.map_err(|_| "Nie można przekazać zweryfikowanego GGUF".to_owned())?
+    }
+
+    /// Retry the first delivery only if Arena found no registered instance.
+    /// Full original workload/admission fingerprints and fresh auth are required;
+    /// the companion's owner guard and Arena's registration CAS arbitrate races.
+    pub(crate) async fn retry_unregistered_handoff(
+        base: String, worker_id: String, token: String,
+        permit: crate::android_local_llama::LocalGenerationPermit,
+        credential: tokio::sync::RwLockReadGuard<'static, ()>,
+        handoff: crate::android_supervisor_handoff::Handoff,
+    ) -> Result<Outcome, String> {
+        use crate::android_update_coordinator as coordinator;
+        if !NATIVE_DISPATCH_ENABLED || !SUPERVISOR_HANDOFF_ENABLED {
+            return Ok(Outcome::AwaitingSupervisor);
+        }
+        handoff.verify_binding(&base, &worker_id)?;
+        if crate::android_update_recovery::load_pending()?.is_some()
+            || crate::android_update_install_journal::load()?.is_some()
+            || StopOutbox.load().map_err(|_| "Dziennik STOP niedostępny")?.is_some() {
+            return Err("Nierozliczone dzienniki blokują przekazanie".into());
+        }
+        let reply = coordinator::fetch_native_inference_job(&base, &worker_id, &token).await?;
+        if reply.get("state").and_then(|v| v.as_str()) != Some("assigned") {
+            // No descriptor or new inference in this path. An already offered
+            // but unregistered STOP may be claimed by an empty isolated Binder.
+            let _ = tauri::async_runtime::spawn_blocking(move ||
+                crate::android_supervisor_bridge::recover(&handoff)
+            ).await.map_err(|_| "Nie można odzyskać sesji nadzorcy")??;
+            return Ok(Outcome::AwaitingSupervisor);
+        }
+        let assignment = exact_v4_job(&reply, None)?;
+        let job: Job = serde_json::from_value(assignment.clone()).map_err(|_| "Nieprawidłowy przydział v4")?;
+        if job.job_id != handoff.job_id() || format!("{:x}", Sha256::digest(job.lease_token.as_bytes())) != handoff.lease_sha256()
+            || !(1..=600).contains(&job.timeout_seconds) || !(1..=1024).contains(&job.max_tokens) {
+            return Err("Przydział nie odpowiada dziennikowi przekazania".into());
+        }
+        let model = coordinator::fetch_my_approved_gguf(&base, &worker_id, &token, &assignment).await?;
+        bind_approved_model_to_job(&job.model_sha256, &model)?;
+        transfer_to_supervisor(base, worker_id, token, permit, credential, assignment, model, job, Some(handoff)).await
     }
 
     /// Native-only entry, reached through authenticated dispatch while retaining
@@ -293,6 +404,10 @@ mod android {
             return Err("Worker wymaga uzgodnienia przed rozpoczęciem inferencji".into());
         }
 
+        if SUPERVISOR_HANDOFF_ENABLED {
+            return transfer_to_supervisor(base, worker_id, token, permit, credential, assignment, model, job, None).await;
+        }
+
         let cancelled = Arc::new(AtomicBool::new(false));
         let _waiter = CancelWaiter(Arc::clone(&cancelled));
         let runtime = tokio::runtime::Handle::current();
@@ -333,15 +448,25 @@ mod android {
             let engine_cancel = cancelled.clone();
             let engine_stop = stop_latched.clone();
             let observations = crate::android_model_lifecycle::OwnerObservations::default();
-            let _observation_scope = crate::android_model_lifecycle::LocalOwnerObservationScope(observations.clone());
+            let measurement_session = crate::android_model_lifecycle::MeasurementSession::new(&model).ok();
+            let mut observation_scope = crate::android_runtime_observation::LocalOwnerObservationScope::new(
+                measurement_session.as_ref(), observations.clone());
             let owner_observations = observations.clone();
             let owner = thread::Builder::new().name("arena-llama".into())
                 .spawn(move || -> Result<(String, crate::android_model_lifecycle::MeasurementSample), String> {
-                    let interrupted = || engine_cancel.load(Ordering::Acquire)
-                        || engine_stop.load(Ordering::Acquire) || Instant::now() >= deadline;
+                    let interrupted = || {
+                        let requested = engine_cancel.load(Ordering::Acquire)
+                            || engine_stop.load(Ordering::Acquire) || Instant::now() >= deadline;
+                        if requested {
+                            owner_observations.mark_outcome(crate::android_model_lifecycle::OwnerOutcome::Cancelled);
+                        }
+                        requested
+                    };
                     if interrupted() { return Err("Wykonanie anulowane".into()); }
+                    let mut gate = crate::android_resource_gate::platform::Gate::new()?;
+                    gate.verify(crate::android_resource_gate::Operation::Inference, true)?;
                     let load_started = Instant::now();
-                    let engine = load_verified_embedded_model(&model.sha256, model.size_bytes, &interrupted)?;
+                    let engine = load_verified_embedded_model(&model.sha256, model.size_bytes, &interrupted, &mut gate)?;
                     owner_observations.loaded(load_started);
                     let engine = crate::android_model_lifecycle::ObservedOwner::new(engine, owner_observations.clone());
                     let current = engine_runtime.block_on(async {
@@ -349,16 +474,30 @@ mod android {
                             &engine_base, &engine_worker, &engine_token, &engine_assignment,
                         )).await.map_err(|_| "Admission timeout".to_owned())?
                     })?;
-                    same_admission(&engine_model, &current)?;
-                    if interrupted() {
-                        return Err("Wykonanie anulowane".into());
+                    if let Err(error) = same_admission(&engine_model, &current) {
+                        owner_observations.mark_outcome(crate::android_model_lifecycle::OwnerOutcome::Refused);
+                        return Err(error);
                     }
-                    let session = crate::android_model_lifecycle::MeasurementSession::new(&current)?;
-                    let (uci, metrics) = engine.propose_uci(&job.fen, &job.legal_moves, job.max_tokens)?;
+                    if interrupted() { return Err("Wykonanie anulowane".into()); }
+                    let session = match measurement_session {
+                        Some(session) => session,
+                        None => crate::android_model_lifecycle::MeasurementSession::new(&current)?,
+                    };
+                    gate.storage(0)?;
+                    gate.verify(crate::android_resource_gate::Operation::Inference, true)?;
+                    let (uci, metrics) = match engine.propose_uci(&job.fen, &job.legal_moves, job.max_tokens) {
+                        Ok(value) => value,
+                        Err(error) => {
+                            let _ = interrupted(); // record a known cancellation request, if any
+                            return Err(error);
+                        }
+                    };
+                    let native = engine.observe_runtime();
                     let resources = crate::android_resource_snapshot::sample(true, true).ok().flatten();
                     drop(engine);
                     let mut sample = session.sample("inference", job.max_tokens.min(16), metrics)?;
                     sample.observe_owner(owner_observations.snapshot(), resources);
+                    sample.observe_native(native);
                     Ok((uci, sample))
                 }).map_err(|_| "Nie można uruchomić wątku llama.cpp")?;
             let result = supervise(
@@ -371,6 +510,8 @@ mod android {
             )?;
             match result {
                 Supervised::Finished(move_result, joined) => {
+                    // A local observation is not acceptance of the move.
+                    observation_scope.complete(move_result.as_ref().ok().map(|(_, sample)| sample));
                     // Both polls are after join. A STOP arriving during
                     // admission revalidation takes priority even when that
                     // revalidation fails. Never send the discarded move.
@@ -440,7 +581,7 @@ mod android {
 }
 
 #[cfg(target_os = "android")]
-pub(crate) use android::{run, Outcome};
+pub(crate) use android::{run, Outcome, retry_unregistered_handoff};
 
 #[cfg(all(test, unix))]
 mod tests {
@@ -517,6 +658,16 @@ mod tests {
             },
         ).unwrap());
         assert!(persisted.get());
+    }
+
+    #[test]
+    fn late_stop_persists_even_with_diagnostic_registry_held() {
+        let joined = joined_owner();
+        let lease = "a".repeat(64);
+        crate::android_runtime_observation::with_busy_finalization_for_test(|| {
+            assert!(post_join_stop(&joined, instruction(&lease), "game_12345678", &lease,
+                || Ok(()), |request| { assert_eq!(request, "b".repeat(32)); Ok(()) }).unwrap());
+        });
     }
 
     #[test]

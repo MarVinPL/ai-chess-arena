@@ -126,7 +126,7 @@ pub(crate) fn verify_release_reply(
 /// Never follow cross-origin/HTTP redirects with the machine credential.
 #[allow(dead_code)]
 fn coordinator_endpoint(base: &str, action: &str) -> Result<reqwest::Url, String> {
-    if !matches!(action, "update-reserve" | "update-release" | "update-hold-status" | "update-pause-poll" | "update-resume-status" | "board-view" | "job-poll" | "job-result" | "ready" | "model-source" | "resource-poll" | "resource-validate" | "native-stop-report" | "native-stop-recovery" | "journal-init-acquire" | "journal-init-complete") {
+    if !matches!(action, "update-reserve" | "update-release" | "update-hold-status" | "update-pause-poll" | "update-resume-status" | "board-view" | "job-poll" | "job-result" | "ready" | "model-source" | "resource-poll" | "resource-validate" | "native-stop-handoff" | "native-stop-handoff-status" | "native-stop-proof-poll" | "native-stop-report" | "native-stop-recovery" | "journal-init-acquire" | "journal-init-complete") {
         return Err("Nieznana operacja koordynatora".into());
     }
     let url = crate::credential_vault::coordinator_url(base)?;
@@ -846,6 +846,62 @@ pub(crate) async fn fetch_my_inference_job(
     Ok(reply)
 }
 
+#[cfg(target_os = "android")]
+pub(crate) async fn offer_supervisor_handoff(
+    base: &str, worker_id: &str, machine_token: &str, job_id: &str, lease_token: &str,
+) -> Result<(), String> {
+    use sha2::{Digest, Sha256};
+    if !valid_worker_id(worker_id) || !valid_worker_id(job_id) || machine_token.is_empty()
+        || !crate::android_model_cache::valid_digest(lease_token)
+    {
+        return Err("Nieprawidłowa tożsamość przekazania zadania".into());
+    }
+    let endpoint = coordinator_endpoint(base, "native-stop-handoff")?;
+    let nonce = random_nonce()?;
+    let lease_sha256 = format!("{:x}", Sha256::digest(lease_token.as_bytes()));
+    let response = update_http_client()?.post(endpoint)
+        .json(&serde_json::json!({
+            "worker_id": worker_id, "token": machine_token, "nonce": nonce,
+            "job_id": job_id, "lease_token": lease_token,
+        }))
+        .send().await.map_err(|_| "Brak potwierdzenia przekazania zadania")?;
+    if response.status() != reqwest::StatusCode::OK {
+        return Err("Arena odmówiła przekazania zadania nadzorcy".into());
+    }
+    let body: Value = crate::bounded_json_response(response, 4096).await
+        .map_err(|_| "Nieprawidłowe potwierdzenie przekazania zadania".to_owned())?;
+    if body != serde_json::json!({
+        "authenticated": true, "source": "coordinator", "worker_id": worker_id,
+        "nonce": nonce, "state": "handoff_offered", "job_id": job_id,
+        "lease_sha256": lease_sha256,
+    }) {
+        return Err("Potwierdzenie przekazania nie należy do tej dzierżawy".into());
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "android")]
+pub(crate) async fn fetch_supervised_handoff_status(
+    base: &str, worker_id: &str, token: &str,
+    handoff: &crate::android_supervisor_handoff::Handoff,
+) -> Result<crate::android_supervisor_handoff::HandoffStatus, String> {
+    handoff.verify_binding(base, worker_id)?;
+    let endpoint = coordinator_endpoint(base, "native-stop-handoff-status")?;
+    let nonce = random_nonce()?;
+    let response = update_http_client()?.post(endpoint)
+        .json(&serde_json::json!({
+            "worker_id": worker_id, "token": token, "nonce": nonce,
+            "job_id": handoff.job_id(), "lease_sha256": handoff.lease_sha256(),
+        }))
+        .send().await.map_err(|_| "Brak statusu nadzorowanego zadania")?;
+    if response.status() != reqwest::StatusCode::OK {
+        return Err("Nie można uzgodnić nadzorowanego zadania".into());
+    }
+    let body = crate::bounded_json_response(response, 4096).await
+        .map_err(|_| "Nieprawidłowy status nadzorowanego zadania")?;
+    crate::android_supervisor_handoff::verify_status_reply(handoff, &nonce, &body)
+}
+
 pub(crate) async fn fetch_native_inference_job(
     base: &str, worker_id: &str, machine_token: &str,
 ) -> Result<Value, String> {
@@ -1150,11 +1206,128 @@ pub(crate) async fn poll_pause_instruction(
     verify_pause_poll_reply(&body, worker_id, &nonce)
 }
 
+#[cfg(any(target_os = "android", all(test, unix)))]
+#[allow(dead_code)]
+pub(crate) struct VerifiedSupervisedStop(crate::android_native_stop_outbox::StopReport);
+
+#[cfg(any(target_os = "android", all(test, unix)))]
+#[allow(dead_code)]
+impl VerifiedSupervisedStop {
+    pub(crate) fn into_report(self) -> crate::android_native_stop_outbox::StopReport {
+        self.0
+    }
+
+    pub(crate) fn verify_handoff(
+        &self, base: &str, worker_id: &str,
+        handoff: &crate::android_supervisor_handoff::Handoff,
+    ) -> Result<(), String> {
+        use sha2::{Digest, Sha256};
+        handoff.verify_binding(base, worker_id)?;
+        let (job, _, lease) = self.0.recovery_identity(base, worker_id)
+            .map_err(|_| "Niezgodne przekazanie nadzorowanego STOP")?;
+        if job != handoff.job_id() || format!("{:x}", Sha256::digest(lease.as_bytes())) != handoff.lease_sha256() {
+            return Err("Dowód STOP dotyczy innej generacji".into());
+        }
+        Ok(())
+    }
+
+    fn verify(
+        base: &str, worker_id: &str, nonce: &str, instruction: &StopInstruction, body: &Value,
+    ) -> Result<Option<Self>, String> {
+        use sha2::{Digest, Sha256};
+        let StopInstruction::NativeStopCheckpoint {
+            job_id, request_id, lease_token_sha256,
+        } = instruction else { return Err("Brak zgodnej instrukcji nadzorowanego STOP".into()); };
+        let invalid = "Nieprawidłowy dowód nadzorowanego STOP";
+        let fields = body.as_object().ok_or(invalid)?;
+        if body.get("authenticated").and_then(Value::as_bool) != Some(true)
+            || body.get("source").and_then(Value::as_str) != Some("coordinator")
+            || body.get("worker_id").and_then(Value::as_str) != Some(worker_id)
+            || body.get("nonce").and_then(Value::as_str) != Some(nonce)
+        {
+            return Err(invalid.into());
+        }
+        let state = body.get("state").and_then(Value::as_str);
+        if state == Some("no_supervised_stop_proof") && fields.len() == 5 {
+            return Ok(None);
+        }
+        let lease = body.get("lease_token").and_then(Value::as_str).ok_or(invalid)?;
+        if fields.len() != 10 || state != Some("supervised_stop_verified")
+            || body.get("job_id").and_then(Value::as_str) != Some(job_id.as_str())
+            || body.get("request_id").and_then(Value::as_str) != Some(request_id.as_str())
+            || body.get("lease_sha256").and_then(Value::as_str) != Some(lease_token_sha256.as_str())
+            || format!("{:x}", Sha256::digest(lease.as_bytes())) != *lease_token_sha256
+            || !body.get("checkpoint_sha256").and_then(Value::as_str)
+                .is_some_and(crate::android_model_cache::valid_digest)
+        {
+            return Err(invalid.into());
+        }
+        let report = crate::android_native_stop_outbox::StopReport::bound(
+            base, worker_id, job_id, request_id, lease,
+        ).map_err(|_| invalid)?;
+        Ok(Some(Self(report)))
+    }
+}
+
+#[cfg(target_os = "android")]
+pub(crate) async fn fetch_supervised_stop_proof(
+    base: &str, worker_id: &str, machine_token: &str,
+) -> Result<Option<VerifiedSupervisedStop>, String> {
+    let instruction = poll_pause_instruction(base, worker_id, machine_token).await?;
+    if !matches!(instruction, StopInstruction::NativeStopCheckpoint { .. }) {
+        return Ok(None);
+    }
+    let endpoint = coordinator_endpoint(base, "native-stop-proof-poll")?;
+    let nonce = random_nonce()?;
+    let response = update_http_client()?.post(endpoint)
+        .json(&serde_json::json!({
+            "worker_id": worker_id, "token": machine_token, "nonce": nonce,
+        }))
+        .send().await.map_err(|_| "Nie udało się odczytać dowodu nadzorowanego STOP")?;
+    if response.status() != reqwest::StatusCode::OK {
+        return Err("Arena odmówiła odczytu dowodu STOP".into());
+    }
+    let body: Value = crate::bounded_json_response(response, 4096).await?;
+    VerifiedSupervisedStop::verify(base, worker_id, &nonce, &instruction, &body)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
     const NONCE: &str = "00112233445566778899aabbccddeeff";
+    #[test]
+    #[cfg(unix)]
+    fn supervised_stop_proof_matches_worker_nonce_instruction_and_lease() {
+        use sha2::{Digest, Sha256};
+        let lease = "a".repeat(64);
+        let digest = format!("{:x}", Sha256::digest(lease.as_bytes()));
+        let request = "1".repeat(32);
+        let base = "https://arena.example/";
+        let worker = "worker_12345678";
+        let job = "job_12345678";
+        let instruction = StopInstruction::NativeStopCheckpoint {
+            job_id: job.into(), request_id: request.clone(), lease_token_sha256: digest.clone(),
+        };
+        let body = json!({
+            "authenticated": true, "source": "coordinator", "nonce": NONCE, "worker_id": worker,
+            "state": "supervised_stop_verified", "job_id": job, "request_id": request,
+            "lease_token": lease, "lease_sha256": digest, "checkpoint_sha256": "b".repeat(64),
+        });
+        let proof = VerifiedSupervisedStop::verify(base, worker, NONCE, &instruction, &body)
+            .unwrap().unwrap().into_report();
+        assert_eq!(proof.recovery_identity(base, worker).unwrap(), (job, request.as_str(), lease.as_str()));
+        for (field, invalid) in [
+            ("nonce", json!("0".repeat(32))), ("worker_id", json!("worker_87654321")),
+            ("job_id", json!("job_87654321")), ("request_id", json!("2".repeat(32))),
+            ("lease_token", json!("c".repeat(64))), ("checkpoint_sha256", json!(null)),
+        ] {
+            let mut altered = body.clone();
+            altered[field] = invalid;
+            assert!(VerifiedSupervisedStop::verify(base, worker, NONCE, &instruction, &altered).is_err());
+        }
+    }
+
     #[test]
     fn journal_reconciliation_rejects_concurrent_attempts_until_cancelled() {
         let current = JournalReconciliation::start().unwrap();

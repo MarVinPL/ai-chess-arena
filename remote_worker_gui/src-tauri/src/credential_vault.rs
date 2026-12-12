@@ -66,6 +66,48 @@ struct CredentialRecord {
     generation: String,
 }
 
+enum RecordFailure {
+    Oversize,
+    Malformed,
+    Unsupported,
+    Invalid,
+    Target(String),
+}
+
+impl RecordFailure {
+    fn message(self) -> String {
+        match self {
+            Self::Target(message) => message,
+            _ => INVALID_RECORD.into(),
+        }
+    }
+
+    #[cfg(any(target_os = "android", test))]
+    fn observation(&self, raw: &str) -> crate::credential_diagnostic::Observation {
+        use crate::credential_diagnostic::Observation;
+        match self {
+            Self::Malformed if valid(raw) => Observation::LegacyUnbound,
+            Self::Unsupported => Observation::RecordVersionUnsupported,
+            _ => Observation::RecordInvalid,
+        }
+    }
+}
+
+fn parse_record(raw: &str) -> Result<CredentialRecord, RecordFailure> {
+    if raw.len() > RECORD_LIMIT { return Err(RecordFailure::Oversize); }
+    let record: CredentialRecord = serde_json::from_str(raw).map_err(|_| RecordFailure::Malformed)?;
+    if record.version != 1 { return Err(RecordFailure::Unsupported); }
+    if !valid(&record.token)
+        || record.generation.len() != 32
+        || !record.generation.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        || CredentialTarget::new(&record.target.origin, &record.target.worker_id)
+            .map_err(RecordFailure::Target)? != record.target
+    {
+        return Err(RecordFailure::Invalid);
+    }
+    Ok(record)
+}
+
 #[cfg(any(target_os = "android", test))]
 pub(crate) struct VerifiedRegistration {
     target: CredentialTarget,
@@ -90,16 +132,37 @@ impl<B: Backend> CredentialVault<B> {
 
     fn checked_read(&self) -> Result<Option<CredentialRecord>, String> {
         let Some(raw) = self.backend.read()? else { return Ok(None); };
-        if raw.len() > RECORD_LIMIT { return Err(INVALID_RECORD.into()); }
-        let record: CredentialRecord = serde_json::from_str(&raw).map_err(|_| INVALID_RECORD)?;
-        if record.version != 1 || !valid(&record.token)
-            || record.generation.len() != 32
-            || !record.generation.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            || CredentialTarget::new(&record.target.origin, &record.target.worker_id)? != record.target
-        {
-            return Err(INVALID_RECORD.into());
+        parse_record(&raw).map(Some).map_err(RecordFailure::message)
+    }
+
+    /// The existing status read, with a redacted side result. Never performs a
+    /// second read or returns a credential through the observation interface.
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn observed_credential_state(
+        &self,
+        read: impl FnOnce(&B) -> (Result<Option<String>, String>, crate::credential_diagnostic::Observation),
+    ) -> (Result<bool, String>, crate::credential_diagnostic::Observation) {
+        use crate::credential_diagnostic::Observation;
+        let _guard = match self.operations.lock() {
+            Ok(guard) => guard,
+            Err(_) => return (Err("Magazyn poświadczeń niedostępny".into()), Observation::StorageUnavailable),
+        };
+        let (result, failure) = read(&self.backend);
+        match result {
+            Err(error) => (Err(error), match failure {
+                Observation::None | Observation::Saved => Observation::Unknown,
+                other => other,
+            }),
+            // SharedPreferences can conflate an unreadable file and absence.
+            Ok(None) => (Ok(false), Observation::Unknown),
+            Ok(Some(raw)) => match parse_record(&raw) {
+                Ok(_) => (Ok(true), Observation::Saved),
+                Err(error) => {
+                    let observation = error.observation(&raw);
+                    (Err(error.message()), observation)
+                }
+            },
         }
-        Ok(Some(record))
     }
 
     pub(crate) fn get_password(&self, server: &str, worker_id: &str) -> Result<String, String> {
@@ -109,6 +172,18 @@ impl<B: Backend> CredentialVault<B> {
             return Err("Zapisane poświadczenie dotyczy innego adresu HTTPS lub Worker ID".into());
         }
         Ok(record.token)
+    }
+
+    /// Return the bound secret and its non-secret generation from one checked record.
+    /// The caller must retain the existing credential-use permit through the request.
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn bound_password(&self, server: &str, worker_id: &str) -> Result<(String, String), String> {
+        let target = CredentialTarget::new(server, worker_id)?;
+        let record = self.read_optional()?.ok_or("Brak zapisanego tokenu")?;
+        if record.target != target {
+            return Err("Zapisane poświadczenie dotyczy innego adresu HTTPS lub Worker ID".into());
+        }
+        Ok((record.token, record.generation))
     }
 
     #[cfg(any(not(target_os = "android"), test))]
@@ -220,6 +295,104 @@ mod tests {
     fn vault() -> CredentialVault<Fake> {
         CredentialVault::new(Fake::default())
     }
+    #[test]
+    fn passive_status_is_equivalent_and_reads_once_without_mutation() {
+        use crate::credential_diagnostic::Observation;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        struct Counted {
+            record: Result<Option<String>, String>,
+            reads: AtomicUsize,
+        }
+        impl Backend for Counted {
+            fn read(&self) -> Result<Option<String>, String> {
+                self.reads.fetch_add(1, Ordering::Relaxed);
+                self.record.clone()
+            }
+            fn write(&self, _: &str) -> Result<(), String> {
+                panic!("status must never write")
+            }
+            fn delete(&self) -> Result<(), String> {
+                panic!("status must never delete")
+            }
+        }
+        let good = serde_json::json!({
+            "version":1,"target":{"origin":SERVER,"worker_id":WORKER},
+            "token":"x".repeat(43),"generation":"1".repeat(32)
+        }).to_string();
+        let other_version = good.replace("\"version\":1", "\"version\":2");
+        let duplicate_version = good.replace("\"version\":1", "\"version\":2,\"version\":1");
+        let wrong_target = good.replace(SERVER, "http://arena.example.com");
+        let cases = [
+            (Ok(None), Observation::Unknown, Observation::Unknown),
+            (Ok(Some(good.clone())), Observation::Unknown, Observation::Saved),
+            (Ok(Some("x".repeat(24))), Observation::Unknown, Observation::LegacyUnbound),
+            (Ok(Some("x".repeat(512))), Observation::Unknown, Observation::LegacyUnbound),
+            (Ok(Some("x".repeat(23))), Observation::Unknown, Observation::RecordInvalid),
+            (Ok(Some("x".repeat(513))), Observation::Unknown, Observation::RecordInvalid),
+            (Ok(Some(format!(" {}", "x".repeat(43)))), Observation::Unknown, Observation::RecordInvalid),
+            (Ok(Some("\"aaaaaaaaaaaaaaaaaaaaaaaa\"".into())), Observation::Unknown, Observation::RecordInvalid),
+            (Ok(Some("x".repeat(1025))), Observation::Unknown, Observation::RecordInvalid),
+            (Ok(Some(other_version)), Observation::Unknown, Observation::RecordVersionUnsupported),
+            (Ok(Some(duplicate_version)), Observation::Unknown, Observation::RecordInvalid),
+            (Ok(Some(wrong_target)), Observation::Unknown, Observation::RecordInvalid),
+            (Err("generic native error".into()), Observation::EnvelopeInvalid, Observation::EnvelopeInvalid),
+            (Err("generic native error".into()), Observation::KeyUnavailable, Observation::KeyUnavailable),
+            (Err("generic native error".into()), Observation::DecryptFailed, Observation::DecryptFailed),
+            (Err("generic native error".into()), Observation::CommitUncertain, Observation::CommitUncertain),
+            (Err("generic native error".into()), Observation::JniError, Observation::JniError),
+            (Err("generic native error".into()), Observation::StorageUnavailable, Observation::StorageUnavailable),
+            (Err("generic native error".into()), Observation::Unknown, Observation::Unknown),
+            (Err("generic native error".into()), Observation::Saved, Observation::Unknown),
+            (Err("generic native error".into()), Observation::None, Observation::Unknown),
+        ];
+        for (raw, native, expected) in cases {
+            let vault = CredentialVault::new(Counted { record: raw.clone(), reads: AtomicUsize::new(0) });
+            let baseline = vault.has_credential();
+            assert_eq!(vault.backend.reads.load(Ordering::Relaxed), 1);
+            let (observed, reason) = vault.observed_credential_state(|backend| (backend.read(), native));
+            assert_eq!(observed, baseline);
+            assert_eq!(reason, expected);
+            assert_eq!(vault.backend.reads.load(Ordering::Relaxed), 2);
+            assert_eq!(vault.backend.record, raw);
+        }
+    }
+
+    #[test]
+    fn passive_read_poisoned_gate_is_unavailable_without_backend_access() {
+        use crate::credential_diagnostic::Observation;
+        // Never poison the process-wide operations gate used by other tests.
+        let gate: &'static Mutex<()> = Box::leak(Box::new(Mutex::new(())));
+        let _ = std::thread::spawn(move || {
+            let _guard = gate.lock().unwrap();
+            panic!("synthetic poisoned gate");
+        }).join();
+        let vault = CredentialVault { backend: Fake::default(), operations: gate };
+        let (result, code) = vault.observed_credential_state(|_| panic!("must not read"));
+        assert!(result.is_err());
+        assert_eq!(code, Observation::StorageUnavailable);
+    }
+
+    #[test]
+    fn telemetry_binding_uses_same_checked_record_and_real_rotation() {
+        let vault = vault();
+        let first = "a".repeat(43);
+        let replacement = "b".repeat(43);
+        vault.commit_registration(verify(&vault, &first), || Ok(()), || Ok(())).unwrap();
+        let (secret, generation) = vault.bound_password(SERVER, WORKER).unwrap();
+        assert_eq!(secret, first);
+        assert_eq!(generation.len(), 32);
+        assert!(vault.bound_password("https://other.example.com", WORKER).is_err());
+        assert!(vault.bound_password(SERVER, "other_worker").is_err());
+        vault.commit_registration(verify(&vault, &first), || Ok(()), || Ok(())).unwrap();
+        assert_eq!(vault.bound_password(SERVER, WORKER).unwrap().1, generation);
+        vault.commit_registration(verify(&vault, &replacement), || Ok(()), || Ok(())).unwrap();
+        let (secret, next) = vault.bound_password(SERVER, WORKER).unwrap();
+        assert_eq!(secret, replacement);
+        assert_ne!(next, generation);
+        vault.delete_credential(|| Ok(())).unwrap();
+        assert!(vault.bound_password(SERVER, WORKER).is_err());
+    }
+
     #[test]
     fn absence_corruption_and_backend_failure_are_distinct() {
         let v = vault();
@@ -481,7 +654,7 @@ pub(crate) mod journals {
     pub(crate) fn stop_read() -> Result<Option<String>, String> {
         native::journal_read("native-stop-v1")
     }
-    pub(crate) fn stop_insert(proof: &crate::android_native_stop_outbox::JoinedStop) -> Result<(), String> {
+    pub(crate) fn stop_insert(proof: &crate::android_native_stop_outbox::ReportableStop) -> Result<(), String> {
         native::stop_insert(proof)
     }
     pub(crate) fn stop_delete(

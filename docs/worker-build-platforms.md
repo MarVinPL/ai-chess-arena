@@ -1,19 +1,16 @@
-# Worker application builds — selective Windows resumption
+# Worker application builds — temporary desktop pause
 
 **Decision (2026-11-22, Issue #225):** Build AI Chess Arena Worker for **Android only** until the user explicitly requests Linux or Windows again.
 
-**Decision (2026-12-02, Issue #381):** Resume only selective Windows builds after the technical gate is accepted. Linux and macOS remain paused.
-
-## Build policy after #381 is accepted
+## Current build policy
 
 | Target | Status | Reason |
 | --- | --- | --- |
 | Android ARM64 | **Enabled** | The active platform; retain code-change-only builds and the existing debug APK validation |
 | Linux | **Paused** | Defer future builds until there is a concrete need |
-| Windows | **Selective** | Windows/shared source changes only; unsigned EXE, no release |
-| macOS | **Paused** | Separate activation decision required |
+| Windows | **Paused** | Defer future builds until there is a concrete need |
 
-Linux stays protected by an always-false condition. Windows requires real Worker sources and Windows/shared changes. Windows-specific triggers include icon.ico and both Windows source directories. Android-only changes do not build Windows; shared Worker changes can build both active platforms. Changes confined to Linux/macOS sources, CI YAML, docs or tests do not build an application. No general manual build trigger is added. A one-time validation build before merge requires separate approval.
+The complete Linux and Windows build jobs remain in `.github/workflows/worker-multiplatform.yml`, but are protected by always-false job conditions (Issue #225). Changes confined to Linux/Windows-specific sources no longer trigger the workflow at all. Shared Worker source changes can still trigger the *Android* build; changes confined to CI YAML, docs or tests do not build any application.
 
 **Nothing is deleted:** retain desktop source code, platform-specific icons, build job steps, existing GitHub Actions artifacts and Git history. Previously produced desktop artifacts continue to follow their existing GitHub retention periods, so they are not guaranteed to be available indefinitely. Do not delete or reset APK signing or Android Keystore keys.
 
@@ -26,6 +23,6 @@ Create a new GitHub Issue and a separate PR; do not push changes directly to `ma
 3. Keep the existing per-platform `dorny/paths-filter` rules and ensure no rebuild occurs on workflow-only changes.
 4. Test only the platform(s) re-enabled and inspect the newest successful artifact before any release or distribution.
 
-**Important for open stacked PRs (e.g., #216):** Those may contain their own older copy of `.github/workflows/worker-multiplatform.yml`; synchronize the approved selective Windows policy and Linux/macOS pause into those branches via their own PR before any merge that would overwrite the new policy. Do not interrupt Android-only jobs merely to edit CI.
+**Important for open stacked PRs (e.g., #216):** Those may contain their own older copy of `.github/workflows/worker-multiplatform.yml`; synchronize the pause into those branches via their own PR before any merge that would otherwise restore Linux/Windows builds. Do not interrupt Android-only jobs merely to edit CI.
 
 See [Issue #225](https://github.com/MarVinPL/ai-chess-arena/issues/225).

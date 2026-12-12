@@ -32,6 +32,7 @@ pub(crate) fn preflight_assigned_gguf(
     assigned_sha256: &str,
     approved: &ApprovedGguf,
     usable_bytes: u64,
+    operator_reserve_bytes: u64,
     verified_cache: bool,
     active_inference_or_job: bool,
     stop_or_update_pending: bool,
@@ -41,16 +42,15 @@ pub(crate) fn preflight_assigned_gguf(
         return Err("Aktywny przydział, STOP lub aktualizacja blokują zmianę modelu".into());
     }
     // No network operation, allocation, or deletion takes place here.
-    if verified_cache {
-        return Ok(ModelPreflight::VerifiedCacheAvailable);
-    }
-    let needed = approved.size_bytes.checked_add(DEFAULT_FREE_RESERVE_BYTES)
+    let additional = if verified_cache { 0 } else { approved.size_bytes };
+    let needed = additional.checked_add(DEFAULT_FREE_RESERVE_BYTES.max(operator_reserve_bytes))
         .ok_or("Przekroczono rozmiar pamięci modelu")?;
     if usable_bytes < needed {
         return Ok(ModelPreflight::InsufficientStorage {
             required_bytes: needed, available_bytes: usable_bytes,
         });
     }
+    if verified_cache { return Ok(ModelPreflight::VerifiedCacheAvailable); }
     Ok(ModelPreflight::NeedsPreparationLease {
         required_bytes: needed, available_bytes: usable_bytes,
     })
@@ -74,7 +74,7 @@ mod tests {
         let model = approved();
         let free = 14 * 1024 * 1024 * 1024;
         assert_eq!(preflight_assigned_gguf(&model.sha256, &model, free,
-            false, false, false).unwrap(),
+            0, false, false, false).unwrap(),
             ModelPreflight::NeedsPreparationLease {
                 required_bytes: 13 * 1024 * 1024 * 1024,
                 available_bytes: free,
@@ -85,7 +85,7 @@ mod tests {
         let model = approved();
         let free = 12 * 1024 * 1024 * 1024;
         assert_eq!(preflight_assigned_gguf(&model.sha256, &model, free,
-            false, false, false).unwrap(),
+            0, false, false, false).unwrap(),
             ModelPreflight::InsufficientStorage {
                 required_bytes: 13 * 1024 * 1024 * 1024,
                 available_bytes: free,
@@ -98,7 +98,7 @@ mod tests {
             for stop in [false, true] {
                 if active || stop {
                     assert!(preflight_assigned_gguf(
-                        &model.sha256, &model, u64::MAX, true, active, stop
+                        &model.sha256, &model, u64::MAX, 0, true, active, stop
                     ).is_err());
                 }
             }
@@ -107,23 +107,37 @@ mod tests {
     #[test]
     fn cache_can_be_reused_only_with_independent_verified_hash_evidence() {
         let model = approved();
+        assert_eq!(preflight_assigned_gguf(&model.sha256, &model, DEFAULT_FREE_RESERVE_BYTES,
+            0, true, false, false).unwrap(), ModelPreflight::VerifiedCacheAvailable);
         assert_eq!(preflight_assigned_gguf(&model.sha256, &model, 0,
-            true, false, false).unwrap(), ModelPreflight::VerifiedCacheAvailable);
+            0, true, false, false).unwrap(), ModelPreflight::InsufficientStorage {
+                required_bytes: DEFAULT_FREE_RESERVE_BYTES, available_bytes: 0,
+            });
         assert_eq!(preflight_assigned_gguf(&model.sha256, &model, 0,
-            false, false, false).unwrap(),
+            0, false, false, false).unwrap(),
             ModelPreflight::InsufficientStorage {
                 required_bytes: 13 * 1024 * 1024 * 1024,
                 available_bytes: 0,
             });
     }
     #[test]
+    fn operator_reserve_applies_to_verified_cache_and_transfer() {
+        let model=approved();
+        let reserve=14*1024*1024*1024;
+        assert_eq!(preflight_assigned_gguf(&model.sha256,&model,reserve-1,reserve,true,false,false).unwrap(),
+            ModelPreflight::InsufficientStorage {required_bytes:reserve,available_bytes:reserve-1});
+        assert_eq!(preflight_assigned_gguf(&model.sha256,&model,reserve,reserve,true,false,false).unwrap(),
+            ModelPreflight::VerifiedCacheAvailable);
+        assert!(preflight_assigned_gguf(&model.sha256,&model,u64::MAX,u64::MAX,false,false,false).is_err());
+    }
+    #[test]
     fn wrong_assignment_or_untrusted_source_is_rejected() {
         let model = approved();
         assert!(preflight_assigned_gguf(&"b".repeat(64), &model,
-            u64::MAX, false, false, false).is_err());
+            u64::MAX, 0, false, false, false).is_err());
         let mut mutable = model.clone();
         mutable.source_url = mutable.source_url.replace(&"1".repeat(40), "main");
         assert!(preflight_assigned_gguf(&model.sha256, &mutable,
-            u64::MAX, false, false, false).is_err());
+            u64::MAX, 0, false, false, false).is_err());
     }
 }

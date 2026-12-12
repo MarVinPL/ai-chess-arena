@@ -1,0 +1,101 @@
+name: Windows 533 single validation
+on:
+  push:
+    branches: ['validation/381-windows-533-once']
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  verify-windows:
+    if: >-
+      github.repository == 'MarVinPL/ai-chess-arena' &&
+      github.actor == 'MarVinPL' &&
+      github.event.created && !github.event.deleted &&
+      github.run_number == 1 && github.run_attempt == 1
+    runs-on: windows-2022
+    timeout-minutes: 70
+    steps:
+      - name: Check PR identity and current base
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $repo = "$env:GITHUB_API_URL/repos/MarVinPL/ai-chess-arena"
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN" }
+          $pr = Invoke-RestMethod "$repo/pulls/533" -Headers $headers
+          $main = Invoke-RestMethod "$repo/commits/main" -Headers $headers
+          $base = '58aae00059c60ccfc2bcc6e04cf193e3c4ca3ba1'
+          if ($pr.state -ne 'open' -or $pr.head.repo.full_name -ne 'MarVinPL/ai-chess-arena' -or
+              $pr.head.ref -cne 'ci/issue-381-resume-windows' -or $pr.head.sha -ne $env:GITHUB_SHA -or
+              $pr.base.ref -cne 'main' -or $main.sha -ne $base) { throw 'Unexpected PR or main' }
+          $cmp = Invoke-RestMethod "$repo/compare/$base...$env:GITHUB_SHA" -Headers $headers
+          if ($pr.changed_files -ne 1 -or @($cmp.files).Count -ne 1 -or
+              $cmp.files[0].filename -cne '.github/workflows/windows-533-once.yml' -or
+              $cmp.files[0].status -ne 'added') { throw 'Expected only the validation workflow' }
+          if ($cmp.merge_base_commit.sha -ne $base -or $cmp.status -ne 'ahead') { throw 'Unsynchronized PR' }
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Validate source and compile unsigned x64 EXE
+        shell: pwsh
+        working-directory: remote_worker_gui
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'Wrong checkout' }
+          if (!(Test-Path src-tauri/icons/icon.ico -PathType Leaf)) { throw 'Missing icon' }
+          rustup default stable-x86_64-pc-windows-msvc
+          if ($LASTEXITCODE) { throw 'Rust setup failed' }
+          rustc -Vv
+          node -v
+          npm ci
+          if ($LASTEXITCODE) { throw 'npm ci failed' }
+          npm run tauri -- build --no-bundle
+          if ($LASTEXITCODE) { throw 'Build failed' }
+          $exe = Get-Item src-tauri/target/release/ai-chess-arena-worker.exe
+          $data = [IO.File]::ReadAllBytes($exe.FullName)
+          if ($data.Length -lt 64 -or [BitConverter]::ToUInt16($data,0) -ne 0x5a4d) { throw 'Invalid EXE' }
+          $pe = [BitConverter]::ToInt32($data,60)
+          if ($pe -lt 64 -or [BitConverter]::ToUInt32($data,$pe) -ne 17744 -or
+              [BitConverter]::ToUInt16($data,($pe+4)) -ne 0x8664) { throw 'Expected PE x64' }
+          if ((Get-AuthenticodeSignature $exe.FullName).Status -ne 'NotSigned') { throw 'Unexpected signature status' }
+          $version = $exe.VersionInfo.ProductVersion
+          if (!$version) { throw 'Missing product version' }
+          $out = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/worker533"
+          $name = 'ai-chess-arena-worker-windows.exe'
+          Copy-Item $exe.FullName "$out/$name"
+          $hash = (Get-FileHash "$out/$name" -Algorithm SHA256).Hash
+          "$hash  $name" | Set-Content "$out/SHA256SUMS" -Encoding ascii
+          Write-Host "HEAD=$env:GITHUB_SHA run=$env:GITHUB_RUN_ID version=$version bytes=$($exe.Length) SHA256=$hash"
+      - name: Recheck PR identity and current base
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $repo = "$env:GITHUB_API_URL/repos/MarVinPL/ai-chess-arena"
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN" }
+          $pr = Invoke-RestMethod "$repo/pulls/533" -Headers $headers
+          $main = Invoke-RestMethod "$repo/commits/main" -Headers $headers
+          $base = '58aae00059c60ccfc2bcc6e04cf193e3c4ca3ba1'
+          if ($pr.state -ne 'open' -or $pr.head.repo.full_name -ne 'MarVinPL/ai-chess-arena' -or
+              $pr.head.ref -cne 'ci/issue-381-resume-windows' -or $pr.head.sha -ne $env:GITHUB_SHA -or
+              $pr.base.ref -cne 'main' -or $main.sha -ne $base) { throw 'Unexpected PR or main' }
+          $cmp = Invoke-RestMethod "$repo/compare/$base...$env:GITHUB_SHA" -Headers $headers
+          if ($pr.changed_files -ne 1 -or @($cmp.files).Count -ne 1 -or
+              $cmp.files[0].filename -cne '.github/workflows/windows-533-once.yml' -or
+              $cmp.files[0].status -ne 'added') { throw 'Expected only the validation workflow' }
+          if ($cmp.merge_base_commit.sha -ne $base -or $cmp.status -ne 'ahead') { throw 'Unsynchronized PR' }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-533-unsigned-${{ github.sha }}-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/worker533/ai-chess-arena-worker-windows.exe
+            ${{ runner.temp }}/worker533/SHA256SUMS
+          retention-days: 1
+          if-no-files-found: error

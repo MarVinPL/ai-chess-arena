@@ -44,8 +44,8 @@ def test_failed_marker_commit_fences_process_and_install_status():
         method = journal.split("pub(crate) fn " + action + "(", 1)[1].split("pub(crate) fn ", 1)[0]
         assert "*guard = true" in method
     stop = journal.split("fn native_stop_insert(", 1)[1].split("fn require_pair(", 1)[0]
-    assert "stop_insert(&path, &JoinedStore(proof), raw)" in stop
-    assert "JoinedStop" in stop
+    assert "stop_insert(&path, &ReportableStopStore(proof), raw)" in stop
+    assert "ReportableStop" in stop
     assert "stop_locked(&GATE" in stop
     assert "if result == Err(StopWriteError::Uncertain) { *guard = true; }" in journal
     assert "if state(dir)? != State::Present" in journal

@@ -4,12 +4,18 @@ on:
     branches: [main]
     types: [opened, synchronize, reopened, edited, ready_for_review]
   push:
-    branches: [docs/issue-530-mdbook, main]
+    branches: [main]
     paths:
       - 'docs/book/**'
       - '.github/actions/build-docs/**'
       - '.github/workflows/docs-check.yml'
       - 'remote_worker_protocol.py'
+      - 'tournament_checkpoint.py'
+      - 'remote_worker_gui/package.json'
+      - 'remote_worker_gui/src-tauri/Cargo.toml'
+      - 'remote_worker_gui/src-tauri/tauri.conf.json'
+      - '.github/workflows/worker-multiplatform.yml'
+      - 'remote_worker_gui/src-tauri/src/android_native_executor.rs'
   workflow_dispatch:
 permissions:
   contents: read
@@ -32,8 +38,25 @@ jobs:
           persist-credentials: false
       - name: Run documentation-only regressions
         run: python3 -m unittest discover -s docs/book -p 'test_*.py' -v
-      - name: Check generated protocol fragment
-        run: python3 docs/book/contracts.py
+      - name: Validate public source scope before generating proposals
+        run: python3 -c "import sys; from pathlib import Path; sys.path.insert(0, 'docs/book'); import public_scope; public_scope.validate_sources(Path('docs/book'))"
+      - name: Check generated fragments
+        id: generated
+        run: python3 docs/book/generated_facts.py
+      - name: Prepare review-only generated patch
+        id: proposal
+        if: failure() && steps.generated.outcome == 'failure'
+        run: |
+          python3 docs/book/generated_facts.py --patch > "$RUNNER_TEMP/docs-generated.patch"
+          test -s "$RUNNER_TEMP/docs-generated.patch"
+      - name: Store generated patch proposal
+        if: failure() && steps.proposal.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: docs-generated-proposal-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/docs-generated.patch
+          if-no-files-found: error
+          retention-days: 1
       - name: Analyze PR impact
         if: github.event_name == 'pull_request'
         id: impact

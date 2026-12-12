@@ -24,11 +24,11 @@ def test_ci_never_passes_signing_secrets():
     assert "npx --no-install tauri android build --apk" in workflow
 
 
-def test_ci_rejects_original_certificate_before_upload():
+def test_ci_rejects_original_certificate_before_local_digest():
     workflow = CALLED.read_text()
-    assert workflow.index('test "$signed_cert" != ' + FINGERPRINT) < workflow.index("actions/upload-artifact@v7")
-    assert "name: ai-chess-arena-worker-arm64-ci-debug" in workflow
-    assert "if-no-files-found: error" in workflow
+    assert workflow.index('test "$signed_cert" != ' + FINGERPRINT) < workflow.index('sha256sum -- "$apk"')
+    assert "actions/upload-artifact" not in workflow
+    assert "ai-chess-arena-worker-arm64-ci-debug" not in workflow
     assert not any(line.strip() == "workflow_dispatch:" for line in workflow.splitlines())
 
 
@@ -38,9 +38,9 @@ def test_pruning_does_not_target_historical_signed_artifacts():
     assert ARTIFACT_JOBS["ai-chess-arena-worker-arm64-ci-debug"] == "ANDROID_MAIN_RESULT"
 
 
-def test_selective_builds_no_irrelevant_rebuilds():
+def test_android_only_no_irrelevant_rebuilds():
     caller = CALLER.read_text(encoding="utf-8")
     assert "false && needs.detect.outputs.linux == 'true'" in caller
-    assert "if: needs.detect.outputs.worker_source == 'true' && needs.detect.outputs.windows == 'true'" in caller
+    assert "false && needs.detect.outputs.windows == 'true'" in caller
     assert "    paths:" in caller
     assert not any(line.strip() == "workflow_dispatch:" for line in caller.splitlines())

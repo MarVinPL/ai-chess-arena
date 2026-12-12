@@ -63,10 +63,10 @@ def test_pinned_provenance_and_verify_before_upload():
     assert "--prerelease --latest=false" in text
 
 
-def test_linux_pause_and_no_faux_production_release():
+def test_no_desktop_build_reactivation_or_faux_production_release():
     selective = SELECTIVE.read_text(encoding="utf-8")
     assert "false && needs.detect.outputs.linux == 'true'" in selective
-    assert "if: needs.detect.outputs.worker_source == 'true' && needs.detect.outputs.windows == 'true'" in selective
+    assert "false && needs.detect.outputs.windows == 'true'" in selective
     docs = DOCS.read_text(encoding="utf-8")
     assert "debug-key compatibility only" in docs
     assert "not" in docs.lower()
