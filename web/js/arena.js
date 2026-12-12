@@ -162,16 +162,29 @@ let readingLiveWorkerResources=false;
 let liveWorkerResourceSignature='';
 
 function renderLiveWorkerResources(workers){
+ const presenceLabels={online:'online',stale:'sygnał nieświeży',offline:'offline',unknown:'brak sygnału'};
+ const measurement=(value,unit)=>Number.isFinite(value)
+   ?value.toLocaleString('pl-PL',{maximumFractionDigits:2})+unit:'brak danych';
+ const memory=value=>Number.isFinite(value)?measurement(value/1048576,' MiB'):'brak danych';
  const values=workers===null?[]:workers.filter(worker=>worker.telemetry_ref?.enabled).map(worker=>{
+   const identity=[worker.worker_id,'Obecność (heartbeat): '+(presenceLabels[worker.presence]??presenceLabels.unknown)];
    const resource=worker.telemetry_ref.resources;
-   if(!resource)return worker.worker_id+' · Brak próbki';
+   if(!resource)return [...identity,'Brak próbki'].join(' · ');
    const data=resource.payload||{};
-   const metrics=[];
-   if(Number.isFinite(data.system_cpu_busy_percent))metrics.push('CPU '+data.system_cpu_busy_percent.toLocaleString('pl-PL')+'%');
-   if(Number.isFinite(data.system_ram_available_bytes))metrics.push('RAM '+Math.round(data.system_ram_available_bytes/1048576)+' MiB dostępne');
-   if(Number.isFinite(data.battery_percent))metrics.push('Bateria '+data.battery_percent+'%');
-   if(Number.isFinite(resource.observed_at_ms))metrics.push('Pomiar '+new Date(resource.observed_at_ms).toLocaleTimeString('pl-PL'));
-   return [worker.worker_id,resource.fresh?'Bieżąca próbka':'Nieświeża próbka',...metrics].join(' · ');
+   const swapUsed=Number.isFinite(data.swap_total_bytes)&&Number.isFinite(data.swap_free_bytes)
+     ?data.swap_total_bytes-data.swap_free_bytes:null;
+   const observed=Number.isFinite(resource.observed_at_ms)
+     ?new Date(resource.observed_at_ms).toLocaleString('pl-PL'):'brak danych';
+   return [...identity,resource.fresh?'Bieżąca próbka':'Nieświeża próbka',
+     'CPU urządzenia: '+measurement(data.system_cpu_busy_percent,'%'),
+     'CPU procesu (względem jednego rdzenia): '+measurement(data.process_cpu_percent_of_one_core,'%'),
+     'RAM dostępny: '+memory(data.system_ram_available_bytes),
+     'Pamięć procesu (PSS): '+memory(data.process_pss_bytes),
+     'SWAP użyty / łącznie: '+memory(swapUsed)+' / '+memory(data.swap_total_bytes),
+     'Pamięć aplikacji (wolne miejsce): '+memory(data.app_storage_available_bytes),
+     'Bateria: '+measurement(data.battery_percent,'%'),
+     'Czas próbki: '+observed,
+   ].join(' · ');
  });
  const status=workers===null?'Odczyt zasobów Workerów jest niedostępny.':
    values.length?'Workery z aktywną zgodą: '+values.length+'.':'Brak Workerów z aktywną zgodą.';
