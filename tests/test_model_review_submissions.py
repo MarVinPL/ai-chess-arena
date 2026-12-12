@@ -1,7 +1,62 @@
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from pathlib import Path
 import sqlite3
+from tempfile import TemporaryDirectory
+from threading import Barrier
 import unittest
 
 import model_review_submissions as reviews
+
+
+class ReviewQueueSchemaTests(unittest.TestCase):
+    def test_concurrent_initialization_and_reads(self):
+        with TemporaryDirectory() as directory:
+            for attempt in range(20):
+                path = Path(directory) / f'review-{attempt}.sqlite3'
+                for initialized in (False, True):
+                    with self.subTest(attempt=attempt, initialized=initialized):
+                        barrier = Barrier(4)
+
+                        def read_queue():
+                            with closing(sqlite3.connect(path, timeout=3)) as db:
+                                barrier.wait(timeout=5)
+                                return reviews.list_submissions(db)
+
+                        with ThreadPoolExecutor(max_workers=4) as executor:
+                            readers = [executor.submit(read_queue) for _ in range(4)]
+                            for reader in readers:
+                                self.assertEqual(reader.result(), [])
+                        with closing(sqlite3.connect(path)) as db:
+                            self.assertEqual(db.execute('PRAGMA integrity_check').fetchone(), ('ok',))
+
+    def test_initialized_reader_can_run_while_another_connection_reserves_writer(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'review.sqlite3'
+            with closing(sqlite3.connect(path)) as writer, closing(sqlite3.connect(path, timeout=0)) as reader:
+                reviews.ensure_schema(writer)
+                writer.execute('BEGIN IMMEDIATE')
+                self.assertEqual(reviews.list_submissions(reader), [])
+                self.assertFalse(reader.in_transaction)
+
+    def test_legacy_migration_stays_inside_caller_transaction(self):
+        with closing(sqlite3.connect(':memory:')) as db:
+            db.execute('CREATE TABLE model_review_submissions (id INTEGER PRIMARY KEY, model_id INTEGER NOT NULL,'
+                       'submitted_at TEXT, payload_json TEXT, status TEXT)')
+            db.execute("INSERT INTO model_review_submissions VALUES (41, 2, 'now', '{}', 'pending_review')")
+            db.commit()
+            db.execute("UPDATE model_review_submissions SET status='rejected' WHERE id=41")
+
+            reviews.ensure_schema(db)
+            self.assertTrue(db.in_transaction)
+            self.assertEqual(db.execute('SELECT id, status, catalog_id FROM model_review_submissions').fetchone(),
+                             (41, 'rejected', None))
+            db.rollback()
+
+            self.assertEqual(db.execute('SELECT id, status FROM model_review_submissions').fetchone(),
+                             (41, 'pending_review'))
+            self.assertFalse(db.execute("SELECT 1 FROM sqlite_master WHERE name='model_review_events'").fetchone())
+            self.assertEqual(db.execute('PRAGMA integrity_check').fetchone(), ('ok',))
 
 
 class ModelReviewSubmissionTests(unittest.TestCase):

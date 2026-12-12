@@ -6,6 +6,8 @@ Zakres: katalog i dopuszczenie modeli, integralność artefaktów, cache, reguł
 
 ## Rejestr, dopuszczanie i artefakty
 
+Kolejka recenzji Areny i Hugging Face współdzieli schemat SQLite. Przy pierwszym odczycie lub migracji samodzielne połączenie rezerwuje zapis przed ponownym sprawdzeniem schematu. Równoległe odczyty gotowej kolejki nie rezerwują zapisu. Migracja w otwartej transakcji pozostaje pod kontrolą wywołującego i zachowuje zgłoszenia oraz historię recenzji. Zapis recenzji nie zmienia dopuszczenia modelu.
+
 Rejestr odróżnia model od wersji i konkretnego artefaktu. `model_admission.apply_decision` operuje na dokładnym artefakcie i zaufanym dowodzie decyzji; katalog nie stanowi sam w sobie zgody na dopuszczenie. Uprawnienia operacyjne są oddzielne od dopuszczenia turniejowego: testy obejmują brak domyślnych uprawnień, powiązanie zgody z dokładną rewizją, zależność EVALUATION od TEST_ONLY i brak przyznawania TOURNAMENT przez rejestr uprawnień operacyjnych.
 
 ## Plan turnieju
