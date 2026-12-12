@@ -15,7 +15,7 @@ class PythonBootstrapContractTests(unittest.TestCase):
             "runtime": {"chess", "python-chess", "cryptography", "cffi", "pycparser"},
             "registry": {"pyjwt", "gunicorn", "cryptography", "cffi", "pycparser", "packaging"},
             "dev": {"chess", "python-chess", "cryptography", "cffi", "pycparser",
-                    "pytest", "iniconfig", "pluggy", "pygments", "packaging", "pyjwt", "gunicorn"},
+                    "pytest", "iniconfig", "pluggy", "pygments", "packaging", "pyjwt", "gunicorn", "pyyaml"},
         }
         for name, declaration in bootstrap.DECLARATIONS.items():
             self.assertEqual(set(bootstrap.pins(declaration)), expected[name])

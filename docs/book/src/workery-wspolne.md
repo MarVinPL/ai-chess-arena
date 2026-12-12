@@ -52,3 +52,7 @@ Zapisane limity #398 są konsumowane przez bramkę przygotowania, cache i natywn
 ## Budżet pamięci przed wykonaniem (#295, etap B)
 
 Dostępny jest częściowy odczyt payloadów z istniejącego zweryfikowanego pliku. Zawsze pozostaje unknown jako pełna estymacja szczytu RAM; pozytywna autoryzacja wymagałaby oddzielnych wiarygodnych dowodów kosztów. Natywne wykonanie i benchmark nadal odmawiane, bez zmiany legacy lub koordynatora.
+
+## Przypięcia wspólnej aplikacji Worker (#508)
+
+Manifest npm przypina @tauri-apps/cli do 2.13.0; Cargo.toml przypina tauri 2.13.0 i tauri-build 2.8.0. Odpowiadające lockfile są wersjonowaną częścią kandydata źródłowego dla wspólnego GUI i kodu Rust. Nie jest to zmiana kontraktu komunikacji, parowania, przydziału, tożsamości sesji lub STOP. Izolowana transformacja modułu Android nie modyfikuje rejestru Cargo ani jego cache. Rzeczywiste rozwiązywanie grafu i zgodność platformowa wymagają odbioru odpowiedniego builda; sam lockfile nie potwierdza działającego Workera.
