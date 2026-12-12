@@ -55,6 +55,13 @@ class Fake:
 
 
 class TestPlan(unittest.TestCase):
+    def setUp(self):
+        # Synthetic plans must not inherit the enclosing Python CI identity.
+        # Explicit identity tests below opt in; cleanup restores the environment.
+        self.enterContext(patch.dict(os.environ))
+        for name in ("GITHUB_ACTIONS", "GITHUB_RUN_ID", "GITHUB_SHA"):
+            os.environ.pop(name, None)
+
     def test_protection_and_duplicates(self):
         r = mod.report(Fake())
         self.assertEqual([x["id"] for x in r["candidates"]], [2])
@@ -107,6 +114,28 @@ class TestPlan(unittest.TestCase):
                                      "GITHUB_SHA": "wrong"}):
             with self.assertRaises(mod.AuditError):
                 mod.report(f)
+
+    def test_missing_self_identity_fails_closed(self):
+        with patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}):
+            with self.assertRaisesRegex(mod.AuditError, "Missing current run identity"):
+                mod.report(Fake())
+
+    def test_non_maintenance_identity_fails_closed(self):
+        f = Fake()
+        original = f.get
+
+        def get(path, **params):
+            result = original(path, **params)
+            if path == "actions/runs/99":
+                result["path"] = ".github/workflows/python-tests.yml"
+                result["event"] = "pull_request"
+            return result
+
+        with patch.object(f, "get", side_effect=get):
+            with patch.dict(os.environ, {"GITHUB_ACTIONS": "true", "GITHUB_RUN_ID": "99",
+                                         "GITHUB_SHA": "abc"}):
+                with self.assertRaisesRegex(mod.AuditError, "Unverified maintenance run identity"):
+                    mod.report(f)
 
     def test_reopen(self):
         f = Fake()
