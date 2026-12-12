@@ -467,3 +467,29 @@ def test_candidate_database_path_resolves_without_code_tree_write(tmp_path):
     from runtime_process_config import resolve_process_settings
     db,_,_=resolve_process_settings({"ARENA_DATABASE_PATH":c.SQLITE},root=tmp_path)
     assert str(db)==c.SQLITE
+
+
+def test_blocked_writer_and_reader_keep_one_database_and_distinct_access():
+    source = "/var/lib/arena-private/api"
+    destination = "/var/lib/ai-chess-arena"
+    mapping = f"{source}:{destination}:norbind"
+    for role, binding in (("api-writer", "BindPaths"),
+                          ("supervisor-reader", "BindReadOnlyPaths")):
+        rows = fields((CAND / f"50-{role}.conf.example").read_text())
+        assert ("[Unit]", "RequiresMountsFor", source) in rows
+        assert [v for _, k, v in rows if k == "ExecStartPre"] == [
+            "/usr/bin/false", f"/usr/bin/test -s {c.SQLITE}"]
+        assert [(k, v) for _, k, v in rows if k.startswith("Bind")] == [(binding, mapping)]
+        assert not any(k in {"ExecStart", "EnvironmentFile", "Environment", "ReadWritePaths"}
+                       for _, k, _ in rows)
+        props = {k: v for _, k, v in rows}
+        assert props["Group"] == "arena-api" and props["PrivateMounts"] == "yes"
+        if role == "api-writer":
+            assert props["User"] == "arena-api"
+            assert props["CapabilityBoundingSet"] == ""
+            assert props["ProtectSystem"] == "strict"
+            assert props["RuntimeDirectory"] == "ai-chess-arena-api"
+            assert props["RuntimeDirectoryMode"] == "0750"
+        else:
+            assert "User" not in props
+            assert props["ReadOnlyPaths"] == "/var/lib/arena-private"

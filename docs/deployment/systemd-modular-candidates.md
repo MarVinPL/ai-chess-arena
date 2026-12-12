@@ -218,3 +218,39 @@ by this documentation. The current topology does not qualify that separate-devic
 profile. Shared-pool admission, actual runtime/observer custody, deployment and
 rollback remain unqualified. No threshold reduction, mount changes, unit
 activation or operational authorization is made by this source synchronization.
+
+## VPS-11 — blocked SQLite writer isolation experiment (#584)
+
+The separate 50-api-writer and 50-supervisor-reader examples are a pair
+for the existing API and runtime supervisor. Both retain an unconditional
+failure before startup. The historical base by itself still uses debian.
+No host account, mount, ownership change or database migration is authorized.
+
+The candidate requires a dedicated static, non-login arena-api user and
+group, with no unrelated processes or supplementary access. Reserve the
+identity exclusively for the API, including its existing in-process lease
+broker. The supervisor retains UID 0 and uses this group for IPC. Its
+protected configuration must pin both API identities to arena-api, keep
+the worker distinct and select the same canonical database and quarantine
+inside the namespace. Requalify socket, handoff and output ownership.
+Do not reuse the historical debian environment or a writable release.
+
+The proposed backing parent /var/lib/arena-private must be root:root 0700,
+with api owned by arena-api:arena-api 0700 and the SQLite file 0600.
+The existing database path inside both units stays
+/var/lib/ai-chess-arena/arena.sqlite3. Bind the entire directory for
+journals and WAL sidecars. Only the API has the writable mount. The
+supervisor also has a read-only view of the backing path. Require a
+root-owned, empty, non-writable destination outside these namespaces.
+Never mount over live data. The example checks for a nonempty file only.
+Before any migration require independent database identity, integrity,
+rollback and sidecar checks, no nested or alternate mounts, no inherited
+file descriptors and no surviving legacy consumers. Verify SQLite
+read-only access in the actual journal mode. Keep the existing
+CoordinatorLock and peer UID checks. SQLite transaction locking alone
+cannot reserve a writer identity.
+
+An isolated fixture cannot exclude a privileged process, another process
+given the writer's mount, access via process handles, or an unaccounted
+consumer. These examples do not grant writers_excluded, consumers_complete,
+deployment or execution approval. All operational HOLD remain.
