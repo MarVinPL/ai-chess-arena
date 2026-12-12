@@ -13,7 +13,7 @@ Poniższy blok jest deterministycznie sprawdzany względem źródeł bieżącego
 | Job / platforma | Bramka w kodzie |
 | --- | --- |
 | Linux | Blokada literalna false |
-| Windows | Blokada literalna false |
+| Windows | Warunkowa selekcja |
 | Android — PR | Warunkowa selekcja |
 | Android — main | Warunkowa selekcja |
 | macOS Apple Silicon | Brak osobnego joba w tym workflow |
@@ -24,12 +24,12 @@ Stała źródłowa `NATIVE_DISPATCH_ENABLED`: **false**.
 
 ## Snapshot wydania i odbioru
 
-Stan decyzji i dowodów z 02.12.2026. Nie jest to dynamiczny monitoring ani potwierdzenie instalacji.
+Stan z 02.12.2026 z aktualizacją dowodów Windows z 12.12.2026. Nie jest to dynamiczny monitoring ani potwierdzenie instalacji.
 
 | Platforma | Wydanie / odbiór |
 | --- | --- |
 | [Android ARM64](workery-android.md) | Latest worker-v0.1.5 ARM64; versionCode 1006 według [#461](https://github.com/MarVinPL/ai-chess-arena/issues/461); [#295](https://github.com/MarVinPL/ai-chess-arena/issues/295) i [#473](https://github.com/MarVinPL/ai-chess-arena/issues/473) otwarte |
-| [Windows](workery-windows.md) | [#381](https://github.com/MarVinPL/ai-chess-arena/issues/381): 3/5 kontroli, kontrolny EXE i końcowy odbiór oczekują |
+| [Windows](workery-windows.md) | [#381](https://github.com/MarVinPL/ai-chess-arena/issues/381): kontrolny EXE zweryfikowany na 22555f93, odbiór docelowej konfiguracji w toku |
 | [Linux](workery-linux.md) | Wstrzymany; brak dowodu aktualnego wydania i instalacji |
 | [macOS Apple Silicon ARM64](workery-macos.md) | Planowany, pauza [#382](https://github.com/MarVinPL/ai-chess-arena/issues/382), fizyczny [#390](https://github.com/MarVinPL/ai-chess-arena/issues/390) NOT VERIFIED |
 
@@ -55,7 +55,7 @@ Etap 1 dodaje pasywny odczyt fazy, build identity i efektywnego kontekstu istnie
 
 ## Polityka Android CI (#441 A)
 
-Joby Android PR i main zachowują selektywne rzeczywiste buildy, ale nie udostępniają plików APK. Zmiana jednego z dwóch plików polityki selektywnego/reusable Android CI uruchamia Android także bez zmiany kodu aplikacji. Linux/Windows pozostają w dotychczasowym stanie; retencja desktopu bez zmian, kompilacja Android nie zastępuje istniejącego artefaktu. Osobny release wymaga dotychczasowej autoryzacji.
+Joby Android PR i main zachowują selektywne rzeczywiste buildy, ale nie udostępniają plików APK. Zmiana jednego z dwóch plików polityki selektywnego/reusable Android CI uruchamia Android także bez zmiany kodu aplikacji. Linux pozostaje wstrzymany. Windows korzysta z selekcji źródeł. Retencja desktopu jest bez zmian, kompilacja Android nie zastępuje istniejącego artefaktu. Osobny release wymaga dotychczasowej autoryzacji.
 
 ## Zakres bramki zasobów Android (#295)
 
