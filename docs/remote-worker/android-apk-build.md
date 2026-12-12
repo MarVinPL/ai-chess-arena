@@ -358,8 +358,9 @@ the lease pending the independent observer; no automatic release or retry.
 The unit pins Rust/Cargo selection, verifies SDK metadata and target presence,
 and keeps all existing admission, backup and cgroup constraints.
 
-The root filesystem retains an independent 11 GiB floor (plus planned root
-growth at admission) for both data-v1 and legacy. Recheck after the
+The source admission check for both data-v1 and legacy uses a system disk
+reserve of exactly 10,000,000,000 bytes (10 GB), plus planned root growth
+at admission. The independent 10 GiB local startup minimum still applies. Recheck after the
 shared reservation/checkpoint, before unit allocation, at every phase/poll
 and on successful exit. Both profiles apply the shared 6 GiB and
 200000-inode reserves to every accounted filesystem, combine budgets by

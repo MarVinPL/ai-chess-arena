@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import stat
 
-from build_preflight import (GIB, SHARED_MAX_BUDGET as MAX_BUDGET,
+from build_preflight import (SHARED_MAX_BUDGET as MAX_BUDGET,
                              SHARED_RESERVE as RESERVE,
                              SHARED_INODE_RESERVE as INODE_RESERVE)
 MOUNT = Path("/data")
@@ -18,7 +18,7 @@ LEGACY_SDK = Path("/home/debian/android-sdk")
 LEGACY_RUSTUP = Path("/home/debian/.rustup")
 TOOLCHAIN = "1.100.1-x86_64-unknown-linux-gnu"
 NDK = "27.2.12479018"
-ROOT_FLOOR = 11 * GIB
+ROOT_FLOOR = 10_000_000_000
 UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 

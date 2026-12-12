@@ -107,17 +107,29 @@ def test_mount_binding_stale_host_and_unit_namespace(monkeypatch):
 def test_independent_root_and_aggregate_device_reserves():
     # Project entirely on data; root must still be measured independently.
     data=Filesystem(2,20*GIB,500000,P.disk_min,True,2*GIB)
-    assert storage.capacity_failures((data,),root=(1,11*GIB,200000))==()
-    assert "storage_root_reserve" in storage.capacity_failures((data,),root=(1,11*GIB-1,200000))
-    assert "storage_root_reserve" in storage.capacity_failures((data,),root=(1,11*GIB,199999),emergency=True)
+    assert storage.capacity_failures((data,), root=(1, 10_000_000_000, 200_000)) == ()
+    assert storage.capacity_failures((data,), root=(1, 9_999_999_999, 200_000)) == ("storage_root_reserve",)
+    assert storage.capacity_failures(
+        (data,), root=(1, 10_000_000_000, 199_999), emergency=True,
+    ) == ("storage_root_reserve",)
     # Both paths on the same filesystem: sum budgets, use lowest observation.
     aux=Filesystem(2,7*GIB,500000,P.tmp_min,False,MIB)
     assert "storage_device_reserve" in storage.capacity_failures((data,aux),root=(1,12*GIB,300000))
     assert not storage.capacity_failures((data,aux),root=(1,12*GIB,300000),emergency=True)
     assert "storage_device_reserve" in storage.capacity_failures((replace(data,inodes=199999),),root=(1,12*GIB,300000))
     assert "storage_budget" in storage.capacity_failures((data,replace(aux,budget=4*GIB)),root=(1,12*GIB,300000))
-    root_write=Filesystem(1,12*GIB,500000,P.tmp_min,False,2*GIB)
-    assert "storage_root_reserve" in storage.capacity_failures((data,root_write),root=(1,12*GIB,500000))
+    root_write = Filesystem(1, 10_000_000_000 + 2 * GIB - 1, 500_000, P.tmp_min, False, 2 * GIB)
+    root = (1, 20 * GIB, 500_000)
+    assert storage.capacity_failures((data, root_write), root=root) == ("storage_root_reserve",)
+
+
+@pytest.mark.parametrize("shortfall", [0, 1])
+def test_system_reserve_counts_both_write_budgets_on_one_device(shortfall):
+    available = 10_000_000_000 + 5 * GIB
+    primary = Filesystem(1, available, 200_000, P.disk_min, True, 2 * GIB)
+    data_bind = Filesystem(1, available - shortfall, 200_000, P.tmp_min, False, 3 * GIB)
+    expected = ("storage_root_reserve",) if shortfall else ()
+    assert storage.capacity_failures((primary, data_bind), root=(1, available, 200_000)) == expected
 
 
 @pytest.fixture
@@ -146,7 +158,12 @@ def test_handoff_v2_binds_profile_and_unit_policy(config):
     assert "/data" not in props["ReadWritePaths"].split()
 
 
-def test_refuse_before_allocation_and_exact_pins(config,monkeypatch):
+def test_refuse_before_allocation_and_exact_pins(config, tmp_path):
+    java_home = tmp_path / "jdk"
+    javac = java_home / "bin" / "javac"
+    javac.parent.mkdir(parents=True)
+    javac.touch()
+    config = replace(config, java_home=str(java_home))
     with patch.object(Handoff,"check_storage",side_effect=ValueError("mount changed")):
         with pytest.raises(ValueError):
             build_plan(config,ATTEMPT)
@@ -375,11 +392,11 @@ def test_handoff_legacy_v2_bound_and_v1_read_only_compatibility(shared,monkeypat
 
 
 @pytest.mark.parametrize("kind",["legacy","data-v1"])
-def test_both_profiles_refuse_before_reserve_at_10_5_gib(shared,monkeypatch,kind):
+def test_both_profiles_refuse_below_system_reserve(shared,monkeypatch,kind):
     launcher,_,backend,wire,adapter,old,_=shared
     cfg=replace(old,storage={"schema":1,"kind":kind})
     monkeypatch.setattr(storage,"verify",lambda *a,**kw:{})
-    monkeypatch.setattr(storage,"root_capacity",lambda:(1,10*GIB+GIB//2,500000))
+    monkeypatch.setattr(storage,"root_capacity",lambda:(1,9_999_999_999,500000))
     # Worktree resides on a different device with plenty of space.
     launcher.collector=lambda *a,**kw:replace(GOOD,filesystems=(
         Filesystem(2,20*GIB,500000,P.disk_min,True,sum(cfg.budgets.values())),))
@@ -394,7 +411,7 @@ def test_legacy_root_floor_includes_planned_root_writes(shared,monkeypatch):
     launcher,_,backend,wire,adapter,old,_=shared
     cfg=replace(old,storage={"schema":1,"kind":"legacy"})
     monkeypatch.setattr(storage,"verify",lambda *a,**kw:{})
-    monkeypatch.setattr(storage,"root_capacity",lambda:(1,11*GIB,500000))
+    monkeypatch.setattr(storage,"root_capacity",lambda:(1,10_000_000_000,500000))
     r=launcher.reserve_shared(P,cfg.paths,cfg.backup,SHA,
         disk_budgets=cfg.budgets,handoff=cfg,adapter=adapter)
     assert r["state"]=="PREFLIGHT_DENIED" and "storage_root_reserve" in r["reasons"]
@@ -409,7 +426,7 @@ def test_root_floor_rechecked_after_reservation(shared,monkeypatch):
     monkeypatch.setattr(storage,"root_capacity",lambda:(1,capacity[0],500000))
     def change(req,response):
         if req["operation"]=="checkpoint":
-            capacity[0]=10*GIB+GIB//2
+            capacity[0]=9_999_999_999
         return response
     wire.change=change
     r=launcher.reserve_shared(P,cfg.paths,cfg.backup,SHA,
@@ -430,7 +447,7 @@ def test_legacy_unit_rechecks_root_before_allocation(shared,monkeypatch):
     capacity=[12*GIB]
     monkeypatch.setattr(storage,"root_capacity",lambda:(1,capacity[0],500000))
     def admission():
-        capacity[0]=10*GIB+GIB//2
+        capacity[0]=9_999_999_999
         return True
     with patch("build_unit_entry.build_plan") as plan:
         assert run(cfg,ATTEMPT,SHA,Path("/tmp"),0,admission_check=admission)==70
@@ -445,7 +462,7 @@ def test_legacy_watchdog_refuses_root_floor_between_samples(shared,monkeypatch):
     monkeypatch.setattr("build_unit_entry.verify_source",lambda *a:None)
     monkeypatch.setattr("build_unit_entry.collect",lambda *a,**kw:snap)
     monkeypatch.setattr("build_unit_entry.evaluate",lambda *a:())
-    monkeypatch.setattr("build_unit_entry.root_capacity",lambda:(1,10*GIB+GIB//2,500000))
+    monkeypatch.setattr("build_unit_entry.root_capacity",lambda:(1,9_999_999_999,500000))
     with patch("build_unit_entry.build_plan",return_value=({},(("first",),))), patch("build_unit_entry.monitor") as monitor:
         monitor.side_effect=lambda *a,**kw:72 if kw["check"]()=="disk" else 0
         assert run(cfg,ATTEMPT,SHA,Path("/tmp"),10**12,admission_check=lambda:True)==72
