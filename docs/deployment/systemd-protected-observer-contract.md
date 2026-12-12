@@ -314,3 +314,21 @@ A concurrent exit, STOP or controller crash can invalidate it immediately.
 No task release, execution permission, durable prelaunch barrier, PID1
 handoff, writer exclusion or change to the storage floors. Operational
 NO-GO remains in force.
+
+## Stage VPS-6.2 — bounded local START readiness gate (#584)
+
+The coordinator may call await_start_gate with an absolute monotonic
+deadline and a cancellation Event. The gate waits for the first valid
+watchdog cycle, caps the wait by the existing absolute deadlines, consumes
+the one-use prelaunch sample and rechecks cancellation and terminal state.
+Refusal faults the watchdog and wakes its independent STOP loop.
+This is a local readiness observation, not a durable or atomic execution
+barrier. The coordinator remains responsible for independent containment
+if the watchdog never starts or fails. Blocking sample I/O is not bounded
+by the polling deadline itself. All operational HOLD and existing executable
+storage floors remain unchanged.
+
+Local regression evidence from VPS-6.2B: 39/39 observer tests and 522/522
+systemd/release tests passed. Seven new cases cover readiness, timeout,
+cancellation, fault, ended supervisor, repeated use and late cancellation.
+No production qualification, CI dispatch or deployment.

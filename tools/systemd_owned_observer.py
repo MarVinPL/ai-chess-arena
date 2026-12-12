@@ -464,6 +464,36 @@ class Watchdog:
         self._started=False
         self._last=latch.window.last_checkpoint_ns
 
+    def await_start_gate(self, *, deadline_ns, cancelled):
+        """Bounded, single-use local readiness gate; not execution authority.
+
+        Cancellation must be a threading.Event owned by the coordinator.
+        Failure is terminal and wakes the independent STOP loop.
+        """
+        try:
+            s.require(os.getpid() == self._owner_pid, "foreign coordinator")
+            s.require(type(cancelled) is threading.Event and
+                      type(deadline_ns) is int, "invalid gate inputs")
+            w = self.window
+            limit = min(deadline_ns, w.pin_valid_until_ns,
+                        w.execution_deadline_ns, w.total_deadline_ns)
+            while True:
+                now = time.monotonic_ns()
+                s.require(now < limit and not cancelled.is_set() and
+                          not self._fault.is_set() and not self._ended.is_set(),
+                          "start gate closed")
+                if self._first_cycle.is_set():
+                    break
+                self._first_cycle.wait(min(.01, (limit-now)/o.NS))
+            sample = self.prelaunch_sample()
+            s.require(time.monotonic_ns() < limit and
+                      not cancelled.is_set() and not self._fault.is_set() and
+                      not self._ended.is_set(), "start gate invalidated")
+            return sample
+        except BaseException:
+            self.fault()
+            raise
+
     def prelaunch_sample(self):
         """One local observation only. Never releases a child or grants START."""
         s.require(os.getpid()==self._owner_pid,"foreign observer process")

@@ -409,3 +409,58 @@ def test_prelaunch_sample(owned,tmp_path,case):
             assert results[0].freeze_required and not results[0].execution_authorized
     finally:
         os.close(fd)
+
+
+@pytest.mark.parametrize("case", ["ready", "timeout", "cancel", "fault", "ended", "repeat", "late-cancel"])
+def test_await_start_gate(owned, tmp_path, monkeypatch, case):
+    p, h = owned
+    _, fd, pin = marker(tmp_path)
+    try:
+        with arm(fd, pin, h) as a:
+            w = v.Watchdog(a)
+            cancelled = threading.Event()
+            deadline = time.monotonic_ns() + o.NS
+            results = []
+            thread = threading.Thread(target=lambda: results.append(w.run()))
+            started = False
+            try:
+                if case == "timeout":
+                    deadline = time.monotonic_ns() + 10_000_000
+                elif case == "cancel":
+                    cancelled.set()
+                else:
+                    thread.start()
+                    started = True
+                    assert w._first_cycle.wait(1)
+                    if case == "fault":
+                        w.fault()
+                    elif case == "ended":
+                        p.stdin.close()
+                        thread.join(2)
+                        assert w._ended.is_set()
+                    elif case == "late-cancel":
+                        original = w.prelaunch_sample
+                        def sample():
+                            result = original()
+                            cancelled.set()
+                            return result
+                        monkeypatch.setattr(w, "prelaunch_sample", sample)
+                if case in ("ready", "repeat"):
+                    digest, stamp = w.await_start_gate(deadline_ns=deadline, cancelled=cancelled)
+                    assert digest == v.hashlib.sha256(a.record).hexdigest()
+                    assert stamp < deadline
+                    assert p.poll() is None
+                if case != "ready":
+                    with pytest.raises(s.Refused):
+                        w.await_start_gate(deadline_ns=deadline, cancelled=cancelled)
+                    assert w._fault.is_set()
+            finally:
+                w.fault()
+                if not started:
+                    thread.start()
+                thread.join(3)
+            assert not thread.is_alive()
+            assert results[0].pidfd_exited and results[0].freeze_required
+            assert not results[0].execution_authorized
+    finally:
+        os.close(fd)
