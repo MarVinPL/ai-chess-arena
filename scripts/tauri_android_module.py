@@ -184,15 +184,53 @@ def pin_ndk(data, anchor):
     return data.replace(anchor, anchor + NDK_DECLARATION, 1)
 
 
+# W01: exact obsolete workaround, not a suppression or a rule rewrite.
+PROGUARD_OPT_OUT = (
+    b"# Our old plugin template had a bug that caused missing "+bytes([96])+b"consumer-rules.pro"+bytes([96])+b" files\n"
+    b"# so we have to disable it for now.\n"
+    b"# See https://github.com/tauri-apps/tauri/pull/15828#issuecomment-5199937796\n"
+    b"android.proguard.failOnMissingFiles=false\n"
+)
+APP_PROGUARD_OLD = b'            proguardFiles(\n                *fileTree(".") {\n                  include("**/*.pro")\n                  exclude("build/**")\n                }.files.toTypedArray()\n            )\n'
+APP_PROGUARD_NEW = b'            val arenaProguardFiles = fileTree(".") {\n                include("**/*.pro")\n                exclude("build/**")\n            }.files\n            check(arenaProguardFiles == setOf(file("proguard-rules.pro"))) {\n                "Unqualified app ProGuard rule set"\n            }\n            proguardFiles(*arenaProguardFiles.toTypedArray())\n'
+APP_RULES = "app/proguard-rules.pro"
+APP_RULES_SHA = "56fd960cf225f6ca40f982b13a5dbb0d8bc3dfde13ff76422825c6070d0a1890"
+# W12: preserve normal traversal and fail explicitly if the class chain
+# terminates unexpectedly, instead of silently publishing a partial index.
+REFLECTION = "src/main/java/app/tauri/plugin/PluginHandle.kt"
+REFLECTION_OLD = b"      pluginCursor = pluginCursor.superclass\n"
+REFLECTION_NEW = b'      pluginCursor = checkNotNull(pluginCursor.superclass) { "Plugin hierarchy terminated before java.lang.Object" }\n'
+REFLECTION_SHA = "f0caf712351240a3455c882499068d081b748ed7709db383acb6194d4068f0e6"
+
+
+def verify_app_rules(android):
+    require(digest(read_regular(android / APP_RULES)) == APP_RULES_SHA,
+            "unqualified app ProGuard rules")
+    # Match the physical source tree without following generated asset links.
+    # Gradle's unchanged fileTree selection also checks its exact effective
+    # set at configuration time, including any entries reached via links.
+    app = safe_path(android / "app")
+    def refuse_error(exc):
+        raise exc
+    for base, dirs, names in os.walk(app, followlinks=False, onerror=refuse_error):
+        if Path(base) == app and "build" in dirs:
+            dirs.remove("build")
+        for name in names:
+            if name.endswith(".pro"):
+                require(Path(base) / name == app / "proguard-rules.pro",
+                        "unqualified additional app ProGuard rule")
+    return APP_RULES_SHA
+
+
 KOTLIN_PLUGIN = b'    id("org.jetbrains.kotlin.android")\n'
 KGP_CLASSPATH = b'        classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.2.10")\n'
 OPT_OUTS = (b"android.builtInKotlin=false\n", b"android.newDsl=false\n")
 ROOT_SHA = ("40ddf9322a6c48b3e13a42f10795dc37a78e943ffe88d104a6fe104cfbc9edc0",
             "a7c3dab3e02cf898e7ad25a321843b25c49794a7a01e71aa2472301956c13648")
 FLAGS_SHA = ("02a22057efb36491da460e4ecee89db4961b14c2aa48db9a33108748418a480d",
-             "b1f435385a0129f8a5df18f1ad2ddb2137f9f2f407a3f2caa1b10ff070eacda0")
+             "e2ebb80443420e1b25510aa8a6e515c8ab7a80a8aba0052c5f96e31c26bea554")
 APP_SHA = ("414f1a3ee3a3115fba827ebb7a05deb30f8a1558e5f4393d1063d7abaccc2df0",
-           "c337fa9627cd50f252f32acbf25f000fac1f11258e0c5b3941adfea838ca3d0a")
+           "b9ab466d4357f53b3126cda3b5371c9ceee85a50c27838e43c23ae7427f93f38")
 LIB_MIGRATED_SHA = "a877cf966893f041821263ace53178ebc2960cc1264d1b1928eb8995b7a5fd04"
 RUST_NORMALIZED_SHA = "11f4c937fcedfc2bdee528694a4c5c1ea27ec28c98a4015a6fdc419a142dd39f"
 NATIVE_PACKAGING = b"    packaging {\n        jniLibs.useLegacyPackaging = true\n    }\n"
@@ -250,11 +288,12 @@ def qualify_rust_plugin(data):
 def migration_plan(android, migrated=False):
     # All preconditions checked before any writes. Exact source-only
     # qualification, not evidence that AGP's runtime task graph is compatible.
+    verify_app_rules(android)
     qualify_rust_plugin(read_regular(android / "buildSrc/src/main/kotlin/RustPlugin.kt"))
     result = {}
     for name, hashes, literals in (
         ("build.gradle.kts", ROOT_SHA, (KGP_CLASSPATH,)),
-        ("gradle.properties", FLAGS_SHA, OPT_OUTS),
+        ("gradle.properties", FLAGS_SHA, OPT_OUTS + (PROGUARD_OPT_OUT,)),
         ("app/build.gradle.kts", APP_SHA, (KOTLIN_PLUGIN,)),
     ):
         path = android / name
@@ -267,18 +306,25 @@ def migration_plan(android, migrated=False):
                 target = remove_once(target, literal)
             if name == "app/build.gradle.kts":
                 target = pin_ndk(target, APP_NDK_ANCHOR)
+                require(target.count(APP_PROGUARD_OLD) == 1, "unqualified app rule declaration")
+                target = target.replace(APP_PROGUARD_OLD, APP_PROGUARD_NEW, 1)
         require(digest(measure(target)) == hashes[1], "unqualified Kotlin output: " + name)
         result[name] = target
     return result
 
 
 def migrated_sources():
-    return dict(EXPECTED, **{"build.gradle.kts": LIB_MIGRATED_SHA})
+    return dict(EXPECTED, **{"build.gradle.kts": LIB_MIGRATED_SHA, REFLECTION: REFLECTION_SHA})
 
 
 def migrate_library(files):
     result = dict(files)
     result["build.gradle.kts"] = pin_ndk(remove_once(result["build.gradle.kts"], KOTLIN_PLUGIN), LIB_NDK_ANCHOR)
+    require(digest(result[REFLECTION]) == EXPECTED[REFLECTION] and
+            result[REFLECTION].count(REFLECTION_OLD) == 1, "unqualified reflection input")
+    result[REFLECTION] = result[REFLECTION].replace(REFLECTION_OLD, REFLECTION_NEW, 1)
+    require(digest(result["consumer-rules.pro"]) == EXPECTED["consumer-rules.pro"],
+            "unqualified consumer ProGuard rules")
     require({p: digest(data) for p, data in result.items()} == migrated_sources(),
             "unqualified migrated library output")
     return result
@@ -291,6 +337,9 @@ def manifest_bytes():
              'migration = "BuiltInKotlinMigrationV1"',
              'native_toolchain = "NativeToolchainMigrationV1"',
              'ndk_version = "30.0.16248370"',
+             'warnings = "WarningResolutionV1-W01-W12"',
+             f'app_proguard_sha256 = "{APP_RULES_SHA}"',
+             f'original_reflection_sha256 = "{EXPECTED[REFLECTION]}"',
              f'original_library_gradle_sha256 = "{EXPECTED["build.gradle.kts"]}"',
              f'root_gradle_sha256 = "{ROOT_SHA[1]}"',
              f'flags_sha256 = "{FLAGS_SHA[1]}"',
@@ -371,6 +420,7 @@ def verify(worker, *, generated=False, allow_build=False):
     files = inventory(android / MODULE, allow_build)
     return {f"{MODULE}/{name}": sha for name, sha in sorted(files.items())} | {
         MANIFEST: digest(manifest_bytes()), "settings.gradle": digest(SETTINGS),
+        APP_RULES: verify_app_rules(android),
         **{name: digest(data) for name, data in migrated.items()},
         "buildSrc/src/main/kotlin/RustPlugin.kt": digest(read_regular(android / "buildSrc/src/main/kotlin/RustPlugin.kt"))}
 

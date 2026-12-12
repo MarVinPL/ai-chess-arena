@@ -59,9 +59,9 @@ SOURCE_HASHES = {
     "gradlew": "a5a5c199ba02189ae8c46a334223371a20599d9c298ef65e7540ede4a3f72d59",
     "gradlew.bat": "59328c7a17f673b1a63040bfb380a0c749e5d6df3406f7f18641060314cd9aa1",
 }
-# Compatibility exceptions LE01-LE06: do not modify the existing flags.
+# Exact pre/post properties for the qualified source transformations.
 FLAGS_SHA256 = "02a22057efb36491da460e4ecee89db4961b14c2aa48db9a33108748418a480d"
-MIGRATED_FLAGS_SHA256 = "b1f435385a0129f8a5df18f1ad2ddb2137f9f2f407a3f2caa1b10ff070eacda0"
+MIGRATED_FLAGS_SHA256 = "e2ebb80443420e1b25510aa8a6e515c8ab7a80a8aba0052c5f96e31c26bea554"
 MIGRATED_ROOT_SHA256 = "a7c3dab3e02cf898e7ad25a321843b25c49794a7a01e71aa2472301956c13648"
 MAX_FILE = 2_000_000
 APP_GRADLE = "app/build.gradle.kts"

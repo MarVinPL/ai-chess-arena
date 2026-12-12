@@ -27,18 +27,22 @@ class IsolationTests(unittest.TestCase):
         (self.android / "app").mkdir(parents=True)
         self.sources = {"build.gradle.kts": b'plugins {\n    id("org.jetbrains.kotlin.android")\n}\n' + mod.LIB_NDK_ANCHOR,
                         "src/main/java/app/tauri/Test.kt": b"// unchanged Kotlin source\n",
-                        "consumer-rules.pro": b"# keep\n"}
+                        "consumer-rules.pro": b"# keep\n",
+                        mod.REFLECTION: b"// fixture traversal\n" + mod.REFLECTION_OLD}
         self.root_gradle = b'buildscript {\n' + mod.KGP_CLASSPATH + b'}\n'
-        self.flags = b"android.proguard.failOnMissingFiles=false\n" + b"".join(mod.OPT_OUTS)
+        self.flags = b"# unchanged properties\n" + mod.PROGUARD_OPT_OUT + b"".join(mod.OPT_OUTS)
+        self.app_rules = b"# original app rules\n"
         self.app = (b'plugins {\n' + mod.KOTLIN_PLUGIN + b'}\n' +
-                    mod.APP_NDK_ANCHOR + b'compileSdk = 37\napply(from = file("tauri.build.gradle.kts"))\n')
+                    mod.APP_NDK_ANCHOR + mod.APP_PROGUARD_OLD + b'compileSdk = 37\napply(from = file("tauri.build.gradle.kts"))\n')
         self.rust_plugin = b"fixture Rust plugin"
-        self.migrated_app = mod.pin_ndk(self.app.replace(mod.KOTLIN_PLUGIN, b""), mod.APP_NDK_ANCHOR)
+        self.migrated_app = mod.pin_ndk(self.app.replace(mod.KOTLIN_PLUGIN, b""), mod.APP_NDK_ANCHOR).replace(mod.APP_PROGUARD_OLD, mod.APP_PROGUARD_NEW)
         def pair(data, after):
             return mod.digest(data), mod.digest(after)
         for name, value in (
             ("ROOT_SHA", pair(self.root_gradle, self.root_gradle.replace(mod.KGP_CLASSPATH, b""))),
-            ("FLAGS_SHA", pair(self.flags, b"android.proguard.failOnMissingFiles=false\n")),
+            ("FLAGS_SHA", pair(self.flags, b"# unchanged properties\n")),
+            ("APP_RULES_SHA", mod.digest(self.app_rules)),
+            ("REFLECTION_SHA", mod.digest(self.sources[mod.REFLECTION].replace(mod.REFLECTION_OLD, mod.REFLECTION_NEW))),
             ("APP_SHA", pair(self.app, self.migrated_app)),
             ("LIB_MIGRATED_SHA", mod.digest(mod.pin_ndk(self.sources["build.gradle.kts"].replace(mod.KOTLIN_PLUGIN, b""), mod.LIB_NDK_ANCHOR))),
             ("normalize_app", lambda data: data),
@@ -76,6 +80,7 @@ class IsolationTests(unittest.TestCase):
         (android / "gradle.properties").write_bytes(self.flags)
         (android / "build.gradle.kts").write_bytes(self.root_gradle)
         (android / "app/build.gradle.kts").write_bytes(self.app)
+        (android / mod.APP_RULES).write_bytes(self.app_rules)
         rust = android / "buildSrc/src/main/kotlin/RustPlugin.kt"
         rust.parent.mkdir(parents=True, exist_ok=True)
         rust.write_bytes(self.rust_plugin)
@@ -125,7 +130,7 @@ class IsolationTests(unittest.TestCase):
                 self.assertEqual(first[name], data)
         for name, data in self.sources.items():
             self.assertEqual((self.android / mod.MODULE / name).read_bytes(),
-                             mod.pin_ndk(data.replace(mod.KOTLIN_PLUGIN, b""), mod.LIB_NDK_ANCHOR) if name == "build.gradle.kts" else data)
+                             mod.pin_ndk(data.replace(mod.KOTLIN_PLUGIN, b""), mod.LIB_NDK_ANCHOR) if name == "build.gradle.kts" else data.replace(mod.REFLECTION_OLD, mod.REFLECTION_NEW) if name == mod.REFLECTION else data)
         self.assertEqual(mod.verify(self.worker)[mod.MANIFEST], mod.digest(mod.manifest_bytes()))
         self.assertIn(b"new File(settingsDir, 'arena-tauri-android')", mod.SETTINGS)
         self.assertIn(b"project(':tauri-android').projectDir = arenaModuleDir", mod.SETTINGS)
@@ -134,11 +139,72 @@ class IsolationTests(unittest.TestCase):
     def test_migration_removes_only_qualified_lines(self):
         self.prepare()
         self.assertEqual((self.android / "app/build.gradle.kts").read_bytes(), self.migrated_app)
-        self.assertEqual((self.android / "gradle.properties").read_bytes(), b"android.proguard.failOnMissingFiles=false\n")
+        self.assertEqual((self.android / "gradle.properties").read_bytes(), b"# unchanged properties\n")
         self.assertEqual((self.android / "build.gradle.kts").read_bytes(),
                          self.root_gradle.replace(mod.KGP_CLASSPATH, b""))
         self.assertEqual((self.android / "buildSrc/src/main/kotlin/RustPlugin.kt").read_bytes(), self.rust_plugin)
         self.assertEqual(mod.verify(self.worker)[mod.MODULE + "/build.gradle.kts"], mod.LIB_MIGRATED_SHA)
+
+    def test_proguard_required_rules_and_reflection_exact_delta(self):
+        rules = self.android / mod.APP_RULES
+        rules.unlink()
+        before = self.snapshot()
+        with self.assertRaises((OSError, ValueError)):
+            self.prepare()
+        self.assertEqual(self.snapshot(), before)
+        rules.write_bytes(b"")
+        with self.assertRaisesRegex(ValueError, "app ProGuard"):
+            self.prepare()
+        rules.write_bytes(self.app_rules)
+        self.prepare()
+        self.assertEqual(rules.read_bytes(), self.app_rules)
+        self.assertEqual((self.android / mod.MODULE / "consumer-rules.pro").read_bytes(),
+                         self.sources["consumer-rules.pro"])
+        reflection = self.android / mod.MODULE / mod.REFLECTION
+        self.assertEqual(reflection.read_bytes().replace(mod.REFLECTION_NEW, mod.REFLECTION_OLD),
+                         self.sources[mod.REFLECTION])
+        result = mod.verify(self.worker)
+        self.assertEqual(result[mod.APP_RULES], mod.APP_RULES_SHA)
+        self.assertEqual(result[mod.MODULE + "/" + mod.REFLECTION], mod.REFLECTION_SHA)
+        reflection.write_bytes(self.sources[mod.REFLECTION])
+        with self.assertRaises(ValueError):
+            mod.verify(self.worker)
+        reflection.write_bytes(self.sources[mod.REFLECTION].replace(mod.REFLECTION_OLD, mod.REFLECTION_NEW))
+        rules.write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "app ProGuard"):
+            mod.verify(self.worker)
+
+    def test_extra_rule_refused_before_writes_and_build_outputs_excluded(self):
+        extra = self.android / "app/src/extra.pro"
+        extra.parent.mkdir()
+        extra.write_text("# unknown rule")
+        before = self.snapshot()
+        with self.assertRaisesRegex(ValueError, "additional app ProGuard"):
+            self.prepare()
+        self.assertEqual(self.snapshot(), before)
+        extra.unlink()
+        build = self.android / "app/build"
+        build.mkdir()
+        (build / "generated.pro").write_text("# output, not a source")
+        self.prepare()
+        app = (self.android / "app/build.gradle.kts").read_bytes()
+        self.assertIn(mod.APP_PROGUARD_NEW, app)
+        self.assertNotIn(mod.APP_PROGUARD_OLD, app)
+        self.assertIn(b'check(arenaProguardFiles == setOf(file("proguard-rules.pro")))', app)
+        mod.verify(self.worker)
+        extra.write_text("# unexpected later rule")
+        with self.assertRaisesRegex(ValueError, "additional app ProGuard"):
+            mod.verify(self.worker)
+
+    def test_missing_consumer_rules_and_unknown_reflection_refused(self):
+        files = dict(self.sources)
+        del files["consumer-rules.pro"]
+        with self.assertRaises((KeyError, ValueError)):
+            mod.migrate_library(files)
+        files = dict(self.sources)
+        files[mod.REFLECTION] += b"// drift"
+        with self.assertRaisesRegex(ValueError, "reflection input"):
+            mod.migrate_library(files)
 
     def test_migration_unknown_or_partial_inputs_fail_before_writes(self):
         for name in ("app/build.gradle.kts", "build.gradle.kts", "gradle.properties",
