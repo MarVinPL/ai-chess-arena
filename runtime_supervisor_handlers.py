@@ -186,6 +186,12 @@ class RuntimeSupervisorHandlers:
                 "--job", str(job_id),
             )
             def final_authorization_check():
+                # Under the lifecycle lock, recheck after the potentially long
+                # copy. Another unit may have failed STOP during handoff.
+                pending = [(r.job_id, r.unit_name, r.state)
+                           for r in self._leases.load_recoverable() if r.state != "active"]
+                if pending != [(job_id, spec.unit_name, "start_pending")]:
+                    raise RuntimeSupervisorHandlerError("Unexpected pending leases before START.")
                 final = self._authority.resolve_start(job_id)
                 check_deadline()
                 if (_authorization_identity(authorization)
@@ -308,9 +314,18 @@ class RuntimeSupervisorHandlers:
                         socket_gid: int | None = None) -> RuntimeSupervisorIPCServer:
         if type(allowed_uid) is not int or allowed_uid != self._api_uid:
             raise RuntimeSupervisorHandlerError("IPC peer UID must match the configured API identity.")
-        # Only the synchronous IPC handler can report a completed copy block.
-        # A blocked read/write cannot refresh the listener progress event.
+        # The synchronous IPC listener must be ready before the API can bring
+        # up its broker. Keep START closed until this listener sees recovery.
+        recovered = False
+
         def start(job_id):
+            nonlocal recovered
+            if not recovered:
+                raise RuntimeSupervisorHandlerError("IPC recovery required before START.")
+            recovered = False
+            if any(record.state != "active" for record in self._leases.load_recoverable()):
+                raise RuntimeSupervisorHandlerError("Unresolved lease requires recovery before START.")
+            recovered = True
             return self.start(job_id, on_progress=server.poll_progress.set)
 
         # Expiry suppresses further heartbeats, never interrupts mandatory STOP.
@@ -327,7 +342,13 @@ class RuntimeSupervisorHandlers:
             return self.stop(job_id, on_progress=progress_for(120.0))
 
         def recover():
-            return self.recover_for_ipc(on_progress=progress_for(1800.0))
+            nonlocal recovered
+            recovered = False
+            result = self.recover_for_ipc(on_progress=progress_for(1800.0))
+            if self._leases.load_recoverable() != ():
+                raise RuntimeSupervisorHandlerError("Recovery left unresolved runtime leases.")
+            recovered = self._allow_start
+            return result
 
         server = RuntimeSupervisorIPCServer(
             socket_path, allowed_uid=allowed_uid,

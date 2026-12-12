@@ -297,6 +297,11 @@ def test_narrow_ipc_round_trip_uses_trusted_start_stop_status_handlers(tmp_path)
         assert supervisor_request(socket_path, "status", 7) == {
             "job_id": 7, "lease_exists": False, "lease_state": "absent"
         }
+        from runtime_supervisor_ipc import SupervisorIPCError
+        with pytest.raises(SupervisorIPCError):
+            supervisor_request(socket_path, "start", 7)
+        assert not backend.started
+        assert supervisor_request(socket_path, "recover")["complete"]
         started = supervisor_request(socket_path, "start", 7)
         assert started["unit_state"] == "start_requested"
         assert supervisor_request(socket_path, "status", 7)["lease_state"] == "active"
@@ -352,6 +357,7 @@ def test_ipc_start_reports_each_completed_copy_block(tmp_path, monkeypatch):
 
     handlers, store, backend, authority, *_ = harness(tmp_path)
     server = handlers.make_ipc_server(tmp_path / "ipc.sock", allowed_uid=os.getuid())
+    assert server.handlers["recover"]()["complete"]
     monkeypatch.setattr(artifact, "_CHUNK_BYTES", 8)
     progress = []
     monkeypatch.setattr(server.poll_progress, "set", lambda: progress.append(authority.calls))
@@ -426,3 +432,93 @@ def test_failed_progress_reporting_does_not_interrupt_stop(tmp_path, action):
         handlers.recover(on_progress=broken)
     assert backend.stopped == ["ai-chess-arena-runtime-7.service"]
     assert store.get(7).state == "stopped"
+
+
+@pytest.mark.parametrize("state", ["stop_pending", "recovery_stop_pending"])
+def test_new_ipc_server_requires_confirmed_recovery(tmp_path, state, monkeypatch):
+    from runtime_supervisor import RuntimeUnitRecord
+
+    handlers, store, backend, authority, *_ = harness(tmp_path)
+    unit = "ai-chess-arena-runtime-8.service"
+    with sqlite3.connect(store.database_path) as db:
+        db.execute("INSERT INTO runtime_test_jobs(id,status) VALUES(8,'running')")
+    store.persist(RuntimeUnitRecord(8, unit, "start_pending"))
+    store.set_state(8, "active")
+    store.set_state(8, state)
+    ipc = handlers.make_ipc_server(tmp_path / "ipc.sock", allowed_uid=os.getuid()).handlers
+    with pytest.raises(RuntimeSupervisorHandlerError, match="recovery required"):
+        ipc["start"](7)
+    assert not backend.started and not authority.calls
+    with monkeypatch.context() as patch:
+        def fail_stop(name):
+            assert name == unit
+            raise OSError("STOP unconfirmed")
+
+        patch.setattr(backend, "stop", fail_stop)
+        with pytest.raises(OSError):
+            ipc["recover"]()
+    with pytest.raises(RuntimeSupervisorHandlerError, match="recovery required"):
+        ipc["start"](7)
+    assert ipc["recover"]()["count"] == 1
+    assert backend.stopped == [unit] and not backend.started
+    assert store.get(8).state == "stopped"
+    assert ipc["start"](7)["lease_state"] == "active"
+
+
+def test_recovery_recheck_failure_closes_previously_open_gate(tmp_path, monkeypatch):
+    handlers, store, backend, *_ = harness(tmp_path)
+    ipc = handlers.make_ipc_server(tmp_path / "ipc.sock", allowed_uid=os.getuid()).handlers
+    assert ipc["recover"]()["complete"]
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "load_recoverable", lambda: (object(),))
+        with pytest.raises(RuntimeSupervisorHandlerError, match="unresolved"):
+            ipc["recover"]()
+    with pytest.raises(RuntimeSupervisorHandlerError, match="recovery required"):
+        ipc["start"](7)
+    assert not backend.started
+
+
+def test_new_pending_stop_during_copy_blocks_backend(tmp_path, monkeypatch):
+    from runtime_supervisor import RuntimeUnitRecord
+
+    handlers, store, backend, *_ = harness(tmp_path)
+    ipc = handlers.make_ipc_server(tmp_path / "ipc.sock", allowed_uid=os.getuid()).handlers
+    assert ipc["recover"]()["complete"]
+    load = store.load_recoverable
+
+    def snapshot():
+        records = load()
+        if records:
+            return records + (RuntimeUnitRecord(8, "ai-chess-arena-runtime-8.service", "stop_pending"),)
+        return records
+
+    monkeypatch.setattr(store, "load_recoverable", snapshot)
+    with pytest.raises(RuntimeSupervisorHandlerError, match="pending leases"):
+        ipc["start"](7)
+    assert not backend.started and store.get(7).state == "stopped"
+
+
+def test_recovery_only_ipc_never_opens_start(tmp_path):
+    handlers, _, backend, authority, *_ = harness(tmp_path)
+    handlers._allow_start = False
+    ipc = handlers.make_ipc_server(tmp_path / "ipc.sock", allowed_uid=os.getuid()).handlers
+    assert ipc["recover"]()["complete"]
+    with pytest.raises(RuntimeSupervisorHandlerError):
+        ipc["start"](7)
+    assert not backend.started and not authority.calls
+
+
+def test_pending_transition_closes_gate_before_handoff(tmp_path, monkeypatch):
+    from runtime_supervisor import RuntimeUnitRecord
+
+    handlers, store, backend, authority, *_ = harness(tmp_path)
+    ipc = handlers.make_ipc_server(tmp_path / "ipc.sock", allowed_uid=os.getuid()).handlers
+    assert ipc["recover"]()["complete"]
+    pending = RuntimeUnitRecord(8, "ai-chess-arena-runtime-8.service", "start_uncertain")
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "load_recoverable", lambda: (pending,))
+        with pytest.raises(RuntimeSupervisorHandlerError, match="Unresolved lease"):
+            ipc["start"](7)
+    with pytest.raises(RuntimeSupervisorHandlerError, match="recovery required"):
+        ipc["start"](7)
+    assert not backend.started and not authority.calls
