@@ -380,3 +380,49 @@ def test_expired_start_cannot_launch_or_refresh_watchdog(tmp_path, monkeypatch, 
     assert store.get(7) is None or store.get(7).state == "stopped"
     assert not (handoff / "job-7").exists()
     assert not (output / "job-7").exists()
+
+
+@pytest.mark.parametrize("action,limit", [("stop", 120), ("recover", 1800)])
+@pytest.mark.parametrize("expired", [False, True])
+def test_ipc_stop_progress_budget_never_cancels_stop(tmp_path, monkeypatch, action, limit, expired):
+    from types import SimpleNamespace
+    import runtime_supervisor_handlers as module
+
+    handlers, store, backend, *_ = harness(tmp_path)
+    handlers.start(7)
+    server = handlers.make_ipc_server(tmp_path / "ipc.sock", allowed_uid=os.getuid())
+    now = [0]
+    monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    progress = []
+    monkeypatch.setattr(server.poll_progress, "set", lambda: progress.append(store.get(7).state))
+    original = backend.stop
+
+    def stop(unit):
+        now[0] = limit if expired else limit - 1
+        original(unit)
+
+    monkeypatch.setattr(backend, "stop", stop)
+    if action == "stop":
+        assert server.handlers[action](7)["lease_state"] == "stopped"
+        assert progress == (["stop_pending"] if expired else ["stop_pending", "stopped"])
+    else:
+        assert server.handlers[action]()["count"] == 1
+        assert progress == ([] if expired else ["stopped"] * 3)
+    assert store.get(7).state == "stopped"
+    assert backend.stopped == ["ai-chess-arena-runtime-7.service"]
+
+
+@pytest.mark.parametrize("action", ["stop", "recover"])
+def test_failed_progress_reporting_does_not_interrupt_stop(tmp_path, action):
+    handlers, store, backend, *_ = harness(tmp_path)
+    handlers.start(7)
+
+    def broken():
+        raise OSError("progress unavailable")
+
+    if action == "stop":
+        handlers.stop(7, on_progress=broken)
+    else:
+        handlers.recover(on_progress=broken)
+    assert backend.stopped == ["ai-chess-arena-runtime-7.service"]
+    assert store.get(7).state == "stopped"

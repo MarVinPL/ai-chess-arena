@@ -14,7 +14,7 @@ from runtime_artifact_handoff import (
     prepare_artifact_handoff,
     remove_artifact_handoff,
 )
-from runtime_supervisor import RuntimeSupervisor
+from runtime_supervisor import RuntimeSupervisor, report_stop_progress
 from runtime_supervisor_authority import RuntimeJobAuthorization
 from runtime_supervisor_ipc import RuntimeSupervisorIPCServer
 from runtime_systemd import build_runtime_unit_spec
@@ -224,7 +224,7 @@ class RuntimeSupervisorHandlers:
                 raise
             raise RuntimeSupervisorHandlerError("Privileged runtime start was refused or uncertain.") from exc
 
-    def stop(self, job_id: int) -> dict:
+    def stop(self, job_id: int, *, on_progress: Callable[[], None] | None = None) -> dict:
         if type(job_id) is not int or job_id < 1:
             raise RuntimeSupervisorHandlerError("Invalid job ID.")
         record = self._leases.get(job_id)
@@ -233,7 +233,7 @@ class RuntimeSupervisorHandlers:
         if record.state in {
             "start_pending", "start_uncertain", "active", "stop_pending", "recovery_stop_pending"
         }:
-            self._supervisor.stop(record)
+            self._supervisor.stop(record, on_progress=on_progress)
         elif record.state != "stopped":
             raise RuntimeSupervisorHandlerError("Lease state is not eligible for safe stop.")
         # RuntimeSupervisor.stop returns only after the backend confirms the
@@ -253,9 +253,9 @@ class RuntimeSupervisorHandlers:
             "unit_name": record.unit_name, "lease_state": record.state,
         }
 
-    def recover(self) -> dict:
+    def recover(self, *, on_progress: Callable[[], None] | None = None) -> dict:
         """Stop persisted exact units first, then remove only unleased/stopped handoffs."""
-        result = self._supervisor.recover()
+        result = self._supervisor.recover(on_progress=on_progress)
         cleaned = []
         failures = []
         for root, cleanup in (
@@ -279,6 +279,7 @@ class RuntimeSupervisorHandlers:
                 try:
                     if cleanup(job_id) and job_id not in cleaned:
                         cleaned.append(job_id)
+                    report_stop_progress(on_progress)
                 except Exception:
                     failures.append(job_id)
         if failures:
@@ -287,9 +288,9 @@ class RuntimeSupervisorHandlers:
             )
         return {**result, "cleaned_handoffs": sorted(cleaned)}
 
-    def recover_for_ipc(self) -> dict:
+    def recover_for_ipc(self, *, on_progress: Callable[[], None] | None = None) -> dict:
         """Return bounded recovery evidence suitable for the fixed IPC frame."""
-        result = self.recover()
+        result = self.recover(on_progress=on_progress)
         stopped = result.get("count")
         cleaned = result.get("cleaned_handoffs")
         if (type(stopped) is not int or stopped < 0
@@ -312,10 +313,26 @@ class RuntimeSupervisorHandlers:
         def start(job_id):
             return self.start(job_id, on_progress=server.poll_progress.set)
 
+        # Expiry suppresses further heartbeats, never interrupts mandatory STOP.
+        def progress_for(seconds):
+            deadline = time.monotonic() + seconds
+
+            def checkpoint():
+                if time.monotonic() < deadline:
+                    server.poll_progress.set()
+
+            return checkpoint
+
+        def stop(job_id):
+            return self.stop(job_id, on_progress=progress_for(120.0))
+
+        def recover():
+            return self.recover_for_ipc(on_progress=progress_for(1800.0))
+
         server = RuntimeSupervisorIPCServer(
             socket_path, allowed_uid=allowed_uid,
-            start=start, stop=self.stop, status=self.status,
-            recover=self.recover_for_ipc, socket_mode=socket_mode,
+            start=start, stop=stop, status=self.status,
+            recover=recover, socket_mode=socket_mode,
             socket_gid=socket_gid,
         )
         return server
