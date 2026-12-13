@@ -19,6 +19,14 @@ Local regression: `CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=0 CARGO_BUILD_JO
 
 This update is partial remediation of #434: the remaining warnings, qualified platform regression and release-owner risk disposition are still outstanding. Do not close #434 solely because the three serde_json advisories are resolved. No runtime, database, tournament, model artifacts, dispatch, deployment or platform activation changes.
 
+## Follow-up: replace four yanked package versions
+
+The owner requested the next stage of #434. Updated serde, serde_core and serde_derive from 1.0.229 to 1.0.230 and pin-project-lite from 0.2.18 to 0.2.19. The incidental cssparser-macros/syn resolver change was again reverted.
+
+Upstream [pin-project-lite 0.2.19 release](https://github.com/taiki-e/pin-project-lite/releases/tag/v0.2.19) documents fixes to pin/drop guarantees and macro validation. [Serde 1.0.230](https://github.com/serde-rs/serde/releases/tag/v1.0.230) removes an automatically_derived attribute on inherent implementations and aligns rust-version with serde_derive (1.71). The exact reason for the serde yank is not maintainer-confirmed in the reviewed discussion; a third-party comment is not authoritative evidence. Crates.io reports the selected replacement versions as not yanked.
+
+Final audit against the same database: **0 vulnerabilities, 0 yanked warnings**, with **2 unmaintained and 1 unsound warning** still visible. Repeated local cargo test --locked --lib: **292 passed, 0 failed**. These results supersede the earlier yanked count above; no unrelated package versions changed. CI on the new commit remains a separate gate.
+
 ## Historical cookie remediation
 
 Baseline: main 82117089b33f125bac73c006e2cb48568601b676; advisory-db 3eebb903ba6c43f60c57dc0e15fa61eef06231d1 (previously reviewed).

@@ -1,5 +1,9 @@
 # Workery
 
+## Aktualizacja zależności (#434)
+
+Lockfile przypina serde_json 1.0.157, rodzinę serde 1.0.230 i pin-project-lite 0.2.19. Aktualizacja nie zmienia wersji aplikacji, protokołu ani gotowości Workera i nie oznacza dystrybucji APK. Pozostałe ostrzeżenia stosu GTK wymagają osobnego rozliczenia przed aktywacją desktopu.
+
 Dokumentacja robocza, kod main z 02.12.2026 (`bf8bed2`). Nie jest dowodem instalacji, aktywacji ani fizycznego E2E. Odbiór końcowy: [#498](https://github.com/MarVinPL/ai-chess-arena/issues/498).
 
 Zakres: macierz platform, instalacja, konfiguracja, inferencja, zasoby, telemetria, aktualizacje i diagnostyka.
