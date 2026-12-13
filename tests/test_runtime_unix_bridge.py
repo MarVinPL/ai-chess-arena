@@ -1,4 +1,6 @@
 import base64
+import errno
+from unittest.mock import MagicMock
 import json
 import os
 import threading
@@ -94,12 +96,41 @@ def test_bridge_refuses_unprepared_parent_directory(tmp_path):
 
 
 def test_bridge_rejects_wrong_peer_uid(tmp_path):
-    bridge, thread, path = start_bridge(tmp_path, allowed_uid=os.getuid() + 1)
+    upstream = MagicMock()
+    bridge, thread, path = start_bridge(
+        tmp_path, urlopen=upstream, allowed_uid=os.getuid() + 1,
+    )
     try:
         with pytest.raises(BridgeError):
             unix_request(path, "GET", "/health")
+        upstream.assert_not_called()
     finally:
         stop_bridge(bridge, thread)
+
+
+@pytest.mark.parametrize("operation", ["connect", "sendall", "makefile", "readline"])
+def test_unix_client_wraps_transport_errors(tmp_path, monkeypatch, operation):
+    client = MagicMock()
+    client.__enter__.return_value = client
+    stream = client.makefile.return_value
+    stream.__enter__.return_value = stream
+    failure = BrokenPipeError(errno.EPIPE, "Broken pipe")
+    target = stream if operation == "readline" else client
+    getattr(target, operation).side_effect = failure
+    monkeypatch.setattr("runtime_unix_bridge.socket.socket", lambda *args: client)
+    with pytest.raises(BridgeError) as error:
+        unix_request(tmp_path / "control.sock", "GET", "/health")
+    assert error.value.__cause__ is failure
+    client.__exit__.assert_called_once()
+
+
+def test_unix_client_preserves_programming_errors(tmp_path, monkeypatch):
+    client = MagicMock()
+    client.__enter__.return_value = client
+    client.sendall.side_effect = TypeError("programming error")
+    monkeypatch.setattr("runtime_unix_bridge.socket.socket", lambda *args: client)
+    with pytest.raises(TypeError, match="programming error"):
+        unix_request(tmp_path / "control.sock", "GET", "/health")
 
 
 def test_bridge_handles_upstream_http_error(tmp_path):

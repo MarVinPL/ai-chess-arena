@@ -20,7 +20,7 @@ Wersjonowane pliki `deploy/systemd/` opisują wydzieloną usługę Arena API i w
 
 Dokumenty deploymentowe przewidują bramkę instalacji, walidację, rollback i kontrolę zapisywalności ścieżki SQLite. Testy jednostek systemd, ścieżki zapisu SQLite i modułu Caddy są źródłami regresji. Przed rzeczywistą zmianą wymagany jest osobny przegląd konfiguracji, kopii zapasowej, uprawnień i planu wycofania. Nie publikujemy wewnętrznych adresów, portów, kont usługowych ani konkretnych ścieżek produkcyjnych.
 
-Przygotowanie zależności Python (#609) rozdziela świeże środowiska runtime (9 przypięć, także dla testów WWW), dev (15) oraz registry (9). Profil serwerowego rejestru wydań Androida zachowuje PyJWT[crypto] 2.15.1 i gunicorn 27.0.1, bez chess i pytest. [Bootstrap](https://github.com/MarVinPL/ai-chess-arena/blob/8f195530676a56c79355ce2ec40c140dc03da25f/tools/bootstrap_python.py) odmawia nadpisania istniejącego środowiska; nowy staging venv wymaga uprzedniej kontroli zasobów, a przełączenie usługi osobnej zgody na wdrożenie. Kwalifikacja na Linux x86_64/Python 3.13 nie potwierdza działania na pozostałych platformach, nawet przy przypiętych hashach ich wheel. Nie jest to globalna aktualizacja Pythona ani potwierdzenie zmiany aktywnego środowiska.
+Przygotowanie zależności Python (#609) rozdziela świeże środowiska runtime (także dla testów WWW), dev oraz registry. Deklaracje profili obejmują odpowiednio 5, 13 i 6 unikalnych pakietów, bez narzędzi bootstrapu. W #335 profil dev rozszerzono o PyYAML 6.0.4 z przypiętymi hashami SHA-256 pakietów wheel do testów kontraktu cache Cargo; profile runtime i registry pozostają bez zmian. Profil serwerowego rejestru wydań Androida zachowuje PyJWT[crypto] 2.15.1 i gunicorn 27.0.1, bez chess i pytest. [Bootstrap](https://github.com/MarVinPL/ai-chess-arena/blob/8f195530676a56c79355ce2ec40c140dc03da25f/tools/bootstrap_python.py) odmawia nadpisania istniejącego środowiska; nowy staging venv wymaga uprzedniej kontroli zasobów, a przełączenie usługi osobnej zgody na wdrożenie. Kwalifikacja na Linux x86_64/Python 3.13 nie potwierdza działania na pozostałych platformach, nawet przy przypiętych hashach ich wheel. Nie jest to globalna aktualizacja Pythona ani potwierdzenie zmiany aktywnego środowiska.
 
 Źródła i testy: [deploy/systemd/README.md](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/deploy/systemd/README.md), [deploy/caddy/README.md](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/deploy/caddy/README.md), [tests/test_systemd_unit.py](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/tests/test_systemd_unit.py), [tests/test_sqlite_systemd_write_path.py](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/tests/test_sqlite_systemd_write_path.py), [tests/test_caddy_module.py](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/tests/test_caddy_module.py).
 
@@ -50,7 +50,7 @@ Kod w /opt/arena-visual-preview/releases, konfiguracja w /etc/arena-visual-previ
 
 Kierunek A zatwierdzony: ciężkie lokalne buildy pozostają niedopuszczone; wyłącznie osobno zatwierdzone bezpłatne GitHub-hosted workflow. Odbiór kopii SDK/Rustup 2C i izolowany pilot 2D potwierdziły integralność, ścieżki i wersje, nie pełną kompilację ani trwałe przełączenie. Kontrakt #506/PR #510 (Handoff v2, data-v1/legacy, UUID, rezerwa 11 GiB, HOLD) zachowany jako nieaktywny kontrakt ciężkiego builda, bez odtwarzania wycofanego brokera.
 
-2J proponuje niezależne, ograniczone lekkie zadania na /data: SDK/Rustup tylko do odczytu, jawna allowlista operacji wersji/metadanych i małych testów offline, chroniona tożsamość wykonawcy bez sudo, rzeczywiste limity cgroup, prywatny ograniczony tmpfs, małe chronione dowody, aktualny preflight obu dysków i brak fallbacku. Proponowane limity pilota (do review): jedna sesja, 300 s, 25% jednego CPU, 256 MiB RAM, 0 swap, 32 tasks, scratch 64 MiB/4096 inode, dowody 4 MiB; rezerwa / 11 GiB po planowanym wzroście. To specyfikacja, nie aktywowany executor. Gradle/Cargo/npm, worktrees, dowody i runnery przenoszone etapami po osobnej zgodzie w #586. Produkcja, SQLite, pozostałe magazyny i konfiguracja globalna bez zmian. Szczegóły: [development-storage-contract.md](https://github.com/MarVinPL/ai-chess-arena/blob/ca4d683b7665d9c5880ec3d1cde0bf4b3185c5b6/docs/deployment/development-storage-contract.md).
+2J proponuje niezależne, ograniczone lekkie zadania na /data: SDK/Rustup tylko do odczytu, jawna allowlista operacji wersji/metadanych i małych testów offline, chroniona tożsamość wykonawcy bez sudo, rzeczywiste limity cgroup, prywatny ograniczony tmpfs, małe chronione dowody, aktualny preflight obu dysków i brak fallbacku. Proponowane limity pilota (do review): jedna sesja, 300 s, 25% jednego CPU, 256 MiB RAM, 0 swap, 32 tasks, scratch 64 MiB/4096 inode, dowody 4 MiB; rezerwa / 10 GB (10 000 000 000 bajtów) po planowanym wzroście. To specyfikacja, nie aktywowany executor. Gradle/Cargo/npm, worktrees, dowody i runnery przenoszone etapami po osobnej zgodzie w #586. Produkcja, SQLite, pozostałe magazyny i konfiguracja globalna bez zmian. Szczegóły: [development-storage-contract.md](https://github.com/MarVinPL/ai-chess-arena/blob/ca4d683b7665d9c5880ec3d1cde0bf4b3185c5b6/docs/deployment/development-storage-contract.md).
 
 2K (inwentaryzacja, bez migracji): 112 nazwanych zasobów, 111 pomiarów zajętych bloków, 44 kandydatów Git (42 odczytane, 7 z lokalnymi zmianami/untracked, 2 niezakwalifikowane). Gradle/Cargo/npm razem 1,78 GiB; oba katalogi runnerów 1,34 GiB. Systemowy zapas ponad 11 GiB tylko ok. 410 MiB w chwili pomiaru. Chronić wspólne katalogi Git, produkcję, historyczne dowody, aktywnego runnera i osobny service home. Selektywne przenoszenie po sprawdzeniu logicznych rozmiarów, manifestów, konsumentów, UUID, zasobów, rollbacku; źródła zachowane. Limity 2J nadal propozycją; odczyt cgroup v2 i historyczne 2D nie dowodzą rzeczywistej izolacji. Przyjąć do review konserwatywne bramki PSI/health z #510 bez uruchamiania jego launchera. Szczegółowa kolejność i budżety w ADR.
 
@@ -78,6 +78,64 @@ mount, configuration or time-state change in this source stage.
 #583 etap 2: proponowany chroniony /opt/ai-chess-arena/slot-state (0700), istniejące lock i reservations.jsonl (0600), bez automatycznego tworzenia ani zerowania. Rezerwacje i staging liczone łącznie do 5, zapas 11 GiB na / i rzeczywiste inode/mount; pełna weryfikacja konsumentów i rekoncyliacja pozostają bramkami. Nie utworzono tych zasobów produkcyjnych.
 
 #583 etap 3: rejestr v2 nie migruje automatycznie v1; wymagany niezależny aktualny hash, jawne potwierdzenie rezygnacji/wycofania, brak zwolnienia slotu na podstawie samego zniknięcia katalogu. Chronione pin/rollback/current/previous i kwalifikacja konsumentów, pełny zakres w docs/deployment/release-retention-contract.md. Nie utworzono produkcyjnego rejestru.
+
+3A (#586): czysty model źródłowy lekkiego profilu SDK/Rustup (tools/light_development_contract.py), sześć zamkniętych operacji wersji/targetu, kontrola danych preflight, limitów sandboxu i HOLD na podstawie syntetycznych faktów. Każdy wynik ma execution_authorized=False. Bez launchera, konta, jednostki systemd, aktywacji i ponownego kopiowania; chroniony obserwator, rzeczywiste wymuszanie limitów, walidacja wyników i trwałe dowody wymagają następnych etapów. #583–#585 zachowują własne granice odpowiedzialności.
+
+3B (#586): oddzielny źródłowy kontrakt podpisanych pinów i obserwacji Ed25519, rozdzielone klucze i tożsamości, dokładne inwentarze wejść oraz graf deklarowanych zależności, zgodność treści i SHA-256 wyników sześciu operacji z wzorcem 2D. To weryfikacja dostarczonych danych, nie pomiar rzeczywistego ELF, mountów ani sandboxu. Chroniony anchor, obserwator, jednorazowe wyzwania, pełne rozpoznanie aliasów i zależności, trwały HOLD i odczyt dowodów wymagają dalszego odbioru. Każdy wynik nadal execution_authorized=False.
+
+3C (#586): czysty model podpisanego cyklu życia i propozycji CAS, pojedynczy slot, tożsamość PID/start ticks/pidfd/namespace/cgroup2, deklarowane członkostwo wątków, checkpointy także podczas stop, jednorazowe challenge i InvocationID, niezależny podpis zapisu i odczytu dowodów, zatrzaskowy HOLD. Propozycja zapisu i podpisane potwierdzenie nie są rzeczywistą trwałością. Brak adaptera dyskowego, zegara, obserwatora jądra, wykonawcy i automatycznego zwolnienia; każde niepewne przejście wymaga odmowy i niezależnej rekoncyliacji.
+
+3D (#586): czysty kontrakt dwufazowego anchoru i zapisu chronionego magazynu, niezależny czwarty klucz, pin magazynu i zestawu kluczy, trwały zamiar przed zapisem, archiwum przed rejestrem, finalny CAS i podpisany readback. Po awarii klasyfikacja pending/freeze/HOLD bez automatycznego retry, rollbacku lub zwolnienia. Rzeczywista niezależność anchoru od domeny odtwarzania VPS pozostaje twardą bramką; #585 odpowiada za magazyn, pełny manifest, retencję, budżety i backup/restore. Brak instalacji lub zmian produkcyjnych.
+
+3G (#586): potwierdzony Workers Free, proponowany jeden Worker i jeden SQLite Durable Object; dokładny kontrakt transportu i oddzielnych potwierdzeń pending/stage/final w docs/deployment/light-anchor-wire-contract.md. Brak wdrożenia. Most świeżości zegara, niezależny odczyt, rzeczywiste mount rebind i pełna zgodność weryfikatora pozostają bramkami; #584/#585 zachowują odpowiedzialność.
+
+3H (#586): źródłowy most świeżości podpisanego anchoru bez przypisywania Cloudflare pomiaru monotonicznego VPS; odrębny podpis chronionego czytnika, bramka przed zapisem, chronione jednorazowe akceptacje i dowód kolejności archiwum/rejestru przed finalnym CAS. Brak rzeczywistego zegara, rejestru, wykonawcy i backendu; #584/#585 zachowują granice odpowiedzialności.
+
+3I (#586): historyczny final receipt nie zastępuje świeżego odczytu anchoru ani rekoncyliacji HOLD; pending pozostaje zajęty. E5 dopuszcza źródłowy preflight wyłącznie zmiany mount ID przy zachowaniu danych, ACL, UUID i tożsamości magazynu po restarcie, dla ukończonego nieaktywnego rejestru. Wymaga odrębnego chronionego maintenance CAS i odbioru #584/#585; nie ma operacyjnej zmiany mountu.
+
+3J (#586): skonsolidowana architektura jednego Worker/SQLite DO Free oraz lokalnych granic #584 (obserwator/systemd) i #585 (trwałość/manifest/ledger). Odbiór wymaga rzeczywistych limitów, niezależnej authority i recovery; plan nie tworzy zasobów ani nie zmienia produkcji.
+
+#586 / PR #600, VP1 source checkpoint: shared canonical wire codec
+implemented offline; LightAnchor keeps its fixed typed signature
+registry. A future #569 preview profile must retain separate keys,
+enrollment, state and authorization. No anchor, account, mount, service
+or other infrastructure provisioned. Largest tested synthetic request
+11,202,575 bytes; actual Free-tier resource/clock/transaction feasibility
+and independently current authority still require acceptance.
+
+#586 VP1.1: no new infrastructure. Protected acceptance record
+and independently retrieved old bytes/context are required before
+staging; remote clock must be acquired by the anchor at CAS.
+Independent controller stop does not depend on transport success.
+The old Visual Preview domain remains HOLD; separate new enrollment
+and future Free-tier qualification are still required.
+
+## Wspólny obszar developerski — W1 (#586)
+
+Docelowa ścieżka nowych prac to `/home/debian/workspace` (katalogi
+prywatne 0700, dokumenty 0600): logiczne obszary repozytoriów, worktrees,
+cache, logów, dowodów, blokad, stanu i danych tymczasowych. Remote Shell
+MCP i SSH MCP v2 admin-work współpracują w ramach istniejącej tożsamości;
+blokady kooperacyjne nie stanowią granicy bezpieczeństwa. Pozostałe role
+MCP nie zmieniają się, Agent Browser pozostaje HOLD.
+
+Nie wymaga się przenoszenia historycznych checkoutów. Aktywne zadania
+mogą zakończyć się w dotychczasowych ścieżkach; nowe zadania korzystają
+z docelowego układu po kwalifikacji. Usunięcie starego obszaru dopiero
+po odbiorze zadania, kontroli konsumentów, zachowaniu unikalnych danych
+i referencji, zweryfikowanym odtworzeniu oraz osobnej zgodzie. Bez
+automatycznego sprzątania i bez zmian produkcyjnych.
+
+Aktualny kierunek #581 to jedna używana fizyczna pula systemowa:
+workspace oraz bind mount /data współdzielą pojemność. Nie liczymy
+jej dwukrotnie. Rezerwa systemowa #586 wynosi 10 GB (10 000 000 000
+bajtów) po planowanym wzroście. Obowiązują brama 6 GiB dla /data, progi
+inode i wszystkie silniejsze bramy. Kontrola montowań nadal wymaga
+odrębnych systemów plików. Operacje zależne od tej kontroli pozostają
+HOLD do kwalifikacji wspólnej puli w B4.4F.2C.2. Nie powtarzamy
+kopiowania SDK/Rustup ani nie uruchamiamy ciężkich buildów.
+W1 jest uzupełnieniem dokumentacji #586/PR #600,
+nie aktywacją lifecycle, anchora ani zgodą na migrację lub koszty.
 
 #584 etap 1: docs/deployment/systemd-effective-contract.md rozlicza różnice między szablonem systemd a efektywnymi ustawieniami VPS, osobną ścieżkę trwałej SQLite, historyczny runtime, chronione referencje do sekretów i bramki #583/#585/#586. Prywatny drop-in pozostaje niezakwalifikowany; nie instalowano jednostek ani nie dodawano zależności /data.
 

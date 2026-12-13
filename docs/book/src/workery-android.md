@@ -86,4 +86,46 @@ Lokalna projekcja resource_revisions w istniejącym RuntimeSnapshot zawiera osob
 
 Przycisk „Sprawdź silnik i pamięć” korzysta nadal z dotychczasowych dwóch IPC: inspect_embedded_llama_engine i inspect_phone_model_storage. RuntimeSnapshot v1 zawiera osobne resource_revisions, cache_observation (null przy braku dowodu) i cache_observed_at_ms. Czytnik C1 korzysta z istniejącego prywatnego katalogu GGUF, nie tworzy katalogu, nie inicjalizuje modelu ani nie odczytuje treści pliku. UI pokazuje zapisane, sprawdzone przy odczycie i nieznane zastosowane rewizje, ostatni historyczny prepare/reuse oraz dowód cache w chwili odczytu. Oryginalne identyfikatory model/version/decision/digest/size są widoczne osobno; wspólny digest nie wiąże właścicieli ani sesji. Zapisane limity pozostają oddzielone od historycznych i rzeczywiście zastosowanych. Ręczne odczyty nie dodają IPC, pollingu, kolektora ani żądania sieciowego.
 
+B1 (#335): akcja Rust Cache w ścieżkach compile-only i Trusted Release jest przypięta do wersji 2.9.3 przez pełny SHA. Tryb restore-only compile-only, klucze cache oraz odrębna polityka wydania pozostają bez zmian. Odbiór wykonawczy pozostaje odroczony.
+
+B2.2 (#335): compile-only PR używa pełnego fingerprintu arena-cargo-v1 jako granicy fallback, registry/git bez bin/target, save-if false i bez incremental. Main zachowuje politykę restore-only, lecz wykonuje zimny build bez dowodu niezależnej izolacji cache; oba kanały Trusted Release mają odrębne domeny kontraktu i zablokowany krok Cargo cache do kwalifikacji zakresu. Brak tożsamości NDK/CMake/Ninja lub nieznana konfiguracja Cargo nie blokuje kompilacji.
+
 Po instalacji ikon i przed kompilacją job Android wylicza SHA-256 wygenerowanego projektu, manifestu i klucza Gradle. W logu pomiarowi towarzyszą SHA checkoutu i drzewa Git.
+
+Inwentarz instalacji obejmuje nazwy względne, tryby plików, SHA-256 zawartości i cele dowiązań w obrębie instalacji. Dowiązanie poza katalog, brak plików lub brak dostępu daje nieznany wynik dla tej instalacji.
+
+Po weryfikacji APK runner wykonuje `cargo metadata --locked --offline` dla ARM64. W logu zapisuje liczbę zewnętrznych skrzynek i skrót ich plików, zależności oraz cech grafu. Wynik opisuje graf zwrócony przez Cargo z domyślnymi cechami. Do decyzji o ponownym użyciu APK potrzebne jest jeszcze potwierdzenie cech rzeczywiście użytych przez Tauri.
+
+Przy braku dokładnego trafienia cache Gradle job compile-only może odtworzyć moduły z potwierdzonego cache joba warm-up dla tej samej wersji cache, systemu i architektury. Gradle nadal rozwiązuje zależności projektu i kompiluje APK. Pomiar JDK obejmuje również bajty systemowego magazynu certyfikatów, gdy instalacja wskazuje na `/etc/ssl/certs/adoptium/cacerts`. Przy innym zewnętrznym łączu log wskazuje przyczynę braku pomiaru.
+
+W logu joba Android każdy wpis `android_cargo_package` zawiera nazwę, wersję, identyfikator Cargo, aktywne cechy, bezpośrednie zależności i SHA-256 rozpakowanego drzewa plików. Przy zmianie skrótu zbiorczego można porównać wersje pakietów, a następnie graf i zawartość drzew.
+
+Po kompilacji porównujemy pliki pakietu tauri z lokalnym archiwum Cargo po sprawdzeniu jego SHA-256 z Cargo.lock. Log zawiera ścieżki dodanych, usuniętych i zmienionych plików oraz skróty ich aktualnej treści. Pomiar służy wyjaśnianiu różnic między przebiegami.
+
+Pole `android_cargo_comparison_sha256` służy do porównania przebiegów. Dla zweryfikowanego archiwum Tauri 2.12.7 treść dwóch plików wygenerowanych przez Gradle i Kotlin (compile-file-map.properties oraz last-build.bin) otrzymuje stały znacznik wyłącznie wtedy, gdy porównanie z archiwum potwierdzi dodanie danej ścieżki. Obecność, ścieżki i tryby plików nadal wpływają na wynik. Pełny skrót drzewa obejmuje również ich treść. Oba wyniki są diagnostyczne.
+
+## Autoryzacja transakcyjna G3A (#467)
+
+G3A (#467): bramka HTTP obowiązuje dla job-poll/job-result; dotychczasowe STOP, pause/resume, update/resource holds i v4 fencing pozostają. Brak testów fizycznego Androida, instalacji lub aktywacji.
+
+## Kreator Latest i Pre-release (#463, etapy 1–4A)
+
+Oba kanały korzystają z jednego przypiętego kandydata. Panel pokazuje tag, versionCode i rozmiar, na żądanie ograniczony opis wydania oraz osobne potwierdzenia pobrania i instalacji. Zmiana wyboru unieważnia stare odpowiedzi i potwierdzenia. Submitted oznacza przekazanie do Androida, nie zainstalowanie; systemowa zgoda i późniejsza rekoncyliacja pozostają wymagane. Instalacja nadal wymaga idle_confirmed; ścieżka przerwanego zadania nie została włączona.
+
+## Jedna ścieżka PackageInstaller po zweryfikowanym STOP (#463, 4B2)
+
+Po osobnym potwierdzeniu instalacji i natywnej weryfikacji przypiętego APK istniejąca komenda może w przyszłości użyć dokładnego nadzorowanego ACK B1 zamiast idle_confirmed. Wymaga braku lokalnej generacji, nierozliczonego STOP/handoff, wcześniejszej sesji i aktywnych GGUF. Nie inicjuje STOP i nie oblicza idle z unknown. Przygotowanie sesji, trwały zapis PendingInstall, ponowna autoryzacja dokładnej rezerwacji i ostateczne sprawdzenie terminu poprzedzają jedno istniejące commit_staged_session. Systemowa zgoda Androida pozostaje niezależna. Kod nowej ścieżki jest domyślnie wyłączony; dotychczasowa instalacja bezczynna zachowana.
+
+## Spójne dowody rekoncyliacji (#463, B3.1A)
+
+Przed nową rezerwacją natywny instalator odrzuca każdą widoczną albo niejednoznaczną wcześniejszą sesję. Rekoncyliacja wykorzystuje istniejące `android_update_install_evidence::collect`: powtórny odczyt PackageManager, czasu instalacji, własnych sesji i callbacku. Wymaga historycznego certyfikatu, jednego signera, właściwej wersji i dokładnego session ID. Terminalny sukces wymaga statusu 0 i docelowego versionCode, a anulowanie/błąd statusu 1–8 i zachowanej poprzedniej wersji, bez widocznej sesji. Brak lub konflikt callbacku zatrzymuje release również przy oczekiwanej wersji. To lokalny dowód, nie atestacja serwera ani fizyczny test Androida.
+
+## Trwały zamiar sesji i recovery pre-commit (#463, B3.1B)
+
+Przed createSession istniejący zaszyfrowany PendingHold przechowuje wersjonowany zamiar: release, SHA-256, wersje, generację poświadczenia, zweryfikowany stan PackageManager i poprzedni callback oraz losową korelację. Android SessionParams otrzymuje lokalny URN referrera (nie sekret, nie adres pobrania ani atestacja); getMySessions, owner/target, tryb pełnej pojedynczej niestaged instalacji, getReferrerUri i isCommitted muszą być zgodne. Po createSession natywny callback zapisuje i odczytuje dokładny PendingInstall przed openWrite. Nie ma ponownego commit po restarcie, a błąd kopiowania zachowuje blokadę. Systemowa zgoda jest jawnie wymagana. API referrera musi zostać sprawdzone na rzeczywistym urządzeniu w #473; brak lub zmiana metadanych blokują operację.
+
+## Środowisko development na dodatkowym dysku (#582 / #506)
+
+Jawny profil zadania data-v1 wykorzystuje zweryfikowane kopie Android SDK i Rustup, z przypiętym NDK i toolchainem 1.100.1, kontrolą ścieżek i obecności targetu ARM64. Brak lub zmiana tożsamości montowania blokuje build; rollback do legacy wymaga jawnego wyboru, chronionego profilu UUID dysku systemowego i ponownej kontroli rezerwy systemowej. Izolowany pilot wersji i testy syntetyczne nie są odbiorem pełnej kompilacji, instalacji APK ani fizycznego Workera. Szczegóły w docs/remote-worker/android-apk-build.md.
+
+Aktualizacja decyzji właściciela (11.12.2026, #581 / #506): źródłowa bramka rezerwy systemowej stosuje dokładnie 10 000 000 000 bajtów (10 GB), zastępując w tej roli 11 GiB. Lokalny próg startu 10 GiB, budżety sesji i rezerwy współdzielone nadal obowiązują. / oraz /data współdzielą jedną fizyczną pulę; odrębność wymagana przez profil pozostaje niezakwalifikowana. Zmiana źródłowa nie aktualizuje uruchomionej konfiguracji VPS. Kwalifikacja wersjonowana i operacyjny HOLD pozostają obowiązkowe; bez ciężkich buildów.

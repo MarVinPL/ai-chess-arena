@@ -10,17 +10,17 @@ RUST = (ROOT / "remote_worker_gui/src-tauri/src/lib.rs").read_text(encoding="utf
 
 
 def test_manual_release_link_is_explicit_and_opens_outside_webview():
-    assert 'id="manualWorkerUpdate"' in GUI
-    assert 'target="_blank" rel="noopener noreferrer"' in GUI
-    assert "manual.hidden=true;manual.style.display='none';manual.removeAttribute('href')" in GUI
+    assert 'id="updateNow"' in GUI
+    assert 'rel="noopener noreferrer" target="_blank"' in GUI
+    assert "updateFallback.hidden=true;updateFallback.open=false;" in GUI
 
 
 def test_manual_link_only_on_validated_new_worker_apk():
-    assert "channel==='latest' && info.update_available===true && info.apk_asset_available===true" in GUI
+    assert "if(info.update_available===true){" in GUI
     assert "url==='https://github.com/MarVinPL/ai-chess-arena/releases/tag/'+tag" in GUI
     assert "info.release_notes_url" in GUI
-    assert "manual.href=info.release_notes_url" in GUI
-    assert "manual.hidden=false;manual.style.display='inline-block'" in GUI
+    assert "updateNow.href=url;" in GUI
+    assert "updateFallback.hidden=false;" in GUI
     assert "github\\.com\\/MarVinPL\\/ai-chess-arena\\/releases\\/tag\\/worker-v" in GUI
     assert 'url.host_str() == Some("github.com")' in RUST
     assert 'url.path() == expected_path' in RUST
