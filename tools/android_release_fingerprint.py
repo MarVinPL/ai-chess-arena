@@ -116,29 +116,66 @@ def command_version(cwd, *command):
     return value
 
 
-def collect_toolchain(worker, sdk):
+def observe_native(sdk):
+    if __package__ == "tools":
+        from scripts import native_android_toolchain as native
+    else:
+        import native_android_toolchain as native
+    try:
+        observed = native.observe(sdk)
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+        raise FingerprintError("unqualified native toolchain") from exc
+    return observed
+
+
+def collect_toolchain(worker, sdk, *, observed=None):
     worker, sdk = Path(worker), Path(sdk)
     android = worker / "src-tauri/gen/android"
-    def revision(path):
-        lines = path.read_text().splitlines()
-        values = [line.split("=", 1)[1].strip() for line in lines
-                  if line.split("=", 1)[0].strip() == "Pkg.Revision" and "=" in line]
-        require(len(values) == 1 and re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", values[0]),
-                "missing or ambiguous SDK package revision")
-        return values[0]
+    def properties(relative):
+        result = {}
+        path = sdk / relative / "source.properties"
+        for line in path.read_text().splitlines():
+            if "=" in line and not line.lstrip().startswith("#"):
+                key, value = (x.strip() for x in line.split("=", 1))
+                require(key not in result, "duplicate SDK metadata")
+                result[key] = value
+        return result
+    expected = {
+        "platforms/android-37.2": "2",
+        "platforms/android-36": "2",
+        "build-tools/37.0.0": "37.0.0",
+        "build-tools/36.0.0": "36.0.0",
+        "ndk/30.0.16248370": "30.0.16248370",
+        "cmdline-tools/24.0": "24.0",
+        "platform-tools": "37.0.3",
+    }
+    installed = {name: properties(name) for name in expected}
+    platform = installed["platforms/android-37.2"]
+    require(all(installed[name].get("Pkg.Revision") == revision
+                for name, revision in expected.items()), "unqualified SDK package revision")
+    require(platform.get("AndroidVersion.ApiLevel") == "37.2" and
+            platform.get("AndroidVersion.ExtensionLevel") == "24" and
+            platform.get("AndroidVersion.PreviewSdkInt") == "0",
+            "unqualified Android platform")
+    java_version = command_version(worker, "java", "-version")
+    lines = java_version.splitlines()
+    require(bool(lines) and bool(re.match(r'^openjdk version "27[.]0[.]1[.]1"(?: |$)', lines[0]))
+            and any("Temurin-27.0.1.1+4" in line and "(build 27.0.1.1+4)" in line
+                    for line in lines[1:]), "unqualified Temurin runtime")
+    observed = observe_native(sdk) if observed is None else observed
     return {
-        "sdk": revision(sdk / "platforms/android-37.0/source.properties"),
-        "ndk": revision(sdk / "ndk/27.2.12479018/source.properties"),
-        "build_tools": revision(sdk / "build-tools/36.0.0/source.properties"),
-        "java": command_version(worker, "java", "-version"),
+        "sdk": platform["Pkg.Revision"],
+        "ndk": installed["ndk/30.0.16248370"]["Pkg.Revision"],
+        "build_tools": installed["build-tools/37.0.0"]["Pkg.Revision"],
+        "java": java_version,
         "node": command_version(worker, "node", "--version"),
         "npm": command_version(worker, "npm", "--version"),
         "rustc": command_version(worker, "rustc", "-vV"),
         "cargo": command_version(worker, "cargo", "--version"),
         "gradle": command_version(android, "./gradlew", "--version"),
         "tauri": command_version(worker, "./node_modules/.bin/tauri", "--version"),
-        "cmake": command_version(worker, "cmake", "--version"),
-        "ninja": command_version(worker, "ninja", "--version"),
+        "cmake": observed["cmake"],
+        "ninja": observed["ninja"],
     }
 
 
@@ -195,6 +232,19 @@ def collect_build_inputs(root, *, source, workflow_sha, workflow_file,
                                                "gradle/wrapper/*", "gradle/*.toml",
                                                "gradle.properties", "gradlew", "app/tauri.properties",
                                                "app/*.pro", "buildSrc/*.gradle*", "buildSrc/src/**/*.kt"))
+    if __package__ == "tools":
+        from scripts import tauri_android_module as isolated
+    else:
+        import tauri_android_module as isolated
+    try:
+        module_inputs = isolated.verify(worker, generated=True, allow_build=True)
+    except (OSError, ValueError, KeyError) as exc:
+        raise FingerprintError("unqualified isolated Tauri Android inputs") from exc
+    module_paths = [relative(android / name) for name in module_inputs]
+    require(collect_files(root, module_paths) ==
+            {relative(android / name).as_posix(): sha for name, sha in module_inputs.items()},
+            "isolated module changed during collection")
+    generated_gradle = sorted(set(generated_gradle) | set(module_paths))
     require(any(p.name == "gradle-wrapper.properties" for p in generated_gradle),
             "missing Gradle wrapper configuration")
     props = android / "app/tauri.properties"
@@ -223,10 +273,14 @@ def collect_build_inputs(root, *, source, workflow_sha, workflow_file,
         "native_sources": {"llama-source": canonical_digest(native),
                            **collect_files(root, [relative(worker / "android/arena_llama_bridge.cpp")])},
     }
+    require(all(groups["generated_gradle"].get(relative(android / name).as_posix()) == sha
+                for name, sha in module_inputs.items()), "isolated module changed during evidence collection")
+    observed = observe_native(sdk)
+    groups["native_sources"]["native-toolchain-observed-v1"] = canonical_digest(observed)
     evidence = {"schema": 1, "source": source, "workflow_sha": workflow_sha,
                 "version_code": version_code, "version_name": version_name,
                 "package": PACKAGE, "abi": "arm64-v8a", "mode": "debug",
-                "toolchain": collect_toolchain(worker, sdk), "files": groups}
+                "toolchain": collect_toolchain(worker, sdk, observed=observed), "files": groups}
     build_fingerprint(evidence)
     return evidence
 
@@ -258,6 +312,27 @@ def verify_build_evidence(path, *, expected, source_sha, source_tree, workflow_s
     require(evidence["files"]["workflow"] == {"trusted-release.yml": file_digest(workflow_file)},
             "trusted workflow digest differs")
     return digest
+
+def verify_native_record(path, expected):
+    """Additional current-workflow gate, not a rewrite of historical v1."""
+    path = Path(path)
+    require(path.is_file() and not path.is_symlink() and 0 < path.stat().st_size <= 1048576,
+            "missing or unsafe native record")
+    def unique_pairs(pairs):
+        result = {}
+        for key, value in pairs:
+            require(key not in result, "duplicate native evidence key")
+            result[key] = value
+        return result
+    value = json.loads(path.read_text(), object_pairs_hook=unique_pairs)
+    require(build_fingerprint(value) == expected, "native record fingerprint differs")
+    tools = value["toolchain"]
+    require(tools["ndk"] == "30.0.16248370" and
+            tools["cmake"].splitlines()[0] == "cmake version 4.5.1" and
+            tools["ninja"] == "1.13.2", "native toolchain record differs")
+    require(valid_hex(value["files"]["native_sources"].get("native-toolchain-observed-v1"), DIGEST),
+            "missing observed native toolchain digest")
+
 
 def normalize_gradle_report(report, configuration):
     """Keep the resolved graph, not the volatile Gradle console envelope."""

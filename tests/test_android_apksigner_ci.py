@@ -7,7 +7,7 @@ WORKFLOW = ROOT / ".github" / "workflows" / "android-worker-apk.yml"
 
 def test_android_apksigner_comes_from_installed_sdk_build_tools():
     text = WORKFLOW.read_text(encoding="utf-8")
-    assert 'signer="$ANDROID_HOME/build-tools/36.0.0/apksigner"' in text
+    assert 'signer="$ANDROID_HOME/build-tools/37.0.0/apksigner"' in text
     assert 'test -x "$signer"' in text
     assert '"$signer" verify --verbose "$apk"' in text
     assert '          apksigner verify --verbose "$apk"' not in text

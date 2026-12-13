@@ -1,0 +1,248 @@
+{
+  "artifacts": [
+    {
+      "archive_bytes": 738633529,
+      "archive_sha256": "753611f410d002cfcd3f3dc2ef49aad532089d3180b436c060a90bf0fcb64df2",
+      "counts": {
+        "dir": 602,
+        "file": 9493,
+        "symlink": 39
+      },
+      "entries": 10134,
+      "format": "hs-tree",
+      "item": "ndk 30.0.16248370",
+      "logical_bytes": 2347518944,
+      "manifest_sha256": "bcfe5ac566349389849e410c648d4b15ee6dbd182feeba5cc2a00bf37e52df60",
+      "regular_alloc_4096": 2369740800,
+      "url": "https://dl.google.com/android/repository/android-ndk-r30-linux.zip"
+    },
+    {
+      "archive_bytes": 172115615,
+      "archive_sha256": "c71a5ad028f8cd0ed744b0876beb0007f93d082a7ba3e215685bb2b6420da9d3",
+      "counts": {
+        "dir": 173,
+        "file": 133
+      },
+      "entries": 306,
+      "format": "sized",
+      "item": "cmdline-tools;24.0",
+      "logical_bytes": 172089273,
+      "manifest_sha256": "f562d728982cedda746b9e1e7ac6260dbe9381344de43cfd30e9898a670dc2bd",
+      "regular_alloc_4096": 172384256,
+      "url": "https://dl.google.com/android/repository/commandlinetools-linux-17093898_latest.zip"
+    },
+    {
+      "archive_bytes": 142746421,
+      "archive_sha256": "005e57ee860978acfeeff1be2b30f770664fe2b941e9b803c61c76992086d107",
+      "counts": {
+        "dir": 83,
+        "file": 188,
+        "symlink": 193
+      },
+      "entries": 464,
+      "format": "sized",
+      "item": "Temurin 27.0.1.1+4",
+      "logical_bytes": 317325495,
+      "manifest_sha256": "04cc9d7992ff08b636f435da1a1af8e46fd0912f58290acbd25930d3f23c1338",
+      "regular_alloc_4096": 317673472,
+      "url": "https://github.com/adoptium/temurin27-binaries/releases/download/jdk-27.0.1.1%2B4/OpenJDK27U-jdk_x64_linux_hotspot_27.0.1.1_4.tar.gz"
+    },
+    {
+      "archive_bytes": 84930740,
+      "archive_sha256": "e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e",
+      "counts": {
+        "dir": 17,
+        "file": 52
+      },
+      "entries": 69,
+      "format": "sized",
+      "item": "rustc:x86_64-unknown-linux-gnu",
+      "logical_bytes": 422575409,
+      "manifest_sha256": "54460ce0b51134624627d9676b5f0c6e7461dc56fdc6b1c8ac15d4bf00246fe5",
+      "regular_alloc_4096": 422699008,
+      "url": "https://static.rust-lang.org/dist/2026-11-27/rustc-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+    },
+    {
+      "archive_bytes": 68094624,
+      "archive_sha256": "17af98ec1427a1fed9ea278184aba71e53b87eca103655602f9fc64ef11ea4d3",
+      "counts": {
+        "dir": 2868,
+        "file": 11404
+      },
+      "entries": 14272,
+      "format": "sized",
+      "item": "platforms;android-37.2",
+      "logical_bytes": 127916949,
+      "manifest_sha256": "5241468d87505060143e6972ed754c4db7b42a81ba89fda2412dc3027e730732",
+      "regular_alloc_4096": 162545664,
+      "url": "https://dl.google.com/android/repository/platform-37.2_r02.zip"
+    },
+    {
+      "archive_bytes": 67009694,
+      "archive_sha256": "83b71181fb62b4fe8f26067a9321448572e7a43bd04ff6c7f54a24c33698f16d",
+      "counts": {
+        "dir": 176,
+        "file": 9118
+      },
+      "entries": 9294,
+      "format": "sized",
+      "item": "cmake 4.5.1",
+      "logical_bytes": 197249449,
+      "manifest_sha256": "4f0f831e2439ebf4c1b65411ed5493364e760bb8cfd9f1cf16e25af36577a5f4",
+      "regular_alloc_4096": 223637504,
+      "url": "https://github.com/Kitware/CMake/releases/download/v4.5.1/cmake-4.5.1-linux-x86_64.tar.gz"
+    },
+    {
+      "archive_bytes": 66135704,
+      "archive_sha256": "01af179347cbcd9c208b7f8171f7b21f6dd1d2f85bcd15e88caa51d5d7b86060",
+      "counts": {
+        "dir": 28,
+        "file": 168
+      },
+      "entries": 196,
+      "format": "sized",
+      "item": "build-tools;37.0.0",
+      "logical_bytes": 158047817,
+      "manifest_sha256": "eb68b5c4faf054f9e68832b033bda5faa301f6211336273f9c9f8ed264d3e93e",
+      "regular_alloc_4096": 158400512,
+      "url": "https://dl.google.com/android/repository/build-tools_r37_linux.zip"
+    },
+    {
+      "archive_bytes": 65878410,
+      "archive_sha256": "37607369a28c5b640b3a7998868d45898ebcb777565a0e85f9acf36f29631d2e",
+      "counts": {
+        "dir": 2856,
+        "file": 11342
+      },
+      "entries": 14198,
+      "format": "zip-reference",
+      "item": "platforms;android-36",
+      "logical_bytes": 106177284,
+      "manifest_sha256": "b1eec2c02c14e236fc0954221e27b614276597997322c7448c4fd3ac27bc5094",
+      "regular_alloc_4096": 140627968,
+      "url": "https://dl.google.com/android/repository/platform-36_r02.zip"
+    },
+    {
+      "archive_bytes": 63737259,
+      "archive_sha256": "5d9ac77fb6ff43d9da518a337b4fcf8f9097113df531d99ccefe80ef7ce8250b",
+      "counts": {
+        "dir": 28,
+        "file": 168
+      },
+      "entries": 196,
+      "format": "zip-reference",
+      "item": "build-tools;36.0.0",
+      "logical_bytes": 153141817,
+      "manifest_sha256": "c55d3df18cd45f26b0fe6c64ec890dc3b9aa3cb207a75f2f24ffa544c6d5ac6d",
+      "regular_alloc_4096": 153497600,
+      "url": "https://dl.google.com/android/repository/build-tools_r36_linux.zip"
+    },
+    {
+      "archive_bytes": 34798980,
+      "archive_sha256": "8cca2e7a67e8e7d21ba7929638b18c5ad1c77a3229c1105b687dd1522b7c3fc6",
+      "counts": {
+        "dir": 1083,
+        "file": 4744,
+        "symlink": 2
+      },
+      "entries": 5829,
+      "format": "sized",
+      "item": "Node 26.15.0 linux-x64 tar.xz",
+      "logical_bytes": 227247439,
+      "manifest_sha256": "34152feafa118b438e74d1ea7cc6f77533ef2498fcda2b325773f2482a8b81ef",
+      "regular_alloc_4096": 238702592,
+      "url": "https://nodejs.org/dist/v26.15.0/node-v26.15.0-linux-x64.tar.xz"
+    },
+    {
+      "archive_bytes": 31378852,
+      "archive_sha256": "27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1",
+      "counts": {
+        "dir": 7,
+        "file": 75
+      },
+      "entries": 82,
+      "format": "sized",
+      "item": "rust-std:x86_64-unknown-linux-gnu",
+      "logical_bytes": 168175797,
+      "manifest_sha256": "da20d9e644b196ff513807f76030e5bd06bf4dee878c2325f87b8e00099b04f0",
+      "regular_alloc_4096": 168341504,
+      "url": "https://static.rust-lang.org/dist/2026-11-27/rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+    },
+    {
+      "archive_bytes": 30172736,
+      "archive_sha256": "d9daf1a486f35c2fa586ec6404c523bdbb45fc5de4bb491a7e5f8c0f6b798e64",
+      "counts": {
+        "dir": 7,
+        "file": 67
+      },
+      "entries": 74,
+      "format": "sized",
+      "item": "rust-std:aarch64-linux-android",
+      "logical_bytes": 152738950,
+      "manifest_sha256": "e55d693e24097de3818cbccf1c1ef8b8bc19fa0c26e6c4fc6cb1427c1e10c3d9",
+      "regular_alloc_4096": 152895488,
+      "url": "https://static.rust-lang.org/dist/2026-11-27/rust-std-1.100.1-aarch64-linux-android.tar.xz"
+    },
+    {
+      "archive_bytes": 10932160,
+      "archive_sha256": "f0a81f7ea2e3238e85fadb3b9f5bc03111ed368697a04dd350567f6ed836d638",
+      "counts": {
+        "dir": 12,
+        "file": 56
+      },
+      "entries": 68,
+      "format": "sized",
+      "item": "cargo:x86_64-unknown-linux-gnu",
+      "logical_bytes": 36727377,
+      "manifest_sha256": "7e21ccc7c5b5946d9329960b2d1b1c4d1aa376b41ed57ba5eb2644fcb1efe471",
+      "regular_alloc_4096": 36859904,
+      "url": "https://static.rust-lang.org/dist/2026-11-27/cargo-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+    },
+    {
+      "archive_bytes": 9571024,
+      "archive_sha256": "214548146cadb2ca3508143d8a1d4be4c59de5bb837253e3ede89ed74cf450d1",
+      "counts": {
+        "dir": 2,
+        "file": 12
+      },
+      "entries": 14,
+      "format": "sized",
+      "item": "platform-tools",
+      "logical_bytes": 22869813,
+      "manifest_sha256": "e1ea54cf2a36377a2b3295d6f7c8fd539dd4967a16073dd72c02eea0bda4a305",
+      "regular_alloc_4096": 22900736,
+      "url": "https://dl.google.com/android/repository/platform-tools_r37.0.3-linux.zip"
+    },
+    {
+      "archive_bytes": 3072353,
+      "archive_sha256": "fa0711dd513fa1386bbad3962a292cb813461cb57dedf07d6eb7efe76dffe897",
+      "counts": {
+        "dir": 473,
+        "file": 1943
+      },
+      "entries": 2416,
+      "format": "sized",
+      "item": "npm 12.2.3",
+      "logical_bytes": 12467986,
+      "manifest_sha256": "b75f0fe81cceae42b1deede64f85e364b5c05cf5f347cd6696e6802b72dbff26",
+      "regular_alloc_4096": 17412096,
+      "url": "https://registry.npmjs.org/npm/-/npm-12.2.3.tgz"
+    },
+    {
+      "archive_bytes": 134040,
+      "archive_sha256": "5749cbc4e668273514150a80e387a957f933c6ed3f5f11e03fb30955e2bbead6",
+      "counts": {
+        "file": 1
+      },
+      "entries": 1,
+      "format": "sized",
+      "item": "ninja 1.13.2",
+      "logical_bytes": 290928,
+      "manifest_sha256": "d774220da92c6aea37f5dd0025a2301c40e12af0c92691fc5ef8b28dc5241903",
+      "regular_alloc_4096": 294912,
+      "url": "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-linux.zip"
+    }
+  ],
+  "evidence_manifest_sha256": "16effffd6c1ad791e9cbaa33f5083dc7d255210120c19c45e3584503a3458fea",
+  "schema": 1
+}

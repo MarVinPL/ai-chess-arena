@@ -84,3 +84,7 @@ Odczyt telemetrii dla polityki rekomendacji v2 wiąże pomiary bieżącej epoki 
 ## Wspólny odczyt gotowości (#400)
 
 Warstwa rekomendacji wywołuje istniejące `check_assignment` na tej samej transakcji, bez tworzenia instancji magazynów inicjalizujących schemat. Aktualna gotowość ogranicza deadline rekomendacji do końca okna 30 s; wymagana jest liveness związana z bieżącym poświadczeniem, nie sam heartbeat. Zgłoszenie digestu nie jest dowodem weryfikacji pliku. Zablokowany Worker nie otrzymuje rankingu nawet przy zgodnej syntetycznej ocenie zasobów; brak dowodów pełnej konfiguracji pozostaje niepotwierdzony.
+
+## Przypięcia wspólnej aplikacji Worker (#508)
+
+Manifest npm przypina @tauri-apps/cli do 2.13.0; Cargo.toml przypina tauri 2.13.0 i tauri-build 2.8.0. Odpowiadające lockfile są wersjonowaną częścią kandydata źródłowego dla wspólnego GUI i kodu Rust. Nie jest to zmiana kontraktu komunikacji, parowania, przydziału, tożsamości sesji lub STOP. Izolowana transformacja modułu Android nie modyfikuje rejestru Cargo ani jego cache. Rzeczywiste rozwiązywanie grafu i zgodność platformowa wymagają odbioru odpowiedniego builda; sam lockfile nie potwierdza działającego Workera.

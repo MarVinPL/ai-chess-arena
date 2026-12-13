@@ -82,3 +82,7 @@ G3A (#467): powiązanie odczytu przydziału i dzierżawy oraz zapisu receipt z a
 ## Nadzorca systemd, cgroup teardown i bramka START (#584)
 
 Zmiany w `runtime_supervisor*.py`, `runtime_systemd_backend.py`, `runtime_artifact_handoff.py` i `runtime_revocation_watchdog.py` wiążą jednostki runtime ze stanem nadzorcy, weryfikują dokładny teardown cgroup, raportują ograniczony postęp kopiowania artefaktów oraz wstrzymują `START` do potwierdzenia recovery i sprawdzenia oczekujących dzierżaw. Zakres źródłowy i testy lokalne; bez aktywacji ani wdrożenia na VPS.
+
+## Aktualizacja receptury Android bez zmiany llama.cpp (#508)
+
+Receptura build_embedded_llama.sh zachowuje upstream b1b770d90d94cad9e9ea5b993bdbc383a522fb28, ARM64, native API 31 i C++17. Wymaga NDK 30.0.16248370 oraz zweryfikowanych CMake 4.5.1 i Ninja 1.13.2; weryfikuje natywny toolchain i zgodność ścieżek NDK przed budowaniem. CMake dostaje jawnie wybrane Ninja, a most zachowuje statyczne powiązanie biblioteki standardowej C++ i dodaje wymaganie linkera max-page-size=16384. Zaktualizowany hash receptury jest składnikiem identyfikacji polityki i build ID, nie dowodem obserwowanego runtime. Pełne ELF/PT_LOAD, pakowanie APK, rzeczywiste 16 KB oraz JNI wymagają niezależnego odbioru. Nie zmieniono modelu kosztu GGUF ani nie uzyskano dowodu szczytu pamięci; #295 pozostaje HOLD.

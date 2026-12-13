@@ -21,7 +21,10 @@ cd "$(dirname "$0")"
 : "${ANDROID_HOME:?Android SDK is required}"
 android_jar="${ANDROID_PLATFORM_JAR:-$ANDROID_HOME/platforms/android-36/android.jar}"
 build_tools="${ANDROID_BUILD_TOOLS:-$ANDROID_HOME/build-tools/36.0.0}"
-ndk="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/27.2.12479018}"
+ndk="$ANDROID_HOME/ndk/30.0.16248370"
+python3 -I ../../../scripts/native_android_toolchain.py verify
+test "$(realpath "$NDK_HOME")" = "$(realpath "$ndk")"
+test "$(realpath "$ANDROID_NDK_HOME")" = "$(realpath "$ndk")"
 jdk="${JAVA_HOME:+$JAVA_HOME/bin/}"
 export PATH="${JAVA_HOME:+$JAVA_HOME/bin:}$PATH"
 
@@ -79,7 +82,7 @@ if [[ -n "${LLAMA_SOURCE_DIR:-}" ]]; then
     test "$(git -C "$LLAMA_SOURCE_DIR" rev-parse HEAD)" = "$pin"
     test -z "$(git -C "$LLAMA_SOURCE_DIR" status --porcelain --untracked-files=all)"
     cmake -S "$LLAMA_SOURCE_DIR" -B "$stage/llama" -G Ninja \
-        -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
+        -DCMAKE_BUILD_TYPE=Release -DCMAKE_MAKE_PROGRAM="$(command -v ninja)" -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
         -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-31 -DCMAKE_ANDROID_STL_TYPE=c++_static \
         -DBUILD_SHARED_LIBS=ON -DLLAMA_BUILD_TOOLS=OFF -DLLAMA_BUILD_TESTS=OFF \
         -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=OFF -DLLAMA_BUILD_COMMON=OFF \
@@ -100,6 +103,8 @@ fi
 "$build_tools/aapt2" link -I "$android_jar" --manifest "$manifest" -o "$stage/unsigned.apk"
 (cd "$stage" && zip -q unsigned.apk classes.dex lib/arm64-v8a/*.so)
 "$build_tools/zipalign" -f -P 16 4 "$stage/unsigned.apk" "$stage/aligned.apk"
+"$build_tools/zipalign" -c -P 16 4 "$stage/aligned.apk"
+python3 -I ../../../scripts/verify_android_native.py "$stage/aligned.apk" --kind supervisor
 if [[ "$mode" == supervisor ]]; then
     # Signing and publishing are a separate approved release operation.
     cp "$stage/aligned.apk" "$output"

@@ -1,0 +1,9 @@
+name: Verify local Gradle cache denial
+description: Verify runner-provided cache mode and exact approved source, optionally execute the local proof
+inputs:
+  phase:
+    description: verify, inventory or final (synthetic only), configure or build
+    required: true
+runs:
+  using: node24
+  main: index.cjs
