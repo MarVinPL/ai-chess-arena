@@ -1,5 +1,9 @@
 # Architektura i komunikacja
 
+## Biblioteki serializacji i zadań asynchronicznych (#434)
+
+Aktualizacja serde_json 1.0.157, serde 1.0.230 oraz pin-project-lite 0.2.19 zachowuje kontrakty komunikacji, autoryzacji i STOP. Rodzina serde deklaruje Rust co najmniej 1.71; lokalna regresja używa Rust 1.100.1. Audyt lockfile nie dowodzi osiągalności wszystkich funkcji wskazanych w advisory, a graf normal/build dla targetu nie zastępuje natywnej kwalifikacji platformy.
+
 Dokumentacja robocza, kod main z 02.12.2026 (`bf8bed2`). Nie jest dowodem instalacji, aktywacji ani fizycznego E2E. Odbiór końcowy: [#498](https://github.com/MarVinPL/ai-chess-arena/issues/498).
 
 [Workery — przegląd](workery.md).
