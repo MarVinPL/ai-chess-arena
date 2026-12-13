@@ -407,6 +407,56 @@ function tournamentStandingRows(d){
  return {ranked,headers:ranked?['#','Zawodnik','Pkt','Partie','W','R','P']:['Zawodnik','Pkt','Partie'],
  rows:(d.standings||[]).map((x,i)=>ranked?[i+1,x.name,x.points,x.played,x.wins,x.draws,x.losses]:[x.name,'—',0])};
 }
+// #303 A4: one standings table; the compact disclosure is presentation only.
+function renderTournamentStandings(d,standing){
+ const host=$('tournament-standings');
+ const previous=[...host.querySelectorAll('details[data-model-id]')];
+ const expanded=new Set(previous.filter(x=>x.open).map(x=>x.dataset.modelId));
+ const focused=previous.find(x=>x.contains(document.activeElement))?.dataset.modelId;
+ if(!standing.rows.length){host.textContent='Brak danych.';return;}
+ const table=document.createElement('table');
+ table.className='league-table tournament-standings-table';
+ table.setAttribute('aria-labelledby','tournament-heading-standings');
+ const columns=standing.ranked?['rank','name','points','played','extra','extra','extra']:['name','points','played'];
+ const labels=standing.ranked?['Miejsce','Zawodnik','Punkty','Partie','Wygrane','Remisy','Przegrane']:['Zawodnik','Punkty','Partie'];
+ const header=table.createTHead().insertRow();
+ standing.headers.forEach((value,i)=>{
+  const th=document.createElement('th');th.scope='col';th.className='standing-'+columns[i];
+  th.textContent=value;th.setAttribute('aria-label',labels[i]);header.append(th);
+ });
+ const body=table.createTBody();
+ const ids=(d.standings||[]).map(x=>Number.isSafeInteger(x.model_id)&&x.model_id>0?String(x.model_id):null);
+ const uniqueIds=new Set(ids.filter(id=>id!==null&&ids.indexOf(id)===ids.lastIndexOf(id)));
+ let restoreFocus=null;
+ standing.rows.forEach((row,index)=>{
+  const tr=body.insertRow(),modelId=ids[index];
+  row.forEach((value,i)=>{
+   const column=columns[i],cell=document.createElement(column==='name'?'th':'td');
+   cell.className='standing-'+column;
+   if(column==='name')cell.scope='row';
+   cell.textContent=String(value);
+   if(column==='name'&&standing.ranked){
+    const details=document.createElement('details');details.className='standing-disclosure';
+    const summary=document.createElement('summary');summary.textContent='Szczegóły';
+    summary.setAttribute('aria-label','Szczegóły — '+String(value)+' · miejsce '+row[0]);
+    const stats=document.createElement('dl');
+    ['Wygrane','Remisy','Przegrane'].forEach((label,j)=>{
+     const dt=document.createElement('dt'),dd=document.createElement('dd');
+     dt.textContent=label;dd.textContent=String(row[4+j]);stats.append(dt,dd);
+    });
+    if(uniqueIds.has(modelId)){
+     details.dataset.modelId=modelId;details.open=expanded.has(modelId);
+     if(focused===modelId)restoreFocus=summary;
+    }
+    details.append(summary,stats);cell.append(details);
+   }
+   tr.append(cell);
+  });
+ });
+ host.replaceChildren(table);
+ if(restoreFocus&&restoreFocus.getClientRects().length)restoreFocus.focus({preventScroll:true});
+ else if(focused!==undefined&&host.getClientRects().length)$('tournament-tab-standings').focus({preventScroll:true});
+}
 function tournamentFixturePresentation(x){
  const saved=x.status==='completed'&&Number.isSafeInteger(x.saved_game_id)&&x.saved_game_id>0&&['1-0','0-1','1/2-1/2'].includes(x.result);
  const labels={pending:'Zaplanowana',planned:'Zaplanowana',running:'Trwa',completed:'Zakończona',failed:'Nieudana'};
@@ -689,7 +739,7 @@ async function loadTournamentView(id){
   $('tournament-progress').textContent='Liga: '+p.league.completed+'/'+p.league.planned+' · Puchar: '+p.draft.completed+'/'+p.draft.planned+' · Łącznie: '+p.total.completed+'/'+p.total.planned+' rozegranych (wyłącznie zapisane, poprawnie powiązane wyniki).';
   const standings=tournamentStandingRows(d);
   $('tournament-heading-standings').textContent=standings.ranked?'Klasyfikacja ligowa':'Uczestnicy — jeszcze bez klasyfikacji';
-  tableRows('tournament-standings',standings.rows,standings.headers);
+  renderTournamentStandings(d,standings);
   renderTournamentQueue(d.dispatch_queue);
   renderTournamentFixtures(d.fixtures||[]);
   renderTournamentBracket(d);
