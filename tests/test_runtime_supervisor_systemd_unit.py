@@ -10,6 +10,8 @@ def _unit_text():
 
 def test_supervisor_unit_uses_notify_readiness_and_pinned_isolated_bundle():
     unit = _unit_text()
+    assert "WatchdogSec=30s" in unit
+    assert "Restart=no" in unit
     assert "Type=notify" in unit
     assert "NotifyAccess=main" in unit
     assert "ExecStart=/usr/bin/python3 -I -S /usr/local/lib/ai-chess-arena-runtime/runtime_supervisor.pyz" in unit
@@ -35,7 +37,8 @@ def test_supervisor_unit_has_narrow_host_access_and_no_ip_network():
 def test_api_dependency_is_a_production_only_dropin_example():
     example = ROOT / "deploy/systemd/ai-chess-arena.service.d/20-runtime-supervisor.conf.example"
     text = example.read_text()
-    assert "Requires=ai-chess-arena-runtime-supervisor.service" in text
+    assert "Restart=no" in text
+    assert "BindsTo=ai-chess-arena-runtime-supervisor.service" in text
     assert "After=ai-chess-arena-runtime-supervisor.service" in text
     # The existing API unit remains deployable independently in disabled/staging mode.
     api_unit = (ROOT / "deploy/systemd/ai-chess-arena.service").read_text()

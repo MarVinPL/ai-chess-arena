@@ -136,3 +136,13 @@ HOLD do kwalifikacji wspólnej puli w B4.4F.2C.2. Nie powtarzamy
 kopiowania SDK/Rustup ani nie uruchamiamy ciężkich buildów.
 W1 jest uzupełnieniem dokumentacji #586/PR #600,
 nie aktywacją lifecycle, anchora ani zgodą na migrację lub koszty.
+
+#584 etap 1: docs/deployment/systemd-effective-contract.md rozlicza różnice między szablonem systemd a efektywnymi ustawieniami VPS, osobną ścieżkę trwałej SQLite, historyczny runtime, chronione referencje do sekretów i bramki #583/#585/#586. Prywatny drop-in pozostaje niezakwalifikowany; nie instalowano jednostek ani nie dodawano zależności /data.
+
+#584 etap 2: docs/deployment/systemd-modular-candidates.md — polityka API niezależna od /data, osobna zależność jedynie od wybranego SDK/Rustup, weryfikacja UUID/mount ID/ext4, stała SQLite /var/lib/ai-chess-arena/arena.sqlite3 i rezerwa 11 GiB. Chroniony drop-in i efektywne środowisko nadal do odbioru; przykłady blokują start. Równoległe projekty źródłowe skonsolidowano, bez drugiego kontrolera.
+
+#584 etap 3A: docs/deployment/systemd-protected-observer-contract.md — chroniony obserwator i współdzielony handoff #583, odrębne lokalne STOP i zdalne HOLD #600, bez nowych usług, uprawnień, blokady rejestru lub zmiany szablonów. Rzeczywista kompletność widoczności, wyłączność, timer i trwały latch nadal do kwalifikacji.
+
+#584 etap 3B: chroniony adapter źródłowy w tools/systemd_owned_observer.py, osobny zachowany pidfd dla STOP, marker z fsync bez automatycznego resetu. Nie utworzono usługi ani produkcyjnego markera. Awaria całego kontrolera, pełne cgroup/namespace i writer exclusion pozostają bramkami.
+
+Aktualizacja decyzji właściciela (11.12.2026, #581 / #584): docelowa rezerwa systemowa wynosi dokładnie 10 000 000 000 B (10 GB). / oraz /data (bind mount) korzystają z jednej fizycznej puli; pojemności i inode nie sumuje się. Wcześniejsze 11 GiB i odrębność urządzeń opisują niezmienione historyczne bramki kodu. Profil light-development wymagający odrębności fizycznej nie jest zakwalifikowany w obecnej topologii. Nie zmieniono progów, chronionych pinów, budżetów, warunków START ani STOP. Wersjonowana kwalifikacja wspólnej pojemności i osobny odbiór operacyjny pozostają obowiązkowe. Bez zmian jednostek, montowań, produkcji i aktywacji; wszystkie HOLD zachowane.

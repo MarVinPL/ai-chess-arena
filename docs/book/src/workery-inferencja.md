@@ -78,3 +78,7 @@ katalogu tymczasowego mieszczącego ścieżkę gniazda w limicie systemu AF_UNIX
 ## Autoryzacja transakcyjna G3A (#467)
 
 G3A (#467): powiązanie odczytu przydziału i dzierżawy oraz zapisu receipt z aktualną autoryzacją. Nie zmieniono stosowania checkpointów, przejść idle ani dispatchu. G3B/G3C/G4 nadal poza zakresem.
+
+## Nadzorca systemd, cgroup teardown i bramka START (#584)
+
+Zmiany w `runtime_supervisor*.py`, `runtime_systemd_backend.py`, `runtime_artifact_handoff.py` i `runtime_revocation_watchdog.py` wiążą jednostki runtime ze stanem nadzorcy, weryfikują dokładny teardown cgroup, raportują ograniczony postęp kopiowania artefaktów oraz wstrzymują `START` do potwierdzenia recovery i sprawdzenia oczekujących dzierżaw. Zakres źródłowy i testy lokalne; bez aktywacji ani wdrożenia na VPS.

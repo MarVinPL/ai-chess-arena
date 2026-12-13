@@ -66,3 +66,7 @@ Rekomendacje nie mają odrębnej trasy HTTP. Polityka v2 przyjmuje dowody wybran
 ## Migawka rekomendacji koordynatora (#400)
 
 Wewnętrzne `read_coordinator_recommendations` przyjmuje zaufany selektor: turniej, parę, stronę, model, wersję, decyzję admission, zakres, konfigurację i wersję protokołu. Nie jest endpointem HTTP ani poleceniem dla Workera. Zwraca identyfikator pary o aktualnym priorytecie, wynik kontroli kolejki i admission oraz ranking dla wybranej strony; nie ujawnia tokenu ani jego skrótu. Nie wybiera wykonawcy i nie daje uprawnienia do rozpoczęcia partii. Brak lub błąd dowodów oznacza niepotwierdzoną rekomendację lub odrzucenie wyliczenia. Integracja konsumentów WWW #353/#359 jest oddzielna.
+
+## Bramka START nadzorcy IPC i recheck dzierżaw (#584)
+
+Handlery IPC nadzorcy (`runtime_supervisor_handlers.py`, `runtime_supervisor_ipc.py`) wymagają potwierdzonego zakończenia recovery przed obsługą `START` oraz ponownie weryfikują oczekujące dzierżawy. Kontrakt źródłowy; nie aktywuje wdrożenia ani nowych uprawnień na VPS.

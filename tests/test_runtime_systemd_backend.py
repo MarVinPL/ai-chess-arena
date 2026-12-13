@@ -33,6 +33,8 @@ class FakeRunner:
                                if line.startswith("ControlGroup=")), "")
             else:
                 output = self.show
+                if any(call[0][1] == "stop" for call in self.calls):
+                    output = output.replace("ActiveState=active", "ActiveState=inactive")
             return SimpleNamespace(returncode=0, stdout=output, stderr="")
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
@@ -46,6 +48,10 @@ def test_start_uses_only_exact_transient_unit_and_pinned_bundle_worker():
     command = fake.calls[0][0]
     assert command[:4] == ["/usr/bin/systemd-run", "--system", "--no-block",
                           "--unit=ai-chess-arena-runtime-9.service"]
+    for prop in ("BindsTo=ai-chess-arena-runtime-supervisor.service",
+                 "After=ai-chess-arena-runtime-supervisor.service",
+                 "Restart=no", "SendSIGKILL=yes", "TimeoutStopSec=30s"):
+        assert "--property=" + prop in command
     assert command[-4:] == ["--", "/usr/local/lib/ai-chess-arena-runtime/runtime_worker", "--job", "9"]
     assert fake.calls[1][0][-1] == "ai-chess-arena-runtime-9.service"
 
@@ -117,7 +123,7 @@ def test_stop_refuses_to_mark_unit_stopped_when_cgroup_still_has_processes(tmp_p
     unit_cgroup.mkdir(parents=True)
     (unit_cgroup / "cgroup.procs").write_text("1234\n", encoding="ascii")
     (unit_cgroup / "cgroup.events").write_text("populated 1\nfrozen 0\n", encoding="ascii")
-    fake = FakeRunner("ControlGroup=/system.slice/ai-chess-arena-runtime-9.service\n")
+    fake = FakeRunner("LoadState=loaded\nActiveState=inactive\nControlGroup=/system.slice/ai-chess-arena-runtime-9.service\n")
     backend = SystemdTransientBackend(command_runner=fake, cgroup_root=tmp_path)
     with pytest.raises(SystemdBackendError, match="nadal zawiera procesy"):
         backend.stop("ai-chess-arena-runtime-9.service")
@@ -128,7 +134,7 @@ def test_stop_refuses_cgroup_with_nested_descendant_even_when_direct_procs_empty
     unit_cgroup.mkdir(parents=True)
     (unit_cgroup / "cgroup.procs").write_text("", encoding="ascii")
     (unit_cgroup / "cgroup.events").write_text("populated 1\nfrozen 0\n", encoding="ascii")
-    fake = FakeRunner("ControlGroup=/system.slice/ai-chess-arena-runtime-9.service\n")
+    fake = FakeRunner("LoadState=loaded\nActiveState=inactive\nControlGroup=/system.slice/ai-chess-arena-runtime-9.service\n")
     backend = SystemdTransientBackend(command_runner=fake, cgroup_root=tmp_path)
     with pytest.raises(SystemdBackendError, match="nadal zawiera procesy"):
         backend.stop("ai-chess-arena-runtime-9.service")
@@ -138,14 +144,14 @@ def test_stop_fails_closed_when_existing_cgroup_lacks_events_file(tmp_path):
     unit_cgroup = tmp_path / "system.slice" / "ai-chess-arena-runtime-9.service"
     unit_cgroup.mkdir(parents=True)
     (unit_cgroup / "cgroup.procs").write_text("", encoding="ascii")
-    fake = FakeRunner("ControlGroup=/system.slice/ai-chess-arena-runtime-9.service\n")
+    fake = FakeRunner("LoadState=loaded\nActiveState=inactive\nControlGroup=/system.slice/ai-chess-arena-runtime-9.service\n")
     backend = SystemdTransientBackend(command_runner=fake, cgroup_root=tmp_path)
     with pytest.raises(SystemdBackendError, match="Nie można jednoznacznie"):
         backend.stop("ai-chess-arena-runtime-9.service")
 
 
 def test_stop_refuses_cgroup_path_outside_system_slice(tmp_path):
-    fake = FakeRunner("ControlGroup=/user.slice/user-1000.slice/example.service\n")
+    fake = FakeRunner("LoadState=loaded\nActiveState=inactive\nControlGroup=/user.slice/user-1000.slice/example.service\n")
     backend = SystemdTransientBackend(command_runner=fake, cgroup_root=tmp_path)
     with pytest.raises(SystemdBackendError, match="ścieżka cgroup"):
         backend.stop("ai-chess-arena-runtime-9.service")
@@ -248,6 +254,7 @@ def test_recovery_test_backend_validates_and_starts_only_test_namespace():
     fake = FakeRunner("".join(f"{key}={value}\n" for key, value in expected.items()))
     backend = SystemdTransientBackend(command_runner=fake, unit_namespace="test-recovery")
     backend.start(spec, ("/usr/local/lib/ai-chess-arena-runtime/runtime_worker", "--job", "910000009"))
+    assert not any("runtime-supervisor.service" in arg for arg in fake.calls[0][0])
     assert fake.calls[0][0][3] == "--unit=ai-chess-arena-runtime-test-910000009.service"
 
 
@@ -282,3 +289,44 @@ def test_test_recovery_backend_rejects_incomplete_worker_crash_environment():
             test_spec,
             ("/usr/local/lib/ai-chess-arena-runtime/runtime_worker", "--job", "9"),
         )
+
+
+@pytest.mark.parametrize("key,value", [
+    ("ControlGroup", "/system.slice/other.service"),
+    ("BindsTo", ""), ("After", "other.service"), ("Restart", "always"),
+    ("SendSIGKILL", "no"), ("TimeoutStopUSec", "1960s"),
+])
+def test_start_rejects_lifecycle_drift(key, value):
+    spec = make_spec()
+    actual = SystemdTransientBackend._expected(spec)
+    actual[key] = value
+    fake = FakeRunner("".join(f"{k}={v}\n" for k, v in actual.items()))
+    with pytest.raises(SystemdBackendError, match=key):
+        SystemdTransientBackend(command_runner=fake).start(
+            spec, ("/usr/local/lib/ai-chess-arena-runtime/runtime_worker", "--job", "9"))
+
+
+@pytest.mark.parametrize("state", [
+    "LoadState=loaded\nActiveState=inactive\n",
+    "LoadState=loaded\nActiveState=active\nControlGroup=\n",
+    "LoadState=loaded\nActiveState=failed\nControlGroup=/system.slice/other.service\n",
+])
+def test_stop_requires_terminal_state_and_exact_group(tmp_path, state):
+    def runner(argv, timeout):
+        return SimpleNamespace(returncode=0, stdout=state, stderr="")
+
+    with pytest.raises(SystemdBackendError):
+        SystemdTransientBackend(command_runner=runner, cgroup_root=tmp_path).stop(
+            "ai-chess-arena-runtime-9.service")
+
+
+def test_missing_unit_does_not_hide_populated_exact_group(tmp_path):
+    name = "ai-chess-arena-runtime-9.service"
+    group = tmp_path / "system.slice" / name
+    group.mkdir(parents=True)
+    (group / "cgroup.procs").write_text("")
+    (group / "cgroup.events").write_text("populated 1\n")
+    fake = FakeRunner("LoadState=not-found\nActiveState=inactive\nControlGroup=\n")
+    with pytest.raises(SystemdBackendError, match="nadal zawiera procesy"):
+        SystemdTransientBackend(command_runner=fake, cgroup_root=tmp_path).stop(name)
+    assert "--all" in fake.calls[0][0]
