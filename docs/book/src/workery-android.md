@@ -88,4 +88,6 @@ Przycisk „Sprawdź silnik i pamięć” korzysta nadal z dotychczasowych dwóc
 
 B1 (#335): akcja Rust Cache w ścieżkach compile-only i Trusted Release jest przypięta do wersji 2.9.3 przez pełny SHA. Tryb restore-only compile-only, klucze cache oraz odrębna polityka wydania pozostają bez zmian. Odbiór wykonawczy pozostaje odroczony.
 
+B2.2 (#335): compile-only PR używa pełnego fingerprintu arena-cargo-v1 jako granicy fallback, registry/git bez bin/target, save-if false i bez incremental. Main zachowuje politykę restore-only, lecz wykonuje zimny build bez dowodu niezależnej izolacji cache; oba kanały Trusted Release mają odrębne domeny kontraktu i zablokowany krok Cargo cache do kwalifikacji zakresu. Brak tożsamości NDK/CMake/Ninja lub nieznana konfiguracja Cargo nie blokuje kompilacji.
+
 Po instalacji ikon i przed kompilacją job Android wylicza SHA-256 wygenerowanego projektu, manifestu i klucza Gradle. W logu pomiarowi towarzyszą SHA checkoutu i drzewa Git.

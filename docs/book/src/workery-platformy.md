@@ -70,3 +70,5 @@ Pomiar wejść #442 działa w wybranym przez istniejący selektor jobie Android 
 ## Przypięcie akcji cache Rust (#335, B1)
 
 Windows i aktywne ścieżki Android używają bezpośrednio przypiętej akcji Rust Cache 2.9.3. Linux pozostaje w pauzie; B1 nie zmienia selekcji platform, kluczy cache, podpisywania ani publikacji.
+
+B2.2: osobne domeny PR/main, pełny fingerprint w prefix-key i tylko registry/git. Windows PR pozostaje restore-only; Windows main wymaga niezależnego dowodu zakresu cache do restore oraz sygnału budżetu #578/#579 do opcjonalnego save. Oba pozostają nieprzyznane przez lokalny kolektor. Linux, historyczne joby i integracja Rust tests (#528) pozostają bez zmian.
