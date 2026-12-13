@@ -12,6 +12,15 @@ _UNIT_RE = re.compile(r"^ai-chess-arena-runtime-([1-9][0-9]*)\.service$")
 _TEST_UNIT_RE = re.compile(r"^ai-chess-arena-runtime-test-([1-9][0-9]*)\.service$")
 
 
+def report_stop_progress(callback: Callable[[], None] | None) -> None:
+    # Monitoring must never prevent STOP, durable state updates or recovery.
+    if callback is not None:
+        try:
+            callback()
+        except Exception:
+            pass
+
+
 class RuntimeSupervisorError(RuntimeError):
     """Raised when a unit operation cannot be proven safe."""
 
@@ -128,7 +137,7 @@ class RuntimeSupervisor:
             self._set_state(job_id, "active")
             return spec.unit_name
 
-    def stop(self, record: RuntimeUnitRecord) -> None:
+    def stop(self, record: RuntimeUnitRecord, *, on_progress: Callable[[], None] | None = None) -> None:
         with self._lifecycle_lock:
             self._validate_record(record, unit_namespace=self._unit_namespace)
             persisted = tuple(self._load_recoverable())
@@ -136,10 +145,12 @@ class RuntimeSupervisor:
                        for item in persisted):
                 raise RuntimeSupervisorError("Odmowa zatrzymania jednostki bez aktywnej dzierżawy w bazie.")
             self._set_state(record.job_id, "stop_pending")
+            report_stop_progress(on_progress)
             self._backend.stop(record.unit_name)
             self._set_state(record.job_id, "stopped")
+            report_stop_progress(on_progress)
 
-    def recover(self) -> dict:
+    def recover(self, *, on_progress: Callable[[], None] | None = None) -> dict:
         """Stop only durable, validated unit names; never enumerate processes."""
         with self._lifecycle_lock:
             recovered = []
@@ -149,6 +160,7 @@ class RuntimeSupervisor:
                 self._backend.stop(record.unit_name)
                 self._set_state(record.job_id, "stopped")
                 recovered.append(record.unit_name)
+                report_stop_progress(on_progress)
             return {"stopped_units": recovered, "count": len(recovered)}
 
     @staticmethod

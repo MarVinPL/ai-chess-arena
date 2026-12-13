@@ -101,7 +101,7 @@ class CiToolchainContractTests(unittest.TestCase):
         self.assertEqual(warm.count('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"'), 2)
         for step in ("android/inject_package_installer.py", "android/force_extracted_native_libs.py", "android/build_embedded_llama.sh"):
             self.assertEqual(warm.count(step), 2)
-        self.assertNotIn("restore-keys: arena-gradle-modules", warm + apk)
+        self.assertNotIn("restore-keys: arena-gradle-modules", warm)
 
 
     def test_gradle_request_measurement_precedes_mandatory_compile(self):
@@ -130,9 +130,12 @@ class CiToolchainContractTests(unittest.TestCase):
         self.assertIn("gradle_dependency_cache_key.py --android-platform 37.2", producer)
         self.assertIn("path: ~/.gradle/caches/modules-2", restore)
         self.assertIn("key: ${{ steps.modules.outputs.key }}", restore)
-        self.assertNotIn("restore-keys:", restore)
+        self.assertIn(
+            "restore-keys: arena-gradle-modules-v2-${{ runner.os }}-${{ runner.arch }}-539db62dc9d6da7ffd8946e06402c4d7834abc4e92fca1325106b2cd9a701148",
+            restore,
+        )
         self.assertIn("GRADLE_KEY: ${{ steps.modules.outputs.key }}", measurement)
-        self.assertIn('python3 scripts/worker_build_measurements.py "$GRADLE_KEY"', measurement)
+        self.assertIn('python3 -m scripts.worker_build_measurements "$GRADLE_KEY"', measurement)
         self.assertIn("tauri android build --apk --target aarch64 --ci --debug", compile_step)
         self.assertNotRegex(compile_step, r"(?m)^        (?:if|continue-on-error):")
 

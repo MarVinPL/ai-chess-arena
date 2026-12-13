@@ -60,13 +60,19 @@ def test_trust_boundaries():
 def test_preflight(tmp_path,channel,case,ok):
     gh = tmp_path / "gh"
     gh.write_text("""#!/usr/bin/env python3
-import os,sys,json
+import os,sys,json,base64
+from pathlib import Path
+from urllib.parse import parse_qs,urlsplit
 a=sys.argv[1:]; c=os.environ['CASE']; sha='a'*40
 channel=os.environ['RELEASE_CHANNEL']
 if '/pulls/' in a[1]:
     result={'state':'closed' if c=='closed' else 'open','head':{'sha':sha,'repo':{'full_name':'fork/repo' if c=='fork' else 'MarVinPL/ai-chess-arena'}},'base':{'ref':'other' if c=='bad_base' else 'main'},'merged':channel=='Latest' and c!='unmerged','merge_commit_sha':sha}
+elif '/contents/tools/android_release_registry.py?ref=' in a[1]:
+    if not a[1].endswith(os.environ['GITHUB_SHA']): sys.exit(1)
+    print(base64.b64encode(Path(os.environ['MOCK_REGISTRY_SOURCE']).read_bytes()).decode())
+    sys.exit(0)
 elif any('/actions/workflows/' in x for x in a):
-    event=next(x.split('=',1)[1] for x in a if x.startswith('event='))
+    event=parse_qs(urlsplit(a[1]).query)['event'][0]
     result={'workflow_runs':[{'head_sha':'b'*40 if c=='wrong_ci_sha' else sha,'event':event,'status':'completed','conclusion':'failure' if c=='failed_ci' else 'success','id':1}]}
 elif any('/actions/runs/' in x for x in a):
     result={'jobs':[{'name':j,'conclusion':'skipped' if c=='skipped_job' else 'success'} for j in ('tests','android / apk','android_main / apk')]}
@@ -81,5 +87,6 @@ print(json.dumps(result))
 """)
     gh.chmod(0o755)
     env=dict(os.environ,PATH=str(tmp_path)+":"+os.environ["PATH"],CASE=case, RELEASE_CHANNEL=channel,GITHUB_REPOSITORY=REPO,GITHUB_SHA="b"*40 if case=="old_main" else SHA,SOURCE_SHA="bad" if case=="bad_sha" else SHA,PR_NUMBER="1;echo bad" if case=="bad_pr" else "197",APP_VERSION="0.1.3;bad" if case=="bad_version" else "0.1.3",VERSION_CODE="0" if case=="bad_code" else "1003",TEST_NUMBER="../" if case=="bad_test" else "5")
+    env.update(RUNNER_TEMP=str(tmp_path), MOCK_REGISTRY_SOURCE=str(WF.parents[2] / "tools/android_release_registry.py"))
     r=subprocess.run(["bash","-c",scripts(BUILD)[0]],env=env,capture_output=True,text=True)
     assert (r.returncode==0)==ok,(r.returncode,r.stdout,r.stderr)

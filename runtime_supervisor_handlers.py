@@ -6,6 +6,7 @@ not create sockets, directories, accounts, systemd units, or model processes.
 from __future__ import annotations
 
 import re
+import time
 from pathlib import Path
 
 from runtime_artifact_handoff import (
@@ -13,7 +14,7 @@ from runtime_artifact_handoff import (
     prepare_artifact_handoff,
     remove_artifact_handoff,
 )
-from runtime_supervisor import RuntimeSupervisor
+from runtime_supervisor import RuntimeSupervisor, report_stop_progress
 from runtime_supervisor_authority import RuntimeJobAuthorization
 from runtime_supervisor_ipc import RuntimeSupervisorIPCServer
 from runtime_systemd import build_runtime_unit_spec
@@ -131,11 +132,22 @@ class RuntimeSupervisorHandlers:
             runtime_seconds=authorization.timeout_seconds,
         )
 
-    def start(self, job_id: int) -> dict:
+    def start(self, job_id: int, *, on_progress: Callable[[], None] | None = None) -> dict:
         if not self._allow_start:
             raise RuntimeSupervisorHandlerError("Runtime start is disabled in recovery-only test profile.")
         if type(job_id) is not int or job_id < 1:
             raise RuntimeSupervisorHandlerError("Invalid job ID.")
+        deadline = time.monotonic() + 1800.0
+
+        def check_deadline():
+            if time.monotonic() >= deadline:
+                raise RuntimeSupervisorHandlerError("Supervisor START deadline expired.")
+
+        def copied_block():
+            check_deadline()
+            if on_progress is not None:
+                on_progress()
+
         if self._leases.get(job_id) is not None:
             raise RuntimeSupervisorHandlerError("A durable runtime lease already exists for this job.")
 
@@ -149,6 +161,7 @@ class RuntimeSupervisorHandlers:
                 raise RuntimeSupervisorHandlerError("Authority resolved a different job ID.")
 
             handoff = prepare_artifact_handoff(
+                on_progress=copied_block,
                 job_id=job_id, source_root=self._quarantine_root,
                 source_path=authorization.source_path,
                 expected_sha256=authorization.artifact_sha256,
@@ -157,6 +170,7 @@ class RuntimeSupervisorHandlers:
                 runtime_uid=self._runtime_uid, supervisor_gid=self._supervisor_gid,
                 supervisor_uid=self._supervisor_uid,
             )
+            check_deadline()
             socket_handoff = self._create_socket_handoff(job_id)
 
             # Re-read all grants, batch state, preflight and host reserves after
@@ -172,7 +186,14 @@ class RuntimeSupervisorHandlers:
                 "--job", str(job_id),
             )
             def final_authorization_check():
+                # Under the lifecycle lock, recheck after the potentially long
+                # copy. Another unit may have failed STOP during handoff.
+                pending = [(r.job_id, r.unit_name, r.state)
+                           for r in self._leases.load_recoverable() if r.state != "active"]
+                if pending != [(job_id, spec.unit_name, "start_pending")]:
+                    raise RuntimeSupervisorHandlerError("Unexpected pending leases before START.")
                 final = self._authority.resolve_start(job_id)
+                check_deadline()
                 if (_authorization_identity(authorization)
                         != _authorization_identity(final)):
                     raise RuntimeSupervisorHandlerError(
@@ -209,7 +230,7 @@ class RuntimeSupervisorHandlers:
                 raise
             raise RuntimeSupervisorHandlerError("Privileged runtime start was refused or uncertain.") from exc
 
-    def stop(self, job_id: int) -> dict:
+    def stop(self, job_id: int, *, on_progress: Callable[[], None] | None = None) -> dict:
         if type(job_id) is not int or job_id < 1:
             raise RuntimeSupervisorHandlerError("Invalid job ID.")
         record = self._leases.get(job_id)
@@ -218,7 +239,7 @@ class RuntimeSupervisorHandlers:
         if record.state in {
             "start_pending", "start_uncertain", "active", "stop_pending", "recovery_stop_pending"
         }:
-            self._supervisor.stop(record)
+            self._supervisor.stop(record, on_progress=on_progress)
         elif record.state != "stopped":
             raise RuntimeSupervisorHandlerError("Lease state is not eligible for safe stop.")
         # RuntimeSupervisor.stop returns only after the backend confirms the
@@ -238,9 +259,9 @@ class RuntimeSupervisorHandlers:
             "unit_name": record.unit_name, "lease_state": record.state,
         }
 
-    def recover(self) -> dict:
+    def recover(self, *, on_progress: Callable[[], None] | None = None) -> dict:
         """Stop persisted exact units first, then remove only unleased/stopped handoffs."""
-        result = self._supervisor.recover()
+        result = self._supervisor.recover(on_progress=on_progress)
         cleaned = []
         failures = []
         for root, cleanup in (
@@ -264,6 +285,7 @@ class RuntimeSupervisorHandlers:
                 try:
                     if cleanup(job_id) and job_id not in cleaned:
                         cleaned.append(job_id)
+                    report_stop_progress(on_progress)
                 except Exception:
                     failures.append(job_id)
         if failures:
@@ -272,9 +294,9 @@ class RuntimeSupervisorHandlers:
             )
         return {**result, "cleaned_handoffs": sorted(cleaned)}
 
-    def recover_for_ipc(self) -> dict:
+    def recover_for_ipc(self, *, on_progress: Callable[[], None] | None = None) -> dict:
         """Return bounded recovery evidence suitable for the fixed IPC frame."""
-        result = self.recover()
+        result = self.recover(on_progress=on_progress)
         stopped = result.get("count")
         cleaned = result.get("cleaned_handoffs")
         if (type(stopped) is not int or stopped < 0
@@ -292,9 +314,46 @@ class RuntimeSupervisorHandlers:
                         socket_gid: int | None = None) -> RuntimeSupervisorIPCServer:
         if type(allowed_uid) is not int or allowed_uid != self._api_uid:
             raise RuntimeSupervisorHandlerError("IPC peer UID must match the configured API identity.")
-        return RuntimeSupervisorIPCServer(
+        # The synchronous IPC listener must be ready before the API can bring
+        # up its broker. Keep START closed until this listener sees recovery.
+        recovered = False
+
+        def start(job_id):
+            nonlocal recovered
+            if not recovered:
+                raise RuntimeSupervisorHandlerError("IPC recovery required before START.")
+            recovered = False
+            if any(record.state != "active" for record in self._leases.load_recoverable()):
+                raise RuntimeSupervisorHandlerError("Unresolved lease requires recovery before START.")
+            recovered = True
+            return self.start(job_id, on_progress=server.poll_progress.set)
+
+        # Expiry suppresses further heartbeats, never interrupts mandatory STOP.
+        def progress_for(seconds):
+            deadline = time.monotonic() + seconds
+
+            def checkpoint():
+                if time.monotonic() < deadline:
+                    server.poll_progress.set()
+
+            return checkpoint
+
+        def stop(job_id):
+            return self.stop(job_id, on_progress=progress_for(120.0))
+
+        def recover():
+            nonlocal recovered
+            recovered = False
+            result = self.recover_for_ipc(on_progress=progress_for(1800.0))
+            if self._leases.load_recoverable() != ():
+                raise RuntimeSupervisorHandlerError("Recovery left unresolved runtime leases.")
+            recovered = self._allow_start
+            return result
+
+        server = RuntimeSupervisorIPCServer(
             socket_path, allowed_uid=allowed_uid,
-            start=self.start, stop=self.stop, status=self.status,
-            recover=self.recover_for_ipc, socket_mode=socket_mode,
+            start=start, stop=stop, status=self.status,
+            recover=recover, socket_mode=socket_mode,
             socket_gid=socket_gid,
         )
+        return server

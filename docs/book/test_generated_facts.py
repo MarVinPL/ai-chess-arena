@@ -57,6 +57,16 @@ class GeneratedFactsTests(unittest.TestCase):
         self.assertIn("**true**", changes["docs/book/src/workery-platformy.md"][1])
         self.assertTrue(changes["docs/book/src/workery-platformy.md"][1].endswith("\nTail\n"))
 
+    def test_reviewed_exact_main_manual_gate(self):
+        manual = WORKFLOW_FIXTURE.replace(
+            "github.event_name == 'push' && github.ref == 'refs/heads/main'",
+            "(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'",
+        )
+        self.assertIn(("Android — main", "Warunkowa selekcja (push / ręczna kwalifikacja)"),
+                      worker_facts.gate_rows(manual))
+        with self.assertRaises(ValueError):
+            worker_facts.gate_rows(manual.replace(" && github.ref == 'refs/heads/main'", ""))
+
     def test_unknown_workflow_fails_closed(self):
         for source in (WORKFLOW_FIXTURE.replace("false && needs.detect.outputs.windows", "always() || needs.detect.outputs.windows"),
                        WORKFLOW_FIXTURE.replace("  windows:", "  windows:\n    if: false"),

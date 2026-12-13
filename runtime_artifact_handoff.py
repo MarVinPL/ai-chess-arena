@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import stat
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -100,7 +101,8 @@ def prepare_artifact_handoff(*, job_id: int, source_root: str | Path,
                              source_path: str, expected_sha256: str,
                              expected_size: int, handoff_root: str | Path,
                              runtime_uid: int, supervisor_gid: int,
-                             supervisor_uid: int | None = None) -> ArtifactHandoff:
+                             supervisor_uid: int | None = None,
+                             on_progress: Callable[[], None] | None = None) -> ArtifactHandoff:
     """Copy one pinned file into a new root-managed, runtime-readable job directory.
 
     handoff_root must already be supervisor-owned, supervisor-group-owned and
@@ -177,6 +179,8 @@ def prepare_artifact_handoff(*, job_id: int, source_root: str | Path,
                     if written <= 0:
                         raise ArtifactHandoffError("Short write while copying artifact.")
                     view = view[written:]
+                if on_progress is not None:
+                    on_progress()
             if copied != expected_size or digest.hexdigest() != expected_sha256:
                 raise ArtifactHandoffError("Copied artifact does not match the pinned size/SHA-256.")
             os.fchown(temp_fd, runtime_uid, supervisor_gid)

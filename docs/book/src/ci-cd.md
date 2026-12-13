@@ -1,5 +1,9 @@
 # CI/CD i wydania
 
+## Audyt zależności Rust (#434)
+
+Zmiana lockfile podlega pełnemu cargo-audit i regresji cargo test --locked --lib. Aktualizacja serde_json do 1.0.157 usuwa trzy advisory z audytu wersji; serde/serde_core/serde_derive 1.0.230 oraz pin-project-lite 0.2.19 zastępują wersje wycofane. Pozostają ostrzeżenia chrono, proc-macro-error i glib, bez wyciszeń. Lokalny PASS nie zastępuje CI dokładnego HEAD ani odbioru Android ARM64.
+
 Status: dokumentacja robocza, nie potwierdza wdrożenia ani fizycznego odbioru.
 
 Zakres: testy, kompilacja, cache, podpisywanie, wydania i rollback. Scalenie kodu nie oznacza wdrożenia.
@@ -184,6 +188,38 @@ potwierdzić przypięty oficjalny SDK/CLI, zaufany publisher OIDC z main,
 allowlistę danych, niezmienną wersję i odczyt SHA-256 po publikacji oraz
 bezpłatność. Nie dodano workflow publikacji ani HF Jobs.
 
+Przed kompilacją job mierzy bajty lokalnych dystrybucji SDK, NDK, JDK, Rust i zależności npm. Dla Gradle wybiera pojedynczą instalację zgodną z dystrybucją wrappera. Wpisy niezmierzone pozostają nieznane przy ocenie REUSE.
+
+3A (#586): regresje czystego modelu lekkiego development w tests/test_light_development_contract.py nie uruchamiają SDK, Rustup, kompilacji, systemd ani sond hosta. Testy sprawdzają zamkniętą listę operacji, wiązanie i odmowę na syntetycznych danych. Wynik nie jest operacyjną zgodą na sesję. Ciężkie admission #506 pozostaje odrębne.
+
+3B (#586): tests/test_light_development_evidence.py używa wyłącznie fabrykowanych kluczy Ed25519, deklarowanych inwentarzy, grafów zależności, wyjść i czasów. Testuje podmianę klucza, podpisu, wejścia, treści i limitów bez rzeczywistego uruchamiania narzędzi. Zachowano model i testy 3A; weryfikacja offline nie zastępuje wymaganego CI ani odbioru rzeczywistego wykonawcy.
+
+3C (#586): tests/test_light_development_lifecycle.py sprawdza syntetyczne podpisane przejścia, podmianę tożsamości procesu i cgroup2, członkostwo, bramki checkpointów, stop, replay, CAS/odczyt i trwały HOLD w modelu. Żaden test nie uruchamia narzędzi SDK/Rustup, nie wysyła sygnałów i nie tworzy operacyjnego rejestru. Zachowano wszystkie testy 3A/3B; rzeczywista trwałość i obserwacja wymagają dalszego odbioru.
+
+3D (#586): tests/test_light_development_persistence.py wykonuje wyłącznie fault injection w pamięci, z fabrykowanymi podpisami i danymi. Rozlicza awarie przed/po zapisie archiwum, rejestru, CAS i potwierdzeniu, podmianę anchoru, brak pełnego readbacku, replay i trwały HOLD w modelu. Testy używają lokalnego izolowanego Python z cryptography 50.0.0 na /data; nie uruchamiają wykonawcy ani prawdziwego magazynu.
+
+3G (#586): spec transportu Cloudflare/Python 3D w docs/deployment/light-anchor-wire-contract.md. Wyłącznie projekt, bez backendu; zachowane testy 3A–3D i zmiany Visual Preview. Następna bramka to offline parity dokładnych bajtów, podpisów, CAS, czasu i syntetycznych awarii, bez realnych danych.
+
+3H (#586): tests/test_light_development_clock_bridge.py — syntetyczne podpisy v2, oddzielne zegary, jednorazowa akceptacja pending, odrzucenie zapisu przed odczytem CAS i zmiany aktualnego headu. Zachowano domeny i 585 wcześniejszych testów. Wyniki nie potwierdzają rzeczywistej trwałości, czasu ani parytetu backendu.
+
+3I (#586): syntetyczne tests/test_light_development_recovery_bridge.py sprawdzają końcowy readback v2, oddzielną klasyfikację restartu i awarii oraz autoryzowany preflight zmiany wyłącznie mount ID po restarcie. Zachowano wszystkie 698 wcześniejszych testów. Brak rzeczywistego CAS, rebind, aktywacji i wdrożenia.
+
+3J (#586): zamrożono bazę 797 testów i plan implementacji/odbioru A–G w docs/deployment/light-anchor-implementation-acceptance.md. Kolejny zakres to rzeczywisty ograniczony dekoder i parytet bajtów offline, nie kolejny rozbudowany model. Wymagany odbiór CI i każda aktywacja osobno.
+
+#586 / PR #600, package A (VP1): executable bounded offline Python/JS
+wire codecs with deterministic reference-byte and Ed25519 parity.
+797 original source tests preserved, 10 new tests cover 509 golden
+vectors, raw uint64/Unicode/boundary checks and 63 negative cases.
+No remote CI dispatch in this draft stage; full required CI remains
+the separately approved 3J gate. No production data or live keys.
+
+#586 / PR #600 VP1.1: versioned proof and authenticated HOLD
+transport, independent reference-review adapters and Python/JS
+signature/byte parity. 836 tests (807 preserved, 29 new), original
+509 golden vectors unchanged. The decoder does not grant execution
+or persist HOLD; protected writer/controller and independent CAS
+remain separate acceptance gates. Full required CI deferred to 3J.
+
 ## Selektywne kompilacje Workera
 
 Po odbiorze #381 zmiany specyficzne dla Windows, w tym icon.ico, uruchomią kompilację Windows x64. Wspólne źródła mogą uruchomić również Androida. Zmiany dokumentacji i testów pomijają obie platformy. Zmiana worker-multiplatform.yml lub android-worker-apk.yml uruchamia kontrolę Android ARM64, a sam plik workflow nie uruchamia Windows. Linux i macOS pozostają wstrzymane.
@@ -191,6 +227,182 @@ Po odbiorze #381 zmiany specyficzne dla Windows, w tym icon.ico, uruchomią komp
 Kontrolna kompilacja Windows wymaga osobnego zatwierdzenia. Job tworzy niepodpisany EXE i SHA-256. Wysyłanie artefaktu jest ograniczone do push na main. Podpisywanie Androida pozostaje odrębne.
 
 Git dla Windows odrzuca nazwy niektórych jednostek systemd. Zadanie sprawdza SHA zdarzenia i eksportuje bezpośrednio drzewo remote_worker_gui. Osobno pobiera metadane oraz skrypty weryfikujące setup-node. Przed zapisaniem sumy SHA-256 sprawdza format PE x64, wersję i brak podpisu. Przebieg kontrolny #48930216883 potwierdził wersję 0.1.5 na 22555f93. Docelowy workflow wymaga osobnego odbioru.
+
+## Optymalizacja i odblokowanie cache kompilacji Windows (#635)
+
+Job `windows` w `.github/workflows/worker-multiplatform.yml` używa przypiętej akcji `swatinem/rust-cache` v2.9.3 z `cache-targets: true` dla `remote_worker_gui/src-tauri`. Na `push` do `refs/heads/main` skrypt `scripts/cargo_cache_policy.py` weryfikuje zakres `windows-main` oraz sprawdza read-only budżet GitHub Actions Cache (`actions: read`, limit ≤ 8 GB, fail-closed przy błędzie lub przekroczeniu). Joby `pull_request` przywracają ten sam prefiks `windows-main` w trybie read-only (`save-if: false`). Kompilacja używa `npx tauri build --no-bundle -- --bin ai-chess-arena-worker` (pomija zbędne cele `staticlib`/`cdylib` na Windows) oraz best-effort wykluczenia katalogu roboczego z Windows Defender. Zmiany `scripts/cargo_cache_policy.py` i `scripts/cargo_cache_key.py` uruchamiają selektywny job `windows`.
+
+## Inwentaryzacja cache GitHub Actions (#578, etap 2D)
+
+Kontroler `scripts/github_cache_maintenance.py` wykonuje wyłącznie GET i przygotowuje plan dry-run; odczytuje metadane, sprawdza paginację, ponownie stan PR i inwentarz oraz obserwuje potencjalnych writerów. Nowy workflow ma wyłącznie ręczny trigger, warunek main i uprawnienia odczytowe; nie uruchamiano go. Nie ma ścieżki DELETE, automatycznego cleanup, harmonogramu ani zatwierdzonego limitu administracyjnego. Limit 10 GiB w planie cache GitHub nie jest rezerwą dysku VPS (docelowo 10 000 000 000 B, jedna fizyczna pula). Po synchronizacji z main oba tryby Python CI zachowują GitHub-hosted, przypięty bootstrap profilu dev i pełne pytest z jego venv, bez zdalnego cache pip; bootstrap wymusza --no-cache-dir w obu trybach. Ręczne isolated nie wznawia cache i nie daje nowych uprawnień. Wszystkie istniejące HOLD dla cache, wykonania i wydania obowiązują.
+
+## Lokalny build Android i profil dysku (#506 / #582)
+
+PR #510 zachowuje testy Python na standardowym runnerze GitHub-hosted, bez selektora VPS. Profil lokalnego dysku nie jest stosowany do GitHub-hosted ani zdalnego cache. Źródłowe bramki lokalnego launchera wiążą zatwierdzony profil data-v1 lub legacy z Handoff i rezerwacją; rezerwa systemowa i rzeczywista izolacja mountów obowiązują również przy rollbacku; brak właściwego montowania oznacza odmowę/HOLD. Wykonanie wymaga nadal operacyjnego odbioru admission, a nie tylko zielonych testów syntetycznych. Nie aktywowano usług ani rzeczywistych buildów.
+
+Aktualizacja decyzji właściciela (11.12.2026, #581 / #506): źródłowa bramka rezerwy systemowej stosuje dokładnie 10 000 000 000 bajtów (10 GB), zastępując w tej roli 11 GiB. Lokalny próg startu 10 GiB, budżety sesji i rezerwy współdzielone nadal obowiązują. / oraz /data współdzielą jedną fizyczną pulę; odrębność wymagana przez profil pozostaje niezakwalifikowana. Zmiana źródłowa nie aktualizuje uruchomionej konfiguracji VPS. Kwalifikacja wersjonowana i operacyjny HOLD pozostają obowiązkowe; bez ciężkich buildów.
+
+#584 etap 1: tools/systemd_effective_contract.py i tests/test_systemd_effective_contract.py porównują ograniczony zredagowany snapshot efektywnej konfiguracji systemd offline; zgodność z zaobserwowanym stanem legacy nie autoryzuje wdrożenia. Kontrakt docs/deployment/systemd-effective-contract.md.
+
+#584 etap 2: tools/systemd_candidate_preflight.py i tests/test_systemd_candidate_preflight.py — jedna skonsolidowana implementacja, zablokowane szablony, runtime przypięty do pełnego SHA i manifestu #583, preflight mountów/pojemności. 157 testów offline, systemd-analyze verify na alternatywnym katalogu fixture. Brak instalacji, uruchomienia i CI.
+
+#584 etap 3A: tools/systemd_observer_contract.py i tests/test_systemd_observer_contract.py — ograniczone kontrakty PID/start ticks/pidfd, cgroup2, namespace i dowodu STOP, niezależny obowiązek lokalnego STOP oraz rozdzielenie HOLD #600; 275 testów offline (157 zachowanych). Brak rzeczywistej obserwacji usług, sygnałów i CI.
+
+#584 etap 3B: tools/systemd_owned_observer.py — ograniczony kolektor, przechowywanie pidfd własnego procesu potomnego, trwały marker uzbrojenia i lokalny watchdog; 300 testów (275 zachowanych). Testy własnych procesów i fixture, bez uruchamiania jednostek. Pełny handoff/PID1 i wyłączność #583 nadal niezakwalifikowane.
+
+Aktualizacja decyzji właściciela (11.12.2026, #581 / #584): docelowa rezerwa systemowa wynosi dokładnie 10 000 000 000 B (10 GB). / oraz /data (bind mount) korzystają z jednej fizycznej puli; pojemności i inode nie sumuje się. Wcześniejsze 11 GiB i odrębność urządzeń opisują niezmienione historyczne bramki kodu. Profil light-development wymagający odrębności fizycznej nie jest zakwalifikowany w obecnej topologii. Nie zmieniono progów, chronionych pinów, budżetów, warunków START ani STOP. Wersjonowana kwalifikacja wspólnej pojemności i osobny odbiór operacyjny pozostają obowiązkowe. Bez zmian jednostek, montowań, produkcji i aktywacji; wszystkie HOLD zachowane.
+
+
+## Android Trusted Release: migracja czytników (#623 D1)
+
+Wewnętrzny dziennik alokacji obsługuje odczyt schema 1/2/3. Schema 3 wiąże
+rodzaj źródła i wersję polityki z dokładną tożsamością repozytorium, PR,
+SHA źródła i workflow oraz run/attempt/job. To walidacja strukturalna,
+nie dowód sukcesu CI ani zgoda na wydanie. Publiczny kontrakt V1 oraz
+algorytm operation ID pozostają niezmienione.
+
+Kolejność readers-first/writer-last: przed aktywacją należy zatrzymać nowe
+operacje wydawnicze, rozliczyć istniejące, zinwentaryzować i odebrać wszystkie
+aktywne czytniki oraz odciąć niezgodnych pisarzy. Dopiero wtedy osobno
+zatwierdzić dokładny SHA zaufanego workflow writera, bez poszerzania OIDC.
+Obecny writer odmawia schema 3. Po pierwszym trwałym wpisie schema 3
+nie wolno przywracać niezgodnych czytników ani resetować licznika; zachować
+całą historię i zablokować nowe alokacje. Przed tym wpisem rollback wymaga
+rozliczenia operacji i potwierdzenia nieobecności schema 3. Nieznany wynik
+publikacji pozostaje reconcile-only. D2/D3, rzeczywiste przełączenie i
+publikacja nadal HOLD. Szczegóły: docs/worker-android-release-metadata-v1.md.
+
+
+### #623 D2 — ręczna kwalifikacja compile-only
+
+Istniejący caller Worker otrzymuje ręczne wejście exact-main z pełnym SHA i
+jawnym potwierdzeniem darmowych zasobów. Guard porównuje repozytorium, event,
+ref, SHA workflow, checkout i aktualny main przed dopuszczeniem, po wejściu
+do joba oraz bezpośrednio przed kompilacją. Ręczna ścieżka używa istniejącego
+reusable ARM64; desktop, PR Android i prune są pomijane. Automatyczne
+filtry push/PR, limity, cache i istniejące narzędzia pozostają bez zmian.
+
+Ręczne przebiegi mają odrębne grupy workflow. Wspólna kolejka joba ARM64
+dla SHA ma cancel-in-progress=false i queue=max (maksymalnie 100
+oczekujących; nadmiar może zostać anulowany). To kontrakt źródłowy, nie
+potwierdzenie rzeczywistej współbieżności schedulera. Potwierdzenie darmowych
+zasobów przed dispatch, dokładny odbiór run/attempt/job, integracja obu
+bramek CI, D3 i odbiór operacyjny pozostają wymagane. Nie uruchomiono
+ręcznej kompilacji, nie aktywowano writera ani wydania.
+
+### #623 D2-B — wspólna bramka dowodów CI
+
+Rezerwacja i preflight buildu korzystają z jednego weryfikatora rejestru.
+Preflight pobiera kod z dokładnego zaufanego SHA workflow i wywołuje
+wyłącznie verify-ci; nie uzyskuje możliwości zapisu. Dotychczasowe zestawy
+wymaganych jobów dla Pre-release PR oraz Latest pozostają bez zmian.
+
+Nowa, na razie wyłącznie odczytowa kwalifikacja merged-main Pre-release
+wymaga trzech workflow dispatch na tym samym SHA main: Python, Rust i
+Android. Weryfikuje tożsamość workflow, repozytorium i runu, najnowszy
+run oraz jego dokładny attempt, job, runner i wymagane zakończone kroki.
+Brak pełnych danych, nowszy nieudany run, pominięta kompilacja, niespójny
+attempt lub aktywny desktop/prune oznaczają odmowę. D3 dopiero zintegruje
+ten wynik z autoryzacją release i TR08-B. Nie włączono trybu wydawniczego.
+
+### #623 D3-A — kwalifikacja źródła i model TR08-B
+
+Odczytowa kwalifikacja merged-main Pre-release sprawdza rzeczywisty PR
+z tego repozytorium i jego merge SHA oraz aktualny ref main przed
+i po kwalifikacji CI. Nie nadaje autoryzacji wydawniczej. Zmiana main
+przed claim oznacza STOP; niepewny wynik claim oznacza RECONCILE.
+Potwierdzony claim z niezmiennym snapshotem pozwala modelowi rozróżnić
+późniejszą zmianę main od zmiany tożsamości. Odwołana autoryzacja nadal
+oznacza STOP. To izolowany model odczytowy, a nie aktywna ścieżka zapisu.
+Obserwacja ref i zapis claim nie są atomowe. Integracja rzeczywistego
+ACK claim, autoryzacji i lifecycle oraz writer pozostają nieodebrane.
+
+### #623 D3-B — inspekcja pochodzenia lifecycle
+
+Odczytowa operacja inspect-manual-lifecycle wiąże rezerwację schema 3
+z zapisanym pochodzeniem workflow oraz dokładnym run/attempt/job.
+Sprawdza rzeczywiste kroki niezależnego builda, atestacji i podpisu,
+powiązany sign-intent oraz tożsamość dostępnego artefaktu. Powtarza
+odczyt rejestru i main przed końcem inspekcji. Wcześniejszy lub
+współbieżny claim wymaga RECONCILE; poprawna inspekcja nadal zwraca HOLD.
+Metadane Actions i trwała historia nie dowodzą bieżącej zgody właściciela
+ani otrzymania ACK claim przez ten sam proces. Oba tryby writera są
+odrzucane przez tę operację; bez zmian przypięcia OIDC i produkcji.
+
+### #623 D3-C — izolowany zapis lifecycle i ACK claim
+
+Plany zapisu schema 3 są odczytowe i weryfikują aktualną rezerwację,
+kolejność etapów, sign-intent, niezmienne digests oraz aktualny main.
+Izolowany adapter testowy zapisuje wyłącznie w FakeGitHub; osobny
+syntetyczny magazyn zgód wiąże operację, etap, wykonawcę i dokładną
+treść rekordu. Przed utworzeniem referencji claim ponownie sprawdza
+zgodę i main. Po potwierdzeniu odpowiedzi oraz zgodnego readback model
+może zwrócić PINNED SNAPSHOT. Utrata lub błędna odpowiedź wymaga
+RECONCILE; odwołanie zgody wymaga STOP. Nie ma ścieżki publikacji.
+Odczyt main i utworzenie referencji nie są atomowe.
+
+### #623 D3-D — trwała koordynacja w izolacji
+
+Testowy magazyn zgód i prób claim korzysta z osobnych połączeń SQLite
+w katalogu tymczasowym. BEGIN IMMEDIATE, synchronous=FULL i unikalny
+klucz operacji zapobiegają ponowieniu próby po restarcie i konkurencji
+procesów. Utrwalony ACK ma znaczenie audytowe; nowy wykonawca nie
+odzyskuje prawa publikacji. Alokacja i receipt mają osobne zgody
+związane z dokładną treścią rekordu. Receipt wymaga obserwacji
+istniejącego wydania, tagu i wszystkich assetów. Produkcyjny writer,
+rzeczywiste OIDC i wydawanie pozostają nieaktywne.
+
+### #623 APK-5B — wspólna bramka CI i zakres zmian
+
+Bramki rezerwacji i builda korzystają z jednego kwalifikatora CI.
+Tryb diagnostyczny merged-main Pre-release wymaga exact-SHA oraz
+bieżącego main; faza build dodatkowo sprawdza aktualną alokację schema 3
+przed i po kwalifikacji. Scope pochodzi z porównania dokładnego commita
+z pierwszym rodzicem, bez deklaracji operatora. Niepełna lista zmian
+blokuje kwalifikację. Docs są wymagane zawsze, Browser E2E można
+pominąć tylko dla udowodnionej zmiany wyłącznie dokumentacji Markdown;
+niejednoznaczny squash/rebase wymaga Browser E2E. Wszystkie wymagane
+joby i kroki muszą rzeczywiście zakończyć się sukcesem, z recheck
+run/attempt. Dotychczasowy Latest pozostaje bez zmian.
+Nowe fazy są odczytowe i nie uruchamiają writera ani wydania.
+
+
+### #623 APK-5C — admission i oddzielna autoryzacja w izolacji
+
+Odczytowy plan admission wiąże aktywną rezerwację schema 3,
+jej oryginalny run/attempt/job, dokładne CI i aktualny main przed
+buildem. Testowy adapter używa istniejącego weryfikatora RS256,
+jednorazowego klucza testowego i oddzielnych trwałych zgód dla
+builda, atestacji, podpisanego dowodu i recovery. Zmiana main,
+CI lub cofnięcie zgody przed callbackiem zatrzymuje build.
+Dowody builda i podpisanych bajtów są sprawdzane niezależnie
+w syntetycznym środowisku. To nie jest rzeczywisty build APK,
+autoryzacja GitHub OIDC ani uruchomienie produkcyjnego writera.
+
+
+### #623 APK-5C.2 — recovery claim i receipt w izolacji
+
+Odczytowe plany wymagają przygotowanego tagu pierwotnego źródła,
+oryginalnego zestawu plików, podpisanego dowodu i nowego SHA workflow.
+Testowy adapter zapisuje wyłącznie w FakeGitHub, stosując odrębne
+autoryzacje claim i receipt oraz wspólną trwałą blokadę próby.
+Przed zapisem referencji ponownie sprawdza dowody i autoryzację.
+Brak ACK oznacza RECONCILE; poprawny ACK nie daje nowej sesji
+prawa publikacji. Receipt dotyczy wyłącznie zaobserwowanego
+wydania z dokładnymi assetami i nie jest operacją wydawniczą.
+
+
+### #623 APK-5D — readers-first i fencing (kontrakt izolowany)
+
+Kontrakt odczytowy wymaga kompletnej inwentaryzacji ról czytników
+i writerów, zgodnej projekcji V1, dokładnego SHA czytnika, zamkniętego
+admission oraz dowodu wyłączenia writerów. Przed przygotowaniem
+kandydata schema 3 i przed rollbackiem do starego czytnika wymaga
+rozliczenia operacji i niepewnych prób. W modelu SQLite generacja
+fence rośnie przy każdym zatwierdzonym przejściu, a stara generacja
+jest odrzucana także po restarcie i rollbacku. Żadna decyzja nie
+uruchamia writera; writer_sha pozostaje null. Dowody aktywnych
+usług i rzeczywista migracja wymagają oddzielnego odbioru.
 
 
 ## Wspólny toolchain CI i VPS (#508)

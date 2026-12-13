@@ -91,10 +91,13 @@ class GeneratedMeasurementsTests(unittest.TestCase):
                         mock.patch.object(sys, "argv", ["worker_build_measurements.py", key]), \
                         mock.patch.object(worker_build_measurements.subprocess, "check_output",
                                           return_value=f"{checkout}\n{tree}\n"), \
+                        mock.patch("scripts.worker_installed_inputs.installed_inputs",
+                                   return_value={"npm_dependencies": None}), \
                         contextlib.redirect_stdout(output):
                     worker_build_measurements.main()
                 report = json.loads(output.getvalue())
                 self.assertEqual(report, {
+                    "installed": {"npm_dependencies": None},
                     "checkout_sha": checkout,
                     "source_tree": tree,
                     "materials": measure_generated_project(root, key),

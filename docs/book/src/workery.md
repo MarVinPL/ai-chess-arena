@@ -1,5 +1,9 @@
 # Workery
 
+## Aktualizacja zależności (#434)
+
+Lockfile przypina serde_json 1.0.157, rodzinę serde 1.0.230 i pin-project-lite 0.2.19. Aktualizacja nie zmienia wersji aplikacji, protokołu ani gotowości Workera i nie oznacza dystrybucji APK. Pozostałe ostrzeżenia stosu GTK wymagają osobnego rozliczenia przed aktywacją desktopu.
+
 Dokumentacja robocza, kod main z 02.12.2026 (`bf8bed2`). Nie jest dowodem instalacji, aktywacji ani fizycznego E2E. Odbiór końcowy: [#498](https://github.com/MarVinPL/ai-chess-arena/issues/498).
 
 Zakres: macierz platform, instalacja, konfiguracja, inferencja, zasoby, telemetria, aktualizacje i diagnostyka.
@@ -68,6 +72,51 @@ Etap A egzekwuje jawne preferencje dysku i energii przy przygotowaniu oraz bramk
 ## Estymator pamięci Android (#295)
 
 Ograniczona analiza metadanych pozwala rozliczyć nominalne payloady w wąskim podzbiorze GGUF. Nie jest estymatorem górnej granicy całego RAM i nie nadaje gotowości do wykonania. Żadna flaga wykonawcza nie jest aktywowana.
+
+## Błędy lokalnego mostu UNIX (#537)
+
+Klient `runtime_unix_bridge.unix_request` zgłasza `BridgeError` dla błędów
+transportu podczas łączenia, wysyłania i odczytu odpowiedzi. Dotyczy to także
+`BrokenPipeError`, gdy peer zamknie połączenie przed wysłaniem żądania.
+Zmiana nie osłabia kontroli `SO_PEERCRED`/`allowed_uid` ani allowlisty endpointów.
+
+## Autoryzacja transakcyjna G3A (#467)
+
+G3A (#467): źródłowa autoryzacja transakcyjna S01/S02, bez aktywacji dispatch/handoff/benchmark, zmiany bazy lub nowych uprawnień. G3B/S03, G3C/S04 i G4 oraz #295 pozostają HOLD; wymagany odrębny odbiór CI i operacyjny.
+
+## Wspólny kreator aktualizacji (#463)
+
+Kreator rozróżnia wybór wydania, pobranie, weryfikację, przekazanie do systemowego instalatora oraz stan rezerwacji i checkpointu. Nie deklaruje wznowienia na podstawie samego odczytu. Przekazanie hold po przerwanym zadaniu i zaufane wznowienie pozostają późniejszym zakresem; fizyczny odbiór w #473.
+
+## Granica gotowości kreatora (#463, 4B2)
+
+Integracja źródłowa łączy dokładne potwierdzenie B1 z jednym instalatorem i istniejącymi dziennikami; bramka uruchomienia przerwanej aktualizacji pozostaje zamknięta. Przed aktywacją rozliczyć B3, pozostałe kontrakty bezpieczeństwa i uzgodniony odbiór #473. Wyniki compile-only nie stanowią publikacji APK ani dowodu fizycznej aktualizacji.
+
+## Spójne dowody rekoncyliacji (#463, B3.1A)
+
+B3.1A wzmacnia natywną rekoncyliację po instalacji: rozbieżne lub niepełne dowody Androida nie pozwalają zwolnić rezerwacji. Osierocona sesja lub sam zapis hold pozostają do jawnego uzgodnienia, bez automatycznego restartu instalatora. Ścieżka przerwanego zadania nadal jest wyłączona; brak fizycznego odbioru i kontraktu resume.
+
+## Trwały zamiar sesji i recovery pre-commit (#463, B3.1B)
+
+B3.1B dodaje trwały zamiar utworzenia sesji w istniejącym PendingHold oraz powiązanie sesji w PendingInstall przed zapisem APK. Odzyskiwanie niezatwierdzonej osieroconej sesji dotyczy wyłącznie dokładnie rozpoznanego nowego protokołu, nigdy wznowienia instalacji. Zapis legacy albo niejednoznaczny pozostaje zablokowany. Obie bramki przerwanej aktualizacji nadal wyłączone; odbiór Androida #473.
+
+## Rekomendacje przydziałów (#400)
+
+Polityka v2 porządkuje wyłącznie kandydatów z kompletem aktualnych dowodów. Znana blokada oznacza `unavailable`, brak wystarczających dowodów `unknown`; remis rekomendowanych kandydatów rozstrzyga Worker ID, nie szacowana wydajność. Odbiór kontraktu i adaptera nie uruchamia dispatchu, nie zmienia kolejki i nie integruje jeszcze widoku WWW ani schedulera.
+
+## Migawka przydziałów (#400)
+
+Adapter odczytowy łączy gotowość zgłoszoną w maszynowym protokole z aktualną zgodą i dokładnym admission. Ocenia kandydatów wyłącznie dla wskazanego modelu/strony pary o aktualnym priorytecie. Samo zgłoszenie gotowości albo obecność w rejestrze nie potwierdza pełnej konfiguracji wykonania. Koszt pamięci, limity, obsługiwany backend oraz opcjonalne zweryfikowane GGUF wymagają rzeczywistego zaufanego źródła; bez niego wynik jest unknown lub znaną blokadą. Nawet pozytywny wynik nie oznacza gotowości obu stron partii ani aktywnego dispatchu.
+
+## Kontrakt lokalnego launchera Android (#506 / #582)
+
+Istniejący launcher, Handoff, preflight i nadzorca pozostają jedyną ścieżką lokalnego ciężkiego builda. Handoff v2 dla data-v1 oraz jawnego legacy wiąże chroniony profil i tożsamość montowania z próbą; historyczny v1 nie autoryzuje nowej jednostki. Kontrola rezerwy systemowej obowiązuje w obu profilach niezależnie od urządzenia worktree; zachowane są dotychczasowe progi, agregacja budżetów i mechanizm HOLD do niezależnego rozliczenia. Brak operacyjnej authority i odbioru rzeczywistej przestrzeni montowania nadal blokuje aktywację. Kontrakt nie zmienia inferencji, przydziałów ani produkcji.
+
+Aktualizacja decyzji właściciela (11.12.2026, #581 / #506): źródłowa bramka rezerwy systemowej stosuje dokładnie 10 000 000 000 bajtów (10 GB), zastępując w tej roli 11 GiB. Lokalny próg startu 10 GiB, budżety sesji i rezerwy współdzielone nadal obowiązują. / oraz /data współdzielą jedną fizyczną pulę; odrębność wymagana przez profil pozostaje niezakwalifikowana. Zmiana źródłowa nie aktualizuje uruchomionej konfiguracji VPS. Kwalifikacja wersjonowana i operacyjny HOLD pozostają obowiązkowe; bez ciężkich buildów.
+
+## Kontrakt nadzorcy systemd i gotowości START (#584)
+
+Zakres #584 rozszerza lokalne kontrakty nadzorcy (`runtime_supervisor*.py`, `runtime_systemd_backend.py`, `runtime_revocation_watchdog.py`, `runtime_artifact_handoff.py`) o bramkę gotowości `START` po recovery, weryfikację teardown cgroup oraz ograniczony postęp kopiowania i unieważnień. Zmiany nie uruchamiają nowych usług ani wdrożenia na VPS.
 
 ## Modernizacja toolchainu Workera (#508)
 

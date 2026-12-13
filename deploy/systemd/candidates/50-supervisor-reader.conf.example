@@ -1,0 +1,11 @@
+# Source only, paired B3 isolation candidate. Never install on a live database.
+[Unit]
+RequiresMountsFor=/var/lib/arena-private/api
+
+[Service]
+ExecStartPre=/usr/bin/false
+Group=arena-api
+PrivateMounts=yes
+BindReadOnlyPaths=/var/lib/arena-private/api:/var/lib/ai-chess-arena:norbind
+ReadOnlyPaths=/var/lib/arena-private
+ExecStartPre=/usr/bin/test -s /var/lib/ai-chess-arena/arena.sqlite3

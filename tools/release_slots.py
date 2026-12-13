@@ -17,7 +17,7 @@ import stat
 from tools import release_retention as r
 
 GIB = 1024**3
-ROOT_RESERVE = 11 * GIB
+ROOT_RESERVE = 10_000_000_000
 DATA_RESERVE = 6 * GIB
 INODE_RESERVE = 200_000
 LEDGER_OVERHEAD = 64 * 1024

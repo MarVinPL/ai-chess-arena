@@ -15,7 +15,7 @@ Poniższy blok jest deterministycznie sprawdzany względem źródeł bieżącego
 | Linux | Blokada literalna false |
 | Windows | Warunkowa selekcja |
 | Android — PR | Warunkowa selekcja |
-| Android — main | Warunkowa selekcja |
+| Android — main | Warunkowa selekcja (push / ręczna kwalifikacja) |
 | macOS Apple Silicon | Brak osobnego joba w tym workflow |
 
 Stała źródłowa `NATIVE_DISPATCH_ENABLED`: **false**.
@@ -67,6 +67,8 @@ Analiza jest przeznaczona dla zreviewowanej polityki natywnego Android CPU ARM64
 
 Pomiar wejść #442 działa w wybranym przez istniejący selektor jobie Android ARM64, zarówno dla PR, jak i dla main. Przy niedostępnym pomiarze job kontynuuje kompilację.
 
+Job Android zapisuje w logu także pomiary zainstalowanych narzędzi i drzewa node_modules. Inwentarz służy do kwalifikacji wejść przed uruchomieniem selektora BUILD/REUSE.
+
 ## Przypięte narzędzia kompilacji (#508)
 
 Docelowe wspólne przypięcia CI/VPS to Node.js 26.15.0 LTS, npm/npx 12.2.3 i Rust/Cargo 1.100.1. Zmiana deklaracji w jobach Linux/Windows nie wznawia tych platform, ich warunki pause zachowano. Kontrole Rust i Android nadal nie publikują aplikacji ani nie zmieniają jej wersji; odbiór rzeczywistego builda i regresji pozostaje w istniejącym EPIC #505.
@@ -79,4 +81,12 @@ C5.2C synchronizuje źródłowo Node 26.15.0 LTS; nie oznacza instalacji na VPS 
 
 Windows i aktywne ścieżki Android używają bezpośrednio przypiętej akcji Rust Cache 2.9.3. Linux pozostaje w pauzie; B1 nie zmienia selekcji platform, kluczy cache, podpisywania ani publikacji.
 
-B2.2: osobne domeny PR/main, pełny fingerprint w prefix-key i tylko registry/git. Windows PR pozostaje restore-only; Windows main wymaga niezależnego dowodu zakresu cache do restore oraz sygnału budżetu #578/#579 do opcjonalnego save. Oba pozostają nieprzyznane przez lokalny kolektor. Linux, historyczne joby i integracja Rust tests (#528) pozostają bez zmian.
+B2.2 + #635: osobne domeny PR/main i pełny fingerprint w `prefix-key`. Android oraz `rust-tests` zachowują dotychczasowy tryb (`cache-targets: false`, brak zapisu). Dla Windows (#635) odblokowano `cache-targets: true`, weryfikację zakresu `windows-main` oraz fail-closed zapis na `push` do `main` po odczycie budżetu GitHub Actions Cache ≤ 8 GB (`actions: read`); `windows-pr` przywraca cache z prefiksu `windows-main` w trybie read-only (`save-if: false`). Kompilacja Windows buduje wyłącznie binarkę (`-- --bin ai-chess-arena-worker`) z best-effort wykluczeniem Windows Defender. Linux i historyczne joby pozostają bez zmian.
+
+
+## Ręczna kwalifikacja Android ARM64 (#623 D2)
+
+Ręczna ścieżka exact-main w istniejącym callerze wybiera tylko ARM64,
+z zachowaniem pauzy desktopu, automatycznych filtrów PR/push i dotychczasowej
+polityki compile-only. Nie zmienia stanu runtime, uprawnień instalatora ani
+retencji platform. Odbiór rzeczywistej kolejki i bramek wydania pozostaje HOLD.

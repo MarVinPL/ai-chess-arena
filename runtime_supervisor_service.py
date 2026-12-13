@@ -337,11 +337,29 @@ def _notify_systemd(message: str) -> None:
         client.sendto(message.encode("utf-8"), address)
 
 
+def _monitor(listener, server, watchdog, shutdown_requested):
+    # Both loops must make fresh progress during each reporting interval.
+    # PID 1 enforces the deadline even if this main thread itself stalls.
+    while listener.is_alive() and not shutdown_requested.is_set():
+        server.poll_progress.clear()
+        watchdog.scan_progress.clear()
+        listener.join(timeout=5.0)
+        if (listener.is_alive() and not shutdown_requested.is_set()
+                and server.poll_progress.is_set()
+                and watchdog.scan_progress.is_set()):
+            _notify_systemd("WATCHDOG=1")
+    listener.join()
+
+
 def main() -> int:
     try:
         server = build_service()
         watchdog = server.revocation_watchdog
-        if not getattr(server, "recovery_only_test_profile", False):
+        recovery_only = getattr(server, "recovery_only_test_profile", False)
+        if not recovery_only:
+            if (os.environ.get("WATCHDOG_USEC") != "30000000"
+                    or os.environ.get("WATCHDOG_PID") != str(os.getpid())):
+                raise SupervisorServiceConfigError("Expected PID 1 watchdog for this supervisor.")
             watchdog.start()
         failures = []
 
@@ -382,10 +400,16 @@ def main() -> int:
         # Type=notify consumers (the API unit) may start only after bind/listen
         # and the first active poll-loop iteration, not merely after Python exec.
         _notify_systemd("READY=1\nSTATUS=Supervisor IPC socket is accepting API peers")
-        listener.join()
+        if recovery_only:
+            listener.join()
+        else:
+            _monitor(listener, server, watchdog, shutdown_requested)
         if not shutdown_requested.is_set():
             raise RuntimeError("Supervisor IPC listener exited unexpectedly.")
     except (SupervisorServiceConfigError, SupervisorIPCError, OSError, RuntimeError) as exc:
+        if "listener" in locals() and listener.is_alive() and server.ready.is_set():
+            server.shutdown()
+            listener.join()
         print(f"ai-chess-arena-runtime-supervisor: startup/runtime failure ({type(exc).__name__})", file=sys.stderr, flush=True)
         return 1
     finally:

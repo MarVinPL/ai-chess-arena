@@ -8,6 +8,17 @@ read-only job authority, API lease-broker client, exact-unit systemd backend
 and SO_PEERCRED-gated AF_UNIX listener. Direct execution from the writable
 application checkout is refused.
 
+## Startup recovery
+
+Each new supervisor IPC server accepts status, STOP and recovery before START.
+The API starts its lease broker and requests recovery after listener readiness.
+START stays closed until recovery succeeds and a fresh broker snapshot confirms
+that no recoverable leases remain. Repeating recovery closes the gate again.
+The recovery-only test profile never opens it. A later START checks for
+unresolved transitions before copying and again under the lifecycle lock
+before backend launch. Existing active jobs retain their normal authorization
+checks. Recovery itself never requests START.
+
 ## Required configuration
 
 Build the supervisor package from the reviewed source tree with:

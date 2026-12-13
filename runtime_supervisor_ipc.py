@@ -213,6 +213,7 @@ class RuntimeSupervisorIPCServer:
         # listener is active. Tests/owners can wait for real readiness rather
         # than inferring it from the filesystem entry appearing.
         self.ready = threading.Event()
+        self.poll_progress = threading.Event()
 
     def serve_forever(self):
         try:
@@ -240,6 +241,7 @@ class RuntimeSupervisorIPCServer:
 
                 def service_actions(inner_self):
                     # Called from inside the active serve_forever poll loop.
+                    self.poll_progress.set()
                     self.ready.set()
 
             self._server = Server(str(self.socket_path), _Handler, bind_and_activate=False)

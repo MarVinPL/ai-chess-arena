@@ -1,9 +1,16 @@
 name: Android Worker ARM64 APK (reusable)
 
 # Compile-only: both callers build and verify locally; never publish an APK.
-# No workflow_dispatch: unchanged code cannot request a build.
+# Manual qualification is admitted only by the existing caller.
 on:
   workflow_call:
+    inputs:
+      expected_source_sha:
+        type: string
+        default: ''
+      free_resources_confirmed:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -13,6 +20,12 @@ jobs:
     if: ${{ !(github.repository == 'MarVinPL/ai-chess-arena' && (github.ref == 'refs/heads/feat/issue-508-ci-toolchain' || (github.event_name == 'pull_request' && (github.event.pull_request.number == 577 || (github.event.pull_request.head.repo.full_name == 'MarVinPL/ai-chess-arena' && github.head_ref == 'feat/issue-508-ci-toolchain'))))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    # Serialize actual builds of the same checkout; do not replace pending
+    # automatic jobs with a manual dispatch. The queue is bounded by GitHub.
+    concurrency:
+      group: android-arm64-build-${{ github.sha }}
+      cancel-in-progress: false
+      queue: max
     defaults:
       run:
         working-directory: remote_worker_gui
@@ -22,6 +35,15 @@ jobs:
       GRADLE_OPTS: '-Dorg.gradle.workers.max=2 -Dorg.gradle.parallel=false -Dorg.gradle.jvmargs=-Xmx1536m'
     steps:
       - uses: actions/checkout@v7
+      - name: Recheck manual exact-main admission after queue
+        if: github.event_name == 'workflow_dispatch'
+        working-directory: .
+        env:
+          EXPECTED_SOURCE_SHA: ${{ inputs.expected_source_sha }}
+          CALLER_WORKFLOW_SHA: ${{ github.workflow_sha }}
+          FREE_RESOURCES_CONFIRMED: ${{ inputs.free_resources_confirmed }}
+          PUBLIC_REPOSITORY: ${{ !github.event.repository.private }}
+        run: bash scripts/android_manual_ci_guard.sh
       - name: Read and validate setup-node gitlink
         id: node-pin
         working-directory: .
@@ -289,13 +311,25 @@ jobs:
         with:
           path: ~/.gradle/caches/modules-2
           key: ${{ steps.modules.outputs.key }}
+          # Seed Gradle's content-addressed modules from the warm-up fixture on
+          # a miss. Gradle still resolves this project's declared dependencies.
+          restore-keys: arena-gradle-modules-v2-${{ runner.os }}-${{ runner.arch }}-539db62dc9d6da7ffd8946e06402c4d7834abc4e92fca1325106b2cd9a701148
       - name: Install branded Android pawn launcher resources
         run: bash android/install_pawn_icons.sh
       - name: Measure generated inputs for build evidence
         working-directory: .
         env:
           GRADLE_KEY: ${{ steps.modules.outputs.key }}
-        run: python3 scripts/worker_build_measurements.py "$GRADLE_KEY"
+        run: python3 -m scripts.worker_build_measurements "$GRADLE_KEY"
+      - name: Recheck manual exact main immediately before compilation
+        if: github.event_name == 'workflow_dispatch'
+        working-directory: .
+        env:
+          EXPECTED_SOURCE_SHA: ${{ inputs.expected_source_sha }}
+          CALLER_WORKFLOW_SHA: ${{ github.workflow_sha }}
+          FREE_RESOURCES_CONFIRMED: ${{ inputs.free_resources_confirmed }}
+          PUBLIC_REPOSITORY: ${{ !github.event.repository.private }}
+        run: bash scripts/android_manual_ci_guard.sh
       - name: Compile Android Worker
         run: |
           set -euo pipefail
@@ -339,3 +373,6 @@ jobs:
           sha256sum --check "$checksum"
           printf 'compile-only: verified versionName=%s\n' "$version"
           cat "$checksum"
+      - name: Measure locked Android Cargo dependencies after verified build
+        working-directory: .
+        run: python3 -m scripts.worker_cargo_inputs

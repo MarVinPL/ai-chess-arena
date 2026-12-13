@@ -62,6 +62,27 @@ last_preparation_check zachowuje rewizję sprawdzoną przez Gate, policy_version
 
 Zakończony prepare/reuse może pozostawić historyczny dowód dysku i energii oraz zweryfikowany plik cache. UI nie wiąże tych danych z current_session ani verified_digest silnika; nie wnioskuje o rezydencji modelu, ready, wykonaniu lub kompletnym RAM. Oryginalne znaczniki czasu, rewizja, identyfikator przygotowania i weryfikacji pozostają odrębne. Pole applied_revision nadal null; RAM, kontekst i wątki z prepare/reuse to not_applicable. Brak dowodu nie zastępuje niezależnego cleanup observera ani nie zezwala na zwolnienie hold.
 
+## Kontrakt błędów transportu UNIX (#537)
+
+`unix_request` opakowuje `OSError` z `connect`, `sendall`, `makefile` i
+`readline` w `BridgeError`, zachowując pierwotny wyjątek jako przyczynę.
+Strumień odpowiedzi jest zamykany również przy błędzie. Błędy programistyczne
+(np. `TypeError`) nie są maskowane. Nie oznacza to automatycznego ponawiania
+żądania ani dopuszczenia odrzuconego UID do backendu.
+
+Regresje w `tests/test_runtime_unix_bridge.py` wymuszają EPIPE bez zależności
+od kolejności wątków, sprawdzają propagację błędów programistycznych oraz brak
+wywołania upstream dla niewłaściwego UID. Testy rzeczywistego gniazda wymagają
+katalogu tymczasowego mieszczącego ścieżkę gniazda w limicie systemu AF_UNIX.
+
+## Autoryzacja transakcyjna G3A (#467)
+
+G3A (#467): powiązanie odczytu przydziału i dzierżawy oraz zapisu receipt z aktualną autoryzacją. Nie zmieniono stosowania checkpointów, przejść idle ani dispatchu. G3B/G3C/G4 nadal poza zakresem.
+
+## Nadzorca systemd, cgroup teardown i bramka START (#584)
+
+Zmiany w `runtime_supervisor*.py`, `runtime_systemd_backend.py`, `runtime_artifact_handoff.py` i `runtime_revocation_watchdog.py` wiążą jednostki runtime ze stanem nadzorcy, weryfikują dokładny teardown cgroup, raportują ograniczony postęp kopiowania artefaktów oraz wstrzymują `START` do potwierdzenia recovery i sprawdzenia oczekujących dzierżaw. Zakres źródłowy i testy lokalne; bez aktywacji ani wdrożenia na VPS.
+
 ## Aktualizacja receptury Android bez zmiany llama.cpp (#508)
 
 Receptura build_embedded_llama.sh zachowuje upstream b1b770d90d94cad9e9ea5b993bdbc383a522fb28, ARM64, native API 31 i C++17. Wymaga NDK 30.0.16248370 oraz zweryfikowanych CMake 4.5.1 i Ninja 1.13.2; weryfikuje natywny toolchain i zgodność ścieżek NDK przed budowaniem. CMake dostaje jawnie wybrane Ninja, a most zachowuje statyczne powiązanie biblioteki standardowej C++ i dodaje wymaganie linkera max-page-size=16384. Zaktualizowany hash receptury jest składnikiem identyfikacji polityki i build ID, nie dowodem obserwowanego runtime. Pełne ELF/PT_LOAD, pakowanie APK, rzeczywiste 16 KB oraz JNI wymagają niezależnego odbioru. Nie zmieniono modelu kosztu GGUF ani nie uzyskano dowodu szczytu pamięci; #295 pozostaje HOLD.

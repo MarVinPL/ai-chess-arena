@@ -1,5 +1,9 @@
 # Architektura i komunikacja
 
+## Biblioteki serializacji i zadań asynchronicznych (#434)
+
+Aktualizacja serde_json 1.0.157, serde 1.0.230 oraz pin-project-lite 0.2.19 zachowuje kontrakty komunikacji, autoryzacji i STOP. Rodzina serde deklaruje Rust co najmniej 1.71; lokalna regresja używa Rust 1.100.1. Audyt lockfile nie dowodzi osiągalności wszystkich funkcji wskazanych w advisory, a graf normal/build dla targetu nie zastępuje natywnej kwalifikacji platformy.
+
 Dokumentacja robocza, kod main z 02.12.2026 (`bf8bed2`). Nie jest dowodem instalacji, aktywacji ani fizycznego E2E. Odbiór końcowy: [#498](https://github.com/MarVinPL/ai-chess-arena/issues/498).
 
 [Workery — przegląd](workery.md).
@@ -52,6 +56,34 @@ Zapisane limity #398 są konsumowane przez bramkę przygotowania, cache i natywn
 ## Budżet pamięci przed wykonaniem (#295, etap B)
 
 Dostępny jest częściowy odczyt payloadów z istniejącego zweryfikowanego pliku. Zawsze pozostaje unknown jako pełna estymacja szczytu RAM; pozytywna autoryzacja wymagałaby oddzielnych wiarygodnych dowodów kosztów. Natywne wykonanie i benchmark nadal odmawiane, bez zmiany legacy lub koordynatora.
+
+## Autoryzacja transakcyjna G3A (#467)
+
+G3A (#467): zachowano rozdzielenie zaufanych wywołań wewnętrznych od transportu sieciowego, aktualne sprawdzenie uprawnień i idempotencję receipt. Synchronizacja B7 nie rozszerza zakresu G3A ani nie zmienia produkcji.
+
+## Wybór wydania i potwierdzenia (#463)
+
+Przypięty wybór Androida ma opcjonalne candidate_details z version_code i size_bytes. Desktop nie dostaje tych danych ani możliwości instalacji APK przez natywne IPC Android. Ręczne odczytanie opisu i osobne potwierdzenia operacji nie zmieniają startup-only 24h na kanał ani polityki dystrybucji.
+
+## Tożsamość jednej instalacji (#463, 4B2)
+
+Dowód STOP i potwierdzenie B1 nie są zgodą instalacji ani wznowienia. Wyłączony wariant interrupted zachowuje jeden natywny wybór wydania i ścieżkę instalacji obu kanałów, nie ujawnia sekretów WebView i nie rozszerza gotowości desktop. Istniejące dzienniki idle pozostają zgodne bajtowo.
+
+## Spójne dowody rekoncyliacji (#463, B3.1A)
+
+Istniejąca ścieżka release wymaga niezmienionego PendingHold/PendingInstall, zgodności powiązania i generacji oraz ponownego spójnego odczytu dowodów bezpośrednio przed żądaniem. Trwały intent czyszczenia i idempotentne potwierdzenie serwera pozostają bez zmian. Nie dodano drugiego magazynu, nowej komendy instalacyjnej ani wznowienia; utrata odpowiedzi nie uprawnia do ponownej instalacji.
+
+## Trwały zamiar sesji i recovery pre-commit (#463, B3.1B)
+
+Nowy zapis PendingInstall wiąże cały dokładny hold wraz z zamiarem sesji również dla idle. Historyczny format bez nowych pól pozostaje identyczny. Zapis cancel_before_commit powstaje wyłącznie z trwałego nowego zamiaru i potwierdzonego braku zwykłego PendingInstall; nie autoryzuje zapisu APK ani commit. Po anulowaniu lub braku sesji i zgodnym niezmienionym stanie bazowym, istniejący update-release oraz durable release intent rozliczają tę samą rezerwację. Nie dodano magazynu, trasy HTTP ani zmiany CredentialVault.
+
+## Dowody na potrzeby rekomendacji (#400)
+
+Odczyt telemetrii dla polityki rekomendacji v2 wiąże pomiary bieżącej epoki zgody z aktualnym poświadczeniem i Worker ID, w tej samej transakcji odczytowej co pozostałe dowody koordynatora. Wygaśnięcie poświadczenia ogranicza ważność rekomendacji. Zgoda na pomiary nie jest dowodem gotowości ani zezwoleniem na przydział. Warstwa rekomendacji nie zastępuje walidacji `check_assignment` i nie tworzy rezerwacji; pozostałe dostępne dowody koordynatora są odczytywane w adapterze #400.
+
+## Wspólny odczyt gotowości (#400)
+
+Warstwa rekomendacji wywołuje istniejące `check_assignment` na tej samej transakcji, bez tworzenia instancji magazynów inicjalizujących schemat. Aktualna gotowość ogranicza deadline rekomendacji do końca okna 30 s; wymagana jest liveness związana z bieżącym poświadczeniem, nie sam heartbeat. Zgłoszenie digestu nie jest dowodem weryfikacji pliku. Zablokowany Worker nie otrzymuje rankingu nawet przy zgodnej syntetycznej ocenie zasobów; brak dowodów pełnej konfiguracji pozostaje niepotwierdzony.
 
 ## Przypięcia wspólnej aplikacji Worker (#508)
 

@@ -18,6 +18,8 @@ on:
       - 'remote_worker_gui/src-tauri/icons/icon.ico'
       - 'remote_worker_gui/src-tauri/gen/windows/**'
       - 'remote_worker_gui/src-tauri/windows/**'
+      - 'scripts/cargo_cache_key.py'
+      - 'scripts/cargo_cache_policy.py'
       - 'remote_worker_gui/src-tauri/icons/android-pawn.svg'
       - 'remote_worker_gui/src-tauri/tauri.conf.json'
       - 'remote_worker_gui/src-tauri/gen/android/**'
@@ -48,6 +50,8 @@ on:
       - 'remote_worker_gui/src-tauri/icons/icon.ico'
       - 'remote_worker_gui/src-tauri/gen/windows/**'
       - 'remote_worker_gui/src-tauri/windows/**'
+      - 'scripts/cargo_cache_key.py'
+      - 'scripts/cargo_cache_policy.py'
       - 'remote_worker_gui/src-tauri/icons/android-pawn.svg'
       - 'remote_worker_gui/src-tauri/tauri.conf.json'
       - 'remote_worker_gui/src-tauri/gen/android/**'
@@ -64,13 +68,26 @@ on:
       - 'scripts/verify_android_native.py'
       - '.github/gradle-cache/gradle-wrapper.properties'
 
+  workflow_dispatch:
+    inputs:
+      expected_source_sha:
+        description: Exact current main commit (40 lowercase hex)
+        required: true
+        type: string
+      free_resources_confirmed:
+        description: Confirm standard hosted runner and free storage before dispatch
+        required: true
+        default: false
+        type: boolean
+
 permissions:
   contents: read
   pull-requests: read
 
 concurrency:
-  group: worker-build-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # Manual runs must never cancel automatic runs at workflow scope.
+  group: worker-build-${{ github.event_name == 'workflow_dispatch' && format('manual-{0}', github.run_id) || github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 jobs:
   detect:
@@ -83,6 +100,14 @@ jobs:
       worker_source: ${{ steps.source.outputs.present }}
     steps:
       - uses: actions/checkout@v7
+      - name: Admit exact-main manual compile-only
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          EXPECTED_SOURCE_SHA: ${{ inputs.expected_source_sha }}
+          CALLER_WORKFLOW_SHA: ${{ github.workflow_sha }}
+          FREE_RESOURCES_CONFIRMED: ${{ inputs.free_resources_confirmed }}
+          PUBLIC_REPOSITORY: ${{ !github.event.repository.private }}
+        run: bash scripts/android_manual_ci_guard.sh
       - name: Check whether Worker source exists in checkout
         id: source
         shell: bash
@@ -92,8 +117,10 @@ jobs:
           else
             echo 'present=false' >> "$GITHUB_OUTPUT"
             echo 'Worker source not yet on main; defer APK build until integrated.'
+            if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then exit 1; fi
           fi
       - id: filter
+        if: github.event_name != 'workflow_dispatch'
         uses: dorny/paths-filter@v4
         with:
           filters: |
@@ -118,6 +145,8 @@ jobs:
               - 'remote_worker_gui/src-tauri/gen/windows/**'
               - 'remote_worker_gui/src-tauri/windows/**'
               - 'remote_worker_gui/src-tauri/icons/icon.ico'
+              - 'scripts/cargo_cache_key.py'
+              - 'scripts/cargo_cache_policy.py'
             android:
               - 'remote_worker_gui/src-tauri/gen/android/**'
               - 'remote_worker_gui/src-tauri/android/**'
@@ -137,11 +166,16 @@ jobs:
         id: select
         shell: bash
         env:
+          MANUAL: ${{ github.event_name == 'workflow_dispatch' }}
           SHARED: ${{ steps.filter.outputs.shared }}
           LINUX: ${{ steps.filter.outputs.linux }}
           WINDOWS: ${{ steps.filter.outputs.windows }}
           ANDROID: ${{ steps.filter.outputs.android }}
         run: |
+          if [[ "${MANUAL:-false}" == true ]]; then
+            printf '%s\n' linux=false windows=false android=true >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [[ "$SHARED" == true || "$LINUX" == true ]]; then echo 'linux=true' >> "$GITHUB_OUTPUT"; else echo 'linux=false' >> "$GITHUB_OUTPUT"; fi
           if [[ "$SHARED" == true || "$WINDOWS" == true ]]; then echo 'windows=true' >> "$GITHUB_OUTPUT"; else echo 'windows=false' >> "$GITHUB_OUTPUT"; fi
           if [[ "$SHARED" == true || "$ANDROID" == true ]]; then echo 'android=true' >> "$GITHUB_OUTPUT"; else echo 'android=false' >> "$GITHUB_OUTPUT"; fi
@@ -259,6 +293,9 @@ jobs:
     needs: detect
     # Issue #381: only real Windows/shared source changes; Linux stays paused.
     if: needs.detect.outputs.worker_source == 'true' && needs.detect.outputs.windows == 'true'
+    permissions:
+      contents: read
+      actions: read
     runs-on: windows-2022
     timeout-minutes: 70
     env:
@@ -372,6 +409,8 @@ jobs:
       - name: Qualify Cargo cache identity (Windows)
         id: cargo-cache
         working-directory: .
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: python scripts/cargo_cache_policy.py windows
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: steps.cargo-cache.outputs.restore == 'true' && steps.cargo-cache.outputs.prefix != ''
@@ -380,16 +419,25 @@ jobs:
           prefix-key: ${{ steps.cargo-cache.outputs.prefix }}
           cache-provider: github
           cache-bin: 'false'
-          cache-targets: 'false'
+          cache-targets: 'true'
           cache-on-failure: 'false'
-          # #578/#579 remains HOLD: the local collector cannot authorize saves.
+          # #635: main saves only when scope is verified and read-only cache usage is <= 8 GB.
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.save == 'true' }}
+      - name: Exclude build workspace from Windows Defender (best-effort)
+        shell: pwsh
+        run: |
+          try {
+            $paths = @($env:GITHUB_WORKSPACE, $env:CARGO_HOME, (Join-Path $env:USERPROFILE '.cargo')) | Where-Object { $_ }
+            if ($paths.Count -gt 0) {
+              Add-MpPreference -ExclusionPath $paths -ErrorAction SilentlyContinue
+            }
+          } catch {}
       - name: Build Windows executable
         shell: pwsh
         run: |
           npm ci
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          npx tauri build --no-bundle
+          npx tauri build --no-bundle -- --bin ai-chess-arena-worker
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $exe = Get-Item src-tauri/target/release/ai-chess-arena-worker.exe
           $data = [IO.File]::ReadAllBytes($exe.FullName)
@@ -425,8 +473,11 @@ jobs:
   android_main:
     needs: detect
     # Compile-only on main too: ephemeral debug key, no release key or APK upload.
-    if: needs.detect.outputs.worker_source == 'true' && needs.detect.outputs.android == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: needs.detect.outputs.worker_source == 'true' && needs.detect.outputs.android == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     uses: ./.github/workflows/android-worker-apk.yml
+    with:
+      expected_source_sha: ${{ github.event_name == 'workflow_dispatch' && inputs.expected_source_sha || '' }}
+      free_resources_confirmed: ${{ github.event_name == 'workflow_dispatch' && inputs.free_resources_confirmed || false }}
     permissions:
       contents: read
 

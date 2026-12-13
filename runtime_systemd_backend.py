@@ -21,8 +21,15 @@ class SystemdBackendError(RuntimeSupervisorError):
     pass
 
 
+_SUPERVISOR = "ai-chess-arena-runtime-supervisor.service"
+_PRODUCTION_LIFECYCLE = {
+    "BindsTo": _SUPERVISOR, "After": _SUPERVISOR,
+    "Restart": "no", "SendSIGKILL": "yes", "TimeoutStopSec": "30s",
+}
+
 # Properties whose effective values must be verified after systemd accepts a unit.
 _VERIFY_PROPERTIES = (
+    "ControlGroup", "BindsTo", "After", "Restart", "SendSIGKILL", "TimeoutStopUSec",
     "ActiveState", "User", "Group", "NoNewPrivileges", "CapabilityBoundingSet",
     "AmbientCapabilities", "ProtectSystem", "ProtectHome", "PrivateTmp",
     "PrivateDevices", "PrivateNetwork", "ProtectControlGroups",
@@ -68,11 +75,13 @@ def _timespan_to_usec(value: str) -> int | None:
 def _property_matches(key: str, actual: str | None, expected: str) -> bool:
     if actual is None:
         return False
+    if key == "After":
+        return expected in actual.split()
     if key == "RestrictAddressFamilies":
         return set(actual.split()) == set(expected.split())
     if key == "BindReadOnlyPaths":
         return actual in {expected, expected + ":rbind"}
-    if key in {"CPUQuotaPerSecUSec", "RuntimeMaxUSec"}:
+    if key in {"CPUQuotaPerSecUSec", "RuntimeMaxUSec", "TimeoutStopUSec"}:
         return _timespan_to_usec(actual) == int(expected)
     return actual == expected
 
@@ -165,7 +174,7 @@ class SystemdTransientBackend:
         return job_id
 
     def _show(self, unit_name: str) -> dict[str, str]:
-        raw = _run_checked(self._runner, ["/usr/bin/systemctl", "show", "--no-pager",
+        raw = _run_checked(self._runner, ["/usr/bin/systemctl", "show", "--no-pager", "--all",
                                           "--property=" + ",".join(_VERIFY_PROPERTIES), unit_name], 10)
         parsed = {}
         for line in raw.splitlines():
@@ -181,16 +190,21 @@ class SystemdTransientBackend:
                     if key not in {"CPUQuota", "RuntimeMaxSec"}}
         expected["CPUQuotaPerSecUSec"] = str(int(p["CPUQuota"].rstrip("%")) * 10_000)
         expected["RuntimeMaxUSec"] = str(int(p["RuntimeMaxSec"]) * 1_000_000)
+        if _UNIT_RE.fullmatch(spec.unit_name):
+            expected.update(_PRODUCTION_LIFECYCLE)
+            expected["ControlGroup"] = f"/system.slice/{spec.unit_name}"
+            expected["TimeoutStopUSec"] = str(_timespan_to_usec(expected.pop("TimeoutStopSec")))
         expected["ActiveState"] = "active"
         return expected
 
     def start(self, spec: RuntimeUnitSpec, argv: tuple[str, ...]) -> None:
         self._validate(spec, argv)
-        props = spec.as_dict()
         command = ["/usr/bin/systemd-run", "--system", "--no-block",
                    "--unit=" + spec.unit_name]
         for key, value in spec.properties:
             command.append("--property=" + key + "=" + value)
+        if self._unit_namespace == "production":
+            command.extend(f"--property={key}={value}" for key, value in _PRODUCTION_LIFECYCLE.items())
         command.extend(["--", *argv])
         _run_checked(self._runner, command, 15)
         # --no-block acknowledges job submission, not successful process startup.
@@ -214,7 +228,7 @@ class SystemdTransientBackend:
     def _unit_snapshot(self, unit_name: str) -> dict[str, str]:
         raw = _run_checked(
             self._runner,
-            ["/usr/bin/systemctl", "show", "--no-pager",
+            ["/usr/bin/systemctl", "show", "--no-pager", "--all",
              "--property=LoadState,ActiveState,ControlGroup", unit_name],
             10,
         )
@@ -228,34 +242,30 @@ class SystemdTransientBackend:
     @staticmethod
     def _unit_is_gone_or_terminal_without_cgroup(snapshot: dict[str, str]) -> bool:
         return (
-            not snapshot.get("ControlGroup")
-            and (
-                snapshot.get("LoadState") == "not-found"
-                or snapshot.get("ActiveState") in {"inactive", "failed"}
-            )
+            snapshot.get("ControlGroup") == ""
+            and snapshot.get("LoadState") in {"not-found", "loaded"}
+            and snapshot.get("ActiveState") in {"inactive", "failed"}
         )
 
     def _cgroup_is_empty(self, unit_name: str) -> bool:
-        match = self._unit_re.fullmatch(unit_name)
-        if not match:
-            raise SystemdBackendError("Odmowa: nieprawidłowa nazwa jednostki.")
-        shown = _run_checked(self._runner, ["/usr/bin/systemctl", "show", "--property=ControlGroup",
-                                            "--value", unit_name], 10).strip()
-        if not shown:
-            return True  # systemd has no remaining cgroup for this exact unit
-        if not shown.startswith("/system.slice/") or ".." in Path(shown).parts:
-            raise SystemdBackendError("Niebezpieczna ścieżka cgroup zwrócona przez systemd.")
-        root = self._cgroup_root.resolve()
-        target = (root / shown.lstrip("/")).resolve()
-        if root not in target.parents:
-            raise SystemdBackendError("Cgroup jednostki wychodzi poza kontrolowany root.")
+        try:
+            root = self._cgroup_root.resolve(strict=True)
+            target = root / "system.slice" / unit_name
+            if target.resolve() != target:
+                raise SystemdBackendError("Cgroup jednostki wychodzi poza kontrolowany root.")
+        except OSError as exc:
+            raise SystemdBackendError("Nie można ustalić ścieżki cgroup.") from exc
         # A vanished cgroup means systemd has fully removed this exact unit's
         # control group. If the directory still exists, missing controller
         # files are not evidence of emptiness: fail closed. cgroup.procs only
         # lists direct members, while cgroup.events populated includes nested
         # descendants on cgroup v2.
-        if not target.exists():
+        try:
+            target.stat()
+        except FileNotFoundError:
             return True
+        except OSError as exc:
+            raise SystemdBackendError("Nie można sprawdzić cgroup jednostki.") from exc
         if not target.is_dir():
             raise SystemdBackendError("Ścieżka cgroup jednostki nie jest katalogiem.")
         procs = target / "cgroup.procs"
@@ -271,6 +281,10 @@ class SystemdTransientBackend:
         except (OSError, ValueError, IndexError) as exc:
             raise SystemdBackendError("Nie można jednoznacznie potwierdzić opróżnienia cgroup v2.") from exc
 
+    def _confirm_empty(self, unit_name: str) -> None:
+        if not self._cgroup_is_empty(unit_name):
+            raise SystemdBackendError("Cgroup jednostki nadal zawiera procesy; lease pozostaje aktywny.")
+
     def stop(self, unit_name: str) -> None:
         if not isinstance(unit_name, str) or not self._unit_re.fullmatch(unit_name):
             raise SystemdBackendError("Odmowa zatrzymania jednostki spoza ścisłego wzorca.")
@@ -280,7 +294,7 @@ class SystemdTransientBackend:
         # terminal state into a permanently pending recovery lease.
         snapshot = self._unit_snapshot(unit_name)
         if self._unit_is_gone_or_terminal_without_cgroup(snapshot):
-            return
+            return self._confirm_empty(unit_name)
         # The unit may disappear between the snapshot and stop. Re-read exact
         # unit state after a stop error and accept only a terminal/no-cgroup
         # state; all ambiguous states remain fail-closed.
@@ -289,7 +303,15 @@ class SystemdTransientBackend:
         except SystemdBackendError:
             after_error = self._unit_snapshot(unit_name)
             if self._unit_is_gone_or_terminal_without_cgroup(after_error):
-                return
+                return self._confirm_empty(unit_name)
             raise
-        if not self._cgroup_is_empty(unit_name):
-            raise SystemdBackendError("Cgroup jednostki nadal zawiera procesy; lease pozostaje aktywny.")
+        after = self._unit_snapshot(unit_name)
+        if self._unit_is_gone_or_terminal_without_cgroup(after):
+            return self._confirm_empty(unit_name)
+        if (after.get("LoadState") != "loaded"
+                or after.get("ActiveState") not in {"inactive", "failed"}
+                or not after.get("ControlGroup")):
+            raise SystemdBackendError("Brak potwierdzenia zatrzymania jednostki.")
+        if after["ControlGroup"] != f"/system.slice/{unit_name}":
+            raise SystemdBackendError("Niebezpieczna ścieżka cgroup zwrócona przez systemd.")
+        self._confirm_empty(unit_name)

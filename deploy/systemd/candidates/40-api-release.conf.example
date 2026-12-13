@@ -1,0 +1,9 @@
+# Render only from an independently qualified full SHA.
+# This does not clear the blocking ExecStartPre in the base.
+[Unit]
+RequiresMountsFor=/opt/ai-chess-arena/releases/@SHA@
+
+[Service]
+WorkingDirectory=/opt/ai-chess-arena/releases/@SHA@
+ExecStart=
+ExecStart=/opt/ai-chess-arena/releases/@SHA@/runtime/bin/python /opt/ai-chess-arena/releases/@SHA@/server.py

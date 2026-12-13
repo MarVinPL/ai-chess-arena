@@ -331,6 +331,17 @@ def test_aggregate_pending_bytes_and_inodes_charged(f,monkeypatch):
         f.reserve(2)
 
 
+def test_exact_decimal_root_reserve_shared_pool(f):
+    assert s.ROOT_RESERVE == 10_000_000_000
+    assert s.DATA_RESERVE == 6 * 1024**3
+    p = replace(f.p, release_mount=replace(f.p.release_mount, device=f.p.root_mount.device))
+    needed = 10_000_000_000 + s.LEDGER_OVERHEAD + 4096
+    cap = replace(ample(), root_free=needed, release_free=needed)
+    s._budget(p, cap, [request(1)])
+    with pytest.raises(s.Refused):
+        s._budget(p, replace(cap, root_free=needed-1, release_free=needed-1), [request(1)])
+
+
 def test_distinct_filesystem_capacity_math_keeps_root_independent(f):
     p=replace(f.p,release_mount=replace(f.p.release_mount,device=f.p.root_mount.device+1))
     cap=s.Capacity(s.ROOT_RESERVE,s.INODE_RESERVE,s.DATA_RESERVE+s.LEDGER_OVERHEAD+4096,

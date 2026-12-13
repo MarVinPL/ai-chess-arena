@@ -7,9 +7,10 @@ SOURCE = (Path(__file__).resolve().parents[1] /
 
 
 def _function_body(source: str, name: str) -> str:
-    match = re.search(rf"async fn {name}\b", source)
+    match = re.search(rf"(?m)^([ \t]*)(?:pub(?:\([^\n)]*\))? )?async fn {name}\b", source)
     assert match, f"Missing Rust function: {name}"
-    end = source.find("\n}", match.end())
+    # Also delimit functions nested in the interrupted-update module.
+    end = source.find("\n" + match.group(1) + "}", match.end())
     assert end != -1
     return source[match.start():end]
 
@@ -60,6 +61,8 @@ def test_all_native_coordinator_json_replies_are_bounded():
         "request_journal_init": "4096",
         "complete_journal_init": "4096",
         "reserve_update": "4096",
+        "request_receipt": "4096",
+        "reserve": "4096",
         "inspect_pending_update": "4096",
         "release_update": "4096",
         "announce_phone_ready": "4096",
