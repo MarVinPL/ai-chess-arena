@@ -163,6 +163,7 @@ button.stop{background:#744b4b;border-color:#986363}
 .tournament-standings-table :is(.standing-points,.standing-played,.standing-extra){width:9ch;font-variant-numeric:tabular-nums}
 .tournament-standings-table .standing-name{text-align:left;font-weight:600;overflow-wrap:anywhere}
 .tournament-standings-table .standing-disclosure{display:none}
+.tournament-standings-table summary,#tournament-tab-standings{scroll-margin:7px}
 .tournament-standings-table :is(th,td){vertical-align:top}
 @media(orientation:portrait),(max-width:760px),(pointer:coarse) and (max-width:950px){
  .tournament-standings-table{table-layout:fixed;width:100%}

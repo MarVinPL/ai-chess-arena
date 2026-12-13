@@ -37,6 +37,16 @@ const bracket=[{round_no:2,matches:[{...match,id:2,status:'pending',saved_game_i
     const table=page.locator('#tournament-standings table');
     await table.locator('tbody tr').nth(15).waitFor();
     const compact=width<=760||height>width||(touch&&width<=950);
+    const tab=page.locator('#tournament-tab-standings');
+    const host=page.locator('#tournament-standings');
+    const checkFocus=async(locator,inTable=false)=>{
+     const state=await locator.evaluate((n,inTable)=>{
+      const r=n.getBoundingClientRect(),h=document.querySelector('#tournament-standings'),b=h.getBoundingClientRect();
+      return {focused:n===document.activeElement,visible:r.width>0&&r.height>0&&r.top>=-1&&r.bottom<=innerHeight+1&&r.left>=-1&&r.right<=innerWidth+1,
+       inScrollport:!inTable||(r.top>=b.top-1&&r.bottom<=b.bottom+1&&r.left>=b.left-1&&r.right<=b.right+1),top:r.top,bottom:r.bottom,portTop:b.top,portBottom:b.bottom};
+     },inTable);
+     assert.ok(state.focused&&state.visible&&state.inScrollport,'focus continuity '+JSON.stringify(state));
+    };
     assert.equal(await table.locator('thead th:visible').count(),compact?4:7);
     assert.deepEqual(await table.locator('tbody tr').evaluateAll(rs=>rs.map(r=>[r.cells[0].textContent,r.cells[1].firstChild.textContent,r.cells[2].textContent,r.cells[3].textContent])),entries.map((r,i)=>[String(i+1),r.name,String(r.points),String(r.played)]));
     assert.equal(await table.locator('tbody tr').count(),16);
@@ -74,6 +84,44 @@ const bracket=[{round_no:2,matches:[{...match,id:2,status:'pending',saved_game_i
      assert.equal(await table.locator('tbody tr').nth(1).locator('.standing-points').textContent(),'12346');
      await summary.tap();
      assert.equal(await first.evaluate(n=>n.open),false);
+     // A8: a large rank change must keep keyboard focus actually visible.
+     rows=entries;await page.evaluate(()=>loadTournamentView(7));
+     await summary.focus();await page.keyboard.press('Enter');
+     await checkFocus(summary,true);
+     rows=[...entries.slice(1),entries[0]];await page.evaluate(()=>loadTournamentView(7));
+     assert.equal(await first.evaluate(n=>n.open),true);
+     assert.equal(await second.evaluate(n=>n.open),false);
+     await checkFocus(summary,true);
+     await page.keyboard.press('Enter');
+     assert.equal(await first.evaluate(n=>n.open),false);
+     // Removal: another row with the identical display name is not the same model.
+     rows=entries.slice(1);await page.evaluate(()=>loadTournamentView(7));
+     await checkFocus(tab);assert.equal(await second.evaluate(n=>n.open),false);
+     // Empty and unranked states must restore a stable visible tab, not BODY.
+     rows=entries;await page.evaluate(()=>loadTournamentView(7));
+     await summary.focus();await page.keyboard.press('Enter');
+     rows=[];await page.evaluate(()=>loadTournamentView(7));
+     await checkFocus(tab);assert.equal(await host.textContent(),'Brak danych.');
+     rows=entries;await page.evaluate(()=>loadTournamentView(7));
+     await summary.focus();await page.keyboard.press('Enter');
+     completed=0;await page.evaluate(()=>loadTournamentView(7));
+     await checkFocus(tab);assert.equal(await table.locator('summary').count(),0);
+     completed=1;rows=entries;await page.evaluate(()=>loadTournamentView(7));
+     // Ambiguous model identity cannot be used to restore focus.
+     await summary.focus();await page.keyboard.press('Enter');
+     rows=[entries[0],{...entries[1],model_id:1},...entries.slice(2)];
+     await page.evaluate(()=>loadTournamentView(7));
+     await checkFocus(tab);assert.equal(await table.locator('details[data-model-id="1"]').count(),0);
+     // Focus on an ambiguous row also needs a fallback when that row is rebuilt.
+     const ambiguous=table.locator('tbody tr').first().locator('summary');
+     await ambiguous.focus();await page.keyboard.press('Enter');
+     await page.evaluate(()=>loadTournamentView(7));
+     await checkFocus(tab);
+     // Refresh must not steal focus from an unrelated control.
+     const outside=page.locator('#tournament-statistics-form button[type="submit"]');
+     await outside.focus();rows=[];await page.evaluate(()=>loadTournamentView(7));
+     await checkFocus(outside);
+     rows=entries;await page.evaluate(()=>loadTournamentView(7));await checkFocus(outside);
      if(width===390){
        await page.setViewportSize({width:1348,height:926});
        assert.equal(await table.locator('thead th:visible').count(),7);

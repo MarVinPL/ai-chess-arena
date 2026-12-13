@@ -407,13 +407,26 @@ function tournamentStandingRows(d){
  return {ranked,headers:ranked?['#','Zawodnik','Pkt','Partie','W','R','P']:['Zawodnik','Pkt','Partie'],
  rows:(d.standings||[]).map((x,i)=>ranked?[i+1,x.name,x.points,x.played,x.wins,x.draws,x.losses]:[x.name,'—',0])};
 }
+// #303 A9: restore a removed control only if it owned focus at render time.
+function restoreTournamentStandingFocus(summary){
+ const target=summary?.getClientRects().length?summary:$('tournament-tab-standings');
+ if(!target.getClientRects().length)return;
+ target.focus({preventScroll:true});
+ if(document.activeElement===target)target.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});
+}
 // #303 A4: one standings table; the compact disclosure is presentation only.
 function renderTournamentStandings(d,standing){
  const host=$('tournament-standings');
+ const active=document.activeElement;
+ const hadFocus=active!==host&&host.contains(active);
  const previous=[...host.querySelectorAll('details[data-model-id]')];
  const expanded=new Set(previous.filter(x=>x.open).map(x=>x.dataset.modelId));
- const focused=previous.find(x=>x.contains(document.activeElement))?.dataset.modelId;
- if(!standing.rows.length){host.textContent='Brak danych.';return;}
+ const focused=previous.find(x=>x.contains(active))?.dataset.modelId;
+ if(!standing.rows.length){
+  host.textContent='Brak danych.';
+  if(hadFocus)restoreTournamentStandingFocus(null);
+  return;
+ }
  const table=document.createElement('table');
  table.className='league-table tournament-standings-table';
  table.setAttribute('aria-labelledby','tournament-heading-standings');
@@ -454,8 +467,7 @@ function renderTournamentStandings(d,standing){
   });
  });
  host.replaceChildren(table);
- if(restoreFocus&&restoreFocus.getClientRects().length)restoreFocus.focus({preventScroll:true});
- else if(focused!==undefined&&host.getClientRects().length)$('tournament-tab-standings').focus({preventScroll:true});
+ if(hadFocus)restoreTournamentStandingFocus(restoreFocus);
 }
 function tournamentFixturePresentation(x){
  const saved=x.status==='completed'&&Number.isSafeInteger(x.saved_game_id)&&x.saved_game_id>0&&['1-0','0-1','1/2-1/2'].includes(x.result);
