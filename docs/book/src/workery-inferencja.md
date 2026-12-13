@@ -74,3 +74,7 @@ Regresje w `tests/test_runtime_unix_bridge.py` wymuszają EPIPE bez zależności
 od kolejności wątków, sprawdzają propagację błędów programistycznych oraz brak
 wywołania upstream dla niewłaściwego UID. Testy rzeczywistego gniazda wymagają
 katalogu tymczasowego mieszczącego ścieżkę gniazda w limicie systemu AF_UNIX.
+
+## Autoryzacja transakcyjna G3A (#467)
+
+G3A (#467): powiązanie odczytu przydziału i dzierżawy oraz zapisu receipt z aktualną autoryzacją. Nie zmieniono stosowania checkpointów, przejść idle ani dispatchu. G3B/G3C/G4 nadal poza zakresem.

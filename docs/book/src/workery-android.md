@@ -103,3 +103,7 @@ W logu joba Android każdy wpis `android_cargo_package` zawiera nazwę, wersję,
 Po kompilacji porównujemy pliki pakietu tauri z lokalnym archiwum Cargo po sprawdzeniu jego SHA-256 z Cargo.lock. Log zawiera ścieżki dodanych, usuniętych i zmienionych plików oraz skróty ich aktualnej treści. Pomiar służy wyjaśnianiu różnic między przebiegami.
 
 Pole `android_cargo_comparison_sha256` służy do porównania przebiegów. Dla zweryfikowanego archiwum Tauri 2.12.7 treść dwóch plików wygenerowanych przez Gradle i Kotlin (compile-file-map.properties oraz last-build.bin) otrzymuje stały znacznik wyłącznie wtedy, gdy porównanie z archiwum potwierdzi dodanie danej ścieżki. Obecność, ścieżki i tryby plików nadal wpływają na wynik. Pełny skrót drzewa obejmuje również ich treść. Oba wyniki są diagnostyczne.
+
+## Autoryzacja transakcyjna G3A (#467)
+
+G3A (#467): bramka HTTP obowiązuje dla job-poll/job-result; dotychczasowe STOP, pause/resume, update/resource holds i v4 fencing pozostają. Brak testów fizycznego Androida, instalacji lub aktywacji.

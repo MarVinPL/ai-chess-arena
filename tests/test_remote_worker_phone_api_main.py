@@ -266,3 +266,75 @@ def test_resource_routes_authentication_and_readonly_contract(gateway, monkeypat
     assert post("resource-poll", {**auth, "joined": True, "cleanup": True})[0] == 400
     with closing(sqlite3.connect(path)) as db, db:
         assert db.execute("SELECT count(*) FROM worker_resource_reservations").fetchone() == (0,)
+
+@pytest.mark.parametrize("route", ["job-poll", "job-result"])
+@pytest.mark.parametrize("change", ["revoke", "rotate", "expire"])
+@pytest.mark.parametrize("already_received", [False, True])
+def test_assignment_routes_recheck_credential_after_gateway_auth(
+    gateway, monkeypatch, route, change, already_received,
+):
+    path, token, post = gateway
+    monkeypatch.setenv("ARENA_PHONE_WORKER_API_ENABLED", "1")
+    delivery = WorkerInferenceDelivery(path)
+    delivery.register_local_ready(WORKER, SHA, 4, machine_token=token)
+    job = dict(version=4, variant="standard", job_id="game_auth_12345678",
+               fen=chess.STARTING_FEN, model_sha256=SHA, max_tokens=32,
+               legal_moves=sorted(m.uci() for m in chess.Board().legal_moves),
+               timeout_seconds=90)
+    delivery.assign_from_arena(WORKER, job)
+    assigned = delivery.poll_assigned_job(WORKER)["job"]
+    result = dict(version=2, job_id=job["job_id"], uci="e2e4",
+                  lease_token=assigned["lease_token"])
+    auth = credentials(token)
+    if already_received:
+        assert post("job-result", {**auth, "result": result})[1]["state"] == "received_not_applied"
+    def snapshot():
+        with closing(sqlite3.connect(path)) as db:
+            return tuple(db.execute("SELECT * FROM " + table + " ORDER BY 1").fetchall()
+                         for table in ("worker_inference_assignments", "worker_inference_results",
+                                       "worker_job_safety"))
+    before = snapshot()
+    authenticate = WorkerTokenStore.authenticate
+    def invalidate_after_auth(store, worker_id, candidate):
+        accepted = authenticate(store, worker_id, candidate)
+        if accepted:
+            if change == "revoke":
+                store.revoke(worker_id)
+            elif change == "rotate":
+                store.issue(worker_id, ttl_seconds=600)
+            else:
+                with closing(sqlite3.connect(path)) as db, db:
+                    db.execute("UPDATE worker_tokens SET expires_at=0 WHERE worker_id=?", (worker_id,))
+        return accepted
+    monkeypatch.setattr(WorkerTokenStore, "authenticate", invalidate_after_auth)
+    request_body = {**auth, "result": result} if route == "job-result" else auth
+    code, body = post(route, request_body)
+    assert code == 401 and set(body) == {"error"}
+    assert snapshot() == before
+
+
+@pytest.mark.parametrize("version", [1, 2, 3, 4])
+def test_authenticated_assignment_and_idempotent_receipt(gateway, monkeypatch, version):
+    path, token, post = gateway
+    monkeypatch.setenv("ARENA_PHONE_WORKER_API_ENABLED", "1")
+    delivery = WorkerInferenceDelivery(path)
+    delivery.register_local_ready(WORKER, SHA, 4, machine_token=token)
+    job = dict(version=version, job_id="game_auth_12345678",
+               fen=chess.STARTING_FEN, model_sha256=SHA, max_tokens=32, timeout_seconds=90)
+    if version >= 2:
+        job["legal_moves"] = sorted(m.uci() for m in chess.Board().legal_moves)
+    if version >= 3:
+        job["variant"] = "standard"
+    delivery.assign_from_arena(WORKER, job)
+    auth = credentials(token)
+    code, data = post("job-poll", auth)
+    assert code == 200 and data["state"] == "assigned"
+    result = dict(version=1, job_id=job["job_id"], uci="e2e4")
+    if version == 4:
+        result.update(version=2, lease_token=data["job"]["lease_token"])
+    assert post("job-result", {**auth, "result": result})[1]["state"] == "received_not_applied"
+    assert post("job-result", {**auth, "result": result})[1]["state"] == "already_received"
+    assert post("job-poll", auth)[1]["state"] == "awaiting_arena"
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT COUNT(*) FROM worker_inference_results").fetchone() == (1,)
+        assert db.execute("SELECT state FROM worker_job_safety WHERE worker_id=?", (WORKER,)).fetchone() == ("running",)

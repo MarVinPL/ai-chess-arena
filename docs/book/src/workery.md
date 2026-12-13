@@ -79,3 +79,7 @@ Klient `runtime_unix_bridge.unix_request` zgłasza `BridgeError` dla błędów
 transportu podczas łączenia, wysyłania i odczytu odpowiedzi. Dotyczy to także
 `BrokenPipeError`, gdy peer zamknie połączenie przed wysłaniem żądania.
 Zmiana nie osłabia kontroli `SO_PEERCRED`/`allowed_uid` ani allowlisty endpointów.
+
+## Autoryzacja transakcyjna G3A (#467)
+
+G3A (#467): źródłowa autoryzacja transakcyjna S01/S02, bez aktywacji dispatch/handoff/benchmark, zmiany bazy lub nowych uprawnień. G3B/S03, G3C/S04 i G4 oraz #295 pozostają HOLD; wymagany odrębny odbiór CI i operacyjny.
