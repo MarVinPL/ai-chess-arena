@@ -62,6 +62,19 @@ last_preparation_check zachowuje rewizję sprawdzoną przez Gate, policy_version
 
 Zakończony prepare/reuse może pozostawić historyczny dowód dysku i energii oraz zweryfikowany plik cache. UI nie wiąże tych danych z current_session ani verified_digest silnika; nie wnioskuje o rezydencji modelu, ready, wykonaniu lub kompletnym RAM. Oryginalne znaczniki czasu, rewizja, identyfikator przygotowania i weryfikacji pozostają odrębne. Pole applied_revision nadal null; RAM, kontekst i wątki z prepare/reuse to not_applicable. Brak dowodu nie zastępuje niezależnego cleanup observera ani nie zezwala na zwolnienie hold.
 
+## Kontrakt błędów transportu UNIX (#537)
+
+`unix_request` opakowuje `OSError` z `connect`, `sendall`, `makefile` i
+`readline` w `BridgeError`, zachowując pierwotny wyjątek jako przyczynę.
+Strumień odpowiedzi jest zamykany również przy błędzie. Błędy programistyczne
+(np. `TypeError`) nie są maskowane. Nie oznacza to automatycznego ponawiania
+żądania ani dopuszczenia odrzuconego UID do backendu.
+
+Regresje w `tests/test_runtime_unix_bridge.py` wymuszają EPIPE bez zależności
+od kolejności wątków, sprawdzają propagację błędów programistycznych oraz brak
+wywołania upstream dla niewłaściwego UID. Testy rzeczywistego gniazda wymagają
+katalogu tymczasowego mieszczącego ścieżkę gniazda w limicie systemu AF_UNIX.
+
 ## Autoryzacja transakcyjna G3A (#467)
 
 G3A (#467): powiązanie odczytu przydziału i dzierżawy oraz zapisu receipt z aktualną autoryzacją. Nie zmieniono stosowania checkpointów, przejść idle ani dispatchu. G3B/G3C/G4 nadal poza zakresem.
