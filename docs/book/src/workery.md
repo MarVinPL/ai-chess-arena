@@ -107,3 +107,9 @@ Polityka v2 porządkuje wyłącznie kandydatów z kompletem aktualnych dowodów.
 ## Migawka przydziałów (#400)
 
 Adapter odczytowy łączy gotowość zgłoszoną w maszynowym protokole z aktualną zgodą i dokładnym admission. Ocenia kandydatów wyłącznie dla wskazanego modelu/strony pary o aktualnym priorytecie. Samo zgłoszenie gotowości albo obecność w rejestrze nie potwierdza pełnej konfiguracji wykonania. Koszt pamięci, limity, obsługiwany backend oraz opcjonalne zweryfikowane GGUF wymagają rzeczywistego zaufanego źródła; bez niego wynik jest unknown lub znaną blokadą. Nawet pozytywny wynik nie oznacza gotowości obu stron partii ani aktywnego dispatchu.
+
+## Kontrakt lokalnego launchera Android (#506 / #582)
+
+Istniejący launcher, Handoff, preflight i nadzorca pozostają jedyną ścieżką lokalnego ciężkiego builda. Handoff v2 dla data-v1 oraz jawnego legacy wiąże chroniony profil i tożsamość montowania z próbą; historyczny v1 nie autoryzuje nowej jednostki. Kontrola rezerwy systemowej obowiązuje w obu profilach niezależnie od urządzenia worktree; zachowane są dotychczasowe progi, agregacja budżetów i mechanizm HOLD do niezależnego rozliczenia. Brak operacyjnej authority i odbioru rzeczywistej przestrzeni montowania nadal blokuje aktywację. Kontrakt nie zmienia inferencji, przydziałów ani produkcji.
+
+Aktualizacja decyzji właściciela (11.12.2026, #581 / #506): źródłowa bramka rezerwy systemowej stosuje dokładnie 10 000 000 000 bajtów (10 GB), zastępując w tej roli 11 GiB. Lokalny próg startu 10 GiB, budżety sesji i rezerwy współdzielone nadal obowiązują. / oraz /data współdzielą jedną fizyczną pulę; odrębność wymagana przez profil pozostaje niezakwalifikowana. Zmiana źródłowa nie aktualizuje uruchomionej konfiguracji VPS. Kwalifikacja wersjonowana i operacyjny HOLD pozostają obowiązkowe; bez ciężkich buildów.
