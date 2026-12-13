@@ -261,6 +261,8 @@ jobs:
     if: needs.detect.outputs.worker_source == 'true' && needs.detect.outputs.windows == 'true'
     runs-on: windows-2022
     timeout-minutes: 70
+    env:
+      CARGO_INCREMENTAL: '0'
     defaults:
       run:
         working-directory: remote_worker_gui
@@ -284,6 +286,9 @@ jobs:
           mkdir -p scripts .github/actions
           git show HEAD:.gitmodules > .gitmodules
           git show HEAD:scripts/verify_cached_setup_node.py > scripts/verify_cached_setup_node.py
+          for helper in cargo_cache_key.py cargo_cache_policy.py; do
+            git show "HEAD:scripts/$helper" > "scripts/$helper"
+          done
           for helper in scripts/ci_npm_toolchain.cjs scripts/ci_npm_cache_key.cjs; do
             if git cat-file -e "HEAD:$helper" 2>/dev/null; then
               git show "HEAD:$helper" > "$helper"
@@ -364,10 +369,21 @@ jobs:
           cargo --version
           test "$(rustc --version | cut -d ' ' -f 2)" = 1.100.1
           test "$(cargo --version | cut -d ' ' -f 2)" = 1.100.1
-      - uses: swatinem/rust-cache@v2
+      - name: Qualify Cargo cache identity (Windows)
+        id: cargo-cache
+        working-directory: .
+        run: python scripts/cargo_cache_policy.py windows
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: steps.cargo-cache.outputs.restore == 'true' && steps.cargo-cache.outputs.prefix != ''
         with:
           workspaces: remote_worker_gui/src-tauri
-          key: windows
+          prefix-key: ${{ steps.cargo-cache.outputs.prefix }}
+          cache-provider: github
+          cache-bin: 'false'
+          cache-targets: 'false'
+          cache-on-failure: 'false'
+          # #578/#579 remains HOLD: the local collector cannot authorize saves.
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.save == 'true' }}
       - name: Build Windows executable
         shell: pwsh
         run: |

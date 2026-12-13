@@ -11,6 +11,8 @@ on:
       - 'tests/test_rust_ci_apt.py'
       - 'scripts/rust_ci_apt_cache.py'
       - 'tests/test_rust_ci_apt_cache.py'
+      - 'scripts/cargo_cache_*.py'
+      - 'tests/test_cargo_cache_*.py'
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,6 +21,9 @@ jobs:
     if: ${{ !(github.repository == 'MarVinPL/ai-chess-arena' && (github.ref == 'refs/heads/feat/issue-508-ci-toolchain' || (github.event_name == 'pull_request' && (github.event.pull_request.number == 577 || (github.event.pull_request.head.repo.full_name == 'MarVinPL/ai-chess-arena' && github.head_ref == 'feat/issue-508-ci-toolchain'))))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
     steps:
       - uses: actions/checkout@v7
       - name: Install pinned Rust toolchain using rustup
@@ -71,9 +76,21 @@ jobs:
           key: rust-host-debs-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.apt-manifest.outputs.digest }}
       - name: Verify host test dependencies
         run: python3 scripts/rust_ci_apt.py verify --plan "$RUNNER_TEMP/rust-apt-plan.json"
+      - name: Qualify Cargo cache identity (Rust tests)
+        id: cargo-cache
+        working-directory: .
+        run: python3 scripts/cargo_cache_policy.py rust-tests
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: steps.cargo-cache.outputs.restore == 'true' && steps.cargo-cache.outputs.prefix != ''
+        with:
+          workspaces: remote_worker_gui/src-tauri
+          prefix-key: ${{ steps.cargo-cache.outputs.prefix }}
+          cache-provider: github
+          cache-bin: 'false'
+          cache-targets: 'false'
+          cache-on-failure: 'false'
+          # HOLD #578/#579: collector cannot authorize saves.
+          save-if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.save == 'true' }}
       - name: Run Rust library tests (no desktop packaging)
         working-directory: remote_worker_gui/src-tauri
-        env:
-          CARGO_PROFILE_TEST_DEBUG: '0'
-          CARGO_INCREMENTAL: '0'
         run: cargo test --locked --lib
