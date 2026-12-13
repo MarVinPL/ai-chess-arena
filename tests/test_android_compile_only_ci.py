@@ -78,7 +78,7 @@ def test_compile_only_has_no_binary_publication_or_post_build_cache_save():
     assert "package-manager-cache: false" in BUILD
     assert "cache: npm" not in BUILD
     assert "cache-jdk: false" in BUILD
-    assert "save-if: 'false'" in BUILD.split("uses: swatinem/rust-cache@v2", 1)[1].split("      - name:", 1)[0]
+    assert "save-if: 'false'" in BUILD.split("uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0", 1)[1].split("      - name:", 1)[0]
     assert set(re.findall(r"^          path: (.+)$", BUILD, re.M)) == {
         ".github/actions/setup-node", ".github/actions/setup-java",
         "/home/runner/.gradle/wrapper", "~/.gradle/caches/modules-2"}

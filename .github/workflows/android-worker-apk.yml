@@ -17,6 +17,7 @@ jobs:
         working-directory: remote_worker_gui
     env:
       CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
       GRADLE_OPTS: '-Dorg.gradle.workers.max=2 -Dorg.gradle.parallel=false -Dorg.gradle.jvmargs=-Xmx1536m'
     steps:
       - uses: actions/checkout@v7
@@ -160,11 +161,19 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
-      - uses: swatinem/rust-cache@v2
+      - name: Qualify Cargo cache identity (Android)
+        id: cargo-cache
+        working-directory: .
+        run: python3 scripts/cargo_cache_policy.py android
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: steps.cargo-cache.outputs.restore == 'true' && steps.cargo-cache.outputs.prefix != ''
         with:
           workspaces: remote_worker_gui/src-tauri
-          key: android-arm64
-          # Restore existing Rust dependencies, never save build outputs.
+          prefix-key: ${{ steps.cargo-cache.outputs.prefix }}
+          cache-provider: github
+          cache-bin: 'false'
+          cache-targets: 'false'
+          cache-on-failure: 'false'
           save-if: 'false'
       - name: Initialize Android Worker
         run: |
