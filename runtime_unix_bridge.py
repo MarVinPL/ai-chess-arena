@@ -184,11 +184,11 @@ def unix_request(socket_path: str | Path, method: str, path: str, body: bytes = 
     }, separators=(",", ":")).encode() + b"\n"
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
         client.settimeout(timeout_seconds)
-        client.connect(str(socket_path))
-        client.sendall(payload)
-        stream = client.makefile("rb")
         try:
-            line = stream.readline(MAX_WIRE_RESPONSE_BYTES + 1)
+            client.connect(str(socket_path))
+            client.sendall(payload)
+            with client.makefile("rb") as stream:
+                line = stream.readline(MAX_WIRE_RESPONSE_BYTES + 1)
         except OSError as exc:
             raise BridgeError("Most odrzucił połączenie.") from exc
     if not line:

@@ -1,5 +1,9 @@
 # CI/CD i wydania
 
+## Audyt zależności Rust (#434)
+
+Zmiana lockfile podlega pełnemu cargo-audit i regresji cargo test --locked --lib. Aktualizacja serde_json do 1.0.157 usuwa trzy advisory z audytu wersji; serde/serde_core/serde_derive 1.0.230 oraz pin-project-lite 0.2.19 zastępują wersje wycofane. Pozostają ostrzeżenia chrono, proc-macro-error i glib, bez wyciszeń. Lokalny PASS nie zastępuje CI dokładnego HEAD ani odbioru Android ARM64.
+
 Status: dokumentacja robocza, nie potwierdza wdrożenia ani fizycznego odbioru.
 
 Zakres: testy, kompilacja, cache, podpisywanie, wydania i rollback. Scalenie kodu nie oznacza wdrożenia.
@@ -184,6 +188,8 @@ potwierdzić przypięty oficjalny SDK/CLI, zaufany publisher OIDC z main,
 allowlistę danych, niezmienną wersję i odczyt SHA-256 po publikacji oraz
 bezpłatność. Nie dodano workflow publikacji ani HF Jobs.
 
+Przed kompilacją job mierzy bajty lokalnych dystrybucji SDK, NDK, JDK, Rust i zależności npm. Dla Gradle wybiera pojedynczą instalację zgodną z dystrybucją wrappera. Wpisy niezmierzone pozostają nieznane przy ocenie REUSE.
+
 ## Selektywne kompilacje Workera
 
 Po odbiorze #381 zmiany specyficzne dla Windows, w tym icon.ico, uruchomią kompilację Windows x64. Wspólne źródła mogą uruchomić również Androida. Zmiany dokumentacji i testów pomijają obie platformy. Zmiana worker-multiplatform.yml lub android-worker-apk.yml uruchamia kontrolę Android ARM64, a sam plik workflow nie uruchamia Windows. Linux i macOS pozostają wstrzymane.
@@ -191,6 +197,14 @@ Po odbiorze #381 zmiany specyficzne dla Windows, w tym icon.ico, uruchomią komp
 Kontrolna kompilacja Windows wymaga osobnego zatwierdzenia. Job tworzy niepodpisany EXE i SHA-256. Wysyłanie artefaktu jest ograniczone do push na main. Podpisywanie Androida pozostaje odrębne.
 
 Git dla Windows odrzuca nazwy niektórych jednostek systemd. Zadanie sprawdza SHA zdarzenia i eksportuje bezpośrednio drzewo remote_worker_gui. Osobno pobiera metadane oraz skrypty weryfikujące setup-node. Przed zapisaniem sumy SHA-256 sprawdza format PE x64, wersję i brak podpisu. Przebieg kontrolny #48930216883 potwierdził wersję 0.1.5 na 22555f93. Docelowy workflow wymaga osobnego odbioru.
+
+## Optymalizacja i odblokowanie cache kompilacji Windows (#635)
+
+Job `windows` w `.github/workflows/worker-multiplatform.yml` używa przypiętej akcji `swatinem/rust-cache` v2.9.3 z `cache-targets: true` dla `remote_worker_gui/src-tauri`. Na `push` do `refs/heads/main` skrypt `scripts/cargo_cache_policy.py` weryfikuje zakres `windows-main` oraz sprawdza read-only budżet GitHub Actions Cache (`actions: read`, limit ≤ 8 GB, fail-closed przy błędzie lub przekroczeniu). Joby `pull_request` przywracają ten sam prefiks `windows-main` w trybie read-only (`save-if: false`). Kompilacja używa `npx tauri build --no-bundle -- --bin ai-chess-arena-worker` (pomija zbędne cele `staticlib`/`cdylib` na Windows) oraz best-effort wykluczenia katalogu roboczego z Windows Defender. Zmiany `scripts/cargo_cache_policy.py` i `scripts/cargo_cache_key.py` uruchamiają selektywny job `windows`.
+
+## Inwentaryzacja cache GitHub Actions (#578, etap 2D)
+
+Kontroler `scripts/github_cache_maintenance.py` wykonuje wyłącznie GET i przygotowuje plan dry-run; odczytuje metadane, sprawdza paginację, ponownie stan PR i inwentarz oraz obserwuje potencjalnych writerów. Nowy workflow ma wyłącznie ręczny trigger, warunek main i uprawnienia odczytowe; nie uruchamiano go. Nie ma ścieżki DELETE, automatycznego cleanup, harmonogramu ani zatwierdzonego limitu administracyjnego. Limit 10 GiB w planie cache GitHub nie jest rezerwą dysku VPS (docelowo 10 000 000 000 B, jedna fizyczna pula). Po synchronizacji z main oba tryby Python CI zachowują GitHub-hosted, przypięty bootstrap profilu dev i pełne pytest z jego venv, bez zdalnego cache pip; bootstrap wymusza --no-cache-dir w obu trybach. Ręczne isolated nie wznawia cache i nie daje nowych uprawnień. Wszystkie istniejące HOLD dla cache, wykonania i wydania obowiązują.
 
 ## Lokalny build Android i profil dysku (#506 / #582)
 

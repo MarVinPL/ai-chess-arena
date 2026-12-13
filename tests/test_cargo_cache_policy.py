@@ -248,7 +248,8 @@ def test_workflow_policy(file, job, platform):
     assert action["uses"] == "swatinem/rust-cache@" + PIN
     inputs = action["with"]
     assert inputs["cache-provider"] == "github"
-    assert inputs["cache-targets"] == inputs["cache-bin"] == inputs["cache-on-failure"] == "false"
+    assert inputs["cache-bin"] == inputs["cache-on-failure"] == "false"
+    assert inputs["cache-targets"] == ("true" if platform == "windows" else "false")
     assert "shared-key" not in inputs and "key" not in inputs
     if platform == "release":
         assert action["if"] == "${{ false }}"
@@ -265,6 +266,8 @@ def test_workflow_policy(file, job, platform):
     if platform == "android":
         assert inputs["save-if"] == "false"
     else:
+        assert job["permissions"] == {"contents": "read", "actions": "read"}
+        assert collector["env"] == {"GITHUB_TOKEN": "${{ github.token }}"}
         assert inputs["save-if"] == "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.save == 'true' }}"
         assert 'git show "HEAD:scripts/$helper"' in steps[0]["run"]
 
@@ -307,3 +310,69 @@ def test_rust_tests_workflow_hold():
     assert action["uses"] == "swatinem/rust-cache@" + PIN
     assert action["with"]["cache-targets"] == action["with"]["cache-bin"] == action["with"]["cache-on-failure"] == "false"
     assert action["with"]["save-if"] == "${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.save == 'true' }}"
+
+
+def test_windows_main_authorizes_restore_and_save_under_budget(worker):
+    root, _, env, run = worker
+    env.update(
+        RUNNER_OS="Windows",
+        GITHUB_EVENT_NAME="push",
+        GITHUB_REF="refs/heads/main",
+        GITHUB_REF_NAME="main",
+        GITHUB_REPOSITORY="MarVinPL/ai-chess-arena",
+    )
+    allowed = policy.collect_worker("windows", root, env, run, budget_checker=lambda _: True)
+    assert allowed["domain"] == "windows-main"
+    assert allowed["restore"] is True and allowed["save"] is True
+    assert allowed["prefix"].startswith("arena-cargo-v1-")
+
+    blocked = policy.collect_worker("windows", root, env, run, budget_checker=lambda _: False)
+    assert blocked["domain"] == "windows-main"
+    assert blocked["restore"] is True and blocked["save"] is False
+    assert blocked["prefix"] == allowed["prefix"]
+
+
+def test_windows_pr_restores_main_prefix_readonly(worker):
+    root, _, env, run = worker
+    env.update(
+        RUNNER_OS="Windows",
+        GITHUB_REPOSITORY="MarVinPL/ai-chess-arena",
+    )
+    pr_result = policy.collect_worker("windows", root, env, run, budget_checker=lambda _: True)
+    assert pr_result["domain"] == "windows-pr"
+    assert pr_result["restore"] is True and pr_result["save"] is False
+
+    env.update(GITHUB_EVENT_NAME="push", GITHUB_REF="refs/heads/main", GITHUB_REF_NAME="main")
+    main_result = policy.collect_worker("windows", root, env, run, budget_checker=lambda _: True)
+    assert pr_result["prefix"] == main_result["prefix"]
+
+
+def test_check_github_cache_budget_fail_closed():
+    import io, json as _json
+
+    class FakeResp:
+        def __init__(self, payload, status=200):
+            self._data = _json.dumps(payload).encode("utf-8")
+            self.status = status
+        def read(self):
+            return self._data
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+
+    base_env = {"GITHUB_TOKEN": "tok", "GITHUB_REPOSITORY": "MarVinPL/ai-chess-arena"}
+    assert policy.check_github_cache_budget(
+        base_env, urlopen=lambda req, timeout=5: FakeResp({"active_caches_size_in_bytes": 3_000_000_000})
+    ) is True
+    assert policy.check_github_cache_budget(
+        base_env, urlopen=lambda req, timeout=5: FakeResp({"active_caches_size_in_bytes": 8_500_000_000})
+    ) is False
+    assert policy.check_github_cache_budget(
+        base_env, urlopen=lambda req, timeout=5: FakeResp({"active_caches_size_in_bytes": True})
+    ) is False
+    assert policy.check_github_cache_budget(
+        base_env, urlopen=lambda req, timeout=5: (_ for _ in ()).throw(OSError("offline"))
+    ) is False
+    assert policy.check_github_cache_budget({"GITHUB_REPOSITORY": "MarVinPL/ai-chess-arena"}) is False
+    assert policy.check_github_cache_budget({"GITHUB_TOKEN": "tok", "GITHUB_REPOSITORY": "../bad"}) is False
