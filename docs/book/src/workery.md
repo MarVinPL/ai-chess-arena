@@ -99,3 +99,11 @@ B3.1A wzmacnia natywną rekoncyliację po instalacji: rozbieżne lub niepełne d
 ## Trwały zamiar sesji i recovery pre-commit (#463, B3.1B)
 
 B3.1B dodaje trwały zamiar utworzenia sesji w istniejącym PendingHold oraz powiązanie sesji w PendingInstall przed zapisem APK. Odzyskiwanie niezatwierdzonej osieroconej sesji dotyczy wyłącznie dokładnie rozpoznanego nowego protokołu, nigdy wznowienia instalacji. Zapis legacy albo niejednoznaczny pozostaje zablokowany. Obie bramki przerwanej aktualizacji nadal wyłączone; odbiór Androida #473.
+
+## Rekomendacje przydziałów (#400)
+
+Polityka v2 porządkuje wyłącznie kandydatów z kompletem aktualnych dowodów. Znana blokada oznacza `unavailable`, brak wystarczających dowodów `unknown`; remis rekomendowanych kandydatów rozstrzyga Worker ID, nie szacowana wydajność. Odbiór kontraktu i adaptera nie uruchamia dispatchu, nie zmienia kolejki i nie integruje jeszcze widoku WWW ani schedulera.
+
+## Migawka przydziałów (#400)
+
+Adapter odczytowy łączy gotowość zgłoszoną w maszynowym protokole z aktualną zgodą i dokładnym admission. Ocenia kandydatów wyłącznie dla wskazanego modelu/strony pary o aktualnym priorytecie. Samo zgłoszenie gotowości albo obecność w rejestrze nie potwierdza pełnej konfiguracji wykonania. Koszt pamięci, limity, obsługiwany backend oraz opcjonalne zweryfikowane GGUF wymagają rzeczywistego zaufanego źródła; bez niego wynik jest unknown lub znaną blokadą. Nawet pozytywny wynik nie oznacza gotowości obu stron partii ani aktywnego dispatchu.

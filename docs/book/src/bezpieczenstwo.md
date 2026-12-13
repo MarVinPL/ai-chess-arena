@@ -164,3 +164,11 @@ Opis wydania nie autoryzuje instalacji: natywne IPC odczytuje ograniczony JSON H
 ## Wiązanie przerwanej instalacji (#463, 4B2)
 
 Istniejący bound_password #465 sprawdza kanoniczny HTTPS origin, Worker ID i generację poświadczenia; permit obejmuje całą operację. Przed mutującym żądaniem PendingHold zawiera dokładny STOP, identyfikator przypiętego wydania, SHA-256 APK i poprzedni/docelowy versionCode. PendingInstall wiąże ten rekord skrótem z separacją domeny. Nie ma fallback do idle, drugiego hold ani ponownego tworzenia rezerwacji po utracie odpowiedzi; wyłącznie interrupted-check z nowym nonce. Rezerwacja B1 jest sprawdzana po zapisie dziennika sesji, przed commit; oryginalny termin ważności i monotoniczny limit nie są odnawiane. Weryfikacja historycznego certyfikatu, jednego signera, pakietu, wersji i strumienia APK pozostaje wymagana. Serwerowe pause/resume/hold i bramki #467 blokują przydziały. Pełny odbiór #465/#467 i #373 pozostaje osobny.
+
+## Ważność dowodów rekomendacji (#400)
+
+Brak aktualnego poświadczenia, zgody lub pomiarów bieżącej epoki nie daje pozytywnej rekomendacji. Zakończenie ważności tokenu ogranicza również ważność rekomendacji. Migawki odczytane przed rotacją albo odwołaniem nie mogą być używane do następnej oceny, nawet gdy zegar zwraca tę samą milisekundę. Odczyt w trwającej transakcji może widzieć wcześniejszy spójny stan; termin ważności nie gwarantuje jego niezmienności. Każdy rzeczywisty przydział nadal wymaga dotychczasowej autorytatywnej walidacji w transakcji zapisu. Sekret i jego digest nie należą do kontraktu rekomendacji.
+
+## Granice odczytowej rekomendacji (#400)
+
+Adapter nie zastępuje transakcji zapisu przydziału. Bramka `check_assignment` pozostaje bez zmian: idle, aktualne poświadczenie i readiness, zgodność digestu/protokołu, blokady rezerwacji zasobów, maintenance, inicjalizacji dziennika, aktualizacji, pause/resume, nierozliczonego wykonania i wyniku. Niepełny schemat tych autorytetów nie daje pozytywnego wyniku. Odwołanie zgody lub rotacja są widoczne w następnej transakcji nawet przy identycznym czasie. Odczyt w WAL może legalnie zakończyć się na wcześniejszym spójnym stanie. Rekomendacje mają dodatkowy górny limit 5 s i krótsze terminy dowodów; nie są lease. Nie zmieniono STOP/ACK, fencing, checkpointów ani flag wykonawczych.

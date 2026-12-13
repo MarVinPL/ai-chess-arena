@@ -58,3 +58,11 @@ Istniejący POST `/api/remote-workers/update-resume-status` przyjmuje worker_id,
 ## Warianty przerwanej aktualizacji (#463, 4B2)
 
 Istniejące POST update-resume-status i update-reserve zachowują dotychczasowe formaty i limity. Ścisłe warianty mode=interrupted-offer (odczyt dokładnego STOP/ACK), interrupted-reserve (finalizacja B1) i interrupted-check (wyłącznie istniejące potwierdzenie, nigdy nowa rezerwacja) korzystają z tych samych uwierzytelnienia, nonce, parsera i rate policy. Origin musi odpowiadać kanonicznemu, skonfigurowanemu ARENA_AUTH_ORIGIN; Host i forwarding nie są dowodem. Odpowiedź nie zwraca tokenu hold ani bajtów checkpointu, install_allowed=false i resume_available=false. Ścieżka pozostaje wyłączona w kodzie; wymaga też istniejących bramek Worker API i STOP observer. Brak nowych tras lub listenera.
+
+## Rekomendacje Workerów — kontrakt wewnętrzny (#400)
+
+Rekomendacje nie mają odrębnej trasy HTTP. Polityka v2 przyjmuje dowody wybranej już pary i bieżącej konfiguracji, zgody oraz poświadczenia z tego samego odczytu. Zwraca stan, przyczyny, ranking, czas oceny i górną granicę ważności. Ten wynik nie przyznaje prawa do zadania. Adapter migawki jest wewnętrzny; integracja konsumentów WWW pozostaje oddzielna (#353/#359).
+
+## Migawka rekomendacji koordynatora (#400)
+
+Wewnętrzne `read_coordinator_recommendations` przyjmuje zaufany selektor: turniej, parę, stronę, model, wersję, decyzję admission, zakres, konfigurację i wersję protokołu. Nie jest endpointem HTTP ani poleceniem dla Workera. Zwraca identyfikator pary o aktualnym priorytecie, wynik kontroli kolejki i admission oraz ranking dla wybranej strony; nie ujawnia tokenu ani jego skrótu. Nie wybiera wykonawcy i nie daje uprawnienia do rozpoczęcia partii. Brak lub błąd dowodów oznacza niepotwierdzoną rekomendację lub odrzucenie wyliczenia. Integracja konsumentów WWW #353/#359 jest oddzielna.
