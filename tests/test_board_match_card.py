@@ -108,7 +108,9 @@ if(labelUpdates!==2)throw Error('changed position should update accessible name'
         self.assertIn("aspect-ratio:1/1", CSS)
         self.assertIn("100dvh - 445px", CSS)
         self.assertIn("@media(orientation:portrait),(max-width:760px)", CSS)
-        self.assertIn("@media(max-width:390px)", CSS)
+        # #303 A2 keeps the compact two-column cards at 360–390px.
+        # Playwright checks the actual 359/360 boundary.
+        self.assertRegex(CSS, r"@media\(max-width:359px\)\s*\{\s*#view-live \.player-summary\{grid-template-columns:minmax\(0,1fr\)\}")
         self.assertIn("button:focus-visible", CSS)
 
 

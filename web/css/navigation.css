@@ -43,3 +43,30 @@
 /* Accessible control boundaries and consistent keyboard focus. */
 .field{border-color:#829da8}
 button:focus-visible,a[href]:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible{outline:3px solid #f1d99d;outline-offset:3px}
+
+/* #303 A3: larger touch targets without changing desktop density or actions.
+   A labelled native checkbox keeps its glyph; the label is the target. */
+@media (orientation:portrait), (max-width:760px), (pointer:coarse){
+ .arena-navigation a,
+ .wrap .top button,
+ #arena-view-root :is(button,select,textarea,input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),summary),
+ #tournament-notifications :is(button,summary),
+ #arena-view-root label:has(> input:is([type="checkbox"],[type="radio"])){
+  min-height:44px;
+  min-width:44px;
+  max-width:100%;
+  box-sizing:border-box;
+ }
+ #arena-view-root :is(button,summary),#tournament-notifications :is(button,summary){overflow-wrap:anywhere}
+ #arena-view-root label:has(> input:is([type="checkbox"],[type="radio"])){
+  display:inline-flex;align-items:center;gap:8px;padding:4px;
+  overflow-wrap:anywhere;
+ }
+ #arena-view-root label > input:is([type="checkbox"],[type="radio"]){flex:none}
+ #arena-view-root a[href][data-icon], #tournament-notifications a[href]{
+  display:inline-flex;align-items:center;min-height:44px;min-width:44px;
+  max-width:100%;padding-block:4px;overflow-wrap:anywhere;
+ }
+ #event-journal-filter{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+ #event-journal-filter :is(input,button){width:100%;min-width:0}
+}

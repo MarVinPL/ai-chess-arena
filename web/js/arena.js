@@ -155,7 +155,8 @@ function renderExecutionProgress(s, now=Date.now()/1000){
    else{progress.max=1;progress.value=0;set('[data-execution-bytes]','');}
  }
 }
-async function refreshLive(){try{const r=await fetch('/api/live',{cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);const s=await r.json();renderExecutionProgress(s);const hasPairing=Boolean(s.pairing_id&&s.white&&s.black);const terminalStage=['idle','completed','stopped','failed','error','blocked','game_finished','game_failed','game_adjudicated'].includes(s.stage);$('active-players').textContent=hasPairing?((terminalStage?'Ostatnia para: ':s.game_state==='active'?'Aktywna para: ':'Przygotowywana para: ')+s.white+' vs '+s.black):'Brak aktywnej partii';$('match-kind').textContent=hasPairing?((s.white===s.black?'Self-play — wyłączony z Elo':'Mecz dwóch różnych modeli')+(terminalStage?' · '+s.stage:'')):'—';const currentModel=arenaModels.find(m=>m.filename===s.model||m.name===s.model);$('generating-model').textContent=hasPairing&&!terminalStage&&s.game_state==='active'&&s.model?(currentModel?currentModel.name:s.model):'—';if(s.pairing_id){tournamentBoardActive=true;draw(s.fen||START_FEN,Array.isArray(s.moves)?s.moves:[]);renderLastMove(s.moves);renderPieceInventory(s.fen||START_FEN);const material=materialAdvantage(s.fen||START_FEN);$('white').textContent=(s.white||'Białe')+' · białe ('+formatMaterialScore(material.white)+')';$('black').textContent=(s.black||'Czarne')+' · czarne ('+formatMaterialScore(material.black)+')'}else if(['idle','starting','completed','stopped','failed','error','blocked','tournament_preflight','pairing_select','passkey_prepare'].includes(s.stage)||s.execution_phase==='model_test'){tournamentBoardActive=false} $('live-stage').textContent=(s.message||'Oczekiwanie na turniej')+' · '+(s.stage||'idle');$('live-model').textContent=s.model||((s.white&&s.black)?s.white+' vs '+s.black:'—');$('live-color').textContent=({white:'białe',black:'czarne'}[s.color]||'—')+(s.pairing_id?' · para #'+s.pairing_id:'')+(s.question_no?' · Passkey '+s.question_no+'/3':'');$('live-time').textContent=s.stage==='generating'&&s.generation_started_at?Math.max(0,(Date.now()/1000-s.generation_started_at)).toFixed(1)+' s':(s.elapsed_seconds!=null?s.elapsed_seconds+' s':'—');$('live-move').textContent=s.proposed_move||((s.last_move&&s.last_move.san)?s.last_move.san+' ('+s.last_move.uci+')':'—');$('live-fen').textContent=s.fen||'Brak aktywnej pozycji.';$('live-legal').textContent=Array.isArray(s.legal_moves)?s.legal_moves.join(', '):'—';$('live-response').textContent=s.response||'Brak odpowiedzi.';const moves=Array.isArray(s.moves)?s.moves:[];if(moves.length)$('live-response').textContent+='\n\nRuchy: '+moves.map(m=>m.ply+'. '+m.model+': '+m.san+' ['+m.seconds+' s]').join(' · ');$('live-events').textContent=(s.events||[]).map(e=>e.at+' · '+e.message+(e.model?' · '+e.model:'')+(e.response?' · '+e.response:'')).join('\n')||'Brak zdarzeń.';}catch(e){renderExecutionProgress({stage:'unavailable',message:'Błąd odczytu statusu'});$('live-stage').textContent='Błąd odczytu statusu: '+e}}
+function setLiveMatchText(id,text){const node=$(id);if(node.textContent!==text)node.textContent=text;}
+async function refreshLive(){try{const r=await fetch('/api/live',{cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);const s=await r.json();renderExecutionProgress(s);const hasPairing=Boolean(s.pairing_id&&s.white&&s.black);const terminalStage=['idle','completed','stopped','failed','error','blocked','game_finished','game_failed','game_adjudicated'].includes(s.stage);setLiveMatchText('active-players',hasPairing?((terminalStage?'Ostatnia para: ':s.game_state==='active'?'Aktywna para: ':'Przygotowywana para: ')+s.white+' vs '+s.black):'Brak aktywnej partii');setLiveMatchText('match-kind',hasPairing?((s.white===s.black?'Self-play — wyłączony z Elo':'Mecz dwóch różnych modeli')+(terminalStage?' · '+s.stage:'')):'—');const currentModel=arenaModels.find(m=>m.filename===s.model||m.name===s.model);setLiveMatchText('generating-model',hasPairing&&!terminalStage&&s.game_state==='active'&&s.model?(currentModel?currentModel.name:s.model):'—');if(s.pairing_id){tournamentBoardActive=true;draw(s.fen||START_FEN,Array.isArray(s.moves)?s.moves:[]);renderLastMove(s.moves);renderPieceInventory(s.fen||START_FEN);const material=materialAdvantage(s.fen||START_FEN);$('white').textContent=(s.white||'Białe')+' · białe ('+formatMaterialScore(material.white)+')';$('black').textContent=(s.black||'Czarne')+' · czarne ('+formatMaterialScore(material.black)+')'}else if(['idle','starting','completed','stopped','failed','error','blocked','tournament_preflight','pairing_select','passkey_prepare'].includes(s.stage)||s.execution_phase==='model_test'){tournamentBoardActive=false} setLiveMatchText('live-stage',(s.message||executionStageLabels[s.stage]||'Brak danych o etapie')+' · '+(s.stage||'unavailable'));$('live-model').textContent=s.model||((s.white&&s.black)?s.white+' vs '+s.black:'—');$('live-color').textContent=({white:'białe',black:'czarne'}[s.color]||'—')+(s.pairing_id?' · para #'+s.pairing_id:'')+(s.question_no?' · Passkey '+s.question_no+'/3':'');$('live-time').textContent=s.stage==='generating'&&s.generation_started_at?Math.max(0,(Date.now()/1000-s.generation_started_at)).toFixed(1)+' s':(s.elapsed_seconds!=null?s.elapsed_seconds+' s':'—');$('live-move').textContent=s.proposed_move||((s.last_move&&s.last_move.san)?s.last_move.san+' ('+s.last_move.uci+')':'—');$('live-fen').textContent=s.fen||'Brak aktywnej pozycji.';$('live-legal').textContent=Array.isArray(s.legal_moves)?s.legal_moves.join(', '):'—';$('live-response').textContent=s.response||'Brak odpowiedzi.';const moves=Array.isArray(s.moves)?s.moves:[];if(moves.length)$('live-response').textContent+='\n\nRuchy: '+moves.map(m=>m.ply+'. '+m.model+': '+m.san+' ['+m.seconds+' s]').join(' · ');$('live-events').textContent=(s.events||[]).map(e=>e.at+' · '+e.message+(e.model?' · '+e.model:'')+(e.response?' · '+e.response:'')).join('\n')||'Brak zdarzeń.';}catch(e){renderExecutionProgress({stage:'unavailable',message:'Błąd odczytu statusu'});setLiveMatchText('live-stage','Błąd odczytu statusu: '+e);setLiveMatchText('active-players','Stan pary nieznany');setLiveMatchText('match-kind','—');setLiveMatchText('generating-model','—')}}
 const liveWorkerResourceList=$('live-worker-resources');
 const liveWorkerResourceState=$('live-worker-resources-state');
 let readingLiveWorkerResources=false;
@@ -405,6 +406,68 @@ function tournamentStandingRows(d){
  const ranked=Number(d.progress?.league?.completed)>0;
  return {ranked,headers:ranked?['#','Zawodnik','Pkt','Partie','W','R','P']:['Zawodnik','Pkt','Partie'],
  rows:(d.standings||[]).map((x,i)=>ranked?[i+1,x.name,x.points,x.played,x.wins,x.draws,x.losses]:[x.name,'—',0])};
+}
+// #303 A9: restore a removed control only if it owned focus at render time.
+function restoreTournamentStandingFocus(summary){
+ const target=summary?.getClientRects().length?summary:$('tournament-tab-standings');
+ if(!target.getClientRects().length)return;
+ target.focus({preventScroll:true});
+ if(document.activeElement===target)target.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});
+}
+// #303 A4: one standings table; the compact disclosure is presentation only.
+function renderTournamentStandings(d,standing){
+ const host=$('tournament-standings');
+ const active=document.activeElement;
+ const hadFocus=active!==host&&host.contains(active);
+ const previous=[...host.querySelectorAll('details[data-model-id]')];
+ const expanded=new Set(previous.filter(x=>x.open).map(x=>x.dataset.modelId));
+ const focused=previous.find(x=>x.contains(active))?.dataset.modelId;
+ if(!standing.rows.length){
+  host.textContent='Brak danych.';
+  if(hadFocus)restoreTournamentStandingFocus(null);
+  return;
+ }
+ const table=document.createElement('table');
+ table.className='league-table tournament-standings-table';
+ table.setAttribute('aria-labelledby','tournament-heading-standings');
+ const columns=standing.ranked?['rank','name','points','played','extra','extra','extra']:['name','points','played'];
+ const labels=standing.ranked?['Miejsce','Zawodnik','Punkty','Partie','Wygrane','Remisy','Przegrane']:['Zawodnik','Punkty','Partie'];
+ const header=table.createTHead().insertRow();
+ standing.headers.forEach((value,i)=>{
+  const th=document.createElement('th');th.scope='col';th.className='standing-'+columns[i];
+  th.textContent=value;th.setAttribute('aria-label',labels[i]);header.append(th);
+ });
+ const body=table.createTBody();
+ const ids=(d.standings||[]).map(x=>Number.isSafeInteger(x.model_id)&&x.model_id>0?String(x.model_id):null);
+ const uniqueIds=new Set(ids.filter(id=>id!==null&&ids.indexOf(id)===ids.lastIndexOf(id)));
+ let restoreFocus=null;
+ standing.rows.forEach((row,index)=>{
+  const tr=body.insertRow(),modelId=ids[index];
+  row.forEach((value,i)=>{
+   const column=columns[i],cell=document.createElement(column==='name'?'th':'td');
+   cell.className='standing-'+column;
+   if(column==='name')cell.scope='row';
+   cell.textContent=String(value);
+   if(column==='name'&&standing.ranked){
+    const details=document.createElement('details');details.className='standing-disclosure';
+    const summary=document.createElement('summary');summary.textContent='Szczegóły';
+    summary.setAttribute('aria-label','Szczegóły — '+String(value)+' · miejsce '+row[0]);
+    const stats=document.createElement('dl');
+    ['Wygrane','Remisy','Przegrane'].forEach((label,j)=>{
+     const dt=document.createElement('dt'),dd=document.createElement('dd');
+     dt.textContent=label;dd.textContent=String(row[4+j]);stats.append(dt,dd);
+    });
+    if(uniqueIds.has(modelId)){
+     details.dataset.modelId=modelId;details.open=expanded.has(modelId);
+     if(focused===modelId)restoreFocus=summary;
+    }
+    details.append(summary,stats);cell.append(details);
+   }
+   tr.append(cell);
+  });
+ });
+ host.replaceChildren(table);
+ if(hadFocus)restoreTournamentStandingFocus(restoreFocus);
 }
 function tournamentFixturePresentation(x){
  const saved=x.status==='completed'&&Number.isSafeInteger(x.saved_game_id)&&x.saved_game_id>0&&['1-0','0-1','1/2-1/2'].includes(x.result);
@@ -688,7 +751,7 @@ async function loadTournamentView(id){
   $('tournament-progress').textContent='Liga: '+p.league.completed+'/'+p.league.planned+' · Puchar: '+p.draft.completed+'/'+p.draft.planned+' · Łącznie: '+p.total.completed+'/'+p.total.planned+' rozegranych (wyłącznie zapisane, poprawnie powiązane wyniki).';
   const standings=tournamentStandingRows(d);
   $('tournament-heading-standings').textContent=standings.ranked?'Klasyfikacja ligowa':'Uczestnicy — jeszcze bez klasyfikacji';
-  tableRows('tournament-standings',standings.rows,standings.headers);
+  renderTournamentStandings(d,standings);
   renderTournamentQueue(d.dispatch_queue);
   renderTournamentFixtures(d.fixtures||[]);
   renderTournamentBracket(d);

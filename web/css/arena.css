@@ -154,3 +154,28 @@ button.stop{background:#744b4b;border-color:#986363}
 #tournament-queue{overflow-wrap:anywhere}
 
 #tournament-statistics-list{overflow-wrap:anywhere}
+
+/* #303 A4/A6: the original standings order, with a compact mobile disclosure.
+   Reserve numeric columns: a long name must not squeeze scores into digits
+   on separate lines. The compact rules below keep their existing proportions. */
+.tournament-standings-table{table-layout:fixed;width:100%}
+.tournament-standings-table .standing-rank{width:5ch}
+.tournament-standings-table :is(.standing-points,.standing-played,.standing-extra){width:9ch;font-variant-numeric:tabular-nums}
+.tournament-standings-table .standing-name{text-align:left;font-weight:600;overflow-wrap:anywhere}
+.tournament-standings-table .standing-disclosure{display:none}
+.tournament-standings-table summary,#tournament-tab-standings{scroll-margin:7px}
+.tournament-standings-table :is(th,td){vertical-align:top}
+@media(orientation:portrait),(max-width:760px),(pointer:coarse) and (max-width:950px){
+ .tournament-standings-table{table-layout:fixed;width:100%}
+ .tournament-standings-table :is(th,td){padding:6px 3px;overflow-wrap:anywhere}
+ .tournament-standings-table .standing-rank{width:12%}
+ .tournament-standings-table .standing-points{width:20%;font-variant-numeric:tabular-nums}
+ .tournament-standings-table .standing-played{width:23%;font-variant-numeric:tabular-nums}
+ .tournament-standings-table .standing-extra{display:none}
+ .tournament-standings-table .standing-disclosure{display:block;margin-top:4px;font-size:12px;font-weight:400}
+ .tournament-standings-table summary{cursor:pointer;color:#bcd7ff;padding:5px 2px;min-height:44px;min-width:44px;line-height:1.5;overflow-wrap:anywhere}
+ .tournament-standings-table .standing-disclosure dl{margin:4px 0 0;padding:4px;border:1px solid #38515c;border-radius:6px}
+ .tournament-standings-table .standing-disclosure dt{color:var(--arena-muted)}
+ .tournament-standings-table .standing-disclosure dd{margin:0 0 4px;color:var(--arena-text);font-variant-numeric:tabular-nums}
+ .tournament-standings-table .standing-disclosure dd:last-child{margin-bottom:0}
+}
