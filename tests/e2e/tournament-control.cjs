@@ -24,10 +24,14 @@ const root=path.resolve(__dirname,'../..');
      if(asset)return r.fulfill({contentType:asset.endsWith('.css')?'text/css':'application/javascript',body:readFileSync(path.join(root,asset))});
      let data=[];
      if(u.pathname==='/api/remote-workers/registry')data={workers:[
-      {worker_id:'android_fresh',telemetry_ref:{enabled:true,resources:{
-       fresh:true,payload:{system_cpu_busy_percent:10,system_ram_available_bytes:10485760}}}},
-      {worker_id:'android_stale',telemetry_ref:{enabled:true,resources:{
-       fresh:false,payload:{battery_percent:0}}}},
+      {worker_id:'android_fresh',presence:'unknown',telemetry_ref:{enabled:true,resources:{
+       fresh:true,observed_at_ms:Date.now(),payload:{
+        system_cpu_busy_percent:10,system_ram_available_bytes:10485760,process_cpu_percent_of_one_core:125,
+        process_pss_bytes:2097152,swap_total_bytes:0,swap_free_bytes:0,app_storage_available_bytes:3145728,
+       }}}},
+      {worker_id:'android_stale',presence:'offline',telemetry_ref:{enabled:true,resources:{
+       fresh:false,payload:{battery_percent:0,swap_total_bytes:1048576}}}},
+      {worker_id:'android_missing',presence:'online',telemetry_ref:{enabled:true,resources:null}},
       {worker_id:'android_off',telemetry_ref:{enabled:false}},
      ]};
      else if(u.pathname==='/api/tournaments')data=[{id:7,name:'Test E2E',status:state,players:2,games_planned:2,completed_games:0}];
@@ -55,8 +59,14 @@ const root=path.resolve(__dirname,'../..');
     const reading=page.locator('#live-panel [data-execution-resources]');
     const workerResources=page.locator('#live-worker-resources');
     await workerResources.getByText('android_fresh', {exact:false}).waitFor();
-    assert.match(await workerResources.textContent(), /android_fresh.*Bieżąca próbka.*CPU 10%/);
-    assert.match(await workerResources.textContent(), /android_stale.*Nieświeża próbka.*Bateria 0%/);
+    const freshSample=await workerResources.getByText('android_fresh',{exact:false}).textContent();
+    assert.match(freshSample,/brak sygnału.*Bieżąca próbka.*CPU urządzenia: 10%.*CPU procesu .*: 125%/);
+    assert.match(freshSample,/RAM dostępny: 10 MiB.*Pamięć procesu \(PSS\): 2 MiB.*SWAP użyty \/ łącznie: 0 MiB \/ 0 MiB/);
+    assert.match(freshSample,/Pamięć aplikacji \(wolne miejsce\): 3 MiB.*Czas próbki: \d/);
+    const staleSample=await workerResources.getByText('android_stale',{exact:false}).textContent();
+    assert.match(staleSample,/offline.*Nieświeża próbka.*CPU urządzenia: brak danych/);
+    assert.match(staleSample,/SWAP użyty \/ łącznie: brak danych \/ 1 MiB.*Bateria: 0%.*Czas próbki: brak danych/);
+    assert.match(await workerResources.getByText('android_missing',{exact:false}).textContent(),/online.*Brak próbki/);
     assert.doesNotMatch(await workerResources.textContent(), /android_off/);
 
     await page.waitForFunction(()=>document.querySelector('#live-panel [data-execution-resources]').textContent.includes('CPU hosta: 18.4%'));
