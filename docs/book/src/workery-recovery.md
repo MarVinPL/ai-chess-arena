@@ -67,3 +67,7 @@ B3.1A: bez PendingInstall nie wolno zwrócić stanu no_pending_install, jeśli i
 ## Trwały zamiar sesji i recovery pre-commit (#463, B3.1B)
 
 Awaria przed zapisem PendingInstall: tylko nowy trwały zamiar, aktualna generacja, niezmieniony podpisany stary pakiet/czas instalacji/callback i dokładna obserwacja OS pozwalają zapisać osobny rodzaj PendingInstall cancel_before_commit (ID sesji lub -1, gdy jej nie ma). Przed abandon zapis jest trwały; można anulować tylko jedną własną niezatwierdzoną sesję z dokładnym URN, nigdy zatwierdzoną, obcą lub niejednoznaczną. Po restarcie ten sam zapis pozwala rozliczyć brak sesji wraz z niezmienionym baseline i idempotentnym release. Sam brak sesji, upływ TTL, brak odpowiedzi, historyczny hold bez zamiaru lub niepewny zapis nie są podstawą release. Zwykły PendingInstall nadal wymaga terminalnych dowodów B3.1A; także awaria po jego zapisie bez callbacku pozostaje fail-closed. Brak automatycznego retry instalacji i brak zmian checkpointu, lease, #308/#309.
+
+## Ograniczony postęp STOP/recovery i zachowanie nieudanych unieważnień (#584)
+
+`runtime_revocation_watchdog.py` śledzi ograniczony postęp STOP oraz recovery i zachowuje nieudane unieważnienia do ponownego rozliczenia zamiast je gubić. Bramka `START` nadzorcy pozostaje zamknięta do potwierdzenia recovery; bez wdrożenia operacyjnego na VPS.

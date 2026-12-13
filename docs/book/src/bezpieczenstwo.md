@@ -172,3 +172,7 @@ Brak aktualnego poświadczenia, zgody lub pomiarów bieżącej epoki nie daje po
 ## Granice odczytowej rekomendacji (#400)
 
 Adapter nie zastępuje transakcji zapisu przydziału. Bramka `check_assignment` pozostaje bez zmian: idle, aktualne poświadczenie i readiness, zgodność digestu/protokołu, blokady rezerwacji zasobów, maintenance, inicjalizacji dziennika, aktualizacji, pause/resume, nierozliczonego wykonania i wyniku. Niepełny schemat tych autorytetów nie daje pozytywnego wyniku. Odwołanie zgody lub rotacja są widoczne w następnej transakcji nawet przy identycznym czasie. Odczyt w WAL może legalnie zakończyć się na wcześniejszym spójnym stanie. Rekomendacje mają dodatkowy górny limit 5 s i krótsze terminy dowodów; nie są lease. Nie zmieniono STOP/ACK, fencing, checkpointów ani flag wykonawczych.
+
+## Postęp kopiowania artefaktów i izolacja jednostek (#584)
+
+`runtime_artifact_handoff.py` raportuje ograniczony postęp kopiowania artefaktów bez zmiany weryfikacji sumy i granic uprawnień. Przykładowe jednostki systemd oddzielają piszącego API SQLite od czytającego nadzorcy i pozostają zablokowane bez wdrożenia na VPS.
