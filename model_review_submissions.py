@@ -169,6 +169,42 @@ def apply_action(connection, *, submission_id, action, actor='arena', reason='',
 
 def ensure_schema(connection):
     """Ensure the Arena and HF review workflows share one identity-safe queue."""
+    if connection.in_transaction:
+        # The caller owns its transaction, including any earlier writes.
+        _migrate_schema(connection)
+        return
+
+    # Keep initialized connections read-only. Check in a single snapshot so
+    # an atomic migration cannot be observed partway through.
+    ready = connection.execute("""
+        SELECT EXISTS (
+            SELECT 1 FROM sqlite_master WHERE type='table' AND name='model_review_events'
+        ) AND EXISTS (
+            SELECT 1 FROM sqlite_master WHERE type='table' AND name='model_review_submissions'
+        ) AND NOT EXISTS (
+            SELECT 1 FROM sqlite_master WHERE type='table' AND name='hf_candidate_review_proposals'
+        ) AND (
+            SELECT count(*) FROM pragma_table_info('model_review_submissions')
+            WHERE name IN ('catalog_id', 'revision', 'repo_id')
+               OR (name='model_id' AND "notnull"=0)
+        ) = 4
+    """).fetchone()[0]
+    if ready:
+        return
+
+    # Acquire the writer reservation before re-reading the schema. Upgrading
+    # a deferred read transaction can fail immediately despite busy_timeout.
+    connection.execute('BEGIN IMMEDIATE')
+    try:
+        _migrate_schema(connection)
+        connection.execute('COMMIT')
+    except BaseException:
+        if connection.in_transaction:
+            connection.execute('ROLLBACK')
+        raise
+
+
+def _migrate_schema(connection):
     connection.execute("SAVEPOINT review_queue_schema")
     try:
         exists = connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='model_review_submissions'").fetchone()
