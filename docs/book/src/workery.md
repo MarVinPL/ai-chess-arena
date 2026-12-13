@@ -68,3 +68,10 @@ Etap A egzekwuje jawne preferencje dysku i energii przy przygotowaniu oraz bramk
 ## Estymator pamięci Android (#295)
 
 Ograniczona analiza metadanych pozwala rozliczyć nominalne payloady w wąskim podzbiorze GGUF. Nie jest estymatorem górnej granicy całego RAM i nie nadaje gotowości do wykonania. Żadna flaga wykonawcza nie jest aktywowana.
+
+## Błędy lokalnego mostu UNIX (#537)
+
+Klient `runtime_unix_bridge.unix_request` zgłasza `BridgeError` dla błędów
+transportu podczas łączenia, wysyłania i odczytu odpowiedzi. Dotyczy to także
+`BrokenPipeError`, gdy peer zamknie połączenie przed wysłaniem żądania.
+Zmiana nie osłabia kontroli `SO_PEERCRED`/`allowed_uid` ani allowlisty endpointów.
