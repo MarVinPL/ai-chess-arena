@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import urllib.request
 
 if __package__:
     from .cargo_cache_key import fingerprint
@@ -39,6 +40,9 @@ RUST_OVERRIDES = frozenset({
     "RUSTFLAGS", "RUSTDOCFLAGS", "RUSTC", "RUSTDOC",
     "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER",
 })
+GITHUB_API_URL = "https://api.github.com"
+REPO_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+WINDOWS_CACHE_BUDGET_BYTES = 8_000_000_000
 
 
 def valid_sha(value):
@@ -193,7 +197,49 @@ def android_native(workspace, env, run):
     }
 
 
-def collect_worker(platform, root, env, run=run_command):
+def windows_main_scope_verified(env):
+    repo = env.get("GITHUB_REPOSITORY", "")
+    ref_name = env.get("GITHUB_REF_NAME")
+    return (
+        env.get("GITHUB_EVENT_NAME") == "push"
+        and env.get("GITHUB_REF") == "refs/heads/main"
+        and ref_name in (None, "main")
+        and isinstance(repo, str)
+        and REPO_PATTERN.fullmatch(repo) is not None
+    )
+
+
+def check_github_cache_budget(env, *, max_bytes=WINDOWS_CACHE_BUDGET_BYTES,
+                              urlopen=urllib.request.urlopen):
+    """Fail-closed read-only check of repository GitHub Actions cache usage."""
+    token = env.get("GITHUB_TOKEN", "")
+    repo = env.get("GITHUB_REPOSITORY", "")
+    if (not isinstance(token, str) or not token.strip()
+            or not isinstance(repo, str) or REPO_PATTERN.fullmatch(repo) is None):
+        return False
+    request = urllib.request.Request(
+        f"{GITHUB_API_URL}/repos/{repo}/actions/cache/usage",
+        headers={
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {token.strip()}",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "ai-chess-arena-cargo-cache-policy",
+        },
+        method="GET",
+    )
+    try:
+        with urlopen(request, timeout=5) as response:
+            if getattr(response, "status", 200) != 200:
+                return False
+            payload = json.loads(response.read().decode("utf-8"))
+    except (OSError, ValueError, TypeError):
+        return False
+    used = payload.get("active_caches_size_in_bytes") if isinstance(payload, dict) else None
+    return isinstance(used, int) and not isinstance(used, bool) and 0 <= used <= max_bytes
+
+
+def collect_worker(platform, root, env, run=run_command,
+                   budget_checker=check_github_cache_budget):
     root = Path(root).resolve()
     workspace = root / "remote_worker_gui/src-tauri"
     domain = worker_domain(platform, env.get("GITHUB_EVENT_NAME", ""),
@@ -223,14 +269,27 @@ def collect_worker(platform, root, env, run=run_command):
         "native": (android_native(workspace, env, run) if platform == "android"
                    else {"ndk": None, "cmake": None, "ninja": None}),
     }
-    # No live budget/scope approval is accepted by the CLI. Trusted main
-    # also stays cold until release/main cache scope separation is qualified.
+    if domain == "windows-main":
+        scope_verified = windows_main_scope_verified(env)
+        budget_ok = bool(scope_verified and budget_checker(env))
+        return decide(identity, source_verified=True,
+                      cache_scope_verified=scope_verified,
+                      budget_allows_save=budget_ok)
+    if domain == "windows-pr":
+        result = decide(identity, source_verified=True)
+        if result["restore"]:
+            main_decision = decide(dict(identity, domain="windows-main"),
+                                   source_verified=True, cache_scope_verified=True)
+            result["prefix"] = main_decision["prefix"]
+        return result
+    # Android and rust-tests main remain cold until their cache scopes are qualified.
     return decide(identity, source_verified=True)
 
 
-def workflow_outputs(platform, root, env, run=run_command):
+def workflow_outputs(platform, root, env, run=run_command,
+                     budget_checker=check_github_cache_budget):
     try:
-        return collect_worker(platform, root, env, run)
+        return collect_worker(platform, root, env, run, budget_checker=budget_checker)
     except (ValueError, OSError, UnicodeError, subprocess.SubprocessError):
         return {"domain": "", "prefix": "", "restore": False, "save": False}
 
