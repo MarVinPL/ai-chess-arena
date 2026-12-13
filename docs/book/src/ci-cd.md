@@ -80,6 +80,18 @@ Selektor offline wymaga uprawnionego PR i zgodnego fingerprintu w małym manife�
 
 Automatyczne joby android / apk (PR do main) i android_main / apk (push main) wykonują pełną kompilację ARM64 debug, kontrolę niezależnego STOP supervisora, przypięty llama.cpp/JNI, zasoby launchera, backup, rzeczywisty versionName, podpis i SHA-256. APK pozostaje w efemerycznym workspace; wynik kontroli, wersja i digest pozostają w logu, bez upload-artifact, kopii dist ani manifestu do REUSE. Cache Rust jest restore-only (save-if false); automatyczny npm post-save wyłączono w tym reusable workflow. Zachowane są weryfikowane źródła akcji zapisywane przed buildem oraz restore wrappera i modules-2; oddzielne warmup zapisują tylko zależności/źródła akcji, nie workspace APK. Dwa konkretne pliki polityki Android CI uruchamiają również rzeczywisty build i testy Rust PR, bez szerokiego triggera YAML lub wznowienia desktopu. Compile-only nie uprawnia do prune Android (#206/#437); wcześniejsze artefakty zachowują własną retencję. Pełne dowody provenance/fingerprint i BUILD/REUSE pozostają późniejszym zakresem #439/#440/#442. Trusted Release #461 pozostaje osobnym autoryzowanym procesem z niezmienioną bramką sukcesu właściwego joba.
 
+## Przypięcie Rust Cache (#335, B1)
+
+Aktywne ścieżki Android compile-only, Android Trusted Release i Windows przypinają swatinem/rust-cache do commita `d1527c8f67ef9af357290475d4af4b0fab8f12e0` (2.9.3). Zrezygnowano z dodatkowego submodułu i cache źródeł akcji: nie wykazano korzyści względem bezpośredniego SHA. B1 nie zmienia kluczy, ścieżek ani polityki zapisu Cargo; Android compile-only pozostaje restore-only. Linux pozostaje w pauzie, trzy historyczne workflow wydaniowe są wyłączone i niezmienione. Zmiany polityki Cargo, pomiary cold/warm, izolacja nowych przestrzeni cache i odbiór #528/#578 pozostają dalszym zakresem. Przypięcie nie jest dowodem BUILD/REUSE ani zgodą na wydanie.
+
+## Polityka Cargo (#335, B2.1–B2.2)
+
+Kontrakt arena-cargo-v1 umieszcza pełny SHA-256 tożsamości Cargo w prefix-key przypiętej akcji, także dla fallback. Rozdziela PR i main dla Androida i Windows oraz domeny Trusted Release Pre-release i Latest. Odczyt kwalifikuje dokładny checkout, rzeczywiste wersje i commity rustc/Cargo, host, target, profil, Cargo.lock, manifest i konfigurację Cargo; dla Androida również NDK/CMake/Ninja. Nieznana konfiguracja lub brak dowodu oznacza zimną kompilację, nie szerszy fallback. Na obecnym etapie obsługiwany jest brak niestandardowego pliku Cargo config; nieczytane konfiguracje i nadpisania środowiskowe blokują cache zamiast uwzględniać poświadczenia.
+
+Android PR i Windows PR mogą tylko odczytywać kwalifikowane registry/git. Nie cache'ują bin/target, a incremental jest wyłączony. Android main pozostaje restore-only w kontrakcie; odczyt main Android/Windows i obu kanałów wydaniowych jest jednak zablokowany do niezależnego potwierdzenia granicy cache między wykonaniem otwartego PR a zaufanym main. Sam prefix lub main workflow ref nie potwierdza izolacji. Obecny krok Cargo Trusted Release jest wyłączony; podpisywanie i publikacja nie zmieniają się. Inne mechanizmy cache nie są objęte tym odbiorem.
+
+Pre-release nigdy nie zapisuje Cargo cache. Windows main i Latest mogą uzyskać zgodę na zapis wyłącznie po niezależnej kwalifikacji pochodzenia źródła, zakresu cache i wiarygodnego sygnału budżetu #578/#579; brak danych nie blokuje kompilacji. Lokalny kolektor nie może przyznać tej zgody, nie tworzy drugiego monitora i nie wykonuje API cache. B2.3 (#528), odbiór lokalny całości, cold/warm, aktywacja, Linux i historyczne workflow pozostają poza tym etapem. Brak dowodu rzeczywistego HIT i brak zgody na wydanie.
+
 ## Kontrakt Visual Preview (#565 / #566)
 
 Walidator v1 przyjmuje niezależnie zweryfikowaną tożsamość źródła i kontekstu przechwytywania. Obsługuje WWW i Android ARM64, sprawdza manifest, SHA-256 pakietu i PNG, strukturę PNG, ścieżki oraz retencję do siedmiu dni. APK compile-only może być użyty wyłącznie w tym samym jobie, bez publikacji; alternatywą jest istniejące zweryfikowane wydanie z rejestru. Brak dowodu lub pakietu oznacza niedostępność podglądu, nie zlecenie ponownej kompilacji. Galeria może walidować przechwycone dowody na podstawie niezależnie przypiętego digestu manifestu, bez pobierania APK.
@@ -201,3 +213,11 @@ signature/byte parity. 836 tests (807 preserved, 29 new), original
 509 golden vectors unchanged. The decoder does not grant execution
 or persist HOLD; protected writer/controller and independent CAS
 remain separate acceptance gates. Full required CI deferred to 3J.
+
+## Selektywne kompilacje Workera
+
+Po odbiorze #381 zmiany specyficzne dla Windows, w tym icon.ico, uruchomią kompilację Windows x64. Wspólne źródła mogą uruchomić również Androida. Zmiany dokumentacji i testów pomijają obie platformy. Zmiana worker-multiplatform.yml lub android-worker-apk.yml uruchamia kontrolę Android ARM64, a sam plik workflow nie uruchamia Windows. Linux i macOS pozostają wstrzymane.
+
+Kontrolna kompilacja Windows wymaga osobnego zatwierdzenia. Job tworzy niepodpisany EXE i SHA-256. Wysyłanie artefaktu jest ograniczone do push na main. Podpisywanie Androida pozostaje odrębne.
+
+Git dla Windows odrzuca nazwy niektórych jednostek systemd. Zadanie sprawdza SHA zdarzenia i eksportuje bezpośrednio drzewo remote_worker_gui. Osobno pobiera metadane oraz skrypty weryfikujące setup-node. Przed zapisaniem sumy SHA-256 sprawdza format PE x64, wersję i brak podpisu. Przebieg kontrolny #48930216883 potwierdził wersję 0.1.5 na 22555f93. Docelowy workflow wymaga osobnego odbioru.
