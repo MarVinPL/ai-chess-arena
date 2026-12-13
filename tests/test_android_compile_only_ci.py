@@ -45,8 +45,8 @@ def test_compile_only_exact_routing_and_real_build_on_both_events():
                      "LINUX": linux, "WINDOWS": windows, "ANDROID": android})
             assert output.read_text().splitlines() == [f"{k}={v}" for k, v in zip(
                 ("linux", "windows", "android"), expected)]
-    for name in ("linux", "windows"):
-        assert f"false && needs.detect.outputs.{name} == 'true'" in CALLER
+    assert "false && needs.detect.outputs.linux == 'true'" in CALLER
+    assert "if: needs.detect.outputs.worker_source == 'true' && needs.detect.outputs.windows == 'true'" in CALLER
     for job, event in (("android", "pull_request"), ("android_main", "push")):
         section = CALLER.split(f"\n  {job}:\n", 1)[1].split("\n\n  ", 1)[0]
         assert "needs.detect.outputs.worker_source == 'true'" in section
@@ -78,7 +78,7 @@ def test_compile_only_has_no_binary_publication_or_post_build_cache_save():
     assert "package-manager-cache: false" in BUILD
     assert "cache: npm" not in BUILD
     assert "cache-jdk: false" in BUILD
-    assert "save-if: 'false'" in BUILD.split("uses: swatinem/rust-cache@v2", 1)[1].split("      - name:", 1)[0]
+    assert "save-if: 'false'" in BUILD.split("uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0", 1)[1].split("      - name:", 1)[0]
     assert set(re.findall(r"^          path: (.+)$", BUILD, re.M)) == {
         ".github/actions/setup-node", ".github/actions/setup-java",
         "/home/runner/.gradle/wrapper", "~/.gradle/caches/modules-2"}
