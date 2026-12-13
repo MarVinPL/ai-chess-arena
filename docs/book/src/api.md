@@ -50,3 +50,11 @@ Dwa dokładne POST w Worker API: `/api/remote-workers/telemetry-consent` i `/api
 ## Autoryzacja transakcyjna G3A (#467)
 
 G3A (#467): sieciowe job-poll i job-result wymagają autoryzacji maszynowej w tej samej transakcji co właściwy odczyt lub zapis. Osobne zaufane metody wewnętrzne nie zastępują autoryzacji HTTP. Brak zmiany formatu protokołu i schematu danych.
+
+## Odczyt stanu wznowienia (#463 A4)
+
+Istniejący POST `/api/remote-workers/update-resume-status` przyjmuje worker_id, token i nonce. Po kontroli HTTP ponownie uwierzytelnia token w tym samym snapshot SQLite co odczyt checkpointu, zadania, ACK i hold. Utrata autoryzacji daje 401. Odpowiedź nie zawiera sekretu hold, request_id ani bajtów checkpointu i zawsze ma resume_available=false. Nie jest zgodą na instalację ani nową dzierżawą.
+
+## Warianty przerwanej aktualizacji (#463, 4B2)
+
+Istniejące POST update-resume-status i update-reserve zachowują dotychczasowe formaty i limity. Ścisłe warianty mode=interrupted-offer (odczyt dokładnego STOP/ACK), interrupted-reserve (finalizacja B1) i interrupted-check (wyłącznie istniejące potwierdzenie, nigdy nowa rezerwacja) korzystają z tych samych uwierzytelnienia, nonce, parsera i rate policy. Origin musi odpowiadać kanonicznemu, skonfigurowanemu ARENA_AUTH_ORIGIN; Host i forwarding nie są dowodem. Odpowiedź nie zwraca tokenu hold ani bajtów checkpointu, install_allowed=false i resume_available=false. Ścieżka pozostaje wyłączona w kodzie; wymaga też istniejących bramek Worker API i STOP observer. Brak nowych tras lub listenera.

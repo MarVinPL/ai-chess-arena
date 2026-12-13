@@ -60,3 +60,19 @@ Dostępny jest częściowy odczyt payloadów z istniejącego zweryfikowanego pli
 ## Autoryzacja transakcyjna G3A (#467)
 
 G3A (#467): zachowano rozdzielenie zaufanych wywołań wewnętrznych od transportu sieciowego, aktualne sprawdzenie uprawnień i idempotencję receipt. Synchronizacja B7 nie rozszerza zakresu G3A ani nie zmienia produkcji.
+
+## Wybór wydania i potwierdzenia (#463)
+
+Przypięty wybór Androida ma opcjonalne candidate_details z version_code i size_bytes. Desktop nie dostaje tych danych ani możliwości instalacji APK przez natywne IPC Android. Ręczne odczytanie opisu i osobne potwierdzenia operacji nie zmieniają startup-only 24h na kanał ani polityki dystrybucji.
+
+## Tożsamość jednej instalacji (#463, 4B2)
+
+Dowód STOP i potwierdzenie B1 nie są zgodą instalacji ani wznowienia. Wyłączony wariant interrupted zachowuje jeden natywny wybór wydania i ścieżkę instalacji obu kanałów, nie ujawnia sekretów WebView i nie rozszerza gotowości desktop. Istniejące dzienniki idle pozostają zgodne bajtowo.
+
+## Spójne dowody rekoncyliacji (#463, B3.1A)
+
+Istniejąca ścieżka release wymaga niezmienionego PendingHold/PendingInstall, zgodności powiązania i generacji oraz ponownego spójnego odczytu dowodów bezpośrednio przed żądaniem. Trwały intent czyszczenia i idempotentne potwierdzenie serwera pozostają bez zmian. Nie dodano drugiego magazynu, nowej komendy instalacyjnej ani wznowienia; utrata odpowiedzi nie uprawnia do ponownej instalacji.
+
+## Trwały zamiar sesji i recovery pre-commit (#463, B3.1B)
+
+Nowy zapis PendingInstall wiąże cały dokładny hold wraz z zamiarem sesji również dla idle. Historyczny format bez nowych pól pozostaje identyczny. Zapis cancel_before_commit powstaje wyłącznie z trwałego nowego zamiaru i potwierdzonego braku zwykłego PendingInstall; nie autoryzuje zapisu APK ani commit. Po anulowaniu lub braku sesji i zgodnym niezmienionym stanie bazowym, istniejący update-release oraz durable release intent rozliczają tę samą rezerwację. Nie dodano magazynu, trasy HTTP ani zmiany CredentialVault.
