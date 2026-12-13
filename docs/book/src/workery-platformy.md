@@ -66,3 +66,7 @@ Bramka etapu A dotyczy istniejącego natywnego wykonawcy i przygotowania modeli 
 Analiza jest przeznaczona dla zreviewowanej polityki natywnego Android CPU ARM64, a nie dla Termux, Windows, Linux czy macOS. Współdzielone testy hosta nie dowodzą rzeczywistych alokacji na urządzeniu.
 
 Pomiar wejść #442 działa w wybranym przez istniejący selektor jobie Android ARM64, zarówno dla PR, jak i dla main. Przy niedostępnym pomiarze job kontynuuje kompilację.
+
+## Przypięcie akcji cache Rust (#335, B1)
+
+Windows i aktywne ścieżki Android używają bezpośrednio przypiętej akcji Rust Cache 2.9.3. Linux pozostaje w pauzie; B1 nie zmienia selekcji platform, kluczy cache, podpisywania ani publikacji.
