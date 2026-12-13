@@ -120,3 +120,19 @@ def test_windows_exports_only_worker_tree_and_pinned_setup_inputs():
     assert job.index("python scripts/verify_cached_setup_node.py") < job.index("uses: ./.github/actions/setup-node")
     assert "0x8664" in job and "Get-AuthenticodeSignature" in job
     assert "retention-days: 90" in job
+
+
+def test_rust_cache_pin_on_active_paths_only():
+    pin = "swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0"
+    workflows = WORKFLOW.parent
+    src = WORKFLOW.read_text(encoding="utf-8")
+    linux, windows = src.split("\n  linux:\n", 1)[1].split("\n  windows:\n", 1)
+    assert "swatinem/rust-cache@v2" in linux and pin not in linux
+    assert windows.count(pin) == 1 and "swatinem/rust-cache@v2" not in windows
+    for name in ("android-worker-apk.yml", "worker-android-trusted-release.yml"):
+        body = (workflows / name).read_text(encoding="utf-8")
+        assert body.count(pin) == 1 and "swatinem/rust-cache@v2" not in body
+    for name in ("worker-android-channels-test2-release.yml", "worker-android-pr197-original-key-012-prerelease.yml", "worker-android-pr197-original-key-prerelease.yml"):
+        body = (workflows / name).read_text(encoding="utf-8")
+        assert "swatinem/rust-cache@v2" in body and pin not in body
+        assert "if: false &&" in body
