@@ -16,6 +16,8 @@ from tools import light_development_contract as c
 
 PIN_DOMAIN = b"arena-light-pins-v1\x00"
 OBS_DOMAIN = b"arena-light-observation-v1\x00"
+SHARED_POOL_PIN_DOMAIN = b"arena-light-pins-v2\x00"
+SHARED_POOL_OBS_DOMAIN = b"arena-light-observation-v2\x00"
 MAX_ENTRIES = 256
 MAX_EDGES = 1024
 MAX_INPUT_BYTES = 512 * c.MIB  # qualification bound, NOT a light-task hash budget
@@ -87,6 +89,24 @@ class Observation:
     stderr: str
 
 
+@dataclass(frozen=True)
+class SharedPoolPins(Pins):
+    expected: c.SharedPoolExpected
+
+
+@dataclass(frozen=True)
+class SharedPoolObservation(Observation):
+    preflight: c.SharedPoolSnapshot
+
+
+def _pin_domain(pins):
+    if type(pins) is Pins and type(pins.expected) is c.Expected:
+        return PIN_DOMAIN
+    if type(pins) is SharedPoolPins and type(pins.expected) is c.SharedPoolExpected:
+        return SHARED_POOL_PIN_DOMAIN
+    return None
+
+
 def _canonical(obj):
     return json.dumps(asdict(obj), sort_keys=True, separators=(",", ":"),
                       ensure_ascii=True, allow_nan=False).encode("ascii")
@@ -146,6 +166,10 @@ def _inputs_valid(plan, expected, entries):
     if not all(_valid_path(n) for n in names) or names != sorted(set(names)):
         return False
     by_name = dict(zip(names, entries))
+    if type(expected) is c.SharedPoolExpected:
+        data_entry = by_name.get("/data")
+        if data_entry is None or data_entry.identity.inode != expected.shared_pool.source_inode:
+            return False
     seen = set()
     total = 0
     roles = set()
@@ -311,9 +335,11 @@ def review_signed(plan, pins, pin_signature, observation, observation_signature,
     """
     hold = c.Review(("HOLD:invalid-or-untrusted-evidence",))
     try:
-        if (not c._valid_plan(plan) or type(pins) is not Pins
-                or type(pins.expected) is not c.Expected
-                or type(observation) is not Observation
+        pin_domain = _pin_domain(pins)
+        if (not c._valid_plan(plan) or not pin_domain
+                or (type(pins), type(observation)) not in (
+                    (Pins, Observation), (SharedPoolPins, SharedPoolObservation),
+                )
                 or not c._hex(owner_key_hex, 64)
                 or not c._hex(expected_challenge, 64)
                 or not c._uuid(expected_boot_id) or not c._uuid(expected_invocation_id)
@@ -342,14 +368,13 @@ def review_signed(plan, pins, pin_signature, observation, observation_signature,
                 or plan.inventory_sha256 != inventory_digest(pins.inputs)):
             return c.Review(("HOLD:pin-digest",))
         raw = _canonical(pins)
-        if len(raw) > MAX_PIN_BYTES or not _verify(owner_key_hex, pin_signature, PIN_DOMAIN, raw):
+        if len(raw) > MAX_PIN_BYTES or not _verify(owner_key_hex, pin_signature, pin_domain, raw):
             return c.Review(("HOLD:owner-signature",))
         if (o.pin_sha256 != _hash(raw)
                 or o.observer_code_sha256 != pins.observer_code_sha256
                 or not c._uint(o.observer_uid) or not c._uint(o.observer_gid)
                 or (o.observer_uid, o.observer_gid) != (pins.observer_uid, pins.observer_gid)
                 or o.protected_observer is not True or o.closure_complete is not True
-                or type(o.preflight) is not c.Snapshot
                 or type(o.sandbox) is not c.SandboxFacts
                 or type(o.completion) is not c.CompletionFacts
                 or not _inputs_valid(plan, e, o.inputs_before)
@@ -395,10 +420,11 @@ def review_signed(plan, pins, pin_signature, observation, observation_signature,
                 or o.stopped_ns - o.finished_ns > o.sandbox.stop_seconds * NS):
             return c.Review(("HOLD:effective-deadline",))
         encoded = _canonical(o)
+        observation_domain = SHARED_POOL_OBS_DOMAIN if type(o) is SharedPoolObservation else OBS_DOMAIN
         if (len(encoded) > MAX_OBSERVATION_BYTES
                 or len(raw) + len(encoded) + 128 > o.completion.evidence_bytes
                 or len(raw) + len(encoded) + 128 > c.EVIDENCE_BYTES
-                or not _verify(pins.observer_key_hex, observation_signature, OBS_DOMAIN, encoded)):
+                or not _verify(pins.observer_key_hex, observation_signature, observation_domain, encoded)):
             return c.Review(("HOLD:observer-signature-or-size",))
         return c.Review(())
     except (TypeError, ValueError, AttributeError, OverflowError, RecursionError):

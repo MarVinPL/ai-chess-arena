@@ -302,7 +302,7 @@ refuse. Existing stricter resource and maintenance-window checks still apply.
 | Processes/threads | 32 tasks, no delegation or restart |
 | Scratch | 64 MiB and 4096 inodes, private tmpfs, counted within memory budget |
 | Durable evidence | 4 MiB total, at most 16 files, trusted writer; included in FS budget |
-| Independent system reserve | 11 GiB after planned growth, including host logs |
+| Independent system reserve | 10 GB (10,000,000,000 bytes) after planned growth, including host logs |
 | Data filesystem reserve | At least 6 GiB after planned growth |
 | Free inode reserve | At least 200000 on each affected FS after planned growth; preserve any stricter applicable requirement |
 
@@ -549,7 +549,8 @@ with #582 inventory/contract review. Before allocation bind approved
 source/destination UUID/device, planned logical/allocated bytes, inode
 count and headroom (including temporary/backup/manifest space), verify
 allowlisted paths, no links escaping/overmount, all relevant consumers
-and a backup-safe window. Preserve root >=11 GiB and other applicable
+and a backup-safe window. For #586, preserve at least 10 GB
+(10,000,000,000 bytes) on root after planned growth and all other applicable
 reserves. Stop on unknown measurements, capacity/pressure breach or
 unexpected mutation; keep partial copy quarantined, no fallback.
 
@@ -789,11 +790,11 @@ Do not publish actual host identity or private receipts in the repository.
 The trusted observer and protected pin provenance are deliberately absent;
 matching caller-provided facts do not authenticate anything.
 
-Preflight retains 11 GiB root and 6 GiB data reserves *after* declared
-growth, at least 200000 free inodes and any separately pinned stricter
-floors, explicit nonzero root log/metadata allowance, at least 4 MiB/16
-inodes for evidence on data. These are checks on planned allocation,
-not quotas or proof of a bounded writer. Require backup clearance covering
+Preflight requires 10 GB (10,000,000,000 bytes) on root and 6 GiB on data
+*after* declared growth, at least 200000 free inodes and any separately
+pinned stricter floors, an explicit nonzero root log/metadata allowance,
+and at least 4 MiB/16 inodes for evidence on data. These are checks on
+planned allocation, not quotas or proof of a bounded writer. Require backup clearance covering
 300 s, fresh observation within 5 s, reviewed health and no conflicting
 consumers. Numeric source proposal retains 2J/2K (2 CPUs, 2560 MiB RAM,
 2 GiB free swap, load1 <=1, PSI avg10 <=1%); multiple stable host samples
@@ -1366,18 +1367,89 @@ each mount/namespace separately. Include aggregate peak new growth and
 outstanding allocations, logs, staging, caches, metadata and evidence;
 do not count existing allocated bytes twice or credit speculative cleanup.
 
-Preserve the 11 GiB system floor (11811160064 bytes) after planned growth,
-the existing 6 GiB data gate, 200000-inode floor, evidence allowances and
-all stronger applicable limits. Neither sum nor collapse previously
+For #586, preserve the 10 GB system floor (10,000,000,000 bytes) after
+planned growth, the existing 6 GiB data gate, 200000-inode floor, evidence
+allowances and all stronger applicable limits. Neither sum nor collapse previously
 independent-filesystem thresholds into a new authorized admission limit.
-Scopes requiring independent filesystems stay HOLD pending a versioned
-review of shared-pool semantics. Planning budgets are not additional
-free capacity or permission to execute. Unknown growth, mount, consumer
-or reservation facts fail closed. Keep existing pinned toolchains and
-compatible cache fingerprints; isolate outputs. No SDK/Rustup recopy,
+B4.4F.2C.2 confirmed the shared physical pool in the host namespace.
+The versioned #586 source contract below defines the offline shared-pool
+review. Operational admission on the shared pool remains HOLD. Keep
+existing pinned toolchains and compatible cache fingerprints and isolate
+outputs. No SDK/Rustup recopy,
 cache relocation, reinstall or activation. #508/PR #577 retains its own
 acceptance, and #506/PR #510 heavy local builds remain operational NO-GO,
 including manual and runner fallback.
+
+#### Shared-pool storage contract v2 (#586)
+
+**Selection and compatibility.** The protected owner policy explicitly
+selects either the existing distinct-filesystem mode or the shared-pool
+mode. Select shared-pool only from a v2 policy with a matching v2
+observation. Bind the mode, mount and pool facts, account of projected
+growth and reservation state to the existing signed policy and observation
+chain, including the attempt/challenge, boot and trusted observation time.
+Bind the selected policy version to the policy digest. If signed shapes or
+their semantics change, use new versions and signature domains for the
+affected objects. Preserve each supported legacy signed encoding, test its
+original verification path and reject mixed versions, missing or unknown
+modes and fallback to a weaker check. Existing evidence stays immutable.
+The distinct-filesystem path retains its separate free-space and inode
+checks, including the #586 10 GB root floor from B4.4F.2C.1.
+
+**Mount proof.** Pin the trusted host mount namespace and validate both
+mounts separately at / and /data. The root is an ext4 filesystem root,
+and /data is the exact read-write bind of /srv/arena-data on that
+filesystem. Require distinct mount IDs and a common backing device, UUID
+and filesystem identity. Verify /data and its pinned source refer to the
+same directory by device and inode, with mount roots / and
+/srv/arena-data respectively. Resolve the pinned source through the root
+mount and check canonical paths and mount ancestry so a nested mount,
+overmount, symlink or unrelated bind cannot supply the evidence. Keep the
+existing input path pins and verify the effective executor namespace at
+its existing sandbox gates. Recheck mount identity around each trusted
+capacity sample and at existing lifecycle checkpoints. Mount drift or
+contradictory samples cause HOLD. The existing recovery rebind rule
+remains mount-ID-only and supplies no authority to change topology.
+
+**Capacity proof.** Use available blocks and available inodes from one
+qualified sample of the backing filesystem, with exact integer byte
+conversion. Never add capacity from mount aliases, an unmounted disk or
+a loop volume. For bytes and inodes independently:
+
+```text
+projected remaining = sampled available
+                    - peak remaining growth for the current attempt
+                    - outstanding unconsumed reservations for other work
+```
+
+Bound aggregate growth across / and /data at the peak, including host logs,
+evidence, temporary files, staging and metadata. Treat growth as concurrent
+unless phase exclusion is qualified. Charge each obligation once under the
+existing reservation ownership boundary. Use one coherent capacity and
+reservation view, with bounded visibility of other writers and revalidation
+at existing lifecycle checkpoints. The offline implementation debits the
+full pinned growth allowance for the current attempt at each checkpoint.
+The protected observer supplies the verified reservation account for other
+work and binds any materialized portion to independent evidence in that
+sample. An allocation already reflected in the
+sample reduces an outstanding obligation only with independent evidence
+that binds it to that reservation. Do not credit speculative cleanup.
+Unknown, stale, inconsistent or unbounded inputs and negative projected
+capacity fail closed.
+
+Check projected remaining bytes separately against the #586 system floor
+of exactly 10,000,000,000 bytes and the existing 6 GiB data floor. Both
+checks use the same residual and accept equality. The floors are thresholds,
+not allocations to add together. Apply each root/data inode floor of at
+least 200000 and every stricter applicable guard. Separate work, evidence
+and scratch limits still apply. An operation that requires physically
+independent capacity stays HOLD on the shared pool.
+
+The acceptance plan defines the offline source cases. Operational
+acceptance still requires a protected observer that measures the mounts and
+pool and qualifies the external reservation evidence at the checkpoints.
+Existing #506, #583, #584, #585, Visual Preview and Cargo #335 boundaries
+still apply.
 
 ### W1.4 — legacy retirement and custody (WS05–WS07, WS12–WS15)
 

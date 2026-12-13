@@ -94,10 +94,11 @@ package install or ADB server/device operation. Same TGID threads only;
 no unreviewed alias or dependency widening. Host gates: >=2 CPUs,
 available RAM >=2560 MiB, free swap >=2 GiB, load1 <=1, relevant
 PSI avg10 <=1%, stable samples, refreshed 300s backup clearance,
-healthy services/no conflicting consumers. Root free >=11 GiB and
-data >=6 GiB after growth, >=200000 free inodes and stricter applicable
-floors. One task, CPU <=25% one core, memory <=256 MiB, swap 0,
-<=32 tasks, private scratch <=64 MiB/4096 inodes; no physical task
+healthy services/no conflicting consumers. After planned growth, root free
+space must be at least 10 GB (10,000,000,000 bytes) and data free space at
+least 6 GiB, with >=200000 free inodes and stricter applicable floors.
+One task, CPU <=25% one core, memory <=256 MiB, swap 0, <=32 tasks,
+private scratch <=64 MiB/4096 inodes; no physical task
 block writes. Independently pinned I/O/log/metadata budgets, no
 fallback. Keep 5s poll and intent windows, 300/270/30s total/execution/
 stop; local independent stop remains necessary when cloud unavailable.
@@ -307,7 +308,7 @@ remain unchanged. Source review is not operational acceptance.
 | WS08 | #586 Git preflight | Correct effective identity, Issue/PR/head, no global change |
 | WS09 | #586 coordination, #584 protected observer | Cooperative exclusion and independent protected authority kept distinct |
 | WS10 | #508 toolchain, #586 selected inputs | Pinned inputs and compatible cache fingerprints, no recopy |
-| WS11 | #581/#586 storage, #506 separate heavy gate | One physical pool, 11 GiB floor, all legacy/stronger gates preserved |
+| WS11 | #581/#586 storage, #506 separate heavy gate | 10 GB system floor for #586, separate qualification of one physical pool, stronger gates preserved |
 | WS12 | #586 task records, #585 custody | Redacted durable logs, per-attempt binding and retention |
 | WS13 | #586 B/E, #585 C, #584 D | Independent reconciliation, sticky HOLD and no blind retry |
 | WS14 | #585 protected evidence, #586 review | Exact manifests and independent restore/receipt evidence |
@@ -320,8 +321,10 @@ W1 source review checklist (all are documentation checks, not authority):
 - W1-02: no new global controller, daemon, database or parallel ledger.
 - W1-03: WS01–WS16 map to named owners and future acceptance gates.
 - W1-04: one physical capacity pool, distinct mount identities qualified.
-- W1-05: 11 GiB (11811160064 bytes), existing data/inode/stronger gates
-  retained; independent-filesystem scopes remain HOLD.
+- W1-05: #586 system floor of 10 GB (10,000,000,000 bytes) after planned
+  growth, with existing data/inode/stronger gates retained.
+  W1.3 defines the shared-pool v2 contract. Independent-filesystem scopes
+  stay HOLD on the shared pool.
 - W1-06: protect common dirs, local commits, legacy evidence and C3.2;
   no mandatory relocation, no retirement before verified restore/approval.
 - W1-07: every existing HOLD retained, including Agent Browser, heavy
@@ -334,3 +337,23 @@ W1 source review checklist (all are documentation checks, not authority):
 
 W1 does not close #586 or any operational gate, alter threshold semantics,
 grant a protected signing/writer role to MCP, or supersede packages A–G.
+
+### Shared-pool storage contract v2 — offline source acceptance (#586)
+
+Apply these cases to the existing preflight, signed evidence review and
+lifecycle reservation/checkpoint paths wherever each path consumes the
+changed facts. The synthetic fixtures are in
+`tests/test_light_development_shared_pool.py`. A passing source review
+continues to carry no execution authority.
+
+| Area | Acceptance cases |
+| --- | --- |
+| Root floor | With nonzero root/data growth and an outstanding reservation, projected remaining bytes of 9,999,999,999 refuse. 10,000,000,000 and 10,000,000,001 pass the root floor. The expected residual comes from one filesystem sample. |
+| Independent limits | Preserve the 6 GiB data floor with boundary coverage on the distinct-filesystem path. Verify the shared path preserves both byte predicates on one residual, with no summed floor. Test exact and one-below inode floors and a stricter applicable guard. Preserve evidence, scratch and other independent limits. |
+| Aggregate debits | Refuse when either bytes or inodes pass an isolated check but fail after aggregate growth and outstanding reservations. Test alias capacity, duplicate obligations, independently verified materialized allocations, and stale or missing reservation facts. |
+| Mount identity | Accept the synthetic exact bind in shared-pool mode. Refuse substituted source, wrong filesystem root or backing identity, repeated mount ID, namespace mismatch, symlink, nested mount/overmount and identity drift between sampling or lifecycle checkpoints. |
+| Versions and evidence | Refuse modified signed mode, cross-version objects, downgrade, unknown/missing mode and unbound capacity or reservations. Preserve verified legacy encodings, distinct-filesystem behavior and the narrow recovery rebind boundary. Exercise any affected offline encoder/decoder parity. |
+| Lifecycle and authority | Refuse before task preparation and keep existing HOLD/STOP behavior at checkpoints where the trusted proof fails. Existing acceptance, role, activation and cost boundaries still apply. |
+
+Passing these cases is a source milestone. Shared-pool execution stays
+HOLD pending the applicable operational gates and separate approval.

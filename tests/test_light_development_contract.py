@@ -10,6 +10,7 @@ DATA_UUID = "33333333-3333-3333-3333-333333333333"
 NOW = 1000 * 10**9
 GIB = c.GIB
 MIB = c.MIB
+ROOT_RESERVE_BYTES = 10_000_000_000
 
 
 def fixture(operation=c.Operation.RUST_VERSION):
@@ -29,7 +30,7 @@ def fixture(operation=c.Operation.RUST_VERSION):
                    1901, 1901, 350_000, 350_000, MIB, 32, 5*MIB, 32)
     s = c.Snapshot(
         p.binding_sha256, BOOT, root, data, e.sdk, e.rustup, e.executable,
-        11*GIB + MIB, 6*GIB + 5*MIB, 350_032, 350_032,
+        ROOT_RESERVE_BYTES + MIB, 6*GIB + 5*MIB, 350_032, 350_032,
         2, 2560*MIB, 2*GIB, 1000, 1000, 1000, 1000, 1000, 1000,
         NOW, NOW-10**9, NOW+300*10**9, True, True, True, True, True, True)
     return p, e, s
@@ -118,7 +119,6 @@ def test_plan_tampering(delta):
 
 @pytest.mark.parametrize("delta", [
     {"binding_sha256": "f"*64}, {"boot_id": DATA_UUID},
-    {"root_free_bytes": 11*GIB+MIB-1},
     {"data_free_bytes": 6*GIB+5*MIB-1},
     {"root_free_inodes": 350_031}, {"data_free_inodes": 350_031},
     {"cpus": 1}, {"available_ram_bytes": 2560*MIB-1},
@@ -137,6 +137,22 @@ def test_plan_tampering(delta):
 def test_preflight_refusals(delta):
     p, e, s = fixture()
     rejected(c.review_preflight(p, e, replace(s, **delta), NOW))
+
+
+@pytest.mark.parametrize(("remaining_bytes", "expected_reasons"), [
+    (ROOT_RESERVE_BYTES - 1, ("root-reserve",)),
+    (ROOT_RESERVE_BYTES, ()),
+    (ROOT_RESERVE_BYTES + 1, ()),
+])
+def test_root_reserve_after_planned_growth(remaining_bytes, expected_reasons):
+    p, e, s = fixture()
+    observation = replace(s, root_free_bytes=remaining_bytes + e.root_growth_bytes)
+
+    result = c.review_preflight(p, e, observation, NOW)
+
+    assert result.reasons == expected_reasons
+    assert result.source_checks_pass is (not expected_reasons)
+    assert result.execution_authorized is False
 
 
 @pytest.mark.parametrize("delta", [

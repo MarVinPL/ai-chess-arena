@@ -891,3 +891,26 @@ fixture archives; not a claim of fit at all independent maxima.
 The old legal two-4MiB archive case still passes. Free-tier CPU,
 memory, 5s full transaction, maximum legal combinations and
 aggregate evidence budgets (R4) remain separate acceptance gates.
+
+## 11. Shared-pool storage evidence v2 (#586)
+
+The offline VP1.1 begin verifier accepts the explicit
+`reserve-shared-pool` and `advance-shared-pool` operations with
+`SharedPoolPins`. Shared-pool advances take `SharedPoolEvent` and
+carry `SharedPoolObservation` for final evidence when applicable.
+These types use `arena-light-pins-v2`, `arena-light-lifecycle-event-v2`
+and `arena-light-observation-v2`, respectively, each terminated by the
+existing NUL separator. The lifecycle policy still binds the exact digest
+of the signed pins and preserves its domain. The event also preserves
+verification of the separately signed seal.
+
+The original operations and signed objects keep their existing domains
+and encodings. Each operation selects its own exact shapes, so a request
+with mixed evidence versions fails structural or signature verification.
+The shared snapshot carries one capacity sample in its root counters and
+requires zero in its separate data counters. The trusted observer must
+supply the paired mount facts and qualified reservation account. Python
+recomputes the source proposal and HOLD using those facts. The JavaScript
+codec checks transported structure and signatures against the same schema.
+Operational observer, reservation evidence, CAS and execution gates
+remain subject to separate acceptance.

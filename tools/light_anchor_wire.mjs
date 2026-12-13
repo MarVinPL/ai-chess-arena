@@ -285,7 +285,7 @@ function nested(x,s,keys,parent=null){
     else if(own(s,"proof"))verifyProofValue(s.proof,x,keys);
     else if(own(s,"fields")){
         for(const [k,v] of Object.entries(s.fields))nested(x[k],v,keys,x);
-        if(s===schema.types.Event){
+        if(s===schema.types.Event || s===schema.types.SharedPoolEvent){
             require((x.seal===null)===(x.seal_signature_hex===null),"seal/signature mismatch");
             if(x.seal!==null)verifyObject("Seal",{body:x.seal,signature_hex:x.seal_signature_hex},keys);
         }
@@ -408,8 +408,9 @@ export function verifyRequestV2(raw,keys,{method,store_id}){
                 f.head_sha256===body.expected_head_sha256 && f.serial===body.expected_serial &&
                 f.attempt_sha256===a.attempt_sha256 && f.policy_sha256===a.policy_sha256,"HOLD binding");
         }else{
-            require((p.operation==="reserve")===(p.event===null),"operation/event binding");
-            require(p.operation!=="reserve" || p.final_observation===null,"reserve final observation");
+            const reserve=p.operation==="reserve" || p.operation==="reserve-shared-pool";
+            require(reserve===(p.event===null),"operation/event binding");
+            require(!reserve || p.final_observation===null,"reserve final observation");
         }
     }else{
         const proof=p.proof;

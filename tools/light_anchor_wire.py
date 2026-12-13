@@ -404,7 +404,7 @@ def _nested(value, spec, keys, parent=None):
         for k, child in spec["fields"].items():
             _nested(value[k], child, keys, value)
         # Seal's signature is a legacy embedded field, not a nested envelope.
-        if spec is SCHEMA["types"]["Event"]:
+        if any(spec is SCHEMA["types"][kind] for kind in ("Event", "SharedPoolEvent")):
             require((value["seal"] is None) == (value["seal_signature_hex"] is None), "seal/signature mismatch")
             if value["seal"] is not None:
                 _verify("Seal", {"body":value["seal"],"signature_hex":value["seal_signature_hex"]}, keys)
@@ -583,11 +583,12 @@ def verify_request_v2(raw, keys, *, method, store_id):
                     and f["attempt_sha256"] == a["attempt_sha256"]
                     and f["policy_sha256"] == a["policy_sha256"], "HOLD binding")
         else:
-            require((p["operation"] == "reserve") == (p["event"] is None),
+            reserve = p["operation"] in ("reserve", "reserve-shared-pool")
+            require(reserve == (p["event"] is None),
                     "operation/event binding")
             # In v2, missing or unexpected final observation is a semantic
             # failure for the authenticated reference transition to evaluate.
-            require(p["operation"] != "reserve" or p["final_observation"] is None,
+            require(not reserve or p["final_observation"] is None,
                     "reserve final observation")
     else:
         proof = p["proof"]

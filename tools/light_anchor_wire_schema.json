@@ -92,6 +92,18 @@
       "domain": "arena-light-wire-hold-evidence-v1",
       "role": "observer"
     },
+    "SharedPoolEvent": {
+      "domain": "arena-light-lifecycle-event-v2",
+      "role": "observer"
+    },
+    "SharedPoolObservation": {
+      "domain": "arena-light-observation-v2",
+      "role": "observer"
+    },
+    "SharedPoolPins": {
+      "domain": "arena-light-pins-v2",
+      "role": "owner"
+    },
     "WireRequestV2": {
       "domain": "arena-light-wire-request-v2",
       "role": "storage"
@@ -328,14 +340,60 @@
         "advance": {
           "ref": "BeginOrdinaryV2"
         },
+        "advance-shared-pool": {
+          "ref": "BeginSharedPoolV2"
+        },
         "hold": {
           "ref": "BeginHoldV2"
         },
         "reserve": {
           "ref": "BeginOrdinaryV2"
+        },
+        "reserve-shared-pool": {
+          "ref": "BeginSharedPoolV2"
         }
       },
       "tag": "operation"
+    },
+    "BeginSharedPoolV2": {
+      "fields": {
+        "archive_b64": "archive",
+        "base_archive_b64": {
+          "nullable": "archive"
+        },
+        "event": {
+          "nullable": {
+            "signed": "SharedPoolEvent"
+          }
+        },
+        "final_observation": {
+          "nullable": {
+            "signed": "SharedPoolObservation"
+          }
+        },
+        "old_journal": {
+          "ref": "Journal"
+        },
+        "operation": {
+          "enum": [
+            "reserve-shared-pool",
+            "advance-shared-pool"
+          ]
+        },
+        "pins": {
+          "signed": "SharedPoolPins"
+        },
+        "plan": {
+          "ref": "Plan"
+        },
+        "policy": {
+          "signed": "Policy"
+        },
+        "proposed_next_sha256": "hex64",
+        "view": {
+          "signed": "View"
+        }
+      }
     },
     "Boundary": {
       "fields": {
@@ -936,6 +994,36 @@
         "write_bytes_max": "uint"
       }
     },
+    "PoolIdentity": {
+      "fields": {
+        "filesystem_id": "uint",
+        "mount_namespace": "uint",
+        "source_inode": "uint"
+      }
+    },
+    "PoolMountSample": {
+      "fields": {
+        "ancestry_verified": "bool",
+        "bind_inode": "uint",
+        "identity": {
+          "ref": "PoolIdentity"
+        },
+        "source_mount_id": "uint",
+        "source_path": "string"
+      }
+    },
+    "PoolReservation": {
+      "fields": {
+        "materialization_sha256": {
+          "nullable": "hex64"
+        },
+        "materialized_bytes": "uint",
+        "materialized_inodes": "uint",
+        "reservation_sha256": "hex64",
+        "reserved_bytes": "uint",
+        "reserved_inodes": "uint"
+      }
+    },
     "Process": {
       "fields": {
         "boundary": {
@@ -1121,6 +1209,284 @@
         "prefix_sha256": "hex64",
         "retention_days": "uint",
         "verified_at_ns": "uint"
+      }
+    },
+    "SharedPoolEvent": {
+      "fields": {
+        "at_ns": "uint",
+        "attempt_sha256": "hex64",
+        "boundary": {
+          "nullable": {
+            "ref": "Boundary"
+          }
+        },
+        "final_observation_sha256": {
+          "nullable": "hex64"
+        },
+        "kind": {
+          "enum": [
+            "preflight",
+            "sandbox",
+            "start",
+            "checkpoint",
+            "exit",
+            "stopped",
+            "seal",
+            "cleaned"
+          ]
+        },
+        "observer_code_sha256": "hex64",
+        "observer_gid": "uint",
+        "observer_uid": "uint",
+        "previous_sha256": "hex64",
+        "process": {
+          "nullable": {
+            "ref": "Process"
+          }
+        },
+        "protected_observer": "bool",
+        "sample": {
+          "nullable": {
+            "ref": "SharedPoolSample"
+          }
+        },
+        "seal": {
+          "nullable": {
+            "ref": "Seal"
+          }
+        },
+        "seal_signature_hex": {
+          "nullable": "hex128"
+        },
+        "sequence": {
+          "uint_max": 128
+        },
+        "stop": {
+          "nullable": {
+            "ref": "Stop"
+          }
+        }
+      }
+    },
+    "SharedPoolExpected": {
+      "fields": {
+        "binding_sha256": "hex64",
+        "boot_id": "uuid",
+        "data": {
+          "ref": "MountIdentity"
+        },
+        "data_growth_bytes": "uint",
+        "data_growth_inodes": "uint",
+        "data_inode_floor": "uint",
+        "executable": {
+          "ref": "PathIdentity"
+        },
+        "executor_gid": "uint",
+        "executor_uid": "uint",
+        "reservation_sha256": "hex64",
+        "root": {
+          "ref": "MountIdentity"
+        },
+        "root_growth_bytes": "uint",
+        "root_growth_inodes": "uint",
+        "root_inode_floor": "uint",
+        "rustup": {
+          "ref": "PathIdentity"
+        },
+        "sdk": {
+          "ref": "PathIdentity"
+        },
+        "shared_pool": {
+          "ref": "PoolIdentity"
+        }
+      }
+    },
+    "SharedPoolObservation": {
+      "fields": {
+        "challenge": "hex64",
+        "cleanup_ns": "uint",
+        "closure_complete": "bool",
+        "completion": {
+          "ref": "CompletionFacts"
+        },
+        "dependencies_after": {
+          "array": {
+            "ref": "Dependency"
+          },
+          "max": 1024
+        },
+        "dependencies_before": {
+          "array": {
+            "ref": "Dependency"
+          },
+          "max": 1024
+        },
+        "evidence_ns": "uint",
+        "finished_ns": "uint",
+        "inputs_after": {
+          "array": {
+            "ref": "InputEntry"
+          },
+          "max": 256
+        },
+        "inputs_before": {
+          "array": {
+            "ref": "InputEntry"
+          },
+          "max": 256
+        },
+        "invocation_id": "uuid",
+        "observer_code_sha256": "hex64",
+        "observer_gid": "uint",
+        "observer_uid": "uint",
+        "pin_sha256": "hex64",
+        "polls_ns": {
+          "array": "uint",
+          "max": 256
+        },
+        "preflight": {
+          "ref": "SharedPoolSnapshot"
+        },
+        "protected_observer": "bool",
+        "sandbox": {
+          "ref": "SandboxFacts"
+        },
+        "sandbox_ns": "uint",
+        "started_ns": "uint",
+        "stderr": {
+          "ascii_bytes": 4096
+        },
+        "stdout": {
+          "ascii_bytes": 4096
+        },
+        "stopped_ns": "uint"
+      },
+      "max_bytes": 2097152
+    },
+    "SharedPoolPins": {
+      "fields": {
+        "challenge": "hex64",
+        "dependencies": {
+          "array": {
+            "ref": "Dependency"
+          },
+          "max": 1024
+        },
+        "expected": {
+          "ref": "SharedPoolExpected"
+        },
+        "inputs": {
+          "array": {
+            "ref": "InputEntry"
+          },
+          "max": 256
+        },
+        "invocation_id": "uuid",
+        "observer_code_sha256": "hex64",
+        "observer_gid": "uint",
+        "observer_key_hex": "hex64",
+        "observer_uid": "uint",
+        "operation": {
+          "enum": [
+            "rust-version",
+            "cargo-version",
+            "rust-target",
+            "adb-version",
+            "aapt-version",
+            "clang-version"
+          ]
+        },
+        "source_sha": "hex40",
+        "stdout_sha256": "hex64",
+        "valid_from_ns": "uint",
+        "valid_until_ns": "uint"
+      },
+      "max_bytes": 524288
+    },
+    "SharedPoolSample": {
+      "fields": {
+        "complete_visibility": "bool",
+        "host": {
+          "ref": "SharedPoolSnapshot"
+        },
+        "identity_verified": "bool",
+        "inputs_intact": "bool",
+        "members": {
+          "array": {
+            "ref": "Member"
+          },
+          "max": 32
+        },
+        "no_foreign_or_escaped_tasks": "bool",
+        "sandbox": {
+          "ref": "SandboxFacts"
+        },
+        "usage": {
+          "ref": "Usage"
+        }
+      }
+    },
+    "SharedPoolSnapshot": {
+      "fields": {
+        "available_ram_bytes": "uint",
+        "backup_clear": "bool",
+        "backup_clear_until_ns": "uint",
+        "backup_observed_ns": "uint",
+        "binding_sha256": "hex64",
+        "boot_id": "uuid",
+        "consumers_clear": "bool",
+        "cpus": "uint",
+        "data": {
+          "ref": "MountIdentity"
+        },
+        "data_after": {
+          "ref": "MountIdentity"
+        },
+        "data_free_bytes": "uint",
+        "data_free_inodes": "uint",
+        "executable": {
+          "ref": "PathIdentity"
+        },
+        "free_swap_bytes": "uint",
+        "growth_budget_bounded": "bool",
+        "inputs_requalified": "bool",
+        "load1_milli": "uint",
+        "mounts_after": {
+          "ref": "PoolMountSample"
+        },
+        "mounts_before": {
+          "ref": "PoolMountSample"
+        },
+        "no_nested_mounts_or_aliases": "bool",
+        "observed_ns": "uint",
+        "psi_cpu_some": "uint",
+        "psi_io_full": "uint",
+        "psi_io_some": "uint",
+        "psi_memory_full": "uint",
+        "psi_memory_some": "uint",
+        "reservation_account_verified": "bool",
+        "reservations": {
+          "array": {
+            "ref": "PoolReservation"
+          },
+          "max": 256
+        },
+        "reservations_observed_ns": "uint",
+        "root": {
+          "ref": "MountIdentity"
+        },
+        "root_after": {
+          "ref": "MountIdentity"
+        },
+        "root_free_bytes": "uint",
+        "root_free_inodes": "uint",
+        "rustup": {
+          "ref": "PathIdentity"
+        },
+        "sdk": {
+          "ref": "PathIdentity"
+        },
+        "services_healthy": "bool"
       }
     },
     "Snapshot": {

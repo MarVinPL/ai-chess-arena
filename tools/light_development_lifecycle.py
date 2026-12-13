@@ -16,6 +16,7 @@ NS = v.NS
 ZERO = "0" * 64
 POLICY_DOMAIN = b"arena-light-lifecycle-policy-v1\x00"
 EVENT_DOMAIN = b"arena-light-lifecycle-event-v1\x00"
+SHARED_POOL_EVENT_DOMAIN = b"arena-light-lifecycle-event-v2\x00"
 COMMIT_DOMAIN = b"arena-light-journal-commit-v1\x00"
 SEAL_DOMAIN = b"arena-light-evidence-seal-v1\x00"
 MAX_USED = 4096  # fail closed at capacity, never discard replay tombstones
@@ -171,6 +172,16 @@ class Event:
     seal: Seal | None = None
     seal_signature_hex: str | None = None
     final_observation_sha256: str | None = None
+
+
+@dataclass(frozen=True)
+class SharedPoolSample(Sample):
+    host: c.SharedPoolSnapshot
+
+
+@dataclass(frozen=True)
+class SharedPoolEvent(Event):
+    sample: SharedPoolSample | None = None
 
 
 @dataclass(frozen=True)
@@ -393,8 +404,8 @@ def _hold(j, a, reason):
 
 def _pins_valid(plan, pins, pin_sig, policy, policy_sig, ctx, store_id):
     """Authenticate owner pins before reservation, not only after completion."""
-    if (not _context_valid(ctx) or not c._valid_plan(plan) or type(pins) is not v.Pins
-            or type(pins.expected) is not c.Expected or type(policy) is not Policy):
+    pin_domain = v._pin_domain(pins)
+    if not _context_valid(ctx) or not c._valid_plan(plan) or not pin_domain or type(policy) is not Policy:
         return False
     e = pins.expected
     if (pins.source_sha != plan.source_sha or pins.operation is not plan.operation
@@ -409,9 +420,7 @@ def _pins_valid(plan, pins, pin_sig, policy, policy_sig, ctx, store_id):
             or not c._uint(pins.observer_uid) or not c._uint(pins.observer_gid)
             or not c._uint(e.executor_uid, 1) or not c._uint(e.executor_gid, 1)
             or pins.observer_uid == e.executor_uid or pins.observer_gid == e.executor_gid
-            or not c._mount_valid(e.root, "/") or not c._mount_valid(e.data, "/data")
-            or e.root.device == e.data.device or e.root.uuid == e.data.uuid
-            or e.root.mount_id == e.data.mount_id
+            or not c._mounts_expected(e)
             or not v._inputs_valid(plan, e, pins.inputs)
             or not v._dependencies_valid(plan, pins.inputs, pins.dependencies)
             or e.executable.content_sha256 != plan.executable_sha256
@@ -419,11 +428,13 @@ def _pins_valid(plan, pins, pin_sig, policy, policy_sig, ctx, store_id):
             or plan.inventory_sha256 != v.inventory_digest(pins.inputs)):
         return False
     raw = v._canonical(pins)
-    if len(raw) > v.MAX_PIN_BYTES or not v._verify(ctx.owner_key_hex, pin_sig, v.PIN_DOMAIN, raw):
+    if len(raw) > v.MAX_PIN_BYTES or not v._verify(ctx.owner_key_hex, pin_sig, pin_domain, raw):
         return False
     if (policy.pin_sha256 != v._hash(raw) or policy.storage_key_hex != ctx.storage_key_hex
             or not c._uuid(policy.store_id) or policy.store_id != store_id
             or not _namespaces_valid(policy.host_namespaces)
+            or (type(e) is c.SharedPoolExpected
+                and policy.host_namespaces.mount != e.shared_pool.mount_namespace)
             or not v._valid_path(policy.cgroup_path) or policy.cgroup_path == "/"
             or policy.cgroup_path.rsplit("/", 1)[-1] != ctx.invocation_id
             or not all(c._uint(x, 1) for x in (policy.read_bytes_max, policy.write_bytes_max,
@@ -516,7 +527,8 @@ def _members_valid(sample, process, *, require_leader=False):
 
 def _sample_valid(plan, pins, policy, sample, previous, at_ns, first_ns, *, empty=False,
                   process=None, require_leader=False):
-    if type(sample) is not Sample or type(sample.host) is not c.Snapshot:
+    expected_sample = SharedPoolSample if type(pins) is v.SharedPoolPins else Sample
+    if type(sample) is not expected_sample:
         return False
     h, sb, u = sample.host, sample.sandbox, sample.usage
     # Reuse 3A's conservative full-window backup gate at every sample:
@@ -591,7 +603,9 @@ def advance(j, a, plan, pins, pin_sig, policy, policy_sig, ctx, event, signature
                 or x.boot_id != ctx.boot_id or x.key != Used(ctx.challenge, ctx.invocation_id)
                 or x.pin_sha256 != digest(pins) or x.policy_sha256 != digest(policy)):
             return fail("context-or-pins")
-        if (type(event) is not Event or type(event.kind) is not Kind
+        shared_pool = type(pins) is v.SharedPoolPins
+        event_type = SharedPoolEvent if shared_pool else Event
+        if (type(event) is not event_type or type(event.kind) is not Kind
                 or event.attempt_sha256 != x.attempt_sha256
                 or event.observer_code_sha256 != pins.observer_code_sha256
                 or not c._uint(event.observer_uid) or not c._uint(event.observer_gid)
@@ -687,7 +701,9 @@ def advance(j, a, plan, pins, pin_sig, policy, policy_sig, ctx, event, signature
                            seal_prefix_bytes=x.signed_bytes)
         elif kind is Kind.CLEANED and x.phase is Phase.SEALED:
             if (not _event_fields(event,"final_observation_sha256")
-                    or type(final_observation) is not v.Observation
+                    or type(final_observation) is not (
+                        v.SharedPoolObservation if shared_pool else v.Observation
+                    )
                     or event.final_observation_sha256 != digest(final_observation)):
                 return fail("final-evidence-binding")
             o=final_observation
@@ -711,7 +727,8 @@ def advance(j, a, plan, pins, pin_sig, policy, policy_sig, ctx, event, signature
         else:
             return fail("illegal-transition")
         raw=v._canonical(event)
-        if not v._verify(pins.observer_key_hex,signature,EVENT_DOMAIN,raw):
+        event_domain = SHARED_POOL_EVENT_DOMAIN if shared_pool else EVENT_DOMAIN
+        if not v._verify(pins.observer_key_hex, signature, event_domain, raw):
             return fail("observer-signature")
         signed_bytes=x.signed_bytes+len(raw)+64
         if signed_bytes > c.EVIDENCE_BYTES:

@@ -95,8 +95,9 @@ def build(op=c.Operation.RUST_VERSION, *, edit_pins=lambda p: p):
                     v.inventory_digest(pins.inputs), op, p.executable_sha256)
     e = replace(pins.expected, binding_sha256=p.binding_sha256)
     pins = replace(pins, expected=e)
-    s = replace(s, binding_sha256=p.binding_sha256, observed_ns=NOW,
-                backup_observed_ns=NOW, backup_clear_until_ns=NOW+305*NS)
+    # Preserve the synthetic free bytes in the frozen legacy wire fixture.
+    s = replace(s, binding_sha256=p.binding_sha256, root_free_bytes=11*c.GIB+c.MIB,
+                observed_ns=NOW, backup_observed_ns=NOW, backup_clear_until_ns=NOW+305*NS)
     obs = v.Observation(
         sha256(v._canonical(pins)).hexdigest(), CHALLENGE, INVOCATION,
         pins.observer_code_sha256, pins.observer_uid, pins.observer_gid, True, True,

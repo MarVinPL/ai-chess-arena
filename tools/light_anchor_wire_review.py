@@ -102,14 +102,17 @@ def review_begin_v2(raw, keys, *, store_id, read_raw, remote, remote_sig,
     else:
         w.require(recovery_verified is False, "ordinary transition cannot recover")
         plan = _value("Plan", p["plan"])
-        pins, ps = _signed("Pins",p["pins"])
+        shared_pool = p["operation"] in ("reserve-shared-pool", "advance-shared-pool")
+        pins_kind = "SharedPoolPins" if shared_pool else "Pins"
+        pins, ps = _signed(pins_kind, p["pins"])
         policy, pos = _signed("Policy",p["policy"])
         w.require(pins.observer_key_hex == keys["observer"], "enrolled observer")
         args = (old, remote.head.current, plan, pins, ps, policy, pos, lc)
-        if p["operation"] == "reserve":
+        if p["operation"] in ("reserve", "reserve-shared-pool"):
             proposal = l.reserve(*args)
         else:
-            event, es = _signed("Event",p["event"])
+            event_kind = "SharedPoolEvent" if shared_pool else "Event"
+            event, es = _signed(event_kind, p["event"])
             a = old.active
             # A signed old/foreign event is not a failure authorization for
             # the current attempt. Unsupported evidence goes to independent
@@ -126,7 +129,9 @@ def review_begin_v2(raw, keys, *, store_id, read_raw, remote, remote_sig,
                       and max(a.last_ns,a.reserved_ns) <= event.at_ns <= lc.now_ns
                       and lc.now_ns-event.at_ns <= c.POLL_SECONDS*v.NS,
                       "active attempt/observer binding")
-            final, fs = (None,None) if p["final_observation"] is None else _signed("Observation",p["final_observation"])
+            observation_kind = "SharedPoolObservation" if shared_pool else "Observation"
+            final, fs = ((None, None) if p["final_observation"] is None
+                         else _signed(observation_kind, p["final_observation"]))
             proposal = l.advance(*args,event,es,final_observation=final,final_signature=fs)
     w.require(proposal.candidate is not None and l.digest(proposal.candidate) == p["proposed_next_sha256"],
               "reference proposal mismatch")

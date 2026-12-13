@@ -12,6 +12,10 @@ import re
 
 GIB = 1024 ** 3
 MIB = 1024 ** 2
+ROOT_RESERVE_BYTES = 10_000_000_000
+SHARED_DATA_SOURCE = "/srv/arena-data"
+MAX_RESERVATIONS = 256
+MAX_U64 = (1 << 64) - 1
 SDK = "/data/development/android-sdk"
 RUSTUP = "/data/development/rustup"
 TOOLCHAIN = "1.100.1-x86_64-unknown-linux-gnu"
@@ -144,12 +148,12 @@ class MountIdentity:
     host_rw: bool
 
 
-def _mount_valid(mount, target):
+def _mount_valid(mount, target, fs_root="/"):
     return (type(mount) is MountIdentity and mount.target == target
             and _uuid(mount.uuid) and type(mount.device) is tuple
             and len(mount.device) == 2 and _uint(mount.device[0], 1)
             and _uint(mount.device[1]) and _uint(mount.mount_id, 1)
-            and mount.fs_type == "ext4" and mount.fs_root == "/"
+            and mount.fs_type == "ext4" and mount.fs_root == fs_root
             and mount.host_rw is True)
 
 
@@ -240,6 +244,146 @@ class Snapshot:
 
 
 @dataclass(frozen=True)
+class PoolIdentity:
+    mount_namespace: int
+    filesystem_id: int
+    source_inode: int
+
+
+@dataclass(frozen=True)
+class SharedPoolExpected(Expected):
+    shared_pool: PoolIdentity
+    reservation_sha256: str
+
+
+@dataclass(frozen=True)
+class PoolMountSample:
+    identity: PoolIdentity
+    source_path: str
+    source_mount_id: int
+    bind_inode: int
+    ancestry_verified: bool
+
+
+@dataclass(frozen=True)
+class PoolReservation:
+    reservation_sha256: str
+    reserved_bytes: int
+    reserved_inodes: int
+    materialized_bytes: int
+    materialized_inodes: int
+    materialization_sha256: str | None
+
+
+@dataclass(frozen=True)
+class SharedPoolSnapshot(Snapshot):
+    mounts_before: PoolMountSample
+    mounts_after: PoolMountSample
+    root_after: MountIdentity
+    data_after: MountIdentity
+    reservations: tuple[PoolReservation, ...]
+    reservations_observed_ns: int
+    reservation_account_verified: bool
+
+
+def _pool_uint(value, minimum=0):
+    return _uint(value, minimum) and value <= MAX_U64
+
+
+def _reservation_id(value):
+    return _hex(value, 64) and value != "0" * 64
+
+
+def _mounts_expected(expected):
+    root, data = expected.root, expected.data
+    if type(expected) is Expected:
+        return (_mount_valid(root, "/") and _mount_valid(data, "/data")
+                and root.device != data.device and root.uuid != data.uuid
+                and root.mount_id != data.mount_id)
+    if type(expected) is not SharedPoolExpected:
+        return False
+    pool = expected.shared_pool
+    return (_mount_valid(root, "/") and _mount_valid(data, "/data", SHARED_DATA_SOURCE)
+            and root.device == data.device and root.uuid == data.uuid
+            and root.mount_id != data.mount_id
+            and type(pool) is PoolIdentity and _pool_uint(pool.mount_namespace, 1)
+            and _pool_uint(pool.filesystem_id, 1) and _pool_uint(pool.source_inode, 1)
+            and _reservation_id(expected.reservation_sha256))
+
+
+def _mounts_observed(expected, snapshot):
+    root, data = expected.root, expected.data
+    if type(expected) is Expected:
+        return (_mount_valid(snapshot.root, "/") and _mount_valid(snapshot.data, "/data")
+                and snapshot.root == root and snapshot.data == data)
+    expected_pool = expected.shared_pool
+    for root_sample, data_sample, pool_sample in (
+        (snapshot.root, snapshot.data, snapshot.mounts_before),
+        (snapshot.root_after, snapshot.data_after, snapshot.mounts_after),
+    ):
+        if (not _mount_valid(root_sample, "/")
+                or not _mount_valid(data_sample, "/data", SHARED_DATA_SOURCE)
+                or root_sample != root or data_sample != data
+                or type(pool_sample) is not PoolMountSample
+                or type(pool_sample.identity) is not PoolIdentity
+                or not _pool_uint(pool_sample.identity.mount_namespace, 1)
+                or not _pool_uint(pool_sample.identity.filesystem_id, 1)
+                or not _pool_uint(pool_sample.identity.source_inode, 1)
+                or pool_sample.identity != expected_pool
+                or pool_sample.source_path != SHARED_DATA_SOURCE
+                or not _pool_uint(pool_sample.source_mount_id, 1)
+                or pool_sample.source_mount_id != root.mount_id
+                or not _pool_uint(pool_sample.bind_inode, 1)
+                or pool_sample.bind_inode != expected_pool.source_inode
+                or pool_sample.ancestry_verified is not True):
+            return False
+    return True
+
+
+def _shared_pool_remaining(expected, snapshot):
+    # The protected observer qualifies external reservations and binds any
+    # already materialized allocation to independent evidence reflected in
+    # this same sample. No credit is assumed for the current attempt.
+    if (snapshot.reservation_account_verified is not True
+            or not _pool_uint(snapshot.reservations_observed_ns, 1)
+            or snapshot.reservations_observed_ns != snapshot.observed_ns
+            or snapshot.data_free_bytes != 0 or snapshot.data_free_inodes != 0
+            or not all(_pool_uint(value) for value in (
+                snapshot.root_free_bytes, snapshot.root_free_inodes,
+                expected.root_growth_bytes, expected.data_growth_bytes,
+                expected.root_growth_inodes, expected.data_growth_inodes,
+            ))
+            or type(snapshot.reservations) is not tuple
+            or len(snapshot.reservations) > MAX_RESERVATIONS):
+        return None
+
+    remaining_bytes = snapshot.root_free_bytes - expected.root_growth_bytes - expected.data_growth_bytes
+    remaining_inodes = snapshot.root_free_inodes - expected.root_growth_inodes - expected.data_growth_inodes
+    reservation_ids = {expected.reservation_sha256}
+    materialization_ids = set()
+    for row in snapshot.reservations:
+        if (type(row) is not PoolReservation or not _reservation_id(row.reservation_sha256)
+                or row.reservation_sha256 in reservation_ids
+                or not all(_pool_uint(value) for value in (
+                    row.reserved_bytes, row.reserved_inodes, row.materialized_bytes, row.materialized_inodes,
+                ))
+                or row.materialized_bytes > row.reserved_bytes
+                or row.materialized_inodes > row.reserved_inodes):
+            return None
+        proof = row.materialization_sha256
+        if row.materialized_bytes or row.materialized_inodes:
+            if not _reservation_id(proof) or proof in materialization_ids:
+                return None
+            materialization_ids.add(proof)
+        elif proof is not None:
+            return None
+        reservation_ids.add(row.reservation_sha256)
+        remaining_bytes -= row.reserved_bytes - row.materialized_bytes
+        remaining_inodes -= row.reserved_inodes - row.materialized_inodes
+    return remaining_bytes, remaining_inodes
+
+
+@dataclass(frozen=True)
 class Review:
     reasons: tuple[str, ...]
 
@@ -255,19 +399,16 @@ class Review:
 
 def review_preflight(plan, expected, observation, now_ns):
     """Pure fail-closed checks of already supplied, untrusted-shaped facts."""
-    if (not _valid_plan(plan) or type(expected) is not Expected
-            or type(observation) is not Snapshot or not _uint(now_ns, 1)):
+    if (not _valid_plan(plan) or (type(expected), type(observation)) not in (
+            (Expected, Snapshot), (SharedPoolExpected, SharedPoolSnapshot),
+    ) or not _uint(now_ns, 1)):
         return Review(("invalid-contract",))
     e, s = expected, observation
     if not (_uuid(e.boot_id) and e.binding_sha256 == plan.binding_sha256
             and s.binding_sha256 == plan.binding_sha256 and s.boot_id == e.boot_id
             and _uint(e.executor_uid, 1) and _uint(e.executor_gid, 1)):
         return Review(("binding-or-boot",))
-    if not (_mount_valid(e.root, "/") and _mount_valid(e.data, "/data")
-            and e.root.device != e.data.device and e.root.uuid != e.data.uuid
-            and e.root.mount_id != e.data.mount_id
-            and _mount_valid(s.root, "/") and _mount_valid(s.data, "/data")
-            and s.root == e.root and s.data == e.data):
+    if not (_mounts_expected(e) and _mounts_observed(e, s)):
         return Review(("mount-identity",))
     for name, kind, exp, seen in (
         (SDK, "directory", e.sdk, s.sdk),
@@ -301,12 +442,21 @@ def review_preflight(plan, expected, observation, now_ns):
             and e.data_growth_bytes >= EVIDENCE_BYTES
             and e.data_growth_inodes >= EVIDENCE_FILES):
         return Review(("invalid-growth-or-reserve",))
+    if type(e) is SharedPoolExpected:
+        remaining = _shared_pool_remaining(e, s)
+        if remaining is None:
+            return Review(("shared-pool-accounting",))
+        root_bytes, root_inodes = remaining
+        data_bytes, data_inodes = remaining
+    else:
+        root_bytes = s.root_free_bytes - e.root_growth_bytes
+        root_inodes = s.root_free_inodes - e.root_growth_inodes
+        data_bytes = s.data_free_bytes - e.data_growth_bytes
+        data_inodes = s.data_free_inodes - e.data_growth_inodes
     reasons = []
-    if (s.root_free_bytes - e.root_growth_bytes < 11 * GIB
-            or s.root_free_inodes - e.root_growth_inodes < e.root_inode_floor):
+    if root_bytes < ROOT_RESERVE_BYTES or root_inodes < e.root_inode_floor:
         reasons.append("root-reserve")
-    if (s.data_free_bytes - e.data_growth_bytes < 6 * GIB
-            or s.data_free_inodes - e.data_growth_inodes < e.data_inode_floor):
+    if data_bytes < 6 * GIB or data_inodes < e.data_inode_floor:
         reasons.append("data-reserve")
     if not (0 <= now_ns - s.observed_ns <= POLL_SECONDS * 10**9
             and 0 <= now_ns - s.backup_observed_ns <= TOTAL_SECONDS * 10**9
@@ -352,7 +502,7 @@ class SandboxFacts:
 
 def review_sandbox(plan, expected, facts):
     """Compare proposed effective-control facts; does not establish truth."""
-    if (not _valid_plan(plan) or type(expected) is not Expected
+    if (not _valid_plan(plan) or type(expected) not in (Expected, SharedPoolExpected)
             or type(facts) is not SandboxFacts):
         return Review(("invalid-sandbox-contract",))
     if not (_uuid(expected.boot_id)
@@ -413,7 +563,7 @@ def review_completion(plan, expected, facts):
 
     No persistence, cleanup or authorization side effects.
     """
-    if (not _valid_plan(plan) or type(expected) is not Expected
+    if (not _valid_plan(plan) or type(expected) not in (Expected, SharedPoolExpected)
             or type(facts) is not CompletionFacts
             or expected.binding_sha256 != plan.binding_sha256
             or not _uuid(expected.boot_id)

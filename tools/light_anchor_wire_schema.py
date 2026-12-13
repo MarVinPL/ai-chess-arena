@@ -37,6 +37,19 @@ SIGNED = {
         (r.RebindObservation, r.REBIND_OBSERVER_DOMAIN, "observer"),
     )
 }
+SHARED_POOL_SIGNED = {
+    cls.__name__: (cls, domain, role) for cls, domain, role in (
+        (v.SharedPoolPins, v.SHARED_POOL_PIN_DOMAIN, "owner"),
+        (v.SharedPoolObservation, v.SHARED_POOL_OBS_DOMAIN, "observer"),
+        (l.SharedPoolEvent, l.SHARED_POOL_EVENT_DOMAIN, "observer"),
+    )
+}
+INHERITED_LIMITS = {
+    "SharedPoolPins": "Pins",
+    "SharedPoolObservation": "Observation",
+    "SharedPoolEvent": "Event",
+    "SharedPoolSample": "Sample",
+}
 METHOD = {"enum": ["read", "begin", "commit"]}
 REASON = {"enum": ["invalid_request", "stale_head", "conflicting_request",
                    "pending", "held", "expired", "budget", "unsupported", "unavailable"]}
@@ -59,6 +72,7 @@ ARRAY_LIMITS = {
     ("Attempt", "polls_ns"): l.MAX_EVENTS,
     ("Journal", "used"): l.MAX_USED,
     ("Sample", "members"): 32,
+    ("SharedPoolSnapshot", "reservations"): c.MAX_RESERVATIONS,
     ("Stop", "members"): 32,
 }
 UINT_MAX = {
@@ -120,6 +134,7 @@ def build():
     classes = {}
 
     def shape(t, field, parent):
+        parent = INHERITED_LIMITS.get(parent, parent)
         if t is str:
             if parent == "Request" and field in ("request_sha256","read_challenge","expected_head_sha256"):
                 return "nonzero_hex64"
@@ -152,12 +167,13 @@ def build():
                 classes[name] = t
                 types[name] = None
                 types[name] = obj(**{f.name: shape(f.type, f.name, name) for f in fields(t)})
-                if name in BYTE_LIMITS:
-                    types[name]["max_bytes"] = BYTE_LIMITS[name]
+                limit_name = INHERITED_LIMITS.get(name, name)
+                if limit_name in BYTE_LIMITS:
+                    types[name]["max_bytes"] = BYTE_LIMITS[limit_name]
             return ref(name)
         raise ValueError("unsupported frozen field type")
 
-    for cls in [*(entry[0] for entry in SIGNED.values()),
+    for cls in [*(entry[0] for entry in (SIGNED | SHARED_POOL_SIGNED).values()),
                 c.Plan, l.Journal, d.Head, b.Request, r.PendingProof, r.StageProof]:
         shape(cls, "", "")
     types["ReadPayload"] = obj(lookup_request_id=nullable("uuid"))
@@ -208,12 +224,21 @@ def build():
                 if k not in ("operation", "context_facts")}
     types["BeginOrdinaryV2"] = obj(operation={"enum": ["reserve", "advance"]},
                                   **ordinary)
+    types["BeginSharedPoolV2"] = obj(**{
+        **ordinary,
+        "operation": {"enum": ["reserve-shared-pool", "advance-shared-pool"]},
+        "pins": signed("SharedPoolPins"),
+        "event": nullable(signed("SharedPoolEvent")),
+        "final_observation": nullable(signed("SharedPoolObservation")),
+    })
     types["BeginHoldV2"] = obj(
         operation={"enum": ["hold"]}, failure=signed("HoldEvidence"),
         **{k: ordinary[k] for k in ("old_journal", "base_archive_b64",
                                     "archive_b64", "view", "proposed_next_sha256")})
     types["BeginPayloadV2"] = {"tag": "operation",
         "choices": {"reserve": ref("BeginOrdinaryV2"), "advance": ref("BeginOrdinaryV2"),
+                    "reserve-shared-pool": ref("BeginSharedPoolV2"),
+                    "advance-shared-pool": ref("BeginSharedPoolV2"),
                     "hold": ref("BeginHoldV2")}}
     types["CommitPayloadV2"] = obj(proof=ref("StageInputV2"),
         **{k: types["CommitPayload"]["fields"][k] for k in
@@ -233,6 +258,10 @@ def build():
         "HoldEvidence": {"domain": "arena-light-wire-hold-evidence-v1", "role": "observer"},
         "AcceptanceEvidence": {"domain": "arena-light-wire-acceptance-v1", "role": "storage"},
     }
+    signatures_v2.update({
+        n: {"domain": domain[:-1].decode("ascii"), "role": role}
+        for n, (_, domain, role) in SHARED_POOL_SIGNED.items()
+    })
     return {"profile": "arena-light", "limits": LIMITS, "types": types,
             "signatures": signatures, "signatures_v2": signatures_v2}, classes
 
