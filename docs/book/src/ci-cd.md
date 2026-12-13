@@ -197,3 +197,7 @@ Po odbiorze #381 zmiany specyficzne dla Windows, w tym icon.ico, uruchomią komp
 Kontrolna kompilacja Windows wymaga osobnego zatwierdzenia. Job tworzy niepodpisany EXE i SHA-256. Wysyłanie artefaktu jest ograniczone do push na main. Podpisywanie Androida pozostaje odrębne.
 
 Git dla Windows odrzuca nazwy niektórych jednostek systemd. Zadanie sprawdza SHA zdarzenia i eksportuje bezpośrednio drzewo remote_worker_gui. Osobno pobiera metadane oraz skrypty weryfikujące setup-node. Przed zapisaniem sumy SHA-256 sprawdza format PE x64, wersję i brak podpisu. Przebieg kontrolny #48930216883 potwierdził wersję 0.1.5 na 22555f93. Docelowy workflow wymaga osobnego odbioru.
+
+## Optymalizacja i odblokowanie cache kompilacji Windows (#635)
+
+Job `windows` w `.github/workflows/worker-multiplatform.yml` używa przypiętej akcji `swatinem/rust-cache` v2.9.3 z `cache-targets: true` dla `remote_worker_gui/src-tauri`. Na `push` do `refs/heads/main` skrypt `scripts/cargo_cache_policy.py` weryfikuje zakres `windows-main` oraz sprawdza read-only budżet GitHub Actions Cache (`actions: read`, limit ≤ 8 GB, fail-closed przy błędzie lub przekroczeniu). Joby `pull_request` przywracają ten sam prefiks `windows-main` w trybie read-only (`save-if: false`). Kompilacja używa `npx tauri build --no-bundle -- --bin ai-chess-arena-worker` (pomija zbędne cele `staticlib`/`cdylib` na Windows) oraz best-effort wykluczenia katalogu roboczego z Windows Defender. Zmiany `scripts/cargo_cache_policy.py` i `scripts/cargo_cache_key.py` uruchamiają selektywny job `windows`.
