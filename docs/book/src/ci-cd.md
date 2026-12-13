@@ -188,6 +188,8 @@ potwierdzić przypięty oficjalny SDK/CLI, zaufany publisher OIDC z main,
 allowlistę danych, niezmienną wersję i odczyt SHA-256 po publikacji oraz
 bezpłatność. Nie dodano workflow publikacji ani HF Jobs.
 
+Przed kompilacją job mierzy bajty lokalnych dystrybucji SDK, NDK, JDK, Rust i zależności npm. Dla Gradle wybiera pojedynczą instalację zgodną z dystrybucją wrappera. Wpisy niezmierzone pozostają nieznane przy ocenie REUSE.
+
 ## Selektywne kompilacje Workera
 
 Po odbiorze #381 zmiany specyficzne dla Windows, w tym icon.ico, uruchomią kompilację Windows x64. Wspólne źródła mogą uruchomić również Androida. Zmiany dokumentacji i testów pomijają obie platformy. Zmiana worker-multiplatform.yml lub android-worker-apk.yml uruchamia kontrolę Android ARM64, a sam plik workflow nie uruchamia Windows. Linux i macOS pozostają wstrzymane.
