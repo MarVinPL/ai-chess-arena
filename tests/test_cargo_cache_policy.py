@@ -16,7 +16,7 @@ SHA = "a" * 40
 
 
 def identity(domain):
-    return {
+    data = {
         "action_sha": PIN, "domain": domain, "os": "linux", "arch": "x86_64",
         "rustc": {"version": "1.100.1", "commit": "b" * 40},
         "cargo": {"version": "1.100.1", "commit": "c" * 40},
@@ -24,6 +24,10 @@ def identity(domain):
         "lock_sha256": "d" * 64, "config_sha256": "e" * 64,
         "native": {"ndk": "27.2.12479018", "cmake": "3.22.1", "ninja": "1.12.1"},
     }
+
+    if domain.startswith("rust-tests-"):
+        data.update(target="x86_64-unknown-linux-gnu", profile="test", native=dict.fromkeys(("ndk", "cmake", "ninja")))
+    return data
 
 
 @pytest.mark.parametrize("platform,event,ref,domain", [
@@ -65,8 +69,11 @@ def test_worker_context(platform, event, ref, domain):
     ("windows-main", "true", True, True, False, False),
     ("windows-main", True, "true", True, False, False),
     ("windows-main", True, True, "true", True, False),
-    ("rust-tests-pr", True, True, True, False, False),
-    ("rust-tests-main", True, True, True, False, False),
+    ("rust-tests-pr", True, True, True, True, False),
+    ("rust-tests-pr", True, False, False, True, False),
+    ("rust-tests-main", True, True, True, True, True),
+    ("rust-tests-main", True, False, True, False, False),
+    ("rust-tests-main", True, True, False, True, False),
 ])
 def test_policy(domain, source, scope, budget, restore, save):
     data = identity(domain)
@@ -272,3 +279,31 @@ def test_cli_cold_build_is_successful_and_emits_only_policy_outputs(tmp_path):
     assert result.stderr == ""
     assert result.stdout == "Cargo cache skipped: identity or policy not qualified.\n"
     assert output.read_text().splitlines() == ["prefix=", "restore=false", "save=false"]
+
+
+def test_rust_tests_collector_hold(worker):
+    root, _, env, run = worker
+    env["CARGO_PROFILE_TEST_DEBUG"] = "0"
+    result = policy.collect_worker("rust-tests", root, env, run)
+    assert result["domain"] == "rust-tests-pr"
+    assert result["restore"] and not result["save"]
+    env.update(GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/main")
+    result = policy.collect_worker("rust-tests", root, env, run)
+    assert result["domain"] == "rust-tests-main"
+    assert not result["restore"] and not result["save"]
+    env["GITHUB_REF"] = "refs/heads/feature"
+    assert not policy.workflow_outputs("rust-tests", root, env, run)["restore"]
+
+
+def test_rust_tests_workflow_hold():
+    doc = yaml.load((ROOT / ".github/workflows/worker-rust-tests.yml").read_text(), Loader=yaml.BaseLoader)
+    job = doc["jobs"]["rust-unit-tests"]
+    assert job["env"]["CARGO_PROFILE_TEST_DEBUG"] == job["env"]["CARGO_INCREMENTAL"] == "0"
+    steps = job["steps"]
+    collector = next(s for s in steps if s.get("id") == "cargo-cache")
+    action = next(s for s in steps if s.get("uses", "").startswith("swatinem/rust-cache@"))
+    assert collector["run"].endswith("cargo_cache_policy.py rust-tests")
+    assert steps.index(collector) < steps.index(action)
+    assert action["uses"] == "swatinem/rust-cache@" + PIN
+    assert action["with"]["cache-targets"] == action["with"]["cache-bin"] == action["with"]["cache-on-failure"] == "false"
+    assert action["with"]["save-if"] == "${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.save == 'true' }}"

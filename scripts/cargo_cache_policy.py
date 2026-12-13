@@ -22,15 +22,16 @@ else:
 PIN = "d1527c8f67ef9af357290475d4af4b0fab8f12e0"
 WORKER_DOMAINS = frozenset({
     "android-pr", "android-main", "windows-pr", "windows-main",
+    "rust-tests-pr", "rust-tests-main",
     "trusted-release-prerelease", "trusted-release-latest",
 })
 RELEASE_DOMAINS = frozenset({
     "trusted-release-prerelease", "trusted-release-latest",
 })
-SAVE_DOMAINS = frozenset({"windows-main", "trusted-release-latest"})
-SCOPE_REQUIRED_DOMAINS = RELEASE_DOMAINS | {"android-main", "windows-main"}
+SAVE_DOMAINS = frozenset({"windows-main", "trusted-release-latest", "rust-tests-main"})
+SCOPE_REQUIRED_DOMAINS = RELEASE_DOMAINS | {"android-main", "windows-main", "rust-tests-main"}
 SAFE_CARGO_ENV = frozenset({
-    "CARGO_HOME", "CARGO_INCREMENTAL", "CARGO_BUILD_JOBS",
+    "CARGO_HOME", "CARGO_INCREMENTAL", "CARGO_BUILD_JOBS", "CARGO_PROFILE_TEST_DEBUG",
     "CARGO_TERM_COLOR", "CARGO_NET_RETRY", "CARGO_TERM_PROGRESS_WHEN",
     "CARGO_TERM_PROGRESS_WIDTH",
 })
@@ -48,9 +49,9 @@ def valid_sha(value):
 
 def worker_domain(platform, event, ref):
     """Do not infer trust from a main ref alone or from arbitrary events."""
-    if platform not in ("android", "windows") or not isinstance(ref, str):
+    if platform not in ("android", "windows", "rust-tests") or not isinstance(ref, str):
         raise ValueError("Unsupported Worker platform")
-    if event == "push" and ref == "refs/heads/main":
+    if (event == "push" or (platform == "rust-tests" and event == "workflow_dispatch")) and ref == "refs/heads/main":
         return platform + "-main"
     if event == "pull_request" and re.fullmatch(r"refs/pull/[1-9][0-9]*/merge", ref):
         return platform + "-pr"
@@ -82,9 +83,14 @@ def decide(identity, *, source_verified=False, cache_scope_verified=False,
 
     Scope evidence is mandatory for release/trusted-main restore and every write. Budget
     approval is an input from the future #578/#579 controller, not computed here.
-    Rust tests are deliberately outside this integration stage.
+    Rust test writes require the same independent approvals.
     """
     keys = fingerprint(identity)
+    if identity["domain"].startswith("rust-tests-") and (
+            identity["os"] != "linux" or identity["arch"] != "x86_64"
+            or identity["target"] != "x86_64-unknown-linux-gnu"
+            or identity["profile"] != "test" or any(v is not None for v in identity["native"].values())):
+        return {"domain": identity["domain"], "prefix": "", "restore": False, "save": False}
     domain = identity["domain"]
     restore = (identity["action_sha"] == PIN and domain in WORKER_DOMAINS
                and source_verified is True
@@ -129,6 +135,9 @@ def config_digest(workspace, env):
                        for name in ("config", "config.toml"))
     if any(p.exists() or p.is_symlink() for p in configs):
         raise ValueError("Unqualified Cargo config file")
+    debug = env.get("CARGO_PROFILE_TEST_DEBUG")
+    if debug not in (None, "0"):
+        raise ValueError("Unqualified test debug setting")
     record = {
         "schema": "arena-worker-cargo-config-v1",
         "manifest_sha256": digest_file(workspace / "Cargo.toml"),
@@ -136,6 +145,8 @@ def config_digest(workspace, env):
         "incremental": "0",
         "build_jobs": jobs,
     }
+    if debug is not None:
+        record["test_debug"] = debug
     encoded = json.dumps(record, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(encoded.encode("ascii")).hexdigest()
 
@@ -190,21 +201,23 @@ def collect_worker(platform, root, env, run=run_command):
     sha = env.get("GITHUB_SHA")
     if not valid_sha(sha) or run(["git", "rev-parse", "HEAD"], root) != sha:
         raise ValueError("Unverified checkout")
-    expected_os = "Linux" if platform == "android" else "Windows"
+    expected_os = "Windows" if platform == "windows" else "Linux"
     if env.get("RUNNER_OS") != expected_os or env.get("RUNNER_ARCH") != "X64":
         raise ValueError("Unqualified runner")
     rustc, host = tool_identity(run(["rustc", "-vV"], workspace))
     cargo, cargo_host = tool_identity(run(["cargo", "-vV"], workspace))
-    expected_host = ("x86_64-unknown-linux-gnu" if platform == "android"
+    expected_host = ("x86_64-unknown-linux-gnu" if platform != "windows"
                      else "x86_64-pc-windows-msvc")
     if host != expected_host or cargo_host != host:
         raise ValueError("Unqualified toolchain host")
+    if platform == "rust-tests" and env.get("CARGO_PROFILE_TEST_DEBUG") != "0":
+        raise ValueError("Test debug must be disabled")
     identity = {
         "action_sha": PIN, "domain": domain,
         "os": expected_os.lower(), "arch": "x86_64",
         "rustc": rustc, "cargo": cargo,
         "target": "aarch64-linux-android" if platform == "android" else host,
-        "profile": "dev" if platform == "android" else "release",
+        "profile": {"android": "dev", "windows": "release", "rust-tests": "test"}[platform],
         "lock_sha256": digest_file(workspace / "Cargo.lock"),
         "config_sha256": config_digest(workspace, env),
         "native": (android_native(workspace, env, run) if platform == "android"
@@ -224,7 +237,7 @@ def workflow_outputs(platform, root, env, run=run_command):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("platform", choices=("android", "windows"))
+    parser.add_argument("platform", choices=("android", "windows", "rust-tests"))
     args = parser.parse_args()
     outputs = workflow_outputs(args.platform, Path.cwd(), os.environ)
     if not outputs["restore"]:
