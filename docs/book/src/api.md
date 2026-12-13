@@ -46,3 +46,23 @@ Macierz audytowa obejmuje 79 pozycji WWW (43 GET i 36 POST), 26 maszynowych POST
 ## Transport telemetrii v1 (#396)
 
 Dwa dokładne POST w Worker API: `/api/remote-workers/telemetry-consent` i `/api/remote-workers/telemetry-report`. Wspólne pola: `schema_version=1`, `worker_id`, `token`, `nonce` (32 małe cyfry hex). Akcja read nie zmienia zgody; enable wymaga `expected_epoch`, disable również `purge` (bool). Porównanie epoki CAS obowiązuje także przy powtórzeniu stanu. Raport wymaga `consent_epoch`, `stream_kind`, `sequence`, `sample_id`, `observed_at_ms`, `payload`. Odpowiedź 200 koreluje schemat, Worker ID i nonce, dodatkowo epokę oraz tożsamość raportu i pierwotny czas przyjęcia. Limity: parser 2048 B, kanoniczny payload 1400 B, 12 żądań/min na tożsamość dla każdej trasy. 401 oznacza brak autoryzacji, 403 brak bieżącej zgody dla raportu, 409 konflikt/replay, 503 błąd SQLite; pozostałe błędy zgodnie z parserem i limiterem. Nie dodano tras do loopback/sandbox ani zmieniono dotychczasowych limitów. Szczegóły: [telemetria](workery-telemetria.md#transport-i-zgoda-396).
+
+## Autoryzacja transakcyjna G3A (#467)
+
+G3A (#467): sieciowe job-poll i job-result wymagają autoryzacji maszynowej w tej samej transakcji co właściwy odczyt lub zapis. Osobne zaufane metody wewnętrzne nie zastępują autoryzacji HTTP. Brak zmiany formatu protokołu i schematu danych.
+
+## Odczyt stanu wznowienia (#463 A4)
+
+Istniejący POST `/api/remote-workers/update-resume-status` przyjmuje worker_id, token i nonce. Po kontroli HTTP ponownie uwierzytelnia token w tym samym snapshot SQLite co odczyt checkpointu, zadania, ACK i hold. Utrata autoryzacji daje 401. Odpowiedź nie zawiera sekretu hold, request_id ani bajtów checkpointu i zawsze ma resume_available=false. Nie jest zgodą na instalację ani nową dzierżawą.
+
+## Warianty przerwanej aktualizacji (#463, 4B2)
+
+Istniejące POST update-resume-status i update-reserve zachowują dotychczasowe formaty i limity. Ścisłe warianty mode=interrupted-offer (odczyt dokładnego STOP/ACK), interrupted-reserve (finalizacja B1) i interrupted-check (wyłącznie istniejące potwierdzenie, nigdy nowa rezerwacja) korzystają z tych samych uwierzytelnienia, nonce, parsera i rate policy. Origin musi odpowiadać kanonicznemu, skonfigurowanemu ARENA_AUTH_ORIGIN; Host i forwarding nie są dowodem. Odpowiedź nie zwraca tokenu hold ani bajtów checkpointu, install_allowed=false i resume_available=false. Ścieżka pozostaje wyłączona w kodzie; wymaga też istniejących bramek Worker API i STOP observer. Brak nowych tras lub listenera.
+
+## Rekomendacje Workerów — kontrakt wewnętrzny (#400)
+
+Rekomendacje nie mają odrębnej trasy HTTP. Polityka v2 przyjmuje dowody wybranej już pary i bieżącej konfiguracji, zgody oraz poświadczenia z tego samego odczytu. Zwraca stan, przyczyny, ranking, czas oceny i górną granicę ważności. Ten wynik nie przyznaje prawa do zadania. Adapter migawki jest wewnętrzny; integracja konsumentów WWW pozostaje oddzielna (#353/#359).
+
+## Migawka rekomendacji koordynatora (#400)
+
+Wewnętrzne `read_coordinator_recommendations` przyjmuje zaufany selektor: turniej, parę, stronę, model, wersję, decyzję admission, zakres, konfigurację i wersję protokołu. Nie jest endpointem HTTP ani poleceniem dla Workera. Zwraca identyfikator pary o aktualnym priorytecie, wynik kontroli kolejki i admission oraz ranking dla wybranej strony; nie ujawnia tokenu ani jego skrótu. Nie wybiera wykonawcy i nie daje uprawnienia do rozpoczęcia partii. Brak lub błąd dowodów oznacza niepotwierdzoną rekomendację lub odrzucenie wyliczenia. Integracja konsumentów WWW #353/#359 jest oddzielna.

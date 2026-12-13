@@ -58,6 +58,8 @@ def test_event_paths_equal_enabled_platform_filter_union():
     ("remote_worker_gui/src-tauri/icons/icon.ico", True, True, False),
     ("remote_worker_gui/src-tauri/gen/windows/a.rc", True, True, False),
     ("remote_worker_gui/src-tauri/windows/a/b.rs", True, True, False),
+    ("scripts/cargo_cache_policy.py", True, True, False),
+    ("scripts/cargo_cache_key.py", True, True, False),
     ("remote_worker_gui/src-tauri/src/lib.rs", True, True, True),
     ("remote_worker_gui/src-tauri/src/android_update_coordinator.rs", True, True, True),
     ("remote_worker_gui/public/index.html", True, True, True),
@@ -96,7 +98,7 @@ def test_windows_unsigned_build_and_upload_scope_unchanged():
     src = WORKFLOW.read_text(encoding="utf-8")
     windows = src.split("\n  windows:\n", 1)[1].split("\n  android:\n", 1)[0]
     assert "runs-on: windows-2022" in windows
-    assert "npm ci" in windows and "npx tauri build --no-bundle" in windows
+    assert "npm ci" in windows and "npx tauri build --no-bundle -- --bin ai-chess-arena-worker" in windows
     assert "Get-FileHash" in windows and "SHA256SUMS" in windows
     assert "name: worker-windows-unsigned" in windows
     assert "if: github.event_name == 'push' && github.ref == 'refs/heads/main'" in windows

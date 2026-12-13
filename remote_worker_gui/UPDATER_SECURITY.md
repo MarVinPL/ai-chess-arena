@@ -1010,3 +1010,11 @@ dostarcza go istniejącą ścieżką i usuwa dopiero po zweryfikowanym receipt.
 Jeśli raport dotrze drugi, jego transakcja potwierdza wciąż aktualny
 checkpoint i atomowo zapisuje ACK. Raport doręczenia pozostaje
 odrębnym etapem od rezerwacji aktualizacji.
+
+## 2026-12-02 — #463 B3.1B (aktualny kontrakt)
+
+Przed createSession istniejący zaszyfrowany PendingHold przechowuje wersjonowany zamiar: release, SHA-256, wersje, generację poświadczenia, zweryfikowany stan PackageManager i poprzedni callback oraz losową korelację. Android SessionParams otrzymuje lokalny URN referrera (nie sekret, nie adres pobrania ani atestacja); getMySessions, owner/target, tryb pełnej pojedynczej niestaged instalacji, getReferrerUri i isCommitted muszą być zgodne. Po createSession natywny callback zapisuje i odczytuje dokładny PendingInstall przed openWrite. Nie ma ponownego commit po restarcie, a błąd kopiowania zachowuje blokadę. Systemowa zgoda jest jawnie wymagana. API referrera musi zostać sprawdzone na rzeczywistym urządzeniu w #473; brak lub zmiana metadanych blokują operację.
+
+Awaria przed zapisem PendingInstall: tylko nowy trwały zamiar, aktualna generacja, niezmieniony podpisany stary pakiet/czas instalacji/callback i dokładna obserwacja OS pozwalają zapisać osobny rodzaj PendingInstall cancel_before_commit (ID sesji lub -1, gdy jej nie ma). Przed abandon zapis jest trwały; można anulować tylko jedną własną niezatwierdzoną sesję z dokładnym URN, nigdy zatwierdzoną, obcą lub niejednoznaczną. Po restarcie ten sam zapis pozwala rozliczyć brak sesji wraz z niezmienionym baseline i idempotentnym release. Sam brak sesji, upływ TTL, brak odpowiedzi, historyczny hold bez zamiaru lub niepewny zapis nie są podstawą release. Zwykły PendingInstall nadal wymaga terminalnych dowodów B3.1A; także awaria po jego zapisie bez callbacku pozostaje fail-closed. Brak automatycznego retry instalacji i brak zmian checkpointu, lease, #308/#309.
+
+API Android: https://developer.android.com/reference/android/content/pm/PackageInstaller.SessionParams#setReferrerUri(android.net.Uri) oraz https://developer.android.com/reference/android/content/pm/PackageInstaller.SessionInfo#getReferrerUri(). Metadane służą wyłącznie do korelacji; nie zastępują dowodu właściciela, trwałej tożsamości operacji ani podpisu. Nie są wysyłane do koordynatora.
