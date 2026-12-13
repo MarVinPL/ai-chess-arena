@@ -31,7 +31,7 @@
  #view-live .player-summary{grid-template-columns:minmax(0,1fr) minmax(0,1.5fr)}
  #view-live .sq .piece{font-size:clamp(26px,8.7vw,54px)}
 }
-@media(max-width:390px){
+@media(max-width:359px){
  #view-live .player-summary{grid-template-columns:minmax(0,1fr)}
  #view-live .player-summary .piece-count{padding:7px}
 }
@@ -58,3 +58,25 @@
 .piece-style-cell[data-piece-color="white"]:nth-child(even){background:#284846}
 .piece-style-cell[data-piece-color="black"]{background:#a9c4c1}
 .piece-style-cell[data-piece-color="black"]:nth-child(even){background:#86aaa6}
+
+
+/* #303 A2: keep the actual match state before the board in DOM and layout. */
+#view-live .live-match-summary{min-width:0;margin:0 0 8px;padding:8px 10px;border:1px solid #304653;border-radius:10px;background:#0d1921;overflow-wrap:anywhere}
+#view-live .live-match-summary h3{margin:0 0 4px;font-size:13px;color:var(--arena-text)}
+#view-live .live-match-state{display:grid;gap:3px;min-width:0}
+#view-live .live-match-summary .status{margin:0;min-height:0;font-size:12px}
+#view-live #active-players{font-size:13px;line-height:1.4;color:var(--arena-text)}
+#view-live .live-match-model{margin:4px 0 0;font-size:12px;color:var(--arena-muted)}
+#view-live #generating-model{color:var(--arena-text)}
+@media(orientation:portrait),(max-width:760px){
+ #view-live .board-topline{display:none}
+ #view-live .live-match-summary{padding:6px 8px;margin-bottom:6px}
+ #view-live .live-match-summary h3{margin:0 0 2px}
+ #view-live .live-match-state{gap:1px}
+ #view-live .live-match-model{margin:0}
+ #view-live #variant-rules{margin:6px 0;font-size:12px}
+ #view-live .tournament-roster-counters{margin:6px 0;padding:6px 8px}
+ #view-live .player-summary{gap:4px;margin:6px 0}
+ #view-live .player-summary .player-badge{height:auto;padding:6px 8px}
+ #view-live .player-summary .piece-count{padding:5px 8px}
+}

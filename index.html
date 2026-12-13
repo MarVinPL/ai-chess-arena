@@ -23,7 +23,16 @@
 <section id="view-settings" class="arena-view" data-arena-view="settings" aria-label="Ustawienia"><section class="panel history arena-view-section" id="board-appearance"><h2 data-icon="settings">Wygląd szachownicy</h2><label for="piece-style">Styl bierek</label><select id="piece-style"><option value="cburnett">Cburnett</option><option value="merida">Merida</option><option value="shapes">Shapes</option><option value="chessnut">Chessnut</option><option value="unicode">Unicode</option></select><div id="piece-style-preview" role="img" aria-label="Podgląd stylu bierek"></div><label for="zero-piece-mode">Bierki o liczbie zero</label><select id="zero-piece-mode"><option value="hide">Ukrywaj</option><option value="strike">Pokazuj na czerwono i przekreślaj</option></select><p class="notice" id="zero-piece-preview" aria-live="polite"></p></section></section>
 </main>
 <div id="hf-quarantine-shortcut" class="hf-shortcut" aria-live="polite"><span><strong>Modele HF</strong> · <span id="hf-shortcut-count">Odczytuję…</span></span><a href="#hf-quarantine-dashboard" data-icon="clipboard-check">Otwórz kolejkę audytu i testów ↓</a></div>
-<div class="layout"><section class="panel"><div class="board-topline"><span class="board-kicker">Chess Arena Pro</span><span class="board-live">Local match</span></div><div id="variant-rules" class="notice" role="note">Szachy Eliminacyjne · wygrywa strona, która zbije króla przeciwnika. Szach i szach-mat nie kończą partii ani nie blokują ruchów.</div><div id="tournament-roster-counters" class="tournament-roster-counters" aria-live="polite">Brak aktywnego turnieju</div><div class="player-summary player-summary--black" role="group" aria-label="Zawodnik czarnymi">
+<div class="layout"><section class="panel"><div class="board-topline"><span class="board-kicker">Chess Arena Pro</span><span class="board-live">Local match</span></div><section class="live-match-summary" aria-labelledby="live-match-summary-title">
+<h3 id="live-match-summary-title">Stan partii turniejowej</h3>
+<div class="live-match-state" aria-live="polite">
+<div id="live-stage" class="status">Oczekiwanie na turniej</div>
+<strong id="active-players">Brak aktywnej partii</strong>
+<div id="match-kind" class="status">—</div>
+<p class="live-match-model">Model wykonujący ruch: <strong id="generating-model">—</strong></p>
+</div>
+</section>
+<div id="variant-rules" class="notice" role="note">Szachy Eliminacyjne · wygrywa strona, która zbije króla przeciwnika. Szach i szach-mat nie kończą partii ani nie blokują ruchów.</div><div id="tournament-roster-counters" class="tournament-roster-counters" aria-live="polite">Brak aktywnego turnieju</div><div class="player-summary player-summary--black" role="group" aria-label="Zawodnik czarnymi">
 <span id="black" class="player-badge player-badge--black">Model lokalny · czarne</span>
 <div class="piece-count piece-count--black" aria-live="polite"><strong>Czarne · pozostałe bierki</strong><span id="black-piece-types" class="piece-count__types">♛1 · ♜2 · ♝2 · ♞2 · ♟8 · ♚✓</span><span id="black-piece-summary" class="piece-count__summary">16 bierek · materiał 39</span><span id="black-captured" class="piece-count__captured">Zbity materiał białych: 0</span></div>
 </div>
@@ -39,10 +48,7 @@
 <div class="metrics">
  <div class="metric"><small data-icon="database">Aktywne wpisy w rejestrze</small><strong id="registry-count">—</strong></div>
  <div class="metric"><small data-icon="hard-drive">Modele dostępne lokalnie</small><strong id="ready-count">—</strong></div>
- <div class="metric"><small data-icon="users">Zawodnicy bieżącej partii</small><strong id="active-players" style="font-size:12px;line-height:1.4">Brak aktywnej partii</strong></div>
- <div class="metric"><small data-icon="cpu">Model wykonujący ruch</small><strong id="generating-model" style="font-size:12px;line-height:1.4">—</strong></div>
 </div>
-<div id="match-kind" class="status">—</div>
 <div id="model-status-note" class="notice">Odczytuję rejestr i lokalny magazyn modeli…</div>
 <div class="notice">Ruchy w partiach są sprawdzane przez python-chess. Propozycja spoza listy legalnych ruchów jest odrzucana i nie trafia na planszę.</div>
 </div><div id="error" class="status error"></div></aside></div>
@@ -64,7 +70,6 @@
 <ul id="live-worker-resources" class="moves"></ul>
 <a href="/remote-workers" data-icon="activity">Szczegóły Workerów</a>
 </section>
-<div id="live-stage" class="status">Oczekiwanie na turniej</div>
 <div class="metrics">
 <div class="metric"><small data-icon="cpu">Aktualny model</small><strong id="live-model" style="font-size:15px">—</strong></div>
 <div class="metric"><small data-icon="activity">Strona / etap</small><strong id="live-color" style="font-size:15px">—</strong></div>
