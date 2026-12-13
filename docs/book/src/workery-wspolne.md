@@ -1,5 +1,9 @@
 # Architektura i komunikacja
 
+## Biblioteki serializacji i zadań asynchronicznych (#434)
+
+Aktualizacja serde_json 1.0.157, serde 1.0.230 oraz pin-project-lite 0.2.19 zachowuje kontrakty komunikacji, autoryzacji i STOP. Rodzina serde deklaruje Rust co najmniej 1.71; lokalna regresja używa Rust 1.100.1. Audyt lockfile nie dowodzi osiągalności wszystkich funkcji wskazanych w advisory, a graf normal/build dla targetu nie zastępuje natywnej kwalifikacji platformy.
+
 Dokumentacja robocza, kod main z 02.12.2026 (`bf8bed2`). Nie jest dowodem instalacji, aktywacji ani fizycznego E2E. Odbiór końcowy: [#498](https://github.com/MarVinPL/ai-chess-arena/issues/498).
 
 [Workery — przegląd](workery.md).
@@ -52,6 +56,10 @@ Zapisane limity #398 są konsumowane przez bramkę przygotowania, cache i natywn
 ## Budżet pamięci przed wykonaniem (#295, etap B)
 
 Dostępny jest częściowy odczyt payloadów z istniejącego zweryfikowanego pliku. Zawsze pozostaje unknown jako pełna estymacja szczytu RAM; pozytywna autoryzacja wymagałaby oddzielnych wiarygodnych dowodów kosztów. Natywne wykonanie i benchmark nadal odmawiane, bez zmiany legacy lub koordynatora.
+
+## Autoryzacja transakcyjna G3A (#467)
+
+G3A (#467): zachowano rozdzielenie zaufanych wywołań wewnętrznych od transportu sieciowego, aktualne sprawdzenie uprawnień i idempotencję receipt. Synchronizacja B7 nie rozszerza zakresu G3A ani nie zmienia produkcji.
 
 ## Wybór wydania i potwierdzenia (#463)
 

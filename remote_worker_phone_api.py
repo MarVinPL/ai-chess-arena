@@ -134,7 +134,9 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
     try:
         if path.endswith("/job-poll"):
             from remote_worker_inference_delivery import WorkerInferenceDelivery
-            response.update(WorkerInferenceDelivery(db).poll_assigned_job(worker_id))
+            response.update(WorkerInferenceDelivery(db).poll_authenticated_assignment(
+                worker_id, machine_token=token,
+            ))
         elif path.endswith(("/resource-poll", "/resource-validate")):
             import time
             from remote_worker_resource_reservations import WorkerResourceReservations
@@ -156,8 +158,8 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
             )
         elif path.endswith("/job-result"):
             from remote_worker_inference_delivery import WorkerInferenceDelivery
-            response.update(WorkerInferenceDelivery(db).submit_inference_result(
-                worker_id, payload["result"],
+            response.update(WorkerInferenceDelivery(db).submit_authenticated_inference_result(
+                worker_id, payload["result"], machine_token=token,
             ))
         elif path.endswith("/update-pause-poll"):
             from remote_worker_update_pause import WorkerUpdatePause
