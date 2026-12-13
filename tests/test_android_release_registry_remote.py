@@ -87,6 +87,35 @@ def test_authenticated_workflow_can_write_only_the_bound_record(monkeypatch, mod
     recorded.assert_not_called()
     audit.assert_not_called()
 
+    # Even a valid synthetic token for the exact current writer cannot activate schema 3.
+    source = {
+        "pr": "42", "source_sha": TARGET, "workflow_sha": PIN,
+        "version": "0.1.4", "channel": "Pre-release", "sequence": "6",
+        "release_tag": "worker-v0.1.4-test.6",
+    }
+    candidate = {
+        "schema": 3, "version_code": 1006, "revision": 1, **source,
+        "source_kind": "pr-head", "source_policy_version": 1,
+        "source_authorization": {
+            "repository": service.REPOSITORY, "pr": "42",
+            "source_sha": TARGET, "workflow_sha": PIN,
+            "workflow_ref": service.TRUSTED_WORKFLOW,
+            "run_id": 41, "run_attempt": 2, "job_id": 51,
+        },
+    }
+    pending = remote.encode_record("allocation-1", TARGET, candidate)
+    pending_claims = claims | {"aud": remote.audience(pending)}
+    assert request(pending, jwt.encode(pending_claims, signing_key, algorithm="RS256"))[0] == "400 Bad Request"
+    for override in (
+        {"workflow_sha": TARGET, "sha": TARGET},
+        {"workflow_ref": "foreign/workflow@refs/heads/main"},
+        {"repository": "foreign/repo"},
+    ):
+        wrong = jwt.encode(pending_claims | override, signing_key, algorithm="RS256")
+        assert request(pending, wrong)[0] == "401 Unauthorized"
+    recorded.assert_not_called()
+    audit.assert_not_called()
+
     audit.side_effect = service.RegistryError("creation ruleset is disabled")
     assert request(body, token)[0] == "502 Bad Gateway"
     recorded.assert_not_called()
@@ -202,3 +231,22 @@ def test_workflow_uses_oidc_for_every_write_but_not_build_sign_or_readback():
     assert "attest --remote-writes --record-signing-intent" in jobs["attest"]
     assert jobs["sign"].index("verify-attestation --require-signing-intent") < jobs["sign"].index("KEYSTORE_B64:")
     assert {name for name, job in jobs.items() if "contents: write" in job} == {"publish", "recover_signed"}
+
+
+def test_schema3_allocation_is_not_accepted_by_current_writer(modules):
+    service, _ = modules
+    registry = import_module("android_release_registry")
+    request = registry.release_identity("623", TARGET, PIN, "0.1.4", "Pre-release", "6")
+    record = {
+        "schema": 3, "version_code": 1005, "revision": 1, **request,
+        "source_kind": "pr-head", "source_policy_version": 1,
+        "source_authorization": {
+            "repository": registry.REPOSITORY, "pr": request["pr"],
+            "source_sha": TARGET, "workflow_sha": PIN,
+            "workflow_ref": registry.SOURCE_WORKFLOW_REF,
+            "run_id": 41, "run_attempt": 2, "job_id": 51,
+        },
+    }
+    body = json.dumps({"key": "allocation-1", "target": TARGET, "record": record}).encode()
+    with pytest.raises(ValueError, match="invalid registry record"):
+        service.parse_record(body)

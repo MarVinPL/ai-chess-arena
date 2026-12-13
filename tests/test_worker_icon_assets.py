@@ -154,7 +154,9 @@ def test_platform_filters_rebuild_only_affected_icons():
     assert "'remote_worker_gui/src-tauri/icons/32x32.png'" in workflow
     assert "'remote_worker_gui/src-tauri/icons/128x128.png'" in workflow
     assert "'remote_worker_gui/src-tauri/icons/128x128@2x.png'" in workflow
-    assert not any(line.strip() == "workflow_dispatch:" for line in workflow.splitlines())
+    assert workflow.count("  workflow_dispatch:") == 1
+    assert "expected_source_sha:" in workflow
+    assert "scripts/android_manual_ci_guard.sh" in workflow
 
 
 def test_android_launcher_uses_the_web_panel_pawn_without_external_assets():

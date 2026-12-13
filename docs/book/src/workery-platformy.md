@@ -15,7 +15,7 @@ Poniższy blok jest deterministycznie sprawdzany względem źródeł bieżącego
 | Linux | Blokada literalna false |
 | Windows | Warunkowa selekcja |
 | Android — PR | Warunkowa selekcja |
-| Android — main | Warunkowa selekcja |
+| Android — main | Warunkowa selekcja (push / ręczna kwalifikacja) |
 | macOS Apple Silicon | Brak osobnego joba w tym workflow |
 
 Stała źródłowa `NATIVE_DISPATCH_ENABLED`: **false**.
@@ -74,3 +74,11 @@ Job Android zapisuje w logu także pomiary zainstalowanych narzędzi i drzewa no
 Windows i aktywne ścieżki Android używają bezpośrednio przypiętej akcji Rust Cache 2.9.3. Linux pozostaje w pauzie; B1 nie zmienia selekcji platform, kluczy cache, podpisywania ani publikacji.
 
 B2.2 + #635: osobne domeny PR/main i pełny fingerprint w `prefix-key`. Android oraz `rust-tests` zachowują dotychczasowy tryb (`cache-targets: false`, brak zapisu). Dla Windows (#635) odblokowano `cache-targets: true`, weryfikację zakresu `windows-main` oraz fail-closed zapis na `push` do `main` po odczycie budżetu GitHub Actions Cache ≤ 8 GB (`actions: read`); `windows-pr` przywraca cache z prefiksu `windows-main` w trybie read-only (`save-if: false`). Kompilacja Windows buduje wyłącznie binarkę (`-- --bin ai-chess-arena-worker`) z best-effort wykluczeniem Windows Defender. Linux i historyczne joby pozostają bez zmian.
+
+
+## Ręczna kwalifikacja Android ARM64 (#623 D2)
+
+Ręczna ścieżka exact-main w istniejącym callerze wybiera tylko ARM64,
+z zachowaniem pauzy desktopu, automatycznych filtrów PR/push i dotychczasowej
+polityki compile-only. Nie zmienia stanu runtime, uprawnień instalatora ani
+retencji platform. Odbiór rzeczywistej kolejki i bramek wydania pozostaje HOLD.
