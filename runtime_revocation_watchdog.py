@@ -42,6 +42,8 @@ class RuntimeRevocationWatchdog:
         self._interval = float(interval_seconds)
         self._on_error = on_error
         self._stop_event = threading.Event()
+        self.scan_progress = threading.Event()
+        self._unconfirmed = set()
         self._thread: threading.Thread | None = None
         self.last_result = {"checked": 0, "stopped": [], "failed": []}
 
@@ -55,8 +57,14 @@ class RuntimeRevocationWatchdog:
         checked = 0
         stopped = []
         failed = []
+        # A failed STOP may have persisted stop_pending. Do not retry an
+        # in-flight transition or treat it as a successful revocation scan.
+        self._unconfirmed.intersection_update((r.job_id, r.unit_name) for r in records)
         for record in records:
+            identity = (record.job_id, record.unit_name)
             if getattr(record, "state", None) not in self._WATCHED_STATES:
+                if identity in self._unconfirmed:
+                    failed.append(record.job_id)
                 continue
             checked += 1
             try:
@@ -66,6 +74,8 @@ class RuntimeRevocationWatchdog:
                 # proof that the current grant and cancellation state are valid.
                 authorized = False
             if authorized:
+                if identity in self._unconfirmed:
+                    failed.append(record.job_id)
                 continue
             try:
                 result = self._handlers.stop(record.job_id)
@@ -74,10 +84,12 @@ class RuntimeRevocationWatchdog:
                         or result.get("unit_name") != record.unit_name
                         or result.get("lease_state") != "stopped"):
                     raise RuntimeError("Exact-unit stop was not confirmed.")
+                self._unconfirmed.discard(identity)
                 stopped.append(record.job_id)
             except Exception:
                 # Do not delete leases or handoffs here; startup recovery owns
                 # cleanup after the backend proves the cgroup is empty.
+                self._unconfirmed.add(identity)
                 failed.append(record.job_id)
         self.last_result = {"checked": checked, "stopped": stopped, "failed": failed}
         return dict(self.last_result)
@@ -86,9 +98,14 @@ class RuntimeRevocationWatchdog:
         while not self._stop_event.is_set():
             try:
                 result = self.run_once()
-                if result["failed"] and self._on_error:
-                    self._on_error("One or more revoked runtime units could not be stopped.")
+                if not result["failed"]:
+                    self.scan_progress.set()
+                else:
+                    self.scan_progress.clear()
+                    if self._on_error:
+                        self._on_error("One or more revoked runtime units could not be stopped.")
             except Exception:
+                self.scan_progress.clear()
                 if self._on_error:
                     self._on_error("Runtime lease enumeration failed; watchdog will retry.")
             if self._stop_event.wait(self._interval):

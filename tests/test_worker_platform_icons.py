@@ -9,7 +9,7 @@ WORKFLOW = ROOT / '.github/workflows/worker-multiplatform.yml'
 ICONS = 'remote_worker_gui/src-tauri/icons/'
 
 @pytest.mark.parametrize('name,group,trigger', [
-    ('icon.ico', 'windows', False),
+    ('icon.ico', 'windows', True),
     ('32x32.png', 'linux', False),
     ('128x128.png', 'linux', False),
     ('128x128@2x.png', 'linux', False),

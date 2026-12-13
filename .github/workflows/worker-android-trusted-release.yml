@@ -134,6 +134,7 @@ jobs:
         working-directory: remote_worker_gui
     env:
       CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
       GRADLE_OPTS: '-Dorg.gradle.workers.max=2 -Dorg.gradle.parallel=false -Dorg.gradle.jvmargs=-Xmx1536m'
     steps:
       - name: Check exact source before building without signing secrets
@@ -249,10 +250,19 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
-      - uses: swatinem/rust-cache@v2
+      # B2.2: release cache is fail-closed until independent scope isolation
+      # is qualified. A main workflow ref can still build open-PR source.
+      # Pre-release and Latest have separate policy domains, never a shared key.
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: ${{ false }}
         with:
           workspaces: remote_worker_gui/src-tauri
-          key: android-arm64-trusted-release
+          prefix-key: arena-cargo-v1-hold-unqualified-release
+          cache-provider: github
+          cache-bin: 'false'
+          cache-targets: 'false'
+          cache-on-failure: 'false'
+          save-if: 'false'
       - name: Apply reserved versionCode before Android generation
         shell: bash
         run: |

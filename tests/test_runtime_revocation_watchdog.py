@@ -334,3 +334,22 @@ def test_revocation_during_blocking_start_is_checked_immediately_after_activatio
     assert state["started"] == [unit]
     assert state["stopped"] == [unit]
     assert state["record"].state == "stopped"
+
+
+@pytest.mark.parametrize("state", ["stop_pending", "recovery_stop_pending", "active"])
+def test_failed_stop_remains_unhealthy_until_exact_lease_resolves(state):
+    watchdog, leases, authority, handlers = make_watchdog([record(7)], fail_ids={7})
+    assert watchdog.run_once()["failed"] == [7]
+    leases.records = (record(7, state),)
+    authority.decisions[7] = True
+    assert watchdog.run_once()["failed"] == [7]
+    assert handlers.stopped == [7]
+    leases.records = ()
+    assert watchdog.run_once()["failed"] == []
+
+
+def test_confirmed_retry_resolves_previous_stop_failure():
+    watchdog, _, _, handlers = make_watchdog([record(7)], fail_ids={7})
+    assert watchdog.run_once()["failed"] == [7]
+    handlers.fail_ids.clear()
+    assert watchdog.run_once() == {"checked": 1, "stopped": [7], "failed": []}

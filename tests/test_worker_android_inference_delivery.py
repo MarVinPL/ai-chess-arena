@@ -132,7 +132,9 @@ def test_transport_endpoint_has_no_worker_control_actions():
     gateway = (root / "remote_worker_phone_api.py").read_text(encoding="utf-8")
     assert 'if path in ROUTES:' in server
     assert 'WorkerTokenStore(db).authenticate(worker_id, token)' in gateway
-    assert gateway.index('WorkerTokenStore(db).authenticate') < gateway.index('WorkerInferenceDelivery(db).poll_assigned_job(worker_id)')
+    assert gateway.index('WorkerTokenStore(db).authenticate') < gateway.index('poll_authenticated_assignment(')
+    assert 'WorkerInferenceDelivery(db).poll_assigned_job(' not in gateway
+    assert 'worker_id, machine_token=token,' in gateway
     assert '"nonce": nonce' in gateway
     assert 'assign_from_arena(' not in gateway
     assert 'set_live(' not in gateway
@@ -213,7 +215,9 @@ def test_result_api_is_authenticated_and_never_applies_moves():
     gateway = (root / "remote_worker_phone_api.py").read_text(encoding="utf-8")
     assert 'if path in ROUTES:' in server
     assert 'WorkerTokenStore(db).authenticate(worker_id, token)' in gateway
-    assert gateway.index('WorkerTokenStore(db).authenticate') < gateway.index('submit_inference_result(')
+    assert gateway.index('WorkerTokenStore(db).authenticate') < gateway.index('submit_authenticated_inference_result(')
+    assert 'WorkerInferenceDelivery(db).submit_inference_result(' not in gateway
+    assert 'worker_id, payload["result"], machine_token=token,' in gateway
     assert '"nonce": nonce' in gateway
     assert 'assign_from_arena(' not in gateway
     assert 'set_live(' not in gateway
@@ -305,3 +309,60 @@ def test_first_authenticated_ready_registration_is_idle_not_running(tmp_path):
             "SELECT state,job_id FROM worker_job_safety WHERE worker_id=?",
             (WORKER,),
         ).fetchone() == ("idle_confirmed", None)
+
+@pytest.mark.parametrize("expires", ["credential", "lease"])
+def test_authenticated_result_samples_time_after_writer_lock(tmp_path, monkeypatch, expires):
+    from concurrent.futures import ThreadPoolExecutor
+    from contextlib import closing
+    from threading import Event
+
+    path, delivery, token = setup(tmp_path)
+    delivery.assign_from_arena(WORKER, JOB)
+    now = [1000.0]
+    delivery.clock = lambda: now[0]
+    if expires == "credential":
+        with sqlite3.connect(path) as db:
+            db.execute("UPDATE worker_tokens SET expires_at=? WHERE worker_id=?",
+                       (1050, WORKER))
+    reached_begin = Event()
+    connect = delivery.jobs._db
+
+    def traced_connection():
+        db = connect()
+        db.set_trace_callback(lambda sql: reached_begin.set()
+                              if sql == "BEGIN IMMEDIATE" else None)
+        return db
+
+    monkeypatch.setattr(delivery.jobs, "_db", traced_connection)
+    result = {"version": 1, "job_id": JOB["job_id"], "uci": "e2e4"}
+    with ThreadPoolExecutor(max_workers=1) as pool, closing(sqlite3.connect(path)) as writer:
+        writer.execute("BEGIN IMMEDIATE")
+        future = pool.submit(delivery.submit_authenticated_inference_result,
+                             WORKER, result, machine_token=token)
+        try:
+            assert reached_begin.wait(3)
+            now[0] = 1050.0 if expires == "credential" else 1100.0
+        finally:
+            writer.rollback()
+        with pytest.raises(PermissionError if expires == "credential" else ValueError):
+            future.result(timeout=5)
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT COUNT(*) FROM worker_inference_results").fetchone() == (0,)
+        assert db.execute("SELECT state,job_id,deadline FROM worker_job_safety WHERE worker_id=?",
+                          (WORKER,)).fetchone() == ("running", JOB["job_id"], 1100.0)
+
+
+@pytest.mark.parametrize("token_kind", ["missing", "invalid"])
+def test_authenticated_entrypoints_never_use_trusted_fallback(tmp_path, token_kind):
+    path, delivery, _ = setup(tmp_path)
+    delivery.assign_from_arena(WORKER, JOB)
+    supplied = None if token_kind == "missing" else "x" * 40
+    with pytest.raises(PermissionError):
+        delivery.poll_authenticated_assignment(WORKER, machine_token=supplied)
+    with pytest.raises(PermissionError):
+        delivery.submit_authenticated_inference_result(
+            WORKER, {"version": 1, "job_id": JOB["job_id"], "uci": "e2e4"},
+            machine_token=supplied,
+        )
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT COUNT(*) FROM worker_inference_results").fetchone() == (0,)

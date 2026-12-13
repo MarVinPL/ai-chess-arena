@@ -18,6 +18,10 @@ Moduł `navigation.js` organizuje istniejące elementy DOM w pięciu widokach, z
 
 Osobny widok `remote_workers.html` pokazuje zarejestrowane urządzenia oraz historię zadań. Nie jest to dowód, że konkretne urządzenie jest dostępne.
 
+## Zasoby Workerów na żywo
+
+Panel odczytuje ostatnią próbkę Androida z rejestru wyłącznie dla Workerów z aktywną zgodą na telemetrię. Obecność z heartbeat i świeżość próbki mają osobne etykiety. Czas próbki pochodzi z raportu urządzenia. CPU urządzenia i CPU procesu mają osobne jednostki odniesienia. Pamięć procesu jest wyświetlana jako PSS, a wartości pamięci, SWAP i wolnego miejsca aplikacji są podawane w MiB. Brak pomiaru jest widoczny jako „brak danych”, a zgłoszone zero pozostaje zerem.
+
 ## Szachownica i dostępność
 
 W panelu przewidziano operacje następnego ruchu, autoplay, stop i rozpoczęcia partii. Testy interfejsu obejmują etykiety dostępności szachownicy, współrzędne, warstwę analizy, responsywny układ i inwentarz figur wyliczany z FEN. Test nawigacji sprawdza zachowanie istniejących węzłów i łącz. Nie należy traktować tych testów jako pełnego audytu WCAG ani fizycznego testu mobilnego.

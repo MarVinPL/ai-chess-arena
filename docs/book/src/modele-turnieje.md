@@ -6,6 +6,8 @@ Zakres: katalog i dopuszczenie modeli, integralność artefaktów, cache, reguł
 
 ## Rejestr, dopuszczanie i artefakty
 
+Kolejka recenzji Areny i Hugging Face współdzieli schemat SQLite. Przy pierwszym odczycie lub migracji samodzielne połączenie rezerwuje zapis przed ponownym sprawdzeniem schematu. Równoległe odczyty gotowej kolejki nie rezerwują zapisu. Migracja w otwartej transakcji pozostaje pod kontrolą wywołującego i zachowuje zgłoszenia oraz historię recenzji. Zapis recenzji nie zmienia dopuszczenia modelu.
+
 Rejestr odróżnia model od wersji i konkretnego artefaktu. `model_admission.apply_decision` operuje na dokładnym artefakcie i zaufanym dowodzie decyzji; katalog nie stanowi sam w sobie zgody na dopuszczenie. Uprawnienia operacyjne są oddzielne od dopuszczenia turniejowego: testy obejmują brak domyślnych uprawnień, powiązanie zgody z dokładną rewizją, zależność EVALUATION od TEST_ONLY i brak przyznawania TOURNAMENT przez rejestr uprawnień operacyjnych.
 
 ## Plan turnieju
@@ -95,3 +97,7 @@ B4D.4B.5A: rezerwa E jest kwalifikowana z dokładnego stanu przed i po zdarzeniu
 B4D.5B.1: izolowany model FObservationV1 schema-10 jest wyłącznie migawką diagnostyczną dla czytelnika koordynatora. Kwalifikuje przypięty graf i dzienniki zasobu oraz historyczne uczestnictwo turniejowe, w tym rollback. OWNER_RETAINED / NO_OWNER_OBSERVED / HOLD nie uprawniają do przydziału ani zwolnienia. Odczyty kolejnych anchorów nie są jedną globalną migawką; brak dowodu uczestnictwa lub zmiana obserwowanego zasobu oznaczają HOLD. Brak danych lease, tokenu, zadania lub checkpointu w odpowiedzi. Q2 pozostaje HOLD; STOP/T6, profile, koperty, limity i produkcja bez zmian.
 
 B4D.5B.2: czytelnik koordynatora może jawnie podać od 1 do 8 skonfigurowanych zakresów, po jednym na zasób kanoniczny, do inventory_fixture po istniejącym startup/T6. Walidacja wszystkich zakresów poprzedza I/O; wynik to uporządkowana krotka niezależnych FObservationV1 (także zredagowany HOLD), nie globalna migawka ani pozwolenie. Nie ma nowego writera recovery, automatycznego wywołania diagnostyki przy starcie, wymogu sprawnego anchor dla STOP/T6 ani integracji legacy. Q2 pozostaje HOLD.
+
+## Kolejność rekomendacji (#400)
+
+Odczyt respektuje priorytet checkpointu, następnie pierwszą oczekującą parę ligi, następnie oczekujący mecz istniejącej ostatniej rundy draft. Nie tworzy rozstawień ani nowych rund. Nie wskazuje późniejszej pary jako gotowej do wykonania. Turniej zatrzymany lub blokada wznowienia wykluczają rekomendację; checkpoint pozostaje priorytetem, ale do chwili osobnej autorytatywnej rekoncyliacji nie ma pozytywnej rekomendacji nowego przydziału. Obaj zawodnicy muszą mieć dokładnie dopuszczone przypięte wersje; wybrany model dodatkowo musi przejść jednoznaczne źródło Android #295. Nie dopasowuje się wersji po samym digest. Obecna ocena zasobów dotyczy jednego GGUF, więc konfiguracja wybranego modelu z artefaktem towarzyszącym draft pozostaje niepotwierdzona.
