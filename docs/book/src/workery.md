@@ -1,5 +1,9 @@
 # Workery
 
+## Aktualizacja zależności (#434)
+
+Lockfile przypina serde_json 1.0.157, rodzinę serde 1.0.230 i pin-project-lite 0.2.19. Aktualizacja nie zmienia wersji aplikacji, protokołu ani gotowości Workera i nie oznacza dystrybucji APK. Pozostałe ostrzeżenia stosu GTK wymagają osobnego rozliczenia przed aktywacją desktopu.
+
 Dokumentacja robocza, kod main z 02.12.2026 (`bf8bed2`). Nie jest dowodem instalacji, aktywacji ani fizycznego E2E. Odbiór końcowy: [#498](https://github.com/MarVinPL/ai-chess-arena/issues/498).
 
 Zakres: macierz platform, instalacja, konfiguracja, inferencja, zasoby, telemetria, aktualizacje i diagnostyka.
@@ -68,6 +72,33 @@ Etap A egzekwuje jawne preferencje dysku i energii przy przygotowaniu oraz bramk
 ## Estymator pamięci Android (#295)
 
 Ograniczona analiza metadanych pozwala rozliczyć nominalne payloady w wąskim podzbiorze GGUF. Nie jest estymatorem górnej granicy całego RAM i nie nadaje gotowości do wykonania. Żadna flaga wykonawcza nie jest aktywowana.
+
+## Błędy lokalnego mostu UNIX (#537)
+
+Klient `runtime_unix_bridge.unix_request` zgłasza `BridgeError` dla błędów
+transportu podczas łączenia, wysyłania i odczytu odpowiedzi. Dotyczy to także
+`BrokenPipeError`, gdy peer zamknie połączenie przed wysłaniem żądania.
+Zmiana nie osłabia kontroli `SO_PEERCRED`/`allowed_uid` ani allowlisty endpointów.
+
+## Autoryzacja transakcyjna G3A (#467)
+
+G3A (#467): źródłowa autoryzacja transakcyjna S01/S02, bez aktywacji dispatch/handoff/benchmark, zmiany bazy lub nowych uprawnień. G3B/S03, G3C/S04 i G4 oraz #295 pozostają HOLD; wymagany odrębny odbiór CI i operacyjny.
+
+## Wspólny kreator aktualizacji (#463)
+
+Kreator rozróżnia wybór wydania, pobranie, weryfikację, przekazanie do systemowego instalatora oraz stan rezerwacji i checkpointu. Nie deklaruje wznowienia na podstawie samego odczytu. Przekazanie hold po przerwanym zadaniu i zaufane wznowienie pozostają późniejszym zakresem; fizyczny odbiór w #473.
+
+## Granica gotowości kreatora (#463, 4B2)
+
+Integracja źródłowa łączy dokładne potwierdzenie B1 z jednym instalatorem i istniejącymi dziennikami; bramka uruchomienia przerwanej aktualizacji pozostaje zamknięta. Przed aktywacją rozliczyć B3, pozostałe kontrakty bezpieczeństwa i uzgodniony odbiór #473. Wyniki compile-only nie stanowią publikacji APK ani dowodu fizycznej aktualizacji.
+
+## Spójne dowody rekoncyliacji (#463, B3.1A)
+
+B3.1A wzmacnia natywną rekoncyliację po instalacji: rozbieżne lub niepełne dowody Androida nie pozwalają zwolnić rezerwacji. Osierocona sesja lub sam zapis hold pozostają do jawnego uzgodnienia, bez automatycznego restartu instalatora. Ścieżka przerwanego zadania nadal jest wyłączona; brak fizycznego odbioru i kontraktu resume.
+
+## Trwały zamiar sesji i recovery pre-commit (#463, B3.1B)
+
+B3.1B dodaje trwały zamiar utworzenia sesji w istniejącym PendingHold oraz powiązanie sesji w PendingInstall przed zapisem APK. Odzyskiwanie niezatwierdzonej osieroconej sesji dotyczy wyłącznie dokładnie rozpoznanego nowego protokołu, nigdy wznowienia instalacji. Zapis legacy albo niejednoznaczny pozostaje zablokowany. Obie bramki przerwanej aktualizacji nadal wyłączone; odbiór Androida #473.
 
 ## Rekomendacje przydziałów (#400)
 

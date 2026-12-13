@@ -116,7 +116,7 @@ def test_compile_only_prune_no_replacement_no_delete():
 
 def test_compile_only_verifier_success_and_refusal_without_android_runtime():
     body = textwrap.dedent(BUILD.split("      - name: Verify signature and SHA-256\n", 1)[1]
-                           .split("        run: |\n", 1)[1])
+                           .split("        run: |\n", 1)[1].split("\n      - ", 1)[0])
     subprocess.run(["bash", "-n"], input=body, text=True, check=True)
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)

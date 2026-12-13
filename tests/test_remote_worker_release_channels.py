@@ -33,8 +33,8 @@ def test_native_channel_filter_and_only_verified_worker_links():
     assert 'worker-v0.1.0-test.1' in RUST
     assert 'url.path() == expected_path' in RUST
     assert 'url.host_str() == Some("github.com")' in RUST
-    assert "workerReleaseLink.removeAttribute('href')" in HTML
-    assert "workerReleaseLink.href=url;" in HTML
+    assert "updateNow.removeAttribute('href')" in HTML
+    assert "updateNow.href=url;" in HTML
     assert 'rel="noopener noreferrer"' in HTML
     assert "invoke('install_update')" not in HTML
     assert 'Command::new' not in RUST

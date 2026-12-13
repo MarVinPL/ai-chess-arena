@@ -1,0 +1,25 @@
+name: GitHub Actions cache maintenance (dry-run)
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: github-cache-maintenance
+  cancel-in-progress: false
+jobs:
+  audit:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Read-only inventory and plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/github_cache_maintenance.py --repo "$GITHUB_REPOSITORY" --summary "$GITHUB_STEP_SUMMARY"

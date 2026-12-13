@@ -157,6 +157,14 @@ B4D.5B.1: izolowany model FObservationV1 schema-10 jest wyłącznie migawką dia
 
 B4D.5B.2: czytelnik koordynatora może jawnie podać od 1 do 8 skonfigurowanych zakresów, po jednym na zasób kanoniczny, do inventory_fixture po istniejącym startup/T6. Walidacja wszystkich zakresów poprzedza I/O; wynik to uporządkowana krotka niezależnych FObservationV1 (także zredagowany HOLD), nie globalna migawka ani pozwolenie. Nie ma nowego writera recovery, automatycznego wywołania diagnostyki przy starcie, wymogu sprawnego anchor dla STOP/T6 ani integracji legacy. Q2 pozostaje HOLD.
 
+## Granica autoryzacji aktualizacji (#463)
+
+Opis wydania nie autoryzuje instalacji: natywne IPC odczytuje ograniczony JSON HTTPS bez przekierowań z przypiętego release ID, sprawdza tag, kanał i aktualny wybór, a UI wyświetla wyłącznie tekst. Zgody pobrania i instalacji są osobne. Ponowna autoryzacja odczytu stanu wznowienia w snapshot SQLite nie zmienia bramek STOP, podpisu, PackageInstaller ani rezerwacji.
+
+## Wiązanie przerwanej instalacji (#463, 4B2)
+
+Istniejący bound_password #465 sprawdza kanoniczny HTTPS origin, Worker ID i generację poświadczenia; permit obejmuje całą operację. Przed mutującym żądaniem PendingHold zawiera dokładny STOP, identyfikator przypiętego wydania, SHA-256 APK i poprzedni/docelowy versionCode. PendingInstall wiąże ten rekord skrótem z separacją domeny. Nie ma fallback do idle, drugiego hold ani ponownego tworzenia rezerwacji po utracie odpowiedzi; wyłącznie interrupted-check z nowym nonce. Rezerwacja B1 jest sprawdzana po zapisie dziennika sesji, przed commit; oryginalny termin ważności i monotoniczny limit nie są odnawiane. Weryfikacja historycznego certyfikatu, jednego signera, pakietu, wersji i strumienia APK pozostaje wymagana. Serwerowe pause/resume/hold i bramki #467 blokują przydziały. Pełny odbiór #465/#467 i #373 pozostaje osobny.
+
 ## Ważność dowodów rekomendacji (#400)
 
 Brak aktualnego poświadczenia, zgody lub pomiarów bieżącej epoki nie daje pozytywnej rekomendacji. Zakończenie ważności tokenu ogranicza również ważność rekomendacji. Migawki odczytane przed rotacją albo odwołaniem nie mogą być używane do następnej oceny, nawet gdy zegar zwraca tę samą milisekundę. Odczyt w trwającej transakcji może widzieć wcześniejszy spójny stan; termin ważności nie gwarantuje jego niezmienności. Każdy rzeczywisty przydział nadal wymaga dotychczasowej autorytatywnej walidacji w transakcji zapisu. Sekret i jego digest nie należą do kontraktu rekomendacji.

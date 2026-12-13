@@ -40,6 +40,14 @@ Wersja schematu checkpointu w kodzie: **1**.
 
 Adapter `worker_telemetry_http.py` jest wywoływany wyłącznie z granicy Worker API, przed sesją WWW. Współdzieli parser, rate policy oraz autorytatywną SQLite z magazynem `worker_telemetry.py`. Ponowna autoryzacja i CAS odbywają się wewnątrz transakcji domenowej. Rotacja tokenu i zamknięcie epoki zgody są atomowe. Nie powstaje dodatkowy listener, proces, baza ani powiązanie z aktywacją inferencji.
 
+## Kreator aktualizacji (#463)
+
+Kreator korzysta z istniejącego selektora natywnego, downloadera i instalatora. Odczyt stanu wznowienia delegowany przez server.py do worker_backend.py pozostaje w jednej granicy Worker API; nie powstaje dodatkowy listener ani baza. Odczyt 4A używa WorkerUpdatePause i istniejącego magazynu rezerwacji.
+
+## Integracja B1 z natywnym instalatorem (#463, 4B2)
+
+WorkerUpdatePause pozostaje jedynym koordynatorem atomowej finalizacji przerwanego zadania. worker_backend.py jedynie waliduje rozłączne formaty w istniejących trasach, przekazuje zaufany origin i mapuje odpowiedź z oryginalnym czasem rezerwacji. Natywny klient korzysta z jednego PackageInstaller, dwóch istniejących szyfrowanych slotów dziennika i wspólnego CredentialVault. Nie powstaje dodatkowy scheduler, magazyn, trasa, IPC ani proces. Włączenie ścieżki przerwanej aktualizacji wymaga osobnego odbioru B3 i decyzji właściciela.
+
 ## Rekomendacje — granica odczytu (#400)
 
 `read_recommendation_telemetry` korzysta z transakcji przekazanej przez zaufanego koordynatora. Pobiera aktualny stan poświadczenia i epokę zgody oraz pomiary tej epoki w tym samym widoku SQLite, bez otwierania drugiej bazy, tworzenia schematu lub zapisu. Czas oceny jest przekazywany przez wywołującego. Funkcja rekomendująca pozostaje czysta; pełne pobranie dostępnych dowodów kolejki, admission i gotowości odbywa się w adapterze opisanym poniżej. Nie używać projekcji rejestru WWW jako dowodu gotowości.
