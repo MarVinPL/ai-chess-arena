@@ -18,7 +18,7 @@ run_test() {
 }
 case "${1:-}" in
   headless)
-    for name in android-hardware-profile panel-control-states panel-export panel-interaction panel-live-layout panel-reflow piece-inventory piece-styles remote-workers tournament-control tournament-events tournament-statistics; do
+    for name in android-hardware-profile panel-control-states panel-export panel-interaction panel-live-layout panel-touch-targets panel-reflow piece-inventory piece-styles remote-workers tournament-control tournament-events tournament-statistics; do
       run_test "$name" sh deploy/playwright-tools/run "tests/e2e/$name.cjs"
     done ;;
   native)
