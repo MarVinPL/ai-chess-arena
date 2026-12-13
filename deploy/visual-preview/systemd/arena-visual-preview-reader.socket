@@ -1,0 +1,19 @@
+[Unit]
+Description=Private Visual Preview Unix socket
+AssertPathIsDirectory=/run/arena-visual-preview-reader
+
+[Socket]
+ListenStream=/run/arena-visual-preview-reader/gallery.sock
+SocketUser=root
+SocketGroup=arena-preview-operator
+SocketMode=0660
+DirectoryMode=0751
+Backlog=4
+Accept=no
+Service=arena-visual-preview-reader.service
+RemoveOnStop=true
+TriggerLimitIntervalSec=60s
+TriggerLimitBurst=8
+
+[Install]
+WantedBy=sockets.target

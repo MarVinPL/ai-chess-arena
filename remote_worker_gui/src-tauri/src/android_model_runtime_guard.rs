@@ -80,6 +80,7 @@ fn open_verified_session_inner(
     if MAINTENANCE_ACTIVE.load(Ordering::SeqCst) {
         return Err("Trwa wyłączna konserwacja GGUF".into());
     }
+    crate::android_cache_observation::invalidate();
     let target = model_path(root, digest)?;
     let root_meta = fs::symlink_metadata(root)
         .map_err(|_| "Brak prywatnego katalogu GGUF".to_owned())?;
@@ -113,7 +114,14 @@ fn open_verified_session_inner(
 /// This does not substitute for Arena's authenticated STOP/ACK or persistent
 /// coordinator hold and cannot control external Termux processes.
 #[must_use = "Keep the update gate alive until the installer handoff finishes"]
-pub(crate) struct ExclusiveUpdateGate;
+pub(crate) struct ExclusiveUpdateGate {
+    _cache_mutation: crate::android_cache_observation::Mutation<'static>,
+}
+impl ExclusiveUpdateGate {
+    pub(crate) fn cache_mutation(&self) -> &crate::android_cache_observation::Mutation<'static> {
+        &self._cache_mutation
+    }
+}
 impl Drop for ExclusiveUpdateGate {
     fn drop(&mut self) {
         MAINTENANCE_ACTIVE.store(false, Ordering::SeqCst);
@@ -124,7 +132,7 @@ pub(crate) fn begin_exclusive_update() -> Result<ExclusiveUpdateGate, String> {
     MAINTENANCE_ACTIVE.compare_exchange(
         false, true, Ordering::SeqCst, Ordering::SeqCst,
     ).map_err(|_| "Inna konserwacja lub instalacja GGUF już trwa".to_owned())?;
-    let gate = ExclusiveUpdateGate;
+    let gate = ExclusiveUpdateGate { _cache_mutation: crate::android_cache_observation::begin_mutation() };
     #[cfg(target_os = "android")]
     crate::android_supervisor_handoff::require_clear()?;
     let active = sessions().lock()

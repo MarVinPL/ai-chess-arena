@@ -1,0 +1,16 @@
+[Unit]
+Description=Dedicated Visual Preview volume (source template, not installed)
+Requires=data.mount
+After=data.mount
+Before=arena-visual-preview-audit.service
+ConditionPathIsMountPoint=/data
+
+[Mount]
+What=/data/arena-visual-preview-volume/store.ext4
+Where=/var/lib/arena-visual-preview
+Type=ext4
+Options=loop,nodev,nosuid,noexec
+TimeoutSec=30s
+
+[Install]
+WantedBy=multi-user.target

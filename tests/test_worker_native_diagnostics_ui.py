@@ -74,16 +74,11 @@ const run = s => vm.runInContext(s,ctx);
 """, str(HTML)], check=True)
 
 
-def test_bridge_phase_can_be_read_while_the_engine_mutex_is_held(tmp_path):
-    import shutil
-    import pytest
-
-    compiler = shutil.which("c++")
-    if not compiler:
-        pytest.skip("C++ compiler unavailable")
+def _write_native_bridge_mock_header(tmp_path):
     (tmp_path / "llama.h").write_text(r'''
 #pragma once
 #include <atomic>
+#include <cstdint>
 #include <cstring>
 #include <cstdio>
 #include <cstdlib>
@@ -108,6 +103,19 @@ inline void pause_when(int phase) {
     if (gate.load() != phase) return;
     entered.store(true);
     while (gate.load() == phase) std::this_thread::yield();
+}
+// Injected sizing results only for the synthetic ABI test. Every existing
+// execution test traps if any production path attempts to call the planner.
+inline bool sizing_enabled = false;
+inline size_t sizing_slot = 0, sizing_graph = 0, sizing_capacity = 0;
+inline unsigned sizing_calls = 0;
+inline size_t ggml_tensor_overhead() {
+    if (!sizing_enabled) std::abort();
+    ++sizing_calls; return sizing_slot;
+}
+inline size_t ggml_graph_overhead_custom(size_t capacity, bool grads) {
+    if (!sizing_enabled || grads) std::abort();
+    ++sizing_calls; sizing_capacity = capacity; return sizing_graph;
 }
 inline void llama_backend_init() {}
 inline llama_model_params llama_model_default_params() {return {};}
@@ -161,6 +169,15 @@ inline std::atomic<bool> benchmark_tokens{false};
 inline bool llama_vocab_is_eog(const llama_vocab *, llama_token) {return !benchmark_tokens.load();}
 inline int llama_token_to_piece(const llama_vocab *, llama_token, char *, int, int, bool) {return 0;}
 ''')
+
+def test_bridge_phase_can_be_read_while_the_engine_mutex_is_held(tmp_path):
+    import shutil
+    import pytest
+
+    compiler = shutil.which("c++")
+    if not compiler:
+        pytest.skip("C++ compiler unavailable")
+    _write_native_bridge_mock_header(tmp_path)
     program = tmp_path / "test_phase.cpp"
     program.write_text(r'''
 #include <cassert>
@@ -333,6 +350,56 @@ int main() {
                     str(program), "-o", str(binary)], check=True, timeout=20)
     subprocess.run([str(binary)], check=True, timeout=8)
 
+def test_planner_metadata_abi_is_partial_bounded_and_fail_closed(tmp_path):
+    import shutil
+    import pytest
+    compiler = shutil.which("c++")
+    if not compiler:
+        pytest.skip("C++ compiler unavailable")
+    _write_native_bridge_mock_header(tmp_path)
+    program = tmp_path / "sizing_only.cpp"
+    program.write_text(r'''
+#include <cassert>
+#include <cstdint>
+#include <initializer_list>
+#include "llama.h"
+extern "C" int arena_llama_planner_metadata_v1(uint32_t, uint32_t, uint64_t *, int) noexcept;
+extern "C" int arena_llama_runtime_phase() noexcept;
+int main() {
+    uint64_t out[5] = {11,12,13,14,15};
+    assert(arena_llama_planner_metadata_v1(1,1,nullptr,4) == -1);
+    for (int n : {-1,0,3,5}) {
+        assert(arena_llama_planner_metadata_v1(1,1,out,n) == -1);
+        assert(out[0]==11 && out[1]==12 && out[2]==13 && out[3]==14 && out[4]==15);
+    }
+    for (uint32_t n : {0u,8193u,UINT32_MAX}) {
+        assert(arena_llama_planner_metadata_v1(n,1,out,4) == -1);
+        assert(arena_llama_planner_metadata_v1(1,n,out,4) == -1);
+        assert(out[0]==0 && out[1]==0 && out[2]==0 && out[3]==0 && out[4]==15);
+    }
+    assert(sizing_calls==0); // invalid inputs never enter upstream sizing
+    sizing_enabled=true;
+    sizing_slot=368; sizing_graph=330192;
+    assert(arena_llama_planner_metadata_v1(8192,8192,out,4) == 1);
+    assert(sizing_calls==2 && sizing_capacity==8192);
+    assert(out[0]==368 && out[1]==3014656 && out[2]==330192 && out[3]==3344848 && out[4]==15);
+    sizing_slot=0;
+    assert(arena_llama_planner_metadata_v1(1,1,out,4) == -1);
+    sizing_slot=1; sizing_graph=0;
+    assert(arena_llama_planner_metadata_v1(1,1,out,4) == -1);
+    sizing_slot=UINT64_MAX; sizing_graph=1;
+    assert(arena_llama_planner_metadata_v1(2,1,out,4) == -1); // multiply overflow
+    assert(arena_llama_planner_metadata_v1(1,1,out,4) == -1); // addition overflow
+    assert(out[0]==0 && out[1]==0 && out[2]==0 && out[3]==0 && out[4]==15);
+    assert(arena_llama_runtime_phase()==0); // no model/context/graph entry
+}
+''')
+    binary = tmp_path / "sizing_only"
+    bridge = ROOT / "remote_worker_gui/android/arena_llama_bridge.cpp"
+    subprocess.run([compiler, "-std=c++17", "-pthread", "-I", str(tmp_path), str(bridge),
+                    str(program), "-o", str(binary)], check=True, timeout=20)
+    subprocess.run([str(binary)], check=True, timeout=3)
+
 def test_measurement_runtime_parameters_match_native_bridge():
     from pathlib import Path
     root = Path(__file__).resolve().parents[1] / "remote_worker_gui"
@@ -405,3 +472,172 @@ def test_preparation_keeps_separate_reservation_and_retains_hold():
     assert "after_joined_success(" in entry
     assert "load_verified_embedded_model(" not in entry
     assert "reconcile(" not in entry
+    # #295 B: only the already verified preparation readback produces the
+    # local metadata result. It cannot grant an allocation or release hold.
+    lifecycle = (src / "android_model_lifecycle.rs").read_text()
+    readback = lifecycle.split("pub(crate) fn after_joined_success(", 1)[1].split("pub(crate) fn matches(", 1)[0]
+    assert readback.index("verify_joined_readback(") < readback.index("after_verified_readback(")
+    cache_observation = (src / "android_cache_observation.rs").read_text()
+    verified = cache_observation.split("fn verify_readback", 1)[1].split("fn discard_if_same", 1)[0]
+    assert verified.index("verify_model(file, approved.size_bytes, &approved.sha256)") < verified.index("let observation = CacheObservation")
+    assert readback.count("verify_joined_readback(") == 1
+    assert entry.rindex("?(true, disk)?") < entry.index("observation.publish(_gate.cache_mutation())")
+    assert "window.cache_mutation()" in readback
+    assert "verify_model(" not in cache_observation.split("fn read_at", 1)[1].split("pub(crate) struct Mutation", 1)[0]
+    assert 'estimate.readback_changed()' in readback
+    assert "memory_estimate" in command
+    assert "memory_estimate" in entry
+    assert entry.index("after_joined_success(") < entry.rindex("?(true, disk)?")
+    estimator = (src / "android_memory_estimate.rs").read_text()
+    for field in ("weights_bytes", "kv_cache_bytes", "runtime_overhead_bytes", "additional_peak_bytes", "resource_sample_id"):
+        assert f"{field}: None" in estimator
+    assert 'state: "unknown"' in estimator
+    gate = (src / "android_resource_gate.rs").read_text()
+    assert "Native memory estimate unknown" in gate
+    for forbidden in ("reqwest::", "llama_model_load", "llama_init_from_model", "android_telemetry::", "set_enabled("):
+        assert forbidden not in estimator
+
+def test_resource_revisions_are_local_history_and_never_admission():
+    src = ROOT / "remote_worker_gui/src-tauri/src"
+    gate = (src / "android_resource_gate.rs").read_text()
+    prefs = (src / "android_resource_preferences.rs").read_text()
+    observation = (src / "android_runtime_observation.rs").read_text()
+    quic = (src / "android_model_quic.rs").read_text()
+    assert "resource_revisions: crate::android_resource_gate::RevisionView" in observation
+    assert "applied_revision: None" in gate and 'applied_state: "unknown"' in gate
+    assert "applied_revision = " not in gate
+    assert "self.revision == other.revision" in prefs and "self.generation == other.generation" in prefs
+    assert "self.forced_energy = None;" in gate
+    assert "if force && matches!(operation, Operation::Prepare | Operation::Reuse)" in gate
+    assert "let energy = self.forced_energy.take()?" in gate
+    assert "verify_execution(&self.preferences, false).ok()?" in gate
+    assert gate.count("crate::android_resource_snapshot::safety_energy()?") == 1
+    entry = quic.split("pub(crate) async fn download_reserved_preparation", 1)[1].split("pub(crate) fn probe_protocol", 1)[0]
+    assert entry.index("PreparationRevisionScope::begin(&_operation)") < entry.index("fetch_resource_reservation(")
+    assert entry.index("authorization.check_reserved(") < entry.index("gate.checked_preparation(")
+    assert "?(force, None).map(|_| ())" in entry
+    assert entry.index("after_joined_success(") < entry.index("let usable_bytes =") < entry.index("?(true, disk)?") < entry.index("preparation_revision.complete(checked)")
+    assert entry.count("android_private_free_bytes()?") == 1
+    assert 'owner_kind: "preparation_operation"' in gate
+    assert "preparation_epoch" in observation and "state.try_lock()" in observation
+    scope = observation.split("impl Scope<'_>", 1)[1].split("static STORE:", 1)[0]
+    assert "resource_revisions" not in scope and "preparation_epoch" not in scope
+    assert "state.lock()" not in scope
+    assert 'Native memory estimate unknown' in gate
+    for term in ("android_telemetry::", "release_reservation(", "send_ack("):
+        assert term not in gate
+
+def test_c3_projection_uses_only_existing_manual_diagnostic_and_separate_evidence():
+    source=HTML.read_text()
+    src=ROOT / "remote_worker_gui/src-tauri/src"
+    runtime=(src / "android_runtime_observation.rs").read_text()
+    cache=(src / "android_cache_observation.rs").read_text()
+    read=runtime.split("pub(crate) fn read_runtime_snapshot(",1)[1].split("#[cfg(all(test, unix))]",1)[0]
+    attach=runtime.split("fn attach_cache_observation(",1)[1].split("#[cfg(all(test, any",1)[0]
+    assert read.count("android_cache_observation::latest(&root)")==1
+    assert "proof.valid_at_wall(time)" in attach
+    assert "snapshot.cache_observed_at_ms = now;" in attach
+    assert "current_session" not in attach and "verified_digest" not in attach
+    assert "applied_revision" not in attach and "coordinator_readiness" not in attach
+    assert "self.valid_until_ms.checked_sub(self.verified_at_ms) == Some(VALID_MS)" in cache
+    assert source.count("invoke('inspect_embedded_llama_engine')")==1
+    assert source.count("void inspectNativeDiagnostics();")==1
+    assert source.count("renderResourceEvidence(")==2
+    render=source.split("function renderResourceEvidence(",1)[1].split("function renderRuntimeSnapshot(",1)[0]
+    for forbidden in ("invoke(", "fetch(", "setTimeout(", "setInterval(", "innerHTML", "localStorage", "sessionStorage"):
+        assert forbidden not in render
+    assert "h.checked_revision===desired" in render
+    assert "r.applied_revision===null" in render
+    assert "now<c.valid_until_ms" in render
+    assert "c.valid_until_ms-c.verified_at_ms===15000" in render
+    assert "c.verified_at_ms,now" in render
+    assert "c.sha256" in render and "h.owner.sha256" in render
+    assert "snapshot.current_session" not in render
+    assert "renderEvidenceRows('runtimeCacheValues',valid?" in render
+
+def test_c3_ui_freshness_identity_and_history_boundaries():
+    subprocess.run(["node","-e",r"""
+const assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
+const html=fs.readFileSync(process.argv[1],'utf8');
+const elements=new Map(), get=id=>{
+ if(!elements.has(id))elements.set(id,{textContent:'',hidden:true,addEventListener(){},replaceChildren(...nodes){this.children=nodes;}});
+ return elements.get(id);
+};
+const now=1796216400000;
+class Clock extends Date{static now(){return now;}}
+const ctx=vm.createContext({Date:Clock,document:{getElementById:get,createElement(){return {textContent:''};}},window:{}});
+vm.runInContext(html.slice(html.indexOf('const diagnosticText='),html.indexOf('const phoneStartButton=')),ctx);
+const render=s=>{ctx.fixture=s;vm.runInContext('renderRuntimeSnapshot(fixture)',ctx);};
+const rows=id=>Object.fromEntries((get(id).children||[]).reduce((a,v,i,arr)=>i%2?a:[...a,[v.textContent,arr[i+1].textContent]],[]));
+const rev='a'.repeat(32),reserve=10737418240;
+const artifact={model_id:1,version_id:2,decision_id:3,sha256:'b'.repeat(64),size_bytes:4096};
+const configured=value=>({state:'configured',value}),limit=(state,desired,observed)=>({state,desired,observed});
+const base={schema_version:1,scope:'app_process',observed_at_ms:now,
+ resource_revisions:{schema_version:1,scope:'local_preparation_history',desired_revision:rev,checked_revision:rev,
+  checked_state:'recent_preparation_history',applied_revision:null,applied_state:'unknown',observed_at_ms:now,
+  last_preparation_check:{schema_version:1,policy_version:1,owner_kind:'preparation_operation',
+   owner:{...artifact,session_id:'c'.repeat(32)},operation:'prepare',checked_revision:rev,
+   checked_at_ms:now-1,energy_observed_at_ms:now-2,disk:{state:'checked',effective_reserve_bytes:reserve,
+   additional_bytes:0,required_bytes:reserve,usable_bytes:reserve,observed_at_ms:now-3},desired_disk_reserve_bytes:configured(0),
+   min_battery_percent:limit('checked',configured(0),0),max_thermal_status:limit('not_configured',{state:'not_configured'},null),
+   require_charging:limit('not_required',configured(false),null),ram_reserve_bytes:limit('not_applicable',configured(0),null),
+   max_execution_ram_bytes:limit('not_applicable',{state:'unknown'},null),
+   max_context_size:limit('not_applicable',{state:'not_configured'},null),max_threads:limit('not_applicable',configured(3),null)}},
+ cache_observed_at_ms:now,cache_observation:{...artifact,model_id:9,schema_version:1,state:'verified_local',
+  scope:'app_process_cache_observation',verification_method:'sha256_size_gguf_magic',verification_id:'d'.repeat(32),
+  process_session_id:'e'.repeat(32),cache_generation:1,verified_at_ms:now-14999,valid_until_ms:now+1}};
+const good=()=>structuredClone(base);
+render(good());
+assert.equal(rows('runtimeRevisionValues')['Sprawdzona (checked) przy odczycie'],rev);
+assert.equal(rows('runtimeRevisionValues')['Zastosowana (applied)'],'Nieznana — brak dowodu wykonania');
+assert.equal(rows('runtimePreparationValues')['Model / wersja / decyzja'],'1 / 2 / 3');
+assert.equal(rows('runtimeCacheValues')['Model / wersja / decyzja'],'9 / 2 / 3');
+assert.equal(rows('runtimePreparationValues').Bateria,'Sprawdzono · odczyt: 0% · żądane: 0%');
+assert.equal(rows('runtimeCacheValues')['Zweryfikowano'],new Date(now-14999).toLocaleString('pl-PL'));
+for(const mutate of [
+ s=>{s.cache_observation.verified_at_ms=now-15000;s.cache_observation.valid_until_ms=now;},
+ s=>{s.cache_observation.verified_at_ms=now+1;s.cache_observation.valid_until_ms=now+15001;},
+ s=>{s.cache_observation.valid_until_ms+=1;},
+ s=>{s.cache_observed_at_ms=now+1;},
+ s=>{s.cache_observation.cache_generation=0;},
+ s=>{s.cache_observation.decision_id=0;},
+ s=>{s.cache_observation.size_bytes=17179869185;},
+ s=>{s.cache_observation.process_session_id='bad';},
+ s=>{s.cache_observation.scope='remote_attestation';},
+ s=>{s.cache_observation.schema_version=2;}
+]){
+ const s=good();mutate(s);render(s);
+ assert.equal(get('runtimeCacheValues').hidden,true);
+ assert.match(get('runtimeCacheStatus').textContent,/Brak ważnego dowodu/);
+ assert.equal(rows('runtimeRevisionValues')['Sprawdzona (checked) przy odczycie'],rev);
+}
+for(const mutate of [
+ r=>r.checked_revision='f'.repeat(32),
+ r=>r.desired_revision='f'.repeat(32),
+ r=>r.checked_state='unknown',
+ r=>r.last_preparation_check.disk.observed_at_ms=now-15000
+]){
+ const s=good();mutate(s.resource_revisions);render(s);
+ assert.equal(rows('runtimeRevisionValues')['Sprawdzona (checked) przy odczycie'],'Nieznana / nieaktualna');
+ assert.equal(rows('runtimePreparationValues')['Rewizja historyczna'],rev);
+}
+for(const mutate of [
+ h=>h.checked_at_ms=now+1,
+ h=>h.disk.required_bytes=reserve-1,
+ h=>h.disk.usable_bytes=reserve-1,
+ h=>h.min_battery_percent.observed=101,
+ h=>h.max_threads.state='checked',
+ h=>h.owner.sha256='bad'
+]){
+ const s=good();mutate(s.resource_revisions.last_preparation_check);render(s);
+ assert.equal(get('runtimePreparationValues').hidden,true);
+ assert.equal(rows('runtimeRevisionValues')['Sprawdzona (checked) przy odczycie'],'Nieznana / nieaktualna');
+}
+const s=good();s.resource_revisions.applied_revision=rev;s.resource_revisions.applied_state='applied';render(s);
+assert.equal(get('runtimeRevisionValues').hidden,true);
+assert.equal(get('runtimePreparationValues').hidden,true);
+render(null);
+for(const id of ['runtimeRevisionValues','runtimePreparationValues','runtimeCacheValues']){
+ assert.equal(get(id).hidden,true);assert.equal(get(id).children.length,0);
+}
+""",str(HTML)],check=True)

@@ -15,18 +15,19 @@ from test_visual_preview import NOW, SHA, WORKFLOW, capture, source, png
 
 def ci_fixture():
     env = {
-        "PREVIEW_HEAD_SHA": SHA, "GITHUB_WORKFLOW_SHA": WORKFLOW,
-        "GITHUB_EVENT_NAME": "pull_request", "GITHUB_RUN_ID": "10",
+        "PREVIEW_HEAD_SHA": SHA, "GITHUB_WORKFLOW_SHA": SHA,
+        "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_RUN_ID": "10",
+        "GITHUB_SHA": SHA, "GITHUB_REF": "refs/heads/main", "PREVIEW_SUCCESSOR_WORKFLOW_ID": "43",
         "GITHUB_RUN_ATTEMPT": "1", "GITHUB_REPOSITORY": vp.REPOSITORY,
         "GITHUB_JOB": "browser-e2e", "RUNNER_ENVIRONMENT": "github-hosted",
         "RUNNER_OS": "Linux", "ImageOS": "ubuntu24", "ImageVersion": "20261202.1",
-        "GITHUB_WORKFLOW_REF": vp.REPOSITORY + "/" + www.WORKFLOW + "@refs/pull/567/merge",
+        "GITHUB_WORKFLOW_REF": vp.REPOSITORY + "/" + www.WORKFLOW + "@refs/heads/main",
     }
     event = {"number": 567, "pull_request": {"number": 567,
         "head": {"sha": SHA, "repo": {"full_name": vp.REPOSITORY}},
         "base": {"ref": "main"}}}
     run = {"id": 10, "run_attempt": 1, "head_sha": SHA,
-           "event": "pull_request", "path": www.WORKFLOW,
+           "event": "workflow_dispatch", "path": www.WORKFLOW, "workflow_id": 43,
            "repository": {"full_name": vp.REPOSITORY}}
     jobs = {"total_count": 1, "jobs": [{"id": 11, "name": www.JOB, "run_id": 10,
         "run_attempt": 1, "head_sha": SHA, "status": "in_progress",
@@ -38,8 +39,8 @@ class IdentityTests(unittest.TestCase):
     def test_exact_hosted_job_identity(self):
         c, workflow = www.identity(*ci_fixture())
         self.assertEqual((c["source_sha"], c["job_id"], c["pr"], c["version"]),
-                         (SHA, 11, 567, "git-" + SHA[:12]))
-        self.assertEqual(workflow, WORKFLOW)
+                         (SHA, 11, None, "git-" + SHA[:12]))
+        self.assertEqual(workflow, SHA)
         self.assertEqual(c["runner_image"], "ubuntu24-20261202.1")
 
     def test_manual_dispatch_has_no_pr(self):
@@ -62,6 +63,7 @@ class IdentityTests(unittest.TestCase):
 
     def test_reject_untrusted_pr_and_ambiguous_jobs(self):
         env, event, run, jobs = ci_fixture()
+        env["GITHUB_EVENT_NAME"] = "pull_request"
         event["pull_request"]["head"]["repo"]["full_name"] = "other/repo"
         with self.assertRaises(vp.PreviewError):
             www.identity(env, event, run, jobs)

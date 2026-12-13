@@ -63,6 +63,19 @@ fn sample_is_fresh(active: bool, now_ms: u64, previous_ms: u64) -> bool {
         .is_some_and(|age| age < interval_ms(active))
 }
 
+#[cfg(any(target_os = "android", all(test, unix)))]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct SafetyEnergy {
+    pub(crate) battery_percent: Option<u8>,
+    pub(crate) charging: Option<bool>,
+    pub(crate) thermal_status: Option<u8>,
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn safety_energy() -> Result<SafetyEnergy, String> {
+    platform::safety_energy()
+}
+
 #[cfg(target_os = "android")]
 mod platform {
     use super::*;
@@ -154,6 +167,52 @@ mod platform {
 
     pub(super) fn foreground_now() -> Result<bool, String> {
         with_android_context(|env, _| Ok(in_foreground(env) == Some(true)))
+    }
+
+    fn read_energy(env: &mut JNIEnv<'_>, context: &jni::objects::JObject<'_>) -> super::SafetyEnergy {
+        let battery_percent = optional(env, |env| {
+            let service = system_service(env, context, "batterymanager")?;
+            if service.is_null() {
+                return Ok(None);
+            }
+            let percent = env
+                .call_method(service, "getIntProperty", "(I)I", &[JValue::Int(4)])?
+                .i()?;
+            Ok(u8::try_from(percent)
+                .ok()
+                .filter(|candidate| *candidate <= 100))
+        })
+        .flatten();
+        let charging = optional(env, |env| {
+            let service = system_service(env, context, "batterymanager")?;
+            if service.is_null() {
+                return Ok(None);
+            }
+            env.call_method(service, "isCharging", "()Z", &[])?
+                .z()
+                .map(Some)
+        })
+        .flatten();
+        let thermal_status = optional(env, |env| {
+            let service = system_service(env, context, "power")?;
+            if service.is_null() {
+                return Ok(None);
+            }
+            let code = env
+                .call_method(service, "getCurrentThermalStatus", "()I", &[])?
+                .i()?;
+            Ok(u8::try_from(code).ok().filter(|candidate| *candidate <= 6))
+        })
+        .flatten();
+        super::SafetyEnergy { battery_percent, charging, thermal_status }
+    }
+
+    pub(super) fn safety_energy() -> Result<super::SafetyEnergy, String> {
+        // Explicit operation boundary only. No telemetry opt-in, cache or
+        // periodic sampler state is changed by this read.
+        with_android_context(|env, context| {
+            Ok((in_foreground(env) == Some(true)).then(|| read_energy(env, context)))
+        })?.ok_or_else(|| "Local resource operation requires foreground".into())
     }
 
     pub(super) fn sample(
@@ -250,40 +309,7 @@ mod platform {
                     meminfo.clear();
                 }
             }
-            let battery_percent = optional(env, |env| {
-                let service = system_service(env, context, "batterymanager")?;
-                if service.is_null() {
-                    return Ok(None);
-                }
-                let percent = env
-                    .call_method(service, "getIntProperty", "(I)I", &[JValue::Int(4)])?
-                    .i()?;
-                Ok(u8::try_from(percent)
-                    .ok()
-                    .filter(|candidate| *candidate <= 100))
-            })
-            .flatten();
-            let charging = optional(env, |env| {
-                let service = system_service(env, context, "batterymanager")?;
-                if service.is_null() {
-                    return Ok(None);
-                }
-                env.call_method(service, "isCharging", "()Z", &[])?
-                    .z()
-                    .map(Some)
-            })
-            .flatten();
-            let thermal_status = optional(env, |env| {
-                let service = system_service(env, context, "power")?;
-                if service.is_null() {
-                    return Ok(None);
-                }
-                let code = env
-                    .call_method(service, "getCurrentThermalStatus", "()I", &[])?
-                    .i()?;
-                Ok(u8::try_from(code).ok().filter(|candidate| *candidate <= 6))
-            })
-            .flatten();
+            let super::SafetyEnergy { battery_percent, charging, thermal_status } = read_energy(env, context);
             let value = ResourceSnapshot {
                 schema_version: 1,
                 active,

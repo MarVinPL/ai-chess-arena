@@ -1,0 +1,36 @@
+{
+  "bytes": 456096,
+  "dataset_id": "uci-format-only-v2",
+  "fen_policy": "full FEN en passant square, including variant-legal captures",
+  "generator": "scripts/build_uci_format_dataset.py",
+  "generator_sha256": "f50cbdc60f532c1ead8486c3406b0996dffca2301c6e78c5c015b6b19a0005b0",
+  "license": "CC0-1.0",
+  "max_games_per_split": 100,
+  "max_plies_per_game": 120,
+  "model_weights_downloaded": false,
+  "network_access": false,
+  "prompt_schema": "uci-elimination-messages-v1",
+  "purpose": "UCI response formatting only; not chess strategy, Elo, or passkey behavior",
+  "rows": 600,
+  "rules": "elimination_chess.py",
+  "rules_sha256": "1bd0eb65e453a70287c8775ba8d6c946b1006f9905b6282fc7af59e7d3e2aa70",
+  "schema_version": 2,
+  "sha256": "973b1b3f6841270fad457475559acc0b239bec1c9bd0165d0e55f93f536ef9a4",
+  "split_counts": {
+    "test": 50,
+    "train": 500,
+    "validation": 50
+  },
+  "split_policy": "independent seeded games per split; global board-layout and side-to-move deduplication",
+  "split_seeds": {
+    "test": 39001,
+    "train": 19001,
+    "validation": 29001
+  },
+  "supersedes": {
+    "dataset_id": "uci-format-only-v1",
+    "sha256": "34f5ca0eccacd8fb7c137605e2171ce225c14248772ce05c8ba5c3e73150c621"
+  },
+  "validator": "chess 1.11.2; EliminationBoard",
+  "variant": "elimination"
+}

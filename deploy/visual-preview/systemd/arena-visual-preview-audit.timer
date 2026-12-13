@@ -1,0 +1,10 @@
+[Unit]
+Description=Visual Preview retention dry-run (no deletion)
+
+[Timer]
+OnCalendar=*:0/5
+Persistent=true
+Unit=arena-visual-preview-audit.service
+
+[Install]
+WantedBy=timers.target

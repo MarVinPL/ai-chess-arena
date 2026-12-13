@@ -233,6 +233,7 @@ pub(crate) fn stage_verified_model<R: Read>(
     if !root_meta.file_type().is_dir() {
         return Err("Nieprawidłowy katalog modeli".into());
     }
+    let _observation_mutation = crate::android_cache_observation::begin_mutation();
     let target = model_path(root, digest)?;
     if let Some(meta) = regular_file(&target)? {
         if meta.len() == size {

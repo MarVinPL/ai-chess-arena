@@ -24,6 +24,7 @@ dependencies = [
  "getrandom 0.2.17",
  "jni",
  "keyring",
+ "libc",
  "ndk-context",
  "reqwest 0.12.28",
  "serde",

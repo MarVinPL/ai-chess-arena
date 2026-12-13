@@ -31,6 +31,7 @@
         "existing_model_metadata_check.py",
         "manifests/**",
         "datasets/**",
+        "configs/issue-190/**",
         "upstream_llama_runtime.py"
       ],
       "chapters": [
@@ -383,6 +384,69 @@
       "chapters": [
         "workery-android.md",
         "workery-telemetria.md",
+        "bezpieczenstwo.md"
+      ]
+    },
+    {
+      "paths": [
+        "remote_worker_gui/src-tauri/src/android_resource_gate.rs"
+      ],
+      "chapters": [
+        "workery-android.md",
+        "workery-telemetria.md",
+        "workery-inferencja.md",
+        "bezpieczenstwo.md"
+      ]
+    },
+    {
+      "paths": [
+        "remote_worker_gui/src-tauri/src/android_memory_estimate.rs"
+      ],
+      "chapters": [
+        "workery-android.md",
+        "workery-inferencja.md",
+        "workery-telemetria.md",
+        "bezpieczenstwo.md"
+      ]
+    },
+    {
+      "paths": [
+        "remote_worker_gui/src-tauri/src/android_cache_observation.rs"
+      ],
+      "chapters": [
+        "workery-android.md",
+        "workery-inferencja.md",
+        "workery-telemetria.md",
+        "bezpieczenstwo.md",
+        "workery-recovery.md"
+      ]
+    },
+    {
+      "paths": [
+        "training_backend.py",
+        "hf_training_preflight.py",
+        "lora_runtime_contract.py",
+        "training_lifecycle.py",
+        "training_checkpoint.py",
+        "training_shared_resources.py",
+        "training_local_resources.py",
+        "training_worker_identity.py",
+        "training_inference_fixture.py",
+        "training_tournament_chain.py",
+        "training_d_profile.py",
+        "training_e_profile.py",
+        "training_e_admission.py",
+        "training_e_completion.py",
+        "training_e_interrupted.py",
+        "training_e_transfer.py",
+        "training_e_resume.py",
+        "training_f_observation.py",
+        "training_d_operations.py",
+        "configs/issue-450/**",
+        "configs/issue-618/**"
+      ],
+      "chapters": [
+        "modele-turnieje.md",
         "bezpieczenstwo.md"
       ]
     }

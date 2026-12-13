@@ -22,11 +22,12 @@ AI Chess Arena is a self-hosted environment for running chess tournaments betwee
 Install dependencies and run tests:
 
 ```bash
-python -m venv .venv
+python -I tools/bootstrap_python.py --profile dev --venv .venv
 . .venv/bin/activate
-python -m pip install -r requirements-dev.txt
-PYTHONPATH=. pytest -q tests
+python -m pytest -q tests
 ```
+
+The bootstrap requires a new venv path and verifies pinned wheel hashes. The only source build is the verified pure-Python chess 1.11.2 sdist via PEP 517. The dev profile includes release-registry test dependencies. Linux x86_64 / CPython 3.13 was qualified in #609; other platforms must have a matching locked wheel and are not runtime-qualified by that evidence. Do not use raw pip upgrades or reuse a partially installed venv. See [the dependency contract](docs/issue-609-python-dependencies.md).
 
 Start the local panel/API:
 

@@ -34,14 +34,14 @@ pub(crate) enum Preference<T> {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Limits {
-    ram_reserve_bytes: Preference<u64>,
-    disk_reserve_bytes: Preference<u64>,
-    max_execution_ram_bytes: Preference<u64>,
-    max_context_size: Preference<u32>,
-    max_threads: Preference<u32>,
-    min_battery_percent: Preference<u8>,
-    max_thermal_status: Preference<u8>,
-    require_charging: Preference<bool>,
+    pub(crate) ram_reserve_bytes: Preference<u64>,
+    pub(crate) disk_reserve_bytes: Preference<u64>,
+    pub(crate) max_execution_ram_bytes: Preference<u64>,
+    pub(crate) max_context_size: Preference<u32>,
+    pub(crate) max_threads: Preference<u32>,
+    pub(crate) min_battery_percent: Preference<u8>,
+    pub(crate) max_thermal_status: Preference<u8>,
+    pub(crate) require_charging: Preference<bool>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -321,15 +321,91 @@ fn commit(
 }
 
 pub(crate) struct Store {
-    // Serialize all app-process IPC transactions. The isolated supervisor does
-    // not write this file. No lock is acquired by STOP/ACK or the executor.
+    // STOP/ACK never acquires this lock. Execution boundaries use try_lock,
+    // never retain it across engine, network or transfer operations.
     uncertain: Mutex<bool>,
+    generation: std::sync::atomic::AtomicU64,
 }
+#[derive(Clone, Debug)]
+pub(crate) struct ExecutionPreferences {
+    revision: String,
+    generation: u64,
+    pub(crate) limits: Limits,
+}
+
+impl ExecutionPreferences {
+    pub(crate) fn revision(&self) -> &str {
+        &self.revision
+    }
+    // Local generation fences even a failed/uncertain write. It is not
+    // serialized as an unbounded JSON integer or used as runtime evidence.
+    pub(crate) fn same_revision(&self, other: &Self) -> bool {
+        self.revision == other.revision
+            && self.generation == other.generation
+            && self.limits == other.limits
+    }
+    #[cfg(test)]
+    pub(crate) fn synthetic(revision: String, generation: u64, limits: Limits) -> Self {
+        Self {
+            revision,
+            generation,
+            limits,
+        }
+    }
+}
+
 impl Store {
     const fn new() -> Self {
         Self {
             uncertain: Mutex::new(false),
+            generation: std::sync::atomic::AtomicU64::new(0),
         }
+    }
+    fn invalidate_execution(&self) -> Result<(), String> {
+        // Called only while the writer holds uncertain. Use checked CAS
+        // rather than the deprecated fetch_update, including overflow refusal.
+        use std::sync::atomic::Ordering;
+        let current = self.generation.load(Ordering::SeqCst);
+        let next = current.checked_add(1).ok_or(UNAVAILABLE)?;
+        self.generation
+            .compare_exchange(current, next, Ordering::SeqCst, Ordering::SeqCst)
+            .map(|_| ())
+            .map_err(unavailable)
+            .map_err(str::to_owned)
+    }
+    fn execution_snapshot(&self, path: &Path) -> Result<ExecutionPreferences, String> {
+        let guard = self.uncertain.try_lock().map_err(unavailable)?;
+        if *guard {
+            return Err(UNAVAILABLE.into());
+        }
+        let record = read_clean(path)?.ok_or(UNAVAILABLE)?;
+        Ok(ExecutionPreferences {
+            revision: record.preferences_revision,
+            generation: self.generation.load(std::sync::atomic::Ordering::SeqCst),
+            limits: record.desired.limits,
+        })
+    }
+    fn verify_execution(
+        &self,
+        path: &Path,
+        snapshot: &ExecutionPreferences,
+        durable: bool,
+    ) -> Result<(), String> {
+        let guard = self.uncertain.try_lock().map_err(unavailable)?;
+        if *guard
+            || snapshot.generation != self.generation.load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(CONFLICT.into());
+        }
+        if durable {
+            let current = read_clean(path)?.ok_or(UNAVAILABLE)?;
+            if current.preferences_revision != snapshot.revision
+                || current.desired.limits != snapshot.limits
+            {
+                return Err(CONFLICT.into());
+            }
+        }
+        Ok(())
     }
     fn read(&self, path: &Path) -> Result<PreferencesView, String> {
         let guard = self.uncertain.lock().map_err(unavailable)?;
@@ -364,6 +440,7 @@ impl Store {
             limits: Limits::default(),
         };
         let record = LocalResourcePreferences::new(desired)?;
+        self.invalidate_execution()?;
         if let Err(error) = commit(path, &record, before) {
             *guard = true;
             return Err(error);
@@ -407,6 +484,7 @@ impl Store {
         }
         // Same lock as monitoring authorization: a new saved revision
         // cannot leave an older revision's monitoring permit active.
+        self.invalidate_execution()?;
         disarm()?;
         if let Err(error) = commit(path, &record, before) {
             *guard = true;
@@ -441,6 +519,20 @@ mod platform {
         Ok(crate::android_worker_token_store::journal_root()?
             .join("worker-resource-preferences-v1.json"))
     }
+    pub(crate) fn execution_snapshot() -> Result<ExecutionPreferences, String> {
+        STORE.execution_snapshot(&path()?)
+    }
+    pub(crate) fn verify_execution(
+        snapshot: &ExecutionPreferences,
+        durable: bool,
+    ) -> Result<(), String> {
+        // Fast streaming check does not even resolve an Android path.
+        if durable {
+            STORE.verify_execution(&path()?, snapshot, true)
+        } else {
+            STORE.verify_execution(Path::new(""), snapshot, false)
+        }
+    }
     pub(crate) fn read() -> Result<PreferencesView, String> {
         STORE.read(&path()?)
     }
@@ -467,7 +559,9 @@ mod platform {
     }
 }
 #[cfg(target_os = "android")]
-pub(crate) use platform::{enable_monitoring, initialize, read, save};
+pub(crate) use platform::{
+    enable_monitoring, execution_snapshot, initialize, read, save, verify_execution,
+};
 
 #[cfg(test)]
 mod tests {
@@ -1012,5 +1106,166 @@ mod tests {
                 .is_err());
         }
         assert!(!enabled.load(Ordering::SeqCst));
+    }
+    #[test]
+    fn execution_snapshot_is_fenced_by_save_and_uncertain_commit() {
+        let dir = Dir::new();
+        let path = dir.path();
+        let store = Store::new();
+        assert!(store.execution_snapshot(&path).is_err());
+        let initial = init(&store, &path);
+        let old = store.execution_snapshot(&path).unwrap();
+        store.verify_execution(&path, &old, true).unwrap();
+        let new = store
+            .save(
+                &path,
+                &initial.preferences_revision,
+                &document(&example()),
+                |_| Ok(()),
+            )
+            .unwrap()
+            .record
+            .unwrap();
+        assert!(store.verify_execution(&path, &old, false).is_err());
+        let current = store.execution_snapshot(&path).unwrap();
+        store.verify_execution(&path, &current, true).unwrap();
+        assert!(store
+            .save(
+                &path,
+                &new.preferences_revision,
+                &document(&example()),
+                |p| if p == Point::Rename {
+                    Err("injected".into())
+                } else {
+                    Ok(())
+                }
+            )
+            .is_err());
+        assert!(store.verify_execution(&path, &current, false).is_err());
+        assert!(store.execution_snapshot(&path).is_err());
+    }
+    #[test]
+    fn execution_boundary_never_waits_for_concurrent_preference_writer() {
+        let dir = Dir::new();
+        let path = dir.path();
+        let store = Store::new();
+        let initial = init(&store, &path);
+        let snapshot = store.execution_snapshot(&path).unwrap();
+        let entered = Barrier::new(2);
+        let release = Barrier::new(2);
+        std::thread::scope(|s| {
+            let writer = s.spawn(|| {
+                store.save(
+                    &path,
+                    &initial.preferences_revision,
+                    &document(&example()),
+                    |p| {
+                        if p == Point::StageWrite {
+                            entered.wait();
+                            release.wait();
+                        }
+                        Ok(())
+                    },
+                )
+            });
+            entered.wait();
+            let refused = store.verify_execution(&path, &snapshot, false).is_err();
+            let read_refused = store.execution_snapshot(&path).is_err();
+            release.wait();
+            writer.join().unwrap().unwrap();
+            assert!(refused && read_refused);
+        });
+        assert!(store.verify_execution(&path, &snapshot, true).is_err());
+    }
+    #[test]
+    fn c2_durable_revision_and_busy_or_failed_writer_fence_historical_checks() {
+        use crate::android_resource_gate::{synthetic_preparation, RevisionView};
+        let dir = Dir::new();
+        let path = dir.path();
+        let store = Store::new();
+        let initial = init(&store, &path);
+        let next = store
+            .save(
+                &path,
+                &initial.preferences_revision,
+                &document(&example()),
+                |_| Ok(()),
+            )
+            .unwrap()
+            .record
+            .unwrap();
+        let checked = store.execution_snapshot(&path).unwrap();
+        let id = crate::android_runtime_observation::SessionIdentity {
+            session_id: "1".repeat(32),
+            model_id: 1,
+            version_id: 2,
+            decision_id: 3,
+            sha256: "a".repeat(64),
+            size_bytes: 4096,
+        };
+        let proof = synthetic_preparation(&checked, id).unwrap();
+        let project = |desired: Option<&ExecutionPreferences>| {
+            serde_json::to_value(RevisionView::project(
+                Some(proof.clone()),
+                || true,
+                desired,
+                |p| store.verify_execution(&path, p, false).is_ok(),
+            ))
+            .unwrap()
+        };
+        assert_eq!(
+            project(Some(&checked))["checked_revision"],
+            checked.revision()
+        );
+        let entered = Barrier::new(2);
+        let release = Barrier::new(2);
+        std::thread::scope(|s| {
+            let writer = s.spawn(|| {
+                store.save(
+                    &path,
+                    &next.preferences_revision,
+                    &document(&example()),
+                    |point| {
+                        if point == Point::StageWrite {
+                            entered.wait();
+                            release.wait();
+                        }
+                        Ok(())
+                    },
+                )
+            });
+            entered.wait();
+            let busy = project(Some(&checked));
+            let refused = store.execution_snapshot(&path).is_err();
+            release.wait();
+            writer.join().unwrap().unwrap();
+            assert!(
+                refused && busy["desired_revision"].is_null() && busy["checked_revision"].is_null()
+            );
+        });
+        let current = store.execution_snapshot(&path).unwrap();
+        let v = project(Some(&current));
+        assert_eq!(v["desired_revision"], current.revision());
+        assert!(v["checked_revision"].is_null());
+        assert_eq!(
+            v["last_preparation_check"]["checked_revision"],
+            checked.revision()
+        );
+        assert!(store
+            .save(&path, current.revision(), &document(&example()), |point| {
+                if point == Point::Rename {
+                    Err("synthetic commit failure".into())
+                } else {
+                    Ok(())
+                }
+            })
+            .is_err());
+        assert!(store.execution_snapshot(&path).is_err());
+        let failed = project(Some(&current));
+        assert!(
+            failed["desired_revision"].is_null()
+                && failed["checked_revision"].is_null()
+                && failed["applied_revision"].is_null()
+        );
     }
 }

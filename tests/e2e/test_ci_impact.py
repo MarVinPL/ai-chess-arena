@@ -18,7 +18,7 @@ class BrowserImpactTests(unittest.TestCase):
     def test_preview_routing(self):
         for path in ["web/js/arena.js", "index.html", "remote_workers.html",
                      "tests/e2e/visual-preview.cjs", "tools/www_visual_preview.py",
-                     ".github/workflows/browser-e2e.yml", "deploy/playwright-tools/package-lock.json"]:
+                     ".github/workflows/browser-e2e.yml", ".github/workflows/browser-e2e-v2.yml", "deploy/playwright-tools/package-lock.json"]:
             self.assertTrue(impact.preview_relevant([path]), path)
         for path in ["docs/book/src/ci-cd.md", "server.py", "remote_worker_jobs.py",
                      "tests/test_worker_https_json_limits.py"]:

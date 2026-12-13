@@ -13,7 +13,8 @@ def relevant(paths):
 
 def preview_relevant(paths):
     # Capture on demand or UI/producer changes only, not every unrelated PR.
-    exact = {"index.html", "remote_workers.html", ".github/workflows/browser-e2e.yml",
+    exact = {"index.html", "remote_workers.html", ".github/workflows/browser-e2e.yml", ".github/workflows/browser-e2e-v2.yml",
+             "tools/visual_preview_workflows.py", "tools/visual_preview_publish_gate.py", "tools/visual_preview_github.py",
              "tests/e2e/visual-preview.cjs", "tests/e2e/visual-preview.test.cjs",
              "tests/e2e/panel-reflow.cjs", "tests/e2e/sandbox-check.cjs",
              "tests/e2e/ci-impact.py", "tests/e2e/test_ci_impact.py",

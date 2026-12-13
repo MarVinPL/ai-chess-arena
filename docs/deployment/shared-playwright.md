@@ -45,8 +45,7 @@ Lokalne odtworzenie w osobnym checkoutcie (nie zmienia wspólnej instalacji):
 export PLAYWRIGHT_TOOLS_HOME="$PWD/deploy/playwright-tools"
 export PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/chromium
 (cd deploy/playwright-tools && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm ci --ignore-scripts)
-python3 -m venv /tmp/arena-e2e-venv
-/tmp/arena-e2e-venv/bin/python -m pip install -r requirements.txt
+python3 -I tools/bootstrap_python.py --profile runtime --venv /tmp/arena-e2e-venv
 export PYTHON=/tmp/arena-e2e-venv/bin/python
 sh deploy/playwright-tools/run tests/e2e/sandbox-check.cjs
 bash tests/e2e/run-regressions.sh headless

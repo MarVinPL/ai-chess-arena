@@ -9,6 +9,7 @@
 use crate::android_embedded_llama::{
     native_library_dir, probe_embedded_llama_library,
 };
+use crate::android_resource_gate::{Operation, platform::Gate};
 use crate::android_model_runtime_guard::{open_verified_session_cancellable, ModelSession};
 use std::ffi::{CStr, CString};
 use std::fs;
@@ -270,6 +271,7 @@ pub(crate) fn load_verified_embedded_model(
     digest: &str,
     expected_size: u64,
     cancelled: impl Fn() -> bool,
+    gate: &mut Gate,
 ) -> Result<EmbeddedLlamaModel, String> {
     // A submitted Android installation outlives the temporary update gate.
     // Persisted journals block native models across app restarts and while
@@ -278,6 +280,8 @@ pub(crate) fn load_verified_embedded_model(
         || crate::android_update_install_journal::load()?.is_some() {
         return Err("Aktualizacja APK blokuje uruchomienie modelu".into());
     }
+    gate.storage(0)?;
+    gate.verify(Operation::Load, true)?;
     probe_embedded_llama_library()?;
     let root = crate::android_model_quic::android_gguf_cache_root()?;
     let verified = open_verified_session_cancellable(&root, digest, expected_size, &cancelled)?;
@@ -312,6 +316,8 @@ pub(crate) fn load_verified_embedded_model(
     if unsafe { is_open() } != 0 {
         return Err("Wbudowany silnik ma już otwarty model GGUF".into());
     }
+    gate.storage(0)?;
+    gate.verify(Operation::Load, true)?;
     if cancelled() { return Err("GGUF loading cancelled".into()); }
     if unsafe { open(raw_path.as_ptr()) } != 0 {
         return Err("Wbudowany silnik nie załadował modelu GGUF".into());
@@ -382,8 +388,10 @@ pub(crate) async fn run_reserved_benchmark(base: String, worker: String)
                 }
                 requested
             };
+            let mut gate = Gate::new()?;
+            gate.verify(Operation::Benchmark, true)?;
             let load_started = Instant::now();
-            let engine = load_verified_embedded_model(&model.sha256, model.size_bytes, interrupted)?;
+            let engine = load_verified_embedded_model(&model.sha256, model.size_bytes, interrupted, &mut gate)?;
             owner_observations.loaded(load_started);
             let engine = crate::android_model_lifecycle::ObservedOwner::new(engine, owner_observations.clone());
             if interrupted() { return Err("Benchmark cancelled".into()); }
@@ -401,6 +409,8 @@ pub(crate) async fn run_reserved_benchmark(base: String, worker: String)
                 Some(session) => session,
                 None => crate::android_model_lifecycle::MeasurementSession::new(&model)?,
             };
+            gate.storage(0)?;
+            gate.verify(Operation::Benchmark, true)?;
             let metrics = engine.benchmark()?;
             let native = engine.observe_runtime();
             let resources = crate::android_resource_snapshot::sample(true, true).ok().flatten();

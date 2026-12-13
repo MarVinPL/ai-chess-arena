@@ -281,6 +281,10 @@ mod android {
         tauri::async_runtime::spawn_blocking(move || {
             // Local and credential permits are retained through verification and IPC.
             let _credential = credential;
+            let mut gate = crate::android_resource_gate::platform::Gate::new()?;
+            gate.verify(crate::android_resource_gate::Operation::Inference, true)?;
+            // Isolated supervisor has no applied-resource contract yet.
+            // Keep the existing handoff flag OFF; no policy bypass via recovery.
             let deadline = Instant::now() + Duration::from_secs(job.timeout_seconds);
             let interrupted = || cancelled.load(Ordering::Acquire) || Instant::now() >= deadline;
             let root = crate::android_model_quic::android_gguf_cache_root()?;
@@ -309,6 +313,8 @@ mod android {
                 )).await.map_err(|_| "Brak potwierdzenia przekazania".to_owned())?
             })?;
             if interrupted() { return Err("Przekazanie wymaga uzgodnienia".into()); }
+            gate.storage(0)?;
+            gate.verify(crate::android_resource_gate::Operation::Inference, true)?;
             crate::android_supervisor_bridge::transfer(&handoff, &current, &session)?;
             // The remote FD is now owned by the independent companion. The
             // persistent local fence survives dropping these process-local guards.
@@ -457,8 +463,10 @@ mod android {
                         requested
                     };
                     if interrupted() { return Err("Wykonanie anulowane".into()); }
+                    let mut gate = crate::android_resource_gate::platform::Gate::new()?;
+                    gate.verify(crate::android_resource_gate::Operation::Inference, true)?;
                     let load_started = Instant::now();
-                    let engine = load_verified_embedded_model(&model.sha256, model.size_bytes, &interrupted)?;
+                    let engine = load_verified_embedded_model(&model.sha256, model.size_bytes, &interrupted, &mut gate)?;
                     owner_observations.loaded(load_started);
                     let engine = crate::android_model_lifecycle::ObservedOwner::new(engine, owner_observations.clone());
                     let current = engine_runtime.block_on(async {
@@ -475,6 +483,8 @@ mod android {
                         Some(session) => session,
                         None => crate::android_model_lifecycle::MeasurementSession::new(&current)?,
                     };
+                    gate.storage(0)?;
+                    gate.verify(crate::android_resource_gate::Operation::Inference, true)?;
                     let (uci, metrics) = match engine.propose_uci(&job.fen, &job.legal_moves, job.max_tokens) {
                         Ok(value) => value,
                         Err(error) => {

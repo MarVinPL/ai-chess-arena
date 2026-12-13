@@ -58,9 +58,9 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           {
             echo '## Runtime release candidate digests'
-            echo "- Source commit: `$GITHUB_SHA`"
-            echo "- Worker SHA-256: `$worker_sha256`"
-            echo "- Supervisor SHA-256: `$supervisor_sha256`"
+            printf -- '- Source commit: `%s`\n' "$GITHUB_SHA"
+            printf -- '- Worker SHA-256: `%s`\n' "$worker_sha256"
+            printf -- '- Supervisor SHA-256: `%s`\n' "$supervisor_sha256"
             echo '- Scope: build provenance only; no installation or inference authorization'
           } >> "$GITHUB_STEP_SUMMARY"
 

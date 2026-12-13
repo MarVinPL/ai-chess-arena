@@ -64,7 +64,7 @@ BUILD_ID="$LLAMA_COMMIT:$BRIDGE_INPUT_SHA"
   -I"$STAGING/source/include" \
   -I"$STAGING/source/ggml/include" \
   android/arena_llama_bridge.cpp \
-  "$(realpath "$LIB_DIR/libllama.so")" -Wl,-rpath,'$ORIGIN' \
+  "$(realpath "$LIB_DIR/libllama.so")" "$(realpath "$LIB_DIR/libggml-base.so")" -Wl,-rpath,'$ORIGIN' \
   -o "$LIB_DIR/libarena_llama_bridge.so"
 
 NM="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
@@ -79,8 +79,13 @@ for sym in llama_backend_init llama_model_load_from_file llama_model_load_from_f
     exit 1
   }
 done
+"$NM" -D --defined-only "$LIB_DIR/libggml-base.so" > "$STAGING/ggml-base-symbols.txt"
+for sym in ggml_tensor_overhead ggml_graph_overhead_custom; do
+  awk -v expected="$sym" '$NF == expected { found=1 } END { exit !found }' "$STAGING/ggml-base-symbols.txt" || {
+    echo "Missing pinned ggml sizing symbol $sym" >&2; exit 1; }
+done
 "$NM" -D --defined-only "$LIB_DIR/libarena_llama_bridge.so" > "$STAGING/bridge-symbols.txt"
-for sym in arena_llama_begin_session arena_llama_model_open arena_llama_model_open_fd arena_llama_model_close arena_llama_model_is_open arena_llama_generate_greedy arena_llama_benchmark arena_llama_benchmark_v1 arena_llama_generate_measured_v1 arena_llama_request_stop arena_llama_inference_quiesced arena_llama_runtime_phase arena_llama_runtime_observation_v1 arena_llama_build_identity_v1; do
+for sym in arena_llama_begin_session arena_llama_model_open arena_llama_model_open_fd arena_llama_model_close arena_llama_model_is_open arena_llama_generate_greedy arena_llama_benchmark arena_llama_benchmark_v1 arena_llama_generate_measured_v1 arena_llama_request_stop arena_llama_inference_quiesced arena_llama_runtime_phase arena_llama_runtime_observation_v1 arena_llama_build_identity_v1 arena_llama_planner_metadata_v1; do
   awk -v expected="$sym" '$NF == expected { found=1 } END { exit !found }' \
     "$STAGING/bridge-symbols.txt" || {
     echo "Missing native bridge symbol $sym" >&2; exit 1

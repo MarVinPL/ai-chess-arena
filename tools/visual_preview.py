@@ -160,11 +160,13 @@ def source_from_release(verified_metadata):
     return source
 
 
-def read_regular(path, limit, *, dir_fd=None, collect=False):
+def read_regular(path, limit, *, dir_fd=None, collect=False, check_fd=None):
     """Bounded, non-following read of a regular file; never follow a FIFO."""
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
     try:
         before = os.fstat(fd)
+        if check_fd is not None:
+            check_fd(fd)
         require(stat.S_ISREG(before.st_mode) and before.st_nlink == 1
                 and positive(before.st_size, limit), "unsafe file or size")
         digest = hashlib.sha256()
@@ -177,6 +179,8 @@ def read_regular(path, limit, *, dir_fd=None, collect=False):
             if data is not None:
                 data.extend(chunk)
         after = os.fstat(fd)
+        if check_fd is not None:
+            check_fd(fd)
         require(size == before.st_size == after.st_size
                 and before.st_mtime_ns == after.st_mtime_ns
                 and before.st_ctime_ns == after.st_ctime_ns, "file changed while reading")
@@ -239,23 +243,51 @@ def png_name(scenario, theme, width, height):
     return f"{scenario}-{theme}-{width}x{height}.png"
 
 
+# Bound transient decoded output and compressed input slices independently.
+_PNG_INPUT_BLOCK = 64 * 1024
+_PNG_OUTPUT_BLOCK = 512 * 1024
+
+
 def png_dimensions(data):
     """Check normalized 8-bit RGB/RGBA PNG, including bounded image stream.
 
-    Producers must losslessly normalize to noninterlaced RGB/RGBA and strip
-    metadata before upload. This does not prove capture or content redaction.
+    Preserve the existing chunk/CRC/size/scanline contract without assembling
+    a second compressed image or allocating the entire decoded image.
     """
     require(type(data) is bytes and 0 < len(data) <= MAX_PNG
             and data.startswith(b"\x89PNG\r\n\x1a\n"), "not bounded PNG")
+    view = memoryview(data)
     pos, dimensions, stride, expected = 8, None, 0, 0
-    compressed = bytearray()
+    compressed_size = decoded = 0
+    decoder = zlib.decompressobj()
+
+    def feed(block):
+        nonlocal decoded
+        while True:
+            # One extra byte detects expansion beyond the exact expected size.
+            limit = min(_PNG_OUTPUT_BLOCK, expected - decoded + 1)
+            raw = decoder.decompress(block, limit)
+            require(decoded + len(raw) <= expected, "invalid PNG scanlines")
+            first = (-decoded) % stride
+            require(max(raw[first::stride], default=0) <= 4, "invalid PNG scanlines")
+            decoded += len(raw)
+            require(not decoder.unused_data, "invalid PNG scanlines")
+            tail = decoder.unconsumed_tail
+            if tail:
+                block = tail
+            elif len(raw) == limit and not decoder.eof:
+                # A max_length-limited call may have buffered output.
+                block = b""
+            else:
+                break
+
     while pos + 12 <= len(data):
         length, kind = struct.unpack_from(">I4s", data, pos)
         end = pos + 12 + length
         require(end <= len(data), "invalid PNG chunk")
-        payload = data[pos + 8:end - 4]
+        payload = view[pos + 8:end - 4]
         crc, = struct.unpack_from(">I", data, end - 4)
-        require(zlib.crc32(kind + payload) & 0xFFFFFFFF == crc, "PNG CRC differs")
+        require(zlib.crc32(payload, zlib.crc32(kind)) & 0xFFFFFFFF == crc, "PNG CRC differs")
         if dimensions is None:
             require(kind == b"IHDR" and length == 13, "missing PNG IHDR")
             width, height, depth, color, compression, filtering, interlace = struct.unpack(
@@ -268,18 +300,16 @@ def png_dimensions(data):
             expected = height * stride
             require(expected <= MAX_DECODED, "decoded PNG exceeds limit")
         elif kind == b"IDAT":
-            compressed.extend(payload)
-        elif kind == b"IEND":
-            require(length == 0 and bool(compressed) and end == len(data), "invalid PNG end")
+            compressed_size += length
             try:
-                decoder = zlib.decompressobj()
-                raw = decoder.decompress(compressed, expected + 1)
+                for offset in range(0, length, _PNG_INPUT_BLOCK):
+                    feed(payload[offset:offset + _PNG_INPUT_BLOCK])
             except zlib.error as exc:
                 raise PreviewError("invalid PNG compression") from exc
-            require(len(raw) == expected and decoder.eof and not decoder.unused_data
-                    and not decoder.unconsumed_tail
-                    and all(raw[i] <= 4 for i in range(0, expected, stride)),
-                    "invalid PNG scanlines")
+        elif kind == b"IEND":
+            require(length == 0 and compressed_size > 0 and end == len(data), "invalid PNG end")
+            require(decoded == expected and decoder.eof and not decoder.unused_data
+                    and not decoder.unconsumed_tail, "invalid PNG scanlines")
             return dimensions
         else:
             raise PreviewError("unexpected PNG chunk")
@@ -331,6 +361,25 @@ def validate_downloaded_preview(root, *, capture, source, now, expected_manifest
                             expected_manifest_sha256=expected_manifest_sha256)
 
 
+def validate_manifest_header(value, capture, source, now):
+    """Validate immutable v1 metadata; not authorization to admit or serve."""
+    fields(value, MANIFEST_FIELDS)
+    require(type(value["schema"]) is int and value["schema"] == SCHEMA
+            and value["status"] == "captured", "unsupported manifest")
+    validate_source(value["source"])
+    validate_capture(value["capture"])
+    require(value["source"] == source and value["capture"] == capture,
+            "manifest provenance differs")
+    require(value["artifact_name"] == artifact_name(capture)
+            and value["created_at"] == capture["created_at"],
+            "artifact or creation identity differs")
+    created, expires = strict_time(value["created_at"]), strict_time(value["expires_at"])
+    require(type(value["retention_days"]) is int and 1 <= value["retention_days"] <= RETENTION_DAYS
+            and expires - created == timedelta(days=value["retention_days"])
+            and created <= now, "invalid retention")
+    return expires
+
+
 def _validate_bundle(root, *, capture, source, now, expected_manifest_sha256=None):
     """Validate a private, already materialized staging directory, not an archive.
 
@@ -348,20 +397,8 @@ def _validate_bundle(root, *, capture, source, now, expected_manifest_sha256=Non
                 require(hmac.compare_digest(manifest_sha, expected_manifest_sha256),
                         "manifest digest differs from trusted receipt")
             value = load_manifest(raw)
-            fields(value, MANIFEST_FIELDS)
-            require(type(value["schema"]) is int and value["schema"] == SCHEMA
-                    and value["status"] == "captured", "unsupported manifest")
-            validate_source(value["source"])
-            validate_capture(value["capture"])
-            require(value["source"] == source and value["capture"] == capture,
-                    "manifest provenance differs")
-            require(value["artifact_name"] == artifact_name(capture)
-                    and value["created_at"] == capture["created_at"],
-                    "artifact or creation identity differs")
-            created, expires = strict_time(value["created_at"]), strict_time(value["expires_at"])
-            require(type(value["retention_days"]) is int and 1 <= value["retention_days"] <= RETENTION_DAYS
-                    and expires - created == timedelta(days=value["retention_days"])
-                    and created <= now < expires, "invalid or expired retention")
+            expires = validate_manifest_header(value, capture, source, now)
+            require(now < expires, "invalid or expired retention")
             images = value["images"]
             require(type(images) is list and 1 <= len(images) <= MAX_IMAGES, "invalid image count")
             names, sums, total = set(), {"manifest.json": manifest_sha}, 0

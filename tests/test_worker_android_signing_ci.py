@@ -38,9 +38,9 @@ def test_pruning_does_not_target_historical_signed_artifacts():
     assert ARTIFACT_JOBS["ai-chess-arena-worker-arm64-ci-debug"] == "ANDROID_MAIN_RESULT"
 
 
-def test_android_only_no_irrelevant_rebuilds():
+def test_selective_builds_no_irrelevant_rebuilds():
     caller = CALLER.read_text(encoding="utf-8")
     assert "false && needs.detect.outputs.linux == 'true'" in caller
-    assert "false && needs.detect.outputs.windows == 'true'" in caller
+    assert "if: needs.detect.outputs.worker_source == 'true' && needs.detect.outputs.windows == 'true'" in caller
     assert "    paths:" in caller
     assert not any(line.strip() == "workflow_dispatch:" for line in caller.splitlines())

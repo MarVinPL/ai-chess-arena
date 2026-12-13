@@ -1,0 +1,212 @@
+{
+  "schema_version": 1,
+  "status": "PUBLIC_METADATA_ONLY",
+  "observed_date": "2026-12-08",
+  "model": {
+    "repo": "HuggingFaceTB/SmolLM2-360M-Instruct",
+    "revision": "a10cc1512eabd3dde888204e902eca88bddb4951",
+    "license_declared": "Apache-2.0",
+    "lineage_status": "review_required",
+    "architecture": "LlamaForCausalLM",
+    "parameters": 361821120,
+    "dtype": "bfloat16",
+    "hidden_size": 960,
+    "layers": 32,
+    "attention_heads": 15,
+    "kv_heads": 5,
+    "intermediate_size": 2560,
+    "vocab_size": 49152,
+    "weights": {
+      "file": "model.safetensors",
+      "size": 723674912,
+      "expected_lfs_sha256": "e6bffe7435d7ddc10fd3b9a9efd429dafbacb1cb17015fb5562664e7532bf86e",
+      "bytes_verified": false
+    },
+    "files": {
+      "config.json": {
+        "sha256": "224f72354f10d617a359cc82ad15a3c96e866b9b2ffadb81997eeea9e88e22ee"
+      },
+      "tokenizer_config.json": {
+        "sha256": "4ec77d44f62efeb38d7e044a1db318f6a939438425312dfa333b8382dbad98df"
+      },
+      "special_tokens_map.json": {
+        "sha256": "2b7379f3ae813529281a5c602bc5a11c1d4e0a99107aaa597fe936c1e813ca52"
+      },
+      "tokenizer.json": {
+        "git_blob": "f922b1797f0c88e71addc8393787831f2477a4bd",
+        "size": 2104556
+      },
+      "vocab.json": {
+        "git_blob": "0ad5ecc2035b7031b88afb544ee95e2d49baa484",
+        "size": 800662
+      },
+      "merges.txt": {
+        "git_blob": "69503b13f727ba3812b6803e97442a6de05ef5eb",
+        "size": 466391
+      }
+    },
+    "tokenizer": {
+      "class": "GPT2Tokenizer",
+      "max_length": 8192,
+      "eos": "<|im_end|>",
+      "pad": "<|im_end|>",
+      "bos": "<|im_start|>",
+      "actual_tokenization_verified": false
+    }
+  },
+  "runtime": {
+    "python_candidate": "3.12.12",
+    "platform_candidate": "linux-x86_64",
+    "torch_platform_requirement": "CUDA 13.0.3 candidate; provider image/driver/ABI not qualified",
+    "full_lock": false,
+    "compatibility_verified": false,
+    "selected_dependencies": {
+      "torch": {
+        "version": "2.13.0",
+        "python": ">=3.10",
+        "edges": {},
+        "declared_license_metadata": "Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND BSD-2-Clause AND BSD-3-Clause AND BSL-1.0 AND MIT",
+        "artifact_hash_verified": false
+      },
+      "transformers": {
+        "version": "5.26.0",
+        "python": ">=3.11.0",
+        "edges": {
+          "huggingface-hub": ">=2.4.0,<3.0",
+          "tokenizers": ">=0.23.1,<0.24.0",
+          "safetensors": ">=0.8.0",
+          "kernels": ">=0.19.1,<0.20"
+        },
+        "declared_license_metadata": "Apache 2.0 License",
+        "artifact_hash_verified": false
+      },
+      "peft": {
+        "version": "0.22.0",
+        "python": ">=3.11.0",
+        "edges": {
+          "torch": ">=1.13.0",
+          "transformers": "",
+          "accelerate": ">=0.21.0",
+          "safetensors": "",
+          "huggingface-hub": ">=0.25.0"
+        },
+        "declared_license_metadata": "Apache",
+        "artifact_hash_verified": false
+      },
+      "gradio": {
+        "version": "6.33.0",
+        "python": ">=3.10",
+        "edges": {
+          "gradio-client": "==2.7.2",
+          "hf-gradio": ">=0.4.1,<1.0",
+          "huggingface-hub": ">=1.16.0,<3.0"
+        },
+        "declared_license_metadata": "Apache-2.0",
+        "artifact_hash_verified": false
+      },
+      "huggingface-hub": {
+        "version": "2.6.0",
+        "python": ">=3.10.0",
+        "edges": {},
+        "declared_license_metadata": "Apache-2.0",
+        "artifact_hash_verified": false
+      },
+      "accelerate": {
+        "version": "1.16.0",
+        "python": ">=3.11.0",
+        "edges": {
+          "torch": ">=2.6.0",
+          "huggingface-hub": ">=0.21.0",
+          "safetensors": ">=0.4.3"
+        },
+        "declared_license_metadata": "Apache",
+        "artifact_hash_verified": false
+      },
+      "spaces": {
+        "version": "0.53.0",
+        "python": ">=3.10,<3.15",
+        "edges": {},
+        "declared_license_metadata": "Apache-2.0",
+        "artifact_hash_verified": false
+      },
+      "tokenizers": {
+        "version": "0.23.3",
+        "python": ">=3.10",
+        "edges": {
+          "huggingface-hub": ">=0.16.4,<3.0"
+        },
+        "declared_license_metadata": null,
+        "artifact_hash_verified": false
+      },
+      "safetensors": {
+        "version": "0.8.0",
+        "python": ">=3.10",
+        "edges": {},
+        "declared_license_metadata": null,
+        "artifact_hash_verified": false
+      },
+      "kernels": {
+        "version": "0.19.1",
+        "python": ">=3.10",
+        "edges": {
+          "huggingface-hub": ">=1.32.0"
+        },
+        "declared_license_metadata": "Apache-2.0",
+        "artifact_hash_verified": false
+      },
+      "gradio-client": {
+        "version": "2.7.2",
+        "python": ">=3.10",
+        "edges": {
+          "huggingface-hub": ">=1.16.0,<3.0"
+        },
+        "declared_license_metadata": "Apache-2.0",
+        "artifact_hash_verified": false
+      },
+      "hf-gradio": {
+        "version": "0.4.1",
+        "python": ">=3.10",
+        "edges": {
+          "gradio-client": ">=2.0,<3.0"
+        },
+        "declared_license_metadata": "MIT",
+        "artifact_hash_verified": false
+      }
+    },
+    "unresolved": [
+      "provider Python/PyTorch/Gradio support and image digest",
+      "CUDA driver and ABI",
+      "complete transitive platform-specific wheel lock and hashes",
+      "licenses and vulnerabilities of all transitive artifacts",
+      "actual imports and tokenizer/template boundaries",
+      "measured RAM VRAM disk and time",
+      "server cost and account qualification"
+    ],
+    "source": "https://pypi.org/pypi/{name}/{version}/json; selected direct edges only, not complete Requires-Dist",
+    "isolation_contract": {
+      "execution_location": "future approved isolated HF ZeroGPU environment only; no VPS training",
+      "arena_requirements_change": false,
+      "install_allowed": false,
+      "model_download_allowed": false,
+      "training_enabled": false,
+      "hf_jobs_enabled": false,
+      "live_admission": false,
+      "provider_image_digest": null,
+      "wheel_lock_sha256": null,
+      "ram_peak_bytes": null,
+      "vram_peak_bytes": null,
+      "runtime_disk_peak_bytes": null,
+      "measured_work_seconds": null,
+      "checkpoint_storage_limit_bytes": 2147483648,
+      "checkpoint_storage_owner": "#451; planned cap only, no storage allocation",
+      "future_acceptance": [
+        "exact provider-supported Python patch, torch build, Gradio and spaces versions, pinned image/ABI and wheel hashes",
+        "full platform-specific dependency lock, artifact/license/vulnerability review and actual import compatibility",
+        "pinned tokenizer exact rendering and prefix/target/EOS alignment; reject any sequence over 512",
+        "verify downloaded bytes only after separate permission; no remote code, safetensors only, frozen base and optimizer limited to adapter",
+        "measured RAM/VRAM/disk/time including startup and checkpoint reserve; no silent fallback",
+        "C1 server cost/identity proof, #451 lifecycle and separate C4 approval"
+      ]
+    }
+  }
+}

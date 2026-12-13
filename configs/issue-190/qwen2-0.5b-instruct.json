@@ -1,0 +1,22 @@
+{
+  "adapter_name": "issue-190-qwen2-0.5b-uci-format",
+  "backend_preflight_required": true,
+  "dataset_id": "uci-format-only-v2",
+  "dataset_sha256": "973b1b3f6841270fad457475559acc0b239bec1c9bd0165d0e55f93f536ef9a4",
+  "dataset_variant": "elimination",
+  "epochs": 3,
+  "expected_license": "Apache-2.0",
+  "learning_rate": 0.0002,
+  "load_in_4bit": true,
+  "lora_alpha": 32,
+  "lora_dropout": 0.05,
+  "lora_r": 16,
+  "max_seq_length": 512,
+  "model_id": "Qwen/Qwen2-0.5B-Instruct",
+  "model_revision": null,
+  "prompt_schema": "uci-elimination-messages-v1",
+  "schema_version": 2,
+  "tokenizer_revision": null,
+  "training_enabled": false,
+  "truncation_policy": "reject"
+}

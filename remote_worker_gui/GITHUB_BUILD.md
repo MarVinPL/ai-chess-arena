@@ -117,8 +117,11 @@ route on the separate registry hostname and limits requests to 16 KiB.
 
 After approving deployment, install the four `tools/android_release_registry*.py`
 modules and the isolated Python environment under root-owned
-`/opt/arena-release-registry`. Install the environment from
-`tools/android_release_registry_service.requirements.txt`. Place the configured
+`/opt/arena-release-registry`. From the reviewed source checkout, prepare a NEW
+staged environment with `python3 -I tools/bootstrap_python.py --profile registry --venv <new-staging-venv>`.
+The profile uses `tools/android_release_registry_service.requirements.txt` and the
+shared hash-locked build/crypto pins. Do not modify the active environment in place;
+production placement and activation require a separate deployment approval. Place the configured
 settings at `/etc/arena-release-registry/writer.env` and install the unit in
 `/etc/systemd/system`. Use `systemd-analyze verify`, then reload systemd before
 starting the unit. Validate and reload Caddy with the host's normal service
