@@ -155,7 +155,12 @@ button.stop{background:#744b4b;border-color:#986363}
 
 #tournament-statistics-list{overflow-wrap:anywhere}
 
-/* #303 A4: the original standings order, with a compact mobile disclosure. */
+/* #303 A4/A6: the original standings order, with a compact mobile disclosure.
+   Reserve numeric columns: a long name must not squeeze scores into digits
+   on separate lines. The compact rules below keep their existing proportions. */
+.tournament-standings-table{table-layout:fixed;width:100%}
+.tournament-standings-table .standing-rank{width:5ch}
+.tournament-standings-table :is(.standing-points,.standing-played,.standing-extra){width:9ch;font-variant-numeric:tabular-nums}
 .tournament-standings-table .standing-name{text-align:left;font-weight:600;overflow-wrap:anywhere}
 .tournament-standings-table .standing-disclosure{display:none}
 .tournament-standings-table :is(th,td){vertical-align:top}

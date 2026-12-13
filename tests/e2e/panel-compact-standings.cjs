@@ -7,7 +7,7 @@ const {responseFor}=require('./visual-preview.cjs');
 const {verifyBrowserSandbox}=require('./sandbox-check.cjs');
 const ROOT=path.resolve(__dirname,'../..');
 const ORIGIN='http://arena.test';
-const sizes=[[320,800],[360,800],[390,844],[430,932],[844,390],[1348,926]];
+const sizes=[[320,800,true],[360,800,true],[390,844,true],[430,932,true],[844,390,true],[761,500,false],[844,390,false],[1348,926,false]];
 const long='Model-'+('Qwen1234567890'.repeat(12));
 const entries=Array.from({length:16},(_,i)=>({model_id:i+1,name:i<2?long:'Model '+(i+1),points:12345-i,played:12345,wins:1234,draws:2345,losses:8766}));
 const progress=n=>({league:{completed:n,planned:12345},draft:{completed:0,planned:0},total:{completed:n,planned:12345}});
@@ -17,9 +17,9 @@ const bracket=[{round_no:2,matches:[{...match,id:2,status:'pending',saved_game_i
  const browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE,headless:true,chromiumSandbox:true,args:['--enable-automation','--host-resolver-rules=MAP * ~NOTFOUND','--disable-background-networking']});
  try{
   await verifyBrowserSandbox(browser);
-  for(const [width,height] of sizes){
+  for(const [width,height,touch] of sizes){
    let rows=entries,completed=1;
-   const ctx=await browser.newContext({viewport:{width,height},isMobile:width<=844,hasTouch:width<=844,serviceWorkers:'block',acceptDownloads:false});
+   const ctx=await browser.newContext({viewport:{width,height},isMobile:touch,hasTouch:touch,serviceWorkers:'block',acceptDownloads:false});
    const page=await ctx.newPage(),errors=[],blocked=[];
    try{
     page.on('pageerror',e=>errors.push(e.message));
@@ -36,7 +36,7 @@ const bracket=[{round_no:2,matches:[{...match,id:2,status:'pending',saved_game_i
     await page.locator('[data-view-link="tournaments"]').click();
     const table=page.locator('#tournament-standings table');
     await table.locator('tbody tr').nth(15).waitFor();
-    const compact=width<=844||height>width;
+    const compact=width<=760||height>width||(touch&&width<=950);
     assert.equal(await table.locator('thead th:visible').count(),compact?4:7);
     assert.deepEqual(await table.locator('tbody tr').evaluateAll(rs=>rs.map(r=>[r.cells[0].textContent,r.cells[1].firstChild.textContent,r.cells[2].textContent,r.cells[3].textContent])),entries.map((r,i)=>[String(i+1),r.name,String(r.points),String(r.played)]));
     assert.equal(await table.locator('tbody tr').count(),16);
@@ -45,9 +45,13 @@ const bracket=[{round_no:2,matches:[{...match,id:2,status:'pending',saved_game_i
       const result=await table.evaluate(t=>{
        const b=t.getBoundingClientRect();
        return {fits:b.left>=-1&&b.right<=innerWidth+1&&t.scrollWidth<=t.clientWidth+1&&document.documentElement.scrollWidth<=innerWidth+1,
-        cells:[...t.querySelectorAll('th,td')].filter(n=>n.getClientRects().length).every(n=>n.scrollWidth<=n.clientWidth+1)};
+        cells:[...t.querySelectorAll('th,td')].filter(n=>n.getClientRects().length).every(n=>n.scrollWidth<=n.clientWidth+1),
+        numeric:[...t.querySelectorAll('tbody :is(.standing-rank,.standing-points,.standing-played,.standing-extra)')].filter(n=>n.getClientRects().length).every(n=>{
+         const r=document.createRange();r.selectNodeContents(n);
+         return r.getClientRects().length===1;
+        })};
       });
-      assert.ok(result.fits&&result.cells,JSON.stringify(result));
+      assert.ok(result.fits&&result.cells&&result.numeric,JSON.stringify(result));
     };
     await checkGeometry();
     const first=table.locator('details[data-model-id="1"]'),second=table.locator('details[data-model-id="2"]'),summary=first.locator('summary');
@@ -94,7 +98,7 @@ const bracket=[{round_no:2,matches:[{...match,id:2,status:'pending',saved_game_i
     rows=[];await page.evaluate(()=>loadTournamentView(7));
     assert.equal(await page.locator('#tournament-standings').textContent(),'Brak danych.');
     assert.deepEqual(errors,[]);assert.deepEqual(blocked,[]);
-    console.log(width+'x'+height+' ranked/unranked/empty, order, stats, geometry, bracket'+(compact?', disclosure and refresh':'')+' PASS');
+    console.log(width+'x'+height+' '+(touch?'touch':'fine-pointer')+' ranked/unranked/empty, order, stats, geometry, bracket'+(compact?', disclosure and refresh':'')+' PASS');
    }finally{await ctx.close();}
   }
  }finally{await browser.close();}
