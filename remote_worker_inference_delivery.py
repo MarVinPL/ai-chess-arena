@@ -13,6 +13,7 @@ import time
 
 import chess
 from elimination_chess import board_for_variant
+from model_allowlist import resolve_admitted_artifact
 
 from remote_worker_assignment import check_assignment, check_assignment_blockers, record_liveness, table_exists, resource_reserved
 from remote_worker_jobs import DurableWorkerJobs
@@ -20,6 +21,52 @@ from remote_worker_tokens import WorkerTokenStore
 from remote_worker_protocol import validate_job, validate_result
 
 MAX_JOB_BYTES = 16_384
+
+
+def _capture_assignment_admission(db, *, model_id, version_id, decision_id,
+                                  scope, model_sha256):
+    """Internal V3 evidence, not an authorization or an assignment operation.
+
+    The caller must own the assignment transaction and supply the trusted
+    selector. Only the existing exact admission resolver makes the decision.
+    """
+    if not db.in_transaction:
+        raise ValueError("Admission evidence requires an active transaction")
+    if type(decision_id) is not int or decision_id < 1 or scope != "PURE_AI":
+        raise ValueError("Missing exact assignment admission selector")
+    try:
+        approved = resolve_admitted_artifact(
+            db, model_id=model_id, version_id=version_id, scope=scope,
+        )
+    except sqlite3.Error as exc:
+        raise ValueError("Assignment admission authority unavailable") from exc
+    if approved["decision_id"] != decision_id or approved["sha256"] != model_sha256:
+        raise ValueError("Assignment admission identity changed")
+    return json.dumps(approved, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def _revalidate_assignment_admission(db, stored, *, model_sha256):
+    """Compare persisted evidence with the same authority, without mutating it.
+
+    Legacy, malformed and stale evidence cannot be treated as a new decision.
+    This helper does not complete jobs, release leases or modify a checkpoint.
+    """
+    if not isinstance(stored, str):
+        raise ValueError("Missing assignment admission evidence")
+    try:
+        identity = json.loads(stored)
+        if not isinstance(identity, dict):
+            raise ValueError("Invalid assignment admission evidence")
+        current = _capture_assignment_admission(
+            db, model_id=identity["model_id"], version_id=identity["version_id"],
+            decision_id=identity["decision_id"], scope=identity["scope"],
+            model_sha256=model_sha256,
+        )
+    except (KeyError, TypeError) as exc:
+        raise ValueError("Invalid assignment admission evidence") from exc
+    if current != stored:
+        raise ValueError("Assignment admission evidence does not match authority")
+    return current
 
 
 class WorkerInferenceDelivery:
@@ -58,6 +105,8 @@ class WorkerInferenceDelivery:
                 ('stop_tournament_id', 'INTEGER'),
                 ('stop_pairing_id', 'INTEGER'),
                 ('stop_predecessor_sha256', 'TEXT'),
+                # V3: legacy rows remain NULL; never infer or backfill admission.
+                ('admission_json', 'TEXT'),
             ):
                 if name not in assignment_columns:
                     db.execute(f'ALTER TABLE worker_inference_assignments ADD COLUMN {name} {sql_type}')
