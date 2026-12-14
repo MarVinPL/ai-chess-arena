@@ -320,3 +320,70 @@ assert.equal(isSafeLichessUrl(null), false);
 """],
         check=True,
     )
+
+
+def test_legacy_games_schema_without_tournament_id(tmp_path):
+    """Legacy/E2E games table without tournament_id or inference_metadata_json must work."""
+    db_path = tmp_path / 'legacy.db'
+    pgn = '[Event "Łódź"]\n[White "Model A"]\n[Black "Model B"]\n[Result "1-0"]\n\n1. e4 e5 1-0'
+    with sqlite3.connect(db_path) as c:
+        c.execute(
+            'CREATE TABLE games (id INTEGER PRIMARY KEY, started_at TEXT, ended_at TEXT, '
+            'white_model TEXT, black_model TEXT, result TEXT, move_count INTEGER, '
+            'illegal_attempts INTEGER, avg_move_seconds REAL, pgn TEXT)'
+        )
+        c.execute(
+            'INSERT INTO games VALUES (?,?,?,?,?,?,?,?,?,?)',
+            (3, '2026-01-01', '2026-01-02', 'Model A', 'Model B', '1-0', 2, 0, 0.42, pgn),
+        )
+
+    class FakeHandler:
+        def __init__(self):
+            self.status = None
+            self.headers = {}
+            self.body = b''
+            self.wfile = self
+
+        def send_json(self, payload, status=200):
+            self.status = status
+
+        def send_response(self, status):
+            self.status = status
+
+        def send_header(self, k, v):
+            self.headers[k] = v
+
+        def end_headers(self):
+            pass
+
+        def write(self, data):
+            self.body += data
+
+        def send_error(self, code, msg=''):
+            self.status = code
+
+    def call(path, raw_path=None):
+        h = FakeHandler()
+        web_panel_read_api.dispatch_panel_read(
+            h, path, raw_path or path, 'tester',
+            DB=str(db_path), lock=None, state=lambda: {}, get_live=lambda: {},
+            search_hf_models=lambda q: [], _read_tournament_events=lambda: [],
+            _event_journal=lambda q: {}, tournament_preflight=lambda tid: {},
+        )
+        return h
+
+    # Default /api/export/pgn stays byte-for-byte raw PGN
+    res_raw = call('/api/export/pgn')
+    assert res_raw.status == 200
+    assert res_raw.body.decode('utf-8') == pgn + '\n'
+
+    # /api/export/pgn?metadata=1 enriches without failing on missing tournament_id
+    res_meta = call('/api/export/pgn', '/api/export/pgn?metadata=1')
+    assert res_meta.status == 200
+    assert '[WhiteModel "Model A"]' in res_meta.body.decode('utf-8')
+
+    # /api/games/3/pgn also works on legacy schema
+    res_single = call('/api/games/3/pgn')
+    assert res_single.status == 200
+    assert '[WhiteModel "Model A"]' in res_single.body.decode('utf-8')
+    assert '1. e4 e5 1-0' in res_single.body.decode('utf-8')

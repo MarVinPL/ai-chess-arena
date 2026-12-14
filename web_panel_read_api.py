@@ -26,6 +26,11 @@ import tournament_statistics
 from remote_worker_registry import registry_snapshot
 
 
+def _existing_game_columns(conn, wanted):
+    available = {row[1] for row in conn.execute('PRAGMA table_info(games)').fetchall()}
+    return [col for col in wanted if col in available]
+
+
 def dispatch_panel_read(self, path, raw_path, user, *, DB, lock, state, get_live,
                         search_hf_models, _read_tournament_events, _event_journal,
                         tournament_preflight):
@@ -129,10 +134,12 @@ def dispatch_panel_read(self, path, raw_path, user, *, DB, lock, state, get_live
             disposition = 'attachment' if query.get('download', [''])[0] in ('1', 'true', 'yes') else 'inline'
             with sqlite3.connect(DB) as c:
                 c.row_factory = sqlite3.Row
-                row = c.execute('''SELECT id,started_at,ended_at,white_model,black_model,result,pgn,
-                        move_count,illegal_attempts,avg_move_seconds,tournament_id,pairing_id,
-                        adjudication_status,inference_metadata_json
-                        FROM games WHERE id=?''', (game_id,)).fetchone()
+                cols = _existing_game_columns(c, (
+                    'id', 'started_at', 'ended_at', 'white_model', 'black_model', 'result', 'pgn',
+                    'move_count', 'illegal_attempts', 'avg_move_seconds', 'tournament_id', 'pairing_id',
+                    'adjudication_status', 'inference_metadata_json',
+                ))
+                row = c.execute(f"SELECT {','.join(cols)} FROM games WHERE id=?", (game_id,)).fetchone()
             if row is None:
                 self.send_error(404, 'Nie znaleziono zapisanej partii')
             else:
@@ -375,16 +382,25 @@ def dispatch_panel_read(self, path, raw_path, user, *, DB, lock, state, get_live
             rows = c.execute('SELECT tournament_id,model_id,model_name,question_no,question,status,answer,elapsed_seconds,created_at FROM passkey_test_answers' + (' WHERE tournament_id=?' if tid else '') + ' ORDER BY tournament_id,model_name,question_no', ((int(tid),) if tid else ())).fetchall()
         self.send_json([dict(x) for x in rows])
     elif path == '/api/export/pgn':
+        query = parse_query(urlsplit(raw_path).query)
+        with_metadata = query.get('metadata', [''])[0] in ('1', 'true', 'yes')
         with sqlite3.connect(DB) as c:
             c.row_factory = sqlite3.Row
-            rows = c.execute('''SELECT id,started_at,ended_at,white_model,black_model,result,pgn,
-                    move_count,illegal_attempts,avg_move_seconds,tournament_id,pairing_id,
-                    adjudication_status,inference_metadata_json FROM games ORDER BY id''').fetchall()
-        enriched_games = [
-            tournament_statistics.enrich_pgn_with_metadata(row['pgn'], dict(row)).strip()
-            for row in rows if (row['pgn'] or '').strip()
-        ]
-        body = ('\n\n'.join(enriched_games) + ('\n' if enriched_games else '')).encode('utf-8')
+            if with_metadata:
+                cols = _existing_game_columns(c, (
+                    'id', 'started_at', 'ended_at', 'white_model', 'black_model', 'result', 'pgn',
+                    'move_count', 'illegal_attempts', 'avg_move_seconds', 'tournament_id', 'pairing_id',
+                    'adjudication_status', 'inference_metadata_json',
+                ))
+                rows = c.execute(f"SELECT {','.join(cols)} FROM games ORDER BY id").fetchall()
+                exported = [
+                    tournament_statistics.enrich_pgn_with_metadata(row['pgn'], dict(row)).strip()
+                    for row in rows if (row['pgn'] or '').strip()
+                ]
+            else:
+                rows = c.execute('SELECT pgn FROM games ORDER BY id').fetchall()
+                exported = [row['pgn'].strip() for row in rows if (row['pgn'] or '').strip()]
+        body = ('\n\n'.join(exported) + ('\n' if exported else '')).encode('utf-8')
         self.send_response(200); self.send_header('Content-Type', 'application/x-chess-pgn; charset=utf-8')
         self.send_header('Content-Disposition', 'attachment; filename="ai-chess-arena.pgn"')
         self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)
