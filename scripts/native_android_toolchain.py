@@ -92,8 +92,13 @@ def bootstrap():
     temp = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
     ndk = sdk / "ndk" / NDK
     tools = temp / "arena-native-tools"
-    require(not ndk.exists() and not ndk.is_symlink() and
-            not tools.exists() and not tools.is_symlink(), "existing native install; refuse overwrite")
+    require(not tools.exists() and not tools.is_symlink(),
+            "existing native install; refuse overwrite")
+    require(not ndk.is_symlink(), "existing native install; refuse overwrite")
+    reuse_ndk = ndk.exists()
+    if reuse_ndk:
+        require(ndk.is_dir(), "existing native install; refuse overwrite")
+        verify_ndk(ndk)
     # Conservative headroom for archive, unpacked toolchain and staging.
     for path in (sdk, temp):
         require(shutil.disk_usage(path).free >= RESERVE + 6_000_000_000,
@@ -103,12 +108,14 @@ def bootstrap():
     with tempfile.TemporaryDirectory(prefix="arena-native-download-", dir=temp) as td, \
             tempfile.TemporaryDirectory(prefix=".arena-native-ndk-", dir=sdk / "ndk") as ns:
         stage, ndk_stage = Path(td), Path(ns)
-        for name in ARCHIVES:
+        archives = ("cmake", "ninja") if reuse_ndk else tuple(ARCHIVES)
+        for name in archives:
             fetch(name, stage / name)
         # Exact byte-verified publisher archives only, not caller-provided files.
         # Extract NDK on its own filesystem for a no-replacement publication.
-        subprocess.run(["unzip", "-q", str(stage / "ndk"), "-d", str(ndk_stage)], check=True)
-        verify_ndk(ndk_stage / "android-ndk-r30")
+        if not reuse_ndk:
+            subprocess.run(["unzip", "-q", str(stage / "ndk"), "-d", str(ndk_stage)], check=True)
+            verify_ndk(ndk_stage / "android-ndk-r30")
         unpack = stage / "tools"
         unpack.mkdir()
         with tarfile.open(stage / "cmake", "r:gz") as archive:
@@ -118,8 +125,10 @@ def bootstrap():
         for path in (unpack / "cmake-4.5.1-linux-x86_64/bin/cmake", unpack / "ninja/ninja"):
             require(path.is_file() and os.access(path, os.X_OK), "missing native executable")
         # No overwrite of a preinstalled toolchain. Publication is exclusive to job.
-        require(not ndk.exists() and not tools.exists(), "native install appeared")
-        (ndk_stage / "android-ndk-r30").rename(ndk)
+        require(not tools.exists(), "native install appeared")
+        if not reuse_ndk:
+            require(not ndk.exists(), "native install appeared")
+            (ndk_stage / "android-ndk-r30").rename(ndk)
         unpack.rename(tools)
     for path in (sdk, temp):
         require(shutil.disk_usage(path).free >= RESERVE, "native disk reserve violated")
