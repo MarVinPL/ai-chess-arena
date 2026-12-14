@@ -121,3 +121,7 @@ Zakres #584 rozszerza lokalne kontrakty nadzorcy (`runtime_supervisor*.py`, `run
 ## Modernizacja toolchainu Workera (#508)
 
 Kandydat w istniejącym PR #577 przypina wspólną aplikację do Tauri 2.13.0 (CLI i Rust; tauri-build 2.8.0) wraz z lockfile npm/Cargo. Dla Androida preflight weryfikuje rzeczywisty natywny toolchain, wymaga celu Rust aarch64-linux-android oraz co najmniej 10000000000 wolnych bajtów. NDK r30 i receptura llama.cpp zachowują ARM64 i native API 31; zmiana hasha receptury w estymatorze nie jest nowym dowodem RAM. Ciężkie buildy lokalne pozostają niedopuszczone. Izolacja CI nie nadaje gotowości do wykonania: synthetic, configure i wspólny cold/warm wymagają odrębnych odbiorów, a faktyczne APK, podpis, instalacja oraz test fizyczny pozostają osobnymi bramkami. Nie zmieniono kanału wydania ani wdrożenia.
+
+## Podgląd gotowości i telemetrii Workerów w panelu (#649)
+
+Panel `/remote-workers` prezentuje bieżący stan gotowości Workera (w tym wstrzymania aktualizacji, konserwację cache modelu, rezerwacje zasobów, blokady inicjalizacji dziennika i niezastosowane wyniki) wraz ze stanem termicznym (`thermal_status`), baterią, CPU/RAM, załadowanym modelem i ostatnimi zadaniami z `worker_task_metrics`. Projekcja panelu ma charakter wyłącznie informacyjny i nie zastępuje bramek `check_assignment` ani `assert_worker_eligible`.

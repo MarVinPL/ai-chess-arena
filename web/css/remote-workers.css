@@ -1,5 +1,5 @@
 .worker-center {
-  max-width: 72rem;
+  max-width: 76rem;
   margin: 0 auto;
   padding: 1rem;
   display: grid;
@@ -28,11 +28,33 @@
 
 .worker-section-header button { min-height: 44px; }
 
+.worker-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  margin: 0 0 .85rem;
+}
+
+.worker-summary:empty { display: none; }
+
+.worker-summary-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  padding: .3rem .65rem;
+  border-radius: 999px;
+  border: 1px solid #304856;
+  background: #0e1a23;
+  color: #d7e6ea;
+  font-size: .82rem;
+  font-weight: 600;
+}
+
 .worker-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
   padding: 0;
-  gap: .75rem;
+  gap: .85rem;
   margin: 0;
 }
 
@@ -40,24 +62,205 @@
   list-style: none;
   min-width: 0;
   padding: 1rem;
-  border: 1px solid #52627a;
-  border-radius: .75rem;
+  border: 1px solid #304856;
+  border-radius: .85rem;
+  background: #0e1a23;
+  overflow-wrap: anywhere;
+  display: grid;
+  gap: .75rem;
+  align-content: start;
+}
+
+.worker-card-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: .5rem;
+  min-width: 0;
+}
+
+.worker-grid h3 {
+  margin: 0;
+  min-width: 0;
+  flex: 1 1 10rem;
+  font-size: 1rem;
+  line-height: 1.35;
   overflow-wrap: anywhere;
 }
 
-.worker-grid h3 { margin: 0 0 .75rem; }
-.worker-grid dl { margin: 0; }
+.worker-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: .2rem .6rem;
+  border-radius: 999px;
+  border: 1px solid #3b5260;
+  font-size: .78rem;
+  font-weight: 700;
+  letter-spacing: .01em;
+  white-space: nowrap;
+}
+
+.worker-badge--ready {
+  background: #12352c;
+  border-color: #2ea585;
+  color: #a9f5dd;
+}
+
+.worker-badge--busy {
+  background: #382912;
+  border-color: #c59032;
+  color: #fde09b;
+}
+
+.worker-badge--not-ready {
+  background: #3d1a1f;
+  border-color: #b85461;
+  color: #ffc4cc;
+}
+
+.worker-kpis {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .5rem;
+}
+
+.worker-kpi {
+  min-width: 0;
+  padding: .55rem .65rem;
+  border-radius: .6rem;
+  border: 1px solid #243944;
+  background: #0a141c;
+  overflow-wrap: anywhere;
+}
+
+.worker-kpi-label {
+  display: block;
+  color: #9eb4b6;
+  font-size: .74rem;
+  line-height: 1.3;
+  margin-bottom: .15rem;
+}
+
+.worker-kpi-value {
+  display: block;
+  color: #e8f1f0;
+  font-size: .9rem;
+  font-weight: 650;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.worker-grid dl {
+  margin: 0;
+  border-top: 1px solid #213440;
+  padding-top: .5rem;
+}
+
 .worker-grid dl > div {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
   gap: .5rem;
   padding: .25rem 0;
 }
-.worker-grid dd { margin: 0; }
+
+.worker-grid dt {
+  color: #9eb4b6;
+  font-size: .85rem;
+  min-width: 0;
+}
+
+.worker-grid dd {
+  margin: 0;
+  color: #e8f1f0;
+  font-size: .85rem;
+  min-width: 0;
+}
+
+.worker-recent-jobs {
+  border-top: 1px solid #213440;
+  padding-top: .6rem;
+  display: grid;
+  gap: .4rem;
+  min-width: 0;
+}
+
+.worker-subsection-title {
+  margin: 0;
+  font-size: .84rem;
+  font-weight: 700;
+  color: #bcd7ff;
+}
+
+.worker-job-list {
+  display: grid;
+  gap: .35rem;
+  min-width: 0;
+}
+
+.worker-job-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .35rem .6rem;
+  padding: .4rem .55rem;
+  border-radius: .5rem;
+  border: 1px solid #243944;
+  background: #0a141c;
+  font-size: .8rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.worker-job-id {
+  font-family: ui-monospace, monospace;
+  color: #e8f1f0;
+  overflow-wrap: anywhere;
+}
+
+.worker-job-meta {
+  color: #9eb4b6;
+  font-variant-numeric: tabular-nums;
+}
+
+.worker-job-status {
+  padding: .1rem .45rem;
+  border-radius: 999px;
+  font-size: .74rem;
+  font-weight: 700;
+}
+
+.worker-job-status--success {
+  background: #12352c;
+  color: #a9f5dd;
+}
+
+.worker-job-status--error {
+  background: #3d1a1f;
+  color: #ffc4cc;
+}
+
+.worker-job-status--cancelled {
+  background: #382912;
+  color: #fde09b;
+}
+
+.worker-empty-note {
+  margin: 0;
+  color: #9eb4b6;
+  font-size: .82rem;
+}
+
 .worker-metrics-table { overflow: auto; max-width: 100%; }
 .worker-metrics-table th,
 .worker-metrics-table td { padding: .6rem; text-align: left; white-space: nowrap; }
 .worker-center :focus-visible { outline: 3px solid #bcd7ff; outline-offset: 2px; }
+
+@media (min-width: 56rem) {
+  .worker-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 
 @media (orientation: portrait), (max-width: 760px) {
   .worker-grid { grid-template-columns: minmax(0, 1fr); }
