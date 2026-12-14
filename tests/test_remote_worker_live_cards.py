@@ -80,11 +80,12 @@ def test_registry_snapshot_details_exposes_model_readiness_and_recent_jobs(tmp_p
             "INSERT INTO worker_journal_init_fences VALUES (?, ?, ?, ?)",
             ('worker_blocked_01', 'secret_nonce_789', b'secret_digest', now - 10),
         )
+        # WorkerInferenceDelivery already initializes the real J2 journal schema.
         db.execute(
-            "CREATE TABLE worker_result_journal (job_id TEXT PRIMARY KEY, worker_id TEXT NOT NULL, state TEXT NOT NULL)"
-        )
-        db.execute(
-            "INSERT INTO worker_result_journal VALUES ('job_pending_1', 'worker_blocked_01', 'pending_application')"
+            "INSERT INTO worker_result_journal (job_id, worker_id, result_json, state, created_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            ('job_pending_1', 'worker_blocked_01', '{"job_id":"job_pending_1","uci":"e2e4","version":1}',
+             'pending_application', now - 5),
         )
 
     telemetry = WorkerTelemetryStore(path, clock=lambda: now)
