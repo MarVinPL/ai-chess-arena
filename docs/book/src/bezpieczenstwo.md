@@ -180,6 +180,11 @@ Adapter nie zastępuje transakcji zapisu przydziału. Bramka `check_assignment` 
 ## Tożsamość receptury natywnej Android (#508)
 
 Kandydat źródłowy aktualizuje wyłącznie przypięcie RECIPE_SHA estymatora do SHA-256 e5acf7ed0fe7ac4ab05576d3664a2dd4513429d02946cbad6fe81e032bc27623 dla receptury NDK r30. Przypięty commit llama.cpp i hash kodu mostu pozostają niezmienione. RequestedPolicy::reviewed nadal porównuje zawartość obu źródeł z przypięciami; rozbieżność nie może dać pozytywnego dowodu dopuszczenia. Zgodność źródła nie jest integralnością zbudowanego ELF ani kwalifikacją preinstalowanego NDK, nie odblokowuje ładowania modelu, inferencji lub benchmarku. Odbiór wykonawczy #295 i #508 pozostaje otwarty.
+
+## Granica bezpieczeństwa projekcji panelu Workerów (#649)
+
+Rozszerzony odczyt `/api/remote-workers/registry` (`registry_snapshot(..., include_details=True)`) działa wyłącznie za bramką sesji panelu WWW w połączeniu `mode=ro`. Projekcja odczytuje wyłącznie statusy blokad i metadane zadań; nigdy nie zwraca tokenów maszyn, ich skrótów (`token_digest`), `hold_token`, `nonce` ani epoki zgody telemetrii, i nie zastępuje walidacji zapisu `check_assignment`.
+
 ## Sanitizacja eksportu PGN i linków zewnętrznych Lichess (#648)
 
 Funkcje eksportu PGN w `tournament_statistics.py` neutralizują znaki nowej linii, cudzysłowy i nawiasy klamrowe w nagłówkach oraz komentarzach PGN, nie uruchamiając parsera mutującego stan gry. Panel WWW waliduje adresy analizy zewnętrznej funkcją `isSafeLichessUrl` (dopuszczany jest wyłącznie prefiks `https://lichess.org/`) i otwiera linki z atrybutem `rel="noopener noreferrer"`. Nie dodano nowych tras HTTP ani wyjątków w bramce sesji panelu.
