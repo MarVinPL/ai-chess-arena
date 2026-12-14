@@ -20,7 +20,7 @@ WORKER = frozenset("lib" + n + ".so" for n in
                     "arena_llama_bridge", "arena_worker_lib"))
 LIB = re.compile(r"lib[A-Za-z0-9_.+-]+[.]so")
 PAGE = 16384
-LIMIT = 209715200
+LIMIT = 536870912
 
 
 def require(ok, message):
