@@ -475,12 +475,13 @@ def verify(worker, *, generated=False, allow_build=False):
     require(read_regular(android / "settings.gradle") == SETTINGS, "unqualified module binding")
     require(read_regular(android / MANIFEST) == manifest_bytes(), "module manifest differs")
     check_generated(android, required=generated)
-    migrated = migration_plan(android, migrated=True, generated=generated)
+    allow_gen_rules = generated or allow_build
+    migrated = migration_plan(android, migrated=True, generated=allow_gen_rules)
     files = inventory(android / MODULE, allow_build)
     rust_rel = rust_plugin_rel(android)
     return {f"{MODULE}/{name}": sha for name, sha in sorted(files.items())} | {
         MANIFEST: digest(manifest_bytes()), "settings.gradle": digest(SETTINGS),
-        APP_RULES: verify_app_rules(android, generated=generated),
+        APP_RULES: verify_app_rules(android, generated=allow_gen_rules),
         **{name: digest(data) for name, data in migrated.items()},
         rust_rel: digest(read_regular(android / rust_rel))}
 
