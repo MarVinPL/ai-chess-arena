@@ -52,7 +52,7 @@ def test_network_assignment_fails_without_writing_a_partial_job(tmp_path, entry,
             db.execute('UPDATE worker_job_safety SET deadline=? WHERE worker_id=?', (900, WORKER))
     else:
         with sqlite3.connect(path) as db:
-            db.execute("INSERT INTO worker_result_journal VALUES (?,?,?,'pending_application',?)",
+            db.execute("INSERT INTO worker_result_journal(job_id,worker_id,result_json,state,created_at) VALUES (?,?,?,'pending_application',?)",
                        ('job_previous', WORKER, '{}', now[0]))
 
     with pytest.raises(ValueError):
