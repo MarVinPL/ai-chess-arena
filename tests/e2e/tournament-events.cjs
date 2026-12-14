@@ -4,8 +4,8 @@ const { chromium } = require('playwright');
 
 const root = path.resolve(__dirname, '../..');
 const assets = new Map([
-  ['arena.js', 'js'], ['navigation.js', 'js'], ['panel-icons.js', 'js'],
-  ['arena.css', 'css'], ['navigation.css', 'css'], ['board-redesign.css', 'css'],
+  ['arena.js', 'js'], ['navigation.js', 'js'], ['panel-icons.js', 'js'], ['kiosk-mode.js', 'js'],
+  ['arena.css', 'css'], ['navigation.css', 'css'], ['board-redesign.css', 'css'], ['kiosk-mode.css', 'css'],
 ]);
 
 async function verifyJournal(browser, width, height) {

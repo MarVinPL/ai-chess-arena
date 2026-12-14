@@ -55,3 +55,7 @@ Widok `/remote-workers` (`remote_workers.html`, `web/js/remote-workers.js`, `web
 ## Tabela krzyżowa H2H oraz podgląd PGN i Lichess (#648)
 
 W zakładce tabeli turnieju, w sekcji statystyk zawodników, panel renderuje przewijalną tabelę krzyżową Head-to-Head (`#tournament-h2h-matrix`) z bilansem W-D-L między modelami, odsetkiem nielegalnych ruchów oraz średnim czasem ruchu. W sekcji zapisanych partii oraz w terminarzu dodano podgląd wzbogaconego PGN z metadanymi AI (`#game-export-preview` / `#tournament-game-previews`), przyciski pobierania i kopiowania PGN oraz bezpośredni link „Analizuj na Lichess”.
+
+## Tryb pełnoekranowy Stream / Kiosk (#653)
+
+W widoku na żywo (`#view-live`) dodano przycisk `#kiosk-mode-toggle` (`aria-pressed`) w nagłówku karty stanu partii oraz dedykowane pliki `web/js/kiosk-mode.js` i `web/css/kiosk-mode.css`. Aktywacja trybu Kiosk ustawia klasę `body.kiosk-mode` i atrybut `data-kiosk-mode="true"`, ukrywa nawigację, panel powiadomień, kontrolki sterujące i sekcję diagnostyczną `#live-panel`, a jednocześnie powiększa szachownicę, nagłówki zawodników, liczniki turniejowe i zapis ruchów zarówno na desktopie, jak i na ekranach mobilnych. Tryb korzysta opcjonalnie z Fullscreen API z bezpiecznym fallbackiem CSS-only, obsługuje parametr `?kiosk=1` oraz pozwala wyjść klawiszem `Escape` lub pływającym przyciskiem `#kiosk-mode-exit` („Wyjdź z trybu Kiosk (Esc)”). Wszystkie istniejące identyfikatory DOM, selektory E2E i trasy nawigacji pozostały niezmienione.

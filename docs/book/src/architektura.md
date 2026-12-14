@@ -63,3 +63,7 @@ WorkerUpdatePause pozostaje jedynym koordynatorem atomowej finalizacji przerwane
 ## Macierz Head-to-Head i eksport PGN z metadanymi (#648)
 
 Kalkulacja macierzy Head-to-Head, odsetka nielegalnych ruchów oraz pomocników eksportu PGN i linku analizy Lichess znajduje się w module tylko-do-odczytu `tournament_statistics.py`. Warstwa HTTP w `web_panel_read_api.py` korzysta z tych samych, istniejących tras odczytowych (`/api/tournaments/<id>/statistics`, `/api/games`, `/api/games/<id>`, `/api/games/<id>/pgn`, `/api/export/pgn`), nie modyfikując zapisu rozgrywki ani ścieżek mutujących.
+
+## Moduł trybu Stream / Kiosk panelu WWW (#653)
+
+Logika i style trybu pełnoekranowego Stream / Kiosk zostały wydzielone do niezależnych zasobów statycznych `web/js/kiosk-mode.js` (eksponującego interfejs `window.ArenaKioskMode`) oraz `web/css/kiosk-mode.css`, zarejestrowanych w ścisłej allowliście `web_panel_assets.py`. Moduł działa wyłącznie po stronie przeglądarki nad istniejącym widokiem `#view-live`, bez nowych ścieżek API i bez zmian w logice rozgrywki czy workerów.
