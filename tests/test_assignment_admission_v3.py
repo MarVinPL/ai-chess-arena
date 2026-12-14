@@ -204,3 +204,42 @@ def test_new_decision_does_not_replace_selected_decision(tmp_path):
         delivery.assign_from_arena(worker, job, admission=FIXTURE_SELECTOR)
     assert delivery.jobs.state(worker) == "idle_confirmed"
     assert delivery.poll_assigned_job(worker) == {"state": "none"}
+
+
+@pytest.mark.parametrize("condition", ["legacy", "invalid", "revoked", "new_decision",
+                                      "missing_authority", "changed_artifact"])
+def test_delivery_requires_persisted_current_admission(tmp_path, condition):
+    from assignment_admission_fixture import FIXTURE_SELECTOR
+    from remote_worker_update_pause import WorkerUpdatePause
+
+    path, delivery, worker, job = assignment_fixture(tmp_path)
+    delivery.assign_from_arena(worker, job, admission=FIXTURE_SELECTOR)
+    with sqlite3.connect(path) as db:
+        statements = {
+            "legacy": "UPDATE worker_inference_assignments SET admission_json=NULL",
+            "invalid": "UPDATE worker_inference_assignments SET admission_json='{}'",
+            "revoked": "UPDATE model_admission_decisions SET status='revoked'",
+            "missing_authority": "DROP TABLE model_admission_decisions",
+            "changed_artifact": "UPDATE model_versions SET size_bytes=size_bytes+1",
+        }
+        if condition == "new_decision":
+            # The minimal synthetic fixture has the six authority columns.
+            db.execute("""INSERT INTO model_admission_history
+                SELECT 2,model_id,event,repo_id,revision,snapshot_json
+                FROM model_admission_history WHERE id=1""")
+        else:
+            db.execute(statements[condition])
+        before = db.execute("SELECT * FROM worker_inference_assignments").fetchall()
+    restarted = WorkerInferenceDelivery(path, clock=delivery.clock)
+    assert restarted.poll_assigned_job(worker) == {"state": "blocked"}
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT * FROM worker_inference_assignments").fetchall() == before
+        assert db.execute("SELECT state,job_id,deadline FROM worker_job_safety WHERE worker_id=?",
+                          (worker,)).fetchone() == ("running", job["job_id"], 1060)
+    # Admission refusal is not an ACK or a release. Independent STOP stays available.
+    pause = WorkerUpdatePause(path, clock=delivery.clock)
+    request = pause.request(worker, job["job_id"])
+    assert pause.poll_stop_instruction(worker) == {
+        "action": "stop_checkpoint", "job_id": job["job_id"], "request_id": request,
+    }
+    assert restarted.jobs.state(worker) == "running"

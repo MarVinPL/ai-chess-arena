@@ -339,6 +339,20 @@ class WorkerInferenceDelivery:
             return {"state": "blocked"}
         if payload["job_id"] != row[0]:
             return {"state": "blocked"}
+        # New execution delivery requires the original durable admission.
+        # Legacy or uncertain evidence cannot authorize replay. STOP and
+        # already-received results keep their existing independent lifecycle.
+        try:
+            binding = db.execute(
+                "SELECT admission_json FROM worker_inference_assignments WHERE worker_id=? AND job_id=?",
+                (worker_id, row[0]),
+            ).fetchone()
+            _revalidate_assignment_admission(
+                db, binding[0] if binding else None,
+                model_sha256=payload["model_sha256"],
+            )
+        except (ValueError, sqlite3.Error):
+            return {"state": "blocked"}
         return {"state": "assigned", "job": payload}
 
     def read_arena_result(self, worker_id, job_id):

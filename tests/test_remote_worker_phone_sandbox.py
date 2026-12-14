@@ -1656,3 +1656,48 @@ def test_native_stop_recovery_missing_database_never_creates_it(tmp_path):
     with pytest.raises(sqlite3.OperationalError):
         WorkerUpdatePause.validate_native_stop(path, WORKER, "job_12345678", "a"*32, "b"*64, "x"*32)
     assert not path.exists()
+
+
+def test_sandbox_v3_admission_is_local_and_explicit(tmp_path):
+    source = tmp_path / "synthetic-reference.sqlite"
+    token = WorkerTokenStore(source).issue(WORKER, ttl_seconds=600)
+    seed_assignment_admission(source, MODEL_SHA)
+    before = hashlib.sha256(source.read_bytes()).hexdigest()
+    destination = tmp_path / "isolated" / "arena.sqlite"
+    prepare_sandbox(destination, source, WORKER)
+    with sqlite3.connect(destination) as db:
+        assert db.execute("SELECT 1 FROM sqlite_schema WHERE name='model_admission_decisions'").fetchone() is None
+    assert WorkerTokenStore(destination).authenticate(WORKER, token)
+    delivery = WorkerInferenceDelivery(destination)
+    assert delivery.register_local_ready(WORKER, MODEL_SHA, machine_token=token) == "ready"
+    with pytest.raises(ValueError):
+        arm_one_job(destination, WORKER, admission=FIXTURE_SELECTOR)
+    assert delivery.jobs.state(WORKER) == "idle_confirmed"
+    seed_assignment_admission(destination, MODEL_SHA)
+    # The legacy CLI shape carries no selector: do not infer one.
+    with pytest.raises(ValueError):
+        arm_one_job(destination, WORKER)
+    assert delivery.jobs.state(WORKER) == "idle_confirmed"
+    job_id = arm_one_job(destination, WORKER, admission=FIXTURE_SELECTOR)
+    reopened = WorkerInferenceDelivery(destination)
+    assert reopened.poll_assigned_job(WORKER)["job"]["job_id"] == job_id
+    assert hashlib.sha256(source.read_bytes()).hexdigest() == before
+
+
+def test_sandbox_v3_revocation_preserves_checkpoint_and_stop(sandbox):
+    from remote_worker_update_pause import WorkerUpdatePause
+    path, token, post = sandbox
+    who = auth(token)
+    assert post("ready", {**who, "model_sha256": MODEL_SHA})[0] == 200
+    job_id = arm_one_job(path, WORKER, admission=FIXTURE_SELECTOR)
+    before = tournament_checkpoint.load(path, SANDBOX_TOURNAMENT_ID)
+    with sqlite3.connect(path) as db:
+        db.execute("UPDATE model_admission_decisions SET status='revoked'")
+    assert post("job-poll", who)[1]["state"] == "blocked"
+    assert post("model-source", who)[0] in (404, 409)  # Sandbox route availability is unchanged.
+    pause = WorkerUpdatePause(path)
+    request = pause.request(WORKER, job_id)
+    instruction = pause.poll_stop_instruction(WORKER)
+    assert instruction["action"] == "stop_checkpoint" and instruction["request_id"] == request
+    assert WorkerInferenceDelivery(path).jobs.state(WORKER) == "running"
+    assert tournament_checkpoint.load(path, SANDBOX_TOURNAMENT_ID) == before
