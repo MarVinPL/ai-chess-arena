@@ -19,6 +19,7 @@ from remote_worker_assignment import check_assignment, check_assignment_blockers
 from remote_worker_jobs import DurableWorkerJobs
 from remote_worker_tokens import WorkerTokenStore
 from remote_worker_protocol import validate_job, validate_result
+from remote_worker_result_journal import WorkerResultJournal, encode_assignment_admission_history
 
 MAX_JOB_BYTES = 16_384
 
@@ -110,6 +111,7 @@ class WorkerInferenceDelivery:
             ):
                 if name not in assignment_columns:
                     db.execute(f'ALTER TABLE worker_inference_assignments ADD COLUMN {name} {sql_type}')
+            WorkerResultJournal.ensure_schema_in_transaction(db)
 
     def register_local_ready(self, worker_id, model_sha256, protocol_version=2, *, machine_token):
         """Machine-token authenticated, fail-closed readiness from a phone.
@@ -242,6 +244,10 @@ class WorkerInferenceDelivery:
             db.execute("BEGIN IMMEDIATE")
             now = self.clock()
             check_assignment(db, worker_id, now, phone_job=validated)
+            # A retained terminal or legacy journal key must not be reused.
+            if db.execute("SELECT 1 FROM worker_result_journal WHERE job_id=?",
+                          (validated["job_id"],)).fetchone():
+                raise ValueError("Job identity already recorded in result journal")
             # Admission is a trusted coordinator selector, never a wire field.
             if not isinstance(admission, dict) or set(admission) != {
                 "model_id", "version_id", "decision_id", "scope",
@@ -421,7 +427,7 @@ class WorkerInferenceDelivery:
             self.jobs._reject_pending_pause(db, worker_id)
             self.jobs._reject_pending_resume(db, worker_id)
             row = db.execute(
-                "SELECT job_json FROM worker_inference_assignments WHERE worker_id=? AND job_id=?",
+                "SELECT job_json,admission_json FROM worker_inference_assignments WHERE worker_id=? AND job_id=?",
                 (worker_id, job_id),
             ).fetchone()
             received = db.execute(
@@ -437,6 +443,13 @@ class WorkerInferenceDelivery:
             ):
                 raise ValueError("No live remote result to finalize")
             job = validate_job(json.loads(row[0]))
+            if job["job_id"] != job_id:
+                raise ValueError("Inference job identity changed")
+            admission_json = _revalidate_assignment_admission(
+                db, row[1], model_sha256=job["model_sha256"],
+            )
+            if db.execute("SELECT 1 FROM worker_result_journal WHERE job_id=?", (job_id,)).fetchone():
+                raise ValueError("Conflicting existing result journal identity")
             if job["version"] == 4:
                 binding = db.execute(
                     "SELECT stop_tournament_id,stop_pairing_id,stop_predecessor_sha256 "
@@ -508,17 +521,49 @@ class WorkerInferenceDelivery:
                 )):
                 raise ValueError("Arena checkpoint does not extend the assigned chess move")
 
-            tournament_checkpoint.save_in_transaction(
+            saved = tournament_checkpoint.save_in_transaction(
                 db, tournament_id, checkpoint, expected_sha256=old[1],
             )
+            # Store a non-secret projection only AFTER the original result
+            # (including the v4 lease fence) and checkpoint have been validated.
+            # History is evidence of this transaction, never an authorization.
+            result_json = json.dumps(
+                {"version": 1, "job_id": job_id, "uci": move.uci()},
+                sort_keys=True, separators=(",", ":"), allow_nan=False,
+            )
+            history = encode_assignment_admission_history({
+                "schema_version": 1, "job_id": job_id, "worker_id": worker_id,
+                "admission": json.loads(admission_json),
+                "completion": {
+                    "state": "applied",
+                    "result_sha256": hashlib.sha256(result_json.encode("utf-8")).hexdigest(),
+                },
+                "checkpoint": {
+                    "tournament_id": tournament_id,
+                    "pairing_id": predecessor.get("pairing", {}).get("id"),
+                    "ply": len(next_moves),
+                    "predecessor_sha256": old[1],
+                    "successor_sha256": saved["sha256"],
+                },
+            })
             db.execute(
+                """INSERT INTO worker_result_journal
+                (job_id,worker_id,result_json,state,created_at,admission_history_json)
+                VALUES (?,?,?,'applied',?,?)""",
+                (job_id, worker_id, result_json, now, history),
+            )
+            removed = db.execute(
                 "DELETE FROM worker_inference_results WHERE worker_id=? AND job_id=?",
                 (worker_id, job_id),
             )
-            db.execute(
+            if removed.rowcount != 1:
+                raise ValueError("Concurrent Worker terminal record change")
+            removed = db.execute(
                 "DELETE FROM worker_inference_assignments WHERE worker_id=? AND job_id=?",
                 (worker_id, job_id),
             )
+            if removed.rowcount != 1:
+                raise ValueError("Concurrent Worker terminal record change")
             status = db.execute(
                 """UPDATE worker_job_safety SET state='idle_confirmed',
                 job_id=NULL,deadline=NULL,updated_at=?

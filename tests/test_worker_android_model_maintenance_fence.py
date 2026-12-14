@@ -180,8 +180,8 @@ def test_maintenance_shared_gate(tmp_path,kind):
         elif kind=='stale_heartbeat':
             db.execute('UPDATE worker_heartbeats SET observed_at=960')
         elif kind=='pending_application':
-            db.execute('CREATE TABLE IF NOT EXISTS worker_result_journal(worker_id TEXT,state TEXT)')
-            db.execute("INSERT INTO worker_result_journal(worker_id,state) VALUES (?,'pending_application')",(WORKER,))
+            db.execute("INSERT INTO worker_result_journal(job_id,worker_id,result_json,state,created_at) VALUES (?, ?, ?, 'pending_application', ?)",
+                       ('maintenance_pending_fixture', WORKER, '{}', 999))
         else:
             db.execute('INSERT INTO worker_idle_update_recovery VALUES (?,?)',(WORKER,999))
     with pytest.raises(ValueError):

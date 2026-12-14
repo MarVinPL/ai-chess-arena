@@ -12,8 +12,8 @@ import time
 from remote_worker_jobs import DurableWorkerJobs
 
 
-# J2 is evidence only. No method here can create an applied phone result,
-# release a lease, reauthorize an assignment or commit a checkpoint.
+# The J2 codec is evidence only. It cannot authorize execution, release
+# a lease or commit a checkpoint.
 _HISTORY_MAX_BYTES = 16384
 _HISTORY_ADMISSION_KEYS = frozenset({
     'model_id', 'version_id', 'decision_id', 'scope', 'sha256', 'size_bytes',
@@ -126,18 +126,25 @@ class WorkerResultJournal(DurableWorkerJobs):
         super().__init__(path, clock=clock)
         with closing(self._db()) as db, db:
             db.execute('BEGIN IMMEDIATE')
-            db.execute('''CREATE TABLE IF NOT EXISTS worker_result_journal (
-                job_id TEXT PRIMARY KEY, worker_id TEXT NOT NULL,
-                result_json TEXT NOT NULL, state TEXT NOT NULL
-                CHECK(state IN ('pending_application','applied')), created_at REAL NOT NULL)''')
-            columns = {row[1]: row for row in db.execute('PRAGMA table_info(worker_result_journal)')}
-            if 'admission_history_json' not in columns:
-                db.execute('ALTER TABLE worker_result_journal ADD COLUMN admission_history_json TEXT')
-            elif (columns['admission_history_json'][2].upper() != 'TEXT'
-                  or columns['admission_history_json'][3] != 0
-                  or columns['admission_history_json'][4] is not None
-                  or columns['admission_history_json'][5] != 0):
-                raise ValueError('Incompatible admission history column')
+            self.ensure_schema_in_transaction(db)
+
+    @staticmethod
+    def ensure_schema_in_transaction(db):
+        """Reuse the B9.4 schema on the existing coordinator connection."""
+        if not db.in_transaction:
+            raise ValueError('Journal schema requires an active transaction')
+        db.execute('''CREATE TABLE IF NOT EXISTS worker_result_journal (
+            job_id TEXT PRIMARY KEY, worker_id TEXT NOT NULL,
+            result_json TEXT NOT NULL, state TEXT NOT NULL
+            CHECK(state IN ('pending_application','applied')), created_at REAL NOT NULL)''')
+        columns = {row[1]: row for row in db.execute('PRAGMA table_info(worker_result_journal)')}
+        if 'admission_history_json' not in columns:
+            db.execute('ALTER TABLE worker_result_journal ADD COLUMN admission_history_json TEXT')
+        elif (columns['admission_history_json'][2].upper() != 'TEXT'
+              or columns['admission_history_json'][3] != 0
+              or columns['admission_history_json'][4] is not None
+              or columns['admission_history_json'][5] != 0):
+            raise ValueError('Incompatible admission history column')
 
     @staticmethod
     def read_admission_history_in_snapshot(db, job_id):
