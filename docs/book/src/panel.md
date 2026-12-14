@@ -47,3 +47,7 @@ GUI Workera rozróżnia oczekiwanie na nadzorcę od potwierdzonego uzgodnienia p
 ## Backend panelu (#314)
 
 Obsługa sesji i Origin znajduje się w `web_panel_backend.py`, odczyty i eksporty w `web_panel_read_api.py`, operacje zapisu w `web_panel_write_api.py`. Pliki panelu są wydawane przez `web_panel_assets.py` z dotychczasową ścisłą allowlistą 8 CSS/JS i 48 SVG, bez interpolowania ścieżki wejściowej. Zachowano typy MIME, długości, no-store i nosniff, dotychczasową treść HTML i eksportów oraz stan turniejów i przycisków. Nie zmieniono HTML, CSS ani JS; regresje panelu i dostępności pozostają częścią odbioru zintegrowanego kodu.
+
+## Karty live telemetrii i gotowości Workerów (#649)
+
+Widok `/remote-workers` (`remote_workers.html`, `web/js/remote-workers.js`, `web/css/remote-workers.css`) wyświetla pasek podsumowania (`#worker-summary`) oraz kafelki telemetrii na żywo dla każdego Workera: załadowany model, `tok/s` (lub `—` przy braku pomiaru), CPU, RAM, baterię, stan termiczny/temperaturę, odznakę i szczegóły gotowości (`Gotowy` / `Zajęty` / `Niegotowy` z listą przyczyn), aktywny przydział oraz historię ostatnich zadań. Zachowano wszystkie dotychczasowe identyfikatory DOM, etykiety tekstowe oraz kolejność fokusu klawiatury.
