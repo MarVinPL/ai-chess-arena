@@ -188,3 +188,7 @@ Rozszerzony odczyt `/api/remote-workers/registry` (`registry_snapshot(..., inclu
 ## Sanitizacja eksportu PGN i linków zewnętrznych Lichess (#648)
 
 Funkcje eksportu PGN w `tournament_statistics.py` neutralizują znaki nowej linii, cudzysłowy i nawiasy klamrowe w nagłówkach oraz komentarzach PGN, nie uruchamiając parsera mutującego stan gry. Panel WWW waliduje adresy analizy zewnętrznej funkcją `isSafeLichessUrl` (dopuszczany jest wyłącznie prefiks `https://lichess.org/`) i otwiera linki z atrybutem `rel="noopener noreferrer"`. Nie dodano nowych tras HTTP ani wyjątków w bramce sesji panelu.
+
+## Granica bezpieczeństwa zasobów trybu Stream / Kiosk (#653)
+
+Zasoby `/assets/kiosk-mode.css` i `/assets/kiosk-mode.js` zostały dodane do dokładnej, statycznej allowlisty w `web_panel_assets.py` (bez interpolacji ścieżek i z zachowaniem `Cache-Control: no-store` oraz `X-Content-Type-Options: nosniff`). Dostęp wymaga ważnej sesji panelu WWW i nie otwiera dostępu dla tokenów maszynowych; tryb Kiosk operuje wyłącznie na klasach CSS i Fullscreen API po stronie klienta.
