@@ -3,15 +3,138 @@
 
   const registry = document.getElementById('worker-registry');
   const status = document.getElementById('registry-state');
+  const summary = document.getElementById('worker-summary');
   const refresh = document.getElementById('refresh-workers');
   const presence = {online: 'Online', stale: 'Sygnał nieświeży', offline: 'Offline', unknown: 'Brak sygnału'};
   const credentials = {active: 'Aktywne', expired: 'Wygasłe', revoked: 'Cofnięte'};
   const safety = {running: 'Zadanie w toku', idle_confirmed: 'Potwierdzona bezczynność'};
   const channels = {latest: 'Latest', 'pre-release': 'Pre-release'};
   const evidence = {declared: 'Deklaracja aplikacji', package_manager: 'Odczyt Package Managera'};
+  const readinessLabels = {ready: 'Gotowy', busy: 'Zajęty', not_ready: 'Niegotowy'};
+  const readinessReasons = {
+    active_job: 'Zadanie w toku',
+    credential_revoked: 'Poświadczenia cofnięte',
+    credential_expired: 'Poświadczenia wygasłe',
+    heartbeat_stale: 'Sygnał heartbeat nieświeży',
+    heartbeat_offline: 'Worker offline',
+    heartbeat_missing: 'Brak sygnału heartbeat',
+    not_idle: 'Brak potwierdzonej bezczynności',
+    journal_init_fenced: 'Blokada inicjalizacji dziennika',
+    unapplied_result: 'Niezastosowany wynik zadania',
+    update_hold: 'Wstrzymanie aktualizacji',
+    model_maintenance_hold: 'Konserwacja cache modelu',
+    resource_reserved: 'Aktywna rezerwacja zasobów',
+  };
+  const thermalLabels = {
+    0: 'Norma (0)',
+    1: 'Lekkie (1)',
+    2: 'Umiarkowane (2)',
+    3: 'Wysokie (3)',
+    4: 'Krytyczne (4)',
+    5: 'Awaryjne (5)',
+    6: 'Wyłączenie (6)',
+  };
+  const jobStatuses = {success: 'Sukces', error: 'Błąd', cancelled: 'Przerwane'};
   const readOptions = {credentials: 'same-origin', cache: 'no-store'};
   const dateFormat = new Intl.DateTimeFormat('pl-PL', {dateStyle: 'short', timeStyle: 'medium'});
   const formatTime = value => Number.isFinite(value) ? dateFormat.format(value * 1000) : 'Brak danych';
+  const formatNumber = (value, suffix = '') => Number.isFinite(value)
+    ? value.toLocaleString('pl-PL', {maximumFractionDigits: 1}) + suffix : null;
+  const formatMiB = value => Number.isFinite(value) ? formatNumber(value / 1048576, ' MiB') : null;
+  const formatDuration = ms => {
+    if (!Number.isFinite(ms) || ms < 0) return '—';
+    if (ms < 1000) return `${Math.round(ms)} ms`;
+    if (ms < 60_000) return `${(ms / 1000).toLocaleString('pl-PL', {maximumFractionDigits: 1})} s`;
+    return `${(ms / 60_000).toLocaleString('pl-PL', {maximumFractionDigits: 1})} min`;
+  };
+
+  function deriveReadiness(worker) {
+    if (worker.readiness && typeof worker.readiness.status === 'string') {
+      return worker.readiness;
+    }
+    const reasons = [];
+    if (worker.credential_status === 'revoked') reasons.push('credential_revoked');
+    else if (worker.credential_status === 'expired') reasons.push('credential_expired');
+    if (worker.presence === 'stale') reasons.push('heartbeat_stale');
+    else if (worker.presence === 'offline') reasons.push('heartbeat_offline');
+    else if (worker.presence !== 'online') reasons.push('heartbeat_missing');
+    const activeJob = Boolean(worker.assignment?.job_id);
+    if (activeJob) reasons.push('active_job');
+    else if (worker.durable_state !== 'idle_confirmed') reasons.push('not_idle');
+    const eligible = reasons.length === 0;
+    return {
+      eligible,
+      status: eligible ? 'ready' : (activeJob ? 'busy' : 'not_ready'),
+      reasons,
+    };
+  }
+
+  function formatLoadedModel(worker) {
+    const loaded = worker.loaded_model;
+    const cap = worker.capability;
+    if (loaded) {
+      const base = loaded.name || loaded.filename || (loaded.sha256 ? `${loaded.sha256.slice(0, 12)}…` : null);
+      if (base) return base + (loaded.fresh === false ? ' (nieświeży)' : '');
+    }
+    if (cap?.reported_model_sha256) {
+      return `${cap.reported_model_sha256.slice(0, 12)}…` + (cap.fresh ? '' : ' (nieświeży)');
+    }
+    return '—';
+  }
+
+  function formatTokPerSec(worker, samples) {
+    const raw = worker.tokens_per_second ?? samples?.tokens_per_second ?? samples?.tok_per_sec;
+    return Number.isFinite(raw) ? formatNumber(raw, ' tok/s') : '—';
+  }
+
+  function formatRamKpi(detected, samples) {
+    const avail = formatMiB(samples?.system_ram_available_bytes);
+    const total = formatMiB(detected?.kernel_memory_total_bytes);
+    if (avail && total) return `${avail} / ${total}`;
+    return avail || total || '—';
+  }
+
+  function formatThermal(samples) {
+    if (Number.isFinite(samples?.temperature_c)) {
+      return formatNumber(samples.temperature_c, ' °C');
+    }
+    if (Number.isInteger(samples?.thermal_status) && samples.thermal_status in thermalLabels) {
+      return thermalLabels[samples.thermal_status];
+    }
+    return '—';
+  }
+
+  function buildKpis(worker) {
+    const telemetry = worker.telemetry_ref;
+    const enabled = Boolean(telemetry?.enabled);
+    const detected = enabled ? telemetry.profile?.payload?.detected : null;
+    const samples = enabled ? telemetry.resources?.payload : null;
+    const cpu = formatNumber(samples?.system_cpu_busy_percent, '%') ?? '—';
+    const battery = formatNumber(samples?.battery_percent, '%') ?? '—';
+    const items = [
+      ['Załadowany model', formatLoadedModel(worker)],
+      ['Prędkość (tok/s)', formatTokPerSec(worker, samples)],
+      ['CPU', cpu],
+      ['RAM (wolne / razem)', formatRamKpi(detected, samples)],
+      ['Bateria', battery],
+      ['Temperatura / termika', formatThermal(samples)],
+    ];
+    const grid = document.createElement('div');
+    grid.className = 'worker-kpis';
+    for (const [label, value] of items) {
+      const box = document.createElement('div');
+      box.className = 'worker-kpi';
+      const labelEl = document.createElement('span');
+      labelEl.className = 'worker-kpi-label';
+      labelEl.textContent = label;
+      const valueEl = document.createElement('span');
+      valueEl.className = 'worker-kpi-value';
+      valueEl.textContent = value;
+      box.append(labelEl, valueEl);
+      grid.append(box);
+    }
+    return grid;
+  }
 
   function telemetryFields(telemetry) {
     if (!telemetry) return [['Telemetria Android', 'Brak danych']];
@@ -21,37 +144,113 @@
     const samples = resource?.payload;
     const declared = profile?.declared;
     const detected = profile?.detected;
-    const numeric = (value, suffix) => Number.isFinite(value)
-      ? value.toLocaleString('pl-PL', {maximumFractionDigits: 1}) + suffix : 'Brak danych';
-    const bytes = value => Number.isFinite(value) ? numeric(value / 1048576, ' MiB') : 'Brak danych';
+    const numeric = (value, suffix) => formatNumber(value, suffix) ?? 'Brak danych';
+    const bytes = value => formatMiB(value) ?? 'Brak danych';
     const time = value => Number.isFinite(value) ? formatTime(value / 1000) : 'Brak danych';
-    return [
+    const rows = [
       ['Telemetria Android', resource ? (resource.fresh ? 'Bieżąca próbka' : 'Ostatnia próbka jest nieświeża') : 'Zgoda aktywna, brak próbek'],
       ['Urządzenie (deklaracja)', [declared?.manufacturer, declared?.model].filter(Boolean).join(' ') || 'Brak danych'],
       ['Wersja Androida', declared?.android_release ?? 'Brak danych'],
       ['RAM dostępny dla systemu', bytes(detected?.kernel_memory_total_bytes)],
       ['RAM dostępny w próbce', bytes(samples?.system_ram_available_bytes)],
-      ['CPU urządzenia', numeric(samples?.system_cpu_busy_percent, '%')],
       ['CPU procesu (względem jednego rdzenia)', numeric(samples?.process_cpu_percent_of_one_core, '%')],
-      ['Bateria', numeric(samples?.battery_percent, '%')],
       ['Ładowanie', samples?.charging === true ? 'Tak' : samples?.charging === false ? 'Nie' : 'Brak danych'],
       ['Czas obserwacji', time(resource?.observed_at_ms)],
       ['Czas odbioru przez Arenę', time(resource?.received_at_ms)],
     ];
+    if (Number.isFinite(samples?.process_pss_bytes)) {
+      rows.splice(5, 0, ['RAM procesu (PSS)', bytes(samples.process_pss_bytes)]);
+    }
+    if (Number.isFinite(samples?.app_storage_available_bytes)) {
+      rows.push(['Wolne miejsce aplikacji', bytes(samples.app_storage_available_bytes)]);
+    }
+    return rows;
+  }
+
+  function buildRecentJobs(worker) {
+    const section = document.createElement('div');
+    section.className = 'worker-recent-jobs';
+    const title = document.createElement('h4');
+    title.className = 'worker-subsection-title';
+    title.textContent = 'Ostatnie zadania';
+    section.append(title);
+
+    const jobs = Array.isArray(worker.recent_jobs) ? worker.recent_jobs : [];
+    if (!jobs.length) {
+      const empty = document.createElement('p');
+      empty.className = 'worker-empty-note';
+      empty.textContent = 'Brak ostatnich zadań.';
+      section.append(empty);
+      return section;
+    }
+
+    const list = document.createElement('div');
+    list.className = 'worker-job-list';
+    for (const job of jobs) {
+      const row = document.createElement('div');
+      row.className = 'worker-job-row';
+      const idEl = document.createElement('span');
+      idEl.className = 'worker-job-id';
+      idEl.textContent = job.job_id ?? '—';
+
+      const statusKey = job.status in jobStatuses ? job.status : 'error';
+      const statusEl = document.createElement('span');
+      statusEl.className = `worker-job-status worker-job-status--${statusKey}`;
+      statusEl.textContent = jobStatuses[statusKey] ?? String(job.status ?? '—');
+
+      const metaEl = document.createElement('span');
+      metaEl.className = 'worker-job-meta';
+      const parts = [formatDuration(job.duration_ms)];
+      if (Number.isFinite(job.moves)) parts.push(`ruchy: ${job.moves}`);
+      if (Number.isFinite(job.finished_at)) parts.push(formatTime(job.finished_at));
+      metaEl.textContent = parts.join(' · ');
+
+      row.append(idEl, statusEl, metaEl);
+      list.append(row);
+    }
+    section.append(list);
+    return section;
   }
 
   function workerCard(worker, version) {
+    const readiness = deriveReadiness(worker);
+    const readinessKey = readiness.status in readinessLabels ? readiness.status : 'not_ready';
     const card = document.createElement('li');
+    card.className = 'worker-card';
+    card.dataset.workerId = worker.worker_id;
+    card.dataset.presence = worker.presence ?? 'unknown';
+    card.dataset.readiness = readinessKey;
+
+    const header = document.createElement('div');
+    header.className = 'worker-card-header';
     const heading = document.createElement('h3');
     heading.textContent = worker.worker_id;
+    const badge = document.createElement('span');
+    badge.className = `worker-badge worker-badge--${readinessKey.replace('_', '-')}`;
+    badge.textContent = readinessLabels[readinessKey];
+    header.append(heading, badge);
+
+    const kpis = buildKpis(worker);
+
     const details = document.createElement('dl');
     const capability = worker.capability;
+    const reasonSummary = readiness.eligible
+      ? 'Gotowy do przydziału'
+      : (readiness.reasons?.length
+        ? readiness.reasons.map(code => readinessReasons[code] ?? code).join(', ')
+        : 'Niegotowy do przydziału');
     const fields = [
+      ['Gotowość (szczegóły)', reasonSummary],
       ['Obecność (heartbeat)', presence[worker.presence] ?? 'Brak danych'],
       ['Ostatni sygnał', formatTime(worker.heartbeat_at)],
       ['Poświadczenia', credentials[worker.credential_status] ?? 'Brak danych'],
       ['Stan koordynatora', safety[worker.durable_state] ?? 'Nieznany'],
       ['Aktywny przydział', worker.assignment?.job_id ?? 'Brak potwierdzonego przydziału'],
+    ];
+    if (Number.isFinite(worker.active_job?.deadline)) {
+      fields.push(['Limit czasu przydziału', formatTime(worker.active_job.deadline)]);
+    }
+    fields.push(
       ['Zgłoszony alias modelu', capability
         ? capability.reported_model_sha256 + (capability.fresh ? '' : ' (nieświeży)')
         : 'Brak danych'],
@@ -61,7 +260,7 @@
       ['Źródło obserwacji', evidence[version?.evidence_kind] ?? 'Brak danych'],
       ['Raport odebrano', formatTime(version?.received_at)],
       ...telemetryFields(worker.telemetry_ref),
-    ];
+    );
     for (const [label, value] of fields) {
       const row = document.createElement('div');
       const term = document.createElement('dt');
@@ -71,8 +270,39 @@
       row.append(term, description);
       details.append(row);
     }
-    card.append(heading, details);
+
+    const recentJobs = buildRecentJobs(worker);
+    card.append(header, kpis, details, recentJobs);
     return card;
+  }
+
+  function renderSummary(workers) {
+    if (!summary) return;
+    if (!workers.length) {
+      summary.replaceChildren();
+      return;
+    }
+    let ready = 0;
+    let busy = 0;
+    let online = 0;
+    for (const worker of workers) {
+      const readiness = deriveReadiness(worker);
+      if (readiness.status === 'ready') ready += 1;
+      else if (readiness.status === 'busy') busy += 1;
+      if (worker.presence === 'online') online += 1;
+    }
+    const pills = [
+      `Gotowe: ${ready}`,
+      `Zajęte: ${busy}`,
+      `Online: ${online}`,
+      `Łącznie: ${workers.length}`,
+    ];
+    summary.replaceChildren(...pills.map(text => {
+      const span = document.createElement('span');
+      span.className = 'worker-summary-pill';
+      span.textContent = text;
+      return span;
+    }));
   }
 
   async function fetchVersions() {
@@ -93,12 +323,14 @@
       if (!response.ok) throw new Error(String(response.status));
       const data = await response.json();
       const versions = data.workers.length ? await fetchVersions().catch(() => null) : new Map();
+      renderSummary(data.workers);
       registry.replaceChildren(...data.workers.map(worker => workerCard(worker, versions?.get(worker.worker_id))));
       status.textContent = data.workers.length
         ? `Urządzenia: ${data.workers.length}. Stan na ${formatTime(data.observed_at)}.`
           + (versions === null ? ' Odczyt raportów wersji jest niedostępny.' : '')
         : 'Brak zarejestrowanych urządzeń.';
     } catch (error) {
+      renderSummary([]);
       registry.replaceChildren();
       status.textContent = error.message === '401'
         ? 'Sesja wygasła. Wróć do panelu i zaloguj się ponownie.'

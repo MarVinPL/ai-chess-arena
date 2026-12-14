@@ -100,7 +100,7 @@ def test_windows_unsigned_build_and_upload_scope_unchanged():
     src = WORKFLOW.read_text(encoding="utf-8")
     windows = src.split("\n  windows:\n", 1)[1].split("\n  android:\n", 1)[0]
     assert "runs-on: windows-2022" in windows
-    assert "npm ci" in windows and "npx tauri build --no-bundle -- --bin ai-chess-arena-worker" in windows
+    assert "npm ci" in windows and r".\node_modules\.bin\tauri.cmd build --no-bundle -- --bin ai-chess-arena-worker" in windows
     assert "Get-FileHash" in windows and "SHA256SUMS" in windows
     assert "name: worker-windows-unsigned" in windows
     assert "if: github.event_name == 'push' && github.ref == 'refs/heads/main'" in windows
