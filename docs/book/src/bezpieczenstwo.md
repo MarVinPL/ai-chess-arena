@@ -188,3 +188,7 @@ Rozszerzony odczyt `/api/remote-workers/registry` (`registry_snapshot(..., inclu
 ## Sanitizacja eksportu PGN i linków zewnętrznych Lichess (#648)
 
 Funkcje eksportu PGN w `tournament_statistics.py` neutralizują znaki nowej linii, cudzysłowy i nawiasy klamrowe w nagłówkach oraz komentarzach PGN, nie uruchamiając parsera mutującego stan gry. Panel WWW waliduje adresy analizy zewnętrznej funkcją `isSafeLichessUrl` (dopuszczany jest wyłącznie prefiks `https://lichess.org/`) i otwiera linki z atrybutem `rel="noopener noreferrer"`. Nie dodano nowych tras HTTP ani wyjątków w bramce sesji panelu.
+
+## Statyczne zasoby i sanitizacja paska oceny materiałowej (#654)
+
+Nowe zasoby `/assets/eval-bar.css` oraz `/assets/eval-bar.js` są serwowane wyłącznie po przejściu weryfikacji sesji panelu WWW przez jawną allowlistę `web_panel_assets.py` z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`. Parser FEN i generator wykresu SVG w `web/js/eval-bar.js` walidują strukturę wejścia, bezpiecznie neutralizują błędne ciągi FEN oraz escapują tekst w atrybutach i etykietach SVG bez użycia `eval` ani zewnętrznych połączeń sieciowych.

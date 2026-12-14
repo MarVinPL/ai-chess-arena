@@ -55,3 +55,7 @@ Widok `/remote-workers` (`remote_workers.html`, `web/js/remote-workers.js`, `web
 ## Tabela krzyżowa H2H oraz podgląd PGN i Lichess (#648)
 
 W zakładce tabeli turnieju, w sekcji statystyk zawodników, panel renderuje przewijalną tabelę krzyżową Head-to-Head (`#tournament-h2h-matrix`) z bilansem W-D-L między modelami, odsetkiem nielegalnych ruchów oraz średnim czasem ruchu. W sekcji zapisanych partii oraz w terminarzu dodano podgląd wzbogaconego PGN z metadanymi AI (`#game-export-preview` / `#tournament-game-previews`), przyciski pobierania i kopiowania PGN oraz bezpośredni link „Analizuj na Lichess”.
+
+## Pasek oceny materiałowej i wykres przewagi (#654)
+
+W widoku na żywo obok szachownicy dodano pionowy pasek oceny materiałowej (`#arena-eval-bar`, `role="meter"`) oraz kompaktowy wykres przewagi materiałowej SVG (`#arena-eval-chart`) prezentujący bilans materiału w kolejnych półruchach wraz z oznaczaniem dużych zwrotów / błędów (`>= 3.0` piona). Moduł kliencki `web/js/eval-bar.js` (ze stylami `web/css/eval-bar.css`) synchronizuje się z rysowaniem szachownicy oraz renderuje analogiczny wykres przewagi w podglądzie powtórek zapisanych partii (`.eval-replay-card`), zachowując istniejące identyfikatory DOM i układ responsywny bez przepełnienia poziomego.

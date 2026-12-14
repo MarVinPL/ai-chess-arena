@@ -63,3 +63,7 @@ WorkerUpdatePause pozostaje jedynym koordynatorem atomowej finalizacji przerwane
 ## Macierz Head-to-Head i eksport PGN z metadanymi (#648)
 
 Kalkulacja macierzy Head-to-Head, odsetka nielegalnych ruchów oraz pomocników eksportu PGN i linku analizy Lichess znajduje się w module tylko-do-odczytu `tournament_statistics.py`. Warstwa HTTP w `web_panel_read_api.py` korzysta z tych samych, istniejących tras odczytowych (`/api/tournaments/<id>/statistics`, `/api/games`, `/api/games/<id>`, `/api/games/<id>/pgn`, `/api/export/pgn`), nie modyfikując zapisu rozgrywki ani ścieżek mutujących.
+
+## Kliencki moduł oceny materiałowej (#654)
+
+Obliczenia bilansu materiałowego (`evaluateFenMaterial` dla wag P=1, N=3, B=3, R=5, Q=9 z ograniczeniem wypełnienia do zakresu 5%–95%) oraz serii przewagi i punktów zwrotnych (`computeAdvantageSeries`) działają wyłącznie po stronie przeglądarki w dedykowanym module `web/js/eval-bar.js` ze stylami `web/css/eval-bar.css`. Pliki statyczne są udostępniane wyłącznie przez jawną allowlistę w `web_panel_assets.py` (`/assets/eval-bar.js`, `/assets/eval-bar.css`), bez dodawania nowych endpointów API ani modyfikacji stanu bazy danych.
