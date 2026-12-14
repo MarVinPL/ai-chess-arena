@@ -1,4 +1,5 @@
 """Real HTTP gateway and atomic checkpoint in an isolated SQLite tournament."""
+from assignment_admission_fixture import FIXTURE_SELECTOR, seed_assignment_admission
 import hashlib
 import json
 import sqlite3
@@ -29,6 +30,7 @@ def sandbox(tmp_path, monkeypatch):
     source_before = hashlib.sha256(source.read_bytes()).hexdigest()
     destination = tmp_path / "isolation" / "arena.sqlite3"
     prepare_sandbox(destination, source, WORKER)
+    seed_assignment_admission(destination, MODEL_SHA)
     assert hashlib.sha256(source.read_bytes()).hexdigest() == source_before
     assert WorkerTokenStore(destination).authenticate(WORKER, token)
     with sqlite3.connect(destination) as con:
@@ -89,7 +91,7 @@ def test_real_http_job_result_and_transactional_checkpoint(sandbox):
     who = auth(token)
     assert post("job-poll", who)[1]["state"] == "none"
     assert post("ready", {**who, "model_sha256": MODEL_SHA})[1]["state"] == "ready"
-    job_id = arm_one_job(path, WORKER)
+    job_id = arm_one_job(path, WORKER, admission=FIXTURE_SELECTOR)
     code, job_reply = post("job-poll", who)
     assert code == 200 and job_reply["state"] == "assigned"
     job = job_reply["job"]
@@ -115,14 +117,14 @@ def test_real_http_job_result_and_transactional_checkpoint(sandbox):
     with pytest.raises(ValueError, match="No pending sandbox job"):
         finalize_one_result(path, WORKER)
     with pytest.raises(ValueError, match="already completed"):
-        arm_one_job(path, WORKER)
+        arm_one_job(path, WORKER, admission=FIXTURE_SELECTOR)
 
 
 def test_failed_checkpoint_keeps_result_and_running_lease(sandbox):
     path, token, post = sandbox
     who = auth(token)
     assert post("ready", {**who, "model_sha256": MODEL_SHA})[1]["state"] == "ready"
-    job_id = arm_one_job(path, WORKER)
+    job_id = arm_one_job(path, WORKER, admission=FIXTURE_SELECTOR)
     assert post("job-result", {**who, "result": {
         "version": 1, "job_id": job_id, "uci": "d2d4"
     }})[0] == 200
@@ -151,7 +153,7 @@ def test_stop_request_fences_http_result_without_fake_ack_or_checkpoint(sandbox)
     path, token, post = sandbox
     who = auth(token)
     assert post("ready", {**who, "model_sha256": MODEL_SHA})[1]["state"] == "ready"
-    job_id = arm_one_job(path, WORKER)
+    job_id = arm_one_job(path, WORKER, admission=FIXTURE_SELECTOR)
     old_checkpoint = tournament_checkpoint.load(path, SANDBOX_TOURNAMENT_ID)
 
     pause = WorkerUpdatePause(path)
@@ -180,7 +182,7 @@ def test_stop_request_fences_http_result_without_fake_ack_or_checkpoint(sandbox)
     assert status == 409 and "error" in reply
     assert post("ready", {**who, "model_sha256": MODEL_SHA})[0] == 400
     with pytest.raises(ValueError):
-        arm_one_job(path, WORKER)
+        arm_one_job(path, WORKER, admission=FIXTURE_SELECTOR)
     with pytest.raises(ValueError):
         finalize_one_result(path, WORKER)
 
@@ -211,7 +213,7 @@ def test_android_v3_readiness_can_receive_classic_v2_job(sandbox):
                      "worker_id": WORKER, "nonce": NONCE, "state": "ready"}
     with sqlite3.connect(path) as db:
         assert db.execute("SELECT protocol_version FROM worker_inference_capabilities WHERE worker_id=?", (WORKER,)).fetchone() == (3,)
-    job_id = arm_one_job(path, WORKER)
+    job_id = arm_one_job(path, WORKER, admission=FIXTURE_SELECTOR)
     status, reply = post("job-poll", who)
     assert status == 200 and reply["job"]["version"] == 2
     assert reply["job"]["job_id"] == job_id
@@ -242,7 +244,7 @@ def test_power_loss_reconnect_never_recovers_running_job_from_ready(sandbox):
     path, token, post = sandbox
     who = auth(token)
     assert post("ready", {**who, "model_sha256": MODEL_SHA})[1]["state"] == "ready"
-    job_id = arm_one_job(path, WORKER)
+    job_id = arm_one_job(path, WORKER, admission=FIXTURE_SELECTOR)
     checkpoint_before = tournament_checkpoint.load(path, SANDBOX_TOURNAMENT_ID)
 
     # Simulate loss of the client's in-memory session and a durable STOP request
@@ -277,7 +279,7 @@ def test_stop_ack_must_not_be_inferred_from_reconnect_or_wrong_proof(sandbox):
     path, token, post = sandbox
     who = auth(token)
     assert post("ready", {**who, "model_sha256": MODEL_SHA})[1]["state"] == "ready"
-    job_id = arm_one_job(path, WORKER)
+    job_id = arm_one_job(path, WORKER, admission=FIXTURE_SELECTOR)
     stop = WorkerUpdatePause(path)
     request_id = stop.request(WORKER, job_id)
     old = tournament_checkpoint.load(path, SANDBOX_TOURNAMENT_ID)
@@ -314,7 +316,7 @@ def test_abrupt_power_loss_without_stop_does_not_reassign_or_recover(sandbox):
     path, token, post = sandbox
     who = auth(token)
     assert post("ready", {**who, "model_sha256": MODEL_SHA})[1]["state"] == "ready"
-    job_id = arm_one_job(path, WORKER)
+    job_id = arm_one_job(path, WORKER, admission=FIXTURE_SELECTOR)
     original = tournament_checkpoint.load(path, SANDBOX_TOURNAMENT_ID)
 
     # Simulated process death: no STOP was requested or acknowledged.
@@ -325,7 +327,7 @@ def test_abrupt_power_loss_without_stop_does_not_reassign_or_recover(sandbox):
     assert job["job"]["job_id"] == job_id
     assert post("update-pause-poll", who)[1]["instruction"] == {"action": "none"}
     with pytest.raises(ValueError, match="idle"):
-        arm_one_job(path, WORKER)
+        arm_one_job(path, WORKER, admission=FIXTURE_SELECTOR)
 
     # There is no new checkpoint or false idle transition.
     assert tournament_checkpoint.load(path, SANDBOX_TOURNAMENT_ID) == original
@@ -347,7 +349,7 @@ def test_trusted_ack_does_not_release_execution_lease_or_allow_replay(sandbox):
     path, token, post = sandbox
     who = auth(token)
     assert post("ready", {**who, "model_sha256": MODEL_SHA})[1]["state"] == "ready"
-    job_id = arm_one_job(path, WORKER)
+    job_id = arm_one_job(path, WORKER, admission=FIXTURE_SELECTOR)
     before = tournament_checkpoint.load(path, SANDBOX_TOURNAMENT_ID)
     pause = WorkerUpdatePause(path)
     request_id = pause.request(WORKER, job_id)
@@ -374,7 +376,7 @@ def test_trusted_ack_does_not_release_execution_lease_or_allow_replay(sandbox):
         "version": 1, "job_id": job_id, "uci": "e2e4"
     }})[0] == 409
     with pytest.raises(ValueError):
-        arm_one_job(path, WORKER)
+        arm_one_job(path, WORKER, admission=FIXTURE_SELECTOR)
     with pytest.raises(ValueError):
         finalize_one_result(path, WORKER)
 
@@ -402,7 +404,7 @@ def test_stop_between_result_read_and_checkpoint_commit(sandbox, monkeypatch):
     path, token, post = sandbox
     who = auth(token)
     assert post("ready", {**who, "model_sha256": MODEL_SHA})[1]["state"] == "ready"
-    job_id = arm_one_job(path, WORKER)
+    job_id = arm_one_job(path, WORKER, admission=FIXTURE_SELECTOR)
     original_checkpoint = tournament_checkpoint.load(path, SANDBOX_TOURNAMENT_ID)
     code, reply = post("job-result", {**who, "result": {
         "version": 1, "job_id": job_id, "uci": "e2e4",
@@ -465,7 +467,7 @@ def test_stop_fences_coordinator_read_even_for_result_received_before_stop(sandb
     path, token, post = sandbox
     who = auth(token)
     assert post("ready", {**who, "model_sha256": MODEL_SHA})[1]["state"] == "ready"
-    job_id = arm_one_job(path, WORKER)
+    job_id = arm_one_job(path, WORKER, admission=FIXTURE_SELECTOR)
     original = tournament_checkpoint.load(path, SANDBOX_TOURNAMENT_ID)
     response_code, accepted = post("job-result", {**who, "result": {
         "version": 1, "job_id": job_id, "uci": "e2e4"
@@ -512,7 +514,7 @@ def test_opt_in_fenced_job_rejects_stale_lease_and_protocol_downgrade(sandbox):
         "max_tokens": 32, "timeout_seconds": 600,
     }
     delivery = WorkerInferenceDelivery(path)
-    assert delivery.assign_from_arena(WORKER, job) == job_id
+    assert delivery.assign_from_arena(WORKER, job, admission=FIXTURE_SELECTOR) == job_id
     code, poll = post("job-poll", who)
     assert code == 200
     assert {k:v for k,v in poll["job"].items() if k != "lease_token"} == job
@@ -558,7 +560,7 @@ def test_fenced_job_still_rejects_correct_capability_after_stop(sandbox):
         "max_tokens": 32, "timeout_seconds": 600,
     }
     delivery = WorkerInferenceDelivery(path)
-    delivery.assign_from_arena(WORKER, job)
+    delivery.assign_from_arena(WORKER, job, admission=FIXTURE_SELECTOR)
     job = post("job-poll", who)[1]["job"]
     original = tournament_checkpoint.load(path, SANDBOX_TOURNAMENT_ID)
     request_id = WorkerUpdatePause(path).request(WORKER, job_id)
@@ -900,14 +902,14 @@ def test_authoritative_arena_history_is_bound_to_trusted_native_stop(sandbox, mo
     delivery = WorkerInferenceDelivery(path)
     binding = (SANDBOX_TOURNAMENT_ID, predecessor["pairing"]["id"], saved_sha)
     with pytest.raises(ValueError, match="does not match"):
-        delivery.assign_from_arena(WORKER, job, stop_checkpoint=(binding[0], binding[1] + 1, saved_sha))
+        delivery.assign_from_arena(WORKER, job, stop_checkpoint=(binding[0], binding[1] + 1, saved_sha), admission=FIXTURE_SELECTOR)
     changed = dict(predecessor, moves=[{"uci": "e2e5", "fen": board.fen()}])
     changed_sha = tournament_checkpoint.save(path, SANDBOX_TOURNAMENT_ID, changed)["sha256"]
     with pytest.raises(ValueError, match="invalid move history"):
-        delivery.assign_from_arena(WORKER, job, stop_checkpoint=(binding[0], binding[1], changed_sha))
+        delivery.assign_from_arena(WORKER, job, stop_checkpoint=(binding[0], binding[1], changed_sha), admission=FIXTURE_SELECTOR)
     assert post("job-poll", who)[1]["state"] != "assigned"
     tournament_checkpoint.save(path, SANDBOX_TOURNAMENT_ID, predecessor)
-    delivery.assign_from_arena(WORKER, job, stop_checkpoint=binding)
+    delivery.assign_from_arena(WORKER, job, stop_checkpoint=binding, admission=FIXTURE_SELECTOR)
     assigned = post("job-poll", who)[1]["job"]
     assert {key: value for key, value in assigned.items() if key != "lease_token"} == job
     lease_token = assigned["lease_token"]
@@ -1236,7 +1238,7 @@ def test_supervised_result_requires_exact_observer_and_preserves_stop_fence(sand
     delivery = WorkerInferenceDelivery(path)
     delivery.assign_from_arena(WORKER, job, stop_checkpoint=(
         SANDBOX_TOURNAMENT_ID, previous["pairing"]["id"], digest,
-    ))
+    ), admission=FIXTURE_SELECTOR)
     assigned = post("job-poll", who)[1]["job"]
     lease = assigned["lease_token"]
     pause = WorkerUpdatePause(path)
@@ -1510,7 +1512,7 @@ def test_coordinator_stop_retry_reuses_request_without_faking_ack(sandbox):
     path, token, post = sandbox
     who = auth(token)
     assert post("ready", {**who, "model_sha256": MODEL_SHA})[1]["state"] == "ready"
-    job_id = arm_one_job(path, WORKER)
+    job_id = arm_one_job(path, WORKER, admission=FIXTURE_SELECTOR)
     first = WorkerUpdatePause(path).request(WORKER, job_id)
     # Independent coordinator instance simulates a restart after losing reply.
     retry = WorkerUpdatePause(path)
@@ -1552,7 +1554,7 @@ def test_native_stop_recovery_read_only(sandbox):
         "version": 4, "variant": "standard", "job_id": job_id, "fen": chess.STARTING_FEN,
         "model_sha256": MODEL_SHA, "legal_moves": sorted(m.uci() for m in chess.Board().legal_moves),
         "max_tokens": 32, "timeout_seconds": 600,
-    })
+    }, admission=FIXTURE_SELECTOR)
     job = post("job-poll", who)[1]["job"]
     pause = WorkerUpdatePause(path)
     report = dict(who, job_id=job_id, request_id=pause.request(WORKER, job_id),

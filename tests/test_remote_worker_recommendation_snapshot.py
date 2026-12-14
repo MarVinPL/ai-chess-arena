@@ -219,7 +219,7 @@ def test_parallel_writer_next_snapshot_observes_change_without_mixing(arena,muta
                    'model_sha256':selected.configuration.sha256, 'timeout_seconds':60,
                    'max_tokens':16, 'variant':'standard',
                    'legal_moves':sorted(m.uci() for m in chess.Board().legal_moves)}
-            assert WorkerInferenceDelivery(path,clock=lambda:clock[0]).assign_from_arena(WORKER,job)=='job_test_01'
+            assert WorkerInferenceDelivery(path,clock=lambda:clock[0]).assign_from_arena(WORKER,job, admission=dict(model_id=selected.model_id, version_id=selected.version_id, decision_id=selected.decision_id, scope=selected.scope))=='job_test_01'
         elif mutation=='admission':
             with closing(league.connect()) as db,db:
                 model_admission.apply_decision(db,model_id=selected.model_id,action='revoke',confirm=True,reason='test')

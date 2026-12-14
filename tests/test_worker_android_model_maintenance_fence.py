@@ -1,4 +1,5 @@
 """Atomic coordinator model maintenance fence is not GGUF deletion permission."""
+from assignment_admission_fixture import FIXTURE_SELECTOR, seed_assignment_admission
 import sqlite3
 import hashlib
 import hmac
@@ -17,6 +18,7 @@ SHA = "a" * 64
 
 def setup(tmp_path):
     path = tmp_path / "arena.sqlite"
+    seed_assignment_admission(path, SHA)
     delivery = WorkerInferenceDelivery(path, clock=lambda: 1000.0)
     credential = WorkerTokenStore(path, clock=delivery.clock).issue(WORKER)
     assert delivery.register_local_ready(WORKER, SHA, machine_token=credential) == "ready"
@@ -142,7 +144,7 @@ def test_maintenance_fence_prevents_real_inference_assignment(tmp_path):
         "max_tokens": 32, "timeout_seconds": 100,
     }
     with pytest.raises(ValueError, match="maintenance"):
-        d.assign_from_arena(WORKER, job)
+        d.assign_from_arena(WORKER, job, admission=FIXTURE_SELECTOR)
     with sqlite3.connect(path) as db:
         assert db.execute(
             "SELECT count(*) FROM worker_inference_assignments"
@@ -150,7 +152,7 @@ def test_maintenance_fence_prevents_real_inference_assignment(tmp_path):
     d.jobs.release_model_maintenance(WORKER, token, **signed_cleanup(d.jobs, token))
     # Explicit release is not idle evidence: re-assignment still fails.
     with pytest.raises(ValueError):
-        d.assign_from_arena(WORKER, job)
+        d.assign_from_arena(WORKER, job, admission=FIXTURE_SELECTOR)
 
 def test_cleanup_missing_or_untrusted_preserves_hold(tmp_path):
     path,d,_ = setup(tmp_path)

@@ -156,7 +156,7 @@ def serve(destination: Path, *, port: int = DEFAULT_PORT) -> None:
         http.server_close()
 
 
-def arm_one_job(destination: Path, worker_id: str, model_sha256: str = MODEL_SHA) -> str:
+def arm_one_job(destination: Path, worker_id: str, model_sha256: str = MODEL_SHA, *, admission=None) -> str:
     """Trusted, local-only CLI operation; never reachable via HTTPS."""
     _require_separate_db(destination)
     old = tournament_checkpoint.load(destination, SANDBOX_TOURNAMENT_ID)
@@ -173,7 +173,7 @@ def arm_one_job(destination: Path, worker_id: str, model_sha256: str = MODEL_SHA
         "max_tokens": 32,
         "timeout_seconds": 600,
     }
-    WorkerInferenceDelivery(destination).assign_from_arena(worker_id, job)
+    WorkerInferenceDelivery(destination).assign_from_arena(worker_id, job, admission=admission)
     print("SANDBOX_JOB_ASSIGNED", job_id, "legal_moves", len(job["legal_moves"]))
     return job_id
 

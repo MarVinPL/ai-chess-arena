@@ -76,7 +76,14 @@ class ArenaPhoneMoveProvider:
         # No remote dispatch until the selected phone has a FRESH verified
         # ready marker matching this model and no update/pause/resume barriers.
         try:
-            self.delivery.assign_from_arena(self.worker_id, job)
+            self.delivery.assign_from_arena(
+                self.worker_id, job, admission={
+                    "model_id": player.get("model_id"),
+                    "version_id": player.get("version_id"),
+                    "decision_id": player.get("decision_id"),
+                    "scope": "PURE_AI",
+                },
+            )
         except ValueError as exc:
             raise PhoneMoveUnavailable("Phone not ready for this Arena model") from exc
 

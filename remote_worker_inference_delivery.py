@@ -218,11 +218,12 @@ class WorkerInferenceDelivery:
                 return worker_id
         return None
 
-    def assign_from_arena(self, worker_id, job, *, stop_checkpoint=None):
+    def assign_from_arena(self, worker_id, job, *, admission=None, stop_checkpoint=None):
         """Trusted Arena-only transaction; NOT exposed as a worker HTTP method.
 
-        Insert the payload and execution lease in ONE SQLite transaction,
-        guarded by all of the existing update/pause/resume barriers.
+        Insert the payload, exact admission evidence and execution lease in ONE
+        SQLite transaction, guarded by all existing update/pause/resume barriers.
+        Admission is the trusted Arena selector, separate from the Worker payload.
         A STOP-capable v4 caller supplies its trusted tournament ID, pairing
         ID and predecessor digest. Those values stay off the Worker wire.
         """
@@ -241,6 +242,14 @@ class WorkerInferenceDelivery:
             db.execute("BEGIN IMMEDIATE")
             now = self.clock()
             check_assignment(db, worker_id, now, phone_job=validated)
+            # Admission is a trusted coordinator selector, never a wire field.
+            if not isinstance(admission, dict) or set(admission) != {
+                "model_id", "version_id", "decision_id", "scope",
+            }:
+                raise ValueError("Missing exact assignment admission selector")
+            admission_json = _capture_assignment_admission(
+                db, **admission, model_sha256=validated["model_sha256"],
+            )
             binding = (None, None, None)
             if stop_checkpoint is not None:
                 from remote_worker_checkpoint_verifier import native_stop_checkpoint_from_arena
@@ -256,8 +265,8 @@ class WorkerInferenceDelivery:
             db.execute(
                 """INSERT INTO worker_inference_assignments
                 (worker_id,job_id,job_json,created_at,stop_tournament_id,
-                 stop_pairing_id,stop_predecessor_sha256) VALUES (?,?,?,?,?,?,?)""",
-                (worker_id, validated["job_id"], encoded, now, *binding),
+                 stop_pairing_id,stop_predecessor_sha256,admission_json) VALUES (?,?,?,?,?,?,?,?)""",
+                (worker_id, validated["job_id"], encoded, now, *binding, admission_json),
             )
             result = db.execute(
                 """UPDATE worker_job_safety

@@ -1,4 +1,5 @@
 """Races between journal initialization and coordinator assignment APIs."""
+from assignment_admission_fixture import FIXTURE_SELECTOR, seed_assignment_admission
 from remote_worker_heartbeat import WorkerHeartbeatStore
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
@@ -22,6 +23,7 @@ NONCE = '1' * 32
 @pytest.mark.parametrize('assignment', ['durable', 'registry', 'bound', 'inference'])
 def test_assignment_and_journal_fence_cannot_both_commit(tmp_path, assignment):
     path, bound, _, digest = setup_game(tmp_path)
+    seed_assignment_admission(path, MODEL)
     clock = lambda: 100
     token = WorkerTokenStore(path, clock=clock).issue(WORKER)
     registry = WorkerJobRegistry(path, clock=clock)
@@ -38,7 +40,7 @@ def test_assignment_and_journal_fence_cannot_both_commit(tmp_path, assignment):
             WORKER, JOB, tournament_id=1, pairing_id=7,
             expected_sha256=digest, timeout_seconds=30,
         ),
-        'inference': lambda: inference.assign_from_arena(WORKER, job),
+        'inference': lambda: inference.assign_from_arena(WORKER, job, admission=FIXTURE_SELECTOR),
     }[assignment]
 
     barrier = Barrier(2)
