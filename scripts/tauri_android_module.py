@@ -192,7 +192,21 @@ PROGUARD_OPT_OUT = (
     b"android.proguard.failOnMissingFiles=false\n"
 )
 APP_PROGUARD_OLD = b'            proguardFiles(\n                *fileTree(".") {\n                  include("**/*.pro")\n                  exclude("build/**")\n                }.files.toTypedArray()\n            )\n'
-APP_PROGUARD_NEW = b'            val arenaProguardFiles = fileTree(".") {\n                include("**/*.pro")\n                exclude("build/**")\n            }.files.map { it.canonicalFile }.toSet()\n            check(arenaProguardFiles == setOf(file("proguard-rules.pro").canonicalFile)) {\n                "Unqualified app ProGuard rule set: $arenaProguardFiles"\n            }\n            proguardFiles(*arenaProguardFiles.toTypedArray())\n'
+APP_PROGUARD_NEW = (
+    b'            val arenaProguardFiles = fileTree(".") {\n'
+    b'                include("**/*.pro")\n'
+    b'                exclude("build/**")\n'
+    b'            }.files.map { it.canonicalFile }.toSet()\n'
+    b'            val allowedProguardFiles = setOf(\n'
+    b'                file("proguard-rules.pro").canonicalFile,\n'
+    b'                file("proguard-tauri.pro").canonicalFile,\n'
+    b'                file("src/main/java/pl/marvin/aichessarena/worker/generated/proguard-wry.pro").canonicalFile,\n'
+    b'            )\n'
+    b'            check(file("proguard-rules.pro").canonicalFile in arenaProguardFiles && arenaProguardFiles.all { it in allowedProguardFiles }) {\n'
+    b'                "Unqualified app ProGuard rule set: $arenaProguardFiles"\n'
+    b'            }\n'
+    b'            proguardFiles(*arenaProguardFiles.toTypedArray())\n'
+)
 APP_RULES = "app/proguard-rules.pro"
 APP_RULES_SHA = "56fd960cf225f6ca40f982b13a5dbb0d8bc3dfde13ff76422825c6070d0a1890"
 # W12: preserve normal traversal and fail explicitly if the class chain
@@ -223,13 +237,22 @@ def migrate_back(data):
     return target
 
 
-def verify_app_rules(android):
+GENERATED_APP_RULES = (
+    "proguard-tauri.pro",
+    "src/main/java/pl/marvin/aichessarena/worker/generated/proguard-wry.pro",
+)
+
+
+def verify_app_rules(android, generated=False):
     require(digest(read_regular(android / APP_RULES)) == APP_RULES_SHA,
             "unqualified app ProGuard rules")
     # Match the physical source tree without following generated asset links.
     # Gradle's unchanged fileTree selection also checks its exact effective
     # set at configuration time, including any entries reached via links.
     app = safe_path(android / "app")
+    allowed = {app / "proguard-rules.pro"}
+    if generated:
+        allowed |= {app / rel for rel in GENERATED_APP_RULES}
     def refuse_error(exc):
         raise exc
     for base, dirs, names in os.walk(app, followlinks=False, onerror=refuse_error):
@@ -237,7 +260,7 @@ def verify_app_rules(android):
             dirs.remove("build")
         for name in names:
             if name.endswith(".pro"):
-                require(Path(base) / name == app / "proguard-rules.pro",
+                require(Path(base) / name in allowed,
                         "unqualified additional app ProGuard rule")
     return APP_RULES_SHA
 
@@ -250,7 +273,7 @@ ROOT_SHA = ("40ddf9322a6c48b3e13a42f10795dc37a78e943ffe88d104a6fe104cfbc9edc0",
 FLAGS_SHA = ("02a22057efb36491da460e4ecee89db4961b14c2aa48db9a33108748418a480d",
              "e2ebb80443420e1b25510aa8a6e515c8ab7a80a8aba0052c5f96e31c26bea554")
 APP_SHA = ("414f1a3ee3a3115fba827ebb7a05deb30f8a1558e5f4393d1063d7abaccc2df0",
-           "00bb904556592ca00ffa4238b1668bbea16b505fbecc4609fc4e6f7541d3cec2")
+           "e922a6f1b9b679389f4d107ecc2a5e8b3ac11632f2e9b174efac97cd09986e43")
 LIB_MIGRATED_SHA = "a877cf966893f041821263ace53178ebc2960cc1264d1b1928eb8995b7a5fd04"
 RUST_NORMALIZED_SHA = "11f4c937fcedfc2bdee528694a4c5c1ea27ec28c98a4015a6fdc419a142dd39f"
 NATIVE_PACKAGING = b"    packaging {\n        jniLibs.useLegacyPackaging = true\n    }\n"
@@ -318,10 +341,10 @@ def rust_plugin_rel(android):
     return found[0]
 
 
-def migration_plan(android, migrated=False):
+def migration_plan(android, migrated=False, generated=False):
     # All preconditions checked before any writes. Exact source-only
     # qualification, not evidence that AGP's runtime task graph is compatible.
-    verify_app_rules(android)
+    verify_app_rules(android, generated=generated)
     qualify_rust_plugin(read_regular(android / rust_plugin_rel(android)))
     result = {}
     for name, hashes, literals in (
@@ -452,12 +475,12 @@ def verify(worker, *, generated=False, allow_build=False):
     require(read_regular(android / "settings.gradle") == SETTINGS, "unqualified module binding")
     require(read_regular(android / MANIFEST) == manifest_bytes(), "module manifest differs")
     check_generated(android, required=generated)
-    migrated = migration_plan(android, migrated=True)
+    migrated = migration_plan(android, migrated=True, generated=generated)
     files = inventory(android / MODULE, allow_build)
     rust_rel = rust_plugin_rel(android)
     return {f"{MODULE}/{name}": sha for name, sha in sorted(files.items())} | {
         MANIFEST: digest(manifest_bytes()), "settings.gradle": digest(SETTINGS),
-        APP_RULES: verify_app_rules(android),
+        APP_RULES: verify_app_rules(android, generated=generated),
         **{name: digest(data) for name, data in migrated.items()},
         rust_rel: digest(read_regular(android / rust_rel))}
 
