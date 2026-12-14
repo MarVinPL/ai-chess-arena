@@ -192,7 +192,7 @@ PROGUARD_OPT_OUT = (
     b"android.proguard.failOnMissingFiles=false\n"
 )
 APP_PROGUARD_OLD = b'            proguardFiles(\n                *fileTree(".") {\n                  include("**/*.pro")\n                  exclude("build/**")\n                }.files.toTypedArray()\n            )\n'
-APP_PROGUARD_NEW = b'            val arenaProguardFiles = fileTree(".") {\n                include("**/*.pro")\n                exclude("build/**")\n            }.files\n            check(arenaProguardFiles == setOf(file("proguard-rules.pro"))) {\n                "Unqualified app ProGuard rule set"\n            }\n            proguardFiles(*arenaProguardFiles.toTypedArray())\n'
+APP_PROGUARD_NEW = b'            val arenaProguardFiles = fileTree(".") {\n                include("**/*.pro")\n                exclude("build/**")\n            }.files.map { it.canonicalFile }.toSet()\n            check(arenaProguardFiles == setOf(file("proguard-rules.pro").canonicalFile)) {\n                "Unqualified app ProGuard rule set: $arenaProguardFiles"\n            }\n            proguardFiles(*arenaProguardFiles.toTypedArray())\n'
 APP_RULES = "app/proguard-rules.pro"
 APP_RULES_SHA = "56fd960cf225f6ca40f982b13a5dbb0d8bc3dfde13ff76422825c6070d0a1890"
 # W12: preserve normal traversal and fail explicitly if the class chain
@@ -250,7 +250,7 @@ ROOT_SHA = ("40ddf9322a6c48b3e13a42f10795dc37a78e943ffe88d104a6fe104cfbc9edc0",
 FLAGS_SHA = ("02a22057efb36491da460e4ecee89db4961b14c2aa48db9a33108748418a480d",
              "e2ebb80443420e1b25510aa8a6e515c8ab7a80a8aba0052c5f96e31c26bea554")
 APP_SHA = ("414f1a3ee3a3115fba827ebb7a05deb30f8a1558e5f4393d1063d7abaccc2df0",
-           "b9ab466d4357f53b3126cda3b5371c9ceee85a50c27838e43c23ae7427f93f38")
+           "00bb904556592ca00ffa4238b1668bbea16b505fbecc4609fc4e6f7541d3cec2")
 LIB_MIGRATED_SHA = "a877cf966893f041821263ace53178ebc2960cc1264d1b1928eb8995b7a5fd04"
 RUST_NORMALIZED_SHA = "11f4c937fcedfc2bdee528694a4c5c1ea27ec28c98a4015a6fdc419a142dd39f"
 NATIVE_PACKAGING = b"    packaging {\n        jniLibs.useLegacyPackaging = true\n    }\n"

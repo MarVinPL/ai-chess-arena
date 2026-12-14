@@ -228,7 +228,7 @@ class IsolationTests(unittest.TestCase):
         app = (self.android / "app/build.gradle.kts").read_bytes()
         self.assertIn(mod.APP_PROGUARD_NEW, app)
         self.assertNotIn(mod.APP_PROGUARD_OLD, app)
-        self.assertIn(b'check(arenaProguardFiles == setOf(file("proguard-rules.pro")))', app)
+        self.assertIn(b'check(arenaProguardFiles == setOf(file("proguard-rules.pro").canonicalFile))', app)
         mod.verify(self.worker)
         extra.write_text("# unexpected later rule")
         with self.assertRaisesRegex(ValueError, "additional app ProGuard"):
