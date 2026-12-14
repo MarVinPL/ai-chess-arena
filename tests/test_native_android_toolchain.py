@@ -110,6 +110,61 @@ class NativeToolchainTests(unittest.TestCase):
                 native.bootstrap()
             fetch.assert_not_called()
 
+    def test_bootstrap_reuses_verified_preinstalled_ndk_and_refuses_tampered(self):
+        runner_env = {
+            "GITHUB_ACTIONS": "true",
+            "RUNNER_ENVIRONMENT": "github-hosted",
+            "RUNNER_OS": "Linux",
+            "RUNNER_ARCH": "X64",
+            "ANDROID_HOME": str(self.sdk),
+            "RUNNER_TEMP": str(self.root),
+            "GITHUB_ENV": str(self.root / "github_env"),
+            "GITHUB_PATH": str(self.root / "github_path"),
+        }
+        # Remove precreated tools dir so only preinstalled NDK exists.
+        import shutil, tarfile
+        shutil.rmtree(self.tools)
+        # Tampered preinstalled NDK must be refused before any network fetch.
+        (self.ndk / "source.properties").write_bytes(b"tampered")
+        with mock.patch.dict(os.environ, runner_env), \
+                mock.patch.object(native.platform, "machine", return_value="x86_64"), \
+                mock.patch.object(native, "NDK_INPUTS", self.fixture_inputs), \
+                mock.patch.object(native, "fetch") as fetch:
+            with self.assertRaisesRegex(ValueError, "NDK input differs"):
+                native.bootstrap()
+            fetch.assert_not_called()
+        # Restore valid preinstalled NDK and verify bootstrap fetches only cmake and ninja.
+        (self.ndk / "source.properties").write_bytes(b"source.properties")
+        fetched = []
+
+        def fake_fetch(name, target):
+            fetched.append(name)
+            if name == "cmake":
+                with tarfile.open(target, "w:gz") as tf:
+                    info = tarfile.TarInfo("cmake-4.5.1-linux-x86_64/bin/cmake")
+                    payload = b"#!/bin/sh\n"
+                    info.size = len(payload)
+                    info.mode = 0o755
+                    tf.addfile(info, io.BytesIO(payload))
+            elif name == "ninja":
+                with zipfile.ZipFile(target, "w") as zf:
+                    info = zipfile.ZipInfo("ninja")
+                    info.external_attr = 0o755 << 16
+                    zf.writestr(info, b"#!/bin/sh\n")
+            else:
+                raise AssertionError(f"unexpected fetch: {name}")
+
+        disk_ok = mock.Mock(free=native.RESERVE + 10_000_000_000)
+        with mock.patch.dict(os.environ, runner_env), \
+                mock.patch.object(native.platform, "machine", return_value="x86_64"), \
+                mock.patch.object(native, "NDK_INPUTS", self.fixture_inputs), \
+                mock.patch.object(native.shutil, "disk_usage", return_value=disk_ok), \
+                mock.patch.object(native, "fetch", side_effect=fake_fetch):
+            native.bootstrap()
+        self.assertEqual(fetched, ["cmake", "ninja"])
+        self.assertTrue((self.tools / "cmake-4.5.1-linux-x86_64/bin/cmake").is_file())
+        self.assertTrue((self.tools / "ninja/ninja").is_file())
+
     def test_reserve_and_archive_budget(self):
         self.assertEqual(native.RESERVE, 10_000_000_000)
         self.assertEqual(sum(r[1] for r in native.ARCHIVES.values()), 805_777_263)

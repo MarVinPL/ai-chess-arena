@@ -47,6 +47,9 @@ jobs:
         with:
           persist-credentials: false
           submodules: false
+          sparse-checkout: |
+            .github/actions
+            scripts
       - name: Read and validate pinned gitlink
         id: pin
         shell: bash
@@ -153,6 +156,9 @@ jobs:
         with:
           persist-credentials: false
           submodules: false
+          sparse-checkout: |
+            .github/actions
+            scripts
       - name: Read and validate pinned gitlink
         id: pin
         shell: bash
@@ -243,6 +249,10 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
           submodules: false
+          sparse-checkout: |
+            scripts
+            remote_worker_gui
+            tests
       - name: Verify checked-out SHA
         shell: bash
         run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
