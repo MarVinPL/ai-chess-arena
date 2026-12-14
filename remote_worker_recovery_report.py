@@ -36,15 +36,17 @@ def inspect_unresolved_jobs(db_path):
 def _inspect_legacy(db, now):
     rows = db.execute('''SELECT b.job_id,b.worker_id,b.tournament_id,b.pairing_id,
         b.checkpoint_sha256,b.fen,s.state,s.job_id,s.deadline,
-        r.state,c.payload_json,c.sha256
+        r.state,c.payload_json,c.sha256,
+        (r.job_id IS NOT NULL AND r.worker_id IS NOT b.worker_id)
         FROM remote_job_binding b
         LEFT JOIN worker_job_safety s ON s.worker_id=b.worker_id
         LEFT JOIN worker_result_journal r ON r.job_id=b.job_id
         LEFT JOIN tournament_checkpoints c ON c.tournament_id=b.tournament_id
         WHERE r.state='pending_application' OR r.job_id IS NULL
+            OR r.worker_id IS NOT b.worker_id
         ORDER BY b.tournament_id,b.job_id''').fetchall()
     report = []
-    for job_id, worker, tournament, pairing, digest, fen, state, active_job, deadline, result_state, payload, saved_hash in rows:
+    for job_id, worker, tournament, pairing, digest, fen, state, active_job, deadline, result_state, payload, saved_hash, owner_conflict in rows:
         checkpoint_matches = False
         if payload is not None and saved_hash == digest and hashlib.sha256(payload.encode()).hexdigest() == saved_hash:
             try:
@@ -53,7 +55,9 @@ def _inspect_legacy(db, now):
                     data.get('pairing', {}).get('id') == pairing and data.get('fen') == fen)
             except (ValueError, TypeError, AttributeError):
                 pass
-        if result_state == 'pending_application':
+        if owner_conflict:
+            action = 'manual_result_owner_conflict'
+        elif result_state == 'pending_application':
             action = 'review_staged_result' if checkpoint_matches else 'manual_checkpoint_conflict'
         elif not checkpoint_matches:
             action = 'manual_checkpoint_conflict'
@@ -216,8 +220,10 @@ def _inspect_recovery_snapshot(db, now, gaps):
     by_assignment = {r['job_id']: r for r in assignments}
     by_result = {r['job_id']: r for r in results}
     by_journal = {r['job_id']: r for r in journal}
-    legacy_ids = ({r['job_id'] for r in _rows(db, 'remote_job_binding', 'job_id', gaps)}
-                  if 'remote_job_binding' in base_tables else set())
+    legacy_owners = ({r['job_id']: r['worker_id'] for r in
+                      _rows(db, 'remote_job_binding', 'job_id,worker_id', gaps)}
+                     if 'remote_job_binding' in base_tables else {})
+    legacy_ids = set(legacy_owners)
     jobs = []
     for job_id in sorted(set(by_assignment) | set(by_result) | set(by_journal), key=str):
         a, r, h = by_assignment.get(job_id), by_result.get(job_id), by_journal.get(job_id)
@@ -225,6 +231,10 @@ def _inspect_recovery_snapshot(db, now, gaps):
         # never reclassify them as successfully finalized phone assignments.
         if a is None and r is None and h is not None and h['admission_history_json'] is None:
             if job_id in legacy_ids:
+                if h['worker_id'] != legacy_owners[job_id]:
+                    jobs.append({'job_id': job_id, 'worker_id': legacy_owners[job_id],
+                                 'classification': 'CONFLICT', 'reason': 'legacy_result_owner_mismatch',
+                                 'checkpoint_status': 'UNVERIFIED', 'action': 'HOLD'})
                 continue
             jobs.append({'job_id': job_id, 'worker_id': h['worker_id'],
                          'classification': 'UNKNOWN', 'reason': 'legacy_or_unbound_journal',
@@ -297,11 +307,10 @@ def _inspect_recovery_snapshot(db, now, gaps):
         jobs.append(item)
 
     # A safety row for a job owned by another worker is not accounted for.
-    legacy_owners = {r['job_id']: r['worker_id'] for r in
-                     _rows(db, 'remote_job_binding', 'job_id,worker_id', gaps)} if 'remote_job_binding' in base_tables else {}
     known_owners = dict(legacy_owners)
-    for source in (by_journal, by_result, by_assignment):
-        known_owners.update({job: row['worker_id'] for job, row in source.items()})
+    for source in (by_assignment, by_result, by_journal):
+        for job, row in source.items():
+            known_owners.setdefault(job, row['worker_id'])
     for worker_id, state in sorted(safety.items(), key=lambda entry: str(entry[0])):
         if state['job_id'] is not None and known_owners.get(state['job_id']) != worker_id:
             jobs.append({'job_id': state['job_id'], 'worker_id': worker_id,
@@ -313,6 +322,7 @@ def _inspect_recovery_snapshot(db, now, gaps):
 
     pmap, smap, rmap, hmap = map(index, (pauses, resumes, reports, handoffs))
     stop = []
+    represented_generations = set()
     executions_by_lease = {r['lease_sha256']: r for r in executions}
     proofs_by_lease = {r['lease_sha256']: r for r in proofs}
     for key in sorted(set(pmap) | set(smap) | set(rmap) | set(hmap), key=str):
@@ -321,9 +331,11 @@ def _inspect_recovery_snapshot(db, now, gaps):
                               receipts, hmap.get(key), a)
         if a is not None and a['worker_id'] != key[0]:
             status = 'CONFLICT'
-        pause, handoff = pmap.get(key), hmap.get(key)
+        pause, handoff, native_report = pmap.get(key), hmap.get(key), rmap.get(key)
         lease = (pause['stop_lease_sha256'] if pause else
-                 handoff['lease_sha256'] if handoff else None)
+                 handoff['lease_sha256'] if handoff else
+                 native_report['lease_sha256'] if native_report else None)
+        represented_generations.add((*key, lease))
         execution = executions_by_lease.get(lease)
         proof = proofs_by_lease.get(lease)
         if execution and (execution['worker_id'], execution['job_id']) != key:
@@ -340,19 +352,42 @@ def _inspect_recovery_snapshot(db, now, gaps):
         stop.append({'worker_id': key[0], 'job_id': key[1],
                      'classification': 'STOP_RECONCILIATION_REQUIRED',
                      'ack_status': status, 'resume_present': key in smap,
+                     'lease_sha256': lease,
                      'native_execution_present': execution is not None,
                      'pending_proof_present': proof is not None, 'action': 'HOLD'})
-    # Orphaned pending supervisor proofs and unclosed executions remain visible.
-    proof_leases = {r['lease_sha256'] for r in proofs}
-    for e in executions:
-        key = (e['worker_id'], e['job_id'])
-        if key not in pmap and key not in smap and key not in rmap and key not in hmap and (
-                e['lease_sha256'] in proof_leases or e['termination_evidence_event'] is None):
-            stop.append({'worker_id': key[0], 'job_id': key[1],
-                         'classification': 'STOP_RECONCILIATION_REQUIRED',
-                         'ack_status': 'UNVERIFIED', 'resume_present': False, 'action': 'HOLD'})
-    if proof_leases - {r['lease_sha256'] for r in executions}:
+    # The same worker/job can have several persisted generations. A row for
+    # one lease never covers a different lease. Retain each unresolved identity
+    # separately, even if a current pause/report/handoff already exists.
+    def append_unverified_generation(worker, job, lease):
+        identity = (worker, job, lease)
+        if identity in represented_generations:
+            return
+        represented_generations.add(identity)
+        execution = executions_by_lease.get(lease)
+        stop.append({'worker_id': worker, 'job_id': job,
+                     'lease_sha256': lease,
+                     'classification': 'STOP_RECONCILIATION_REQUIRED',
+                     'ack_status': 'UNVERIFIED', 'resume_present': False,
+                     'native_execution_present': execution is not None,
+                     'pending_proof_present': lease in proofs_by_lease,
+                     'action': 'HOLD'})
+
+    for native in sorted(reports + handoffs,
+                         key=lambda r: (r['worker_id'], r['job_id'], r['lease_sha256'])):
+        append_unverified_generation(native['worker_id'], native['job_id'], native['lease_sha256'])
+    for execution in sorted(executions, key=lambda r: r['lease_sha256']):
+        if (execution['lease_sha256'] in proofs_by_lease
+                or execution['termination_evidence_event'] is None):
+            append_unverified_generation(execution['worker_id'], execution['job_id'],
+                                         execution['lease_sha256'])
+    orphan_proofs = set(proofs_by_lease) - set(executions_by_lease)
+    if orphan_proofs:
         gaps.append('orphan_native_stop_proof')
+        # A proof without an execution owner is a gap, not evidence that the
+        # current worker/job owns it. Preserve an unbound generation marker.
+        represented_leases = {identity[2] for identity in represented_generations}
+        for lease in sorted(orphan_proofs - represented_leases):
+            append_unverified_generation(None, None, lease)
 
     # Missing inventory cannot qualify terminal completion even if an isolated
     # historical row has a well-formed checksum.

@@ -284,3 +284,95 @@ def test_R15_mismatched_supervisor_proof_is_visible(tmp_path):
     assert item['ack_status'] == 'CONFLICT'
     assert item['pending_proof_present']
     assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize('state', ['pending_application', 'applied'])
+def test_P1_legacy_result_owner_mismatch_is_conflict(tmp_path, state):
+    path, journal, _, sha = setup_game(tmp_path)
+    WorkerInferenceDelivery(path)
+    WorkerUpdatePause(path)
+    worker, job = 'worker_12345678', 'job_12345678'
+    journal.assign_bound(worker, job, tournament_id=1,
+                         pairing_id=7, expected_sha256=sha, timeout_seconds=90)
+    journal.stage_validated(worker, job, {'job_id': job, 'uci': 'e2e4'})
+    # Synthetic persisted conflict; no live authority or Worker is involved.
+    sql(path, 'UPDATE worker_result_journal SET worker_id=?,state=?',
+        ('worker_other_fixture', state))
+    before = path.read_bytes()
+    observed = report(path)
+    assert observed['status'] == 'UNKNOWN' and observed['action'] == 'HOLD'
+    assert observed['legacy'][0]['action'] == 'manual_result_owner_conflict'
+    assert inspect_unresolved_jobs(path)[0]['action'] == 'manual_result_owner_conflict'
+    assert observed['jobs'] == [{
+        'job_id': job, 'worker_id': worker, 'classification': 'CONFLICT',
+        'reason': 'legacy_result_owner_mismatch',
+        'checkpoint_status': 'UNVERIFIED', 'action': 'HOLD'}]
+    assert path.read_bytes() == before
+
+
+def test_P2_distinct_unclosed_generations_are_not_collapsed(tmp_path):
+    import hashlib
+    path, delivery, worker, job, _, _, result = pending(tmp_path, 4)
+    pause = WorkerUpdatePause(path, clock=delivery.clock)
+    pause.request(worker, job['job_id'])
+    current = hashlib.sha256(result['lease_token'].encode()).hexdigest()
+    older = [x*64 for x in ('0','1','2') if x*64 != current][:2]
+    for index, lease in enumerate(older):
+        sql(path, """INSERT INTO worker_native_stop_executions
+            (lease_sha256,worker_id,job_id,instance_id,started_signature)
+            VALUES(?,?,?,?,?)""",
+            (lease, worker, job['job_id'], 'fixture_instance_'+str(index), b'fixture'))
+    before = path.read_bytes()
+    observed = report(path)
+    assert observed['status'] == 'UNKNOWN'
+    rows = {r['lease_sha256']: r for r in observed['stop']}
+    assert len(observed['stop']) == len(rows) == 3
+    assert set(rows) == {current, *older}
+    assert rows[current]['ack_status'] == 'REQUESTED'
+    for lease in older:
+        assert rows[lease]['ack_status'] == 'UNVERIFIED'
+        assert rows[lease]['native_execution_present']
+        assert rows[lease]['action'] == 'HOLD'
+    assert result['lease_token'] not in repr(observed)
+    assert path.read_bytes() == before
+
+
+def test_P2_conflicting_report_and_handoff_generations_remain_visible(tmp_path):
+    import hashlib
+    path, delivery, worker, job, _, _, result = pending(tmp_path, 4)
+    pause = WorkerUpdatePause(path, clock=delivery.clock)
+    request = pause.request(worker, job['job_id'])
+    current = hashlib.sha256(result['lease_token'].encode()).hexdigest()
+    report_lease, handoff_lease = [x*64 for x in ('0','1','2') if x*64 != current][:2]
+    sql(path, """INSERT INTO worker_native_stop_reports
+        (worker_id,job_id,request_id,lease_sha256,received_at) VALUES(?,?,?,?,?)""",
+        (worker,job['job_id'],request,report_lease,1000))
+    sql(path, """INSERT INTO worker_native_stop_handoffs
+        (worker_id,job_id,lease_sha256) VALUES(?,?,?)""",
+        (worker,job['job_id'],handoff_lease))
+    before = path.read_bytes()
+    observed = report(path)
+    rows = {r['lease_sha256']: r for r in observed['stop']}
+    assert observed['status'] == 'UNKNOWN'
+    assert len(rows) == len(observed['stop']) == 3
+    assert rows[current]['ack_status'] == 'CONFLICT'
+    assert rows[report_lease]['ack_status'] == rows[handoff_lease]['ack_status'] == 'UNVERIFIED'
+    assert path.read_bytes() == before
+
+
+def test_P2_orphan_proof_is_visible_without_inventing_owner(tmp_path):
+    path, _, _, _, _, _, _ = pending(tmp_path)
+    lease = '3'*64
+    sql(path, """INSERT INTO worker_native_stop_pending_proofs
+        (lease_sha256,request_id,checkpoint_sha256,signature,evidence_event)
+        VALUES(?,?,?,?,'terminated')""", (lease,'4'*32,'5'*64,b'fixture'))
+    before = path.read_bytes()
+    observed = report(path)
+    assert observed['status'] == 'UNKNOWN'
+    assert 'orphan_native_stop_proof' in observed['gaps']
+    assert observed['stop'] == [{
+        'worker_id': None, 'job_id': None, 'lease_sha256': lease,
+        'classification': 'STOP_RECONCILIATION_REQUIRED',
+        'ack_status': 'UNVERIFIED', 'resume_present': False,
+        'native_execution_present': False, 'pending_proof_present': True, 'action': 'HOLD'}]
+    assert path.read_bytes() == before
