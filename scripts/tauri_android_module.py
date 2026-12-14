@@ -272,7 +272,7 @@ def normalize_app(data):
         data = data.replace(b"android {\n" + NATIVE_PACKAGING, b"android {\n", 1)
     data, n = re.subn(rb"(?m)^        minSdk = (?:[1-9]|[1-3][0-9])$", b"        minSdk = @MIN@", data)
     require(n == 1, "unqualified app minSdk")
-    data, n = re.subn(rb'(?m)^    rootDirRel = "(?:\.\./){1,6}\.\."$', b'    rootDirRel = "@ROOT@"', data)
+    data, n = re.subn(rb'(?m)^    rootDirRel = "(?:\.\./){1,6}\.\./?"$', b'    rootDirRel = "@ROOT@"', data)
     require(n == 1, "unqualified Rust root path")
     pattern = rb'(?m)(?:^                jniLibs\.keepDebugSymbols\.add\("\*/(?:arm64-v8a|armeabi-v7a|x86|x86_64)/\*\.so"\)\n)+'
     blocks = re.findall(pattern, data)
@@ -305,11 +305,24 @@ def qualify_rust_plugin(data):
     require(digest(data) == RUST_NORMALIZED_SHA, "unknown Rust plugin template")
 
 
+RUST_PLUGIN_PATHS = (
+    "buildSrc/src/main/java/pl/marvin/aichessarena/worker/kotlin/RustPlugin.kt",
+    "buildSrc/src/main/kotlin/RustPlugin.kt",
+)
+
+
+def rust_plugin_rel(android):
+    found = [rel for rel in RUST_PLUGIN_PATHS
+             if (android / rel).exists() or (android / rel).is_symlink()]
+    require(len(found) == 1, "missing or ambiguous RustPlugin.kt")
+    return found[0]
+
+
 def migration_plan(android, migrated=False):
     # All preconditions checked before any writes. Exact source-only
     # qualification, not evidence that AGP's runtime task graph is compatible.
     verify_app_rules(android)
-    qualify_rust_plugin(read_regular(android / "buildSrc/src/main/kotlin/RustPlugin.kt"))
+    qualify_rust_plugin(read_regular(android / rust_plugin_rel(android)))
     result = {}
     for name, hashes, literals in (
         ("build.gradle.kts", ROOT_SHA, (KGP_CLASSPATH,)),
@@ -441,11 +454,12 @@ def verify(worker, *, generated=False, allow_build=False):
     check_generated(android, required=generated)
     migrated = migration_plan(android, migrated=True)
     files = inventory(android / MODULE, allow_build)
+    rust_rel = rust_plugin_rel(android)
     return {f"{MODULE}/{name}": sha for name, sha in sorted(files.items())} | {
         MANIFEST: digest(manifest_bytes()), "settings.gradle": digest(SETTINGS),
         APP_RULES: verify_app_rules(android),
         **{name: digest(data) for name, data in migrated.items()},
-        "buildSrc/src/main/kotlin/RustPlugin.kt": digest(read_regular(android / "buildSrc/src/main/kotlin/RustPlugin.kt"))}
+        rust_rel: digest(read_regular(android / rust_rel))}
 
 
 def prepare(worker, directory):

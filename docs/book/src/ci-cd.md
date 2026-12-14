@@ -538,6 +538,7 @@ ET01–ET12 sprawdzają ścieżki pozytywne i negatywne na fixture. Obserwacje p
 
 Po scaleniu #577 (`npm 12.2.3`, Node 26.15.0, Rust 1.100.1) skorygowano trzy niezgodności na runnerach GitHub:
 
-- `setup-node-source-cache.yml` używa `sparse-checkout` (`.github/actions`, `scripts` oraz w `toolchain-only` `remote_worker_gui`, `tests`), pomijając katalog `deploy/`, co usuwa błąd checkoutu Windows na nazwach plików systemd (`\x2d`).
+- `setup-node-source-cache.yml` na `windows-2022` eksportuje wyłącznie potrzebne skrypty i gitlink przez `git fetch`/`git show`/`git update-index` (jak `worker-multiplatform.yml`), omijając `git checkout` na plikach systemd w `deploy/` (`\x2d`).
 - `scripts/native_android_toolchain.py` rozpoznaje preinstalowany na runnerze `ubuntu-24.04` katalog `$ANDROID_HOME/ndk/30.0.16248370`: bez nadpisywania uruchamia pełną weryfikację SHA-256 (`verify_ndk`) i w razie zgodności pomija pobieranie archiwum NDK, instalując wyłącznie `cmake` i `ninja` do `RUNNER_TEMP/arena-native-tools` (symlinki i niezgodne hashe nadal są odrzucane).
 - `worker-multiplatform.yml` w jobie Windows wywołuje lokalne `.\node_modules\.bin\tauri.cmd build --no-bundle -- --bin ai-chess-arena-worker` bezpośrednio po `npm ci`, omijając obcinanie `--` przez `npx` z `npm 12.2.3`.
+- `scripts/tauri_android_module.py` obsługuje ścieżkę `buildSrc/src/main/java/pl/marvin/aichessarena/worker/kotlin/RustPlugin.kt` generowaną przez `@tauri-apps/cli 2.13.0` oraz opcjonalny końcowy ukośnik w `rootDirRel = "../../../"`.
