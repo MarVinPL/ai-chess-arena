@@ -179,3 +179,31 @@ button.stop{background:#744b4b;border-color:#986363}
  .tournament-standings-table .standing-disclosure dd{margin:0 0 4px;color:var(--arena-text);font-variant-numeric:tabular-nums}
  .tournament-standings-table .standing-disclosure dd:last-child{margin-bottom:0}
 }
+
+/* Issue #648: Head-to-Head tournament matrix and PGN/Lichess export preview */
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.tournament-h2h-matrix{margin:10px 0 14px;max-width:100%}
+.tournament-h2h-title{font-size:14px;margin:0 0 6px;color:#d6e6ef}
+.tournament-h2h-scroll{overflow-x:auto;max-width:100%;border:1px solid #38515c;border-radius:8px}
+.tournament-h2h-table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
+.tournament-h2h-table th,.tournament-h2h-table td{padding:7px 8px;border:1px solid #2b414b;text-align:center}
+.tournament-h2h-table thead th{background:#122530;color:#e6f2f8;white-space:nowrap}
+.tournament-h2h-table .h2h-model-name{text-align:left;font-weight:600;color:#eef7fc;background:#102029;min-width:120px;overflow-wrap:anywhere}
+.tournament-h2h-table .h2h-cell--self{background:#0d1a22;color:#93aebc}
+.tournament-h2h-table .h2h-cell--empty{color:#93aebc}
+.tournament-h2h-table .h2h-cell--positive{background:#123429;color:#b8f3da;font-weight:600}
+.tournament-h2h-table .h2h-cell--negative{background:#3a1920;color:#ffc4cc;font-weight:600}
+.tournament-h2h-table .h2h-cell--even{background:#1b2c36;color:#d8e9f2}
+.tournament-h2h-table .h2h-metric{white-space:nowrap;color:#d8e9f2}
+
+.saved-game-row{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 0;border-bottom:1px solid #253943}
+.saved-game-row:last-child{border-bottom:0}
+.saved-game-summary{flex:1 1 280px;overflow-wrap:anywhere}
+.saved-game-actions{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
+.saved-game-btn{padding:4px 9px;font-size:12px}
+.saved-game-link{color:#bcd7ff;font-size:12px;text-decoration:underline}
+.saved-game-link--lichess{color:#a9e5cf}
+.game-export-preview{margin-top:10px;padding:10px;border:1px solid #38515c;border-radius:8px;background:#0e1c24;max-width:100%}
+.game-export-header{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.game-export-actions{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
+.game-export-pgn{margin:0;padding:8px;max-height:260px;overflow:auto;background:#091318;border:1px solid #253943;border-radius:6px;font-size:12px;line-height:1.45;color:#dceaf2;white-space:pre-wrap;overflow-wrap:anywhere}

@@ -52,7 +52,7 @@
 <div id="model-status-note" class="notice">Odczytuję rejestr i lokalny magazyn modeli…</div>
 <div class="notice">Ruchy w partiach są sprawdzane przez python-chess. Propozycja spoza listy legalnych ruchów jest odrzucana i nie trafia na planszę.</div>
 </div><div id="error" class="status error"></div></aside></div>
-<section class="panel history"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><h3 style="margin:0 0 8px" data-icon="history">Zapisane partie</h3><div class="controls" style="margin:0"><a href="/api/export/pgn" style="color:#bcd7ff" data-icon="file-down">Eksport PGN</a><a href="/api/export/csv" style="color:#bcd7ff" data-icon="file-down">Eksport CSV</a></div></div><div id="games" class="moves">Brak zakończonych partii.</div></section></div>
+<section class="panel history"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><h3 style="margin:0 0 8px" data-icon="history">Zapisane partie</h3><div class="controls" style="margin:0"><a href="/api/export/pgn" style="color:#bcd7ff" data-icon="file-down">Eksport PGN</a><a href="/api/export/csv" style="color:#bcd7ff" data-icon="file-down">Eksport CSV</a></div></div><div id="games" class="moves">Brak zakończonych partii.</div><div id="game-export-preview" class="game-export-preview" hidden aria-live="polite"></div></section></div>
 <section class="panel history" id="live-panel">
 <h3 style="margin:0 0 10px" data-icon="activity">Podgląd pracy modeli na żywo</h3>
 <section class="execution-progress" aria-label="Postęp wykonania turnieju">
@@ -222,7 +222,7 @@
 <form class="controls" id="tournament-statistics-form"><label for="tournament-statistics-stage">Faza</label>
 <select id="tournament-statistics-stage"><option value="league">Liga</option><option value="draft">Puchar</option></select>
 <button type="submit" data-icon="search">Pokaż statystyki</button></form>
-<p id="tournament-statistics-status" role="status"></p><ul id="tournament-statistics-list"></ul>
+<p id="tournament-statistics-status" role="status"></p><div id="tournament-h2h-matrix" class="tournament-h2h-matrix" aria-live="polite"></div><ul id="tournament-statistics-list"></ul>
 </section></section><section id="tournament-pane-fixtures" role="tabpanel" aria-labelledby="tournament-tab-fixtures" tabindex="0" hidden><h5 id="tournament-heading-fixtures" data-icon="calendar">Terminarz</h5><section aria-labelledby="tournament-queue-title">
 <h6 id="tournament-queue-title" data-icon="list">Kolejka wykonania</h6>
 <div id="tournament-queue" aria-live="polite"></div>

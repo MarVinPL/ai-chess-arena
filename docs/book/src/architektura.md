@@ -59,3 +59,7 @@ WorkerUpdatePause pozostaje jedynym koordynatorem atomowej finalizacji przerwane
 ## Rozszerzona projekcja rejestru Workerów (#649)
 
 `remote_worker_registry.registry_snapshot(..., include_details=True)` rozszerza odczytową projekcję SQLite (`mode=ro`, pojedyncza transakcja `BEGIN`) o opcjonalne pola obserwacyjne dla panelu WWW: `loaded_model` (rozwiązanie zgłoszonego SHA-256 przez `model_versions` i `league_models`), `readiness` (obserwacyjny status `ready`/`busy`/`not_ready` oraz kody przyczyn), `active_job` (z `deadline`), `recent_jobs` (do 5 ostatnich wpisów z `worker_task_metrics`) oraz `tokens_per_second` (gdy raportowane). Domyślne wywołanie bez `include_details=True` zachowuje wcześniejszy format odpowiedzi.
+
+## Macierz Head-to-Head i eksport PGN z metadanymi (#648)
+
+Kalkulacja macierzy Head-to-Head, odsetka nielegalnych ruchów oraz pomocników eksportu PGN i linku analizy Lichess znajduje się w module tylko-do-odczytu `tournament_statistics.py`. Warstwa HTTP w `web_panel_read_api.py` korzysta z tych samych, istniejących tras odczytowych (`/api/tournaments/<id>/statistics`, `/api/games`, `/api/games/<id>`, `/api/games/<id>/pgn`, `/api/export/pgn`), nie modyfikując zapisu rozgrywki ani ścieżek mutujących.

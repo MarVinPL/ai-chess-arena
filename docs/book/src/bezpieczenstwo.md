@@ -184,3 +184,7 @@ Kandydat źródłowy aktualizuje wyłącznie przypięcie RECIPE_SHA estymatora d
 ## Granica bezpieczeństwa projekcji panelu Workerów (#649)
 
 Rozszerzony odczyt `/api/remote-workers/registry` (`registry_snapshot(..., include_details=True)`) działa wyłącznie za bramką sesji panelu WWW w połączeniu `mode=ro`. Projekcja odczytuje wyłącznie statusy blokad i metadane zadań; nigdy nie zwraca tokenów maszyn, ich skrótów (`token_digest`), `hold_token`, `nonce` ani epoki zgody telemetrii, i nie zastępuje walidacji zapisu `check_assignment`.
+
+## Sanitizacja eksportu PGN i linków zewnętrznych Lichess (#648)
+
+Funkcje eksportu PGN w `tournament_statistics.py` neutralizują znaki nowej linii, cudzysłowy i nawiasy klamrowe w nagłówkach oraz komentarzach PGN, nie uruchamiając parsera mutującego stan gry. Panel WWW waliduje adresy analizy zewnętrznej funkcją `isSafeLichessUrl` (dopuszczany jest wyłącznie prefiks `https://lichess.org/`) i otwiera linki z atrybutem `rel="noopener noreferrer"`. Nie dodano nowych tras HTTP ani wyjątków w bramce sesji panelu.

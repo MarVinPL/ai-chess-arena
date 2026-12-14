@@ -88,7 +88,92 @@ function renderLastMove(moves=[]){const last=Array.isArray(moves)?moves[moves.le
 function formatMaterialScore(score){return score>0?'+'+score:String(score);}
 function draw(fen,moves=[]){if(!fen)return;lastBoardFen=fen;lastBoardMoves=moves;const rows=fen.split(' ')[0].split('/');let html='';const position={white:[],black:[]};rows.forEach((row,r)=>{let files=[];for(const ch of row){if(/[1-8]/.test(ch))for(let i=0;i<+ch;i++)files.push('');else files.push(ch)}files.forEach((p,c)=>{if(Object.prototype.hasOwnProperty.call(pieces,p)){const color=p===p.toUpperCase()?'white':'black';position[color].push(inventoryNames[p.toLowerCase()]+' '+String.fromCharCode(97+c)+(8-r));}html+=`<div class="sq ${(r+c)%2?'dark':'light'}" data-file="${String.fromCharCode(97+c)}" data-rank="${8-r}" data-piece-color="${p?(p===p.toUpperCase()?'white':'black'):'empty'}"><span class="piece">${pieceMarkup(p)}</span></div>`})});const last={white:[...moves].reverse().find(m=>m.color==='white'||(m.ply&&m.ply%2===1)),black:[...moves].reverse().find(m=>m.color==='black'||(m.ply&&m.ply%2===0))};const square=s=>{if(!/^[a-h][1-8]$/.test(s||''))return null;return {x:(s.charCodeAt(0)-97)*100+50,y:(8-Number(s[1]))*100+50}};let arrows='';for(const [color,move] of Object.entries(last)){if(!move||!/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(move.uci||''))continue;const from=square(move.uci.slice(0,2)),to=square(move.uci.slice(2,4));const x1=from.x,y1=from.y,x2=to.x,y2=to.y;const dx=x2-x1,dy=y2-y1,len=Math.hypot(dx,dy)||1;const ex=x2-dx/len*17,ey=y2-dy/len*17;const stroke=color==='white'?'#35d2c0':'#f2b65e';const marker=color==='white'?'arrow-white':'arrow-black';arrows+=`<path d="M ${x1} ${y1} L ${ex} ${ey}" stroke="${stroke}" stroke-width="9" stroke-linecap="round" opacity=".95" marker-end="url(#${marker})"/>`;}const marks=['white','black'].map(color=>{const m=last[color];if(!m||!/^[a-h][1-8][a-h][1-8]/.test(m.uci||''))return '';return [m.uci.slice(0,2),m.uci.slice(2,4)].map(s=>{const q=square(s);const col=s.charCodeAt(0)-97,row=8-Number(s[1]);return `<rect x="${col*100+3}" y="${row*100+3}" width="94" height="94" rx="7" fill="none" stroke="${color==='white'?'#35d2c0':'#f2b65e'}" stroke-width="5" opacity=".85"/>`}).join('')}).join('');const overlay=`<svg class="board-arrows" viewBox="0 0 800 800" aria-hidden="true"><defs><marker id="arrow-white" markerWidth="7" markerHeight="7" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="#35d2c0" stroke="#173b3a" stroke-width=".6"/></marker><marker id="arrow-black" markerWidth="7" markerHeight="7" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="#f2b65e"/></marker></defs>${marks}${arrows}</svg>`;const board=$('board');board.innerHTML=html+overlay;const label='Szachownica z aktualną pozycją. Białe: '+(position.white.join(', ')||'brak bierek')+'. Czarne: '+(position.black.join(', ')||'brak bierek')+'.';if(board.getAttribute('aria-label')!==label)board.setAttribute('aria-label',label)}
 async function post(path){const r=await fetch(path,{method:'POST'});return r.json()}async function refresh(){try{const s=await (await fetch('/api/state')).json();if(!tournamentBoardActive){const previous=Array.isArray(s.moves)?s.moves.map((m,i)=>({...m,ply:i+1})):[];draw(s.fen,previous);renderLastMove(previous);}if(!tournamentBoardActive){renderPieceInventory(s.fen||START_FEN);$("white").textContent=(s.active_model||"Brak modelu")+" · białe";$("black").textContent=(s.active_model||"Brak modelu")+" · czarne";}$('online').textContent=s.llm_online?'Model lokalny online':'Model offline';$('online').style.color=s.llm_online?'#a9d5b5':'#ff9b9b';$('count').textContent=s.moves.length;$('avg').textContent=s.avg_move_seconds==null?'—':s.avg_move_seconds+' s';$('illegal').textContent=s.illegal_attempts;$('ram').textContent=s.memory_mb.MemAvailable? s.memory_mb.MemAvailable+' MB':'—';$('moves').textContent=s.moves.length?s.moves.map((m,i)=>`${i+1}. ${m.san}  (${m.uci}, ${m.seconds}s)`).join('\n'):'Brak ruchów.';$('status').textContent=s.game_over?`Koniec: ${s.result} · ${s.termination}`:s.running?'Partia trwa…':`Ruch: ${s.turn==='white'?'białych':'czarnych'}`;$('error').textContent=s.error||'';$('step').disabled=s.game_over||s.running||!s.llm_online;$('run').disabled=s.game_over||s.running||!s.llm_online;$('stop').disabled=!s.running;const reason=s.game_over?'Partia zakończona':s.running?'Partia już trwa':!s.llm_online?'Lokalny model jest offline':!s.active_model?'Brak gotowego modelu':null;for(const id of ['step','run']){$(id).title=$(id).disabled?(reason||'Ruch jest chwilowo niedostępny'):'';}$('stop').title=$('stop').disabled?'Brak uruchomionej partii':'';$('controls-note').textContent=reason&&($('step').disabled||$('run').disabled)?'Sterowanie: '+reason:'';loadGames()}catch(e){$('error').textContent='Błąd połączenia z aplikacją: '+e}}
-async function loadGames(){const g=await (await fetch('/api/games')).json();$('games').textContent=g.length?g.map(x=>{const label=x.adjudication_status==='adjudicated'?' · WYNIK ADJUDYKOWANY':x.adjudication_status==='unresolved'?' · FAILED / NIERozstrzygnięta':'';const reason=x.failure_reason?' · przyczyna: '+x.failure_reason:'';return `#${x.id} · ${x.white_model||x.white||'Białe'} vs ${x.black_model||x.black||'Czarne'} · ${x.started_at} · wynik ${x.result}${label}${reason} · ${x.move_count??x.moves} półruchów · avg ${x.avg_seconds}s · interwencje sędziego ${x.arbiter_interventions??0}`}).join('\\n'):'Brak zapisanych partii.'}
+function isSafeLichessUrl(url){return typeof url==='string'&&url.startsWith('https://lichess.org/')}
+function renderGameExportPreview(host,data){
+ if(!host)return;
+ host.hidden=false;
+ host.replaceChildren();
+ const header=document.createElement('div');header.className='game-export-header';
+ const title=document.createElement('strong');
+ title.textContent=`Partia #${data.id} · ${data.white_model||'Białe'} vs ${data.black_model||'Czarne'} · ${data.result||'*'}`;
+ const actions=document.createElement('div');actions.className='game-export-actions';
+ const pgnText=data.pgn_with_metadata||data.pgn||'';
+ const dl=document.createElement('a');
+ dl.className='saved-game-link';
+ dl.href='/api/games/'+data.id+'/pgn?download=1';
+ dl.download='game-'+data.id+'.pgn';
+ dl.textContent='Pobierz PGN (AI)';
+ actions.appendChild(dl);
+ const copyBtn=document.createElement('button');
+ copyBtn.type='button';copyBtn.className='secondary saved-game-btn';copyBtn.textContent='Kopiuj PGN';
+ copyBtn.onclick=async()=>{
+  try{
+   if(navigator.clipboard&&navigator.clipboard.writeText){await navigator.clipboard.writeText(pgnText);copyBtn.textContent='Skopiowano PGN';}
+   else copyBtn.textContent='Skopiuj ręcznie poniżej';
+  }catch(_){copyBtn.textContent='Błąd kopiowania';}
+ };
+ actions.appendChild(copyBtn);
+ if(isSafeLichessUrl(data.lichess_url)){
+  const lichess=document.createElement('a');
+  lichess.className='saved-game-link saved-game-link--lichess';
+  lichess.href=data.lichess_url;lichess.target='_blank';lichess.rel='noopener noreferrer';
+  lichess.textContent='Analizuj na Lichess';
+  actions.appendChild(lichess);
+ }
+ const closeBtn=document.createElement('button');
+ closeBtn.type='button';closeBtn.className='secondary saved-game-btn';closeBtn.textContent='Zamknij';
+ closeBtn.onclick=()=>{host.replaceChildren();host.hidden=true;};
+ actions.appendChild(closeBtn);
+ header.append(title,actions);
+ const pre=document.createElement('pre');pre.className='game-export-pgn';pre.textContent=pgnText||'Brak zapisu PGN.';
+ host.append(header,pre);
+}
+async function openGameExportPreview(gameId,targetHost){
+ const host=targetHost||$('game-export-preview');
+ if(!host)return;
+ host.hidden=false;
+ host.textContent='Wczytuję PGN z metadanymi AI…';
+ try{
+  const r=await fetch('/api/games/'+gameId,{cache:'no-store'});
+  const d=await r.json();
+  if(!r.ok)throw Error(d.error||('HTTP '+r.status));
+  renderGameExportPreview(host,d);
+ }catch(e){
+  host.textContent='Nie udało się odczytać partii #'+gameId+': '+e.message;
+ }
+}
+async function loadGames(){
+ const g=await (await fetch('/api/games')).json();
+ const host=$('games');
+ host.replaceChildren();
+ if(!Array.isArray(g)||!g.length){host.textContent='Brak zapisanych partii.';return;}
+ for(const x of g){
+  const row=document.createElement('div');row.className='saved-game-row';
+  const summary=document.createElement('span');summary.className='saved-game-summary';
+  const label=x.adjudication_status==='adjudicated'?' · WYNIK ADJUDYKOWANY':x.adjudication_status==='unresolved'?' · FAILED / NIERozstrzygnięta':'';
+  const reason=x.failure_reason?' · przyczyna: '+x.failure_reason:'';
+  summary.textContent=`#${x.id} · ${x.white_model||x.white||'Białe'} vs ${x.black_model||x.black||'Czarne'} · ${x.started_at} · wynik ${x.result}${label}${reason} · ${x.move_count??x.moves} półruchów · avg ${x.avg_seconds}s · interwencje sędziego ${x.arbiter_interventions??0}`;
+  const actions=document.createElement('span');actions.className='saved-game-actions';
+  const inspectBtn=document.createElement('button');
+  inspectBtn.type='button';inspectBtn.className='secondary saved-game-btn';inspectBtn.textContent='Podgląd PGN';
+  inspectBtn.onclick=()=>openGameExportPreview(x.id,$('game-export-preview'));
+  const pgnLink=document.createElement('a');
+  pgnLink.className='saved-game-link';
+  pgnLink.href='/api/games/'+x.id+'/pgn?download=1';
+  pgnLink.download='game-'+x.id+'.pgn';
+  pgnLink.textContent='PGN (AI)';
+  actions.append(inspectBtn,pgnLink);
+  if(isSafeLichessUrl(x.lichess_url)){
+   const lichess=document.createElement('a');
+   lichess.className='saved-game-link saved-game-link--lichess';
+   lichess.href=x.lichess_url;lichess.target='_blank';lichess.rel='noopener noreferrer';
+   lichess.textContent='Analizuj na Lichess';
+   actions.appendChild(lichess);
+  }
+  row.append(summary,actions);
+  host.appendChild(row);
+ }
+}
 $('step').onclick=async()=>{ $('step').disabled=true;try{const r=await post('/api/step');if(r.error)$('error').textContent=r.error}catch(e){$('error').textContent=String(e)}await refresh()};$('run').onclick=async()=>{await post('/api/run');await refresh()};$('stop').onclick=async()=>{await post('/api/stop');await refresh()};$('reset').onclick=async()=>{await post('/api/reset');await refresh()};
 function renderLocalExecutionResources(resources, now){
  const numeric=value=>typeof value==='number'&&Number.isFinite(value);
@@ -501,6 +586,9 @@ function renderTournamentFixtures(fixtures){
    }
    if(info.pgn){
     const link=document.createElement('a');link.href=info.pgn;link.target='_blank';link.rel='noopener noreferrer';link.textContent='Otwórz PGN partii #'+x.saved_game_id;link.dataset.icon='file-down';match.appendChild(link);
+    const previewBtn=document.createElement('button');previewBtn.type='button';previewBtn.className='secondary saved-game-btn';previewBtn.textContent='PGN (AI) / Lichess';
+    previewBtn.onclick=()=>openGameExportPreview(x.saved_game_id,$('tournament-game-previews'));
+    match.appendChild(previewBtn);
    }
    section.appendChild(match);
   }
@@ -646,10 +734,78 @@ let tournamentStatisticsRequest=0;
 const tournamentStatisticsForm=$('tournament-statistics-form');
 const tournamentStatisticsStatus=$('tournament-statistics-status');
 const tournamentStatisticsList=$('tournament-statistics-list');
+const tournamentH2HMatrix=$('tournament-h2h-matrix');
 
 function statisticsMeasure(value, unit){
  return value.samples===0?'brak danych':
    'średnia '+value.mean+' '+unit+', mediana '+value.median+' '+unit+' (próbki: '+value.samples+')';
+}
+
+function renderTournamentH2HMatrix(headToHead){
+ if(!tournamentH2HMatrix)return;
+ tournamentH2HMatrix.replaceChildren();
+ if(!headToHead||!Array.isArray(headToHead.matrix)||!headToHead.matrix.length)return;
+ const models=Array.isArray(headToHead.models)?headToHead.models:[];
+ const modelById=new Map(models.map(m=>[m.model_id,m]));
+ const title=document.createElement('h6');
+ title.className='tournament-h2h-title';
+ title.textContent='Tabela krzyżowa (Head-to-Head · W-D-L)';
+ const scroll=document.createElement('div');
+ scroll.className='tournament-h2h-scroll';
+ const table=document.createElement('table');
+ table.className='league-table tournament-h2h-table';
+ const caption=document.createElement('caption');
+ caption.className='sr-only';
+ caption.textContent='Macierz wyników Head-to-Head (wygrane-remisy-porażki), odsetek nielegalnych ruchów i średni czas ruchu';
+ table.appendChild(caption);
+ const thead=document.createElement('thead');
+ const headRow=document.createElement('tr');
+ const corner=document.createElement('th');corner.scope='col';corner.textContent='Model';headRow.appendChild(corner);
+ for(const col of headToHead.matrix){
+  const th=document.createElement('th');th.scope='col';th.textContent=col.name;headRow.appendChild(th);
+ }
+ const thIllegal=document.createElement('th');thIllegal.scope='col';thIllegal.textContent='Nielegalne %';headRow.appendChild(thIllegal);
+ const thAvg=document.createElement('th');thAvg.scope='col';thAvg.textContent='Śr. czas';headRow.appendChild(thAvg);
+ thead.appendChild(headRow);
+ table.appendChild(thead);
+ const tbody=document.createElement('tbody');
+ for(const row of headToHead.matrix){
+  const tr=document.createElement('tr');
+  const th=document.createElement('th');th.scope='row';th.className='h2h-model-name';th.textContent=row.name;tr.appendChild(th);
+  for(const cell of row.cells||[]){
+   const td=document.createElement('td');
+   if(cell===null){
+    td.className='h2h-cell h2h-cell--self';
+    td.textContent='—';
+    td.setAttribute('aria-label','Ten sam model');
+   }else if(!cell.played&&!cell.failed){
+    td.className='h2h-cell h2h-cell--empty';
+    td.textContent='—';
+    td.title=row.name+' vs '+cell.opponent_name+': brak rozegranych partii';
+   }else{
+    const tone=cell.wins>cell.losses?'h2h-cell--positive':cell.losses>cell.wins?'h2h-cell--negative':'h2h-cell--even';
+    td.className='h2h-cell '+tone;
+    td.textContent=`${cell.wins}-${cell.draws}-${cell.losses}`+(cell.failed?` (${cell.failed}!)`:'');
+    td.title=`${row.name} vs ${cell.opponent_name}: W ${cell.wins}, D ${cell.draws}, L ${cell.losses}`+(cell.failed?`, nieudane: ${cell.failed}`:'');
+   }
+   tr.appendChild(td);
+  }
+  const metrics=modelById.get(row.model_id)||{};
+  const tdIllegal=document.createElement('td');tdIllegal.className='h2h-metric';
+  if(metrics.illegal_move_rate===null||metrics.illegal_move_rate===undefined){
+   tdIllegal.textContent='—';
+  }else{
+   tdIllegal.textContent=(100*metrics.illegal_move_rate).toFixed(1)+'%';
+   tdIllegal.title=`Nielegalne próby: ${metrics.illegal_attempts??0} / ${metrics.total_attempts??0}`;
+  }
+  const tdAvg=document.createElement('td');tdAvg.className='h2h-metric';
+  tdAvg.textContent=(metrics.avg_move_seconds===null||metrics.avg_move_seconds===undefined)?'—':Number(metrics.avg_move_seconds).toFixed(2)+'s';
+  tr.append(tdIllegal,tdAvg);
+  tbody.appendChild(tr);
+ }
+ table.appendChild(tbody);
+ scroll.appendChild(table);
+ tournamentH2HMatrix.append(title,scroll);
 }
 
 tournamentStatisticsForm.addEventListener('submit',async event=>{
@@ -662,6 +818,7 @@ tournamentStatisticsForm.addEventListener('submit',async event=>{
  const request=++tournamentStatisticsRequest;
  const stage=$('tournament-statistics-stage').value;
  tournamentStatisticsList.replaceChildren();
+ if(tournamentH2HMatrix)tournamentH2HMatrix.replaceChildren();
  tournamentStatisticsStatus.textContent='Odczytuję pomiary…';
  try{
    const response=await fetch('/api/tournaments/'+tournamentId+'/statistics?stage='+stage,
@@ -669,13 +826,21 @@ tournamentStatisticsForm.addEventListener('submit',async event=>{
    const data=await response.json();
    if(request!==tournamentStatisticsRequest)return;
    if(!response.ok)throw Error(data.error);
+   renderTournamentH2HMatrix(data.head_to_head);
    const rows=data.players.map(player=>{
      const row=document.createElement('li');
      const heading=document.createElement('strong');heading.textContent=player.name;
      const result=document.createElement('p');
-     result.textContent='Wygrane: '+player.wins+' · remisy: '+player.draws+' · porażki: '+player.losses+
+     let summaryText='Wygrane: '+player.wins+' · remisy: '+player.draws+' · porażki: '+player.losses+
        ' · nieudane: '+player.failed+' · adjudykowane: '+player.adjudicated+' · skuteczność: '+
        (player.win_rate===null?'brak danych':(100*player.win_rate).toLocaleString('pl-PL')+'%');
+     if(player.illegal_move_rate!==undefined&&player.illegal_move_rate!==null){
+       summaryText+=' · nielegalne ruchy: '+(100*player.illegal_move_rate).toLocaleString('pl-PL',{maximumFractionDigits:1})+'%';
+     }
+     if(player.avg_move_seconds!==undefined&&player.avg_move_seconds!==null){
+       summaryText+=' · śr. czas ruchu: '+Number(player.avg_move_seconds).toFixed(2)+'s';
+     }
+     result.textContent=summaryText;
      row.append(heading,result);
      for(const config of player.configurations){
        const summary=document.createElement('p');
@@ -730,6 +895,7 @@ async function loadTournamentView(id){
  if(selectedTournamentId!==requestedId){
   tournamentStatisticsRequest++;
   tournamentStatisticsList.replaceChildren();
+  if(tournamentH2HMatrix)tournamentH2HMatrix.replaceChildren();
   tournamentStatisticsStatus.textContent='';
   selectTournamentTab('standings');
   renderTournamentQueue(null);

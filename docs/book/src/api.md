@@ -74,3 +74,9 @@ Handlery IPC nadzorcy (`runtime_supervisor_handlers.py`, `runtime_supervisor_ipc
 ## Rozszerzenie `/api/remote-workers/registry` (#649)
 
 Endpoint `/api/remote-workers/registry` w `web_panel_read_api.py` wywołuje `registry_snapshot(DB, include_details=True)`, zachowując wszystkie dotychczasowe pola każdego Workera i dodając wstecznie kompatybilne pola: `loaded_model`, `readiness` (`eligible`, `status`, `reasons`), `active_job`, `recent_jobs` oraz `tokens_per_second`. Wszystkie wartości mają charakter wyłącznie obserwacyjny i nie uczestniczą w autoryzacji ani przydziale zadań.
+
+## Tabela krzyżowa Head-to-Head i eksport PGN z metadanymi AI (#648)
+
+- `GET /api/tournaments/<id>/statistics?stage=league|draft` zachowuje dotychczasowe pola (`players`, `calendar_game_seconds`) i rozszerza odpowiedź o sekcję `head_to_head` (`models`, `matrix`) z bilansem W/D/L między parami modeli oraz polami per model: `move_count`, `illegal_attempts`, `total_attempts`, `illegal_move_rate` i `avg_move_seconds`.
+- `GET /api/games/<id>/pgn` (oraz `GET /api/export/pgn?metadata=1`, przy zachowaniu surowego eksportu domyślnego `/api/export/pgn`) zwraca PGN wzbogacony o nagłówki metadanych AI (`WhiteModel`, `BlackModel`, `GameId`, `TournamentId`, `WhiteWorker`, `BlackWorker`, `WhiteRuntime`, `BlackRuntime`, `WhiteAvgMoveSeconds`, `BlackAvgMoveSeconds`, `WhiteIllegalAttempts`, `BlackIllegalAttempts`, `AvgMoveSeconds`, `IllegalAttempts`, `AdjudicationStatus`) i komentarze per ruch (czas ruchu, liczba retry, identyfikator workera, interwencja arbitra). Parametr `?download=1` ustawia `Content-Disposition: attachment` przy zachowaniu domyślnego `inline`.
+- `GET /api/games` oraz `GET /api/games/<id>` udostępniają dodatkowo `pgn_url`, `lichess_url` (oraz `pgn_with_metadata` w widoku pojedynczej partii) bez dodawania nowych ścieżek w zamrożonym inwentarzu tras panelu.
