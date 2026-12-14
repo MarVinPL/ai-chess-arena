@@ -10,8 +10,8 @@ const tabs = {
   models: ['registry', 'catalog', 'audits', 'downloads', 'cache', 'history'],
 };
 const assets = new Map([
-  ['arena.css', 'css'], ['navigation.css', 'css'], ['board-redesign.css', 'css'],
-  ['arena.js', 'js'], ['navigation.js', 'js'], ['panel-icons.js', 'js'],
+  ['arena.css', 'css'], ['navigation.css', 'css'], ['board-redesign.css', 'css'], ['kiosk-mode.css', 'css'],
+  ['arena.js', 'js'], ['navigation.js', 'js'], ['panel-icons.js', 'js'], ['kiosk-mode.js', 'js'],
 ]);
 
 async function serveFixture(route, live = null) {
