@@ -909,6 +909,27 @@ def _resolve_pairing_players(players, pairing):
     return white, black
 
 
+def _phone_player_decision_id(db, player):
+    """Pin new phone assignments to the exact Arena-selected admission.
+
+    This is internal player metadata, not a checkpoint migration or a
+    replacement for assignment-time validation on the coordinator connection.
+    """
+    if not db.in_transaction:
+        raise ValueError("Phone admission requires an active Arena snapshot")
+    approval = model_allowlist.resolve_admitted_artifact(
+        db, model_id=player["model_id"], version_id=player["version_id"],
+        scope="PURE_AI",
+    )
+    if approval["sha256"] != player.get("model_sha256"):
+        raise ValueError("Arena player does not match the admitted artifact")
+    if "decision_id" in player and (
+        type(player["decision_id"]) is not int or player["decision_id"] != approval["decision_id"]
+    ):
+        raise ValueError("Arena player admission decision changed")
+    return approval["decision_id"]
+
+
 class TournamentPreflightError(RuntimeError):
     """Tournament cannot start until every entrant is independently ready."""
 
@@ -1167,6 +1188,7 @@ def tournament_loop(tournament_id):
         if not preflight['ready']:
             raise TournamentPreflightError(_preflight_error_message(preflight))
         preflight_passed = True
+        phone_inference_enabled = os.environ.get('ARENA_PHONE_INFERENCE_ENABLED') == '1'
         with league.connect() as c:
             tournament = c.execute('SELECT * FROM tournaments WHERE id=?', (tournament_id,)).fetchone()
             if tournament is None:
@@ -1190,6 +1212,12 @@ def tournament_loop(tournament_id):
                 player['thinking'] = player['inference']['thinking']
                 player['model_sha256'] = manifest.get('sha256')
                 player['draft_sha256'] = manifest.get('draft_sha256')
+            if phone_inference_enabled:
+                # One admission snapshot for the new assignments; do not infer
+                # or restore admission for any historical Worker lease.
+                c.execute('BEGIN')
+                for player in players.values():
+                    player['decision_id'] = _phone_player_decision_id(c, player)
             pairings = c.execute("SELECT id,white_model_id,black_model_id FROM tournament_pairings WHERE tournament_id=? AND status='pending' AND stage='league' ORDER BY id", (tournament_id,)).fetchall()
             if any(row['white_model_id'] == row['black_model_id'] for row in pairings):
                 raise RuntimeError('Nieprawidłowa para turniejowa: model nie może grać przeciwko samemu sobie')
@@ -1286,7 +1314,6 @@ def tournament_loop(tournament_id):
         # Optional phone inference is explicitly opt-in. The Arena retains
         # one sequential runner and sole checkpoint ownership; no remote fallback.
         from remote_worker_runner_selection import select_game_runner
-        phone_inference_enabled = os.environ.get('ARENA_PHONE_INFERENCE_ENABLED') == '1'
         phone_move_provider = None
         if phone_inference_enabled:
             from remote_worker_phone_move_provider import ArenaPhonePoolProvider

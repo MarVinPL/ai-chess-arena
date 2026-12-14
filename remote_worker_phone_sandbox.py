@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import secrets
 import sqlite3
 import time
@@ -268,14 +269,27 @@ def main() -> None:
     parser.add_argument("--source-db", type=Path, default=PRODUCTION_DB)
     parser.add_argument("--worker-id", default=DEFAULT_WORKER_ID)
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
-    parser.add_argument("--sha256", default=MODEL_SHA)
+    parser.add_argument("--sha256")
+    parser.add_argument("--model-id", type=int)
+    parser.add_argument("--version-id", type=int)
+    parser.add_argument("--decision-id", type=int)
     args = parser.parse_args()
+    selector = (args.model_id, args.version_id, args.decision_id)
+    if args.action == "arm":
+        if (any(value is None or value < 1 for value in selector)
+                or args.sha256 is None or not re.fullmatch(r"[a-f0-9]{64}", args.sha256)):
+            parser.error("arm requires explicit model, version, decision and SHA-256")
+    elif any(value is not None for value in selector):
+        parser.error("Admission selectors are accepted only for arm")
     if args.action == "bootstrap":
         prepare_sandbox(args.db, args.source_db, args.worker_id)
     elif args.action == "serve":
         serve(args.db, port=args.port)
     elif args.action == "arm":
-        arm_one_job(args.db, args.worker_id, args.sha256)
+        arm_one_job(args.db, args.worker_id, args.sha256, admission={
+            "model_id": args.model_id, "version_id": args.version_id,
+            "decision_id": args.decision_id, "scope": "PURE_AI",
+        })
     elif args.action == "status":
         status(args.db, args.worker_id)
     else:
