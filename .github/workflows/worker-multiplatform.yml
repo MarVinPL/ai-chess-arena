@@ -437,7 +437,7 @@ jobs:
         run: |
           npm ci
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          npx tauri build --no-bundle -- --bin ai-chess-arena-worker
+          .\node_modules\.bin\tauri.cmd build --no-bundle -- --bin ai-chess-arena-worker
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $exe = Get-Item src-tauri/target/release/ai-chess-arena-worker.exe
           $data = [IO.File]::ReadAllBytes($exe.FullName)

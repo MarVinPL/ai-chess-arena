@@ -44,9 +44,27 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: runner.os != 'Windows'
         with:
           persist-credentials: false
           submodules: false
+      - name: Export pinned setup-node scripts without Windows-invalid deploy paths
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q .
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+          test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          git update-ref HEAD "$GITHUB_SHA"
+          mkdir -p scripts .github/actions
+          git show HEAD:.gitmodules > .gitmodules
+          for helper in scripts/verify_cached_setup_node.py scripts/ci_npm_toolchain.cjs scripts/ci_npm_cache_key.cjs; do
+            git show "HEAD:$helper" > "$helper"
+          done
+          git update-index --add --cacheinfo "100644,$(git rev-parse HEAD:.gitmodules),.gitmodules"
+          git update-index --add --cacheinfo "160000,$(git rev-parse HEAD:.github/actions/setup-node),.github/actions/setup-node"
       - name: Read and validate pinned gitlink
         id: pin
         shell: bash
@@ -150,9 +168,27 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: runner.os != 'Windows'
         with:
           persist-credentials: false
           submodules: false
+      - name: Export pinned setup-node scripts without Windows-invalid deploy paths
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q .
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+          test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          git update-ref HEAD "$GITHUB_SHA"
+          mkdir -p scripts .github/actions
+          git show HEAD:.gitmodules > .gitmodules
+          for helper in scripts/verify_cached_setup_node.py scripts/ci_npm_toolchain.cjs scripts/ci_npm_cache_key.cjs; do
+            git show "HEAD:$helper" > "$helper"
+          done
+          git update-index --add --cacheinfo "100644,$(git rev-parse HEAD:.gitmodules),.gitmodules"
+          git update-index --add --cacheinfo "160000,$(git rev-parse HEAD:.github/actions/setup-node),.github/actions/setup-node"
       - name: Read and validate pinned gitlink
         id: pin
         shell: bash
@@ -239,10 +275,25 @@ jobs:
           [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$EXPECTED_SHA" = "$GITHUB_SHA"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: runner.os != 'Windows'
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
           submodules: false
+      - name: Export pinned toolchain-only scripts without Windows-invalid deploy paths
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q .
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+          test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          git update-ref HEAD "$GITHUB_SHA"
+          mkdir -p scripts remote_worker_gui tests
+          for helper in scripts/ci_npm_toolchain.cjs scripts/ci_npm_cache_key.cjs remote_worker_gui/package-lock.json tests/test_ci_npm_cache_key.cjs; do
+            git show "HEAD:$helper" > "$helper"
+          done
       - name: Verify checked-out SHA
         shell: bash
         run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
