@@ -19,11 +19,152 @@ const states = [
   [null,'Stan pary nieznany','—'],
   [{stage:'idle',moves:[],events:[]},'Brak aktywnej partii','—']
 ];
+
+// #359 C4: exercise the existing real cards with in-memory fixture input.
+// All transport is served from the existing GET-only fixture allowlist.
+async function verifyRemoteContract(browser,width,height){
+  const ctx=await browser.newContext({viewport:{width,height},isMobile:width<500,hasTouch:width<500,
+    serviceWorkers:'block',acceptDownloads:false,locale:'pl-PL',timezoneId:'UTC'});
+  const errors=[],blocked=[],requests=[];
+  const journal=[{event_id:'journal-1',at:'2026-01-15T12:00:00Z',tournament_id:7,pairing_id:9,
+    game_id:null,worker_id:null,job_id:null,stage:'game_running'}];
+  const older=[{...journal[0],event_id:'journal-0',at:'2026-01-15T11:00:00Z',stage:'game_prepare'}];
+  const notifications={unread_groups:1,more:false,notifications:[{id:'notify-1',
+    title:'Błąd wykonania turnieju',severity:'error',view:'tournaments',tournament_id:7,pairing_id:9,count:2,unread:2}]};
+  const identity={tournament_id:7,pairing_id:9,job_id:'fixture-job',worker_id:'fixture-worker',generation:3};
+  const options={source:'fixture-source',max_age_seconds:10};
+  const observation=(changes={})=>({...identity,source:options.source,evidence_kind:'SYNTHETIC',
+    event_id:'remote-1',source_sequence:1,occurred_at:99,observed_at:100,received_at:101,
+    execution_state:'ASSIGNED',...changes});
+  const local={...pair,stage:'game_running',game_state:'active',execution_phase:'game',executor:'local',tournament_id:7};
+  let current=local;
+  const page=await ctx.newPage();
+  try{
+    page.on('pageerror',e=>errors.push(e.message));
+    await ctx.routeWebSocket('**/*',ws=>{blocked.push('websocket');ws.close();});
+    await ctx.route('**/*',async route=>{
+      const req=route.request(), url=new URL(req.url());
+      const reply=responseFor(req.url(),req.method());
+      if(!reply){blocked.push('outside GET fixture');return route.abort();}
+      if(reply.asset)return route.fulfill({contentType:reply.asset[1],body:fs.readFileSync(path.join(ROOT,reply.asset[0]))});
+      requests.push(url.pathname);
+      if(url.pathname==='/api/live')return route.fulfill({json:current});
+      if(url.pathname==='/api/tournament-events'){
+        const before=url.searchParams.has('before');
+        return route.fulfill({json:{events:before?older:journal,next_before:before?null:'fixture-cursor'}});
+      }
+      if(url.pathname==='/api/tournament-notifications')return route.fulfill({json:notifications});
+      return route.fulfill({json:reply.json});
+    });
+    // Pausing the virtual clock after initial load prevents periodic refresh
+    // from replacing a test-only render. No application timers are removed.
+    await page.clock.install({time:new Date('2026-01-15T12:00:00Z')});
+    await page.goto(ORIGIN+'/');
+    await page.waitForFunction(()=>document.querySelector('[data-execution-context]').textContent.includes('lokalny VPS'));
+    await page.clock.pauseAt(new Date('2026-01-15T12:00:02Z'));
+    const snapshot=()=>page.evaluate(()=>({
+      cards:[...document.querySelectorAll('.execution-progress')].map(card=>({
+        text:[...card.querySelectorAll('p')].map(n=>n.textContent),
+        download:card.querySelector('progress').hidden,
+        status:card.querySelector('[data-execution-stage]').getAttribute('role'),
+        live:card.querySelector('[data-execution-stage]').getAttribute('aria-live')})),
+      journal:document.querySelector('#event-journal-list').textContent,
+      journalCount:document.querySelector('#event-journal-list').children.length,
+      notifications:document.querySelector('#tournament-notification-list').textContent,
+      notificationCount:document.querySelector('#tournament-notification-list').children.length,
+      notificationStatus:document.querySelector('#tournament-notification-status').textContent
+    }));
+    const render=async(sample,previous=null,overrides={},expected=identity,now=105)=>page.evaluate(
+      ({local,now,fixture})=>renderExecutionProgress(local,now,fixture),
+      {local,now,fixture:{expected,sample,previous,options:{...options,...overrides}}});
+    const cases=[];
+    const check=async(id,fn)=>{await fn();cases.push(id);console.log(width+'x'+height+' '+id+' PASS');};
+    await check('C4-01',async()=>{
+      await page.evaluate(async()=>{await loadEventJournal(false);await loadEventJournal(true);await refreshTournamentNotifications();});
+      const s=await snapshot();
+      assert.equal(s.journalCount,2);assert.match(s.journal,/Partia rozpoczęta.*Przygotowanie partii/s);
+      assert.equal(s.notificationCount,1);assert.match(s.notifications,/Zdarzenia: 2/);
+      assert.match(s.notificationStatus,/Nieodczytane grupy: 1/);
+      assert.equal(s.cards.length,2);
+    });
+    const baseline=await snapshot();
+    const baselineRequests=requests.length;
+    let previous;
+    await check('C4-02',async()=>{
+      previous=await render(observation());
+      const s=await snapshot();
+      for(const card of s.cards){assert.match(card.text[0],/Dane syntetyczne — Zadanie przydzielone/);
+        assert.doesNotMatch(card.text[0],/Inferencja potwierdzona/);assert.equal(card.status,'status');assert.equal(card.live,'polite');}
+      assert.deepEqual(s.cards[0],s.cards[1]);
+    });
+    await check('C4-03',async()=>{
+      previous=await render(observation({event_id:'remote-2',source_sequence:2,occurred_at:101,observed_at:102,
+        received_at:103,execution_state:'GENERATING',stop_state:'STOP_REQUESTED'}),previous);
+      const s=await snapshot();
+      for(const card of s.cards){assert.match(card.text[0],/Inferencja potwierdzona.*zatrzymanie niepotwierdzone/);
+        assert.doesNotMatch(card.text[0],/STOP\/ACK potwierdzony/);}
+    });
+    await check('C4-04',async()=>{
+      const count=requests.length;
+      const s=await snapshot();
+      for(let i=0;i<5;i++)previous=await render(previous.observation,previous);
+      const after=await snapshot();
+      assert.deepEqual(after,s);
+      assert.equal(requests.length,count,'fixture rendering caused transport');
+      assert.equal(after.journal,baseline.journal);assert.equal(after.journalCount,2);
+      assert.equal(after.notifications,baseline.notifications);assert.equal(after.notificationCount,1);
+    });
+    await check('C4-05',async()=>{
+      previous=await render(previous.observation,previous,{},identity,113);
+      const s=await snapshot();
+      for(const card of s.cards){assert.match(card.text[0],/Dane nieaktualne/);assert.doesNotMatch(card.text[0],/Inferencja potwierdzona/);
+        assert.match(card.text[1],/historyczny.*Inferencja potwierdzona/);assert.equal(card.download,true);}
+    });
+    await check('C4-06',async()=>{
+      await render(observation(),previous,{}, {...identity,generation:4});
+      const s=await snapshot();
+      for(const card of s.cards){assert.match(card.text[0],/Brak wiarygodnych danych/);assert.doesNotMatch(card.text[1],/historyczny/);}
+    });
+    await check('C4-07',async()=>{
+      await render(observation({execution_state:'UNKNOWN',receipt_state:'VERIFIED',message:'fixture-private-value',
+        token:'fixture-private-value',lease:'fixture-private-value'}));
+      const s=await snapshot();
+      for(const card of s.cards){assert.match(card.text[0],/Receipt zweryfikowany/);assert.match(card.text[0],/STOP\/ACK: brak potwierdzenia/);}
+      assert.doesNotMatch(JSON.stringify(s.cards),/fixture-private-value|fixture-job|fixture-worker/);
+    });
+    await check('C4-08',async()=>{
+      assert.equal(requests.length,baselineRequests,'isolated state transitions caused transport');
+      await page.evaluate(async()=>{await loadEventJournal(false);await loadEventJournal(true);await refreshTournamentNotifications();await refreshTournamentNotifications();});
+      const s=await snapshot();
+      for(const key of ['journal','journalCount','notifications','notificationCount','notificationStatus'])assert.equal(s[key],baseline[key]);
+    });
+    await check('C4-09',async()=>{
+      current={...local,isolatedFixture:{expected:identity,sample:observation({execution_state:'GENERATING'}),options},
+        remote_execution:{expected:identity,sample:observation(),options}};
+      await page.evaluate(()=>refreshLive());
+      const s=await snapshot();
+      for(const card of s.cards){assert.doesNotMatch(card.text.join(' '),/Dane syntetyczne|symulacja/);assert.match(card.text[1],/lokalny VPS/);}
+      assert.deepEqual(s.cards[0],s.cards[1]);
+    });
+    await check('C4-10',async()=>{
+      const s=await snapshot();assert.equal(s.journalCount,2);assert.equal(s.notificationCount,1);
+      assert.deepEqual(errors,[]);assert.deepEqual(blocked,[]);
+      assert.equal(await page.locator('.execution-progress').count(),2);
+    });
+    assert.equal(cases.length,10);
+    console.log('C4_VIEWPORT='+width+'x'+height+' CASES=10/10 PASS; GET-only fixture; no POST; no external traffic allowed');
+  }finally{await ctx.close();}
+}
 (async()=>{
   const browser = await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE,
     headless:true,chromiumSandbox:true,args:['--enable-automation','--host-resolver-rules=MAP * ~NOTFOUND','--disable-background-networking']});
   try {
     await verifyBrowserSandbox(browser);
+    if(process.argv.includes('--remote-contract')){
+      for(const [width,height] of [[390,844],[1348,926]])await verifyRemoteContract(browser,width,height);
+      console.log('C4_BROWSER_CASES=20/20 PASS');
+      return;
+    }
     for(const [width,height] of sizes){
       let current=states[0][0];
       const ctx=await browser.newContext({viewport:{width,height},isMobile:width<500,hasTouch:width<500,serviceWorkers:'block',acceptDownloads:false});
