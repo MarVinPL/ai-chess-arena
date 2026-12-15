@@ -203,6 +203,126 @@ function renderLocalExecutionResources(resources, now){
 
 const executionStageLabels={idle:'Brak aktywnego turnieju',tournament_preflight:'Sprawdzanie gotowości',starting:'Przygotowanie turnieju',passkey_prepare:'Przygotowanie testu modelu',passkey_question:'Test kontrolny modelu',passkey_generating:'Oczekiwanie na odpowiedź testową',pairing_select:'Wybór następnej pary',game_prepare:'Przygotowanie partii',game_resume_prepare:'Przygotowanie wznowienia',game_resumed:'Partia wznowiona',storage_check:'Sprawdzanie miejsca na dysku',model_downloading:'Pobieranie GGUF',model_verifying:'Weryfikacja GGUF',model_asset_ready:'Plik GGUF gotowy',model_loading:'Ładowanie silnika',model_ready:'Silnik gotowy',game_ready:'Partia gotowa',game_running:'Partia rozpoczęta',generating:'Oczekiwanie na odpowiedź modelu',retrying:'Ponowna próba',move_generated:'Ruch zaproponowany',move_played:'Ruch zapisany',model_watchdog_restart:'Restart silnika',model_watchdog_error:'Błąd silnika',game_finished:'Partia zakończona',game_failed:'Błąd partii',game_adjudicated:'Wynik adjudykowany',completed:'Turniej zakończony',stopped:'Turniej wstrzymany',blocked:'Start zablokowany',error:'Błąd turnieju',unavailable:'Stan niedostępny'};
 
+// #359 C2: pure interpretation of isolated fixture observations. Not connected
+// to refreshLive or the production API. Source/clock/sequence here are fixture
+// conventions, not an attestation or an approved runtime wire format.
+function interpretRemoteExecutionProgress(expected, sample, previous, options={}){
+ const record=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
+ const integer=value=>Number.isSafeInteger(value)&&value>0;
+ const identifier=value=>integer(value)||(typeof value==='string'&&value.length>0&&value.length<=128&&value.trim()===value);
+ const timestamp=value=>typeof value==='number'&&Number.isFinite(value)&&value>=0;
+ const keys=['tournament_id','pairing_id','job_id','worker_id','generation'];
+ const contextOf=value=>{
+   if(!record(value)||!integer(value.tournament_id)||!integer(value.pairing_id))return null;
+   const unassigned=value.job_id===null&&value.worker_id===null&&value.generation===null;
+   if(!unassigned&&!(identifier(value.job_id)&&identifier(value.worker_id)&&integer(value.generation)))return null;
+   return Object.fromEntries(keys.map(key=>[key,value[key]]));
+ };
+ const sameContext=(a,b)=>a!==null&&b!==null&&keys.every(key=>a[key]===b[key]);
+ const context=contextOf(expected);
+ const policy=record(options)?options:{};
+ const now=policy.now;
+ const source=typeof policy.source==='string'&&identifier(policy.source)?policy.source:null;
+ const maxAge=policy.max_age_seconds;
+ const offline=policy.offline===true;
+ const states=['UNASSIGNED','ASSIGNED','PREPARING','READY','GENERATING','RESULT_RECEIVED',
+   'CHECKPOINT_COMMITTED','COMPLETED','FAILED','UNKNOWN'];
+ const stops=['UNKNOWN','STOP_REQUESTED','QUIESCENCE_CONFIRMED','STOP_ACK_VERIFIED','PAUSED'];
+ const receipts=['UNKNOWN','PENDING','VERIFIED'];
+ const resumes=['UNKNOWN','RESUME_PENDING','RESUME_ACK_VERIFIED','FRESH_GENERATION_CONFIRMED'];
+ const unknown=()=>({execution_state:'UNKNOWN',stop_state:'UNKNOWN',receipt_state:'UNKNOWN',resume_state:'UNKNOWN'});
+ const normalize=value=>{
+   if(!record(value)||!sameContext(context,contextOf(value))||source===null||
+      value.source!==source||value.evidence_kind!=='SYNTHETIC'||
+      typeof value.event_id!=='string'||!identifier(value.event_id)||!integer(value.source_sequence)||
+      !timestamp(now)||!timestamp(value.occurred_at)||!timestamp(value.observed_at)||!timestamp(value.received_at)||
+      value.occurred_at>value.observed_at||value.observed_at>value.received_at||value.received_at>now||
+      !states.includes(value.execution_state))return null;
+   const stop=value.stop_state??'UNKNOWN',receipt=value.receipt_state??'UNKNOWN',resume=value.resume_state??'UNKNOWN';
+   if(!stops.includes(stop)||!receipts.includes(receipt)||!resumes.includes(resume))return null;
+   // Copy only the defined fixture fields. In particular do not carry raw
+   // messages, tokens, lease values or additional diagnostics into UI state.
+   return {...context,source,evidence_kind:'SYNTHETIC',event_id:value.event_id,
+     source_sequence:value.source_sequence,occurred_at:value.occurred_at,
+     observed_at:value.observed_at,received_at:value.received_at,
+     execution_state:value.execution_state,stop_state:stop,receipt_state:receipt,resume_state:resume};
+ };
+ const contradictory=value=>{
+   const empty=context.job_id===null;
+   if(value.execution_state==='UNASSIGNED'&&!empty)return true;
+   if(empty&&(!['UNASSIGNED','UNKNOWN'].includes(value.execution_state)||
+     value.stop_state!=='UNKNOWN'||value.receipt_state!=='UNKNOWN'||value.resume_state!=='UNKNOWN'))return true;
+   return value.execution_state==='GENERATING'&&
+     (['QUIESCENCE_CONFIRMED','STOP_ACK_VERIFIED','PAUSED'].includes(value.stop_state)||
+       value.resume_state==='RESUME_PENDING');
+ };
+ const prior=record(previous)&&sameContext(context,contextOf(previous.context))&&previous.source===source?previous:null;
+ let accepted=prior?normalize(prior.observation):null;
+ if(accepted&&contradictory(accepted))accepted=null;
+ let last=prior?normalize(prior.last_confirmed):null;
+ if(!accepted||!last||last.execution_state==='UNKNOWN'||contradictory(last)||last.source_sequence>accepted.source_sequence)last=null;
+ if(accepted&&accepted.execution_state!=='UNKNOWN')last=accepted;
+ let conflict=prior&&integer(prior.conflict_sequence)?prior.conflict_sequence:0;
+ const result=(freshness,reason)=>{
+   const current=unknown();
+   if(freshness==='FRESH'&&accepted){
+     for(const key of Object.keys(current))current[key]=accepted[key];
+   }
+   return {context,source,freshness,reason_code:reason,current,
+     observed_at:freshness==='FRESH'&&accepted?accepted.observed_at:null,
+     observation:accepted,last_confirmed:last,conflict_sequence:conflict};
+ };
+ const qualify=reason=>{
+   if(conflict)return result('CONFLICT','CONFLICTING_EVIDENCE');
+   if(offline)return result('OFFLINE','OFFLINE');
+   if(!accepted)return result('UNKNOWN',reason);
+   if(!timestamp(maxAge)||maxAge===0)return result('UNKNOWN','FRESHNESS_POLICY_MISSING');
+   if(now-accepted.observed_at>maxAge)return result('STALE','EXPIRED');
+   return result('FRESH',reason);
+ };
+ // An ignored/replayed sample must never restore current activity after loss
+ // of freshness. Re-evaluate the retained observation against the same clock.
+ const retain=reason=>{
+   const qualified=qualify(reason);
+   if(qualified.freshness==='FRESH'&&prior?.freshness!=='FRESH'){
+     return result(prior?.freshness==='STALE'?'STALE':'UNKNOWN','NO_NEW_OBSERVATION');
+   }
+   return qualified;
+ };
+ const markConflict=sequence=>{
+   conflict=Math.max(conflict,accepted?.source_sequence??0,sequence);
+   return result('CONFLICT','CONFLICTING_EVIDENCE');
+ };
+ if(!context||!timestamp(now)||!source)return result('UNKNOWN','CONTEXT_OR_POLICY_MISSING');
+ if(sample==null)return result(conflict?'CONFLICT':offline?'OFFLINE':'UNKNOWN',conflict?'CONFLICTING_EVIDENCE':offline?'OFFLINE':'NO_SAMPLE');
+ if(!sameContext(context,contextOf(sample)))return retain('CONTEXT_MISMATCH');
+ const incoming=normalize(sample);
+ if(!incoming)return result(conflict?'CONFLICT':offline?'OFFLINE':'UNKNOWN',conflict?'CONFLICTING_EVIDENCE':offline?'OFFLINE':'INVALID_EVIDENCE');
+ if(accepted){
+   // Receipt time is transport metadata; a duplicate receipt cannot extend
+   // the source observation or replace the accepted record.
+   const signature=value=>JSON.stringify(Object.fromEntries(Object.entries(value).filter(([key])=>key!=='received_at')));
+   if(incoming.event_id===accepted.event_id||incoming.source_sequence===accepted.source_sequence){
+     return signature(incoming)===signature(accepted)?retain('REPLAY'):markConflict(incoming.source_sequence);
+   }
+   if(incoming.source_sequence<accepted.source_sequence)return retain('OUT_OF_ORDER');
+ }
+ if(conflict&&incoming.source_sequence<=conflict)return result('CONFLICT','CONFLICTING_EVIDENCE');
+ if(contradictory(incoming))return markConflict(incoming.source_sequence);
+ if(accepted&&(incoming.observed_at<accepted.observed_at||incoming.occurred_at<accepted.occurred_at)){
+   return markConflict(incoming.source_sequence);
+ }
+ const newerObservation=!accepted||incoming.observed_at>accepted.observed_at;
+ accepted=incoming;
+ if(incoming.execution_state!=='UNKNOWN')last=incoming;
+ conflict=0;
+ const qualified=qualify('CURRENT');
+ if(qualified.freshness==='FRESH'&&prior?.freshness!=='FRESH'&&!newerObservation){
+   return result(prior?.freshness==='STALE'?'STALE':'UNKNOWN','NO_NEW_OBSERVATION');
+ }
+ return qualified;
+}
+
 function renderExecutionProgress(s, now=Date.now()/1000){
  const labels=executionStageLabels;
  const stage=s.stage||'unavailable';
