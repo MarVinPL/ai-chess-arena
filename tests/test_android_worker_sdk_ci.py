@@ -72,3 +72,55 @@ def test_revision_guard_accepts_whitespace_and_rejects_drift(tmp_path):
         result = subprocess.run(["bash", "-ec", guard], capture_output=True,
                                 env={**os.environ, "ANDROID_HOME": str(tmp_path)})
         assert (result.returncode == 0) == valid
+
+
+def test_apksigner_print_certs_avoids_pipefail_sigpipe(tmp_path):
+    workflow = (ROOT / ".github/workflows/android-worker-apk.yml").read_text(encoding="utf-8")
+    assert 'verify --print-certs "$apk" |' not in workflow
+    assert 'certs="$("$signer" verify --print-certs "$apk")"' in workflow
+    step = workflow.split("      - name: Verify signature and SHA-256\n", 1)[1].split("\n      - ", 1)[0]
+    lines = [line.strip() for line in step.splitlines()
+             if 'certs="$("$signer" verify --print-certs "$apk")"' in line
+             or 'signed_cert="$(awk' in line
+             or '[[ "$signed_cert" =~' in line]
+    assert len(lines) == 3
+    snippet = "set -euo pipefail\n" + "\n".join(lines) + "\nprintf '%s\\n' \"$signed_cert\"\n"
+
+    signer = tmp_path / "apksigner"
+    signer.write_text(
+        "#!/bin/bash\n"
+        "set -euo pipefail\n"
+        'if [ "${MOCK_FAIL:-no}" = yes ]; then exit 2; fi\n'
+        'printf "%s %s\\n" "${MOCK_PREFIX:-Signer #1 certificate SHA-256 digest:}" "$MOCK_CERT"\n'
+        'python3 -c "import sys; sys.stdout.write((\'Signer #1 extra \' + \'x\'*200 + \'\\n\') * 2000)"\n',
+        encoding="utf-8",
+    )
+    signer.chmod(0o755)
+    apk = tmp_path / "app.apk"
+    apk.write_bytes(b"apk")
+
+    digest = "a" * 64
+    base_env = {**os.environ, "signer": str(signer), "apk": str(apk)}
+    ok = subprocess.run(["bash", "-c", snippet], capture_output=True, text=True,
+                        env={**base_env, "MOCK_CERT": digest})
+    assert ok.returncode == 0, (ok.stdout, ok.stderr)
+    assert ok.stdout.strip() == digest
+
+    bad_exit = subprocess.run(["bash", "-c", snippet], capture_output=True, text=True,
+                              env={**base_env, "MOCK_CERT": digest, "MOCK_FAIL": "yes"})
+    assert bad_exit.returncode != 0
+
+    bad_digest = subprocess.run(["bash", "-c", snippet], capture_output=True, text=True,
+                                env={**base_env, "MOCK_CERT": "not-a-sha256"})
+    assert bad_digest.returncode != 0
+
+    for prefix in ("V2 Signer: certificate SHA-256 digest:", "V3.0 Signer: certificate SHA-256 digest:"):
+        v_ok = subprocess.run(["bash", "-c", snippet], capture_output=True, text=True,
+                              env={**base_env, "MOCK_PREFIX": prefix, "MOCK_CERT": digest})
+        assert v_ok.returncode == 0, (prefix, v_ok.stdout, v_ok.stderr)
+        assert v_ok.stdout.strip() == digest
+
+    for bad_prefix in ("SourceStamp certificate SHA-256 digest:", "V2 Signer: public key SHA-256 digest:"):
+        v_bad = subprocess.run(["bash", "-c", snippet], capture_output=True, text=True,
+                               env={**base_env, "MOCK_PREFIX": bad_prefix, "MOCK_CERT": digest})
+        assert v_bad.returncode != 0, (bad_prefix, v_bad.stdout, v_bad.stderr)

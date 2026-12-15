@@ -193,6 +193,10 @@ Funkcje eksportu PGN w `tournament_statistics.py` neutralizują znaki nowej lini
 
 Zasoby `/assets/kiosk-mode.css` i `/assets/kiosk-mode.js` zostały dodane do dokładnej, statycznej allowlisty w `web_panel_assets.py` (bez interpolacji ścieżek i z zachowaniem `Cache-Control: no-store` oraz `X-Content-Type-Options: nosniff`). Dostęp wymaga ważnej sesji panelu WWW i nie otwiera dostępu dla tokenów maszynowych; tryb Kiosk operuje wyłącznie na klasach CSS i Fullscreen API po stronie klienta.
 
+## Statyczne zasoby i sanitizacja paska oceny materiałowej (#654)
+
+Nowe zasoby `/assets/eval-bar.css` oraz `/assets/eval-bar.js` są serwowane wyłącznie po przejściu weryfikacji sesji panelu WWW przez jawną allowlistę `web_panel_assets.py` z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`. Parser FEN i generator wykresu SVG w `web/js/eval-bar.js` walidują strukturę wejścia, bezpiecznie neutralizują błędne ciągi FEN oraz escapują tekst w atrybutach i etykietach SVG bez użycia `eval` ani zewnętrznych połączeń sieciowych.
+
 ## Granica bezpieczeństwa widoku Multi-board (#660)
 
 Zasoby `/assets/multi-board.css` i `/assets/multi-board.js` zostały dodane do dokładnej, statycznej allowlisty w `web_panel_assets.py` (bez interpolacji ścieżek, z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff` oraz za bramką sesji panelu WWW). Renderowanie kart i mini-szachownic odbywa się wyłącznie przez bezpieczne API DOM (`createElement`, `textContent`) z rygorystyczną walidacją FEN (`parseFenToBoardGrid`), bez użycia `innerHTML` i bez wstrzykiwania znaczników HTML; odświeżanie używa wyłącznie istniejących endpointów tylko-do-odczytu `/api/live` i `/api/games`.

@@ -20,7 +20,7 @@ const root=path.resolve(__dirname,'../..');
      const u=new URL(r.request().url());
      if(u.origin!=='http://arena.test')return r.abort();
      if(u.pathname==='/')return r.fulfill({contentType:'text/html',body:readFileSync(path.join(root,'index.html'))});
-     const asset={'/assets/arena.js':'web/js/arena.js','/assets/navigation.js':'web/js/navigation.js','/assets/panel-icons.js':'web/js/panel-icons.js','/assets/arena.css':'web/css/arena.css','/assets/navigation.css':'web/css/navigation.css','/assets/board-redesign.css':'web/css/board-redesign.css','/assets/kiosk-mode.css':'web/css/kiosk-mode.css','/assets/kiosk-mode.js':'web/js/kiosk-mode.js','/assets/multi-board.css':'web/css/multi-board.css','/assets/multi-board.js':'web/js/multi-board.js'}[u.pathname];
+     const asset={'/assets/arena.js':'web/js/arena.js','/assets/navigation.js':'web/js/navigation.js','/assets/panel-icons.js':'web/js/panel-icons.js','/assets/arena.css':'web/css/arena.css','/assets/navigation.css':'web/css/navigation.css','/assets/board-redesign.css':'web/css/board-redesign.css','/assets/kiosk-mode.css':'web/css/kiosk-mode.css','/assets/kiosk-mode.js':'web/js/kiosk-mode.js','/assets/eval-bar.css':'web/css/eval-bar.css','/assets/eval-bar.js':'web/js/eval-bar.js','/assets/multi-board.css':'web/css/multi-board.css','/assets/multi-board.js':'web/js/multi-board.js'}[u.pathname];
      if(asset)return r.fulfill({contentType:asset.endsWith('.css')?'text/css':'application/javascript',body:readFileSync(path.join(root,asset))});
      let data=[];
      if(u.pathname==='/api/remote-workers/registry')data={workers:[
