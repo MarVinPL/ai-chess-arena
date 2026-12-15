@@ -94,3 +94,5 @@ retencji platform. Odbiór rzeczywistej kolejki i bramek wydania pozostaje HOLD.
 ## Stabilizacja buildów Windows i Android po aktualizacji toolchainu (#645)
 
 W jobie Windows (`worker-multiplatform.yml`) kompilacja wywołuje lokalne `.\node_modules\.bin\tauri.cmd build --no-bundle -- --bin ai-chess-arena-worker` bezpośrednio po `npm ci`, ponieważ `npx` z `npm 12.2.3` usuwa separator `--` przed argumentami Cargo. W bootstrapie natywnego toolchainu Android (`scripts/native_android_toolchain.py`) preinstalowane NDK `30.0.16248370` na runnerze jest używane bez nadpisywania wyłącznie po przejściu pełnej weryfikacji SHA-256 (`verify_ndk`).
+
+W ścieżce compile-only Android (`android-worker-apk.yml`, #652) krok `Verify signature and SHA-256` buforuje wyjście `apksigner verify --print-certs` przed parsowaniem skrótu certyfikatu w `awk`, eliminując wyścig `SIGPIPE` pod `pipefail` bez zmiany selekcji platform ani bramek wydania.

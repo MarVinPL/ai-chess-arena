@@ -68,6 +68,18 @@ Kalkulacja macierzy Head-to-Head, odsetka nielegalnych ruchów oraz pomocników 
 
 Logika i style trybu pełnoekranowego Stream / Kiosk zostały wydzielone do niezależnych zasobów statycznych `web/js/kiosk-mode.js` (eksponującego interfejs `window.ArenaKioskMode`) oraz `web/css/kiosk-mode.css`, zarejestrowanych w ścisłej allowliście `web_panel_assets.py`. Moduł działa wyłącznie po stronie przeglądarki nad istniejącym widokiem `#view-live`, bez nowych ścieżek API i bez zmian w logice rozgrywki czy workerów.
 
+## Kliencki moduł oceny materiałowej (#654)
+
+Obliczenia bilansu materiałowego (`evaluateFenMaterial` dla wag P=1, N=3, B=3, R=5, Q=9 z ograniczeniem wypełnienia do zakresu 5%–95%) oraz serii przewagi i punktów zwrotnych (`computeAdvantageSeries`) działają wyłącznie po stronie przeglądarki w dedykowanym module `web/js/eval-bar.js` ze stylami `web/css/eval-bar.css`. Pliki statyczne są udostępniane wyłącznie przez jawną allowlistę w `web_panel_assets.py` (`/assets/eval-bar.js`, `/assets/eval-bar.css`), bez dodawania nowych endpointów API ani modyfikacji stanu bazy danych.
+
+## Moduł widoku równoległego Multi-board panelu WWW (#660)
+
+Logika i style równoległego widoku 2–4 szachownic zostały wydzielone do czysto klienckich zasobów statycznych `web/js/multi-board.js` (eksportującego `selectMultiBoardGames`, `parseFenToBoardGrid` i `renderMultiBoardGrid` przez `window.ArenaMultiBoard` oraz `module.exports`) i `web/css/multi-board.css`, zarejestrowanych w ścisłej allowliście `web_panel_assets.py`. Moduł działa nad widokiem `#view-live` wyłącznie na bazie istniejących odczytowych endpointów `/api/live` i `/api/games`, bez zmian po stronie backendu, bez nowych tras HTTP i bez ingerencji w domyślny widok pojedynczej szachownicy ani tryb Kiosk.
+
+## Moduł alertów operacyjnych panelu WWW (#659)
+
+Klientowy silnik detekcji przejść i centrum alertów operacyjnych zostały wydzielone do niezależnych zasobów `web/js/panel-alerts.js` (eksportującego `createAlertMonitor`, funkcje pomocnicze oraz `window.ArenaPanelAlerts`) i `web/css/panel-alerts.css`, zarejestrowanych w ścisłej allowliście `web_panel_assets.py`. Moduł pasywnie obserwuje odpowiedzi JSON `GET` dla `/api/live`, `/api/remote-workers/registry` oraz `/api/tournaments` przez `response.clone()`, wykrywając rozłączenia Remote Workerów, serie błędów (timeout/nielegalny ruch/fallback) oraz zakończenie obserwowanego turnieju bez modyfikacji backendu ani strumienia danych `arena.js`.
+
 ## Moduł inspektora telemetrii per ruch (#658)
 
 Inspektor telemetrii ruchów został wydzielony do samowystarczalnego modułu `web/js/move-telemetry.js` (eksponującego interfejs `window.ArenaMoveTelemetry`) oraz arkusza `web/css/move-telemetry.css`, ładowanych w `index.html` przed `arena.js`. Moduł pasywnie obserwuje odpowiedzi tylko-do-odczytu `/api/live` i `/api/state` (przez `response.clone()`, bez modyfikacji odpowiedzi) oraz po zdarzeniu `DOMContentLoaded` podpina się do `window.renderGameExportPreview` dla podglądu i powtórki partii. Po stronie serwera funkcja `_build_move_telemetry` w `web_panel_read_api.py` normalizuje istniejące metadane ruchów bez modyfikowania stanu bazy ani ścieżek zapisu rozgrywki.
