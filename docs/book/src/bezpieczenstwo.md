@@ -192,3 +192,7 @@ Funkcje eksportu PGN w `tournament_statistics.py` neutralizują znaki nowej lini
 ## Granica bezpieczeństwa zasobów trybu Stream / Kiosk (#653)
 
 Zasoby `/assets/kiosk-mode.css` i `/assets/kiosk-mode.js` zostały dodane do dokładnej, statycznej allowlisty w `web_panel_assets.py` (bez interpolacji ścieżek i z zachowaniem `Cache-Control: no-store` oraz `X-Content-Type-Options: nosniff`). Dostęp wymaga ważnej sesji panelu WWW i nie otwiera dostępu dla tokenów maszynowych; tryb Kiosk operuje wyłącznie na klasach CSS i Fullscreen API po stronie klienta.
+
+## Granica bezpieczeństwa zasobów alertów operacyjnych (#659)
+
+Zasoby `/assets/panel-alerts.css` i `/assets/panel-alerts.js` zostały dopisane do dokładnej, statycznej allowlisty w `web_panel_assets.py` (bez interpolacji ścieżek, z nagłówkami `Cache-Control: no-store` oraz `X-Content-Type-Options: nosniff`, wyłącznie za bramką sesji panelu WWW). Renderowanie treści powiadomień używa wyłącznie bezpiecznych węzłów DOM (`document.createElement`, `textContent`, `setAttribute`) bez `innerHTML`, a pasywny obserwator `window.fetch` operuje na `response.clone()` wyłącznie dla odczytów `GET` bez mutowania żądań i odpowiedzi.

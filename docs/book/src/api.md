@@ -84,3 +84,7 @@ Endpoint `/api/remote-workers/registry` w `web_panel_read_api.py` wywołuje `reg
 ## Zasoby statyczne trybu Stream / Kiosk (#653)
 
 Allowlista statyczna `web_panel_assets.py` została rozszerzona o dwa jawnie wymienione zasoby: `GET /assets/kiosk-mode.css` (`text/css; charset=utf-8`) oraz `GET /assets/kiosk-mode.js` (`text/javascript; charset=utf-8`), serwowane wyłącznie za bramką sesji panelu z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`. Zamrożony inwentarz tras HTTP i API pozostaje bez zmian.
+
+## Zasoby statyczne alertów operacyjnych panelu (#659)
+
+Allowlista statyczna `web_panel_assets.py` została rozszerzona o dwa jawnie wymienione zasoby: `GET /assets/panel-alerts.css` (`text/css; charset=utf-8`) oraz `GET /assets/panel-alerts.js` (`text/javascript; charset=utf-8`), serwowane wyłącznie za bramką sesji panelu z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`. Moduł alertów działa pasywnie po stronie klienta na bazie istniejących odczytów `/api/live`, `/api/remote-workers/registry` i `/api/tournaments`, bez nowych tras HTTP i bez zmian w kontraktach API.

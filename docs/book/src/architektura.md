@@ -67,3 +67,7 @@ Kalkulacja macierzy Head-to-Head, odsetka nielegalnych ruchów oraz pomocników 
 ## Moduł trybu Stream / Kiosk panelu WWW (#653)
 
 Logika i style trybu pełnoekranowego Stream / Kiosk zostały wydzielone do niezależnych zasobów statycznych `web/js/kiosk-mode.js` (eksponującego interfejs `window.ArenaKioskMode`) oraz `web/css/kiosk-mode.css`, zarejestrowanych w ścisłej allowliście `web_panel_assets.py`. Moduł działa wyłącznie po stronie przeglądarki nad istniejącym widokiem `#view-live`, bez nowych ścieżek API i bez zmian w logice rozgrywki czy workerów.
+
+## Moduł alertów operacyjnych panelu WWW (#659)
+
+Klientowy silnik detekcji przejść i centrum alertów operacyjnych zostały wydzielone do niezależnych zasobów `web/js/panel-alerts.js` (eksportującego `createAlertMonitor`, funkcje pomocnicze oraz `window.ArenaPanelAlerts`) i `web/css/panel-alerts.css`, zarejestrowanych w ścisłej allowliście `web_panel_assets.py`. Moduł pasywnie obserwuje odpowiedzi JSON `GET` dla `/api/live`, `/api/remote-workers/registry` oraz `/api/tournaments` przez `response.clone()`, wykrywając rozłączenia Remote Workerów, serie błędów (timeout/nielegalny ruch/fallback) oraz zakończenie obserwowanego turnieju bez modyfikacji backendu ani strumienia danych `arena.js`.
