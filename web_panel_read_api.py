@@ -2,6 +2,7 @@
 import csv
 import io
 import json
+import math
 import re
 import sqlite3
 from urllib.parse import parse_qs as parse_query, urlsplit
@@ -29,6 +30,224 @@ from remote_worker_registry import registry_snapshot
 def _existing_game_columns(conn, wanted):
     available = {row[1] for row in conn.execute('PRAGMA table_info(games)').fetchall()}
     return [col for col in wanted if col in available]
+
+_TELEMETRY_PGN_MOVE_NUM_RE = re.compile(r'^\d+\.(\.\.)?$')
+_TELEMETRY_PGN_RESULTS = frozenset({'1-0', '0-1', '1/2-1/2', '*'})
+
+
+def _telemetry_finite_non_neg(value):
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0:
+        return float(value)
+    return None
+
+
+def _telemetry_non_neg_int(value):
+    if type(value) is int and value >= 0:
+        return value
+    return None
+
+
+def _telemetry_clean_text(value):
+    if isinstance(value, str):
+        stripped = value.strip()
+        if stripped:
+            return stripped
+    return None
+
+
+def _telemetry_extract_pgn_sans(pgn_text):
+    if not isinstance(pgn_text, str) or not pgn_text.strip():
+        return []
+    body_lines = []
+    in_headers = True
+    for line in pgn_text.replace('\r\n', '\n').replace('\r', '\n').split('\n'):
+        stripped = line.strip()
+        if in_headers:
+            if re.match(r'^\[[A-Za-z0-9_]+\s+"[^"]*"\]$', stripped):
+                continue
+            if not stripped:
+                continue
+            in_headers = False
+        body_lines.append(line)
+    body = ' '.join(body_lines)
+    body = re.sub(r'\{[^}]*\}', ' ', body)
+    body = re.sub(r';[^\n]*', ' ', body)
+    prev = None
+    while body != prev:
+        prev = body
+        body = re.sub(r'\([^()]*\)', ' ', body)
+    moves = []
+    for token in body.split():
+        if _TELEMETRY_PGN_MOVE_NUM_RE.match(token) or token in _TELEMETRY_PGN_RESULTS or token.startswith('$'):
+            continue
+        cleaned = re.sub(r'^\d+\.+', '', token).strip()
+        if cleaned:
+            moves.append(cleaned)
+    return moves
+
+
+def _telemetry_normalize_color(value):
+    text = _telemetry_clean_text(value)
+    if not text:
+        return None
+    low = text.lower()
+    if low in ('white', 'w', 'białe'):
+        return 'white'
+    if low in ('black', 'b', 'czarne'):
+        return 'black'
+    return None
+
+
+def _build_move_telemetry(raw_moves, *, pgn=None, move_times=None, white_model=None, black_model=None, default_worker=None):
+    """Build normalized read-only per-move telemetry entries without mutating inputs."""
+    pgn_sans = _telemetry_extract_pgn_sans(pgn)
+    times = move_times if isinstance(move_times, list) else []
+
+    def normalize_entry(raw, index, inferred_color=None):
+        item = raw if isinstance(raw, dict) else {}
+        ply = item.get('ply') if type(item.get('ply')) is int and item.get('ply') >= 1 else index + 1
+        pgn_idx = ply - 1
+        san = _telemetry_clean_text(item.get('san')) or (pgn_sans[pgn_idx] if 0 <= pgn_idx < len(pgn_sans) else None)
+        uci = _telemetry_clean_text(item.get('uci'))
+        color = _telemetry_normalize_color(item.get('color')) or _telemetry_normalize_color(item.get('by')) or inferred_color
+        model = _telemetry_clean_text(item.get('model')) or _telemetry_clean_text(item.get('model_name'))
+        if not model:
+            if color == 'white':
+                model = _telemetry_clean_text(white_model)
+            elif color == 'black':
+                model = _telemetry_clean_text(black_model)
+        worker = (
+            _telemetry_clean_text(item.get('worker_id'))
+            or _telemetry_clean_text(item.get('worker_name'))
+            or _telemetry_clean_text(item.get('worker'))
+            or _telemetry_clean_text(default_worker)
+        )
+        seconds = None
+        for key in ('seconds', 'elapsed_seconds', 'move_seconds', 'duration_seconds'):
+            seconds = _telemetry_finite_non_neg(item.get(key))
+            if seconds is not None:
+                break
+        if seconds is None and 0 <= pgn_idx < len(times):
+            seconds = _telemetry_finite_non_neg(times[pgn_idx])
+
+        response_ms = None
+        for key in ('response_ms', 'elapsed_ms', 'latency_ms', 'duration_ms'):
+            val = _telemetry_finite_non_neg(item.get(key))
+            if val is not None:
+                response_ms = int(round(val))
+                break
+        if response_ms is None and seconds is not None:
+            response_ms = int(round(seconds * 1000.0))
+        if seconds is None and response_ms is not None:
+            seconds = response_ms / 1000.0
+
+        illegal_attempts = None
+        total_attempts = None
+        observations = item.get('budget_observations')
+        if isinstance(observations, list) and observations:
+            valid_obs = [obs for obs in observations if isinstance(obs, dict)]
+            if valid_obs:
+                illegal_attempts = sum(1 for obs in valid_obs if obs.get('valid_move') is False)
+                total_attempts = len(valid_obs)
+        if illegal_attempts is None:
+            for key in ('illegal_attempts', 'retries', 'invalid_attempts'):
+                val = _telemetry_non_neg_int(item.get(key))
+                if val is not None:
+                    illegal_attempts = val
+                    explicit_total = _telemetry_non_neg_int(item.get('total_attempts'))
+                    total_attempts = explicit_total if (explicit_total is not None and explicit_total >= 1) else 1 + val
+                    break
+
+        tokens_per_second = None
+        for key in ('tokens_per_second', 'effective_tokens_per_second', 'tok_s', 'tok_per_sec'):
+            val = _telemetry_finite_non_neg(item.get(key))
+            if val is not None and val > 0:
+                tokens_per_second = round(val, 2)
+                break
+        if tokens_per_second is None and seconds and seconds > 0 and not item.get('arbiter_intervention'):
+            if isinstance(observations, list) and observations:
+                tokens = []
+                valid_seq = True
+                for expected_attempt, obs in enumerate(observations, 1):
+                    if not isinstance(obs, dict):
+                        valid_seq = False
+                        break
+                    if obs.get('attempt') not in (None, expected_attempt):
+                        valid_seq = False
+                        break
+                    cnt = _telemetry_non_neg_int(obs.get('completion_tokens'))
+                    if cnt is None:
+                        valid_seq = False
+                        break
+                    tokens.append(cnt)
+                if valid_seq and observations[-1].get('valid_move') is True and sum(tokens) > 0:
+                    tokens_per_second = round(sum(tokens) / seconds, 2)
+            if tokens_per_second is None:
+                for key in ('completion_tokens', 'tokens'):
+                    cnt = _telemetry_non_neg_int(item.get(key))
+                    if cnt is not None and cnt > 0:
+                        tokens_per_second = round(cnt / seconds, 2)
+                        break
+
+        fallback_reason = (
+            _telemetry_clean_text(item.get('fallback_reason'))
+            or _telemetry_clean_text(item.get('move_override_reason'))
+        )
+        if not fallback_reason:
+            override = item.get('move_override')
+            if isinstance(override, str) and override.strip():
+                fallback_reason = override.strip()
+            elif override is True:
+                fallback_reason = 'move_override'
+        if not fallback_reason and item.get('arbiter_intervention') is True:
+            sig = item.get('arbiter_signal')
+            if isinstance(sig, dict):
+                parts = [p for p in (_telemetry_clean_text(sig.get('type')), _telemetry_clean_text(sig.get('reason'))) if p]
+                fallback_reason = 'arbiter: ' + ' — '.join(parts) if parts else 'interwencja sędziego'
+            else:
+                fallback_reason = 'interwencja sędziego'
+
+        return {
+            'ply': ply,
+            'san': san,
+            'uci': uci,
+            'color': color,
+            'model': model,
+            'worker': worker,
+            'seconds': round(seconds, 4) if seconds is not None else None,
+            'response_ms': response_ms,
+            'illegal_attempts': illegal_attempts,
+            'total_attempts': total_attempts,
+            'tokens_per_second': tokens_per_second,
+            'fallback_reason': fallback_reason,
+            'arbiter_intervention': bool(item.get('arbiter_intervention')),
+            'model_proposed_uci': _telemetry_clean_text(item.get('model_proposed_uci')),
+        }
+
+    entries = []
+    seen_plies = set()
+    if isinstance(raw_moves, list) and raw_moves:
+        for idx, move in enumerate(raw_moves):
+            if not isinstance(move, dict):
+                continue
+            ply = move.get('ply') if type(move.get('ply')) is int and move.get('ply') >= 1 else idx + 1
+            entry = normalize_entry(move, idx, inferred_color=('white' if ply % 2 == 1 else 'black') if pgn_sans else None)
+            entries.append(entry)
+            seen_plies.add(entry['ply'])
+        for idx, san in enumerate(pgn_sans):
+            ply = idx + 1
+            if ply in seen_plies:
+                continue
+            entries.append(normalize_entry({'ply': ply, 'san': san}, idx, inferred_color='white' if ply % 2 == 1 else 'black'))
+        entries.sort(key=lambda item: item['ply'])
+        return entries
+
+    count = max(len(pgn_sans), len(times))
+    for idx in range(count):
+        ply = idx + 1
+        san = pgn_sans[idx] if idx < len(pgn_sans) else None
+        entries.append(normalize_entry({'ply': ply, 'san': san}, idx, inferred_color='white' if ply % 2 == 1 else 'black'))
+    return entries
 
 
 def dispatch_panel_read(self, path, raw_path, user, *, DB, lock, state, get_live,
@@ -81,7 +300,15 @@ def dispatch_panel_read(self, path, raw_path, user, *, DB, lock, state, get_live
     elif path == '/api/state':
         with lock: self.send_json(state())
     elif path == '/api/live':
-        self.send_json(get_live())
+        live_payload = dict(get_live())
+        if 'move_telemetry' not in live_payload:
+            live_payload['move_telemetry'] = _build_move_telemetry(
+                live_payload.get('moves'),
+                white_model=live_payload.get('white'),
+                black_model=live_payload.get('black'),
+                default_worker=live_payload.get('worker_id'),
+            )
+        self.send_json(live_payload)
     elif path == '/api/tournament-notifications':
         try:
             events = _read_tournament_events()
@@ -158,10 +385,14 @@ def dispatch_panel_read(self, path, raw_path, user, *, DB, lock, state, get_live
             game_id = int(path.rsplit('/', 1)[1])
             with sqlite3.connect(DB) as c:
                 c.row_factory = sqlite3.Row
-                row = c.execute('''SELECT id,started_at,ended_at,white_model,black_model,result,pgn,
-                        move_count,illegal_attempts,avg_move_seconds,tournament_id,pairing_id,adjudication_status,adjudication_json,
-                        inference_metadata_json,failure_reason,failure_fen,failure_color,failure_side_to_move,failure_model_id
-                        FROM games WHERE id=?''', (game_id,)).fetchone()
+                base_cols = [
+                    'id', 'started_at', 'ended_at', 'white_model', 'black_model', 'result', 'pgn',
+                    'move_count', 'illegal_attempts', 'avg_move_seconds', 'tournament_id', 'pairing_id',
+                    'adjudication_status', 'adjudication_json', 'inference_metadata_json',
+                    'failure_reason', 'failure_fen', 'failure_color', 'failure_side_to_move', 'failure_model_id',
+                ]
+                extra_cols = _existing_game_columns(c, ('move_times_json',))
+                row = c.execute(f"SELECT {','.join(base_cols + extra_cols)} FROM games WHERE id=?", (game_id,)).fetchone()
             if row is None:
                 self.send_json({'error': 'Nie znaleziono zapisanej partii'}, 404)
             else:
@@ -170,13 +401,24 @@ def dispatch_panel_read(self, path, raw_path, user, *, DB, lock, state, get_live
                     move_metadata = json.loads(payload.get('inference_metadata_json') or '[]')
                 except (TypeError, json.JSONDecodeError):
                     move_metadata = []
+                try:
+                    move_times = json.loads(payload.get('move_times_json') or '[]')
+                except (TypeError, json.JSONDecodeError):
+                    move_times = []
                 payload['arbiter_events'] = [
                     {'ply': item.get('ply'), 'color': item.get('color'),
                      'model': item.get('model'), 'signal': item.get('arbiter_signal'),
                      'response': item.get('arbiter_response'), 'response_seconds': item.get('seconds'),
                      'selected_move': item.get('uci')}
-                    for item in move_metadata if item.get('arbiter_intervention')
+                    for item in move_metadata if isinstance(item, dict) and item.get('arbiter_intervention')
                 ] if isinstance(move_metadata, list) else []
+                payload['move_telemetry'] = _build_move_telemetry(
+                    move_metadata if isinstance(move_metadata, list) else [],
+                    pgn=payload.get('pgn'),
+                    move_times=move_times if isinstance(move_times, list) else [],
+                    white_model=payload.get('white_model'),
+                    black_model=payload.get('black_model'),
+                )
                 payload['pgn_with_metadata'] = tournament_statistics.enrich_pgn_with_metadata(
                     payload.get('pgn'), payload, move_metadata=move_metadata if isinstance(move_metadata, list) else [])
                 payload['pgn_url'] = f"/api/games/{game_id}/pgn"
