@@ -21,6 +21,8 @@ def send_panel_asset(self, ROOT, url_path):
         '/assets/board-redesign.css': ('web/css/board-redesign.css', 'text/css; charset=utf-8'),
         '/assets/kiosk-mode.css': ('web/css/kiosk-mode.css', 'text/css; charset=utf-8'),
         '/assets/kiosk-mode.js': ('web/js/kiosk-mode.js', 'text/javascript; charset=utf-8'),
+        '/assets/move-telemetry.css': ('web/css/move-telemetry.css', 'text/css; charset=utf-8'),
+        '/assets/move-telemetry.js': ('web/js/move-telemetry.js', 'text/javascript; charset=utf-8'),
         '/assets/remote-workers.css': ('web/css/remote-workers.css', 'text/css; charset=utf-8'),
         '/assets/remote-workers.js': ('web/js/remote-workers.js', 'text/javascript; charset=utf-8'),
     }

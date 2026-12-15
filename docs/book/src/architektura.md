@@ -67,3 +67,7 @@ Kalkulacja macierzy Head-to-Head, odsetka nielegalnych ruchów oraz pomocników 
 ## Moduł trybu Stream / Kiosk panelu WWW (#653)
 
 Logika i style trybu pełnoekranowego Stream / Kiosk zostały wydzielone do niezależnych zasobów statycznych `web/js/kiosk-mode.js` (eksponującego interfejs `window.ArenaKioskMode`) oraz `web/css/kiosk-mode.css`, zarejestrowanych w ścisłej allowliście `web_panel_assets.py`. Moduł działa wyłącznie po stronie przeglądarki nad istniejącym widokiem `#view-live`, bez nowych ścieżek API i bez zmian w logice rozgrywki czy workerów.
+
+## Moduł inspektora telemetrii per ruch (#658)
+
+Inspektor telemetrii ruchów został wydzielony do samowystarczalnego modułu `web/js/move-telemetry.js` (eksponującego interfejs `window.ArenaMoveTelemetry`) oraz arkusza `web/css/move-telemetry.css`, ładowanych w `index.html` przed `arena.js`. Moduł pasywnie obserwuje odpowiedzi tylko-do-odczytu `/api/live` i `/api/state` (przez `response.clone()`, bez modyfikacji odpowiedzi) oraz po zdarzeniu `DOMContentLoaded` podpina się do `window.renderGameExportPreview` dla podglądu i powtórki partii. Po stronie serwera funkcja `_build_move_telemetry` w `web_panel_read_api.py` normalizuje istniejące metadane ruchów bez modyfikowania stanu bazy ani ścieżek zapisu rozgrywki.

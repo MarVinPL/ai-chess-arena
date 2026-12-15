@@ -192,3 +192,7 @@ Funkcje eksportu PGN w `tournament_statistics.py` neutralizują znaki nowej lini
 ## Granica bezpieczeństwa zasobów trybu Stream / Kiosk (#653)
 
 Zasoby `/assets/kiosk-mode.css` i `/assets/kiosk-mode.js` zostały dodane do dokładnej, statycznej allowlisty w `web_panel_assets.py` (bez interpolacji ścieżek i z zachowaniem `Cache-Control: no-store` oraz `X-Content-Type-Options: nosniff`). Dostęp wymaga ważnej sesji panelu WWW i nie otwiera dostępu dla tokenów maszynowych; tryb Kiosk operuje wyłącznie na klasach CSS i Fullscreen API po stronie klienta.
+
+## Granica bezpieczeństwa inspektora telemetrii per ruch (#658)
+
+Zasoby `/assets/move-telemetry.css` i `/assets/move-telemetry.js` są rejestrowane wyłącznie w statycznej allowliście `web_panel_assets.py` za bramką sesji przeglądarki (`Cache-Control: no-store`, `X-Content-Type-Options: nosniff`). Moduł kliencki `web/js/move-telemetry.js` buduje wszystkie węzły DOM przez `document.createElement` i wpisuje wartości wyłącznie przez `textContent` (bez `innerHTML`, `outerHTML` ani `insertAdjacentHTML`), eliminując ryzyko XSS przy wyświetlaniu nazw modeli, identyfikatorów workerów i komunikatów fallbacku/arbitra. Rozszerzenie `move_telemetry` w `web_panel_read_api.py` działa wyłącznie tylko-do-odczytu i nie otwiera nowych tras HTTP ani dostępu dla tokenów maszynowych.

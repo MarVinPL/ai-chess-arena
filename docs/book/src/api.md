@@ -84,3 +84,8 @@ Endpoint `/api/remote-workers/registry` w `web_panel_read_api.py` wywołuje `reg
 ## Zasoby statyczne trybu Stream / Kiosk (#653)
 
 Allowlista statyczna `web_panel_assets.py` została rozszerzona o dwa jawnie wymienione zasoby: `GET /assets/kiosk-mode.css` (`text/css; charset=utf-8`) oraz `GET /assets/kiosk-mode.js` (`text/javascript; charset=utf-8`), serwowane wyłącznie za bramką sesji panelu z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`. Zamrożony inwentarz tras HTTP i API pozostaje bez zmian.
+
+## Telemetria per ruch w `/api/live` i `/api/games/<id>` oraz zasoby statyczne (#658)
+
+- `GET /api/live` i `GET /api/games/<id>` zachowują w 100% dotychczasowy kontrakt pól i opcjonalnie dołączają znormalizowaną, tylko-do-odczytu listę `move_telemetry` (per półruch: `ply`, `san`, `uci`, `color`, `model`, `worker`, `seconds`, `response_ms`, `illegal_attempts`, `total_attempts`, `tokens_per_second`, `fallback_reason`, `arbiter_intervention`, `model_proposed_uci`). Dla historycznych rekordów bez pełnego `inference_metadata_json` lista bezpiecznie uzupełnia zapis SAN z PGN oraz czasy z `move_times_json` (jeśli kolumna istnieje), pozostawiając brakujące pola jako `null`.
+- Allowlista statyczna `web_panel_assets.py` została rozszerzona o jawnie wymienione zasoby `GET /assets/move-telemetry.css` (`text/css; charset=utf-8`) i `GET /assets/move-telemetry.js` (`text/javascript; charset=utf-8`), serwowane wyłącznie za bramką sesji panelu z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`. Zamrożony inwentarz tras HTTP i API pozostaje bez zmian.
