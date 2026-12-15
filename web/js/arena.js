@@ -323,7 +323,62 @@ function interpretRemoteExecutionProgress(expected, sample, previous, options={}
  return qualified;
 }
 
-function renderExecutionProgress(s, now=Date.now()/1000){
+function renderExecutionProgress(s, now=Date.now()/1000, isolatedFixture){
+ // #359 C3: explicit in-memory fixture input only. refreshLive never supplies it.
+ // Do not infer this input from response properties or browser persistence.
+ if(isolatedFixture!==undefined){
+   const fixture=isolatedFixture&&typeof isolatedFixture==='object'?isolatedFixture:{};
+   const view=interpretRemoteExecutionProgress(fixture.expected,fixture.sample,fixture.previous,{...fixture.options,now});
+   const stages={
+     UNASSIGNED:'Brak przydziału',ASSIGNED:'Zadanie przydzielone',PREPARING:'Przygotowanie modelu',
+     READY:'Gotowość potwierdzona',GENERATING:'Inferencja potwierdzona',
+     RESULT_RECEIVED:'Wynik odebrany — zapis niepotwierdzony',CHECKPOINT_COMMITTED:'Checkpoint zapisany',
+     COMPLETED:'Zadanie zakończone',FAILED:'Błąd wykonania',UNKNOWN:'Etap wykonania nieznany'
+   };
+   const availability={
+     STALE:'Dane nieaktualne — bieżący etap nieznany',OFFLINE:'Worker niedostępny — bieżący etap nieznany',
+     UNKNOWN:'Brak wiarygodnych danych — bieżący etap nieznany',CONFLICT:'Sprzeczne dane — bieżący etap nieznany'
+   };
+   const stopLabels={
+     UNKNOWN:'STOP/ACK: brak potwierdzenia',STOP_REQUESTED:'STOP zażądany — zatrzymanie niepotwierdzone',
+     QUIESCENCE_CONFIRMED:'Zakończenie aktywności potwierdzone — ACK nierozliczony',
+     STOP_ACK_VERIFIED:'STOP/ACK potwierdzony',PAUSED:'Pauza potwierdzona'
+   };
+   const receiptLabels={UNKNOWN:'Receipt: brak dowodu',PENDING:'Receipt: oczekiwanie',VERIFIED:'Receipt zweryfikowany'};
+   const resumeLabels={
+     UNKNOWN:'Resume: brak potwierdzenia',RESUME_PENDING:'Wznowienie oczekuje',
+     RESUME_ACK_VERIFIED:'Resume ACK potwierdzony',FRESH_GENERATION_CONFIRMED:'Nowa generacja potwierdzona'
+   };
+   const fresh=view.freshness==='FRESH';
+   const details=['Wykonawca: zdalny Worker (symulacja)'];
+   if(view.context){
+     details.push('Turniej #'+view.context.tournament_id,'Para #'+view.context.pairing_id);
+     if(view.context.generation!==null)details.push('Generacja '+view.context.generation);
+   }
+   if(!fresh&&view.last_confirmed){
+     details.push('Ostatni potwierdzony etap (historyczny): '+stages[view.last_confirmed.execution_state]);
+   }
+   const title='Dane syntetyczne — '+(fresh?
+     [stages[view.current.execution_state],stopLabels[view.current.stop_state],
+      receiptLabels[view.current.receipt_state],resumeLabels[view.current.resume_state]].join(' · '):
+     availability[view.freshness]);
+   const observed=fresh?view.observed_at:view.last_confirmed?.observed_at;
+   const timing=Number.isFinite(observed)&&Number.isFinite(new Date(observed*1000).getTime())?
+     (fresh?'Czas obserwacji: ':'Czas ostatniego potwierdzenia (historyczny): ')+new Date(observed*1000).toLocaleTimeString('pl-PL'):
+     'Brak danych czasowych';
+   for(const card of document.querySelectorAll('.execution-progress')){
+     const set=(selector,value)=>{const node=card.querySelector(selector);if(node.textContent!==value)node.textContent=value;};
+     set('[data-execution-stage]',title);
+     set('[data-execution-context]',details.join(' · '));
+     set('[data-execution-time]',timing);
+     set('[data-execution-resources]','Zasoby Workera: poza zakresem symulacji');
+     const progress=card.querySelector('[data-execution-download]');
+     progress.hidden=true;progress.max=1;progress.value=0;
+     card.querySelector('[data-execution-bytes]').hidden=true;
+     set('[data-execution-bytes]','');
+   }
+   return view;
+ }
  const labels=executionStageLabels;
  const stage=s.stage||'unavailable';
  const terminal=['idle','completed','stopped','blocked','error','failed','unavailable'].includes(stage);
