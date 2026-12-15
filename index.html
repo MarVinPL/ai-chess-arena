@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Local AI Chess Arena</title>
-<link rel="stylesheet" href="/assets/arena.css"><link rel="stylesheet" href="/assets/navigation.css"><link rel="stylesheet" href="/assets/board-redesign.css"><link rel="stylesheet" href="/assets/eval-bar.css"></head><body><div class="wrap"><div class="top"><div><h1>♟ Local AI Chess Arena</h1><div class="sub">Lokalne modele GGUF • tryb Pure AI • bez płatnych API</div></div><div style="display:flex;align-items:center;gap:8px"><div id="online" class="pill" data-icon="activity">Sprawdzanie modelu…</div><button id="logout" type="button" class="secondary" data-icon="log-out">Wyloguj</button></div></div>
+<link rel="stylesheet" href="/assets/arena.css"><link rel="stylesheet" href="/assets/navigation.css"><link rel="stylesheet" href="/assets/board-redesign.css"><link rel="stylesheet" href="/assets/kiosk-mode.css"><link rel="stylesheet" href="/assets/eval-bar.css"></head><body><div class="wrap"><div class="top"><div><h1>♟ Local AI Chess Arena</h1><div class="sub">Lokalne modele GGUF • tryb Pure AI • bez płatnych API</div></div><div style="display:flex;align-items:center;gap:8px"><div id="online" class="pill" data-icon="activity">Sprawdzanie modelu…</div><button id="logout" type="button" class="secondary" data-icon="log-out">Wyloguj</button></div></div>
 <nav id="arena-nav" class="arena-navigation" aria-label="Główna nawigacja" tabindex="-1">
 <a href="#view-live" data-view-link="live" data-icon="activity">Na żywo</a>
 <a href="#view-tournaments" data-view-link="tournaments" data-icon="trophy">Turnieje</a>
@@ -24,7 +24,7 @@
 </main>
 <div id="hf-quarantine-shortcut" class="hf-shortcut" aria-live="polite"><span><strong>Modele HF</strong> · <span id="hf-shortcut-count">Odczytuję…</span></span><a href="#hf-quarantine-dashboard" data-icon="clipboard-check">Otwórz kolejkę audytu i testów ↓</a></div>
 <div class="layout"><section class="panel"><div class="board-topline"><span class="board-kicker">Chess Arena Pro</span><span class="board-live">Local match</span></div><section class="live-match-summary" aria-labelledby="live-match-summary-title">
-<h3 id="live-match-summary-title" data-icon="activity">Stan partii turniejowej</h3>
+<div class="live-match-summary__header"><h3 id="live-match-summary-title" data-icon="activity">Stan partii turniejowej</h3><button type="button" id="kiosk-mode-toggle" class="secondary kiosk-toggle-btn" aria-pressed="false" data-icon="eye" title="Przełącz tryb Stream / Kiosk (pełny ekran)">Tryb Kiosk</button></div>
 <div class="live-match-state" aria-live="polite">
 <div id="live-stage" class="status">Oczekiwanie na turniej</div>
 <strong id="active-players">Brak aktywnej partii</strong>
@@ -230,4 +230,5 @@
 </div>
 <div id="storage-info" class="notice" data-icon="hard-drive">Odczyt stanu dysku…</div><div id="league-message" class="status"></div>
 </section>
-<script src="/assets/panel-icons.js"></script><script src="/assets/navigation.js"></script><script src="/assets/arena.js"></script><script src="/assets/eval-bar.js"></script></body></html>
+<button type="button" id="kiosk-mode-exit" class="kiosk-exit-btn secondary" aria-label="Wyjdź z trybu Kiosk (Esc)" data-icon="x" hidden>Wyjdź z trybu Kiosk (Esc)</button>
+<script src="/assets/panel-icons.js"></script><script src="/assets/navigation.js"></script><script src="/assets/kiosk-mode.js"></script><script src="/assets/eval-bar.js"></script><script src="/assets/arena.js"></script></body></html>

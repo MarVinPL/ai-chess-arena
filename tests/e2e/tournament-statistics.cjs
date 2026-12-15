@@ -4,8 +4,8 @@ const { chromium } = require('playwright');
 
 const root = path.resolve(__dirname, '../..');
 const assets = new Map([
-  ['arena.js', 'js'], ['navigation.js', 'js'], ['panel-icons.js', 'js'], ['eval-bar.js', 'js'],
-  ['arena.css', 'css'], ['navigation.css', 'css'], ['board-redesign.css', 'css'], ['eval-bar.css', 'css'],
+  ['arena.js', 'js'], ['navigation.js', 'js'], ['panel-icons.js', 'js'], ['kiosk-mode|eval-bar.js', 'js'],
+  ['arena.css', 'css'], ['navigation.css', 'css'], ['board-redesign.css', 'css'], ['kiosk-mode|eval-bar.css', 'css'],
 ]);
 
 (async () => {
