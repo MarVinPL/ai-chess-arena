@@ -22,6 +22,24 @@ Osobny widok `remote_workers.html` pokazuje zarejestrowane urządzenia oraz hist
 
 Panel odczytuje ostatnią próbkę Androida z rejestru wyłącznie dla Workerów z aktywną zgodą na telemetrię. Obecność z heartbeat i świeżość próbki mają osobne etykiety. Czas próbki pochodzi z raportu urządzenia. CPU urządzenia i CPU procesu mają osobne jednostki odniesienia. Pamięć procesu jest wyświetlana jako PSS, a wartości pamięci, SWAP i wolnego miejsca aplikacji są podawane w MiB. Brak pomiaru jest widoczny jako „brak danych”, a zgłoszone zero pozostaje zerem.
 
+## Izolowana prezentacja etapów zdalnej inferencji (#359)
+
+Rozszerzenie dwóch istniejących kart postępu (#350) rozdziela etap wykonania, tożsamość zadania, lifecycle STOP/ACK/receipt/resume oraz świeżość obserwacji. Kontrakt jest obecnie sprawdzany na danych syntetycznych, nie na działającym zdalnym wykonawcy. `interpretRemoteExecutionProgress()` i jawny trzeci argument `renderExecutionProgress()` służą izolowanym testom. Zwykłe `refreshLive()` i odczyt `/api/live` nie przekazują tego argumentu; pola symulacji w odpowiedzi nie włączają prezentacji testowej.
+
+Przydział ani gotowość nie potwierdzają rozpoczęcia inferencji; odebranie wyniku nie potwierdza zapisu checkpointu. Żądanie STOP nie potwierdza ACK, receipt nie zastępuje ACK, a potwierdzenie resume nie dowodzi aktywnej inferencji. Dane nieaktualne, niedostępne, nieznane lub sprzeczne nie są prezentowane jako bieżący etap; ostatnia potwierdzona obserwacja może być pokazana wyłącznie jako historyczna dla tego samego kontekstu. Nie oblicza się fikcyjnego procentu ani czasu inferencji. Świeżość wymaga jawnej polityki testowej; nie przyjęto produkcyjnego TTL. Identyfikatory i kolejność źródłowa w fixture nie stanowią poświadczenia runtime.
+
+Renderer nie tworzy zdarzeń ani powiadomień, nie zmienia historii #352, stanu odczytu #357, przydziału ani checkpointu. Dane diagnostyczne spoza kontraktu i surowe poświadczenia nie są prezentowane w tych kartach. Autorytatywne źródła, rzeczywiste ponowienia, serwerowa deduplikacja oraz weryfikacja uprawnień sesji #314 pozostają odrębnymi warunkami integracji. Brak podłączenia fixture do produkcji nie jest dowodem poprawności rzeczywistej autoryzacji.
+
+Testy lokalne korzystają z istniejących narzędzi:
+
+```sh
+python3 -B -m unittest discover -s tests -p test_execution_progress_ui.py -v
+PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome sh deploy/playwright-tools/run tests/e2e/panel-live-layout.cjs --remote-contract
+PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome sh deploy/playwright-tools/run tests/e2e/panel-live-layout.cjs --remote-acceptance
+```
+
+Tryby przeglądarkowe wykorzystują izolowane odpowiedzi GET i istniejące karty. Nie uruchamiają backendu, rzeczywistych Workerów ani operacji zapisu. Testy przyrostowe obejmują układy 360, 390, 430 i 1348 CSS px oraz landscape 844 × 390, geometrię treści obu kart, klawiaturę, fokus, semantykę statusu, niezależność etykiet od koloru i kontrast tekstu statusu. Odbiór syntetyczny nie zastępuje pełnego audytu WCAG 2.2 AA, skanu axe ani fizycznego testu czytnika ekranu. Nie oznacza wdrożenia. Integracja rzeczywistych danych, dispatch/handoff i fizyczne E2E pozostają poza tym zakresem.
+
 ## Szachownica i dostępność
 
 Klasyfikacja turnieju (#303 A4) pozostaje pojedynczą tabelą w kolejności dostarczonej przez backend. W widoku kompaktowym wyświetla miejsce, zawodnika, punkty i partie, a natywne rozwijane szczegóły w wierszu pokazują wygrane, remisy i przegrane. Na szerokim ekranie wszystkie siedem kolumn pozostaje widocznych, z rezerwą szerokości kolumn liczbowych, aby długa nazwa zawodnika nie rozbijała wyniku na osobne cyfry. Przed pierwszym zapisanym wynikiem tabela nie przedstawia rankingu ani statystyk W/R/P. Rozwinięcie i fokus są odtwarzane wyłącznie dla jednoznacznego `model_id` przy odświeżeniu tego samego turnieju; zmiana turnieju nie przenosi tego stanu. Po zmianie pozycji fokusowany element jest przewijany do widocznego obszaru. Jeśli fokusowany wiersz zniknie, identyfikator stanie się niejednoznaczny lub tabela przestanie mieć szczegóły (brak klasyfikacji albo danych), fokus wraca do widocznej zakładki Tabela. Odświeżanie nie przejmuje fokusu spoza tabeli. `tests/e2e/panel-compact-standings.cjs` sprawdza dane syntetyczne, geometrię, dostępne rozwijanie, odświeżenie i zachowanie drabinki. Punktacja i kontrakty API pozostają bez zmian.

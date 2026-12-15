@@ -22,7 +22,7 @@ const states = [
 
 // #359 C4: exercise the existing real cards with in-memory fixture input.
 // All transport is served from the existing GET-only fixture allowlist.
-async function verifyRemoteContract(browser,width,height){
+async function verifyRemoteContract(browser,width,height,acceptance=false){
   const ctx=await browser.newContext({viewport:{width,height},isMobile:width<500,hasTouch:width<500,
     serviceWorkers:'block',acceptDownloads:false,locale:'pl-PL',timezoneId:'UTC'});
   const errors=[],blocked=[],requests=[];
@@ -77,6 +77,197 @@ async function verifyRemoteContract(browser,width,height){
     const render=async(sample,previous=null,overrides={},expected=identity,now=105)=>page.evaluate(
       ({local,now,fixture})=>renderExecutionProgress(local,now,fixture),
       {local,now,fixture:{expected,sample,previous,options:{...options,...overrides}}});
+
+    if(acceptance){
+      await page.waitForLoadState('networkidle');
+      // D: only the remaining matrix and incremental accessibility. C4's
+      // earlier cases remain unchanged and are not rerun by this mode.
+      const checks=[];
+      const check=async(id,fn)=>{await fn();checks.push(id);console.log(width+'x'+height+' '+id+' PASS');};
+      const readCards=async()=> (await snapshot()).cards;
+      const assertCards=async(fn)=>{const cs=await readCards();assert.equal(cs.length,2);cs.forEach(fn);};
+      const localRender=state=>page.evaluate(state=>renderExecutionProgress(state,105),state);
+      if(width===390){
+        await check('R37',async()=>{
+          await localRender({...local,stage:'generating',stage_started_at:100});
+          await assertCards(c=>{assert.match(c.text[0],/Oczekiwanie na odpowiedź modelu/);assert.match(c.text[1],/lokalny VPS/);assert.match(c.text[2],/5 s/);});
+        });
+        await check('R38',async()=>{
+          await localRender({...local,stage:'game_prepare',game_state:'preparing'});
+          await assertCards(c=>{assert.match(c.text[1],/Partia w przygotowaniu/);assert.doesNotMatch(c.text[1],/Partia aktywna/);});
+        });
+        await check('R39',async()=>{
+          await localRender({stage:'model_downloading',download_received_bytes:50,download_total_bytes:100});
+          await assertCards(c=>{assert.equal(c.download,false);assert.match(c.text.join(' '),/50%/);});
+          await render(observation());await assertCards(c=>{assert.equal(c.download,true);assert.doesNotMatch(c.text.join(' '),/50%/);});
+        });
+        await check('R40',async()=>{
+          await localRender({stage:'error',message:'Awaria lokalna',model:'Old'});
+          await assertCards(c=>{assert.match(c.text[0],/Awaria lokalna/);assert.doesNotMatch(c.text[1],/Old/);});
+        });
+        await check('R41',async()=>{
+          await localRender({...local,remote_worker_status:'unavailable'});
+          await assertCards(c=>assert.match(c.text[1],/Zdalny Worker: brak danych/));
+        });
+        await check('R42',async()=>{
+          await localRender(local);const before=await readCards();await render(observation({execution_state:'GENERATING'}));
+          await localRender(local);assert.deepEqual(await readCards(),before);
+        });
+        await page.evaluate(async()=>{await loadEventJournal(false);await loadEventJournal(true);await refreshTournamentNotifications();});
+        const base=await snapshot(),count=requests.length;
+        let prior;
+        await check('R43',async()=>{
+          prior=await render(observation());
+          assert.equal(prior.observation.event_id,'remote-1');
+          prior=await render(observation({received_at:104}),prior);
+          assert.equal(prior.observation.event_id,'remote-1');assert.equal(prior.reason_code,'REPLAY');
+        });
+        await check('R44',async()=>{
+          assert.match(base.journal,/Partia rozpoczęta.*Przygotowanie partii/s);
+          assert.equal(base.journalCount,2);
+          const newer=observation({event_id:'remote-2',source_sequence:2,occurred_at:101,observed_at:102,received_at:103,execution_state:'GENERATING'});
+          prior=await render(newer,prior);prior=await render(observation(),prior);
+          assert.equal(prior.observation.event_id,'remote-2');
+        });
+        await check('R45',async()=>{
+          const before=await snapshot();prior=await render(prior.observation,prior);
+          assert.deepEqual(await snapshot(),before);assert.equal(requests.length,count);
+        });
+        await check('R46',async()=>{
+          // Distinct retry observation in a fixture: same displayed phase,
+          // different source identity. No claim about runtime retry emission.
+          const retry=observation({event_id:'remote-3',source_sequence:3,occurred_at:102,observed_at:103,received_at:104,execution_state:'GENERATING'});
+          prior=await render(retry,prior);
+          assert.equal(prior.observation.event_id,'remote-3');assert.equal(prior.reason_code,'CURRENT');
+        });
+        await check('R47',async()=>{
+          for(let i=0;i<5;i++)prior=await render(prior.observation,prior);
+          const after=await snapshot();assert.equal(after.notificationCount,base.notificationCount);
+          assert.equal(after.notificationStatus,base.notificationStatus);assert.equal(requests.length,count);
+        });
+        await check('R48',async()=>{
+          await render(null,prior,{}, {...identity,generation:4});
+          const after=await snapshot();assert.equal(after.journal,base.journal);assert.equal(after.journalCount,2);
+        });
+        await check('R49',async()=>{
+          const before=requests.length;
+          await page.evaluate(({local,identity,options,sample})=>{
+            const freeze=o=>{for(const v of Object.values(o))if(v&&typeof v==='object')freeze(v);return Object.freeze(o);};
+            const input=freeze({expected:identity,sample,options});
+            const before=JSON.stringify(input);renderExecutionProgress(local,105,input);
+            if(JSON.stringify(input)!==before)throw Error('fixture mutated');
+          },{local,identity,options,sample:observation()});
+          assert.equal(requests.length,before);
+        });
+        await check('R50',async()=>{
+          await render(observation({lease:'fixture-lease-private',hold_token:'fixture-hold-private'}));
+          assert.doesNotMatch(JSON.stringify(await readCards()),/fixture-lease-private|fixture-hold-private/);
+        });
+        await check('R51',async()=>{
+          await render(observation({token:'fixture-token-private',credential:'fixture-credential-private'}));
+          assert.doesNotMatch(JSON.stringify(await readCards()),/fixture-token-private|fixture-credential-private/);
+        });
+        await check('R52',async()=>{
+          await render(observation({message:'<b id="fixture-injected">fixture-private</b>',reason_code:'fixture-private'}));
+          assert.equal(await page.locator('#fixture-injected').count(),0);
+          assert.doesNotMatch(JSON.stringify(await readCards()),/fixture-private/);
+        });
+        // R53: no new request/auth path. Session authorization itself cannot
+        // be tested with responseFor; explicitly preserve NOT VERIFIED.
+        assert.equal(requests.length,count);
+        console.log('R53 OFFLINE_NO_NEW_TRANSPORT=PASS; AUTHORIZATION=NOT_VERIFIED');
+        await check('R54',async()=>{
+          await render(observation({execution_state:'unexpected',extra:'fixture-private'}));
+          await assertCards(c=>{assert.match(c.text[0],/Brak wiarygodnych danych/);assert.doesNotMatch(c.text.join(' '),/unexpected|fixture-private/);});
+        });
+      }
+      const showView=async name=>{
+        await page.locator('[data-view-link="'+name+'"]').focus();
+        await page.keyboard.press('Enter');
+        await page.locator('#view-'+name+' .execution-progress').waitFor({state:'visible'});
+      };
+      const geometry=async name=>{
+        const result=await page.locator('#view-'+name+' .execution-progress').evaluate(card=>{
+          const rect=card.getBoundingClientRect();
+          const fields=[...card.querySelectorAll('p:not([hidden]),h4')];
+          const fits=fields.every(node=>{
+            const r=node.getBoundingClientRect();
+            const range=document.createRange();range.selectNodeContents(node);
+            return r.width>0&&r.left>=rect.left-1&&r.right<=rect.right+1&&node.scrollWidth<=node.clientWidth+1&&
+              [...range.getClientRects()].every(t=>t.left>=rect.left-1&&t.right<=rect.right+1);
+          });
+          return {fits,left:rect.left,right:rect.right,innerWidth,client:card.clientWidth,scroll:card.scrollWidth};
+        });
+        assert.ok(result.fits&&result.left>=-1&&result.right<=result.innerWidth+1&&result.scroll<=result.client+1,JSON.stringify(result));
+      };
+      const matrixId={360:'R55',390:'R56',430:'R57',1348:'R58',844:'R59'}[width];
+      await check(matrixId,async()=>{
+        for(const name of ['live','tournaments']){
+          await showView(name);
+          for(const data of [
+            observation({execution_state:'RESULT_RECEIVED',stop_state:'STOP_REQUESTED',receipt_state:'PENDING',resume_state:'RESUME_PENDING'}),
+            observation({execution_state:'GENERATING'}),
+            null]){
+            await render(data);await geometry(name);
+          }
+        }
+      });
+      if(width===390){
+        await showView('live');
+        const live=page.locator('[data-view-link="live"]'),tournaments=page.locator('[data-view-link="tournaments"]');
+        await check('R60',async()=>{
+          await live.focus();await page.keyboard.press('Tab');
+          assert.ok(await tournaments.evaluate(n=>document.activeElement===n));
+          await page.keyboard.press('Enter');await page.locator('#view-tournaments .execution-progress').waitFor({state:'visible'});
+        });
+        await check('R61',async()=>{
+          await live.focus();await page.keyboard.press('Tab');
+          assert.ok(await tournaments.evaluate(n=>{
+            const s=getComputedStyle(n);return n.matches(':focus-visible')&&s.outlineStyle!=='none'&&parseFloat(s.outlineWidth)>=2;
+          }));
+        });
+        await check('R62',async()=>{
+          await render(observation());
+          const s=await snapshot();
+          for(const c of s.cards){assert.equal(c.status,'status');assert.equal(c.live,'polite');assert.match(c.text[0],/Zadanie przydzielone/);}
+          const card=page.locator('#view-tournaments .execution-progress');
+          assert.equal(await card.getAttribute('aria-label'),'Postęp wykonania turnieju');
+          assert.match(await card.ariaSnapshot(),/status:.*Dane syntetyczne/);
+        });
+        await check('R63',async()=>{
+          const before=await render(observation({execution_state:'GENERATING'}));
+          const active=await readCards();
+          await render(before.observation,before,{},identity,111);
+          const stale=await readCards();
+          for(let i=0;i<2;i++){assert.match(active[i].text[0],/Inferencja potwierdzona/);assert.match(stale[i].text[0],/Dane nieaktualne/);}
+          const contrast=await page.locator('#view-tournaments .execution-progress [data-execution-stage]').evaluate(node=>{
+            const rgb=s=>Array.from(s.matchAll(/rgba?\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)(?:\s*,\s*([\d.]+))?\s*\)/g),m=>[+m[1],+m[2],+m[3],m[4]===undefined?1:+m[4]]);
+            const luminance=c=>c.slice(0,3).map(v=>v/255).map(v=>v<=0.04045?v/12.92:((v+0.055)/1.055)**2.4).reduce((s,v,i)=>s+v*[.2126,.7152,.0722][i],0);
+            const fg=rgb(getComputedStyle(node).color)[0], backgrounds=[];
+            for(let el=node;el;el=el.parentElement){
+              const s=getComputedStyle(el),gradient=rgb(s.backgroundImage),solid=rgb(s.backgroundColor)[0];
+              if(gradient.length){backgrounds.push(...gradient);if(gradient.every(c=>c[3]===1))break;}
+              if(solid&&solid[3]===1){backgrounds.push(solid);break;}
+            }
+            if(!fg||fg[3]!==1||!backgrounds.length||backgrounds.some(c=>c[3]!==1))return null;
+            return Math.min(...backgrounds.map(c=>{const a=luminance(fg),b=luminance(c);return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);}));
+          });
+          assert.ok(contrast!==null&&contrast>=4.5,'status contrast '+contrast);
+          console.log('R63_STATUS_CONTRAST_MIN='+contrast.toFixed(2));
+        });
+        await check('R64',async()=>{
+          await tournaments.focus();
+          const handle=await page.locator('#view-tournaments .execution-progress [data-execution-stage]').elementHandle();
+          await render(observation({execution_state:'GENERATING'}));await render(null);
+          assert.ok(await tournaments.evaluate(n=>document.activeElement===n));
+          assert.ok(await handle.evaluate(n=>n===document.querySelector('#view-tournaments .execution-progress [data-execution-stage]')));
+          await handle.dispose();
+        });
+      }
+      assert.deepEqual(errors,[]);assert.deepEqual(blocked,[]);
+      console.log('D_VIEWPORT='+width+'x'+height+' CASES='+checks.length+' PASS');
+      return checks;
+    }
     const cases=[];
     const check=async(id,fn)=>{await fn();cases.push(id);console.log(width+'x'+height+' '+id+' PASS');};
     await check('C4-01',async()=>{
@@ -160,6 +351,13 @@ async function verifyRemoteContract(browser,width,height){
     headless:true,chromiumSandbox:true,args:['--enable-automation','--host-resolver-rules=MAP * ~NOTFOUND','--disable-background-networking']});
   try {
     await verifyBrowserSandbox(browser);
+    if(process.argv.includes('--remote-acceptance')){
+      const completed=[];
+      for(const [width,height] of sizes.slice(1))completed.push(...await verifyRemoteContract(browser,width,height,true));
+      assert.deepEqual(completed.sort(),Array.from({length:28},(_,i)=>'R'+(i+37)).filter(id=>id!=='R53'));
+      console.log('D_MATRIX=27/27 PASS; R53 AUTHORIZATION NOT_VERIFIED');
+      return;
+    }
     if(process.argv.includes('--remote-contract')){
       for(const [width,height] of [[390,844],[1348,926]])await verifyRemoteContract(browser,width,height);
       console.log('C4_BROWSER_CASES=20/20 PASS');
