@@ -67,3 +67,7 @@ Kalkulacja macierzy Head-to-Head, odsetka nielegalnych ruchów oraz pomocników 
 ## Moduł trybu Stream / Kiosk panelu WWW (#653)
 
 Logika i style trybu pełnoekranowego Stream / Kiosk zostały wydzielone do niezależnych zasobów statycznych `web/js/kiosk-mode.js` (eksponującego interfejs `window.ArenaKioskMode`) oraz `web/css/kiosk-mode.css`, zarejestrowanych w ścisłej allowliście `web_panel_assets.py`. Moduł działa wyłącznie po stronie przeglądarki nad istniejącym widokiem `#view-live`, bez nowych ścieżek API i bez zmian w logice rozgrywki czy workerów.
+
+## Moduł widoku równoległego Multi-board panelu WWW (#660)
+
+Logika i style równoległego widoku 2–4 szachownic zostały wydzielone do czysto klienckich zasobów statycznych `web/js/multi-board.js` (eksportującego `selectMultiBoardGames`, `parseFenToBoardGrid` i `renderMultiBoardGrid` przez `window.ArenaMultiBoard` oraz `module.exports`) i `web/css/multi-board.css`, zarejestrowanych w ścisłej allowliście `web_panel_assets.py`. Moduł działa nad widokiem `#view-live` wyłącznie na bazie istniejących odczytowych endpointów `/api/live` i `/api/games`, bez zmian po stronie backendu, bez nowych tras HTTP i bez ingerencji w domyślny widok pojedynczej szachownicy ani tryb Kiosk.

@@ -84,3 +84,7 @@ Endpoint `/api/remote-workers/registry` w `web_panel_read_api.py` wywołuje `reg
 ## Zasoby statyczne trybu Stream / Kiosk (#653)
 
 Allowlista statyczna `web_panel_assets.py` została rozszerzona o dwa jawnie wymienione zasoby: `GET /assets/kiosk-mode.css` (`text/css; charset=utf-8`) oraz `GET /assets/kiosk-mode.js` (`text/javascript; charset=utf-8`), serwowane wyłącznie za bramką sesji panelu z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`. Zamrożony inwentarz tras HTTP i API pozostaje bez zmian.
+
+## Zasoby statyczne widoku Multi-board (#660)
+
+Allowlista statyczna `web_panel_assets.py` została rozszerzona o dwa jawnie wymienione zasoby: `GET /assets/multi-board.css` (`text/css; charset=utf-8`) oraz `GET /assets/multi-board.js` (`text/javascript; charset=utf-8`), serwowane wyłącznie za bramką sesji panelu z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`. Moduł korzysta wyłącznie z istniejących odczytowych endpointów `GET /api/live` oraz `GET /api/games`; zamrożony inwentarz tras HTTP i API pozostaje bez zmian.
