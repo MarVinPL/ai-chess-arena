@@ -84,3 +84,7 @@ Endpoint `/api/remote-workers/registry` w `web_panel_read_api.py` wywołuje `reg
 ## Zasoby statyczne trybu Stream / Kiosk (#653)
 
 Allowlista statyczna `web_panel_assets.py` została rozszerzona o dwa jawnie wymienione zasoby: `GET /assets/kiosk-mode.css` (`text/css; charset=utf-8`) oraz `GET /assets/kiosk-mode.js` (`text/javascript; charset=utf-8`), serwowane wyłącznie za bramką sesji panelu z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`. Zamrożony inwentarz tras HTTP i API pozostaje bez zmian.
+
+## Zasoby statyczne paska oceny materiałowej (#654)
+
+Allowlista statycznych zasobów panelu w `web_panel_assets.py` została rozszerzona o dwa jawne wpisy chronione bramką sesji WWW: `/assets/eval-bar.css` (`text/css; charset=utf-8`) oraz `/assets/eval-bar.js` (`text/javascript; charset=utf-8`). Zamrożony inwentarz tras `/api/*` pozostaje bez zmian.

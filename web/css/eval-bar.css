@@ -1,0 +1,173 @@
+/* Issue #654: Material Eval Bar and compact SVG advantage chart. */
+#view-live .board-eval-stage {
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  max-width: 592px;
+  margin: 8px auto;
+  min-width: 0;
+}
+
+#view-live .board-eval-stage > #board {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+}
+
+.eval-bar {
+  position: relative;
+  flex: 0 0 24px;
+  width: 24px;
+  min-height: 120px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  border: 1px solid #355060;
+  border-radius: 7px;
+  background: #172630;
+  overflow: hidden;
+  user-select: none;
+}
+
+.eval-bar__track {
+  position: relative;
+  width: 100%;
+  flex: 1 1 auto;
+  background: #172630;
+}
+
+.eval-bar__fill--white {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 50%;
+  background: #e9f1ee;
+  transition: height 180ms ease-out;
+}
+
+.eval-bar__midline {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  background: #5a7b8c;
+  pointer-events: none;
+}
+
+.eval-bar__score {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  padding: 3px 1px;
+  text-align: center;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  background: #0d1921;
+  color: #e8f1f5;
+  border-top: 1px solid #304653;
+}
+
+.eval-bar[data-leader="white"] .eval-bar__score {
+  background: #e9f1ee;
+  color: #102027;
+}
+
+.eval-bar[data-leader="black"] .eval-bar__score {
+  background: #172630;
+  color: #e8f1f5;
+}
+
+.eval-chart,
+.eval-replay-card {
+  margin-top: 10px;
+  padding: 9px 10px;
+  border: 1px solid #304653;
+  border-radius: 10px;
+  background: #0d1921;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.eval-replay-card {
+  margin: 8px 0;
+}
+
+.eval-chart__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.eval-chart__title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #e8f1f5;
+}
+
+.eval-chart__badge {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid #3a5566;
+  background: #14242f;
+  color: #e8f1f5;
+}
+
+.eval-chart__badge--white {
+  background: #e9f1ee;
+  color: #102027;
+  border-color: #b8ccc6;
+}
+
+.eval-chart__badge--black {
+  background: #172630;
+  color: #f3f7f9;
+  border-color: #4f6b7d;
+}
+
+.eval-chart__svg {
+  display: block;
+  width: 100%;
+  height: 84px;
+}
+
+.eval-chart__meta {
+  margin: 6px 0 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: #b7ccd8;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 420px) {
+  #view-live .board-eval-stage {
+    gap: 6px;
+  }
+
+  .eval-bar {
+    flex: 0 0 20px;
+    width: 20px;
+  }
+
+  .eval-bar__score {
+    font-size: 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .eval-bar__fill--white {
+    transition: none;
+  }
+}

@@ -6,7 +6,7 @@ async function fixture(route) {
   const u = new URL(route.request().url());
   if(u.origin !== 'http://arena.test' || route.request().method() !== 'GET') return route.abort();
   if(u.pathname === '/') return route.fulfill({path:path.join(root,'index.html'),contentType:'text/html'});
-  const m = /^\/assets\/(arena|navigation|panel-icons|board-redesign|kiosk-mode)\.(css|js)$/.exec(u.pathname);
+  const m = /^\/assets\/(arena|navigation|panel-icons|board-redesign|kiosk-mode|eval-bar)\.(css|js)$/.exec(u.pathname);
   if(m) return route.fulfill({path:path.join(root,'web',m[2],m[1]+'.'+m[2]),contentType:m[2]==='css'?'text/css':'application/javascript'});
   if(u.pathname.startsWith('/api/')) return route.fulfill({json:u.pathname==='/api/live'?{stage:'idle',moves:[],events:[]}:[]});
   return route.abort();
