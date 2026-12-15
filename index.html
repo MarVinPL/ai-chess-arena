@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Local AI Chess Arena</title>
-<link rel="stylesheet" href="/assets/arena.css"><link rel="stylesheet" href="/assets/navigation.css"><link rel="stylesheet" href="/assets/board-redesign.css"><link rel="stylesheet" href="/assets/kiosk-mode.css"><link rel="stylesheet" href="/assets/eval-bar.css"><link rel="stylesheet" href="/assets/multi-board.css"></head><body><div class="wrap"><div class="top"><div><h1>♟ Local AI Chess Arena</h1><div class="sub">Lokalne modele GGUF • tryb Pure AI • bez płatnych API</div></div><div style="display:flex;align-items:center;gap:8px"><div id="online" class="pill" data-icon="activity">Sprawdzanie modelu…</div><button id="logout" type="button" class="secondary" data-icon="log-out">Wyloguj</button></div></div>
+<link rel="stylesheet" href="/assets/arena.css"><link rel="stylesheet" href="/assets/navigation.css"><link rel="stylesheet" href="/assets/board-redesign.css"><link rel="stylesheet" href="/assets/kiosk-mode.css"><link rel="stylesheet" href="/assets/eval-bar.css"><link rel="stylesheet" href="/assets/multi-board.css"><link rel="stylesheet" href="/assets/panel-alerts.css"></head><body><div class="wrap"><div class="top"><div><h1>♟ Local AI Chess Arena</h1><div class="sub">Lokalne modele GGUF • tryb Pure AI • bez płatnych API</div></div><div style="display:flex;align-items:center;gap:8px"><div id="online" class="pill" data-icon="activity">Sprawdzanie modelu…</div><button id="logout" type="button" class="secondary" data-icon="log-out">Wyloguj</button></div></div>
 <nav id="arena-nav" class="arena-navigation" aria-label="Główna nawigacja" tabindex="-1">
 <a href="#view-live" data-view-link="live" data-icon="activity">Na żywo</a>
 <a href="#view-tournaments" data-view-link="tournaments" data-icon="trophy">Turnieje</a>
@@ -15,6 +15,21 @@
 <button id="tournament-notification-refresh" type="button" class="secondary" data-icon="refresh-cw">Odśwież powiadomienia</button>
 <ul id="tournament-notification-list"></ul>
 </details>
+<section id="panel-alerts" class="panel panel-alerts" aria-label="Alerty operacyjne panelu" data-alerts-count="0" data-alerts-muted="false">
+<div class="panel-alerts__bar">
+<div class="panel-alerts__summary">
+<strong class="panel-alerts__title" data-icon="circle-alert">Alerty operacyjne</strong>
+<span id="panel-alerts-count" class="panel-alerts__badge" title="Liczba aktywnych alertów: 0">0</span>
+<p id="panel-alerts-status" class="panel-alerts__status" role="status" aria-live="polite">Brak aktywnych alertów operacyjnych.</p>
+</div>
+<div class="panel-alerts__actions">
+<button type="button" id="panel-alerts-toggle" class="secondary panel-alerts__btn" aria-expanded="false" aria-controls="panel-alerts-list" data-icon="chevron-down">Szczegóły</button>
+<button type="button" id="panel-alerts-mute" class="secondary panel-alerts__btn" aria-pressed="false" data-icon="ban">Wycisz alerty</button>
+<button type="button" id="panel-alerts-clear" class="secondary panel-alerts__btn" data-icon="trash-2" disabled>Wyczyść</button>
+</div>
+</div>
+<ul id="panel-alerts-list" class="panel-alerts__list" aria-label="Lista alertów operacyjnych" hidden></ul>
+</section>
 <main id="arena-view-root" hidden>
 <section id="view-live" class="arena-view" data-arena-view="live" aria-label="Na żywo"><section id="multi-board-panel" class="panel history multi-board-panel" aria-labelledby="multi-board-title" hidden><div class="multi-board-panel__header"><div><h3 id="multi-board-title" data-icon="table">Widok Multi-board</h3><p id="multi-board-status" class="notice" role="status" aria-live="polite">Wybierz układ 2 lub 4 szachownic.</p></div><div class="multi-board-panel__controls"><button type="button" id="multi-board-refresh" class="secondary multi-board-action-btn" data-icon="refresh-cw">Odśwież plansze</button><button type="button" id="multi-board-close" class="secondary multi-board-action-btn" data-multi-board-mode="off" data-icon="x">Zamknij Multi-board</button></div></div><div id="multi-board-grid" class="multi-board-grid" data-slots="2"></div></section></section>
 <section id="view-tournaments" class="arena-view" data-arena-view="tournaments" aria-label="Turnieje"></section>
@@ -231,4 +246,4 @@
 <div id="storage-info" class="notice" data-icon="hard-drive">Odczyt stanu dysku…</div><div id="league-message" class="status"></div>
 </section>
 <button type="button" id="kiosk-mode-exit" class="kiosk-exit-btn secondary" aria-label="Wyjdź z trybu Kiosk (Esc)" data-icon="x" hidden>Wyjdź z trybu Kiosk (Esc)</button>
-<script src="/assets/panel-icons.js"></script><script src="/assets/navigation.js"></script><script src="/assets/kiosk-mode.js"></script><script src="/assets/eval-bar.js"></script><script src="/assets/multi-board.js"></script><script src="/assets/arena.js"></script></body></html>
+<script src="/assets/panel-icons.js"></script><script src="/assets/navigation.js"></script><script src="/assets/kiosk-mode.js"></script><script src="/assets/eval-bar.js"></script><script src="/assets/multi-board.js"></script><script src="/assets/panel-alerts.js"></script><script src="/assets/arena.js"></script></body></html>

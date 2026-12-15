@@ -92,3 +92,7 @@ Allowlista statycznych zasobów panelu w `web_panel_assets.py` została rozszerz
 ## Zasoby statyczne widoku Multi-board (#660)
 
 Allowlista statyczna `web_panel_assets.py` została rozszerzona o dwa jawnie wymienione zasoby: `GET /assets/multi-board.css` (`text/css; charset=utf-8`) oraz `GET /assets/multi-board.js` (`text/javascript; charset=utf-8`), serwowane wyłącznie za bramką sesji panelu z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`. Moduł korzysta wyłącznie z istniejących odczytowych endpointów `GET /api/live` oraz `GET /api/games`; zamrożony inwentarz tras HTTP i API pozostaje bez zmian.
+
+## Zasoby statyczne alertów operacyjnych panelu (#659)
+
+Allowlista statyczna `web_panel_assets.py` została rozszerzona o dwa jawnie wymienione zasoby: `GET /assets/panel-alerts.css` (`text/css; charset=utf-8`) oraz `GET /assets/panel-alerts.js` (`text/javascript; charset=utf-8`), serwowane wyłącznie za bramką sesji panelu z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`. Moduł alertów działa pasywnie po stronie klienta na bazie istniejących odczytów `/api/live`, `/api/remote-workers/registry` i `/api/tournaments`, bez nowych tras HTTP i bez zmian w kontraktach API.

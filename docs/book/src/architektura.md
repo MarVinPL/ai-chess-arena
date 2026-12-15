@@ -75,3 +75,7 @@ Obliczenia bilansu materiałowego (`evaluateFenMaterial` dla wag P=1, N=3, B=3, 
 ## Moduł widoku równoległego Multi-board panelu WWW (#660)
 
 Logika i style równoległego widoku 2–4 szachownic zostały wydzielone do czysto klienckich zasobów statycznych `web/js/multi-board.js` (eksportującego `selectMultiBoardGames`, `parseFenToBoardGrid` i `renderMultiBoardGrid` przez `window.ArenaMultiBoard` oraz `module.exports`) i `web/css/multi-board.css`, zarejestrowanych w ścisłej allowliście `web_panel_assets.py`. Moduł działa nad widokiem `#view-live` wyłącznie na bazie istniejących odczytowych endpointów `/api/live` i `/api/games`, bez zmian po stronie backendu, bez nowych tras HTTP i bez ingerencji w domyślny widok pojedynczej szachownicy ani tryb Kiosk.
+
+## Moduł alertów operacyjnych panelu WWW (#659)
+
+Klientowy silnik detekcji przejść i centrum alertów operacyjnych zostały wydzielone do niezależnych zasobów `web/js/panel-alerts.js` (eksportującego `createAlertMonitor`, funkcje pomocnicze oraz `window.ArenaPanelAlerts`) i `web/css/panel-alerts.css`, zarejestrowanych w ścisłej allowliście `web_panel_assets.py`. Moduł pasywnie obserwuje odpowiedzi JSON `GET` dla `/api/live`, `/api/remote-workers/registry` oraz `/api/tournaments` przez `response.clone()`, wykrywając rozłączenia Remote Workerów, serie błędów (timeout/nielegalny ruch/fallback) oraz zakończenie obserwowanego turnieju bez modyfikacji backendu ani strumienia danych `arena.js`.
