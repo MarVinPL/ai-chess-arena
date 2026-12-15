@@ -19,6 +19,11 @@ NDK = "30.0.16248370"
 CMAKE = "4.5.1"
 NINJA = "1.13.2"
 RESERVE = 10_000_000_000
+# #640: entry threshold, not an upper bound on the full build's allocations.
+NATIVE_BOOTSTRAP_HEADROOM = 6_000_000_000
+MANUAL_WORKFLOW_REF = "MarVinPL/ai-chess-arena/.github/workflows/worker-multiplatform.yml@refs/heads/main"
+MANUAL_RESOURCE_PHASES = ("before-setup", "before-sdk", "before-native", "after-native",
+                          "before-worker", "before-compile", "after-compile", "final")
 NDK_SHA1 = "5107f898313790e449e87eee2183d9a20602dee9"
 CLANG_REV = "r574158c"
 ARCHIVES = {
@@ -83,6 +88,109 @@ def fetch(name, target):
     require(name != "ndk" or h1.hexdigest() == NDK_SHA1, "NDK publisher SHA-1 differs")
 
 
+def manual_compile_context():
+    # The existing guard is the authority. Other dispatch workflows and
+    # automatic builds retain the original policy, irrespective of inputs.
+    return (os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and
+            os.environ.get("GITHUB_WORKFLOW_REF") == MANUAL_WORKFLOW_REF)
+
+
+def authorize_manual_resources():
+    require(manual_compile_context(), "manual compile-only context required")
+    require(os.environ.get("GITHUB_ACTIONS") == "true" and
+            os.environ.get("GITHUB_JOB") == "apk", "manual Android job required")
+    root = Path(__file__).resolve().parents[1]
+    require(Path(os.environ["GITHUB_WORKSPACE"]).resolve(strict=True) == root,
+            "manual checkout differs")
+    subprocess.run(["bash", str(root / "scripts/android_manual_ci_guard.sh")],
+                   cwd=root, check=True)
+
+
+def resource_path(raw):
+    path = Path(raw)
+    require(path.is_absolute(), "resource path must be absolute")
+    # Configured cache roots can be absent before setup. Observe the actual
+    # existing ancestor, then observe the installed paths at later checkpoints.
+    path = path.resolve()
+    while True:
+        try:
+            path.stat()
+            require(path.is_dir(), "resource root is not a directory")
+            return path
+        except FileNotFoundError:
+            require(path != path.parent, "resource path unavailable")
+            path = path.parent
+
+
+def resource_mount(path, device):
+    output = subprocess.check_output(
+        ["findmnt", "--json", "--target", str(path),
+         "--output", "TARGET,SOURCE,FSTYPE,MAJ:MIN"], text=True, timeout=10)
+    entries = json.loads(output)["filesystems"]
+    require(len(entries) == 1, "ambiguous resource mount")
+    mount = entries[0]
+    require(mount["maj:min"] == f"{os.major(device)}:{os.minor(device)}" and
+            all(mount.get(k) for k in ("target", "source", "fstype")),
+            "resource mount identity differs")
+    return mount
+
+
+def manual_resources(phase):
+    require(phase in MANUAL_RESOURCE_PHASES, "unknown resource phase")
+    authorize_manual_resources()
+    image = {key: os.environ.get(key, "") for key in ("ImageOS", "ImageVersion")}
+    require(all(image.values()), "runner image identity missing")
+    roots = {key: os.environ[key] for key in (
+        "GITHUB_WORKSPACE", "HOME", "ANDROID_HOME", "RUNNER_TEMP", "RUNNER_TOOL_CACHE")}
+    for raw in roots.values():
+        require(Path(raw).is_absolute() and Path(raw).is_dir(),
+                "required runner resource root unavailable")
+    roots["system_temp"] = "/tmp"
+    # Observe the real cache roots too, even when the tool uses its default
+    # rather than exporting a variable. Missing directories are not created.
+    home = Path(roots["HOME"])
+    for key, default in (("CARGO_HOME", home / ".cargo"),
+                         ("RUSTUP_HOME", home / ".rustup"),
+                         ("GRADLE_USER_HOME", home / ".gradle"),
+                         ("XDG_CACHE_HOME", home / ".cache"),
+                         ("NPM_CONFIG_CACHE", home / ".npm")):
+        roots[key] = os.environ.get(key) or str(default)
+    for key in ("TMPDIR", "npm_config_cache"):
+        if os.environ.get(key):
+            roots[key] = os.environ[key]
+    pools = {}
+    for key, raw in roots.items():
+        path = resource_path(raw)
+        device = path.stat().st_dev
+        v = os.statvfs(path)
+        require(v.f_frsize > 0 and 0 < v.f_bavail <= v.f_blocks and
+                0 < v.f_favail <= v.f_files and not (v.f_flag & os.ST_RDONLY),
+                "insufficient or unknown manual bytes/inodes")
+        mount = resource_mount(path, device)
+        # Do not sum free bytes of bind mounts or of possibly shared backing
+        # storage. The least available observed value controls each device.
+        free = v.f_bavail * v.f_frsize
+        pool = pools.setdefault(device, {"device": device, "fsid": v.f_fsid,
+                                         "free_bytes": free, "free_inodes": v.f_favail,
+                                         "paths": []})
+        require(pool["fsid"] == v.f_fsid, "resource filesystem identity differs")
+        pool["free_bytes"] = min(pool["free_bytes"], free)
+        pool["free_inodes"] = min(pool["free_inodes"], v.f_favail)
+        pool["paths"].append({"role": key, "path": str(path), "mount": mount})
+    if phase == "before-native":
+        for pool in pools.values():
+            if any(p["role"] in ("ANDROID_HOME", "RUNNER_TEMP") for p in pool["paths"]):
+                require(pool["free_bytes"] >= NATIVE_BOOTSTRAP_HEADROOM,
+                        "insufficient manual native setup disk headroom")
+    # Point observations only: no promised allocation ceiling or authorization
+    # of another runner. Errors remain fatal; verification still must succeed.
+    print("manual resource observation: " + json.dumps({
+        "phase": phase, "image": image, "source": os.environ["GITHUB_SHA"],
+        "run": os.environ["GITHUB_RUN_ID"], "attempt": os.environ["GITHUB_RUN_ATTEMPT"],
+        "job": os.environ["GITHUB_JOB"], "pools": list(pools.values())
+    }, sort_keys=True))
+
+
 def bootstrap():
     require(os.environ.get("GITHUB_ACTIONS") == "true" and
             os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted" and
@@ -99,10 +207,14 @@ def bootstrap():
     if reuse_ndk:
         require(ndk.is_dir(), "existing native install; refuse overwrite")
         verify_ndk(ndk)
-    # Conservative headroom for archive, unpacked toolchain and staging.
-    for path in (sdk, temp):
-        require(shutil.disk_usage(path).free >= RESERVE + 6_000_000_000,
-                "insufficient native setup disk headroom")
+    manual = manual_compile_context()
+    if manual:
+        manual_resources("before-native")
+    else:
+        # Keep the original policy for automatic CI, warmup and trusted release.
+        for path in (sdk, temp):
+            require(shutil.disk_usage(path).free >= RESERVE + NATIVE_BOOTSTRAP_HEADROOM,
+                    "insufficient native setup disk headroom")
     (sdk / "ndk").mkdir(exist_ok=True)
     require(not (sdk / "ndk").is_symlink(), "linked NDK parent")
     with tempfile.TemporaryDirectory(prefix="arena-native-download-", dir=temp) as td, \
@@ -130,8 +242,11 @@ def bootstrap():
             require(not ndk.exists(), "native install appeared")
             (ndk_stage / "android-ndk-r30").rename(ndk)
         unpack.rename(tools)
-    for path in (sdk, temp):
-        require(shutil.disk_usage(path).free >= RESERVE, "native disk reserve violated")
+    if manual:
+        manual_resources("after-native")
+    else:
+        for path in (sdk, temp):
+            require(shutil.disk_usage(path).free >= RESERVE, "native disk reserve violated")
     with Path(os.environ["GITHUB_ENV"]).open("a") as out:
         for key, value in (("NDK_HOME", ndk), ("ANDROID_NDK_HOME", ndk),
                            ("ARENA_NATIVE_TOOLS_ROOT", tools)):
@@ -188,9 +303,15 @@ def observe(sdk):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["bootstrap", "verify"])
+    parser.add_argument("command", choices=["bootstrap", "verify", "manual-resources"])
     parser.add_argument("--github-output", action="store_true")
+    parser.add_argument("--phase", choices=MANUAL_RESOURCE_PHASES)
     args = parser.parse_args()
+    if args.command == "manual-resources":
+        require(not args.github_output and args.phase, "resource observation requires phase")
+        manual_resources(args.phase)
+        return
+    require(args.phase is None, "phase is only for manual resources")
     if args.command == "bootstrap":
         require(not args.github_output, "bootstrap has no fingerprint output")
         bootstrap()

@@ -243,3 +243,27 @@ def test_manual_dispatch_routing_and_same_checkout_queue():
         assert output.read_text().splitlines() == ["linux=false", "windows=false", "android=true"]
     assert "github.event_name == 'pull_request'" in CALLER.split("\n  android:\n", 1)[1].split("\n  android_main:", 1)[0]
     assert "github.event_name == 'push'" in CALLER.split("\n  prune:\n", 1)[1]
+
+
+def test_manual_resources_are_observations_in_existing_job_only():
+    phases = ("before-setup", "before-sdk", "before-worker", "before-compile", "after-compile", "final")
+    steps = BUILD.split("      - name: Observe manual resources (")[1:]
+    assert len(steps) == len(phases)
+    for step, phase in zip(steps, phases):
+        assert step.startswith(phase + ")")
+        section = step.split("      - ", 1)[0]
+        assert "if: github.event_name == 'workflow_dispatch'" in section
+        assert f"manual-resources --phase {phase}" in section
+    for phase, next_step in (("before-setup", "Read and validate setup-node gitlink"),
+                             ("before-sdk", "Install pinned official Android CLI"),
+                             ("before-worker", "Compile independent STOP supervisor"),
+                             ("before-compile", "Compile Android Worker"),
+                             ("after-compile", "Verify signature and SHA-256")):
+        assert BUILD.index(f"Observe manual resources ({phase})") < BUILD.index(next_step)
+    assert BUILD.index("Measure locked Android Cargo dependencies") < BUILD.index("Observe manual resources (final)")
+    assert BUILD.count("FREE_RESOURCES_CONFIRMED: ${{ inputs.free_resources_confirmed }}") == 3
+    assert "FREE_RESOURCES_CONFIRMED: true" not in BUILD
+    assert "resource-probe" not in BUILD and "resource-probe" not in CALLER
+    for filename in ("gradle-dependencies-warmup.yml", "worker-android-trusted-release.yml"):
+        other = (WF / filename).read_text()
+        assert "manual-resources --phase" not in other

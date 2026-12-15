@@ -30,6 +30,11 @@ jobs:
       run:
         working-directory: remote_worker_gui
     env:
+      # Same caller inputs as the existing guard; never set confirmation from a measurement.
+      EXPECTED_SOURCE_SHA: ${{ inputs.expected_source_sha }}
+      CALLER_WORKFLOW_SHA: ${{ github.workflow_sha }}
+      FREE_RESOURCES_CONFIRMED: ${{ inputs.free_resources_confirmed }}
+      PUBLIC_REPOSITORY: ${{ !github.event.repository.private }}
       CARGO_BUILD_JOBS: '2'
       CARGO_INCREMENTAL: '0'
       GRADLE_OPTS: '-Dorg.gradle.workers.max=2 -Dorg.gradle.parallel=false -Dorg.gradle.jvmargs=-Xmx1536m'
@@ -44,6 +49,10 @@ jobs:
           FREE_RESOURCES_CONFIRMED: ${{ inputs.free_resources_confirmed }}
           PUBLIC_REPOSITORY: ${{ !github.event.repository.private }}
         run: bash scripts/android_manual_ci_guard.sh
+      - name: Observe manual resources (before-setup)
+        if: github.event_name == 'workflow_dispatch'
+        working-directory: .
+        run: python3 -I scripts/native_android_toolchain.py manual-resources --phase before-setup
       - name: Read and validate setup-node gitlink
         id: node-pin
         working-directory: .
@@ -192,6 +201,10 @@ jobs:
         with:
           path: /home/runner/.gradle/wrapper
           key: setup-java-${{ runner.os }}-x64-gradle-wrapper-${{ hashFiles('.github/gradle-cache/gradle-wrapper.properties') }}
+      - name: Observe manual resources (before-sdk)
+        if: github.event_name == 'workflow_dispatch'
+        working-directory: .
+        run: python3 -I scripts/native_android_toolchain.py manual-resources --phase before-sdk
       - name: Install pinned official Android CLI
         shell: bash
         run: |
@@ -244,6 +257,10 @@ jobs:
         id: native-toolchain
         shell: bash
         run: python3 -I ../scripts/native_android_toolchain.py verify --github-output
+      - name: Observe manual resources (before-worker)
+        if: github.event_name == 'workflow_dispatch'
+        working-directory: .
+        run: python3 -I scripts/native_android_toolchain.py manual-resources --phase before-worker
       - name: Compile independent STOP supervisor and Worker Binder contract
         working-directory: .
         shell: bash
@@ -330,6 +347,10 @@ jobs:
           FREE_RESOURCES_CONFIRMED: ${{ inputs.free_resources_confirmed }}
           PUBLIC_REPOSITORY: ${{ !github.event.repository.private }}
         run: bash scripts/android_manual_ci_guard.sh
+      - name: Observe manual resources (before-compile)
+        if: github.event_name == 'workflow_dispatch'
+        working-directory: .
+        run: python3 -I scripts/native_android_toolchain.py manual-resources --phase before-compile
       - name: Compile Android Worker
         run: |
           set -euo pipefail
@@ -338,6 +359,10 @@ jobs:
           python3 ../scripts/retry_http_429.py npx --no-install tauri android build --apk --target aarch64 --ci --debug
           python3 -I ../scripts/gradle_toolchain.py verify-resolved --worker . --pin ../.github/gradle-cache/gradle-wrapper.properties --gradle-home "${GRADLE_USER_HOME:-$HOME/.gradle}"
           python3 -I ../scripts/tauri_android_module.py verify --worker . --generated --allow-build
+      - name: Observe manual resources (after-compile)
+        if: github.event_name == 'workflow_dispatch'
+        working-directory: .
+        run: python3 -I scripts/native_android_toolchain.py manual-resources --phase after-compile
       - name: Verify signature and SHA-256
         shell: bash
         run: |
@@ -377,3 +402,7 @@ jobs:
       - name: Measure locked Android Cargo dependencies after verified build
         working-directory: .
         run: python3 -m scripts.worker_cargo_inputs
+      - name: Observe manual resources (final)
+        if: github.event_name == 'workflow_dispatch'
+        working-directory: .
+        run: python3 -I scripts/native_android_toolchain.py manual-resources --phase final
