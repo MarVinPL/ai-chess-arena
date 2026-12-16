@@ -7,6 +7,10 @@
   ],
   "rules": [
     {
+      "paths": ["AGENTS.md"],
+      "chapters": ["utrzymanie.md"]
+    },
+    {
       "paths": [
         "README.md",
         "CONTRIBUTING.md"
