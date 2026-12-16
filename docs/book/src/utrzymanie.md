@@ -2,6 +2,10 @@
 
 Zmiana funkcjonalności, kontraktu, konfiguracji lub procedury powinna uwzględniać odpowiedni rozdział dokumentacji albo uzasadnienie braku wpływu w PR. Zgodność opisu z kodem wymaga przeglądu; sama zmiana pliku Markdown nie jest dowodem aktualności.
 
+## Dokumentowanie etapów
+
+Plik `AGENTS.md` określa obowiązek zapisywania decyzji, wyników, dowodów, blokerów, HOLD i następnego kroku w odpowiednim GitHub Issue oraz aktualizacji nadrzędnego EPIC po każdym zakończonym etapie. Zapis należy zweryfikować ponownym odczytem; nie zastępuje on dowodów odbioru ani odrębnych zgód na operacje. Zmiany tego pliku podlegają kontroli wpływu na niniejszy rozdział.
+
 ## Kontrola wpływu zmian
 
 Workflow `docs-check.yml` analizuje różnicę między wspólnym przodkiem bazy PR i jego HEAD a HEAD. Uwzględnia obie ścieżki zmiany nazwy, usunięcia oraz nowe pliki. Mapa `docs/book/impact-map.json` wskazuje rozdziały; zmiana mapy nie usuwa obowiązku wynikającego z poprzedniej mapy. Historyczne materiały w `docs/` i testy są jawnie wyłączone, ale reguły domenowe mają pierwszeństwo. Tylko rzeczywista zmiana właściwego rozdziału lub dokładne uzasadnienie spełnia kontrolę mechaniczną.

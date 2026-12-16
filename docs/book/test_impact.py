@@ -28,6 +28,15 @@ class ImpactTests(unittest.TestCase):
             "architektura.md", "api.md", "bezpieczenstwo.md", "workery-wspolne.md"})
         self.assertEqual(r["unclassified"], [])
 
+    def test_agents_requires_maintenance_chapter(self):
+        changes = [("M", ("AGENTS.md",))]
+        r = analyze(changes)
+        self.assertEqual(r["required"], ["utrzymanie.md"])
+        self.assertEqual(r["missing"], ["utrzymanie.md"])
+        self.assertEqual(r["unclassified"], [])
+        self.assertFalse(r["passed"])
+        self.assertTrue(analyze(changes, updated=["utrzymanie.md"])["passed"])
+
     def test_api_missing(self):
         r = analyze([("M", ("remote_worker_protocol.py",))])
         self.assertEqual(set(r["missing"]), {"api.md", "workery.md", "bezpieczenstwo.md", "workery-wspolne.md"})
