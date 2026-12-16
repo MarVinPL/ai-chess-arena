@@ -24,7 +24,7 @@ Wspólny [bootstrap Python](https://github.com/MarVinPL/ai-chess-arena/blob/8f19
 
 | Workflow | Zakres widoczny w definicji |
 | --- | --- |
-| python-tests.yml | Pełny zestaw testów Python na standardowym GitHub-hosted; bez selektora VPS i zdalnego cache pip |
+| python-tests.yml | Pełny zestaw testów Python na standardowym GitHub-hosted; limit joba 20 minut; bez selektora VPS i zdalnego cache pip |
 | worker-rust-tests.yml | Testy Rust na GitHub-hosted, z przygotowaniem zależności hosta |
 | worker-multiplatform.yml | Selektywne buildy po zmianach źródeł aplikacji Worker |
 | docs-check.yml | Regresje dokumentacji, kontrola wpływu, statyczny build i odrębna publikacja Pages |
