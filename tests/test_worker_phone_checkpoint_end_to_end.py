@@ -12,6 +12,7 @@ import pytest
 
 import engine_runner
 import tournament_checkpoint
+from assignment_admission_fixture import FIXTURE_SELECTOR, seed_assignment_admission
 from remote_worker_inference_delivery import WorkerInferenceDelivery
 from remote_worker_phone_move_provider import ArenaPhonePoolProvider
 
@@ -45,6 +46,8 @@ def initial_state(db, variant="standard"):
 
 
 def play_simulated_phone_move(db, before, *, inject_failure=False, monkeypatch=None):
+    # Only the first (white) move is executed in these E2E cases.
+    seed_assignment_admission(db, MODEL)
     worker = WorkerInferenceDelivery(db, clock=lambda: 1000.0)
     token = WorkerTokenStore(worker.path, clock=worker.clock).issue(WORKER)
     variant = before.get("variant", "standard")
@@ -83,7 +86,10 @@ def play_simulated_phone_move(db, before, *, inject_failure=False, monkeypatch=N
         stop.set()
 
     white = {
-        "name": "Simulated Phone White", "model_id": 1,
+        "name": "Simulated Phone White",
+        "model_id": FIXTURE_SELECTOR["model_id"],
+        "version_id": FIXTURE_SELECTOR["version_id"],
+        "decision_id": FIXTURE_SELECTOR["decision_id"],
         "model_sha256": MODEL, "inference": {"max_tokens": 16},
     }
     black = {
