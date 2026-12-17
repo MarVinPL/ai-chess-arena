@@ -83,3 +83,7 @@ Klientowy silnik detekcji przejść i centrum alertów operacyjnych zostały wyd
 ## Moduł inspektora telemetrii per ruch (#658)
 
 Inspektor telemetrii ruchów został wydzielony do samowystarczalnego modułu `web/js/move-telemetry.js` (eksponującego interfejs `window.ArenaMoveTelemetry`) oraz arkusza `web/css/move-telemetry.css`, ładowanych w `index.html` przed `arena.js`. Moduł pasywnie obserwuje odpowiedzi tylko-do-odczytu `/api/live` i `/api/state` (przez `response.clone()`, bez modyfikacji odpowiedzi) oraz po zdarzeniu `DOMContentLoaded` podpina się do `window.renderGameExportPreview` dla podglądu i powtórki partii. Po stronie serwera funkcja `_build_move_telemetry` w `web_panel_read_api.py` normalizuje istniejące metadane ruchów bez modyfikowania stanu bazy ani ścieżek zapisu rozgrywki.
+
+## Trwałe powiązanie admission i wyniku (#638)
+
+Rozszerzenie źródłowe używa tej samej SQLite i istniejącego resolvera `resolve_admitted_artifact`, bez drugiego autorytetu. `worker_inference_assignments.admission_json` zachowuje tożsamość przydziału, a `worker_result_journal.admission_history_json` — historię J2 po finalizacji. Obie kolumny są nullable; rekordy legacy pozostają bez dowodu, bez backfill. Finalizacja Areny wiąże zapis checkpointu CAS, historię J2, usunięcie aktywnego przydziału i wyniku oraz zmianę stanu Workera z jednym COMMIT. Writer dziennika używa jawnej listy kolumn; starszy writer pozycyjny nie jest zgodny z rozszerzonym schematem. Migracja produkcyjna i rollback wymagają osobnego odbioru.

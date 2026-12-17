@@ -242,3 +242,7 @@ C5.3E.1 usuwa źródłowo historyczne obejście brakujących reguł ProGuard i k
 C5.3E.2 przygotowuje W10 w izolowanym AppPlugin.kt: bezpośrednie publiczne API OnBackPressedDispatcher, bez zmiany historii WebView, listenerów i sekwencji wyłączenie/delegacja/aktualizacja. Wyjątki zachowują dotychczasową semantykę. Wry ma osobny legacy callback poza zakresem; rzeczywisty graf AndroidX i zachowanie Back pozostają do odbioru.
 
 W kroku weryfikacji podpisu CI (`android-worker-apk.yml`, #652) wynik `apksigner verify --print-certs` jest zapisywany do zmiennej przed odczytem skrótu SHA-256 certyfikatu przez `awk`, co zapobiega błędom `SIGPIPE` pod `set -euo pipefail` bez zmiany zasad weryfikacji podpisu ani polityki compile-only.
+
+## Powiązanie przydziału telefonu z decyzją admission (#638)
+
+W warstwie koordynatora `ArenaPhoneMoveProvider` przekazuje dokładny selektor Areny do zapisu przydziału. Odczyt metadanych modelu dla telefonu weryfikuje zapisany przydział w tym samym snapshotcie oraz zachowuje dotychczasowy warunek jednoznacznego źródła; inna decyzja dla tego samego SHA-256 nie jest zamiennikiem. Lokalny sandbox wymaga przy arm jawnych ID modelu, wersji i decyzji oraz SHA-256; nie odtwarza uprawnień z historycznych lease. Nie zmieniono aplikacji natywnej ani formatu wiadomości i nie potwierdzono fizycznego Androida, instalacji lub uruchomienia.

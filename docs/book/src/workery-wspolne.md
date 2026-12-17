@@ -92,3 +92,7 @@ Manifest npm przypina @tauri-apps/cli do 2.13.0; Cargo.toml przypina tauri 2.13.
 ## Obserwacyjna gotowość i karty telemetrii (#649)
 
 Rozszerzona projekcja w `remote_worker_registry.py` agreguje w jednej transakcji odczytowej bieżące sygnały poświadczeń, obecności, stanu `worker_job_safety`, blokad operacyjnych, rozwiązanego modelu i ostatnich wpisów `worker_task_metrics`. Pola są opcjonalne i bezpiecznie pomijają brakujące tabele oraz nieobecne metryki, dzięki czemu panel działa spójnie niezależnie od etapu konfiguracji Workera.
+
+## Wspólny cykl przydziału z admission V3 (#638)
+
+Koordynator pozostaje jedynym właścicielem przydziału i checkpointu. Wewnętrzny selektor admission nie pochodzi z wiadomości Workera; dowód zapisany wraz z przydziałem jest sprawdzany przed ponownym wydaniem zadania i przed finalizacją. Brak lub konflikt dowodu blokuje te operacje, bez zmiany niezależnych ścieżek STOP i rejestracji już dostarczonego wyniku. Historia J2 służy wyłącznie do odczytu i audytu; nie jest nową authority ani lease. Dotychczasowe rezerwacje, maintenance, pause/resume i fencing pozostają obowiązujące.

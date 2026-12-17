@@ -125,3 +125,7 @@ Kandydat w istniejącym PR #577 przypina wspólną aplikację do Tauri 2.13.0 (C
 ## Podgląd gotowości i telemetrii Workerów w panelu (#649)
 
 Panel `/remote-workers` prezentuje bieżący stan gotowości Workera (w tym wstrzymania aktualizacji, konserwację cache modelu, rezerwacje zasobów, blokady inicjalizacji dziennika i niezastosowane wyniki) wraz ze stanem termicznym (`thermal_status`), baterią, CPU/RAM, załadowanym modelem i ostatnimi zadaniami z `worker_task_metrics`. Projekcja panelu ma charakter wyłącznie informacyjny i nie zastępuje bramek `check_assignment` ani `assert_worker_eligible`.
+
+## Admission przydziału i audyt wyniku (#638)
+
+Zakres S03 obejmuje lokalnie zweryfikowane Admission V3 i J2: [cykl przydziału](workery-wspolne.md), [wybór artefaktu i finalizację](workery-inferencja.md) oraz [obserwacyjny recovery](workery-recovery.md). Odbiór syntetycznych SQLite i testowego HTTP nie oznacza odbioru produkcyjnej migracji, fizycznego STOP, pełnej izolacji ani aktywnego dispatchu. Integracja S04 (#639) i dalsze regresje HTTP (#373) pozostają odrębnymi etapami; kolejność #638, #639, #373 nie zmienia się.
