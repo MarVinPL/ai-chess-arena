@@ -30,7 +30,7 @@ jobs:
     # Public-repository standard hosted runner. Online/idle is not admission.
     # Do not restore VPS selection until #506/#509 operational coverage passes.
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v7

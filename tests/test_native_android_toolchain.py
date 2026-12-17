@@ -1,10 +1,13 @@
 """Offline native-toolchain and APK contracts; no binary is executed or built."""
+import errno
 import hashlib
 import io
+import json
 import json
 import os
 from pathlib import Path
 import struct
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -164,6 +167,245 @@ class NativeToolchainTests(unittest.TestCase):
         self.assertEqual(fetched, ["cmake", "ninja"])
         self.assertTrue((self.tools / "cmake-4.5.1-linux-x86_64/bin/cmake").is_file())
         self.assertTrue((self.tools / "ninja/ninja").is_file())
+        shutil.rmtree(self.tools)
+        fetched.clear()
+        with mock.patch.dict(os.environ, runner_env | {
+                "GITHUB_EVENT_NAME": "workflow_dispatch",
+                "GITHUB_WORKFLOW_REF": native.MANUAL_WORKFLOW_REF}, clear=True), \
+                mock.patch.object(native.platform, "machine", return_value="x86_64"), \
+                mock.patch.object(native, "NDK_INPUTS", self.fixture_inputs), \
+                mock.patch.object(native.shutil, "disk_usage") as legacy, \
+                mock.patch.object(native, "manual_resources") as resources, \
+                mock.patch.object(native, "fetch", side_effect=fake_fetch):
+            native.bootstrap()
+        self.assertEqual(fetched, ["cmake", "ninja"])
+        self.assertEqual(resources.call_args_list, [mock.call("before-native"), mock.call("after-native")])
+        legacy.assert_not_called()
+        shutil.rmtree(self.tools)
+        (self.root / "github_env").unlink()
+        (self.root / "github_path").unlink()
+        with mock.patch.dict(os.environ, runner_env | {
+                "GITHUB_EVENT_NAME": "workflow_dispatch",
+                "GITHUB_WORKFLOW_REF": native.MANUAL_WORKFLOW_REF}, clear=True), \
+                mock.patch.object(native.platform, "machine", return_value="x86_64"), \
+                mock.patch.object(native, "NDK_INPUTS", self.fixture_inputs), \
+                mock.patch.object(native, "manual_resources",
+                                  side_effect=[None, ValueError("final shortage")]), \
+                mock.patch.object(native, "fetch", side_effect=fake_fetch):
+            with self.assertRaisesRegex(ValueError, "final shortage"):
+                native.bootstrap()
+        self.assertFalse((self.root / "github_env").exists())
+        self.assertFalse((self.root / "github_path").exists())
+
+    def test_manual_context_is_exact(self):
+        valid = {"GITHUB_EVENT_NAME": "workflow_dispatch",
+                 "GITHUB_WORKFLOW_REF": native.MANUAL_WORKFLOW_REF}
+        for overrides, expected in (
+                ({}, True), ({"GITHUB_EVENT_NAME": "push"}, False),
+                ({"GITHUB_EVENT_NAME": "pull_request"}, False),
+                ({"GITHUB_WORKFLOW_REF": "other/warmup@refs/heads/main"}, False),
+                ({"GITHUB_WORKFLOW_REF": "other/release@refs/heads/main"}, False),
+                ({"GITHUB_WORKFLOW_REF": native.MANUAL_WORKFLOW_REF.replace("/main", "/other")}, False)):
+            with self.subTest(overrides=overrides), mock.patch.dict(os.environ, valid | overrides, clear=True):
+                self.assertEqual(native.manual_compile_context(), expected)
+
+    def test_manual_authorization_uses_existing_guard(self):
+        env = {"GITHUB_EVENT_NAME": "workflow_dispatch",
+               "GITHUB_WORKFLOW_REF": native.MANUAL_WORKFLOW_REF,
+               "GITHUB_ACTIONS": "true", "GITHUB_JOB": "apk",
+               "GITHUB_WORKSPACE": str(ROOT)}
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(native.subprocess, "run") as run:
+            native.authorize_manual_resources()
+            run.assert_called_once_with(["bash", str(ROOT / "scripts/android_manual_ci_guard.sh")],
+                                        cwd=ROOT, check=True)
+            run.side_effect = subprocess.CalledProcessError(1, ["guard"])
+            with self.assertRaises(subprocess.CalledProcessError):
+                native.authorize_manual_resources()
+        for overrides in ({"GITHUB_JOB": "detect"}, {"GITHUB_ACTIONS": "false"},
+                          {"GITHUB_WORKSPACE": str(self.root)}, {"GITHUB_EVENT_NAME": "push"},
+                          {"GITHUB_WORKFLOW_REF": "other/release@refs/heads/main"}):
+            with self.subTest(overrides=overrides), mock.patch.dict(os.environ, env | overrides, clear=True), \
+                    mock.patch.object(native.subprocess, "run") as run:
+                with self.assertRaises(ValueError):
+                    native.authorize_manual_resources()
+                run.assert_not_called()
+
+    def test_resource_path_resolution(self):
+        self.assertEqual(native.resource_path(str(self.root / "not-yet" / "cache")), self.root.resolve())
+        with self.assertRaisesRegex(ValueError, "absolute"):
+            native.resource_path("relative")
+
+    def test_resource_mount_identity_is_fail_closed(self):
+        dev = os.makedev(8, 1)
+        valid = {"target": "/fixture", "source": "/dev/fixture", "fstype": "ext4", "maj:min": "8:1"}
+        for entries, ok in (([valid], True), ([], False), ([valid, valid], False),
+                            ([valid | {"maj:min": "8:2"}], False),
+                            ([valid | {"fstype": ""}], False)):
+            with self.subTest(entries=entries), mock.patch.object(
+                    native.subprocess, "check_output", return_value=json.dumps({"filesystems": entries})):
+                if ok:
+                    self.assertEqual(native.resource_mount(self.root, dev), valid)
+                else:
+                    with self.assertRaises(ValueError):
+                        native.resource_mount(self.root, dev)
+
+    def resource_fixture(self):
+        return {key: str(self.root) for key in ("GITHUB_WORKSPACE", "HOME", "ANDROID_HOME",
+                                               "RUNNER_TEMP", "RUNNER_TOOL_CACHE")} | {
+            "ImageOS": "ubuntu24", "ImageVersion": "fixture",
+            "GITHUB_SHA": "a" * 40, "GITHUB_RUN_ID": "51", "GITHUB_RUN_ATTEMPT": "2",
+            "GITHUB_JOB": "apk"}
+
+    def resource_stat(self, free=6_000_000_000, inodes=1, **overrides):
+        return mock.Mock(**({"f_frsize": 1, "f_bavail": free, "f_blocks": 50_000_000_000,
+                             "f_favail": inodes, "f_files": 5_000_000,
+                             "f_flag": 0, "f_fsid": 42} | overrides))
+
+    def test_manual_resource_threshold_and_inode_policy(self):
+        env = self.resource_fixture()
+        for phase, info, ok in (
+                ("before-native", self.resource_stat(), True),
+                ("before-native", self.resource_stat(free=5_999_999_999), False),
+                ("before-native", self.resource_stat(inodes=0), False),
+                ("before-native", self.resource_stat(f_flag=os.ST_RDONLY), False),
+                ("before-setup", self.resource_stat(free=0), False),
+                ("before-compile", self.resource_stat(f_frsize=0), False),
+                ("before-compile", self.resource_stat(f_files=0), False),
+                ("after-native", self.resource_stat(free=1, inodes=1), True),
+                ("final", self.resource_stat(free=1, inodes=1), True)):
+            with self.subTest(phase=phase, info=info), mock.patch.dict(os.environ, env, clear=True), \
+                    mock.patch.object(native, "authorize_manual_resources") as authorize, \
+                    mock.patch.object(native, "resource_path", return_value=self.root), \
+                    mock.patch.object(native, "resource_mount", return_value={"source": "fixture"}), \
+                    mock.patch.object(native.os, "statvfs", return_value=info), \
+                    mock.patch("builtins.print") as out:
+                if ok:
+                    native.manual_resources(phase)
+                    report = json.loads(out.call_args.args[0].split(": ", 1)[1])
+                    self.assertEqual(report["phase"], phase)
+                    self.assertEqual(report["image"]["ImageVersion"], "fixture")
+                    self.assertEqual(report["run"], "51")
+                    self.assertEqual(len(report["pools"]), 1)
+                    self.assertEqual(report["pools"][0]["free_inodes"], info.f_favail)
+                else:
+                    with self.assertRaises(ValueError):
+                        native.manual_resources(phase)
+                    out.assert_not_called()
+                authorize.assert_called_once()
+
+    def test_manual_shared_pools_never_add_capacity(self):
+        env = self.resource_fixture()
+        with mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(native, "authorize_manual_resources"), \
+                mock.patch.object(native, "resource_path", return_value=self.root), \
+                mock.patch.object(native, "resource_mount", return_value={"source": "fixture"}), \
+                mock.patch.object(native.os, "statvfs", side_effect=[
+                    self.resource_stat(free=8_000_000_000, inodes=100),
+                    self.resource_stat(free=3_000_000_000, inodes=2)] +
+                    [self.resource_stat(free=8_000_000_000, inodes=100)] * 9), \
+                mock.patch("builtins.print") as out:
+            native.manual_resources("before-setup")
+            pool = json.loads(out.call_args.args[0].split(": ", 1)[1])["pools"][0]
+            self.assertEqual((pool["free_bytes"], pool["free_inodes"]), (3_000_000_000, 2))
+        with mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(native, "authorize_manual_resources"), \
+                mock.patch.object(native, "resource_path", return_value=self.root), \
+                mock.patch.object(native, "resource_mount", return_value={"source": "fixture"}), \
+                mock.patch.object(native.os, "statvfs", side_effect=[
+                    self.resource_stat(), self.resource_stat(f_fsid=43)]):
+            with self.assertRaisesRegex(ValueError, "filesystem identity"):
+                native.manual_resources("before-native")
+
+    def test_manual_distinct_pools_must_each_fit_bootstrap(self):
+        env = self.resource_fixture()
+        paths = []
+        for i in range(11):
+            path = mock.Mock()
+            path.stat.return_value.st_dev = 1 if i == 2 else 2
+            paths.append(path)
+        with mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(native, "authorize_manual_resources"), \
+                mock.patch.object(native, "resource_path", side_effect=paths), \
+                mock.patch.object(native, "resource_mount", return_value={"source": "fixture"}), \
+                mock.patch.object(native.os, "statvfs", return_value=self.resource_stat(free=4_000_000_000)):
+            with self.assertRaisesRegex(ValueError, "headroom"):
+                native.manual_resources("before-native")
+
+    def test_manual_missing_image_or_measurement_is_not_success(self):
+        env = self.resource_fixture()
+        for image, fault in (("", None), ("fixture", OSError(errno.EIO, "measurement"))):
+            with self.subTest(image=image), mock.patch.dict(os.environ, env | {"ImageVersion": image}, clear=True), \
+                    mock.patch.object(native, "authorize_manual_resources"), \
+                    mock.patch.object(native, "resource_path", return_value=self.root), \
+                    mock.patch.object(native.os, "statvfs", side_effect=fault), \
+                    mock.patch("builtins.print") as out:
+                with self.assertRaises((ValueError, OSError)):
+                    native.manual_resources("before-setup")
+                out.assert_not_called()
+
+    def test_manual_bootstrap_denial_and_enospc_are_fatal(self):
+        import shutil
+        shutil.rmtree(self.tools)
+        env = {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted",
+               "RUNNER_OS": "Linux", "RUNNER_ARCH": "X64", "ANDROID_HOME": str(self.sdk),
+               "RUNNER_TEMP": str(self.root), "GITHUB_EVENT_NAME": "workflow_dispatch",
+               "GITHUB_WORKFLOW_REF": native.MANUAL_WORKFLOW_REF,
+               "GITHUB_ENV": str(self.root / "github_env"), "GITHUB_PATH": str(self.root / "github_path")}
+        for denial in (True, False):
+            with self.subTest(denial=denial), mock.patch.dict(os.environ, env, clear=True), \
+                    mock.patch.object(native.platform, "machine", return_value="x86_64"), \
+                    mock.patch.object(native, "NDK_INPUTS", self.fixture_inputs), \
+                    mock.patch.object(native, "manual_resources",
+                                      side_effect=ValueError("denied") if denial else None) as resources, \
+                    mock.patch.object(native.shutil, "disk_usage") as legacy, \
+                    mock.patch.object(native, "fetch", side_effect=OSError(errno.ENOSPC, "fixture full")) as fetch:
+                with self.assertRaises(ValueError if denial else OSError):
+                    native.bootstrap()
+                resources.assert_called_once_with("before-native")
+                legacy.assert_not_called()
+                if denial:
+                    fetch.assert_not_called()
+                else:
+                    fetch.assert_called_once()
+                self.assertFalse((self.root / "github_env").exists())
+                self.assertFalse((self.root / "github_path").exists())
+
+    def test_legacy_callers_retain_16gb_bootstrap_gate(self):
+        import shutil
+        shutil.rmtree(self.tools)
+        env = {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted",
+               "RUNNER_OS": "Linux", "RUNNER_ARCH": "X64", "ANDROID_HOME": str(self.sdk),
+               "RUNNER_TEMP": str(self.root)}
+        for event, workflow in (("push", native.MANUAL_WORKFLOW_REF),
+                                ("pull_request", native.MANUAL_WORKFLOW_REF),
+                                ("workflow_dispatch", "other/gradle-dependencies-warmup.yml@refs/heads/main"),
+                                ("workflow_dispatch", "other/worker-android-trusted-release.yml@refs/heads/main")):
+            with self.subTest(event=event, workflow=workflow), mock.patch.dict(os.environ, env | {
+                    "GITHUB_EVENT_NAME": event, "GITHUB_WORKFLOW_REF": workflow,
+                    "FREE_RESOURCES_CONFIRMED": "true"}, clear=True), \
+                    mock.patch.object(native.platform, "machine", return_value="x86_64"), \
+                    mock.patch.object(native, "NDK_INPUTS", self.fixture_inputs), \
+                    mock.patch.object(native.shutil, "disk_usage",
+                                      return_value=mock.Mock(free=15_999_999_999)), \
+                    mock.patch.object(native, "manual_resources") as resources, \
+                    mock.patch.object(native, "fetch") as fetch:
+                with self.assertRaisesRegex(ValueError, "native setup disk headroom"):
+                    native.bootstrap()
+                resources.assert_not_called()
+                fetch.assert_not_called()
+
+    def test_manual_required_roots_and_phase_refuse_missing_evidence(self):
+        env = self.resource_fixture()
+        with mock.patch.dict(os.environ, env | {"ANDROID_HOME": str(self.root / "missing")}, clear=True), \
+                mock.patch.object(native, "authorize_manual_resources"), \
+                mock.patch.object(native.os, "statvfs") as measure:
+            with self.assertRaisesRegex(ValueError, "root unavailable"):
+                native.manual_resources("before-setup")
+            measure.assert_not_called()
+        with mock.patch.object(native, "authorize_manual_resources") as authorize:
+            with self.assertRaisesRegex(ValueError, "unknown resource phase"):
+                native.manual_resources("resource-probe")
+            authorize.assert_not_called()
 
     def test_reserve_and_archive_budget(self):
         self.assertEqual(native.RESERVE, 10_000_000_000)

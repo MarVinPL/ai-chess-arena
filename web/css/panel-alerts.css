@@ -1,0 +1,241 @@
+/* Issue #659: Operational alerts center for worker disconnects, error streaks, and tournament completion. */
+
+.panel-alerts {
+  margin: 12px 0 16px;
+  padding: 12px 14px;
+  border: 1px solid #355767;
+  border-radius: 13px;
+  background: linear-gradient(145deg, #132530 0%, #0f1d27 100%);
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.panel-alerts[data-alerts-count]:not([data-alerts-count="0"]) {
+  border-color: #8f6b47;
+}
+
+.panel-alerts[data-alerts-muted="true"] {
+  border-color: #3f525d;
+}
+
+.panel-alerts__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.panel-alerts__summary {
+  display: flex;
+  align-items: center;
+  gap: 8px 10px;
+  flex-wrap: wrap;
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.panel-alerts__title {
+  color: #e8f1f0;
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.panel-alerts__badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid #4d6c75;
+  background: #1b303c;
+  color: #e8f1f0;
+  font-size: 12px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+
+.panel-alerts[data-alerts-count]:not([data-alerts-count="0"]) .panel-alerts__badge {
+  border-color: #d96b6b;
+  background: #612025;
+  color: #ffecec;
+}
+
+.panel-alerts__status {
+  margin: 0;
+  color: #bfd2d5;
+  font-size: 13px;
+  line-height: 1.4;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.panel-alerts__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.panel-alerts__btn,
+.panel-alerts__dismiss {
+  padding: 7px 11px;
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.25;
+  min-width: 0;
+}
+
+.panel-alerts__btn[aria-pressed="true"] {
+  background: #3d3321;
+  border-color: #b79557;
+  color: #fef3d4;
+}
+
+.panel-alerts__btn:focus-visible,
+.panel-alerts__dismiss:focus-visible {
+  outline: 3px solid #f1d99d;
+  outline-offset: 3px;
+}
+
+.panel-alerts__list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 10px 0 0;
+  border-top: 1px solid #2b4350;
+  display: grid;
+  gap: 8px;
+  max-height: 280px;
+  overflow-y: auto;
+  min-width: 0;
+}
+
+.panel-alerts__list[hidden] {
+  display: none !important;
+}
+
+.panel-alerts__item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid #35505e;
+  border-left-width: 4px;
+  background: #101e27;
+  min-width: 0;
+}
+
+.panel-alerts__item--error {
+  border-color: #7c3840;
+  border-left-color: #f07178;
+  background: #241418;
+}
+
+.panel-alerts__item--warning {
+  border-color: #7b642c;
+  border-left-color: #f1c453;
+  background: #251f12;
+}
+
+.panel-alerts__item--success {
+  border-color: #2b6f68;
+  border-left-color: #35d2c0;
+  background: #102625;
+}
+
+.panel-alerts__item-body {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.panel-alerts__item-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+
+.panel-alerts__severity {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: 0.02em;
+  background: #1c3340;
+  color: #e8f1f0;
+}
+
+.panel-alerts__severity--error {
+  background: #632227;
+  color: #ffecec;
+}
+
+.panel-alerts__severity--warning {
+  background: #5b4714;
+  color: #fef5d4;
+}
+
+.panel-alerts__severity--success {
+  background: #174d47;
+  color: #dffaf6;
+}
+
+.panel-alerts__item-title {
+  color: #f1f7f7;
+  font-size: 13px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.panel-alerts__item-time {
+  color: #b4c8cb;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.panel-alerts__item-detail {
+  margin: 0;
+  color: #d6e4e6;
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+body.kiosk-mode #panel-alerts {
+  display: none !important;
+}
+
+@media (orientation: portrait), (max-width: 760px), (pointer: coarse) {
+  .panel-alerts {
+    padding: 11px 12px;
+  }
+
+  .panel-alerts__actions {
+    width: 100%;
+  }
+
+  .panel-alerts__btn,
+  .panel-alerts__dismiss {
+    min-height: 44px;
+    min-width: 44px;
+    max-width: 100%;
+    box-sizing: border-box;
+    overflow-wrap: anywhere;
+  }
+
+  .panel-alerts__actions .panel-alerts__btn {
+    flex: 1 1 auto;
+  }
+}

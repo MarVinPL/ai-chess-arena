@@ -24,7 +24,7 @@ Wspólny [bootstrap Python](https://github.com/MarVinPL/ai-chess-arena/blob/8f19
 
 | Workflow | Zakres widoczny w definicji |
 | --- | --- |
-| python-tests.yml | Pełny zestaw testów Python na standardowym GitHub-hosted; bez selektora VPS i zdalnego cache pip |
+| python-tests.yml | Pełny zestaw testów Python na standardowym GitHub-hosted; limit joba 20 minut; bez selektora VPS i zdalnego cache pip |
 | worker-rust-tests.yml | Testy Rust na GitHub-hosted, z przygotowaniem zależności hosta |
 | worker-multiplatform.yml | Selektywne buildy po zmianach źródeł aplikacji Worker |
 | docs-check.yml | Regresje dokumentacji, kontrola wpływu, statyczny build i odrębna publikacja Pages |
@@ -290,6 +290,26 @@ zasobów przed dispatch, dokładny odbiór run/attempt/job, integracja obu
 bramek CI, D3 i odbiór operacyjny pozostają wymagane. Nie uruchomiono
 ręcznej kompilacji, nie aktywowano writera ani wydania.
 
+### #640 — zasoby zwykłego manualnego compile-only (A7/B3)
+
+Wyłącznie zwykły manualny ARM64 na standardowym bezpłatnym efemerycznym
+runnerze GitHub ma odrębną politykę bez sztywnych rezerw 10 GB i 350000
+inode. Nie zmieniono globalnego RESERVE, automatycznego PR/main, warmup,
+trusted release, VPS ani #631. Native bootstrap zachowuje konserwatywny
+próg wejścia 6 GB dla rzeczywistych pul SDK i temp; to nie maksymalna
+alokacja całego buildu. Przed setup, SDK, native bootstrap, pracami Worker,
+kompilacją i po nich istniejący helper obserwuje dostępne bajty/inode,
+tożsamość obrazu, mounty, SHA/run/attempt/job; współdzielonych pul nie sumuje.
+Brak wiarygodnego pomiaru, brak wolnych zasobów lub błąd kroku zatrzymuje
+job, nie daje PASS częściowemu APK. Są to pomiary punktowe, nie fizyczne
+limity alokacji, gwarancja finalizacji po ENOSPC ani dowód kosztów.
+Helper rewaliduje istniejący exact-main guard; nie ustawia automatycznie
+free_resources_confirmed i nie wprowadza samodzielnego resource-probe.
+Osobna kwalifikacja bezpłatnego storage, rzeczywisty manualny build i
+obserwacja kolejki nadal wymagają odrębnych zgód. RELEASE NO-GO,
+52/58 I-PASS i wszystkie HOLD pozostają. Bez uploadu APK, zmian writera,
+rezerwacji versionCode, podpisu wydawniczego, publikacji lub aktywacji.
+
 ### #623 D2-B — wspólna bramka dowodów CI
 
 Rezerwacja i preflight buildu korzystają z jednego weryfikatora rejestru.
@@ -542,3 +562,4 @@ Po scaleniu #577 (`npm 12.2.3`, Node 26.15.0, Rust 1.100.1) skorygowano trzy nie
 - `scripts/native_android_toolchain.py` rozpoznaje preinstalowany na runnerze `ubuntu-24.04` katalog `$ANDROID_HOME/ndk/30.0.16248370`: bez nadpisywania uruchamia pełną weryfikację SHA-256 (`verify_ndk`) i w razie zgodności pomija pobieranie archiwum NDK, instalując wyłącznie `cmake` i `ninja` do `RUNNER_TEMP/arena-native-tools` (symlinki i niezgodne hashe nadal są odrzucane).
 - `worker-multiplatform.yml` w jobie Windows wywołuje lokalne `.\node_modules\.bin\tauri.cmd build --no-bundle -- --bin ai-chess-arena-worker` bezpośrednio po `npm ci`, omijając obcinanie `--` przez `npx` z `npm 12.2.3`.
 - `scripts/tauri_android_module.py` obsługuje ścieżkę `buildSrc/src/main/java/pl/marvin/aichessarena/worker/kotlin/RustPlugin.kt` generowaną przez `@tauri-apps/cli 2.13.0` oraz opcjonalny końcowy ukośnik w `rootDirRel = "../../../"`.
+- `android-worker-apk.yml` (#652) w kroku `Verify signature and SHA-256` przechwytuje pełne wyjście `apksigner verify --print-certs` do zmiennej przed parsowaniem `Signer #1` lub `V2 Signer:` / `V3.* Signer:` (`certificate SHA-256 digest:`) przez `awk`, eliminując fałszywe błędy `SIGPIPE` (`pipefail`) po zamknięciu potoku przez `head -n 1` na Build Tools 37.0.0 / JDK 27.

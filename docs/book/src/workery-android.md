@@ -240,3 +240,5 @@ C5.3C.1 przygotowuje prywatną, zweryfikowaną kopię :tauri-android z Tauri 2.1
 C5.3E.1 usuwa źródłowo historyczne obejście brakujących reguł ProGuard i kwalifikuje rzeczywisty zestaw plików; reguły JNI/refleksji pozostają bajtowo identyczne. Izolowany PluginHandle.kt jawnie sprawdza superclass bez zmiany kolejności indeksowania. W01 i W12 wymagają odbioru wykonawczego. Pozostałe ostrzeżenia i HOLD bez zmian.
 
 C5.3E.2 przygotowuje W10 w izolowanym AppPlugin.kt: bezpośrednie publiczne API OnBackPressedDispatcher, bez zmiany historii WebView, listenerów i sekwencji wyłączenie/delegacja/aktualizacja. Wyjątki zachowują dotychczasową semantykę. Wry ma osobny legacy callback poza zakresem; rzeczywisty graf AndroidX i zachowanie Back pozostają do odbioru.
+
+W kroku weryfikacji podpisu CI (`android-worker-apk.yml`, #652) wynik `apksigner verify --print-certs` jest zapisywany do zmiennej przed odczytem skrótu SHA-256 certyfikatu przez `awk`, co zapobiega błędom `SIGPIPE` pod `set -euo pipefail` bez zmiany zasad weryfikacji podpisu ani polityki compile-only.
