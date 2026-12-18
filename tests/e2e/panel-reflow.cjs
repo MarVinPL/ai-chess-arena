@@ -11,7 +11,7 @@ const tabs = {
 };
 const assets = new Map([
   ['arena.css', 'css'], ['navigation.css', 'css'], ['board-redesign.css', 'css'], ['kiosk-mode.css', 'css'], ['eval-bar.css', 'css'], ['multi-board.css', 'css'], ['panel-alerts.css', 'css'], ['move-telemetry.css', 'css'], ['elo-history.css', 'css'],
-  ['arena.js', 'js'], ['navigation.js', 'js'], ['panel-icons.js', 'js'], ['kiosk-mode.js', 'js'], ['eval-bar.js', 'js'], ['multi-board.js', 'js'], ['panel-alerts.js', 'js'], ['move-telemetry.js', 'js'], ['elo-history.js', 'js'],
+  ['arena.js', 'js'], ['navigation.js', 'js'], ['panel-icons.js', 'js'], ['kiosk-mode.js', 'js'], ['eval-bar.js', 'js'], ['multi-board.js', 'js'], ['panel-alerts.js', 'js'], ['move-telemetry.js', 'js'], ['elo-history.js', 'js'], ['tournament-bundle.js', 'js'],
 ]);
 
 async function serveFixture(route, live = null) {

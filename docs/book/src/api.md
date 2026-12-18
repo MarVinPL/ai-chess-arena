@@ -108,3 +108,10 @@ Dodano chroniony endpoint panelu `POST /api/remote-workers/smoke-test` (w `web_p
 ## Zasoby statyczne wykresu historii Elo i porównywarki 1-na-1 (#675)
 
 Allowlista statyczna `web_panel_assets.py` została rozszerzona o dwa jawnie wymienione zasoby: `GET /assets/elo-history.css` (`text/css; charset=utf-8`) oraz `GET /assets/elo-history.js` (`text/javascript; charset=utf-8`), serwowane wyłącznie za bramką sesji panelu z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`. Moduł działa wyłącznie po stronie klienta na bazie istniejącego odczytowego endpointu `GET /api/games`; zamrożony inwentarz tras HTTP i kontrakty `/api/*` pozostają bez zmian.
+
+## Eksport pełnej paczki turnieju JSON (#677)
+
+- Dodano odczytowy endpoint `GET /api/tournaments/<id>/bundle` w `web_panel_read_api.py` (dopasowywany ścisłym wyrażeniem regularnym `/api/tournaments/[1-9][0-9]{0,17}/bundle`, wyłącznie za bramką sesji przeglądarki panelu WWW).
+- Endpoint otwiera bazę SQLite w trybie tylko-do-odczytu (`mode=ro`, `PRAGMA query_only = ON`) i zwraca `200 OK` z nagłówkami `Content-Type: application/json; charset=utf-8`, `Content-Disposition: attachment; filename="tournament-<id>-bundle.json"`, `Cache-Control: no-store` oraz `X-Content-Type-Options: nosniff`.
+- Struktura JSON obejmuje `schema_version` (`1`), `exported_at` (UTC ISO-8601), `tournament` (wyłącznie dozwolone publiczne metadane turnieju), `standings`, `h2h_matrix` (z reużyciem logiki H2H z #648 oraz bezpiecznym fallbackiem dla starszych schematów bez `games.tournament_id` wykrywanym przez `PRAGMA table_info(games)`) oraz `games` (w tym `id`, `white_model`, `black_model`, `result`, `moves_count`, statystyki partii i pełny `pgn` wzbogacony o metadane AI). Dla nieistniejącego lub niepoprawnego identyfikatora turnieju zwraca `404`, bez sesji `401`.
+- Allowlista statyczna `web_panel_assets.py` została rozszerzona o `GET /assets/tournament-bundle.js` (`text/javascript; charset=utf-8`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`).

@@ -1,8 +1,11 @@
 """Authenticated panel reads, including exports and static asset routing."""
+from contextlib import closing
 import csv
+from datetime import datetime, timezone
 import io
 import json
 import math
+from pathlib import Path
 import re
 import sqlite3
 from urllib.parse import parse_qs as parse_query, urlsplit
@@ -248,6 +251,276 @@ def _build_move_telemetry(raw_moves, *, pgn=None, move_times=None, white_model=N
         san = pgn_sans[idx] if idx < len(pgn_sans) else None
         entries.append(normalize_entry({'ply': ply, 'san': san}, idx, inferred_color='white' if ply % 2 == 1 else 'black'))
     return entries
+
+
+
+def _safe_bundle_filename(tournament_id):
+    if type(tournament_id) is not int or tournament_id < 1:
+        raise ValueError('Nieprawidłowy identyfikator turnieju.')
+    return f'tournament-{tournament_id}-bundle.json'
+
+
+def _table_columns(conn, table_name):
+    return {row[1] for row in conn.execute(f'PRAGMA table_info({table_name})').fetchall()}
+
+
+def _legacy_head_to_head(conn, tournament_id, tables, game_cols, pairing_cols):
+    """Build a read-only H2H matrix safely even on legacy schemas without games.tournament_id."""
+    if not ({'tournament_entries', 'league_models'} <= tables):
+        return {'models': [], 'matrix': []}
+    players = {
+        row['id']: {
+            'model_id': row['id'], 'name': row['name'],
+            'wins': 0, 'draws': 0, 'losses': 0, 'failed': 0,
+            'move_count': 0, 'illegal_attempts': 0, 'total_attempts': 0,
+            'illegal_move_rate': None, 'avg_move_seconds': None,
+        }
+        for row in conn.execute("""
+            SELECT m.id, m.name
+            FROM tournament_entries e
+            JOIN league_models m ON m.id = e.model_id
+            WHERE e.tournament_id = ?
+            ORDER BY m.name COLLATE NOCASE, m.id
+        """, (tournament_id,)).fetchall()
+    }
+    h2h = {
+        row_id: {
+            col_id: {'wins': 0, 'draws': 0, 'losses': 0, 'failed': 0}
+            for col_id in players if col_id != row_id
+        }
+        for row_id in players
+    }
+    if {'tournament_pairings', 'games'} <= tables and {'white_model_id', 'black_model_id', 'game_id', 'status'} <= pairing_cols:
+        stage_clause = " AND p.stage = 'league'" if 'stage' in pairing_cols else ''
+        strict_clause = (
+            ' AND g.tournament_id = p.tournament_id AND g.pairing_id = p.id'
+            if {'tournament_id', 'pairing_id'} <= game_cols else ''
+        )
+        rows = conn.execute(f"""
+            SELECT p.id AS pairing_id, p.white_model_id, p.black_model_id, p.status, g.result
+            FROM tournament_pairings p
+            JOIN games g ON g.id = p.game_id{strict_clause}
+            WHERE p.tournament_id = ?{stage_clause}
+              AND ((p.status = 'completed' AND g.result IN ('1-0', '0-1', '1/2-1/2'))
+                   OR p.status = 'failed')
+            ORDER BY p.id
+        """, (tournament_id,)).fetchall()
+        for game in rows:
+            white, black = game['white_model_id'], game['black_model_id']
+            if white == black:
+                continue
+            completed = game['status'] == 'completed'
+            result = game['result']
+            for model_id, win in ((white, '1-0'), (black, '0-1')):
+                player = players.get(model_id)
+                if player is None:
+                    continue
+                outcome = ('failed' if not completed else 'wins' if result == win else
+                           'draws' if result == '1/2-1/2' else 'losses')
+                player[outcome] += 1
+            if white in h2h and black in h2h[white]:
+                if not completed:
+                    h2h[white][black]['failed'] += 1
+                    h2h[black][white]['failed'] += 1
+                elif result == '1-0':
+                    h2h[white][black]['wins'] += 1
+                    h2h[black][white]['losses'] += 1
+                elif result == '0-1':
+                    h2h[white][black]['losses'] += 1
+                    h2h[black][white]['wins'] += 1
+                elif result == '1/2-1/2':
+                    h2h[white][black]['draws'] += 1
+                    h2h[black][white]['draws'] += 1
+    player_list = list(players.values())
+    return {
+        'models': player_list,
+        'matrix': [
+            {
+                'model_id': row_p['model_id'],
+                'name': row_p['name'],
+                'cells': [
+                    None if col_p['model_id'] == row_p['model_id'] else {
+                        'opponent_id': col_p['model_id'],
+                        'opponent_name': col_p['name'],
+                        **h2h[row_p['model_id']][col_p['model_id']],
+                        'played': (
+                            h2h[row_p['model_id']][col_p['model_id']]['wins']
+                            + h2h[row_p['model_id']][col_p['model_id']]['draws']
+                            + h2h[row_p['model_id']][col_p['model_id']]['losses']
+                        ),
+                    }
+                    for col_p in player_list
+                ],
+            }
+            for row_p in player_list
+        ],
+    }
+
+
+def _build_tournament_export_bundle(conn, tournament_id):
+    """Build a read-only JSON export bundle for one tournament without leaking internal data."""
+    t_cols = _table_columns(conn, 'tournaments')
+    if not t_cols or 'id' not in t_cols:
+        raise KeyError('Nie znaleziono turnieju.')
+    wanted_t_cols = [
+        col for col in (
+            'id', 'name', 'format', 'status', 'created_at', 'rules_version',
+            'qualification_percent', 'initial_entrant_count', 'late_admission_limit',
+            'late_admission_used', 'parent_tournament_id', 'admission_batch_id',
+        ) if col in t_cols
+    ]
+    t_row = conn.execute(
+        f"SELECT {','.join(wanted_t_cols)} FROM tournaments WHERE id = ?",
+        (tournament_id,),
+    ).fetchone()
+    if t_row is None:
+        raise KeyError('Nie znaleziono turnieju.')
+    tournament = dict(t_row)
+
+    tables = {
+        row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+    }
+    game_cols = _table_columns(conn, 'games') if 'games' in tables else set()
+    pairing_cols = _table_columns(conn, 'tournament_pairings') if 'tournament_pairings' in tables else set()
+    has_strict_linkage = {'tournament_id', 'pairing_id'} <= game_cols
+
+    standings = []
+    if {'tournament_entries', 'league_models', 'tournament_pairings', 'games'} <= tables and 'stage' in pairing_cols:
+        raw_standings = league._league_standings(
+            conn, tournament_id, strict_game_linkage=has_strict_linkage
+        )
+        standings = [
+            {'rank': idx, **entry} for idx, entry in enumerate(raw_standings, 1)
+        ]
+    elif {'tournament_entries', 'league_models'} <= tables:
+        entries = conn.execute("""
+            SELECT e.model_id, m.name
+            FROM tournament_entries e
+            JOIN league_models m ON m.id = e.model_id
+            WHERE e.tournament_id = ?
+            ORDER BY m.name COLLATE NOCASE, e.model_id
+        """, (tournament_id,)).fetchall()
+        standings = [
+            {
+                'rank': idx, 'model_id': row['model_id'], 'name': row['name'],
+                'played': 0, 'points': 0, 'wins': 0, 'draws': 0, 'losses': 0,
+            }
+            for idx, row in enumerate(entries, 1)
+        ]
+
+    if (
+        {'tournament_entries', 'league_models', 'tournament_pairings', 'games'} <= tables
+        and 'stage' in pairing_cols
+        and {'tournament_id', 'pairing_id', 'adjudication_status', 'inference_metadata_json'} <= game_cols
+    ):
+        stats = tournament_statistics.read_statistics(conn, tournament_id, 'league')
+        h2h_matrix = stats['head_to_head']
+    else:
+        h2h_matrix = _legacy_head_to_head(conn, tournament_id, tables, game_cols, pairing_cols)
+
+    games = []
+    if 'games' in tables and 'id' in game_cols:
+        wanted_game_cols = _existing_game_columns(conn, (
+            'id', 'started_at', 'ended_at', 'white_model', 'black_model', 'result', 'pgn',
+            'move_count', 'illegal_attempts', 'avg_move_seconds', 'tournament_id', 'pairing_id',
+            'adjudication_status', 'inference_metadata_json', 'failure_reason', 'failure_fen',
+        ))
+        select_game = ', '.join(f'g.{col}' for col in wanted_game_cols)
+        pairing_extras = []
+        if 'tournament_pairings' in tables:
+            if 'id' in pairing_cols:
+                pairing_extras.append('p.id AS linked_pairing_id')
+            for pcol in ('stage', 'round_no', 'match_no', 'leg'):
+                if pcol in pairing_cols:
+                    pairing_extras.append(f'p.{pcol} AS pairing_{pcol}')
+        select_all = select_game + (', ' + ', '.join(pairing_extras) if pairing_extras else '')
+
+        rows = []
+        if 'tournament_id' in game_cols:
+            if 'tournament_pairings' in tables and 'game_id' in pairing_cols:
+                join_cond = 'p.tournament_id = ? AND p.game_id = g.id'
+                if 'pairing_id' in game_cols:
+                    join_cond += ' AND g.pairing_id = p.id'
+                rows = conn.execute(
+                    f"""SELECT {select_all}
+                        FROM games g
+                        LEFT JOIN tournament_pairings p ON {join_cond}
+                        WHERE g.tournament_id = ?
+                        ORDER BY g.id ASC""",
+                    (tournament_id, tournament_id),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    f"SELECT {select_game} FROM games g WHERE g.tournament_id = ? ORDER BY g.id ASC",
+                    (tournament_id,),
+                ).fetchall()
+        elif 'tournament_pairings' in tables and 'game_id' in pairing_cols:
+            rows = conn.execute(
+                f"""SELECT {select_all}
+                    FROM tournament_pairings p
+                    JOIN games g ON g.id = p.game_id
+                    WHERE p.tournament_id = ?
+                    ORDER BY g.id ASC""",
+                (tournament_id,),
+            ).fetchall()
+
+        seen_game_ids = set()
+        for row in rows:
+            row_dict = dict(row)
+            gid = row_dict.get('id')
+            if gid in seen_game_ids:
+                continue
+            seen_game_ids.add(gid)
+            raw_pgn = row_dict.get('pgn') or ''
+            move_metadata = tournament_statistics._decoded_moves(row_dict.get('inference_metadata_json'))
+            pgn_row = dict(row_dict)
+            if 'tournament_id' not in pgn_row:
+                pgn_row['tournament_id'] = tournament_id
+            enriched_pgn = tournament_statistics.enrich_pgn_with_metadata(
+                raw_pgn, pgn_row, move_metadata=move_metadata
+            )
+            arbiter_interventions = sum(
+                1 for move in move_metadata
+                if isinstance(move, dict) and move.get('arbiter_intervention')
+            )
+            avg_sec = row_dict.get('avg_move_seconds')
+            clean_avg = (
+                round(float(avg_sec), 4)
+                if isinstance(avg_sec, (int, float)) and not isinstance(avg_sec, bool) and math.isfinite(avg_sec)
+                else None
+            )
+            games.append({
+                'id': gid,
+                'tournament_id': row_dict.get('tournament_id', tournament_id),
+                'pairing_id': row_dict.get('pairing_id') if row_dict.get('pairing_id') is not None else row_dict.get('linked_pairing_id'),
+                'stage': row_dict.get('pairing_stage'),
+                'round_no': row_dict.get('pairing_round_no'),
+                'match_no': row_dict.get('pairing_match_no'),
+                'leg': row_dict.get('pairing_leg'),
+                'started_at': row_dict.get('started_at'),
+                'ended_at': row_dict.get('ended_at'),
+                'white_model': row_dict.get('white_model'),
+                'black_model': row_dict.get('black_model'),
+                'result': row_dict.get('result'),
+                'moves_count': row_dict.get('move_count'),
+                'illegal_attempts': row_dict.get('illegal_attempts'),
+                'avg_move_seconds': clean_avg,
+                'adjudication_status': row_dict.get('adjudication_status'),
+                'arbiter_interventions': arbiter_interventions,
+                'pgn': enriched_pgn,
+                'lichess_url': tournament_statistics.build_lichess_analysis_url(
+                    raw_pgn, fen=row_dict.get('failure_fen')
+                ),
+            })
+
+    return {
+        'schema_version': 1,
+        'exported_at': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
+        'tournament': tournament,
+        'standings': standings,
+        'h2h_matrix': h2h_matrix,
+        'games': games,
+    }
 
 
 def dispatch_panel_read(self, path, raw_path, user, *, DB, lock, state, get_live,
@@ -556,6 +829,33 @@ def dispatch_panel_read(self, path, raw_path, user, *, DB, lock, state, get_live
         ]
         status['managed_free_bytes'] = __import__('shutil').disk_usage(managed).free
         self.send_json(status)
+    elif re.fullmatch(r'/api/tournaments/[1-9][0-9]{0,17}/bundle', path):
+        tournament_id = int(path.split('/')[3])
+        db_file = Path(DB)
+        if not db_file.is_file():
+            self.send_json({'error': 'Nie znaleziono turnieju.'}, 404)
+            return
+        try:
+            uri = db_file.resolve().as_uri() + '?mode=ro'
+            with closing(sqlite3.connect(uri, uri=True, timeout=5)) as c:
+                c.row_factory = sqlite3.Row
+                c.execute('PRAGMA query_only = ON')
+                c.execute('BEGIN')
+                bundle = _build_tournament_export_bundle(c, tournament_id)
+            filename = _safe_bundle_filename(tournament_id)
+            body = json.dumps(bundle, ensure_ascii=False, indent=2).encode('utf-8')
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json; charset=utf-8')
+            self.send_header('Content-Disposition', f'attachment; filename="{filename}"')
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('X-Content-Type-Options', 'nosniff')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        except KeyError:
+            self.send_json({'error': 'Nie znaleziono turnieju.'}, 404)
+        except sqlite3.Error:
+            self.send_json({'error': 'Nie udało się wyeksportować paczki turnieju.'}, 503)
     elif re.fullmatch(r'/api/tournaments/[1-9][0-9]{0,17}/statistics', path):
         try:
             query = parse_query(urlsplit(raw_path).query, keep_blank_values=True, max_num_fields=1, strict_parsing=True)
