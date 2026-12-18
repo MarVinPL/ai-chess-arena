@@ -54,7 +54,7 @@ const assets = new Map([
   ['/', ['index.html','text/html']],
   ['/remote-workers',['remote_workers.html','text/html']],
   ...['arena','navigation','board-redesign','kiosk-mode','eval-bar','multi-board','panel-alerts','move-telemetry','remote-workers'].map(n=>['/assets/'+n+'.css',['web/css/'+n+'.css','text/css']]),
-  ...['arena','navigation','panel-icons','kiosk-mode','eval-bar','multi-board','panel-alerts','move-telemetry','remote-workers'].map(n=>['/assets/'+n+'.js',['web/js/'+n+'.js','application/javascript']]),
+  ...['arena','navigation','panel-icons','kiosk-mode','eval-bar','multi-board','panel-alerts','move-telemetry','tournament-bundle','remote-workers'].map(n=>['/assets/'+n+'.js',['web/js/'+n+'.js','application/javascript']]),
 ]);
 
 function responseFor(url, method) {
