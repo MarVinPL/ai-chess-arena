@@ -125,3 +125,6 @@ Kandydat w istniejącym PR #577 przypina wspólną aplikację do Tauri 2.13.0 (C
 ## Podgląd gotowości i telemetrii Workerów w panelu (#649)
 
 Panel `/remote-workers` prezentuje bieżący stan gotowości Workera (w tym wstrzymania aktualizacji, konserwację cache modelu, rezerwacje zasobów, blokady inicjalizacji dziennika i niezastosowane wyniki) wraz ze stanem termicznym (`thermal_status`), baterią, CPU/RAM, załadowanym modelem i ostatnimi zadaniami z `worker_task_metrics`. Projekcja panelu ma charakter wyłącznie informacyjny i nie zastępuje bramek `check_assignment` ani `assert_worker_eligible`.
+## Diagnostyczny smoke test FEN z panelu (#664)
+
+Operator może uruchomić z poziomu `/remote-workers` jednorazowy test inferencji FEN dla konkretnego workera przez `POST /api/remote-workers/smoke-test` (`remote_worker_smoke_test.py`). Test wykorzystuje wyłącznie bieżący, świeży `model_sha256` zgłoszony w `worker_inference_capabilities`, respektuje wszystkie blokady gotowości i nigdy nie modyfikuje stanu partii ani checkpointów turniejowych; po zakończeniu lub upływie timeoutu usuwa tymczasowe przypisanie `smoke_*`.
