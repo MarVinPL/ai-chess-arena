@@ -1858,7 +1858,7 @@ class Handler(BaseHTTPRequestHandler):
         if dispatch_worker_post(self, path, DB, live_lock, live_status):
             return
         dispatch_panel_post(
-            self, path, lock=lock, state=state, do_step=do_step,
+            self, path, DB=DB, lock=lock, state=state, do_step=do_step,
             run_local_game=_panel_run_local_game, stop_local_game=_panel_stop_local_game,
             reset_local_game=_panel_reset_local_game,
             get_tournament_thread=lambda: tournament_thread,
