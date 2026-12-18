@@ -96,3 +96,12 @@ Rozszerzona projekcja w `remote_worker_registry.py` agreguje w jednej transakcji
 ## Wspólny cykl przydziału z admission V3 (#638)
 
 Koordynator pozostaje jedynym właścicielem przydziału i checkpointu. Wewnętrzny selektor admission nie pochodzi z wiadomości Workera; dowód zapisany wraz z przydziałem jest sprawdzany przed ponownym wydaniem zadania i przed finalizacją. Brak lub konflikt dowodu blokuje te operacje, bez zmiany niezależnych ścieżek STOP i rejestracji już dostarczonego wyniku. Historia J2 służy wyłącznie do odczytu i audytu; nie jest nową authority ani lease. Dotychczasowe rezerwacje, maintenance, pause/resume i fencing pozostają obowiązujące.
+
+## Sprzątanie i fail-closed w smoke teście FEN (#664)
+
+Zadania diagnostyczne `smoke_*` w `remote_worker_smoke_test.py` przechodzą przez standardową walidację protokołu (`validate_job` / `validate_result`) oraz atomowy przydział `WorkerInferenceDelivery.assign_from_arena`. Po odebraniu ruchu lub przekroczeniu ograniczonego czasu oczekiwania (`0.5–15.0 s`) koordynator usuwa wyłącznie własne rekordy `worker_inference_assignments` i `worker_inference_results` dla tego `job_id`, przywracając `idle_confirmed` wyłącznie przy braku aktywnych barier (`update_hold`, `pause`, `resume`, `maintenance_hold`, `journal_init_fence`, `resource_reservation`); w razie wykrycia bariery bezpiecznie pozostawia stan `unknown`.
+
+
+### Ograniczenie wykonawcze #638 — SECURITY HOLD
+
+Opis wykonawczego smoke testu FEN powyżej dokumentuje historyczny kontrakt #664, nie aktywną funkcjonalność w kandydacie #638. Po walidacji wejścia funkcja `run_fen_smoke_test` bezwarunkowo odmawia wykonania (HTTP 409 `unavailable`), przed inicjalizacją delivery, przydziałem, rezerwacją lub sprzątaniem. Odczytowa diagnostyka gotowości pozostaje dostępna; brak nowej authority, automatycznego zwolnienia dzierżawy lub zmiany J2/STOP. Przywrócenie wykonania wymaga osobnego odbioru dokładnego selektora admission i niezależnej terminalności.

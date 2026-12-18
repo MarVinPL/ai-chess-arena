@@ -16,17 +16,91 @@ import model_allowlist
 import model_permissions
 import model_review_submissions
 import model_store
+import remote_worker_smoke_test
 import runtime_executor
 import tournament_notifications
 from model_exclusions import is_excluded_model_identity
 
 
-def dispatch_panel_write(self, path, user, *, lock, state, do_step, run_local_game,
+def dispatch_panel_write(self, path, user, *, DB=None, lock, state, do_step, run_local_game,
                          stop_local_game, reset_local_game, get_tournament_thread,
                          get_tournament_stop_event, start_tournament,
                          _read_tournament_events, LIVE_EVENT_RETENTION_SECONDS,
                          fetch_hf_license_evidence):
     """Called only after the browser session and Origin gates."""
+    if path == '/api/remote-workers/smoke-test':
+        try:
+            length = int(self.headers.get('Content-Length', '0'))
+            if not 1 <= length <= remote_worker_smoke_test.MAX_REQUEST_BYTES:
+                raise remote_worker_smoke_test.SmokeTestValidationError(
+                    'Nieprawidłowy rozmiar żądania smoke testu.'
+                )
+            payload = json.loads(self.rfile.read(length))
+            worker_id, fen, timeout_s = remote_worker_smoke_test.validate_smoke_request(payload)
+        except (ValueError, RecursionError, json.JSONDecodeError) as exc:
+            error_message = (
+                str(exc)
+                if isinstance(exc, remote_worker_smoke_test.SmokeTestValidationError)
+                else 'Nieprawidłowe żądanie smoke testu.'
+            )
+            self.send_json({
+                'ok': False,
+                'worker_id': None,
+                'fen': None,
+                'uci': None,
+                'legal': False,
+                'latency_ms': 0,
+                'model_sha256': None,
+                'status': 'invalid_request',
+                'error': error_message,
+            }, 400)
+            return
+        try:
+            db_path = DB if DB is not None else league.DB
+            result = remote_worker_smoke_test.run_fen_smoke_test(
+                db_path,
+                worker_id=worker_id,
+                fen=fen,
+                timeout_s=timeout_s,
+            )
+            self.send_json(result, 200)
+        except remote_worker_smoke_test.SmokeTestConflictError as exc:
+            self.send_json({
+                'ok': False,
+                'worker_id': worker_id,
+                'fen': fen,
+                'uci': None,
+                'legal': False,
+                'latency_ms': 0,
+                'model_sha256': None,
+                'status': 'unavailable',
+                'error': str(exc),
+            }, 409)
+        except remote_worker_smoke_test.SmokeTestValidationError as exc:
+            self.send_json({
+                'ok': False,
+                'worker_id': worker_id,
+                'fen': fen,
+                'uci': None,
+                'legal': False,
+                'latency_ms': 0,
+                'model_sha256': None,
+                'status': 'invalid_request',
+                'error': str(exc),
+            }, 400)
+        except (OSError, sqlite3.Error):
+            self.send_json({
+                'ok': False,
+                'worker_id': worker_id,
+                'fen': fen,
+                'uci': None,
+                'legal': False,
+                'latency_ms': 0,
+                'model_sha256': None,
+                'status': 'error',
+                'error': 'Nie udało się wykonać smoke testu workera.',
+            }, 503)
+        return
     if path == '/api/tournament-notifications/read':
         try:
             length = int(self.headers.get('Content-Length', '0'))

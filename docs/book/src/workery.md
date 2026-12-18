@@ -129,3 +129,12 @@ Panel `/remote-workers` prezentuje bieżący stan gotowości Workera (w tym wstr
 ## Admission przydziału i audyt wyniku (#638)
 
 Zakres S03 obejmuje lokalnie zweryfikowane Admission V3 i J2: [cykl przydziału](workery-wspolne.md), [wybór artefaktu i finalizację](workery-inferencja.md) oraz [obserwacyjny recovery](workery-recovery.md). Odbiór syntetycznych SQLite i testowego HTTP nie oznacza odbioru produkcyjnej migracji, fizycznego STOP, pełnej izolacji ani aktywnego dispatchu. Integracja S04 (#639) i dalsze regresje HTTP (#373) pozostają odrębnymi etapami; kolejność #638, #639, #373 nie zmienia się.
+
+## Diagnostyczny smoke test FEN z panelu (#664)
+
+Operator może uruchomić z poziomu `/remote-workers` jednorazowy test inferencji FEN dla konkretnego workera przez `POST /api/remote-workers/smoke-test` (`remote_worker_smoke_test.py`). Test wykorzystuje wyłącznie bieżący, świeży `model_sha256` zgłoszony w `worker_inference_capabilities`, respektuje wszystkie blokady gotowości i nigdy nie modyfikuje stanu partii ani checkpointów turniejowych; po zakończeniu lub upływie timeoutu usuwa tymczasowe przypisanie `smoke_*`.
+
+
+### Ograniczenie wykonawcze #638 — SECURITY HOLD
+
+Opis wykonawczego smoke testu FEN powyżej dokumentuje historyczny kontrakt #664, nie aktywną funkcjonalność w kandydacie #638. Po walidacji wejścia funkcja `run_fen_smoke_test` bezwarunkowo odmawia wykonania (HTTP 409 `unavailable`), przed inicjalizacją delivery, przydziałem, rezerwacją lub sprzątaniem. Odczytowa diagnostyka gotowości pozostaje dostępna; brak nowej authority, automatycznego zwolnienia dzierżawy lub zmiany J2/STOP. Przywrócenie wykonania wymaga osobnego odbioru dokładnego selektora admission i niezależnej terminalności.

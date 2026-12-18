@@ -97,3 +97,20 @@ W widoku na żywo (`#moves` w `#view-live`) oraz w podglądzie/powtórce zapisan
 ## Gotowość w kontekście admission przydziału (#638)
 
 Rozszerzenie `server.py` dotyczy wewnętrznego przygotowania zawodników dla jawnie włączanej inferencji telefonicznej: Arena przypina decyzję admission do modelu i wersji, a zapis przydziału ponownie ją sprawdza. Karta gotowości lub historia zadań w panelu nie zastępuje tej decyzji, nie jest zgodą na START ani dowodem zwolnienia dzierżawy. Na potrzeby szczegółowej projekcji gotowości rejestr odczytuje wyłącznie identyfikatory Workerów z wpisami dziennika w stanie `pending_application`, aby wykryć niezastosowany wynik. Ten odczyt nie prezentuje terminalnej historii J2; rozszerzenie nie dodaje prezentacji historii admission ani nowych kontrolek WWW. Regresja kart korzysta z rzeczywistego schematu dziennika w syntetycznej bazie, bez aktywacji inferencji.
+
+## Jednoklikowy smoke test FEN w widoku Remote Workerów (#664)
+
+Na każdej karcie urządzenia w `/remote-workers` (`web/js/remote-workers.js`, `web/css/remote-workers.css`) dodano sekcję „Smoke test FEN” z wyborem presetu pozycji (`Pozycja startowa`, `Mat w 1 (Re8#)`, `Mat szewski (Qxf7#)` lub `Własny FEN`), opcjonalnym polem własnego FEN oraz przyciskiem jednoklikowego uruchomienia testu. Wynik prezentuje na karcie odznakę statusu (`Legalny`, `Nielegalny` lub `Błąd`), zwrócony ruch UCI, zmierzone opóźnienie w milisekundach oraz ewentualny komunikat błędu; zachowano istniejące identyfikatory DOM, pojedynczy element `<li>` na kartę, kolejność fokusowania klawiaturą, minimalny rozmiar celów dotykowych `>= 44 px` oraz brak przepełnienia poziomego.
+
+## Wykres historii rankingu Elo i porównywarka 1-na-1 (#675)
+
+W widoku historii i rankingów (`#view-history`) dodano sekcję `#elo-history-panel` obsługiwaną przez czysto klienckie zasoby `web/js/elo-history.js` i `web/css/elo-history.css`. Moduł pasywnie odczytuje listę zakończonych partii z `/api/games` (przez `response.clone()`, bez ingerencji w `arena.js`), deterministycznie przelicza chronologiczną historię Elo modeli (`computeEloHistory`, domyślnie start `1500`, `K=32`, z wykluczeniem partii self-play i nierozstrzygniętych) oraz renderuje responsywny wykres SVG z osiami, linią bazową i legendą (`buildEloHistorySvg`). Poniżej wykresu dostępna jest porównywarka 1-na-1 (`#elo-h2h-comparator`) z dwoma selektorami modeli (`#elo-compare-a`, `#elo-compare-b`) i przyciskiem zamiany stron (`#elo-compare-swap`, wszystkie cele dotykowe ≥ 44 px), prezentująca bezpośredni bilans W-R-P, skuteczność procentową, podział na partie białymi i czarnymi, średnią liczbę półruchów, trend Elo oraz listę ostatnich bezpośrednich spotkań (`compareModelsHeadToHead`). W trybie pełnoekranowym Stream / Kiosk (`body.kiosk-mode`) sekcja jest ukryta.
+
+## Eksport pełnej paczki turnieju (JSON) (#677)
+
+W sekcji szczegółów wybranego turnieju dodano przycisk pobierania `#tournament-bundle-export` („Eksportuj paczkę turnieju (JSON)”) w kontenerze `#tournament-bundle-actions` (ukrytym przed wyborem turnieju), obsługiwany przez lekki moduł `web/js/tournament-bundle.js`. Po załadowaniu widoku turnieju (`/api/tournaments/<id>/view`) moduł aktualizuje docelowy adres pobierania na `/api/tournaments/<id>/bundle` z atrybutem `download="tournament-<id>-bundle.json"`. Kontrolka spełnia wymagania celów dotykowych (`min-height: 44px`, `min-width: 44px`) oraz kontrastu WCAG na widokach desktopowych i mobilnych bez modyfikacji istniejących zakładek i identyfikatorów DOM.
+
+
+### Ograniczenie wykonawcze #638 — SECURITY HOLD
+
+Opis wykonawczego smoke testu FEN powyżej dokumentuje historyczny kontrakt #664, nie aktywną funkcjonalność w kandydacie #638. Po walidacji wejścia funkcja `run_fen_smoke_test` bezwarunkowo odmawia wykonania (HTTP 409 `unavailable`), przed inicjalizacją delivery, przydziałem, rezerwacją lub sprzątaniem. Odczytowa diagnostyka gotowości pozostaje dostępna; brak nowej authority, automatycznego zwolnienia dzierżawy lub zmiany J2/STOP. Przywrócenie wykonania wymaga osobnego odbioru dokładnego selektora admission i niezależnej terminalności.
