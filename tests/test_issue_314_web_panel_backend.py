@@ -56,6 +56,7 @@ GET_PATTERNS = (
     '/api/tournaments',
     '/api/tournaments/*/preflight',
     '/api/tournaments/*/view',
+    '/api/tournaments/[1-9][0-9]{0,17}/bundle [regex]',
     '/api/tournaments/[1-9][0-9]{0,17}/statistics [regex]',
     '/assets/*',
     '/login',
@@ -138,14 +139,14 @@ def test_frozen_inventory():
              | _route_patterns(web_panel_read_api, "dispatch_panel_read"))
     writes = (_route_patterns(web_panel_backend, "dispatch_panel_post")
               | _route_patterns(web_panel_write_api, "dispatch_panel_write"))
-    assert reads == set(GET_PATTERNS) and len(reads) == 43
+    assert reads == set(GET_PATTERNS) and len(reads) == 44
     assert writes == set(POST_PATTERNS) and len(writes) == 37
 
 
 def concrete(pattern):
     if pattern.endswith(("search*", "tests*")):
         return pattern[:-1]
-    return (pattern.replace("[1-9][0-9]{0,17}/statistics [regex]", "1/statistics")
+    return (pattern.replace("[1-9][0-9]{0,17}/bundle [regex]", "1/bundle").replace("[1-9][0-9]{0,17}/statistics [regex]", "1/statistics")
             .replace("/assets/*", "/assets/arena.css").replace("*", "1"))
 
 

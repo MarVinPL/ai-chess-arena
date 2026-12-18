@@ -31,6 +31,9 @@ def send_panel_asset(self, ROOT, url_path):
         '/assets/remote-workers.js': ('web/js/remote-workers.js', 'text/javascript; charset=utf-8'),
         '/assets/eval-bar.css': ('web/css/eval-bar.css', 'text/css; charset=utf-8'),
         '/assets/eval-bar.js': ('web/js/eval-bar.js', 'text/javascript; charset=utf-8'),
+        '/assets/elo-history.css': ('web/css/elo-history.css', 'text/css; charset=utf-8'),
+        '/assets/elo-history.js': ('web/js/elo-history.js', 'text/javascript; charset=utf-8'),
+        '/assets/tournament-bundle.js': ('web/js/tournament-bundle.js', 'text/javascript; charset=utf-8'),
         '/assets/replay-player.css': ('web/css/replay-player.css', 'text/css; charset=utf-8'),
         '/assets/replay-player.js': ('web/js/replay-player.js', 'text/javascript; charset=utf-8'),
     }
