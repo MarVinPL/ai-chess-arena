@@ -265,3 +265,139 @@
 @media (orientation: portrait), (max-width: 760px) {
   .worker-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+.worker-smoke-test {
+  border-top: 1px solid #213440;
+  padding-top: .6rem;
+  display: grid;
+  gap: .45rem;
+  min-width: 0;
+}
+
+.worker-smoke-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: .45rem;
+  min-width: 0;
+}
+
+.worker-smoke-preset {
+  flex: 1 1 10rem;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  padding: .45rem .65rem;
+  border-radius: .55rem;
+  border: 1px solid #304856;
+  background: #0a141c;
+  color: #e8f1f0;
+  font-size: .85rem;
+  box-sizing: border-box;
+}
+
+.worker-smoke-btn {
+  flex: 0 1 auto;
+  min-width: 44px;
+  max-width: 100%;
+  min-height: 44px;
+  padding: .45rem .85rem;
+  border-radius: .55rem;
+  border: 1px solid #3c6e8c;
+  background: #16384d;
+  color: #edf5f9;
+  font-size: .85rem;
+  font-weight: 650;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+
+.worker-smoke-btn:hover:not(:disabled) {
+  background: #1d4862;
+}
+
+.worker-smoke-btn:disabled {
+  opacity: .65;
+  cursor: wait;
+}
+
+.worker-smoke-fen {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  padding: .45rem .65rem;
+  border-radius: .55rem;
+  border: 1px solid #304856;
+  background: #0a141c;
+  color: #e8f1f0;
+  font-family: ui-monospace, monospace;
+  font-size: .8rem;
+  box-sizing: border-box;
+}
+
+.worker-smoke-result {
+  padding: .5rem .65rem;
+  border-radius: .55rem;
+  border: 1px solid #243944;
+  background: #0a141c;
+  display: grid;
+  gap: .35rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.worker-smoke-result[hidden] {
+  display: none;
+}
+
+.worker-smoke-result-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .4rem .65rem;
+  font-size: .82rem;
+  min-width: 0;
+}
+
+.worker-smoke-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: .15rem .55rem;
+  border-radius: 999px;
+  border: 1px solid #3b5260;
+  font-size: .75rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.worker-smoke-badge--legal {
+  background: #12352c;
+  border-color: #2ea585;
+  color: #a9f5dd;
+}
+
+.worker-smoke-badge--illegal {
+  background: #382912;
+  border-color: #c59032;
+  color: #fde09b;
+}
+
+.worker-smoke-badge--error {
+  background: #3d1a1f;
+  border-color: #b85461;
+  color: #ffc4cc;
+}
+
+.worker-smoke-metric {
+  color: #e8f1f0;
+  font-family: ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.worker-smoke-error {
+  margin: 0;
+  color: #ffc4cc;
+  font-size: .8rem;
+  line-height: 1.35;
+}
