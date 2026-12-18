@@ -86,3 +86,7 @@ Inspektor telemetrii ruchów został wydzielony do samowystarczalnego modułu `w
 ## Smoke test FEN Remote Workera przez kontrakt WorkerInferenceDelivery (#664)
 
 Moduł `remote_worker_smoke_test.py` realizuje diagnostyczny test pojedynczego ruchu dla wskazanego workera bez tworzenia równoległej ścieżki wykonawczej ani naruszania stanu turniejów i partii. Korzysta z istniejącej tabeli gotowości `worker_inference_capabilities`, transakcyjnego przydziału `WorkerInferenceDelivery.assign_from_arena` (z bramką `check_assignment`) oraz odbioru `read_arena_result`, po czym w bloku końcowym usuwa przypisanie i wynik zadania `smoke_*` i przywraca stan `idle_confirmed` (lub `unknown`, jeśli w trakcie testu pojawiła się bariera bezpieczeństwa). `server.py` przekazuje ścieżkę bazy `DB` do `dispatch_panel_post` / `dispatch_panel_write`.
+
+## Moduł wykresu historii Elo i porównywarki 1-na-1 (#675)
+
+Symulacja chronologicznej historii rankingu Elo (`computeEloHistory`), porównywarka bezpośrednia dwóch modeli (`compareModelsHeadToHead`) oraz generator responsywnego wykresu SVG (`buildEloHistorySvg`) zostały wydzielone do niezależnych zasobów klienckich `web/js/elo-history.js` (eksportującego `window.ArenaEloHistory` i `module.exports`) oraz `web/css/elo-history.css`, ładowanych w `index.html` przed `arena.js` i zarejestrowanych w ścisłej allowliście `web_panel_assets.py`. Moduł pasywnie obserwuje odpowiedzi `GET /api/games` przez `response.clone()` bez zmian w backendzie, bez nowych tras HTTP i bez modyfikacji bazy danych.
