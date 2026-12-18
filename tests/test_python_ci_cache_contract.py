@@ -17,6 +17,11 @@ class PythonCIContract(unittest.TestCase):
         self.assertNotIn("self-hosted", WORKFLOW)
         self.assertNotIn("select-runner:", WORKFLOW)
 
+    def test_bounded_job_timeout(self):
+        self.assertEqual([line.strip() for line in WORKFLOW.splitlines()
+                          if line.strip().startswith("timeout-minutes:")],
+                         ["timeout-minutes: 20"])
+
     def test_dispatch_input(self):
         self.assertIn("  workflow_dispatch:\n    inputs:\n      isolated:", WORKFLOW)
         self.assertIn("        type: boolean\n        default: false", WORKFLOW)
