@@ -86,3 +86,7 @@ Inspektor telemetrii ruchów został wydzielony do samowystarczalnego modułu `w
 ## Smoke test FEN Remote Workera przez kontrakt WorkerInferenceDelivery (#664)
 
 Moduł `remote_worker_smoke_test.py` realizuje diagnostyczny test pojedynczego ruchu dla wskazanego workera bez tworzenia równoległej ścieżki wykonawczej ani naruszania stanu turniejów i partii. Korzysta z istniejącej tabeli gotowości `worker_inference_capabilities`, transakcyjnego przydziału `WorkerInferenceDelivery.assign_from_arena` (z bramką `check_assignment`) oraz odbioru `read_arena_result`, po czym w bloku końcowym usuwa przypisanie i wynik zadania `smoke_*` i przywraca stan `idle_confirmed` (lub `unknown`, jeśli w trakcie testu pojawiła się bariera bezpieczeństwa). `server.py` przekazuje ścieżkę bazy `DB` do `dispatch_panel_post` / `dispatch_panel_write`.
+
+## Kliencki odtwarzacz powtórek partii (#683)
+
+Logika sterowania odtwarzaniem powtórek została wydzielona do samowystarczalnego modułu klienckiego `web/js/replay-player.js` (eksponującego `window.ArenaReplayPlayer` oraz `module.exports` z funkcjami `SPEED_OPTIONS`, `intervalMsForSpeed` i `createReplayController`) oraz arkusza `web/css/replay-player.css`, ładowanych w `index.html` przed `arena.js`. Po `DOMContentLoaded` moduł owija `window.renderGameExportPreview` bez modyfikacji `arena.js` ani backendu, rekonstruuje klatki FEN z metadanych ruchów lub zapisu PGN oraz wiąże cykl życia timera z kontenerem podglądu (automatyczne `destroy()` przy zamknięciu lub zmianie partii).
