@@ -83,3 +83,7 @@ Klientowy silnik detekcji przejść i centrum alertów operacyjnych zostały wyd
 ## Moduł inspektora telemetrii per ruch (#658)
 
 Inspektor telemetrii ruchów został wydzielony do samowystarczalnego modułu `web/js/move-telemetry.js` (eksponującego interfejs `window.ArenaMoveTelemetry`) oraz arkusza `web/css/move-telemetry.css`, ładowanych w `index.html` przed `arena.js`. Moduł pasywnie obserwuje odpowiedzi tylko-do-odczytu `/api/live` i `/api/state` (przez `response.clone()`, bez modyfikacji odpowiedzi) oraz po zdarzeniu `DOMContentLoaded` podpina się do `window.renderGameExportPreview` dla podglądu i powtórki partii. Po stronie serwera funkcja `_build_move_telemetry` w `web_panel_read_api.py` normalizuje istniejące metadane ruchów bez modyfikowania stanu bazy ani ścieżek zapisu rozgrywki.
+
+## Kliencki moduł klasyfikacji debiutów ECO i podsumowania zwrotów (#676)
+
+Rozpoznawanie debiutów szachowych ECO (A00–E99, najdłuższe dopasowanie prefiksu ruchów UCI z obsługą fallbacku SAN w `classifyOpening`) oraz podsumowanie punktów zwrotnych/blunderów dla obu stron (`summarizeBlunders` korzystające z `window.ArenaEvalBar.computeAdvantageSeries` lub równoważnego lokalnego fallbacku oceny materiału) działają wyłącznie po stronie przeglądarki w module `web/js/eco-openings.js` ze stylami `web/css/eco-openings.css`. Pliki są ładowane w `index.html` przed `arena.js` i serwowane wyłącznie przez jawną allowlistę `web_panel_assets.py`, bez zmian backendu i bez modyfikacji stanu bazy danych.

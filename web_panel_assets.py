@@ -31,6 +31,8 @@ def send_panel_asset(self, ROOT, url_path):
         '/assets/remote-workers.js': ('web/js/remote-workers.js', 'text/javascript; charset=utf-8'),
         '/assets/eval-bar.css': ('web/css/eval-bar.css', 'text/css; charset=utf-8'),
         '/assets/eval-bar.js': ('web/js/eval-bar.js', 'text/javascript; charset=utf-8'),
+        '/assets/eco-openings.css': ('web/css/eco-openings.css', 'text/css; charset=utf-8'),
+        '/assets/eco-openings.js': ('web/js/eco-openings.js', 'text/javascript; charset=utf-8'),
     }
     for style in ('cburnett', 'merida', 'shapes', 'chessnut'):
         for color in 'wb':

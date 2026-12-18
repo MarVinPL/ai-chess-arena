@@ -208,3 +208,7 @@ Zasoby `/assets/panel-alerts.css` i `/assets/panel-alerts.js` zostały dopisane 
 ## Granica bezpieczeństwa inspektora telemetrii per ruch (#658)
 
 Zasoby `/assets/move-telemetry.css` i `/assets/move-telemetry.js` są rejestrowane wyłącznie w statycznej allowliście `web_panel_assets.py` za bramką sesji przeglądarki (`Cache-Control: no-store`, `X-Content-Type-Options: nosniff`). Moduł kliencki `web/js/move-telemetry.js` buduje wszystkie węzły DOM przez `document.createElement` i wpisuje wartości wyłącznie przez `textContent` (bez `innerHTML`, `outerHTML` ani `insertAdjacentHTML`), eliminując ryzyko XSS przy wyświetlaniu nazw modeli, identyfikatorów workerów i komunikatów fallbacku/arbitra. Rozszerzenie `move_telemetry` w `web_panel_read_api.py` działa wyłącznie tylko-do-odczytu i nie otwiera nowych tras HTTP ani dostępu dla tokenów maszynowych.
+
+## Granica bezpieczeństwa modułu debiutów ECO i podsumowania zwrotów (#676)
+
+Zasoby `/assets/eco-openings.css` oraz `/assets/eco-openings.js` są rejestrowane wyłącznie w statycznej allowliście `web_panel_assets.py` (bez interpolacji ścieżek, za bramką sesji panelu WWW, z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`). Moduł `web/js/eco-openings.js` renderuje kartę podsumowania wyłącznie przez bezpieczne API DOM (`document.createElement`, `textContent`, `setAttribute`) bez użycia surowych sinków HTML ani zewnętrznych połączeń sieciowych, neutralizując niezaufane ciągi w nazwach ruchów i PGN.
