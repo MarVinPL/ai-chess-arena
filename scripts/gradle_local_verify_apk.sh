@@ -15,7 +15,8 @@ test -x "$signer"
 verified="$("$signer" verify --verbose "$apk")"
 printf '%s\n' "$verified"
 grep -Fx "Number of signers: 1" <<< "$verified"
-signed_cert="$("$signer" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1)"
+certs="$("$signer" verify --print-certs "$apk")"
+signed_cert="$(awk 'sub(/^(Signer #1|V[123](\.[0-9]+)? Signer:) certificate SHA-256 digest: /, "") {print; exit}' <<< "$certs")"
 [[ "$signed_cert" =~ ^[0-9a-f]{64}$ ]]
 test "$signed_cert" != 3f0449ec3a2399ec669cce2dcbd6aa7262671345dfb983c33e2cadf4d1b0da12
 debug_cert="$(keytool -exportcert -alias androiddebugkey -keystore "$HOME/.android/debug.keystore" -storepass android | sha256sum | cut -d ' ' -f 1)"

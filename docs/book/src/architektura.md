@@ -83,6 +83,17 @@ Klientowy silnik detekcji przejść i centrum alertów operacyjnych zostały wyd
 ## Moduł inspektora telemetrii per ruch (#658)
 
 Inspektor telemetrii ruchów został wydzielony do samowystarczalnego modułu `web/js/move-telemetry.js` (eksponującego interfejs `window.ArenaMoveTelemetry`) oraz arkusza `web/css/move-telemetry.css`, ładowanych w `index.html` przed `arena.js`. Moduł pasywnie obserwuje odpowiedzi tylko-do-odczytu `/api/live` i `/api/state` (przez `response.clone()`, bez modyfikacji odpowiedzi) oraz po zdarzeniu `DOMContentLoaded` podpina się do `window.renderGameExportPreview` dla podglądu i powtórki partii. Po stronie serwera funkcja `_build_move_telemetry` w `web_panel_read_api.py` normalizuje istniejące metadane ruchów bez modyfikowania stanu bazy ani ścieżek zapisu rozgrywki.
+## Smoke test FEN Remote Workera przez kontrakt WorkerInferenceDelivery (#664)
+
+Moduł `remote_worker_smoke_test.py` realizuje diagnostyczny test pojedynczego ruchu dla wskazanego workera bez tworzenia równoległej ścieżki wykonawczej ani naruszania stanu turniejów i partii. Korzysta z istniejącej tabeli gotowości `worker_inference_capabilities`, transakcyjnego przydziału `WorkerInferenceDelivery.assign_from_arena` (z bramką `check_assignment`) oraz odbioru `read_arena_result`, po czym w bloku końcowym usuwa przypisanie i wynik zadania `smoke_*` i przywraca stan `idle_confirmed` (lub `unknown`, jeśli w trakcie testu pojawiła się bariera bezpieczeństwa). `server.py` przekazuje ścieżkę bazy `DB` do `dispatch_panel_post` / `dispatch_panel_write`.
+
+## Moduł wykresu historii Elo i porównywarki 1-na-1 (#675)
+
+Symulacja chronologicznej historii rankingu Elo (`computeEloHistory`), porównywarka bezpośrednia dwóch modeli (`compareModelsHeadToHead`) oraz generator responsywnego wykresu SVG (`buildEloHistorySvg`) zostały wydzielone do niezależnych zasobów klienckich `web/js/elo-history.js` (eksportującego `window.ArenaEloHistory` i `module.exports`) oraz `web/css/elo-history.css`, ładowanych w `index.html` przed `arena.js` i zarejestrowanych w ścisłej allowliście `web_panel_assets.py`. Moduł pasywnie obserwuje odpowiedzi `GET /api/games` przez `response.clone()` bez zmian w backendzie, bez nowych tras HTTP i bez modyfikacji bazy danych.
+
+## Paczka eksportu turnieju JSON (#677)
+
+Funkcja `_build_tournament_export_bundle` w `web_panel_read_api.py` agreguje w pojedynczej transakcji SQLite tylko-do-odczytu (`mode=ro`, `PRAGMA query_only = ON`) publiczne metadane turnieju, klasyfikację ligową (`league._league_standings`), macierz Head-to-Head (`tournament_statistics.read_statistics` z kompatybilnym odczytem dla starszych schematów bazy bez kolumny `games.tournament_id`) oraz wszystkie partie turnieju z PGN wzbogaconym o metadane AI (`tournament_statistics.enrich_pgn_with_metadata`). Po stronie klienta niezależny moduł `web/js/tournament-bundle.js` (zarejestrowany w `web_panel_assets.py`, ładowany przed `arena.js`) pasywnie obserwuje odczyty `GET /api/tournaments/<id>/view` i synchronizuje link pobierania paczki bez ingerencji w `arena.js`.
 
 ## Kliencki moduł klasyfikacji debiutów ECO i podsumowania zwrotów (#676)
 

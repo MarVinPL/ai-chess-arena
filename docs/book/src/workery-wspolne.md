@@ -92,3 +92,6 @@ Manifest npm przypina @tauri-apps/cli do 2.13.0; Cargo.toml przypina tauri 2.13.
 ## Obserwacyjna gotowość i karty telemetrii (#649)
 
 Rozszerzona projekcja w `remote_worker_registry.py` agreguje w jednej transakcji odczytowej bieżące sygnały poświadczeń, obecności, stanu `worker_job_safety`, blokad operacyjnych, rozwiązanego modelu i ostatnich wpisów `worker_task_metrics`. Pola są opcjonalne i bezpiecznie pomijają brakujące tabele oraz nieobecne metryki, dzięki czemu panel działa spójnie niezależnie od etapu konfiguracji Workera.
+## Sprzątanie i fail-closed w smoke teście FEN (#664)
+
+Zadania diagnostyczne `smoke_*` w `remote_worker_smoke_test.py` przechodzą przez standardową walidację protokołu (`validate_job` / `validate_result`) oraz atomowy przydział `WorkerInferenceDelivery.assign_from_arena`. Po odebraniu ruchu lub przekroczeniu ograniczonego czasu oczekiwania (`0.5–15.0 s`) koordynator usuwa wyłącznie własne rekordy `worker_inference_assignments` i `worker_inference_results` dla tego `job_id`, przywracając `idle_confirmed` wyłącznie przy braku aktywnych barier (`update_hold`, `pause`, `resume`, `maintenance_hold`, `journal_init_fence`, `resource_reservation`); w razie wykrycia bariery bezpiecznie pozostawia stan `unknown`.
