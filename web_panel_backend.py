@@ -37,7 +37,7 @@ def dispatch_panel_get(self, path, raw_path, *, DB, lock, state, get_live,
     )
 
 
-def dispatch_panel_post(self, path, *, lock, state, do_step, run_local_game,
+def dispatch_panel_post(self, path, *, DB=None, lock, state, do_step, run_local_game,
                         stop_local_game, reset_local_game, get_tournament_thread,
                         get_tournament_stop_event, start_tournament,
                         _read_tournament_events, LIVE_EVENT_RETENTION_SECONDS,
@@ -90,7 +90,7 @@ def dispatch_panel_post(self, path, *, lock, state, do_step, run_local_game,
         self.send_json({'error': 'Odrzucono żądanie spoza dozwolonej domeny.'}, 403)
         return
     dispatch_panel_write(
-        self, path, user, lock=lock, state=state, do_step=do_step,
+        self, path, user, DB=DB, lock=lock, state=state, do_step=do_step,
         run_local_game=run_local_game, stop_local_game=stop_local_game,
         reset_local_game=reset_local_game, get_tournament_thread=get_tournament_thread,
         get_tournament_stop_event=get_tournament_stop_event,

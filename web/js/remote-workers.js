@@ -1,10 +1,11 @@
 (() => {
   'use strict';
 
-  const registry = document.getElementById('worker-registry');
-  const status = document.getElementById('registry-state');
-  const summary = document.getElementById('worker-summary');
-  const refresh = document.getElementById('refresh-workers');
+  const hasDom = typeof document !== 'undefined';
+  const registry = hasDom ? document.getElementById('worker-registry') : null;
+  const status = hasDom ? document.getElementById('registry-state') : null;
+  const summary = hasDom ? document.getElementById('worker-summary') : null;
+  const refresh = hasDom ? document.getElementById('refresh-workers') : null;
   const presence = {online: 'Online', stale: 'Sygnał nieświeży', offline: 'Offline', unknown: 'Brak sygnału'};
   const credentials = {active: 'Aktywne', expired: 'Wygasłe', revoked: 'Cofnięte'};
   const safety = {running: 'Zadanie w toku', idle_confirmed: 'Potwierdzona bezczynność'};
@@ -35,6 +36,32 @@
     6: 'Wyłączenie (6)',
   };
   const jobStatuses = {success: 'Sukces', error: 'Błąd', cancelled: 'Przerwane'};
+  const SMOKE_TEST_PRESETS = Object.freeze([
+    Object.freeze({
+      id: 'start',
+      label: 'Pozycja startowa',
+      fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+    }),
+    Object.freeze({
+      id: 'mate_in_1',
+      label: 'Mat w 1 (Re8#)',
+      fen: '6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1',
+    }),
+    Object.freeze({
+      id: 'scholars_mate',
+      label: 'Mat szewski (Qxf7#)',
+      fen: 'r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4',
+    }),
+    Object.freeze({
+      id: 'custom',
+      label: 'Własny FEN',
+      fen: '',
+    }),
+  ]);
+  const SMOKE_TEST_ENDPOINT = '/api/remote-workers/smoke-test';
+  const SMOKE_TEST_DEFAULT_TIMEOUT_S = 8;
+  const smokeResults = new Map();
+  const smokeDrafts = new Map();
   const readOptions = {credentials: 'same-origin', cache: 'no-store'};
   const dateFormat = new Intl.DateTimeFormat('pl-PL', {dateStyle: 'short', timeStyle: 'medium'});
   const formatTime = value => Number.isFinite(value) ? dateFormat.format(value * 1000) : 'Brak danych';
@@ -47,6 +74,250 @@
     if (ms < 60_000) return `${(ms / 1000).toLocaleString('pl-PL', {maximumFractionDigits: 1})} s`;
     return `${(ms / 60_000).toLocaleString('pl-PL', {maximumFractionDigits: 1})} min`;
   };
+
+  function resolveSmokeTestFen(presetId, customFen = '') {
+    if (presetId === 'custom') {
+      return typeof customFen === 'string' ? customFen.trim() : '';
+    }
+    const found = SMOKE_TEST_PRESETS.find(item => item.id === presetId);
+    return found ? found.fen : SMOKE_TEST_PRESETS[0].fen;
+  }
+
+  function normalizeSmokeTestResult(payload, httpStatus) {
+    const data = payload && typeof payload === 'object' ? payload : {};
+    const uci = typeof data.uci === 'string' && data.uci.trim() ? data.uci.trim() : null;
+    const latencyMs = Number.isFinite(data.latency_ms) && data.latency_ms >= 0
+      ? Math.round(data.latency_ms) : null;
+    const modelSha256 = typeof data.model_sha256 === 'string' && data.model_sha256
+      ? data.model_sha256 : null;
+    const fen = typeof data.fen === 'string' && data.fen ? data.fen : null;
+    const rawError = typeof data.error === 'string' && data.error.trim() ? data.error.trim() : null;
+
+    if (httpStatus === 401) {
+      return {
+        ok: false,
+        legal: false,
+        badgeKind: 'error',
+        badgeLabel: 'Błąd',
+        uci: null,
+        latencyMs: null,
+        modelSha256: null,
+        status: 'unauthorized',
+        error: 'Sesja wygasła. Wróć do panelu i zaloguj się ponownie.',
+        fen,
+      };
+    }
+    if (httpStatus === 403) {
+      return {
+        ok: false,
+        legal: false,
+        badgeKind: 'error',
+        badgeLabel: 'Błąd',
+        uci: null,
+        latencyMs: null,
+        modelSha256: null,
+        status: 'forbidden',
+        error: rawError || 'Odrzucono żądanie spoza dozwolonej domeny.',
+        fen,
+      };
+    }
+
+    const ok = httpStatus >= 200 && httpStatus < 300 && data.ok === true && data.legal === true;
+    const isIllegal = data.status === 'illegal_move' || (data.legal === false && uci !== null);
+    let badgeKind = 'error';
+    let badgeLabel = 'Błąd';
+    if (ok) {
+      badgeKind = 'legal';
+      badgeLabel = 'Legalny';
+    } else if (isIllegal) {
+      badgeKind = 'illegal';
+      badgeLabel = 'Nielegalny';
+    }
+    const statusCode = typeof data.status === 'string' && data.status
+      ? data.status
+      : (ok ? 'ok' : (httpStatus === 409 ? 'unavailable' : 'error'));
+
+    return {
+      ok,
+      legal: ok,
+      badgeKind,
+      badgeLabel,
+      uci,
+      latencyMs,
+      modelSha256,
+      status: statusCode,
+      error: ok ? null : (rawError || `Nie udało się wykonać smoke testu (HTTP ${httpStatus}).`),
+      fen,
+    };
+  }
+
+  async function runSmokeTestRequest(workerId, fen, fetchImpl = fetch, timeoutS = SMOKE_TEST_DEFAULT_TIMEOUT_S) {
+    try {
+      const response = await fetchImpl(SMOKE_TEST_ENDPOINT, {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          worker_id: workerId,
+          fen,
+          timeout_s: timeoutS,
+        }),
+      });
+      const data = await response.json().catch(() => null);
+      return normalizeSmokeTestResult(data, response.status);
+    } catch (_) {
+      return {
+        ok: false,
+        legal: false,
+        badgeKind: 'error',
+        badgeLabel: 'Błąd',
+        uci: null,
+        latencyMs: null,
+        modelSha256: null,
+        status: 'network_error',
+        error: 'Błąd połączenia z serwerem podczas smoke testu.',
+        fen: typeof fen === 'string' ? fen : null,
+      };
+    }
+  }
+
+  function renderSmokeTestResult(container, result, doc = document) {
+    if (!result) {
+      container.hidden = true;
+      container.replaceChildren();
+      return;
+    }
+    container.hidden = false;
+    const row = doc.createElement('div');
+    row.className = 'worker-smoke-result-row';
+
+    const badge = doc.createElement('span');
+    badge.className = `worker-smoke-badge worker-smoke-badge--${result.badgeKind}`;
+    badge.textContent = result.badgeLabel;
+
+    const moveEl = doc.createElement('span');
+    moveEl.className = 'worker-smoke-metric';
+    moveEl.textContent = `Ruch: ${result.uci ?? '—'}`;
+
+    const latencyEl = doc.createElement('span');
+    latencyEl.className = 'worker-smoke-metric';
+    latencyEl.textContent = `Opóźnienie: ${result.latencyMs !== null ? `${result.latencyMs} ms` : '—'}`;
+
+    row.append(badge, moveEl, latencyEl);
+    const children = [row];
+    if (result.error) {
+      const errEl = doc.createElement('p');
+      errEl.className = 'worker-smoke-error';
+      errEl.textContent = result.error;
+      children.push(errEl);
+    }
+    container.replaceChildren(...children);
+  }
+
+  function buildSmokeTest(worker, {fetchImpl = (typeof fetch === 'function' ? fetch : null), doc = document} = {}) {
+    const section = doc.createElement('div');
+    section.className = 'worker-smoke-test';
+    section.dataset.workerSmoke = worker.worker_id;
+
+    const title = doc.createElement('h4');
+    title.className = 'worker-subsection-title';
+    title.textContent = 'Smoke test FEN';
+
+    const draft = smokeDrafts.get(worker.worker_id) || {presetId: 'start', customFen: ''};
+
+    const controls = doc.createElement('div');
+    controls.className = 'worker-smoke-controls';
+
+    const presetSelect = doc.createElement('select');
+    presetSelect.className = 'worker-smoke-preset';
+    presetSelect.setAttribute('aria-label', `Preset FEN dla ${worker.worker_id}`);
+    for (const preset of SMOKE_TEST_PRESETS) {
+      const option = doc.createElement('option');
+      option.value = preset.id;
+      option.textContent = preset.label;
+      if (preset.id === draft.presetId) option.selected = true;
+      presetSelect.append(option);
+    }
+
+    const runButton = doc.createElement('button');
+    runButton.type = 'button';
+    runButton.className = 'worker-smoke-btn';
+    runButton.dataset.smokeRun = worker.worker_id;
+    runButton.textContent = 'Smoke test FEN';
+
+    controls.append(presetSelect, runButton);
+
+    const customInput = doc.createElement('input');
+    customInput.type = 'text';
+    customInput.className = 'worker-smoke-fen';
+    customInput.maxLength = 120;
+    customInput.placeholder = 'Własny FEN (np. rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1)';
+    customInput.setAttribute('aria-label', `Własny FEN dla ${worker.worker_id}`);
+    customInput.value = draft.customFen;
+    customInput.hidden = draft.presetId !== 'custom';
+
+    const resultBox = doc.createElement('div');
+    resultBox.className = 'worker-smoke-result';
+    resultBox.setAttribute('role', 'status');
+    resultBox.setAttribute('aria-live', 'polite');
+
+    const syncDraft = () => {
+      const current = {presetId: presetSelect.value, customFen: customInput.value};
+      smokeDrafts.set(worker.worker_id, current);
+      customInput.hidden = current.presetId !== 'custom';
+    };
+    presetSelect.addEventListener('change', syncDraft);
+    customInput.addEventListener('input', syncDraft);
+
+    const existingResult = smokeResults.get(worker.worker_id) || null;
+    renderSmokeTestResult(resultBox, existingResult, doc);
+
+    let running = false;
+    runButton.addEventListener('click', async () => {
+      if (running || !fetchImpl) return;
+      const fen = resolveSmokeTestFen(presetSelect.value, customInput.value);
+      if (!fen) {
+        const validationResult = {
+          ok: false,
+          legal: false,
+          badgeKind: 'error',
+          badgeLabel: 'Błąd',
+          uci: null,
+          latencyMs: null,
+          modelSha256: null,
+          status: 'invalid_request',
+          error: 'Wpisz poprawną pozycję FEN przed uruchomieniem testu.',
+          fen: null,
+        };
+        smokeResults.set(worker.worker_id, validationResult);
+        renderSmokeTestResult(resultBox, validationResult, doc);
+        return;
+      }
+      running = true;
+      runButton.disabled = true;
+      runButton.setAttribute('aria-disabled', 'true');
+      runButton.textContent = 'Testuję…';
+      resultBox.hidden = false;
+      const pendingNote = doc.createElement('p');
+      pendingNote.className = 'worker-empty-note';
+      pendingNote.textContent = 'Trwa smoke test FEN…';
+      resultBox.replaceChildren(pendingNote);
+      try {
+        const result = await runSmokeTestRequest(worker.worker_id, fen, fetchImpl);
+        smokeResults.set(worker.worker_id, result);
+        renderSmokeTestResult(resultBox, result, doc);
+      } finally {
+        running = false;
+        runButton.disabled = false;
+        runButton.removeAttribute('aria-disabled');
+        runButton.textContent = 'Smoke test FEN';
+      }
+    });
+
+    section.append(title, controls, customInput, resultBox);
+    return section;
+  }
 
   function deriveReadiness(worker) {
     if (worker.readiness && typeof worker.readiness.status === 'string') {
@@ -231,6 +502,7 @@
     header.append(heading, badge);
 
     const kpis = buildKpis(worker);
+    const smokeTest = buildSmokeTest(worker);
 
     const details = document.createElement('dl');
     const capability = worker.capability;
@@ -272,7 +544,7 @@
     }
 
     const recentJobs = buildRecentJobs(worker);
-    card.append(header, kpis, details, recentJobs);
+    card.append(header, kpis, smokeTest, details, recentJobs);
     return card;
   }
 
@@ -314,7 +586,7 @@
 
   let loading = false;
   async function loadRegistry() {
-    if (loading) return;
+    if (loading || !registry || !status || !refresh) return;
     loading = true;
     refresh.setAttribute('aria-disabled', 'true');
     status.textContent = 'Odczytuję rejestr…';
@@ -332,6 +604,7 @@
     } catch (error) {
       renderSummary([]);
       registry.replaceChildren();
+      smokeResults.clear();
       status.textContent = error.message === '401'
         ? 'Sesja wygasła. Wróć do panelu i zaloguj się ponownie.'
         : 'Nie udało się odczytać rejestru. Spróbuj odświeżyć.';
@@ -341,6 +614,30 @@
     }
   }
 
-  refresh.addEventListener('click', loadRegistry);
-  loadRegistry();
+  if (refresh && registry && status) {
+    refresh.addEventListener('click', loadRegistry);
+    loadRegistry();
+  }
+
+  const api = Object.freeze({
+    SMOKE_TEST_PRESETS,
+    SMOKE_TEST_ENDPOINT,
+    resolveSmokeTestFen,
+    normalizeSmokeTestResult,
+    runSmokeTestRequest,
+    renderSmokeTestResult,
+    buildSmokeTest,
+    deriveReadiness,
+    resetSmokeState: () => {
+      smokeResults.clear();
+      smokeDrafts.clear();
+    },
+  });
+
+  if (typeof window !== 'undefined') {
+    window.ArenaRemoteWorkers = api;
+  }
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = api;
+  }
 })();
