@@ -86,3 +86,7 @@ Inspektor telemetrii ruchów został wydzielony do samowystarczalnego modułu `w
 ## Smoke test FEN Remote Workera przez kontrakt WorkerInferenceDelivery (#664)
 
 Moduł `remote_worker_smoke_test.py` realizuje diagnostyczny test pojedynczego ruchu dla wskazanego workera bez tworzenia równoległej ścieżki wykonawczej ani naruszania stanu turniejów i partii. Korzysta z istniejącej tabeli gotowości `worker_inference_capabilities`, transakcyjnego przydziału `WorkerInferenceDelivery.assign_from_arena` (z bramką `check_assignment`) oraz odbioru `read_arena_result`, po czym w bloku końcowym usuwa przypisanie i wynik zadania `smoke_*` i przywraca stan `idle_confirmed` (lub `unknown`, jeśli w trakcie testu pojawiła się bariera bezpieczeństwa). `server.py` przekazuje ścieżkę bazy `DB` do `dispatch_panel_post` / `dispatch_panel_write`.
+
+## Moduł skrótów szachownicy i szybkiego kopiowania FEN/PGN (#684)
+
+Obsługa skrótów klawiszowych, obracania orientacji szachownicy (`toggleBoardFlip`), deterministycznego formatowania zapisu ruchów (`formatMovesAsPgn`) oraz detekcji edytowalnych kontrolek (`isEditableTarget`) została wydzielona do czysto klienckiego modułu `web/js/board-shortcuts.js` (eksponującego `window.ArenaBoardShortcuts` oraz `module.exports`) i arkusza `web/css/board-shortcuts.css`, zarejestrowanych w ścisłej allowliście `web_panel_assets.py`. Moduł działa wyłącznie po stronie przeglądarki, podpina się nieinwazyjnie do `window.draw` bez modyfikacji `arena.js` i bez zmian po stronie backendu ani bazy danych.
