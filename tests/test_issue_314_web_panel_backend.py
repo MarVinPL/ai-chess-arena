@@ -89,6 +89,7 @@ POST_PATTERNS = (
     '/api/models/license-evidence',
     '/api/models/register',
     '/api/models/verify-license',
+    '/api/remote-workers/smoke-test',
     '/api/reset',
     '/api/run',
     '/api/step',
@@ -139,7 +140,7 @@ def test_frozen_inventory():
     writes = (_route_patterns(web_panel_backend, "dispatch_panel_post")
               | _route_patterns(web_panel_write_api, "dispatch_panel_write"))
     assert reads == set(GET_PATTERNS) and len(reads) == 44
-    assert writes == set(POST_PATTERNS) and len(writes) == 36
+    assert writes == set(POST_PATTERNS) and len(writes) == 37
 
 
 def concrete(pattern):

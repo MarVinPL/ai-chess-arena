@@ -1,0 +1,235 @@
+/* Issue #675: Client-side Elo rating history SVG chart and 1-vs-1 model comparator. */
+
+.elo-history-panel {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.elo-history__status {
+  margin: 0 0 12px;
+  color: #c6d6c7;
+  overflow-wrap: anywhere;
+}
+
+.elo-history__chart {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid #2b4350;
+  border-radius: 12px;
+  background: #0b161e;
+  overflow: hidden;
+}
+
+.elo-chart__svg {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+}
+
+.elo-h2h {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid #2a414b;
+  min-width: 0;
+}
+
+.elo-h2h h3 {
+  margin: 0 0 10px;
+  font-size: 16px;
+  color: #e8f1f0;
+}
+
+.elo-h2h__controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: end;
+  margin-bottom: 12px;
+}
+
+.elo-h2h__field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.elo-h2h__field label {
+  font-size: 12px;
+  font-weight: 700;
+  color: #b8ccd4;
+}
+
+.elo-h2h__select {
+  width: 100%;
+  min-width: 44px;
+  min-height: 44px;
+  max-width: 100%;
+  padding: 9px 10px;
+  background: #0c1820;
+  color: #e8f1f0;
+  border: 1px solid #829da8;
+  border-radius: 8px;
+  font-size: 14px;
+  box-sizing: border-box;
+}
+
+.elo-h2h__swap-wrap {
+  display: flex;
+  align-items: flex-end;
+}
+
+.elo-h2h__swap {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 10px 14px;
+  white-space: nowrap;
+  box-sizing: border-box;
+}
+
+.elo-h2h__result {
+  padding: 12px;
+  border: 1px solid #2a414b;
+  border-radius: 12px;
+  background: #0d1921;
+  color: #e8f1f0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.elo-h2h__empty {
+  margin: 0;
+  font-size: 13px;
+  color: #b8ccd4;
+  overflow-wrap: anywhere;
+}
+
+.elo-h2h__summary-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #223845;
+}
+
+.elo-h2h__matchup {
+  font-size: 15px;
+  color: #e8f1f0;
+  overflow-wrap: anywhere;
+}
+
+.elo-h2h__elo-badge {
+  display: inline-block;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid #355865;
+  background: #132531;
+  color: #8ce5d9;
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.elo-h2h__metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 8px;
+}
+
+.elo-h2h__metric {
+  min-width: 0;
+  padding: 9px 10px;
+  border-radius: 9px;
+  border: 1px solid #243944;
+  background: #11202a;
+}
+
+.elo-h2h__metric-label {
+  display: block;
+  font-size: 11px;
+  font-weight: 650;
+  color: #b8ccd4;
+  margin-bottom: 4px;
+}
+
+.elo-h2h__metric-value {
+  display: block;
+  font-size: 15px;
+  font-weight: 750;
+  color: #e8f1f0;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.elo-h2h__metric--pos .elo-h2h__metric-value {
+  color: #9ce3c4;
+}
+
+.elo-h2h__metric--neg .elo-h2h__metric-value {
+  color: #ffb8b8;
+}
+
+.elo-h2h__recent {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid #223845;
+}
+
+.elo-h2h__recent-title {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: #b8ccd4;
+}
+
+.elo-h2h__recent-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.elo-h2h__recent-item {
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid #223845;
+  background: #101e28;
+  color: #dce9f0;
+  font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+
+/* Hide in Stream / Kiosk fullscreen mode. */
+body.kiosk-mode #elo-history-panel {
+  display: none !important;
+}
+
+@media (orientation: portrait), (max-width: 680px) {
+  .elo-h2h__controls {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .elo-h2h__swap-wrap,
+  .elo-h2h__swap {
+    width: 100%;
+  }
+}
+
+@media (max-width: 420px) {
+  .elo-history__chart {
+    padding: 6px;
+  }
+
+  .elo-h2h__metrics {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

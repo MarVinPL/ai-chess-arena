@@ -101,6 +101,14 @@ Allowlista statyczna `web_panel_assets.py` została rozszerzona o dwa jawnie wym
 
 - `GET /api/live` i `GET /api/games/<id>` zachowują w 100% dotychczasowy kontrakt pól i opcjonalnie dołączają znormalizowaną, tylko-do-odczytu listę `move_telemetry` (per półruch: `ply`, `san`, `uci`, `color`, `model`, `worker`, `seconds`, `response_ms`, `illegal_attempts`, `total_attempts`, `tokens_per_second`, `fallback_reason`, `arbiter_intervention`, `model_proposed_uci`). Dla historycznych rekordów bez pełnego `inference_metadata_json` lista bezpiecznie uzupełnia zapis SAN z PGN oraz czasy z `move_times_json` (jeśli kolumna istnieje), pozostawiając brakujące pola jako `null`.
 - Allowlista statyczna `web_panel_assets.py` została rozszerzona o jawnie wymienione zasoby `GET /assets/move-telemetry.css` (`text/css; charset=utf-8`) i `GET /assets/move-telemetry.js` (`text/javascript; charset=utf-8`), serwowane wyłącznie za bramką sesji panelu z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`. Zamrożony inwentarz tras HTTP i API pozostaje bez zmian.
+## Jednoklikowy smoke test FEN dla Remote Workera (#664)
+
+Dodano chroniony endpoint panelu `POST /api/remote-workers/smoke-test` (w `web_panel_write_api.py`, z logiką w `remote_worker_smoke_test.py`) przyjmujący JSON `{worker_id, fen?, timeout_s?}`. Żądanie wymaga aktywnej sesji przeglądarki (`401` bez sesji) i zgodnego nagłówka `Origin` (`403` przy niezgodności), waliduje `worker_id`, poprawność oraz nieterminalność `fen` przez `chess.Board(fen)` i ogranicza `timeout_s` do zakresu `0.5–15.0 s` (`400` dla błędnych danych). Przydział i odbiór odbywają się wyłącznie przez `WorkerInferenceDelivery` (`409` fail-closed dla workera offline, zajętego, wstrzymanego, zablokowanego lub bez gotowego modelu), a wynik JSON `{ok, worker_id, fen, uci, legal, latency_ms, model_sha256, status, error}` obejmuje weryfikację legalności ruchu UCI i natychmiastowe sprzątanie zadania testowego.
+
+## Zasoby statyczne wykresu historii Elo i porównywarki 1-na-1 (#675)
+
+Allowlista statyczna `web_panel_assets.py` została rozszerzona o dwa jawnie wymienione zasoby: `GET /assets/elo-history.css` (`text/css; charset=utf-8`) oraz `GET /assets/elo-history.js` (`text/javascript; charset=utf-8`), serwowane wyłącznie za bramką sesji panelu z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`. Moduł działa wyłącznie po stronie klienta na bazie istniejącego odczytowego endpointu `GET /api/games`; zamrożony inwentarz tras HTTP i kontrakty `/api/*` pozostają bez zmian.
+
 ## Eksport pełnej paczki turnieju JSON (#677)
 
 - Dodano odczytowy endpoint `GET /api/tournaments/<id>/bundle` w `web_panel_read_api.py` (dopasowywany ścisłym wyrażeniem regularnym `/api/tournaments/[1-9][0-9]{0,17}/bundle`, wyłącznie za bramką sesji przeglądarki panelu WWW).
