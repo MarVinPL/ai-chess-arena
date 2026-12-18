@@ -104,3 +104,7 @@ Allowlista statyczna `web_panel_assets.py` została rozszerzona o dwa jawnie wym
 ## Jednoklikowy smoke test FEN dla Remote Workera (#664)
 
 Dodano chroniony endpoint panelu `POST /api/remote-workers/smoke-test` (w `web_panel_write_api.py`, z logiką w `remote_worker_smoke_test.py`) przyjmujący JSON `{worker_id, fen?, timeout_s?}`. Żądanie wymaga aktywnej sesji przeglądarki (`401` bez sesji) i zgodnego nagłówka `Origin` (`403` przy niezgodności), waliduje `worker_id`, poprawność oraz nieterminalność `fen` przez `chess.Board(fen)` i ogranicza `timeout_s` do zakresu `0.5–15.0 s` (`400` dla błędnych danych). Przydział i odbiór odbywają się wyłącznie przez `WorkerInferenceDelivery` (`409` fail-closed dla workera offline, zajętego, wstrzymanego, zablokowanego lub bez gotowego modelu), a wynik JSON `{ok, worker_id, fen, uci, legal, latency_ms, model_sha256, status, error}` obejmuje weryfikację legalności ruchu UCI i natychmiastowe sprzątanie zadania testowego.
+
+## Zasoby statyczne narzędzi tabeli wyników (#685)
+
+Allowlista statyczna `web_panel_assets.py` została rozszerzona o dwa jawnie wymienione zasoby: `GET /assets/leaderboard-tools.css` (`text/css; charset=utf-8`) oraz `GET /assets/leaderboard-tools.js` (`text/javascript; charset=utf-8`), serwowane wyłącznie za bramką sesji panelu WWW z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`. Moduł działa całkowicie po stronie klienta i nie dodaje nowych tras HTTP ani zmian w zamrożonym inwentarzu `/api/*`.
