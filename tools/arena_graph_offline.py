@@ -12,6 +12,9 @@ MAX_PAGES = 100
 MAX_ATTEMPTS = 3
 MAX_BYTES = 2_000_000
 FILES_LIMIT = 3000
+# AG-01.9: live E02 (/issues) paginates with an opaque cursor (after=, prev uses before=).
+CURSOR = r"[A-Za-z0-9%_-]{1,512}"
+CURSOR_OPS = frozenset(("E02",))
 
 
 class Operation(str, Enum):
@@ -71,9 +74,10 @@ class Request:
     state: str | None
     url: str = field(repr=False)
     method: str = "GET"
+    after: str | None = field(default=None, repr=False)
 
 
-def request(operation, *, number=None, page=None, per_page=None, state=None):
+def request(operation, *, number=None, page=None, per_page=None, state=None, after=None):
     if type(operation) is not Operation:
         deny()
     rule = RULES[operation]
@@ -96,9 +100,14 @@ def request(operation, *, number=None, page=None, per_page=None, state=None):
         path += f"?page={page}&per_page={per_page}"
         if state is not None:
             path += f"&state={state}"
-    elif any(x is not None for x in (page, per_page, state)):
+        if after is not None:
+            if (operation.value not in CURSOR_OPS or page < 2 or type(after) is not str
+                    or re.fullmatch(CURSOR, after) is None):
+                deny()
+            path += f"&after={after}"
+    elif any(x is not None for x in (page, per_page, state, after)):
         deny()
-    return Request(operation, number, page, per_page, state, ORIGIN + path)
+    return Request(operation, number, page, per_page, state, ORIGIN + path, after=after)
 
 
 def verify(req):
@@ -106,31 +115,42 @@ def verify(req):
         deny()
     if type(req.url) is not str or req != request(
         req.operation, number=req.number, page=req.page,
-        per_page=req.per_page, state=req.state
+        per_page=req.per_page, state=req.state, after=req.after
     ):
         deny()
 
 
-def link_page(current, url):
+def link_page(current, url, rel="next"):
     """Parse only literal same-scope URLs, then reconstruct the request."""
     prefix = current.url.split("?", 1)[0] + "?"
     if not url.startswith(prefix) or len(url) > 1024:
         deny()
     params = {}
     for pair in url[len(prefix):].split("&"):
-        match = re.fullmatch(r"(page|per_page|state)=([a-z0-9]+)", pair)
+        match = (re.fullmatch(r"(page|per_page|state)=([a-z0-9]+)", pair)
+                 or re.fullmatch(r"(after|before)=(" + CURSOR + ")", pair))
         if not match or match[1] in params:
             deny()
         params[match[1]] = match[2]
-    expected = {"page", "per_page"} | ({"state"} if current.state is not None else set())
+    cursor = {"after", "before"} & set(params)
+    if cursor and (current.operation.value not in CURSOR_OPS or len(cursor) > 1
+                   or ("before" in cursor and rel != "prev")
+                   or ("after" in cursor and rel != "next")):
+        deny()
+    expected = ({"page", "per_page"} | ({"state"} if current.state is not None else set())
+                | cursor)
     if set(params) != expected or params["per_page"] != str(current.per_page):
         deny()
     if params.get("state") != current.state:
         deny()
     if not re.fullmatch(r"[1-9][0-9]{0,15}", params["page"]):
         deny()
-    return request(current.operation, number=current.number, page=int(params["page"]),
-                   per_page=current.per_page, state=current.state)
+    page = int(params["page"])
+    if "after" in params and page < 2:
+        deny()
+    # A prev cursor (before=) is validated but never followed; only next carries after=.
+    return request(current.operation, number=current.number, page=page,
+                   per_page=current.per_page, state=current.state, after=params.get("after"))
 
 
 def _pagination_step(current, link, known_last):
@@ -146,7 +166,7 @@ def _pagination_step(current, link, known_last):
         match = re.fullmatch(r'\s*<([^<>\s]+)>;\s*rel="(next|prev|first|last)"\s*', item)
         if not match or match[2] in relations:
             deny()
-        relations[match[2]] = link_page(current, match[1])
+        relations[match[2]] = link_page(current, match[1], match[2])
     following = relations.get("next")
     if following is not None and following.page != current.page + 1:
         deny()
