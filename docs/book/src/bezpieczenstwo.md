@@ -249,3 +249,7 @@ Zasoby `/assets/leaderboard-tools.css` i `/assets/leaderboard-tools.js` są udos
 ## Granica bezpieczeństwa dashboardu grafu (#709)
 
 `GET /graph` i `GET /api/arena-graph/model` działają wyłącznie po zalogowaniu do panelu. Odpowiedź jest rzutowana na białą listę pól (numery, stany, znaczniki HOLD z zamkniętego słownika, nazwy etykiet i kolejek, krawędzie z dowodami); nieznane pola, w tym ewentualne tytuły czy treści, są odrzucane. Błędy niosą wyłącznie stałe kody, bez ścieżek i zawartości pliku. Frontend używa `textContent` (bez `innerHTML`), buduje linki tylko do `https://github.com/MarVinPL/ai-chess-arena/issues/<liczba>` z `rel="noopener noreferrer"` i nie ładuje zasobów zewnętrznych ani czcionek Google. Plik modelu na VPS pozostaje `0640 arena-graph`; do panelu trafia ręczna kopia, więc panel nie zyskuje uprawnień do katalogu adaptera.
+
+## Granica bezpieczeństwa tworzenia poświadczeń Workera (#691)
+
+Warstwa `create_new` w `remote_worker_tokens.py` zwraca sekret tokenu tylko przy pierwszym zatwierdzonym wykonaniu, a w bazie zapisuje wyłącznie jego skrót SHA-256 oraz potwierdzenie operacji bez haseł, tokenów i skrótów. Znacznik `credential_revision` jest nieprzejrzystym HMAC z losowym kluczem procesu (po restarcie koordynatora przestaje być ważny), nie ujawnia skrótu i nie służy do uwierzytelniania. Warstwa danych nie zastępuje autoryzacji: bez bramki Admin z #692 nie istnieje żadna trasa HTTP ani element interfejsu, które by ją wywoływały.
