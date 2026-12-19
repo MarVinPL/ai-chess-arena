@@ -116,6 +116,14 @@ Allowlista statyczna `web_panel_assets.py` została rozszerzona o dwa jawnie wym
 - Struktura JSON obejmuje `schema_version` (`1`), `exported_at` (UTC ISO-8601), `tournament` (wyłącznie dozwolone publiczne metadane turnieju), `standings`, `h2h_matrix` (z reużyciem logiki H2H z #648 oraz bezpiecznym fallbackiem dla starszych schematów bez `games.tournament_id` wykrywanym przez `PRAGMA table_info(games)`) oraz `games` (w tym `id`, `white_model`, `black_model`, `result`, `moves_count`, statystyki partii i pełny `pgn` wzbogacony o metadane AI). Dla nieistniejącego lub niepoprawnego identyfikatora turnieju zwraca `404`, bez sesji `401`.
 - Allowlista statyczna `web_panel_assets.py` została rozszerzona o `GET /assets/tournament-bundle.js` (`text/javascript; charset=utf-8`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`).
 
+## Zasoby statyczne klasyfikacji debiutów ECO i podsumowania zwrotów (#676)
+
+Allowlista statycznych zasobów panelu w `web_panel_assets.py` została rozszerzona o dwa jawne wpisy chronione bramką sesji WWW: `/assets/eco-openings.css` (`text/css; charset=utf-8`) oraz `/assets/eco-openings.js` (`text/javascript; charset=utf-8`). Zamrożony inwentarz tras `/api/*` pozostaje bez zmian.
+
+## Zasoby statyczne odtwarzacza powtórek partii (#683)
+
+Allowlista statyczna `web_panel_assets.py` została rozszerzona o dwa jawnie wymienione zasoby: `GET /assets/replay-player.css` (`text/css; charset=utf-8`) oraz `GET /assets/replay-player.js` (`text/javascript; charset=utf-8`), serwowane wyłącznie za bramką sesji panelu z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`. Moduł działa wyłącznie po stronie przeglądarki na danych przekazywanych do `renderGameExportPreview`, bez dodawania nowych endpointów ani zmian w zamrożonym inwentarzu `/api/*`.
+
 ## Zasoby statyczne skrótów szachownicy (#684)
 
 Allowlista statyczna `web_panel_assets.py` została rozszerzona o dwa jawnie wymienione zasoby: `GET /assets/board-shortcuts.css` (`text/css; charset=utf-8`) oraz `GET /assets/board-shortcuts.js` (`text/javascript; charset=utf-8`), serwowane wyłącznie za bramką sesji panelu z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`. Moduł działa wyłącznie lokalnie w przeglądarce; zamrożony inwentarz tras HTTP i API pozostaje bez zmian.
