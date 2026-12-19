@@ -317,13 +317,14 @@ def project(operation, row, repo_id):
     raise ValueError("JSON_INVALID")
 
 
-def decode_rows(body, operation, repo_id):
+def decode_rows(body, operation, repo_id, projector=None):
     value = json.loads(body, object_pairs_hook=_pairs, parse_constant=_constant)
     listed = RULES[operation].listed
     rows = value if listed else [value]
     if type(rows) is not list:
         raise ValueError("JSON_INVALID")
-    return [project(operation, row, repo_id) for row in rows]
+    projector = project if projector is None else projector
+    return [projector(operation, row, repo_id) for row in rows]
 
 
 @dataclass(frozen=True)
@@ -338,12 +339,16 @@ class PageEvidence:
 
 
 def collect_pages(transport, operation, *, repo_id, number=None, state=None,
-                  rate_floor=RATE_FLOOR):
-    """Collect one scope page by page; returns (pages, final_reason). Only HttpsTransport."""
+                  rate_floor=RATE_FLOOR, per_page=100, projector=None):
+    """Collect one scope page by page; returns (pages, final_reason). Only HttpsTransport.
+
+    ``projector`` (default ``project``) may only narrow or extend the closed projection;
+    ``per_page`` is validated by ``request`` (1..100).
+    """
     if type(transport) is not HttpsTransport:
         raise Denied("REQUEST_DENIED") from None
     listed = RULES[operation].listed
-    req = request(operation, number=number, per_page=100 if listed else None,
+    req = request(operation, number=number, per_page=per_page if listed else None,
                   state=("all" if state is None else state) if RULES[operation].state else None)
     pages, known_last, count = [], None, 0
     while len(pages) < MAX_PAGES:
@@ -378,7 +383,7 @@ def collect_pages(transport, operation, *, repo_id, number=None, state=None,
         if resp.oversize:
             return stop("JSON_INVALID")
         try:
-            rows = decode_rows(resp.body, operation, repo_id)
+            rows = decode_rows(resp.body, operation, repo_id, projector)
         except (ValueError, RecursionError, OverflowError):
             return stop("JSON_INVALID")
         if req.per_page is not None and len(rows) > req.per_page:
