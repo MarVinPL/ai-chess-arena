@@ -76,6 +76,32 @@ async function run() {
           await page.click('#ag-reset');
           t = await tiles();
           assert.equal(t['Węzły w widoku'], '4');
+          // #727: closed toggle, 2D tree layout, fit button, pinch gesture
+          await page.click('#ag-closed');
+          assert.equal(await page.getAttribute('#ag-closed', 'aria-pressed'), 'true');
+          assert.equal(await page.isChecked('input[data-group="state"][data-value="CLOSED"]'), true);
+          t = await tiles();
+          assert.equal(t['Węzły w widoku'], '5');
+          await page.click('#ag-closed');
+          t = await tiles();
+          assert.equal(t['Węzły w widoku'], '4');
+          await page.click('#ag-tree');
+          assert.equal(await page.getAttribute('#ag-tree', 'aria-pressed'), 'true');
+          assert.equal(await page.getAttribute('#ag-force', 'aria-pressed'), 'false');
+          t = await tiles();
+          assert.equal(t['Na grafie'], '3');
+          await page.click('#ag-fit');
+          await page.evaluate(() => {
+            const c = document.getElementById('ag-canvas'), r = c.getBoundingClientRect();
+            const ev = (type, id, x) => c.dispatchEvent(new PointerEvent(type, {pointerId: id, clientX: r.left + x, clientY: r.top + 60, bubbles: true}));
+            ev('pointerdown', 11, 60); ev('pointerdown', 12, 100);
+            ev('pointermove', 11, 40); ev('pointermove', 12, 140);
+            ev('pointerup', 11, 40); ev('pointerup', 12, 140);
+          });
+          await page.click('#ag-force');
+          assert.equal(await page.getAttribute('#ag-force', 'aria-pressed'), 'true');
+          const canvasH = await page.$eval('#ag-canvas', c => c.getBoundingClientRect().height);
+          assert.ok(canvasH <= 561, 'canvas too tall ' + canvasH);
           const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
           assert.ok(overflow <= 1, 'horizontal overflow ' + overflow);
           await page.locator('#ag-canvas').scrollIntoViewIfNeeded();

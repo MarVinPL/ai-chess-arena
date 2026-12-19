@@ -6,7 +6,7 @@
   var canvas = $('ag-canvas'), cx = canvas.getContext('2d');
   var model = null, nodes = new Map(), G = [], E = [], gmap = new Map();
   var sel = null, cam = {x: 0, y: 0, k: 1}, W = 0, H = 0, dpr = 1;
-  var F = {};
+  var F = {}, layout = 'force', laidOut = null;
   var GROUPS = {
     kind: [['ISSUE', 'Issue'], ['PR', 'PR'], ['EPIC', 'EPIC']],
     state: [['OPEN', 'Otwarte'], ['CLOSED', 'Zamknięte']],
@@ -77,7 +77,7 @@
     var edges = model.edges.filter(function (e) { return F.edge.has(e.type) && vis.has(e.from) && vis.has(e.to); });
     var touched = new Set();
     edges.forEach(function (e) { touched.add(e.from); touched.add(e.to); });
-    var old = new Map(G.map(function (g) { return [g.n, g]; }));
+    var old = laidOut === layout ? new Map(G.map(function (g) { return [g.n, g]; })) : new Map();
     G = Array.from(touched).sort(function (a, b) { return a - b; }).map(function (num, i) {
       var n = nodes.get(num), prev = old.get(num), a = i * 2.399963;
       var deg = edges.filter(function (e) { return e.from === num; }).length;
@@ -96,9 +96,37 @@
     tilesEl.appendChild(tile('Wszystkie węzły', model.nodes.length));
     sel = null;
     infoEl.textContent = G.length ? 'Dotknij węzła, żeby zobaczyć szczegóły i dowody krawędzi.' : 'Nic nie pasuje do filtrów lub brak krawędzi wybranych rodzajów.';
-    for (var i = 0; i < 260; i++) step(1 - i / 300);
+    laidOut = layout;
+    if (layout === 'tree') treeLayout(); else for (var i = 0; i < 260; i++) step(1 - i / 300);
+    syncTools();
     fit();
     draw();
+  }
+  function treeLayout() {
+    var kids = new Map(), hasParent = new Set(), pos = new Map(), row = 0;
+    G.forEach(function (g) { kids.set(g.n, []); });
+    E.forEach(function (x) {
+      if (x.t !== 'PARENT_OF' || hasParent.has(x.b.n)) return;
+      hasParent.add(x.b.n); kids.get(x.a.n).push(x.b);
+    });
+    function place(g, depth, seen) {
+      seen.add(g.n);
+      var ys = [];
+      kids.get(g.n).forEach(function (c) { if (!seen.has(c.n)) ys.push(place(c, depth + 1, seen)); });
+      var y = ys.length ? (ys[0] + ys[ys.length - 1]) / 2 : row++ * 34;
+      g.x = depth * 130; g.y = y; g.vx = 0; g.vy = 0;
+      return y;
+    }
+    var seen = new Set();
+    G.filter(function (g) { return !hasParent.has(g.n); }).sort(function (a, b) {
+      return (b.d.classification === 'EPIC') - (a.d.classification === 'EPIC') || a.n - b.n;
+    }).forEach(function (g) { place(g, 0, seen); row += 0.6; });
+    G.forEach(function (g) { if (!seen.has(g.n)) { place(g, 0, seen); row += 0.6; } });
+  }
+  function syncTools() {
+    $('ag-closed').setAttribute('aria-pressed', String(F.state.has('CLOSED')));
+    $('ag-force').setAttribute('aria-pressed', String(layout === 'force'));
+    $('ag-tree').setAttribute('aria-pressed', String(layout === 'tree'));
   }
   function step(alpha) {
     var n = G.length, i, j, a, b, dx, dy, d2, d, f;
@@ -116,17 +144,25 @@
       var ex = x.b.x - x.a.x, ey = x.b.y - x.a.y, dd = Math.sqrt(ex * ex + ey * ey) || 1, ff = (dd - len) * k * alpha;
       x.a.vx += ex / dd * ff; x.a.vy += ey / dd * ff; x.b.vx -= ex / dd * ff; x.b.vy -= ey / dd * ff;
     });
-    G.forEach(function (g) { g.vx -= g.x * 0.0025 * alpha; g.vy -= g.y * 0.0025 * alpha; g.x += g.vx; g.y += g.vy; g.vx *= 0.6; g.vy *= 0.6; });
+    G.forEach(function (g) { g.vx -= g.x * 0.012 * alpha; g.vy -= g.y * 0.012 * alpha; g.x += g.vx; g.y += g.vy; g.vx *= 0.6; g.vy *= 0.6; });
   }
-  function fit() {
+  function fit(all) {
     var rc = canvas.getBoundingClientRect();
     dpr = window.devicePixelRatio || 1; W = rc.width; H = rc.height;
     canvas.width = Math.max(1, Math.round(W * dpr)); canvas.height = Math.max(1, Math.round(H * dpr));
     if (!G.length) { cam = {x: W / 2, y: H / 2, k: 1}; return; }
-    var x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
-    G.forEach(function (g) { x0 = Math.min(x0, g.x); x1 = Math.max(x1, g.x); y0 = Math.min(y0, g.y); y1 = Math.max(y1, g.y); });
+    var xs = G.map(function (g) { return g.x; }).sort(function (a, b) { return a - b; });
+    var ys = G.map(function (g) { return g.y; }).sort(function (a, b) { return a - b; });
+    var lo = Math.floor(G.length * 0.03), hi = G.length - 1 - lo;
+    if (all || layout === 'tree' || hi <= lo) { lo = 0; hi = G.length - 1; }
+    var x0 = xs[lo], x1 = xs[hi], y0 = ys[lo], y1 = ys[hi];
     var k = Math.min(W / (x1 - x0 + 80), H / (y1 - y0 + 80));
-    cam.k = Math.min(Math.max(k, 0.15), 2);
+    if (layout === 'tree' && !all) {
+      cam.k = Math.min(Math.max(W / (x1 - x0 + 120), 0.3), 1.2);
+      cam.x = 40 - x0 * cam.k; cam.y = 30 - y0 * cam.k;
+      return;
+    }
+    cam.k = Math.min(Math.max(k, 0.05), 2);
     cam.x = W / 2 - (x0 + x1) / 2 * cam.k; cam.y = H / 2 - (y0 + y1) / 2 * cam.k;
   }
   function css(name) { return getComputedStyle(document.querySelector('.ag')).getPropertyValue(name).trim() || '#888'; }
@@ -200,19 +236,47 @@
     G.forEach(function (g) { var d = Math.hypot(g.x - w[0], g.y - w[1]); if (d <= g.rad * 1.3 + 6 / cam.k && d < bd) { bd = d; best = g; } });
     return best;
   }
-  var pan = null, moved = 0;
+  var pan = null, moved = 0, ptrs = new Map(), pinch = 0;
   function pos(e) { var r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
-  canvas.addEventListener('pointerdown', function (e) { canvas.setPointerCapture(e.pointerId); var p = pos(e); pan = {x: p[0], y: p[1]}; moved = 0; });
+  function zoom(px, py, f) {
+    var k = Math.min(Math.max(cam.k * f, 0.03), 8), r = k / cam.k;
+    cam.x = px - (px - cam.x) * r; cam.y = py - (py - cam.y) * r; cam.k = k; draw();
+  }
+  canvas.addEventListener('pointerdown', function (e) {
+    try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* synthetic or ended pointer */ }
+    var p = pos(e); ptrs.set(e.pointerId, p);
+    if (ptrs.size === 2) { var a = Array.from(ptrs.values()); pinch = Math.hypot(a[0][0] - a[1][0], a[0][1] - a[1][1]); pan = null; moved = 99; return; }
+    pan = {x: p[0], y: p[1]}; moved = 0;
+  });
   canvas.addEventListener('pointermove', function (e) {
-    if (!pan) return; var p = pos(e); moved += Math.abs(p[0] - pan.x) + Math.abs(p[1] - pan.y);
+    if (!ptrs.has(e.pointerId)) return; var p = pos(e); ptrs.set(e.pointerId, p);
+    if (ptrs.size === 2) {
+      var a = Array.from(ptrs.values()), d = Math.hypot(a[0][0] - a[1][0], a[0][1] - a[1][1]);
+      if (pinch > 0 && d > 0) zoom((a[0][0] + a[1][0]) / 2, (a[0][1] + a[1][1]) / 2, d / pinch);
+      pinch = d; moved = 99; return;
+    }
+    if (!pan) return;
+    moved += Math.abs(p[0] - pan.x) + Math.abs(p[1] - pan.y);
     cam.x += p[0] - pan.x; cam.y += p[1] - pan.y; pan.x = p[0]; pan.y = p[1]; draw();
   });
-  function up(e) { if (pan && moved < 6) { var p = pos(e); select(hit(p[0], p[1])); } pan = null; }
-  canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', function () { pan = null; });
+  function up(e) {
+    var was = ptrs.size; ptrs.delete(e.pointerId); if (ptrs.size < 2) pinch = 0;
+    if (was === 1 && pan && moved < 6) { var p = pos(e); select(hit(p[0], p[1])); }
+    pan = null;
+  }
+  canvas.addEventListener('pointerup', up);
+  canvas.addEventListener('pointercancel', function (e) { ptrs.delete(e.pointerId); pinch = 0; pan = null; });
   canvas.addEventListener('wheel', function (e) {
-    e.preventDefault(); var p = pos(e), f = e.deltaY < 0 ? 1.15 : 1 / 1.15, k = Math.min(Math.max(cam.k * f, 0.1), 5), r = k / cam.k;
-    cam.x = p[0] - (p[0] - cam.x) * r; cam.y = p[1] - (p[1] - cam.y) * r; cam.k = k; draw();
+    e.preventDefault(); var p = pos(e); zoom(p[0], p[1], e.deltaY < 0 ? 1.15 : 1 / 1.15);
   }, {passive: false});
+  $('ag-closed').addEventListener('click', function () {
+    if (!model) return; if (F.state.has('CLOSED')) F.state.delete('CLOSED'); else F.state.add('CLOSED');
+    buildFilters(); rebuild();
+  });
+  function setLayout(m) { if (!model || layout === m) return; layout = m; rebuild(); }
+  $('ag-force').addEventListener('click', function () { setLayout('force'); });
+  $('ag-tree').addEventListener('click', function () { setLayout('tree'); });
+  $('ag-fit').addEventListener('click', function () { if (model) { fit(true); draw(); } });
   document.querySelector('.ag-filters').addEventListener('change', function (e) {
     var c = e.target; if (!c.dataset || !c.dataset.group) return;
     var s = F[c.dataset.group]; if (c.checked) s.add(c.dataset.value); else s.delete(c.dataset.value);
