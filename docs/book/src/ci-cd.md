@@ -626,6 +626,12 @@ AG-03.2 rozszerza zapis AG02-LIVE-RESULT-V1 o dane potrzebne modelowi, bez zmian
 
 Moduł `tools/arena_graph_model.py` (AG-03.3) jest czystą funkcją wejścia: bez sieci, zegara i losowości; wyjście to kanoniczny JSON (SHA-256) z numerami, typowanymi tokenami, nazwami etykiet i znacznikami HOLD, bez tytułów i treści. Osie są niezależne: `state` (OPEN/CLOSED), `draft` (tylko PR), `hold` i `blocked` (YES/NO/UNKNOWN). EPIC to klasyfikacja Issue z etykietą `epic` (PR nigdy). Krawędzie: `PARENT_OF` (pole `parent_issue_url` i lista E10 muszą się zgadzać, cykl = sprzeczność), `BLOCKS` (E11 i E12 scalane w jedną krawędź z dowodem z obu kierunków; jeden kierunek przy odczytanej drugiej stronie = sprzeczność), `QUEUE_NEXT` (krawędź BLOCKS wewnątrz jednej etykiety `kolejka:`). Brak danych to UNKNOWN, nigdy „brak blokady”; zamknięty blokujący węzeł nie blokuje; krawędzie do węzłów spoza inventory trafiają do `unknowns`. Zamykające referencje (PR→Issue) pozostają PARTIAL/UNKNOWN i nie są modelowane. Regresje offline M01–M20: `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests.test_arena_graph_model`. Uruchomienie: ręczna jednostka systemd bez sieci (`python3 -m tools.arena_graph_model`, wejście `ag02-live-complete.json`, wyjście `ag03-model-{complete|partial}.json`; kod 0 = COMPLETE, 3 = PARTIAL). Wszystkie HOLD, G01, C17, kolejki i RELEASE NO-GO bez zmian.
 
+## Zależność aktualizatora Windows (#724)
+
+`Cargo.toml` Workera dodaje dla desktopu przypiętą `tauri-plugin-updater = "=2.14.1"` (bez domyślnych funkcji: `rustls-tls`, `zip`) oraz `base64 = "=0.23.1"` i `minisign-verify = "=0.3.2"`, już obecne w `Cargo.lock` przez wtyczkę. Zmiana lockfile zmienia klucz cache Cargo, więc pierwszy build Windows na PR może być wolniejszy. Workflow nie dostaje sekretów podpisu; zaufany workflow podpisujący artefakty aktualizatora to osobny etap 2 z environment wymagającym akceptacji właściciela.
+
+Bramka `IsolatedTauriAndroidV1` (`scripts/tauri_android_module.py`) nadal odrzuca każdą wtyczkę `tauri-plugin-*` w `Cargo.lock`, z jednym wyjątkiem: `tauri-plugin-updater` 2.14.1 z przypiętym checksumem, zadeklarowana wyłącznie w sekcji celów innych niż Android/iOS. Wtyczka nie ma źródeł Androida i nie jest kompilowana do APK.
+
 ## Rejestr wydań Android: cykl, idempotencja i rekoncyliacja (#548)
 
 Opis mechanizmu z `tools/android_release_registry.py` na `main`. Obecność kodu nie oznacza aktywacji: publikacja Android pozostaje OFF (RELEASE NO-GO), a ten rozdział nie jest zgodą na rezerwację, podpis ani publikację.

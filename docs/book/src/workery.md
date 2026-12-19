@@ -138,3 +138,7 @@ Operator może uruchomić z poziomu `/remote-workers` jednorazowy test inferencj
 ### Ograniczenie wykonawcze #638 — SECURITY HOLD
 
 Opis wykonawczego smoke testu FEN powyżej dokumentuje historyczny kontrakt #664, nie aktywną funkcjonalność w kandydacie #638. Po walidacji wejścia funkcja `run_fen_smoke_test` bezwarunkowo odmawia wykonania (HTTP 409 `unavailable`), przed inicjalizacją delivery, przydziałem, rezerwacją lub sprzątaniem. Odczytowa diagnostyka gotowości pozostaje dostępna; brak nowej authority, automatycznego zwolnienia dzierżawy lub zmiany J2/STOP. Przywrócenie wykonania wymaga osobnego odbioru dokładnego selektora admission i niezależnej terminalności.
+
+## Aktualizator Windows z podpisem minisign (#724, etap 1)
+
+Desktopowy Worker ma wtyczkę `tauri-plugin-updater` 2.14.1, rejestrowaną tylko na Windows i tylko przy poprawnym kluczu publicznym minisign w `plugins.updater.pubkey`. Klucz jest pusty, więc aktualizator jest wyłączony. Komenda `check_windows_update` jedynie sprawdza manifest wydania; nie pobiera i nie instaluje. Szczegóły i etapy: [Windows Worker](workery-windows.md#aktualizator-i-podpis-instalatora-724).
