@@ -327,6 +327,7 @@
     {
       "paths": [
         "web_panel_backend.py",
+        "arena_route_policy.py",
         "arena_graph_panel.py",
         "web_panel_assets.py",
         "web_panel_read_api.py",
