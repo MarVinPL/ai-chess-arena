@@ -1,4 +1,5 @@
 """Arena-owned inference assignment transport, no duplicate game state on phone."""
+from assignment_admission_fixture import FIXTURE_SELECTOR, seed_assignment_admission
 from remote_worker_tokens import WorkerTokenStore
 import json
 import sqlite3
@@ -22,6 +23,7 @@ WORKER = "android_1234567890abcdef"
 
 def setup(tmp_path):
     path = tmp_path / "arena.sqlite"
+    seed_assignment_admission(path, JOB["model_sha256"])
     delivery = WorkerInferenceDelivery(path, clock=lambda: 1000.0)
     token = WorkerTokenStore(path, clock=delivery.clock).issue(WORKER)
     assert delivery.register_local_ready(WORKER, JOB["model_sha256"], machine_token=token) == "ready"
@@ -30,7 +32,7 @@ def setup(tmp_path):
 
 def test_assigned_job_is_replayed_read_only_to_same_worker(tmp_path):
     path, delivery, _ = setup(tmp_path)
-    assert delivery.assign_from_arena(WORKER, JOB) == JOB["job_id"]
+    assert delivery.assign_from_arena(WORKER, JOB, admission=FIXTURE_SELECTOR) == JOB["job_id"]
     status = delivery.poll_assigned_job(WORKER)
     assert status == {"state": "assigned", "job": JOB}
     assert delivery.poll_assigned_job("android_other_worker") == {"state": "none"}
@@ -50,7 +52,7 @@ def test_no_work_when_not_registered_or_idle(tmp_path):
             (WORKER,),
         )
     with pytest.raises(ValueError):
-        delivery.assign_from_arena(WORKER, JOB)
+        delivery.assign_from_arena(WORKER, JOB, admission=FIXTURE_SELECTOR)
     assert delivery.poll_assigned_job(WORKER) == {"state": "none"}
 
 
@@ -62,13 +64,13 @@ def test_update_hold_blocks_assignment_and_job_reads(tmp_path):
             (WORKER, "b" * 64, 1000.0, 1300.0),
         )
     with pytest.raises(ValueError):
-        delivery.assign_from_arena(WORKER, JOB)
+        delivery.assign_from_arena(WORKER, JOB, admission=FIXTURE_SELECTOR)
     assert delivery.poll_assigned_job(WORKER) == {"state": "blocked"}
 
 
 def test_pause_blocks_existing_inference_job(tmp_path):
     path, delivery, _ = setup(tmp_path)
-    delivery.assign_from_arena(WORKER, JOB)
+    delivery.assign_from_arena(WORKER, JOB, admission=FIXTURE_SELECTOR)
     with sqlite3.connect(path) as db:
         db.execute(
             "INSERT INTO worker_update_pause_requests (worker_id,job_id,request_id,phase,created_at,acknowledged_at) VALUES (?,?,?,?,?,?)",
@@ -79,7 +81,7 @@ def test_pause_blocks_existing_inference_job(tmp_path):
 
 def test_expired_lease_never_comes_back_to_life(tmp_path):
     path, delivery, _ = setup(tmp_path)
-    delivery.assign_from_arena(WORKER, JOB)
+    delivery.assign_from_arena(WORKER, JOB, admission=FIXTURE_SELECTOR)
     late = WorkerInferenceDelivery(path, clock=lambda: 1100.0)
     assert late.poll_assigned_job(WORKER) == {"state": "expired"}
     assert delivery.poll_assigned_job(WORKER)["state"] == "assigned"
@@ -101,7 +103,7 @@ def test_bad_job_does_not_create_lease(tmp_path):
         {**JOB, "job_id": "../escape"},
     ):
         with pytest.raises(ValueError):
-            delivery.assign_from_arena(WORKER, invalid)
+            delivery.assign_from_arena(WORKER, invalid, admission=FIXTURE_SELECTOR)
     with sqlite3.connect(path) as db:
         assert db.execute(
             "SELECT count(*) FROM worker_inference_assignments"
@@ -114,9 +116,9 @@ def test_bad_job_does_not_create_lease(tmp_path):
 
 def test_existing_assignment_cannot_be_overwritten(tmp_path):
     path, delivery, _ = setup(tmp_path)
-    delivery.assign_from_arena(WORKER, JOB)
+    delivery.assign_from_arena(WORKER, JOB, admission=FIXTURE_SELECTOR)
     with pytest.raises(ValueError):
-        delivery.assign_from_arena(WORKER, {**JOB, "job_id": "game_99999999"})
+        delivery.assign_from_arena(WORKER, {**JOB, "job_id": "game_99999999"}, admission=FIXTURE_SELECTOR)
     with sqlite3.connect(path) as db:
         assert db.execute(
             "SELECT count(*) FROM worker_inference_assignments"
@@ -147,7 +149,7 @@ def test_transport_endpoint_has_no_worker_control_actions():
 
 def test_legal_move_is_received_but_not_applied_to_arena(tmp_path):
     path, delivery, _ = setup(tmp_path)
-    delivery.assign_from_arena(WORKER, JOB)
+    delivery.assign_from_arena(WORKER, JOB, admission=FIXTURE_SELECTOR)
     result = {"version": 1, "job_id": JOB["job_id"], "uci": "e2e4"}
     assert delivery.submit_inference_result(WORKER, result) == {
         "state": "received_not_applied", "job_id": JOB["job_id"]
@@ -170,7 +172,7 @@ def test_legal_move_is_received_but_not_applied_to_arena(tmp_path):
 
 def test_illegal_wrong_or_changed_result_cannot_replace_first_move(tmp_path):
     path, delivery, _ = setup(tmp_path)
-    delivery.assign_from_arena(WORKER, JOB)
+    delivery.assign_from_arena(WORKER, JOB, admission=FIXTURE_SELECTOR)
     for invalid in (
         {"version": 1, "job_id": JOB["job_id"], "uci": "e2e5"},
         {"version": 1, "job_id": "game_othergame", "uci": "e2e4"},
@@ -193,7 +195,7 @@ def test_illegal_wrong_or_changed_result_cannot_replace_first_move(tmp_path):
 
 def test_expired_lease_and_update_barriers_reject_submissions(tmp_path):
     path, delivery, _ = setup(tmp_path)
-    delivery.assign_from_arena(WORKER, JOB)
+    delivery.assign_from_arena(WORKER, JOB, admission=FIXTURE_SELECTOR)
     late = WorkerInferenceDelivery(path, clock=lambda: 1100.0)
     good = {"version": 1, "job_id": JOB["job_id"], "uci": "e2e4"}
     with pytest.raises(ValueError):
@@ -242,22 +244,23 @@ def test_android_ui_polls_only_its_assigned_job_and_does_not_claim_inference():
 
 def test_requires_recent_matching_on_phone_model_before_assignment(tmp_path):
     path = tmp_path / "ready.sqlite"
+    seed_assignment_admission(path, JOB["model_sha256"])
     delivery = WorkerInferenceDelivery(path, clock=lambda: 1000.0)
     token = WorkerTokenStore(path, clock=delivery.clock).issue(WORKER)
     with pytest.raises(ValueError):
-        delivery.assign_from_arena(WORKER, JOB)
+        delivery.assign_from_arena(WORKER, JOB, admission=FIXTURE_SELECTOR)
     with pytest.raises(ValueError):
         delivery.register_local_ready(WORKER, "x" * 64, machine_token=token)
     assert delivery.register_local_ready(WORKER, "b" * 64, machine_token=token) == "ready"
     with pytest.raises(ValueError):
-        delivery.assign_from_arena(WORKER, JOB)
+        delivery.assign_from_arena(WORKER, JOB, admission=FIXTURE_SELECTOR)
     assert delivery.register_local_ready(WORKER, JOB["model_sha256"], machine_token=token) == "ready"
     stale = WorkerInferenceDelivery(path, clock=lambda: 1031.0)
     with pytest.raises(ValueError):
-        stale.assign_from_arena(WORKER, JOB)
+        stale.assign_from_arena(WORKER, JOB, admission=FIXTURE_SELECTOR)
     # Registered model is now fresh again.
     assert stale.register_local_ready(WORKER, JOB["model_sha256"], machine_token=token) == "ready"
-    assert stale.assign_from_arena(WORKER, JOB) == JOB["job_id"]
+    assert stale.assign_from_arena(WORKER, JOB, admission=FIXTURE_SELECTOR) == JOB["job_id"]
     assert stale.register_local_ready(WORKER, JOB["model_sha256"], machine_token=token) == "blocked"
 
 
@@ -296,7 +299,7 @@ def test_unknown_or_failed_worker_lease_cannot_be_rearmed_by_phone_ready(tmp_pat
                 (WORKER,),
             ).fetchone() == (state, None)
         with pytest.raises(ValueError):
-            delivery.assign_from_arena(WORKER, JOB)
+            delivery.assign_from_arena(WORKER, JOB, admission=FIXTURE_SELECTOR)
 
 
 def test_first_authenticated_ready_registration_is_idle_not_running(tmp_path):
@@ -317,7 +320,7 @@ def test_authenticated_result_samples_time_after_writer_lock(tmp_path, monkeypat
     from threading import Event
 
     path, delivery, token = setup(tmp_path)
-    delivery.assign_from_arena(WORKER, JOB)
+    delivery.assign_from_arena(WORKER, JOB, admission=FIXTURE_SELECTOR)
     now = [1000.0]
     delivery.clock = lambda: now[0]
     if expires == "credential":
@@ -355,7 +358,7 @@ def test_authenticated_result_samples_time_after_writer_lock(tmp_path, monkeypat
 @pytest.mark.parametrize("token_kind", ["missing", "invalid"])
 def test_authenticated_entrypoints_never_use_trusted_fallback(tmp_path, token_kind):
     path, delivery, _ = setup(tmp_path)
-    delivery.assign_from_arena(WORKER, JOB)
+    delivery.assign_from_arena(WORKER, JOB, admission=FIXTURE_SELECTOR)
     supplied = None if token_kind == "missing" else "x" * 40
     with pytest.raises(PermissionError):
         delivery.poll_authenticated_assignment(WORKER, machine_token=supplied)

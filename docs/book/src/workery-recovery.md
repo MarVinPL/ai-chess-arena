@@ -71,3 +71,7 @@ Awaria przed zapisem PendingInstall: tylko nowy trwały zamiar, aktualna generac
 ## Ograniczony postęp STOP/recovery i zachowanie nieudanych unieważnień (#584)
 
 `runtime_revocation_watchdog.py` śledzi ograniczony postęp STOP oraz recovery i zachowuje nieudane unieważnienia do ponownego rozliczenia zamiast je gubić. Bramka `START` nadzorcy pozostaje zamknięta do potwierdzenia recovery; bez wdrożenia operacyjnego na VPS.
+
+## Obserwacyjny recovery i historia J2 (#638)
+
+`inspect_recovery_snapshot` czyta istniejącą bazę w trybie `mode=ro`, z `query_only=ON` i jednym snapshotem. Porównuje przydziały, wyniki, checkpointy, dziennik J2, dowody STOP/resume i hold; brakujące inwentarze, niespójne lub niepełne dowody pozostawiają HOLD. `COMMITTED_HISTORY` opisuje historyczny zapis, a nie aktualną gotowość, potwierdzenie fizycznego STOP ani zgodę na resume. Koperta J2 v1 (`admission_history_json`, do 16 KiB) zawiera tożsamość admission, stan `applied`, digest projekcji wyniku (`completion.result_sha256`) oraz powiązanie checkpointu z digestami poprzednika i następcy. Ruch UCI znajduje się w odrębnej kanonicznej projekcji `result_json` tego samego wiersza dziennika; odczyt historii weryfikuje powiązanie przez digest. Nie inicjalizuje się schematu podczas odczytu; brak automatycznej rekoncyliacji, zwolnienia Workera czy wznowienia.

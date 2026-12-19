@@ -1,4 +1,5 @@
 """The same durable blockers and credential generation apply across entry points."""
+from assignment_admission_fixture import FIXTURE_SELECTOR, seed_assignment_admission
 import sqlite3
 
 import chess
@@ -25,6 +26,7 @@ PHONE_JOB = {'version': 1, 'job_id': JOB, 'fen': chess.STARTING_FEN,
                                     'bad_idle_shape', 'pending_application'])
 def test_network_assignment_fails_without_writing_a_partial_job(tmp_path, entry, blocker):
     path, bound, _, digest = setup_game(tmp_path)
+    seed_assignment_admission(path, MODEL)
     now = [100]
     clock = lambda: now[0]
     bound.clock = clock
@@ -50,7 +52,7 @@ def test_network_assignment_fails_without_writing_a_partial_job(tmp_path, entry,
             db.execute('UPDATE worker_job_safety SET deadline=? WHERE worker_id=?', (900, WORKER))
     else:
         with sqlite3.connect(path) as db:
-            db.execute("INSERT INTO worker_result_journal VALUES (?,?,?,'pending_application',?)",
+            db.execute("INSERT INTO worker_result_journal(job_id,worker_id,result_json,state,created_at) VALUES (?,?,?,'pending_application',?)",
                        ('job_previous', WORKER, '{}', now[0]))
 
     with pytest.raises(ValueError):
@@ -63,7 +65,7 @@ def test_network_assignment_fails_without_writing_a_partial_job(tmp_path, entry,
                                expected_sha256=digest, timeout_seconds=60)
         else:
             assert delivery.find_ready_worker(MODEL, 1) is None
-            delivery.assign_from_arena(WORKER, PHONE_JOB)
+            delivery.assign_from_arena(WORKER, PHONE_JOB, admission=FIXTURE_SELECTOR)
 
     with sqlite3.connect(path) as db:
         assert db.execute('SELECT state,job_id FROM worker_job_safety').fetchall() == [
@@ -76,6 +78,7 @@ def test_network_assignment_fails_without_writing_a_partial_job(tmp_path, entry,
 
 def test_offline_binding_does_not_become_network_visible_after_issuance(tmp_path):
     path, bound, _, digest = setup_game(tmp_path)
+    seed_assignment_admission(path, MODEL)
     bound.assign_bound(WORKER, JOB, tournament_id=1, pairing_id=7,
                        expected_sha256=digest, timeout_seconds=60)
     token = WorkerTokenStore(path, clock=bound.clock).issue(WORKER)
@@ -89,6 +92,7 @@ def test_offline_binding_does_not_become_network_visible_after_issuance(tmp_path
 
 def test_current_android_readiness_refreshes_after_rotation_without_heartbeat(tmp_path):
     path, _, _, _ = setup_game(tmp_path)
+    seed_assignment_admission(path, MODEL)
     delivery = WorkerInferenceDelivery(path, clock=lambda: 100)
     tokens = WorkerTokenStore(path, clock=delivery.clock)
     token = tokens.issue(WORKER)
@@ -98,7 +102,7 @@ def test_current_android_readiness_refreshes_after_rotation_without_heartbeat(tm
     assert delivery.register_local_ready(WORKER, MODEL, 4, machine_token=token) == 'ready'
     job = {**PHONE_JOB, 'version': 4, 'variant': 'standard',
            'legal_moves': sorted(move.uci() for move in chess.Board().legal_moves)}
-    assert delivery.assign_from_arena(WORKER, job) == JOB
+    assert delivery.assign_from_arena(WORKER, job, admission=FIXTURE_SELECTOR) == JOB
     assert delivery.poll_assigned_job(WORKER)['job']['version'] == 4
     tokens.revoke(WORKER)
     assert delivery.jobs.state(WORKER) == 'running'

@@ -272,6 +272,10 @@ def run_fen_smoke_test(
     validated_worker_id, canonical_fen, validated_timeout_s = validate_smoke_request(
         {'worker_id': worker_id, 'fen': fen, 'timeout_s': timeout_s}
     )
+    # SECURITY HOLD (#638 / FC03–FC08): no execution or cleanup until
+    # exact admission and independent terminality are qualified.
+    raise SmokeTestConflictError("Wykonawczy smoke test wstrzymany (SECURITY HOLD).")
+
     if monotonic is None:
         mono_clock = time.monotonic if clock is time.time else clock
     else:

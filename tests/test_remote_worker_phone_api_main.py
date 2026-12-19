@@ -3,6 +3,7 @@
 Every test uses loopback with a dynamic port, a temporary SQLite file, and
 temporary Worker credentials; none uses the live Arena or its secret token.
 """
+from assignment_admission_fixture import FIXTURE_SELECTOR, seed_assignment_admission
 import json
 import os
 from contextlib import closing
@@ -25,6 +26,7 @@ SHA = "a" * 64
 @pytest.fixture
 def gateway(tmp_path, monkeypatch):
     path = tmp_path / "arena.sqlite3"
+    seed_assignment_admission(path, SHA)
     monkeypatch.setattr(server, "DB", path)
     from remote_worker_rate_policy import WorkerRatePolicy
     monkeypatch.setattr(server, "_worker_rate_policy", WorkerRatePolicy())
@@ -112,7 +114,7 @@ def test_v2_job_ready_result_http_roundtrip_without_lease_completion(gateway, mo
         "legal_moves": sorted(move.uci() for move in chess.Board().legal_moves),
         "max_tokens": 32, "timeout_seconds": 90,
     }
-    delivery.assign_from_arena(WORKER, job)
+    delivery.assign_from_arena(WORKER, job, admission=FIXTURE_SELECTOR)
     code, data = post("job-poll", auth)
     assert code == 200 and data["state"] == "assigned" and data["job"] == job
     for move in ("e2e5", "e9e4"):
@@ -169,12 +171,12 @@ def test_elimination_assignment_requires_explicit_v3_readiness(gateway, monkeypa
     assert post('ready', {**auth, 'model_sha256': SHA})[0] == 200
     assert delivery.find_ready_worker(SHA, 3) is None
     with pytest.raises(ValueError, match='protocol'):
-        delivery.assign_from_arena(WORKER, job)
+        delivery.assign_from_arena(WORKER, job, admission=FIXTURE_SELECTOR)
     for invalid in (True, 5, '3', None):
         assert post('ready', {**auth, 'model_sha256': SHA, 'protocol_version': invalid})[0] == 400
     assert post('ready', {**auth, 'model_sha256': SHA, 'protocol_version': 3})[0] == 200
     assert delivery.find_ready_worker(SHA, 3) == WORKER
-    delivery.assign_from_arena(WORKER, job)
+    delivery.assign_from_arena(WORKER, job, admission=FIXTURE_SELECTOR)
     code, body = post('job-poll', auth)
     assert code == 200 and body['job'] == job
     assert {'e2e7', 'e2e8'} <= set(body['job']['legal_moves'])
@@ -192,12 +194,10 @@ def test_model_source_auth_assignment_and_rate_limit(gateway, monkeypatch):
     job = dict(version=4, job_id="game_test_12345678", fen=chess.STARTING_FEN,
                model_sha256=SHA, legal_moves=sorted(m.uci() for m in chess.Board().legal_moves),
                variant="standard", max_tokens=32, timeout_seconds=90)
-    delivery.assign_from_arena(WORKER, job)
-    approved = dict(model_id=1, version_id=2, decision_id=3, sha256=SHA, size_bytes=4096,
-                    source_url="https://huggingface.co/a/b/resolve/"+"1"*40+"/model.gguf")
-    import remote_worker_model_registry
-    monkeypatch.setattr(remote_worker_model_registry, "_approved_gguf_in_snapshot",
-                        lambda db, digest: approved if digest == SHA else None)
+    delivery.assign_from_arena(WORKER, job, admission=FIXTURE_SELECTOR)
+    # Real synthetic admission evidence from the same resolver and DB.
+    approved = dict(model_id=1, version_id=1, decision_id=1, sha256=SHA, size_bytes=4096,
+                    source_url="https://huggingface.co/fixture/assignment/resolve/"+"1"*40+"/model.gguf")
     code, body = post("model-source", auth)
     assert code == 200 and body["model"] == approved
     assert body["nonce"] == NONCE and body["state"] == "approved_metadata_only"
@@ -281,7 +281,7 @@ def test_assignment_routes_recheck_credential_after_gateway_auth(
                fen=chess.STARTING_FEN, model_sha256=SHA, max_tokens=32,
                legal_moves=sorted(m.uci() for m in chess.Board().legal_moves),
                timeout_seconds=90)
-    delivery.assign_from_arena(WORKER, job)
+    delivery.assign_from_arena(WORKER, job, admission=FIXTURE_SELECTOR)
     assigned = delivery.poll_assigned_job(WORKER)["job"]
     result = dict(version=2, job_id=job["job_id"], uci="e2e4",
                   lease_token=assigned["lease_token"])
@@ -325,7 +325,7 @@ def test_authenticated_assignment_and_idempotent_receipt(gateway, monkeypatch, v
         job["legal_moves"] = sorted(m.uci() for m in chess.Board().legal_moves)
     if version >= 3:
         job["variant"] = "standard"
-    delivery.assign_from_arena(WORKER, job)
+    delivery.assign_from_arena(WORKER, job, admission=FIXTURE_SELECTOR)
     auth = credentials(token)
     code, data = post("job-poll", auth)
     assert code == 200 and data["state"] == "assigned"
@@ -338,3 +338,37 @@ def test_authenticated_assignment_and_idempotent_receipt(gateway, monkeypatch, v
     with closing(sqlite3.connect(path)) as db:
         assert db.execute("SELECT COUNT(*) FROM worker_inference_results").fetchone() == (1,)
         assert db.execute("SELECT state FROM worker_job_safety WHERE worker_id=?", (WORKER,)).fetchone() == ("running",)
+
+
+@pytest.mark.parametrize("condition", ["legacy", "revoked", "new_decision", "ambiguous"])
+def test_model_source_preserves_assignment_identity(gateway, monkeypatch, condition):
+    path, token, post = gateway
+    monkeypatch.setenv("ARENA_PHONE_WORKER_API_ENABLED", "1")
+    auth = credentials(token)
+    delivery = WorkerInferenceDelivery(path)
+    assert delivery.register_local_ready(WORKER, SHA, machine_token=token) == "ready"
+    job = dict(version=1, job_id="game_v3_source_638", fen=chess.STARTING_FEN,
+               model_sha256=SHA, max_tokens=16, timeout_seconds=90)
+    delivery.assign_from_arena(WORKER, job, admission=FIXTURE_SELECTOR)
+    assert post("model-source", auth)[0] == 200
+    with sqlite3.connect(path) as db:
+        statements = {
+            "legacy": "UPDATE worker_inference_assignments SET admission_json=NULL",
+            "revoked": "UPDATE model_admission_decisions SET status='revoked'",
+            "new_decision": """INSERT INTO model_admission_history
+                SELECT 2,model_id,event,repo_id,revision,snapshot_json
+                FROM model_admission_history WHERE id=1""",
+            "ambiguous": """INSERT INTO model_versions
+                SELECT 2,model_id,license,license_verified,filename,sha256,size_bytes,source,metadata_json
+                FROM model_versions WHERE id=1""",
+        }
+        db.execute(statements[condition])
+        before = db.execute("SELECT * FROM worker_inference_assignments").fetchall()
+    code, body = post("model-source", auth)
+    assert code == 409 and "model" not in body
+    if condition != "ambiguous":
+        code, body = post("job-poll", auth)
+        assert code == 200 and body["state"] == "blocked" and "job" not in body
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT * FROM worker_inference_assignments").fetchall() == before
+    assert delivery.jobs.state(WORKER) == "running"

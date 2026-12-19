@@ -1,4 +1,5 @@
 from remote_worker_tokens import WorkerTokenStore
+from assignment_admission_fixture import FIXTURE_SELECTOR, seed_assignment_admission
 import pytest
 from remote_worker_jobs import DurableWorkerJobs
 
@@ -135,6 +136,7 @@ def test_legacy_completion_cannot_bypass_phone_checkpoint(tmp_path):
     import chess
     from remote_worker_inference_delivery import WorkerInferenceDelivery
     path = tmp_path / 'jobs.db'
+    seed_assignment_admission(path, 'b' * 64)
     worker, job_id = 'worker_12345678', 'job_12345678'
     delivery = WorkerInferenceDelivery(path, clock=lambda: 100)
     token = WorkerTokenStore(path, clock=delivery.clock).issue(worker)
@@ -143,7 +145,7 @@ def test_legacy_completion_cannot_bypass_phone_checkpoint(tmp_path):
     delivery.assign_from_arena(worker, dict(
         version=4, variant='standard', job_id=job_id, fen=board.fen(),
         legal_moves=sorted(m.uci() for m in board.legal_moves),
-        model_sha256='b' * 64, max_tokens=16, timeout_seconds=90))
+        model_sha256='b' * 64, max_tokens=16, timeout_seconds=90), admission=FIXTURE_SELECTOR)
     with pytest.raises(ValueError, match='atomic checkpoint'):
         delivery.jobs.complete(worker, job_id)
     assert delivery.jobs.state(worker) == 'running'

@@ -208,6 +208,11 @@ Zasoby `/assets/panel-alerts.css` i `/assets/panel-alerts.js` zostały dopisane 
 ## Granica bezpieczeństwa inspektora telemetrii per ruch (#658)
 
 Zasoby `/assets/move-telemetry.css` i `/assets/move-telemetry.js` są rejestrowane wyłącznie w statycznej allowliście `web_panel_assets.py` za bramką sesji przeglądarki (`Cache-Control: no-store`, `X-Content-Type-Options: nosniff`). Moduł kliencki `web/js/move-telemetry.js` buduje wszystkie węzły DOM przez `document.createElement` i wpisuje wartości wyłącznie przez `textContent` (bez `innerHTML`, `outerHTML` ani `insertAdjacentHTML`), eliminując ryzyko XSS przy wyświetlaniu nazw modeli, identyfikatorów workerów i komunikatów fallbacku/arbitra. Rozszerzenie `move_telemetry` w `web_panel_read_api.py` działa wyłącznie tylko-do-odczytu i nie otwiera nowych tras HTTP ani dostępu dla tokenów maszynowych.
+
+## Admission przydziału i granice dowodu J2 (#638)
+
+Tożsamość zaufanego przydziału obejmuje konkretny model, wersję, decyzję, zakres, digest, rozmiar i przypięte źródło artefaktu. Zapis przydziału, ponowne wydanie zadania i finalizacja sprawdzają tę tożsamość względem istniejącego autorytetu; historyczny zapis ani zgłoszenie Workera nie nadają nowego uprawnienia. J2 zachowuje minimalną projekcję wyniku (wersja, ID zadania, UCI), bez surowego tokenu dzierżawy; SHA-256 sprawdza spójność zapisu, nie jego niezależną autentyczność ani fizyczny STOP. Odmowa admission nie zastępuje niezależnego STOP/ACK. Odbiór dotyczy izolowanych testów, nie produkcyjnego runtime.
+
 ## Granica bezpieczeństwa smoke testu FEN (#664)
 
 Endpoint `POST /api/remote-workers/smoke-test` znajduje się za tą samą bramką sesji przeglądarki (`401`) i kontroli same-origin CSRF (`403`) w `web_panel_backend.py` co pozostałe zapisy panelu i nie przyjmuje tokenów maszynowych. Walidacja wejścia odrzuca nadmiarowe pola, znaki kontrolne, przekroczenie limitu długości FEN/body, pozycje niepoprawne lub terminalne oraz nieprawidłowy `timeout_s` (`400`). Ścieżka wykonawcza nie obchodzi żadnej blokady bezpieczeństwa (`worker_update_holds`, `worker_model_maintenance_holds`, pause/resume, `worker_journal_init_fences`, rezerwacje zasobów, aktywne zadania, wygasłe/cofnięte poświadczenia), zwracając fail-closed `409` bez ujawniania tokenów ani sekretów; po stronie UI wyniki i komunikaty błędów są renderowane wyłącznie przez `textContent` bez `innerHTML`.
@@ -219,6 +224,11 @@ Zasoby `/assets/elo-history.css` i `/assets/elo-history.js` są rejestrowane wy�
 ## Granica bezpieczeństwa eksportu paczki turnieju JSON (#677)
 
 Endpoint `GET /api/tournaments/<id>/bundle` znajduje się wyłącznie za bramką sesji przeglądarki panelu WWW (`401` bez sesji oraz dla tokenów maszynowych Workerów), waliduje identyfikator turnieju ścisłym wzorcem `[1-9][0-9]{0,17}`, wymusza połączenie SQLite `mode=ro` z `PRAGMA query_only = ON` oraz zwraca nagłówki `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` i deterministyczną nazwę pliku `tournament-<id>-bundle.json`. Projekcja czyta wyłącznie jawną allowlistę publicznych kolumn turnieju i partii — nigdy nie odczytuje ani nie serializuje tokenów Workerów, skrótów haseł, sekretów sesji ani surowych danych wewnętrznych. Zasób statyczny `/assets/tournament-bundle.js` podlega statycznej allowliście `web_panel_assets.py` i nie korzysta z `innerHTML`.
+
+
+### Ograniczenie wykonawcze #638 — SECURITY HOLD
+
+Opis wykonawczego smoke testu FEN powyżej dokumentuje historyczny kontrakt #664, nie aktywną funkcjonalność w kandydacie #638. Po walidacji wejścia funkcja `run_fen_smoke_test` bezwarunkowo odmawia wykonania (HTTP 409 `unavailable`), przed inicjalizacją delivery, przydziałem, rezerwacją lub sprzątaniem. Odczytowa diagnostyka gotowości pozostaje dostępna; brak nowej authority, automatycznego zwolnienia dzierżawy lub zmiany J2/STOP. Przywrócenie wykonania wymaga osobnego odbioru dokładnego selektora admission i niezależnej terminalności.
 
 ## Granica bezpieczeństwa modułu debiutów ECO i podsumowania zwrotów (#676)
 

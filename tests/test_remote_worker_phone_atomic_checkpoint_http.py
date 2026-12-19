@@ -3,6 +3,7 @@
 Loopback-only HTTP: ephemeral SQLite DB and test Worker token. This simulates
 the Android protocol, not real GGUF inference on physical Android hardware.
 """
+from assignment_admission_fixture import FIXTURE_SELECTOR, seed_assignment_admission
 import json
 import sqlite3
 import threading
@@ -26,6 +27,7 @@ NONCE = "0123456789abcdef0123456789abcdef"
 @pytest.fixture()
 def game_http(tmp_path, monkeypatch):
     db = tmp_path / "arena.sqlite3"
+    seed_assignment_admission(db, MODEL)
     with sqlite3.connect(db) as c:
         c.execute("CREATE TABLE tournaments (id INTEGER PRIMARY KEY)")
         c.execute("INSERT INTO tournaments(id) VALUES (1)")
@@ -116,7 +118,7 @@ def setup_assignment(db, delivery, post, *, job_id="move_test_12345678"):
     assert code == 200 and ready["state"] == "ready"
     before = tournament_checkpoint.load(db, 1)
     job = job_for(before, job_id)
-    assert delivery.assign_from_arena(WORKER, job) == job_id
+    assert delivery.assign_from_arena(WORKER, job, admission=FIXTURE_SELECTOR) == job_id
     code, assignment = post("job-poll")
     assert code == 200 and assignment["state"] == "assigned"
     assert assignment["job"] == job
