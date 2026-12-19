@@ -120,7 +120,8 @@ class UciDatasetTests(unittest.TestCase):
         self.assertIn("e5d6", row["legal_moves"])
         self.assertNotIn("e5d6", {m.uci() for m in chess.Board(row["fen"]).legal_moves})
         self.assertEqual(board.fen(en_passant="fen"), row["fen"])
-        self.assertNotEqual(board.fen(), row["fen"])
+        # Since #690 the default FEN also keeps a variant-legal ep square.
+        self.assertEqual(board.fen(), row["fen"])
 
     def test_king_capture_promotion_and_terminal_state(self):
         b = EliminationBoard("4k3/3P4/8/8/8/8/8/4K3 w - - 0 1")
