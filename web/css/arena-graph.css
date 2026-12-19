@@ -15,7 +15,10 @@
 .ag-filters details{flex:1 1 100%}
 .ag-filters details fieldset{margin-top:6px}
 .ag-filters button{min-height:36px}
-.ag-canvas{width:100%;height:64vh;min-height:360px;border:1px solid currentColor;border-radius:12px;display:block;touch-action:none}
+.ag-tools{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+.ag-tools button{min-height:40px}
+.ag-tools button[aria-pressed="true"]{outline:2px solid currentColor}
+.ag-canvas{width:100%;height:52vh;min-height:300px;max-height:560px;border:1px solid currentColor;border-radius:12px;display:block;touch-action:none}
 .ag-info{min-height:44px;margin:8px 2px;font-size:14px}
 .ag-info ul{margin:4px 0 0;padding-left:18px;font-size:13px}
 .ag-legend{display:flex;flex-wrap:wrap;gap:4px 14px;list-style:none;padding:0;margin:4px 0;font-size:12px}

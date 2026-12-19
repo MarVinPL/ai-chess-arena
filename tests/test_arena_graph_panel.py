@@ -160,6 +160,14 @@ class RouteTests(unittest.TestCase):
         self.assertNotIn("eval(", script)
         self.assertNotIn("localStorage", script)
 
+    def test_view_controls_present_issue_727(self):
+        page = (ROOT / "graph.html").read_text(encoding="utf-8")
+        for control in ("ag-closed", "ag-force", "ag-tree", "ag-fit"):
+            self.assertIn('id="%s"' % control, page)
+        script = (ROOT / "web/js/arena-graph.js").read_text(encoding="utf-8")
+        for token in ("treeLayout", "pinch", "fit(true)"):
+            self.assertIn(token, script)
+
     def test_assets_are_in_the_exact_allowlist(self):
         import server
         for url in ("/assets/arena-graph.css", "/assets/arena-graph.js"):
