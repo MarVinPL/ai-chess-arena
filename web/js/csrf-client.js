@@ -31,6 +31,18 @@
       }
     }
     var result = nativeFetch.call(this, input, options);
+    // Expired session: send the user to the login form instead of leaving a dead panel.
+    result.then(function (response) {
+      try {
+        var target = new URL(typeof input === 'string' ? input : (input && input.url) || '', window.location.href);
+        if (response && response.status === 401 && target.origin === window.location.origin &&
+            target.pathname.indexOf('/api/') === 0 && !/^\/api\/auth\//.test(target.pathname) &&
+            window.location.pathname !== '/login') {
+          window.arenaCsrf.clear();
+          window.location.assign('/login?expired=1');
+        }
+      } catch (e) { /* never break the page because of the redirect helper */ }
+    }, function () { /* network errors are handled by the caller */ });
     if (method === 'POST' && typeof input === 'string' && /\/api\/auth\/logout$/.test(input)) {
       window.arenaCsrf.clear();
     }

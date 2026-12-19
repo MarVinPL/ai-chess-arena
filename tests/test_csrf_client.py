@@ -43,6 +43,26 @@ class CsrfClientTests(unittest.TestCase):
             ["POST", "/api/x", None, None],
         ])
 
+    def test_expired_session_redirects_to_login(self):
+        script = r"""
+const fs=require('fs'),vm=require('vm');
+const nav=[];
+const window={location:{href:'https://arena.example/',origin:'https://arena.example',pathname:'/',assign:u=>nav.push(u)},
+  sessionStorage:{getItem:()=>null,setItem(){},removeItem(){}},
+  fetch:(i)=>Promise.resolve({status:String(i).includes('/api/auth/login')?401:(String(i).includes('ok')?200:401)})};
+window.window=window;
+vm.runInNewContext(fs.readFileSync('web/js/csrf-client.js','utf8'),{window,Headers,URL,Object,String});
+(async()=>{
+ await window.fetch('/api/ok');await new Promise(r=>setTimeout(r,5));
+ await window.fetch('/api/auth/login',{method:'POST'});await new Promise(r=>setTimeout(r,5));
+ await window.fetch('/api/state');await new Promise(r=>setTimeout(r,5));
+ console.log(JSON.stringify(nav));
+})();
+"""
+        out = subprocess.run(["node", "-e", script], cwd=ROOT, capture_output=True, text=True, timeout=30, check=True)
+        self.assertEqual(json.loads(out.stdout), ["/login?expired=1"])
+        self.assertIn("expired", (ROOT / "login.html").read_text(encoding="utf-8"))
+
     def test_wired_everywhere_before_scripts(self):
         for page in ("index.html", "remote_workers.html"):
             html = (ROOT / page).read_text(encoding="utf-8")
