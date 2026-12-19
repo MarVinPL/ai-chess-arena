@@ -1,4 +1,5 @@
 """Arena owns game state while the Android model computes a legal UCI move."""
+from assignment_admission_fixture import FIXTURE_SELECTOR, seed_assignment_admission
 from remote_worker_tokens import WorkerTokenStore
 import sqlite3
 import threading
@@ -16,6 +17,7 @@ MODEL = "a" * 64
 
 def prepare(tmp_path, *, clock=lambda: 1000.0):
     db = tmp_path / "remote_phone.sqlite"
+    seed_assignment_admission(db, MODEL)
     delivery = WorkerInferenceDelivery(db, clock=clock)
     token = WorkerTokenStore(db, clock=clock).issue(WORKER)
     assert delivery.register_local_ready(WORKER, MODEL, machine_token=token) == "ready"
@@ -71,7 +73,7 @@ def test_arena_receives_phone_result_and_retains_board_authority(tmp_path):
         on_assignment=on_assignment, sleep=lambda _: None,
     )
     move, metadata = provider(
-        arena_board.copy(), {"model_sha256": MODEL, "name": "Phone"},
+        arena_board.copy(), {**FIXTURE_SELECTOR, "model_sha256": MODEL, "name": "Phone"},
         threading.Event(), {"max_tokens": 32},
     )
     assert move == chess.Move.from_uci("e2e4")
@@ -112,7 +114,7 @@ def test_early_stop_keeps_assignment_fenced(tmp_path):
     stop.set()
     provider = ArenaPhoneMoveProvider(db, WORKER, clock=lambda: 1000.0)
     with pytest.raises(PhoneMoveUnavailable):
-        provider(chess.Board(), {"model_sha256": MODEL}, stop, {})
+        provider(chess.Board(), {**FIXTURE_SELECTOR, "model_sha256": MODEL}, stop, {})
     with sqlite3.connect(db) as conn:
         assert conn.execute(
             "SELECT state FROM worker_job_safety WHERE worker_id=?", (WORKER,)
@@ -130,7 +132,7 @@ def test_expired_remote_move_leaves_lease_for_reconciliation(tmp_path):
         poll_seconds=0.5, timeout_seconds=2,
     )
     with pytest.raises(PhoneMoveUnavailable):
-        provider(chess.Board(), {"model_sha256": MODEL}, None, {})
+        provider(chess.Board(), {**FIXTURE_SELECTOR, "model_sha256": MODEL}, None, {})
     with sqlite3.connect(db) as conn:
         assert conn.execute("SELECT count(*) FROM worker_inference_assignments").fetchone()[0] == 1
 
@@ -142,7 +144,7 @@ def test_arena_finalization_rejects_wrong_uci(tmp_path):
         "version": 1, "job_id": "move_1234567890", "fen": chess.STARTING_FEN,
         "model_sha256": MODEL, "max_tokens": 16, "timeout_seconds": 600,
     }
-    delivery.assign_from_arena(WORKER, job)
+    delivery.assign_from_arena(WORKER, job, admission=FIXTURE_SELECTOR)
     delivery.submit_inference_result(
         WORKER, {"version": 1, "job_id": job["job_id"], "uci": "e2e4"}
     )
@@ -176,7 +178,7 @@ def test_phone_pool_selects_only_ready_matching_model(tmp_path):
         on_assignment=immediate,
     )
     move, metadata = pool(
-        chess.Board(), {"model_sha256": MODEL}, threading.Event(), {},
+        chess.Board(), {**FIXTURE_SELECTOR, "model_sha256": MODEL}, threading.Event(), {},
     )
     assert move == chess.Move.from_uci("g1f3")
     assert metadata["runtime"] == "android-local-llama-cpp"
@@ -239,7 +241,7 @@ def test_crash_during_checkpoint_commit_rolls_back_lease_and_chess(
         "fen": chess.STARTING_FEN, "model_sha256": MODEL,
         "max_tokens": 16, "timeout_seconds": 600,
     }
-    delivery.assign_from_arena(WORKER, job)
+    delivery.assign_from_arena(WORKER, job, admission=FIXTURE_SELECTOR)
     delivery.submit_inference_result(
         WORKER, {"version": 1, "job_id": job["job_id"], "uci": "e2e4"}
     )
@@ -288,7 +290,7 @@ def test_mismatched_or_skipped_arena_checkpoint_never_releases_phone(tmp_path):
         "fen": chess.STARTING_FEN, "model_sha256": MODEL,
         "max_tokens": 16, "timeout_seconds": 600,
     }
-    delivery.assign_from_arena(WORKER, job)
+    delivery.assign_from_arena(WORKER, job, admission=FIXTURE_SELECTOR)
     delivery.submit_inference_result(
         WORKER, {"version": 1, "job_id": job["job_id"], "uci": "e2e4"}
     )

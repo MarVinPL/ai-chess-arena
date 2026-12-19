@@ -101,6 +101,11 @@ Allowlista statyczna `web_panel_assets.py` została rozszerzona o dwa jawnie wym
 
 - `GET /api/live` i `GET /api/games/<id>` zachowują w 100% dotychczasowy kontrakt pól i opcjonalnie dołączają znormalizowaną, tylko-do-odczytu listę `move_telemetry` (per półruch: `ply`, `san`, `uci`, `color`, `model`, `worker`, `seconds`, `response_ms`, `illegal_attempts`, `total_attempts`, `tokens_per_second`, `fallback_reason`, `arbiter_intervention`, `model_proposed_uci`). Dla historycznych rekordów bez pełnego `inference_metadata_json` lista bezpiecznie uzupełnia zapis SAN z PGN oraz czasy z `move_times_json` (jeśli kolumna istnieje), pozostawiając brakujące pola jako `null`.
 - Allowlista statyczna `web_panel_assets.py` została rozszerzona o jawnie wymienione zasoby `GET /assets/move-telemetry.css` (`text/css; charset=utf-8`) i `GET /assets/move-telemetry.js` (`text/javascript; charset=utf-8`), serwowane wyłącznie za bramką sesji panelu z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`. Zamrożony inwentarz tras HTTP i API pozostaje bez zmian.
+
+## Wewnętrzny kontrakt admission przydziału (#638)
+
+W zakresie źródłowym #638 `assign_from_arena` wymaga od zaufanego koordynatora osobnego selektora `model_id`, `version_id`, `decision_id` i `scope=PURE_AI`. Nie jest to rozszerzenie koperty Worker API v1–v4 ani nowa trasa HTTP. Istniejący job-poll ponownie sprawdza zapisaną tożsamość admission; brak, zmiana lub błąd dowodu blokuje wydanie zadania. Odczyt źródła przypisanego modelu nie może zastąpić decyzji inną decyzją dla tego samego digestu. Przyjęcie wyniku i jego finalizacja pozostają odrębnymi operacjami; o szczegółach mówi [backend inferencji](workery-inferencja.md). Status wdrożenia i migracji nie jest potwierdzony.
+
 ## Jednoklikowy smoke test FEN dla Remote Workera (#664)
 
 Dodano chroniony endpoint panelu `POST /api/remote-workers/smoke-test` (w `web_panel_write_api.py`, z logiką w `remote_worker_smoke_test.py`) przyjmujący JSON `{worker_id, fen?, timeout_s?}`. Żądanie wymaga aktywnej sesji przeglądarki (`401` bez sesji) i zgodnego nagłówka `Origin` (`403` przy niezgodności), waliduje `worker_id`, poprawność oraz nieterminalność `fen` przez `chess.Board(fen)` i ogranicza `timeout_s` do zakresu `0.5–15.0 s` (`400` dla błędnych danych). Przydział i odbiór odbywają się wyłącznie przez `WorkerInferenceDelivery` (`409` fail-closed dla workera offline, zajętego, wstrzymanego, zablokowanego lub bez gotowego modelu), a wynik JSON `{ok, worker_id, fen, uci, legal, latency_ms, model_sha256, status, error}` obejmuje weryfikację legalności ruchu UCI i natychmiastowe sprzątanie zadania testowego.
@@ -115,6 +120,11 @@ Allowlista statyczna `web_panel_assets.py` została rozszerzona o dwa jawnie wym
 - Endpoint otwiera bazę SQLite w trybie tylko-do-odczytu (`mode=ro`, `PRAGMA query_only = ON`) i zwraca `200 OK` z nagłówkami `Content-Type: application/json; charset=utf-8`, `Content-Disposition: attachment; filename="tournament-<id>-bundle.json"`, `Cache-Control: no-store` oraz `X-Content-Type-Options: nosniff`.
 - Struktura JSON obejmuje `schema_version` (`1`), `exported_at` (UTC ISO-8601), `tournament` (wyłącznie dozwolone publiczne metadane turnieju), `standings`, `h2h_matrix` (z reużyciem logiki H2H z #648 oraz bezpiecznym fallbackiem dla starszych schematów bez `games.tournament_id` wykrywanym przez `PRAGMA table_info(games)`) oraz `games` (w tym `id`, `white_model`, `black_model`, `result`, `moves_count`, statystyki partii i pełny `pgn` wzbogacony o metadane AI). Dla nieistniejącego lub niepoprawnego identyfikatora turnieju zwraca `404`, bez sesji `401`.
 - Allowlista statyczna `web_panel_assets.py` została rozszerzona o `GET /assets/tournament-bundle.js` (`text/javascript; charset=utf-8`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`).
+
+
+### Ograniczenie wykonawcze #638 — SECURITY HOLD
+
+Opis wykonawczego smoke testu FEN powyżej dokumentuje historyczny kontrakt #664, nie aktywną funkcjonalność w kandydacie #638. Po walidacji wejścia funkcja `run_fen_smoke_test` bezwarunkowo odmawia wykonania (HTTP 409 `unavailable`), przed inicjalizacją delivery, przydziałem, rezerwacją lub sprzątaniem. Odczytowa diagnostyka gotowości pozostaje dostępna; brak nowej authority, automatycznego zwolnienia dzierżawy lub zmiany J2/STOP. Przywrócenie wykonania wymaga osobnego odbioru dokładnego selektora admission i niezależnej terminalności.
 
 ## Zasoby statyczne klasyfikacji debiutów ECO i podsumowania zwrotów (#676)
 

@@ -67,6 +67,6 @@ class AuthenticatedResultIngest:
                 (now, worker_id, job_id, now))
             if updated.rowcount != 1:
                 raise ValueError('Job lease changed')
-            db.execute('''INSERT INTO worker_result_journal VALUES (?, ?, ?, 'pending_application', ?)''',
+            db.execute('''INSERT INTO worker_result_journal(job_id,worker_id,result_json,state,created_at) VALUES (?, ?, ?, 'pending_application', ?)''',
                        (job_id, worker_id, payload, now))
             return move

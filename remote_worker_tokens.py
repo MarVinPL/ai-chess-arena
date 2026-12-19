@@ -12,13 +12,46 @@ import re
 import secrets
 import sqlite3
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 _WORKER = re.compile(r'[A-Za-z0-9_-]{8,96}\Z')
+_OPERATION = re.compile(r'[0-9a-f]{32}\Z')
+_ACTOR = re.compile(r'[A-Za-z0-9_.@-]{1,64}\Z')
+# Process-epoch key for opaque credential revisions (Issue #691 / B0.2): a restart
+# invalidates every revision handed out earlier. Never logged, never persisted.
+_REVISION_KEY = secrets.token_bytes(32)
+# Durable receipts are intentionally never cleaned up automatically (Issue #691 A1.4).
+MAX_OPERATION_RECEIPTS = 10000
+# Created lazily on the first administrative CREATE so token-only databases keep their schema.
+_OPERATIONS_DDL = '''CREATE TABLE IF NOT EXISTS worker_credential_operations (
+                operation_id TEXT PRIMARY KEY CHECK(length(operation_id)=32),
+                actor TEXT NOT NULL, action TEXT NOT NULL CHECK(action IN ('create')),
+                worker_id TEXT NOT NULL, ttl_seconds INTEGER NOT NULL,
+                created_at INTEGER NOT NULL, outcome TEXT NOT NULL CHECK(outcome IN ('committed')),
+                expires_at INTEGER NOT NULL, credential_revision TEXT NOT NULL)'''
 
 
 class WorkerTokenError(ValueError):
     pass
+
+
+class WorkerCredentialRefused(WorkerTokenError):
+    """Closed reason_code (invalid, identity_exists, operation_conflict, unavailable)."""
+
+    def __init__(self, reason_code: str):
+        super().__init__(reason_code)
+        self.reason_code = reason_code
+
+
+@dataclass(frozen=True)
+class CreateReceipt:
+    operation_id: str
+    worker_id: str
+    expires_at: int
+    credential_revision: str
+    token: str | None  # only on the first committed execution; replays never return it
+    replayed: bool
 
 
 class WorkerTokenStore:
@@ -91,3 +124,86 @@ class WorkerTokenStore:
             if changed.rowcount:
                 from worker_telemetry import invalidate_consent_in_transaction
                 invalidate_consent_in_transaction(db, worker_id)
+
+    # --- Issue #691: administrative CREATE for a brand-new Worker identity -------------
+    # Authorization (Admin role, step-up, Origin/CSRF) is the caller's job (#692); this
+    # layer only guarantees the data-level invariants. REVOKE/ROTATE stay on HOLD.
+
+    @staticmethod
+    def credential_revision(db, worker_id: str) -> str | None:
+        """Opaque CAS value derived from the current credential row; not an authenticator."""
+        row = db.execute('SELECT token_digest, expires_at, revoked_at FROM worker_tokens WHERE worker_id=?',
+                         (worker_id,)).fetchone()
+        if not row:
+            return None
+        message = b'|'.join((b'worker-credential-revision-v1', worker_id.encode('ascii'), bytes(row[0]),
+                             str(row[1]).encode('ascii'), str(row[2]).encode('ascii')))
+        return hmac.new(_REVISION_KEY, message, hashlib.sha256).hexdigest()
+
+    @staticmethod
+    def _identity_known(db, worker_id: str) -> bool:
+        """True when ANY table keyed by worker_id holds a row for it. Fails closed."""
+        tables = [r[0] for r in db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
+        if 'worker_tokens' not in tables:
+            return True
+        for name in tables:
+            if name == 'worker_credential_operations':
+                continue
+            quoted = '"' + name.replace('"', '""') + '"'
+            columns = [c[1] for c in db.execute(f'PRAGMA table_info({quoted})')]
+            if not columns:
+                return True
+            if 'worker_id' in columns and db.execute(
+                    f'SELECT 1 FROM {quoted} WHERE worker_id=? LIMIT 1', (worker_id,)).fetchone():
+                return True
+        return False
+
+    def create_new(self, worker_id: str, *, ttl_seconds: int, operation_id: str, actor: str) -> CreateReceipt:
+        self._worker(worker_id)
+        if type(ttl_seconds) is not int or not 60 <= ttl_seconds <= 90 * 86400:
+            raise WorkerCredentialRefused('invalid')
+        if not isinstance(operation_id, str) or not _OPERATION.fullmatch(operation_id):
+            raise WorkerCredentialRefused('invalid')
+        if not isinstance(actor, str) or not _ACTOR.fullmatch(actor):
+            raise WorkerCredentialRefused('invalid')
+        with closing(self._connect()) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            db.execute(_OPERATIONS_DDL)
+            prior = db.execute('SELECT actor, action, worker_id, ttl_seconds, expires_at, credential_revision '
+                               'FROM worker_credential_operations WHERE operation_id=?', (operation_id,)).fetchone()
+            if prior:
+                if prior[:4] != (actor, 'create', worker_id, ttl_seconds):
+                    raise WorkerCredentialRefused('operation_conflict')
+                return CreateReceipt(operation_id, worker_id, prior[4], prior[5], None, True)
+            count = db.execute('SELECT COUNT(*) FROM worker_credential_operations').fetchone()[0]
+            if count >= MAX_OPERATION_RECEIPTS:
+                raise WorkerCredentialRefused('unavailable')
+            if self._identity_known(db, worker_id):
+                raise WorkerCredentialRefused('identity_exists')
+            now = int(self.clock())
+            token = secrets.token_urlsafe(32)
+            # Plain INSERT (no UPSERT): the PRIMARY KEY is the last line of defence.
+            db.execute('INSERT INTO worker_tokens VALUES (?, ?, ?, NULL)',
+                       (worker_id, self._digest(token), now + ttl_seconds))
+            from worker_telemetry import invalidate_consent_in_transaction
+            invalidate_consent_in_transaction(db, worker_id)
+            revision = self.credential_revision(db, worker_id)
+            db.execute('INSERT INTO worker_credential_operations VALUES (?,?,?,?,?,?,?,?,?)',
+                       (operation_id, actor, 'create', worker_id, ttl_seconds, now, 'committed',
+                        now + ttl_seconds, revision))
+        return CreateReceipt(operation_id, worker_id, now + ttl_seconds, revision, token, False)
+
+    def read_operation(self, operation_id: str) -> dict | None:
+        """Historical receipt only: never a token, digest or current readiness."""
+        if not isinstance(operation_id, str) or not _OPERATION.fullmatch(operation_id):
+            raise WorkerCredentialRefused('invalid')
+        with closing(self._connect()) as db:
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='worker_credential_operations'").fetchone():
+                return None
+            row = db.execute('SELECT operation_id, actor, action, worker_id, created_at, outcome, expires_at, '
+                             'credential_revision FROM worker_credential_operations WHERE operation_id=?',
+                             (operation_id,)).fetchone()
+        keys = ('operation_id', 'actor', 'action', 'worker_id', 'created_at', 'outcome', 'expires_at',
+                'credential_revision')
+        return dict(zip(keys, row)) if row else None

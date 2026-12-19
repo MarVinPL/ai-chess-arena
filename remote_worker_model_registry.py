@@ -1,5 +1,6 @@
 """Wire metadata for the Android Worker, backed by exact Arena admission."""
 from contextlib import closing, contextmanager
+import json
 from pathlib import Path
 import re
 import sqlite3
@@ -48,7 +49,24 @@ def worker_assignment_source(db_path, worker_id, machine_token, *, clock=time.ti
         assignment = WorkerInferenceDelivery.poll_assigned_job_in_snapshot(db, worker_id, now)
         if assignment.get('state') != 'assigned':
             raise WorkerModelRegistryError('No active assignment')
-        return _approved_gguf_in_snapshot(db, assignment['job']['model_sha256'])
+        job = assignment['job']
+        # The poll verified the original evidence in this very snapshot.
+        # Keep the existing unique-source guard, but never substitute a
+        # different current decision or artifact for that assignment.
+        binding = db.execute(
+            "SELECT admission_json FROM worker_inference_assignments WHERE worker_id=? AND job_id=?",
+            (worker_id, job['job_id']),
+        ).fetchone()
+        if binding is None:
+            raise WorkerModelRegistryError('No assignment admission evidence')
+        try:
+            expected = _wire_metadata(json.loads(binding[0]))
+        except (TypeError, KeyError, ValueError) as exc:
+            raise WorkerModelRegistryError('Invalid assignment admission evidence') from exc
+        approved = _approved_gguf_in_snapshot(db, job['model_sha256'])
+        if approved != expected:
+            raise WorkerModelRegistryError('Assignment admission identity changed')
+        return approved
 
 
 def _approved_gguf_in_snapshot(db, assigned_sha256):
@@ -67,12 +85,16 @@ def _approved_gguf_in_snapshot(db, assigned_sha256):
     except AllowlistError as exc:
         raise WorkerModelRegistryError('Brak dokładnej decyzji dopuszczenia GGUF') from exc
 
+    return _wire_metadata(approval)
+
+
+def _wire_metadata(approval):
     name, size = approval['source_path'], approval['size_bytes']
     if not _NAME.fullmatch(name) or not 4 <= size <= _MAX_BYTES:
         raise WorkerModelRegistryError('Zatwierdzony plik wykracza poza kontrakt klienta Android')
     return {
-        'model_id': model_id,
-        'version_id': version_id,
+        'model_id': approval['model_id'],
+        'version_id': approval['version_id'],
         'decision_id': approval['decision_id'],
         'sha256': approval['sha256'],
         'size_bytes': size,

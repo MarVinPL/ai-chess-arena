@@ -223,6 +223,8 @@ def test_http_smoke_test_fails_closed_409_for_blocked_or_unready_workers(http_en
                     (now - 60, WORKER_ID),
                 )
             elif blocker == 'busy_running_job':
+                from assignment_admission_fixture import seed_assignment_admission, FIXTURE_SELECTOR
+                seed_assignment_admission(db_path, MODEL_SHA)
                 delivery.assign_from_arena(WORKER_ID, {
                     'version': 2,
                     'job_id': 'game_active_0001',
@@ -231,7 +233,7 @@ def test_http_smoke_test_fails_closed_409_for_blocked_or_unready_workers(http_en
                     'model_sha256': MODEL_SHA,
                     'max_tokens': 16,
                     'timeout_seconds': 60,
-                })
+                }, admission=FIXTURE_SELECTOR)
             elif blocker == 'unknown_safety_state':
                 db.execute("UPDATE worker_job_safety SET state='unknown' WHERE worker_id=?", (WORKER_ID,))
             elif blocker == 'update_hold':
@@ -266,15 +268,15 @@ def test_http_smoke_test_fails_closed_409_for_blocked_or_unready_workers(http_en
                 )
             elif blocker == 'unapplied_result':
                 db.execute(
-                    'CREATE TABLE IF NOT EXISTS worker_result_journal '
-                    '(job_id TEXT PRIMARY KEY, worker_id TEXT NOT NULL, state TEXT NOT NULL)'
-                )
-                db.execute(
-                    "INSERT INTO worker_result_journal VALUES ('job_pending_01', ?, 'pending_application')",
-                    (WORKER_ID,),
+                    "INSERT INTO worker_result_journal (job_id,worker_id,result_json,state,created_at,admission_history_json) VALUES (?, ?, ?, ?, ?, ?)",
+                    ('job_pending_01', WORKER_ID, '{}', 'pending_application', now, None),
                 )
 
+    with closing(sqlite3.connect(db_path)) as db:
+        before = list(db.iterdump())
     status, data, raw = call({'worker_id': WORKER_ID, 'fen': chess.STARTING_FEN, 'timeout_s': 1.0})
+    with closing(sqlite3.connect(db_path)) as db:
+        assert list(db.iterdump()) == before
     assert status == 409, (blocker, status, data)
     assert data['ok'] is False
     assert data['legal'] is False
@@ -303,6 +305,7 @@ def test_http_smoke_test_fails_closed_409_for_blocked_or_unready_workers(http_en
     (chess.STARTING_FEN, 'e2e4'),
     (MATE_IN_1_FEN, 'e1e8'),
 ])
+@pytest.mark.skip(reason="Executable smoke SECURITY HOLD #638; historical scenario retained")
 def test_http_smoke_test_returns_legal_move_latency_and_cleans_up(http_env, fen, uci):
     db_path, call, session_secret = http_env
     _, token = _setup_ready_worker(db_path, now=time.time())
@@ -361,6 +364,7 @@ def test_http_smoke_test_returns_legal_move_latency_and_cleans_up(http_env, fen,
 # 5. Illegal UCI move detection (legal=False) + cleanup
 # ---------------------------------------------------------------------------
 
+@pytest.mark.skip(reason="Executable smoke SECURITY HOLD #638; historical scenario retained")
 def test_smoke_test_marks_illegal_uci_from_receipt_as_illegal_and_cleans_up(tmp_path):
     db_path = tmp_path / 'arena.sqlite3'
     now = [1000.0]
@@ -412,6 +416,7 @@ def test_smoke_test_marks_illegal_uci_from_receipt_as_illegal_and_cleans_up(tmp_
         ).fetchone() == ('idle_confirmed', None, None)
 
 
+@pytest.mark.skip(reason="Executable smoke SECURITY HOLD #638; historical scenario retained")
 def test_smoke_test_rejects_illegal_uci_even_if_read_arena_result_returns_it(tmp_path, monkeypatch):
     db_path = tmp_path / 'arena.sqlite3'
     now = [1000.0]
@@ -438,6 +443,7 @@ def test_smoke_test_rejects_illegal_uci_even_if_read_arena_result_returns_it(tmp
 # 6. Timeout + assignment cleanup & concurrent barrier preservation
 # ---------------------------------------------------------------------------
 
+@pytest.mark.skip(reason="Executable smoke SECURITY HOLD #638; historical scenario retained")
 def test_smoke_test_timeout_cleans_up_assignment_and_allows_retry(tmp_path):
     db_path = tmp_path / 'arena.sqlite3'
     now = [1000.0]
@@ -475,6 +481,7 @@ def test_smoke_test_timeout_cleans_up_assignment_and_allows_retry(tmp_path):
         ).fetchone() == ('idle_confirmed', None, None)
 
 
+@pytest.mark.skip(reason="Executable smoke SECURITY HOLD #638; historical scenario retained")
 def test_smoke_test_concurrent_update_hold_fences_and_never_restores_idle(tmp_path):
     db_path = tmp_path / 'arena.sqlite3'
     now = [1000.0]
@@ -679,3 +686,24 @@ const fakeDoc = { createElement: makeEl };
     )
     assert proc.returncode == 0, proc.stderr + proc.stdout
     assert 'NODE_SMOKE_OK' in proc.stdout
+
+
+def test_security_hold_before_delivery_or_database_creation(tmp_path, monkeypatch):
+    path = tmp_path / 'absent.sqlite'
+    def forbidden(*args, **kwargs):
+        pytest.fail('Execution boundary reached')
+    monkeypatch.setattr(smoke, 'WorkerInferenceDelivery', forbidden)
+    with pytest.raises(smoke.SmokeTestConflictError, match='SECURITY HOLD'):
+        smoke.run_fen_smoke_test(path, worker_id=WORKER_ID)
+    assert not path.exists()
+
+def test_security_hold_preserves_ready_database(http_env):
+    path, call, _ = http_env
+    _setup_ready_worker(path, now=time.time())
+    with closing(sqlite3.connect(path)) as db:
+        before = list(db.iterdump())
+    status, data, _ = call({'worker_id': WORKER_ID})
+    assert status == 409 and data['status'] == 'unavailable'
+    assert 'SECURITY HOLD' in data['error']
+    with closing(sqlite3.connect(path)) as db:
+        assert list(db.iterdump()) == before

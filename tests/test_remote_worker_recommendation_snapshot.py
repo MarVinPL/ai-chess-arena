@@ -139,7 +139,7 @@ def test_one_connection_read_only_rank_and_no_fabricated_fit(arena,monkeypatch):
     "INSERT INTO worker_update_resume VALUES ('android_test_01','job_test','req_test','{}','digest',1)",
     "INSERT INTO worker_idle_update_recovery VALUES ('android_test_01',1)",
     "INSERT INTO worker_inference_assignments(worker_id,job_id,job_json,created_at) VALUES ('android_test_01','job_test','{}',1)",
-    "INSERT INTO worker_result_journal VALUES ('job_test','android_test_01','{}','pending_application',1)",
+    "INSERT INTO worker_result_journal(job_id,worker_id,result_json,state,created_at) VALUES ('job_test','android_test_01','{}','pending_application',1)",
     "UPDATE worker_job_safety SET state='unknown' WHERE worker_id='android_test_01'",
     "UPDATE worker_job_safety SET deadline=1 WHERE worker_id='android_test_01'",
     "UPDATE worker_inference_capabilities SET checked_at=1 WHERE worker_id='android_test_01'",
@@ -219,7 +219,7 @@ def test_parallel_writer_next_snapshot_observes_change_without_mixing(arena,muta
                    'model_sha256':selected.configuration.sha256, 'timeout_seconds':60,
                    'max_tokens':16, 'variant':'standard',
                    'legal_moves':sorted(m.uci() for m in chess.Board().legal_moves)}
-            assert WorkerInferenceDelivery(path,clock=lambda:clock[0]).assign_from_arena(WORKER,job)=='job_test_01'
+            assert WorkerInferenceDelivery(path,clock=lambda:clock[0]).assign_from_arena(WORKER,job, admission=dict(model_id=selected.model_id, version_id=selected.version_id, decision_id=selected.decision_id, scope=selected.scope))=='job_test_01'
         elif mutation=='admission':
             with closing(league.connect()) as db,db:
                 model_admission.apply_decision(db,model_id=selected.model_id,action='revoke',confirm=True,reason='test')

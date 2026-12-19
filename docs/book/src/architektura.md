@@ -83,6 +83,11 @@ Klientowy silnik detekcji przejść i centrum alertów operacyjnych zostały wyd
 ## Moduł inspektora telemetrii per ruch (#658)
 
 Inspektor telemetrii ruchów został wydzielony do samowystarczalnego modułu `web/js/move-telemetry.js` (eksponującego interfejs `window.ArenaMoveTelemetry`) oraz arkusza `web/css/move-telemetry.css`, ładowanych w `index.html` przed `arena.js`. Moduł pasywnie obserwuje odpowiedzi tylko-do-odczytu `/api/live` i `/api/state` (przez `response.clone()`, bez modyfikacji odpowiedzi) oraz po zdarzeniu `DOMContentLoaded` podpina się do `window.renderGameExportPreview` dla podglądu i powtórki partii. Po stronie serwera funkcja `_build_move_telemetry` w `web_panel_read_api.py` normalizuje istniejące metadane ruchów bez modyfikowania stanu bazy ani ścieżek zapisu rozgrywki.
+
+## Trwałe powiązanie admission i wyniku (#638)
+
+Rozszerzenie źródłowe używa tej samej SQLite i istniejącego resolvera `resolve_admitted_artifact`, bez drugiego autorytetu. `worker_inference_assignments.admission_json` zachowuje tożsamość przydziału, a `worker_result_journal.admission_history_json` — historię J2 po finalizacji. Obie kolumny są nullable; rekordy legacy pozostają bez dowodu, bez backfill. Finalizacja Areny wiąże zapis checkpointu CAS, historię J2, usunięcie aktywnego przydziału i wyniku oraz zmianę stanu Workera z jednym COMMIT. Writer dziennika używa jawnej listy kolumn; starszy writer pozycyjny nie jest zgodny z rozszerzonym schematem. Migracja produkcyjna i rollback wymagają osobnego odbioru.
+
 ## Smoke test FEN Remote Workera przez kontrakt WorkerInferenceDelivery (#664)
 
 Moduł `remote_worker_smoke_test.py` realizuje diagnostyczny test pojedynczego ruchu dla wskazanego workera bez tworzenia równoległej ścieżki wykonawczej ani naruszania stanu turniejów i partii. Korzysta z istniejącej tabeli gotowości `worker_inference_capabilities`, transakcyjnego przydziału `WorkerInferenceDelivery.assign_from_arena` (z bramką `check_assignment`) oraz odbioru `read_arena_result`, po czym w bloku końcowym usuwa przypisanie i wynik zadania `smoke_*` i przywraca stan `idle_confirmed` (lub `unknown`, jeśli w trakcie testu pojawiła się bariera bezpieczeństwa). `server.py` przekazuje ścieżkę bazy `DB` do `dispatch_panel_post` / `dispatch_panel_write`.
@@ -94,6 +99,11 @@ Symulacja chronologicznej historii rankingu Elo (`computeEloHistory`), porównyw
 ## Paczka eksportu turnieju JSON (#677)
 
 Funkcja `_build_tournament_export_bundle` w `web_panel_read_api.py` agreguje w pojedynczej transakcji SQLite tylko-do-odczytu (`mode=ro`, `PRAGMA query_only = ON`) publiczne metadane turnieju, klasyfikację ligową (`league._league_standings`), macierz Head-to-Head (`tournament_statistics.read_statistics` z kompatybilnym odczytem dla starszych schematów bazy bez kolumny `games.tournament_id`) oraz wszystkie partie turnieju z PGN wzbogaconym o metadane AI (`tournament_statistics.enrich_pgn_with_metadata`). Po stronie klienta niezależny moduł `web/js/tournament-bundle.js` (zarejestrowany w `web_panel_assets.py`, ładowany przed `arena.js`) pasywnie obserwuje odczyty `GET /api/tournaments/<id>/view` i synchronizuje link pobierania paczki bez ingerencji w `arena.js`.
+
+
+### Ograniczenie wykonawcze #638 — SECURITY HOLD
+
+Opis wykonawczego smoke testu FEN powyżej dokumentuje historyczny kontrakt #664, nie aktywną funkcjonalność w kandydacie #638. Po walidacji wejścia funkcja `run_fen_smoke_test` bezwarunkowo odmawia wykonania (HTTP 409 `unavailable`), przed inicjalizacją delivery, przydziałem, rezerwacją lub sprzątaniem. Odczytowa diagnostyka gotowości pozostaje dostępna; brak nowej authority, automatycznego zwolnienia dzierżawy lub zmiany J2/STOP. Przywrócenie wykonania wymaga osobnego odbioru dokładnego selektora admission i niezależnej terminalności.
 
 ## Kliencki moduł klasyfikacji debiutów ECO i podsumowania zwrotów (#676)
 

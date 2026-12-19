@@ -715,7 +715,7 @@ def test_journal_init_blocks_unapplied_bound_result(endpoint):
     journal_idle(db)
     WorkerResultJournal(db)
     with sqlite3.connect(db) as conn:
-        conn.execute("INSERT INTO worker_result_journal VALUES (?,?,?,?,?)",
+        conn.execute("INSERT INTO worker_result_journal(job_id,worker_id,result_json,state,created_at) VALUES (?,?,?,?,?)",
                      ("job_12345678", WORKER_ID, "{}", "pending_application", time.time()))
     status, data = post(request_data(token), route="journal-init-acquire")
     assert status == 409 and set(data) == {"error"}

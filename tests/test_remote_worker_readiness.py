@@ -31,7 +31,7 @@ def test_worker_readiness_rejects_revoked_token_and_pending_result(tmp_path):
     tokens.issue(worker, ttl_seconds=600)
     with jobs._db() as db:
         db.execute("INSERT INTO worker_job_safety VALUES (?,NULL,'idle_confirmed',NULL,0)", (worker,))
-        db.execute("INSERT INTO worker_result_journal VALUES (?, ?, ?, 'pending_application', 0)",
+        db.execute("INSERT INTO worker_result_journal(job_id,worker_id,result_json,state,created_at) VALUES (?, ?, ?, 'pending_application', 0)",
                    ('job_12345678', worker, '{}'))
     with pytest.raises(WorkerNotReady, match='unapplied'):
         assert_worker_eligible(path, worker, liveness_verified=True)

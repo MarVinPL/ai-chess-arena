@@ -93,6 +93,11 @@ Nad obszarem widoków dodano kompaktowe centrum alertów operacyjnych `#panel-al
 ## Inspektor telemetrii per ruch w widoku na żywo i powtórce (#658)
 
 W widoku na żywo (`#moves` w `#view-live`) oraz w podglądzie/powtórce zapisanej partii (`#game-export-preview` i `#tournament-game-previews` generowanych przez `renderGameExportPreview`) każdy ruch jest interaktywnym przyciskiem. Kliknięcie ruchu lub aktywacja klawiaturą (`Enter` / `Spacja`) otwiera albo aktualizuje zwięzły panel inspektora telemetrii (`.move-telemetry-inspector`) prezentujący numer półruchu, zapis SAN/UCI, stronę, nazwę modelu i workera, czas odpowiedzi (`ms`), liczbę nielegalnych prób / retry, prędkość inferencji (`tok/s`) oraz powód fallbacku (lub `brak`), z czytelnym symbolem zastępczym `—` dla brakujących pól w starszych rekordach. Panel można zamknąć przyciskiem „Zamknij” lub klawiszem `Escape` z przywróceniem fokusu na wybrany ruch, a cykliczne odświeżanie widoku na żywo zachowuje bieżącą selekcję.
+
+## Gotowość w kontekście admission przydziału (#638)
+
+Rozszerzenie `server.py` dotyczy wewnętrznego przygotowania zawodników dla jawnie włączanej inferencji telefonicznej: Arena przypina decyzję admission do modelu i wersji, a zapis przydziału ponownie ją sprawdza. Karta gotowości lub historia zadań w panelu nie zastępuje tej decyzji, nie jest zgodą na START ani dowodem zwolnienia dzierżawy. Na potrzeby szczegółowej projekcji gotowości rejestr odczytuje wyłącznie identyfikatory Workerów z wpisami dziennika w stanie `pending_application`, aby wykryć niezastosowany wynik. Ten odczyt nie prezentuje terminalnej historii J2; rozszerzenie nie dodaje prezentacji historii admission ani nowych kontrolek WWW. Regresja kart korzysta z rzeczywistego schematu dziennika w syntetycznej bazie, bez aktywacji inferencji.
+
 ## Jednoklikowy smoke test FEN w widoku Remote Workerów (#664)
 
 Na każdej karcie urządzenia w `/remote-workers` (`web/js/remote-workers.js`, `web/css/remote-workers.css`) dodano sekcję „Smoke test FEN” z wyborem presetu pozycji (`Pozycja startowa`, `Mat w 1 (Re8#)`, `Mat szewski (Qxf7#)` lub `Własny FEN`), opcjonalnym polem własnego FEN oraz przyciskiem jednoklikowego uruchomienia testu. Wynik prezentuje na karcie odznakę statusu (`Legalny`, `Nielegalny` lub `Błąd`), zwrócony ruch UCI, zmierzone opóźnienie w milisekundach oraz ewentualny komunikat błędu; zachowano istniejące identyfikatory DOM, pojedynczy element `<li>` na kartę, kolejność fokusowania klawiaturą, minimalny rozmiar celów dotykowych `>= 44 px` oraz brak przepełnienia poziomego.
@@ -104,6 +109,11 @@ W widoku historii i rankingów (`#view-history`) dodano sekcję `#elo-history-pa
 ## Eksport pełnej paczki turnieju (JSON) (#677)
 
 W sekcji szczegółów wybranego turnieju dodano przycisk pobierania `#tournament-bundle-export` („Eksportuj paczkę turnieju (JSON)”) w kontenerze `#tournament-bundle-actions` (ukrytym przed wyborem turnieju), obsługiwany przez lekki moduł `web/js/tournament-bundle.js`. Po załadowaniu widoku turnieju (`/api/tournaments/<id>/view`) moduł aktualizuje docelowy adres pobierania na `/api/tournaments/<id>/bundle` z atrybutem `download="tournament-<id>-bundle.json"`. Kontrolka spełnia wymagania celów dotykowych (`min-height: 44px`, `min-width: 44px`) oraz kontrastu WCAG na widokach desktopowych i mobilnych bez modyfikacji istniejących zakładek i identyfikatorów DOM.
+
+
+### Ograniczenie wykonawcze #638 — SECURITY HOLD
+
+Opis wykonawczego smoke testu FEN powyżej dokumentuje historyczny kontrakt #664, nie aktywną funkcjonalność w kandydacie #638. Po walidacji wejścia funkcja `run_fen_smoke_test` bezwarunkowo odmawia wykonania (HTTP 409 `unavailable`), przed inicjalizacją delivery, przydziałem, rezerwacją lub sprzątaniem. Odczytowa diagnostyka gotowości pozostaje dostępna; brak nowej authority, automatycznego zwolnienia dzierżawy lub zmiany J2/STOP. Przywrócenie wykonania wymaga osobnego odbioru dokładnego selektora admission i niezależnej terminalności.
 
 ## Karta rozpoznawania debiutu ECO i podsumowania zwrotów (#676)
 
