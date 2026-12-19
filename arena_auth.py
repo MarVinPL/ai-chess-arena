@@ -178,6 +178,361 @@ def generate_env_file(path):
         stream.write(content)
     print(f"Zapisano konfigurację logowania do {path} (tryb 0600).")
 
+# V2 foundation (#692): not wired into the HTTP composition root.
+from contextlib import closing, contextmanager
+from dataclasses import dataclass, field
+from enum import Enum
+from pathlib import Path
+import sqlite3
+from urllib.parse import urlsplit
+
+V2_COOKIE_NAME = "__Host-arena_session_v2"
+_V2_TTL_NS = SESSION_TTL_SECONDS * 1_000_000_000
+_TOKEN_V2 = re.compile(r"[A-Za-z0-9_-]{43}\Z")
+_LOGIN_V2 = re.compile(r"[a-z0-9._-]{1,128}\Z")
+
+
+class WebRole(Enum):
+    VIEWER = "VIEWER"
+    OPERATOR = "OPERATOR"
+    ADMIN = "ADMIN"
+
+
+@dataclass(frozen=True)
+class WebPrincipal:
+    account_id: str
+    username: str
+    role: WebRole
+    generation: int
+
+
+@dataclass(frozen=True)
+class V2Credentials:
+    token: str = field(repr=False)
+    csrf: str = field(repr=False)
+
+
+class V2Unavailable(RuntimeError):
+    """The V2 authority cannot establish its prerequisites."""
+
+
+def _v2_password_parts(encoded):
+    try:
+        if not isinstance(encoded, str) or len(encoded) > 256:
+            return None
+        algorithm, rounds, salt, digest = encoded.split("$")
+        n = int(rounds)
+        s, d = _b64d(salt), _b64d(digest)
+        if (algorithm == "pbkdf2_sha256" and 300_000 <= n <= 2_000_000
+                and 16 <= len(s) <= 64 and len(d) == 32
+                and _b64e(s) == salt and _b64e(d) == digest):
+            return n, s, d
+    except (AttributeError, ValueError, TypeError):
+        pass
+    return None
+
+
+def _v2_digest(token):
+    if not isinstance(token, str) or not _TOKEN_V2.fullmatch(token):
+        return None
+    return hashlib.sha256(token.encode("ascii")).digest()
+
+
+def _v2_cookie_token(header):
+    # Caller must reject multiple HTTP Cookie headers before joining them.
+    if not isinstance(header, str) or len(header) > 4096 or "\r" in header or "\n" in header:
+        return None
+    values = []
+    for part in header.split(";"):
+        name, sep, value = part.strip().partition("=")
+        if name.strip() == V2_COOKIE_NAME:
+            if not sep or name != V2_COOKIE_NAME:
+                return None
+            values.append(value)
+    return values[0] if len(values) == 1 and _v2_digest(values[0]) else None
+
+
+def v2_session_cookie(token):
+    if _v2_digest(token) is None:
+        raise ValueError("Invalid V2 token")
+    return f"{V2_COOKIE_NAME}={token}; Path=/; Max-Age={SESSION_TTL_SECONDS}; HttpOnly; Secure; SameSite=Strict"
+
+
+def _boottime_ns():
+    # No time.monotonic fallback: suspend must count against the TTL.
+    return time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+
+
+class ArenaAuthV2:
+    """Explicit, dormant core; caller supplies the existing coordinator lock.
+
+    No HTTP handler calls this class yet. Schema/bootstrap are deliberate
+    operations, never performed from a read or a failed login. The fixture
+    initializer is NOT a production migration or a restore procedure.
+    """
+
+    def __init__(self, database, coordinator_lock, *, origin, clock_ns=None):
+        # Lazy import keeps the unchanged V1 entry point independent of POSIX flock.
+        from remote_worker_coordinator_lock import CoordinatorLock
+        self._lock_type = CoordinatorLock
+        self._path = Path(database).resolve(strict=True)
+        self._guard = coordinator_lock
+        self._pid = os.getpid()
+        self._file = self._identity(self._path)
+        self._fd = getattr(coordinator_lock, "_fd", None)
+        self._ownership_token = getattr(coordinator_lock, "ownership_token", None)
+        self._guard_file = self._identity(str(self._path) + ".coordinator.lock")
+        self._clock = _boottime_ns if clock_ns is None else clock_ns
+        self._mutex = threading.RLock()
+        self._last = -1
+        self._fault = False
+        self._epoch = None
+        self._attempts = {}
+        parsed = urlsplit(origin)
+        if (parsed.scheme != "https" or not parsed.hostname or parsed.username
+                or parsed.password or parsed.path or parsed.query or parsed.fragment
+                or origin != f"https://{parsed.netloc}"):
+            raise V2Unavailable("Invalid V2 origin")
+        self._origin = origin
+        self._check_guard()
+
+    @staticmethod
+    def _identity(path):
+        st = os.stat(path)
+        return st.st_dev, st.st_ino
+
+    def _check_guard(self):
+        try:
+            if (self._fault or os.getpid() != self._pid
+                    or type(self._guard) is not self._lock_type
+                    or self._ownership_token is None or self._guard.ownership_token is not self._ownership_token
+                    or self._fd is None or self._guard._fd != self._fd
+                    or Path(self._guard.path).resolve() != Path(str(self._path) + ".coordinator.lock")
+                    or self._identity(self._path) != self._file
+                    or self._identity(self._guard.path) != self._guard_file):
+                raise V2Unavailable("V2 coordinator unavailable")
+            st = os.fstat(self._fd)
+            if (st.st_dev, st.st_ino) != self._guard_file:
+                raise V2Unavailable("V2 coordinator unavailable")
+        except (OSError, V2Unavailable):
+            self._fault = True
+            raise V2Unavailable("V2 coordinator unavailable") from None
+
+    def _now(self):
+        self._check_guard()
+        try:
+            value = self._clock()
+            if type(value) is not int or not self._last <= value < 2**63 - _V2_TTL_NS or value < 0:
+                raise ValueError
+        except Exception:
+            self._fault = True
+            raise V2Unavailable("V2 clock unavailable") from None
+        self._last = value
+        return value
+
+    @contextmanager
+    def _db(self, write=False):
+        self._check_guard()
+        mode = "rw" if write else "ro"
+        with closing(sqlite3.connect(self._path.as_uri() + "?mode=" + mode, uri=True, timeout=5)) as db:
+            db.execute("PRAGMA foreign_keys=ON")
+            if write:
+                db.execute("BEGIN IMMEDIATE")
+            else:
+                db.execute("PRAGMA query_only=ON")
+                db.execute("BEGIN")
+            try:
+                yield db
+                self._check_guard()
+                if write:
+                    try:
+                        db.commit()
+                    except sqlite3.Error:
+                        self._fault = True
+                        raise
+            except BaseException:
+                db.rollback()
+                raise
+
+    def initialize_empty_fixture(self, username, legacy_password_hash):
+        """One-time bootstrap of fresh fixture only; preserve exact hash."""
+        if username != "arena" or _v2_password_parts(legacy_password_hash) is None:
+            raise V2Unavailable("Invalid bootstrap identity")
+        with self._mutex, self._db(write=True) as db:
+            # Refuse existing DB schema, including an Arena production DB.
+            if db.execute("SELECT 1 FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' LIMIT 1").fetchone():
+                raise V2Unavailable("Fixture must be empty")
+            for sql in (
+                """CREATE TABLE web_accounts_v2 (
+                    account_id TEXT PRIMARY KEY NOT NULL CHECK(length(account_id)=32 AND account_id NOT GLOB '*[^a-f0-9]*'),
+                    username TEXT UNIQUE NOT NULL CHECK(length(username) BETWEEN 1 AND 128 AND username NOT GLOB '*[^a-z0-9._-]*'),
+                    password_hash TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'VIEWER'
+                      CHECK(role IN ('ADMIN','OPERATOR','VIEWER')),
+                    active INTEGER NOT NULL CHECK(active IN (0,1)),
+                    generation INTEGER NOT NULL CHECK(generation BETWEEN 0 AND 9223372036854775806),
+                    CHECK(username != 'arena' OR (role='ADMIN' AND active=1)))""",
+                """CREATE TABLE web_epoch_v2 (
+                    singleton INTEGER PRIMARY KEY CHECK(singleton=1), epoch TEXT NOT NULL)""",
+                """CREATE TABLE web_sessions_v2 (
+                    digest BLOB PRIMARY KEY NOT NULL CHECK(length(digest)=32),
+                    csrf_digest BLOB NOT NULL CHECK(length(csrf_digest)=32),
+                    account_id TEXT NOT NULL REFERENCES web_accounts_v2(account_id),
+                    generation INTEGER NOT NULL, epoch TEXT NOT NULL,
+                    issued_ns INTEGER NOT NULL, expires_ns INTEGER NOT NULL,
+                    revoked INTEGER NOT NULL DEFAULT 0 CHECK(revoked IN (0,1)))""",
+                """CREATE TRIGGER web_account_no_delete_v2 BEFORE DELETE ON web_accounts_v2
+                    BEGIN SELECT RAISE(ABORT,'account deletion forbidden'); END""",
+                """CREATE TRIGGER web_account_generation_v2 BEFORE UPDATE ON web_accounts_v2
+                    WHEN NEW.account_id != OLD.account_id OR NEW.username != OLD.username
+                    OR NEW.generation < OLD.generation OR
+                    ((NEW.password_hash != OLD.password_hash OR NEW.role != OLD.role OR NEW.active != OLD.active)
+                       AND NEW.generation != OLD.generation + 1)
+                    BEGIN SELECT RAISE(ABORT,'account generation invariant'); END""",
+            ):
+                db.execute(sql)
+            account_id = secrets.token_hex(16)
+            db.execute("INSERT INTO web_accounts_v2 VALUES (?, ?, ?, 'ADMIN', 1, 0)",
+                       (account_id, username, legacy_password_hash))
+            db.execute("INSERT INTO web_epoch_v2 VALUES (1, '')")
+            return account_id
+
+    def start_epoch(self):
+        """New process-bound epoch, never restored from SQLite."""
+        with self._mutex:
+            if self._epoch is not None:
+                raise V2Unavailable("V2 epoch already started")
+            epoch = secrets.token_hex(32)
+            with self._db(write=True) as db:
+                self._now()
+                arena = db.execute("SELECT role,active,password_hash FROM web_accounts_v2 WHERE username='arena'").fetchone()
+                if not arena or arena[:2] != ("ADMIN", 1) or not _v2_password_parts(arena[2]):
+                    raise V2Unavailable("Bootstrap unavailable")
+                if db.execute("UPDATE web_epoch_v2 SET epoch=? WHERE singleton=1", (epoch,)).rowcount != 1:
+                    raise V2Unavailable("Epoch unavailable")
+            self._epoch = epoch
+
+    def _check_epoch(self, db):
+        if self._epoch is None or db.execute("SELECT epoch FROM web_epoch_v2 WHERE singleton=1").fetchone() != (self._epoch,):
+            raise V2Unavailable("V2 epoch unavailable")
+
+    def _reserve_attempt(self, username, peer, now):
+        # Bound all attempts, not just failures; no eviction of active buckets.
+        window = LOGIN_WINDOW_SECONDS * 1_000_000_000
+        self._attempts = {k: v for k, v in self._attempts.items() if now - v[0] < window}
+        keys = (("peer", peer), ("account", username), ("global", "all"))
+        limits = (LOGIN_MAX_FAILURES, LOGIN_MAX_FAILURES, 100)
+        if len(self._attempts) + sum(k not in self._attempts for k in keys) > 4096:
+            return False
+        for key, limit in zip(keys, limits):
+            if self._attempts.get(key, (now, 0))[1] >= limit:
+                return False
+        for key in keys:
+            start, count = self._attempts.get(key, (now, 0))
+            self._attempts[key] = (start, count + 1)
+        return True
+
+    @staticmethod
+    def _account(db, username):
+        return db.execute("""SELECT account_id,username,password_hash,role,active,generation
+                             FROM web_accounts_v2 WHERE username=?""", (username,)).fetchone()
+
+    def login(self, username, password, peer, origin):
+        """Return one-time credentials, or None on any denial."""
+        if (origin != self._origin or not isinstance(username, str) or not _LOGIN_V2.fullmatch(username)
+                or not isinstance(password, str) or not 1 <= len(password) <= 1024
+                or not isinstance(peer, str) or not 1 <= len(peer) <= 128):
+            return None
+        try:
+            # Password verification outside the SQLite writer reservation.
+            with self._mutex:
+                now = self._now()
+                if not self._reserve_attempt(username, peer, now):
+                    return None
+                with self._db() as db:
+                    self._check_epoch(db)
+                    found = self._account(db, username)
+            parts = _v2_password_parts(found[2]) if found else None
+            n, salt, expected = parts or (PBKDF2_ITERATIONS, bytes(16), bytes(32))
+            actual = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, n)
+            valid = hmac.compare_digest(actual, expected)
+            if not valid or not parts or not found or found[4] != 1:
+                return None
+            WebRole(found[3])
+            if not isinstance(found[0], str) or not re.fullmatch(r"[a-f0-9]{32}", found[0]):
+                return None
+            token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+            with self._mutex, self._db(write=True) as db:
+                self._check_epoch(db)
+                now = self._now()
+                if self._account(db, username) != found:
+                    return None
+                # No automatic retirement/cleanup before retention is designed.
+                if db.execute("SELECT count(*) FROM web_sessions_v2").fetchone()[0] >= 4096:
+                    return None
+                db.execute("INSERT INTO web_sessions_v2 VALUES (?,?,?,?,?,?,?,0)",
+                           (_v2_digest(token), _v2_digest(csrf), found[0], found[5],
+                            self._epoch, now, now + _V2_TTL_NS))
+            return V2Credentials(token, csrf)
+        except (OSError, sqlite3.Error, ValueError, V2Unavailable):
+            return None
+
+    def _lookup(self, db, header, now):
+        digest = _v2_digest(_v2_cookie_token(header))
+        if digest is None:
+            return None
+        self._check_epoch(db)
+        row = db.execute("""SELECT a.account_id,a.username,a.role,a.generation,s.csrf_digest,s.issued_ns,s.expires_ns
+            FROM web_sessions_v2 s JOIN web_accounts_v2 a ON a.account_id=s.account_id
+            WHERE s.digest=? AND s.epoch=? AND s.revoked=0 AND a.active=1
+            AND a.generation=s.generation AND s.issued_ns<=? AND s.expires_ns>?
+            AND s.expires_ns=s.issued_ns+?""", (digest, self._epoch, now, now, _V2_TTL_NS)).fetchone()
+        if row is None:
+            return None
+        if (not isinstance(row[0], str) or not re.fullmatch(r"[a-f0-9]{32}", row[0])
+                or not isinstance(row[1], str) or not _LOGIN_V2.fullmatch(row[1])
+                or type(row[3]) is not int or row[3] < 0):
+            return None
+        return WebPrincipal(row[0], row[1], WebRole(row[2]), row[3]), row[4], row[5], row[6]
+
+    def principal(self, header):
+        try:
+            with self._mutex:
+                with self._db() as db:
+                    found = self._lookup(db, header, self._now())
+                    if found is None:
+                        return None
+                    fresh = self._lookup(db, header, self._now())
+                    if fresh is None:
+                        return None
+                # Check the same session's absolute deadline AFTER the final
+                # SQLite read and connection close, without another query.
+                # _now also latches a regressed/unavailable clock.
+                final_now = self._now()
+                return fresh[0] if fresh[2] <= final_now < fresh[3] else None
+        except (OSError, sqlite3.Error, ValueError, V2Unavailable):
+            return None
+
+    def authorize(self, header, minimum_role):
+        # Only the caller's fixed route policy supplies minimum_role.
+        if type(minimum_role) is not WebRole:
+            return None
+        principal = self.principal(header)
+        rank = {WebRole.VIEWER: 0, WebRole.OPERATOR: 1, WebRole.ADMIN: 2}
+        return principal if principal and rank[principal.role] >= rank[minimum_role] else None
+
+    def logout(self, header, csrf, origin):
+        if origin != self._origin or _v2_digest(csrf) is None:
+            return False
+        try:
+            with self._mutex, self._db(write=True) as db:
+                found = self._lookup(db, header, self._now())
+                if found is None or not hmac.compare_digest(found[1], _v2_digest(csrf)):
+                    return False
+                return db.execute("UPDATE web_sessions_v2 SET revoked=1 WHERE digest=? AND revoked=0",
+                                  (_v2_digest(_v2_cookie_token(header)),)).rowcount == 1
+        except (OSError, sqlite3.Error, ValueError, V2Unavailable):
+            return False
+
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "--generate-env":
         generate_env_file(sys.argv[2])
