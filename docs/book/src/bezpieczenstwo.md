@@ -245,3 +245,7 @@ Zasoby `/assets/board-shortcuts.css` i `/assets/board-shortcuts.js` są serwowan
 ## Granica bezpieczeństwa narzędzi tabeli wyników (#685)
 
 Zasoby `/assets/leaderboard-tools.css` i `/assets/leaderboard-tools.js` są udostępniane wyłącznie poprzez dokładną, statyczną allowlistę w `web_panel_assets.py` (bez interpolacji ścieżek, z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`, za bramką sesji przeglądarki). Moduł `web/js/leaderboard-tools.js` nie używa `innerHTML`, `outerHTML`, `insertAdjacentHTML` ani `eval`, wpisując komunikaty stanu wyłącznie przez `textContent`, a funkcja `escapeMarkdownCell` bezpiecznie escapuje znaki `|`, `\n` i `\r` przy generowaniu tabeli GFM Markdown do schowka.
+
+## Granica bezpieczeństwa dashboardu grafu (#709)
+
+`GET /graph` i `GET /api/arena-graph/model` działają wyłącznie po zalogowaniu do panelu. Odpowiedź jest rzutowana na białą listę pól (numery, stany, znaczniki HOLD z zamkniętego słownika, nazwy etykiet i kolejek, krawędzie z dowodami); nieznane pola, w tym ewentualne tytuły czy treści, są odrzucane. Błędy niosą wyłącznie stałe kody, bez ścieżek i zawartości pliku. Frontend używa `textContent` (bez `innerHTML`), buduje linki tylko do `https://github.com/MarVinPL/ai-chess-arena/issues/<liczba>` z `rel="noopener noreferrer"` i nie ładuje zasobów zewnętrznych ani czcionek Google. Plik modelu na VPS pozostaje `0640 arena-graph`; do panelu trafia ręczna kopia, więc panel nie zyskuje uprawnień do katalogu adaptera.
