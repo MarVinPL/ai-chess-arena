@@ -133,17 +133,16 @@ def link_page(current, url):
                    per_page=current.per_page, state=current.state)
 
 
-def next_request(current, link):
+def _pagination_step(current, link, known_last):
+    """Validate one Link and carry consistent last-page evidence across the collection."""
     verify(current)
     if (type(link) is not str or len(link) > 8192
             or any(ord(c) < 32 or ord(c) > 126 for c in link)):
         deny()
-    if not link:
-        return None
-    if current.page is None:
+    if link and current.page is None:
         deny()
     relations = {}
-    for item in link.split(","):
+    for item in link.split(",") if link else ():
         match = re.fullmatch(r'\s*<([^<>\s]+)>;\s*rel="(next|prev|first|last)"\s*', item)
         if not match or match[2] in relations:
             deny()
@@ -156,12 +155,20 @@ def next_request(current, link):
     if "prev" in relations and relations["prev"].page != current.page - 1:
         deny()
     if "last" in relations:
-        last = relations["last"].page
-        if last < current.page or (following is None and last > current.page) or (
-            following is not None and last < following.page
-        ):
+        declared_last = relations["last"].page
+        if known_last is not None and declared_last != known_last:
             deny()
-    return following
+        known_last = declared_last
+    if known_last is not None:
+        if current.page is None or known_last < current.page or (
+            following is None and known_last != current.page
+        ) or (following is not None and known_last < following.page):
+            deny()
+    return following, known_last
+
+
+def next_request(current, link):
+    return _pagination_step(current, link, None)[0]
 
 
 @dataclass(frozen=True, repr=False)
@@ -267,6 +274,7 @@ class SnapshotStore:
         req = request(operation, number=number, per_page=per_page, state=state)
         first = req
         count = pages = 0
+        known_last = None
 
         def finish(reason):
             status = "COMPLETE" if reason == "END_OF_FIXTURE" else "PARTIAL"
@@ -304,7 +312,7 @@ class SnapshotStore:
             if operation is Operation.E13 and count >= FILES_LIMIT:
                 return finish("FILES_LIMIT")
             try:
-                following = next_request(req, resp.link)
+                following, known_last = _pagination_step(req, resp.link, known_last)
             except Denied:
                 return finish("LINK_DENIED")
             if following is None:

@@ -257,5 +257,86 @@ class OfflineContract(unittest.TestCase):
                          "LINK_DENIED")
 
 
+    @staticmethod
+    def _ag6_pages():
+        return tuple(ag.request(ag.Operation.E08, per_page=1, page=n)
+                     for n in range(1, 5))
+
+    @staticmethod
+    def _ag6_transport(pages, headers):
+        return ag.MockTransport({
+            req: [response('[{"id":%d}]' % req.page, link=header)]
+            for req, header in zip(pages, headers)
+        })
+
+    def _ag6_seed(self, pages):
+        p1, p2, p3, _ = pages
+        store = ag.SnapshotStore()
+        transport = self._ag6_transport(pages, (
+            link(p2) + ", " + link(p3, "last"), link(p3), ""))
+        old = store.collect(transport, p1.operation, per_page=1)
+        self.assertEqual((old.status, old.count, old.pages), ("COMPLETE", 3, 3))
+        return store, old
+
+    def _ag6_assert_partial(self, pages, headers, expected_pages):
+        store, old = self._ag6_seed(pages)
+        transport = self._ag6_transport(pages, headers)
+        result = store.collect(transport, pages[0].operation, per_page=1)
+        self.assertEqual((result.status, result.reason, result.pages, result.count),
+                         ("PARTIAL", "LINK_DENIED", expected_pages, expected_pages))
+        self.assertIs(store.complete(pages[0]), old)
+        self.assertIs(store.partial(pages[0]), result)
+        self.assertEqual(transport.calls, pages[:expected_pages])
+
+    def test_AG6_R1a_early_end_after_last(self):
+        pages = self._ag6_pages()
+        p1, p2, p3, _ = pages
+        for premature in ("", link(p1, "prev")):
+            with self.subTest(premature=premature):
+                self._ag6_assert_partial(pages, (
+                    link(p2) + ", " + link(p3, "last"), premature), 2)
+
+    def test_AG6_R1b_last_drift(self):
+        pages = self._ag6_pages()
+        _, p2, p3, p4 = pages
+        for drift in (link(p2, "last"), link(p3) + ", " + link(p4, "last")):
+            with self.subTest(drift=drift):
+                self._ag6_assert_partial(pages, (
+                    link(p2) + ", " + link(p3, "last"), drift, ""), 2)
+
+    def test_AG6_R1_next_past_known_last(self):
+        pages = self._ag6_pages()
+        _, p2, p3, _ = pages
+        self._ag6_assert_partial(pages, (
+            link(p2) + ", " + link(p2, "last"), link(p3), ""), 2)
+
+    def test_AG6_R1_last_first_seen_mid_collection(self):
+        pages = self._ag6_pages()
+        _, p2, p3, p4 = pages
+        self._ag6_assert_partial(pages, (
+            link(p2), link(p3) + ", " + link(p4, "last"), ""), 3)
+
+    def test_AG6_R1_valid_last_controls(self):
+        pages = self._ag6_pages()
+        _, p2, p3, _ = pages
+        for headers in (
+            (link(p2), ""),
+            (link(p2) + ", " + link(p3, "last"), link(p3), ""),
+            (link(p2) + ", " + link(p3, "last"),
+             link(p3) + ", " + link(p3, "last"), link(p3, "last")),
+            (link(p2), link(p3) + ", " + link(p3, "last"), ""),
+        ):
+            with self.subTest(headers=headers):
+                store, old = self._ag6_seed(pages)
+                transport = self._ag6_transport(pages, headers)
+                result = store.collect(transport, pages[0].operation, per_page=1)
+                self.assertEqual((result.status, result.reason, result.pages, result.count),
+                                 ("COMPLETE", "END_OF_FIXTURE", len(headers), len(headers)))
+                self.assertIs(store.complete(pages[0]), result)
+                self.assertIsNot(result, old)
+                self.assertIsNone(store.partial(pages[0]))
+                self.assertEqual(transport.calls, pages[:len(headers)])
+
+
 if __name__ == "__main__":
     unittest.main()
