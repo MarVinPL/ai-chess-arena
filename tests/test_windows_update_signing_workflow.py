@@ -1,0 +1,64 @@
+"""Issue #724 stage 2b: trusted, manual-only signing workflow for Windows updates."""
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+WORKFLOW = ROOT / ".github" / "workflows" / "worker-windows-update-signing.yml"
+
+
+def _load():
+    text = WORKFLOW.read_text(encoding="utf-8")
+    data = yaml.safe_load(text)
+    return text, data, data.get("on", data.get(True))
+
+
+def test_only_manual_dispatch_from_exact_main_commit():
+    text, data, triggers = _load()
+    assert set(triggers) == {"workflow_dispatch"}
+    assert "pull_request" not in text and "push:" not in text and "schedule" not in text
+    assert data["permissions"] == {"contents": "read"}
+    guard = text.split("  guard:\n", 1)[1].split("\n  sign:\n", 1)[0]
+    assert '[[ "$GITHUB_REF" == refs/heads/main ]]' in guard
+    assert '[[ "$EXPECTED_SOURCE_SHA" == "$GITHUB_SHA" ]]' in guard
+    assert "scripts/windows_updater_manifest.py check-config" in guard
+    assert "secrets." not in guard
+
+
+def test_secrets_only_in_protected_signing_job_without_cache_or_publish():
+    text, data, _ = _load()
+    jobs = data["jobs"]
+    assert list(jobs) == ["guard", "sign", "manifest"]
+    sign = jobs["sign"]
+    assert sign["environment"] == "windows-update-signing"
+    assert sign["needs"] == "guard" and sign["permissions"] == {"contents": "read"}
+    sign_text = text.split("\n  sign:\n", 1)[1].split("\n  manifest:\n", 1)[0]
+    manifest_text = text.split("\n  manifest:\n", 1)[1]
+    assert sign_text.count("secrets.") == 2
+    assert "secrets.TAURI_SIGNING_PRIVATE_KEY }}" in sign_text
+    assert "secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}" in sign_text
+    assert "secrets." not in manifest_text and "secrets: inherit" not in text
+    assert "rust-cache" not in text and "actions/cache/save" not in text
+    for forbidden in ("contents: write", "gh release", "releases", "git tag", "git push"):
+        assert forbidden not in text.replace("releases/download", "")
+    assert "persist-credentials: false" in sign_text
+    assert '--config \'{"bundle":{"createUpdaterArtifacts":true}}\'' in sign_text
+
+
+def test_manifest_job_verifies_before_publishing_artifact():
+    text, data, _ = _load()
+    manifest = text.split("\n  manifest:\n", 1)[1]
+    verify = manifest.index("verify-and-build")
+    upload = manifest.index("name: worker-windows-update-verified")
+    assert manifest.index("sha256sum -c --strict") < verify < upload
+    assert "--setup \"$setup\" --sig \"$setup.sig\"" in manifest
+    assert 'AI.Chess.Arena.Worker_${version}_x64-setup.exe' in manifest
+    assert data["jobs"]["manifest"]["needs"] == "sign"
+
+
+def test_toolchain_setup_matches_ci_windows_job():
+    text, _, _ = _load()
+    ci = (ROOT / ".github/workflows/worker-multiplatform.yml").read_text(encoding="utf-8")
+    for pin in ("949feb2413d6458794dcd2491c4babbbce0c15c1", "node-version: '26.15.0'",
+                "rustup toolchain install 1.100.1", "python scripts/verify_cached_setup_node.py"):
+        assert pin in text and pin in ci

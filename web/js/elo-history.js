@@ -679,14 +679,14 @@
         '" width="100%" preserveAspectRatio="xMidYMid meet" role="img" aria-label="' +
         escapeXml(emptyAria) +
         '">' +
-        '<rect x="0" y="0" width="' + width + '" height="' + height + '" rx="10" fill="#0b161e"/>' +
-        '<line x1="' + padLeft + '" y1="' + plotTop + '" x2="' + padLeft + '" y2="' + plotBottom + '" stroke="#304854" stroke-width="1"/>' +
-        '<line x1="' + padLeft + '" y1="' + plotBottom + '" x2="' + (width - padRight) + '" y2="' + plotBottom + '" stroke="#304854" stroke-width="1"/>' +
-        '<line x1="' + padLeft + '" y1="' + round1(plotTop + innerH / 2) + '" x2="' + (width - padRight) + '" y2="' + round1(plotTop + innerH / 2) + '" stroke="#3b5b6b" stroke-width="1" stroke-dasharray="4 4"/>' +
-        '<text x="' + (padLeft - 8) + '" y="' + round1(plotTop + innerH / 2 + 4) + '" text-anchor="end" fill="#b8ccd4" font-size="11" font-family="Inter,system-ui,sans-serif">' + escapeXml(String(Math.round(initialElo))) + '</text>' +
-        '<text x="' + padLeft + '" y="16" text-anchor="start" fill="#b8ccd4" font-size="11" font-weight="700" font-family="Inter,system-ui,sans-serif">Elo</text>' +
-        '<text x="' + round1(padLeft + innerW / 2) + '" y="' + (plotBottom + 24) + '" text-anchor="middle" fill="#b8ccd4" font-size="11" font-family="Inter,system-ui,sans-serif">Kolejne partie</text>' +
-        '<text x="' + round1(padLeft + innerW / 2) + '" y="' + round1(plotTop + innerH / 2 - 12) + '" text-anchor="middle" fill="#e8f1f0" font-size="13" font-family="Inter,system-ui,sans-serif">Brak zakończonych partii między różnymi modelami.</text>' +
+        '<rect x="0" y="0" width="' + width + '" height="' + height + '" rx="10" style="fill:var(--s1)"/>' +
+        '<line x1="' + padLeft + '" y1="' + plotTop + '" x2="' + padLeft + '" y2="' + plotBottom + '" stroke-width="1" style="stroke:var(--ac-ln)"/>' +
+        '<line x1="' + padLeft + '" y1="' + plotBottom + '" x2="' + (width - padRight) + '" y2="' + plotBottom + '" stroke-width="1" style="stroke:var(--ac-ln)"/>' +
+        '<line x1="' + padLeft + '" y1="' + round1(plotTop + innerH / 2) + '" x2="' + (width - padRight) + '" y2="' + round1(plotTop + innerH / 2) + '" stroke-width="1" stroke-dasharray="4 4" style="stroke:var(--ac-ln)"/>' +
+        '<text x="' + (padLeft - 8) + '" y="' + round1(plotTop + innerH / 2 + 4) + '" text-anchor="end" font-size="11" font-family="Inter,system-ui,sans-serif" style="fill:var(--tx-2)">' + escapeXml(String(Math.round(initialElo))) + '</text>' +
+        '<text x="' + padLeft + '" y="16" text-anchor="start" font-size="11" font-weight="700" font-family="Inter,system-ui,sans-serif" style="fill:var(--tx-2)">Elo</text>' +
+        '<text x="' + round1(padLeft + innerW / 2) + '" y="' + (plotBottom + 24) + '" text-anchor="middle" font-size="11" font-family="Inter,system-ui,sans-serif" style="fill:var(--tx-2)">Kolejne partie</text>' +
+        '<text x="' + round1(padLeft + innerW / 2) + '" y="' + round1(plotTop + innerH / 2 - 12) + '" text-anchor="middle" font-size="13" font-family="Inter,system-ui,sans-serif" style="fill:var(--tx)">Brak zakończonych partii między różnymi modelami.</text>' +
         '</svg>'
       );
     }
@@ -730,8 +730,8 @@
       const eloTick = Math.round(yMin + (ySpan * t) / tickCount);
       const y = mapY(eloTick);
       gridMarkup +=
-        '<line x1="' + padLeft + '" y1="' + y + '" x2="' + (width - padRight) + '" y2="' + y + '" stroke="#1e3340" stroke-width="1"/>' +
-        '<text x="' + (padLeft - 8) + '" y="' + round1(y + 4) + '" text-anchor="end" fill="#b8ccd4" font-size="11" font-family="Inter,system-ui,sans-serif">' +
+        '<line x1="' + padLeft + '" y1="' + y + '" x2="' + (width - padRight) + '" y2="' + y + '" stroke-width="1" style="stroke:var(--s3)"/>' +
+        '<text x="' + (padLeft - 8) + '" y="' + round1(y + 4) + '" text-anchor="end" font-size="11" font-family="Inter,system-ui,sans-serif" style="fill:var(--tx-2)">' +
         escapeXml(String(eloTick)) +
         '</text>';
     }
@@ -741,22 +741,22 @@
     if (baseY >= plotTop && baseY <= plotBottom) {
       gridMarkup +=
         '<line x1="' + padLeft + '" y1="' + baseY + '" x2="' + (width - padRight) + '" y2="' + baseY +
-        '" stroke="#466b7d" stroke-width="1.2" stroke-dasharray="4 4"/>';
+        '" stroke-width="1.2" stroke-dasharray="4 4" style="stroke:var(--ac-strong)"/>';
     }
 
     // Axes & X ticks.
     let axesMarkup =
-      '<line x1="' + padLeft + '" y1="' + plotTop + '" x2="' + padLeft + '" y2="' + plotBottom + '" stroke="#3c596b" stroke-width="1.2"/>' +
-      '<line x1="' + padLeft + '" y1="' + plotBottom + '" x2="' + (width - padRight) + '" y2="' + plotBottom + '" stroke="#3c596b" stroke-width="1.2"/>' +
-      '<text x="' + padLeft + '" y="16" text-anchor="start" fill="#b8ccd4" font-size="11" font-weight="700" font-family="Inter,system-ui,sans-serif">Elo (start ' + escapeXml(String(Math.round(initialElo))) + ')</text>' +
-      '<text x="' + padLeft + '" y="' + (plotBottom + 16) + '" text-anchor="start" fill="#b8ccd4" font-size="10" font-family="Inter,system-ui,sans-serif">Start</text>' +
-      '<text x="' + (width - padRight) + '" y="' + (plotBottom + 16) + '" text-anchor="end" fill="#b8ccd4" font-size="10" font-family="Inter,system-ui,sans-serif">#' + escapeXml(String(maxStep)) + '</text>' +
-      '<text x="' + round1(padLeft + innerW / 2) + '" y="' + (plotBottom + 24) + '" text-anchor="middle" fill="#b8ccd4" font-size="11" font-family="Inter,system-ui,sans-serif">Kolejne partie (chronologicznie)</text>';
+      '<line x1="' + padLeft + '" y1="' + plotTop + '" x2="' + padLeft + '" y2="' + plotBottom + '" stroke-width="1.2" style="stroke:var(--ln-2)"/>' +
+      '<line x1="' + padLeft + '" y1="' + plotBottom + '" x2="' + (width - padRight) + '" y2="' + plotBottom + '" stroke-width="1.2" style="stroke:var(--ln-2)"/>' +
+      '<text x="' + padLeft + '" y="16" text-anchor="start" font-size="11" font-weight="700" font-family="Inter,system-ui,sans-serif" style="fill:var(--tx-2)">Elo (start ' + escapeXml(String(Math.round(initialElo))) + ')</text>' +
+      '<text x="' + padLeft + '" y="' + (plotBottom + 16) + '" text-anchor="start" font-size="10" font-family="Inter,system-ui,sans-serif" style="fill:var(--tx-2)">Start</text>' +
+      '<text x="' + (width - padRight) + '" y="' + (plotBottom + 16) + '" text-anchor="end" font-size="10" font-family="Inter,system-ui,sans-serif" style="fill:var(--tx-2)">#' + escapeXml(String(maxStep)) + '</text>' +
+      '<text x="' + round1(padLeft + innerW / 2) + '" y="' + (plotBottom + 24) + '" text-anchor="middle" font-size="11" font-family="Inter,system-ui,sans-serif" style="fill:var(--tx-2)">Kolejne partie (chronologicznie)</text>';
 
     if (maxStep >= 4) {
       const midStep = Math.round(maxStep / 2);
       axesMarkup +=
-        '<text x="' + mapX(midStep) + '" y="' + (plotBottom + 16) + '" text-anchor="middle" fill="#b8ccd4" font-size="10" font-family="Inter,system-ui,sans-serif">#' +
+        '<text x="' + mapX(midStep) + '" y="' + (plotBottom + 16) + '" text-anchor="middle" font-size="10" font-family="Inter,system-ui,sans-serif" style="fill:var(--tx-2)">#' +
         escapeXml(String(midStep)) +
         '</text>';
     }
@@ -818,9 +818,9 @@
           radius +
           '" fill="' +
           color +
-          '" stroke="#0b161e" stroke-width="1.2" opacity="' +
+          '" stroke-width="1.2" opacity="' +
           opacity +
-          '"><title>' +
+          '" style="stroke:var(--s1)"><title>' +
           escapeXml(tip) +
           '</title></circle>';
       }
@@ -840,7 +840,7 @@
       legendMarkup +=
         '<g class="elo-chart__legend-item">' +
         '<rect x="' + lx + '" y="' + (ly - 9) + '" width="12" height="10" rx="2" fill="' + color + '" opacity="' + opacity + '"/>' +
-        '<text x="' + (lx + 18) + '" y="' + ly + '" fill="#e8f1f0" font-size="11" font-family="Inter,system-ui,sans-serif">' +
+        '<text x="' + (lx + 18) + '" y="' + ly + '" font-size="11" font-family="Inter,system-ui,sans-serif" style="fill:var(--tx)">' +
         escapeXml(legendText) +
         '</text></g>';
     }
@@ -866,7 +866,7 @@
       '" width="100%" preserveAspectRatio="xMidYMid meet" role="img" aria-label="' +
       escapeXml(ariaLabel) +
       '">' +
-      '<rect x="0" y="0" width="' + width + '" height="' + height + '" rx="10" fill="#0b161e"/>' +
+      '<rect x="0" y="0" width="' + width + '" height="' + height + '" rx="10" style="fill:var(--s1)"/>' +
       gridMarkup +
       axesMarkup +
       linesMarkup +
