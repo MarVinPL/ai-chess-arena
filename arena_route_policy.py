@@ -54,6 +54,8 @@ _exact('GET', ADMIN, '/api/storage', '/api/export/pgn', '/api/export/csv',
 _pattern('GET', ADMIN, rf'/api/tournaments/{_TID}/bundle')
 _pattern('GET', ADMIN, r'/api/passkey-tests/[A-Za-z0-9._/-]{1,200}')
 
+_exact('GET', ADMIN, '/api/admin/worker-credentials/operation')
+
 # Deliberately NOT listed (denied until separately qualified): /graph,
 # /api/arena-graph/model, /api/remote-workers/{metrics,registry,versions}.
 
@@ -62,7 +64,7 @@ _exact('POST', VIEWER, '/api/tournament-notifications/read')
 _exact('POST', OPERATOR, '/api/tournaments/start', '/api/tournaments/stop',
        '/api/tournaments/entries', '/api/step', '/api/run', '/api/stop',
        '/api/model-permissions/request', '/api/model-review-submissions')
-_exact('POST', ADMIN, '/api/remote-workers/smoke-test', '/api/reset', '/api/tournaments',
+_exact('POST', ADMIN, '/api/admin/worker-credentials/create', '/api/remote-workers/smoke-test', '/api/reset', '/api/tournaments',
        '/api/tournaments/admissions', '/api/models/register', '/api/models/license-evidence',
        '/api/models/verify-license', '/api/models/download', '/api/models/cleanup',
        '/api/model-admission/admit', '/api/model-admission/revoke',
