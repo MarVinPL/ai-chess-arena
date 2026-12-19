@@ -24,7 +24,7 @@ def test_native_session_stages_bytes_and_commits_with_explicit_os_callback():
     assert '"createSession"' in MODULE
     assert '"openSession"' in MODULE
     assert '"openWrite"' in MODULE
-    assert '"write", "([BII)V"' in MODULE
+    assert 'jni::jni_str!("write"), jni::jni_sig!("([BII)V")' in MODULE
     assert '"fsync"' in MODULE
     assert '"abandon"' in MODULE
     assert '"commit"' in MODULE
