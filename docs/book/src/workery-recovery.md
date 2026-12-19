@@ -71,3 +71,7 @@ Awaria przed zapisem PendingInstall: tylko nowy trwały zamiar, aktualna generac
 ## Ograniczony postęp STOP/recovery i zachowanie nieudanych unieważnień (#584)
 
 `runtime_revocation_watchdog.py` śledzi ograniczony postęp STOP oraz recovery i zachowuje nieudane unieważnienia do ponownego rozliczenia zamiast je gubić. Bramka `START` nadzorcy pozostaje zamknięta do potwierdzenia recovery; bez wdrożenia operacyjnego na VPS.
+
+## Marker cyklu życia istniejącej blokady koordynatora (#692 B1.1)
+
+`CoordinatorLock.ownership_token` to wyłącznie lokalny marker tożsamości danego udanego nabycia tego samego flock; zmienia się przy ponownym nabyciu i znika przy close. Nie jest kluczem, lease ani nową authority; nie zmienia zachowania blokady POSIX, STOP, Worker recovery czy dispatch. Niewłączony fundament sesji WWW V2 wiąże epokę z markerem, aby nie zaakceptować starych sesji po zwolnieniu i ponownym zajęciu blokady nawet przy ponownym użyciu numeru deskryptora. Integracja z lifecycle HTTP i dowód wykluczenia hot-restore/writerów pozostają HOLD.

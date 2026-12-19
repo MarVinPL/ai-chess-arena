@@ -16,6 +16,7 @@ class CoordinatorLock:
     def __init__(self, database):
         self.path = str(Path(str(database) + '.coordinator.lock'))
         self._fd = None
+        self._ownership_token = None
 
     def acquire(self):
         if self._fd is not None:
@@ -30,11 +31,18 @@ class CoordinatorLock:
             os.close(fd)
             raise
         self._fd = fd
+        self._ownership_token = object()
         return self
+
+    @property
+    def ownership_token(self):
+        # Process-local marker, distinct for every successful acquisition.
+        return self._ownership_token
 
     def close(self):
         if self._fd is not None:
             fd, self._fd = self._fd, None
+            self._ownership_token = None
             fcntl.flock(fd, fcntl.LOCK_UN)
             os.close(fd)
 
