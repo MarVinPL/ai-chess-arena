@@ -1,11 +1,15 @@
-name: Automatic topic labels
+name: Automatic topic and state labels
 on:
   issues:
-    types: [opened]
+    types: [opened, edited, reopened, closed]
   pull_request_target:
     branches: [main]
-    types: [opened]
+    types: [opened, edited, reopened, closed]
 permissions: {}
+# Serialize runs per Issue/PR so quick successive edits cannot race.
+concurrency:
+  group: auto-label-${{ github.event.issue.number || github.event.pull_request.number }}
+  cancel-in-progress: false
 jobs:
   label:
     runs-on: ubuntu-24.04
@@ -23,7 +27,8 @@ jobs:
           persist-credentials: false
           sparse-checkout: scripts/github_labeler.py
           sparse-checkout-cone-mode: false
-      - name: Add topic labels only
+      # Topic labels only on opened; HOLD/BLOCKED follow explicit body markers.
+      - name: Topic labels and HOLD/BLOCKED state labels
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/github_labeler.py
