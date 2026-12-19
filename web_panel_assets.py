@@ -13,6 +13,8 @@ def send_html_file(self, ROOT, filename, code=200):
 def send_panel_asset(self, ROOT, url_path):
     # Exact URL allowlist: never interpolate user input into a filesystem path.
     assets = {
+        '/assets/theme-tokens.css': ('web/css/theme-tokens.css', 'text/css; charset=utf-8'),
+        '/assets/theme.js': ('web/js/theme.js', 'text/javascript; charset=utf-8'),
         '/assets/arena.css': ('web/css/arena.css', 'text/css; charset=utf-8'),
         '/assets/arena.js': ('web/js/arena.js', 'text/javascript; charset=utf-8'),
         '/assets/panel-icons.js': ('web/js/panel-icons.js', 'text/javascript; charset=utf-8'),
@@ -50,6 +52,10 @@ def send_panel_asset(self, ROOT, url_path):
             for piece in 'KQRBNP':
                 name = color + piece + '.svg'
                 assets[f'/assets/pieces/{style}/{name}'] = (f'web/pieces/{style}/{name}', 'image/svg+xml')
+    for family in ('inter', 'space-grotesk', 'jetbrains-mono'):
+        for subset in ('latin', 'latin-ext'):
+            name = f'{family}-{subset}-wght-normal.woff2'
+            assets[f'/assets/fonts/{name}'] = (f'web/vendor/fonts/{name}', 'font/woff2')
     entry = assets.get(url_path)
     if entry is None:
         self.send_error(404)

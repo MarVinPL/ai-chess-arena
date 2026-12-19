@@ -6,11 +6,19 @@ const {chromium} = require('playwright');
 const root = path.resolve(__dirname, '../..');
 const assets = {
   '/remote-workers': ['remote_workers.html', 'text/html'],
+  '/assets/theme-tokens.css': ['web/css/theme-tokens.css', 'text/css'],
+  '/assets/theme.js': ['web/js/theme.js', 'text/javascript'],
   '/assets/arena.css': ['web/css/arena.css', 'text/css'],
   '/assets/remote-workers.css': ['web/css/remote-workers.css', 'text/css'],
   '/assets/panel-icons.js': ['web/js/panel-icons.js', 'text/javascript'],
   '/assets/remote-workers.js': ['web/js/remote-workers.js', 'text/javascript'],
 };
+for (const family of ['inter', 'space-grotesk', 'jetbrains-mono']) {
+  for (const subset of ['latin', 'latin-ext']) {
+    const name = `${family}-${subset}-wght-normal.woff2`;
+    assets[`/assets/fonts/${name}`] = [`web/vendor/fonts/${name}`, 'font/woff2'];
+  }
+}
 const now = 1795920000;
 const workers = [
   {worker_id: 'android_' + 'a'.repeat(88), presence: 'online', credential_status: 'active',

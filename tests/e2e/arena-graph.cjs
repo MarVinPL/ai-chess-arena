@@ -6,10 +6,18 @@ const {chromium} = require('playwright');
 const root = path.resolve(__dirname, '../..');
 const assets = {
   '/graph': ['graph.html', 'text/html'],
+  '/assets/theme-tokens.css': ['web/css/theme-tokens.css', 'text/css'],
+  '/assets/theme.js': ['web/js/theme.js', 'text/javascript'],
   '/assets/arena.css': ['web/css/arena.css', 'text/css'],
   '/assets/arena-graph.css': ['web/css/arena-graph.css', 'text/css'],
   '/assets/arena-graph.js': ['web/js/arena-graph.js', 'text/javascript'],
 };
+for (const family of ['inter', 'space-grotesk', 'jetbrains-mono']) {
+  for (const subset of ['latin', 'latin-ext']) {
+    const name = `${family}-${subset}-wght-normal.woff2`;
+    assets[`/assets/fonts/${name}`] = [`web/vendor/fonts/${name}`, 'font/woff2'];
+  }
+}
 const hold = value => ({value, markers: value === 'HOLD' ? ['HOLD'] : []});
 const node = (number, extra) => Object.assign({number, kind: 'ISSUE', classification: 'ISSUE', state: 'OPEN', draft: null,
   hold: hold('UNKNOWN'), blocked: 'NO', labels: ['alpha'], queues: [], open_blockers: []}, extra);

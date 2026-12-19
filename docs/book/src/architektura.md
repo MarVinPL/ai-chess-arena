@@ -124,3 +124,7 @@ Filtrowanie, stabilne sortowanie oraz eksport tabeli wyników do formatu GFM Mar
 ## Moduł `arena_graph_panel.py` (#709)
 
 Dashboard grafu (AG-05) jest cienką warstwą odczytową nad modelem `AG03-MODEL-V1` budowanym offline przez `tools.arena_graph_model` na VPS. Moduł `arena_graph_panel.py` ładuje lokalną kopię pliku, sprawdza rozmiar (do 2 MiB), schemat i limity (4096 węzłów, 16384 krawędzi) i rzutuje dokument na stały zestaw pól, po czym `web_panel_read_api.py` zwraca go przez `GET /api/arena-graph/model`. Zależności: tylko biblioteka standardowa; brak sieci, procesów potomnych i tokenów. Przepływ danych pozostaje jednokierunkowy: GitHub → adapter na VPS → plik modelu → (ręczna kopia) → panel.
+
+## Warstwa tokenów designu (#749)
+
+Wygląd panelu ma jedną warstwę tokenów: `web/css/theme-tokens.css` (kolory dla trybu ciemnego i jasnego, kroje `--font-body`, `--font-display`, `--font-mono`, `@font-face` samohostowanych fontów OFL) ładowaną przed `arena.css` na stronach `index.html`, `remote_workers.html` i `graph.html`, oraz mały skrypt `web/js/theme.js`, który przed pierwszym malowaniem ustawia `html[data-theme]` z `localStorage`. Pozostałe arkusze modułów i SVG rysowane w `eval-bar.js` oraz `elo-history.js` odwołują się do tokenów przez `var(--…)`, więc kolejne etapy EPIC #756 (#750–#753) zmieniają układ, a nie kolory w wielu plikach. `arena-graph.css` zachowuje na razie własne zmienne i `prefers-color-scheme`; przejście na tokeny należy do #753.
