@@ -106,3 +106,7 @@ Logika sterowania odtwarzaniem powtórek została wydzielona do samowystarczalne
 ## Moduł skrótów szachownicy i szybkiego kopiowania FEN/PGN (#684)
 
 Obsługa skrótów klawiszowych, obracania orientacji szachownicy (`toggleBoardFlip`), deterministycznego formatowania zapisu ruchów (`formatMovesAsPgn`) oraz detekcji edytowalnych kontrolek (`isEditableTarget`) została wydzielona do czysto klienckiego modułu `web/js/board-shortcuts.js` (eksponującego `window.ArenaBoardShortcuts` oraz `module.exports`) i arkusza `web/css/board-shortcuts.css`, zarejestrowanych w ścisłej allowliście `web_panel_assets.py`. Moduł działa wyłącznie po stronie przeglądarki, podpina się nieinwazyjnie do `window.draw` bez modyfikacji `arena.js` i bez zmian po stronie backendu ani bazy danych.
+
+## Kliencki moduł narzędzi tabeli wyników (#685)
+
+Filtrowanie, stabilne sortowanie oraz eksport tabeli wyników do formatu GFM Markdown zostały wydzielone do niezależnych zasobów statycznych `web/js/leaderboard-tools.js` (eksportującego czyste funkcje `filterRows`, `sortRows`, `escapeMarkdownCell` i `formatMarkdownTable` przez `module.exports` oraz `window.ArenaLeaderboardTools`) i `web/css/leaderboard-tools.css`, zarejestrowanych w ścisłej allowliście `web_panel_assets.py` i ładowanych w `index.html` przed `arena.js`. Moduł działa wyłącznie po stronie przeglądarki nad istniejącą tabelą `#tournament-standings` bez zmian w backendzie ani w `web/js/arena.js`, obserwując przebudowy tabeli wyłącznie przez `MutationObserver` i nie wykonując żadnych mutacji DOM w stanie domyślnym.

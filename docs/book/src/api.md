@@ -127,3 +127,7 @@ Allowlista statyczna `web_panel_assets.py` została rozszerzona o dwa jawnie wym
 ## Zasoby statyczne skrótów szachownicy (#684)
 
 Allowlista statyczna `web_panel_assets.py` została rozszerzona o dwa jawnie wymienione zasoby: `GET /assets/board-shortcuts.css` (`text/css; charset=utf-8`) oraz `GET /assets/board-shortcuts.js` (`text/javascript; charset=utf-8`), serwowane wyłącznie za bramką sesji panelu z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`. Moduł działa wyłącznie lokalnie w przeglądarce; zamrożony inwentarz tras HTTP i API pozostaje bez zmian.
+
+## Zasoby statyczne narzędzi tabeli wyników (#685)
+
+Allowlista statyczna `web_panel_assets.py` została rozszerzona o dwa jawnie wymienione zasoby: `GET /assets/leaderboard-tools.css` (`text/css; charset=utf-8`) oraz `GET /assets/leaderboard-tools.js` (`text/javascript; charset=utf-8`), serwowane wyłącznie za bramką sesji panelu WWW z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`. Moduł działa całkowicie po stronie klienta i nie dodaje nowych tras HTTP ani zmian w zamrożonym inwentarzu `/api/*`.

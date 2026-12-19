@@ -1,0 +1,115 @@
+/* Issue #685: Compact leaderboard filter, sort, and Markdown copy toolbar. */
+.leaderboard-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0 10px;
+  padding: 10px;
+  border: 1px solid #304854;
+  border-radius: 10px;
+  background: #0e1b24;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.leaderboard-tools__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.leaderboard-tools__field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1 1 150px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.leaderboard-tools__label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #d6e6ef;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.leaderboard-tools__input,
+.leaderboard-tools__select {
+  width: 100%;
+  min-width: 44px;
+  min-height: 44px;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid #829da8;
+  border-radius: 8px;
+  background: #0c1820;
+  color: #eef4f8;
+  font-size: 14px;
+  line-height: 1.35;
+}
+
+.leaderboard-tools__input::placeholder {
+  color: #9bb4c0;
+}
+
+.leaderboard-tools__btn {
+  flex: 0 1 auto;
+  min-width: 44px;
+  min-height: 44px;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 8px 12px;
+  background: #293d49;
+  border: 1px solid #405967;
+  color: #f1fffc;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.leaderboard-tools__input:focus-visible,
+.leaderboard-tools__select:focus-visible,
+.leaderboard-tools__btn:focus-visible {
+  outline: 3px solid #f1d99d;
+  outline-offset: 3px;
+}
+
+.leaderboard-tools__status {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #c6d6c7;
+  overflow-wrap: anywhere;
+}
+
+.leaderboard-tools__status:empty {
+  display: none;
+}
+
+@media (orientation: portrait), (max-width: 760px), (pointer: coarse) {
+  .leaderboard-tools {
+    padding: 8px;
+  }
+
+  .leaderboard-tools__controls {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .leaderboard-tools__field,
+  .leaderboard-tools__input,
+  .leaderboard-tools__select,
+  .leaderboard-tools__btn {
+    width: 100%;
+    min-width: 44px;
+    min-height: 44px;
+    max-width: 100%;
+  }
+}

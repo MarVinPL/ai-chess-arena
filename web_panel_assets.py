@@ -27,6 +27,8 @@ def send_panel_asset(self, ROOT, url_path):
         '/assets/panel-alerts.js': ('web/js/panel-alerts.js', 'text/javascript; charset=utf-8'),
         '/assets/move-telemetry.css': ('web/css/move-telemetry.css', 'text/css; charset=utf-8'),
         '/assets/move-telemetry.js': ('web/js/move-telemetry.js', 'text/javascript; charset=utf-8'),
+        '/assets/leaderboard-tools.css': ('web/css/leaderboard-tools.css', 'text/css; charset=utf-8'),
+        '/assets/leaderboard-tools.js': ('web/js/leaderboard-tools.js', 'text/javascript; charset=utf-8'),
         '/assets/remote-workers.css': ('web/css/remote-workers.css', 'text/css; charset=utf-8'),
         '/assets/remote-workers.js': ('web/js/remote-workers.js', 'text/javascript; charset=utf-8'),
         '/assets/eval-bar.css': ('web/css/eval-bar.css', 'text/css; charset=utf-8'),

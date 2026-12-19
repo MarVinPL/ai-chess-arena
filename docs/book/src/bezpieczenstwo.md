@@ -231,3 +231,7 @@ Zasoby `/assets/replay-player.css` oraz `/assets/replay-player.js` są rejestrow
 ## Granica bezpieczeństwa modułu skrótów szachownicy (#684)
 
 Zasoby `/assets/board-shortcuts.css` i `/assets/board-shortcuts.js` są serwowane wyłącznie przez dokładną, statyczną allowlistę `web_panel_assets.py` (bez interpolacji ścieżek, za bramką sesji panelu WWW, z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`). Moduł nie używa `innerHTML`, `outerHTML`, `insertAdjacentHTML` ani `eval`, aktualizuje komunikaty wyłącznie przez `textContent`, oczyszcza wartości nagłówków i tokenów PGN ze znaków kontrolnych oraz ignoruje skróty w polach edytowalnych i przy wciśniętych klawiszach modyfikujących (`Ctrl`/`Alt`/`Meta`). Kopiowanie do schowka korzysta z `navigator.clipboard` z bezpiecznym, natychmiast sprzątanym fallbackiem `execCommand('copy')`.
+
+## Granica bezpieczeństwa narzędzi tabeli wyników (#685)
+
+Zasoby `/assets/leaderboard-tools.css` i `/assets/leaderboard-tools.js` są udostępniane wyłącznie poprzez dokładną, statyczną allowlistę w `web_panel_assets.py` (bez interpolacji ścieżek, z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`, za bramką sesji przeglądarki). Moduł `web/js/leaderboard-tools.js` nie używa `innerHTML`, `outerHTML`, `insertAdjacentHTML` ani `eval`, wpisując komunikaty stanu wyłącznie przez `textContent`, a funkcja `escapeMarkdownCell` bezpiecznie escapuje znaki `|`, `\n` i `\r` przy generowaniu tabeli GFM Markdown do schowka.
