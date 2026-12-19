@@ -100,3 +100,7 @@ W ścieżce compile-only Android (`android-worker-apk.yml`, #652) krok `Verify s
 ## Aktualizator Windows (#724)
 
 Konfiguracja Tauri zawiera sekcję `plugins.updater` z pustym kluczem publicznym, więc na żadnej platformie aktualizator nie jest aktywny. Rejestracja jest możliwa wyłącznie na Windows; Linux (wstrzymany) i macOS (planowany) jej nie mają. `bundle.active` pozostaje `false`, więc CI nadal buduje tylko niepodpisany EXE. Instalator NSIS i podpisywanie to kolejne etapy [#724](https://github.com/MarVinPL/ai-chess-arena/issues/724).
+
+## Instalator Windows (#724, etap 2a)
+
+Bundling jest włączony tylko nakładką `tauri.windows.conf.json`; bazowa konfiguracja dalej ma `bundle.active=false`. CI Windows buduje i testuje (cicha instalacja/deinstalacja) niepodpisany instalator NSIS. To dowód kompilacji i instalowalności na hostowanym runnerze, nie odbiór na fizycznym Windows ani wydanie.
