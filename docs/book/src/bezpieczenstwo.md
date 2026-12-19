@@ -253,3 +253,7 @@ Zasoby `/assets/leaderboard-tools.css` i `/assets/leaderboard-tools.js` są udos
 ## Granica bezpieczeństwa tworzenia poświadczeń Workera (#691)
 
 Warstwa `create_new` w `remote_worker_tokens.py` zwraca sekret tokenu tylko przy pierwszym zatwierdzonym wykonaniu, a w bazie zapisuje wyłącznie jego skrót SHA-256 oraz potwierdzenie operacji bez haseł, tokenów i skrótów. Znacznik `credential_revision` jest nieprzejrzystym HMAC z losowym kluczem procesu (po restarcie koordynatora przestaje być ważny), nie ujawnia skrótu i nie służy do uwierzytelniania. Warstwa danych nie zastępuje autoryzacji: bez bramki Admin z #692 nie istnieje żadna trasa HTTP ani element interfejsu, które by ją wywoływały.
+
+## Historia aktualizacji nie jest autoryzacją (#375)
+
+Zdarzenia aktualizacji pochodzą z deklaracji klienta i nie są atestacją. Zapis wymaga ważnego tokenu Workera sprawdzanego w transakcji; odwołany token nie dopisze zdarzenia, a inny Worker nie może kontynuować cudzej operacji ani użyć cudzego `event_id`. Zdarzenia nie zawierają tokenów ani sekretów, nie autoryzują instalacji, nie zwalniają hold i nie wpływają na przydział zadań. Utrata zdarzenia oznacza lukę lub stan `unknown`, nigdy sukces.

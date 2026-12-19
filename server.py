@@ -51,6 +51,7 @@ from worker_backend import dispatch_worker_post
 from web_panel_backend import dispatch_panel_get, dispatch_panel_post
 from web_panel_assets import send_html_file, send_panel_asset
 import remote_worker_jobs
+import remote_worker_update_events
 import remote_worker_version_reports
 import android_release_feed
 
@@ -502,6 +503,7 @@ def db_init():
                 c.execute(f'ALTER TABLE games ADD COLUMN {name} {declaration}')
     hf_candidate_downloads.init_db(DB)
     remote_worker_version_reports.initialize_version_reports(DB)
+    remote_worker_update_events.initialize_update_events(DB)
 
 
 def _hf_download_planner_loop():
