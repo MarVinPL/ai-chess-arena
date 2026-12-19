@@ -2,6 +2,7 @@
 import ast
 from dataclasses import replace
 from pathlib import Path
+import json
 import ssl
 import tempfile
 import unittest
@@ -36,13 +37,15 @@ class FakeNet:
         self.error = error
         self.connections = []
         self.requests = []
+        self.bodies = []
 
     def factory(self, host, port, timeout, context):
         net = self
 
         class Conn:
-            def request(self, method, path, headers):
+            def request(self, method, path, headers, body=None):
                 net.requests.append((method, path, dict(headers)))
+                net.bodies.append(body)
                 if net.error:
                     raise net.error
 
@@ -55,6 +58,10 @@ class FakeNet:
 
         self.connections.append((host, port, timeout, context))
         return Conn()
+
+
+def json_bytes(doc):
+    return json.dumps(doc).encode()
 
 
 def path(req):
@@ -235,12 +242,84 @@ class HttpsContract(unittest.TestCase):
         self.assertEqual([s["reason"] for s in result["scopes"]].count("HTTP_DENIED"), 1)
         self.assertNotIn("SECRET_TEXT", repr(result))
 
+    def _app(self, replies, clock):
+        net = FakeNet(replies)
+        source = hx.AppTokenSource(11, 22, b"-----BEGIN SYNTHETIC KEY-----\nKEYMATERIAL\n",
+                                   connection_factory=net.factory, clock=lambda: clock[0],
+                                   signer=lambda app, key, now: "JWT.%d.%d" % (app, int(now)))
+        return net, source
+
+    @staticmethod
+    def _minted(token, expires="2026-12-19T05:00:00Z", permissions=None, repos=("ai-chess-arena",)):
+        doc = {"token": token, "expires_at": expires,
+               "permissions": permissions or dict(hx.APP_PERMISSIONS),
+               "repositories": [{"name": r, "full_name": "MarVinPL/" + r} for r in repos]}
+        return FakeResponse(201, json_bytes(doc))
+
+    def test_H15_app_token_mint_and_refresh(self):
+        mint_path = "/app/installations/22/access_tokens"
+        t1, t2 = "ghs_" + "a" * 36, "ghs_" + "b" * 36
+        start = 1797652800.0  # 2026-12-19T04:00:00Z
+        clock = [start]
+        net, source = self._app({mint_path: [self._minted(t1), self._minted(t2, "2026-12-19T06:00:00Z")]}, clock)
+        self.assertEqual(source.token(), t1)
+        method, sent_path, headers = net.requests[0]
+        self.assertEqual((method, sent_path, headers["Authorization"]), ("POST", mint_path, "Bearer JWT.11.%d" % start))
+        self.assertEqual(source.token(), t1)          # cached
+        clock[0] = start + 3600 - 299                 # inside refresh margin
+        self.assertEqual(source.token(), t2)
+        self.assertEqual(source.mints, 2)
+        self.assertNotIn("KEYMATERIAL", repr(source))
+        self.assertNotIn(t2, repr(source))
+        req = ag.request(ag.Operation.E01)
+        net.replies[path(req)] = [FakeResponse(body=b'{"id":1,"full_name":"MarVinPL/ai-chess-arena"}')]
+        tr = hx.HttpsTransport(source, connection_factory=net.factory, clock=lambda: 0.0,
+                               sleep=lambda _: None, min_interval=0)
+        tr.send(req)
+        self.assertEqual(net.requests[-1][2]["Authorization"], "Bearer " + t2)
+
+    def test_H16_app_token_fail_closed(self):
+        mint_path = "/app/installations/22/access_tokens"
+        good = "ghs_" + "c" * 36
+        for reply, code in ((FakeResponse(401, b"{}"), "CREDENTIAL_UNAVAILABLE"),
+                            (FakeResponse(201, b"not json"), "CREDENTIAL_UNAVAILABLE"),
+                            (self._minted(good, permissions={**hx.APP_PERMISSIONS, "contents": "read"}), "CREDENTIAL_SCOPE"),
+                            (self._minted(good, permissions={"metadata": "read", "issues": "write", "pull_requests": "read"}), "CREDENTIAL_SCOPE"),
+                            (self._minted(good, repos=("ai-chess-arena", "other")), "CREDENTIAL_SCOPE"),
+                            (self._minted("bad token"), "CREDENTIAL_SCOPE")):
+            net, source = self._app({mint_path: [reply]}, [1797652800.0])
+            with self.assertRaisesRegex(hx.CredentialError, "^" + code + "$"):
+                source.token()
+        def boom(*_):
+            raise RuntimeError("KEYMATERIAL leaked?")
+        src = hx.AppTokenSource(1, 2, b"-----BEGIN X-----", connection_factory=FakeNet().factory, signer=boom)
+        with self.assertRaisesRegex(hx.CredentialError, "^CREDENTIAL_INVALID$"):
+            src.token()
+        for args in ((0, 2, b"-----BEGIN"), (1, 2, b"not a key"), ("1", 2, b"-----BEGIN"), (1, 2, b"-----BEGIN" + b"x" * 9000)):
+            with self.assertRaises(hx.CredentialError):
+                hx.AppTokenSource(*args)
+        net, source = self._app({mint_path: [self._minted(good)]}, [1797652800.0])
+        source.token()
+        self.assertEqual(net.requests[0][0], "POST")
+        self.assertEqual(json.loads(net.bodies[0]), {"repositories": ["ai-chess-arena"],
+                                                     "permissions": hx.APP_PERMISSIONS})
+
+    def test_H17_load_app_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "github-app-key").write_bytes(b"-----BEGIN SYNTHETIC-----\n")
+            env = {"CREDENTIALS_DIRECTORY": directory, "ARENA_GRAPH_APP_ID": "11", "ARENA_GRAPH_INSTALLATION_ID": "22"}
+            self.assertIn("app_id=11", repr(hx.load_app_source(env)))
+            for bad in ({**env, "ARENA_GRAPH_APP_ID": "x"}, {**env, "ARENA_GRAPH_INSTALLATION_ID": ""},
+                        {k: v for k, v in env.items() if k != "CREDENTIALS_DIRECTORY"}):
+                with self.assertRaisesRegex(hx.CredentialError, "^CREDENTIAL_MISSING$"):
+                    hx.load_app_source(bad)
+
     def test_H13_static_surface(self):
         parsed = ast.parse(Path(hx.__file__).read_text())
         imports = {a.name for n in ast.walk(parsed) if isinstance(n, ast.Import) for a in n.names}
         imports |= {n.module for n in ast.walk(parsed) if isinstance(n, ast.ImportFrom)}
-        self.assertEqual(imports, {"dataclasses", "http.client", "json", "os", "re", "ssl", "time",
-                                   "tools.arena_graph_offline"})
+        self.assertEqual(imports, {"dataclasses", "datetime", "http.client", "json", "jwt", "os", "re",
+                                   "ssl", "time", "tools.arena_graph_offline"})
         calls = {n.func.id for n in ast.walk(parsed) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
         self.assertFalse(calls & {"print", "exec", "eval", "__import__"})
         source = Path(hx.__file__).read_text()

@@ -5,6 +5,7 @@ no proxies, no retries beyond the AG-01 rule, no token in argv, environment, log
 exceptions or results. The token is read from the systemd credential directory.
 """
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 import http.client
 import json
 import os
@@ -29,6 +30,115 @@ RATE_FLOOR = 200
 
 class CredentialError(ValueError):
     """Fixed code only; never contains the path contents or the token."""
+
+
+APP_KEY_NAME = "github-app-key"
+APP_PERMISSIONS = {"metadata": "read", "issues": "read", "pull_requests": "read"}
+REPO_NAME = "ai-chess-arena"
+REFRESH_MARGIN_SECONDS = 300
+
+
+def _rs256_jwt(app_id, key_pem, now):
+    """Sign the 9-minute App JWT. PyJWT/cryptography come from Debian packages."""
+    import jwt  # noqa: PLC0415 - optional dependency, only for live App credentials
+    return jwt.encode({"iat": int(now) - 60, "exp": int(now) + 540, "iss": str(app_id)},
+                      key_pem, algorithm="RS256")
+
+
+class AppTokenSource:
+    """GitHub App installation tokens (1 h), minted on demand and refreshed before expiry.
+
+    The only non-GET request in AG-01: POST /app/installations/{id}/access_tokens with
+    repository and permissions narrowed to read-only on this repository.
+    """
+
+    def __init__(self, app_id, installation_id, key_pem, *, connection_factory=None,
+                 clock=time.time, signer=_rs256_jwt):
+        if (type(app_id) is not int or type(installation_id) is not int or app_id < 1
+                or installation_id < 1 or type(key_pem) is not bytes
+                or not key_pem.startswith(b"-----BEGIN") or len(key_pem) > 8192):
+            raise CredentialError("CREDENTIAL_INVALID") from None
+        self._app_id = app_id
+        self._installation_id = installation_id
+        self.__key = key_pem
+        self._factory = connection_factory or _default_connection
+        self._clock = clock
+        self._signer = signer
+        self.__token = None
+        self._expires = 0.0
+        self.mints = 0
+
+    def __repr__(self):
+        return f"AppTokenSource(app_id={self._app_id}, mints={self.mints})"
+
+    def token(self):
+        if self.__token is None or self._clock() >= self._expires - REFRESH_MARGIN_SECONDS:
+            self._mint()
+        return self.__token
+
+    def _mint(self):
+        try:
+            assertion = self._signer(self._app_id, self.__key, self._clock())
+        except Exception:  # noqa: BLE001 - never leak key material or library messages
+            raise CredentialError("CREDENTIAL_INVALID") from None
+        body = json.dumps({"repositories": [REPO_NAME], "permissions": APP_PERMISSIONS},
+                          sort_keys=True).encode("utf-8")
+        connection = None
+        try:
+            connection = self._factory(HOST, 443, TIMEOUT_SECONDS, tls_context())
+            connection.request("POST", f"/app/installations/{self._installation_id}/access_tokens",
+                               body=body, headers={
+                                   "Accept": "application/vnd.github+json",
+                                   "Authorization": "Bearer " + assertion,
+                                   "Content-Type": "application/json",
+                                   "User-Agent": USER_AGENT,
+                                   "X-GitHub-Api-Version": API_VERSION,
+                               })
+            resp = connection.getresponse()
+            status = resp.status
+            raw = resp.read(65537)
+        except (TimeoutError, OSError, http.client.HTTPException, ssl.SSLError, ValueError):
+            raise CredentialError("CREDENTIAL_UNAVAILABLE") from None
+        finally:
+            if connection is not None:
+                try:
+                    connection.close()
+                except Exception:  # noqa: BLE001
+                    pass
+        if status != 201 or len(raw) > 65536:
+            raise CredentialError("CREDENTIAL_UNAVAILABLE") from None
+        try:
+            doc = json.loads(raw.decode("utf-8"))
+            token = doc["token"]
+            expires = datetime.strptime(doc["expires_at"], "%Y-%m-%dT%H:%M:%SZ").replace(
+                tzinfo=timezone.utc).timestamp()
+            permissions = doc["permissions"]
+            repos = [r.get("name") for r in doc.get("repositories", [])]
+        except (ValueError, KeyError, TypeError, AttributeError, UnicodeError):
+            raise CredentialError("CREDENTIAL_UNAVAILABLE") from None
+        if (type(token) is not str or re.fullmatch(TOKEN_PATTERN, token) is None
+                or permissions != APP_PERMISSIONS or repos != [REPO_NAME]):
+            raise CredentialError("CREDENTIAL_SCOPE") from None
+        self.__token = token
+        self._expires = expires
+        self.mints += 1
+
+
+def load_app_source(environ=None):
+    """App ID / installation ID from the unit environment, key from LoadCredential."""
+    environ = os.environ if environ is None else environ
+    ids = [environ.get("ARENA_GRAPH_APP_ID"), environ.get("ARENA_GRAPH_INSTALLATION_ID")]
+    if any(type(v) is not str or re.fullmatch(r"[1-9][0-9]{0,15}", v) is None for v in ids):
+        raise CredentialError("CREDENTIAL_MISSING") from None
+    directory = environ.get("CREDENTIALS_DIRECTORY")
+    if type(directory) is not str or not directory.startswith("/"):
+        raise CredentialError("CREDENTIAL_MISSING") from None
+    try:
+        with open(os.path.join(directory, APP_KEY_NAME), "rb") as handle:
+            key = handle.read(8193)
+    except OSError:
+        raise CredentialError("CREDENTIAL_MISSING") from None
+    return AppTokenSource(int(ids[0]), int(ids[1]), key)
 
 
 def load_token(environ=None, max_bytes=512):
@@ -84,9 +194,13 @@ class HttpsTransport:
 
     def __init__(self, token, *, connection_factory=_default_connection,
                  clock=time.monotonic, sleep=time.sleep, min_interval=MIN_INTERVAL_SECONDS):
-        if type(token) is not str or re.fullmatch(TOKEN_PATTERN, token) is None:
+        if type(token) is AppTokenSource:
+            self.__source = token
+        elif type(token) is str and re.fullmatch(TOKEN_PATTERN, token) is not None:
+            self.__source = None
+        else:
             raise CredentialError("CREDENTIAL_INVALID") from None
-        self.__token = token
+        self.__token = token if self.__source is None else None
         self._factory = connection_factory
         self._clock = clock
         self._sleep = sleep
@@ -120,7 +234,7 @@ class HttpsTransport:
             connection = self._factory(HOST, 443, TIMEOUT_SECONDS, tls_context())
             connection.request("GET", path, headers={
                 "Accept": "application/vnd.github+json",
-                "Authorization": "Bearer " + self.__token,
+                "Authorization": "Bearer " + (self.__token or self.__source.token()),
                 "User-Agent": USER_AGENT,
                 "X-GitHub-Api-Version": API_VERSION,
             })
@@ -129,7 +243,7 @@ class HttpsTransport:
             link = resp.getheader("Link") or ""
             remaining = resp.getheader("X-RateLimit-Remaining")
             raw = resp.read(MAX_BYTES + 1)
-        except (TimeoutError, OSError, http.client.HTTPException, ssl.SSLError, ValueError):
+        except (TimeoutError, OSError, http.client.HTTPException, ssl.SSLError):
             return LiveResponse(timeout=True)
         finally:
             if connection is not None:
@@ -322,11 +436,17 @@ def _emit(document):
 
 def main():
     try:
-        transport = HttpsTransport(load_token())
+        source = (load_app_source() if os.environ.get("ARENA_GRAPH_APP_ID")
+                  else load_token())
+        transport = HttpsTransport(source)
     except CredentialError as exc:
         _emit({"schema": "AG01-QUALIFY-V1", "error": str(exc)})
         return 2
-    _emit(qualify(transport))
+    try:
+        _emit(qualify(transport))
+    except CredentialError as exc:
+        _emit({"schema": "AG01-QUALIFY-V1", "error": str(exc), "requests": len(transport.calls)})
+        return 2
     return 0
 
 
