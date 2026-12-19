@@ -17,7 +17,7 @@ import urllib.request
 GRADLE = "9.9.4"
 AGP = "9.5.3"
 AGP_FROM = "9.5.2"
-TAURI_CLI = "2.13.0"
+TAURI_CLI = "2.13.1"
 DISTRIBUTION_SHA256 = "b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b"
 AGP_JAR_SHA256 = "1fe359f8e9cd9dcd8d54c4f6547e43a24cf3a968064e34755a472c4eb410adcd"
 AGP_POM_SHA256 = "dee29ade82bed203dd7f111adf611cf5f4748df1bf7d26738bb4ddc6a017770c"
@@ -39,8 +39,8 @@ WRAPPER_FILES = {
     "gradlew.bat": ("gradlew.bat", "ad2fac6060c5b929bed15d428e09483e52747d0120874346861ad4ec324af64c"),
 }
 CLI_INTEGRITY = {
-    "@tauri-apps/cli": "sha512-NhPUU24BnPfofhfPlPCJFPHVG9sVq7B4V9zGCRXFEhXFeNnLtjwnHSDoiR3IXoJUumsKd/q6sNLsMr/rr88GBQ==",
-    "@tauri-apps/cli-linux-x64-gnu": "sha512-Riq+64bPGAFoLjgnqcslFIb0Rijnm5oCjLCX6xZETWClNPMADmHflCyNwLO7XO3s97Uv6ZX2yTnpwULAyII08A==",
+    "@tauri-apps/cli": "sha512-vWZwWKQonYVj82KWxLXXfY4v6wao53t+yFaDvwe+widsox7UJ2yJlzM/RKPFRyjNABkg9RTG6m7QprmZuyHk7g==",
+    "@tauri-apps/cli-linux-x64-gnu": "sha512-zwjFjOipdz2X6W9H77yCQGPVPrHy7qQheYKzVXXXoQR39IWsSqylgjgIZ+atq/HOoaEMyn5OxnhggHgjB7NgUg==",
 }
 PROPERTIES = "gradle/wrapper/gradle-wrapper.properties"
 AGP_FILES = {
