@@ -97,6 +97,7 @@
     {
       "paths": [
         "arena_auth.py",
+        "arena_auth_v2_install.py",
         "remote_worker_*token*.py",
         "remote_worker_*auth*.py",
         "remote_worker_*validation*.py",

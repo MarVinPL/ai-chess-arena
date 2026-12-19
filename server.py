@@ -1910,6 +1910,14 @@ if __name__ == '__main__':
     # Hold exclusive ownership before any database recovery or writes.
     _coordinator_lock = CoordinatorLock(DB).acquire()
     db_init()
+    if os.environ.get('ARENA_AUTH_V2_ENABLED') == '1':
+        # Explicit opt-in. V2 tables must already be installed offline; any
+        # failure aborts startup instead of silently falling back, and
+        # unsetting the variable restores V1 unchanged.
+        ARENA_AUTH_V2 = arena_auth.ArenaAuthV2(
+            DB, _coordinator_lock, origin=os.environ.get('ARENA_AUTH_ORIGIN', ''))
+        ARENA_AUTH_V2.start_epoch()
+        print('RBAC V2 enabled', flush=True)
     remote_worker_job_registry.WorkerJobRegistry(DB).recover_after_restart()
     deployment = resolve_runtime_deployment()
     lease_broker = None
