@@ -23,6 +23,7 @@ import model_permissions
 import model_review_submissions
 import model_store
 import remote_worker_metrics
+import remote_worker_update_events
 import remote_worker_version_reports
 import runtime_executor
 import tournament_eta
@@ -554,6 +555,12 @@ def dispatch_panel_read(self, path, raw_path, user, *, DB, lock, state, get_live
             self.send_json(remote_worker_version_reports.latest_version_reports(DB))
         except sqlite3.Error:
             self.send_json({'error': 'Nie udało się odczytać raportów wersji'}, 503)
+        return
+    if path == '/api/remote-workers/update-history':
+        try:
+            self.send_json(remote_worker_update_events.update_history(DB))
+        except sqlite3.Error:
+            self.send_json({'error': 'Nie udało się odczytać historii aktualizacji'}, 503)
         return
     if path.startswith('/assets/'):
         self.send_panel_asset(path)
