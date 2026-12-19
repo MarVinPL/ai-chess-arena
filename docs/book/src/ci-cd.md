@@ -651,3 +651,7 @@ Opis mechanizmu z `tools/android_release_registry.py` na `main`. Obecność kodu
 ## Instalator NSIS w jobie Windows (#724, etap 2a)
 
 Job `windows` w `worker-multiplatform.yml` po kompilacji EXE buduje niepodpisany instalator NSIS (`tauri build --bundles nsis`), sprawdza PE, brak podpisu Authenticode i brak plików `.sig`, a następnie wykonuje cichą instalację per-user i deinstalację na runnerze. Zmiana `remote_worker_gui/src-tauri/tauri.windows.conf.json` uruchamia wyłącznie job Windows. Na `main` instalator i jego SHA-256 trafiają do artefaktu `worker-windows-unsigned`. Job nadal nie ma sekretów ani uprawnień zapisu.
+
+## Zaufane podpisywanie aktualizacji Windows (#724, etap 2b)
+
+`worker-windows-update-signing.yml` uruchamia się wyłącznie ręcznie (`workflow_dispatch`) z `main` i dla dokładnego SHA. Job `guard` odmawia bez klucza publicznego w `tauri.conf.json` (`scripts/windows_updater_manifest.py check-config`). Job `sign` działa w environment `windows-update-signing` (akceptacja właściciela) i jako jedyny dostaje sekrety `TAURI_SIGNING_PRIVATE_KEY` oraz hasło; nie używa cache Cargo i nie zapisuje cache. Job `manifest` bez sekretów weryfikuje SHA-256 i podpis minisign kluczem publicznym z repo, a dopiero potem zapisuje `latest.json`. Workflow tworzy tylko artefakt (`worker-windows-update-verified`), bez tagu i wydania.
