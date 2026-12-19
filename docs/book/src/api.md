@@ -131,3 +131,7 @@ Allowlista statyczna `web_panel_assets.py` została rozszerzona o dwa jawnie wym
 ## Zasoby statyczne narzędzi tabeli wyników (#685)
 
 Allowlista statyczna `web_panel_assets.py` została rozszerzona o dwa jawnie wymienione zasoby: `GET /assets/leaderboard-tools.css` (`text/css; charset=utf-8`) oraz `GET /assets/leaderboard-tools.js` (`text/javascript; charset=utf-8`), serwowane wyłącznie za bramką sesji panelu WWW z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`. Moduł działa całkowicie po stronie klienta i nie dodaje nowych tras HTTP ani zmian w zamrożonym inwentarzu `/api/*`.
+
+## Odczytowy endpoint modelu grafu `GET /api/arena-graph/model` (#709)
+
+Endpoint w `web_panel_read_api.py` leży za bramką sesji przeglądarki (`401` bez sesji) i zwraca zawsze `200` z obiektem `{"state": "OK" | "EMPTY" | "INVALID", ...}`. `EMPTY` oznacza brak pliku modelu, `INVALID` niesie stały kod przyczyny (`SCHEMA_MISMATCH`, `TOO_LARGE`, `NOT_JSON`, `LIMIT`, `DUPLICATE_NODE`, `DANGLING_EDGE` itd.), a `OK` zawiera `sha256` pliku i rzutowany `model` (schemat `AG03-MODEL-V1`). Panel nie wywołuje GitHuba i nie ma tokenu: czyta lokalną kopię `ag03-model-complete.json` (domyślnie `<katalog bazy>/arena-graph/ag03-model-complete.json`, nadpisywana zmienną `ARENA_GRAPH_MODEL_FILE`). Allowlista `web_panel_assets.py` obejmuje `GET /assets/arena-graph.css` i `GET /assets/arena-graph.js`; strona `GET /graph` serwuje `graph.html`. Brak zapisów: żaden endpoint POST nie dotyczy grafu.

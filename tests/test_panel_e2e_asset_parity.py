@@ -35,6 +35,9 @@ PAGE_FIXTURES = {
         "remote-workers.cjs",
         "visual-preview.cjs",
     ),
+    "graph.html": (
+        "arena-graph.cjs",
+    ),
 }
 
 _LINK_RE = re.compile(r'<link\b[^>]*\brel="stylesheet"[^>]*\bhref="(/assets/[^"]+)"')
