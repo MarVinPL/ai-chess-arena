@@ -74,7 +74,7 @@ class FakeGitHub:
     def issue_row(self, n):
         d = self.nodes[n]
         row = {"id": 10_000 + n, "number": n, "state": d["state"], "updated_at": d["updated_at"],
-               "title": SECRET, "body": SECRET, "repository_url": ag.ORIGIN + API,
+               "title": SECRET, "body": d.get("body", SECRET), "repository_url": ag.ORIGIN + API,
                "labels": [{"id": i, "name": LABELS[i], "color": "fff"} for i in d["labels"]]}
         if d["kind"] == "PR":
             row["pull_request"] = {"url": "x"}
@@ -204,7 +204,8 @@ class LiveProfile(unittest.TestCase):
         self.assertEqual(gh.methods, {"GET"})
         dumped = json.dumps([doc, nodes])
         self.assertNotIn(SECRET, dumped)
-        self.assertNotIn("bug", dumped)  # label names are not exported
+        self.assertNotIn("bug", json.dumps(nodes))  # label names only in the id->name table
+        self.assertEqual(doc["label_table"], [[1, "bug"], [2, "graph"], [3, "docs"]])
         self.assertNotIn("f0", dumped)  # file names are not exported
         for path in gh.paths:
             self.assertNotRegex(path, r"/(comments|timeline)|/pulls/\d+$")  # E05/E06/E07 OFF
@@ -383,6 +384,58 @@ class LiveProfile(unittest.TestCase):
         self.assertEqual(lv.project_live(op, row, ag.REPO_ID)["parent"], lv.FOREIGN)
         row["parent_issue_url"] = ag.ORIGIN + f"/repositories/{ag.REPO_ID}/issues/5"
         self.assertEqual(lv.project_live(op, row, ag.REPO_ID)["parent"], 5)
+
+    def test_L20_hold_markers_from_status_section_only(self):
+        body = ("Intro text SECURITY HOLD in prose is ignored\n\n## Status\n"
+                "IMPLEMENTATION HOLD. " + SECRET + "\n\n## Ograniczenia\nINTEGRATION HOLD, RELEASE NO-GO\n")
+        self.assertEqual(lv.extract_hold(body), ("HOLD", ("HOLD", "IMPLEMENTATION HOLD")))
+        self.assertEqual(lv.extract_hold("## Status\nGotowe, zamknięte.\n"), ("NONE", ()))
+        self.assertEqual(lv.extract_hold("brak sekcji, ale HOLD w tekście"), ("UNKNOWN", ()))
+        self.assertEqual(lv.extract_hold(None), ("UNKNOWN", ()))
+        self.assertEqual(lv.extract_hold("## Status\nRELEASE NO-GO\n"), ("HOLD", ("RELEASE NO-GO",)))
+        far = "## Status\n" + "x" * 400 + " IMPLEMENTATION HOLD\n"
+        self.assertEqual(lv.extract_hold(far), ("NONE", ()))
+
+    def test_L21_hold_and_edges_in_inventory_without_text(self):
+        nodes = repo()
+        nodes[2]["body"] = "## Status\nDATA HOLD. " + SECRET + "\n"
+        nodes[3]["body"] = "## Status\nGotowe " + SECRET + "\n"
+        doc, inv = run(FakeGitHub(nodes))
+        by = {n["number"]: n for n in inv}
+        self.assertEqual(by[2]["hold"], {"value": "HOLD", "markers": ["DATA HOLD", "HOLD"]})
+        self.assertEqual(by[3]["hold"], {"value": "NONE", "markers": []})
+        self.assertEqual(by[4]["hold"]["value"], "UNKNOWN")
+        self.assertEqual(by[7]["hold"]["value"], "UNKNOWN")  # PR bodies are never read
+        self.assertEqual(by[1]["edges"]["sub"], {"own": [2, 3], "foreign": 0})
+        self.assertEqual(by[4]["edges"]["blocked_by"], {"own": [5], "foreign": 0})
+        self.assertEqual(by[5]["edges"]["blocking"], {"own": [4], "foreign": 0})
+        self.assertEqual(by[6]["edges"]["sub"], {"own": [], "foreign": 0})
+        self.assertEqual(by[7]["edges"], {})
+        self.assertNotIn(SECRET, json.dumps([doc, inv]))
+
+    def test_L22_edges_follow_drift_reread(self):
+        gh = FakeGitHub(repo())
+
+        def mutate(g):
+            g.nodes[4]["updated_at"] = "2026-12-19T01:00:00Z"
+            g.nodes[4]["blocked_by"] = [5, 6]
+            g.nodes[6]["blocking"] = [4]
+            g.nodes[6]["updated_at"] = "2026-12-19T01:00:00Z"
+        gh.before_b = mutate
+        doc, inv = run(gh)
+        by = {n["number"]: n for n in inv}
+        self.assertEqual(by[4]["edges"]["blocked_by"]["own"], [5, 6])
+        self.assertEqual(by[6]["edges"]["blocking"]["own"], [4])
+
+    def test_L23_unread_relation_is_absent_not_empty(self):
+        nodes = repo()
+        gh = FakeGitHub(nodes)
+        gh.status_override[API + "/issues/4/dependencies/blocked_by"] = 403
+        doc, inv = run(gh)
+        by = {n["number"]: n for n in inv}
+        self.assertNotIn("blocked_by", by[4]["edges"])
+        self.assertIn("BLOCKED_BY", doc["reasons"])
+        self.assertEqual(doc["status"], "PARTIAL")
 
 
 if __name__ == "__main__":

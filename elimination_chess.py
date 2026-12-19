@@ -57,6 +57,14 @@ class EliminationBoard(chess.Board):
                     continue
                 yield move
 
+    def generate_legal_ep(self, from_mask=chess.BB_ALL, to_mask=chess.BB_ALL):
+        # python-chess filters en passant by king safety, which is not a rule
+        # here. board.fen() keeps the ep square only if this generator yields a
+        # move, so it must agree with legal_moves (Issue #690).
+        if self.is_variant_end():
+            return
+        yield from self.generate_pseudo_legal_ep(from_mask, to_mask)
+
     def is_legal(self, move: chess.Move) -> bool:
         # python-chess normally rejects moves that leave the moving side's king
         # attacked. That is intentionally not a rule in this variant.
