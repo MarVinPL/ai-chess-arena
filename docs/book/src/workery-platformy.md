@@ -71,7 +71,7 @@ Job Android zapisuje w logu także pomiary zainstalowanych narzędzi i drzewa no
 
 ## Przypięte narzędzia kompilacji (#508)
 
-Docelowe wspólne przypięcia CI/VPS to Node.js 26.15.0 LTS, npm/npx 12.2.3 i Rust/Cargo 1.100.1. Zmiana deklaracji w jobach Linux/Windows nie wznawia tych platform, ich warunki pause zachowano. Kontrole Rust i Android nadal nie publikują aplikacji ani nie zmieniają jej wersji; odbiór rzeczywistego builda i regresji pozostaje w istniejącym EPIC #505.
+Docelowe wspólne przypięcia CI/VPS to Node.js 26.15.1 LTS, npm/npx 12.2.3 i Rust/Cargo 1.100.1. Zmiana deklaracji w jobach Linux/Windows nie wznawia tych platform, ich warunki pause zachowano. Kontrole Rust i Android nadal nie publikują aplikacji ani nie zmieniają jej wersji; odbiór rzeczywistego builda i regresji pozostaje w istniejącym EPIC #505.
 
 Wybór Rust/Cargo odbywa się przez rustup bez zewnętrznej akcji, a oddzielny manualny tryb toolchain_only sprawdza Linux/Windows bez kompilacji i bez wznowienia zatrzymanych buildów.
 

@@ -154,7 +154,7 @@ jobs:
           key: ${{ steps.node-pin.outputs.key }}
       - uses: ./.github/actions/setup-node
         with:
-          node-version: '26.15.0'
+          node-version: '26.15.1'
           package-manager-cache: false
       - name: Install verified npm 12.2.3 in runner-local prefix
         working-directory: .
@@ -163,7 +163,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(node --version)" = v26.15.0
+          test "$(node --version)" = v26.15.1
           test "$(npm --version)" = 12.2.3
           test "$(npx --version)" = 12.2.3
       - name: Select versioned npm dependency cache
@@ -548,7 +548,7 @@ jobs:
           key: ${{ steps.node-pin.outputs.key }}
       - uses: ./.github/actions/setup-node
         with:
-          node-version: '26.15.0'
+          node-version: '26.15.1'
           package-manager-cache: false
       - name: Install verified npm 12.2.3 in runner-local prefix
         working-directory: .
@@ -557,7 +557,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(node --version)" = v26.15.0
+          test "$(node --version)" = v26.15.1
           test "$(npm --version)" = 12.2.3
           test "$(npx --version)" = 12.2.3
       - name: Select versioned npm dependency cache
@@ -972,7 +972,7 @@ jobs:
       - uses: ./.github/actions/setup-node
         if: ${{ inputs.hosted_mode != 'synthetic' }}
         with:
-          node-version: '26.15.0'
+          node-version: '26.15.1'
           package-manager-cache: false
       - name: Install verified npm 12.2.3 in runner-local prefix
         if: ${{ inputs.hosted_mode != 'synthetic' }}
@@ -983,7 +983,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(node --version)" = v26.15.0
+          test "$(node --version)" = v26.15.1
           test "$(npm --version)" = 12.2.3
           test "$(npx --version)" = 12.2.3
       - name: Read and validate setup-java gitlink
