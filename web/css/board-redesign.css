@@ -80,3 +80,19 @@
  #view-live .player-summary .player-badge{height:auto;padding:6px 8px}
  #view-live .player-summary .piece-count{padding:5px 8px}
 }
+
+/* #751 (EPIC #756): „Nocna arena” live view. Look only; IDs, ARIA and JS
+   behaviour are unchanged. */
+#league-message:empty{min-height:0;margin:0}
+.metric small{text-transform:uppercase;letter-spacing:.06em;font-weight:600}
+.metric strong,#view-live .moves,#view-live .piece-count{font-family:var(--font-mono);font-variant-numeric:tabular-nums}
+#view-live .metric{border:1px solid var(--ln)}
+#view-live .player-summary .player-badge{font-family:var(--font-display);font-weight:600}
+#view-live .board-topline .board-kicker{color:var(--ac-fg)}
+#view-live .controls button.stop:not(:disabled):hover{background:var(--dn);color:var(--acx)}
+@media(max-width:480px){
+ .top-actions{flex-wrap:nowrap;width:100%}
+ .top-actions #online{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ #theme-toggle [data-theme-label]{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+ #theme-toggle .arena-icon{margin:0}
+}
