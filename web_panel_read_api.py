@@ -15,6 +15,7 @@ import hf_candidate_downloads
 import hf_candidate_queue
 import hf_candidate_reviews
 import hf_candidate_runtime
+import arena_graph_panel
 import league
 import model_admission
 import model_allowlist
@@ -541,6 +542,12 @@ def dispatch_panel_read(self, path, raw_path, user, *, DB, lock, state, get_live
         return
     if path == '/remote-workers':
         self.send_html_file('remote_workers.html')
+        return
+    if path == '/graph':
+        self.send_html_file('graph.html')
+        return
+    if path == '/api/arena-graph/model':
+        self.send_json(arena_graph_panel.load(DB))
         return
     if path == '/api/remote-workers/versions':
         try:

@@ -73,6 +73,7 @@
         "index.html",
         "login.html",
         "remote_workers.html",
+        "graph.html",
         "web/**",
         "server.py"
       ],
@@ -326,6 +327,7 @@
     {
       "paths": [
         "web_panel_backend.py",
+        "arena_graph_panel.py",
         "web_panel_assets.py",
         "web_panel_read_api.py",
         "web_panel_write_api.py"
