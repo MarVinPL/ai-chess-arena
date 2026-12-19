@@ -8,6 +8,8 @@ in ``html[data-theme]``. Fonts are SIL OFL files served by the panel itself.
 import io
 import pathlib
 import re
+import shutil
+import subprocess
 import unittest
 
 import web_panel_assets
@@ -96,6 +98,38 @@ class ThemeTokenTests(unittest.TestCase):
         self.assertIn("mode === 'light' || mode === 'dark'", THEME_JS)
         self.assertIn("root.removeAttribute('data-theme')", THEME_JS)
         self.assertNotRegex(THEME_JS, r"innerHTML|eval\(|fetch\(")
+
+    def test_header_has_brand_mark_and_theme_toggle(self):
+        index = (ROOT / "index.html").read_text(encoding="utf-8")
+        self.assertIn('<span class="brand-mark" aria-hidden="true">♞</span>', index)
+        self.assertIn('<h1>♟ Local AI Chess Arena</h1>', index)
+        self.assertIn('<button id="theme-toggle" type="button" class="secondary theme-toggle" data-theme-toggle data-icon="eye"><span data-theme-label>', index)
+        self.assertLess(index.index('id="theme-toggle"'), index.index('id="logout"'))
+        nav = (ROOT / "web/css/navigation.css").read_text(encoding="utf-8")
+        self.assertIn(".arena-navigation{position:fixed;left:0;right:0;bottom:0", nav)
+        self.assertIn("scroll-padding-bottom", nav)
+
+    def test_theme_toggle_cycles_system_light_dark(self):
+        if not shutil.which("node"):
+            self.skipTest("Node.js unavailable")
+        script = r"""
+const fs=require('fs'),vm=require('vm'),assert=require('assert');
+const attrs={},store={},listeners={};
+const label={textContent:''};
+const button={querySelector(sel){assert.strictEqual(sel,'[data-theme-label]');return label},attrs:{},setAttribute(k,v){this.attrs[k]=v},addEventListener(t,f){listeners[t]=f}};
+const document={readyState:'complete',documentElement:{setAttribute(k,v){attrs[k]=v},removeAttribute(k){delete attrs[k]}},
+  querySelectorAll(sel){assert.strictEqual(sel,'[data-theme-toggle]');return [button]}};
+const localStorage={getItem:k=>k in store?store[k]:null,setItem:(k,v)=>{store[k]=String(v)},removeItem:k=>{delete store[k]}};
+const window={localStorage};
+vm.runInNewContext(fs.readFileSync('web/js/theme.js','utf8'),{document,window});
+const seen=[];
+for(let i=0;i<4;i++){seen.push([label.textContent,attrs['data-theme']||null,store['arena-theme']||null]);listeners.click();}
+assert.deepStrictEqual(seen,[
+ ['Motyw: systemowy',null,null],['Motyw: jasny','light','light'],['Motyw: ciemny','dark','dark'],['Motyw: systemowy',null,null]]);
+assert.strictEqual(button.attrs['aria-label'],'Motyw: jasny. Zmień na: ciemny');
+"""
+        result = subprocess.run(["node", "-e", script], cwd=ROOT, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_fonts_are_self_hosted_ofl_and_served_from_exact_allowlist(self):
         self.assertNotRegex(TOKENS, r"https?://")

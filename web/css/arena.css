@@ -10,6 +10,10 @@ body{background:var(--arena-bg);color:var(--arena-text);padding:clamp(12px,2.4vw
 .wrap{max-width:1180px}
 .top{margin-bottom:24px}
 .top h1{letter-spacing:-.035em}
+/* #750: brand mark (teal square with a knight) and header actions. */
+.brand{display:flex;align-items:center;gap:12px;min-width:0}
+.brand-mark{display:inline-grid;place-items:center;flex:none;width:44px;height:44px;border-radius:12px;background:var(--ac);color:var(--acx);font-size:28px;line-height:1}
+.top-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .sub{color:var(--arena-muted)}
 .pill{border-color:var(--ac-ln);background:var(--s2);color:var(--ac-fg)}
 .layout{grid-template-columns:minmax(0,1.12fr) minmax(280px,.88fr);align-items:start;gap:18px}
