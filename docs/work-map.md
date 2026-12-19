@@ -12,8 +12,7 @@ Kolejność pracy nadal wyznacza [CONTRIBUTING.md](../CONTRIBUTING.md): najstars
 | 2 | #686 | #683 | Po #682; wymaga rebase (wspólne `index.html`, `web_panel_assets.py`, `tests/e2e/*.cjs`). |
 | 3 | #687 | #684 | Po #686; wymaga rebase. |
 | 4 | #688 | #685 | Po #687; wymaga rebase. |
-| — | #711 | #705 | AG-01. |
-| — | #712 (draft) | #706 | AG-02, po #711; wymaga rebase (`docs/book/src/ci-cd.md`). |
+| — | #712 (draft) | #706 | AG-02; AG-01 (#711) zmergowany, #712 ma konflikt w `docs/book/src/ci-cd.md` i wymaga rebase. |
 | — | #673 (draft) | #638 | S03; koliduje z PR panelu w 4 plikach `docs/book/src/*`. |
 
 Grupa panelu WWW wzajemnie się wyklucza: każdy PR dopisuje swój CSS/JS w tej samej linii `index.html`, więc po merge jednego pozostałe mają konflikty. Test #689 (spójność zasobów panelu) wchodzi po #676, #683, #684 i #685.
@@ -178,9 +177,8 @@ Sub-issues: 0/5 zamkniętych.
 
 ### #704 EPIC: Arena Graph Adapter — odczytowy graf EPIC, Issues i PR
 
-Sub-issues: 0/6 zamkniętych.
+Sub-issues: 1/6 zamkniętych (#705 AG-01 przez PR #711).
 
-- #705 AG-01: Arena Graph Adapter — Transport i izolacja read-only
 - #706 AG-02: Arena Graph Adapter — Pełna paginacja i kompletność
 - #707 AG-03: Arena Graph Adapter — Model grafu i zależności
 - #708 AG-04: Arena Graph Adapter — Import macierzy P01–P86
@@ -243,7 +241,6 @@ Issue po lewej czeka na Issue po prawej.
 | #701 #698 S3 — Zbiorczy required check tests | #700 |
 | #702 #698 S4 — Deduplikacja push i pull_request | #701 |
 | #703 #698 S5 — Benchmark i końcowy odbiór | #702 |
-| #706 AG-02: Arena Graph Adapter — Pełna paginacja i kompletność | #705 |
 | #707 AG-03: Arena Graph Adapter — Model grafu i zależności | #706 |
 | #708 AG-04: Arena Graph Adapter — Import macierzy P01–P86 | #707 |
 | #709 AG-05: Arena Graph Adapter — Interaktywny dashboard | #708 |
