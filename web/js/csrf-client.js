@@ -32,11 +32,12 @@
     }
     var result = nativeFetch.call(this, input, options);
     // Expired session: send the user to the login form instead of leaving a dead panel.
+    // The Workers page shows its own "Sesja wygasła" notice, so its calls are left alone.
     result.then(function (response) {
       try {
         var target = new URL(typeof input === 'string' ? input : (input && input.url) || '', window.location.href);
         if (response && response.status === 401 && target.origin === window.location.origin &&
-            target.pathname.indexOf('/api/') === 0 && !/^\/api\/auth\//.test(target.pathname) &&
+            target.pathname.indexOf('/api/') === 0 && !/^\/api\/(auth|remote-workers)\//.test(target.pathname) &&
             window.location.pathname !== '/login') {
           window.arenaCsrf.clear();
           window.location.assign('/login?expired=1');

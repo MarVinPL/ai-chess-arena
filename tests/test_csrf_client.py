@@ -55,6 +55,7 @@ vm.runInNewContext(fs.readFileSync('web/js/csrf-client.js','utf8'),{window,Heade
 (async()=>{
  await window.fetch('/api/ok');await new Promise(r=>setTimeout(r,5));
  await window.fetch('/api/auth/login',{method:'POST'});await new Promise(r=>setTimeout(r,5));
+ await window.fetch('/api/remote-workers/registry');await new Promise(r=>setTimeout(r,5));
  await window.fetch('/api/state');await new Promise(r=>setTimeout(r,5));
  console.log(JSON.stringify(nav));
 })();
