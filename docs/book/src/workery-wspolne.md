@@ -87,7 +87,7 @@ Warstwa rekomendacji wywołuje istniejące `check_assignment` na tej samej trans
 
 ## Przypięcia wspólnej aplikacji Worker (#508)
 
-Manifest npm przypina @tauri-apps/cli do 2.13.0; Cargo.toml przypina tauri 2.13.0 i tauri-build 2.8.0. Odpowiadające lockfile są wersjonowaną częścią kandydata źródłowego dla wspólnego GUI i kodu Rust. Nie jest to zmiana kontraktu komunikacji, parowania, przydziału, tożsamości sesji lub STOP. Izolowana transformacja modułu Android nie modyfikuje rejestru Cargo ani jego cache. Rzeczywiste rozwiązywanie grafu i zgodność platformowa wymagają odbioru odpowiedniego builda; sam lockfile nie potwierdza działającego Workera.
+Manifest npm przypina @tauri-apps/cli do 2.13.1; Cargo.toml przypina tauri 2.13.1 i tauri-build 2.8.1. Odpowiadające lockfile są wersjonowaną częścią kandydata źródłowego dla wspólnego GUI i kodu Rust. Nie jest to zmiana kontraktu komunikacji, parowania, przydziału, tożsamości sesji lub STOP. Izolowana transformacja modułu Android nie modyfikuje rejestru Cargo ani jego cache. Rzeczywiste rozwiązywanie grafu i zgodność platformowa wymagają odbioru odpowiedniego builda; sam lockfile nie potwierdza działającego Workera.
 
 ## Obserwacyjna gotowość i karty telemetrii (#649)
 
