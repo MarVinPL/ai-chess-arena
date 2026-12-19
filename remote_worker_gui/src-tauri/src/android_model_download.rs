@@ -82,7 +82,7 @@ fn allowed_redirect(url: &Url) -> bool {
             "transfer.xethub.hf.co" | "huggingface.co"))
 }
 fn client() -> Result<Client, String> {
-    Client::builder()
+    crate::tls::client_builder()
         .redirect(redirect::Policy::custom(|attempt| {
             if attempt.previous().len() >= 3 || !allowed_redirect(attempt.url()) {
                 attempt.stop()

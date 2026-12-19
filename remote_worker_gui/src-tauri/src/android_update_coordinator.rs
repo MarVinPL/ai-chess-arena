@@ -339,7 +339,7 @@ fn valid_worker_id(worker_id: &str) -> bool {
 
 #[allow(dead_code)]
 fn update_http_client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
+    crate::tls::client_builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(12))
         .build().map_err(|_| "Nie można utworzyć klienta HTTPS".into())
@@ -1957,7 +1957,7 @@ pub(crate) async fn test_unavailable_stop_transport(
         }
     });
     let endpoint = reqwest::Url::parse(&format!("https://{address}/api/remote-workers/native-stop-recovery")).unwrap();
-    let client = reqwest::Client::builder().no_proxy()
+    let client = crate::tls::client_builder().no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(4)).build().unwrap();
     let result = stop_request_at(endpoint, client, StopRoute::Recovery,
@@ -2064,7 +2064,7 @@ mod stop_transport_tests {
             write!(stream, "HTTP/1.1 {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\nLocation: http://127.0.0.1:1/\r\n\r\n", status, body.len()).unwrap();
             let _ = stream.write_all(&body);
         });
-        let client = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none())
+        let client = crate::tls::client_builder().no_proxy().redirect(reqwest::redirect::Policy::none())
             .timeout(std::time::Duration::from_secs(4)).build().unwrap();
         let endpoint = reqwest::Url::parse(&format!("http://{address}/")).unwrap();
         let result = stop_request_at(endpoint, client, route, BASE, WORKER, "synthetic-token", NONCE, &report()).await;
@@ -2176,7 +2176,7 @@ mod stop_transport_tests {
         tauri::async_runtime::block_on(
             crate::credential_journal::tests::check_http_receipt_drain(raw, |stored| async move {
                 let report = crate::android_native_stop_outbox::test_decode_stop(&stored);
-                let client = reqwest::Client::builder().no_proxy()
+                let client = crate::tls::client_builder().no_proxy()
                     .redirect(reqwest::redirect::Policy::none())
                     .timeout(std::time::Duration::from_secs(3)).build().unwrap();
                 receipt_with_retry(
