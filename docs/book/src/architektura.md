@@ -110,3 +110,7 @@ Obsługa skrótów klawiszowych, obracania orientacji szachownicy (`toggleBoardF
 ## Kliencki moduł narzędzi tabeli wyników (#685)
 
 Filtrowanie, stabilne sortowanie oraz eksport tabeli wyników do formatu GFM Markdown zostały wydzielone do niezależnych zasobów statycznych `web/js/leaderboard-tools.js` (eksportującego czyste funkcje `filterRows`, `sortRows`, `escapeMarkdownCell` i `formatMarkdownTable` przez `module.exports` oraz `window.ArenaLeaderboardTools`) i `web/css/leaderboard-tools.css`, zarejestrowanych w ścisłej allowliście `web_panel_assets.py` i ładowanych w `index.html` przed `arena.js`. Moduł działa wyłącznie po stronie przeglądarki nad istniejącą tabelą `#tournament-standings` bez zmian w backendzie ani w `web/js/arena.js`, obserwując przebudowy tabeli wyłącznie przez `MutationObserver` i nie wykonując żadnych mutacji DOM w stanie domyślnym.
+
+## Moduł `arena_graph_panel.py` (#709)
+
+Dashboard grafu (AG-05) jest cienką warstwą odczytową nad modelem `AG03-MODEL-V1` budowanym offline przez `tools.arena_graph_model` na VPS. Moduł `arena_graph_panel.py` ładuje lokalną kopię pliku, sprawdza rozmiar (do 2 MiB), schemat i limity (4096 węzłów, 16384 krawędzi) i rzutuje dokument na stały zestaw pól, po czym `web_panel_read_api.py` zwraca go przez `GET /api/arena-graph/model`. Zależności: tylko biblioteka standardowa; brak sieci, procesów potomnych i tokenów. Przepływ danych pozostaje jednokierunkowy: GitHub → adapter na VPS → plik modelu → (ręczna kopia) → panel.
