@@ -146,3 +146,7 @@ Desktopowy Worker ma wtyczkę `tauri-plugin-updater` 2.14.1, rejestrowaną tylko
 ## Instalator NSIS Windows (#724, etap 2a)
 
 CI Windows buduje niepodpisany instalator NSIS per-user i sprawdza go cichą instalacją i deinstalacją. Szczegóły: [Windows Worker](workery-windows.md#instalator-nsis-w-ci-724-etap-2a).
+
+## Wygląd GUI „Nocna arena” (#754)
+
+GUI Workera używa tokenów kolorów panelu (#749) z trybem jasnym według systemu, fontów OFL pakowanych w `remote_worker_gui/public/fonts/`, znaku skoczka w nagłówku i dolnego paska sekcji na wąskich ekranach. ID, logika i CSP bez zmian. Szczegóły: [wspólne elementy Workera](workery-wspolne.md#wygląd-gui-nocna-arena-754).
