@@ -90,7 +90,7 @@ jobs:
           key: ${{ steps.node-pin.outputs.key }}
       - uses: ./.github/actions/setup-node
         with:
-          node-version: '26.15.0'
+          node-version: '26.15.1'
           # No post-job cache save from the APK build workspace.
           package-manager-cache: false
       - name: Install verified npm 12.2.3 in runner-local prefix
@@ -100,7 +100,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(node --version)" = v26.15.0
+          test "$(node --version)" = v26.15.1
           test "$(npm --version)" = 12.2.3
           test "$(npx --version)" = 12.2.3
       - name: Select versioned npm dependency cache
