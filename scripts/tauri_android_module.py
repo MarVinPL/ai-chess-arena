@@ -133,6 +133,11 @@ def read_regular(path, limit=2_000_000):
         return data
 
 
+DESKTOP_UPDATER = ("2.14.1", "d957abbcb3f9f6c76d22a3a0f012f30880640d0bccb5634d2b12a9937e4c872b")
+DESKTOP_UPDATER_SECTION = "[target.'cfg(not(any(target_os = \"android\", target_os = \"ios\")))'.dependencies]"
+DESKTOP_UPDATER_DECL = 'tauri-plugin-updater = { version = "=2.14.1", default-features = false, features = ["rustls-tls", "zip"] }'
+
+
 def lock_identity(worker):
     lock = tomllib.loads(read_regular(worker / "src-tauri/Cargo.lock").decode())
     pins = {
@@ -146,8 +151,21 @@ def lock_identity(worker):
             "version": version, "checksum": checksum,
             "source": "registry+https://github.com/rust-lang/crates.io-index",
         }.items()), "unqualified " + name + " crate lock")
-    require(not any(p["name"].startswith("tauri-plugin-") for p in lock["package"]),
-            "unqualified Tauri plugin graph")
+    # Issue #724: the only qualified plugin is the desktop-only updater. It ships no
+    # Android sources (no android_path in its build script) and Cargo.toml must declare
+    # it solely for non-mobile targets, so it is never compiled into the APK.
+    plugins = [p for p in lock["package"] if p["name"].startswith("tauri-plugin-")]
+    require(all(p["name"] == "tauri-plugin-updater" and all(p.get(k) == v for k, v in {
+        "version": DESKTOP_UPDATER[0], "checksum": DESKTOP_UPDATER[1],
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+    }.items()) for p in plugins) and len(plugins) <= 1, "unqualified Tauri plugin graph")
+    if plugins:
+        manifest = read_regular(worker / "src-tauri/Cargo.toml").decode()
+        desktop, separator, _ = manifest.partition(DESKTOP_UPDATER_SECTION)
+        section = manifest.split(DESKTOP_UPDATER_SECTION, 1)[1].split("\n[", 1)[0] if separator else ""
+        require(DESKTOP_UPDATER_DECL in section and "tauri-plugin-updater" not in desktop
+                and manifest.count("tauri-plugin-updater") == 1,
+                "Tauri updater plugin must be desktop-only")
 
 
 def archive_files(data):
