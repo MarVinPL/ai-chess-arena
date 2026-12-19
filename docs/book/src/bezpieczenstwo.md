@@ -220,6 +220,18 @@ Zasoby `/assets/elo-history.css` i `/assets/elo-history.js` są rejestrowane wy�
 
 Endpoint `GET /api/tournaments/<id>/bundle` znajduje się wyłącznie za bramką sesji przeglądarki panelu WWW (`401` bez sesji oraz dla tokenów maszynowych Workerów), waliduje identyfikator turnieju ścisłym wzorcem `[1-9][0-9]{0,17}`, wymusza połączenie SQLite `mode=ro` z `PRAGMA query_only = ON` oraz zwraca nagłówki `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` i deterministyczną nazwę pliku `tournament-<id>-bundle.json`. Projekcja czyta wyłącznie jawną allowlistę publicznych kolumn turnieju i partii — nigdy nie odczytuje ani nie serializuje tokenów Workerów, skrótów haseł, sekretów sesji ani surowych danych wewnętrznych. Zasób statyczny `/assets/tournament-bundle.js` podlega statycznej allowliście `web_panel_assets.py` i nie korzysta z `innerHTML`.
 
+## Granica bezpieczeństwa modułu debiutów ECO i podsumowania zwrotów (#676)
+
+Zasoby `/assets/eco-openings.css` oraz `/assets/eco-openings.js` są rejestrowane wyłącznie w statycznej allowliście `web_panel_assets.py` (bez interpolacji ścieżek, za bramką sesji panelu WWW, z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`). Moduł `web/js/eco-openings.js` renderuje kartę podsumowania wyłącznie przez bezpieczne API DOM (`document.createElement`, `textContent`, `setAttribute`) bez użycia surowych sinków HTML ani zewnętrznych połączeń sieciowych, neutralizując niezaufane ciągi w nazwach ruchów i PGN.
+
+## Granica bezpieczeństwa odtwarzacza powtórek partii (#683)
+
+Zasoby `/assets/replay-player.css` oraz `/assets/replay-player.js` są rejestrowane wyłącznie w statycznej allowliście `web_panel_assets.py` za bramką sesji przeglądarki (`Cache-Control: no-store`, `X-Content-Type-Options: nosniff`). Moduł `web/js/replay-player.js` buduje wszystkie elementy UI (przyciski, suwak, selektor prędkości, mini-szachownicę oraz podgląd FEN) wyłącznie przez bezpieczne API DOM (`document.createElement`, `setAttribute`, `textContent`) bez użycia `innerHTML`, `outerHTML` ani `insertAdjacentHTML`, waliduje wejściowe ciągi FEN/UCI/SAN i zatrzymuje aktywne timery przy zamknięciu lub przełączeniu podglądu partii.
+
+## Granica bezpieczeństwa modułu skrótów szachownicy (#684)
+
+Zasoby `/assets/board-shortcuts.css` i `/assets/board-shortcuts.js` są serwowane wyłącznie przez dokładną, statyczną allowlistę `web_panel_assets.py` (bez interpolacji ścieżek, za bramką sesji panelu WWW, z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`). Moduł nie używa `innerHTML`, `outerHTML`, `insertAdjacentHTML` ani `eval`, aktualizuje komunikaty wyłącznie przez `textContent`, oczyszcza wartości nagłówków i tokenów PGN ze znaków kontrolnych oraz ignoruje skróty w polach edytowalnych i przy wciśniętych klawiszach modyfikujących (`Ctrl`/`Alt`/`Meta`). Kopiowanie do schowka korzysta z `navigator.clipboard` z bezpiecznym, natychmiast sprzątanym fallbackiem `execCommand('copy')`.
+
 ## Granica bezpieczeństwa narzędzi tabeli wyników (#685)
 
 Zasoby `/assets/leaderboard-tools.css` i `/assets/leaderboard-tools.js` są udostępniane wyłącznie poprzez dokładną, statyczną allowlistę w `web_panel_assets.py` (bez interpolacji ścieżek, z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`, za bramką sesji przeglądarki). Moduł `web/js/leaderboard-tools.js` nie używa `innerHTML`, `outerHTML`, `insertAdjacentHTML` ani `eval`, wpisując komunikaty stanu wyłącznie przez `textContent`, a funkcja `escapeMarkdownCell` bezpiecznie escapuje znaki `|`, `\n` i `\r` przy generowaniu tabeli GFM Markdown do schowka.
