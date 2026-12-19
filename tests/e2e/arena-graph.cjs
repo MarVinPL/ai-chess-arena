@@ -18,16 +18,21 @@ for (const family of ['inter', 'space-grotesk', 'jetbrains-mono']) {
     assets[`/assets/fonts/${name}`] = [`web/vendor/fonts/${name}`, 'font/woff2'];
   }
 }
+// AG-06 (#710): the page must send the same CSP as web_panel_assets.py and show hostile text as text.
+const csp = /GRAPH_CSP = \(("[^"]*")\s*\n\s*("[^"]*")\)/.exec(readFileSync(path.join(root, 'web_panel_assets.py'), 'utf8'));
+assert.ok(csp, 'GRAPH_CSP not found in web_panel_assets.py');
+const graphCsp = JSON.parse(csp[1]) + JSON.parse(csp[2]);
+const XSS = ['<img src=x onerror="window.__xss=1">', '"><script>window.__xss=2</script>', 'javascript:window.__xss=3'];
 const hold = value => ({value, markers: value === 'HOLD' ? ['HOLD'] : []});
 const node = (number, extra) => Object.assign({number, kind: 'ISSUE', classification: 'ISSUE', state: 'OPEN', draft: null,
   hold: hold('UNKNOWN'), blocked: 'NO', labels: ['alpha'], queues: [], open_blockers: []}, extra);
 const model = {schema: 'AG03-MODEL-V1', status: 'COMPLETE', counts: {}, closing_references: 'PARTIAL/UNKNOWN',
-  nodes: [node(1, {classification: 'EPIC'}), node(2), node(3, {blocked: 'YES', open_blockers: [2], hold: hold('HOLD'), queues: ['q1']}),
+  nodes: [node(1, {classification: 'EPIC'}), node(2, {labels: ['alpha', XSS[0]]}), node(3, {blocked: 'YES', open_blockers: [2], hold: {value: 'HOLD', markers: ['HOLD', XSS[1]]}, queues: ['q1']}),
     node(4, {state: 'CLOSED', labels: ['beta']}), node(5, {kind: 'PR', classification: 'PR', draft: true, blocked: 'UNKNOWN', labels: []})],
   edges: [
     {type: 'PARENT_OF', from: 1, to: 2, evidence: ['E10:sub_issues']},
     {type: 'PARENT_OF', from: 1, to: 3, evidence: ['E10:sub_issues']},
-    {type: 'BLOCKS', from: 2, to: 3, evidence: ['E11:blocked_by', 'E12:blocking']},
+    {type: 'BLOCKS', from: 2, to: 3, evidence: ['E11:blocked_by', 'E12:blocking', XSS[2]]},
     {type: 'QUEUE_NEXT', from: 2, to: 3, evidence: ['BLOCKS'], queue: 'q1'},
     {type: 'PARENT_OF', from: 1, to: 4, evidence: ['E10:sub_issues']}]};
 
@@ -51,7 +56,8 @@ async function run() {
             if (url.origin !== 'http://arena.test') { problems.push('external ' + url.href); return route.abort(); }
             if (url.pathname in assets) {
               const [filename, contentType] = assets[url.pathname];
-              return route.fulfill({contentType, body: readFileSync(path.join(root, filename))});
+              const headers = url.pathname === '/graph' ? {'Content-Security-Policy': graphCsp} : {};
+              return route.fulfill({contentType, headers, body: readFileSync(path.join(root, filename))});
             }
             if (url.pathname === '/api/arena-graph/model') {
               assert.equal(route.request().method(), 'GET');
@@ -126,6 +132,22 @@ async function run() {
           const href = await page.$eval('#ag-info a', a => a.href);
           assert.match(href, /^https:\/\/github\.com\/MarVinPL\/ai-chess-arena\/issues\/[1-9][0-9]*$/);
           assert.equal(await page.$eval('#ag-info a', a => a.rel), 'noopener noreferrer');
+          // AG-06: hostile label/marker/evidence text stays inert text, CSP raised no violation
+          const labels = await page.$$eval('[data-group="label"] label', ls => ls.map(l => l.textContent));
+          assert.ok(labels.includes(XSS[0]), 'hostile label not shown as text');
+          let hostile = false;
+          for (let x = 4; x < box.width && !hostile; x += 6) {
+            for (let y = 4; y < Math.min(box.height, view.height - box.y - 2) && !hostile; y += 6) {
+              await page.mouse.click(box.x + x, box.y + y);
+              hostile = await page.evaluate(x => document.getElementById('ag-info').textContent.includes(x), XSS[1]);
+            }
+          }
+          assert.ok(hostile, 'node 3 details (hostile marker) not shown as text');
+          assert.ok((await page.textContent('#ag-info')).includes(XSS[2]), 'hostile evidence not shown as text');
+          assert.equal(await page.evaluate(() => window.__xss), undefined);
+          assert.equal(await page.$$eval('img, script:not([src]), iframe, object', e => e.length), 0);
+          const hrefs = await page.$$eval('#ag-info a[href]', as => as.map(a => a.getAttribute('href')));
+          assert.ok(hrefs.every(h => /^https:\/\/github\.com\/MarVinPL\/ai-chess-arena\/issues\/[1-9][0-9]*$/.test(h)), hrefs.join(' '));
         } finally {
           assert.deepEqual(problems, [], `${mode} ${width}: ${problems}`);
           await page.close();

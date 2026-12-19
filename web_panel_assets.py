@@ -1,5 +1,13 @@
 """Panel file responses and exact URL allowlist; authorization precedes dispatch."""
 
+# AG-06 (#710): the graph page renders data read from GitHub, so it gets a strict policy.
+# Same-origin assets only, no inline script, no framing; the page has no inline style.
+# #749: font-src 'self' for the self-hosted OFL fonts of the theme tokens.
+GRAPH_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; "
+             "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+HTML_CSP = {'graph.html': GRAPH_CSP}
+
+
 def send_html_file(self, ROOT, filename, code=200):
     body = (ROOT / filename).read_bytes()
     self.send_response(code)
@@ -7,6 +15,8 @@ def send_html_file(self, ROOT, filename, code=200):
     self.send_header('Content-Length', str(len(body)))
     self.send_header('Cache-Control', 'no-store')
     self.send_header('X-Content-Type-Options', 'nosniff')
+    if filename in HTML_CSP:
+        self.send_header('Content-Security-Policy', HTML_CSP[filename])
     self.end_headers()
     self.wfile.write(body)
 
