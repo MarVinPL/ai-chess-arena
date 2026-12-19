@@ -123,7 +123,7 @@ Filtrowanie, stabilne sortowanie oraz eksport tabeli wyników do formatu GFM Mar
 
 ## Moduł `arena_graph_panel.py` (#709)
 
-Dashboard grafu (AG-05) jest cienką warstwą odczytową nad modelem `AG03-MODEL-V1` budowanym offline przez `tools.arena_graph_model` na VPS. Moduł `arena_graph_panel.py` ładuje lokalną kopię pliku, sprawdza rozmiar (do 2 MiB), schemat i limity (4096 węzłów, 16384 krawędzi) i rzutuje dokument na stały zestaw pól, po czym `web_panel_read_api.py` zwraca go przez `GET /api/arena-graph/model`. Zależności: tylko biblioteka standardowa; brak sieci, procesów potomnych i tokenów. Przepływ danych pozostaje jednokierunkowy: GitHub → adapter na VPS → plik modelu → (ręczna kopia) → panel.
+Dashboard grafu (AG-05) jest cienką warstwą odczytową nad modelem `AG03-MODEL-V1` budowanym offline przez `tools.arena_graph_model` na VPS. Moduł `arena_graph_panel.py` ładuje lokalną kopię pliku, sprawdza rozmiar (do 2 MiB), schemat i limity (4096 węzłów, 16384 krawędzi) i rzutuje dokument na stały zestaw pól, po czym `web_panel_read_api.py` zwraca go przez `GET /api/arena-graph/model`. Zależności: tylko biblioteka standardowa; brak sieci, procesów potomnych i tokenów. Przepływ danych pozostaje jednokierunkowy: GitHub → adapter na VPS → plik modelu → (ręczna kopia) → panel. Ostatnią warstwą jest przeglądarka: `web_panel_assets.send_html_file` dokłada do `graph.html` ścisłe CSP (`HTML_CSP`), więc nawet wrogi tekst etykiety z GitHuba nie może uruchomić skryptu (AG-06, #710).
 
 ## Historia aktualizacji Workerów (#375)
 
