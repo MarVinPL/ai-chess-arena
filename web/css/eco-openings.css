@@ -2,10 +2,10 @@
 .eco-summary-card {
   margin-top: 10px;
   padding: 9px 10px;
-  border: 1px solid #304653;
+  border: 1px solid var(--ln);
   border-radius: 10px;
-  background: #0d1921;
-  color: #e8f1f5;
+  background: var(--s1);
+  color: var(--tx);
   min-width: 0;
   max-width: 100%;
   box-sizing: border-box;
@@ -28,7 +28,7 @@
 .eco-summary-card__title {
   font-size: 12px;
   font-weight: 700;
-  color: #e8f1f5;
+  color: var(--tx);
   min-width: 0;
 }
 
@@ -40,21 +40,21 @@
   font-weight: 700;
   letter-spacing: 0.03em;
   font-variant-numeric: tabular-nums;
-  border: 1px solid #3a5566;
-  background: #14242f;
-  color: #e8f1f5;
+  border: 1px solid var(--ln-2);
+  background: var(--s2);
+  color: var(--tx);
 }
 
 .eco-summary-card__eco-badge--matched {
-  background: #10383a;
-  color: #c2f7ef;
-  border-color: #2e7b7a;
+  background: var(--ac-bg);
+  color: var(--ac-fg);
+  border-color: var(--ac-strong);
 }
 
 .eco-summary-card__eco-badge--unknown {
-  background: #14242f;
-  color: #d8e6ee;
-  border-color: #3a5566;
+  background: var(--s2);
+  color: var(--tx);
+  border-color: var(--ln-2);
 }
 
 .eco-summary-card__opening {
@@ -66,7 +66,7 @@
   font-size: 13px;
   font-weight: 700;
   line-height: 1.35;
-  color: #f1f7fa;
+  color: var(--tx);
   overflow-wrap: anywhere;
 }
 
@@ -74,7 +74,7 @@
   margin-top: 2px;
   font-size: 11px;
   line-height: 1.35;
-  color: #bfd3df;
+  color: var(--tx-2);
   overflow-wrap: anywhere;
 }
 
@@ -91,34 +91,34 @@
   gap: 2px;
   padding: 6px 8px;
   border-radius: 8px;
-  border: 1px solid #2c4454;
-  background: #13232e;
+  border: 1px solid var(--ln);
+  background: var(--s2);
   min-width: 0;
 }
 
 .eco-summary-stat--warn {
-  background: #3a181e;
-  border-color: #8b3b45;
+  background: var(--s3);
+  border-color: var(--dn-ln);
 }
 
 .eco-summary-stat--clean {
-  background: #112e24;
-  border-color: #2d6d56;
+  background: var(--s2);
+  border-color: var(--ac-ln);
 }
 
 .eco-summary-stat__label {
   font-size: 10px;
   line-height: 1.25;
-  color: #c5d9e5;
+  color: var(--tx-2);
   overflow-wrap: anywhere;
 }
 
 .eco-summary-stat--warn .eco-summary-stat__label {
-  color: #f5ccd0;
+  color: var(--dn-fg);
 }
 
 .eco-summary-stat--clean .eco-summary-stat__label {
-  color: #c5ebd9;
+  color: var(--tx-2);
 }
 
 .eco-summary-stat__value {
@@ -126,22 +126,22 @@
   font-weight: 700;
   line-height: 1.2;
   font-variant-numeric: tabular-nums;
-  color: #f1f7fa;
+  color: var(--tx);
 }
 
 .eco-summary-stat--warn .eco-summary-stat__value {
-  color: #ffe5e7;
+  color: var(--tx);
 }
 
 .eco-summary-stat--clean .eco-summary-stat__value {
-  color: #e5faef;
+  color: var(--tx);
 }
 
 .eco-summary-card__swing {
   margin: 7px 0 0;
   font-size: 11px;
   line-height: 1.4;
-  color: #c8dbe6;
+  color: var(--tx-2);
   overflow-wrap: anywhere;
 }
 

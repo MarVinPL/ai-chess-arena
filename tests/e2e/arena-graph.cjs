@@ -6,10 +6,18 @@ const {chromium} = require('playwright');
 const root = path.resolve(__dirname, '../..');
 const assets = {
   '/graph': ['graph.html', 'text/html'],
+  '/assets/theme-tokens.css': ['web/css/theme-tokens.css', 'text/css'],
+  '/assets/theme.js': ['web/js/theme.js', 'text/javascript'],
   '/assets/arena.css': ['web/css/arena.css', 'text/css'],
   '/assets/arena-graph.css': ['web/css/arena-graph.css', 'text/css'],
   '/assets/arena-graph.js': ['web/js/arena-graph.js', 'text/javascript'],
 };
+for (const family of ['inter', 'space-grotesk', 'jetbrains-mono']) {
+  for (const subset of ['latin', 'latin-ext']) {
+    const name = `${family}-${subset}-wght-normal.woff2`;
+    assets[`/assets/fonts/${name}`] = [`web/vendor/fonts/${name}`, 'font/woff2'];
+  }
+}
 // AG-06 (#710): the page must send the same CSP as web_panel_assets.py and show hostile text as text.
 const csp = /GRAPH_CSP = \(("[^"]*")\s*\n\s*("[^"]*")\)/.exec(readFileSync(path.join(root, 'web_panel_assets.py'), 'utf8'));
 assert.ok(csp, 'GRAPH_CSP not found in web_panel_assets.py');

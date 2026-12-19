@@ -39,7 +39,9 @@ class ChessBoardUiTests(unittest.TestCase):
         self.assertIn('marker-end="url(#${marker})"', HTML)
 
     def test_turquoise_accent_and_responsive_layout_are_defined(self):
-        self.assertIn('--arena-accent:#35d2c0', HTML)
+        # Issue #749: the accent comes from the shared design tokens.
+        self.assertIn('--arena-accent:var(--ac)', HTML)
+        self.assertIn('--ac:#3fd0bd', (ROOT / "web/css/theme-tokens.css").read_text(encoding="utf-8"))
         self.assertIn('background:var(--arena-light)', HTML)
         self.assertIn('background:var(--arena-dark)', HTML)
         self.assertRegex(HTML, r'@media\(orientation:portrait\),\(max-width:760px\)')

@@ -1,0 +1,46 @@
+/* Issue #749 (EPIC #756): design tokens „Nocna arena” and light/dark mode.
+   Dark is the default; light follows prefers-color-scheme unless the user
+   chose a mode (web/js/theme.js sets html[data-theme]). Fonts: SIL OFL 1.1,
+   self-hosted (web/vendor/fonts/OFL-*.txt), no external hosts. */
+@font-face{font-family:'Arena Inter';font-style:normal;font-display:swap;font-weight:100 900;src:url(/assets/fonts/inter-latin-ext-wght-normal.woff2) format('woff2');unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF}
+@font-face{font-family:'Arena Inter';font-style:normal;font-display:swap;font-weight:100 900;src:url(/assets/fonts/inter-latin-wght-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:'Arena Space Grotesk';font-style:normal;font-display:swap;font-weight:300 700;src:url(/assets/fonts/space-grotesk-latin-ext-wght-normal.woff2) format('woff2');unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
+@font-face{font-family:'Arena Space Grotesk';font-style:normal;font-display:swap;font-weight:300 700;src:url(/assets/fonts/space-grotesk-latin-wght-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:'Arena JetBrains Mono';font-style:normal;font-display:swap;font-weight:100 800;src:url(/assets/fonts/jetbrains-mono-latin-ext-wght-normal.woff2) format('woff2');unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
+@font-face{font-family:'Arena JetBrains Mono';font-style:normal;font-display:swap;font-weight:100 800;src:url(/assets/fonts/jetbrains-mono-latin-wght-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+:root{
+ --font-body:'Arena Inter',Inter,system-ui,-apple-system,'Segoe UI',sans-serif;
+ --font-display:'Arena Space Grotesk','Arena Inter',system-ui,sans-serif;
+ --font-mono:'Arena JetBrains Mono',ui-monospace,'Cascadia Mono',monospace;
+ color-scheme:dark;
+ --bg:#0b1117;--s1:#121b24;--s2:#16212c;--s3:#1c2936;
+ --ln:#263544;--ln-2:#3a4c5e;
+ --tx:#e6edf3;--tx-2:#c6d2dd;--mu:#9fb0c0;
+ --ac:#3fd0bd;--acx:#06201d;--ac-fg:#a9efe5;--ac-bg:#11312f;--ac-ln:#24524d;--ac-strong:#3b8f86;
+ --am:#f0b45b;--am-fg:#f6d89c;--am-bg:#34270f;--am-ln:#8a6a2e;
+ --dn:#ff8a7a;--dn-fg:#ffcac3;--dn-bg:#3b1b1f;--dn-ln:#8b3f45;
+ --ok:#6fdc9c;--ok-bg:#1a5e3c;
+}
+:root[data-theme="light"]{
+ color-scheme:light;
+ --bg:#f3f5f7;--s1:#ffffff;--s2:#f6f8fa;--s3:#eaeff3;
+ --ln:#d3dce4;--ln-2:#a9b8c5;
+ --tx:#0f1a24;--tx-2:#2a3946;--mu:#4b5c6c;
+ --ac:#0a776c;--acx:#ffffff;--ac-fg:#065c54;--ac-bg:#e2f4f1;--ac-ln:#a9d9d2;--ac-strong:#3f978d;
+ --am:#8a4f00;--am-fg:#7a4600;--am-bg:#fcf1dd;--am-ln:#d2a865;
+ --dn:#b3261e;--dn-fg:#9b1f18;--dn-bg:#fce8e6;--dn-ln:#df9d97;
+ --ok:#1b7443;--ok-bg:#d8f1e2;
+}
+@media (prefers-color-scheme: light){
+ :root:not([data-theme="dark"]){
+  color-scheme:light;
+  --bg:#f3f5f7;--s1:#ffffff;--s2:#f6f8fa;--s3:#eaeff3;
+  --ln:#d3dce4;--ln-2:#a9b8c5;
+  --tx:#0f1a24;--tx-2:#2a3946;--mu:#4b5c6c;
+  --ac:#0a776c;--acx:#ffffff;--ac-fg:#065c54;--ac-bg:#e2f4f1;--ac-ln:#a9d9d2;--ac-strong:#3f978d;
+  --am:#8a4f00;--am-fg:#7a4600;--am-bg:#fcf1dd;--am-ln:#d2a865;
+  --dn:#b3261e;--dn-fg:#9b1f18;--dn-bg:#fce8e6;--dn-ln:#df9d97;
+  --ok:#1b7443;--ok-bg:#d8f1e2;
+ }
+}
+h1,h2,h3,.top h1{font-family:var(--font-display)}
