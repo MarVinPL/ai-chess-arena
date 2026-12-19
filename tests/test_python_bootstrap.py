@@ -12,9 +12,9 @@ from tools import bootstrap_python as bootstrap
 class PythonBootstrapContractTests(unittest.TestCase):
     def test_exact_profiles(self):
         expected = {
-            "runtime": {"chess", "python-chess", "cryptography", "cffi", "pycparser"},
+            "runtime": {"chess", "cryptography", "cffi", "pycparser"},
             "registry": {"pyjwt", "gunicorn", "cryptography", "cffi", "pycparser", "packaging"},
-            "dev": {"chess", "python-chess", "cryptography", "cffi", "pycparser",
+            "dev": {"chess", "cryptography", "cffi", "pycparser",
                     "pytest", "iniconfig", "pluggy", "pygments", "packaging", "pyjwt", "gunicorn", "pyyaml"},
         }
         for name, declaration in bootstrap.DECLARATIONS.items():
@@ -27,7 +27,7 @@ class PythonBootstrapContractTests(unittest.TestCase):
         self.assertEqual(bootstrap.single_pin(bootstrap.BUILD, "pip"),
                          ("26.3", "f3b60b20ffaadd4415ed7957212a38ac63fa4c5fa375bd0f4a797777940fad13"))
         self.assertEqual(bootstrap.single_pin("requirements.txt", "chess"),
-                         ("1.11.2", "a8b43e5678fdb3000695bdaa573117ad683761e5ca38e591c4826eba6d25bb39"))
+                         ("2.0.0", "071e69c865878394d0a17523781049b2a0d86fc32eb08a35659427c03f041299"))
 
     def test_existing_destination_rejected_before_venv_or_download(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -49,8 +49,8 @@ class PythonBootstrapContractTests(unittest.TestCase):
     def test_non_pure_wheel_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
-            wheel = directory / "chess-1.11.2-py3-none-any.whl"
+            wheel = directory / "chess-2.0.0-py3-none-any.whl"
             with zipfile.ZipFile(wheel, "w") as archive:
                 archive.writestr("chess/native.so", b"fixture")
             with self.assertRaises(ValueError):
-                bootstrap.validate_chess_wheel(directory, "1.11.2")
+                bootstrap.validate_chess_wheel(directory, "2.0.0")
