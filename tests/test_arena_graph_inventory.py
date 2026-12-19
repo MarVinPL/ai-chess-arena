@@ -424,6 +424,66 @@ class FixtureV1(unittest.TestCase):
             store.collect(encode(bad),tuple(map(encode,env)))
         self.assertEqual(store.complete(101),old)
 
+    def test_AG24_R1_source_identity_and_snapshot(self):
+        roots={1:"ISSUE",2:"ISSUE",3:"PR",4:"PR"}
+        m,env=build(roots)
+        store=inv.InventoryStore()
+        store.collect(encode(m),tuple(map(encode,env)))
+        old=store.complete(101)
+        self.assertIsNotNone(old)
+        for root,detail,a,b in (("E02","E04",1,2),("E03","E05",3,4)):
+            with self.subTest(view=root):
+                src=make_source(roots)
+                source_id=src[detail,a][0]["id"]
+                next(r for r in src[root,None] if r["number"]==b)["id"]=source_id
+                src[detail,b][0]["id"]=source_id
+                m,env=build(roots,src)
+                r=store.collect(encode(m),tuple(map(encode,env)))
+                self.assert_partial(r,root,reason="IDENTITY_CONFLICT")
+                self.assertEqual(store.complete(101),old)
+
+    def test_AG24_R2_page_provenance(self):
+        roots={}
+        src=make_source(roots)
+        src["E08",None]=[label(1),label(2)]
+        m,env=build(roots,src,splits={("A","E08",None):1,("B","E08",None):1})
+        for field in ("last","retry"):
+            outputs=[]
+            for pos in (1,2):
+                mm,ee=deepcopy(m),deepcopy(env)
+                if field=="last":
+                    spec=next(s for s in mm["observations"][0]["scopes"] if s["scope"]["op"]=="E08")
+                    for i in (1,2):
+                        last=2 if i==pos else None
+                        spec["pages"][i-1]["declared_last"]=last
+                        page_of(ee,"E08",page=i)["declared_last"]=last
+                else:
+                    page_of(ee,"E08",page=pos)["attempts"].insert(0,{"http_status":429,"outcome":"HTTP"})
+                r=deliver(mm,ee)
+                self.assertEqual(r["inventory_status"],"COMPLETE")
+                self.assertEqual(r["manifest_sha256"],digest(mm))
+                evidence=collection(r,"E08")["A"]["page_evidence"]
+                self.assertEqual(evidence[pos-1]["records"],[{"key":["label",pos],"sha256":digest(label(pos))}])
+                if field=="last":
+                    self.assertEqual(evidence[pos-1]["declared_last"],2)
+                else:
+                    self.assertEqual(evidence[pos-1]["attempts"][0]["http_status"],429)
+                outputs.append(evidence)
+            self.assertNotEqual(*outputs)
+
+    def test_AG24_R3_budget_before_binding(self):
+        m,env=build()
+        bad=deepcopy(env[0])
+        bad["run_id"]="foreign"
+        bad["attempts"]=[{"http_status":429,"outcome":"HTTP"}]*3
+        bad["records"]=[label(i) for i in (1,2,3)]
+        for limit in ("MAX_ATTEMPTS","MAX_RECORDS"):
+            with self.subTest(limit=limit),patch.object(inv,limit,2):
+                r=deliver(m,[bad]+env)
+                self.assert_partial(r)
+                self.assertIn("BUDGET_LIMIT",r["diagnostics"])
+                self.assertTrue(all(not s[o]["observed_pages"] for s in r["scopes"] for o in ("A","B")))
+
     def test_T212_oracle_and_determinism(self):
         m,env=build()
         self.assertEqual(encode(deliver(m,env)),encode(deliver(m,env)))

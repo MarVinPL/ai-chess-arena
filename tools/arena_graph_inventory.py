@@ -248,6 +248,7 @@ class Collection:
     coverage: str = "UNKNOWN"
     reasons: set = field(default_factory=set)
     pages: list = field(default_factory=list)
+    page_evidence: list = field(default_factory=list)
     rows: dict = field(default_factory=dict)
     conflicts: dict = field(default_factory=dict)
     raw: int = 0
@@ -386,6 +387,20 @@ def validate_attempts(attempts, result):
         fail("INVALID_ENVELOPE")
 
 
+def retain_page_evidence(collection, envelope, verified):
+    """Only typed, validated page metadata and validated record identities/digests."""
+    collection.page_evidence.append({
+        "page":envelope["page"],"next_page":envelope["next_page"],
+        "declared_last":envelope["declared_last"],"known_last":collection.known_last,
+        "tick_ms":envelope["tick_ms"],"result":envelope["result"],
+        "attempts":[{"http_status":a["http_status"],"outcome":a["outcome"]}
+                    for a in envelope["attempts"]],
+        "absence":envelope["absence"],"raw":len(envelope["records"]),
+        "unique":len({k for k,_ in verified}),
+        "records":[{"key":list(k),"sha256":d}
+                   for k,d in sorted(verified,key=lambda item:(canonical(item[0]),item[1]))]})
+
+
 def ingest(collection, envelope, repository):
     op=collection.key[0]
     page,nxt,last=(envelope[k] for k in ("page","next_page","declared_last"))
@@ -400,6 +415,7 @@ def ingest(collection, envelope, repository):
         expected_page = len(collection.pages)+1 if op in LIST_OPS else None
         if page!=expected_page:
             fail("PAGE_SEQUENCE")
+        retain_page_evidence(collection,envelope,[])
         collection.reject(envelope["result"])
         return
     index=len(collection.pages)
@@ -429,6 +445,7 @@ def ingest(collection, envelope, repository):
     if op=="E13" and collection.raw>FILES_LIMIT:
         fail("FILES_LIMIT")
     observed={}
+    verified=[]
     bad=set()
     for row in rows:
         try:
@@ -443,6 +460,8 @@ def ingest(collection, envelope, repository):
         else:
             collection.rows[key]=(digest,row)
         observed[key]=digest
+        verified.append((key,digest))
+    retain_page_evidence(collection,envelope,verified)
     _,enxt,elast,erecords,eabsence=collection.expected[index]
     if (nxt,last)!=(enxt,elast):
         bad.add("LAST_CONFLICT" if last!=elast else "PAGE_SEQUENCE")
@@ -473,6 +492,21 @@ def reconcile(collections, roots, repository, deadline):
         for col in cols:
             if col is not None and col.applicable:
                 col.reject(code)
+    # Reverse identity within this observation and view; issue and pull IDs
+    # are independent namespaces, but one source ID cannot name two numbers.
+    for root_op,detail_op in (("E02","E04"),("E03","E05")):
+        owners={}
+        for key,col in collections.items():
+            if key[0] not in (root_op,detail_op):
+                continue
+            if monotonic()>deadline:
+                flags.add("BUDGET_LIMIT")
+                return flags
+            for _,row in col.rows.values():
+                owners.setdefault(row["id"],{}).setdefault(row["number"],set()).add(key)
+        for numbers in owners.values():
+            if len(numbers)>1:
+                mark("IDENTITY_CONFLICT",*(collections[k] for keys in numbers.values() for k in keys))
     issues,pulls=collections[("E02",None)],collections[("E03",None)]
     e02={k[1]:row for k,(_,row) in issues.rows.items()}
     e03={k[1]:row for k,(_,row) in pulls.rows.items()}
@@ -569,6 +603,18 @@ def reduce_fixture(manifest, envelopes):
         try:
             e=parse(raw,MAX_ENVELOPE,"INVALID_ENVELOPE")
             fields(e,"schema mode plan profile repo run_id observation scope page tick_ms attempts result next_page declared_last records absence","INVALID_ENVELOPE")
+            # Charge measurable declarations before binding, observation, tick
+            # or scope checks. Reject overflow before ingesting this or later pages.
+            attempts_valid=type(e["attempts"]) is list
+            records_valid=type(e["records"]) is list
+            attempts=len(e["attempts"]) if attempts_valid else 0
+            records=len(e["records"]) if records_valid else 0
+            if budget["attempts"]+attempts>MAX_ATTEMPTS or budget["raw_records"]+records>MAX_RECORDS:
+                fail("BUDGET_LIMIT")
+            budget["attempts"]+=attempts
+            budget["raw_records"]+=records
+            if not attempts_valid or not records_valid:
+                fail("INVALID_ENVELOPE")
             check_global(e,"AG02-PAGE-V1","INVALID_ENVELOPE")
             if e["repo"]!=meta["repo"] or e["run_id"]!=meta["run_id"]:
                 fail("SCOPE_MISMATCH")
@@ -584,15 +630,6 @@ def reduce_fixture(manifest, envelopes):
             if first_tick is None:
                 first_tick=tick
             budget["tick_ms"]=tick
-            # Charge declared data even if the scope is later denied/stopped.
-            # This accounts for supplied evidence without ingesting extra pages.
-            if type(e["attempts"]) is not list or type(e["records"]) is not list:
-                fail("INVALID_ENVELOPE")
-            attempts,records=len(e["attempts"]),len(e["records"])
-            if budget["attempts"]+attempts>MAX_ATTEMPTS or budget["raw_records"]+records>MAX_RECORDS:
-                fail("BUDGET_LIMIT")
-            budget["attempts"]+=attempts
-            budget["raw_records"]+=records
             key=scope_key(e["scope"],"SCOPE_MISMATCH")
             col=plans[obs].get(key)
             if col is None or not col.applicable:
@@ -651,12 +688,12 @@ def reduce_fixture(manifest, envelopes):
         def project(c,oid):
             if c is None:
                 return {"coverage":"UNKNOWN","raw":0,"unique":0,"expected_pages":[],
-                        "observed_pages":[],"records":[],"conflicts":[],"reasons":["MISSING_SCOPE"]}
+                        "observed_pages":[],"page_evidence":[],"records":[],"conflicts":[],"reasons":["MISSING_SCOPE"]}
             if timed_out:
                 coverage=("NOT_APPLICABLE" if not c.applicable else
                           "PARTIAL" if c.pages else "UNKNOWN")
                 return {"coverage":coverage,"raw":c.raw,"unique":len(c.rows),
-                        "expected_pages":[],"observed_pages":c.pages[:],"records":[],
+                        "expected_pages":[],"observed_pages":c.pages[:],"page_evidence":[],"records":[],
                         "conflicts":[],"reasons":sorted(c.reasons|{"BUDGET_LIMIT"}),
                         "absence":c.absence}
             items=[]
@@ -668,7 +705,7 @@ def reduce_fixture(manifest, envelopes):
                                                       "sha256":digest,"record":row})
             return {"coverage":c.coverage,"raw":c.raw,"unique":len(c.rows),
                     "expected_pages":[e[0] for e in c.expected],"observed_pages":c.pages[:],
-                    "records":items,"conflicts":[{"key":list(k),"sha256":sorted(v)}
+                    "page_evidence":c.page_evidence[:],"records":items,"conflicts":[{"key":list(k),"sha256":sorted(v)}
                                                 for k,v in sorted(c.conflicts.items(),key=lambda kv:canonical(kv[0]))],
                     "reasons":sorted(c.reasons),"absence":c.absence}
         scopes.append({"scope":scope_value(key),"A":project(a,"A"),"B":project(b,"B"),
@@ -686,7 +723,8 @@ def reduce_fixture(manifest, envelopes):
         diagnostics.add("BUDGET_LIMIT")
         complete=False
     return {"schema":"AG02-RESULT-V1","mode":MODE,"plan":PLAN,"profile":PROFILE,
-            "repo":meta["repo"],"run_id":meta["run_id"],"window":[first_tick,budget["tick_ms"]],
+            "repo":meta["repo"],"run_id":meta["run_id"],"manifest_sha256":hashlib.sha256(manifest).hexdigest(),
+            "window":[first_tick,budget["tick_ms"]],
             "inventory_status":"COMPLETE" if complete and not diagnostics else "PARTIAL",
             "graph_coverage":"PARTIAL","closing_refs":"UNKNOWN","closing_refs_coverage":"PARTIAL",
             "scopes":scopes,"nodes":node_output,
