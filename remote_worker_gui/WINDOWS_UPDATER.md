@@ -97,10 +97,13 @@ Następnie:
 1. W GitHub → Settings → Environments utwórz environment
    `windows-update-signing` z wymaganą akceptacją właściciela i regułą
    „tylko `main`”.
-2. Dodaj w nim sekrety `TAURI_SIGNING_PRIVATE_KEY` (zawartość pliku `.key`)
+2. Dodaj w nim sekrety `TAURI_SIGNING_PRIVATE_KEY` (zawartość pliku `.key`
+   z `tauri signer generate` albo `base64 -w0` pliku `.key` z `minisign -G`)
    i `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
 3. Zawartość pliku `.pub` zakoduj base64 (`base64 -w0 plik.pub`) i wpisz jako
    `plugins.updater.pubkey` w osobnym PR. Klucz publiczny jest jawny.
+   Stan 20.12.2026: klucz właściciela (minisign, ID `FF40658E0BC01354`,
+   wygenerowany `minisign -G` w Termuxie) jest w `tauri.conf.json`.
 4. Zrób kopię zapasową klucza prywatnego offline. Utrata klucza = zainstalowane
    Workery nie przyjmą kolejnych aktualizacji bez ręcznej reinstalacji.
 
@@ -110,9 +113,9 @@ Sekrety nigdy nie są przekazywane do jobów `pull_request`.
 
 | Etap | Zakres | Stan |
 |---|---|---|
-| 1 | Wtyczka, polityka, przycisk sprawdzania, testy, dokumentacja | scalony (PR #730) |
+| 1 | Wtyczka, polityka, przycisk sprawdzania, testy, dokumentacja | scalony (PR #730); klucz publiczny właściciela dodany 20.12.2026 |
 | 2a | Niepodpisany instalator NSIS w CI (`tauri.windows.conf.json`), kontrola PE, cicha instalacja i deinstalacja na runnerze | scalony (PR #731) |
-| 2b | Zaufany workflow ręczny podpisujący artefakt aktualizatora (`createUpdaterArtifacts` tylko tam) i generujący `latest.json` | w toku; uruchomienie wymaga klucza |
+| 2b | Zaufany workflow ręczny podpisujący artefakt aktualizatora (`createUpdaterArtifacts` tylko tam) i generujący `latest.json` | scalony (PR #759) |
 | 3 | Pobranie + instalacja za zgodą użytkownika, przy bezczynnym Workerze; E2E na `windows-latest` z kluczem testowym; wydanie tylko za zgodą właściciela | do zrobienia |
 | 4 | Opcjonalny podpis instalatora własnym certyfikatem self-signed (bez kosztów) | decyzja właściciela 19.12.2026: model bez kosztów |
 
