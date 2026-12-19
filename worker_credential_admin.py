@@ -20,6 +20,8 @@ OPERATION_PATH = '/api/admin/worker-credentials/operation'
 ENV_SWITCH = 'ARENA_WORKER_CREDENTIAL_ADMIN'
 _FIELDS = frozenset(('operation_id', 'worker_id', 'ttl_seconds', 'confirm_worker_id', 'step_up_password'))
 _OPERATION = re.compile(r'[0-9a-f]{32}\Z')
+_WORKER = re.compile(r'[A-Za-z0-9_-]{8,96}\Z')
+MIN_TTL, MAX_TTL = 60, 90 * 86400
 _STATUS = {'invalid': 400, 'unauthorized': 401, 'identity_exists': 409, 'operation_conflict': 409,
            'unavailable': 503}
 
@@ -46,8 +48,9 @@ def handle_create(handler, path, authority, principal_minimum, db_path, *, cooki
     operation_id, worker_id = payload['operation_id'], payload['worker_id']
     ttl, confirm, password = payload['ttl_seconds'], payload['confirm_worker_id'], payload['step_up_password']
     if (not isinstance(operation_id, str) or not _OPERATION.fullmatch(operation_id)
-            or not isinstance(worker_id, str) or confirm != worker_id
-            or type(ttl) is not int or not isinstance(password, str)):
+            or not isinstance(worker_id, str) or not _WORKER.fullmatch(worker_id) or confirm != worker_id
+            or type(ttl) is not int or not MIN_TTL <= ttl <= MAX_TTL or not isinstance(password, str)
+            or not 1 <= len(password) <= 1024):
         return _refuse(handler, 400, 'invalid')
     # Step-up only after cheap structural validation, before any store access.
     principal = authority.step_up(cookie, csrf, origin, password, peer, principal_minimum)
