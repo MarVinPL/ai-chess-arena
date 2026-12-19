@@ -15,7 +15,7 @@
 #view-tournaments>.panel>div,#view-models>.panel>div{min-width:0}
 #view-tournaments .moves,#view-models .moves{overflow-wrap:anywhere}
 /* #750: on phones the main navigation is a bottom tab bar, like the Worker app. */
-@media(max-width:760px){
+@media(orientation:portrait),(max-width:760px){
  body:has(#arena-nav){padding-bottom:calc(84px + env(safe-area-inset-bottom))}
  html:has(#arena-nav){scroll-padding-bottom:calc(84px + env(safe-area-inset-bottom))}
  .arena-navigation{position:fixed;left:0;right:0;bottom:0;z-index:30;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:2px;margin:0;padding:4px 4px calc(4px + env(safe-area-inset-bottom));border-top:1px solid var(--ln);border-bottom:0;background:var(--s1);box-shadow:0 -8px 24px #0002}

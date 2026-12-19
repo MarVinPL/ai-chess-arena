@@ -31,7 +31,8 @@
   var LABEL = { system: 'systemowy', light: 'jasny', dark: 'ciemny' };
   function label(button) {
     var mode = current();
-    button.textContent = 'Motyw: ' + LABEL[mode];
+    var text = button.querySelector('[data-theme-label]') || button;
+    text.textContent = 'Motyw: ' + LABEL[mode];
     button.setAttribute('aria-label', 'Motyw: ' + LABEL[mode] + '. Zmień na: ' + LABEL[NEXT[mode]]);
     button.setAttribute('data-theme-mode', mode);
   }
