@@ -48,6 +48,7 @@ form.addEventListener('submit',async event=>{
     const response=await fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify({username:form.username.value,password:form.password.value})});
     const data=await response.json();
     if(!response.ok)throw new Error(data.error||'Nie udało się zalogować.');
+    try{if(data.csrf)sessionStorage.setItem('arena_csrf_v2',data.csrf);else sessionStorage.removeItem('arena_csrf_v2');}catch(e){}
     form.reset();window.location.replace('/');
   }catch(error){message.textContent=error.message||'Błąd logowania.';button.disabled=false;}
 });

@@ -9,6 +9,7 @@ const assets = {
   '/assets/arena.css': ['web/css/arena.css', 'text/css'],
   '/assets/remote-workers.css': ['web/css/remote-workers.css', 'text/css'],
   '/assets/panel-icons.js': ['web/js/panel-icons.js', 'text/javascript'],
+  '/assets/csrf-client.js': ['web/js/csrf-client.js', 'text/javascript'],
   '/assets/remote-workers.js': ['web/js/remote-workers.js', 'text/javascript'],
 };
 const now = 1795920000;
