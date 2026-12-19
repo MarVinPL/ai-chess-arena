@@ -51,7 +51,7 @@ razem z instalacją i testem E2E.
 - Job `windows` w `worker-multiplatform.yml` po zbudowaniu EXE buduje
   `AI Chess Arena Worker_X.Y.Z_x64-setup.exe`, sprawdza nagłówek PE, brak
   podpisu Authenticode i brak plików `.sig`, instaluje go cicho (`/S`),
-  porównuje SHA-256 zainstalowanego EXE z buildem, deinstaluje i sprawdza
+  sprawdza zainstalowany EXE (PE x64, wersja, rozmiar, brak podpisu), deinstaluje i sprawdza
   usunięcie. Na `main` instalator trafia do artefaktu `worker-windows-unsigned`
   jako `ai-chess-arena-worker-windows-setup.exe` z wpisem w `SHA256SUMS`.
 - Job nie ma sekretów; obecność `TAURI_SIGNING_PRIVATE_KEY` przerywa krok.

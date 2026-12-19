@@ -484,7 +484,18 @@ jobs:
           $apps = @(Get-ChildItem $installDir -File -Filter '*.exe' | Where-Object Name -ne 'uninstall.exe')
           if ($apps.Count -ne 1) { Get-ChildItem $installDir | Select-Object -ExpandProperty Name; throw 'Expected exactly one installed Worker EXE' }
           $installed = $apps[0].FullName
-          if ((Get-FileHash $installed -Algorithm SHA256).Hash -ne (Get-FileHash src-tauri/target/release/ai-chess-arena-worker.exe -Algorithm SHA256).Hash) { throw 'Installed EXE differs from built EXE' }
+          # Tauri patches the bundle type into the EXE before packaging, so bytes differ from the
+          # earlier --no-bundle build; check identity by PE x64, version, size and missing signature.
+          $item = Get-Item $installed
+          $built = Get-Item src-tauri/target/release/ai-chess-arena-worker.exe
+          $bytes = [IO.File]::ReadAllBytes($installed)
+          $ipe = [BitConverter]::ToInt32($bytes,60)
+          if ([BitConverter]::ToUInt16($bytes,0) -ne 0x5a4d -or [BitConverter]::ToUInt32($bytes,$ipe) -ne 17744 -or
+              [BitConverter]::ToUInt16($bytes,($ipe+4)) -ne 0x8664) { throw 'Installed EXE is not PE x64' }
+          if ($item.VersionInfo.ProductVersion -notin @($version, "$version.0")) { throw "Installed EXE version $($item.VersionInfo.ProductVersion) != $version" }
+          if ($item.Length -ne $built.Length) { throw 'Installed EXE size differs from built EXE' }
+          if ((Get-AuthenticodeSignature $installed).Status -ne 'NotSigned') { throw 'Unexpected installed EXE signature status' }
+          Write-Host "Installed $($item.Name) version=$version bytes=$($item.Length)"
           $uninstaller = Join-Path $installDir 'uninstall.exe'
           if (!(Test-Path $uninstaller)) { throw 'Uninstaller not found' }
           $proc = Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru

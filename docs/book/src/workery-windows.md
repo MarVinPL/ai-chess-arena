@@ -30,4 +30,4 @@ Etap 1 ([#724](https://github.com/MarVinPL/ai-chess-arena/issues/724)) dodaje wt
 
 ### Instalator NSIS w CI (#724, etap 2a)
 
-Nakładka `tauri.windows.conf.json` włącza bundling tylko na Windows: niepodpisany instalator NSIS per-user (bez UAC), bez artefaktów aktualizatora. Job `windows` buduje go po EXE, sprawdza PE i brak podpisu, wykonuje cichą instalację i deinstalację na runnerze oraz porównuje SHA-256 zainstalowanego EXE z buildem. Na `main` instalator trafia do artefaktu `worker-windows-unsigned`. Job nie ma sekretów. Podpisywanie aktualizacji (etap 2b) wymaga klucza właściciela i osobnego, zaufanego workflow.
+Nakładka `tauri.windows.conf.json` włącza bundling tylko na Windows: niepodpisany instalator NSIS per-user (bez UAC), bez artefaktów aktualizatora. Job `windows` buduje go po EXE, sprawdza PE i brak podpisu, wykonuje cichą instalację i deinstalację na runnerze oraz sprawdza zainstalowany EXE (PE x64, wersja, rozmiar, brak podpisu). Na `main` instalator trafia do artefaktu `worker-windows-unsigned`. Job nie ma sekretów. Podpisywanie aktualizacji (etap 2b) wymaga klucza właściciela i osobnego, zaufanego workflow.

@@ -39,7 +39,7 @@ def test_ci_builds_checks_and_smoke_tests_installer_without_secrets():
     assert "(Get-AuthenticodeSignature $setup.FullName).Status -ne 'NotSigned'" in body
     assert "-Filter '*.sig'" in body
     assert "-ArgumentList '/S' -Wait -PassThru" in body
-    assert "Installed EXE differs from built EXE" in body
+    assert "Installed EXE is not PE x64" in body and "Installed EXE size differs from built EXE" in body
     assert "Worker EXE still present after uninstall" in body
     assert "ai-chess-arena-worker-windows-setup.exe" in body and "SHA256SUMS" in body
     assert "secrets." not in job and "contents: write" not in job
