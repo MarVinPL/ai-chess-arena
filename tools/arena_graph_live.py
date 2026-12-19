@@ -83,6 +83,40 @@ def _labels(row):
     return tuple(sorted(result))
 
 
+STATUS_HEADING = re.compile(r"(?m)^##[ \t]+Status[ \t]*$")
+NEXT_HEADING = re.compile(r"(?m)^##[ \t]")
+QUALIFIERS = ("COMPATIBILITY", "DATA", "DESIGN", "EVIDENCE", "IMPLEMENTATION", "INTEGRATION",
+              "LIVE", "OPERATIONAL", "RECOVERY", "RELEASE", "RUNTIME", "SECURITY")
+QUALIFIER_RES = tuple((q, re.compile(r"\b%s\b" % q)) for q in QUALIFIERS)
+STATUS_WINDOW = 300
+
+
+def extract_hold(body):
+    """HOLD markers from the first lines of the `## Status` section, as closed tokens only.
+
+    The text is read in memory and never returned or stored. Value is HOLD when a marker is
+    present, NONE when a Status section exists without one, UNKNOWN when there is no section
+    or no text. Heuristic evidence, not proof (a negation in prose is not understood).
+    """
+    if type(body) is not str:
+        return "UNKNOWN", ()
+    start = STATUS_HEADING.search(body)
+    if start is None:
+        return "UNKNOWN", ()
+    rest = body[start.end():start.end() + STATUS_WINDOW + 200]
+    nxt = NEXT_HEADING.search(rest)
+    section = rest[:nxt.start()] if nxt else rest
+    section = section[:STATUS_WINDOW]
+    markers = set()
+    has_hold = re.search(r"\bHOLD\b", section) is not None
+    if has_hold:
+        markers.add("HOLD")
+        markers.update(f"{q} HOLD" for q, rx in QUALIFIER_RES if rx.search(section))
+    if re.search(r"\bNO-GO\b", section):
+        markers.add("RELEASE NO-GO" if re.search(r"\bRELEASE\b", section) else "NO-GO")
+    return ("HOLD" if markers else "NONE"), tuple(sorted(markers))
+
+
 def project_live(operation, row, repo_id):
     """F04 projection extended, for the issue-view only, by relation counters and labels."""
     base = project(operation, row, repo_id)
@@ -96,6 +130,8 @@ def project_live(operation, row, repo_id):
         "blocking_total": _counter(deps, "total_blocking"),
         "labels": _labels(row),
     })
+    hold = extract_hold(row.get("body")) if "pull_request" not in row else ("UNKNOWN", ())
+    base["hold"] = hold
     return base
 
 
@@ -216,11 +252,21 @@ def _targets(scope, repo_id):
     return own, foreign
 
 
+def _edges_of(n, final, found):
+    """Typed target lists per relation; a relation that was not read stays absent (UNKNOWN)."""
+    out = {}
+    for op, key in (("E10", "sub"), ("E11", "blocked_by"), ("E12", "blocking")):
+        if op in found:
+            own, foreign = found[op]
+            out[key] = {"own": own, "foreign": foreign}
+    return out
+
+
 def _is_issue(rec):
     return rec is not None and rec["is_pr"] is False
 
 
-def read_node(runner, rec, phase, checks_bad, edges=None):
+def read_node(runner, rec, phase, checks_bad, edges=None, store=None):
     """Per-node scopes for one issue-view record; appends (check, number) failures."""
     n = rec["number"]
     out = {}
@@ -238,6 +284,8 @@ def read_node(runner, rec, phase, checks_bad, edges=None):
             checks_bad.append(("SUMMARIES", n))
             continue
         if total == 0:
+            if store is not None:
+                store.setdefault(n, {})[op] = ([], 0)
             continue
         scope = runner.collect(op, n, phase=phase)
         out[op] = scope
@@ -245,9 +293,12 @@ def read_node(runner, rec, phase, checks_bad, edges=None):
             continue
         if not _terminal(scope) or len(scope.records) != total:
             checks_bad.append((check, n))
-        elif edges is not None:
-            own, _ = _targets(scope, runner.repo_id)
-            edges[op][n] = own
+        else:
+            own, foreign = _targets(scope, runner.repo_id)
+            if edges is not None:
+                edges[op][n] = own
+            if store is not None:
+                store.setdefault(n, {})[op] = (sorted(own), foreign)
     parent = rec["parent"]
     if type(parent) is int or parent == FOREIGN:
         scope = runner.collect("E14", n, phase=phase)
@@ -307,8 +358,9 @@ def observe(transport, *, now=None, clock=time.monotonic, max_requests=MAX_REQUE
 
     # ---- per-node scopes
     node_bad, edges, nodes_out = [], {"E10": {}, "E11": {}, "E12": {}}, {}
+    store_a, store_b = {}, {}
     for n in sorted(issues):
-        nodes_out[n] = read_node(runner, issues[n], "A", node_bad, edges)
+        nodes_out[n] = read_node(runner, issues[n], "A", node_bad, edges, store_a)
     children = {}
     for n, r in issues.items():
         if type(r["parent"]) is int:
@@ -376,7 +428,7 @@ def observe(transport, *, now=None, clock=time.monotonic, max_requests=MAX_REQUE
     drift_bad += [("PR_CROSSCHECK_B", n) for n in pr_b ^ set(pulls_b)]
     reread_bad = []
     for n in changed:
-        nodes_out[n] = read_node(runner, issues_b[n], "B", reread_bad)
+        nodes_out[n] = read_node(runner, issues_b[n], "B", reread_bad, None, store_b)
     checks.add("DRIFT", drift_bad, stable=len(set(issues) & set(issues_b)) - len(changed),
                changed=len(changed), new_after_a=len(new), missing=len(missing))
     checks.add("DRIFT_REREAD", [n for _, n in reread_bad], reread=len(changed))
@@ -395,6 +447,8 @@ def observe(transport, *, now=None, clock=time.monotonic, max_requests=MAX_REQUE
             "parent": r["parent"], "sub_total": r["sub_total"],
             "blocked_by_total": r["blocked_by_total"], "blocking_total": r["blocking_total"],
             "label_ids": [i for i, _ in r["labels"]],
+            "hold": {"value": r["hold"][0], "markers": list(r["hold"][1])},
+            "edges": _edges_of(n, final, (store_b if n in changed else store_a).get(n, {})),
             "files": len(files.records) if files else None,
             "files_reason": files.reason if files else None,
         })
@@ -424,6 +478,7 @@ def observe(transport, *, now=None, clock=time.monotonic, max_requests=MAX_REQUE
                            "min": min(runner.rate) if runner.rate else None,
                            "last": runner.rate[-1] if runner.rate else None},
         "repo_id": repo_rec.get("id"),
+        "label_table": [[i, label_names[i]] for i in sorted(label_names)],
         "counts": {"nodes": len(final), "issues": sum(1 for r in final.values() if not r["is_pr"]),
                    "prs": sum(1 for r in final.values() if r["is_pr"]), "labels": len(labels),
                    "parents": sum(1 for r in final.values() if r["parent"] is not None),
