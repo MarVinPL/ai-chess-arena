@@ -28,7 +28,7 @@ def test_unmerged_source_is_pinned_and_compiled_without_secrets():
     assert "pulls/197 --jq '.head.sha'" in build
     assert "head.repo.full_name" in build
     assert "persist-credentials: false" in build
-    assert "actions/checkout@v6" in build
+    assert "actions/checkout@v7" in build
     assert "npx tauri android build --apk --target aarch64 --ci --debug" in build
     assert "python3 android/inject_package_installer.py" in build
     assert "secrets." not in build
@@ -43,7 +43,7 @@ def test_signer_has_no_source_checkout_and_validates_original_cert():
     assert "actions/checkout" not in sign
     assert "npx " not in sign
     assert "npm " not in sign
-    assert "actions/download-artifact@v4" in sign
+    assert "actions/download-artifact@v8" in sign
     assert "input/SHA256SUMS" in sign
     assert "sha256sum --check SHA256SUMS" in sign
     assert "WORKER_ANDROID_DEBUG_KEYSTORE_B64" in sign
