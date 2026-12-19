@@ -124,3 +124,7 @@ Filtrowanie, stabilne sortowanie oraz eksport tabeli wyników do formatu GFM Mar
 ## Moduł `arena_graph_panel.py` (#709)
 
 Dashboard grafu (AG-05) jest cienką warstwą odczytową nad modelem `AG03-MODEL-V1` budowanym offline przez `tools.arena_graph_model` na VPS. Moduł `arena_graph_panel.py` ładuje lokalną kopię pliku, sprawdza rozmiar (do 2 MiB), schemat i limity (4096 węzłów, 16384 krawędzi) i rzutuje dokument na stały zestaw pól, po czym `web_panel_read_api.py` zwraca go przez `GET /api/arena-graph/model`. Zależności: tylko biblioteka standardowa; brak sieci, procesów potomnych i tokenów. Przepływ danych pozostaje jednokierunkowy: GitHub → adapter na VPS → plik modelu → (ręczna kopia) → panel.
+
+## Historia aktualizacji Workerów (#375)
+
+`remote_worker_update_events.py` utrzymuje tabelę `worker_update_events` w głównej SQLite (inicjalizacja przy starcie obok raportów wersji, przycinanie wygasłych wierszy w ograniczonych porcjach). Zapis wykonuje `worker_backend.py` w jednej transakcji `BEGIN IMMEDIATE` z uwierzytelnieniem tokenu w tym samym snapshot; odczyt panelu (`web_panel_read_api.py`) używa połączenia `mode=ro` i jednej transakcji `BEGIN`, łącząc zdarzenia z `worker_tokens`.

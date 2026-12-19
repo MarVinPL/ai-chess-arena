@@ -57,7 +57,7 @@ _pattern('GET', ADMIN, r'/api/passkey-tests/[A-Za-z0-9._/-]{1,200}')
 _exact('GET', ADMIN, '/api/admin/worker-credentials/operation')
 
 # Deliberately NOT listed (denied until separately qualified): /graph,
-# /api/arena-graph/model, /api/remote-workers/{metrics,registry,versions}.
+# /api/arena-graph/model, /api/remote-workers/{metrics,registry,versions,update-history}.
 
 # --- POST -------------------------------------------------------------
 _exact('POST', VIEWER, '/api/tournament-notifications/read')
