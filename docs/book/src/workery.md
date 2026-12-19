@@ -146,3 +146,7 @@ Desktopowy Worker ma wtyczkę `tauri-plugin-updater` 2.14.1, rejestrowaną tylko
 ## Instalator NSIS Windows (#724, etap 2a)
 
 CI Windows buduje niepodpisany instalator NSIS per-user i sprawdza go cichą instalacją i deinstalacją. Szczegóły: [Windows Worker](workery-windows.md#instalator-nsis-w-ci-724-etap-2a).
+
+## Podpisywanie aktualizacji Windows (#724, etap 2b)
+
+Ręczny, zaufany workflow podpisuje artefakt aktualizatora Windows kluczem właściciela (GitHub Secret) i weryfikuje go kluczem publicznym przed utworzeniem `latest.json`. Bez klucza publicznego odmawia. Nie publikuje wydania. Szczegóły: [Windows Worker](workery-windows.md#zaufany-workflow-podpisujący-aktualizacje-724-etap-2b).

@@ -1,0 +1,201 @@
+name: Windows Worker trusted update signing (Issue #724)
+
+# Manual, trusted signing of the Windows Worker updater artifact. Only workflow_dispatch;
+# never PR events. Produces a workflow artifact only: it does NOT
+# create a tag or GitHub Release (RELEASE NO-GO; publishing is a separate approved stage).
+on:
+  workflow_dispatch:
+    inputs:
+      expected_source_sha:
+        description: Exact current main commit (40 lowercase hex)
+        required: true
+        type: string
+      notes:
+        description: Short release notes for latest.json (plain text)
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: worker-windows-update-signing
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require exact main commit
+        env:
+          EXPECTED_SOURCE_SHA: ${{ inputs.expected_source_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == refs/heads/main ]] || { echo 'Only main may be signed'; exit 1; }
+          [[ "$EXPECTED_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'expected_source_sha must be 40 lowercase hex'; exit 1; }
+          [[ "$EXPECTED_SOURCE_SHA" == "$GITHUB_SHA" ]] || { echo 'Main moved: dispatch again with the current commit'; exit 1; }
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Require reviewed public key in tauri.conf.json (fails until the owner adds it)
+        run: python3 -I scripts/windows_updater_manifest.py check-config --conf remote_worker_gui/src-tauri/tauri.conf.json
+
+  sign:
+    needs: guard
+    runs-on: windows-2022
+    timeout-minutes: 90
+    # Owner-controlled environment: required reviewer + main-only branch rule.
+    environment: windows-update-signing
+    permissions:
+      contents: read
+    env:
+      CARGO_INCREMENTAL: '0'
+    defaults:
+      run:
+        working-directory: remote_worker_gui
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Read and validate setup-node gitlink
+        id: node-pin
+        working-directory: .
+        shell: bash
+        run: |
+          set -euo pipefail
+          pin="$(git ls-tree HEAD -- .github/actions/setup-node | awk '$1=="160000" && $2=="commit" {print $3}')"
+          test "$pin" = '949feb2413d6458794dcd2491c4babbbce0c15c1'
+          test "$(git config -f .gitmodules --get submodule.setup-node.url)" = 'https://github.com/actions/setup-node.git'
+          test "$(git config -f .gitmodules --get submodule.setup-node.path)" = '.github/actions/setup-node'
+          echo "key=action-source-v1-${RUNNER_OS}-${RUNNER_ARCH}-setup-node-$pin" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        id: node-source
+        with:
+          path: .github/actions/setup-node
+          key: ${{ steps.node-pin.outputs.key }}
+      - name: Fetch pinned setup-node only on cache miss
+        if: steps.node-source.outputs.cache-hit != 'true'
+        working-directory: .
+        shell: bash
+        run: |
+          set -euo pipefail
+          git -c core.autocrlf=false -c protocol.file.allow=never submodule update --init --depth 1 -- .github/actions/setup-node
+          test "$(git -C .github/actions/setup-node rev-parse HEAD)" = '949feb2413d6458794dcd2491c4babbbce0c15c1'
+          test -f .github/actions/setup-node/.git
+          rm .github/actions/setup-node/.git
+      - name: Verify setup-node source
+        working-directory: .
+        shell: bash
+        run: python scripts/verify_cached_setup_node.py
+      - uses: ./.github/actions/setup-node
+        with:
+          node-version: '26.15.0'
+          package-manager-cache: false
+      - name: Install verified npm 12.2.3 in runner-local prefix
+        working-directory: .
+        run: node scripts/ci_npm_toolchain.cjs
+      - name: Verify active Node.js and npm
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node --version)" = v26.15.0
+          test "$(npm --version)" = 12.2.3
+          test "$(npx --version)" = 12.2.3
+      - name: Select versioned npm dependency cache
+        id: npm-cache-key
+        working-directory: .
+        run: node scripts/ci_npm_cache_key.cjs remote_worker_gui/package-lock.json
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        id: npm-cache
+        with:
+          path: ${{ steps.npm-cache-key.outputs.path }}
+          key: ${{ steps.npm-cache-key.outputs.key }}
+      - name: Install pinned Rust toolchain using rustup
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v rustup
+          rustup toolchain install 1.100.1 --profile minimal --no-self-update
+          printf 'RUSTUP_TOOLCHAIN=1.100.1\n' >> "$GITHUB_ENV"
+      - name: Verify active Rust and Cargo
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustc --version
+          cargo --version
+          test "$(rustc --version | cut -d ' ' -f 2)" = 1.100.1
+          test "$(cargo --version | cut -d ' ' -f 2)" = 1.100.1
+      - name: Build signed NSIS installer and updater signature (no Cargo cache)
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if (!$env:TAURI_SIGNING_PRIVATE_KEY) { throw 'Missing TAURI_SIGNING_PRIVATE_KEY in environment windows-update-signing' }
+          npm ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\node_modules\.bin\tauri.cmd build --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":true}}' -- --bin ai-chess-arena-worker
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $name = "AI Chess Arena Worker_${version}_x64-setup.exe"
+          $dir = 'src-tauri/target/release/bundle/nsis'
+          $exes = @(Get-ChildItem $dir -File -Filter '*.exe')
+          $sigs = @(Get-ChildItem $dir -File -Filter '*.sig')
+          if ($exes.Count -ne 1 -or $exes[0].Name -ne $name) { throw "Expected exactly $name" }
+          if ($sigs.Count -ne 1 -or $sigs[0].Name -ne "$name.sig") { throw "Expected exactly $name.sig" }
+          if ((Get-AuthenticodeSignature $exes[0].FullName).Status -ne 'NotSigned') { throw 'Unexpected Authenticode status' }
+          New-Item -ItemType Directory -Force signed | Out-Null
+          Copy-Item $exes[0].FullName, $sigs[0].FullName signed/
+          Get-ChildItem signed -File | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)" } | Set-Content signed/SHA256SUMS -Encoding ascii
+          Get-Content signed/SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: worker-windows-update-signed-unverified
+          path: remote_worker_gui/signed/
+          retention-days: 7
+          if-no-files-found: error
+
+  manifest:
+    needs: sign
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Install pinned Python dependencies
+        run: python -I tools/bootstrap_python.py --profile dev --venv "$RUNNER_TEMP/arena-python-venv"
+      - uses: actions/download-artifact@v4
+        with:
+          name: worker-windows-update-signed-unverified
+          path: signed
+      - name: Verify minisign signature against committed public key and write latest.json
+        env:
+          NOTES: ${{ inputs.notes }}
+        run: |
+          set -euo pipefail
+          tr -d '\r' < signed/SHA256SUMS > "$RUNNER_TEMP/SHA256SUMS.windows"
+          (cd signed && sha256sum -c --strict "$RUNNER_TEMP/SHA256SUMS.windows")
+          rm signed/SHA256SUMS
+          version=$(python3 -c "import json;print(json.load(open('remote_worker_gui/src-tauri/tauri.conf.json'))['version'])")
+          setup="signed/AI Chess Arena Worker_${version}_x64-setup.exe"
+          "$RUNNER_TEMP/arena-python-venv/bin/python" -I scripts/windows_updater_manifest.py verify-and-build \
+            --conf remote_worker_gui/src-tauri/tauri.conf.json --setup "$setup" --sig "$setup.sig" \
+            --notes "$NOTES" --out signed/latest.json
+          cp "$setup" "signed/AI.Chess.Arena.Worker_${version}_x64-setup.exe"
+          rm "$setup" "$setup.sig"
+          (cd signed && sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS" && mv "$RUNNER_TEMP/SHA256SUMS" SHA256SUMS && cat SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: worker-windows-update-verified
+          path: signed/
+          retention-days: 30
+          if-no-files-found: error

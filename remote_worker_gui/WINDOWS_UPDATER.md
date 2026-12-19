@@ -1,7 +1,7 @@
 # Windows Worker — aktualizator Tauri z podpisem minisign (Issue #724)
 
-Stan: **etap 1 scalony (PR #730), etap 2a w toku** (niepodpisany instalator
-NSIS w CI). Aktualizator potrafi tylko sprawdzić, czy istnieje nowsza
+Stan: **etap 1 (PR #730) i 2a (PR #731) scalone, etap 2b w toku** (zaufany
+workflow podpisujący). Aktualizator potrafi tylko sprawdzić, czy istnieje nowsza
 podpisana wersja, i jest wyłączony bez klucza publicznego. Nie ma wydania
 Windows (RELEASE NO-GO).
 
@@ -56,6 +56,31 @@ razem z instalacją i testem E2E.
   jako `ai-chess-arena-worker-windows-setup.exe` z wpisem w `SHA256SUMS`.
 - Job nie ma sekretów; obecność `TAURI_SIGNING_PRIVATE_KEY` przerywa krok.
 
+## Zaufany workflow podpisujący (etap 2b)
+
+Plik `.github/workflows/worker-windows-update-signing.yml`, tylko
+`workflow_dispatch` (nigdy zdarzenia PR), tylko z `main` i tylko dla podanego
+dokładnego SHA bieżącego `main`:
+
+1. `guard` (Ubuntu): sprawdza gałąź i SHA oraz
+   `scripts/windows_updater_manifest.py check-config` — **odmawia, dopóki w
+   `tauri.conf.json` nie ma klucza publicznego**.
+2. `sign` (Windows, environment `windows-update-signing` z akceptacją
+   właściciela): jedyny job z sekretami `TAURI_SIGNING_PRIVATE_KEY` i
+   `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Bez cache Cargo i bez zapisu cache.
+   Buduje instalator NSIS z `createUpdaterArtifacts=true` (nadpisanie
+   `--config` tylko tutaj) i plik `.sig`, bez podpisu Authenticode.
+3. `manifest` (Ubuntu, bez sekretów): sprawdza SHA-256 z joba `sign`,
+   weryfikuje podpis minisign kluczem **publicznym z repo** (tylko podpisy
+   prehashed `ED`, zgodny identyfikator klucza, podpis globalny, wersja w
+   zaufanym komentarzu), dopiero wtedy zapisuje `latest.json` i zmienia nazwę
+   instalatora na nazwę zasobu GitHub (`AI.Chess.Arena.Worker_X.Y.Z_x64-setup.exe`).
+
+Wynik to wyłącznie artefakt workflow `worker-windows-update-verified`
+(30 dni). Workflow **nie tworzy tagu ani wydania**; publikacja
+`worker-windows-vX.Y.Z` i `worker-windows-stable/latest.json` to etap 3 za
+zgodą właściciela.
+
 ## Klucz podpisu — tylko właściciel, tylko GitHub Secret
 
 Klucza prywatnego **nie ma w repo, w logach ani w czacie** i nie wolno go tam
@@ -86,8 +111,8 @@ Sekrety nigdy nie są przekazywane do jobów `pull_request`.
 | Etap | Zakres | Stan |
 |---|---|---|
 | 1 | Wtyczka, polityka, przycisk sprawdzania, testy, dokumentacja | scalony (PR #730) |
-| 2a | Niepodpisany instalator NSIS w CI (`tauri.windows.conf.json`), kontrola PE, cicha instalacja i deinstalacja na runnerze | w toku |
-| 2b | Zaufany workflow ręczny podpisujący artefakt aktualizatora (`createUpdaterArtifacts` tylko tam) i generujący `latest.json` | do zrobienia, wymaga klucza |
+| 2a | Niepodpisany instalator NSIS w CI (`tauri.windows.conf.json`), kontrola PE, cicha instalacja i deinstalacja na runnerze | scalony (PR #731) |
+| 2b | Zaufany workflow ręczny podpisujący artefakt aktualizatora (`createUpdaterArtifacts` tylko tam) i generujący `latest.json` | w toku; uruchomienie wymaga klucza |
 | 3 | Pobranie + instalacja za zgodą użytkownika, przy bezczynnym Workerze; E2E na `windows-latest` z kluczem testowym; wydanie tylko za zgodą właściciela | do zrobienia |
 | 4 | Opcjonalny podpis instalatora własnym certyfikatem self-signed (bez kosztów) | decyzja właściciela 19.12.2026: model bez kosztów |
 
@@ -123,6 +148,9 @@ dla aktualizacji i ewentualnie certyfikat self-signed dla instalatora, ze
   URL, podpis, notatki). Para testowa w `src-tauri/tests/fixtures/` pochodzi z
   jednorazowego klucza, którego prywatna część została zniszczona zaraz po
   podpisaniu; nie jest kluczem wydań i nie trafia do `tauri.conf.json`.
-- Python: `tests/test_windows_updater_stage1.py` (pusty klucz = wyłączone,
+- Python: `tests/test_windows_updater_manifest.py` (weryfikacja minisign,
+  kształt `latest.json` zgodny z polityką Rust, odmowa bez klucza),
+  `tests/test_windows_update_signing_workflow.py` (tylko ręczne uruchomienie,
+  sekrety tylko w jobie `sign`, brak publikacji), `tests/test_windows_updater_stage1.py` (pusty klucz = wyłączone,
   rejestracja tylko na Windows, brak instalacji, brak sekretów w repo,
   uprawnienia okna bez zmian).
