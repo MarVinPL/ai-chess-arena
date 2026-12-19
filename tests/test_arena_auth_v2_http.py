@@ -68,7 +68,8 @@ def test_matrix_roles(method, path, minimum):
 def test_every_literal_route_in_handlers_is_classified_or_denied_on_purpose():
     """Drift guard: a new route literal in the dispatchers must be handled here."""
     deliberately_denied = {"/graph", "/api/arena-graph/model", "/api/remote-workers/metrics",
-                           "/api/remote-workers/registry", "/api/remote-workers/versions"}
+                           "/api/remote-workers/registry", "/api/remote-workers/versions",
+                           "/api/remote-workers/update-history"}
     found = set()
     for name in ("web_panel_read_api.py", "web_panel_write_api.py"):
         text = (ROOT / name).read_text(encoding="utf-8")

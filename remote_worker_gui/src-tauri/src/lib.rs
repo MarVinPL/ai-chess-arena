@@ -38,6 +38,9 @@ mod android_update_recovery;
 mod android_update_install_journal;
 #[allow(dead_code)]
 mod android_embedded_llama;
+// #734: single dlopen/dlsym loader shared by the llama.cpp bridge modules.
+#[cfg(any(target_os = "android", all(test, unix)))]
+mod native_bridge_loader;
 #[allow(dead_code)]
 mod android_model_cache;
 #[allow(dead_code)]
