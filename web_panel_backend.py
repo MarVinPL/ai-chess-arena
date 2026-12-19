@@ -7,6 +7,7 @@ import json
 
 import arena_auth
 import arena_route_policy
+import worker_credential_admin
 from web_panel_read_api import dispatch_panel_read
 from web_panel_write_api import dispatch_panel_write
 
@@ -175,6 +176,9 @@ def _dispatch_get_v2(self, path, raw_path, authority, *, DB, lock, state, get_li
     if not arena_route_policy.decide('GET', path, principal.role):
         _send_v2(self, _DENY_403, 403)
         return
+    if path == worker_credential_admin.OPERATION_PATH:
+        worker_credential_admin.handle_operation(self, DB, raw_path)
+        return
     dispatch_panel_read(
         self, path, raw_path, principal.username, DB=DB, lock=lock, state=state,
         get_live=get_live, search_hf_models=search_hf_models,
@@ -246,6 +250,11 @@ def _dispatch_post_v2(self, path, authority, *, DB, lock, state, do_step, run_lo
         return
     if authority.authorize_mutation(cookie, csrf, origin, minimum) is None:
         _send_v2(self, _DENY_403, 403)
+        return
+    if path == worker_credential_admin.CREATE_PATH:
+        peer = arena_auth.client_key(self.headers.get('X-Forwarded-For'), self.client_address[0])
+        worker_credential_admin.handle_create(
+            self, path, authority, minimum, DB, cookie=cookie, csrf=csrf, origin=origin, peer=peer[:120])
         return
     dispatch_panel_write(
         self, path, principal.username, DB=DB, lock=lock, state=state, do_step=do_step,

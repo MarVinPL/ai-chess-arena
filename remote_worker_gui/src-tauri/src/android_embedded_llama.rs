@@ -11,26 +11,11 @@
 #[cfg(target_os = "android")]
 use jni::{objects::{JObject, JString}, JavaVM};
 #[cfg(target_os = "android")]
-use std::ffi::{CStr, CString};
+use crate::native_bridge_loader::{open_library, LoadErrors};
 #[cfg(target_os = "android")]
-use std::os::raw::{c_char, c_int, c_void};
+use std::ffi::CStr;
 #[cfg(target_os = "android")]
 use std::path::{Path, PathBuf};
-#[cfg(target_os = "android")]
-use std::fs;
-
-#[cfg(target_os = "android")]
-const RTLD_NOW: c_int = 2;
-#[cfg(target_os = "android")]
-const RTLD_LOCAL: c_int = 0;
-
-#[cfg(target_os = "android")]
-#[link(name = "dl")]
-unsafe extern "C" {
-    fn dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;
-    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
-    fn dlclose(handle: *mut c_void) -> c_int;
-}
 
 #[cfg(target_os = "android")]
 pub(crate) fn native_library_dir() -> Result<PathBuf, String> {
@@ -70,23 +55,13 @@ fn inspect_library(path: &Path) -> Result<(), String> {
     if path.file_name().and_then(|name| name.to_str()) != Some("libllama.so") {
         return Err("Niedozwolona biblioteka modelu".into());
     }
-    let info = fs::symlink_metadata(path)
-        .map_err(|_| "APK nie zawiera wbudowanej libllama.so".to_string())?;
-    if !info.file_type().is_file() || info.len() < 64 {
-        return Err("Niewłaściwy natywny artefakt llama.cpp".into());
-    }
-    let raw = CString::new(path.to_string_lossy().as_bytes())
-        .map_err(|_| "Nieprawidłowa ścieżka biblioteki".to_owned())?;
     // dlopen uses the platform Android linker. Never invoke inference here.
-    let handle = unsafe { dlopen(raw.as_ptr(), RTLD_NOW | RTLD_LOCAL) };
-    if handle.is_null() {
-        return Err("Biblioteka llama.cpp nie ładuje się na tym Androidzie".into());
-    }
-    struct Library(*mut c_void);
-    impl Drop for Library {
-        fn drop(&mut self) { unsafe { dlclose(self.0); } }
-    }
-    let library = Library(handle);
+    let library = open_library(path, &LoadErrors {
+        missing: "APK nie zawiera wbudowanej libllama.so",
+        invalid: "Niewłaściwy natywny artefakt llama.cpp",
+        bad_path: "Nieprawidłowa ścieżka biblioteki",
+        unavailable: "Biblioteka llama.cpp nie ładuje się na tym Androidzie",
+    })?;
     const SYMBOLS: [&CStr; 5] = [
         c"llama_backend_init",
         c"llama_model_load_from_file",
@@ -95,7 +70,7 @@ fn inspect_library(path: &Path) -> Result<(), String> {
         c"llama_sampler_init_greedy",
     ];
     for symbol in SYMBOLS {
-        if unsafe { dlsym(library.0, symbol.as_ptr()) }.is_null() {
+        if library.find(symbol).is_none() {
             return Err("Niekompatybilna biblioteka llama.cpp: brak funkcji ABI".into());
         }
     }
