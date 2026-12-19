@@ -59,6 +59,6 @@ def test_manifest_job_verifies_before_publishing_artifact():
 def test_toolchain_setup_matches_ci_windows_job():
     text, _, _ = _load()
     ci = (ROOT / ".github/workflows/worker-multiplatform.yml").read_text(encoding="utf-8")
-    for pin in ("949feb2413d6458794dcd2491c4babbbce0c15c1", "node-version: '26.15.0'",
+    for pin in ("949feb2413d6458794dcd2491c4babbbce0c15c1", "node-version: '26.15.1'",
                 "rustup toolchain install 1.100.1", "python scripts/verify_cached_setup_node.py"):
         assert pin in text and pin in ci
