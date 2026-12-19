@@ -123,3 +123,7 @@ Allowlista statycznych zasobów panelu w `web_panel_assets.py` została rozszerz
 ## Zasoby statyczne odtwarzacza powtórek partii (#683)
 
 Allowlista statyczna `web_panel_assets.py` została rozszerzona o dwa jawnie wymienione zasoby: `GET /assets/replay-player.css` (`text/css; charset=utf-8`) oraz `GET /assets/replay-player.js` (`text/javascript; charset=utf-8`), serwowane wyłącznie za bramką sesji panelu z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`. Moduł działa wyłącznie po stronie przeglądarki na danych przekazywanych do `renderGameExportPreview`, bez dodawania nowych endpointów ani zmian w zamrożonym inwentarzu `/api/*`.
+
+## Zasoby statyczne skrótów szachownicy (#684)
+
+Allowlista statyczna `web_panel_assets.py` została rozszerzona o dwa jawnie wymienione zasoby: `GET /assets/board-shortcuts.css` (`text/css; charset=utf-8`) oraz `GET /assets/board-shortcuts.js` (`text/javascript; charset=utf-8`), serwowane wyłącznie za bramką sesji panelu z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`. Moduł działa wyłącznie lokalnie w przeglądarce; zamrożony inwentarz tras HTTP i API pozostaje bez zmian.

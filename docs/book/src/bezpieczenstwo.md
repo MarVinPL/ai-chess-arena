@@ -227,3 +227,7 @@ Zasoby `/assets/eco-openings.css` oraz `/assets/eco-openings.js` są rejestrowan
 ## Granica bezpieczeństwa odtwarzacza powtórek partii (#683)
 
 Zasoby `/assets/replay-player.css` oraz `/assets/replay-player.js` są rejestrowane wyłącznie w statycznej allowliście `web_panel_assets.py` za bramką sesji przeglądarki (`Cache-Control: no-store`, `X-Content-Type-Options: nosniff`). Moduł `web/js/replay-player.js` buduje wszystkie elementy UI (przyciski, suwak, selektor prędkości, mini-szachownicę oraz podgląd FEN) wyłącznie przez bezpieczne API DOM (`document.createElement`, `setAttribute`, `textContent`) bez użycia `innerHTML`, `outerHTML` ani `insertAdjacentHTML`, waliduje wejściowe ciągi FEN/UCI/SAN i zatrzymuje aktywne timery przy zamknięciu lub przełączeniu podglądu partii.
+
+## Granica bezpieczeństwa modułu skrótów szachownicy (#684)
+
+Zasoby `/assets/board-shortcuts.css` i `/assets/board-shortcuts.js` są serwowane wyłącznie przez dokładną, statyczną allowlistę `web_panel_assets.py` (bez interpolacji ścieżek, za bramką sesji panelu WWW, z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`). Moduł nie używa `innerHTML`, `outerHTML`, `insertAdjacentHTML` ani `eval`, aktualizuje komunikaty wyłącznie przez `textContent`, oczyszcza wartości nagłówków i tokenów PGN ze znaków kontrolnych oraz ignoruje skróty w polach edytowalnych i przy wciśniętych klawiszach modyfikujących (`Ctrl`/`Alt`/`Meta`). Kopiowanie do schowka korzysta z `navigator.clipboard` z bezpiecznym, natychmiast sprzątanym fallbackiem `execCommand('copy')`.

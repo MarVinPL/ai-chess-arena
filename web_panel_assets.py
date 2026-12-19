@@ -36,8 +36,10 @@ def send_panel_asset(self, ROOT, url_path):
         '/assets/tournament-bundle.js': ('web/js/tournament-bundle.js', 'text/javascript; charset=utf-8'),
         '/assets/eco-openings.css': ('web/css/eco-openings.css', 'text/css; charset=utf-8'),
         '/assets/replay-player.css': ('web/css/replay-player.css', 'text/css; charset=utf-8'),
+        '/assets/board-shortcuts.css': ('web/css/board-shortcuts.css', 'text/css; charset=utf-8'),
         '/assets/eco-openings.js': ('web/js/eco-openings.js', 'text/javascript; charset=utf-8'),
         '/assets/replay-player.js': ('web/js/replay-player.js', 'text/javascript; charset=utf-8'),
+        '/assets/board-shortcuts.js': ('web/js/board-shortcuts.js', 'text/javascript; charset=utf-8'),
     }
     for style in ('cburnett', 'merida', 'shapes', 'chessnut'):
         for color in 'wb':

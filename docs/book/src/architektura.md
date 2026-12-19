@@ -102,3 +102,7 @@ Rozpoznawanie debiutów szachowych ECO (A00–E99, najdłuższe dopasowanie pref
 ## Kliencki odtwarzacz powtórek partii (#683)
 
 Logika sterowania odtwarzaniem powtórek została wydzielona do samowystarczalnego modułu klienckiego `web/js/replay-player.js` (eksponującego `window.ArenaReplayPlayer` oraz `module.exports` z funkcjami `SPEED_OPTIONS`, `intervalMsForSpeed` i `createReplayController`) oraz arkusza `web/css/replay-player.css`, ładowanych w `index.html` przed `arena.js`. Po `DOMContentLoaded` moduł owija `window.renderGameExportPreview` bez modyfikacji `arena.js` ani backendu, rekonstruuje klatki FEN z metadanych ruchów lub zapisu PGN oraz wiąże cykl życia timera z kontenerem podglądu (automatyczne `destroy()` przy zamknięciu lub zmianie partii).
+
+## Moduł skrótów szachownicy i szybkiego kopiowania FEN/PGN (#684)
+
+Obsługa skrótów klawiszowych, obracania orientacji szachownicy (`toggleBoardFlip`), deterministycznego formatowania zapisu ruchów (`formatMovesAsPgn`) oraz detekcji edytowalnych kontrolek (`isEditableTarget`) została wydzielona do czysto klienckiego modułu `web/js/board-shortcuts.js` (eksponującego `window.ArenaBoardShortcuts` oraz `module.exports`) i arkusza `web/css/board-shortcuts.css`, zarejestrowanych w ścisłej allowliście `web_panel_assets.py`. Moduł działa wyłącznie po stronie przeglądarki, podpina się nieinwazyjnie do `window.draw` bez modyfikacji `arena.js` i bez zmian po stronie backendu ani bazy danych.
