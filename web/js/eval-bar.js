@@ -381,13 +381,13 @@
         '<polygon points="' + areaPts + '" fill="rgba(122,162,196,0.26)" clip-path="url(#' + clipId + '-b)"/>';
 
       lineMarkup =
-        '<polyline fill="none" stroke="#35d2c0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" points="' +
+        '<polyline fill="none" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" points="' +
         polyPts +
-        '"/>';
+        '" style="stroke:var(--ac)"/>';
     } else if (coords.length === 1) {
       lineMarkup =
         '<line x1="' + padX + '" y1="' + coords[0].y + '" x2="' + (width - padX) + '" y2="' + coords[0].y +
-        '" stroke="#35d2c0" stroke-width="1.5" stroke-dasharray="3 3" opacity="0.8"/>';
+        '" stroke-width="1.5" stroke-dasharray="3 3" opacity="0.8" style="stroke:var(--ac)"/>';
     }
 
     for (let i = 0; i < coords.length; i += 1) {
@@ -398,7 +398,7 @@
           'Zwrot w ruchu ' + item.pt.ply + moveText + ': ' + formatEvalLabel(item.pt.delta) +
           ' (bilans ' + item.pt.label + ')';
         markersMarkup +=
-          '<circle class="eval-chart__blunder" cx="' + item.x + '" cy="' + item.y + '" r="3.6" fill="#ff7b72" stroke="#0c171f" stroke-width="1.2">' +
+          '<circle class="eval-chart__blunder" cx="' + item.x + '" cy="' + item.y + '" r="3.6" stroke-width="1.2" style="fill:var(--dn-fg);stroke:var(--s1)">' +
           '<title>' + escapeXml(tip) + '</title></circle>';
       }
     }
@@ -407,7 +407,7 @@
       const last = coords[coords.length - 1];
       markersMarkup +=
         '<circle class="eval-chart__current" cx="' + last.x + '" cy="' + last.y +
-        '" r="3" fill="#eef4f2" stroke="#0c171f" stroke-width="1.2"/>';
+        '" r="3" stroke-width="1.2" style="fill:var(--tx);stroke:var(--s1)"/>';
     }
 
     const currentLabel = series && series.current ? series.current.label : '0.0';
@@ -420,10 +420,10 @@
       '<svg class="eval-chart__svg" viewBox="0 0 ' + width + ' ' + height +
       '" role="img" aria-label="' + escapeXml(ariaLabel) + '">' +
       '<defs>' + areaMarkup.slice(0, areaMarkup.indexOf('<polygon') > -1 ? areaMarkup.indexOf('<polygon') : 0) + '</defs>' +
-      '<rect x="0" y="0" width="' + width + '" height="' + height + '" rx="6" fill="#0b161e"/>' +
-      '<line x1="' + padX + '" y1="' + padY + '" x2="' + (width - padX) + '" y2="' + padY + '" stroke="#213542" stroke-width="1" stroke-dasharray="2 3"/>' +
-      '<line x1="' + padX + '" y1="' + midY + '" x2="' + (width - padX) + '" y2="' + midY + '" stroke="#3c596b" stroke-width="1"/>' +
-      '<line x1="' + padX + '" y1="' + (height - padY) + '" x2="' + (width - padX) + '" y2="' + (height - padY) + '" stroke="#213542" stroke-width="1" stroke-dasharray="2 3"/>' +
+      '<rect x="0" y="0" width="' + width + '" height="' + height + '" rx="6" style="fill:var(--s1)"/>' +
+      '<line x1="' + padX + '" y1="' + padY + '" x2="' + (width - padX) + '" y2="' + padY + '" stroke-width="1" stroke-dasharray="2 3" style="stroke:var(--ln)"/>' +
+      '<line x1="' + padX + '" y1="' + midY + '" x2="' + (width - padX) + '" y2="' + midY + '" stroke-width="1" style="stroke:var(--ln-2)"/>' +
+      '<line x1="' + padX + '" y1="' + (height - padY) + '" x2="' + (width - padX) + '" y2="' + (height - padY) + '" stroke-width="1" stroke-dasharray="2 3" style="stroke:var(--ln)"/>' +
       (areaMarkup.indexOf('<polygon') > -1 ? areaMarkup.slice(areaMarkup.indexOf('<polygon')) : '') +
       lineMarkup +
       markersMarkup +
