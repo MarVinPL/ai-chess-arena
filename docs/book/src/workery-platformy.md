@@ -96,3 +96,7 @@ retencji platform. Odbiór rzeczywistej kolejki i bramek wydania pozostaje HOLD.
 W jobie Windows (`worker-multiplatform.yml`) kompilacja wywołuje lokalne `.\node_modules\.bin\tauri.cmd build --no-bundle -- --bin ai-chess-arena-worker` bezpośrednio po `npm ci`, ponieważ `npx` z `npm 12.2.3` usuwa separator `--` przed argumentami Cargo. W bootstrapie natywnego toolchainu Android (`scripts/native_android_toolchain.py`) preinstalowane NDK `30.0.16248370` na runnerze jest używane bez nadpisywania wyłącznie po przejściu pełnej weryfikacji SHA-256 (`verify_ndk`).
 
 W ścieżce compile-only Android (`android-worker-apk.yml`, #652) krok `Verify signature and SHA-256` buforuje wyjście `apksigner verify --print-certs` przed parsowaniem skrótu certyfikatu w `awk`, eliminując wyścig `SIGPIPE` pod `pipefail` bez zmiany selekcji platform ani bramek wydania.
+
+## Aktualizator Windows (#724)
+
+Konfiguracja Tauri zawiera sekcję `plugins.updater` z pustym kluczem publicznym, więc na żadnej platformie aktualizator nie jest aktywny. Rejestracja jest możliwa wyłącznie na Windows; Linux (wstrzymany) i macOS (planowany) jej nie mają. `bundle.active` pozostaje `false`, więc CI nadal buduje tylko niepodpisany EXE. Instalator NSIS i podpisywanie to kolejne etapy [#724](https://github.com/MarVinPL/ai-chess-arena/issues/724).

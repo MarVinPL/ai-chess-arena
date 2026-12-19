@@ -1,0 +1,99 @@
+"""Issue #724 stage 1: signed Windows updater stays fail-closed and read-only."""
+import json
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+GUI = ROOT / "remote_worker_gui"
+TAURI = GUI / "src-tauri"
+ENDPOINT = "https://github.com/MarVinPL/ai-chess-arena/releases/download/worker-windows-stable/latest.json"
+
+
+def _lib() -> str:
+    return (TAURI / "src" / "lib.rs").read_text(encoding="utf-8")
+
+
+def test_updater_config_is_reviewed_and_disabled_without_public_key():
+    cfg = json.loads((TAURI / "tauri.conf.json").read_text(encoding="utf-8"))
+    updater = cfg["plugins"]["updater"]
+    # Stage 1 ships no key: the owner adds the public key in a separate PR.
+    assert updater["pubkey"] == ""
+    assert updater["endpoints"] == [ENDPOINT]
+    assert updater["requireSignedVersion"] is True
+    for risky in ("dangerousInsecureTransportProtocol", "dangerousAcceptInvalidCerts",
+                  "dangerousAcceptInvalidHostnames", "allowDowngrades"):
+        assert risky not in updater
+    assert cfg["bundle"]["active"] is False  # installer bundling is stage 2
+
+
+def test_policy_endpoint_matches_config():
+    policy = (TAURI / "src" / "desktop_update_policy.rs").read_text(encoding="utf-8")
+    assert f'"{ENDPOINT}"' in policy.replace("\n    ", "")
+
+
+def test_plugin_is_pinned_desktop_only_and_locked():
+    manifest = (TAURI / "Cargo.toml").read_text(encoding="utf-8")
+    lock = (TAURI / "Cargo.lock").read_text(encoding="utf-8")
+    section = manifest.split("[target.'cfg(not(any(target_os = \"android\", target_os = \"ios\")))'.dependencies]", 1)[1]
+    section = section.split("\n[", 1)[0]
+    assert 'tauri-plugin-updater = { version = "=2.14.1", default-features = false, features = ["rustls-tls", "zip"] }' in section
+    assert 'minisign-verify = "=0.3.2"' in section
+    assert 'base64 = "=0.23.1"' in section
+    assert 'name = "tauri-plugin-updater"\nversion = "2.14.1"' in lock
+
+
+def test_plugin_registered_only_on_windows_with_valid_config():
+    lib = _lib()
+    setup = lib.split(".setup(|app| {", 1)[1].split(".invoke_handler(", 1)[0]
+    assert 'cfg!(target_os = "windows")' in setup
+    assert 'desktop_update_policy::updater_state(app.config().plugins.0.get("updater"))' in setup
+    assert "if state == desktop_update_policy::UpdaterState::Configured {" in setup
+    assert "app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;" in setup
+    assert "app.manage(DesktopUpdaterRegistration(state));" in setup
+
+
+def test_check_command_is_read_only_and_hides_url_and_signature():
+    lib = _lib()
+    command = lib.split("async fn check_windows_update(", 1)[1].split("\n#[cfg_attr(mobile", 1)[0]
+    assert "updater.check().await" in command
+    assert "desktop_update_policy::accept_candidate(" in command
+    assert "install_enabled: false" in command
+    for forbidden in (".download(", "download_and_install", ".install(", "std::process::Command"):
+        assert forbidden not in command
+    status = lib.split("struct WindowsUpdateStatus {", 1)[1].split("}", 1)[0]
+    assert "download_url" not in status and "signature" not in status
+    assert "check_windows_update, " in lib.split("generate_handler![", 1)[1]
+
+
+def test_window_permissions_do_not_expose_updater_plugin_commands():
+    caps = json.loads((TAURI / "capabilities" / "default.json").read_text(encoding="utf-8"))
+    assert caps["permissions"] == ["core:default"]
+
+
+def test_gui_only_checks_and_states_install_is_disabled():
+    html = (GUI / "public" / "index.html").read_text(encoding="utf-8")
+    assert 'id="checkWindowsUpdate"' in html
+    assert "invoke('check_windows_update')" in html
+    assert "Instalacja z aplikacji jest jeszcze wyłączona" in html
+    assert "plugin:updater" not in html
+
+
+def test_no_private_signing_key_material_in_repository_files():
+    patterns = [re.compile(r"untrusted comment: (rsign|minisign) encrypted secret key"),
+                re.compile(r"TAURI_SIGNING_PRIVATE_KEY\s*[:=]\s*['\"]?[A-Za-z0-9+/]{40,}")]
+    for path in [*GUI.rglob("*.md"), *TAURI.rglob("*.json"), *TAURI.rglob("*.b64"),
+                 *(ROOT / ".github" / "workflows").glob("*.yml")]:
+        if "node_modules" in path.parts or "target" in path.parts:
+            continue
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        for pattern in patterns:
+            assert not pattern.search(text), path
+    fixtures = TAURI / "tests" / "fixtures"
+    assert sorted(p.name for p in fixtures.iterdir()) == ["updater-test.pub.b64", "updater-test.sig.b64"]
+
+
+def test_documentation_covers_key_handling_and_free_signing_options():
+    doc = (GUI / "WINDOWS_UPDATER.md").read_text(encoding="utf-8")
+    for phrase in ("npx tauri signer generate", "TAURI_SIGNING_PRIVATE_KEY", "GitHub Secret",
+                   "SignPath Foundation", "zero dodatkowych kosztów", "RELEASE NO-GO"):
+        assert phrase in doc

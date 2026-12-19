@@ -79,6 +79,9 @@ mod credential_vault;
 mod credential_vault_native;
 #[allow(dead_code)]
 mod android_update_install_state;
+// Issue #724: signed Windows updater policy (fail-closed, install disabled).
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod desktop_update_policy;
 
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -1904,10 +1907,84 @@ mod version_tests {
     }
 }
 
+// Issue #724: registration result of the signed Windows updater.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+struct DesktopUpdaterRegistration(desktop_update_policy::UpdaterState);
+
+#[derive(Serialize)]
+struct WindowsUpdateStatus {
+    /// "configured" only on Windows with the reviewed public key and endpoint.
+    updater: &'static str,
+    update_available: bool,
+    version: Option<String>,
+    notes: Option<String>,
+    /// Stage 1: always false. Installation arrives in a separate, approved stage.
+    install_enabled: bool,
+}
+
+// Read-only check. Never downloads or installs; no URL or signature reaches JS.
+#[tauri::command]
+async fn check_windows_update(app: tauri::AppHandle) -> Result<WindowsUpdateStatus, String> {
+    let off = WindowsUpdateStatus {
+        updater: "not_configured", update_available: false, version: None, notes: None, install_enabled: false,
+    };
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        let _ = app;
+        Ok(off)
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        use tauri::Manager;
+        use tauri_plugin_updater::UpdaterExt;
+        let configured = app.try_state::<DesktopUpdaterRegistration>()
+            .is_some_and(|state| state.0 == desktop_update_policy::UpdaterState::Configured);
+        if !configured {
+            return Ok(off);
+        }
+        let updater = app.updater_builder()
+            .timeout(Duration::from_secs(20))
+            .build()
+            .map_err(|_| "Aktualizator jest niedostępny")?;
+        let update = updater.check().await.map_err(|_| "Nie udało się sprawdzić aktualizacji Windows")?;
+        let candidate = update.and_then(|row| desktop_update_policy::accept_candidate(
+            env!("CARGO_PKG_VERSION"), &row.version, &row.target,
+            row.download_url.as_str(), &row.signature, row.body.as_deref(),
+        ));
+        Ok(WindowsUpdateStatus {
+            updater: "configured",
+            update_available: candidate.is_some(),
+            version: candidate.as_ref().map(|row| row.version.clone()),
+            notes: candidate.and_then(|row| row.notes),
+            install_enabled: false,
+        })
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![worker_version, worker_status, inspect_phone_model_storage, inspect_embedded_llama_engine, prepare_reserved_phone_gguf, benchmark_reserved_phone_gguf, inspect_phone_quic_protocol, inspect_phone_local_model, inspect_android_hardware_profile, read_local_resource_preferences, initialize_local_resource_preferences, save_local_resource_preferences, set_local_resource_monitoring, inspect_android_resource_snapshot, set_telemetry_sharing, sync_worker_telemetry, reconcile_telemetry_consent, pause_worker_telemetry, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, report_worker_version, preview_worker_job, check_worker_release, read_worker_release_notes, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, execute_phone_inference_once, phone_inference_supported, reconcile_idle_phone_after_update, #[cfg(target_os = "android")] inspect_worker_credential_diagnostic])
+        .setup(|app| {
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            {
+                use tauri::Manager;
+                // Fail closed: without a valid key and the reviewed endpoint the plugin is
+                // never registered. Only Windows is in scope (Linux paused, macOS planned).
+                let state = if cfg!(target_os = "windows") {
+                    desktop_update_policy::updater_state(app.config().plugins.0.get("updater"))
+                } else {
+                    desktop_update_policy::UpdaterState::NotConfigured
+                };
+                if state == desktop_update_policy::UpdaterState::Configured {
+                    app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
+                }
+                app.manage(DesktopUpdaterRegistration(state));
+            }
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            let _ = app;
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![check_windows_update, worker_version, worker_status, inspect_phone_model_storage, inspect_embedded_llama_engine, prepare_reserved_phone_gguf, benchmark_reserved_phone_gguf, inspect_phone_quic_protocol, inspect_phone_local_model, inspect_android_hardware_profile, read_local_resource_preferences, initialize_local_resource_preferences, save_local_resource_preferences, set_local_resource_monitoring, inspect_android_resource_snapshot, set_telemetry_sharing, sync_worker_telemetry, reconcile_telemetry_consent, pause_worker_telemetry, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, report_worker_version, preview_worker_job, check_worker_release, read_worker_release_notes, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, execute_phone_inference_once, phone_inference_supported, reconcile_idle_phone_after_update, #[cfg(target_os = "android")] inspect_worker_credential_diagnostic])
         .run(tauri::generate_context!())
         .expect("failed to run remote worker GUI");
 }
