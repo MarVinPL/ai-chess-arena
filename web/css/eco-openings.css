@@ -1,0 +1,164 @@
+/* Issue #676: Compact ECO opening recognition and blunder summary card for live & replay views. */
+.eco-summary-card {
+  margin-top: 10px;
+  padding: 9px 10px;
+  border: 1px solid #304653;
+  border-radius: 10px;
+  background: #0d1921;
+  color: #e8f1f5;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.eco-summary-card--replay {
+  margin: 8px 0;
+}
+
+.eco-summary-card__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.eco-summary-card__title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #e8f1f5;
+  min-width: 0;
+}
+
+.eco-summary-card__eco-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid #3a5566;
+  background: #14242f;
+  color: #e8f1f5;
+}
+
+.eco-summary-card__eco-badge--matched {
+  background: #10383a;
+  color: #c2f7ef;
+  border-color: #2e7b7a;
+}
+
+.eco-summary-card__eco-badge--unknown {
+  background: #14242f;
+  color: #d8e6ee;
+  border-color: #3a5566;
+}
+
+.eco-summary-card__opening {
+  margin-bottom: 8px;
+  min-width: 0;
+}
+
+.eco-summary-card__opening-name {
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: #f1f7fa;
+  overflow-wrap: anywhere;
+}
+
+.eco-summary-card__opening-sub {
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: #bfd3df;
+  overflow-wrap: anywhere;
+}
+
+.eco-summary-card__blunders {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  min-width: 0;
+}
+
+.eco-summary-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid #2c4454;
+  background: #13232e;
+  min-width: 0;
+}
+
+.eco-summary-stat--warn {
+  background: #3a181e;
+  border-color: #8b3b45;
+}
+
+.eco-summary-stat--clean {
+  background: #112e24;
+  border-color: #2d6d56;
+}
+
+.eco-summary-stat__label {
+  font-size: 10px;
+  line-height: 1.25;
+  color: #c5d9e5;
+  overflow-wrap: anywhere;
+}
+
+.eco-summary-stat--warn .eco-summary-stat__label {
+  color: #f5ccd0;
+}
+
+.eco-summary-stat--clean .eco-summary-stat__label {
+  color: #c5ebd9;
+}
+
+.eco-summary-stat__value {
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  color: #f1f7fa;
+}
+
+.eco-summary-stat--warn .eco-summary-stat__value {
+  color: #ffe5e7;
+}
+
+.eco-summary-stat--clean .eco-summary-stat__value {
+  color: #e5faef;
+}
+
+.eco-summary-card__swing {
+  margin: 7px 0 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: #c8dbe6;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 380px) {
+  .eco-summary-card {
+    padding: 8px;
+  }
+
+  .eco-summary-card__blunders {
+    gap: 4px;
+  }
+
+  .eco-summary-stat {
+    padding: 5px 6px;
+  }
+
+  .eco-summary-stat__value {
+    font-size: 13px;
+  }
+}

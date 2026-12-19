@@ -125,3 +125,19 @@ Allowlista statyczna `web_panel_assets.py` została rozszerzona o dwa jawnie wym
 ### Ograniczenie wykonawcze #638 — SECURITY HOLD
 
 Opis wykonawczego smoke testu FEN powyżej dokumentuje historyczny kontrakt #664, nie aktywną funkcjonalność w kandydacie #638. Po walidacji wejścia funkcja `run_fen_smoke_test` bezwarunkowo odmawia wykonania (HTTP 409 `unavailable`), przed inicjalizacją delivery, przydziałem, rezerwacją lub sprzątaniem. Odczytowa diagnostyka gotowości pozostaje dostępna; brak nowej authority, automatycznego zwolnienia dzierżawy lub zmiany J2/STOP. Przywrócenie wykonania wymaga osobnego odbioru dokładnego selektora admission i niezależnej terminalności.
+
+## Zasoby statyczne klasyfikacji debiutów ECO i podsumowania zwrotów (#676)
+
+Allowlista statycznych zasobów panelu w `web_panel_assets.py` została rozszerzona o dwa jawne wpisy chronione bramką sesji WWW: `/assets/eco-openings.css` (`text/css; charset=utf-8`) oraz `/assets/eco-openings.js` (`text/javascript; charset=utf-8`). Zamrożony inwentarz tras `/api/*` pozostaje bez zmian.
+
+## Zasoby statyczne odtwarzacza powtórek partii (#683)
+
+Allowlista statyczna `web_panel_assets.py` została rozszerzona o dwa jawnie wymienione zasoby: `GET /assets/replay-player.css` (`text/css; charset=utf-8`) oraz `GET /assets/replay-player.js` (`text/javascript; charset=utf-8`), serwowane wyłącznie za bramką sesji panelu z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`. Moduł działa wyłącznie po stronie przeglądarki na danych przekazywanych do `renderGameExportPreview`, bez dodawania nowych endpointów ani zmian w zamrożonym inwentarzu `/api/*`.
+
+## Zasoby statyczne skrótów szachownicy (#684)
+
+Allowlista statyczna `web_panel_assets.py` została rozszerzona o dwa jawnie wymienione zasoby: `GET /assets/board-shortcuts.css` (`text/css; charset=utf-8`) oraz `GET /assets/board-shortcuts.js` (`text/javascript; charset=utf-8`), serwowane wyłącznie za bramką sesji panelu z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`. Moduł działa wyłącznie lokalnie w przeglądarce; zamrożony inwentarz tras HTTP i API pozostaje bez zmian.
+
+## Zasoby statyczne narzędzi tabeli wyników (#685)
+
+Allowlista statyczna `web_panel_assets.py` została rozszerzona o dwa jawnie wymienione zasoby: `GET /assets/leaderboard-tools.css` (`text/css; charset=utf-8`) oraz `GET /assets/leaderboard-tools.js` (`text/javascript; charset=utf-8`), serwowane wyłącznie za bramką sesji panelu WWW z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`. Moduł działa całkowicie po stronie klienta i nie dodaje nowych tras HTTP ani zmian w zamrożonym inwentarzu `/api/*`.
