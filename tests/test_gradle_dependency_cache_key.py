@@ -15,7 +15,7 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts/gradle_dependency_cache_
 SPEC = importlib.util.spec_from_file_location("gradle_cache_key", SCRIPT)
 MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
-TOOLS = {"node": "v26.15.0", "npm": "12.2.3",
+TOOLS = {"node": "v26.15.1", "npm": "12.2.3",
          "rustc": "rustc 1.100.1 (fixture 2026-11-25)",
          "cargo": "cargo 1.100.1 (fixture 2026-11-05)",
          "java": 'openjdk version "27.0.1.1" 2026-11-18\nOpenJDK Runtime Environment Temurin-27.0.1.1+4 (build 27.0.1.1+4)'}
@@ -81,7 +81,7 @@ version = "1.0.0"
         self.write_sdk_metadata()
         expected = observe(TOOLS)
         self.assertEqual(expected["android_platform"], "37.2")
-        self.assertEqual(expected["node"], "v26.15.0")
+        self.assertEqual(expected["node"], "v26.15.1")
         for tool, old in (("node", "v24.23.0"), ("node", "v22.23.5"), ("npm", "10.9.9"),
                           ("rustc", "rustc 1.100.0 (fixture)"),
                           ("cargo", "cargo 1.100.0 (fixture)"),
