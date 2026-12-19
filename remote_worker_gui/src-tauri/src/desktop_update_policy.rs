@@ -1,0 +1,255 @@
+//! Issue #724, stage 1: fail-closed policy for signed Windows Worker updates.
+//!
+//! The Tauri updater plugin verifies the minisign signature of downloaded
+//! bytes, the signed version (`requireSignedVersion`) and refuses downgrades.
+//! This module adds the project-specific rules that the plugin cannot know:
+//!
+//! * the updater is enabled only with a syntactically valid minisign public
+//!   key and exactly the reviewed endpoint (no key = updater OFF);
+//! * only stable `X.Y.Z` versions newer than the installed one;
+//! * only the Windows x86_64 NSIS asset of the matching
+//!   `worker-windows-vX.Y.Z` GitHub Release of this repository;
+//! * bounded release notes and a well-formed minisign signature.
+//!
+//! The private signing key never appears here: it lives only in a GitHub
+//! Secret of a protected environment (see `WINDOWS_UPDATER.md`).
+//! Installation is NOT enabled in stage 1.
+
+use base64::Engine as _;
+
+/// The only update manifest location the Worker accepts (stage 2 publishes it).
+pub(crate) const UPDATE_ENDPOINT: &str =
+    "https://github.com/MarVinPL/ai-chess-arena/releases/download/worker-windows-stable/latest.json";
+const RELEASE_PATH_PREFIX: &str = "/MarVinPL/ai-chess-arena/releases/download/worker-windows-v";
+const MAX_PUBKEY_B64_LEN: usize = 1024;
+const MAX_SIGNATURE_B64_LEN: usize = 4096;
+const MAX_NOTES_CHARS: usize = 8 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum UpdaterState {
+    /// No reviewed public key or endpoint: the plugin is not registered.
+    NotConfigured,
+    /// Plugin registered with a valid key and the reviewed endpoint.
+    Configured,
+}
+
+/// What the Worker may tell the GUI about a candidate. No URL, no signature.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct WindowsUpdateCandidate {
+    pub version: String,
+    pub notes: Option<String>,
+}
+
+/// Strict stable `X.Y.Z` (no `v`, no pre-release, no build metadata).
+pub(crate) fn stable_version(raw: &str) -> Option<[u64; 3]> {
+    let parts: Vec<_> = raw.split('.').collect();
+    if parts.len() != 3 { return None; }
+    let mut out = [0u64; 3];
+    for (slot, part) in out.iter_mut().zip(parts) {
+        if part.is_empty() || part.len() > 9 || !part.bytes().all(|c| c.is_ascii_digit())
+            || (part.len() > 1 && part.starts_with('0')) {
+            return None;
+        }
+        *slot = part.parse().ok()?;
+    }
+    Some(out)
+}
+
+/// The Tauri `pubkey` value is base64 of the whole minisign `.pub` file.
+pub(crate) fn valid_public_key(pubkey_b64: &str) -> bool {
+    let trimmed = pubkey_b64.trim();
+    if trimmed.is_empty() || trimmed.len() > MAX_PUBKEY_B64_LEN { return false; }
+    let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(trimmed) else { return false; };
+    let Ok(text) = std::str::from_utf8(&bytes) else { return false; };
+    let mut lines = text.lines();
+    let Some(comment) = lines.next() else { return false; };
+    if !comment.starts_with("untrusted comment:") { return false; }
+    minisign_verify::PublicKey::decode(text).is_ok()
+}
+
+/// The manifest `signature` value is base64 of the whole minisign `.sig` file.
+/// Format only: the plugin verifies it against the downloaded bytes.
+pub(crate) fn well_formed_signature(signature_b64: &str) -> bool {
+    if signature_b64.is_empty() || signature_b64.len() > MAX_SIGNATURE_B64_LEN { return false; }
+    let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(signature_b64) else { return false; };
+    let Ok(text) = std::str::from_utf8(&bytes) else { return false; };
+    minisign_verify::Signature::decode(text).is_ok()
+}
+
+/// Updater configuration from `tauri.conf.json` (`plugins.updater`).
+/// Anything other than the reviewed shape keeps the updater OFF.
+pub(crate) fn updater_state(plugin_config: Option<&serde_json::Value>) -> UpdaterState {
+    let Some(config) = plugin_config.and_then(|value| value.as_object()) else {
+        return UpdaterState::NotConfigured;
+    };
+    let pubkey_ok = config.get("pubkey").and_then(|v| v.as_str()).is_some_and(valid_public_key);
+    let endpoints_ok = config.get("endpoints").and_then(|v| v.as_array())
+        .is_some_and(|list| list.len() == 1 && list[0].as_str() == Some(UPDATE_ENDPOINT));
+    let signed_version_ok = config.get("requireSignedVersion").and_then(|v| v.as_bool()) == Some(true);
+    let dangerous = ["dangerousInsecureTransportProtocol", "dangerousAcceptInvalidCerts",
+        "dangerousAcceptInvalidHostnames", "allowDowngrades"]
+        .iter().any(|key| config.get(*key).and_then(|v| v.as_bool()) == Some(true));
+    if pubkey_ok && endpoints_ok && signed_version_ok && !dangerous {
+        UpdaterState::Configured
+    } else {
+        UpdaterState::NotConfigured
+    }
+}
+
+/// Exact GitHub-renamed NSIS asset name for `productName` "AI Chess Arena Worker".
+pub(crate) fn expected_asset_name(version: &str) -> String {
+    format!("AI.Chess.Arena.Worker_{version}_x64-setup.exe")
+}
+
+/// Download URL must be the NSIS asset of `worker-windows-v{version}` in this repo.
+pub(crate) fn allowed_download_url(url: &str, version: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(url) else { return false; };
+    let expected_path = format!("{RELEASE_PATH_PREFIX}{version}/{}", expected_asset_name(version));
+    parsed.scheme() == "https" && parsed.host_str() == Some("github.com")
+        && parsed.port().is_none() && parsed.username().is_empty() && parsed.password().is_none()
+        && parsed.query().is_none() && parsed.fragment().is_none()
+        && parsed.path() == expected_path
+}
+
+/// Decide whether a candidate reported by the plugin may be shown to the user.
+/// `None` = no acceptable update (including every malformed case).
+pub(crate) fn accept_candidate(
+    installed_version: &str,
+    candidate_version: &str,
+    target: &str,
+    download_url: &str,
+    signature_b64: &str,
+    notes: Option<&str>,
+) -> Option<WindowsUpdateCandidate> {
+    let installed = stable_version(installed_version)?;
+    let candidate = stable_version(candidate_version)?;
+    if candidate <= installed { return None; }
+    if !matches!(target, "windows-x86_64" | "windows-x86_64-nsis") { return None; }
+    if !allowed_download_url(download_url, candidate_version) { return None; }
+    if !well_formed_signature(signature_b64) { return None; }
+    let notes = match notes.map(str::trim).filter(|text| !text.is_empty()) {
+        None => None,
+        Some(text) if text.chars().count() <= MAX_NOTES_CHARS
+            && !text.chars().any(|c| c.is_control() && c != '\n' && c != '\t' && c != '\r') =>
+            Some(text.to_owned()),
+        Some(_) => return None,
+    };
+    Some(WindowsUpdateCandidate { version: candidate_version.to_owned(), notes })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    // Test-only key material: a throwaway key pair generated for these fixtures.
+    // Its private half was destroyed right after signing; it is NOT the release key
+    // and is never written to tauri.conf.json.
+    const TEST_PUBKEY_B64: &str = include_str!("../tests/fixtures/updater-test.pub.b64");
+    const TEST_SIGNATURE_B64: &str = include_str!("../tests/fixtures/updater-test.sig.b64");
+
+    fn url(version: &str) -> String {
+        format!("https://github.com/MarVinPL/ai-chess-arena/releases/download/worker-windows-v{version}/AI.Chess.Arena.Worker_{version}_x64-setup.exe")
+    }
+
+    fn configured() -> serde_json::Value {
+        json!({"pubkey": TEST_PUBKEY_B64.trim(), "endpoints": [UPDATE_ENDPOINT], "requireSignedVersion": true})
+    }
+
+    #[test]
+    fn stable_versions_only() {
+        assert_eq!(stable_version("0.1.6"), Some([0, 1, 6]));
+        assert_eq!(stable_version("10.20.30"), Some([10, 20, 30]));
+        for bad in ["", "v0.1.6", "0.1", "0.1.6.1", "0.1.6-rc.1", "0.1.6+build", "01.1.6", "0.1.x", " 0.1.6", "1234567890.0.0"] {
+            assert_eq!(stable_version(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn public_key_must_be_a_minisign_key() {
+        assert!(valid_public_key(TEST_PUBKEY_B64));
+        assert!(!valid_public_key(""));
+        assert!(!valid_public_key("not base64 !!"));
+        let not_minisign = base64::engine::general_purpose::STANDARD.encode("untrusted comment: x\nAAAA\n");
+        assert!(!valid_public_key(&not_minisign));
+        let no_comment = base64::engine::general_purpose::STANDARD.encode("RWQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n");
+        assert!(!valid_public_key(&no_comment));
+        // A signature is not a public key.
+        assert!(!valid_public_key(TEST_SIGNATURE_B64));
+    }
+
+    #[test]
+    fn missing_or_unreviewed_config_keeps_updater_off() {
+        assert_eq!(updater_state(None), UpdaterState::NotConfigured);
+        assert_eq!(updater_state(Some(&json!({"pubkey": "", "endpoints": [UPDATE_ENDPOINT], "requireSignedVersion": true}))), UpdaterState::NotConfigured);
+        assert_eq!(updater_state(Some(&configured())), UpdaterState::Configured);
+        let mut other_endpoint = configured();
+        other_endpoint["endpoints"] = json!(["https://example.com/latest.json"]);
+        assert_eq!(updater_state(Some(&other_endpoint)), UpdaterState::NotConfigured);
+        let mut extra_endpoint = configured();
+        extra_endpoint["endpoints"] = json!([UPDATE_ENDPOINT, UPDATE_ENDPOINT]);
+        assert_eq!(updater_state(Some(&extra_endpoint)), UpdaterState::NotConfigured);
+        let mut unsigned_version = configured();
+        unsigned_version["requireSignedVersion"] = json!(false);
+        assert_eq!(updater_state(Some(&unsigned_version)), UpdaterState::NotConfigured);
+        for key in ["dangerousInsecureTransportProtocol", "dangerousAcceptInvalidCerts", "dangerousAcceptInvalidHostnames", "allowDowngrades"] {
+            let mut risky = configured();
+            risky[key] = json!(true);
+            assert_eq!(updater_state(Some(&risky)), UpdaterState::NotConfigured, "{key}");
+        }
+    }
+
+    #[test]
+    fn accepts_only_newer_stable_official_nsis_asset() {
+        let ok = accept_candidate("0.1.5", "0.1.6", "windows-x86_64", &url("0.1.6"), TEST_SIGNATURE_B64.trim(), Some("Poprawki"));
+        assert_eq!(ok, Some(WindowsUpdateCandidate { version: "0.1.6".into(), notes: Some("Poprawki".into()) }));
+        assert!(accept_candidate("0.1.5", "0.1.6", "windows-x86_64-nsis", &url("0.1.6"), TEST_SIGNATURE_B64.trim(), None).is_some());
+        // Downgrade, same version, pre-release.
+        assert!(accept_candidate("0.1.5", "0.1.4", "windows-x86_64", &url("0.1.4"), TEST_SIGNATURE_B64.trim(), None).is_none());
+        assert!(accept_candidate("0.1.5", "0.1.5", "windows-x86_64", &url("0.1.5"), TEST_SIGNATURE_B64.trim(), None).is_none());
+        assert!(accept_candidate("0.1.5", "0.1.6-rc.1", "windows-x86_64", &url("0.1.6-rc.1"), TEST_SIGNATURE_B64.trim(), None).is_none());
+        // Other platforms.
+        assert!(accept_candidate("0.1.5", "0.1.6", "linux-x86_64", &url("0.1.6"), TEST_SIGNATURE_B64.trim(), None).is_none());
+        assert!(accept_candidate("0.1.5", "0.1.6", "windows-aarch64", &url("0.1.6"), TEST_SIGNATURE_B64.trim(), None).is_none());
+        // Missing or malformed signature.
+        assert!(accept_candidate("0.1.5", "0.1.6", "windows-x86_64", &url("0.1.6"), "", None).is_none());
+        assert!(accept_candidate("0.1.5", "0.1.6", "windows-x86_64", &url("0.1.6"), TEST_PUBKEY_B64.trim(), None).is_none());
+        // Notes with control characters or too long.
+        assert!(accept_candidate("0.1.5", "0.1.6", "windows-x86_64", &url("0.1.6"), TEST_SIGNATURE_B64.trim(), Some("a\u{1b}[2J")).is_none());
+        let long = "x".repeat(MAX_NOTES_CHARS + 1);
+        assert!(accept_candidate("0.1.5", "0.1.6", "windows-x86_64", &url("0.1.6"), TEST_SIGNATURE_B64.trim(), Some(&long)).is_none());
+    }
+
+    #[test]
+    fn download_url_is_pinned_to_matching_release_asset() {
+        assert!(allowed_download_url(&url("0.1.6"), "0.1.6"));
+        let base = "https://github.com/MarVinPL/ai-chess-arena/releases/download";
+        for bad in [
+            format!("http://github.com/MarVinPL/ai-chess-arena/releases/download/worker-windows-v0.1.6/{}", expected_asset_name("0.1.6")),
+            format!("https://github.com:444/MarVinPL/ai-chess-arena/releases/download/worker-windows-v0.1.6/{}", expected_asset_name("0.1.6")),
+            format!("https://evil.example/MarVinPL/ai-chess-arena/releases/download/worker-windows-v0.1.6/{}", expected_asset_name("0.1.6")),
+            format!("https://user@github.com/MarVinPL/ai-chess-arena/releases/download/worker-windows-v0.1.6/{}", expected_asset_name("0.1.6")),
+            format!("{base}/worker-windows-v0.1.5/{}", expected_asset_name("0.1.6")),
+            format!("{base}/worker-v0.1.6/{}", expected_asset_name("0.1.6")),
+            format!("{base}/worker-windows-v0.1.6/{}?x=1", expected_asset_name("0.1.6")),
+            format!("{base}/worker-windows-v0.1.6/{}#f", expected_asset_name("0.1.6")),
+            format!("{base}/worker-windows-v0.1.6/other.exe"),
+            format!("https://github.com/someone/ai-chess-arena/releases/download/worker-windows-v0.1.6/{}", expected_asset_name("0.1.6")),
+            "not a url".to_owned(),
+        ] {
+            assert!(!allowed_download_url(&bad, "0.1.6"), "{bad}");
+        }
+    }
+
+    #[test]
+    fn signature_fixture_verifies_with_test_key() {
+        // Sanity check of the fixture pair with the same library the plugin uses.
+        let decode = |b64: &str| String::from_utf8(base64::engine::general_purpose::STANDARD.decode(b64.trim()).unwrap()).unwrap();
+        let key = minisign_verify::PublicKey::decode(&decode(TEST_PUBKEY_B64)).unwrap();
+        let signature = minisign_verify::Signature::decode(&decode(TEST_SIGNATURE_B64)).unwrap();
+        assert!(key.verify(b"issue-724 updater fixture\n", &signature, false).is_ok());
+        assert!(key.verify(b"tampered\n", &signature, false).is_err());
+        assert!(signature.trusted_comment().contains("version:0.1.6"));
+    }
+}

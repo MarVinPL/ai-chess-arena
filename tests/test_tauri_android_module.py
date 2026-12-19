@@ -324,6 +324,35 @@ class IsolationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "plugin graph"):
             self.prepare()
 
+    def test_only_pinned_desktop_only_updater_plugin_is_qualified(self):
+        # Issue #724: the updater has no Android sources and must be desktop-only.
+        lock = self.worker / "src-tauri/Cargo.lock"
+        manifest = self.worker / "src-tauri/Cargo.toml"
+        version, checksum = mod.DESKTOP_UPDATER
+        entry = (f'\n[[package]]\nname = "tauri-plugin-updater"\nversion = "{version}"\n'
+                 f'checksum = "{checksum}"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n')
+        base_lock = lock.read_text()
+        desktop = "[dependencies]\nserde = \"1\"\n\n" + mod.DESKTOP_UPDATER_SECTION + "\n" + mod.DESKTOP_UPDATER_DECL + "\n"
+        lock.write_text(base_lock + entry)
+        manifest.write_text(desktop)
+        mod.lock_identity(self.worker)
+        for bad_manifest in (
+            "[dependencies]\n" + mod.DESKTOP_UPDATER_DECL + "\n",
+            desktop + "\n[dependencies]\n" + mod.DESKTOP_UPDATER_DECL + "\n",
+            "[dependencies]\nserde = \"1\"\n",
+        ):
+            with self.subTest(manifest=bad_manifest):
+                manifest.write_text(bad_manifest)
+                with self.assertRaisesRegex(ValueError, "desktop-only"):
+                    mod.lock_identity(self.worker)
+        manifest.write_text(desktop)
+        for bad_lock in (entry.replace(checksum, "0" * 64), entry.replace(version, "2.14.0"),
+                         entry + entry.replace("tauri-plugin-updater", "tauri-plugin-shell")):
+            with self.subTest(lock=bad_lock[:60]):
+                lock.write_text(base_lock + bad_lock)
+                with self.assertRaisesRegex(ValueError, "plugin graph"):
+                    mod.lock_identity(self.worker)
+
     def test_archive_traversal_duplicate_and_link_refused(self):
         for name, kind in (("../outside", tarfile.REGTYPE),
                            ("build.gradle.kts", tarfile.REGTYPE),

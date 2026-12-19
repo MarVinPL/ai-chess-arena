@@ -74,7 +74,7 @@ button[data-icon]::before{content:attr(data-icon);display:inline-block;margin-in
 <p class="muted">Uzgodnienie nie włącza udostępniania. W razie zmiany powiązania poprzednia zgoda na serwerze może pozostać niepotwierdzona.</p>
 <p id="telemetrySharingStatus" class="muted" role="status" aria-live="polite">Udostępnianie wyłączone lokalnie; stan Areny nieznany.</p>
 </div>
-</section></section></div><section class="panel" style="margin-top:16px" aria-labelledby="updateTitle"><h2 id="updateTitle">Aktualizacje aplikacji</h2><label for="updateChannel">Kanał aktualizacji</label><select id="updateChannel" aria-describedby="updateChannelHelp"><option value="latest">Latest — stabilne</option><option value="pre-release">Pre-release — testowe</option></select><p class="muted" id="updateChannelHelp">Kanał określa, które wydania zobaczysz. Sam wybór nie pobiera ani nie instaluje APK.</p><p class="muted" id="updateStatus" role="status">Sprawdź dostępne wydanie. Po pobraniu i weryfikacji APK możesz osobno rozpocząć instalację.</p>
+</section></section></div><section class="panel" style="margin-top:16px" aria-labelledby="updateTitle"><h2 id="updateTitle">Aktualizacje aplikacji</h2><label for="updateChannel">Kanał aktualizacji</label><select id="updateChannel" aria-describedby="updateChannelHelp"><option value="latest">Latest — stabilne</option><option value="pre-release">Pre-release — testowe</option></select><p class="muted" id="updateChannelHelp">Kanał określa, które wydania zobaczysz. Sam wybór nie pobiera ani nie instaluje APK.</p><p class="muted" id="updateStatus" role="status">Sprawdź dostępne wydanie. Po pobraniu i weryfikacji APK możesz osobno rozpocząć instalację.</p><div id="windowsUpdater"><button type="button" id="checkWindowsUpdate">Sprawdź aktualizację Windows</button><p class="muted" id="windowsUpdateStatus" role="status">Aktualizator Windows sprawdza wyłącznie wydania podpisane kluczem minisign projektu. Instalacja z aplikacji jest jeszcze wyłączona.</p></div>
 <dl id="updateCandidateDetails" hidden aria-label="Szczegóły sprawdzonego wydania">
  <dt>Wydanie</dt><dd id="updateCandidateTag"></dd>
  <dt>versionCode</dt><dd id="updateCandidateCode"></dd>
@@ -1663,4 +1663,31 @@ document.getElementById('previewJob').addEventListener('click',async()=>{
   status.textContent='Nie udało się odczytać zadania: '+String(error||'nieznany błąd');
  }finally{if(connectionIsCurrent(snapshot)&&verifiedJobPreviewConnection===connection)button.disabled=false;}
 });
+
+// Issue #724: read-only check of signed Windows updates. No download or install here.
+(()=>{
+ const button=document.getElementById('checkWindowsUpdate');
+ const status=document.getElementById('windowsUpdateStatus');
+ if(!button||!status)return;
+ let checking=false;
+ button.addEventListener('click',async()=>{
+  const invoke=window.__TAURI__?.core?.invoke;
+  if(!invoke){status.textContent='Sprawdzanie wymaga aplikacji Tauri.';return;}
+  if(checking)return;
+  checking=true;button.disabled=true;
+  status.textContent='Sprawdzanie podpisanych aktualizacji Windows…';
+  try{
+   const info=await invoke('check_windows_update');
+   if(info?.updater!=='configured'){
+    status.textContent='Aktualizator Windows nie jest skonfigurowany (brak klucza publicznego minisign albo inny system).';
+   }else if(info.update_available===true&&typeof info.version==='string'){
+    status.textContent='Dostępna wersja '+info.version+'. Instalacja z aplikacji jest jeszcze wyłączona.';
+   }else{
+    status.textContent='Brak nowszej podpisanej wersji Windows.';
+   }
+  }catch(error){
+   status.textContent=typeof error==='string'?error:'Nie udało się sprawdzić aktualizacji Windows.';
+  }finally{checking=false;button.disabled=false;}
+ });
+})();
 </script><script src="credential_diagnostic.js"></script></body></html>
