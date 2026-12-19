@@ -280,4 +280,6 @@ expired rows in bounded batches.
 
 Android takes the installed version code from Package Manager when available.
 The application version string comes from the build. A network retry reuses
-the report within the current process. Update history is tracked in #375.
+the report within the current process. Update operation history (server side)
+is accepted over `POST /api/remote-workers/update-event` and read over
+`GET /api/remote-workers/update-history`; see the API chapter of the book (#375).

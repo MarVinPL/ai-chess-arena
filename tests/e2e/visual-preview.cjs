@@ -53,8 +53,9 @@ const fixtures = new Map(Object.entries({
 const assets = new Map([
   ['/', ['index.html','text/html']],
   ['/remote-workers',['remote_workers.html','text/html']],
-  ...['arena','navigation','board-redesign','kiosk-mode','eval-bar','multi-board','panel-alerts','move-telemetry','elo-history','eco-openings','replay-player','board-shortcuts','leaderboard-tools','remote-workers'].map(n=>['/assets/'+n+'.css',['web/css/'+n+'.css','text/css']]),
-  ...['arena','navigation','panel-icons','kiosk-mode','eval-bar','multi-board','panel-alerts','move-telemetry','elo-history','tournament-bundle','eco-openings','replay-player','board-shortcuts','leaderboard-tools','remote-workers'].map(n=>['/assets/'+n+'.js',['web/js/'+n+'.js','application/javascript']]),
+  ...['theme-tokens','arena','navigation','board-redesign','kiosk-mode','eval-bar','multi-board','panel-alerts','move-telemetry','elo-history','eco-openings','replay-player','board-shortcuts','leaderboard-tools','remote-workers'].map(n=>['/assets/'+n+'.css',['web/css/'+n+'.css','text/css']]),
+  ...['theme','arena','navigation','panel-icons','csrf-client','kiosk-mode','eval-bar','multi-board','panel-alerts','move-telemetry','elo-history','tournament-bundle','eco-openings','replay-player','board-shortcuts','leaderboard-tools','remote-workers'].map(n=>['/assets/'+n+'.js',['web/js/'+n+'.js','application/javascript']]),
+  ...['inter','space-grotesk','jetbrains-mono'].flatMap(f=>['latin','latin-ext'].map(s=>f+'-'+s+'-wght-normal.woff2')).map(n=>['/assets/fonts/'+n,['web/vendor/fonts/'+n,'font/woff2']]),
 ]);
 
 function responseFor(url, method) {

@@ -9,7 +9,7 @@ import unittest
 
 from tools import arena_graph_model as md
 
-TABLE = [[1, "epic"], [2, "kolejka: a"], [3, "kolejka: b"], [4, "bug"]]
+TABLE = [[1, "epic"], [2, "kolejka: a"], [3, "kolejka: b"], [4, "bug"], [5, "HOLD"], [6, "BLOCKED"]]
 
 
 def node(n, kind="ISSUE", state="open", **kw):
@@ -248,6 +248,22 @@ class Model(unittest.TestCase):
                     del os.environ["STATE_DIRECTORY"]
                 else:
                     os.environ["STATE_DIRECTORY"] = old
+
+    def test_M21_hold_label_sets_hold_axis_blocked_label_does_not(self):
+        nodes = [node(1, label_ids=[5]),
+                 node(2, label_ids=[5], hold={"value": "HOLD", "markers": ["DATA HOLD"]}),
+                 node(3, kind="PR", label_ids=[5]),
+                 node(4, label_ids=[6], hold={"value": "NONE", "markers": []}),
+                 node(5, hold={"value": "NONE", "markers": []})]
+        m, _, _ = md.build(doc(), nodes)
+        n = by(m)
+        self.assertEqual(n[1]["hold"], {"value": "HOLD", "markers": ["LABEL HOLD"]})
+        self.assertEqual(n[2]["hold"], {"value": "HOLD", "markers": ["DATA HOLD", "LABEL HOLD"]})
+        self.assertEqual(n[3]["hold"]["value"], "HOLD")  # PR body is never read, the label is
+        self.assertEqual((n[4]["hold"]["value"], n[4]["blocked"], n[4]["labels"]), ("NONE", "NO", ["BLOCKED"]))
+        self.assertEqual(n[5]["hold"]["value"], "NONE")
+        self.assertEqual((m["counts"]["hold_label"], m["counts"]["hold_hold"]), (3, 3))
+        self.assertEqual(m["status"], "COMPLETE")
 
 
 if __name__ == "__main__":

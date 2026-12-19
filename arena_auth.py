@@ -263,6 +263,35 @@ def v2_expired_cookie():
     return f"{V2_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict"
 
 
+_V2_DDL = (
+    """CREATE TABLE web_accounts_v2 (
+        account_id TEXT PRIMARY KEY NOT NULL CHECK(length(account_id)=32 AND account_id NOT GLOB '*[^a-f0-9]*'),
+        username TEXT UNIQUE NOT NULL CHECK(length(username) BETWEEN 1 AND 128 AND username NOT GLOB '*[^a-z0-9._-]*'),
+        password_hash TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'VIEWER'
+          CHECK(role IN ('ADMIN','OPERATOR','VIEWER')),
+        active INTEGER NOT NULL CHECK(active IN (0,1)),
+        generation INTEGER NOT NULL CHECK(generation BETWEEN 0 AND 9223372036854775806),
+        CHECK(username != 'arena' OR (role='ADMIN' AND active=1)))""",
+    """CREATE TABLE web_epoch_v2 (
+        singleton INTEGER PRIMARY KEY CHECK(singleton=1), epoch TEXT NOT NULL)""",
+    """CREATE TABLE web_sessions_v2 (
+        digest BLOB PRIMARY KEY NOT NULL CHECK(length(digest)=32),
+        csrf_digest BLOB NOT NULL CHECK(length(csrf_digest)=32),
+        account_id TEXT NOT NULL REFERENCES web_accounts_v2(account_id),
+        generation INTEGER NOT NULL, epoch TEXT NOT NULL,
+        issued_ns INTEGER NOT NULL, expires_ns INTEGER NOT NULL,
+        revoked INTEGER NOT NULL DEFAULT 0 CHECK(revoked IN (0,1)))""",
+    """CREATE TRIGGER web_account_no_delete_v2 BEFORE DELETE ON web_accounts_v2
+        BEGIN SELECT RAISE(ABORT,'account deletion forbidden'); END""",
+    """CREATE TRIGGER web_account_generation_v2 BEFORE UPDATE ON web_accounts_v2
+        WHEN NEW.account_id != OLD.account_id OR NEW.username != OLD.username
+        OR NEW.generation < OLD.generation OR
+        ((NEW.password_hash != OLD.password_hash OR NEW.role != OLD.role OR NEW.active != OLD.active)
+           AND NEW.generation != OLD.generation + 1)
+        BEGIN SELECT RAISE(ABORT,'account generation invariant'); END""",
+)
+
+
 def _boottime_ns():
     # No time.monotonic fallback: suspend must count against the TTL.
     return time.clock_gettime_ns(time.CLOCK_BOOTTIME)
@@ -367,37 +396,32 @@ class ArenaAuthV2:
             # Refuse existing DB schema, including an Arena production DB.
             if db.execute("SELECT 1 FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' LIMIT 1").fetchone():
                 raise V2Unavailable("Fixture must be empty")
-            for sql in (
-                """CREATE TABLE web_accounts_v2 (
-                    account_id TEXT PRIMARY KEY NOT NULL CHECK(length(account_id)=32 AND account_id NOT GLOB '*[^a-f0-9]*'),
-                    username TEXT UNIQUE NOT NULL CHECK(length(username) BETWEEN 1 AND 128 AND username NOT GLOB '*[^a-z0-9._-]*'),
-                    password_hash TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'VIEWER'
-                      CHECK(role IN ('ADMIN','OPERATOR','VIEWER')),
-                    active INTEGER NOT NULL CHECK(active IN (0,1)),
-                    generation INTEGER NOT NULL CHECK(generation BETWEEN 0 AND 9223372036854775806),
-                    CHECK(username != 'arena' OR (role='ADMIN' AND active=1)))""",
-                """CREATE TABLE web_epoch_v2 (
-                    singleton INTEGER PRIMARY KEY CHECK(singleton=1), epoch TEXT NOT NULL)""",
-                """CREATE TABLE web_sessions_v2 (
-                    digest BLOB PRIMARY KEY NOT NULL CHECK(length(digest)=32),
-                    csrf_digest BLOB NOT NULL CHECK(length(csrf_digest)=32),
-                    account_id TEXT NOT NULL REFERENCES web_accounts_v2(account_id),
-                    generation INTEGER NOT NULL, epoch TEXT NOT NULL,
-                    issued_ns INTEGER NOT NULL, expires_ns INTEGER NOT NULL,
-                    revoked INTEGER NOT NULL DEFAULT 0 CHECK(revoked IN (0,1)))""",
-                """CREATE TRIGGER web_account_no_delete_v2 BEFORE DELETE ON web_accounts_v2
-                    BEGIN SELECT RAISE(ABORT,'account deletion forbidden'); END""",
-                """CREATE TRIGGER web_account_generation_v2 BEFORE UPDATE ON web_accounts_v2
-                    WHEN NEW.account_id != OLD.account_id OR NEW.username != OLD.username
-                    OR NEW.generation < OLD.generation OR
-                    ((NEW.password_hash != OLD.password_hash OR NEW.role != OLD.role OR NEW.active != OLD.active)
-                       AND NEW.generation != OLD.generation + 1)
-                    BEGIN SELECT RAISE(ABORT,'account generation invariant'); END""",
-            ):
+            for sql in _V2_DDL:
                 db.execute(sql)
             account_id = secrets.token_hex(16)
             db.execute("INSERT INTO web_accounts_v2 VALUES (?, ?, ?, 'ADMIN', 1, 0)",
                        (account_id, username, legacy_password_hash))
+            db.execute("INSERT INTO web_epoch_v2 VALUES (1, '')")
+            return account_id
+
+    def install_schema(self, legacy_password_hash):
+        """Explicit one-time install of V2 tables into an EXISTING database.
+
+        For the offline installer only (never called by the server): refuses
+        when any V2 object already exists, installs the schema and the
+        ``arena`` Admin with the EXACT supplied hash in one transaction, and
+        touches no other table. Sessions need a later start_epoch().
+        """
+        if _v2_password_parts(legacy_password_hash) is None:
+            raise V2Unavailable("Invalid bootstrap identity")
+        with self._mutex, self._db(write=True) as db:
+            if db.execute("SELECT 1 FROM sqlite_master WHERE name LIKE '%\\_v2' ESCAPE '\\' LIMIT 1").fetchone():
+                raise V2Unavailable("V2 already installed")
+            for sql in _V2_DDL:
+                db.execute(sql)
+            account_id = secrets.token_hex(16)
+            db.execute("INSERT INTO web_accounts_v2 VALUES (?, 'arena', ?, 'ADMIN', 1, 0)",
+                       (account_id, legacy_password_hash))
             db.execute("INSERT INTO web_epoch_v2 VALUES (1, '')")
             return account_id
 
@@ -546,6 +570,41 @@ class ArenaAuthV2:
             return None
         rank = {WebRole.VIEWER: 0, WebRole.OPERATOR: 1, WebRole.ADMIN: 2}
         return found[0] if rank[found[0].role] >= rank[minimum_role] else None
+
+    def step_up(self, header, csrf, origin, password, peer, minimum_role):
+        """Principal for a mutation that re-proves the CURRENT account password.
+
+        Same Origin/CSRF/role contract as authorize_mutation, plus a fresh
+        password check against the session's own account (never a name or
+        role taken from the request). All attempts are rate limited in
+        buckets separate from login, the check runs outside the SQLite
+        writer, and session/account state is revalidated afterwards.
+        Any denial returns None; the password is never stored or logged.
+        """
+        if (not isinstance(password, str) or not 1 <= len(password) <= 1024
+                or not isinstance(peer, str) or not 1 <= len(peer) <= 120):
+            return None
+        first = self.authorize_mutation(header, csrf, origin, minimum_role)
+        if first is None:
+            return None
+        try:
+            with self._mutex:
+                if not self._reserve_attempt("stepup:" + first.username, "stepup:" + peer, self._now()):
+                    return None
+                with self._db() as db:
+                    self._check_epoch(db)
+                    found = self._account(db, first.username)
+            parts = _v2_password_parts(found[2]) if found else None
+            n, salt, expected = parts or (PBKDF2_ITERATIONS, bytes(16), bytes(32))
+            actual = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, n)
+            valid = hmac.compare_digest(actual, expected)
+            if (not valid or not parts or found[0] != first.account_id or found[4] != 1
+                    or found[5] != first.generation):
+                return None
+        except (OSError, sqlite3.Error, ValueError, UnicodeError, V2Unavailable):
+            return None
+        second = self.authorize_mutation(header, csrf, origin, minimum_role)
+        return second if second == first else None
 
     def logout(self, header, csrf, origin):
         if origin != self._origin or _v2_digest(csrf) is None:

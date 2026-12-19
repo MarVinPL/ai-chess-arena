@@ -71,7 +71,7 @@ Job Android zapisuje w logu także pomiary zainstalowanych narzędzi i drzewa no
 
 ## Przypięte narzędzia kompilacji (#508)
 
-Docelowe wspólne przypięcia CI/VPS to Node.js 26.15.0 LTS, npm/npx 12.2.3 i Rust/Cargo 1.100.1. Zmiana deklaracji w jobach Linux/Windows nie wznawia tych platform, ich warunki pause zachowano. Kontrole Rust i Android nadal nie publikują aplikacji ani nie zmieniają jej wersji; odbiór rzeczywistego builda i regresji pozostaje w istniejącym EPIC #505.
+Docelowe wspólne przypięcia CI/VPS to Node.js 26.15.1 LTS, npm/npx 12.2.3 i Rust/Cargo 1.100.1. Zmiana deklaracji w jobach Linux/Windows nie wznawia tych platform, ich warunki pause zachowano. Kontrole Rust i Android nadal nie publikują aplikacji ani nie zmieniają jej wersji; odbiór rzeczywistego builda i regresji pozostaje w istniejącym EPIC #505.
 
 Wybór Rust/Cargo odbywa się przez rustup bez zewnętrznej akcji, a oddzielny manualny tryb toolchain_only sprawdza Linux/Windows bez kompilacji i bez wznowienia zatrzymanych buildów.
 
@@ -100,3 +100,7 @@ W ścieżce compile-only Android (`android-worker-apk.yml`, #652) krok `Verify s
 ## Aktualizator Windows (#724)
 
 Konfiguracja Tauri zawiera sekcję `plugins.updater` z pustym kluczem publicznym, więc na żadnej platformie aktualizator nie jest aktywny. Rejestracja jest możliwa wyłącznie na Windows; Linux (wstrzymany) i macOS (planowany) jej nie mają. `bundle.active` pozostaje `false`, więc CI nadal buduje tylko niepodpisany EXE. Instalator NSIS i podpisywanie to kolejne etapy [#724](https://github.com/MarVinPL/ai-chess-arena/issues/724).
+
+## Instalator Windows (#724, etap 2a)
+
+Bundling jest włączony tylko nakładką `tauri.windows.conf.json`; bazowa konfiguracja dalej ma `bundle.active=false`. CI Windows buduje i testuje (cicha instalacja/deinstalacja) niepodpisany instalator NSIS. To dowód kompilacji i instalowalności na hostowanym runnerze, nie odbiór na fizycznym Windows ani wydanie.
