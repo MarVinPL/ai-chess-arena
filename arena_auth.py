@@ -258,6 +258,11 @@ def v2_session_cookie(token):
     return f"{V2_COOKIE_NAME}={token}; Path=/; Max-Age={SESSION_TTL_SECONDS}; HttpOnly; Secure; SameSite=Strict"
 
 
+def v2_expired_cookie():
+    """Expiry header for the V2 cookie; it is not proof that a session was revoked."""
+    return f"{V2_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict"
+
+
 def _boottime_ns():
     # No time.monotonic fallback: suspend must count against the TTL.
     return time.clock_gettime_ns(time.CLOCK_BOOTTIME)
@@ -519,6 +524,28 @@ class ArenaAuthV2:
         principal = self.principal(header)
         rank = {WebRole.VIEWER: 0, WebRole.OPERATOR: 1, WebRole.ADMIN: 2}
         return principal if principal and rank[principal.role] >= rank[minimum_role] else None
+
+    def authorize_mutation(self, header, csrf, origin, minimum_role):
+        """Principal for a state-changing request, or None on any denial.
+
+        Requires the exact configured Origin, a CSRF token matching the
+        session's digest and a role meeting the caller's fixed route policy.
+        """
+        if type(minimum_role) is not WebRole or origin != self._origin or _v2_digest(csrf) is None:
+            return None
+        try:
+            with self._mutex:
+                with self._db() as db:
+                    found = self._lookup(db, header, self._now())
+                if found is None or not hmac.compare_digest(found[1], _v2_digest(csrf)):
+                    return None
+                final_now = self._now()
+                if not found[2] <= final_now < found[3]:
+                    return None
+        except (OSError, sqlite3.Error, ValueError, V2Unavailable):
+            return None
+        rank = {WebRole.VIEWER: 0, WebRole.OPERATOR: 1, WebRole.ADMIN: 2}
+        return found[0] if rank[found[0].role] >= rank[minimum_role] else None
 
     def logout(self, header, csrf, origin):
         if origin != self._origin or _v2_digest(csrf) is None:
