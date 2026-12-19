@@ -1,3 +1,5 @@
+#[cfg(target_os = "android")]
+mod jni_bridge;
 #[cfg(any(target_os = "android", all(test, unix)))]
 #[allow(dead_code)]
 mod android_native_stop_outbox;
