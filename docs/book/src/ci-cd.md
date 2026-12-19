@@ -631,3 +631,7 @@ Moduł `tools/arena_graph_model.py` (AG-03.3) jest czystą funkcją wejścia: be
 `Cargo.toml` Workera dodaje dla desktopu przypiętą `tauri-plugin-updater = "=2.14.1"` (bez domyślnych funkcji: `rustls-tls`, `zip`) oraz `base64 = "=0.23.1"` i `minisign-verify = "=0.3.2"`, już obecne w `Cargo.lock` przez wtyczkę. Zmiana lockfile zmienia klucz cache Cargo, więc pierwszy build Windows na PR może być wolniejszy. Workflow nie dostaje sekretów podpisu; zaufany workflow podpisujący artefakty aktualizatora to osobny etap 2 z environment wymagającym akceptacji właściciela.
 
 Bramka `IsolatedTauriAndroidV1` (`scripts/tauri_android_module.py`) nadal odrzuca każdą wtyczkę `tauri-plugin-*` w `Cargo.lock`, z jednym wyjątkiem: `tauri-plugin-updater` 2.14.1 z przypiętym checksumem, zadeklarowana wyłącznie w sekcji celów innych niż Android/iOS. Wtyczka nie ma źródeł Androida i nie jest kompilowana do APK.
+
+## Instalator NSIS w jobie Windows (#724, etap 2a)
+
+Job `windows` w `worker-multiplatform.yml` po kompilacji EXE buduje niepodpisany instalator NSIS (`tauri build --bundles nsis`), sprawdza PE, brak podpisu Authenticode i brak plików `.sig`, a następnie wykonuje cichą instalację per-user i deinstalację na runnerze. Zmiana `remote_worker_gui/src-tauri/tauri.windows.conf.json` uruchamia wyłącznie job Windows. Na `main` instalator i jego SHA-256 trafiają do artefaktu `worker-windows-unsigned`. Job nadal nie ma sekretów ani uprawnień zapisu.

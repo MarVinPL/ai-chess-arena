@@ -1,8 +1,9 @@
 # Windows Worker — aktualizator Tauri z podpisem minisign (Issue #724)
 
-Stan: **etap 1 — fundament, fail-closed**. Aktualizator potrafi tylko
-sprawdzić, czy istnieje nowsza podpisana wersja. Nie pobiera i nie instaluje
-niczego. Nie ma jeszcze wydania Windows (RELEASE NO-GO).
+Stan: **etap 1 scalony (PR #730), etap 2a w toku** (niepodpisany instalator
+NSIS w CI). Aktualizator potrafi tylko sprawdzić, czy istnieje nowsza
+podpisana wersja, i jest wyłączony bez klucza publicznego. Nie ma wydania
+Windows (RELEASE NO-GO).
 
 ## Jak to działa
 
@@ -40,6 +41,21 @@ Pełna weryfikacja podpisu pobranych bajtów, wersji w podpisie i zakazu
 downgrade jest wykonywana przez wtyczkę przy pobieraniu — to część etapu 3,
 razem z instalacją i testem E2E.
 
+## Instalator NSIS (etap 2a)
+
+- `src-tauri/tauri.windows.conf.json` to nakładka konfiguracyjna Tauri używana
+  **wyłącznie na Windows**: `bundle.active=true`, cel `nsis`, instalacja
+  per-user (`currentUser`, bez UAC, katalog `%LOCALAPPDATA%\AI Chess Arena Worker`),
+  `allowDowngrades=false`, `createUpdaterArtifacts=false`. Bazowy
+  `tauri.conf.json` dalej ma `bundle.active=false`, więc Android i Linux bez zmian.
+- Job `windows` w `worker-multiplatform.yml` po zbudowaniu EXE buduje
+  `AI Chess Arena Worker_X.Y.Z_x64-setup.exe`, sprawdza nagłówek PE, brak
+  podpisu Authenticode i brak plików `.sig`, instaluje go cicho (`/S`),
+  porównuje SHA-256 zainstalowanego EXE z buildem, deinstaluje i sprawdza
+  usunięcie. Na `main` instalator trafia do artefaktu `worker-windows-unsigned`
+  jako `ai-chess-arena-worker-windows-setup.exe` z wpisem w `SHA256SUMS`.
+- Job nie ma sekretów; obecność `TAURI_SIGNING_PRIVATE_KEY` przerywa krok.
+
 ## Klucz podpisu — tylko właściciel, tylko GitHub Secret
 
 Klucza prywatnego **nie ma w repo, w logach ani w czacie** i nie wolno go tam
@@ -69,8 +85,9 @@ Sekrety nigdy nie są przekazywane do jobów `pull_request`.
 
 | Etap | Zakres | Stan |
 |---|---|---|
-| 1 | Wtyczka, polityka, przycisk sprawdzania, testy, dokumentacja | ten PR |
-| 2 | Instalator NSIS (`bundle`, `createUpdaterArtifacts`) w CI; zaufany workflow podpisujący artefakt aktualizatora i generujący `latest.json` | do zrobienia |
+| 1 | Wtyczka, polityka, przycisk sprawdzania, testy, dokumentacja | scalony (PR #730) |
+| 2a | Niepodpisany instalator NSIS w CI (`tauri.windows.conf.json`), kontrola PE, cicha instalacja i deinstalacja na runnerze | w toku |
+| 2b | Zaufany workflow ręczny podpisujący artefakt aktualizatora (`createUpdaterArtifacts` tylko tam) i generujący `latest.json` | do zrobienia, wymaga klucza |
 | 3 | Pobranie + instalacja za zgodą użytkownika, przy bezczynnym Workerze; E2E na `windows-latest` z kluczem testowym; wydanie tylko za zgodą właściciela | do zrobienia |
 | 4 | Opcjonalny podpis instalatora własnym certyfikatem self-signed (bez kosztów) | decyzja właściciela 19.12.2026: model bez kosztów |
 

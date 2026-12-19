@@ -27,3 +27,7 @@ Kompilacja Windows na `windows-2022` korzysta z cache Cargo/target (`swatinem/ru
 ## Aktualizator i podpis instalatora (#724)
 
 Etap 1 ([#724](https://github.com/MarVinPL/ai-chess-arena/issues/724)) dodaje wtyczkę `tauri-plugin-updater` 2.14.1 z podpisem minisign, rejestrowaną wyłącznie na Windows i tylko przy poprawnym publicznym kluczu w `plugins.updater.pubkey`. Klucz jest na razie pusty, więc aktualizator pozostaje wyłączony (fail-closed). Przycisk „Sprawdź aktualizację Windows” tylko sprawdza manifest `worker-windows-stable/latest.json`; akceptowane są wyłącznie stabilne, wyższe wersje z zasobu NSIS wydania `worker-windows-vX.Y.Z`, z `requireSignedVersion`. Pobieranie, instalacja i wydanie to kolejne etapy i wymagają zgody właściciela (RELEASE NO-GO). Klucz prywatny istnieje tylko jako GitHub Secret. Podpis Authenticode: wyłącznie opcje bez kosztów (SignPath Foundation wymaga licencji OSI, której repo jeszcze nie ma). Szczegóły: `remote_worker_gui/WINDOWS_UPDATER.md`.
+
+### Instalator NSIS w CI (#724, etap 2a)
+
+Nakładka `tauri.windows.conf.json` włącza bundling tylko na Windows: niepodpisany instalator NSIS per-user (bez UAC), bez artefaktów aktualizatora. Job `windows` buduje go po EXE, sprawdza PE i brak podpisu, wykonuje cichą instalację i deinstalację na runnerze oraz porównuje SHA-256 zainstalowanego EXE z buildem. Na `main` instalator trafia do artefaktu `worker-windows-unsigned`. Job nie ma sekretów. Podpisywanie aktualizacji (etap 2b) wymaga klucza właściciela i osobnego, zaufanego workflow.
