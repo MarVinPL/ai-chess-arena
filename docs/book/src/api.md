@@ -116,6 +116,10 @@ Allowlista statyczna `web_panel_assets.py` została rozszerzona o dwa jawnie wym
 - Struktura JSON obejmuje `schema_version` (`1`), `exported_at` (UTC ISO-8601), `tournament` (wyłącznie dozwolone publiczne metadane turnieju), `standings`, `h2h_matrix` (z reużyciem logiki H2H z #648 oraz bezpiecznym fallbackiem dla starszych schematów bez `games.tournament_id` wykrywanym przez `PRAGMA table_info(games)`) oraz `games` (w tym `id`, `white_model`, `black_model`, `result`, `moves_count`, statystyki partii i pełny `pgn` wzbogacony o metadane AI). Dla nieistniejącego lub niepoprawnego identyfikatora turnieju zwraca `404`, bez sesji `401`.
 - Allowlista statyczna `web_panel_assets.py` została rozszerzona o `GET /assets/tournament-bundle.js` (`text/javascript; charset=utf-8`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`).
 
+## Zasoby statyczne klasyfikacji debiutów ECO i podsumowania zwrotów (#676)
+
+Allowlista statycznych zasobów panelu w `web_panel_assets.py` została rozszerzona o dwa jawne wpisy chronione bramką sesji WWW: `/assets/eco-openings.css` (`text/css; charset=utf-8`) oraz `/assets/eco-openings.js` (`text/javascript; charset=utf-8`). Zamrożony inwentarz tras `/api/*` pozostaje bez zmian.
+
 ## Odczytowy endpoint modelu grafu `GET /api/arena-graph/model` (#709)
 
 Endpoint w `web_panel_read_api.py` leży za bramką sesji przeglądarki (`401` bez sesji) i zwraca zawsze `200` z obiektem `{"state": "OK" | "EMPTY" | "INVALID", ...}`. `EMPTY` oznacza brak pliku modelu, `INVALID` niesie stały kod przyczyny (`SCHEMA_MISMATCH`, `TOO_LARGE`, `NOT_JSON`, `LIMIT`, `DUPLICATE_NODE`, `DANGLING_EDGE` itd.), a `OK` zawiera `sha256` pliku i rzutowany `model` (schemat `AG03-MODEL-V1`). Panel nie wywołuje GitHuba i nie ma tokenu: czyta lokalną kopię `ag03-model-complete.json` (domyślnie `<katalog bazy>/arena-graph/ag03-model-complete.json`, nadpisywana zmienną `ARENA_GRAPH_MODEL_FILE`). Allowlista `web_panel_assets.py` obejmuje `GET /assets/arena-graph.css` i `GET /assets/arena-graph.js`; strona `GET /graph` serwuje `graph.html`. Brak zapisów: żaden endpoint POST nie dotyczy grafu.

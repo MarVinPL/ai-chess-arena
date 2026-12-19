@@ -36,6 +36,8 @@ def send_panel_asset(self, ROOT, url_path):
         '/assets/arena-graph.css': ('web/css/arena-graph.css', 'text/css; charset=utf-8'),
         '/assets/arena-graph.js': ('web/js/arena-graph.js', 'text/javascript; charset=utf-8'),
         '/assets/tournament-bundle.js': ('web/js/tournament-bundle.js', 'text/javascript; charset=utf-8'),
+        '/assets/eco-openings.css': ('web/css/eco-openings.css', 'text/css; charset=utf-8'),
+        '/assets/eco-openings.js': ('web/js/eco-openings.js', 'text/javascript; charset=utf-8'),
     }
     for style in ('cburnett', 'merida', 'shapes', 'chessnut'):
         for color in 'wb':
