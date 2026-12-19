@@ -571,6 +571,41 @@ class ArenaAuthV2:
         rank = {WebRole.VIEWER: 0, WebRole.OPERATOR: 1, WebRole.ADMIN: 2}
         return found[0] if rank[found[0].role] >= rank[minimum_role] else None
 
+    def step_up(self, header, csrf, origin, password, peer, minimum_role):
+        """Principal for a mutation that re-proves the CURRENT account password.
+
+        Same Origin/CSRF/role contract as authorize_mutation, plus a fresh
+        password check against the session's own account (never a name or
+        role taken from the request). All attempts are rate limited in
+        buckets separate from login, the check runs outside the SQLite
+        writer, and session/account state is revalidated afterwards.
+        Any denial returns None; the password is never stored or logged.
+        """
+        if (not isinstance(password, str) or not 1 <= len(password) <= 1024
+                or not isinstance(peer, str) or not 1 <= len(peer) <= 120):
+            return None
+        first = self.authorize_mutation(header, csrf, origin, minimum_role)
+        if first is None:
+            return None
+        try:
+            with self._mutex:
+                if not self._reserve_attempt("stepup:" + first.username, "stepup:" + peer, self._now()):
+                    return None
+                with self._db() as db:
+                    self._check_epoch(db)
+                    found = self._account(db, first.username)
+            parts = _v2_password_parts(found[2]) if found else None
+            n, salt, expected = parts or (PBKDF2_ITERATIONS, bytes(16), bytes(32))
+            actual = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, n)
+            valid = hmac.compare_digest(actual, expected)
+            if (not valid or not parts or found[0] != first.account_id or found[4] != 1
+                    or found[5] != first.generation):
+                return None
+        except (OSError, sqlite3.Error, ValueError, UnicodeError, V2Unavailable):
+            return None
+        second = self.authorize_mutation(header, csrf, origin, minimum_role)
+        return second if second == first else None
+
     def logout(self, header, csrf, origin):
         if origin != self._origin or _v2_digest(csrf) is None:
             return False
