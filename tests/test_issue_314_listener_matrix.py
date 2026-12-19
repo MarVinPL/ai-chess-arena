@@ -48,9 +48,9 @@ def listener(http):
 
 
 def test_matrix_listener_counts():
-    assert len(GET_PATTERNS) == 46
+    assert len(GET_PATTERNS) == 47
     assert len(POST_PATTERNS) == 37
-    assert len(EXPECTED) == 27
+    assert len(EXPECTED) == 28
     assert len(LOOPBACK) == 4
     assert len(SANDBOX_POST) == 15
     assert SANDBOX_POST < EXPECTED
