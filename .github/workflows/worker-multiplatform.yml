@@ -460,7 +460,7 @@ jobs:
       - name: Build and smoke-test unsigned NSIS installer (Issue #724)
         shell: pwsh
         run: |
-          # No secrets: unsigned installer, no updater artifacts (createUpdaterArtifacts=false).
+          # Unsigned installer without any secret, no updater artifacts (createUpdaterArtifacts=false).
           if ($env:TAURI_SIGNING_PRIVATE_KEY) { throw 'Signing key must not be present in this job' }
           .\node_modules\.bin\tauri.cmd build --bundles nsis -- --bin ai-chess-arena-worker
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
