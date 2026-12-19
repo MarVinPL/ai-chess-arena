@@ -60,6 +60,7 @@ def test_event_paths_equal_enabled_platform_filter_union():
     ("remote_worker_gui/src-tauri/icons/icon.ico", True, True, False),
     ("remote_worker_gui/src-tauri/gen/windows/a.rc", True, True, False),
     ("remote_worker_gui/src-tauri/windows/a/b.rs", True, True, False),
+    ("remote_worker_gui/src-tauri/tauri.windows.conf.json", True, True, False),
     ("scripts/cargo_cache_policy.py", True, True, False),
     ("scripts/cargo_cache_key.py", True, True, False),
     ("remote_worker_gui/src-tauri/src/lib.rs", True, True, True),
