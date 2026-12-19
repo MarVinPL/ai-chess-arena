@@ -194,6 +194,22 @@ class HttpsContract(unittest.TestCase):
         net = FakeNet({path(e08): [FakeResponse(body=b"[]", headers={"Link": f'<{e08.url.replace("page=1", "page=2")}&after={cursor}>; rel="next"'})]})
         self.assertEqual(hx.collect_pages(transport(net), ag.Operation.E08, repo_id=REPO_ID)[1], "LINK_DENIED")
 
+    def test_H09b_numeric_repository_links(self):
+        p1 = ag.request(ag.Operation.E03)
+        p2 = ag.request(ag.Operation.E03, page=2)
+        numeric = lambda req: req.url.replace("/repos/MarVinPL/ai-chess-arena", "/repositories/1455990629")
+        net = FakeNet({path(p1): [FakeResponse(body=b'[{"id":1,"number":1,"state":"open","updated_at":"2026-12-19T00:00:00Z","draft":false}]',
+                                               headers={"Link": f'<{numeric(p2)}>; rel="next", <{numeric(p2)}>; rel="last"'})],
+                       path(p2): [FakeResponse(body=b'[{"id":2,"number":2,"state":"open","updated_at":"2026-12-19T00:00:00Z","draft":false}]')]})
+        tr = transport(net)
+        pages, reason = hx.collect_pages(tr, ag.Operation.E03, repo_id=REPO_ID)
+        self.assertEqual(reason, "END")
+        self.assertEqual(tr.calls[1], p2)                       # reconstructed canonical /repos form
+        for other in ("/repositories/1", "/repositories/14559906290", "/repositories/1455990629/../x"):
+            bad = p2.url.replace("/repos/MarVinPL/ai-chess-arena", other)
+            net = FakeNet({path(p1): [FakeResponse(body=b"[{}]", headers={"Link": f'<{bad}>; rel="next"'})]})
+            self.assertEqual(hx.collect_pages(transport(net), ag.Operation.E03, repo_id=REPO_ID)[1], "LINK_DENIED")
+
     def test_H10_rate_floor_and_pacing(self):
         p1 = ag.request(ag.Operation.E08)
         p2 = ag.request(ag.Operation.E08, page=2)

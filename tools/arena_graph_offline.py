@@ -7,6 +7,10 @@ from types import MappingProxyType
 
 ORIGIN = "https://api.github.com"
 ROOT = "/repos/MarVinPL/ai-chess-arena"
+# AG-01.9c: with GitHub App installation tokens the API emits Link URLs in the
+# numeric form /repositories/{id}/...; only this pinned repository ID is accepted.
+REPO_ID = 1455990629
+ROOT_BY_ID = f"/repositories/{REPO_ID}"
 SAFE_INT = 2**53 - 1
 MAX_PAGES = 100
 MAX_ATTEMPTS = 3
@@ -123,7 +127,12 @@ def verify(req):
 def link_page(current, url, rel="next"):
     """Parse only literal same-scope URLs, then reconstruct the request."""
     prefix = current.url.split("?", 1)[0] + "?"
-    if not url.startswith(prefix) or len(url) > 1024:
+    numeric = prefix.replace(ORIGIN + ROOT, ORIGIN + ROOT_BY_ID, 1)
+    if len(url) > 1024:
+        deny()
+    if url.startswith(numeric):
+        prefix = numeric
+    elif not url.startswith(prefix):
         deny()
     params = {}
     for pair in url[len(prefix):].split("&"):
