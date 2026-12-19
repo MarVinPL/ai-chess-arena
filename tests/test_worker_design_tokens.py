@@ -77,5 +77,20 @@ class WorkerDesignTokenTests(unittest.TestCase):
         self.assertNotRegex(script[:script.index("</script>")], r"innerHTML|eval\(|fetch\(|hidden")
 
 
+    def test_token_visibility_toggle_only_switches_field_type(self):
+        self.assertIn('id="code" type="password"', HTML)
+        self.assertIn('<button id="toggleTokenVisibility" type="button" class="secondary" aria-controls="code" aria-pressed="false">Pokaż</button>', HTML)
+        script = HTML[HTML.index("/* #755: show or hide the token"):]
+        script = script[:script.index("</script>")]
+        self.assertIn("field.type=show?'text':'password'", script)
+        self.assertIn("['saveToken','forgetToken','disconnect']", script)
+        self.assertNotRegex(script, r"\.value|localStorage|sessionStorage|invoke\(|fetch\(|innerHTML")
+
+    def test_update_gates_and_stop_controls_keep_their_markup(self):
+        for element_id in ("updateCandidateDetails", "updateConfirmation", "confirmUpdateStep", "cancelUpdateStep",
+                           "installWorkerApk", "downloadWorkerApk", "updateFallback", "myWorkerBoard"):
+            self.assertEqual(HTML.count(f'id="{element_id}"'), 1, element_id)
+        self.assertIn('<button id="installWorkerApk" type="button" hidden disabled>', HTML)
+
 if __name__ == "__main__":
     unittest.main()
