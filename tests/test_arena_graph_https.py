@@ -220,6 +220,21 @@ class HttpsContract(unittest.TestCase):
         with self.assertRaises(ag.Denied):
             hx.collect_pages(object(), ag.Operation.E01, repo_id=REPO_ID)
 
+    def test_H14_qualify_summary_has_no_records(self):
+        replies = {}
+        for op, number in hx.QUALIFICATION_PLAN:
+            operation = ag.Operation(op)
+            listed = ag.RULES[operation].listed
+            req = ag.request(operation, number=number, per_page=100 if listed else None,
+                             state="all" if ag.RULES[operation].state else None)
+            body = b'[{"id":1,"name":"SECRET_TEXT","color":"000000","title":"SECRET_TEXT"}]' if listed \
+                else b'{"id":1,"number":%d,"full_name":"MarVinPL/ai-chess-arena","title":"SECRET_TEXT"}' % (number or 0)
+            replies[path(req)] = [FakeResponse(404 if op == "E14" else 200, body)]
+        result = hx.qualify(transport(FakeNet(replies)))
+        self.assertEqual(result["requests"], len(hx.QUALIFICATION_PLAN))
+        self.assertEqual([s["reason"] for s in result["scopes"]].count("HTTP_DENIED"), 1)
+        self.assertNotIn("SECRET_TEXT", repr(result))
+
     def test_H13_static_surface(self):
         parsed = ast.parse(Path(hx.__file__).read_text())
         imports = {a.name for n in ast.walk(parsed) if isinstance(n, ast.Import) for a in n.names}

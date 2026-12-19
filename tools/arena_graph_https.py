@@ -288,3 +288,47 @@ def collect_pages(transport, operation, *, repo_id, number=None, state=None,
             return pages, "RATE_FLOOR"
         req = following
     return pages, "PAGE_LIMIT"
+
+
+QUALIFICATION_PLAN = (
+    ("E01", None), ("E02", None), ("E03", None), ("E08", None), ("E04", 704),
+    ("E09", 706), ("E10", 704), ("E11", 706), ("E12", 706), ("E14", 706), ("E13", 712),
+)
+
+
+def qualify(transport, repo_id=None):
+    """One-off live qualification: fixed read-only plan, safe summary only (no records)."""
+    summary = []
+    for op_name, number in QUALIFICATION_PLAN:
+        operation = Operation(op_name)
+        pages, reason = collect_pages(transport, operation, repo_id=repo_id or 0, number=number)
+        if operation is Operation.E01 and reason == "END" and pages and pages[0].records:
+            rid = pages[0].records[0].get("id")
+            repo_id = rid if type(rid) is int else repo_id
+        summary.append({
+            "op": op_name, "number": number, "reason": reason,
+            "pages": [{"page": p.page, "result": p.result, "attempts": [list(a) for a in p.attempts],
+                       "next_page": p.next_page, "declared_last": p.declared_last,
+                       "records": len(p.records)} for p in pages],
+            "records": sum(len(p.records) for p in pages),
+            "rate_remaining": pages[-1].rate_remaining if pages else None,
+        })
+    return {"schema": "AG01-QUALIFY-V1", "requests": len(transport.calls), "scopes": summary}
+
+
+def _emit(document):
+    os.write(1, (json.dumps(document, sort_keys=True) + "\n").encode("utf-8"))
+
+
+def main():
+    try:
+        transport = HttpsTransport(load_token())
+    except CredentialError as exc:
+        _emit({"schema": "AG01-QUALIFY-V1", "error": str(exc)})
+        return 2
+    _emit(qualify(transport))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
