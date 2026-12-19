@@ -28,6 +28,7 @@ def send_panel_asset(self, ROOT, url_path):
         '/assets/arena.css': ('web/css/arena.css', 'text/css; charset=utf-8'),
         '/assets/arena.js': ('web/js/arena.js', 'text/javascript; charset=utf-8'),
         '/assets/panel-icons.js': ('web/js/panel-icons.js', 'text/javascript; charset=utf-8'),
+        '/assets/csrf-client.js': ('web/js/csrf-client.js', 'text/javascript; charset=utf-8'),
         '/assets/navigation.js': ('web/js/navigation.js', 'text/javascript; charset=utf-8'),
         '/assets/navigation.css': ('web/css/navigation.css', 'text/css; charset=utf-8'),
         '/assets/board-redesign.css': ('web/css/board-redesign.css', 'text/css; charset=utf-8'),
