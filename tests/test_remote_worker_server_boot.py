@@ -48,6 +48,7 @@ def test_server_startup_invalidates_jobs_before_listener(tmp_path):
 
     ns = {
         'DB': path, 'db_init': lambda: started.append('db_init'),
+        '_maybe_enable_rbac_v2': lambda db, lock: None,
         'remote_worker_job_registry': SimpleNamespace(WorkerJobRegistry=WorkerJobRegistry),
         'remote_worker_jobs': SimpleNamespace(DurableWorkerJobs=DurableWorkerJobs),
         'threading': SimpleNamespace(Thread=FakeThread, Event=Event),
@@ -94,6 +95,7 @@ def test_server_boot_fails_closed_when_recovery_fails(tmp_path):
             raise OSError('SQLite unavailable')
     started = []
     ns = {'DB': tmp_path / 'broken.sqlite', 'db_init': lambda: started.append('db_init'),
+          '_maybe_enable_rbac_v2': lambda db, lock: None,
           'remote_worker_job_registry': SimpleNamespace(WorkerJobRegistry=BrokenRegistry),
           'remote_worker_jobs': SimpleNamespace(DurableWorkerJobs=DurableWorkerJobs),
           'threading': SimpleNamespace(Thread=lambda **kwargs: started.append('thread'))}
@@ -105,3 +107,17 @@ def test_server_boot_fails_closed_when_recovery_fails(tmp_path):
         if '_coordinator_lock' in ns:
             ns['_coordinator_lock'].close()
     assert started == ['db_init']
+
+
+def test_rbac_v2_is_opt_in(monkeypatch, tmp_path):
+    import server
+    monkeypatch.delenv('ARENA_AUTH_V2_ENABLED', raising=False)
+    assert server._maybe_enable_rbac_v2(tmp_path / 'x.sqlite', object()) is None
+    monkeypatch.setenv('ARENA_AUTH_V2_ENABLED', '0')
+    assert server._maybe_enable_rbac_v2(tmp_path / 'x.sqlite', object()) is None
+    # Requested but not installed/usable: startup must fail, never fall back to V1.
+    monkeypatch.setenv('ARENA_AUTH_V2_ENABLED', '1')
+    monkeypatch.setenv('ARENA_AUTH_ORIGIN', 'https://arena.example')
+    import pytest
+    with pytest.raises(Exception):
+        server._maybe_enable_rbac_v2(tmp_path / 'missing.sqlite', object())

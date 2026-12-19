@@ -9,7 +9,8 @@ again and checked against their B counters.
 
 COMPLETE means "terminal and self-consistent within the observation window", never an
 atomic snapshot of a changing repository. Results and the stored inventory hold only
-numbers, ids, states, timestamps and counts: no titles, bodies, label names or file names.
+numbers, ids, states, timestamps and counts, plus one ``label_table`` (label id -> label
+name, labels are repository metadata): no titles, bodies or file names.
 The fixture reducer ``tools.arena_graph_inventory`` (FIXTURE_ONLY) is unchanged.
 """
 from dataclasses import dataclass, field
