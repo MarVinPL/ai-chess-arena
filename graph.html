@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Graf EPIC-ów — AI Chess Arena</title>
+<link rel="stylesheet" href="/assets/arena.css">
+<link rel="stylesheet" href="/assets/arena-graph.css">
+</head>
+<body>
+<main class="ag">
+  <a class="ag-back" href="/">Panel Areny</a>
+  <h1>Graf EPIC-ów i zadań</h1>
+  <p id="ag-state" class="ag-state" role="status">Odczytuję model grafu…</p>
+  <p id="ag-source" class="ag-muted"></p>
+  <div id="ag-tiles" class="ag-tiles" aria-label="Liczniki"></div>
+  <section class="ag-filters" aria-label="Filtry">
+    <fieldset data-group="kind"><legend>Rodzaj</legend></fieldset>
+    <fieldset data-group="state"><legend>Stan GitHub</legend></fieldset>
+    <fieldset data-group="draft"><legend>Draft</legend></fieldset>
+    <fieldset data-group="hold"><legend>HOLD</legend></fieldset>
+    <fieldset data-group="coverage"><legend>Blokada (pokrycie)</legend></fieldset>
+    <fieldset data-group="edge"><legend>Krawędzie</legend></fieldset>
+    <details><summary>Kolejki</summary><fieldset data-group="queue"></fieldset></details>
+    <details><summary>Etykiety</summary><fieldset data-group="label"></fieldset></details>
+    <button id="ag-reset" type="button" class="secondary">Domyślne filtry</button>
+  </section>
+  <canvas id="ag-canvas" class="ag-canvas" aria-label="Graf zależności"></canvas>
+  <div id="ag-info" class="ag-info" role="status">Dotknij węzła, żeby zobaczyć szczegóły i dowody krawędzi.</div>
+  <ul class="ag-legend"><li><i class="ag-dot open"></i>otwarte</li><li><i class="ag-dot closed"></i>zamknięte</li><li><i class="ag-dot epic"></i>EPIC (romb)</li><li>szara strzałka: rodzic → dziecko</li><li>czerwona przerywana: blokuje →</li><li>fioletowa kropkowana: następny w kolejce</li></ul>
+  <p class="ag-muted">Widok tylko do odczytu, bez tytułów i treści Issues. Brak danych oznacza UNKNOWN, nie brak blokady. Powiązania zamykające (closing references) są poza zakresem (PARTIAL/UNKNOWN).</p>
+</main>
+<script src="/assets/arena-graph.js"></script></body></html>
