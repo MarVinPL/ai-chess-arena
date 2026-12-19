@@ -96,8 +96,8 @@ body.kiosk-mode #view-live .layout > .panel {
 body.kiosk-mode #view-live .live-match-summary {
   margin: 0 0 10px;
   padding: 10px 14px;
-  border-color: #365664;
-  background: #0d1c26;
+  border-color: var(--ln-2);
+  background: var(--s1);
 }
 
 body.kiosk-mode #view-live #active-players {

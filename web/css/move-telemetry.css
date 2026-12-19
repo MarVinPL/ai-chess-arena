@@ -22,9 +22,9 @@
   gap: 8px;
   padding: 5px 9px;
   border-radius: 7px;
-  border: 1px solid #2c4350;
-  background: #0d1a23;
-  color: #dce9f2;
+  border: 1px solid var(--ln);
+  background: var(--s1);
+  color: var(--tx);
   font: 12px/1.35 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-weight: 500;
   text-align: left;
@@ -38,23 +38,23 @@
 }
 
 .move-telemetry-item:hover {
-  border-color: #3eb9ad;
-  background: #132834;
-  color: #f3fffd;
+  border-color: var(--ac);
+  background: var(--s2);
+  color: var(--tx);
   filter: none;
   transform: none;
 }
 
 .move-telemetry-item:focus-visible {
-  outline: 2px solid #f1d99d;
+  outline: 2px solid var(--am-fg);
   outline-offset: 2px;
 }
 
 .move-telemetry-item.is-selected,
 .move-telemetry-item[aria-pressed="true"] {
-  border-color: var(--arena-accent, #35d2c0);
-  background: var(--arena-accent-soft, #153d3d);
-  color: #f2fffd;
+  border-color: var(--arena-accent, var(--ac));
+  background: var(--arena-accent-soft, var(--ac-bg));
+  color: var(--tx);
   box-shadow: inset 0 0 0 1px rgba(53, 210, 192, 0.35);
 }
 
@@ -77,30 +77,30 @@
   font-size: 10px;
   font-weight: 700;
   line-height: 1.35;
-  border: 1px solid #35505e;
-  background: #142632;
-  color: #b5cdd4;
+  border: 1px solid var(--ln-2);
+  background: var(--s2);
+  color: var(--tx-2);
 }
 
 .move-telemetry-badge--retry {
-  border-color: #8f6b2f;
-  background: #2f2411;
-  color: #f7d694;
+  border-color: var(--am-ln);
+  background: var(--s2);
+  color: var(--am-fg);
 }
 
 .move-telemetry-badge--fallback {
-  border-color: #9b4b4b;
-  background: #33191b;
-  color: #ffb8b8;
+  border-color: var(--dn);
+  background: var(--s3);
+  color: var(--dn-fg);
 }
 
 .move-telemetry-inspector {
   margin-top: 10px;
   padding: 10px 12px;
-  border: 1px solid #365965;
+  border: 1px solid var(--ac-ln);
   border-radius: 10px;
-  background: #0b1821;
-  color: var(--arena-text, #e8f1f0);
+  background: var(--s1);
+  color: var(--arena-text, var(--tx));
   box-shadow: 0 8px 22px rgba(0, 0, 0, 0.28);
 }
 
@@ -116,12 +116,12 @@
   flex-wrap: wrap;
   margin-bottom: 8px;
   padding-bottom: 6px;
-  border-bottom: 1px solid #223845;
+  border-bottom: 1px solid var(--ln);
 }
 
 .move-telemetry-inspector__title {
   font-size: 13px;
-  color: var(--arena-accent, #35d2c0);
+  color: var(--arena-accent, var(--ac));
   overflow-wrap: anywhere;
 }
 
@@ -132,7 +132,7 @@
 }
 
 .move-telemetry-close:focus-visible {
-  outline: 2px solid #f1d99d;
+  outline: 2px solid var(--am-fg);
   outline-offset: 2px;
 }
 
@@ -147,13 +147,13 @@
   min-width: 0;
   padding: 6px 8px;
   border-radius: 7px;
-  border: 1px solid #203440;
-  background: #10202b;
+  border: 1px solid var(--s3);
+  background: var(--s2);
 }
 
 .move-telemetry-field--warn {
-  border-color: #7d5b2b;
-  background: #231c12;
+  border-color: var(--am-ln);
+  background: var(--s1);
 }
 
 .move-telemetry-field dt {
@@ -162,22 +162,22 @@
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: var(--arena-muted, #9eb4b6);
+  color: var(--arena-muted, var(--mu));
 }
 
 .move-telemetry-field dd {
   margin: 0;
   font: 12px/1.35 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  color: #ecf5f5;
+  color: var(--tx);
   overflow-wrap: anywhere;
 }
 
 .move-telemetry-replay {
   margin: 0 0 10px;
   padding: 9px 10px;
-  border: 1px solid #29414d;
+  border: 1px solid var(--ac-ln);
   border-radius: 8px;
-  background: #0a161e;
+  background: var(--s1);
 }
 
 .move-telemetry-replay__header {
@@ -191,18 +191,18 @@
 
 .move-telemetry-replay__title {
   font-size: 13px;
-  color: #e6f2f1;
+  color: var(--tx);
 }
 
 .move-telemetry-replay__hint {
   font-size: 11px;
-  color: var(--arena-muted, #9eb4b6);
+  color: var(--arena-muted, var(--mu));
 }
 
 .move-telemetry-empty {
   margin: 4px 0 0;
   font-size: 12px;
-  color: var(--arena-muted, #9eb4b6);
+  color: var(--arena-muted, var(--mu));
 }
 
 @media (max-width: 640px) {
