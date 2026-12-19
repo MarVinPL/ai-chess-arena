@@ -98,3 +98,7 @@ Funkcja `_build_tournament_export_bundle` w `web_panel_read_api.py` agreguje w p
 ## Kliencki moduł klasyfikacji debiutów ECO i podsumowania zwrotów (#676)
 
 Rozpoznawanie debiutów szachowych ECO (A00–E99, najdłuższe dopasowanie prefiksu ruchów UCI z obsługą fallbacku SAN w `classifyOpening`) oraz podsumowanie punktów zwrotnych/blunderów dla obu stron (`summarizeBlunders` korzystające z `window.ArenaEvalBar.computeAdvantageSeries` lub równoważnego lokalnego fallbacku oceny materiału) działają wyłącznie po stronie przeglądarki w module `web/js/eco-openings.js` ze stylami `web/css/eco-openings.css`. Pliki są ładowane w `index.html` przed `arena.js` i serwowane wyłącznie przez jawną allowlistę `web_panel_assets.py`, bez zmian backendu i bez modyfikacji stanu bazy danych.
+
+## Kliencki odtwarzacz powtórek partii (#683)
+
+Logika sterowania odtwarzaniem powtórek została wydzielona do samowystarczalnego modułu klienckiego `web/js/replay-player.js` (eksponującego `window.ArenaReplayPlayer` oraz `module.exports` z funkcjami `SPEED_OPTIONS`, `intervalMsForSpeed` i `createReplayController`) oraz arkusza `web/css/replay-player.css`, ładowanych w `index.html` przed `arena.js`. Po `DOMContentLoaded` moduł owija `window.renderGameExportPreview` bez modyfikacji `arena.js` ani backendu, rekonstruuje klatki FEN z metadanych ruchów lub zapisu PGN oraz wiąże cykl życia timera z kontenerem podglądu (automatyczne `destroy()` przy zamknięciu lub zmianie partii).

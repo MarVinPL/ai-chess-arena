@@ -223,3 +223,7 @@ Endpoint `GET /api/tournaments/<id>/bundle` znajduje się wyłącznie za bramką
 ## Granica bezpieczeństwa modułu debiutów ECO i podsumowania zwrotów (#676)
 
 Zasoby `/assets/eco-openings.css` oraz `/assets/eco-openings.js` są rejestrowane wyłącznie w statycznej allowliście `web_panel_assets.py` (bez interpolacji ścieżek, za bramką sesji panelu WWW, z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`). Moduł `web/js/eco-openings.js` renderuje kartę podsumowania wyłącznie przez bezpieczne API DOM (`document.createElement`, `textContent`, `setAttribute`) bez użycia surowych sinków HTML ani zewnętrznych połączeń sieciowych, neutralizując niezaufane ciągi w nazwach ruchów i PGN.
+
+## Granica bezpieczeństwa odtwarzacza powtórek partii (#683)
+
+Zasoby `/assets/replay-player.css` oraz `/assets/replay-player.js` są rejestrowane wyłącznie w statycznej allowliście `web_panel_assets.py` za bramką sesji przeglądarki (`Cache-Control: no-store`, `X-Content-Type-Options: nosniff`). Moduł `web/js/replay-player.js` buduje wszystkie elementy UI (przyciski, suwak, selektor prędkości, mini-szachownicę oraz podgląd FEN) wyłącznie przez bezpieczne API DOM (`document.createElement`, `setAttribute`, `textContent`) bez użycia `innerHTML`, `outerHTML` ani `insertAdjacentHTML`, waliduje wejściowe ciągi FEN/UCI/SAN i zatrzymuje aktywne timery przy zamknięciu lub przełączeniu podglądu partii.
