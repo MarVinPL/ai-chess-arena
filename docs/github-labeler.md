@@ -15,8 +15,24 @@ pull_request_target checks out only github.sha (the base commit), never a
 PR/fork head, and treats title and file paths solely as data.
 Token scope is contents read and Issue/PR label writes.
 API failures or potentially truncated PR file lists fail rather than guess.
-No recurring runs, edits or synchronization events; manually removed labels
-are not re-added on later edits. Explicit reruns reapply the topic rules.
+Topic labels: no recurring runs, edit or synchronization handling; manually
+removed topic labels are not re-added on later edits. Explicit reruns reapply
+the topic rules.
+
+## Etykiety stanu HOLD i BLOCKED (#720)
+
+Workflow obsługuje też zdarzenia edited, reopened i closed. Etykiety `HOLD` i
+`BLOCKED` są synchronizowane wyłącznie z jawnych linii w treści:
+
+    Stan etykiet: HOLD            -> HOLD (także DATA HOLD, NO-GO)
+    Stan etykiet: BLOCKED         -> BLOCKED
+    Stan etykiet: brak            -> zdejmuje HOLD i BLOCKED
+    Czeka na: #12, #34            -> BLOCKED, dopóki któraś pozycja jest otwarta
+
+Brak takich linii = automat nie dotyka etykiet stanu. Swobodny tekst,
+bloki kodu i cytaty są ignorowane. Po zamknięciu pozycji zależne (z
+`Czeka na: #N`) dostają odświeżone `BLOCKED`. Zdejmowane są tylko `HOLD`
+i `BLOCKED`, nigdy inne etykiety. Pełny opis: docs/book/src/ci-cd.md.
 
 Validation:
     python3 -m unittest discover -s tests -p test_github_labeler.py -v

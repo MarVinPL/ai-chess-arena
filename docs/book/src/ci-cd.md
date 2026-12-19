@@ -28,7 +28,7 @@ Wspólny [bootstrap Python](https://github.com/MarVinPL/ai-chess-arena/blob/8f19
 | worker-rust-tests.yml | Testy Rust na GitHub-hosted, z przygotowaniem zależności hosta |
 | worker-multiplatform.yml | Selektywne buildy po zmianach źródeł aplikacji Worker |
 | docs-check.yml | Regresje dokumentacji, kontrola wpływu, statyczny build i odrębna publikacja Pages |
-| auto-label.yml (#564) | Addytywne etykietowanie nowych Issue i PR do main; bez kompilacji i publikacji |
+| auto-label.yml (#564, #720) | Addytywne etykiety tematyczne nowych Issue i PR do main oraz etykiety stanu HOLD/BLOCKED ze znaczników w treści; bez kompilacji i publikacji |
 
 Samo zakończenie joba kompilacji nie dowodzi podpisania, udostępnienia APK ani fizycznego uruchomienia. Stan konkretnych platform i kanałów odczytuje się z ich zatwierdzonych przebiegów i rejestru wydania. Nie uruchamiamy workflow wydaniowego w ramach dokumentacji.
 
@@ -39,6 +39,27 @@ Projektowany workflow auto-label.yml uruchamia się wyłącznie dla zdarzeń otw
 Workflow korzysta ze standardowego runnera GitHub-hosted Ubuntu 24.04, przypiętego pełnego SHA akcji checkout, biblioteki standardowej Python i dostępnego na runnerze CLI gh. Nie wymaga nowych sekretów ani rozszerzenia polityki Actions. Token ma uprawnienia contents: read, issues: write oraz pull-requests: write. Dla pull_request_target checkout wskazuje zaufany commit bazowy, nie HEAD PR/forka; tytuły i ścieżki są wyłącznie danymi, bez interpolacji do poleceń powłoki. Nie wykonuje się kodu z PR w kontekście zapisu. Brak cyklicznych uruchomień, automatycznego etykietowania przy edycjach i zmianach HEAD oraz zmian kolejności kolejki. Ręczne korekty są zachowywane przy późniejszych edycjach; ponowienie pierwotnego przebiegu może ponownie dodać usuniętą etykietę tematyczną.
 
 Testy jednostkowe: python3 -m unittest discover -s tests -p test_github_labeler.py -v. Przed scaleniem definicja nowych zdarzeń nie jest aktywna na main. Rzeczywisty odbiór zdarzeń Issue i PR wymaga odrębnej weryfikacji po scaleniu. Etykietowanie nie zatwierdza ani nie scala PR, nie zamyka Issue, nie uruchamia buildów Workerów i nie publikuje APK. Obowiązuje dotychczasowy proces Issue → branch → PR.
+
+### Etykiety stanu HOLD i BLOCKED (#720)
+
+Ten sam workflow synchronizuje dwie etykiety stanu, `HOLD` (świadome wstrzymanie lub NO-GO właściciela) i `BLOCKED` (pozycja czeka na inną), według jawnych znaczników w treści Issue lub PR do main. Działa przy otwarciu, edycji treści i ponownym otwarciu, a po zamknięciu pozycji odświeża `BLOCKED` u pozycji, które na nią czekają. Etykiety tematyczne nadal dodaje się wyłącznie przy otwarciu.
+
+Znacznikiem jest wyłącznie cała linia zaczynająca się od `Stan etykiet:` albo `Czeka na:` (wielkość liter dowolna, dopuszczalny punktor listy i pogrubienie, np. `**Stan etykiet:** HOLD`). Linie w blokach kodu i cytatach (`>`) są pomijane. Swobodny tekst, nagłówki `Status:`, wzmianki „wszystkie HOLD pozostają” czy „decyzja GO/NO-GO” niczego nie zmieniają.
+
+| Znacznik w treści | Skutek |
+|---|---|
+| `Stan etykiet: HOLD` (także `DATA HOLD`, `NO-GO`) | dodaje `HOLD` |
+| `Stan etykiet: BLOCKED` (lub `ZABLOKOWANE`) | dodaje `BLOCKED` |
+| `Stan etykiet: HOLD, BLOCKED` | obie etykiety |
+| `Stan etykiet:` bez tych słów, np. `brak` lub `aktywne` | zdejmuje `HOLD` i `BLOCKED` |
+| `Czeka na: #12, #34` | `BLOCKED`, dopóki choć jedna z pozycji jest otwarta; gdy wszystkie zamknięte, `BLOCKED` znika |
+| brak obu znaczników | nic się nie zmienia; ręcznie nadane etykiety stanu zostają |
+
+Sama linia `Czeka na:` rządzi tylko `BLOCKED`, nigdy `HOLD`. `BLOCKED` jest ustawione, gdy `Stan etykiet` zawiera BLOCKED albo choć jedna pozycja z `Czeka na:` jest otwarta. Odwołanie do samej siebie i adresy URL są pomijane; liczą się tylko odnośniki `#N` w tym repozytorium. Negacja nie jest rozumiana („bez HOLD” też doda HOLD), więc po dwukropku wpisuje się tylko nazwy etykiet albo `brak`. Gdy znacznik istnieje, treść jest źródłem prawdy: ręcznie zdjęta etykieta wróci przy kolejnej edycji, jeśli znacznik dalej ją wskazuje.
+
+Skrypt dodaje etykiety addytywnie (POST) i zdejmuje wyłącznie `HOLD` lub `BLOCKED` pojedynczym DELETE; nigdy nie zastępuje całego zestawu i nie dotyka etykiet tematycznych, `kolejka:`, priorytetów ani decyzji. Bieżące etykiety i stan pozycji z `Czeka na:` czyta z API. Ponad 20 odnośników w `Czeka na:` albo ponad 1000 wyników wyszukiwania zatrzymuje przebieg bez zgadywania. Po zamknięciu pozycji zależne są znajdowane wyszukiwarką GitHub (`"Czeka na"` w treści otwartych pozycji); jej indeks może się spóźniać o kilka minut, a wtedy wystarczy edycja treści zależnej pozycji. Przebiegi dla jednej pozycji są szeregowane (`concurrency`). Uprawnienia, runner i checkout zaufanego commitu bazowego bez zmian; treść jest wyłącznie danymi.
+
+W dniu wprowadzenia żadna z otwartych pozycji nie miała znacznika, więc istniejące ręczne etykiety (30 × HOLD, 6 × BLOCKED, w tym celowo brak HOLD na #704 i #709) zostają nietknięte, dopóki ktoś nie doda znacznika.
 
 ## Deterministyczne fragmenty
 
