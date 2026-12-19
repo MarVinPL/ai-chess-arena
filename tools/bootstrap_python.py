@@ -16,7 +16,7 @@ from email.parser import Parser
 ROOT = Path(__file__).resolve().parents[1]
 INDEX = "https://pypi.org/simple"
 PIP_URL = "https://files.pythonhosted.org/packages/07/25/ee8c38ae72d66b844ce8eb9711ba905dba21ca1a8a0c960057c41cd23337/pip-26.3-py3-none-any.whl"
-CHESS_URL = "https://files.pythonhosted.org/packages/93/09/7d04d7581ae3bb8b598017941781bceb7959dd1b13e3ebf7b6a2cd843bc9/chess-1.11.2.tar.gz"
+CHESS_URL = "https://files.pythonhosted.org/packages/91/15/8cb0b4233688b6a526d1ca3545cc60c162057d7eef425d19cf656976d810/chess-2.0.0.tar.gz"
 BUILD = "requirements-build.txt"
 REGISTRY = "tools/android_release_registry_service.requirements.txt"
 PROFILES = {
@@ -117,7 +117,7 @@ def validate_chess_wheel(directory, version):
         raise ValueError("Expected exactly one pure Python chess wheel")
     prefix = f"chess-{version}.dist-info/"
     permitted = {
-        "chess/__init__.py", "chess/engine.py", "chess/gaviota.py", "chess/pgn.py",
+        "chess/__init__.py", "chess/chesstb.py", "chess/engine.py", "chess/gaviota.py", "chess/pgn.py",
         "chess/polyglot.py", "chess/py.typed", "chess/svg.py", "chess/syzygy.py",
         "chess/variant.py",
         *(prefix + name for name in (

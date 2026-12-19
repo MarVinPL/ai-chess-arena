@@ -126,7 +126,7 @@ def board_for_variant(fen, variant='standard', *, active=True):
     elif variant == 'elimination':
         board = EliminationBoard(fen)
         # Opposite-side check and multiple checkers are allowed in this variant.
-        allowed = chess.STATUS_OPPOSITE_CHECK | chess.STATUS_TOO_MANY_CHECKERS | chess.STATUS_IMPOSSIBLE_CHECK
+        allowed = chess.STATUS_OPPOSITE_CHECK | chess.STATUS_IMPOSSIBLE_CHECK
         valid = not (board.status() & ~allowed)
     else:
         raise ValueError('Unknown chess variant')
