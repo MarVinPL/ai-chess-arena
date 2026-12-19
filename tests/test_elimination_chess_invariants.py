@@ -81,14 +81,13 @@ class EliminationRulesInvariantTests(unittest.TestCase):
                 chess.Termination.VARIANT_LOSS))
         if not legal:
             self.assertEqual(outcome.termination, chess.Termination.STALEMATE)
-        # FEN -> board_for_variant -> FEN is lossless and preserves the move set.
-        # The raw ep square is kept (en_passant="fen", as the #190 dataset does):
-        # the default "legal" mode filters ep by standard king safety, see
-        # test_default_fen_drops_variant_legal_en_passant below.
-        fen = board.fen(en_passant='fen')
-        reconstructed = board_for_variant(fen, 'elimination', active=True)
-        self.assertIsInstance(reconstructed, EliminationBoard)
-        self.assertEqual(reconstructed.fen(en_passant='fen'), fen)
+        # FEN -> board_for_variant -> FEN is lossless and preserves the move set,
+        # for the default FEN used by the Arena and the raw one used by #190.
+        for fen in (board.fen(), board.fen(en_passant='fen')):
+            reconstructed = board_for_variant(fen, 'elimination', active=True)
+            self.assertIsInstance(reconstructed, EliminationBoard)
+            self.assertEqual(set(reconstructed.legal_moves), set(legal))
+        reconstructed = board_for_variant(board.fen(), 'elimination', active=True)
         self.assertEqual(reconstructed.fen(), board.fen())
         self.assertEqual(set(reconstructed.legal_moves), set(legal))
 
@@ -154,20 +153,25 @@ class EliminationRulesInvariantTests(unittest.TestCase):
         restored = board_for_variant(board.fen(en_passant='fen'), 'elimination')
         self.assertEqual(set(restored.legal_moves), set(board.legal_moves))
 
-    def test_default_fen_drops_variant_legal_en_passant(self):
-        """Known gap, pinned by #190 and recorded in #690: not fixed here.
-
-        python-chess decides whether board.fen() keeps the ep square with the
-        standard generate_legal_ep(), so a position rebuilt from the default
-        FEN loses an ep capture that Elimination Chess allows. Changing this
-        alters FEN strings in the Worker protocol and the #190 dataset hash.
-        """
+    def test_default_fen_keeps_variant_legal_en_passant(self):
+        # Regression for #690: board.fen() used python-chess's standard
+        # generate_legal_ep() and dropped this ep square, so a position rebuilt
+        # from the default FEN (prompt, Worker job, checkpoint) lost f4g3.
         board = EliminationBoard('r1Q2b2/2pqn1p1/p1n5/Pp3p1r/1P2kp2/2PP1R1P/3PK1P1/R1B2BN1 w - - 0 25')
         board.push_uci('g2g4')
         move = chess.Move.from_uci('f4g3')
-        self.assertIn(move, board.legal_moves)
-        self.assertNotIn(' g3 ', board.fen())
-        self.assertNotIn(move, board_for_variant(board.fen(), 'elimination').legal_moves)
+        self.assertIn(' g3 ', board.fen())
+        self.assertEqual(board.fen(), board.fen(en_passant='fen'))
+        self.assertTrue(board.has_legal_en_passant())
+        restored = board_for_variant(board.fen(), 'elimination')
+        self.assertIn(move, restored.legal_moves)
+        self.assertEqual(set(restored.legal_moves), set(board.legal_moves))
+
+    def test_finished_game_has_no_en_passant(self):
+        board = EliminationBoard('8/8/8/3pP3/8/8/8/4K3 w - d6 0 1')
+        self.assertTrue(board.is_variant_end())
+        self.assertEqual(list(board.generate_legal_ep()), [])
+        self.assertFalse(board.has_legal_en_passant())
 
     def test_pawn_king_capture_on_last_rank_requires_promotion(self):
         board = EliminationBoard('3k4/4P3/8/8/8/8/8/4K3 w - - 0 1')
