@@ -224,6 +224,10 @@ Endpoint `GET /api/tournaments/<id>/bundle` znajduje się wyłącznie za bramką
 
 Zasoby `/assets/eco-openings.css` oraz `/assets/eco-openings.js` są rejestrowane wyłącznie w statycznej allowliście `web_panel_assets.py` (bez interpolacji ścieżek, za bramką sesji panelu WWW, z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`). Moduł `web/js/eco-openings.js` renderuje kartę podsumowania wyłącznie przez bezpieczne API DOM (`document.createElement`, `textContent`, `setAttribute`) bez użycia surowych sinków HTML ani zewnętrznych połączeń sieciowych, neutralizując niezaufane ciągi w nazwach ruchów i PGN.
 
+## Granica bezpieczeństwa odtwarzacza powtórek partii (#683)
+
+Zasoby `/assets/replay-player.css` oraz `/assets/replay-player.js` są rejestrowane wyłącznie w statycznej allowliście `web_panel_assets.py` za bramką sesji przeglądarki (`Cache-Control: no-store`, `X-Content-Type-Options: nosniff`). Moduł `web/js/replay-player.js` buduje wszystkie elementy UI (przyciski, suwak, selektor prędkości, mini-szachownicę oraz podgląd FEN) wyłącznie przez bezpieczne API DOM (`document.createElement`, `setAttribute`, `textContent`) bez użycia `innerHTML`, `outerHTML` ani `insertAdjacentHTML`, waliduje wejściowe ciągi FEN/UCI/SAN i zatrzymuje aktywne timery przy zamknięciu lub przełączeniu podglądu partii.
+
 ## Granica bezpieczeństwa dashboardu grafu (#709)
 
 `GET /graph` i `GET /api/arena-graph/model` działają wyłącznie po zalogowaniu do panelu. Odpowiedź jest rzutowana na białą listę pól (numery, stany, znaczniki HOLD z zamkniętego słownika, nazwy etykiet i kolejek, krawędzie z dowodami); nieznane pola, w tym ewentualne tytuły czy treści, są odrzucane. Błędy niosą wyłącznie stałe kody, bez ścieżek i zawartości pliku. Frontend używa `textContent` (bez `innerHTML`), buduje linki tylko do `https://github.com/MarVinPL/ai-chess-arena/issues/<liczba>` z `rel="noopener noreferrer"` i nie ładuje zasobów zewnętrznych ani czcionek Google. Plik modelu na VPS pozostaje `0640 arena-graph`; do panelu trafia ręczna kopia, więc panel nie zyskuje uprawnień do katalogu adaptera.

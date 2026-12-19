@@ -99,6 +99,10 @@ Funkcja `_build_tournament_export_bundle` w `web_panel_read_api.py` agreguje w p
 
 Rozpoznawanie debiutów szachowych ECO (A00–E99, najdłuższe dopasowanie prefiksu ruchów UCI z obsługą fallbacku SAN w `classifyOpening`) oraz podsumowanie punktów zwrotnych/blunderów dla obu stron (`summarizeBlunders` korzystające z `window.ArenaEvalBar.computeAdvantageSeries` lub równoważnego lokalnego fallbacku oceny materiału) działają wyłącznie po stronie przeglądarki w module `web/js/eco-openings.js` ze stylami `web/css/eco-openings.css`. Pliki są ładowane w `index.html` przed `arena.js` i serwowane wyłącznie przez jawną allowlistę `web_panel_assets.py`, bez zmian backendu i bez modyfikacji stanu bazy danych.
 
+## Kliencki odtwarzacz powtórek partii (#683)
+
+Logika sterowania odtwarzaniem powtórek została wydzielona do samowystarczalnego modułu klienckiego `web/js/replay-player.js` (eksponującego `window.ArenaReplayPlayer` oraz `module.exports` z funkcjami `SPEED_OPTIONS`, `intervalMsForSpeed` i `createReplayController`) oraz arkusza `web/css/replay-player.css`, ładowanych w `index.html` przed `arena.js`. Po `DOMContentLoaded` moduł owija `window.renderGameExportPreview` bez modyfikacji `arena.js` ani backendu, rekonstruuje klatki FEN z metadanych ruchów lub zapisu PGN oraz wiąże cykl życia timera z kontenerem podglądu (automatyczne `destroy()` przy zamknięciu lub zmianie partii).
+
 ## Moduł `arena_graph_panel.py` (#709)
 
 Dashboard grafu (AG-05) jest cienką warstwą odczytową nad modelem `AG03-MODEL-V1` budowanym offline przez `tools.arena_graph_model` na VPS. Moduł `arena_graph_panel.py` ładuje lokalną kopię pliku, sprawdza rozmiar (do 2 MiB), schemat i limity (4096 węzłów, 16384 krawędzi) i rzutuje dokument na stały zestaw pól, po czym `web_panel_read_api.py` zwraca go przez `GET /api/arena-graph/model`. Zależności: tylko biblioteka standardowa; brak sieci, procesów potomnych i tokenów. Przepływ danych pozostaje jednokierunkowy: GitHub → adapter na VPS → plik modelu → (ręczna kopia) → panel.
