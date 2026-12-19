@@ -55,7 +55,7 @@ _pattern('GET', ADMIN, rf'/api/tournaments/{_TID}/bundle')
 _pattern('GET', ADMIN, r'/api/passkey-tests/[A-Za-z0-9._/-]{1,200}')
 
 # Deliberately NOT listed (denied until separately qualified): /graph,
-# /api/arena-graph/model, /api/remote-workers/{metrics,registry,versions}.
+# /api/arena-graph/model, /api/remote-workers/{metrics,registry,versions,update-history}.
 
 # --- POST -------------------------------------------------------------
 _exact('POST', VIEWER, '/api/tournament-notifications/read')
