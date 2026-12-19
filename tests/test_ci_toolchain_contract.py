@@ -54,7 +54,7 @@ class CiToolchainContractTests(unittest.TestCase):
                     self.assertLess(block.index("distribution: jdkfile"), block.index("Verify selected Temurin runtime"))
                 if name == "worker-android-trusted-release.yml":
                     self.assertEqual(source.count("uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880"), 3)
-                    self.assertNotIn("uses: actions/setup-java@v5", source)
+                    self.assertNotIn("uses: actions/setup-java@v6", source)
         warm = (WF / "gradle-dependencies-warmup.yml").read_text()
         local = warm.rsplit("      - name: Fetch and verify exact Temurin JDK archive", 1)[1]
         local = local.split("      - name: Recheck hosted disk reserve", 1)[0]
