@@ -11,43 +11,20 @@ use crate::android_embedded_llama::{
 };
 use crate::android_resource_gate::{Operation, platform::Gate};
 use crate::android_model_runtime_guard::{open_verified_session_cancellable, ModelSession};
-use std::ffi::{CStr, CString};
-use std::fs;
+use crate::native_bridge_loader::{open_library, LoadErrors, NativeLibrary};
+use std::ffi::CString;
 use std::marker::PhantomData;
 use std::os::fd::AsRawFd;
-use std::os::raw::{c_char, c_int, c_void};
-use std::os::unix::ffi::OsStrExt;
-use std::ptr::NonNull;
-
-const RTLD_NOW: c_int = 2;
-const RTLD_LOCAL: c_int = 0;
-
-#[link(name = "dl")]
-unsafe extern "C" {
-    fn dlopen(path: *const c_char, flags: c_int) -> *mut c_void;
-    fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
-    fn dlclose(handle: *mut c_void) -> c_int;
-}
+use std::os::raw::{c_char, c_int};
 type OpenModel = unsafe extern "C" fn(*const c_char) -> c_int;
 type CloseModel = unsafe extern "C" fn();
 type IsModelOpen = unsafe extern "C" fn() -> c_int;
 type GenerateGreedy = unsafe extern "C" fn(*const c_char, c_int, c_int, *mut c_char, c_int, *mut u64, c_int) -> c_int;
 
-struct NativeLibrary(NonNull<c_void>);
-impl Drop for NativeLibrary {
-    fn drop(&mut self) {
-        unsafe { dlclose(self.0.as_ptr()); }
-    }
-}
-impl NativeLibrary {
-    fn symbol(&self, name: &CStr) -> Result<*mut c_void, String> {
-        let address = unsafe { dlsym(self.0.as_ptr(), name.as_ptr()) };
-        if address.is_null() {
-            Err("Brak wymaganej funkcji native llama bridge".into())
-        } else {
-            Ok(address)
-        }
-    }
+const BRIDGE_LIBRARY: &str = "libarena_llama_bridge.so";
+
+fn bridge_library_path() -> Result<std::path::PathBuf, String> {
+    Ok(native_library_dir()?.join(BRIDGE_LIBRARY))
 }
 
 /// A future embedded inference session owns the native model AND verified
@@ -204,17 +181,12 @@ pub(crate) fn embedded_inference_quiesced() -> Result<bool, String> {
 }
 
 fn open_control_bridge() -> Result<NativeLibrary, String> {
-    let path = native_library_dir()?.join("libarena_llama_bridge.so");
-    let meta = fs::symlink_metadata(&path)
-        .map_err(|_| "Brak natywnego mostu llama.cpp".to_owned())?;
-    if !meta.file_type().is_file() || meta.len() < 64 {
-        return Err("Nieprawidłowy natywny most llama.cpp".into());
-    }
-    let raw = CString::new(path.as_os_str().as_bytes())
-        .map_err(|_| "Nieprawidłowa ścieżka mostu".to_owned())?;
-    let lib = unsafe { dlopen(raw.as_ptr(), RTLD_NOW | RTLD_LOCAL) };
-    NonNull::new(lib).map(NativeLibrary)
-        .ok_or_else(|| "Natywny most llama.cpp jest niedostępny".into())
+    open_library(&bridge_library_path()?, &LoadErrors {
+        missing: "Brak natywnego mostu llama.cpp",
+        invalid: "Nieprawidłowy natywny most llama.cpp",
+        bad_path: "Nieprawidłowa ścieżka mostu",
+        unavailable: "Natywny most llama.cpp jest niedostępny",
+    })
 }
 
 /// Read the local bridge phase without locking or altering the active model.
@@ -288,18 +260,12 @@ pub(crate) fn load_verified_embedded_model(
     // Reopen the verified inode, even if the digest path was replaced.
     let raw_path = CString::new(format!("/proc/self/fd/{}", verified.file.as_raw_fd()))
         .map_err(|_| "Nieprawidłowa ścieżka GGUF".to_owned())?;
-    let library_path = native_library_dir()?.join("libarena_llama_bridge.so");
-    let meta = fs::symlink_metadata(&library_path)
-        .map_err(|_| "APK nie zawiera natywnego mostu llama.cpp".to_owned())?;
-    if !meta.file_type().is_file() || meta.len() < 64 {
-        return Err("Niezaufana biblioteka mostu llama.cpp".into());
-    }
-    let raw_library = CString::new(library_path.as_os_str().as_bytes())
-        .map_err(|_| "Nieprawidłowy katalog natywny".to_owned())?;
-    let lib = NonNull::new(unsafe {
-        dlopen(raw_library.as_ptr(), RTLD_NOW | RTLD_LOCAL)
-    }).map(NativeLibrary)
-        .ok_or("Nie można załadować natywnego mostu llama.cpp")?;
+    let lib = open_library(&bridge_library_path()?, &LoadErrors {
+        missing: "APK nie zawiera natywnego mostu llama.cpp",
+        invalid: "Niezaufana biblioteka mostu llama.cpp",
+        bad_path: "Nieprawidłowy katalog natywny",
+        unavailable: "Nie można załadować natywnego mostu llama.cpp",
+    })?;
     let open: OpenModel = unsafe {
         std::mem::transmute(lib.symbol(c"arena_llama_model_open")?)
     };

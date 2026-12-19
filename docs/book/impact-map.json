@@ -97,6 +97,7 @@
     {
       "paths": [
         "arena_auth.py",
+        "arena_auth_v2_install.py",
         "remote_worker_*token*.py",
         "remote_worker_*auth*.py",
         "remote_worker_*validation*.py",
@@ -328,6 +329,7 @@
       "paths": [
         "web_panel_backend.py",
         "arena_route_policy.py",
+        "worker_credential_admin.py",
         "arena_graph_panel.py",
         "web_panel_assets.py",
         "web_panel_read_api.py",
