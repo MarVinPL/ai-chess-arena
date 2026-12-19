@@ -1906,12 +1906,27 @@ class Handler(BaseHTTPRequestHandler):
             authority=self._v2_authority(),
         )
 
+def _maybe_enable_rbac_v2(db_path, coordinator_lock):
+    """Opt-in RBAC V2 (ARENA_AUTH_V2_ENABLED=1); otherwise None and V1 is unchanged.
+
+    V2 tables must already be installed offline. Any failure aborts startup
+    instead of silently falling back; unsetting the variable restores V1.
+    """
+    if os.environ.get('ARENA_AUTH_V2_ENABLED') != '1':
+        return None
+    authority = arena_auth.ArenaAuthV2(db_path, coordinator_lock, origin=os.environ.get('ARENA_AUTH_ORIGIN', ''))
+    authority.start_epoch()
+    print('RBAC V2 enabled', flush=True)
+    return authority
+
+
 if __name__ == '__main__':
     from remote_worker_coordinator_lock import CoordinatorLock
     DB.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     # Hold exclusive ownership before any database recovery or writes.
     _coordinator_lock = CoordinatorLock(DB).acquire()
     db_init()
+    ARENA_AUTH_V2 = _maybe_enable_rbac_v2(DB, _coordinator_lock)
     remote_worker_job_registry.WorkerJobRegistry(DB).recover_after_restart()
     deployment = resolve_runtime_deployment()
     lease_broker = None
