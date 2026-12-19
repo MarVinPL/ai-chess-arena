@@ -219,3 +219,7 @@ Zasoby `/assets/elo-history.css` i `/assets/elo-history.js` są rejestrowane wy�
 ## Granica bezpieczeństwa eksportu paczki turnieju JSON (#677)
 
 Endpoint `GET /api/tournaments/<id>/bundle` znajduje się wyłącznie za bramką sesji przeglądarki panelu WWW (`401` bez sesji oraz dla tokenów maszynowych Workerów), waliduje identyfikator turnieju ścisłym wzorcem `[1-9][0-9]{0,17}`, wymusza połączenie SQLite `mode=ro` z `PRAGMA query_only = ON` oraz zwraca nagłówki `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` i deterministyczną nazwę pliku `tournament-<id>-bundle.json`. Projekcja czyta wyłącznie jawną allowlistę publicznych kolumn turnieju i partii — nigdy nie odczytuje ani nie serializuje tokenów Workerów, skrótów haseł, sekretów sesji ani surowych danych wewnętrznych. Zasób statyczny `/assets/tournament-bundle.js` podlega statycznej allowliście `web_panel_assets.py` i nie korzysta z `innerHTML`.
+
+## Granica bezpieczeństwa modułu debiutów ECO i podsumowania zwrotów (#676)
+
+Zasoby `/assets/eco-openings.css` oraz `/assets/eco-openings.js` są rejestrowane wyłącznie w statycznej allowliście `web_panel_assets.py` (bez interpolacji ścieżek, za bramką sesji panelu WWW, z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`). Moduł `web/js/eco-openings.js` renderuje kartę podsumowania wyłącznie przez bezpieczne API DOM (`document.createElement`, `textContent`, `setAttribute`) bez użycia surowych sinków HTML ani zewnętrznych połączeń sieciowych, neutralizując niezaufane ciągi w nazwach ruchów i PGN.

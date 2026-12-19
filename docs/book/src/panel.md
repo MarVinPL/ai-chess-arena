@@ -104,3 +104,7 @@ W widoku historii i rankingów (`#view-history`) dodano sekcję `#elo-history-pa
 ## Eksport pełnej paczki turnieju (JSON) (#677)
 
 W sekcji szczegółów wybranego turnieju dodano przycisk pobierania `#tournament-bundle-export` („Eksportuj paczkę turnieju (JSON)”) w kontenerze `#tournament-bundle-actions` (ukrytym przed wyborem turnieju), obsługiwany przez lekki moduł `web/js/tournament-bundle.js`. Po załadowaniu widoku turnieju (`/api/tournaments/<id>/view`) moduł aktualizuje docelowy adres pobierania na `/api/tournaments/<id>/bundle` z atrybutem `download="tournament-<id>-bundle.json"`. Kontrolka spełnia wymagania celów dotykowych (`min-height: 44px`, `min-width: 44px`) oraz kontrastu WCAG na widokach desktopowych i mobilnych bez modyfikacji istniejących zakładek i identyfikatorów DOM.
+
+## Karta rozpoznawania debiutu ECO i podsumowania zwrotów (#676)
+
+W widoku na żywo pod wykresem przewagi materiałowej dodano kompaktową kartę `#arena-eco-summary` (`.eco-summary-card`), a w podglądzie powtórki zapisanej partii (`renderGameExportPreview`) odpowiednik `.eco-summary-card--replay`, obsługiwane przez moduł `web/js/eco-openings.js` i arkusz `web/css/eco-openings.css`. Karta prezentuje kod i nazwę rozpoznanego debiutu z deterministycznej bazy ECO (A00–E99, najdłuższe dopasowanie prefiksu ruchów UCI/SAN), liczbę punktów zwrotnych/blunderów łącznie oraz osobno dla Białych i Czarnych, a także największy zwrot materiałowy z numerem półruchu, zachowując responsywność od 320 px i wysoki kontrast bez przepełnienia poziomego.
