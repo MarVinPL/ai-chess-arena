@@ -94,3 +94,7 @@ Symulacja chronologicznej historii rankingu Elo (`computeEloHistory`), porównyw
 ## Paczka eksportu turnieju JSON (#677)
 
 Funkcja `_build_tournament_export_bundle` w `web_panel_read_api.py` agreguje w pojedynczej transakcji SQLite tylko-do-odczytu (`mode=ro`, `PRAGMA query_only = ON`) publiczne metadane turnieju, klasyfikację ligową (`league._league_standings`), macierz Head-to-Head (`tournament_statistics.read_statistics` z kompatybilnym odczytem dla starszych schematów bazy bez kolumny `games.tournament_id`) oraz wszystkie partie turnieju z PGN wzbogaconym o metadane AI (`tournament_statistics.enrich_pgn_with_metadata`). Po stronie klienta niezależny moduł `web/js/tournament-bundle.js` (zarejestrowany w `web_panel_assets.py`, ładowany przed `arena.js`) pasywnie obserwuje odczyty `GET /api/tournaments/<id>/view` i synchronizuje link pobierania paczki bez ingerencji w `arena.js`.
+
+## Moduł `arena_graph_panel.py` (#709)
+
+Dashboard grafu (AG-05) jest cienką warstwą odczytową nad modelem `AG03-MODEL-V1` budowanym offline przez `tools.arena_graph_model` na VPS. Moduł `arena_graph_panel.py` ładuje lokalną kopię pliku, sprawdza rozmiar (do 2 MiB), schemat i limity (4096 węzłów, 16384 krawędzi) i rzutuje dokument na stały zestaw pól, po czym `web_panel_read_api.py` zwraca go przez `GET /api/arena-graph/model`. Zależności: tylko biblioteka standardowa; brak sieci, procesów potomnych i tokenów. Przepływ danych pozostaje jednokierunkowy: GitHub → adapter na VPS → plik modelu → (ręczna kopia) → panel.
