@@ -1829,6 +1829,10 @@ def _panel_reset_local_game():
     started_at = time.time(); last_error = ''; last_move = None
 
 
+# RBAC V2 stays dormant: only an explicit, separately approved composition step may set this.
+ARENA_AUTH_V2 = None
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
@@ -1849,6 +1853,9 @@ class Handler(BaseHTTPRequestHandler):
         return send_panel_asset(self, ROOT, url_path)
     def authenticated_user(self):
         return arena_auth.session_user(self.headers.get('Cookie'))
+    def _v2_authority(self):
+        # RBAC V2 is inactive: nothing in this process injects an authority.
+        return ARENA_AUTH_V2
     def do_GET(self):
         raw_path = self.path
         path = _route_path(raw_path)
@@ -1866,6 +1873,7 @@ class Handler(BaseHTTPRequestHandler):
             self, path, raw_path, DB=DB, lock=lock, state=state, get_live=get_live,
             search_hf_models=search_hf_models, _read_tournament_events=_read_tournament_events,
             _event_journal=_event_journal, tournament_preflight=tournament_preflight,
+            authority=self._v2_authority(),
         )
     def _read_worker_request(self, path):
         if not _worker_rate_policy.admit_peer(path.rsplit('/', 1)[-1], self.client_address[0]):
@@ -1893,6 +1901,7 @@ class Handler(BaseHTTPRequestHandler):
             start_tournament=start_tournament, _read_tournament_events=_read_tournament_events,
             LIVE_EVENT_RETENTION_SECONDS=LIVE_EVENT_RETENTION_SECONDS,
             fetch_hf_license_evidence=fetch_hf_license_evidence,
+            authority=self._v2_authority(),
         )
 
 if __name__ == '__main__':
