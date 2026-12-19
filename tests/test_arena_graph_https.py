@@ -134,7 +134,7 @@ class HttpsContract(unittest.TestCase):
         t = transport(net)
         self.assertNotIn(TOKEN, repr(t))
         self.assertNotIn(TOKEN, str(vars(t).get("_token", "")))
-        for bad in ("short", TOKEN + "\n", TOKEN + " ", "x" * 300, None):
+        for bad in ("short", TOKEN + "\n", TOKEN + " ", TOKEN + "/", "x" * 1100, None):
             with self.assertRaises(hx.CredentialError) as ctx:
                 hx.HttpsTransport(bad)
             self.assertNotIn(str(bad), str(ctx.exception).replace("CREDENTIAL_INVALID", ""))
@@ -144,7 +144,7 @@ class HttpsContract(unittest.TestCase):
             target = Path(directory) / "github-token"
             target.write_text(TOKEN + "\n")
             self.assertEqual(hx.load_token({"CREDENTIALS_DIRECTORY": directory}), TOKEN)
-            for content in (b"bad token\n", b"\xff" * 30, b"x" * 600):
+            for content in (b"bad token\n", b"\xff" * 30, b"x" * 1100):
                 target.write_bytes(content)
                 with self.assertRaisesRegex(hx.CredentialError, "^CREDENTIAL_INVALID$"):
                     hx.load_token({"CREDENTIALS_DIRECTORY": directory})
@@ -258,7 +258,8 @@ class HttpsContract(unittest.TestCase):
 
     def test_H15_app_token_mint_and_refresh(self):
         mint_path = "/app/installations/22/access_tokens"
-        t1, t2 = "ghs_" + "a" * 36, "ghs_" + "b" * 36
+        t1 = "ghs_" + "a" * 36
+        t2 = "ghs_" + "b" * 200 + "." + "c" * 100 + "-d." + "e" * 80   # long dotted installation token
         start = 1797652800.0  # 2026-12-19T04:00:00Z
         clock = [start]
         net, source = self._app({mint_path: [self._minted(t1), self._minted(t2, "2026-12-19T06:00:00Z")]}, clock)

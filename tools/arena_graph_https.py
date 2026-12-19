@@ -23,7 +23,7 @@ API_VERSION = "2022-11-28"
 USER_AGENT = "arena-graph-readonly"
 TIMEOUT_SECONDS = 10
 CREDENTIAL_NAME = "github-token"
-TOKEN_PATTERN = r"[A-Za-z0-9_]{20,255}"
+TOKEN_PATTERN = r"[A-Za-z0-9_.-]{20,1024}"  # installation tokens may be ~400 chars with . and -
 MIN_INTERVAL_SECONDS = 0.9  # <= 4000 requests/hour
 RATE_FLOOR = 200
 
@@ -141,7 +141,7 @@ def load_app_source(environ=None):
     return AppTokenSource(int(ids[0]), int(ids[1]), key)
 
 
-def load_token(environ=None, max_bytes=512):
+def load_token(environ=None, max_bytes=1025):
     """Read the token from $CREDENTIALS_DIRECTORY/github-token (systemd LoadCredential)."""
     environ = os.environ if environ is None else environ
     directory = environ.get("CREDENTIALS_DIRECTORY")
