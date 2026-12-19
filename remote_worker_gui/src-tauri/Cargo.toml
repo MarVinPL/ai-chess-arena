@@ -21,9 +21,9 @@ keyring = { version = "3.6", features = ["apple-native", "windows-native", "sync
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 serde_json = "1"
 # Already in Cargo.lock transitively; pin the verified 0.10 API for streaming APK SHA-256.
-sha2 = "=0.10.9"
+sha2 = "=0.11.3"
 # Cryptographically random challenge for anti-replay coordinator idle checks.
-getrandom = "=0.2.17"
+getrandom = "=0.4.4"
 # Credential-use coordination and bounded native STOP backoff.
 tokio = { version = "1", features = ["sync", "time"] }
 

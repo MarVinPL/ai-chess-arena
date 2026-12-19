@@ -113,7 +113,7 @@ impl PendingHold {
         let mut hash = Sha256::new();
         hash.update(b"arena-apk-session-intent-v1\0");
         hash.update(raw);
-        Ok(Some(format!("{:x}", hash.finalize())))
+        Ok(Some(crate::hexfmt::hex(hash.finalize())))
     }
 
     /// Bind the whole native journal to the installer session. This digest is
@@ -127,7 +127,7 @@ impl PendingHold {
         let mut hash = Sha256::new();
         hash.update(b"arena-interrupted-install-v1\0");
         hash.update(raw);
-        Ok(Some(format!("{:x}", hash.finalize())))
+        Ok(Some(crate::hexfmt::hex(hash.finalize())))
     }
 }
 

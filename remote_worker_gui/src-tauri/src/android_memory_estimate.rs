@@ -65,8 +65,8 @@ struct RequestedPolicy {
 }
 impl RequestedPolicy {
     fn reviewed(bridge: &[u8], recipe: &[u8]) -> Option<Self> {
-        if format!("{:x}", Sha256::digest(bridge)) != BRIDGE_SHA
-            || format!("{:x}", Sha256::digest(recipe)) != RECIPE_SHA
+        if crate::hexfmt::hex(Sha256::digest(bridge)) != BRIDGE_SHA
+            || crate::hexfmt::hex(Sha256::digest(recipe)) != RECIPE_SHA
         {
             return None;
         }
@@ -1012,7 +1012,7 @@ pub(crate) mod tests {
             model_id: 1,
             version_id: 2,
             decision_id: 3,
-            sha256: format!("{:x}", Sha256::digest(b)),
+            sha256: crate::hexfmt::hex(Sha256::digest(b)),
             size_bytes: b.len() as u64,
             source_url: "not exposed by estimate".into(),
         }
