@@ -24,9 +24,9 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  border: 1px solid #355060;
+  border: 1px solid var(--ln-2);
   border-radius: 7px;
-  background: #172630;
+  background: var(--s2);
   overflow: hidden;
   user-select: none;
 }
@@ -54,7 +54,7 @@
   right: 0;
   top: 50%;
   height: 1px;
-  background: #5a7b8c;
+  background: var(--mu);
   pointer-events: none;
 }
 
@@ -68,28 +68,28 @@
   font-weight: 700;
   line-height: 1.1;
   font-variant-numeric: tabular-nums;
-  background: #0d1921;
-  color: #e8f1f5;
-  border-top: 1px solid #304653;
+  background: var(--s1);
+  color: var(--tx);
+  border-top: 1px solid var(--ln);
 }
 
 .eval-bar[data-leader="white"] .eval-bar__score {
-  background: #e9f1ee;
-  color: #102027;
+  background: var(--tx);
+  color: var(--s2);
 }
 
 .eval-bar[data-leader="black"] .eval-bar__score {
-  background: #172630;
-  color: #e8f1f5;
+  background: var(--s2);
+  color: var(--tx);
 }
 
 .eval-chart,
 .eval-replay-card {
   margin-top: 10px;
   padding: 9px 10px;
-  border: 1px solid #304653;
+  border: 1px solid var(--ln);
   border-radius: 10px;
-  background: #0d1921;
+  background: var(--s1);
   min-width: 0;
   max-width: 100%;
   overflow: hidden;
@@ -110,7 +110,7 @@
 .eval-chart__title {
   font-size: 12px;
   font-weight: 700;
-  color: #e8f1f5;
+  color: var(--tx);
 }
 
 .eval-chart__badge {
@@ -120,21 +120,21 @@
   font-size: 11px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-  border: 1px solid #3a5566;
-  background: #14242f;
-  color: #e8f1f5;
+  border: 1px solid var(--ln-2);
+  background: var(--s2);
+  color: var(--tx);
 }
 
 .eval-chart__badge--white {
-  background: #e9f1ee;
-  color: #102027;
-  border-color: #b8ccc6;
+  background: var(--tx);
+  color: var(--s2);
+  border-color: var(--tx-2);
 }
 
 .eval-chart__badge--black {
-  background: #172630;
-  color: #f3f7f9;
-  border-color: #4f6b7d;
+  background: var(--s2);
+  color: var(--tx);
+  border-color: var(--ln-2);
 }
 
 .eval-chart__svg {
@@ -147,7 +147,7 @@
   margin: 6px 0 0;
   font-size: 11px;
   line-height: 1.4;
-  color: #b7ccd8;
+  color: var(--tx-2);
   overflow-wrap: anywhere;
 }
 
