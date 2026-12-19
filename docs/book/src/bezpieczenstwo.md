@@ -228,6 +228,14 @@ Zasoby `/assets/eco-openings.css` oraz `/assets/eco-openings.js` są rejestrowan
 
 Zasoby `/assets/replay-player.css` oraz `/assets/replay-player.js` są rejestrowane wyłącznie w statycznej allowliście `web_panel_assets.py` za bramką sesji przeglądarki (`Cache-Control: no-store`, `X-Content-Type-Options: nosniff`). Moduł `web/js/replay-player.js` buduje wszystkie elementy UI (przyciski, suwak, selektor prędkości, mini-szachownicę oraz podgląd FEN) wyłącznie przez bezpieczne API DOM (`document.createElement`, `setAttribute`, `textContent`) bez użycia `innerHTML`, `outerHTML` ani `insertAdjacentHTML`, waliduje wejściowe ciągi FEN/UCI/SAN i zatrzymuje aktywne timery przy zamknięciu lub przełączeniu podglądu partii.
 
+## Granica bezpieczeństwa modułu skrótów szachownicy (#684)
+
+Zasoby `/assets/board-shortcuts.css` i `/assets/board-shortcuts.js` są serwowane wyłącznie przez dokładną, statyczną allowlistę `web_panel_assets.py` (bez interpolacji ścieżek, za bramką sesji panelu WWW, z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`). Moduł nie używa `innerHTML`, `outerHTML`, `insertAdjacentHTML` ani `eval`, aktualizuje komunikaty wyłącznie przez `textContent`, oczyszcza wartości nagłówków i tokenów PGN ze znaków kontrolnych oraz ignoruje skróty w polach edytowalnych i przy wciśniętych klawiszach modyfikujących (`Ctrl`/`Alt`/`Meta`). Kopiowanie do schowka korzysta z `navigator.clipboard` z bezpiecznym, natychmiast sprzątanym fallbackiem `execCommand('copy')`.
+
+## Granica bezpieczeństwa narzędzi tabeli wyników (#685)
+
+Zasoby `/assets/leaderboard-tools.css` i `/assets/leaderboard-tools.js` są udostępniane wyłącznie poprzez dokładną, statyczną allowlistę w `web_panel_assets.py` (bez interpolacji ścieżek, z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`, za bramką sesji przeglądarki). Moduł `web/js/leaderboard-tools.js` nie używa `innerHTML`, `outerHTML`, `insertAdjacentHTML` ani `eval`, wpisując komunikaty stanu wyłącznie przez `textContent`, a funkcja `escapeMarkdownCell` bezpiecznie escapuje znaki `|`, `\n` i `\r` przy generowaniu tabeli GFM Markdown do schowka.
+
 ## Granica bezpieczeństwa dashboardu grafu (#709)
 
 `GET /graph` i `GET /api/arena-graph/model` działają wyłącznie po zalogowaniu do panelu. Odpowiedź jest rzutowana na białą listę pól (numery, stany, znaczniki HOLD z zamkniętego słownika, nazwy etykiet i kolejek, krawędzie z dowodami); nieznane pola, w tym ewentualne tytuły czy treści, są odrzucane. Błędy niosą wyłącznie stałe kody, bez ścieżek i zawartości pliku. Frontend używa `textContent` (bez `innerHTML`), buduje linki tylko do `https://github.com/MarVinPL/ai-chess-arena/issues/<liczba>` z `rel="noopener noreferrer"` i nie ładuje zasobów zewnętrznych ani czcionek Google. Plik modelu na VPS pozostaje `0640 arena-graph`; do panelu trafia ręczna kopia, więc panel nie zyskuje uprawnień do katalogu adaptera.

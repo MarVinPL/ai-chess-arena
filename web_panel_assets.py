@@ -27,6 +27,8 @@ def send_panel_asset(self, ROOT, url_path):
         '/assets/panel-alerts.js': ('web/js/panel-alerts.js', 'text/javascript; charset=utf-8'),
         '/assets/move-telemetry.css': ('web/css/move-telemetry.css', 'text/css; charset=utf-8'),
         '/assets/move-telemetry.js': ('web/js/move-telemetry.js', 'text/javascript; charset=utf-8'),
+        '/assets/leaderboard-tools.css': ('web/css/leaderboard-tools.css', 'text/css; charset=utf-8'),
+        '/assets/leaderboard-tools.js': ('web/js/leaderboard-tools.js', 'text/javascript; charset=utf-8'),
         '/assets/remote-workers.css': ('web/css/remote-workers.css', 'text/css; charset=utf-8'),
         '/assets/remote-workers.js': ('web/js/remote-workers.js', 'text/javascript; charset=utf-8'),
         '/assets/eval-bar.css': ('web/css/eval-bar.css', 'text/css; charset=utf-8'),
@@ -38,8 +40,10 @@ def send_panel_asset(self, ROOT, url_path):
         '/assets/tournament-bundle.js': ('web/js/tournament-bundle.js', 'text/javascript; charset=utf-8'),
         '/assets/eco-openings.css': ('web/css/eco-openings.css', 'text/css; charset=utf-8'),
         '/assets/replay-player.css': ('web/css/replay-player.css', 'text/css; charset=utf-8'),
+        '/assets/board-shortcuts.css': ('web/css/board-shortcuts.css', 'text/css; charset=utf-8'),
         '/assets/eco-openings.js': ('web/js/eco-openings.js', 'text/javascript; charset=utf-8'),
         '/assets/replay-player.js': ('web/js/replay-player.js', 'text/javascript; charset=utf-8'),
+        '/assets/board-shortcuts.js': ('web/js/board-shortcuts.js', 'text/javascript; charset=utf-8'),
     }
     for style in ('cburnett', 'merida', 'shapes', 'chessnut'):
         for color in 'wb':
