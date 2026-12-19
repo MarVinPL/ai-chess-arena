@@ -154,3 +154,7 @@ Ręczny, zaufany workflow podpisuje artefakt aktualizatora Windows kluczem wła�
 ## Wygląd GUI „Nocna arena” (#754)
 
 GUI Workera używa tokenów kolorów panelu (#749) z trybem jasnym według systemu, fontów OFL pakowanych w `remote_worker_gui/public/fonts/`, znaku skoczka w nagłówku i dolnego paska sekcji na wąskich ekranach. ID, logika i CSP bez zmian. Szczegóły: [wspólne elementy Workera](workery-wspolne.md#wygląd-gui-nocna-arena-754).
+
+## Ekrany zakładek Workera (#755)
+
+Kroki połączenia, przycisk „Pokaż/Ukryj” dla tokenu (zmienia tylko typ pola), karta sprawdzonego wydania i wyraźniejszy podgląd zadania. Bramy aktualizatora i STOP bez zmian. Szczegóły: [wspólne elementy Workera](workery-wspolne.md#ekrany-zakładek-workera-755).
