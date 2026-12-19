@@ -23,3 +23,7 @@ Konfiguracja rejestracji, protokół i zasoby korzystają ze wspólnych kontrakt
 ## Cache i szybkość kompilacji CI (#635)
 
 Kompilacja Windows na `windows-2022` korzysta z cache Cargo/target (`swatinem/rust-cache` v2.9.3, `cache-targets: true`) zapisywanego wyłącznie na `main` przy zużyciu cache repozytorium ≤ 8 GB i odczytywanego read-only przez PR. Budowana jest wyłącznie binarka `ai-chess-arena-worker` (`-- --bin ai-chess-arena-worker`) z best-effort wykluczeniem katalogu roboczego z Windows Defender; weryfikacja PE x64, wersji, braku podpisu i SHA-256 pozostaje bez zmian.
+
+## Aktualizator i podpis instalatora (#724)
+
+Etap 1 ([#724](https://github.com/MarVinPL/ai-chess-arena/issues/724)) dodaje wtyczkę `tauri-plugin-updater` 2.14.1 z podpisem minisign, rejestrowaną wyłącznie na Windows i tylko przy poprawnym publicznym kluczu w `plugins.updater.pubkey`. Klucz jest na razie pusty, więc aktualizator pozostaje wyłączony (fail-closed). Przycisk „Sprawdź aktualizację Windows” tylko sprawdza manifest `worker-windows-stable/latest.json`; akceptowane są wyłącznie stabilne, wyższe wersje z zasobu NSIS wydania `worker-windows-vX.Y.Z`, z `requireSignedVersion`. Pobieranie, instalacja i wydanie to kolejne etapy i wymagają zgody właściciela (RELEASE NO-GO). Klucz prywatny istnieje tylko jako GitHub Secret. Podpis Authenticode: wyłącznie opcje bez kosztów (SignPath Foundation wymaga licencji OSI, której repo jeszcze nie ma). Szczegóły: `remote_worker_gui/WINDOWS_UPDATER.md`.

@@ -1,0 +1,111 @@
+# Windows Worker — aktualizator Tauri z podpisem minisign (Issue #724)
+
+Stan: **etap 1 — fundament, fail-closed**. Aktualizator potrafi tylko
+sprawdzić, czy istnieje nowsza podpisana wersja. Nie pobiera i nie instaluje
+niczego. Nie ma jeszcze wydania Windows (RELEASE NO-GO).
+
+## Jak to działa
+
+1. `tauri.conf.json` → `plugins.updater` zawiera:
+   - `pubkey` — publiczny klucz minisign (base64 całego pliku `.pub`);
+     **na razie pusty**, więc aktualizator jest wyłączony;
+   - `endpoints` — jedyny dozwolony manifest:
+     `https://github.com/MarVinPL/ai-chess-arena/releases/download/worker-windows-stable/latest.json`;
+   - `requireSignedVersion: true` — wersja w podpisie musi być równa wersji
+     z manifestu (chroni przed podsunięciem starszego, poprawnie podpisanego
+     wydania pod nowszym numerem);
+   - `windows.installMode: passive` — na przyszły etap instalacji.
+2. Przy starcie (`setup` w `lib.rs`) wtyczka `tauri-plugin-updater` 2.14.1 jest
+   rejestrowana **tylko na Windows** i tylko gdy
+   `desktop_update_policy::updater_state` uzna konfigurację za poprawną:
+   prawidłowy klucz minisign, dokładnie ten jeden endpoint,
+   `requireSignedVersion=true` i brak opcji `dangerous*`/`allowDowngrades`.
+   W każdym innym przypadku wtyczki nie ma, a komenda zwraca
+   `not_configured`.
+3. Komenda `check_windows_update` (przycisk „Sprawdź aktualizację Windows”)
+   pyta wtyczkę o manifest i przepuszcza kandydata przez
+   `desktop_update_policy::accept_candidate`:
+   - tylko stabilne `X.Y.Z` wyższe od zainstalowanej wersji;
+   - tylko platforma `windows-x86_64` (lub `windows-x86_64-nsis`);
+   - URL dokładnie
+     `https://github.com/MarVinPL/ai-chess-arena/releases/download/worker-windows-vX.Y.Z/AI.Chess.Arena.Worker_X.Y.Z_x64-setup.exe`
+     (bez portu, query, fragmentu i danych logowania);
+   - poprawny format podpisu minisign, notatki do 8 KiB bez znaków sterujących.
+   Do JavaScript trafia tylko wersja i notatki — bez URL i podpisu.
+   `install_enabled` jest zawsze `false`.
+4. Uprawnienia okna się nie zmieniają (`core:default`): komendy JS samej
+   wtyczki (`plugin:updater|…`) są niedostępne z interfejsu.
+
+Pełna weryfikacja podpisu pobranych bajtów, wersji w podpisie i zakazu
+downgrade jest wykonywana przez wtyczkę przy pobieraniu — to część etapu 3,
+razem z instalacją i testem E2E.
+
+## Klucz podpisu — tylko właściciel, tylko GitHub Secret
+
+Klucza prywatnego **nie ma w repo, w logach ani w czacie** i nie wolno go tam
+umieszczać. Generuje go właściciel na własnym komputerze:
+
+```bash
+cd remote_worker_gui
+npm ci
+npx tauri signer generate -w ~/.tauri/ai-chess-arena-worker-windows.key
+```
+
+Następnie:
+
+1. W GitHub → Settings → Environments utwórz environment
+   `windows-update-signing` z wymaganą akceptacją właściciela i regułą
+   „tylko `main`”.
+2. Dodaj w nim sekrety `TAURI_SIGNING_PRIVATE_KEY` (zawartość pliku `.key`)
+   i `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
+3. Zawartość pliku `.pub` zakoduj base64 (`base64 -w0 plik.pub`) i wpisz jako
+   `plugins.updater.pubkey` w osobnym PR. Klucz publiczny jest jawny.
+4. Zrób kopię zapasową klucza prywatnego offline. Utrata klucza = zainstalowane
+   Workery nie przyjmą kolejnych aktualizacji bez ręcznej reinstalacji.
+
+Sekrety nigdy nie są przekazywane do jobów `pull_request`.
+
+## Etapy
+
+| Etap | Zakres | Stan |
+|---|---|---|
+| 1 | Wtyczka, polityka, przycisk sprawdzania, testy, dokumentacja | ten PR |
+| 2 | Instalator NSIS (`bundle`, `createUpdaterArtifacts`) w CI; zaufany workflow podpisujący artefakt aktualizatora i generujący `latest.json` | do zrobienia |
+| 3 | Pobranie + instalacja za zgodą użytkownika, przy bezczynnym Workerze; E2E na `windows-latest` z kluczem testowym; wydanie tylko za zgodą właściciela | do zrobienia |
+| 4 | Opcjonalny podpis instalatora własnym certyfikatem self-signed (bez kosztów) | decyzja właściciela 19.12.2026: model bez kosztów |
+
+## Podpis instalatora (Authenticode) — opcje
+
+Podpis minisign uwierzytelnia aktualizacje dla już zainstalowanego Workera, ale
+**nie** usuwa ostrzeżenia SmartScreen przy pierwszej instalacji. Do tego
+potrzebny jest podpis Authenticode. Polityka projektu: zero dodatkowych kosztów.
+Decyzja właściciela (19.12.2026): model bez kosztów — własny klucz minisign
+dla aktualizacji i ewentualnie certyfikat self-signed dla instalatora, ze
+świadomością, że SmartScreen ostrzega przy pierwszej instalacji.
+
+- **SignPath Foundation** — bezpłatny certyfikat dla projektów open source.
+  Warunki (signpath.org/terms): licencja zatwierdzona przez OSI dla całego kodu,
+  projekt aktywnie utrzymywany i już wydawany w podpisywanej postaci, brak
+  komponentów zamkniętych, MFA dla zespołu, strona „Code signing policy” i
+  informacja o prywatności. **Dziś repo nie ma pliku licencji** i nie ma wydania
+  Windows, więc projekt się nie kwalifikuje. Wymaga to decyzji właściciela.
+- **Azure Artifact Signing (dawniej Trusted Signing)** — płatny abonament
+  miesięczny. Odpada przy polityce zero kosztów.
+- **Certyfikat OV/EV od urzędu certyfikacji** — płatny. Odpada.
+- **Własny certyfikat self-signed** — bezpłatny. Windows ufa mu tylko na
+  komputerze, na którym ręcznie zaimportowano certyfikat; gdzie indziej
+  SmartScreen nadal pokazuje „Nieznany wydawca”. Klucz prywatny (PFX) wyłącznie
+  jako GitHub Secret w chronionym environment.
+- **Bez podpisu Authenticode** — instalator działa, SmartScreen ostrzega
+  („Nieznany wydawca”), a reputacja rośnie z liczbą pobrań. Aktualizacje nadal
+  są chronione podpisem minisign.
+
+## Testy
+
+- Rust: `desktop_update_policy::tests` (klucz, konfiguracja, wersje, platforma,
+  URL, podpis, notatki). Para testowa w `src-tauri/tests/fixtures/` pochodzi z
+  jednorazowego klucza, którego prywatna część została zniszczona zaraz po
+  podpisaniu; nie jest kluczem wydań i nie trafia do `tauri.conf.json`.
+- Python: `tests/test_windows_updater_stage1.py` (pusty klucz = wyłączone,
+  rejestracja tylko na Windows, brak instalacji, brak sekretów w repo,
+  uprawnienia okna bez zmian).
