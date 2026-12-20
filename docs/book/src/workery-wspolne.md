@@ -147,3 +147,7 @@ Zakładka „Połącz” ma też opcjonalne pole „Nazwa urządzenia” z przyc
 ## Nowy token dla istniejącego Workera (#691)
 
 Gdy token Workera trzeba wymienić (wygasł, wyciekł lub aplikacja straciła magazyn poświadczeń), Admin w panelu generuje nowy token dla tego samego identyfikatora. Poprzedni token przestaje działać od razu, a nowy trzeba wkleić w aplikacji Worker (zakładka „Połącz”); identyfikator, nazwa wyświetlana i historia zostają. Zgoda na telemetrię jest po rotacji unieważniana i aplikacja pyta o nią ponownie. Funkcja jest wyłączona, dopóki serwer nie ma `ARENA_WORKER_CREDENTIAL_ROTATE=1`.
+
+## Ukrycie Workera na liście (#691)
+
+Stary lub nieużywany wpis Workera można w panelu ukryć (Admin): znika z listy urządzeń, ale jego token i dane zostają, a ukrycie można cofnąć. To nie unieważnia tokenu.

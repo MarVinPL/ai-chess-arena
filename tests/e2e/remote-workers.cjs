@@ -128,6 +128,7 @@ async function run() {
         let createBody = null;
         let labelBody = null;
         let rotateBody = null;
+        let hideBody = null;
         await page.route('**/*', route => {
           const url = new URL(route.request().url());
           if (url.origin !== 'http://arena.test') return route.abort();
@@ -148,6 +149,10 @@ async function run() {
             return route.fulfill({status: 201, json: {committed: true, operation_id: rotateBody.operation_id,
               worker_id: rotateBody.worker_id, expires_at: now + 86400, credential_revision: 2, replayed: false,
               token: 'new_' + 'y'.repeat(40)}});
+          }
+          if (pathname === '/api/admin/worker-labels/hide') {
+            hideBody = JSON.parse(route.request().postData());
+            return route.fulfill({json: {ok: true, worker_id: hideBody.worker_id, hidden: hideBody.hidden}});
           }
           if (pathname === '/api/admin/worker-labels/set') {
             labelBody = JSON.parse(route.request().postData());
@@ -182,6 +187,16 @@ async function run() {
         assert(!stored.includes('tok_xxxx'));
         await page.getByRole('button', {name: 'Gotowe, usuń token z ekranu'}).click();
         assert.equal(await page.locator('#worker-admin-token').count(), 0);
+        // Hide / show a worker in the list (cosmetic, reversible).
+        await page.getByRole('heading', {name: 'Ukryj workera na liście'}).waitFor();
+        await page.fill('#worker-hide-id', 'android_new_01');
+        await page.getByRole('button', {name: 'Ukryj', exact: true}).click();
+        await page.waitForFunction(() => document.getElementById('worker-hide-status').textContent.includes('Ukryto android_new_01'));
+        assert.deepEqual(hideBody, {worker_id: 'android_new_01', hidden: true});
+        await page.fill('#worker-hide-id', 'android_new_01');
+        await page.getByRole('button', {name: 'Pokaż ponownie'}).click();
+        await page.waitForFunction(() => document.getElementById('worker-hide-status').textContent.includes('Pokazano android_new_01'));
+        assert.deepEqual(hideBody, {worker_id: 'android_new_01', hidden: false});
         // Rotation: new token for an existing id, shown once, never stored.
         await page.getByRole('heading', {name: 'Wygeneruj nowy token dla istniejącego workera'}).waitFor();
         await page.fill('#worker-rotate-id', 'android_new_01');
