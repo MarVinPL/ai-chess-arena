@@ -104,3 +104,7 @@ Odczyt respektuje priorytet checkpointu, następnie pierwszą oczekującą parę
 ## Statystyki Head-to-Head i wskaźnik nielegalnych ruchów (#648)
 
 `tournament_statistics.read_statistics` agreguje dla wybranej fazy (`league` lub `draft`) symetryczną macierz W/D/L oraz nieudanych partii pomiędzy wszystkimi uczestnikami turnieju na podstawie powiązanych rekordów `tournament_pairings` i `games`. Odsetek nielegalnych ruchów (`illegal_move_rate`) wyliczany jest z obserwacji prób (`budget_observations` z `valid_move=False`, z rezerwowym odczytem pól `illegal_attempts`/`retries`) przy deduplikacji numerów półruchów (`ply`), obok średniego czasu ruchu (`avg_move_seconds`).
+
+## Zmiana Elo od startu w rankingu ligi (#752)
+
+`league.elo_ratings` (trasy `/api/league` i `/api/league/engine`) zwraca dla każdego modelu dodatkowe pole `elo_change`: zaokrągloną różnicę między bieżącym Elo a `INITIAL_ELO` (1200). Wylicza je ta sama pętla co `elo`, po tych samych partiach (bez self-play, tylko wyniki `1-0`, `0-1`, `1/2-1/2`), więc kolejność rankingu, współczynnik K i pozostałe pola są bez zmian. Panel używa go w kolumnie „Zmiana” i w kafelku „Największy wzrost” (opis w rozdziale o panelu). Uwaga: kliencki wykres historii Elo (#675) symuluje ranking od 1500, więc jego „delta” nie jest tym samym co `elo_change`.
