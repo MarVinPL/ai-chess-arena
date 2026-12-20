@@ -47,64 +47,61 @@ pub(crate) mod platform {
     use super::*;
     use jni::{
         errors::Result as JniResult,
-        objects::{JObject, JObjectArray, JString, JValue},
-        JNIEnv, JavaVM,
+        objects::{JObject, JObjectArray, JValue},
+        strings::JNIString,
+        Env,
     };
 
     const BUILD: &str = "android/os/Build";
     const VERSION: &str = "android/os/Build$VERSION";
 
     pub(crate) fn optional<T>(
-        env: &mut JNIEnv<'_>,
-        read: impl FnOnce(&mut JNIEnv<'_>) -> JniResult<T>,
+        env: &mut Env<'_>,
+        read: impl FnOnce(&mut Env<'_>) -> JniResult<T>,
     ) -> Option<T> {
         let result = read(env);
-        match env.exception_check() {
-            Ok(false) => result.ok(),
-            Ok(true) => {
-                let _ = env.exception_clear();
-                None
-            }
-            Err(_) => None,
+        if env.exception_check() {
+            env.exception_clear();
+            None
+        } else {
+            result.ok()
         }
     }
 
-    fn build_string(env: &mut JNIEnv<'_>, class: &str, field: &str) -> Option<String> {
+    fn build_string(env: &mut Env<'_>, class: &str, field: &str) -> Option<String> {
         optional(env, |env| {
             let object = env
-                .get_static_field(class, field, "Ljava/lang/String;")?
+                .get_static_field(&JNIString::new(class), &JNIString::new(field), jni::jni_sig!("Ljava/lang/String;"))?
                 .l()?;
             if object.is_null() {
                 return Ok(None);
             }
-            let string = JString::from(object);
-            let value = env.get_string(&string)?.to_string_lossy().into_owned();
+            let value = crate::jni_bridge::object_to_string(env, object)?;
             Ok(reported_string(value))
         })
         .flatten()
     }
 
-    fn supported_abis(env: &mut JNIEnv<'_>) -> Option<Vec<String>> {
+    fn supported_abis(env: &mut Env<'_>) -> Option<Vec<String>> {
         optional(env, |env| {
             let raw = env
-                .get_static_field(BUILD, "SUPPORTED_ABIS", "[Ljava/lang/String;")?
+                .get_static_field(&JNIString::new(BUILD), jni::jni_str!("SUPPORTED_ABIS"), jni::jni_sig!("[Ljava/lang/String;"))?
                 .l()?;
             if raw.is_null() {
                 return Ok(None);
             }
-            let array = JObjectArray::from(raw);
-            let length = env.get_array_length(&array)?;
+            let array = unsafe { JObjectArray::<JObject>::from_raw(env, raw.into_raw()) };
+            let length = array.len(env)? as i32;
             if !(1..=16).contains(&length) {
                 return Ok(None);
             }
             let mut abis = Vec::with_capacity(length as usize);
             for index in 0..length {
-                let item = env.get_object_array_element(&array, index)?;
+                let item = array.get_element(env, index as usize)?;
                 if item.is_null() {
                     return Ok(None);
                 }
-                let string = JString::from(item);
-                let value = env.get_string(&string)?.to_string_lossy().into_owned();
+                let value = crate::jni_bridge::object_to_string(env, item)?;
                 let Some(abi) = reported_string(value) else {
                     return Ok(None);
                 };
@@ -115,13 +112,13 @@ pub(crate) mod platform {
         .flatten()
     }
 
-    fn vulkan_advertised(env: &mut JNIEnv<'_>, context: &JObject<'_>) -> Option<bool> {
+    fn vulkan_advertised(env: &mut Env<'_>, context: &JObject<'_>) -> Option<bool> {
         optional(env, |env| {
             let manager = env
                 .call_method(
                     context,
-                    "getPackageManager",
-                    "()Landroid/content/pm/PackageManager;",
+                    jni::jni_str!("getPackageManager"),
+                    jni::jni_sig!("()Landroid/content/pm/PackageManager;"),
                     &[],
                 )?
                 .l()?;
@@ -131,8 +128,8 @@ pub(crate) mod platform {
             let feature = env.new_string("android.hardware.vulkan.version")?;
             env.call_method(
                 &manager,
-                "hasSystemFeature",
-                "(Ljava/lang/String;)Z",
+                jni::jni_str!("hasSystemFeature"),
+                jni::jni_sig!("(Ljava/lang/String;)Z"),
                 &[JValue::Object(feature.as_ref())],
             )?
             .z()
@@ -142,22 +139,22 @@ pub(crate) mod platform {
     }
 
     pub(crate) fn system_service<'local>(
-        env: &mut JNIEnv<'local>,
+        env: &mut Env<'local>,
         context: &JObject<'_>,
         name: &str,
     ) -> JniResult<JObject<'local>> {
         let name = env.new_string(name)?;
         env.call_method(
             context,
-            "getSystemService",
-            "(Ljava/lang/String;)Ljava/lang/Object;",
+            jni::jni_str!("getSystemService"),
+            jni::jni_sig!("(Ljava/lang/String;)Ljava/lang/Object;"),
             &[JValue::Object(name.as_ref())],
         )?
         .l()
     }
 
     pub(crate) fn memory_bytes(
-        env: &mut JNIEnv<'_>,
+        env: &mut Env<'_>,
         context: &JObject<'_>,
         field: &str,
     ) -> Option<u64> {
@@ -166,14 +163,14 @@ pub(crate) mod platform {
             if manager.is_null() {
                 return Ok(None);
             }
-            let info = env.new_object("android/app/ActivityManager$MemoryInfo", "()V", &[])?;
+            let info = env.new_object(jni::jni_str!("android/app/ActivityManager$MemoryInfo"), jni::jni_sig!("()V"), &[])?;
             env.call_method(
                 &manager,
-                "getMemoryInfo",
-                "(Landroid/app/ActivityManager$MemoryInfo;)V",
+                jni::jni_str!("getMemoryInfo"),
+                jni::jni_sig!("(Landroid/app/ActivityManager$MemoryInfo;)V"),
                 &[JValue::Object(&info)],
             )?;
-            let bytes = env.get_field(&info, field, "J")?.j()?;
+            let bytes = env.get_field(&info, &JNIString::new(field), jni::jni_sig!("J"))?.j()?;
             Ok(u64::try_from(bytes).ok())
         })
         .flatten()
@@ -193,23 +190,18 @@ pub(crate) mod platform {
     }
 
     pub(crate) fn with_android_context<T>(
-        operation: impl FnOnce(&mut JNIEnv<'_>, &JObject<'_>) -> JniResult<T>,
+        operation: impl FnOnce(&mut Env<'_>, &JObject<'_>) -> JniResult<T>,
     ) -> Result<T, String> {
-        let context = ndk_context::android_context();
-        let vm = unsafe { JavaVM::from_raw(context.vm().cast()) }
-            .map_err(|_| "Nie można odczytać danych Androida.")?;
-        let mut env = vm
-            .attach_current_thread()
-            .map_err(|_| "Nie można odczytać danych Androida.")?;
-        let context = unsafe { JObject::from_raw(context.context().cast()) };
-        env.with_local_frame(80, |env| operation(env, &context))
-            .map_err(|_| "Nie można odczytać danych Androida.".into())
+        crate::jni_bridge::with_context(|env, context| {
+            Ok(env.with_local_frame(80, |env| operation(env, context))?)
+        })
+        .map_err(|_| "Nie można odczytać danych Androida.".into())
     }
 
     pub(super) fn inspect() -> Result<HardwareProfile, String> {
         with_android_context(|env, context| {
             let android_api = optional(env, |env| {
-                env.get_static_field(VERSION, "SDK_INT", "I")?.i()
+                env.get_static_field(&JNIString::new(VERSION), jni::jni_str!("SDK_INT"), jni::jni_sig!("I"))?.i()
             })
             .and_then(|value| u32::try_from(value).ok())
             .filter(|value| *value != 0);
