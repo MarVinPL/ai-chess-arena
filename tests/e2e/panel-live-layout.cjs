@@ -7,9 +7,10 @@ const { responseFor } = require('./visual-preview.cjs');
 const { verifyBrowserSandbox } = require('./sandbox-check.cjs');
 const ROOT = path.resolve(__dirname, '../..');
 const ORIGIN = 'http://arena.test';
-// The shared fixture allowlist must also serve move telemetry and its styles.
-assert.ok(responseFor(ORIGIN+'/assets/move-telemetry.js','GET')?.asset);
-assert.ok(responseFor(ORIGIN+'/assets/move-telemetry.css','GET')?.asset);
+// The shared fixture serves these existing modules; verify actual route entries.
+for(const module of ['kiosk-mode','move-telemetry','replay-player','board-shortcuts','leaderboard-tools']){
+  for(const ext of ['css','js']) assert.ok(responseFor(ORIGIN+'/assets/'+module+'.'+ext,'GET')?.asset);
+}
 const sizes = [[359,800],[360,800],[390,844],[430,932],[844,390],[1348,926]];
 const fen = '4k3/8/8/8/8/8/4P3/4K3 w - - 0 1';
 const longName = 'Model-'+'LongName1234567890'.repeat(8);
