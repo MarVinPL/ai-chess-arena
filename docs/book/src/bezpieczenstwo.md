@@ -297,3 +297,5 @@ Po włączeniu V2 na produkcji (20.12.2026) odkryto, że odczyty Workerów i gra
 Niezalogowana przeglądarka otwierająca `/graph` lub `/remote-workers` dostaje teraz przekierowanie 303 na `/login?expired=1` (komunikat o wygasłej sesji) zamiast surowego JSON; odpowiedzi API dalej zwracają 401 JSON, a `csrf-client.js` przekierowuje stronę na logowanie po 401 z `/api/*` (z wyjątkiem `/api/auth/*`).
 
 Nazwa wyświetlana Workera (#691) jest wyłącznie kosmetyczna: trasa `/api/admin/worker-labels/set` wymaga roli Admin, exact Origin i CSRF (bez step-up, bo nie zmienia poświadczeń), ma ścisły parser (dokładnie `worker_id` i `label`, do 40 drukowalnych znaków) i działa tylko dla identyfikatora z istniejącym tokenem. Etykieta nigdy nie trafia do decyzji o dostępie.
+
+Rotacja tokena (#691) ma własną flagę `ARENA_WORKER_CREDENTIAL_ROTATE` (domyślnie wyłączona), wymaga roli Admin, hasła (step-up), dokładnego Origin i CSRF, a nowy token zwraca tylko w jednej odpowiedzi 201. Receipty trzyma osobna tabela `worker_credential_rotations`, tworzona przy pierwszej rotacji. Rotacja tylko dla istniejącego `worker_id` (inaczej 404, bez tworzenia wiersza).

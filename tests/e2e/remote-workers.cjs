@@ -127,6 +127,7 @@ async function run() {
         let role = 'ADMIN';
         let createBody = null;
         let labelBody = null;
+        let rotateBody = null;
         await page.route('**/*', route => {
           const url = new URL(route.request().url());
           if (url.origin !== 'http://arena.test') return route.abort();
@@ -141,6 +142,12 @@ async function run() {
             return route.fulfill({status: 201, json: {committed: true, operation_id: createBody.operation_id,
               worker_id: createBody.worker_id, expires_at: now + 86400, credential_revision: 1, replayed: false,
               token: 'tok_' + 'x'.repeat(40)}});
+          }
+          if (pathname === '/api/admin/worker-credentials/rotate') {
+            rotateBody = JSON.parse(route.request().postData());
+            return route.fulfill({status: 201, json: {committed: true, operation_id: rotateBody.operation_id,
+              worker_id: rotateBody.worker_id, expires_at: now + 86400, credential_revision: 2, replayed: false,
+              token: 'new_' + 'y'.repeat(40)}});
           }
           if (pathname === '/api/admin/worker-labels/set') {
             labelBody = JSON.parse(route.request().postData());
@@ -175,6 +182,22 @@ async function run() {
         assert(!stored.includes('tok_xxxx'));
         await page.getByRole('button', {name: 'Gotowe, usuń token z ekranu'}).click();
         assert.equal(await page.locator('#worker-admin-token').count(), 0);
+        // Rotation: new token for an existing id, shown once, never stored.
+        await page.getByRole('heading', {name: 'Wygeneruj nowy token dla istniejącego workera'}).waitFor();
+        await page.fill('#worker-rotate-id', 'android_new_01');
+        await page.fill('#worker-rotate-confirm', 'android_new_01');
+        await page.fill('#worker-rotate-password', 'example-password');
+        await page.getByRole('button', {name: 'Wygeneruj nowy token'}).click();
+        await page.locator('#worker-rotate-token').waitFor();
+        assert.equal(await page.inputValue('#worker-rotate-token'), 'new_' + 'y'.repeat(40));
+        assert.equal(rotateBody.worker_id, 'android_new_01');
+        assert.equal(rotateBody.confirm_worker_id, 'android_new_01');
+        assert.match(rotateBody.operation_id, /^[0-9a-f]{32}$/);
+        assert.equal(await page.inputValue('#worker-rotate-password'), '');
+        const storedRotate = await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]) + document.cookie + location.href);
+        assert(!storedRotate.includes('new_yyyy'));
+        await page.getByRole('button', {name: 'Gotowe, usuń token z ekranu'}).click();
+        assert.equal(await page.locator('#worker-rotate-token').count(), 0);
         // A non-admin session never sees the card.
         role = 'OPERATOR';
         await page.goto('http://arena.test/remote-workers');

@@ -5,8 +5,8 @@ unreachable while no V2 authority is injected, and it additionally needs the
 explicit ``ARENA_WORKER_CREDENTIAL_ADMIN=1`` switch. It authorizes nothing by
 itself: the caller has already established an ADMIN principal with exact
 Origin and CSRF; this module adds the step-up password check, a strict parser
-and the single ``WorkerTokenStore.create_new`` mutation. REVOKE and ROTATE are
-deliberately absent. Responses are no-store, never echo request data and
+and the single ``WorkerTokenStore.create_new`` mutation. REVOKE stays
+absent; ROTATE (new token for an existing id) has its own switch ARENA_WORKER_CREDENTIAL_ROTATE. Responses are no-store, never echo request data and
 carry the token only in the one committed response.
 """
 import os
@@ -17,17 +17,24 @@ from remote_worker_tokens import WorkerCredentialRefused, WorkerTokenStore
 
 CREATE_PATH = '/api/admin/worker-credentials/create'
 OPERATION_PATH = '/api/admin/worker-credentials/operation'
+ROTATE_PATH = '/api/admin/worker-credentials/rotate'
 ENV_SWITCH = 'ARENA_WORKER_CREDENTIAL_ADMIN'
+ROTATE_ENV_SWITCH = 'ARENA_WORKER_CREDENTIAL_ROTATE'
 _FIELDS = frozenset(('operation_id', 'worker_id', 'ttl_seconds', 'confirm_worker_id', 'step_up_password'))
 _OPERATION = re.compile(r'[0-9a-f]{32}\Z')
 _WORKER = re.compile(r'[A-Za-z0-9_-]{8,96}\Z')
 MIN_TTL, MAX_TTL = 60, 90 * 86400
 _STATUS = {'invalid': 400, 'unauthorized': 401, 'identity_exists': 409, 'operation_conflict': 409,
            'unavailable': 503}
+_ROTATE_STATUS = {'invalid': 400, 'unknown_worker': 404, 'operation_conflict': 409, 'unavailable': 503}
 
 
 def enabled():
     return os.environ.get(ENV_SWITCH) == '1'
+
+
+def rotate_enabled():
+    return enabled() and os.environ.get(ROTATE_ENV_SWITCH) == '1'
 
 
 def _refuse(handler, status, reason):
@@ -62,6 +69,42 @@ def handle_create(handler, path, authority, principal_minimum, db_path, *, cooki
     except WorkerCredentialRefused as exc:
         return _refuse(handler, _STATUS.get(exc.reason_code, 503), exc.reason_code
                        if exc.reason_code in _STATUS else 'unavailable')
+    except Exception:
+        return _refuse(handler, 503, 'unavailable')
+    body = {'committed': True, 'operation_id': receipt.operation_id, 'worker_id': receipt.worker_id,
+            'expires_at': receipt.expires_at, 'credential_revision': receipt.credential_revision,
+            'replayed': receipt.replayed}
+    if not receipt.replayed:
+        body['token'] = receipt.token
+    handler.send_json(body, 201 if not receipt.replayed else 200)
+
+
+def handle_rotate(handler, authority, principal_minimum, db_path, *, cookie, csrf, origin, peer):
+    """POST rotate: a NEW token for an EXISTING worker_id; the old token stops working at once."""
+    if not rotate_enabled():
+        return _refuse(handler, 503, 'disabled')
+    try:
+        payload = read_worker_json(handler, ROTATE_PATH)
+    except WorkerRequestError as exc:
+        return _refuse(handler, exc.status, 'invalid')
+    if set(payload) != _FIELDS:
+        return _refuse(handler, 400, 'invalid')
+    operation_id, worker_id = payload['operation_id'], payload['worker_id']
+    ttl, confirm, password = payload['ttl_seconds'], payload['confirm_worker_id'], payload['step_up_password']
+    if (not isinstance(operation_id, str) or not _OPERATION.fullmatch(operation_id)
+            or not isinstance(worker_id, str) or not _WORKER.fullmatch(worker_id) or confirm != worker_id
+            or type(ttl) is not int or not MIN_TTL <= ttl <= MAX_TTL or not isinstance(password, str)
+            or not 1 <= len(password) <= 1024):
+        return _refuse(handler, 400, 'invalid')
+    principal = authority.step_up(cookie, csrf, origin, password, peer, principal_minimum)
+    if principal is None:
+        return _refuse(handler, 401, 'unauthorized')
+    try:
+        receipt = WorkerTokenStore(db_path).rotate(
+            worker_id, ttl_seconds=ttl, operation_id=operation_id, actor=principal.username)
+    except WorkerCredentialRefused as exc:
+        return _refuse(handler, _ROTATE_STATUS.get(exc.reason_code, 503), exc.reason_code
+                       if exc.reason_code in _ROTATE_STATUS else 'unavailable')
     except Exception:
         return _refuse(handler, 503, 'unavailable')
     body = {'committed': True, 'operation_id': receipt.operation_id, 'worker_id': receipt.worker_id,
