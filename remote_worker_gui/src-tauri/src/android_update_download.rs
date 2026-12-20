@@ -51,7 +51,7 @@ fn official_asset_api_url(url: &Url) -> bool {
 }
 
 fn download_client() -> Result<Client, String> {
-    Client::builder()
+    crate::tls::client_builder()
         .redirect(redirect::Policy::custom(|attempt| {
             if attempt.previous().len() > 3 || !official_asset_redirect(attempt.url()) {
                 attempt.stop()

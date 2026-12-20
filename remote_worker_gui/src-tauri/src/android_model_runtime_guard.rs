@@ -173,7 +173,7 @@ mod tests {
             format!("arena-model-runtime-{}-{}", std::process::id(), n));
         fs::create_dir_all(&dir).unwrap();
         let data = b"GGUFtest-model";
-        let digest = format!("{:x}", Sha256::digest(data));
+        let digest = crate::hexfmt::hex(Sha256::digest(data));
         let mut file = File::create(dir.join(format!("{digest}.gguf"))).unwrap();
         file.write_all(data).unwrap();
         (dir, digest, data.len() as u64)

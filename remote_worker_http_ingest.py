@@ -4,6 +4,7 @@ No listener is started by importing this module. A reverse proxy must enforce
 TLS and network access controls before any deployment.
 """
 import json
+import worker_labels
 import time
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -60,7 +61,7 @@ def make_handler(db_path, *, limiter=None):
         def do_POST(self):
             if self.path not in ('/internal/remote-worker/result', '/internal/remote-worker/job',
                                   '/internal/remote-worker/inference-job',
-                                  '/internal/remote-worker/heartbeat'):
+                                  '/internal/remote-worker/heartbeat', '/internal/remote-worker/label'):
                 return self.reply(404)
             peer = self.client_address[0]
             if not limiter.allow(peer):
@@ -71,6 +72,16 @@ def make_handler(db_path, *, limiter=None):
                     if set(body) != {'worker_id', 'token'}:
                         raise ValueError('Invalid payload')
                     heartbeats.record(body['worker_id'], body['token'])
+                    return self.reply(202)
+                if self.path == '/internal/remote-worker/label':
+                    if set(body) != {'worker_id', 'token', 'label'}:
+                        raise ValueError('Invalid payload')
+                    heartbeats.authenticate(body['worker_id'], body['token'])
+                    try:
+                        worker_labels.set_label(db_path, body['worker_id'], body['label'],
+                                                'worker:' + body['worker_id'])
+                    except worker_labels.WorkerLabelRefused:
+                        return self.reply(400)
                     return self.reply(202)
                 if self.path in ('/internal/remote-worker/job', '/internal/remote-worker/inference-job'):
                     if set(body) != {'worker_id', 'token'}:

@@ -84,6 +84,13 @@ Zmiana nie osłabia kontroli `SO_PEERCRED`/`allowed_uid` ani allowlisty endpoint
 
 G3A (#467): źródłowa autoryzacja transakcyjna S01/S02, bez aktywacji dispatch/handoff/benchmark, zmiany bazy lub nowych uprawnień. G3B/S03, G3C/S04 i G4 oraz #295 pozostają HOLD; wymagany odrębny odbiór CI i operacyjny.
 
+## Zezwolenie Admina na aktualizację telefonu (#473)
+
+Karta Admina „Zezwól na aktualizację teraz” daje 30-sekundowy dowód bezczynności dla telefonu bez zadań, bez zmiany bramek instalatora. Szczegóły: [wspólne elementy Workera](workery-wspolne.md).
+## Historia aktualizacji z aplikacji (#375)
+
+Worker Android wysyła obserwacyjne zdarzenia aktualizacji do Areny (jedna kolejka w tle, bez wpływu na instalację). Szczegóły: [wspólne elementy Workera](workery-wspolne.md#historia-operacji-aktualizacji-375).
+
 ## Wspólny kreator aktualizacji (#463)
 
 Kreator rozróżnia wybór wydania, pobranie, weryfikację, przekazanie do systemowego instalatora oraz stan rezerwacji i checkpointu. Nie deklaruje wznowienia na podstawie samego odczytu. Przekazanie hold po przerwanym zadaniu i zaufane wznowienie pozostają późniejszym zakresem; fizyczny odbiór w #473.
@@ -141,7 +148,7 @@ Opis wykonawczego smoke testu FEN powyżej dokumentuje historyczny kontrakt #664
 
 ## Aktualizator Windows z podpisem minisign (#724, etap 1)
 
-Desktopowy Worker ma wtyczkę `tauri-plugin-updater` 2.14.1, rejestrowaną tylko na Windows i tylko przy poprawnym kluczu publicznym minisign w `plugins.updater.pubkey`. Klucz jest pusty, więc aktualizator jest wyłączony. Komenda `check_windows_update` jedynie sprawdza manifest wydania; nie pobiera i nie instaluje. Szczegóły i etapy: [Windows Worker](workery-windows.md#aktualizator-i-podpis-instalatora-724).
+Desktopowy Worker ma wtyczkę `tauri-plugin-updater` 2.14.1, rejestrowaną tylko na Windows i tylko przy poprawnym kluczu publicznym minisign w `plugins.updater.pubkey`. Konfiguracja zawiera klucz publiczny właściciela (ID `FF40658E0BC01354`), więc sprawdzanie aktualizacji działa na Windows; nadal nic nie jest wydane. Komenda `check_windows_update` jedynie sprawdza manifest wydania; nie pobiera i nie instaluje. Szczegóły i etapy: [Windows Worker](workery-windows.md#aktualizator-i-podpis-instalatora-724).
 
 ## Instalator NSIS Windows (#724, etap 2a)
 

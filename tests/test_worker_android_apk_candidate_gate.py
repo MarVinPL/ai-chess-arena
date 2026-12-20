@@ -52,8 +52,8 @@ def test_apk_stream_verification_is_bounded_and_fail_closed():
     gate = GATE.read_text(encoding="utf-8")
     manifest = (ROOT / "remote_worker_gui/src-tauri/Cargo.toml").read_text(encoding="utf-8")
     lock = (ROOT / "remote_worker_gui/src-tauri/Cargo.lock").read_text(encoding="utf-8")
-    assert 'sha2 = "=0.10.9"' in manifest
-    assert '"sha2 0.10.9"' in lock
+    assert 'sha2 = "=0.11.3"' in manifest
+    assert 'name = "sha2"\nversion = "0.11.3"' in lock
     assert "pub(crate) fn verify_apk_stream<R: Read>(" in gate
     assert "Sha256::new()" in gate
     assert "let mut buffer = [0u8; 64 * 1024]" in gate
@@ -92,7 +92,7 @@ def test_native_release_checker_actually_uses_candidate_gate_and_displays_result
     assert "info.apk_asset_available===true" in ui
     assert "Brak kwalifikującego się pliku APK ARM64" in ui
     assert "Instalacja pozostaje wyłączona." in ui
-    assert "invoke('download_worker_apk',{selectionId})" in ui
+    assert "invoke('download_worker_apk',{selectionId,...updateHistoryTarget()})" in ui
     assert "invoke('install_update')" not in ui
     assert "invoke('check_worker_release',{channel})" in ui
     assert "invoke('download_update')" not in ui
@@ -102,7 +102,7 @@ def test_download_is_real_native_command_with_private_verified_staging():
     lib = LIB.read_text(encoding="utf-8")
     source = (ROOT / "remote_worker_gui/src-tauri/src/android_update_download.rs").read_text(encoding="utf-8")
     ui = (ROOT / "remote_worker_gui/public/index.html").read_text(encoding="utf-8")
-    start = lib.index("async fn download_worker_apk(app:")
+    start = lib.index("async fn download_worker_apk(\n    app: tauri::AppHandle, selection_id: String,")
     end = lib.index("// Fail closed: a missing coordinator confirmation", start)
     command = lib[start:end]
     assert "mod android_update_download;" in lib
@@ -164,7 +164,7 @@ def test_android_packagemanager_verifies_real_downloaded_apk_before_reporting_su
     bridge = (ROOT / "remote_worker_gui/src-tauri/src/android_update_package_manager.rs").read_text(encoding="utf-8")
     manifest = (ROOT / "remote_worker_gui/src-tauri/Cargo.toml").read_text(encoding="utf-8")
     lock = (ROOT / "remote_worker_gui/src-tauri/Cargo.lock").read_text(encoding="utf-8")
-    assert 'jni = "=0.21.1"' in manifest
+    assert 'jni = "=0.22.5"' in manifest
     assert 'ndk-context = "=0.1.1"' in manifest
     assert '"jni"' in lock and '"ndk-context"' in lock
     assert '#[cfg(target_os = "android")]\nmod android_update_package_manager;' in lib
@@ -176,7 +176,8 @@ def test_android_packagemanager_verifies_real_downloaded_apk_before_reporting_su
     inspect = lib.split("fn inspect_pinned_apk(", 1)[1].split("\n}", 1)[0]
     assert "refresh_pinned_candidate(&selection_id).await?" in verify
     assert "staged_apk_path(&app, &candidate.release_operation_id)" in verify
-    assert "inspect_pinned_apk(&apk, &candidate.apk(), candidate.version_code)?" in verify
+    assert "match inspect_pinned_apk(&apk, &candidate.apk(), candidate.version_code) {" in verify
+    assert "Err(error) => {" in verify and "return Err(error);" in verify
     assert "std::fs::symlink_metadata(apk)" in inspect
     assert "verify_apk_stream(&mut file, candidate)" in inspect
     assert "inspect_staged_worker_apk_details(apk)" in inspect
@@ -189,7 +190,7 @@ def test_android_packagemanager_verifies_real_downloaded_apk_before_reporting_su
     assert 'hasMultipleSigners' in bridge
     assert 'GET_SIGNING_CERTIFICATES: i32 = 0x08000000' in bridge
     assert 'check_platform_apk_identity(&installed_identity, &candidate_identity)' in bridge
-    assert "invoke('verify_downloaded_worker_apk',{selectionId})" in ui
+    assert "invoke('verify_downloaded_worker_apk',{selectionId,...updateHistoryTarget()})" in ui
     assert "Instalacja nadal wyłączona" in ui
     assert "install_update" not in bridge
     assert "PackageInstaller" not in bridge
@@ -201,8 +202,8 @@ def test_coordinator_idle_requires_authenticated_recent_nonce_bound_evidence():
     manifest = (ROOT / "remote_worker_gui/src-tauri/Cargo.toml").read_text(encoding="utf-8")
     lock = (ROOT / "remote_worker_gui/src-tauri/Cargo.lock").read_text(encoding="utf-8")
     assert "mod android_update_coordinator;" in lib
-    assert 'getrandom = "=0.2.17"' in manifest
-    assert '"getrandom 0.2.17"' in lock
+    assert 'getrandom = "=0.4.4"' in manifest
+    assert '"getrandom 0.4.4"' in lock
     start = lib.index("async fn check_update_safety(")
     end = lib.index("// Read-only release discovery", start)
     command = lib[start:end]
@@ -211,7 +212,7 @@ def test_coordinator_idle_requires_authenticated_recent_nonce_bound_evidence():
     assert 'fresh_authenticated_idle(&data, &worker_id, &nonce, now)' in command
     assert "MAX_IDLE_AGE_MS: u64 = 30_000" in source
     assert "MAX_FUTURE_SKEW_MS: u64 = 5_000" in source
-    assert 'getrandom::getrandom(&mut bytes)' in source
+    assert 'getrandom::fill(&mut bytes)' in source
     for field in ("authenticated", "source", "worker_id", "nonce", "active_tasks", "checked_at_unix_ms"):
         assert f'response.get("{field}")' in source
     for scenario in ("rejects_replay_stale_future_wrong_worker_and_tasks",
