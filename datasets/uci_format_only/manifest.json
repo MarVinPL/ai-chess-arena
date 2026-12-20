@@ -13,7 +13,7 @@
   "purpose": "UCI response formatting only; not chess strategy, Elo, or passkey behavior",
   "rows": 600,
   "rules": "elimination_chess.py",
-  "rules_sha256": "f7f138d8b56ac962d45009505059e20ea503366f5b6d67825322bdff309b17e4",
+  "rules_sha256": "7ae57036f1109cd2fed985f847a3e8bfc1f108c35a4ea559bf13719c491b0744",
   "schema_version": 2,
   "sha256": "973b1b3f6841270fad457475559acc0b239bec1c9bd0165d0e55f93f536ef9a4",
   "split_counts": {
@@ -31,6 +31,6 @@
     "dataset_id": "uci-format-only-v1",
     "sha256": "34f5ca0eccacd8fb7c137605e2171ce225c14248772ce05c8ba5c3e73150c621"
   },
-  "validator": "chess 1.11.2; EliminationBoard",
+  "validator": "chess 2.0.0; EliminationBoard",
   "variant": "elimination"
 }

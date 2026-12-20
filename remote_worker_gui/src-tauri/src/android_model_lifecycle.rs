@@ -192,7 +192,7 @@ mod tests {
         let window = crate::android_model_runtime_guard::begin_exclusive_update().unwrap();
         use sha2::{Digest, Sha256};
         let bytes = b"GGUFtest-model";
-        let digest = format!("{:x}", Sha256::digest(bytes));
+        let digest = crate::hexfmt::hex(Sha256::digest(bytes));
         let root = std::env::temp_dir().join(format!("arena-cleanup-proof-{}", std::process::id()));
         std::fs::create_dir(&root).unwrap();
         let mut reply = resource_reply();
@@ -213,7 +213,7 @@ mod tests {
         assert!(estimate["additional_peak_bytes"].is_null());
         assert!(proof.matches(&hold));
         let fixture = crate::android_memory_estimate::tests::supported_fixture();
-        let fixture_digest = format!("{:x}", Sha256::digest(&fixture));
+        let fixture_digest = crate::hexfmt::hex(Sha256::digest(&fixture));
         let mut fixture_reply = resource_reply();
         fixture_reply["artifact"]["sha256"] = serde_json::json!(fixture_digest);
         fixture_reply["artifact"]["size_bytes"] = serde_json::json!(fixture.len());

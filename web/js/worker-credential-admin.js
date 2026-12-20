@@ -1,0 +1,117 @@
+// Admin card: add a Worker and issue its token once (#691). Hidden unless the session role is ADMIN.
+// The token is shown a single time, kept only in the DOM and never written to storage or the URL.
+(function () {
+  'use strict';
+  var section = document.getElementById('worker-credential-admin');
+  if (!section || typeof fetch !== 'function') return;
+  var WORKER = /^[A-Za-z0-9_-]{8,96}$/;
+  var REASONS = {
+    disabled: 'Tworzenie tokenów jest wyłączone na serwerze.',
+    invalid: 'Nieprawidłowe dane: identyfikator 8–96 znaków (litery, cyfry, _ i -), powtórzony identyfikator i hasło.',
+    unauthorized: 'Nieprawidłowe hasło albo sesja wygasła. Zaloguj się ponownie.',
+    identity_exists: 'Worker o tym identyfikatorze już istnieje. Wybierz inny identyfikator.',
+    operation_conflict: 'Ta operacja została już wykonana z innymi danymi. Odśwież stronę i spróbuj ponownie.',
+    unavailable: 'Serwer chwilowo nie może zapisać tokenu. Spróbuj za chwilę.'
+  };
+  var TTL = [['7 dni', 7], ['30 dni', 30], ['90 dni', 90]];
+
+  function el(tag, props, children) {
+    var node = document.createElement(tag);
+    Object.keys(props || {}).forEach(function (key) {
+      if (key === 'text') node.textContent = props[key];
+      else node.setAttribute(key, props[key]);
+    });
+    (children || []).forEach(function (child) { node.appendChild(child); });
+    return node;
+  }
+  function field(id, label, input) {
+    return el('div', { 'class': 'worker-admin-field' }, [el('label', { 'for': id, text: label }), input]);
+  }
+  function operationId() {
+    var bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    return Array.prototype.map.call(bytes, function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+  }
+
+  function build() {
+    var heading = el('h2', { id: 'worker-admin-heading', text: 'Dodaj workera i wygeneruj token' });
+    var hint = el('p', { text: 'Token zobaczysz tylko raz. Skopiuj go od razu do aplikacji Worker.' });
+    var workerId = el('input', { id: 'worker-admin-id', name: 'worker_id', autocomplete: 'off', maxlength: '96', minlength: '8', required: 'required', pattern: '[A-Za-z0-9_\\-]{8,96}', spellcheck: 'false' });
+    var confirmId = el('input', { id: 'worker-admin-confirm', name: 'confirm_worker_id', autocomplete: 'off', maxlength: '96', required: 'required', spellcheck: 'false' });
+    var ttl = el('select', { id: 'worker-admin-ttl', name: 'ttl' }, TTL.map(function (item, index) {
+      var option = el('option', { value: String(item[1]), text: item[0] });
+      if (index === 1) option.setAttribute('selected', 'selected');
+      return option;
+    }));
+    var password = el('input', { id: 'worker-admin-password', name: 'step_up_password', type: 'password', autocomplete: 'current-password', required: 'required', maxlength: '1024' });
+    var submit = el('button', { type: 'submit', text: 'Wygeneruj token' });
+    var status = el('p', { id: 'worker-admin-status', role: 'status', 'aria-live': 'polite' });
+    var result = el('div', { id: 'worker-admin-result' });
+    var form = el('form', { id: 'worker-admin-form', 'class': 'worker-admin-form' }, [
+      field('worker-admin-id', 'Identyfikator workera', workerId),
+      field('worker-admin-confirm', 'Powtórz identyfikator', confirmId),
+      field('worker-admin-ttl', 'Ważność tokenu', ttl),
+      field('worker-admin-password', 'Twoje hasło (potwierdzenie)', password),
+      submit
+    ]);
+    section.setAttribute('aria-labelledby', 'worker-admin-heading');
+    section.appendChild(heading); section.appendChild(hint); section.appendChild(form);
+    section.appendChild(status); section.appendChild(result);
+
+    var pending = null; // keeps one operation id per identical submission so a retry is a replay, not a duplicate
+    function showToken(token, body) {
+      result.textContent = '';
+      var output = el('input', { id: 'worker-admin-token', readonly: 'readonly', 'aria-label': 'Token workera', spellcheck: 'false' });
+      output.value = token;
+      var copy = el('button', { type: 'button', 'class': 'secondary', text: 'Kopiuj token' });
+      copy.addEventListener('click', function () {
+        output.select();
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(token).then(function () { status.textContent = 'Token skopiowany.'; },
+            function () { status.textContent = 'Nie udało się skopiować. Zaznacz token i skopiuj ręcznie.'; });
+        } else { status.textContent = 'Zaznacz token i skopiuj ręcznie.'; }
+      });
+      var close = el('button', { type: 'button', 'class': 'secondary', text: 'Gotowe, usuń token z ekranu' });
+      close.addEventListener('click', function () { output.value = ''; result.textContent = ''; status.textContent = 'Token usunięty z ekranu.'; });
+      result.appendChild(el('p', { 'class': 'notice', text: 'Token dla ' + body.worker_id + ' (ważny do ' + new Date(body.expires_at * 1000).toLocaleString('pl-PL') + '). Nie zobaczysz go ponownie.' }));
+      result.appendChild(output); result.appendChild(copy); result.appendChild(close);
+    }
+    form.addEventListener('submit', function (event) {
+      event.preventDefault();
+      result.textContent = '';
+      var id = workerId.value.trim();
+      if (!WORKER.test(id) || confirmId.value.trim() !== id) { status.textContent = REASONS.invalid; return; }
+      var days = parseInt(ttl.value, 10);
+      var signature = id + '|' + days;
+      if (!pending || pending.signature !== signature) pending = { signature: signature, operation: operationId() };
+      submit.disabled = true; status.textContent = 'Wysyłam…';
+      fetch('/api/admin/worker-credentials/create', {
+        method: 'POST', credentials: 'same-origin', cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ operation_id: pending.operation, worker_id: id, ttl_seconds: days * 86400, confirm_worker_id: id, step_up_password: password.value })
+      }).then(function (response) {
+        return response.json().catch(function () { return {}; }).then(function (body) { return { status: response.status, body: body }; });
+      }).then(function (reply) {
+        password.value = '';
+        if (reply.status === 201 && reply.body && typeof reply.body.token === 'string') {
+          status.textContent = 'Utworzono workera ' + reply.body.worker_id + '.';
+          showToken(reply.body.token, reply.body); pending = null; form.reset();
+        } else if (reply.status === 200 && reply.body && reply.body.committed) {
+          status.textContent = 'Ta operacja została już wykonana, a token był pokazany wcześniej. Wybierz nowy identyfikator.';
+          pending = null;
+        } else if (reply.status === 401 && reply.body && reply.body.reason_code !== 'unauthorized') {
+          status.textContent = REASONS.unauthorized;
+        } else {
+          status.textContent = REASONS[reply.body && reply.body.reason_code] || 'Nie udało się utworzyć tokenu.';
+        }
+      }, function () { password.value = ''; status.textContent = 'Brak połączenia z serwerem.'; })
+        .then(function () { submit.disabled = false; });
+    });
+  }
+
+  fetch('/api/auth/status', { credentials: 'same-origin', cache: 'no-store' })
+    .then(function (response) { return response.ok ? response.json() : {}; })
+    .then(function (data) {
+      if (data && data.authenticated && data.role === 'ADMIN') { section.hidden = false; build(); }
+    }, function () { /* card stays hidden */ });
+})();

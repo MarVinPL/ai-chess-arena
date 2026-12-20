@@ -35,7 +35,7 @@ jobs:
           set -euo pipefail
           actual="$(gh api repos/MarVinPL/ai-chess-arena/pulls/193 --jq '.head.sha')"
           test "$actual" = '16d4a98bedf08f4f985caed4701e922fb99a9866'
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           ref: 16d4a98bedf08f4f985caed4701e922fb99a9866
           persist-credentials: false
@@ -46,12 +46,12 @@ jobs:
           grep -Fq 'id="updateChannel"' public/index.html
           grep -Fq 'value="pre-release"' public/index.html
           grep -Fq 'value="latest"' public/index.html
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: npm
           cache-dependency-path: remote_worker_gui/package-lock.json
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
@@ -94,7 +94,7 @@ jobs:
           mkdir -p dist-test2
           cp "$input" dist-test2/ai-chess-arena-worker-arm64-debug.apk
           (cd dist-test2 && sha256sum ai-chess-arena-worker-arm64-debug.apk > SHA256SUMS)
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: worker-test2-untrusted-build
           path: remote_worker_gui/dist-test2/
@@ -109,11 +109,11 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: worker-test2-untrusted-build
           path: input
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
@@ -192,7 +192,7 @@ jobs:
           No keystore or private key is shipped.
           EOF
           (cd dist && sha256sum -c SHA256SUMS)
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: worker-test2-original-key-verified
           path: dist/
@@ -207,7 +207,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: worker-test2-original-key-verified
           path: dist

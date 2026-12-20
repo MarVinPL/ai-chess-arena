@@ -1,3 +1,4 @@
+mod hexfmt;
 mod tls;
 #[cfg(any(target_os = "android", all(test, unix)))]
 #[allow(dead_code)]
@@ -1197,7 +1198,7 @@ async fn install_downloaded_worker_apk(
         let (install_times, callback) = android_update_install_evidence::collect(None)?
             .creation_baseline(previous)?;
         let mut correlation = [0u8; 16];
-        getrandom::getrandom(&mut correlation).map_err(|_| "Brak identyfikatora zamiaru sesji")?;
+        getrandom::fill(&mut correlation).map_err(|_| "Brak identyfikatora zamiaru sesji")?;
         let intent = android_update_recovery::SessionIntent {
             schema_version: 1, correlation: correlation.iter().map(|b| format!("{b:02x}")).collect(),
             credential_generation: generation, release_operation_id: pinned.release_operation_id.clone(),

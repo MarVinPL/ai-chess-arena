@@ -240,7 +240,7 @@ mod tests {
         let data = b"GGUFcached-partial";
         let approved = ApprovedGguf {
             model_id: 1, version_id: 2, decision_id: 3,
-            sha256: format!("{:x}", Sha256::digest(data)),
+            sha256: crate::hexfmt::hex(Sha256::digest(data)),
             size_bytes: data.len() as u64,
             source_url: format!("https://huggingface.co/owner/repo/resolve/{}/model.gguf",
                 "1".repeat(40)),
@@ -326,7 +326,7 @@ mod tests {
         let data=b"GGUFcache";
         let approved=ApprovedGguf {
             model_id:1,version_id:2,decision_id:3,
-            sha256:format!("{:x}",Sha256::digest(data)),size_bytes:data.len() as u64,
+            sha256:crate::hexfmt::hex(Sha256::digest(data)),size_bytes:data.len() as u64,
             source_url:format!("https://huggingface.co/owner/repo/resolve/{}/model.gguf","1".repeat(40)),
         };
         let path=model_path(&root,&approved.sha256).unwrap();
