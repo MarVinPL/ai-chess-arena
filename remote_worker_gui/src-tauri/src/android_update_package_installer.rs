@@ -244,7 +244,7 @@ pub(crate) fn stage_verified_apk_session(
                     env.delete_local_ref(bytes).map_err(jni_error)?;
                 }
                 if written != meta.len() { return Err("APK jest niekompletny".into()); }
-                if format!("{:x}", digest.finalize()) != expected_sha256 {
+                if crate::hexfmt::hex(digest.finalize()) != expected_sha256 {
                     return Err("APK zmienił zawartość podczas przekazania Androidowi".into());
                 }
                 env.call_method(&session, "fsync", "(Ljava/io/OutputStream;)V",

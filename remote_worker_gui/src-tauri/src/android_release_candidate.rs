@@ -101,7 +101,7 @@ impl ReleaseCandidate {
             },
             "version_code": self.version_code,
         });
-        format!("{:x}", Sha256::digest(operation.to_string().as_bytes()))
+        crate::hexfmt::hex(Sha256::digest(operation.to_string().as_bytes()))
     }
 
     fn validate(&self) -> Result<WorkerReleaseChannel, &'static str> {

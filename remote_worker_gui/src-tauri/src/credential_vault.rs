@@ -203,7 +203,7 @@ impl<B: Backend> CredentialVault<B> {
     fn write_record(&self, target: CredentialTarget, token: &str) -> Result<(), String> {
         if !valid(token) { return Err("Nieprawidłowy format tokenu".into()); }
         let mut generation = [0u8; 16];
-        getrandom::getrandom(&mut generation).map_err(|_| "Nie można wygenerować ID poświadczenia")?;
+        getrandom::fill(&mut generation).map_err(|_| "Nie można wygenerować ID poświadczenia")?;
         let generation = generation.iter().map(|b| format!("{b:02x}")).collect();
         let record = CredentialRecord { version: 1, target, token: token.into(), generation };
         let raw = serde_json::to_string(&record).map_err(|_| INVALID_RECORD)?;

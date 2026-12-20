@@ -784,7 +784,7 @@ mod tests {
         impl Directory {
             fn new() -> Self {
                 let mut bytes = [0u8; 16];
-                getrandom::getrandom(&mut bytes).unwrap();
+                getrandom::fill(&mut bytes).unwrap();
                 let id: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
                 let path = std::env::temp_dir().join(format!("arena-telemetry-test-{id}"));
                 fs::create_dir(&path).unwrap();
