@@ -31,14 +31,14 @@ jobs:
           test "$run_sha" = '2c8e6660202e8cab032e7533c2b1c9ed507d6a47'
           test "$run_result" = success
       - name: Download pinned APK from original CI run
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: ai-chess-arena-worker-arm64-debug
           path: input
           repository: ${{ github.repository }}
           run-id: 45018325702
           github-token: ${{ github.token }}
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
@@ -125,7 +125,7 @@ jobs:
           This prerelease is deliberately excluded from automatic in-app stable-release discovery.
           EOF
           (cd dist && sha256sum -c SHA256SUMS)
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: worker-v0.1.0-test1-original-key-verified
           path: dist/
@@ -142,7 +142,7 @@ jobs:
       contents: write
     steps:
       - name: Download verified signed APK from current run
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: worker-v0.1.0-test1-original-key-verified
           path: dist

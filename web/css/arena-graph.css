@@ -1,24 +1,30 @@
-.ag{max-width:1100px;margin:0 auto;padding:16px 14px 48px;--ag-open:#1a7f4b;--ag-closed:#6e56cf;--ag-blk:#c0392b;--ag-q:#8e44ad;--ag-line:#8a8982}
-@media(prefers-color-scheme:dark){.ag{--ag-open:#4cc38a;--ag-closed:#a48cff;--ag-blk:#ff7b6b;--ag-q:#c39bd3;--ag-line:#9a988f}}
-.ag h1{font-size:22px;margin:6px 0}
-.ag-back{display:inline-block;margin-bottom:6px}
+/* #753 (EPIC #756): /graph follows the „Nocna arena” tokens and the panel's
+   light/dark choice (html[data-theme] or prefers-color-scheme). Graph-only
+   colours (closed, queue) keep their own per-mode values. */
+.ag{max-width:1100px;margin:0 auto;padding:16px 14px 48px;--ag-open:var(--ok);--ag-closed:#a48cff;--ag-blk:var(--dn);--ag-q:#c39bd3;--ag-line:var(--mu)}
+:root[data-theme="light"] .ag{--ag-closed:#6e56cf;--ag-q:#8e44ad}
+@media (prefers-color-scheme: light){:root:not([data-theme="dark"]) .ag{--ag-closed:#6e56cf;--ag-q:#8e44ad}}
+.ag h1{font-size:24px;margin:6px 0;font-family:var(--font-display)}
+.ag-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.ag-back{color:var(--ac-fg)}
+.ag-back{display:inline-flex;align-items:center;min-height:44px;margin-bottom:6px}
 .ag-state{margin:6px 0}
-.ag-muted{opacity:.75;font-size:13px}
+.ag-muted{color:var(--mu);font-size:13px}
 .ag-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:8px;margin:10px 0}
-.ag-tile{border:1px solid currentColor;border-radius:10px;padding:8px 10px;opacity:.95}
-.ag-tile b{display:block;font-size:20px;font-variant-numeric:tabular-nums}
-.ag-tile span{font-size:12px;opacity:.75}
+.ag-tile{border:1px solid var(--ln);border-radius:12px;padding:10px 12px;background:var(--s2)}
+.ag-tile b{display:block;font-size:20px;font-family:var(--font-mono);font-variant-numeric:tabular-nums}
+.ag-tile span{font-size:11px;color:var(--mu);text-transform:uppercase;letter-spacing:.06em}
 .ag-filters{display:flex;flex-wrap:wrap;gap:8px 14px;margin:10px 0}
-.ag-filters fieldset{border:1px solid currentColor;border-radius:10px;padding:4px 10px 6px;margin:0;opacity:.95}
-.ag-filters legend{font-size:12px;padding:0 4px;opacity:.75}
+.ag-filters fieldset{border:1px solid var(--ln);border-radius:12px;padding:4px 10px 6px;margin:0;background:var(--s2)}
+.ag-filters legend{font-size:11px;padding:0 4px;color:var(--mu);text-transform:uppercase;letter-spacing:.06em}
 .ag-filters label{display:inline-flex;align-items:center;gap:5px;margin-right:10px;min-height:32px;font-size:14px}
 .ag-filters details{flex:1 1 100%}
 .ag-filters details fieldset{margin-top:6px}
 .ag-filters button{min-height:36px}
 .ag-tools{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
 .ag-tools button{min-height:40px}
-.ag-tools button[aria-pressed="true"]{outline:2px solid currentColor}
-.ag-canvas{width:100%;height:52vh;min-height:300px;max-height:560px;border:1px solid currentColor;border-radius:12px;display:block;touch-action:none}
+.ag-tools button[aria-pressed="true"]{background:var(--ac-bg);border-color:var(--ac);color:var(--ac-fg)}
+.ag-canvas{width:100%;height:52vh;min-height:300px;max-height:560px;border:1px solid var(--ln);border-radius:12px;display:block;touch-action:none;background:var(--s1);color:var(--tx)}
 .ag-info{min-height:44px;margin:8px 2px;font-size:14px}
 .ag-info ul{margin:4px 0 0;padding-left:18px;font-size:13px}
 .ag-legend{display:flex;flex-wrap:wrap;gap:4px 14px;list-style:none;padding:0;margin:4px 0;font-size:12px}

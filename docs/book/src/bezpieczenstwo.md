@@ -287,3 +287,7 @@ Zdarzenia aktualizacji pochodzą z deklaracji klienta i nie są atestacją. Zapi
 ## Motyw i fonty panelu bez zewnętrznych hostów (#749)
 
 `/assets/theme-tokens.css`, `/assets/theme.js` i sześć plików `/assets/fonts/*.woff2` są serwowane z dokładnej, statycznej allowlisty w `web_panel_assets.py` (nazwy ze stałych list, brak interpolacji ścieżki, `no-store`, `nosniff`, bramka sesji `VIEWER`). Fonty są samohostowane (SIL OFL 1.1, licencje w `web/vendor/fonts/`), więc panel nie wysyła żądań do Google Fonts ani innych CDN, co zachowuje zgodność z polityką CSP `/graph` (#710) i zasadą zerowych kosztów. `theme.js` czyta i zapisuje tylko klucz `arena-theme` w `localStorage`, przyjmuje wyłącznie wartości `light`, `dark` lub `system` i nie używa `innerHTML`, `eval` ani sieci.
+
+Po włączeniu V2 na produkcji (20.12.2026) odkryto, że odczyty Workerów i grafu (`/graph`, `/api/arena-graph/model`, `/api/remote-workers/{metrics,registry,versions,update-history}`) były celowo niekwalifikowane, więc V2 zwracało dla nich 403 i strona Workery była pusta. Są teraz klasyfikowane jako GET na poziomie Operatora, tak jak sama strona `/remote-workers`; zapisy i trasy maszynowe bez zmian.
+
+Niezalogowana przeglądarka otwierająca `/graph` lub `/remote-workers` dostaje teraz przekierowanie 303 na `/login?expired=1` (komunikat o wygasłej sesji) zamiast surowego JSON; odpowiedzi API dalej zwracają 401 JSON, a `csrf-client.js` przekierowuje stronę na logowanie po 401 z `/api/*` (z wyjątkiem `/api/auth/*`).

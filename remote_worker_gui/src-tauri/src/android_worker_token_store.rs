@@ -1,9 +1,10 @@
 //! Machine-token persistence using AndroidKeyStore + AES/GCM protected
 //! SharedPreferences. No mock store or unencrypted file fallback.
 use jni::{
-    objects::{JClass, JObject, JString, JValue},
-    JNIEnv, JavaVM,
+    objects::{JClass, JObject, JValue},
+    Env,
 };
+use crate::jni_bridge::JniFail;
 
 use crate::credential_diagnostic::Observation;
 
@@ -15,16 +16,14 @@ fn java_failure(_: jni::errors::Error) -> String {
     "Android Keystore jest niedostępny albo token jest uszkodzony".to_owned()
 }
 
+const VAULT_FAILURE: &str = "Android Keystore jest niedostępny albo token jest uszkodzony";
+
 fn with_vault<T>(
-    operation: impl FnOnce(&mut JNIEnv<'_>, &JClass<'_>, &JObject<'_>) -> Result<T, String>,
+    operation: impl FnOnce(&mut Env<'_>, &JClass<'_>, &JObject<'_>) -> Result<T, String>,
 ) -> Result<T, String> {
-    let android = ndk_context::android_context();
-    let vm = unsafe { JavaVM::from_raw(android.vm().cast()) }.map_err(java_failure)?;
-    let mut env = vm.attach_current_thread().map_err(java_failure)?;
-    let result = (|| {
-        let context = unsafe { JObject::from_raw(android.context().cast()) };
+    crate::jni_bridge::with_context(|env, context| {
         let loader = env
-            .call_method(&context, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])
+            .call_method(context, jni::jni_str!("getClassLoader"), jni::jni_sig!("()Ljava/lang/ClassLoader;"), &[])
             .map_err(java_failure)?
             .l()
             .map_err(java_failure)?;
@@ -36,33 +35,34 @@ fn with_vault<T>(
         let clazz = env
             .call_method(
                 &loader,
-                "loadClass",
-                "(Ljava/lang/String;)Ljava/lang/Class;",
+                jni::jni_str!("loadClass"),
+                jni::jni_sig!("(Ljava/lang/String;)Ljava/lang/Class;"),
                 &[JValue::Object(name.as_ref())],
             )
             .map_err(java_failure)?
             .l()
             .map_err(java_failure)?;
         if clazz.is_null() {
-            return Err("Brak natywnego magazynu tokenu Android".into());
+            return Err(JniFail::from("Brak natywnego magazynu tokenu Android"));
         }
-        operation(&mut env, &JClass::from(clazz), &context)
-    })();
-    if env.exception_check().map_err(java_failure)? {
-        env.exception_clear().map_err(java_failure)?;
-        return Err("Android Keystore jest niedostępny albo token jest uszkodzony".into());
-    }
-    result
+        // jni clears a Java exception left pending when this closure ends and the
+        // operation's own error is kept; any exception-driven Err is generic.
+        let class = unsafe { JClass::from_raw(env, clazz.into_raw()) };
+        operation(env, &class, context).map_err(JniFail::from)
+    })
+    .map_err(|failure| {
+        if failure.0 == "Błąd mostu Android JNI" { VAULT_FAILURE.to_owned() } else { failure.0 }
+    })
 }
 
 fn read_token(
-    env: &mut JNIEnv<'_>, class: &JClass<'_>, context: &JObject<'_>,
+    env: &mut Env<'_>, class: &JClass<'_>, context: &JObject<'_>,
 ) -> Result<Option<String>, String> {
     let result = env
         .call_static_method(
             class,
-            "load",
-            "(Landroid/content/Context;)Ljava/lang/String;",
+            jni::jni_str!("load"),
+            jni::jni_sig!("(Landroid/content/Context;)Ljava/lang/String;"),
             &[JValue::Object(context)],
         )
         .map_err(java_failure)?
@@ -71,28 +71,20 @@ fn read_token(
     if result.is_null() {
         return Ok(None);
     }
-    let record = env
-        .get_string(&JString::from(result))
-        .map_err(java_failure)?
-        .to_string_lossy()
-        .into_owned();
+    let record = crate::jni_bridge::object_to_string(env, result).map_err(java_failure)?;
     Ok(Some(record))
 }
 
-fn classify_failed_token_read(env: &mut JNIEnv<'_>, class: &JClass<'_>) -> Observation {
+fn classify_failed_token_read(env: &mut Env<'_>, class: &JClass<'_>) -> Observation {
     // All operations in read_token are JNI calls. With no pending Java
     // exception, a failed call/conversion is a bridge error, not a key absence.
-    match env.exception_check() {
-        Ok(false) => return Observation::JniError,
-        Err(_) => return Observation::Unknown,
-        Ok(true) => (),
+    if !env.exception_check() {
+        return Observation::JniError;
     }
-    let Ok(failure) = env.exception_occurred() else { return Observation::Unknown; };
-    if env.exception_clear().is_err() || failure.is_null() {
-        return Observation::Unknown;
-    }
+    let Some(failure) = env.exception_occurred() else { return Observation::Unknown; };
+    env.exception_clear();
     let code = env.call_static_method(
-        class, "diagnosticReadFailure", "(Ljava/lang/Throwable;)I",
+        class, jni::jni_str!("diagnosticReadFailure"), jni::jni_sig!("(Ljava/lang/Throwable;)I"),
         &[JValue::Object(failure.as_ref())],
     ).and_then(|value| value.i());
     // Release the extra local reference; outer with_vault clears any new
@@ -128,8 +120,8 @@ impl AndroidTokenEntry {
             let value = env.new_string(token).map_err(java_failure)?;
             env.call_static_method(
                 class,
-                "save",
-                "(Landroid/content/Context;Ljava/lang/String;)V",
+                jni::jni_str!("save"),
+                jni::jni_sig!("(Landroid/content/Context;Ljava/lang/String;)V"),
                 &[JValue::Object(context), JValue::Object(value.as_ref())],
             )
             .map_err(java_failure)?;
@@ -141,8 +133,8 @@ impl AndroidTokenEntry {
         with_vault(|env, class, context| {
             env.call_static_method(
                 class,
-                "clear",
-                "(Landroid/content/Context;)V",
+                jni::jni_str!("clear"),
+                jni::jni_sig!("(Landroid/content/Context;)V"),
                 &[JValue::Object(context)],
             )
             .map_err(java_failure)?;
@@ -156,18 +148,14 @@ pub(crate) fn journal_root() -> Result<std::path::PathBuf, String> {
         let value = env
             .call_static_method(
                 class,
-                "journalRoot",
-                "(Landroid/content/Context;)Ljava/lang/String;",
+                jni::jni_str!("journalRoot"),
+                jni::jni_sig!("(Landroid/content/Context;)Ljava/lang/String;"),
                 &[JValue::Object(context)],
             )
             .map_err(java_failure)?
             .l()
             .map_err(java_failure)?;
-        let path = env
-            .get_string(&JString::from(value))
-            .map_err(java_failure)?
-            .to_string_lossy()
-            .into_owned();
+        let path = crate::jni_bridge::object_to_string(env, value).map_err(java_failure)?;
         Ok(std::path::PathBuf::from(path))
     })
 }
@@ -178,8 +166,8 @@ pub(crate) fn journal_read(slot: &str) -> Result<Option<String>, String> {
         let value = env
             .call_static_method(
                 class,
-                "journalLoad",
-                "(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;",
+                jni::jni_str!("journalLoad"),
+                jni::jni_sig!("(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;"),
                 &[JValue::Object(context), JValue::Object(name.as_ref())],
             )
             .map_err(java_failure)?
@@ -188,11 +176,7 @@ pub(crate) fn journal_read(slot: &str) -> Result<Option<String>, String> {
         if value.is_null() {
             return Ok(None);
         }
-        let raw = env
-            .get_string(&JString::from(value))
-            .map_err(java_failure)?
-            .to_string_lossy()
-            .into_owned();
+        let raw = crate::jni_bridge::object_to_string(env, value).map_err(java_failure)?;
         Ok(Some(raw))
     })
 }
@@ -217,8 +201,8 @@ pub(crate) fn stop_delete(
         let proof = env.new_string(binding).map_err(java_failure)?;
         env.call_static_method(
             class,
-            "journalDeleteNativeStop",
-            "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V",
+            jni::jni_str!("journalDeleteNativeStop"),
+            jni::jni_sig!("(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V"),
             &[JValue::Object(context), JValue::Object(expected.as_ref()), JValue::Object(proof.as_ref())],
         ).map_err(java_failure)?;
         Ok(())
@@ -226,13 +210,18 @@ pub(crate) fn stop_delete(
 }
 
 fn journal_mutate_inner(method: &str, slot: &str, raw: &str) -> Result<(), String> {
+    let method_name = match method {
+        "journalInsert" => jni::jni_str!("journalInsert"),
+        "journalDelete" => jni::jni_str!("journalDelete"),
+        _ => return Err("Niedozwolona operacja dziennika".into()),
+    };
     with_vault(|env, class, context| {
         let name = env.new_string(slot).map_err(java_failure)?;
         let value = env.new_string(raw).map_err(java_failure)?;
         env.call_static_method(
             class,
-            method,
-            "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V",
+            method_name,
+            jni::jni_sig!("(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V"),
             &[
                 JValue::Object(context),
                 JValue::Object(name.as_ref()),

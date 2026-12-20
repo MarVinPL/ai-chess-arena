@@ -45,6 +45,16 @@ class FakeHandler:
     def send_panel_asset(self, url_path):
         self.sent.append(("asset", 200, url_path))
 
+    def send_response(self, code):
+        self._redirect = [code, None]
+
+    def send_header(self, name, value):
+        if name == "Location":
+            self._redirect[1] = value
+
+    def end_headers(self):
+        self.sent.append(("redirect", self._redirect[0], self._redirect[1]))
+
 
 class LoaderTests(unittest.TestCase):
     def setUp(self):
@@ -139,10 +149,8 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(self.dispatch("/api/arena-graph/model"), [("json", 200, {"state": "EMPTY"})])
 
     def test_routes_require_login(self):
-        for path in ("/graph", "/api/arena-graph/model"):
-            with self.subTest(path=path):
-                sent = self.dispatch(path, user=None)
-                self.assertEqual(sent[0][1], 401)
+        self.assertEqual(self.dispatch("/graph", user=None), [("redirect", 303, "/login?expired=1")])
+        self.assertEqual(self.dispatch("/api/arena-graph/model", user=None)[0][1], 401)
 
     def test_only_get_routes_exist(self):
         source = (ROOT / "web_panel_write_api.py").read_text(encoding="utf-8")
