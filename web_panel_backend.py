@@ -289,6 +289,9 @@ def _dispatch_post_v2(self, path, authority, *, DB, lock, state, do_step, run_lo
     if path == worker_label_admin.SET_PATH:
         worker_label_admin.handle_set(self, DB, principal.username)
         return
+    if path == worker_label_admin.HIDE_PATH:
+        worker_label_admin.handle_hide(self, DB, principal.username)
+        return
     dispatch_panel_write(
         self, path, principal.username, DB=DB, lock=lock, state=state, do_step=do_step,
         run_local_game=run_local_game, stop_local_game=stop_local_game,
