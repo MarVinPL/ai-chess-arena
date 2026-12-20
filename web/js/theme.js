@@ -43,6 +43,7 @@
       button.addEventListener('click', function () {
         set(NEXT[current()]);
         Array.prototype.forEach.call(buttons, label);
+        try { document.dispatchEvent(new Event('arena-theme-change')); } catch (e) { /* old engines: no redraw hook */ }
       });
     });
   }

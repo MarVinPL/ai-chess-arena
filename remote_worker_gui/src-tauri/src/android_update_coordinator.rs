@@ -126,7 +126,7 @@ pub(crate) fn verify_release_reply(
 /// Never follow cross-origin/HTTP redirects with the machine credential.
 #[allow(dead_code)]
 fn coordinator_endpoint(base: &str, action: &str) -> Result<reqwest::Url, String> {
-    if !matches!(action, "update-reserve" | "update-release" | "update-hold-status" | "update-pause-poll" | "update-resume-status" | "board-view" | "job-poll" | "job-result" | "ready" | "model-source" | "resource-poll" | "resource-validate" | "native-stop-handoff" | "native-stop-handoff-status" | "native-stop-proof-poll" | "native-stop-report" | "native-stop-recovery" | "journal-init-acquire" | "journal-init-complete") {
+    if !matches!(action, "update-reserve" | "update-release" | "update-hold-status" | "update-pause-poll" | "update-resume-status" | "board-view" | "job-poll" | "job-result" | "ready" | "model-source" | "resource-poll" | "resource-validate" | "native-stop-handoff" | "native-stop-handoff-status" | "native-stop-proof-poll" | "native-stop-report" | "native-stop-recovery" | "journal-init-acquire" | "journal-init-complete" | "update-event") {
         return Err("Nieznana operacja koordynatora".into());
     }
     let url = crate::credential_vault::coordinator_url(base)?;
@@ -1090,6 +1090,41 @@ pub(crate) async fn announce_phone_ready(
         Some("blocked") => Ok("blocked"),
         _ => Err("Nieznana gotowość Workera".into()),
     }
+}
+
+/// Issue #375: send one observational WorkerUpdateEvent. The receipt only
+/// says the coordinator stored history; it never authorizes installation,
+/// releases a hold or changes any local journal.
+#[allow(dead_code)]
+pub(crate) async fn post_update_event(
+    base: &str, worker_id: &str, machine_token: &str, event: Value,
+) -> Result<(), String> {
+    if !valid_worker_id(worker_id) || machine_token.is_empty() {
+        return Err("Brak zaufanej tożsamości Workera".into());
+    }
+    let event_id = event.get("event_id").and_then(Value::as_str)
+        .ok_or("Nieprawidłowe zdarzenie aktualizacji")?.to_owned();
+    let endpoint = coordinator_endpoint(base, "update-event")?;
+    let nonce = random_nonce()?;
+    let response = update_http_client()?.post(endpoint)
+        .json(&serde_json::json!({
+            "worker_id": worker_id, "token": machine_token, "nonce": nonce, "event": event,
+        }))
+        .send().await.map_err(|_| "Arena jest niedostępna dla historii aktualizacji")?;
+    if !response.status().is_success() {
+        return Err("Arena odrzuciła zdarzenie aktualizacji".into());
+    }
+    let value: Value = crate::bounded_json_response(response, 4096).await
+        .map_err(|_| "Nieprawidłowe potwierdzenie zdarzenia".to_owned())?;
+    if value.get("authenticated").and_then(Value::as_bool) != Some(true)
+        || value.get("source").and_then(Value::as_str) != Some("coordinator")
+        || value.get("worker_id").and_then(Value::as_str) != Some(worker_id)
+        || value.get("nonce").and_then(Value::as_str) != Some(nonce.as_str())
+        || value.get("event_id").and_then(Value::as_str) != Some(event_id.as_str())
+        || !matches!(value.get("status").and_then(Value::as_str), Some("accepted" | "duplicate")) {
+        return Err("Nieautoryzowane potwierdzenie zdarzenia aktualizacji".into());
+    }
+    Ok(())
 }
 
 /// Transmit a proposed local-model chess move to Arena. A returned ACK means

@@ -295,3 +295,5 @@ Zdarzenia aktualizacji pochodzą z deklaracji klienta i nie są atestacją. Zapi
 Po włączeniu V2 na produkcji (20.12.2026) odkryto, że odczyty Workerów i grafu (`/graph`, `/api/arena-graph/model`, `/api/remote-workers/{metrics,registry,versions,update-history}`) były celowo niekwalifikowane, więc V2 zwracało dla nich 403 i strona Workery była pusta. Są teraz klasyfikowane jako GET na poziomie Operatora, tak jak sama strona `/remote-workers`; zapisy i trasy maszynowe bez zmian.
 
 Niezalogowana przeglądarka otwierająca `/graph` lub `/remote-workers` dostaje teraz przekierowanie 303 na `/login?expired=1` (komunikat o wygasłej sesji) zamiast surowego JSON; odpowiedzi API dalej zwracają 401 JSON, a `csrf-client.js` przekierowuje stronę na logowanie po 401 z `/api/*` (z wyjątkiem `/api/auth/*`).
+
+Nazwa wyświetlana Workera (#691) jest wyłącznie kosmetyczna: trasa `/api/admin/worker-labels/set` wymaga roli Admin, exact Origin i CSRF (bez step-up, bo nie zmienia poświadczeń), ma ścisły parser (dokładnie `worker_id` i `label`, do 40 drukowalnych znaków) i działa tylko dla identyfikatora z istniejącym tokenem. Etykieta nigdy nie trafia do decyzji o dostępie.

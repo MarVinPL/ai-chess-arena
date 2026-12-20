@@ -495,7 +495,8 @@
     const header = document.createElement('div');
     header.className = 'worker-card-header';
     const heading = document.createElement('h3');
-    heading.textContent = worker.worker_id;
+    heading.textContent = typeof worker.label === 'string' && worker.label ? worker.label : worker.worker_id;
+    if (heading.textContent !== worker.worker_id) heading.title = worker.worker_id;
     const badge = document.createElement('span');
     badge.className = `worker-badge worker-badge--${readinessKey.replace('_', '-')}`;
     badge.textContent = readinessLabels[readinessKey];
