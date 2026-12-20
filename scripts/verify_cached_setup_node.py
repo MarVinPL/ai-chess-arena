@@ -7,8 +7,8 @@ import subprocess
 from pathlib import Path
 
 ACTION = Path(".github/actions/setup-node")
-PIN = "949feb2413d6458794dcd2491c4babbbce0c15c1"
-MANIFEST = "d8fc34c4a137b29d7ce72623afe226b3947a59e2f1ca1a105b52a3289aa5b4fe"
+PIN = "8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
+MANIFEST = "035b5c3c99e1b49e9fbcd59b30c678d260780a44dcc94fa3d759085806fef587"
 
 
 WINDOWS_EXECUTABLES = {"__tests__/prepare-yarn-subprojects.sh", "__tests__/verify-node.sh"}
@@ -42,7 +42,7 @@ def verify():
         h.update(rel.encode() + b"\0" + (b"100755" if executable else b"100644") + b"\0" + hashlib.sha256(data).digest())
         count += 1
         total += len(data)
-    if h.hexdigest() != MANIFEST or count != 153 or total != 8085681:
+    if h.hexdigest() != MANIFEST or count != 153 or total != 8121581:
         raise SystemExit("Action manifest mismatch; refusing execution")
     print(f"VERIFIED_ACTION {PIN} files={count} bytes={total}")
 
