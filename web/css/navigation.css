@@ -1,9 +1,10 @@
 /* Issue #299: five accessible sections, no duplicate panels. */
-.arena-navigation{display:flex;gap:6px;flex-wrap:wrap;margin:14px 0 18px;padding:7px;border:1px solid #355767;border-radius:12px;background:#122731}
-.arena-navigation a{display:inline-flex;align-items:center;justify-content:center;min-height:42px;padding:10px 16px;border-radius:8px;color:#c8e5e3;text-decoration:none;font-weight:700;font-size:14px;white-space:nowrap}
-.arena-navigation a[aria-current="page"]{background:#266a68;color:#fff;box-shadow:inset 0 -2px 0 #76e9d8}
-.arena-navigation a:hover{background:#24424e}
-.arena-navigation a:focus-visible{outline:3px solid #f1d99d;outline-offset:3px}
+.arena-navigation{display:flex;gap:4px;flex-wrap:wrap;margin:10px 0 18px;padding:0;border:0;border-bottom:1px solid var(--ln);border-radius:0;background:transparent}
+.arena-navigation a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:10px 14px;border-radius:8px 8px 0 0;color:var(--mu);text-decoration:none;font-weight:600;font-size:14px;white-space:nowrap;box-shadow:inset 0 -2px 0 transparent}
+.arena-navigation a[aria-current="page"]{background:transparent;color:var(--tx);box-shadow:inset 0 -2px 0 var(--ac)}
+.arena-navigation a[aria-current="page"] .arena-icon{color:var(--ac)}
+.arena-navigation a:hover{background:var(--s3);color:var(--tx)}
+.arena-navigation a:focus-visible{outline:3px solid var(--am-fg);outline-offset:-3px}
 .arena-view[hidden],#arena-view-root[hidden]{display:none!important}
 .arena-view{min-width:0}
 .arena-view>section,.arena-view>.layout{margin-bottom:16px}
@@ -13,36 +14,42 @@
 .arena-rankings>*{min-width:0}
 #view-tournaments>.panel>div,#view-models>.panel>div{min-width:0}
 #view-tournaments .moves,#view-models .moves{overflow-wrap:anywhere}
+/* #750: on phones the main navigation is a bottom tab bar, like the Worker app. */
 @media(orientation:portrait),(max-width:760px){
- .arena-navigation{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;padding:5px}
- .arena-navigation a{padding:10px 5px;font-size:12px;min-width:0;white-space:normal;text-align:center}
- .arena-rankings{grid-template-columns:minmax(0,1fr)}
+ body:has(#arena-nav){padding-bottom:calc(84px + env(safe-area-inset-bottom))}
+ html:has(#arena-nav){scroll-padding-bottom:calc(84px + env(safe-area-inset-bottom))}
+ .arena-navigation{position:fixed;left:0;right:0;bottom:0;z-index:30;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:2px;margin:0;padding:4px 4px calc(4px + env(safe-area-inset-bottom));border-top:1px solid var(--ln);border-bottom:0;background:var(--s1);box-shadow:0 -8px 24px #0002}
+ .arena-navigation a{flex-direction:column;gap:2px;min-width:0;min-height:52px;padding:6px 0;border-radius:8px;font-size:10.5px;letter-spacing:-.01em;line-height:1.15;white-space:normal;text-align:center;overflow-wrap:anywhere;box-shadow:none}
+ .arena-navigation a .arena-icon{margin:0;width:20px;height:20px}
+ .arena-navigation a[aria-current="page"]{background:var(--ac-bg);color:var(--ac-fg);box-shadow:none}
+ .top-actions{gap:6px}
+ .top-actions button{padding:8px 10px;font-size:13px}
 }
-@media(max-width:380px){.arena-navigation{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(orientation:portrait),(max-width:760px){.arena-rankings{grid-template-columns:minmax(0,1fr)}}
 
 .model-tabs{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;margin:0 0 16px}
 .model-tabs button{min-width:0;white-space:normal;overflow-wrap:anywhere}
-.model-tabs button[aria-selected="true"]{background:#245d54;color:#fff;border:1px solid #8ce0c4}
-.model-tabs button:focus-visible,.model-pane:focus-visible{outline:3px solid #f1d99d;outline-offset:3px}
+.model-tabs button[aria-selected="true"]{background:var(--ac-ln);color:var(--tx);border:1px solid var(--ac)}
+.model-tabs button:focus-visible,.model-pane:focus-visible{outline:3px solid var(--am-fg);outline-offset:3px}
 .model-pane[hidden]{display:none!important}
 .model-pane{min-width:0;overflow-wrap:anywhere}
 @media(orientation:portrait),(max-width:760px){.model-tabs{grid-template-columns:repeat(3,minmax(0,1fr))}}
 
-.registry-card{border:1px solid #34445c;border-radius:10px;padding:12px;margin:8px 0;min-width:0;overflow-wrap:anywhere}
+.registry-card{border:1px solid var(--ln-2);border-radius:10px;padding:12px;margin:8px 0;min-width:0;overflow-wrap:anywhere}
 .registry-card[hidden]{display:none!important}
 .registry-card h4{margin:0 0 8px}
 .registry-status-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:6px 12px;margin:8px 0}
-.registry-status-grid dt{color:#aebbd0}.registry-status-grid dd{margin:0;min-width:0;overflow-wrap:anywhere}
-.registry-card summary{cursor:pointer;padding:8px 0;color:#bcd7ff}
-.registry-card summary:focus-visible{outline:3px solid #f1d99d;outline-offset:3px}
+.registry-status-grid dt{color:var(--tx-2)}.registry-status-grid dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.registry-card summary{cursor:pointer;padding:8px 0;color:var(--tx)}
+.registry-card summary:focus-visible{outline:3px solid var(--am-fg);outline-offset:3px}
 
 /* #348: local decorative SVG, preserve labels and existing layout. */
 .arena-icon{display:inline-block;vertical-align:-0.18em;width:1.1em;height:1.1em;flex:none;pointer-events:none;margin-inline-end:.4em}
 .arena-navigation a .arena-icon{margin-inline-end:.35em}
 
 /* Accessible control boundaries and consistent keyboard focus. */
-.field{border-color:#829da8}
-button:focus-visible,a[href]:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible{outline:3px solid #f1d99d;outline-offset:3px}
+.field{border-color:var(--mu)}
+button:focus-visible,a[href]:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible{outline:3px solid var(--am-fg);outline-offset:3px}
 
 /* #303 A3: larger touch targets without changing desktop density or actions.
    A labelled native checkbox keeps its glyph; the label is the target. */

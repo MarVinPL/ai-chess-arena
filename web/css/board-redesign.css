@@ -13,12 +13,12 @@
 #view-live .player-summary .piece-count{margin:0;padding:7px 10px}
 #view-live .player-summary .piece-count strong{font-size:10px;margin-bottom:2px}
 #view-live .player-summary .piece-count__summary{margin-top:2px}
-#view-live .player-summary .piece-count__captured{display:block;margin-top:3px;color:#c6e9df;font-size:11px}
-#view-live .last-move-note{min-height:25px;margin:6px 0;color:#c1e9e5;font-size:12px;font-weight:650}
+#view-live .player-summary .piece-count__captured{display:block;margin-top:3px;color:var(--tx-2);font-size:11px}
+#view-live .last-move-note{min-height:25px;margin:6px 0;color:var(--tx-2);font-size:12px;font-weight:650}
 #view-live .controls{margin-top:8px}
 #view-live button:disabled{cursor:not-allowed}
-#view-live .controls-note{min-height:19px;margin-top:4px;color:#edcc91;font-size:12px;line-height:1.5}
-#view-live button:focus-visible{outline:3px solid #f1d99d;outline-offset:3px}
+#view-live .controls-note{min-height:19px;margin-top:4px;color:var(--am-fg);font-size:12px;line-height:1.5}
+#view-live button:focus-visible{outline:3px solid var(--am-fg);outline-offset:3px}
 @media(orientation:landscape) and (width > 760px){
  #view-live .board{max-width:min(100%,560px,max(300px,calc(100dvh - 445px)))}
  #view-live .layout>.panel{padding:13px}
@@ -45,7 +45,7 @@
 .piece-inventory-item .piece-svg{width:1.4em;height:1.4em}
 .piece-inventory-item--zero .piece-svg{opacity:.6;filter:grayscale(1)}
 .piece-inventory-item--zero{position:relative}
-.piece-inventory-item--zero:after{content:"";position:absolute;left:0;right:0;top:50%;border-top:2px solid #ff9b9b;pointer-events:none}
+.piece-inventory-item--zero:after{content:"";position:absolute;left:0;right:0;top:50%;border-top:2px solid var(--dn-fg);pointer-events:none}
 #piece-style{display:block;max-width:100%;margin:8px 0}
 .piece-style-row{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));max-width:360px}
 .piece-style-cell{display:flex;align-items:center;justify-content:center;aspect-ratio:1;background:#a9c4c1;color:#fff;font-size:clamp(22px,5vw,38px);text-shadow:0 1px 2px #222}
@@ -61,7 +61,7 @@
 
 
 /* #303 A2: keep the actual match state before the board in DOM and layout. */
-#view-live .live-match-summary{min-width:0;margin:0 0 8px;padding:8px 10px;border:1px solid #304653;border-radius:10px;background:#0d1921;overflow-wrap:anywhere}
+#view-live .live-match-summary{min-width:0;margin:0 0 8px;padding:8px 10px;border:1px solid var(--ln);border-radius:10px;background:var(--s1);overflow-wrap:anywhere}
 #view-live .live-match-summary h3{margin:0 0 4px;font-size:13px;color:var(--arena-text)}
 #view-live .live-match-state{display:grid;gap:3px;min-width:0}
 #view-live .live-match-summary .status{margin:0;min-height:0;font-size:12px}

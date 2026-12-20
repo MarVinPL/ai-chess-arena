@@ -91,7 +91,10 @@ class ArenaAuthHttpTests(unittest.TestCase):
             with patch.object(server, "DB", db_path):
                 self.assertEqual(self.request(route)[0], 401)
                 self.assertEqual(self.request(route, cookie=f"worker_token={token}")[0], 401)
-                self.assertEqual(self.request("/remote-workers")[0], 401)
+                # Browser page without a session: redirected to the login form (the final hop is the public login page).
+                status, body, _ = self.request("/remote-workers")
+                self.assertEqual(status, 200)
+                self.assertIn("Zaloguj się", body.decode("utf-8"))
                 cookie = server.arena_auth.session_cookie(
                     server.arena_auth.create_session_token("arena")
                 ).split(";", 1)[0]

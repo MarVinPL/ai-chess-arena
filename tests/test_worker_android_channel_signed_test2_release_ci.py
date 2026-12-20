@@ -41,9 +41,9 @@ def test_untrusted_pr_source_compiles_without_signing_secrets():
     assert "contents: write" not in build
     assert "persist-credentials: false" in build
     assert "npx tauri android build --apk --target aarch64 --ci --debug" in build
-    assert "actions/upload-artifact@v6" in build
-    assert "actions/download-artifact@v4" in sign
-    assert "actions/download-artifact@v4" in publish
+    assert "actions/upload-artifact@v7" in build
+    assert "actions/download-artifact@v8" in sign
+    assert "actions/download-artifact@v8" in publish
     assert sign.index("name: Verify exact build artifact before restoring the keystore") < sign.index("name: Re-sign using isolated original debug key")
     assert "No signing" not in build  # no misleading success claim
 

@@ -2,7 +2,8 @@
 
 # AG-06 (#710): the graph page renders data read from GitHub, so it gets a strict policy.
 # Same-origin assets only, no inline script, no framing; the page has no inline style.
-GRAPH_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
+# #749: font-src 'self' for the self-hosted OFL fonts of the theme tokens.
+GRAPH_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; "
              "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 HTML_CSP = {'graph.html': GRAPH_CSP}
 
@@ -22,6 +23,8 @@ def send_html_file(self, ROOT, filename, code=200):
 def send_panel_asset(self, ROOT, url_path):
     # Exact URL allowlist: never interpolate user input into a filesystem path.
     assets = {
+        '/assets/theme-tokens.css': ('web/css/theme-tokens.css', 'text/css; charset=utf-8'),
+        '/assets/theme.js': ('web/js/theme.js', 'text/javascript; charset=utf-8'),
         '/assets/arena.css': ('web/css/arena.css', 'text/css; charset=utf-8'),
         '/assets/arena.js': ('web/js/arena.js', 'text/javascript; charset=utf-8'),
         '/assets/panel-icons.js': ('web/js/panel-icons.js', 'text/javascript; charset=utf-8'),
@@ -41,6 +44,7 @@ def send_panel_asset(self, ROOT, url_path):
         '/assets/leaderboard-tools.js': ('web/js/leaderboard-tools.js', 'text/javascript; charset=utf-8'),
         '/assets/remote-workers.css': ('web/css/remote-workers.css', 'text/css; charset=utf-8'),
         '/assets/remote-workers.js': ('web/js/remote-workers.js', 'text/javascript; charset=utf-8'),
+        '/assets/worker-credential-admin.js': ('web/js/worker-credential-admin.js', 'text/javascript; charset=utf-8'),
         '/assets/eval-bar.css': ('web/css/eval-bar.css', 'text/css; charset=utf-8'),
         '/assets/eval-bar.js': ('web/js/eval-bar.js', 'text/javascript; charset=utf-8'),
         '/assets/elo-history.css': ('web/css/elo-history.css', 'text/css; charset=utf-8'),
@@ -60,6 +64,10 @@ def send_panel_asset(self, ROOT, url_path):
             for piece in 'KQRBNP':
                 name = color + piece + '.svg'
                 assets[f'/assets/pieces/{style}/{name}'] = (f'web/pieces/{style}/{name}', 'image/svg+xml')
+    for family in ('inter', 'space-grotesk', 'jetbrains-mono'):
+        for subset in ('latin', 'latin-ext'):
+            name = f'{family}-{subset}-wght-normal.woff2'
+            assets[f'/assets/fonts/{name}'] = (f'web/vendor/fonts/{name}', 'font/woff2')
     entry = assets.get(url_path)
     if entry is None:
         self.send_error(404)
