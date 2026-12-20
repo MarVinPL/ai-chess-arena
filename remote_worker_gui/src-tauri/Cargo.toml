@@ -32,7 +32,7 @@ tokio = { version = "1", features = ["sync", "time"] }
 # Android-only PackageManager inspection of staged APK and installed package.
 # Both crates are already present in Cargo.lock.
 [target.'cfg(target_os = "android")'.dependencies]
-jni = "=0.21.1"
+jni = "=0.22.5"
 ndk-context = "=0.1.1"
 
 

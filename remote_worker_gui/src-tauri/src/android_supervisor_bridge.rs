@@ -1,6 +1,6 @@
 //! Android-only IPC to the independently signed STOP supervisor APK.
 //! The Worker never has the observer key or an endpoint for signing evidence.
-use jni::{objects::{JClass, JObject, JValue}, JNIEnv, JavaVM};
+use jni::{objects::{JClass, JObject, JValue}, Env};
 use std::os::fd::AsRawFd;
 use crate::android_supervisor_handoff::Handoff;
 use crate::android_model_runtime_guard::ModelSession;
@@ -14,32 +14,24 @@ fn certificate() -> Result<&'static str, String> {
 }
 
 fn with_bridge<T>(
-    action: impl FnOnce(&mut JNIEnv<'_>, &JClass<'_>, &JObject<'_>) -> jni::errors::Result<T>,
+    action: impl FnOnce(&mut Env<'_>, &JClass<'_>, &JObject<'_>) -> jni::errors::Result<T>,
 ) -> Result<T, String> {
-    let ctx = ndk_context::android_context();
-    let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }.map_err(|_| ERROR)?;
-    let mut env = vm.attach_current_thread().map_err(|_| ERROR)?;
-    let result = (|| {
-        let context = unsafe { JObject::from_raw(ctx.context().cast()) };
-        let loader = env.call_method(&context, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
+    crate::jni_bridge::with_context(|env, context| {
+        let loader = env.call_method(context, jni::jni_str!("getClassLoader"), jni::jni_sig!("()Ljava/lang/ClassLoader;"), &[])?.l()?;
         let name = env.new_string("pl.marvin.aichessarena.worker.WorkerSupervisorBridge")?;
-        let class = env.call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;",
+        let class = env.call_method(&loader, jni::jni_str!("loadClass"), jni::jni_sig!("(Ljava/lang/String;)Ljava/lang/Class;"),
             &[JValue::Object(name.as_ref())])?.l()?;
-        action(&mut env, &JClass::from(class), &context)
-    })();
-    if env.exception_check().map_err(|_| ERROR)? {
-        env.exception_clear().map_err(|_| ERROR)?;
-        return Err(ERROR.into());
-    }
-    result.map_err(|_| ERROR.into())
+        let class = unsafe { JClass::from_raw(env, class.into_raw()) };
+        Ok(action(env, &class, context)?)
+    }).map_err(|_| ERROR.to_string())
 }
 
 pub(crate) fn check_peer() -> Result<(), String> {
     let pin = certificate()?;
     let trusted = with_bridge(|env, class, context| {
         let pin = env.new_string(pin)?;
-        env.call_static_method(class, "checkPeer",
-            "(Landroid/content/Context;Ljava/lang/String;)Z",
+        env.call_static_method(class, jni::jni_str!("checkPeer"),
+            jni::jni_sig!("(Landroid/content/Context;Ljava/lang/String;)Z"),
             &[JValue::Object(context), JValue::Object(pin.as_ref())])?.z()
     })?;
     if trusted { Ok(()) } else { Err(ERROR.into()) }
@@ -56,8 +48,8 @@ pub(crate) fn transfer(handoff: &Handoff, model: &crate::android_model_source::A
         let job = env.new_string(handoff.job_id())?;
         let lease = env.new_string(handoff.lease_sha256())?;
         let model = env.new_string(&model.sha256)?;
-        env.call_static_method(class, "transfer",
-            "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JI)Z",
+        env.call_static_method(class, jni::jni_str!("transfer"),
+            jni::jni_sig!("(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JI)Z"),
             &[JValue::Object(context), JValue::Object(pin.as_ref()), JValue::Object(origin.as_ref()),
               JValue::Object(worker.as_ref()), JValue::Object(job.as_ref()), JValue::Object(lease.as_ref()),
               JValue::Object(model.as_ref()), JValue::Long(size), JValue::Int(session.file.as_raw_fd())])?.z()
@@ -73,8 +65,8 @@ pub(crate) fn recover(handoff: &Handoff) -> Result<bool, String> {
         let worker = env.new_string(handoff.worker_id())?;
         let job = env.new_string(handoff.job_id())?;
         let lease = env.new_string(handoff.lease_sha256())?;
-        env.call_static_method(class, "recover",
-            "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Z",
+        env.call_static_method(class, jni::jni_str!("recover"),
+            jni::jni_sig!("(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Z"),
             &[JValue::Object(context), JValue::Object(pin.as_ref()), JValue::Object(origin.as_ref()),
               JValue::Object(worker.as_ref()), JValue::Object(job.as_ref()), JValue::Object(lease.as_ref())])?.z()
     })
@@ -83,7 +75,7 @@ pub(crate) fn recover(handoff: &Handoff) -> Result<bool, String> {
 pub(crate) fn release(handoff: &Handoff) -> Result<(), String> {
     with_bridge(|env, class, _| {
         let lease = env.new_string(handoff.lease_sha256())?;
-        env.call_static_method(class, "release", "(Ljava/lang/String;)V", &[JValue::Object(lease.as_ref())])?;
+        env.call_static_method(class, jni::jni_str!("release"), jni::jni_sig!("(Ljava/lang/String;)V"), &[JValue::Object(lease.as_ref())])?;
         Ok(())
     })
 }
