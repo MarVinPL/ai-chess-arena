@@ -45,8 +45,9 @@ class FakeGitHub:
         if route == "git/matching-refs/tags/android-release-code/":
             with self.lock:
                 return list(self.refs.values())
-        if route == "git/matching-refs/tags/worker-":
-            return [{"ref": f"refs/tags/{tag}"} for tag in self.worker_tags]
+        if route.startswith("git/matching-refs/tags/worker-"):
+            prefix = route.removeprefix("git/matching-refs/tags/")
+            return [{"ref": f"refs/tags/{tag}"} for tag in self.worker_tags if tag.startswith(prefix)]
         if route == "releases?per_page=100":
             return self.releases
         if route.startswith("git/ref/tags/"):
@@ -772,6 +773,27 @@ def test_release_candidates_reject_incomplete_publications(claimed_release, faul
     elif fault == "changed-tag":
         api.published_refs[operation["release_tag"]]["object"]["sha"] = "0" * 40
     with pytest.raises(registry.RegistryError):
+        registry.release_candidates(api)
+
+
+def test_windows_worker_tags_are_not_android_history(claimed_release):
+    # Windows updater publishes worker-windows-* tags; they must not poison
+    # the Android registry (feed, metadata and the next APK release).
+    api, operation, code = claimed_release
+    registry.reconcile_publication(api, operation, code)
+    expected = registry.release_candidates(api)
+    api.worker_tags += ["worker-windows-v0.1.8", "worker-windows-stable"]
+    api.releases += [
+        {"tag_name": "worker-windows-v0.1.8", "draft": False, "prerelease": False},
+        {"tag_name": "worker-windows-stable", "draft": False, "prerelease": False},
+    ]
+    assert registry.release_candidates(api) == expected
+    registry.release_metadata(api, code)
+    assert not registry.is_android_worker_tag("worker-windows-v0.1.8")
+    assert registry.is_android_worker_tag("worker-v0.1.8")
+    # An Android-shaped tag that the registry does not know still fails closed.
+    api.worker_tags.append("worker-v9.9.9")
+    with pytest.raises(registry.RegistryError, match="unaccounted"):
         registry.release_candidates(api)
 
 

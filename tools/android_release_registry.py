@@ -38,6 +38,8 @@ NUMBER = r"[1-9][0-9]{0,8}"
 RUN_NUMBER = r"[1-9][0-9]{0,19}"
 SIGN_INTENT_KEY = rf"sign-intent-({RUN_NUMBER})-({NUMBER})"
 SIGNED_ARTIFACT = "worker-release-original-key-verified"
+# Android release tags; ``worker-windows-*`` belongs to the Windows updater.
+ANDROID_TAG_PREFIX = "worker-v"
 SIGNING_STEP = "Re-sign APK using original debug cert in isolated trusted job"
 VERSION = r"(?:0|[1-9][0-9]{0,2})(?:\.(?:0|[1-9][0-9]{0,2})){2}"
 
@@ -506,14 +508,24 @@ def record_stage(api, request, code, stage, *, fingerprint, unsigned_sha256, bui
     return record
 
 
+def is_android_worker_tag(tag):
+    """Android Worker tags are ``worker-v<version>[-test.N]``.
+
+    Other Worker platforms publish in their own namespace (for example the
+    Windows updater uses ``worker-windows-*``) and are not Android history.
+    """
+    return isinstance(tag, str) and tag.startswith(ANDROID_TAG_PREFIX)
+
+
 def check_release_history(api, records, *, prepared_tag=None, release_list=None):
     allowed = set(HISTORICAL_CODES) | {entry["release_tag"] for entry in records.values()}
-    refs = api("git/matching-refs/tags/worker-", pages=True)
+    refs = api(f"git/matching-refs/tags/{ANDROID_TAG_PREFIX}", pages=True)
     tags = {ref["ref"].removeprefix("refs/tags/") for ref in refs}
+    require(all(is_android_worker_tag(tag) for tag in tags), "unexpected Worker tag listing")
     if release_list is None:
         release_list = api("releases?per_page=100", pages=True)
     releases = {entry["tag_name"] for entry in release_list}
-    worker = tags | {tag for tag in releases if tag.startswith("worker-")}
+    worker = tags | {tag for tag in releases if is_android_worker_tag(tag)}
     require(worker <= allowed, "unaccounted Worker tag or release")
     if prepared_tag is not None and prepared_tag not in releases:
         worker.discard(prepared_tag)
@@ -1451,7 +1463,7 @@ def release_candidates(api):
     published = {}
     for release in releases:
         tag = release["tag_name"]
-        if not tag.startswith("worker-") or tag in HISTORICAL_CODES:
+        if not is_android_worker_tag(tag) or tag in HISTORICAL_CODES:
             continue
         require(type(release["draft"]) is bool, "invalid draft flag")
         if release["draft"]:

@@ -249,6 +249,8 @@ C5.3E.1 usuwa źródłowo historyczne obejście brakujących reguł ProGuard i k
 
 C5.3E.2 przygotowuje W10 w izolowanym AppPlugin.kt: bezpośrednie publiczne API OnBackPressedDispatcher, bez zmiany historii WebView, listenerów i sekwencji wyłączenie/delegacja/aktualizacja. Wyjątki zachowują dotychczasową semantykę. Wry ma osobny legacy callback poza zakresem; rzeczywisty graf AndroidX i zachowanie Back pozostają do odbioru.
 
+Rejestr wydań Androida (`tools/android_release_registry.py`, [#815](https://github.com/MarVinPL/ai-chess-arena/issues/815)) uznaje za historię Androida tylko tagi i wydania `worker-v*`. Tagi Workera Windows (`worker-windows-*`) mają własną przestrzeń i nie blokują feedu `/api/android-worker/release-candidates/v1` ani zaufanego wydania APK; nieznany tag `worker-v*` nadal blokuje rejestr.
+
 Zaufane wydanie (`worker-android-trusted-release.yml`) od 20.12.2026 odczytuje skrót certyfikatu podpisanego APK tak samo, akceptując format Build Tools 37 (`V3.0 Signer:`) i dawny (`Signer #1`); oczekiwany certyfikat pozostaje ten sam.
 
 W kroku weryfikacji podpisu CI (`android-worker-apk.yml`, #652) wynik `apksigner verify --print-certs` jest zapisywany do zmiennej przed odczytem skrótu SHA-256 certyfikatu przez `awk`, co zapobiega błędom `SIGPIPE` pod `set -euo pipefail` bez zmiany zasad weryfikacji podpisu ani polityki compile-only.
@@ -259,6 +261,7 @@ W warstwie koordynatora `ArenaPhoneMoveProvider` przekazuje dokładny selektor A
 
 Klient HTTPS Workera (`tls::client_builder`) na Androidzie weryfikuje certyfikaty serwera wbudowanymi korzeniami Mozilli (`webpki-root-certs`, `tls_certs_only`). Domyślny weryfikator platformowy reqwest 0.13 (`rustls-platform-verifier`) wymaga inicjalizacji po stronie Javy, której aplikacja nie wykonuje, i panikuje przy pierwszym żądaniu HTTPS; zapis tokenu, który najpierw łączy się z Areną, wisiał wtedy bez komunikatu. Pozostałe platformy zachowują weryfikator systemowy. Fizyczny odbiór na telefonie pozostaje odrębny.
 
+Gdy token jest zapisany w magazynie Androida, ekran „Połącz” nie pokazuje pustego pola tokenu z przyciskiem „Pokaż”: widoczna jest notatka „Token zapisany w tym urządzeniu.”, „Sprawdź połączenie HTTPS” i „Zmień token”. Po „Zmień token” wracają pole, „Pokaż” i „Zapisz token”. Zmiana dotyczy wyłącznie prezentacji; token nadal nie jest nigdy odczytywany ani wyświetlany.
 ## Ikona launchera: skoczek Areny (#811)
 
 `android-pawn.svg` zawiera od #811 logo skoczka na pełnym turkusowym tle; skoczek mieści się w strefie bezpiecznej ikony adaptacyjnej (środkowe 66%). Nazwa pliku i skrypt `android/install_pawn_icons.sh` pozostały, więc kolejność generowania ikon w workflowach i weryfikacja `verify_apk_launcher.py` są bez zmian. Telefon pokaże nową ikonę dopiero po instalacji następnego APK (decyzja właściciela z 20.12.2026: wdrożenie razem z nową wersją Workera Android); fizyczna kontrola ikony na urządzeniu należy do tego wydania.
