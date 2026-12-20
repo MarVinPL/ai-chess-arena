@@ -7,6 +7,9 @@ const { responseFor } = require('./visual-preview.cjs');
 const { verifyBrowserSandbox } = require('./sandbox-check.cjs');
 const ROOT = path.resolve(__dirname, '../..');
 const ORIGIN = 'http://arena.test';
+// The shared fixture allowlist must also serve move telemetry and its styles.
+assert.ok(responseFor(ORIGIN+'/assets/move-telemetry.js','GET')?.asset);
+assert.ok(responseFor(ORIGIN+'/assets/move-telemetry.css','GET')?.asset);
 const sizes = [[359,800],[360,800],[390,844],[430,932],[844,390],[1348,926]];
 const fen = '4k3/8/8/8/8/8/4P3/4K3 w - - 0 1';
 const longName = 'Model-'+'LongName1234567890'.repeat(8);
@@ -393,19 +396,46 @@ async function verifyRemoteContract(browser,width,height,acceptance=false){
             assert.ok((await page.locator('#white').textContent()).includes(longName));
           }
           const layout=await page.evaluate(()=>{
-            const selectors=['.live-match-summary','.player-summary--black','#board','.player-summary--white','#view-live .layout .controls','#moves'];
-            const nodes=selectors.map(s=>document.querySelector(s)), rects=nodes.map(n=>n.getBoundingClientRect());
             const compact=matchMedia('(orientation:portrait),(max-width:760px)').matches;
+            const selectors=compact
+              ? ['#variant-rules','.player-summary--black','#board','.player-summary--white','.live-match-summary','#tournament-roster-counters','#view-live .layout .controls','#moves']
+              : ['.live-match-summary','#variant-rules','#tournament-roster-counters','.player-summary--black','#board','.player-summary--white','#view-live .layout .controls','#moves'];
+            const nodes=selectors.map(s=>document.querySelector(s)), rects=nodes.map(n=>n.getBoundingClientRect());
             const order=nodes.slice(1).every((n,i)=>Boolean(nodes[i].compareDocumentPosition(n)&Node.DOCUMENT_POSITION_FOLLOWING));
-            const visualOrder=rects.slice(1,compact?6:5).every((r,i)=>rects[i].bottom<=r.top+1);
-            const contentFits=nodes.slice(0,5).every((n,i)=>rects[i].left>=-1&&rects[i].right<=innerWidth+1&&n.scrollWidth<=n.clientWidth+1);
+            const visualOrder=rects.slice(1,compact?nodes.length:nodes.length-1).every((r,i)=>rects[i].bottom<=r.top+1);
+            const contentFits=nodes.slice(0,-1).every((n,i)=>rects[i].left>=-1&&rects[i].right<=innerWidth+1&&n.scrollWidth<=n.clientWidth+1);
             const unique=['active-players','generating-model','match-kind','live-stage','board','moves','step','run','stop','reset'].every(id=>document.querySelectorAll('#'+id).length===1);
-            const playerColumns=[nodes[1],nodes[3]].map(n=>getComputedStyle(n).gridTemplateColumns.split(/\s+/).length);
-            return {compact,order,visualOrder,contentFits,unique,playerColumns,docWidth:document.documentElement.scrollWidth,innerWidth,boardY:Math.round(rects[2].top+scrollY),stateY:Math.round(rects[0].top+scrollY)};
+            const playerColumns=['.player-summary--black','.player-summary--white'].map(s=>getComputedStyle(document.querySelector(s)).gridTemplateColumns.split(/\s+/).length);
+            return {compact,order,visualOrder,contentFits,unique,playerColumns,docWidth:document.documentElement.scrollWidth,innerWidth,boardY:Math.round(document.querySelector('#board').getBoundingClientRect().top+scrollY),stateY:Math.round(document.querySelector('.live-match-summary').getBoundingClientRect().top+scrollY)};
           });
           assert.ok(layout.order&&layout.visualOrder&&layout.contentFits&&layout.unique&&layout.docWidth<=layout.innerWidth+1,JSON.stringify(layout));
           assert.deepEqual(layout.playerColumns,width<=359?[1,1]:[2,2]);
           console.log(width+'x'+height+' '+(data?.stage??'unavailable')+' PASS; summary y='+layout.stateY+', board y='+layout.boardY);
+        }
+        assert.equal(await page.locator('#league-message').getAttribute('role'),'status');
+        if(width===390){
+          const control=page.locator('#kiosk-mode-toggle');
+          await control.focus();
+          const original=await control.elementHandle();
+          for(const [w,h,compact] of [[844,390,false],[390,844,true]]){
+            await page.setViewportSize({width:w,height:h});
+            await page.waitForFunction(compact=>{
+              const summary=document.querySelector('.live-match-summary'),board=document.querySelector('#board');
+              return Boolean(board.compareDocumentPosition(summary)&Node.DOCUMENT_POSITION_FOLLOWING)===compact;
+            },compact);
+            assert.ok(await original.evaluate(node=>node===document.querySelector('#kiosk-mode-toggle')&&node===document.activeElement));
+            assert.equal(await control.count(),1);
+            const expected=await page.evaluate(()=>{
+              const nodes=[...document.querySelectorAll('button,a[href],input,select,textarea,[tabindex]')].filter(n=>n.tabIndex>=0&&!n.disabled&&n.getClientRects().length&&getComputedStyle(n).visibility!=='hidden');
+              return nodes[nodes.indexOf(document.activeElement)+1]?.id;
+            });
+            assert.ok(expected);
+            await page.keyboard.press('Tab');
+            assert.equal(await page.evaluate(()=>document.activeElement.id),expected);
+            await control.focus();
+          }
+          await original.dispose();
+          console.log('RESPONSIVE_FOCUS_AND_NODE_IDENTITY PASS');
         }
         assert.deepEqual(errors,[]);
         assert.deepEqual(blocked,[]);

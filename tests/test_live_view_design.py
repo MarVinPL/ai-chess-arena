@@ -6,11 +6,13 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CSS = (ROOT / "web/css/board-redesign.css").read_text(encoding="utf-8")
+HTML = (ROOT / "index.html").read_text(encoding="utf-8")
 BLOCK = CSS[CSS.index("/* #751 (EPIC #756)"):]
 
 
 class LiveViewDesignTests(unittest.TestCase):
     def test_empty_league_message_keeps_status_region_without_gap(self):
+        self.assertIn('id="league-message" class="status" role="status"', HTML)
         self.assertIn("#league-message:empty{min-height:0;margin:0}", BLOCK)
         self.assertNotIn("#league-message:empty{display:none", BLOCK)
 
