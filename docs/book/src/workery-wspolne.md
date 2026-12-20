@@ -153,3 +153,5 @@ Gdy token Workera trzeba wymienić (wygasł, wyciekł lub aplikacja straciła ma
 ## Ukrycie Workera na liście (#691)
 
 Stary lub nieużywany wpis Workera można w panelu ukryć (Admin): znika z listy urządzeń, ale jego token i dane zostają, a ukrycie można cofnąć. To nie unieważnia tokenu.
+
+Zakładka „Aktualizacje” ([#815](https://github.com/MarVinPL/ai-chess-arena/issues/815)) dopisuje do komunikatu o nieudanym sprawdzeniu wydań lub stanu zadań powód zwrócony przez aplikację (najwyżej 200 znaków, bez tokenu). Gdy lokalne dzienniki aktualizacji nie są zainicjalizowane, zamiast surowego błędu pokazuje, że administrator musi otworzyć okno „Zezwól na aktualizację teraz”, a potem w ciągu 30 s trzeba nacisnąć „Uzgodnij dzienniki aktualizacji”.
