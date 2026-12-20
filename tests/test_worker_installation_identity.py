@@ -77,6 +77,33 @@ const fresh = launch(new Map());
 assert.notEqual(fresh.id, first.id);
 const corrupt = new Map([[key, 'bad']]);
 assert.match(launch(corrupt).id, /^android_[0-9a-f]{32}$/);
+// Device-name upgrade: only for a freshly generated identity, once, and never over an edited or stored one.
+async function launchWithModel(storage, model, editBefore) {
+  const events = {};
+  const fields = {workerId: {value: '', addEventListener: (name, fn) => {events[name]=fn;}}, backendStatus: {textContent: ''}};
+  vm.runInNewContext(source, {
+    document: {getElementById: name => fields[name]},
+    localStorage: {getItem: name => storage.get(name) ?? null, setItem: (name, value) => storage.set(name, value)},
+    crypto: {getRandomValues: bytes => webcrypto.getRandomValues(bytes)},
+    navigator: {userAgentData: {getHighEntropyValues: async () => ({model})}}
+  });
+  if (editBefore) {fields.workerId.value = editBefore; await events.change();}
+  await new Promise(resolve => setTimeout(resolve, 10));
+  return fields.workerId.value;
+}
+(async () => {
+  const s1 = new Map();
+  const named = await launchWithModel(s1, 'Pixel 8');
+  assert.match(named, /^android_pixel8_[0-9a-f]{8}$/);
+  assert.equal(s1.get(key), named);
+  assert.match(await launchWithModel(new Map(), 'K'), /^android_[0-9a-f]{32}$/);
+  assert.match(await launchWithModel(new Map(), ''), /^android_[0-9a-f]{32}$/);
+  const s2 = new Map();
+  assert.equal(await launchWithModel(s2, 'Pixel 8', 'android_marvin_01'), 'android_marvin_01');
+  assert.equal(s2.get(key), 'android_marvin_01');
+  const s3 = new Map([[key, 'android_marvin_01']]);
+  assert.equal(await launchWithModel(s3, 'Pixel 8'), 'android_marvin_01');
+})().catch(error => {console.error(error); process.exit(1);});
 for (const failure of [launch(new Map(), true), launch(new Map(), false, true), launch(new Map(), false, false, true)]) {
   assert.equal(failure.id, '');
   assert.ok(failure.status.includes('Wpisz go ręcznie'));

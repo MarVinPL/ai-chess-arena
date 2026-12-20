@@ -209,9 +209,35 @@ function persistWorkerIdentity(){
   return false;
  }
 }
+// A freshly generated identity may be replaced once by a name built from the device model
+// (e.g. android_pixel8_1a2b3c4d). Never touches an identity the user edited or that was stored earlier.
+function deviceNameIdentity(model){
+ const slug=String(model||'').toLowerCase().replace(/[^a-z0-9]+/g,'').slice(0,24);
+ if(slug.length<2)return null;
+ const bytes=new Uint8Array(4);
+ crypto.getRandomValues(bytes);
+ const id='android_'+slug+'_'+Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
+ return validWorkerIdentity(id)?id:null;
+}
+function adoptDeviceNameIdentity(generated){
+ try {
+  const data=typeof navigator!=='undefined'?navigator.userAgentData:null;
+  if(!data||typeof data.getHighEntropyValues!=='function')return;
+  data.getHighEntropyValues(['model']).then(values=>{
+   if(workerIdField.value!==generated||localStorage.getItem(workerIdentityKey)!==generated)return;
+   const id=deviceNameIdentity(values&&values.model);
+   if(!id)return;
+   localStorage.setItem(workerIdentityKey,id);
+   if(localStorage.getItem(workerIdentityKey)!==id){localStorage.setItem(workerIdentityKey,generated);return;}
+   workerIdField.value=id;
+  }).catch(()=>{});
+ }catch(_error){}
+}
 try {
  let id=localStorage.getItem(workerIdentityKey);
+ let generatedNow=false;
  if(!validWorkerIdentity(id)){
+  generatedNow=true;
   const bytes=new Uint8Array(16);
   crypto.getRandomValues(bytes);
   id='android_'+Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
@@ -219,6 +245,7 @@ try {
   if(localStorage.getItem(workerIdentityKey)!==id)throw Error('storage verification');
  }
  workerIdField.value=id;
+ if(generatedNow)adoptDeviceNameIdentity(id);
 }catch(_error){
  document.getElementById('backendStatus').textContent='Nie udało się wczytać identyfikatora urządzenia. Wpisz go ręcznie.';
 }
