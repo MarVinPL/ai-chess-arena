@@ -104,6 +104,26 @@ async function launchWithModel(storage, model, editBefore) {
   const s3 = new Map([[key, 'android_marvin_01']]);
   assert.equal(await launchWithModel(s3, 'Pixel 8'), 'android_marvin_01');
 })().catch(error => {console.error(error); process.exit(1);});
+// Optional device name button: explicit click only.
+{
+  const events = {}; let click = null;
+  const fields = {workerId: {value: '', addEventListener: (n, f) => {events[n]=f;}}, backendStatus: {textContent: ''},
+    deviceLabel: {value: 'Telefon Marcina!'}, applyDeviceLabel: {addEventListener: (n, f) => {click = f;}}};
+  const storage = new Map();
+  vm.runInNewContext(source, {document: {getElementById: n => fields[n]},
+    localStorage: {getItem: n => storage.get(n) ?? null, setItem: (n, v) => storage.set(n, v)},
+    crypto: {getRandomValues: b => webcrypto.getRandomValues(b)}});
+  const before = fields.workerId.value;
+  click();
+  assert.match(fields.workerId.value, /^android_telefon_marcina_[0-9a-f]{8}$/);
+  assert.equal(storage.get(key), fields.workerId.value);
+  assert.notEqual(fields.workerId.value, before);
+  fields.deviceLabel.value = 'x';
+  const kept = fields.workerId.value;
+  click();
+  assert.equal(fields.workerId.value, kept);
+  assert.ok(fields.backendStatus.textContent.includes('Wpisz nazwę'));
+}
 for (const failure of [launch(new Map(), true), launch(new Map(), false, true), launch(new Map(), false, false, true)]) {
   assert.equal(failure.id, '');
   assert.ok(failure.status.includes('Wpisz go ręcznie'));

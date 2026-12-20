@@ -131,3 +131,5 @@ Ciąg dalszy #754, wyłącznie wygląd. „Połącz” pokazuje numerowane kroki
 ## Identyfikator komputera z nazwy urządzenia (#691)
 
 Przy pierwszym uruchomieniu aplikacja generuje identyfikator `android_` + 32 znaki hex. Jeśli WebView udostępnia model urządzenia (`navigator.userAgentData.getHighEntropyValues(['model'])`, minimum 2 znaki alfanumeryczne), ten świeżo wygenerowany identyfikator jest raz zastępowany nazwą w rodzaju `android_pixel8_1a2b3c4d`. Nie dotyczy to identyfikatora zapisanego wcześniej ani edytowanego ręcznie; pole pozostaje edytowalne, a ten sam identyfikator trzeba wkleić w panelu Admina przy tworzeniu tokenu.
+
+Zakładka „Połącz” ma też opcjonalne pole „Nazwa urządzenia” z przyciskiem „Użyj w identyfikatorze”: po kliknięciu pole identyfikatora dostaje `android_<nazwa>_<8 hex>` (nazwa małymi literami, znaki spoza `a-z0-9` zamienione na `_`) i jest zapisywane jak ręczna zmiana. Nic nie zmienia się samoczynnie przy starcie.
