@@ -8,8 +8,8 @@
 use crate::android_model_cache::{model_path, verify_model};
 use crate::android_resource_gate::{Operation, platform::Gate};
 use crate::android_model_source::{validate_model_source, ApprovedGguf};
-use jni::objects::{JClass, JObject, JString, JValue};
-use jni::{JavaVM, NativeMethod};
+use jni::objects::{JClass, JObject, JValue};
+use jni::{Env, EnvUnowned, NativeMethod};
 use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::fs::{self, File};
@@ -20,7 +20,7 @@ static PREPARATION: Mutex<Option<Arc<Mutex<PreparationCheck>>>> = Mutex::new(Non
 static PREPARATION_REVOKED: AtomicBool = AtomicBool::new(true);
 
 unsafe extern "system" fn native_preparation_allowed(
-    _env: jni::JNIEnv<'_>, _class: JClass<'_>,
+    _env: EnvUnowned<'_>, _class: JClass<'_>,
     force: jni::sys::jboolean,
 ) -> jni::sys::jboolean {
     if PREPARATION_REVOKED.load(Ordering::Acquire) { return jni::sys::JNI_FALSE; }
@@ -50,40 +50,31 @@ impl Drop for PreparationScope {
 }
 
 fn with_android_files<T>(
-    action: impl FnOnce(&mut jni::JNIEnv<'_>, &JObject<'_>, &JObject<'_>) -> Result<T, String>,
+    action: impl FnOnce(&mut Env<'_>, &JObject<'_>, &JObject<'_>) -> Result<T, String>,
 ) -> Result<T, String> {
-    let ctx = ndk_context::android_context();
-    let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }
-        .map_err(|_| "Brak Android JavaVM")?;
-    let mut env = vm.attach_current_thread()
-        .map_err(|_| "Nie można podłączyć wątku Android")?;
-    let context = unsafe { JObject::from_raw(ctx.context().cast()) };
-    let files = env.call_method(&context, "getFilesDir", "()Ljava/io/File;", &[])
-        .map_err(|_| "Brak katalogu plików Android")?
-        .l().map_err(|_| "Nieprawidłowy katalog aplikacji")?;
-    if files.is_null() {
-        return Err("Katalog prywatny Android jest niedostępny".into());
-    }
-    let result = action(&mut env, &context, &files);
-    if env.exception_check().unwrap_or(true) {
-        let _ = env.exception_clear();
-        return Err("Android JNI zgłosił błąd".into());
-    }
-    result
+    crate::jni_bridge::with_context_checked("Android JNI zgłosił błąd", |env, context| {
+        let files = env.call_method(context, jni::jni_str!("getFilesDir"), jni::jni_sig!("()Ljava/io/File;"), &[])
+            .map_err(|_| "Brak katalogu plików Android")?
+            .l().map_err(|_| "Nieprawidłowy katalog aplikacji")?;
+        if files.is_null() {
+            return Err("Katalog prywatny Android jest niedostępny".into());
+        }
+        Ok(action(env, context, &files)?)
+    }).map_err(|e| e.0)
 }
 
 /// Canonical app-private root shared with WorkerQuicTransport.kt.
 /// Unlike Tauri app_data_dir(), this resolves exactly Context.filesDir.
 pub(crate) fn android_gguf_cache_root() -> Result<PathBuf, String> {
     with_android_files(|env, _, files| {
-        let path = env.call_method(files, "getAbsolutePath", "()Ljava/lang/String;", &[])
+        let path = env.call_method(files, jni::jni_str!("getAbsolutePath"), jni::jni_sig!("()Ljava/lang/String;"), &[])
             .map_err(|_| "Nie można odczytać katalogu GGUF")?
             .l().map_err(|_| "Nieprawidłowa ścieżka Android")?;
         if path.is_null() {
             return Err("Pusta ścieżka cache Android".into());
         }
-        let root: String = env.get_string(&JString::from(path))
-            .map_err(|_| "Nie można odczytać ścieżki aplikacji")?.into();
+        let root: String = crate::jni_bridge::object_to_string(env, path)
+            .map_err(|_| "Nie można odczytać ścieżki aplikacji")?;
         if !root.starts_with('/') {
             return Err("Nieprawidłowy prywatny katalog aplikacji".into());
         }
@@ -114,27 +105,30 @@ fn download_verified_gguf_via_http3(
             .map_err(|_| "Błąd źródła GGUF Android")?;
         let sha = env.new_string(&approved.sha256)
             .map_err(|_| "Błąd identyfikatora GGUF Android")?;
-        let loader = env.call_method(context, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])
+        let loader = env.call_method(context, jni::jni_str!("getClassLoader"), jni::jni_sig!("()Ljava/lang/ClassLoader;"), &[])
             .map_err(|_| "Brak classloadera Android")?.l().map_err(|_| "Brak classloadera Android")?;
         let name = env.new_string("pl.marvin.aichessarena.worker.WorkerQuicTransport")
             .map_err(|_| "Brak nazwy mostu QUIC")?;
-        let class = env.call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;",
+        let class = env.call_method(&loader, jni::jni_str!("loadClass"), jni::jni_sig!("(Ljava/lang/String;)Ljava/lang/Class;"),
             &[JValue::Object(name.as_ref())])
             .map_err(|_| "Brak mostu QUIC")?.l().map_err(|_| "Brak mostu QUIC")?;
         if class.is_null() { return Err("Brak mostu QUIC".into()); }
-        let class = JClass::from(class);
-        env.register_native_methods(&class, &[NativeMethod {
-            name: "nativePreparationAllowed".into(), sig: "(Z)Z".into(),
-            fn_ptr: native_preparation_allowed as *mut std::ffi::c_void,
-        }]).map_err(|_| "Nie można zarejestrować kontroli dzierżawy")?;
+        let class = unsafe { JClass::from_raw(env, class.into_raw()) };
+        // SAFETY: native_preparation_allowed matches the static `(Z)Z` signature.
+        unsafe {
+            env.register_native_methods(&class, &[NativeMethod::from_raw_parts(
+                jni::jni_str!("nativePreparationAllowed"), jni::jni_str!("(Z)Z"),
+                native_preparation_allowed as *mut std::ffi::c_void,
+            )])
+        }.map_err(|_| "Nie można zarejestrować kontroli dzierżawy")?;
         let result = env.call_static_method(
             &class,
-            "downloadApproved",
-            "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;JJ)Ljava/lang/String;",
+            jni::jni_str!("downloadApproved"),
+            jni::jni_sig!("(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;JJ)Ljava/lang/String;"),
             &[
                 JValue::Object(context),
-                JValue::Object(&JObject::from(url)),
-                JValue::Object(&JObject::from(sha)),
+                JValue::Object(&url),
+                JValue::Object(&sha),
                 JValue::Long(i64::try_from(approved.size_bytes)
                     .map_err(|_| "GGUF przekracza limit Android")?),
                 JValue::Long(i64::try_from(reserve_bytes)
@@ -145,8 +139,8 @@ fn download_verified_gguf_via_http3(
         if result.is_null() {
             return Err("Brak protokołu odpowiedzi transferu".into());
         }
-        let protocol: String = env.get_string(&JString::from(result))
-            .map_err(|_| "Nie można odczytać użytego protokołu")?.into();
+        let protocol: String = crate::jni_bridge::object_to_string(env, result)
+            .map_err(|_| "Nie można odczytać użytego protokołu")?;
         if !matches!(protocol.as_str(), "h3" | "h2" | "http/1.1") {
             return Err("Nieznany protokół pobierania GGUF".into());
         }
@@ -182,7 +176,7 @@ where P: FnMut(u64, u64), L: FnMut(bool) -> Result<(), String> + Send + 'static 
         return Err("Aktualizacja blokuje transfer GGUF".into());
     }
     let sdk = with_android_files(|env, _, _| {
-        env.get_static_field("android/os/Build$VERSION", "SDK_INT", "I")
+        env.get_static_field(jni::jni_str!("android/os/Build$VERSION"), jni::jni_str!("SDK_INT"), jni::jni_sig!("I"))
             .map_err(|_| "Brak wersji Android")?.i().map_err(|_| "Brak wersji Android".into())
     })?;
     if sdk >= 34 {
@@ -323,20 +317,20 @@ where
 /// Explicit fixed-host HEAD diagnostic, independent of model transfer.
 pub(crate) fn probe_protocol() -> Result<String, String> {
     with_android_files(|env, context, _| {
-        let loader = env.call_method(context, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])
+        let loader = env.call_method(context, jni::jni_str!("getClassLoader"), jni::jni_sig!("()Ljava/lang/ClassLoader;"), &[])
             .map_err(|_| "Brak classloadera")?.l().map_err(|_| "Brak classloadera")?;
         let name = env.new_string("pl.marvin.aichessarena.worker.WorkerQuicTransport")
             .map_err(|_| "Brak nazwy mostu")?;
-        let class = env.call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;",
+        let class = env.call_method(&loader, jni::jni_str!("loadClass"), jni::jni_sig!("(Ljava/lang/String;)Ljava/lang/Class;"),
             &[JValue::Object(name.as_ref())])
             .map_err(|_| "Brak mostu QUIC")?.l().map_err(|_| "Brak mostu QUIC")?;
         if class.is_null() { return Err("Brak mostu QUIC".into()); }
-        let result = env.call_static_method(JClass::from(class), "probeProtocol",
-            "(Landroid/content/Context;)Ljava/lang/String;", &[JValue::Object(context)])
+        let result = env.call_static_method(unsafe { JClass::from_raw(env, class.into_raw()) }, jni::jni_str!("probeProtocol"),
+            jni::jni_sig!("(Landroid/content/Context;)Ljava/lang/String;"), &[JValue::Object(context)])
             .map_err(|_| "HttpEngine niedostępny")?.l().map_err(|_| "Brak odpowiedzi HTTP")?;
         if result.is_null() { return Err("Brak protokołu".into()); }
-        let protocol: String = env.get_string(&JString::from(result))
-            .map_err(|_| "Nieprawidłowy protokół")?.into();
+        let protocol: String = crate::jni_bridge::object_to_string(env, result)
+            .map_err(|_| "Nieprawidłowy protokół")?;
         if !matches!(protocol.as_str(), "h3" | "h2" | "http/1.1") {
             return Err("Nieznany protokół".into());
         }
