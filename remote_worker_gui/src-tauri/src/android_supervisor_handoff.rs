@@ -34,13 +34,13 @@ impl Handoff {
             version: 1,
             origin: crate::credential_vault::coordinator_url(base)?.origin().ascii_serialization(),
             worker_id: worker_id.into(), job_id: job_id.into(),
-            lease_sha256: format!("{:x}", Sha256::digest(lease.as_bytes())),
+            lease_sha256: crate::hexfmt::hex(Sha256::digest(lease.as_bytes())),
             assignment_sha256: {
                 let object = assignment.as_object().ok_or(ERROR)?;
                 let ordered: std::collections::BTreeMap<_, _> = object.iter().collect();
-                format!("{:x}", Sha256::digest(serde_json::to_vec(&ordered).map_err(|_| ERROR)?))
+                crate::hexfmt::hex(Sha256::digest(serde_json::to_vec(&ordered).map_err(|_| ERROR)?))
             },
-            admission_sha256: format!("{:x}", Sha256::digest(serde_json::to_vec(&(
+            admission_sha256: crate::hexfmt::hex(Sha256::digest(serde_json::to_vec(&(
                 model.model_id, model.version_id, model.decision_id, &model.sha256,
                 model.size_bytes, &model.source_url,
             )).map_err(|_| ERROR)?)),
