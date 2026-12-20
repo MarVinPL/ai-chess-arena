@@ -186,3 +186,7 @@ Czwarty etap EPIC #756, tylko wygląd (`web/css/arena.css`, sekcja #752). Konten
 ## Widok `/graph` w stylu „Nocna arena” (#753)
 
 Piąty etap EPIC #756. Kolory `/graph` pochodzą z tokenów panelu: otwarte węzły `--ok`, blokady `--dn`, krawędzie rodzic → dziecko `--mu`; kolory zamkniętych węzłów i kolejek mają własne wartości dla trybu jasnego i ciemnego. Strona słucha tego samego wyboru motywu co panel (`html[data-theme]` albo ustawienia systemu) i ma własny przycisk `#ag-theme` z atrybutem `data-theme-toggle`. Po zmianie motywu (przycisk lub system) `arena-graph.js` przerysowuje płótno; `theme.js` wysyła w tym celu zdarzenie `arena-theme-change`. Kafelki liczników, grupy filtrów i płótno mają tło i ramki z tokenów zamiast `currentColor`, liczby są w JetBrains Mono, a aktywny układ jest wyróżniony akcentem. CSP strony bez zmian (`font-src 'self'` z #749 wystarcza), model, endpointy i filtry bez zmian.
+
+## Ikona karty przeglądarki (#809)
+
+Wszystkie strony panelu (`/`, `/login`, `/graph`, `/remote-workers`) mają w `<head>` odnośniki do ikony karty: `/favicon.ico` (16, 32 i 48 px), `/favicon.svg` i `/apple-touch-icon.png` (180 px, ikona skrótu na ekranie telefonu). Ikona to skoczek na turkusowym tle akcentu „Nocna arena”, ten sam znak co `.brand-mark` w nagłówku. Pliki leżą w `web/icons/`. Ten sam plik `/favicon.svg` jest logo w nagłówku panelu (`img.brand-mark`, wcześniej glif ♞ z fontu) i na stronie logowania (wcześniej glif ♟), a z nagłówka `h1` zniknął osobny glif ♟, więc wszędzie widać jeden znak.

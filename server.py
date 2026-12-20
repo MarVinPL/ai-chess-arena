@@ -49,7 +49,7 @@ from remote_worker_http_validation import read_worker_json, WorkerRequestError
 from remote_worker_rate_policy import WorkerRatePolicy
 from worker_backend import dispatch_worker_post
 from web_panel_backend import dispatch_panel_get, dispatch_panel_post
-from web_panel_assets import send_html_file, send_panel_asset
+from web_panel_assets import send_html_file, send_panel_asset, send_public_icon
 import remote_worker_jobs
 import remote_worker_update_events
 import remote_worker_version_reports
@@ -1870,6 +1870,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
             snapshot = _android_release_feed.read()
             self.send_json(snapshot, 200 if snapshot["state"] == "verified" else 503)
+            return
+        if send_public_icon(self, ROOT, path):
             return
         dispatch_panel_get(
             self, path, raw_path, DB=DB, lock=lock, state=state, get_live=get_live,

@@ -162,7 +162,7 @@ def test_platform_filters_rebuild_only_affected_icons():
 def test_android_launcher_uses_the_web_panel_pawn_without_external_assets():
     """Exact U+265F symbol from index.html, rendered as standalone vector for Android."""
     index = (ROOT / "index.html").read_text(encoding="utf-8")
-    assert "<h1>♟ Local AI Chess Arena</h1>" in index
+    assert '<h1>Local AI Chess Arena</h1>' in index  # #809: heading glyph replaced by the knight logo
     svg_path = ICONS / "android-pawn.svg"
     svg = svg_path.read_text(encoding="utf-8")
     root = ET.fromstring(svg)

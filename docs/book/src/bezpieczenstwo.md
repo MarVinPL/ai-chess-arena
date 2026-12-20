@@ -301,3 +301,7 @@ Nazwa wyświetlana Workera (#691) jest wyłącznie kosmetyczna: trasa `/api/admi
 Rotacja tokena (#691) ma własną flagę `ARENA_WORKER_CREDENTIAL_ROTATE` (domyślnie wyłączona), wymaga roli Admin, hasła (step-up), dokładnego Origin i CSRF, a nowy token zwraca tylko w jednej odpowiedzi 201. Receipty trzyma osobna tabela `worker_credential_rotations`, tworzona przy pierwszej rotacji. Rotacja tylko dla istniejącego `worker_id` (inaczej 404, bez tworzenia wiersza).
 
 Ukrywanie Workera (`/api/admin/worker-labels/hide`) jest kosmetyczne i odwracalne: wymaga roli Admin, Origin i CSRF, ale nie hasła, bo nie zmienia żadnego poświadczenia. Stan trzyma tabela `worker_hidden`, tworzona przy pierwszym użyciu.
+
+## Publiczna ikona karty przeglądarki (#809)
+
+Jedynymi nowymi zasobami dostępnymi bez sesji są trzy stałe pliki ikony: `/favicon.svg`, `/favicon.ico`, `/apple-touch-icon.png`. Obsługuje je dokładna allowlista przed bramką sesji (ta sama zasada co strona logowania); nie zawierają danych Areny ani skryptów, a SVG jest serwowany z `Content-Security-Policy: default-src 'none'` i `nosniff`. Test `tests/test_panel_favicon.py` pilnuje, że sąsiednie ścieżki (`/assets/*`, `/favicon.png`, `/web/icons/...`) nadal zwracają `401`.
