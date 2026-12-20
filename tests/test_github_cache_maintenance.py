@@ -182,6 +182,54 @@ class TestPlan(unittest.TestCase):
             mod.report(f)
 
 
+class TestDeletion(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.dict(os.environ))
+        for name in ("GITHUB_ACTIONS", "GITHUB_RUN_ID", "GITHUB_SHA"):
+            os.environ.pop(name, None)
+
+    def deleting(self, fake):
+        fake.deleted = []
+        fake.delete = fake.deleted.append
+        return fake
+
+    def test_deletes_only_closed_pr_caches(self):
+        f = self.deleting(Fake())
+        result = mod.delete_candidates(f, mod.report(f))
+        self.assertEqual(f.deleted, ["actions/caches/2"])
+        self.assertEqual(result, {"deleted": 1, "freed_bytes": 100})
+
+    def test_active_runs_block_deletion(self):
+        f = self.deleting(Fake())
+        f.active = True
+        with self.assertRaisesRegex(mod.AuditError, "active workflow runs"):
+            mod.delete_candidates(f, mod.report(f))
+        self.assertEqual(f.deleted, [])
+
+    def test_usage_discrepancy_blocks_deletion(self):
+        f = self.deleting(Fake())
+        f.stale = True
+        with self.assertRaisesRegex(mod.AuditError, "usage discrepancy"):
+            mod.delete_candidates(f, mod.report(f))
+        self.assertEqual(f.deleted, [])
+
+    def test_own_maintenance_run_does_not_block(self):
+        f = self.deleting(Fake())
+        f.active = True
+        with patch.dict(os.environ, {"GITHUB_ACTIONS": "true", "GITHUB_RUN_ID": "99",
+                                     "GITHUB_SHA": "abc"}):
+            result = mod.delete_candidates(f, mod.report(f))
+        self.assertEqual(result["deleted"], 1)
+
+    def test_refuses_non_pr_candidate(self):
+        f = self.deleting(Fake())
+        plan = mod.report(f)
+        plan["candidates"][0]["ref"] = "refs/heads/main"
+        with self.assertRaises(mod.AuditError):
+            mod.delete_candidates(f, plan)
+        self.assertEqual(f.deleted, [])
+
+
 class TestTransport(unittest.TestCase):
     def test_get_only(self):
         with patch.object(mod.subprocess, "run") as run:
@@ -227,14 +275,33 @@ class TestTransport(unittest.TestCase):
             with self.assertRaises(mod.AuditError):
                 api.pages("test", "items")
 
-    def test_workflow_read_only(self):
+    def test_workflow_write_only_in_opt_in_cleanup(self):
         text = (ROOT / ".github/workflows/github-cache-maintenance.yml").read_text()
         self.assertIn("workflow_dispatch:", text)
         self.assertNotIn("schedule:", text)
         self.assertNotIn("pull_request_target:", text)
-        self.assertNotIn("actions: write", text)
-        self.assertIn("github.ref == 'refs/heads/main'", text)
-        self.assertIn("persist-credentials: false", text)
+        self.assertIn("permissions: {}", text)
+        audit, cleanup = text.split("\n  cleanup:\n")
+        self.assertNotIn("actions: write", audit)
+        self.assertNotIn("--delete", audit)
+        self.assertEqual(text.count("actions: write"), 1)
+        self.assertIn("if: github.ref == 'refs/heads/main' && inputs.delete", cleanup)
+        self.assertIn("needs: audit", cleanup)
+        self.assertIn("--delete", cleanup)
+        self.assertEqual(text.count("github.ref == 'refs/heads/main'"), 2)
+        self.assertEqual(text.count("persist-credentials: false"), 2)
+
+    def test_delete_uses_delete_method_and_exact_path(self):
+        with patch.object(mod.subprocess, "run") as run:
+            mod.GitHub("owner/repo").delete("actions/caches/7")
+            args = run.call_args.args[0]
+            self.assertEqual(args[:4], ["gh", "api", "--method", "DELETE"])
+            self.assertEqual(args[-1], "repos/owner/repo/actions/caches/7")
+        for bad in ("actions/caches", "actions/caches/0", "actions/caches/7/x",
+                    "actions/runs/7", "actions/caches?key=x"):
+            with self.subTest(path=bad):
+                with self.assertRaises(mod.AuditError):
+                    mod.GitHub("owner/repo").delete(bad)
 
 
 if __name__ == "__main__":
