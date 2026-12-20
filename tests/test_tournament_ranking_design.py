@@ -11,7 +11,8 @@ BLOCK = CSS[CSS.index("/* #752 (EPIC #756)"):]
 
 class TournamentRankingDesignTests(unittest.TestCase):
     def test_lists_use_body_font_and_chess_text_stays_mono(self):
-        self.assertIn(".moves{font-family:var(--font-body)", BLOCK)
+        self.assertIn("#view-tournaments .moves,#view-models .moves,#view-history .moves{font-family:var(--font-body)", BLOCK)
+        self.assertNotRegex(BLOCK, r"(?m)^\.moves\s*\{")
         self.assertIn("#moves,#live-fen,#live-legal,#live-response,#live-events{font-family:var(--font-mono)", BLOCK)
 
     def test_tables_and_progress_use_tokens_only(self):

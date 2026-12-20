@@ -222,7 +222,7 @@ button.stop{background:var(--dn-bg);border-color:var(--dn);color:var(--dn-fg)}
 /* #752 (EPIC #756): tournaments and Elo ranking in „Nocna arena”. Lists use
    the body font; only real move/FEN/model text stays monospaced. Look only. */
 .panel{box-shadow:none}
-.moves{font-family:var(--font-body);font-size:14px;line-height:1.6}
+#view-tournaments .moves,#view-models .moves,#view-history .moves{font-family:var(--font-body);font-size:14px;line-height:1.6}
 #moves,#live-fen,#live-legal,#live-response,#live-events{font-family:var(--font-mono);font-size:13px}
 .league-table th{color:var(--mu);font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase}
 .league-table td,.history td,#tournament-standings td{font-variant-numeric:tabular-nums}
