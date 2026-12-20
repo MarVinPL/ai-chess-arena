@@ -57,7 +57,7 @@ pub(crate) fn verify_model_cancellable<R: Read>(
     }
     if cancelled() { return Err(io::Error::new(io::ErrorKind::Interrupted, "GGUF verification cancelled")); }
     Ok(count == size && prefix == *b"GGUF" &&
-        format!("{:x}", hash.finalize()) == digest)
+        crate::hexfmt::hex(hash.finalize()) == digest)
 }
 
 fn regular_file(path: &Path) -> Result<Option<fs::Metadata>, String> {
@@ -136,26 +136,21 @@ pub(crate) const DEFAULT_FREE_RESERVE_BYTES: u64 = 10 * 1024 * 1024 * 1024;
 /// storage path. Unknown space is an error, never permission to download.
 #[cfg(target_os = "android")]
 pub(crate) fn android_private_free_bytes() -> Result<u64, String> {
-    use jni::{objects::JObject, JavaVM};
-    let ctx = ndk_context::android_context();
-    let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }
-        .map_err(|_| "Android nie udostępnił licznika miejsca")?;
-    let mut env = vm.attach_current_thread()
-        .map_err(|_| "Nie można odczytać miejsca aplikacji")?;
-    let context = unsafe { JObject::from_raw(ctx.context().cast()) };
-    let files = env.call_method(&context, "getFilesDir", "()Ljava/io/File;", &[])
-        .map_err(|_| "Brak prywatnego katalogu Android Worker")?
-        .l().map_err(|_| "Błąd katalogu Android Worker")?;
-    if files.is_null() {
-        return Err("Brak prywatnego katalogu Android Worker".into());
-    }
-    let usable = env.call_method(&files, "getUsableSpace", "()J", &[])
-        .map_err(|_| "Android nie podał dostępnego miejsca")?
-        .j().map_err(|_| "Nieprawidłowy odczyt wolnego miejsca")?;
-    if usable < 0 {
-        return Err("Android zwrócił nieprawidłowy rozmiar wolnego miejsca".into());
-    }
-    Ok(usable as u64)
+    crate::jni_bridge::with_context(|env, context| {
+        let files = env.call_method(context, jni::jni_str!("getFilesDir"), jni::jni_sig!("()Ljava/io/File;"), &[])
+            .map_err(|_| "Brak prywatnego katalogu Android Worker")?
+            .l().map_err(|_| "Błąd katalogu Android Worker")?;
+        if files.is_null() {
+            return Err("Brak prywatnego katalogu Android Worker".into());
+        }
+        let usable = env.call_method(&files, jni::jni_str!("getUsableSpace"), jni::jni_sig!("()J"), &[])
+            .map_err(|_| "Android nie podał dostępnego miejsca")?
+            .j().map_err(|_| "Nieprawidłowy odczyt wolnego miejsca")?;
+        if usable < 0 {
+            return Err("Android zwrócił nieprawidłowy rozmiar wolnego miejsca".into());
+        }
+        Ok(usable as u64)
+    }).map_err(|e| e.0)
 }
 
 
@@ -322,7 +317,7 @@ mod tests {
             serial));
         fs::create_dir(&root).unwrap();
         let bytes = b"GGUFtest-file-model".to_vec();
-        let digest = format!("{:x}", Sha256::digest(&bytes));
+        let digest = crate::hexfmt::hex(Sha256::digest(&bytes));
         (root, digest, bytes)
     }
 

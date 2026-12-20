@@ -40,7 +40,7 @@ jobs:
           if gh release view worker-v0.1.1-test.3 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo '::error::Prerelease already exists; refuse duplicate'; exit 1
           fi
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           ref: 8a111b04aaaee2e4dbf78c35443bae723a1e8d5d
           persist-credentials: false
@@ -57,12 +57,12 @@ jobs:
           assert tauri['identifier'] == 'pl.marvin.aichessarena.worker'
           assert tauri['version'] == package['version'] == '0.1.1'
           PY
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: npm
           cache-dependency-path: remote_worker_gui/package-lock.json
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
@@ -126,7 +126,7 @@ jobs:
           cp "$apk" dist-original-key/worker-pr197-untrusted-debug.apk
           (cd dist-original-key && sha256sum worker-pr197-untrusted-debug.apk > SHA256SUMS)
           (cd dist-original-key && sha256sum --check SHA256SUMS)
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: worker-pr197-011-untrusted-build
           path: remote_worker_gui/dist-original-key/
@@ -142,11 +142,11 @@ jobs:
       contents: read
     steps:
       # This is a NEW trusted runner: never checkout/run PR197 code here.
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: worker-pr197-011-untrusted-build
           path: input
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
@@ -247,7 +247,7 @@ jobs:
           This test prerelease is NOT offered by the stable in-app updater.
           EOF
           (cd dist && sha256sum --check SHA256SUMS)
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: worker-pr197-011-original-key-verified
           path: dist/
@@ -262,7 +262,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: worker-pr197-011-original-key-verified
           path: dist
