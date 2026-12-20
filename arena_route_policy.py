@@ -40,7 +40,10 @@ _pattern('GET', VIEWER, rf'/api/tournaments/{_TID}/statistics')
 _pattern('GET', VIEWER, rf'/api/tournaments/{_TID}/view')
 
 _exact('GET', OPERATOR, '/remote-workers', '/api/model-permissions',
-       '/api/model-review-submissions', '/api/model-admission')
+       '/api/model-review-submissions', '/api/model-admission',
+       '/api/remote-workers/metrics', '/api/remote-workers/registry',
+       '/api/remote-workers/versions', '/api/remote-workers/update-history',
+       '/graph', '/api/arena-graph/model')
 _pattern('GET', OPERATOR, rf'/api/tournaments/{_TID}/preflight')
 
 _exact('GET', ADMIN, '/api/storage', '/api/export/pgn', '/api/export/csv',
@@ -56,8 +59,7 @@ _pattern('GET', ADMIN, r'/api/passkey-tests/[A-Za-z0-9._/-]{1,200}')
 
 _exact('GET', ADMIN, '/api/admin/worker-credentials/operation')
 
-# Deliberately NOT listed (denied until separately qualified): /graph,
-# /api/arena-graph/model, /api/remote-workers/{metrics,registry,versions,update-history}.
+# Read-only Workers/graph pages and their data are Operator-level, like /remote-workers.
 
 # --- POST -------------------------------------------------------------
 _exact('POST', VIEWER, '/api/tournament-notifications/read')

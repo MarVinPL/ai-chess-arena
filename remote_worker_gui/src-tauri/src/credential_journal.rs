@@ -278,7 +278,7 @@ const STOP_BINDING_LEN: usize = 192;
 fn read_stop_binding(path: &Path) -> Result<Option<String>, String> {
     use sha2::{Digest, Sha256};
     let Some(record) = read_hex_record(path, STOP_BINDING_LEN)? else { return Ok(None); };
-    if record[128..] != format!("{:x}", Sha256::digest(record[..128].as_bytes())) {
+    if record[128..] != crate::hexfmt::hex(Sha256::digest(record[..128].as_bytes())) {
         return Err(ERROR.into());
     }
     Ok(Some(record))
@@ -396,7 +396,7 @@ fn stop_recovery_read(dir: &Path, store: &impl Store) -> Result<Option<String>, 
                 return Err(ERROR.into());
             }
             let raw = store.read()?.ok_or_else(|| ERROR.to_owned())?;
-            if staged[..64] != format!("{:x}", Sha256::digest(raw.as_bytes())) {
+            if staged[..64] != crate::hexfmt::hex(Sha256::digest(raw.as_bytes())) {
                 return Err(ERROR.into());
             }
             return Ok(Some(raw));
@@ -412,7 +412,7 @@ fn stop_recovery_read(dir: &Path, store: &impl Store) -> Result<Option<String>, 
             match store.read()? {
                 None => { stop_finish_delete(dir, store, &binding)?; Ok(None) }
                 Some(raw) if state(dir)? == State::Present
-                    && binding[..64] == format!("{:x}", Sha256::digest(raw.as_bytes())) => Ok(Some(raw)),
+                    && binding[..64] == crate::hexfmt::hex(Sha256::digest(raw.as_bytes())) => Ok(Some(raw)),
                 _ => Err(ERROR.into()),
             }
         }
@@ -441,7 +441,7 @@ fn stop_insert(dir: &Path, store: &impl Store, raw: &str) -> Result<(), StopWrit
         State::Empty if intent.is_some() => {
             use sha2::{Digest, Sha256};
             if store.read()?.is_some() { return Err(StopWriteError::Uncertain); }
-            if !raw.starts_with("STOP2\n") || intent.as_deref().ok_or_else(|| ERROR.to_owned())?[..64] == format!("{:x}", Sha256::digest(raw.as_bytes())) {
+            if !raw.starts_with("STOP2\n") || intent.as_deref().ok_or_else(|| ERROR.to_owned())?[..64] == crate::hexfmt::hex(Sha256::digest(raw.as_bytes())) {
                 return Err(StopWriteError::Conflict);
             }
         }
@@ -487,7 +487,7 @@ impl InstallOutcome {
 
 fn release_digest(value: &str) -> String {
     use sha2::{Digest, Sha256};
-    format!("{:x}", Sha256::digest(value.as_bytes()))
+    crate::hexfmt::hex(Sha256::digest(value.as_bytes()))
 }
 
 fn release_binding(pair: &str, hold: &str, install: &str, outcome: InstallOutcome) -> String {
@@ -686,7 +686,7 @@ mod android {
         let origin = reqwest::Url::parse(server).map_err(|_| ERROR)?.origin().ascii_serialization();
         // Canonical HTTPS origin, Worker identity, token digest and coordinator
         // nonce form one durable binding. No machine token goes to disk.
-        Ok(format!("{:x}", Sha256::digest(
+        Ok(crate::hexfmt::hex(Sha256::digest(
             [origin.as_bytes(), worker_id.as_bytes(), &Sha256::digest(token.as_bytes()), nonce.as_bytes()]
                 .join(&0),
         )))
@@ -767,7 +767,7 @@ mod android {
         let mut digest = Sha256::new();
         digest.update(b"attested-baseline-v1");
         digest.update(expectation.version().to_be_bytes());
-        format!("{:x}", digest.finalize())
+        crate::hexfmt::hex(digest.finalize())
     }
 
     fn verify_installer(expectation: &JournalBaseline) -> Result<(), String> {

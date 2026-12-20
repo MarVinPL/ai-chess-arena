@@ -16,7 +16,7 @@ else:
     from scripts import tauri_android_module as isolated
     from scripts import native_android_toolchain as native
 
-NODE_VERSION = "v26.15.0"
+NODE_VERSION = "v26.15.1"
 NPM_VERSION = "12.2.3"
 RUST_VERSION = "1.100.1"
 

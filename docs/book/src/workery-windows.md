@@ -31,3 +31,7 @@ Etap 1 ([#724](https://github.com/MarVinPL/ai-chess-arena/issues/724)) dodaje wt
 ### Instalator NSIS w CI (#724, etap 2a)
 
 Nakładka `tauri.windows.conf.json` włącza bundling tylko na Windows: niepodpisany instalator NSIS per-user (bez UAC), bez artefaktów aktualizatora. Job `windows` buduje go po EXE, sprawdza PE i brak podpisu, wykonuje cichą instalację i deinstalację na runnerze oraz sprawdza zainstalowany EXE (PE x64, wersja, rozmiar, brak podpisu). Na `main` instalator trafia do artefaktu `worker-windows-unsigned`. Job nie ma sekretów. Podpisywanie aktualizacji (etap 2b) wymaga klucza właściciela i osobnego, zaufanego workflow.
+
+### Zaufany workflow podpisujący aktualizacje (#724, etap 2b)
+
+Ręczny workflow `worker-windows-update-signing.yml` (tylko `workflow_dispatch` z dokładnym SHA `main`) buduje instalator z artefaktem aktualizatora w chronionym environment `windows-update-signing`, a osobny job bez sekretów weryfikuje podpis minisign kluczem publicznym z repo i dopiero wtedy tworzy `latest.json`. Wynikiem jest tylko artefakt workflow; tag i wydanie nie powstają. Do czasu dodania klucza publicznego workflow odmawia już w pierwszym jobie.

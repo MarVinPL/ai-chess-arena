@@ -13,6 +13,7 @@ const assets = {
   '/assets/panel-icons.js': ['web/js/panel-icons.js', 'text/javascript'],
   '/assets/csrf-client.js': ['web/js/csrf-client.js', 'text/javascript'],
   '/assets/remote-workers.js': ['web/js/remote-workers.js', 'text/javascript'],
+  '/assets/worker-credential-admin.js': ['web/js/worker-credential-admin.js', 'text/javascript'],
 };
 for (const family of ['inter', 'space-grotesk', 'jetbrains-mono']) {
   for (const subset of ['latin', 'latin-ext']) {
@@ -104,6 +105,57 @@ async function run() {
         await page.getByText('Sesja wygasła.', {exact: false}).waitFor();
         assert.equal(await page.getByRole('listitem').count(), 0);
         console.log(`PASS ${width}x${height}`);
+      } finally {
+        await page.close();
+      }
+    }
+    // Admin card: token shown once, never persisted, step-up password cleared.
+    {
+      const page = await browser.newPage({serviceWorkers: 'block', viewport: {width: 390, height: 844}});
+      try {
+        let role = 'ADMIN';
+        let createBody = null;
+        await page.route('**/*', route => {
+          const url = new URL(route.request().url());
+          if (url.origin !== 'http://arena.test') return route.abort();
+          const pathname = url.pathname;
+          if (pathname in assets) {
+            const [filename, contentType] = assets[pathname];
+            return route.fulfill({contentType, body: readFileSync(path.join(root, filename))});
+          }
+          if (pathname === '/api/auth/status') return route.fulfill({json: {authenticated: true, username: 'arena', role}});
+          if (pathname === '/api/admin/worker-credentials/create') {
+            createBody = JSON.parse(route.request().postData());
+            return route.fulfill({status: 201, json: {committed: true, operation_id: createBody.operation_id,
+              worker_id: createBody.worker_id, expires_at: now + 86400, credential_revision: 1, replayed: false,
+              token: 'tok_' + 'x'.repeat(40)}});
+          }
+          if (pathname.startsWith('/api/remote-workers/')) return route.fulfill({json: {observed_at: now, workers: [], versions: []}});
+          return route.abort();
+        });
+        await page.goto('http://arena.test/remote-workers');
+        await page.getByRole('heading', {name: 'Dodaj workera i wygeneruj token'}).waitFor();
+        await page.fill('#worker-admin-id', 'android_new_01');
+        await page.fill('#worker-admin-confirm', 'android_new_01');
+        await page.fill('#worker-admin-password', 'example-password');
+        await page.getByRole('button', {name: 'Wygeneruj token'}).click();
+        await page.locator('#worker-admin-token').waitFor();
+        assert.equal(await page.inputValue('#worker-admin-token'), 'tok_' + 'x'.repeat(40));
+        assert.equal(createBody.worker_id, 'android_new_01');
+        assert.equal(createBody.ttl_seconds, 30 * 86400);
+        assert.match(createBody.operation_id, /^[0-9a-f]{32}$/);
+        assert.equal(await page.inputValue('#worker-admin-password'), '');
+        const stored = await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]) + document.cookie + location.href);
+        assert(!stored.includes('tok_xxxx'));
+        await page.getByRole('button', {name: 'Gotowe, usuń token z ekranu'}).click();
+        assert.equal(await page.locator('#worker-admin-token').count(), 0);
+        // A non-admin session never sees the card.
+        role = 'OPERATOR';
+        await page.goto('http://arena.test/remote-workers');
+        await page.getByText('Zarejestrowane urządzenia').waitFor();
+        await page.waitForTimeout(300);
+        assert.equal(await page.locator('#worker-credential-admin').isVisible(), false);
+        console.log('PASS worker credential admin card');
       } finally {
         await page.close();
       }

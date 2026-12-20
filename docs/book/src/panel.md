@@ -157,6 +157,10 @@ Drugi etap EPIC #756. Nagłówek panelu ma znak marki (skoczek ♞ w zaokrąglon
 
 Główna nawigacja `#arena-nav` to na komputerze płaskie zakładki z podkreśleniem aktywnej w kolorze akcentu. W orientacji pionowej i do 760 px szerokości (ten sam próg co reszta panelu) staje się dolnym paskiem zakładek przypiętym do dołu ekranu (sześć pozycji z ikoną nad podpisem, każda co najmniej 44 px wysokości, odstęp na `safe-area-inset-bottom`), jak w aplikacji Worker. Strona dostaje dolny margines i `scroll-padding-bottom`, żeby pasek nie zasłaniał treści ani elementu z fokusem. W trybie kiosku pasek jest ukryty jak dotąd. Test `panel-touch-targets.cjs` nie liczy jako kolizji treści przewijanej pod przypiętym paskiem; kolizje między pozycjami paska i między elementami strony są dalej sprawdzane.
 
+## Dodawanie workera i token (Admin)
+
+Strona Workery pokazuje roli Admin kartę „Dodaj workera i wygeneruj token” (moduł `worker-credential-admin.js`). Formularz wymaga identyfikatora (8–96 znaków `A-Za-z0-9_-`), jego powtórzenia, ważności (7, 30 lub 90 dni) i hasła zalogowanego konta (potwierdzenie). Wysyła `POST /api/admin/worker-credentials/create` z nagłówkiem CSRF; token wraca jednokrotnie w odpowiedzi 201, jest tylko w DOM (nie w storage ani adresie) i znika po „Gotowe”. Operator i Viewer karty nie widzą. Cofnięcie i rotacja tokenu nadal nie istnieją w panelu. Serwer wymaga `ARENA_WORKER_CREDENTIAL_ADMIN=1`, inaczej zwraca 503 `disabled`.
+
 ## Widok „Na żywo” w stylu „Nocna arena” (#751)
 
 Trzeci etap EPIC #756, tylko wygląd (`web/css/board-redesign.css`). Pusty komunikat ligi `#league-message` nie zostawia już odstępu pod nawigacją (nadal jest regionem `role="status"`). Kafelki statystyk mają ramkę, podpisy wersalikami i liczby czcionką o stałej szerokości (JetBrains Mono, cyfry tabelaryczne), tak samo zapis ruchów i liczniki bierek. Paski graczy używają czcionki nagłówków. Przycisk „Stop” przy najechaniu wypełnia się kolorem błędu. Do 480 px szerokości nagłówek mieści stan modelu, przełącznik motywu i „Wyloguj” w jednym wierszu: podpis przełącznika jest wtedy ukryty wizualnie, ale zostaje `aria-label`. ID, role i zachowanie JS bez zmian.
