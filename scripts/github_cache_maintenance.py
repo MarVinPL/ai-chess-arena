@@ -1,4 +1,8 @@
-"""Read-only GitHub Actions cache inventory and conservative cleanup plan."""
+"""GitHub Actions cache inventory, conservative cleanup plan and opt-in deletion.
+
+Deletion removes only planned candidates (caches of closed pull requests) and
+only when no other workflow run could be writing caches.
+"""
 import argparse
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -36,6 +40,18 @@ class GitHub:
         except (subprocess.SubprocessError, ValueError, OSError) as exc:
             # Do not echo credentials or untrusted response bodies.
             raise AuditError("GitHub GET failed: " + path) from exc
+
+    def delete(self, path):
+        if not re.fullmatch(r"actions/caches/[1-9][0-9]*", path):
+            raise AuditError("Refusing unexpected DELETE path")
+        try:
+            subprocess.run(
+                ["gh", "api", "--method", "DELETE", "--hostname", "github.com",
+                 self.base + "/" + path],
+                capture_output=True, text=True, timeout=30, check=True,
+            )
+        except (subprocess.SubprocessError, OSError) as exc:
+            raise AuditError("GitHub DELETE failed: " + path) from exc
 
     def pages(self, path, field):
         rows = []
@@ -189,14 +205,35 @@ def report(api, limit_gib=None):
                        + (["usage discrepancy"] if not consistent else [])}
 
 
+def delete_candidates(api, result):
+    """Delete planned candidates; refuse when any safety signal is open."""
+    blockers = [b for b in result["blocked"]
+                if b not in ("deletion not implemented", "administrative limit unverified")]
+    if blockers:
+        raise AuditError("Deletion blocked: " + "; ".join(blockers))
+    deleted = freed = 0
+    for item in result["candidates"]:
+        if not PR_REF.fullmatch(item["ref"]):
+            raise AuditError("Refusing non-PR candidate")
+        api.delete("actions/caches/" + str(item["id"]))
+        deleted += 1
+        freed += item["size_in_bytes"]
+    return {"deleted": deleted, "freed_bytes": freed}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", required=True)
     parser.add_argument("--planning-limit-gib", type=float)
     parser.add_argument("--summary")
+    parser.add_argument("--delete", action="store_true",
+                        help="delete caches of closed pull requests after the audit")
     args = parser.parse_args()
     try:
-        result = report(GitHub(args.repo), args.planning_limit_gib)
+        api = GitHub(args.repo)
+        result = report(api, args.planning_limit_gib)
+        if args.delete:
+            result["deletion"] = delete_candidates(api, result)
         if args.summary:
             with open(args.summary, "a", encoding="utf-8") as file:
                 file.write("## Cache inventory (dry-run only)\n\n")
@@ -206,9 +243,14 @@ def main():
                            f"bytes: {result['candidate_bytes']}; deleted: 0.\n\n")
                 file.write("Usage consistent: " + str(result["usage_consistent"]) + "\n\n")
                 file.write("Blocked: " + "; ".join(result["blocked"]) + "\n")
+                if "deletion" in result:
+                    d = result["deletion"]
+                    file.write(f"\n## Deletion\n\nDeleted: {d['deleted']}; "
+                               f"freed bytes: {d['freed_bytes']} "
+                               f"({d['freed_bytes'] / 1024 ** 2:.1f} MiB).\n")
         print(json.dumps(result, ensure_ascii=True))
     except (AuditError, KeyError, TypeError, ValueError, OSError) as exc:
-        print("Audit failed; no deletion performed: " + type(exc).__name__, file=sys.stderr)
+        print("Audit or deletion failed; stopped: " + type(exc).__name__, file=sys.stderr)
         return 1
     return 0
 
