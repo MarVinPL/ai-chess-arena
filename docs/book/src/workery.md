@@ -84,6 +84,9 @@ Zmiana nie osłabia kontroli `SO_PEERCRED`/`allowed_uid` ani allowlisty endpoint
 
 G3A (#467): źródłowa autoryzacja transakcyjna S01/S02, bez aktywacji dispatch/handoff/benchmark, zmiany bazy lub nowych uprawnień. G3B/S03, G3C/S04 i G4 oraz #295 pozostają HOLD; wymagany odrębny odbiór CI i operacyjny.
 
+## Zezwolenie Admina na aktualizację telefonu (#473)
+
+Karta Admina „Zezwól na aktualizację teraz” daje 30-sekundowy dowód bezczynności dla telefonu bez zadań, bez zmiany bramek instalatora. Szczegóły: [wspólne elementy Workera](workery-wspolne.md).
 ## Historia aktualizacji z aplikacji (#375)
 
 Worker Android wysyła obserwacyjne zdarzenia aktualizacji do Areny (jedna kolejka w tle, bez wpływu na instalację). Szczegóły: [wspólne elementy Workera](workery-wspolne.md#historia-operacji-aktualizacji-375).

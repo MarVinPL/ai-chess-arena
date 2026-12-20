@@ -8,6 +8,7 @@ import json
 import arena_auth
 import arena_route_policy
 import worker_credential_admin
+import worker_update_window_admin
 import worker_label_admin
 from web_panel_read_api import dispatch_panel_read
 from web_panel_write_api import dispatch_panel_write
@@ -274,6 +275,11 @@ def _dispatch_post_v2(self, path, authority, *, DB, lock, state, do_step, run_lo
         peer = arena_auth.client_key(self.headers.get('X-Forwarded-For'), self.client_address[0])
         worker_credential_admin.handle_create(
             self, path, authority, minimum, DB, cookie=cookie, csrf=csrf, origin=origin, peer=peer[:120])
+        return
+    if path == worker_update_window_admin.OPEN_PATH:
+        peer = arena_auth.client_key(self.headers.get('X-Forwarded-For'), self.client_address[0])
+        worker_update_window_admin.handle_open(
+            self, authority, minimum, DB, cookie=cookie, csrf=csrf, origin=origin, peer=peer[:120])
         return
     if path == worker_label_admin.SET_PATH:
         worker_label_admin.handle_set(self, DB, principal.username)
