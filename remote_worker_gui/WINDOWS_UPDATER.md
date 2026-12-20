@@ -1,9 +1,10 @@
 # Windows Worker — aktualizator Tauri z podpisem minisign (Issue #724)
 
-Stan: **etap 1 (PR #730) i 2a (PR #731) scalone, etap 2b w toku** (zaufany
-workflow podpisujący). Aktualizator potrafi tylko sprawdzić, czy istnieje nowsza
-podpisana wersja, i jest wyłączony bez klucza publicznego. Nie ma wydania
-Windows (RELEASE NO-GO).
+Stan: **etapy 1, 2a i 2b scalone; etap 3 (instalacja na kliknięcie) w tym PR.**
+Próbne podpisanie 20.12.2026 przeszło (przebieg 50645607514). Aktualizator
+sprawdza, a po kliknięciu użytkownika pobiera, weryfikuje i instaluje nowszą
+podpisaną wersję; bez klucza publicznego jest wyłączony. Nie ma jeszcze wydania
+Windows (RELEASE NO-GO do decyzji właściciela).
 
 ## Jak to działa
 
@@ -33,13 +34,25 @@ Windows (RELEASE NO-GO).
      (bez portu, query, fragmentu i danych logowania);
    - poprawny format podpisu minisign, notatki do 8 KiB bez znaków sterujących.
    Do JavaScript trafia tylko wersja i notatki — bez URL i podpisu.
-   `install_enabled` jest zawsze `false`.
+   `install_enabled` jest `true` tylko dla zaakceptowanego kandydata.
 4. Uprawnienia okna się nie zmieniają (`core:default`): komendy JS samej
    wtyczki (`plugin:updater|…`) są niedostępne z interfejsu.
 
-Pełna weryfikacja podpisu pobranych bajtów, wersji w podpisie i zakazu
-downgrade jest wykonywana przez wtyczkę przy pobieraniu — to część etapu 3,
-razem z instalacją i testem E2E.
+5. Etap 3: po znalezieniu kandydata GUI pokazuje przycisk „Zainstaluj wersję
+   X.Y.Z”. Dopiero kliknięcie wywołuje `install_windows_update` z samą wersją
+   (bez URL i ścieżki). Komenda:
+   - pozwala na jedną instalację naraz;
+   - ponownie sprawdza manifest i przepuszcza go przez `accept_candidate`;
+   - wymaga, by oferowana wersja była **dokładnie** tą, którą kliknął
+     użytkownik (`install_matches_consent`), inaczej odmawia;
+   - pobiera instalator przez wtyczkę, która weryfikuje podpis minisign
+     kluczem z `tauri.conf.json` i wersję w zaufanym komentarzu;
+   - odrzuca plik większy niż 256 MiB;
+   - `install()` weryfikuje bajty jeszcze raz, uruchamia instalator NSIS
+     w trybie `passive` (`/P /UPDATE`) i zamyka aplikację; instalator
+     uruchamia ją ponownie.
+   Worker Windows nie wykonuje zadań inferencji (tylko Android), więc nie ma
+   zadania do przerwania. Wtyczka sama odrzuca downgrade.
 
 ## Instalator NSIS (etap 2a)
 
@@ -116,7 +129,7 @@ Sekrety nigdy nie są przekazywane do jobów `pull_request`.
 | 1 | Wtyczka, polityka, przycisk sprawdzania, testy, dokumentacja | scalony (PR #730); klucz publiczny właściciela dodany 20.12.2026 |
 | 2a | Niepodpisany instalator NSIS w CI (`tauri.windows.conf.json`), kontrola PE, cicha instalacja i deinstalacja na runnerze | scalony (PR #731) |
 | 2b | Zaufany workflow ręczny podpisujący artefakt aktualizatora (`createUpdaterArtifacts` tylko tam) i generujący `latest.json` | scalony (PR #759) |
-| 3 | Pobranie + instalacja za zgodą użytkownika, przy bezczynnym Workerze; E2E na `windows-latest` z kluczem testowym; wydanie tylko za zgodą właściciela | do zrobienia |
+| 3 | Pobranie + instalacja po kliknięciu użytkownika, związane z jedną wersją; wydanie tylko za zgodą właściciela. Pełne E2E aktualizacji wymaga dwóch podpisanych wydań (0.1.7 → następne) | w toku |
 | 4 | Opcjonalny podpis instalatora własnym certyfikatem self-signed (bez kosztów) | decyzja właściciela 19.12.2026: model bez kosztów |
 
 ## Podpis instalatora (Authenticode) — opcje
@@ -155,5 +168,5 @@ dla aktualizacji i ewentualnie certyfikat self-signed dla instalatora, ze
   kształt `latest.json` zgodny z polityką Rust, odmowa bez klucza),
   `tests/test_windows_update_signing_workflow.py` (tylko ręczne uruchomienie,
   sekrety tylko w jobie `sign`, brak publikacji), `tests/test_windows_updater_stage1.py` (pusty klucz = wyłączone,
-  rejestracja tylko na Windows, brak instalacji, brak sekretów w repo,
-  uprawnienia okna bez zmian).
+  rejestracja tylko na Windows, instalacja tylko na kliknięcie wybranej wersji,
+  brak sekretów w repo, uprawnienia okna bez zmian).

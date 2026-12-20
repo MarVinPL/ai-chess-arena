@@ -158,7 +158,7 @@ input[type=range]{accent-color:var(--ac);min-height:44px}
 <p class="muted">Uzgodnienie nie włącza udostępniania. W razie zmiany powiązania poprzednia zgoda na serwerze może pozostać niepotwierdzona.</p>
 <p id="telemetrySharingStatus" class="muted" role="status" aria-live="polite">Udostępnianie wyłączone lokalnie; stan Areny nieznany.</p>
 </div>
-</section></section></div><section class="panel updates-panel" id="worker-tab-updates" data-worker-tab="updates" style="margin-top:16px" aria-labelledby="updateTitle"><h2 id="updateTitle">Aktualizacje aplikacji</h2><label for="updateChannel">Kanał aktualizacji</label><select id="updateChannel" aria-describedby="updateChannelHelp"><option value="latest">Latest — stabilne</option><option value="pre-release">Pre-release — testowe</option></select><p class="muted" id="updateChannelHelp">Kanał określa, które wydania zobaczysz. Sam wybór nie pobiera ani nie instaluje APK.</p><p class="muted" id="updateStatus" role="status">Sprawdź dostępne wydanie. Po pobraniu i weryfikacji APK możesz osobno rozpocząć instalację.</p><div id="windowsUpdater"><button type="button" id="checkWindowsUpdate">Sprawdź aktualizację Windows</button><p class="muted" id="windowsUpdateStatus" role="status">Aktualizator Windows sprawdza wyłącznie wydania podpisane kluczem minisign projektu. Instalacja z aplikacji jest jeszcze wyłączona.</p></div>
+</section></section></div><section class="panel updates-panel" id="worker-tab-updates" data-worker-tab="updates" style="margin-top:16px" aria-labelledby="updateTitle"><h2 id="updateTitle">Aktualizacje aplikacji</h2><label for="updateChannel">Kanał aktualizacji</label><select id="updateChannel" aria-describedby="updateChannelHelp"><option value="latest">Latest — stabilne</option><option value="pre-release">Pre-release — testowe</option></select><p class="muted" id="updateChannelHelp">Kanał określa, które wydania zobaczysz. Sam wybór nie pobiera ani nie instaluje APK.</p><p class="muted" id="updateStatus" role="status">Sprawdź dostępne wydanie. Po pobraniu i weryfikacji APK możesz osobno rozpocząć instalację.</p><div id="windowsUpdater"><button type="button" id="checkWindowsUpdate">Sprawdź aktualizację Windows</button> <button type="button" id="installWindowsUpdate" hidden>Zainstaluj aktualizację</button><p class="muted" id="windowsUpdateStatus" role="status">Aktualizator Windows przyjmuje wyłącznie wydania podpisane kluczem minisign projektu. Instalacja startuje dopiero po Twoim kliknięciu.</p></div>
 <dl id="updateCandidateDetails" hidden aria-label="Szczegóły sprawdzonego wydania">
  <dt>Wydanie</dt><dd id="updateCandidateTag"></dd>
  <dt>versionCode</dt><dd id="updateCandidateCode"></dd>
@@ -1792,30 +1792,46 @@ document.getElementById('previewJob').addEventListener('click',async()=>{
  }finally{if(connectionIsCurrent(snapshot)&&verifiedJobPreviewConnection===connection)button.disabled=false;}
 });
 
-// Issue #724: read-only check of signed Windows updates. No download or install here.
+// Issue #724: check signed Windows updates; install only after an explicit click.
 (()=>{
  const button=document.getElementById('checkWindowsUpdate');
+ const installButton=document.getElementById('installWindowsUpdate');
  const status=document.getElementById('windowsUpdateStatus');
- if(!button||!status)return;
- let checking=false;
+ if(!button||!installButton||!status)return;
+ let busy=false;
+ let offeredVersion=null;
+ const hideInstall=()=>{offeredVersion=null;installButton.hidden=true;};
  button.addEventListener('click',async()=>{
   const invoke=window.__TAURI__?.core?.invoke;
   if(!invoke){status.textContent='Sprawdzanie wymaga aplikacji Tauri.';return;}
-  if(checking)return;
-  checking=true;button.disabled=true;
+  if(busy)return;
+  busy=true;button.disabled=true;hideInstall();
   status.textContent='Sprawdzanie podpisanych aktualizacji Windows…';
   try{
    const info=await invoke('check_windows_update');
    if(info?.updater!=='configured'){
     status.textContent='Aktualizator Windows nie jest skonfigurowany (brak klucza publicznego minisign albo inny system).';
    }else if(info.update_available===true&&typeof info.version==='string'){
-    status.textContent='Dostępna wersja '+info.version+'. Instalacja z aplikacji jest jeszcze wyłączona.';
+    status.textContent='Dostępna wersja '+info.version+(info.notes?': '+info.notes:'.')+' Instalacja zamknie aplikację, a instalator uruchomi ją ponownie.';
+    if(info.install_enabled===true){offeredVersion=info.version;installButton.textContent='Zainstaluj wersję '+info.version;installButton.hidden=false;}
    }else{
     status.textContent='Brak nowszej podpisanej wersji Windows.';
    }
   }catch(error){
    status.textContent=typeof error==='string'?error:'Nie udało się sprawdzić aktualizacji Windows.';
-  }finally{checking=false;button.disabled=false;}
+  }finally{busy=false;button.disabled=false;}
+ });
+ installButton.addEventListener('click',async()=>{
+  const invoke=window.__TAURI__?.core?.invoke;
+  if(!invoke||busy||!offeredVersion)return;
+  busy=true;button.disabled=true;installButton.disabled=true;
+  status.textContent='Pobieranie i weryfikacja podpisu wersji '+offeredVersion+'… Po weryfikacji aplikacja się zamknie i uruchomi instalator.';
+  try{
+   await invoke('install_windows_update',{version:offeredVersion});
+  }catch(error){
+   status.textContent=typeof error==='string'?error:'Nie udało się zainstalować aktualizacji Windows.';
+   hideInstall();
+  }finally{busy=false;button.disabled=false;installButton.disabled=false;}
  });
 })();
 </script><script src="credential_diagnostic.js"></script><script>
