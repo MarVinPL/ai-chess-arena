@@ -159,7 +159,11 @@ jobs:
           if (!$env:TAURI_SIGNING_PRIVATE_KEY) { throw 'Missing TAURI_SIGNING_PRIVATE_KEY in environment windows-update-signing' }
           npm ci
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          .\node_modules\.bin\tauri.cmd build --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":true}}' -- --bin ai-chess-arena-worker
+          # PowerShell strips inner quotes from native-command arguments, so pass the
+          # updater-artifacts override as a JSON file instead of an inline string.
+          $updaterConfig = Join-Path $env:RUNNER_TEMP 'tauri-updater-artifacts.json'
+          '{"bundle":{"createUpdaterArtifacts":true}}' | Set-Content -Path $updaterConfig -Encoding ascii -NoNewline
+          .\node_modules\.bin\tauri.cmd build --bundles nsis --config $updaterConfig -- --bin ai-chess-arena-worker
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
           $name = "AI Chess Arena Worker_${version}_x64-setup.exe"

@@ -43,7 +43,9 @@ def test_secrets_only_in_protected_signing_job_without_cache_or_publish():
         assert forbidden not in text.replace("releases/download", "")
     # The sign job never stores a git credential: it fetches anonymously (no checkout).
     assert "actions/checkout" not in sign_text and "github.token" not in sign_text
-    assert '--config \'{"bundle":{"createUpdaterArtifacts":true}}\'' in sign_text
+    # Inline JSON loses its quotes in PowerShell; the override goes through a file.
+    assert "'{\"bundle\":{\"createUpdaterArtifacts\":true}}' | Set-Content -Path $updaterConfig" in sign_text
+    assert "--config $updaterConfig" in sign_text and "--config '{" not in sign_text
 
 
 def test_manifest_job_verifies_before_publishing_artifact():
