@@ -153,3 +153,7 @@ Gdy token Workera trzeba wymienić (wygasł, wyciekł lub aplikacja straciła ma
 ## Ukrycie Workera na liście (#691)
 
 Stary lub nieużywany wpis Workera można w panelu ukryć (Admin): znika z listy urządzeń, ale jego token i dane zostają, a ukrycie można cofnąć. To nie unieważnia tokenu.
+
+## Wspólne logo skoczka (#811)
+
+Wspólny master `icon.png` (512 px) i logo w nagłówku `public/index.html` to ta sama grafika skoczka co favicon panelu WWW (#809). Nagłówek rysuje ją jako inline SVG, bez żądania sieciowego i bez glifu z fontu (wcześniej ♞ przez `data-glyph`). Test pilnuje odcisku SHA-256 zdekodowanego mastera.
