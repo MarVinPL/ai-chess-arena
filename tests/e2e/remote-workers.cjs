@@ -67,6 +67,14 @@ async function run() {
                 selected_channel: 'pre-release', evidence_kind: 'declared', received_at: now - 90000},
             ]}});
           }
+          if (pathname === '/api/remote-workers/update-history') {
+            return route.fulfill({json: {observed_at: now, workers: [{worker_id: workers[0].worker_id, operations: [{
+              operation_id: 'a'.repeat(32), previous_version_code: 1006, target_version_code: 1007,
+              release_identity: 'b'.repeat(64), channel: 'latest', state: 'succeeded',
+              last_phase: 'confirmed_after_restart', reason_code: null, gap: false,
+              started_at: now - 120, last_observed_at: now - 60, events: [],
+            }]}]}});
+          }
           if (pathname === '/api/remote-workers/metrics') {
             return route.fulfill({json: {workers: [{
               worker_id: 'worker_stale', tasks: 2, successes: 2, errors: 0, cancelled: 0,
@@ -79,6 +87,9 @@ async function run() {
         await page.getByText('worker_without_tasks', {exact: true}).waitFor();
         await page.locator('#rows').getByText('worker_stale', {exact: true}).waitFor();
         assert.equal(await page.getByRole('listitem').count(), 4);
+        assert(await page.getByText('versionCode 1006 → 1007', {exact: false}).isVisible());
+        assert(await page.getByText('Zainstalowano (potwierdzone po restarcie)', {exact: false}).isVisible());
+        assert.equal(await page.getByText('Brak zgłoszonych aktualizacji.', {exact: false}).count(), 3);
         assert(await page.getByText('0.1.3', {exact: true}).isVisible());
         assert(await page.getByText('0.1.2 (nieświeży raport)', {exact: true}).isVisible());
         assert(await page.getByText('1003', {exact: true}).isVisible());
@@ -115,6 +126,7 @@ async function run() {
       try {
         let role = 'ADMIN';
         let createBody = null;
+        let labelBody = null;
         await page.route('**/*', route => {
           const url = new URL(route.request().url());
           if (url.origin !== 'http://arena.test') return route.abort();
@@ -130,6 +142,10 @@ async function run() {
               worker_id: createBody.worker_id, expires_at: now + 86400, credential_revision: 1, replayed: false,
               token: 'tok_' + 'x'.repeat(40)}});
           }
+          if (pathname === '/api/admin/worker-labels/set') {
+            labelBody = JSON.parse(route.request().postData());
+            return route.fulfill({json: {ok: true, worker_id: labelBody.worker_id, label: labelBody.label}});
+          }
           if (pathname.startsWith('/api/remote-workers/')) return route.fulfill({json: {observed_at: now, workers: [], versions: []}});
           return route.abort();
         });
@@ -139,11 +155,19 @@ async function run() {
         await page.getByText('skopiuj z aplikacji Worker', {exact: false}).first().waitFor();
         await page.fill('#worker-admin-id', 'android_new_01');
         await page.fill('#worker-admin-confirm', 'android_new_01');
+        await page.fill('#worker-admin-label', 'Telefon Marcina');
         await page.fill('#worker-admin-password', 'example-password');
         await page.getByRole('button', {name: 'Wygeneruj token'}).click();
         await page.locator('#worker-admin-token').waitFor();
         assert.equal(await page.inputValue('#worker-admin-token'), 'tok_' + 'x'.repeat(40));
         assert.equal(createBody.worker_id, 'android_new_01');
+        await page.waitForFunction(() => document.getElementById('worker-admin-status').textContent.includes('Zapisano nazwę'));
+        assert.deepEqual(labelBody, {worker_id: 'android_new_01', label: 'Telefon Marcina'});
+        await page.fill('#worker-label-id', 'android_new_01');
+        await page.fill('#worker-label-name', 'Telefon Ania');
+        await page.getByRole('button', {name: 'Zapisz nazwę'}).click();
+        await page.waitForFunction(() => document.getElementById('worker-label-status').textContent.includes('Telefon Ania'));
+        assert.deepEqual(labelBody, {worker_id: 'android_new_01', label: 'Telefon Ania'});
         assert.equal(createBody.ttl_seconds, 30 * 86400);
         assert.match(createBody.operation_id, /^[0-9a-f]{32}$/);
         assert.equal(await page.inputValue('#worker-admin-password'), '');

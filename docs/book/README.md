@@ -4,7 +4,7 @@ Katalog `src/` zawiera wyłącznie rozdziały przeznaczone do przeglądu pod ką
 
 ## Przypięty toolchain
 
-Wersja mdBook 0.5.4 i sumy SHA-256 oficjalnych archiwów Linux x86_64 (GNU i musl) są zapisane w `toolchain.toml`. Akcja lokalna `.github/actions/build-docs` używa gotowej akcji Marketplace `taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a` (v2.90.12), z weryfikacją sumy i bez fallbacku. Wymaga Pythona >=3.11 i czystego checkoutu. Nie wymaga instalacji przeglądarki ani dodatkowych pakietów Python.
+Wersja mdBook 0.5.4 i sumy SHA-256 oficjalnych archiwów Linux x86_64 (GNU i musl) są zapisane w `toolchain.toml`. Akcja lokalna `.github/actions/build-docs` używa gotowej akcji Marketplace `taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112` (v2.91.5), z weryfikacją sumy i bez fallbacku. Wymaga Pythona >=3.11 i czystego checkoutu. Nie wymaga instalacji przeglądarki ani dodatkowych pakietów Python.
 
 ```sh
 python3 docs/book/build.py

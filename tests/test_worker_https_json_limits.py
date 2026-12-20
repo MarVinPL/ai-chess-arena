@@ -76,6 +76,7 @@ def test_all_native_coordinator_json_replies_are_bounded():
         "fetch_worker_board_view": "4096",
         "fetch_resume_status": "4096",
         "poll_pause_instruction": "4096",
+        "post_update_event": "4096",
     }
     assert coordinator.count("crate::bounded_json_response(") == len(limits)
     for name, limit in limits.items():

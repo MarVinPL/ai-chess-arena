@@ -1,6 +1,6 @@
 [package]
 name = "ai-chess-arena-worker"
-version = "0.1.5"
+version = "0.1.7"
 description = "AI Chess Arena voluntary remote worker GUI (prototype)"
 authors = ["AI Chess Arena contributors"]
 edition = "2021"
@@ -45,4 +45,4 @@ minisign-verify = "=0.3.2"
 
 # Already locked transitively; nonblocking inotify for local cache evidence.
 [target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
-libc = "=0.2.191"
+libc = "=0.2.192"

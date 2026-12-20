@@ -30,6 +30,7 @@ import tournament_eta
 import tournament_notifications
 import tournament_statistics
 from remote_worker_registry import registry_snapshot
+import worker_labels
 
 
 def _existing_game_columns(conn, wanted):
@@ -537,7 +538,15 @@ def dispatch_panel_read(self, path, raw_path, user, *, DB, lock, state, get_live
         return
     if path == '/api/remote-workers/registry':
         try:
-            self.send_json(registry_snapshot(DB, include_details=True))
+            snapshot = registry_snapshot(DB, include_details=True)
+            try:
+                labels = worker_labels.read_labels(DB)
+            except sqlite3.Error:
+                labels = {}
+            for worker in snapshot.get('workers', []):
+                if worker.get('worker_id') in labels:
+                    worker['label'] = labels[worker['worker_id']]
+            self.send_json(snapshot)
         except sqlite3.Error:
             self.send_json({'error': 'Nie udało się odczytać rejestru Workerów'}, 503)
         return

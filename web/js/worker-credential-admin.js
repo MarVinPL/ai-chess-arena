@@ -27,6 +27,44 @@
   function field(id, label, input) {
     return el('div', { 'class': 'worker-admin-field' }, [el('label', { 'for': id, text: label }), input]);
   }
+  function saveLabel(workerId, label, statusNode) {
+    return fetch('/api/admin/worker-labels/set', {
+      method: 'POST', credentials: 'same-origin', cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ worker_id: workerId, label: label })
+    }).then(function (response) {
+      return response.json().catch(function () { return {}; }).then(function (body) { return response.ok && body.ok; });
+    }, function () { return false; }).then(function (ok) {
+      statusNode.textContent = ok ? (label ? 'Zapisano nazwę: ' + label + '.' : 'Usunięto nazwę.') : 'Nie udało się zapisać nazwy.';
+      var refresh = document.getElementById('refresh-workers');
+      if (ok && refresh) refresh.click();
+      return ok;
+    });
+  }
+  function buildRename() {
+    var heading = el('h3', { text: 'Zmień nazwę wyświetlaną workera' });
+    var idInput = el('input', { id: 'worker-label-id', autocomplete: 'off', spellcheck: 'false', maxlength: '96', required: 'required', list: 'worker-label-ids' });
+    var ids = el('datalist', { id: 'worker-label-ids' });
+    var nameInput = el('input', { id: 'worker-label-name', autocomplete: 'off', maxlength: '40', spellcheck: 'false' });
+    var save = el('button', { type: 'submit', 'class': 'secondary', text: 'Zapisz nazwę' });
+    var note = el('p', { id: 'worker-label-status', role: 'status', 'aria-live': 'polite' });
+    var rename = el('form', { id: 'worker-label-form', 'class': 'worker-admin-form' }, [
+      field('worker-label-id', 'Identyfikator workera', idInput), ids,
+      field('worker-label-name', 'Nowa nazwa (puste usuwa nazwę)', nameInput), save]);
+    section.appendChild(heading); section.appendChild(rename); section.appendChild(note);
+    fetch('/api/remote-workers/registry', { credentials: 'same-origin', cache: 'no-store' })
+      .then(function (response) { return response.ok ? response.json() : { workers: [] }; })
+      .then(function (data) {
+        (data.workers || []).forEach(function (worker) { ids.appendChild(el('option', { value: worker.worker_id })); });
+      }, function () { /* the id can still be typed */ });
+    rename.addEventListener('submit', function (event) {
+      event.preventDefault();
+      var id = idInput.value.trim();
+      if (!WORKER.test(id)) { note.textContent = REASONS.invalid; return; }
+      save.disabled = true;
+      saveLabel(id, nameInput.value.trim(), note).then(function () { save.disabled = false; });
+    });
+  }
   function operationId() {
     var bytes = new Uint8Array(16);
     crypto.getRandomValues(bytes);
@@ -38,6 +76,7 @@
     var hint = el('p', { text: 'Aplikacja Worker sama generuje identyfikator (możesz go tam zmienić). Skopiuj go tutaj, wygeneruj token i wklej token w tej samej aplikacji. Token zobaczysz tylko raz.' });
     var workerId = el('input', { id: 'worker-admin-id', name: 'worker_id', autocomplete: 'off', maxlength: '96', minlength: '8', required: 'required', pattern: '[A-Za-z0-9_\\-]{8,96}', spellcheck: 'false' });
     var confirmId = el('input', { id: 'worker-admin-confirm', name: 'confirm_worker_id', autocomplete: 'off', maxlength: '96', required: 'required', spellcheck: 'false' });
+    var labelInput = el('input', { id: 'worker-admin-label', name: 'label', autocomplete: 'off', maxlength: '40', spellcheck: 'false' });
     var ttl = el('select', { id: 'worker-admin-ttl', name: 'ttl' }, TTL.map(function (item, index) {
       var option = el('option', { value: String(item[1]), text: item[0] });
       if (index === 1) option.setAttribute('selected', 'selected');
@@ -50,6 +89,7 @@
     var form = el('form', { id: 'worker-admin-form', 'class': 'worker-admin-form' }, [
       field('worker-admin-id', 'Identyfikator workera (skopiuj z aplikacji Worker, pole „Identyfikator komputera”)', workerId),
       field('worker-admin-confirm', 'Wklej ponownie ten sam identyfikator', confirmId),
+      field('worker-admin-label', 'Nazwa wyświetlana (opcjonalnie, np. Telefon Marcina)', labelInput),
       field('worker-admin-ttl', 'Ważność tokenu', ttl),
       field('worker-admin-password', 'Twoje hasło (potwierdzenie)', password),
       submit
@@ -95,7 +135,9 @@
         password.value = '';
         if (reply.status === 201 && reply.body && typeof reply.body.token === 'string') {
           status.textContent = 'Utworzono workera ' + reply.body.worker_id + '.';
-          showToken(reply.body.token, reply.body); pending = null; form.reset();
+          showToken(reply.body.token, reply.body); pending = null;
+          if (labelInput.value.trim()) saveLabel(reply.body.worker_id, labelInput.value.trim(), status);
+          form.reset();
         } else if (reply.status === 200 && reply.body && reply.body.committed) {
           status.textContent = 'Ta operacja została już wykonana, a token był pokazany wcześniej. Wybierz nowy identyfikator.';
           pending = null;
@@ -109,6 +151,88 @@
     });
   }
 
+  fetch('/api/auth/status', { credentials: 'same-origin', cache: 'no-store' })
+    .then(function (response) { return response.ok ? response.json() : {}; })
+    .then(function (data) {
+      if (data && data.authenticated && data.role === 'ADMIN') { section.hidden = false; build(); buildRename(); }
+    }, function () { /* card stays hidden */ });
+})();
+
+// Admin card: "allow update now" for one idle phone (#473 physical test). Hidden unless ADMIN.
+// It only gives Arena's 30-second fresh-idle evidence; the phone still verifies the APK,
+// reserves the update atomically and Android asks for its own consent.
+(function () {
+  'use strict';
+  var section = document.getElementById('worker-update-window-admin');
+  if (!section || typeof fetch !== 'function') return;
+  var WORKER = /^[A-Za-z0-9_-]{8,96}$/;
+  var REASONS = {
+    disabled: 'Ta funkcja jest wyłączona na serwerze (ARENA_WORKER_UPDATE_WINDOW_ADMIN).',
+    invalid: 'Nieprawidłowe dane: identyfikator 8–96 znaków, powtórzony identyfikator i hasło.',
+    unauthorized: 'Nieprawidłowe hasło albo sesja wygasła. Zaloguj się ponownie.',
+    not_idle: 'Arena nie może potwierdzić bezczynności: Worker ma zadanie, rezerwację lub inny nierozliczony stan albo nieaktywny token.',
+    unavailable: 'Serwer chwilowo nie może zapisać potwierdzenia. Spróbuj za chwilę.'
+  };
+  function el(tag, props, children) {
+    var node = document.createElement(tag);
+    Object.keys(props || {}).forEach(function (key) {
+      if (key === 'text') node.textContent = props[key];
+      else node.setAttribute(key, props[key]);
+    });
+    (children || []).forEach(function (child) { node.appendChild(child); });
+    return node;
+  }
+  function field(id, label, input) {
+    return el('div', { 'class': 'worker-admin-field' }, [el('label', { 'for': id, text: label }), input]);
+  }
+  function build() {
+    var heading = el('h2', { id: 'worker-window-heading', text: 'Zezwól na aktualizację teraz' });
+    var hint = el('p', { text: 'Arena potwierdzi przez 30 sekund, że telefon jest bezczynny. W tym czasie w aplikacji Worker dotknij „Zainstaluj aktualizację”. Telefon nadal sprawdza podpis APK, a Android poprosi o zgodę.' });
+    var workerId = el('input', { id: 'worker-window-id', name: 'worker_id', autocomplete: 'off', maxlength: '96', minlength: '8', required: 'required', pattern: '[A-Za-z0-9_\\-]{8,96}', spellcheck: 'false' });
+    var confirmId = el('input', { id: 'worker-window-confirm', name: 'confirm_worker_id', autocomplete: 'off', maxlength: '96', required: 'required', spellcheck: 'false' });
+    var password = el('input', { id: 'worker-window-password', name: 'step_up_password', type: 'password', autocomplete: 'current-password', required: 'required', maxlength: '1024' });
+    var submit = el('button', { type: 'submit', text: 'Zezwól na 30 sekund' });
+    var status = el('p', { id: 'worker-window-status', role: 'status', 'aria-live': 'polite' });
+    var form = el('form', { id: 'worker-window-form', 'class': 'worker-admin-form' }, [
+      field('worker-window-id', 'Identyfikator workera', workerId),
+      field('worker-window-confirm', 'Powtórz identyfikator', confirmId),
+      field('worker-window-password', 'Twoje hasło (potwierdzenie)', password),
+      submit
+    ]);
+    section.setAttribute('aria-labelledby', 'worker-window-heading');
+    section.appendChild(heading); section.appendChild(hint); section.appendChild(form); section.appendChild(status);
+    var timer = null;
+    function countdown(expiresAt) {
+      if (timer) clearInterval(timer);
+      function tick() {
+        var left = Math.round(expiresAt - Date.now() / 1000);
+        if (left <= 0) { clearInterval(timer); timer = null; status.textContent = 'Okno wygasło. W razie potrzeby zezwól ponownie.'; return; }
+        status.textContent = 'Zezwolono. Masz ' + left + ' s, żeby dotknąć „Zainstaluj aktualizację” w aplikacji Worker.';
+      }
+      tick(); timer = setInterval(tick, 1000);
+    }
+    form.addEventListener('submit', function (event) {
+      event.preventDefault();
+      var id = workerId.value.trim();
+      if (!WORKER.test(id) || confirmId.value.trim() !== id) { status.textContent = REASONS.invalid; return; }
+      submit.disabled = true; status.textContent = 'Wysyłam…';
+      fetch('/api/admin/worker-update-window/open', {
+        method: 'POST', credentials: 'same-origin', cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ worker_id: id, confirm_worker_id: id, step_up_password: password.value })
+      }).then(function (response) {
+        return response.json().catch(function () { return {}; }).then(function (body) { return { status: response.status, body: body }; });
+      }).then(function (reply) {
+        password.value = '';
+        if (reply.status === 200 && reply.body && reply.body.opened === true && typeof reply.body.window_seconds === 'number') {
+          countdown(Date.now() / 1000 + reply.body.window_seconds);
+        } else {
+          status.textContent = REASONS[reply.body && reply.body.reason_code] || 'Nie udało się zezwolić na aktualizację.';
+        }
+      }, function () { password.value = ''; status.textContent = 'Brak połączenia z serwerem.'; })
+        .then(function () { submit.disabled = false; });
+    });
+  }
   fetch('/api/auth/status', { credentials: 'same-origin', cache: 'no-store' })
     .then(function (response) { return response.ok ? response.json() : {}; })
     .then(function (data) {

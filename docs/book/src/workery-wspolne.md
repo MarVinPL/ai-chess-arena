@@ -114,9 +114,15 @@ Opis wykonawczego smoke testu FEN powyżej dokumentuje historyczny kontrakt #664
 
 Moduł `desktop_update_policy.rs` jest wspólną, czystą polityką dla aktualizacji desktopowych: tylko stabilne `X.Y.Z` wyższe od zainstalowanej, tylko zasób NSIS wydania `worker-windows-vX.Y.Z` w tym repozytorium, poprawny format podpisu minisign i ograniczone notatki. Do interfejsu trafia tylko wersja i notatki, bez URL i podpisu. Uprawnienia okna pozostają `core:default`, więc komendy JavaScript samej wtyczki są niedostępne. Android nadal używa własnej ścieżki APK. Klucz publiczny właściciela (ID `FF40658E0BC01354`) jest w `tauri.conf.json`, a test Rust sprawdza, że ta konfiguracja daje stan `Configured`.
 
+## Zezwolenie Admina na aktualizację (#473)
+
+Telefon bez zadań nie dostaje od Areny świeżego `idle_confirmed`, więc przycisk „Zainstaluj aktualizację” odmawia („Najpierw bezpiecznie przerwij zadanie Workera”). Admin może w panelu Workery użyć karty „Zezwól na aktualizację teraz”: Arena przez 30 sekund potwierdza bezczynność tak samo jak po zakończonym zadaniu. Działa to także dla Workerów, które już są na telefonach (np. 0.1.5), bo zmiana jest tylko po stronie serwera. Szczegóły i granice: [Bezpieczeństwo](bezpieczenstwo.md).
+
 ## Historia operacji aktualizacji (#375)
 
-Worker raportuje przebieg jednej operacji aktualizacji APK jako ciąg zdarzeń `WorkerUpdateEvent` powiązanych stabilnym `operation_id`. Arena przechowuje je w tej samej SQLite co raporty wersji, z retencją 90 dni liczoną od odbioru. Fazy w obrębie operacji muszą rosnąć, a znane pola tożsamości (poprzedni i docelowy versionCode, `release_identity`, kanał) nie mogą się zmienić. Powtórzenie zdarzenia jest idempotentne i nie odświeża stanu. Sukces oznacza wyłącznie `confirmed_after_restart` z obserwacją Package Manager docelowego versionCode; `install_submitted` to nadal operacja w toku. Brak zdarzeń przez 24 godziny daje stan `unknown`, a pominięte fazy są oznaczane jako `gap`. Historia jest obserwacyjna: nie autoryzuje instalacji, nie zwalnia hold, nie wznawia zadania i nie zastępuje PendingHold/PendingInstall. Natywne wysyłanie zdarzeń z trwałym ponawianiem po restarcie oraz prezentacja w panelu to kolejne etapy #375. Szczegóły kontraktu: [API](api.md).
+Worker raportuje przebieg jednej operacji aktualizacji APK jako ciąg zdarzeń `WorkerUpdateEvent` powiązanych stabilnym `operation_id`. Arena przechowuje je w tej samej SQLite co raporty wersji, z retencją 90 dni liczoną od odbioru. Fazy w obrębie operacji muszą rosnąć, a znane pola tożsamości (poprzedni i docelowy versionCode, `release_identity`, kanał) nie mogą się zmienić. Powtórzenie zdarzenia jest idempotentne i nie odświeża stanu. Sukces oznacza wyłącznie `confirmed_after_restart` z obserwacją Package Manager docelowego versionCode; `install_submitted` to nadal operacja w toku. Brak zdarzeń przez 24 godziny daje stan `unknown`, a pominięte fazy są oznaczane jako `gap`. Historia jest obserwacyjna: nie autoryzuje instalacji, nie zwalnia hold, nie wznawia zadania i nie zastępuje PendingHold/PendingInstall. Szczegóły kontraktu: [API](api.md).
+
+Etap natywny (Android): Worker wysyła zdarzenia `download_started`, `downloaded` (albo `failed`/`download_error`), `verified` (albo `failed`/`signature_mismatch`), po zatwierdzeniu sesji instalatora `awaiting_consent` i `install_submitted`, a po restarcie i zwolnieniu blokady koordynatora `confirmed_after_restart` (z obserwacją Package Manager) albo `cancelled`. `operation_id` to natywny losowy identyfikator wyboru wydania, użyty też jako korelacja zamiaru sesji przy pierwszej próbie instalacji, więc potwierdzenie po restarcie trafia do tej samej operacji; ponowna próba tego samego wyboru dostaje nową losową korelację. Wysyłanie odbywa się w jednej kolejce w tle, bez ponawiania: utracone zdarzenie jest luką (`gap`), nigdy błędem aktualizacji. Dziennik legacy bez zamiaru sesji (np. instalacja wykonana przez 0.1.5) nie ma identyfikatora operacji i nie wysyła potwierdzenia. Trwałe ponawianie i prezentacja w panelu to kolejne etapy #375.
 
 ## Wygląd GUI „Nocna arena” (#754)
 
@@ -127,6 +133,10 @@ Nagłówek ma znak skoczka ♞ w kwadracie akcentu, wersję (`#version`) i stan 
 ## Ekrany zakładek Workera (#755)
 
 Ciąg dalszy #754, wyłącznie wygląd. „Połącz” pokazuje numerowane kroki (adres, token, zapis i test HTTPS), pola mają 48 px wysokości, a komunikat połączenia jest w ramce w kolorze stanu. Przycisk `#toggleTokenVisibility` („Pokaż”/„Ukryj”, `aria-pressed`) przełącza tylko typ pola `#code`; zapis, magazyn kluczy i bramy czytają wartość jak dotąd, a po zapisaniu, usunięciu tokenu lub odłączeniu pole wraca do ukrytego. „Zadanie” ma szachownicę w ramce, liczby czcionką o stałej szerokości i wyróżniony postęp ruchu. „Aktualizacje” pokazują sprawdzone wydanie jako kartę, potwierdzenie kroku jako ostrzeżenie i opcję awaryjną w ramce. Bramy aktualizatora, STOP i wszystkie ID są bez zmian. Wskaźniki tok/s, temperatury i baterii oraz historia na ekranie dojdą dopiero, gdy aplikacja będzie miała te dane.
+
+## Nazwa wyświetlana Workera (#691)
+
+Obok technicznego identyfikatora Worker ma opcjonalną nazwę wyświetlaną (do 40 znaków). Ustawia ją Admin w panelu albo sam Worker własnym tokenem przez `POST /internal/remote-worker/label`; token pozostaje jedynym uwierzytelnieniem, nazwa niczego nie autoryzuje. Aplikacja Worker nie wysyła jej jeszcze automatycznie.
 
 ## Identyfikator komputera z nazwy urządzenia (#691)
 

@@ -71,11 +71,11 @@ jobs:
         run: |
           set -euo pipefail
           pin="$(git ls-tree HEAD -- .github/actions/setup-node | awk '$1=="160000" && $2=="commit" {print $3}')"
-          test "$pin" = '949feb2413d6458794dcd2491c4babbbce0c15c1'
+          test "$pin" = '8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce'
           test "$(git config -f .gitmodules --get submodule.setup-node.url)" = 'https://github.com/actions/setup-node.git'
           test "$(git config -f .gitmodules --get submodule.setup-node.path)" = '.github/actions/setup-node'
           echo "key=action-source-v1-${RUNNER_OS}-${RUNNER_ARCH}-setup-node-$pin" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: source
         with:
           path: .github/actions/setup-node
@@ -86,20 +86,20 @@ jobs:
         run: |
           set -euo pipefail
           git -c core.autocrlf=false -c protocol.file.allow=never submodule update --init --depth 1 -- .github/actions/setup-node
-          test "$(git -C .github/actions/setup-node rev-parse HEAD)" = '949feb2413d6458794dcd2491c4babbbce0c15c1'
+          test "$(git -C .github/actions/setup-node rev-parse HEAD)" = '8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce'
           test -f .github/actions/setup-node/.git
           rm .github/actions/setup-node/.git
           echo 'ACTION_SOURCE_FETCHED'
       - name: Verify every cached file before use
         shell: bash
         run: python scripts/verify_cached_setup_node.py
-      - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         if: steps.source.outputs.cache-hit != 'true'
         with:
           path: .github/actions/setup-node
           key: ${{ steps.pin.outputs.key }}
       - name: Probe changed SHA key (never execute or save)
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: changed-pin
         with:
           path: .github/actions/setup-node
@@ -138,7 +138,7 @@ jobs:
         id: npm-cache-key
         working-directory: .
         run: node scripts/ci_npm_cache_key.cjs .github/setup-node-proof/package-lock.json
-      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: npm-cache
         with:
           path: ${{ steps.npm-cache-key.outputs.path }}
@@ -153,7 +153,7 @@ jobs:
           npm cache verify
       - name: Save versioned npm dependency cache
         if: steps.npm-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ steps.npm-cache-key.outputs.path }}
           key: ${{ steps.npm-cache-key.outputs.key }}
@@ -195,11 +195,11 @@ jobs:
         run: |
           set -euo pipefail
           pin="$(git ls-tree HEAD -- .github/actions/setup-node | awk '$1=="160000" && $2=="commit" {print $3}')"
-          test "$pin" = '949feb2413d6458794dcd2491c4babbbce0c15c1'
+          test "$pin" = '8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce'
           test "$(git config -f .gitmodules --get submodule.setup-node.url)" = 'https://github.com/actions/setup-node.git'
           test "$(git config -f .gitmodules --get submodule.setup-node.path)" = '.github/actions/setup-node'
           echo "key=action-source-v1-${RUNNER_OS}-${RUNNER_ARCH}-setup-node-$pin" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: source
         with:
           path: .github/actions/setup-node
@@ -238,7 +238,7 @@ jobs:
         id: npm-cache-key
         working-directory: .
         run: node scripts/ci_npm_cache_key.cjs .github/setup-node-proof/package-lock.json
-      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: npm-cache
         with:
           path: ${{ steps.npm-cache-key.outputs.path }}
@@ -297,7 +297,7 @@ jobs:
       - name: Verify checked-out SHA
         shell: bash
         run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '26.15.1'
           package-manager-cache: false

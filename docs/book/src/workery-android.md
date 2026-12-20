@@ -128,6 +128,10 @@ Przed nową rezerwacją natywny instalator odrzuca każdą widoczną albo niejed
 
 Przed createSession istniejący zaszyfrowany PendingHold przechowuje wersjonowany zamiar: release, SHA-256, wersje, generację poświadczenia, zweryfikowany stan PackageManager i poprzedni callback oraz losową korelację. Android SessionParams otrzymuje lokalny URN referrera (nie sekret, nie adres pobrania ani atestacja); getMySessions, owner/target, tryb pełnej pojedynczej niestaged instalacji, getReferrerUri i isCommitted muszą być zgodne. Po createSession natywny callback zapisuje i odczytuje dokładny PendingInstall przed openWrite. Nie ma ponownego commit po restarcie, a błąd kopiowania zachowuje blokadę. Systemowa zgoda jest jawnie wymagana. API referrera musi zostać sprawdzone na rzeczywistym urządzeniu w #473; brak lub zmiana metadanych blokują operację.
 
+## Historia aktualizacji wysyłana z telefonu (#375)
+
+Worker Android raportuje w tle przebieg aktualizacji APK do `POST /api/remote-workers/update-event`: pobieranie, weryfikację, przekazanie do instalatora i potwierdzenie po restarcie. Raport nie zmienia żadnej bramki instalacji ani dzienników. Pierwsze zdarzenia pojawią się przy aktualizacji wykonywanej przez wersję zawierającą tę zmianę, bo aktualizację zawsze przeprowadza wersja zainstalowana. Szczegóły: [wspólne elementy Workera](workery-wspolne.md#historia-operacji-aktualizacji-375).
+
 ## Środowisko development na dodatkowym dysku (#582 / #506)
 
 Jawny profil zadania data-v1 wykorzystuje zweryfikowane kopie Android SDK i Rustup, z przypiętym NDK i toolchainem 1.100.1, kontrolą ścieżek i obecności targetu ARM64. Brak lub zmiana tożsamości montowania blokuje build; rollback do legacy wymaga jawnego wyboru, chronionego profilu UUID dysku systemowego i ponownej kontroli rezerwy systemowej. Izolowany pilot wersji i testy syntetyczne nie są odbiorem pełnej kompilacji, instalacji APK ani fizycznego Workera. Szczegóły w docs/remote-worker/android-apk-build.md.
@@ -244,6 +248,8 @@ C5.3C.1 przygotowuje prywatną, zweryfikowaną kopię :tauri-android z Tauri 2.1
 C5.3E.1 usuwa źródłowo historyczne obejście brakujących reguł ProGuard i kwalifikuje rzeczywisty zestaw plików; reguły JNI/refleksji pozostają bajtowo identyczne. Izolowany PluginHandle.kt jawnie sprawdza superclass bez zmiany kolejności indeksowania. W01 i W12 wymagają odbioru wykonawczego. Pozostałe ostrzeżenia i HOLD bez zmian.
 
 C5.3E.2 przygotowuje W10 w izolowanym AppPlugin.kt: bezpośrednie publiczne API OnBackPressedDispatcher, bez zmiany historii WebView, listenerów i sekwencji wyłączenie/delegacja/aktualizacja. Wyjątki zachowują dotychczasową semantykę. Wry ma osobny legacy callback poza zakresem; rzeczywisty graf AndroidX i zachowanie Back pozostają do odbioru.
+
+Zaufane wydanie (`worker-android-trusted-release.yml`) od 20.12.2026 odczytuje skrót certyfikatu podpisanego APK tak samo, akceptując format Build Tools 37 (`V3.0 Signer:`) i dawny (`Signer #1`); oczekiwany certyfikat pozostaje ten sam.
 
 W kroku weryfikacji podpisu CI (`android-worker-apk.yml`, #652) wynik `apksigner verify --print-certs` jest zapisywany do zmiennej przed odczytem skrótu SHA-256 certyfikatu przez `awk`, co zapobiega błędom `SIGPIPE` pod `set -euo pipefail` bez zmiany zasad weryfikacji podpisu ani polityki compile-only.
 
