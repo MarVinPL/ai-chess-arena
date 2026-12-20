@@ -36,6 +36,7 @@ async function serveFixture(route, live = null) {
       '/api/tournaments': [{ id: 7, name: 'Test E2E', status: 'stopped' }],
       '/api/tournaments/7/view': { tournament: { id: 7, name: 'Test E2E', status: 'stopped' }, progress: { league: { completed: 0, planned: 2 }, draft: { completed: 0, planned: 0 }, total: { completed: 0, planned: 2 } }, dispatch_queue: { state: 'paused', pairings: [{ pairing_id: 9, stage: 'league', source: 'checkpoint', executor: null, white_name: 'Model'.repeat(20), black_name: 'B', white_model: {cache: 'available', blockers: []}, black_model: {cache: 'unavailable', blockers: []} }] }, eta: { state: 'after_resume', quality: 'limited', lower_seconds: 120, upper_seconds: 360, computed_at: Date.now()/1000, sample_counts: {league: 3} } },
       '/api/tournaments/7/statistics': { calendar_game_seconds: { samples: 0 }, players: [{ name: 'Model'.repeat(20), wins: 0, draws: 0, losses: 0, failed: 0, adjudicated: 0, win_rate: null, configurations: [] }] },
+      '/api/league': [{ name: 'Model'.repeat(20), elo: 1216, elo_change: 16, wins: 1, draws: 1, losses: 0, games: 2 }, { name: 'B', elo: 1184, elo_change: -16, wins: 0, draws: 1, losses: 1, games: 2 }],
       '/api/state': { moves: [], models: [] },
       '/api/storage': { free_bytes: 1024 ** 3, managed_models: [] },
       '/api/model-admission': {},

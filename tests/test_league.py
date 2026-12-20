@@ -416,6 +416,7 @@ class LeagueTests(unittest.TestCase):
   self.assertEqual((rows['Alpha']['elo'],rows['Beta']['elo']),(1216,1184))
   self.assertEqual((rows['Alpha']['games'],rows['Beta']['games']),(1,1))
   self.assertEqual((rows['Alpha']['wins'],rows['Beta']['losses']),(1,1))
+  self.assertEqual((rows['Alpha']['elo_change'],rows['Beta']['elo_change']),(16,-16))
 
  def test_elo_changes_after_a_decisive_game(self):
   with league.connect() as c:

@@ -262,6 +262,10 @@ assert.ok(svg.includes('role="img"'));
 assert.ok(svg.includes('aria-label="'));
 assert.ok(svg.includes('elo-chart__line'));
 assert.ok(svg.includes('elo-chart__legend'));
+// #752: series differ by line style too, and the legend shows that style.
+assert.ok(svg.includes('elo-chart__legend-line'));
+assert.ok(svg.includes('stroke-dasharray="8 5"'));
+assert.ok(!svg.includes('<rect x="48"'));
 assert.ok(svg.includes('Elo (start 1500)'));
 assert.ok(svg.includes('Kolejne partie'));
 assert.ok(!svg.includes('NaN'));

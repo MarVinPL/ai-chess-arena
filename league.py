@@ -913,7 +913,7 @@ def elo_ratings(format='PURE_AI',k=32.0):
     if score==1:s['wins']+=1
     elif score==.5:s['draws']+=1
     else:s['losses']+=1
-  return [dict(name=p['name'],elo=round(ratings[p['id']]),**stats[p['id']],win_rate=round(100*stats[p['id']]['score']/stats[p['id']]['games'],1) if stats[p['id']]['games'] else 0.0) for p in sorted(ps,key=lambda p:ratings[p['id']],reverse=True)]
+  return [dict(name=p['name'],elo=round(ratings[p['id']]),elo_change=round(ratings[p['id']]-INITIAL_ELO),**stats[p['id']],win_rate=round(100*stats[p['id']]['score']/stats[p['id']]['games'],1) if stats[p['id']]['games'] else 0.0) for p in sorted(ps,key=lambda p:ratings[p['id']],reverse=True)]
 
 
 def storage_status():
