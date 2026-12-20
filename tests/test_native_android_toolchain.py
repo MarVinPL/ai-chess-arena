@@ -39,11 +39,11 @@ class NativeToolchainTests(unittest.TestCase):
             self.write(self.ndk / native.LLVM / f"sysroot/usr/lib/aarch64-linux-android/{api}/libc.so", b"fixture")
         for name in ("clang", "clang++", "ld.lld", "llvm-nm", "llvm-readelf"):
             self.write(self.ndk / native.LLVM / "bin" / name, name.encode())
-        self.cmake = self.write(self.tools / "cmake-4.5.1-linux-x86_64/bin/cmake", b"cmake fixture")
+        self.cmake = self.write(self.tools / "cmake-4.5.2-linux-x86_64/bin/cmake", b"cmake fixture")
         self.ninja = self.write(self.tools / "ninja/ninja", b"ninja fixture")
         self.env = {"NDK_HOME": str(self.ndk), "ANDROID_NDK_HOME": str(self.ndk),
                     "ARENA_NATIVE_TOOLS_ROOT": str(self.tools), "RUNNER_TEMP": str(self.root)}
-        self.versions = {"cmake": "cmake version 4.5.1\nfixture", "ninja": "1.13.2",
+        self.versions = {"cmake": "cmake version 4.5.2\nfixture", "ninja": "1.13.2",
                          "clang": "Android based on r574158c clang version fixture",
                          "ld.lld": "LLD fixture"}
 
@@ -144,7 +144,7 @@ class NativeToolchainTests(unittest.TestCase):
             fetched.append(name)
             if name == "cmake":
                 with tarfile.open(target, "w:gz") as tf:
-                    info = tarfile.TarInfo("cmake-4.5.1-linux-x86_64/bin/cmake")
+                    info = tarfile.TarInfo("cmake-4.5.2-linux-x86_64/bin/cmake")
                     payload = b"#!/bin/sh\n"
                     info.size = len(payload)
                     info.mode = 0o755
@@ -165,7 +165,7 @@ class NativeToolchainTests(unittest.TestCase):
                 mock.patch.object(native, "fetch", side_effect=fake_fetch):
             native.bootstrap()
         self.assertEqual(fetched, ["cmake", "ninja"])
-        self.assertTrue((self.tools / "cmake-4.5.1-linux-x86_64/bin/cmake").is_file())
+        self.assertTrue((self.tools / "cmake-4.5.2-linux-x86_64/bin/cmake").is_file())
         self.assertTrue((self.tools / "ninja/ninja").is_file())
         shutil.rmtree(self.tools)
         fetched.clear()
@@ -409,7 +409,7 @@ class NativeToolchainTests(unittest.TestCase):
 
     def test_reserve_and_archive_budget(self):
         self.assertEqual(native.RESERVE, 10_000_000_000)
-        self.assertEqual(sum(r[1] for r in native.ARCHIVES.values()), 805_777_263)
+        self.assertEqual(sum(r[1] for r in native.ARCHIVES.values()), 805_767_120)
 
     def test_ndk_declaration_is_exact_and_nonduplicating(self):
         for anchor in (isolated.APP_NDK_ANCHOR, isolated.LIB_NDK_ANCHOR):
@@ -533,7 +533,7 @@ class NativeWorkflowTests(unittest.TestCase):
         recipe = (ROOT / "remote_worker_gui/android/build_embedded_llama.sh").read_bytes()
         estimator = (ROOT / "remote_worker_gui/src-tauri/src/android_memory_estimate.rs").read_text()
         self.assertIn(hashlib.sha256(recipe).hexdigest(), estimator)
-        self.assertIn(b"LLAMA_COMMIT=b1b770d90d94cad9e9ea5b993bdbc383a522fb28", recipe)
+        self.assertIn(b"LLAMA_COMMIT=055a5ff6dc75d2d1bd8b98ea808ee3dac367a904", recipe)
         for token in (b"ANDROID_PLATFORM=android-31", b"ANDROID_ABI=arm64-v8a",
                       b"aarch64-linux-android31-clang++", b"--parallel 2 --target llama",
                       b"-Wl,-z,max-page-size=16384"):

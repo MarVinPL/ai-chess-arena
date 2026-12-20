@@ -5,7 +5,7 @@
 set -euo pipefail
 umask 022
 
-LLAMA_COMMIT=b1b770d90d94cad9e9ea5b993bdbc383a522fb28
+LLAMA_COMMIT=055a5ff6dc75d2d1bd8b98ea808ee3dac367a904
 LLAMA_REPO=https://github.com/ggml-org/llama.cpp.git
 : "${ANDROID_HOME:?Android SDK is required}"
 NDK="$ANDROID_HOME/ndk/30.0.16248370"

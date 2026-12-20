@@ -424,7 +424,7 @@ jobs:
               workflow_file=temp / "worker-android-trusted-release.yml",
               sdk=os.environ["ANDROID_HOME"],
               native_source=temp / "arena-llama-android/source",
-              native_sha="b1b770d90d94cad9e9ea5b993bdbc383a522fb28",
+              native_sha="055a5ff6dc75d2d1bd8b98ea808ee3dac367a904",
               dependency_files=["remote_worker_gui/.release-inputs/" + name
                                 for name in ("npm.json", "cargo.json", "gradle-Compile.txt", "gradle-Runtime.txt")],
               version_code=int(os.environ["VERSION_CODE"]), version_name=os.environ["APP_VERSION"])
