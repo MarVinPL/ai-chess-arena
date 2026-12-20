@@ -52,8 +52,8 @@ def test_apk_stream_verification_is_bounded_and_fail_closed():
     gate = GATE.read_text(encoding="utf-8")
     manifest = (ROOT / "remote_worker_gui/src-tauri/Cargo.toml").read_text(encoding="utf-8")
     lock = (ROOT / "remote_worker_gui/src-tauri/Cargo.lock").read_text(encoding="utf-8")
-    assert 'sha2 = "=0.10.9"' in manifest
-    assert '"sha2 0.10.9"' in lock
+    assert 'sha2 = "=0.11.3"' in manifest
+    assert 'name = "sha2"\nversion = "0.11.3"' in lock
     assert "pub(crate) fn verify_apk_stream<R: Read>(" in gate
     assert "Sha256::new()" in gate
     assert "let mut buffer = [0u8; 64 * 1024]" in gate
@@ -201,8 +201,8 @@ def test_coordinator_idle_requires_authenticated_recent_nonce_bound_evidence():
     manifest = (ROOT / "remote_worker_gui/src-tauri/Cargo.toml").read_text(encoding="utf-8")
     lock = (ROOT / "remote_worker_gui/src-tauri/Cargo.lock").read_text(encoding="utf-8")
     assert "mod android_update_coordinator;" in lib
-    assert 'getrandom = "=0.2.17"' in manifest
-    assert '"getrandom 0.2.17"' in lock
+    assert 'getrandom = "=0.4.4"' in manifest
+    assert '"getrandom 0.4.4"' in lock
     start = lib.index("async fn check_update_safety(")
     end = lib.index("// Read-only release discovery", start)
     command = lib[start:end]
@@ -211,7 +211,7 @@ def test_coordinator_idle_requires_authenticated_recent_nonce_bound_evidence():
     assert 'fresh_authenticated_idle(&data, &worker_id, &nonce, now)' in command
     assert "MAX_IDLE_AGE_MS: u64 = 30_000" in source
     assert "MAX_FUTURE_SKEW_MS: u64 = 5_000" in source
-    assert 'getrandom::getrandom(&mut bytes)' in source
+    assert 'getrandom::fill(&mut bytes)' in source
     for field in ("authenticated", "source", "worker_id", "nonce", "active_tasks", "checked_at_unix_ms"):
         assert f'response.get("{field}")' in source
     for scenario in ("rejects_replay_stale_future_wrong_worker_and_tasks",

@@ -57,7 +57,7 @@ fn read_android_identity(
     if der.is_empty() || der.len() > 128 * 1024 {
         return Err("Nieprawidłowy certyfikat podpisującego".into());
     }
-    let sha256 = format!("{:x}", Sha256::digest(der));
+    let sha256 = crate::hexfmt::hex(Sha256::digest(der));
     Ok(PlatformApkIdentity {
         package_name,
         long_version_code: raw_version as u64,

@@ -230,7 +230,7 @@ mod platform {
             String::new()
         } else {
             let mut entropy = [0u8; 16];
-            getrandom::getrandom(&mut entropy).map_err(|_| "Identyfikator pomiaru niedostępny.")?;
+            getrandom::fill(&mut entropy).map_err(|_| "Identyfikator pomiaru niedostępny.")?;
             entropy
                 .iter()
                 .map(|byte| format!("{byte:02x}"))
