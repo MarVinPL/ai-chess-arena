@@ -27,14 +27,6 @@
   function field(id, label, input) {
     return el('div', { 'class': 'worker-admin-field' }, [el('label', { 'for': id, text: label }), input]);
   }
-  function suggestAlias() {
-    var bytes = new Uint8Array(4);
-    crypto.getRandomValues(bytes);
-    var alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
-    var tail = '';
-    for (var i = 0; i < 6; i++) tail += alphabet.charAt(bytes[i % 4] * (i + 3) % alphabet.length);
-    return 'android_' + tail;
-  }
   function operationId() {
     var bytes = new Uint8Array(16);
     crypto.getRandomValues(bytes);
@@ -43,13 +35,9 @@
 
   function build() {
     var heading = el('h2', { id: 'worker-admin-heading', text: 'Dodaj workera i wygeneruj token' });
-    var hint = el('p', { text: 'Token zobaczysz tylko raz. Skopiuj go od razu do aplikacji Worker.' });
+    var hint = el('p', { text: 'Aplikacja Worker sama generuje identyfikator (możesz go tam zmienić). Skopiuj go tutaj, wygeneruj token i wklej token w tej samej aplikacji. Token zobaczysz tylko raz.' });
     var workerId = el('input', { id: 'worker-admin-id', name: 'worker_id', autocomplete: 'off', maxlength: '96', minlength: '8', required: 'required', pattern: '[A-Za-z0-9_\\-]{8,96}', spellcheck: 'false' });
-    var regenerate = el('button', { type: 'button', 'class': 'secondary', text: 'Wygeneruj nowy' });
-    workerId.value = suggestAlias();
-    regenerate.addEventListener('click', function () { workerId.value = suggestAlias(); confirmId.value = workerId.value; status.textContent = ''; });
     var confirmId = el('input', { id: 'worker-admin-confirm', name: 'confirm_worker_id', autocomplete: 'off', maxlength: '96', required: 'required', spellcheck: 'false' });
-    confirmId.value = workerId.value;
     var ttl = el('select', { id: 'worker-admin-ttl', name: 'ttl' }, TTL.map(function (item, index) {
       var option = el('option', { value: String(item[1]), text: item[0] });
       if (index === 1) option.setAttribute('selected', 'selected');
@@ -60,9 +48,8 @@
     var status = el('p', { id: 'worker-admin-status', role: 'status', 'aria-live': 'polite' });
     var result = el('div', { id: 'worker-admin-result' });
     var form = el('form', { id: 'worker-admin-form', 'class': 'worker-admin-form' }, [
-      field('worker-admin-id', 'Identyfikator workera (możesz zmienić)', workerId),
-      regenerate,
-      field('worker-admin-confirm', 'Powtórz identyfikator', confirmId),
+      field('worker-admin-id', 'Identyfikator workera (skopiuj z aplikacji Worker, pole „Identyfikator komputera”)', workerId),
+      field('worker-admin-confirm', 'Wklej ponownie ten sam identyfikator', confirmId),
       field('worker-admin-ttl', 'Ważność tokenu', ttl),
       field('worker-admin-password', 'Twoje hasło (potwierdzenie)', password),
       submit
@@ -108,7 +95,7 @@
         password.value = '';
         if (reply.status === 201 && reply.body && typeof reply.body.token === 'string') {
           status.textContent = 'Utworzono workera ' + reply.body.worker_id + '.';
-          showToken(reply.body.token, reply.body); pending = null; form.reset(); workerId.value = suggestAlias(); confirmId.value = workerId.value;
+          showToken(reply.body.token, reply.body); pending = null; form.reset();
         } else if (reply.status === 200 && reply.body && reply.body.committed) {
           status.textContent = 'Ta operacja została już wykonana, a token był pokazany wcześniej. Wybierz nowy identyfikator.';
           pending = null;
@@ -116,10 +103,6 @@
           status.textContent = REASONS.unauthorized;
         } else {
           status.textContent = REASONS[reply.body && reply.body.reason_code] || 'Nie udało się utworzyć tokenu.';
-          if (reply.status === 409 && reply.body && reply.body.reason_code === 'identity_exists') {
-            workerId.value = suggestAlias(); confirmId.value = workerId.value; pending = null;
-            status.textContent += ' Podpowiedziałem nowy identyfikator.';
-          }
         }
       }, function () { password.value = ''; status.textContent = 'Brak połączenia z serwerem.'; })
         .then(function () { submit.disabled = false; });

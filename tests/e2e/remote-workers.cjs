@@ -135,11 +135,8 @@ async function run() {
         });
         await page.goto('http://arena.test/remote-workers');
         await page.getByRole('heading', {name: 'Dodaj workera i wygeneruj token'}).waitFor();
-        const suggested = await page.inputValue('#worker-admin-id');
-        assert.match(suggested, /^android_[a-z0-9]{6}$/);
-        assert.equal(await page.inputValue('#worker-admin-confirm'), suggested);
-        await page.getByRole('button', {name: 'Wygeneruj nowy'}).click();
-        assert.notEqual(await page.inputValue('#worker-admin-id'), suggested);
+        assert.equal(await page.inputValue('#worker-admin-id'), '');
+        await page.getByText('skopiuj z aplikacji Worker', {exact: false}).first().waitFor();
         await page.fill('#worker-admin-id', 'android_new_01');
         await page.fill('#worker-admin-confirm', 'android_new_01');
         await page.fill('#worker-admin-password', 'example-password');
@@ -150,7 +147,6 @@ async function run() {
         assert.equal(createBody.ttl_seconds, 30 * 86400);
         assert.match(createBody.operation_id, /^[0-9a-f]{32}$/);
         assert.equal(await page.inputValue('#worker-admin-password'), '');
-        assert.match(await page.inputValue('#worker-admin-id'), /^android_[a-z0-9]{6}$/);
         const stored = await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]) + document.cookie + location.href);
         assert(!stored.includes('tok_xxxx'));
         await page.getByRole('button', {name: 'Gotowe, usuń token z ekranu'}).click();
