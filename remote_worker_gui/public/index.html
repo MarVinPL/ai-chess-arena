@@ -1230,8 +1230,8 @@ async function checkForWorkerUpdate(){
   }
   readUpdateNotes.hidden=!currentUpdateSelection;
   try{localStorage.setItem(updateLastKey+'-'+channel,String(Date.now()));}catch(_){}
- }catch(_){
-  if(revision===updateChannelRevision&&channel===releaseChannel.value)status.textContent='Nie udało się sprawdzić wydań w kanale '+(channel==='latest'?'Latest':'Pre-release')+'. Spróbuj później.';
+ }catch(error){
+  if(revision===updateChannelRevision&&channel===releaseChannel.value)status.textContent='Nie udało się sprawdzić wydań w kanale '+(channel==='latest'?'Latest':'Pre-release')+'. Spróbuj później.'+workerErrorDetail(error);
  }finally{
   checkingUpdate=false;
   button.disabled=false;
@@ -1367,6 +1367,14 @@ async function installSelectedWorkerApk(selectionId){
   hideReleaseLink();
  }
 }
+// Rust returns this exact text while the local update journals are not initialized.
+const updateJournalsUninitialized='Dziennik aktualizacji wymaga uzgodnienia';
+// Native command errors are short Polish messages without secrets; show the
+// cause instead of a generic failure so the user knows what to fix.
+function workerErrorDetail(error){
+ const text=String(error??'').trim().slice(0,200);
+ return text?' Powód: '+text:'';
+}
 async function reconcileInstalledApkAtStartup(){
  const invoke=window.__TAURI__?.core?.invoke;
  if(!invoke)return;
@@ -1380,7 +1388,9 @@ async function reconcileInstalledApkAtStartup(){
    apkStatus.textContent='Instalacja nie jest potwierdzona: wynik Androida lub uruchomiona wersja Workera nie pozwala zakończyć aktualizacji.';
   }
  }catch(error){
-  apkStatus.textContent='Nie udało się uzgodnić instalacji po uruchomieniu: '+String(error);
+  apkStatus.textContent=String(error)===updateJournalsUninitialized
+   ?'Dzienniki aktualizacji nie są jeszcze uzgodnione z Areną. Poproś administratora o „Zezwól na aktualizację teraz” w panelu Areny, a potem w ciągu 30 s naciśnij „Uzgodnij dzienniki aktualizacji” poniżej.'
+   :'Nie udało się uzgodnić instalacji po uruchomieniu: '+String(error);
  }finally{
   // Only check resume readiness after the update hold has been reconciled.
   await refreshWorkerResumeReadiness();
@@ -1479,7 +1489,7 @@ document.getElementById('checkUpdateSafety').addEventListener('click',async()=>{
   label.textContent=state==='idle_confirmed'?'Koordynator potwierdza brak aktywnych zadań. Instalacja nadal wyłączona.':
    state==='running'?'Worker wykonuje zadanie — aktualizacja wstrzymana.':
    'Stan zadań niepotwierdzony — aktualizacja wstrzymana.';
- }catch(_){label.textContent='Nie udało się potwierdzić stanu zadań — aktualizacja wstrzymana.';}
+ }catch(error){label.textContent='Nie udało się potwierdzić stanu zadań — aktualizacja wstrzymana.'+workerErrorDetail(error);}
  finally{button.disabled=false;}
 });
 // Startup-only check; no polling while inference is running. No network
