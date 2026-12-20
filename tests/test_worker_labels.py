@@ -71,3 +71,30 @@ def test_registry_includes_label(store_db):
     assert worker_labels.read_labels(store_db) == {"phone-worker-01": "Telefon"}
     with sqlite3.connect(store_db) as db:
         assert db.execute("SELECT updated_by FROM worker_labels").fetchone() == ("arena",)
+
+
+def test_worker_can_rename_itself_with_its_own_token(tmp_path):
+    import http.client, json, threading, sqlite3
+    from remote_worker_http_ingest import create_loopback_server
+    from remote_worker_tokens import WorkerTokenStore
+    import worker_labels
+    path = tmp_path / 'a.sqlite3'
+    token = WorkerTokenStore(path).issue('worker_12345678', ttl_seconds=600)
+    server = create_loopback_server(path)
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+
+    def send(body):
+        c = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=3)
+        c.request('POST', '/internal/remote-worker/label', json.dumps(body), {'Content-Type': 'application/json'})
+        r = c.getresponse(); r.read(); c.close()
+        return r.status
+    try:
+        ok = {'worker_id': 'worker_12345678', 'token': token, 'label': 'Telefon Marcina'}
+        assert send({**ok, 'token': 'wrong'}) == 401
+        assert send({**ok, 'label': 'x' * 41}) == 400
+        assert send({**ok, 'extra': 1}) == 401
+        assert send(ok) == 202
+        assert worker_labels.read_labels(path) == {'worker_id'.replace('worker_id', 'worker_12345678'): 'Telefon Marcina'}
+    finally:
+        server.shutdown(); server.server_close(); t.join(timeout=3)
