@@ -2,7 +2,7 @@
 
 ## Audyt zależności Rust (#434)
 
-Zmiana lockfile podlega pełnemu cargo-audit i regresji cargo test --locked --lib. Aktualizacja serde_json do 1.0.157 usuwa trzy advisory z audytu wersji; serde/serde_core/serde_derive 1.0.230 oraz pin-project-lite 0.2.19 zastępują wersje wycofane. Pozostają ostrzeżenia chrono, proc-macro-error i glib, bez wyciszeń. Lokalny PASS nie zastępuje CI dokładnego HEAD ani odbioru Android ARM64.
+Zmiana lockfile podlega pełnemu cargo-audit i regresji cargo test --locked --lib. Ponowny audyt 20.12.2026 na main po aktualizacjach #768, #770, #772 i #774: 0 podatności, 0 unsound, 0 yanked. Rozliczone są wszystkie wcześniejsze advisory: cookie (0.18.3), chrono (usunięty po Tauri 2.13.1, #744), proc-macro-error (brak w lockfile) i glib (0.22.11). Pozostają 3 ostrzeżenia unmaintained (zvariant, zbus_names, zvariant_derive) z keyring 4.2 przez zbus 5, wyłącznie na Linuksie, nieobecne w grafach Android ARM64, Windows i macOS; ryzyko przyjęte do czasu wydania magazynu Secret Service na zbus 6, bez wyciszeń. Szczegóły: docs/issue-434-rustsec.md. Lokalny PASS nie zastępuje CI dokładnego HEAD ani odbioru Android ARM64.
 
 Status: dokumentacja robocza, nie potwierdza wdrożenia ani fizycznego odbioru.
 
