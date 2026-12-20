@@ -41,7 +41,8 @@ def test_secrets_only_in_protected_signing_job_without_cache_or_publish():
     assert "rust-cache" not in text and "actions/cache/save" not in text
     for forbidden in ("contents: write", "gh release", "releases", "git tag", "git push"):
         assert forbidden not in text.replace("releases/download", "")
-    assert "persist-credentials: false" in sign_text
+    # The sign job never stores a git credential: it fetches anonymously (no checkout).
+    assert "actions/checkout" not in sign_text and "github.token" not in sign_text
     assert '--config \'{"bundle":{"createUpdaterArtifacts":true}}\'' in sign_text
 
 
@@ -62,3 +63,15 @@ def test_toolchain_setup_matches_ci_windows_job():
     for pin in ("949feb2413d6458794dcd2491c4babbbce0c15c1", "node-version: '26.15.1'",
                 "rustup toolchain install 1.100.1", "python scripts/verify_cached_setup_node.py"):
         assert pin in text and pin in ci
+
+
+def test_windows_sign_job_exports_worker_tree_instead_of_full_checkout():
+    # deploy/ holds systemd unit names with backslashes that Windows cannot check out.
+    _, data, _ = _load()
+    steps = data["jobs"]["sign"]["steps"]
+    assert not any("actions/checkout" in str(step.get("uses", "")) for step in steps)
+    export = steps[0]["run"]
+    assert 'git fetch --no-tags --depth=1 origin "$GITHUB_SHA"' in export
+    assert 'test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"' in export
+    assert "git archive --format=tar --prefix=remote_worker_gui/" in export
+    assert "test ! -e deploy" in export
