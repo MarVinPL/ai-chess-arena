@@ -219,7 +219,7 @@ def test_all_panel_routes_require_their_original_authentication(http):
         "authenticated": True, "username": "arena"}
 
 
-def test_all_56_assets_exact_bytes_and_no_machine_access(http):
+def test_all_57_assets_exact_bytes_and_no_machine_access(http):
     assets = {
         "/assets/arena.css": "web/css/arena.css",
         "/assets/arena.js": "web/js/arena.js",
@@ -229,13 +229,14 @@ def test_all_56_assets_exact_bytes_and_no_machine_access(http):
         "/assets/board-redesign.css": "web/css/board-redesign.css",
         "/assets/remote-workers.css": "web/css/remote-workers.css",
         "/assets/remote-workers.js": "web/js/remote-workers.js",
+        "/assets/worker-credential-admin.js": "web/js/worker-credential-admin.js",
     }
     for style in ("cburnett", "merida", "shapes", "chessnut"):
         for color in "wb":
             for piece in "KQRBNP":
                 path = f"pieces/{style}/{color}{piece}.svg"
                 assets["/assets/" + path] = "web/" + path
-    assert len(assets) == 56
+    assert len(assets) == 57
     for url, path in assets.items():
         assert http("GET", url, machine=True)[0] == 401, url
         status, content, headers = http("GET", url, session=True)
