@@ -129,7 +129,7 @@ def test_collect_prepared_inputs(tmp_path, monkeypatch):
                         (source["tree"] if args[-1] == "HEAD^{tree}" else source["sha"]).encode())
     monkeypatch.setattr(fp, "source_snapshot", lambda *args: source)
     monkeypatch.setattr(fp, "collect_toolchain", lambda *args, **kw: evidence()["toolchain"])
-    observed = {"cmake": "cmake version 4.5.1", "ninja": "1.13.2", "native_tools_sha256": "a" * 64}
+    observed = {"cmake": "cmake version 4.5.2", "ninja": "1.13.2", "native_tools_sha256": "a" * 64}
     monkeypatch.setattr(fp, "observe_native", lambda *args: observed)
     kwargs = dict(source=source, workflow_sha="d" * 40, workflow_file=workflow,
                   sdk=tmp_path, native_source=tmp_path, native_sha="a" * 40,
@@ -177,7 +177,7 @@ def test_collect_toolchain_reads_actual_revisions(tmp_path, monkeypatch):
     java = 'openjdk version "27.0.1.1" 2026-11-18\nOpenJDK Runtime Environment Temurin-27.0.1.1+4 (build 27.0.1.1+4)'
     monkeypatch.setattr(fp, "command_version", lambda cwd, *args:
                         java if args == ("java", "-version") else " ".join(args) + " 1.2.3")
-    monkeypatch.setattr(fp, "observe_native", lambda *args: {"cmake": "cmake version 4.5.1", "ninja": "1.13.2"})
+    monkeypatch.setattr(fp, "observe_native", lambda *args: {"cmake": "cmake version 4.5.2", "ninja": "1.13.2"})
     result = fp.collect_toolchain(tmp_path, tmp_path)
     assert set(result) == fp.TOOLCHAIN
     assert result["ndk"] == "30.0.16248370"
@@ -286,7 +286,7 @@ def test_current_native_record_gate_preserves_historical_validation(tmp_path):
     with pytest.raises(fp.FingerprintError, match="native toolchain record"):
         fp.verify_native_record(path, original)
     assert fp.build_fingerprint(value) == original
-    value["toolchain"].update(ndk="30.0.16248370", cmake="cmake version 4.5.1",
+    value["toolchain"].update(ndk="30.0.16248370", cmake="cmake version 4.5.2",
                               ninja="1.13.2")
     path.write_text(json.dumps(value))
     with pytest.raises(fp.FingerprintError, match="missing observed"):

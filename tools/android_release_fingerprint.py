@@ -328,7 +328,7 @@ def verify_native_record(path, expected):
     require(build_fingerprint(value) == expected, "native record fingerprint differs")
     tools = value["toolchain"]
     require(tools["ndk"] == "30.0.16248370" and
-            tools["cmake"].splitlines()[0] == "cmake version 4.5.1" and
+            tools["cmake"].splitlines()[0] == "cmake version 4.5.2" and
             tools["ninja"] == "1.13.2", "native toolchain record differs")
     require(valid_hex(value["files"]["native_sources"].get("native-toolchain-observed-v1"), DIGEST),
             "missing observed native toolchain digest")
