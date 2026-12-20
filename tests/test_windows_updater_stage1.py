@@ -108,6 +108,15 @@ def test_gui_installs_only_after_explicit_click_on_offered_version():
     assert "plugin:updater" not in html
 
 
+def test_windows_updater_block_is_hidden_outside_windows():
+    html = (GUI / "public" / "index.html").read_text(encoding="utf-8")
+    assert '<div id="windowsUpdater" hidden>' in html
+    script = html.split("Issue #724: check signed Windows updates", 1)[1].split("</script>", 1)[0]
+    assert "/Windows NT/.test(" in script
+    assert "block.hidden=!onWindows" in script
+    assert script.index("if(!onWindows)return;") < script.index("addEventListener('click'")
+
+
 def test_no_private_signing_key_material_in_repository_files():
     patterns = [re.compile(r"untrusted comment: (rsign|minisign) encrypted secret key"),
                 re.compile(r"TAURI_SIGNING_PRIVATE_KEY\s*[:=]\s*['\"]?[A-Za-z0-9+/]{40,}")]
