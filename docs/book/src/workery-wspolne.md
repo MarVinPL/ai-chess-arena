@@ -127,3 +127,7 @@ Nagłówek ma znak skoczka ♞ w kwadracie akcentu, wersję (`#version`) i stan 
 ## Ekrany zakładek Workera (#755)
 
 Ciąg dalszy #754, wyłącznie wygląd. „Połącz” pokazuje numerowane kroki (adres, token, zapis i test HTTPS), pola mają 48 px wysokości, a komunikat połączenia jest w ramce w kolorze stanu. Przycisk `#toggleTokenVisibility` („Pokaż”/„Ukryj”, `aria-pressed`) przełącza tylko typ pola `#code`; zapis, magazyn kluczy i bramy czytają wartość jak dotąd, a po zapisaniu, usunięciu tokenu lub odłączeniu pole wraca do ukrytego. „Zadanie” ma szachownicę w ramce, liczby czcionką o stałej szerokości i wyróżniony postęp ruchu. „Aktualizacje” pokazują sprawdzone wydanie jako kartę, potwierdzenie kroku jako ostrzeżenie i opcję awaryjną w ramce. Bramy aktualizatora, STOP i wszystkie ID są bez zmian. Wskaźniki tok/s, temperatury i baterii oraz historia na ekranie dojdą dopiero, gdy aplikacja będzie miała te dane.
+
+## Nazwa wyświetlana Workera (#691)
+
+Obok technicznego identyfikatora Worker ma opcjonalną nazwę wyświetlaną (do 40 znaków). Ustawia ją Admin w panelu albo sam Worker własnym tokenem przez `POST /internal/remote-worker/label`; token pozostaje jedynym uwierzytelnieniem, nazwa niczego nie autoryzuje. Aplikacja Worker nie wysyła jej jeszcze automatycznie.
