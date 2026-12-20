@@ -32,6 +32,13 @@ _OPERATIONS_DDL = '''CREATE TABLE IF NOT EXISTS worker_credential_operations (
                 expires_at INTEGER NOT NULL, credential_revision TEXT NOT NULL)'''
 
 
+# Created lazily on the first administrative ROTATE (own table: the CREATE receipts keep their CHECK).
+_ROTATIONS_DDL = '''CREATE TABLE IF NOT EXISTS worker_credential_rotations (
+                operation_id TEXT PRIMARY KEY CHECK(length(operation_id)=32),
+                actor TEXT NOT NULL, worker_id TEXT NOT NULL, ttl_seconds INTEGER NOT NULL,
+                created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, credential_revision TEXT NOT NULL)'''
+
+
 class WorkerTokenError(ValueError):
     pass
 
@@ -192,6 +199,45 @@ class WorkerTokenStore:
             db.execute('INSERT INTO worker_credential_operations VALUES (?,?,?,?,?,?,?,?,?)',
                        (operation_id, actor, 'create', worker_id, ttl_seconds, now, 'committed',
                         now + ttl_seconds, revision))
+        return CreateReceipt(operation_id, worker_id, now + ttl_seconds, revision, token, False)
+
+    def rotate(self, worker_id: str, *, ttl_seconds: int, operation_id: str, actor: str) -> CreateReceipt:
+        """Issue a NEW token for an EXISTING Worker identity (Issue #691 ROTATE).
+
+        The old token stops working at once (its digest is replaced), the worker_id stays the
+        same and telemetry consent is invalidated exactly as for ``issue``. Idempotent per
+        ``operation_id``: a replay with the same arguments returns the receipt without a token.
+        """
+        self._worker(worker_id)
+        if type(ttl_seconds) is not int or not 60 <= ttl_seconds <= 90 * 86400:
+            raise WorkerCredentialRefused('invalid')
+        if not isinstance(operation_id, str) or not _OPERATION.fullmatch(operation_id):
+            raise WorkerCredentialRefused('invalid')
+        if not isinstance(actor, str) or not _ACTOR.fullmatch(actor):
+            raise WorkerCredentialRefused('invalid')
+        with closing(self._connect()) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            db.execute(_ROTATIONS_DDL)
+            prior = db.execute('SELECT actor, worker_id, ttl_seconds, expires_at, credential_revision '
+                               'FROM worker_credential_rotations WHERE operation_id=?', (operation_id,)).fetchone()
+            if prior:
+                if prior[:3] != (actor, worker_id, ttl_seconds):
+                    raise WorkerCredentialRefused('operation_conflict')
+                return CreateReceipt(operation_id, worker_id, prior[3], prior[4], None, True)
+            count = db.execute('SELECT COUNT(*) FROM worker_credential_rotations').fetchone()[0]
+            if count >= MAX_OPERATION_RECEIPTS:
+                raise WorkerCredentialRefused('unavailable')
+            if not db.execute('SELECT 1 FROM worker_tokens WHERE worker_id=?', (worker_id,)).fetchone():
+                raise WorkerCredentialRefused('unknown_worker')
+            now = int(self.clock())
+            token = secrets.token_urlsafe(32)
+            db.execute('UPDATE worker_tokens SET token_digest=?, expires_at=?, revoked_at=NULL WHERE worker_id=?',
+                       (self._digest(token), now + ttl_seconds, worker_id))
+            from worker_telemetry import invalidate_consent_in_transaction
+            invalidate_consent_in_transaction(db, worker_id)
+            revision = self.credential_revision(db, worker_id)
+            db.execute('INSERT INTO worker_credential_rotations VALUES (?,?,?,?,?,?,?)',
+                       (operation_id, actor, worker_id, ttl_seconds, now, now + ttl_seconds, revision))
         return CreateReceipt(operation_id, worker_id, now + ttl_seconds, revision, token, False)
 
     def read_operation(self, operation_id: str) -> dict | None:
