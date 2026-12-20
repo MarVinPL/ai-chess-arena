@@ -55,6 +55,38 @@ def set_label(db_path, worker_id, label, actor):
     return text
 
 
+def set_hidden(db_path, worker_id, hidden, actor):
+    """Hide or show one existing Worker in the panel list. Cosmetic and reversible: the credential,
+    heartbeats and jobs are untouched and the Worker keeps working. Table created on first use."""
+    if not isinstance(worker_id, str) or not _WORKER.fullmatch(worker_id) or type(hidden) is not bool:
+        raise WorkerLabelRefused('invalid')
+    with closing(sqlite3.connect(str(db_path), timeout=5)) as db:
+        db.execute('PRAGMA busy_timeout=5000')
+        tables = {name for name, in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if 'worker_tokens' not in tables or db.execute(
+                'SELECT 1 FROM worker_tokens WHERE worker_id=?', (worker_id,)).fetchone() is None:
+            raise WorkerLabelRefused('unknown_worker')
+        db.execute('BEGIN IMMEDIATE')
+        db.execute('CREATE TABLE IF NOT EXISTS worker_hidden('
+                   'worker_id TEXT PRIMARY KEY, hidden_at INTEGER NOT NULL, hidden_by TEXT NOT NULL)')
+        if hidden:
+            db.execute('INSERT OR IGNORE INTO worker_hidden(worker_id,hidden_at,hidden_by) VALUES(?,?,?)',
+                       (worker_id, int(time.time()), str(actor)[:128]))
+        else:
+            db.execute('DELETE FROM worker_hidden WHERE worker_id=?', (worker_id,))
+        db.commit()
+    return hidden
+
+
+def read_hidden(db_path):
+    """Set of hidden worker ids; empty when the table does not exist yet. Read-only."""
+    uri = Path(db_path).resolve().as_uri() + '?mode=ro'
+    with closing(sqlite3.connect(uri, uri=True, timeout=5)) as db:
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='worker_hidden'").fetchone() is None:
+            return set()
+        return {row[0] for row in db.execute('SELECT worker_id FROM worker_hidden')}
+
+
 def read_labels(db_path):
     """{worker_id: label}; empty when the table does not exist yet. Read-only."""
     uri = Path(db_path).resolve().as_uri() + '?mode=ro'

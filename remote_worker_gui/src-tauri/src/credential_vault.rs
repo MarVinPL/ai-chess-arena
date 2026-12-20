@@ -267,7 +267,16 @@ impl<B: Backend> CredentialVault<B> {
             .lock()
             .map_err(|_| "Magazyn poświadczeń niedostępny")?;
         check()?;
-        self.checked_read()?;
+        // A bare token written by Worker 0.1.5 (before target-bound records) is
+        // not a parseable record. It may be removed so that a fresh token can be
+        // registered; every other unreadable or invalid record still blocks.
+        if let Some(raw) = self.backend.read()? {
+            match parse_record(&raw) {
+                Ok(_) => {}
+                Err(RecordFailure::Malformed) if valid(&raw) => {}
+                Err(failure) => return Err(failure.message()),
+            }
+        }
         self.backend.delete()
     }
 }
@@ -391,6 +400,23 @@ mod tests {
         assert_ne!(next, generation);
         vault.delete_credential(|| Ok(())).unwrap();
         assert!(vault.bound_password(SERVER, WORKER).is_err());
+    }
+
+    #[test]
+    fn legacy_bare_token_can_be_deleted_but_other_invalid_records_cannot() {
+        let v = vault();
+        *v.backend.0.lock().unwrap() = Some("L".repeat(40));
+        assert!(v.read_optional().is_err());
+        v.delete_credential(|| Ok(())).unwrap();
+        assert!(v.backend.0.lock().unwrap().is_none());
+        for bad in ["short", "{\"version\":2}", "!".repeat(40).as_str()] {
+            *v.backend.0.lock().unwrap() = Some(bad.into());
+            assert!(v.delete_credential(|| Ok(())).is_err());
+            assert_eq!(v.backend.0.lock().unwrap().as_deref(), Some(bad));
+        }
+        *v.backend.0.lock().unwrap() = Some("L".repeat(40));
+        assert!(v.delete_credential(|| Err("pending".into())).is_err());
+        assert!(v.backend.0.lock().unwrap().is_some());
     }
 
     #[test]

@@ -124,3 +124,25 @@ def test_apksigner_print_certs_avoids_pipefail_sigpipe(tmp_path):
         v_bad = subprocess.run(["bash", "-c", snippet], capture_output=True, text=True,
                                env={**base_env, "MOCK_PREFIX": bad_prefix, "MOCK_CERT": digest})
         assert v_bad.returncode != 0, (bad_prefix, v_bad.stdout, v_bad.stderr)
+
+
+def test_trusted_release_reads_signer_digest_from_apksigner_37_output():
+    release = (ROOT / ".github/workflows/worker-android-trusted-release.yml").read_text(encoding="utf-8")
+    assert "sed -n 's/^Signer #1 certificate SHA-256 digest: //p'" not in release
+    line = next(line.strip() for line in release.splitlines()
+                if line.strip().startswith('cert="$(awk '))
+    script = "set -euo pipefail\ncerts=\"$(cat)\"\n" + line + "\nprintf '%s' \"$cert\"\n"
+    digest = "3f0449ec3a2399ec669cce2dcbd6aa7262671345dfb983c33e2cadf4d1b0da12"
+    for prefix in ("Signer #1 certificate SHA-256 digest:", "V3.0 Signer: certificate SHA-256 digest:"):
+        out = subprocess.run(["bash", "-c", script], input=f"{prefix.split(' certificate')[0]} certificate DN: CN=Android Debug\n{prefix} {digest}\n",
+                             capture_output=True, text=True, check=True).stdout
+        assert out == digest
+    for bad in ("SourceStamp certificate SHA-256 digest:", "V2 Signer: public key SHA-256 digest:"):
+        out = subprocess.run(["bash", "-c", script], input=f"{bad} {digest}\n",
+                             capture_output=True, text=True, check=True).stdout
+        assert out == ""
+
+
+def test_trusted_release_changes_rebuild_android_on_main():
+    parent = (ROOT / ".github/workflows/worker-multiplatform.yml").read_text(encoding="utf-8")
+    assert parent.count("- '.github/workflows/worker-android-trusted-release.yml'") == 3

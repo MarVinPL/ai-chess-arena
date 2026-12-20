@@ -543,9 +543,16 @@ def dispatch_panel_read(self, path, raw_path, user, *, DB, lock, state, get_live
                 labels = worker_labels.read_labels(DB)
             except sqlite3.Error:
                 labels = {}
+            try:
+                hidden = worker_labels.read_hidden(DB)
+            except sqlite3.Error:
+                hidden = set()
             for worker in snapshot.get('workers', []):
                 if worker.get('worker_id') in labels:
                     worker['label'] = labels[worker['worker_id']]
+            if hidden:
+                snapshot['hidden_workers'] = sorted(hidden)
+                snapshot['workers'] = [w for w in snapshot.get('workers', []) if w.get('worker_id') not in hidden]
             self.send_json(snapshot)
         except sqlite3.Error:
             self.send_json({'error': 'Nie udało się odczytać rejestru Workerów'}, 503)

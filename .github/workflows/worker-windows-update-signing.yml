@@ -56,10 +56,32 @@ jobs:
       run:
         working-directory: remote_worker_gui
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
+      # Windows cannot check out deploy/ paths containing backslashes (systemd unit
+      # names), so export only the Worker tree like the CI windows job does.
+      - name: Export pinned Worker tree without checking out deployment paths
+        working-directory: .
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q .
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+          test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          git update-ref HEAD "$GITHUB_SHA"
+          tree=$(git rev-parse --verify "$GITHUB_SHA:remote_worker_gui")
+          test "$(git cat-file -t "$tree")" = tree
+          echo "Worker tree $tree at $GITHUB_SHA"
+          git archive --format=tar --prefix=remote_worker_gui/ "$tree" | tar -xf -
+          test -f remote_worker_gui/src-tauri/tauri.conf.json
+          test ! -e deploy
+          mkdir -p scripts .github/actions
+          git show HEAD:.gitmodules > .gitmodules
+          git show HEAD:scripts/verify_cached_setup_node.py > scripts/verify_cached_setup_node.py
+          for helper in scripts/ci_npm_toolchain.cjs scripts/ci_npm_cache_key.cjs; do
+            git show "HEAD:$helper" > "$helper"
+          done
+          git update-index --add --cacheinfo "100644,$(git rev-parse HEAD:.gitmodules),.gitmodules"
+          git update-index --add --cacheinfo "160000,$(git rev-parse HEAD:.github/actions/setup-node),.github/actions/setup-node"
       - name: Read and validate setup-node gitlink
         id: node-pin
         working-directory: .
@@ -67,11 +89,11 @@ jobs:
         run: |
           set -euo pipefail
           pin="$(git ls-tree HEAD -- .github/actions/setup-node | awk '$1=="160000" && $2=="commit" {print $3}')"
-          test "$pin" = '949feb2413d6458794dcd2491c4babbbce0c15c1'
+          test "$pin" = '8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce'
           test "$(git config -f .gitmodules --get submodule.setup-node.url)" = 'https://github.com/actions/setup-node.git'
           test "$(git config -f .gitmodules --get submodule.setup-node.path)" = '.github/actions/setup-node'
           echo "key=action-source-v1-${RUNNER_OS}-${RUNNER_ARCH}-setup-node-$pin" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: node-source
         with:
           path: .github/actions/setup-node
@@ -83,7 +105,7 @@ jobs:
         run: |
           set -euo pipefail
           git -c core.autocrlf=false -c protocol.file.allow=never submodule update --init --depth 1 -- .github/actions/setup-node
-          test "$(git -C .github/actions/setup-node rev-parse HEAD)" = '949feb2413d6458794dcd2491c4babbbce0c15c1'
+          test "$(git -C .github/actions/setup-node rev-parse HEAD)" = '8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce'
           test -f .github/actions/setup-node/.git
           rm .github/actions/setup-node/.git
       - name: Verify setup-node source
@@ -108,7 +130,7 @@ jobs:
         id: npm-cache-key
         working-directory: .
         run: node scripts/ci_npm_cache_key.cjs remote_worker_gui/package-lock.json
-      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: npm-cache
         with:
           path: ${{ steps.npm-cache-key.outputs.path }}
@@ -137,7 +159,11 @@ jobs:
           if (!$env:TAURI_SIGNING_PRIVATE_KEY) { throw 'Missing TAURI_SIGNING_PRIVATE_KEY in environment windows-update-signing' }
           npm ci
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          .\node_modules\.bin\tauri.cmd build --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":true}}' -- --bin ai-chess-arena-worker
+          # PowerShell strips inner quotes from native-command arguments, so pass the
+          # updater-artifacts override as a JSON file instead of an inline string.
+          $updaterConfig = Join-Path $env:RUNNER_TEMP 'tauri-updater-artifacts.json'
+          '{"bundle":{"createUpdaterArtifacts":true}}' | Set-Content -Path $updaterConfig -Encoding ascii -NoNewline
+          .\node_modules\.bin\tauri.cmd build --bundles nsis --config $updaterConfig -- --bin ai-chess-arena-worker
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
           $name = "AI Chess Arena Worker_${version}_x64-setup.exe"
@@ -173,7 +199,7 @@ jobs:
           python-version: '3.13'
       - name: Install pinned Python dependencies
         run: python -I tools/bootstrap_python.py --profile dev --venv "$RUNNER_TEMP/arena-python-venv"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: worker-windows-update-signed-unverified
           path: signed

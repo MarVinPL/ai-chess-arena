@@ -11,6 +11,7 @@
     unauthorized: 'Nieprawidłowe hasło albo sesja wygasła. Zaloguj się ponownie.',
     identity_exists: 'Worker o tym identyfikatorze już istnieje. Wybierz inny identyfikator.',
     operation_conflict: 'Ta operacja została już wykonana z innymi danymi. Odśwież stronę i spróbuj ponownie.',
+    unknown_worker: 'Nie ma workera o tym identyfikatorze. Sprawdź identyfikator.',
     unavailable: 'Serwer chwilowo nie może zapisać tokenu. Spróbuj za chwilę.'
   };
   var TTL = [['7 dni', 7], ['30 dni', 30], ['90 dni', 90]];
@@ -151,10 +152,130 @@
     });
   }
 
+  function buildHide() {
+    var heading = el('h3', { text: 'Ukryj workera na liście' });
+    var hint = el('p', { text: 'Ukrycie tylko usuwa workera z listy (nic nie kasuje, token i działanie zostają). Możesz go w każdej chwili pokazać ponownie.' });
+    var idInput = el('input', { id: 'worker-hide-id', autocomplete: 'off', spellcheck: 'false', maxlength: '96', required: 'required', list: 'worker-hide-ids' });
+    var ids = el('datalist', { id: 'worker-hide-ids' });
+    var hideButton = el('button', { type: 'submit', 'class': 'secondary', text: 'Ukryj' });
+    var showButton = el('button', { type: 'button', 'class': 'secondary', id: 'worker-show-button', text: 'Pokaż ponownie' });
+    var note = el('p', { id: 'worker-hide-status', role: 'status', 'aria-live': 'polite' });
+    var hiddenList = el('p', { id: 'worker-hidden-list' });
+    var form = el('form', { id: 'worker-hide-form', 'class': 'worker-admin-form' }, [
+      field('worker-hide-id', 'Identyfikator workera', idInput), ids, hideButton, showButton]);
+    section.appendChild(heading); section.appendChild(hint); section.appendChild(form);
+    section.appendChild(note); section.appendChild(hiddenList);
+    function load() {
+      fetch('/api/remote-workers/registry', { credentials: 'same-origin', cache: 'no-store' })
+        .then(function (response) { return response.ok ? response.json() : { workers: [] }; })
+        .then(function (data) {
+          ids.textContent = '';
+          (data.workers || []).concat((data.hidden_workers || []).map(function (id) { return { worker_id: id }; }))
+            .forEach(function (worker) { ids.appendChild(el('option', { value: worker.worker_id })); });
+          hiddenList.textContent = (data.hidden_workers || []).length
+            ? 'Ukryte: ' + data.hidden_workers.join(', ') : '';
+        }, function () { /* the id can still be typed */ });
+    }
+    function send(hidden) {
+      var id = idInput.value.trim();
+      if (!WORKER.test(id)) { note.textContent = REASONS.invalid; return; }
+      hideButton.disabled = true; showButton.disabled = true;
+      fetch('/api/admin/worker-labels/hide', {
+        method: 'POST', credentials: 'same-origin', cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ worker_id: id, hidden: hidden })
+      }).then(function (response) {
+        return response.json().catch(function () { return {}; }).then(function (body) { return response.ok && body.ok; });
+      }, function () { return false; }).then(function (ok) {
+        note.textContent = ok ? (hidden ? 'Ukryto ' + id + '.' : 'Pokazano ' + id + ' ponownie.') : 'Nie udało się zmienić widoczności (sprawdź identyfikator).';
+        if (ok) { idInput.value = ''; var refresh = document.getElementById('refresh-workers'); if (refresh) refresh.click(); load(); }
+        hideButton.disabled = false; showButton.disabled = false;
+      });
+    }
+    form.addEventListener('submit', function (event) { event.preventDefault(); send(true); });
+    showButton.addEventListener('click', function () { send(false); });
+    load();
+  }
+
+  function buildRotate() {
+    var heading = el('h3', { text: 'Wygeneruj nowy token dla istniejącego workera' });
+    var hint = el('p', { text: 'Identyfikator zostaje ten sam. Poprzedni token przestaje działać od razu, a nowy wklejasz w aplikacji Worker. Token zobaczysz tylko raz.' });
+    var idInput = el('input', { id: 'worker-rotate-id', autocomplete: 'off', spellcheck: 'false', maxlength: '96', required: 'required', list: 'worker-rotate-ids' });
+    var ids = el('datalist', { id: 'worker-rotate-ids' });
+    var confirmId = el('input', { id: 'worker-rotate-confirm', autocomplete: 'off', spellcheck: 'false', maxlength: '96', required: 'required' });
+    var ttl = el('select', { id: 'worker-rotate-ttl' }, TTL.map(function (item, index) {
+      var option = el('option', { value: String(item[1]), text: item[0] });
+      if (index === 1) option.setAttribute('selected', 'selected');
+      return option;
+    }));
+    var password = el('input', { id: 'worker-rotate-password', type: 'password', autocomplete: 'current-password', required: 'required', maxlength: '1024' });
+    var submit = el('button', { type: 'submit', text: 'Wygeneruj nowy token' });
+    var status = el('p', { id: 'worker-rotate-status', role: 'status', 'aria-live': 'polite' });
+    var result = el('div', { id: 'worker-rotate-result' });
+    var form = el('form', { id: 'worker-rotate-form', 'class': 'worker-admin-form' }, [
+      field('worker-rotate-id', 'Identyfikator workera', idInput), ids,
+      field('worker-rotate-confirm', 'Powtórz identyfikator', confirmId),
+      field('worker-rotate-ttl', 'Ważność nowego tokenu', ttl),
+      field('worker-rotate-password', 'Twoje hasło (potwierdzenie)', password), submit]);
+    section.appendChild(heading); section.appendChild(hint); section.appendChild(form);
+    section.appendChild(status); section.appendChild(result);
+    fetch('/api/remote-workers/registry', { credentials: 'same-origin', cache: 'no-store' })
+      .then(function (response) { return response.ok ? response.json() : { workers: [] }; })
+      .then(function (data) {
+        (data.workers || []).forEach(function (worker) { ids.appendChild(el('option', { value: worker.worker_id })); });
+      }, function () { /* the id can still be typed */ });
+    var pending = null;
+    form.addEventListener('submit', function (event) {
+      event.preventDefault();
+      result.textContent = '';
+      var id = idInput.value.trim();
+      if (!WORKER.test(id) || confirmId.value.trim() !== id) { status.textContent = REASONS.invalid; return; }
+      var days = parseInt(ttl.value, 10);
+      var signature = id + '|' + days;
+      if (!pending || pending.signature !== signature) pending = { signature: signature, operation: operationId() };
+      submit.disabled = true; status.textContent = 'Wysyłam…';
+      fetch('/api/admin/worker-credentials/rotate', {
+        method: 'POST', credentials: 'same-origin', cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ operation_id: pending.operation, worker_id: id, ttl_seconds: days * 86400, confirm_worker_id: id, step_up_password: password.value })
+      }).then(function (response) {
+        return response.json().catch(function () { return {}; }).then(function (body) { return { status: response.status, body: body }; });
+      }).then(function (reply) {
+        password.value = '';
+        if (reply.status === 201 && reply.body && typeof reply.body.token === 'string') {
+          status.textContent = 'Nowy token dla ' + reply.body.worker_id + ' jest gotowy. Poprzedni token już nie działa.';
+          var output = el('input', { id: 'worker-rotate-token', readonly: 'readonly', 'aria-label': 'Nowy token workera', spellcheck: 'false' });
+          output.value = reply.body.token;
+          var copy = el('button', { type: 'button', 'class': 'secondary', text: 'Kopiuj token' });
+          copy.addEventListener('click', function () {
+            output.select();
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+              navigator.clipboard.writeText(reply.body.token).then(function () { status.textContent = 'Token skopiowany.'; },
+                function () { status.textContent = 'Nie udało się skopiować. Zaznacz token i skopiuj ręcznie.'; });
+            } else { status.textContent = 'Zaznacz token i skopiuj ręcznie.'; }
+          });
+          var close = el('button', { type: 'button', 'class': 'secondary', text: 'Gotowe, usuń token z ekranu' });
+          close.addEventListener('click', function () { output.value = ''; result.textContent = ''; status.textContent = 'Token usunięty z ekranu.'; });
+          result.appendChild(el('p', { 'class': 'notice', text: 'Ważny do ' + new Date(reply.body.expires_at * 1000).toLocaleString('pl-PL') + '. Nie zobaczysz go ponownie.' }));
+          result.appendChild(output); result.appendChild(copy); result.appendChild(close);
+          pending = null; form.reset();
+        } else if (reply.status === 200 && reply.body && reply.body.committed) {
+          status.textContent = 'Ta operacja została już wykonana, a token był pokazany wcześniej. Wygeneruj nowy.';
+          pending = null;
+        } else if (reply.status === 401 && reply.body && reply.body.reason_code !== 'unauthorized') {
+          status.textContent = REASONS.unauthorized;
+        } else {
+          status.textContent = REASONS[reply.body && reply.body.reason_code] || 'Nie udało się wygenerować tokenu.';
+        }
+      }, function () { password.value = ''; status.textContent = 'Brak połączenia z serwerem.'; })
+        .then(function () { submit.disabled = false; });
+    });
+  }
+
   fetch('/api/auth/status', { credentials: 'same-origin', cache: 'no-store' })
     .then(function (response) { return response.ok ? response.json() : {}; })
     .then(function (data) {
-      if (data && data.authenticated && data.role === 'ADMIN') { section.hidden = false; build(); buildRename(); }
+      if (data && data.authenticated && data.role === 'ADMIN') { section.hidden = false; build(); buildRename(); buildHide(); buildRotate(); }
     }, function () { /* card stays hidden */ });
 })();
 

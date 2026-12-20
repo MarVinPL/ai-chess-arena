@@ -169,6 +169,10 @@ Druga karta Admina, „Zezwól na aktualizację teraz” (ten sam moduł), wymag
 
 Karta Admina ma opcjonalne pole „Nazwa wyświetlana” (zapisywane po utworzeniu tokenu) i formularz „Zmień nazwę wyświetlaną workera”; strona Workery pokazuje nazwę w nagłówku karty (identyfikator w podpowiedzi), a bez nazwy identyfikator jak dotąd.
 
+Admin ma też formularz „Ukryj workera na liście” (identyfikator i przyciski „Ukryj” oraz „Pokaż ponownie”) i listę ukrytych id; ukrycie usuwa workera tylko z widoku, bez kasowania czegokolwiek.
+
+Pod formularzem nazwy Admin ma formularz „Wygeneruj nowy token dla istniejącego workera” (#691, rotacja): identyfikator, jego powtórzenie, ważność i hasło. Wysyła `POST /api/admin/worker-credentials/rotate`, pokazuje nowy token raz (tylko w DOM, nigdy w pamięci przeglądarki ani adresie), a poprzedni token przestaje działać od razu. Bez flagi serwera pokazuje komunikat o wyłączonej funkcji.
+
 Każda karta urządzenia na stronie Workery ma sekcję „Historia aktualizacji” (#375) z odczytu `GET /api/remote-workers/update-history`: do pięciu ostatnich operacji z czasem, versionCode (poprzedni → docelowy), stanem i ostatnią fazą (z przyczyną błędu lub anulowania) oraz oznaczeniem „brak części zdarzeń”, gdy operacja ma lukę. „Zainstalowano” oznacza wyłącznie potwierdzenie po restarcie z obserwacją Package Manager. Gdy historii brak, karta mówi, że aplikacja wysyła ją od wersji 0.1.6. Błąd odczytu historii nie blokuje reszty karty.
 
 ## Widok „Na żywo” w stylu „Nocna arena” (#751)

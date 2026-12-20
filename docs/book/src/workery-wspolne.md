@@ -143,3 +143,11 @@ Obok technicznego identyfikatora Worker ma opcjonalną nazwę wyświetlaną (do 
 Przy pierwszym uruchomieniu aplikacja generuje identyfikator `android_` + 32 znaki hex. Jeśli WebView udostępnia model urządzenia (`navigator.userAgentData.getHighEntropyValues(['model'])`, minimum 2 znaki alfanumeryczne), ten świeżo wygenerowany identyfikator jest raz zastępowany nazwą w rodzaju `android_pixel8_1a2b3c4d`. Nie dotyczy to identyfikatora zapisanego wcześniej ani edytowanego ręcznie; pole pozostaje edytowalne, a ten sam identyfikator trzeba wkleić w panelu Admina przy tworzeniu tokenu.
 
 Zakładka „Połącz” ma też opcjonalne pole „Nazwa urządzenia” z przyciskiem „Użyj w identyfikatorze”: po kliknięciu pole identyfikatora dostaje `android_<nazwa>_<8 hex>` (nazwa małymi literami, znaki spoza `a-z0-9` zamienione na `_`) i jest zapisywane jak ręczna zmiana. Nic nie zmienia się samoczynnie przy starcie.
+
+## Nowy token dla istniejącego Workera (#691)
+
+Gdy token Workera trzeba wymienić (wygasł, wyciekł lub aplikacja straciła magazyn poświadczeń), Admin w panelu generuje nowy token dla tego samego identyfikatora. Poprzedni token przestaje działać od razu, a nowy trzeba wkleić w aplikacji Worker (zakładka „Połącz”); identyfikator, nazwa wyświetlana i historia zostają. Zgoda na telemetrię jest po rotacji unieważniana i aplikacja pyta o nią ponownie. Funkcja jest wyłączona, dopóki serwer nie ma `ARENA_WORKER_CREDENTIAL_ROTATE=1`.
+
+## Ukrycie Workera na liście (#691)
+
+Stary lub nieużywany wpis Workera można w panelu ukryć (Admin): znika z listy urządzeń, ale jego token i dane zostają, a ukrycie można cofnąć. To nie unieważnia tokenu.

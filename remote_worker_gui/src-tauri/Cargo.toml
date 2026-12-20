@@ -1,6 +1,6 @@
 [package]
 name = "ai-chess-arena-worker"
-version = "0.1.6"
+version = "0.1.8"
 description = "AI Chess Arena voluntary remote worker GUI (prototype)"
 authors = ["AI Chess Arena contributors"]
 edition = "2021"
@@ -34,6 +34,9 @@ tokio = { version = "1", features = ["sync", "time"] }
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "=0.22.5"
 ndk-context = "=0.1.1"
+# reqwest 0.13 verifies TLS through rustls-platform-verifier, which panics on Android unless
+# its Java side is initialised (never done here). Android uses bundled webpki roots instead.
+webpki-root-certs = "1"
 
 
 # Issue #724: signed (minisign) desktop updates; registered only with a valid public key.
@@ -45,4 +48,4 @@ minisign-verify = "=0.3.2"
 
 # Already locked transitively; nonblocking inotify for local cache evidence.
 [target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
-libc = "=0.2.191"
+libc = "=0.2.192"

@@ -30,7 +30,7 @@ dependencies = [
 
 [[package]]
 name = "ai-chess-arena-worker"
-version = "0.1.6"
+version = "0.1.8"
 dependencies = [
  "base64 0.23.1",
  "getrandom 0.4.4",
@@ -48,6 +48,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-updater",
  "tokio",
+ "webpki-root-certs",
 ]
 
 [[package]]
@@ -1964,9 +1965,9 @@ dependencies = [
 
 [[package]]
 name = "libc"
-version = "0.2.191"
+version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
 name = "libdbus-sys"
