@@ -140,6 +140,8 @@ async function run() {
         });
         await page.goto('http://arena.test/remote-workers');
         await page.getByRole('heading', {name: 'Dodaj workera i wygeneruj token'}).waitFor();
+        assert.equal(await page.inputValue('#worker-admin-id'), '');
+        await page.getByText('skopiuj z aplikacji Worker', {exact: false}).first().waitFor();
         await page.fill('#worker-admin-id', 'android_new_01');
         await page.fill('#worker-admin-confirm', 'android_new_01');
         await page.fill('#worker-admin-label', 'Telefon Marcina');

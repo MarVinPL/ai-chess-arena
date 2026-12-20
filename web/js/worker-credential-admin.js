@@ -73,7 +73,7 @@
 
   function build() {
     var heading = el('h2', { id: 'worker-admin-heading', text: 'Dodaj workera i wygeneruj token' });
-    var hint = el('p', { text: 'Token zobaczysz tylko raz. Skopiuj go od razu do aplikacji Worker.' });
+    var hint = el('p', { text: 'Aplikacja Worker sama generuje identyfikator (możesz go tam zmienić). Skopiuj go tutaj, wygeneruj token i wklej token w tej samej aplikacji. Token zobaczysz tylko raz.' });
     var workerId = el('input', { id: 'worker-admin-id', name: 'worker_id', autocomplete: 'off', maxlength: '96', minlength: '8', required: 'required', pattern: '[A-Za-z0-9_\\-]{8,96}', spellcheck: 'false' });
     var confirmId = el('input', { id: 'worker-admin-confirm', name: 'confirm_worker_id', autocomplete: 'off', maxlength: '96', required: 'required', spellcheck: 'false' });
     var labelInput = el('input', { id: 'worker-admin-label', name: 'label', autocomplete: 'off', maxlength: '40', spellcheck: 'false' });
@@ -87,8 +87,8 @@
     var status = el('p', { id: 'worker-admin-status', role: 'status', 'aria-live': 'polite' });
     var result = el('div', { id: 'worker-admin-result' });
     var form = el('form', { id: 'worker-admin-form', 'class': 'worker-admin-form' }, [
-      field('worker-admin-id', 'Identyfikator workera', workerId),
-      field('worker-admin-confirm', 'Powtórz identyfikator', confirmId),
+      field('worker-admin-id', 'Identyfikator workera (skopiuj z aplikacji Worker, pole „Identyfikator komputera”)', workerId),
+      field('worker-admin-confirm', 'Wklej ponownie ten sam identyfikator', confirmId),
       field('worker-admin-label', 'Nazwa wyświetlana (opcjonalnie, np. Telefon Marcina)', labelInput),
       field('worker-admin-ttl', 'Ważność tokenu', ttl),
       field('worker-admin-password', 'Twoje hasło (potwierdzenie)', password),
