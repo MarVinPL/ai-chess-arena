@@ -126,6 +126,7 @@ async function run() {
       try {
         let role = 'ADMIN';
         let createBody = null;
+        let labelBody = null;
         await page.route('**/*', route => {
           const url = new URL(route.request().url());
           if (url.origin !== 'http://arena.test') return route.abort();
@@ -141,18 +142,32 @@ async function run() {
               worker_id: createBody.worker_id, expires_at: now + 86400, credential_revision: 1, replayed: false,
               token: 'tok_' + 'x'.repeat(40)}});
           }
+          if (pathname === '/api/admin/worker-labels/set') {
+            labelBody = JSON.parse(route.request().postData());
+            return route.fulfill({json: {ok: true, worker_id: labelBody.worker_id, label: labelBody.label}});
+          }
           if (pathname.startsWith('/api/remote-workers/')) return route.fulfill({json: {observed_at: now, workers: [], versions: []}});
           return route.abort();
         });
         await page.goto('http://arena.test/remote-workers');
         await page.getByRole('heading', {name: 'Dodaj workera i wygeneruj token'}).waitFor();
+        assert.equal(await page.inputValue('#worker-admin-id'), '');
+        await page.getByText('skopiuj z aplikacji Worker', {exact: false}).first().waitFor();
         await page.fill('#worker-admin-id', 'android_new_01');
         await page.fill('#worker-admin-confirm', 'android_new_01');
+        await page.fill('#worker-admin-label', 'Telefon Marcina');
         await page.fill('#worker-admin-password', 'example-password');
         await page.getByRole('button', {name: 'Wygeneruj token'}).click();
         await page.locator('#worker-admin-token').waitFor();
         assert.equal(await page.inputValue('#worker-admin-token'), 'tok_' + 'x'.repeat(40));
         assert.equal(createBody.worker_id, 'android_new_01');
+        await page.waitForFunction(() => document.getElementById('worker-admin-status').textContent.includes('Zapisano nazwę'));
+        assert.deepEqual(labelBody, {worker_id: 'android_new_01', label: 'Telefon Marcina'});
+        await page.fill('#worker-label-id', 'android_new_01');
+        await page.fill('#worker-label-name', 'Telefon Ania');
+        await page.getByRole('button', {name: 'Zapisz nazwę'}).click();
+        await page.waitForFunction(() => document.getElementById('worker-label-status').textContent.includes('Telefon Ania'));
+        assert.deepEqual(labelBody, {worker_id: 'android_new_01', label: 'Telefon Ania'});
         assert.equal(createBody.ttl_seconds, 30 * 86400);
         assert.match(createBody.operation_id, /^[0-9a-f]{32}$/);
         assert.equal(await page.inputValue('#worker-admin-password'), '');

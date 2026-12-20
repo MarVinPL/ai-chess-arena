@@ -104,7 +104,7 @@ input[type=range]{accent-color:var(--ac);min-height:44px}
 #updateFallback summary{min-height:44px;display:flex;align-items:center;cursor:pointer}
 .updates-panel #updateStatus{padding:10px 12px;border-left:3px solid var(--ac);background:var(--s1);border-radius:0 10px 10px 0}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}}
-</style></head><body><main class="shell"><header class="top"><div class="brand"><span class="brand-mark" aria-hidden="true" data-glyph="♞"></span><div><div class="eyebrow">AI CHESS ARENA · REMOTE WORKER</div><h1>Udostępnij moc komputera</h1><p>Ty decydujesz, kiedy i ile zasobów udostępniasz.</p></div></div><div class="top-pills"><span class="pill" id="version">Wersja: sprawdzanie…</span><span class="pill" id="status">● Niepołączony</span></div></header><div class="grid"><section class="panel" id="worker-tab-connect" data-worker-tab="connect"><h2>Połącz z Areną</h2><label for="server" class="step-label">Adres serwera HTTPS</label><input id="server" type="text" value="https://arena.148-113-182-137.sslip.io" placeholder="https://arena.148-113-182-137.sslip.io" autocomplete="off"><label for="workerId">Identyfikator komputera</label><input id="workerId" type="text" placeholder="np. komputer_domowy_01" autocomplete="off"><label for="code" class="step-label">Token dostępu</label><div class="token-row"><input id="code" type="password" placeholder="Token wygenerowany w panelu Areny" autocomplete="off"><button id="toggleTokenVisibility" type="button" class="secondary" aria-controls="code" aria-pressed="false">Pokaż</button></div><label><input id="rememberToken" type="checkbox" checked> Zapamiętaj token bezpiecznie na tym komputerze</label><div class="buttons step-actions"><button id="saveToken" type="button">Zapisz token</button><button id="pair" type="button" aria-describedby="connectionFeedback">Sprawdź połączenie HTTPS</button><div id="connectionFeedback" class="connection-feedback" role="status" aria-live="polite" aria-atomic="true" data-state="idle"><span id="connectionFeedbackIcon" aria-hidden="true">ⓘ</span><span id="connectionFeedbackText">Nie sprawdzono jeszcze połączenia.</span></div><button id="previewJob" type="button" class="secondary" disabled>Sprawdź przydzielone zadanie</button><button class="secondary" id="forgetToken" type="button">Usuń zapisany token</button><button class="secondary" id="disconnect" disabled>Odłącz</button></div><p class="muted" id="jobFeedback" role="status" aria-live="polite">Podgląd zadania wymaga zaakceptowanego tokenu. Nie uruchamia obliczeń.</p><p class="muted">Token musi zostać wcześniej wygenerowany przez administratora Areny.</p></section><section class="panel" id="worker-tab-limits" data-worker-tab="limits"><h2>Limity zasobów</h2><div id="legacyResourceControls"><p class="muted">Ustawienia poglądowe — nie potwierdzają egzekwowania limitów.</p><label for="cpu">CPU: <strong id="cpuValue">50%</strong></label><input id="cpu" type="range" min="10" max="90" step="10" value="50"><label for="ram">RAM: <strong id="ramValue">2048 MB</strong></label><input id="ram" type="range" min="512" max="8192" step="512" value="2048"><label for="gpu">GPU: <strong id="gpuValue">Wyłączone</strong></label><input id="gpu" type="checkbox"></div>
+</style></head><body><main class="shell"><header class="top"><div class="brand"><span class="brand-mark" aria-hidden="true" data-glyph="♞"></span><div><div class="eyebrow">AI CHESS ARENA · REMOTE WORKER</div><h1>Udostępnij moc komputera</h1><p>Ty decydujesz, kiedy i ile zasobów udostępniasz.</p></div></div><div class="top-pills"><span class="pill" id="version">Wersja: sprawdzanie…</span><span class="pill" id="status">● Niepołączony</span></div></header><div class="grid"><section class="panel" id="worker-tab-connect" data-worker-tab="connect"><h2>Połącz z Areną</h2><label for="server" class="step-label">Adres serwera HTTPS</label><input id="server" type="text" value="https://arena.148-113-182-137.sslip.io" placeholder="https://arena.148-113-182-137.sslip.io" autocomplete="off"><label for="workerId">Identyfikator komputera</label><input id="workerId" type="text" placeholder="np. komputer_domowy_01" autocomplete="off"><label for="deviceLabel">Nazwa urządzenia (opcjonalnie)</label><div class="token-row"><input id="deviceLabel" type="text" maxlength="40" placeholder="np. telefon_marcina" autocomplete="off"><button id="applyDeviceLabel" type="button" class="secondary">Użyj w identyfikatorze</button></div><label for="code" class="step-label">Token dostępu</label><div class="token-row"><input id="code" type="password" placeholder="Token wygenerowany w panelu Areny" autocomplete="off"><button id="toggleTokenVisibility" type="button" class="secondary" aria-controls="code" aria-pressed="false">Pokaż</button></div><label><input id="rememberToken" type="checkbox" checked> Zapamiętaj token bezpiecznie na tym komputerze</label><div class="buttons step-actions"><button id="saveToken" type="button">Zapisz token</button><button id="pair" type="button" aria-describedby="connectionFeedback">Sprawdź połączenie HTTPS</button><div id="connectionFeedback" class="connection-feedback" role="status" aria-live="polite" aria-atomic="true" data-state="idle"><span id="connectionFeedbackIcon" aria-hidden="true">ⓘ</span><span id="connectionFeedbackText">Nie sprawdzono jeszcze połączenia.</span></div><button id="previewJob" type="button" class="secondary" disabled>Sprawdź przydzielone zadanie</button><button class="secondary" id="forgetToken" type="button">Usuń zapisany token</button><button class="secondary" id="disconnect" disabled>Odłącz</button></div><p class="muted" id="jobFeedback" role="status" aria-live="polite">Podgląd zadania wymaga zaakceptowanego tokenu. Nie uruchamia obliczeń.</p><p class="muted">Token musi zostać wcześniej wygenerowany przez administratora Areny.</p></section><section class="panel" id="worker-tab-limits" data-worker-tab="limits"><h2>Limity zasobów</h2><div id="legacyResourceControls"><p class="muted">Ustawienia poglądowe — nie potwierdzają egzekwowania limitów.</p><label for="cpu">CPU: <strong id="cpuValue">50%</strong></label><input id="cpu" type="range" min="10" max="90" step="10" value="50"><label for="ram">RAM: <strong id="ramValue">2048 MB</strong></label><input id="ram" type="range" min="512" max="8192" step="512" value="2048"><label for="gpu">GPU: <strong id="gpuValue">Wyłączone</strong></label><input id="gpu" type="checkbox"></div>
 <section id="nativePreferencesPanel" aria-labelledby="nativePreferencesTitle" hidden>
 <h3 id="nativePreferencesTitle">Preferencje operatora Android</h3>
 <p class="muted" id="preferencesHelp">Zapis lokalny, także offline. Przygotowanie sprawdza wymagane limity dysku i energii; zastosowanie limitów wykonania pozostaje niezweryfikowane (#295). Nieznane to nie to samo co świadomie nieskonfigurowane. Zero bajtów maksymalnej pamięci wyklucza dodatnie zapotrzebowanie.</p>
@@ -209,9 +209,35 @@ function persistWorkerIdentity(){
   return false;
  }
 }
+// A freshly generated identity may be replaced once by a name built from the device model
+// (e.g. android_pixel8_1a2b3c4d). Never touches an identity the user edited or that was stored earlier.
+function deviceNameIdentity(model){
+ const slug=String(model||'').toLowerCase().replace(/[^a-z0-9]+/g,'').slice(0,24);
+ if(slug.length<2)return null;
+ const bytes=new Uint8Array(4);
+ crypto.getRandomValues(bytes);
+ const id='android_'+slug+'_'+Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
+ return validWorkerIdentity(id)?id:null;
+}
+function adoptDeviceNameIdentity(generated){
+ try {
+  const data=typeof navigator!=='undefined'?navigator.userAgentData:null;
+  if(!data||typeof data.getHighEntropyValues!=='function')return;
+  data.getHighEntropyValues(['model']).then(values=>{
+   if(workerIdField.value!==generated||localStorage.getItem(workerIdentityKey)!==generated)return;
+   const id=deviceNameIdentity(values&&values.model);
+   if(!id)return;
+   localStorage.setItem(workerIdentityKey,id);
+   if(localStorage.getItem(workerIdentityKey)!==id){localStorage.setItem(workerIdentityKey,generated);return;}
+   workerIdField.value=id;
+  }).catch(()=>{});
+ }catch(_error){}
+}
 try {
  let id=localStorage.getItem(workerIdentityKey);
+ let generatedNow=false;
  if(!validWorkerIdentity(id)){
+  generatedNow=true;
   const bytes=new Uint8Array(16);
   crypto.getRandomValues(bytes);
   id='android_'+Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
@@ -219,12 +245,25 @@ try {
   if(localStorage.getItem(workerIdentityKey)!==id)throw Error('storage verification');
  }
  workerIdField.value=id;
+ if(generatedNow)adoptDeviceNameIdentity(id);
 }catch(_error){
  document.getElementById('backendStatus').textContent='Nie udało się wczytać identyfikatora urządzenia. Wpisz go ręcznie.';
 }
 // Save a typed ID when editing ends; also save after successful HTTPS auth.
 // Do not replace an existing valid ID during startup or auto-update.
 workerIdField.addEventListener('change',persistWorkerIdentity);
+// Optional human name: builds android_<name>_<8 hex> on explicit click, never at startup.
+const applyDeviceLabel=document.getElementById('applyDeviceLabel');
+if(applyDeviceLabel)applyDeviceLabel.addEventListener('click',()=>{
+ const slug=document.getElementById('deviceLabel').value.toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_+|_+$/g,'').slice(0,40);
+ if(slug.length<2){document.getElementById('backendStatus').textContent='Wpisz nazwę urządzenia (min. 2 znaki: litery lub cyfry).';return;}
+ const bytes=new Uint8Array(4);
+ crypto.getRandomValues(bytes);
+ const id='android_'+slug+'_'+Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
+ if(!validWorkerIdentity(id))return;
+ workerIdField.value=id;
+ persistWorkerIdentity();
+});
 const cpu=document.getElementById('cpu'),ram=document.getElementById('ram'),gpu=document.getElementById('gpu');
 function update(){document.getElementById('cpuValue').textContent=cpu.value+'%';document.getElementById('ramValue').textContent=ram.value+' MB';document.getElementById('gpuValue').textContent=gpu.checked?'Włączone':'Wyłączone'}
 for(const el of [cpu,ram,gpu])el.addEventListener('input',update);
@@ -1257,6 +1296,10 @@ downloadApkButton.addEventListener('click',()=>{
  confirmUpdateAction(downloadApkButton,'Potwierdź pobranie',
   'Worker pobierze i sprawdzi APK wybranego wydania.',downloadSelectedWorkerApk);
 });
+function updateHistoryTarget(){
+ const server=document.getElementById('server').value.trim(), workerId=document.getElementById('workerId').value.trim();
+ return server&&workerId?{server,workerId}:{};
+}
 async function downloadSelectedWorkerApk(selectionId,revision){
  const invoke=window.__TAURI__?.core?.invoke;
  if(!invoke){apkStatus.textContent='Pobieranie wymaga aplikacji Android.';return;}
@@ -1265,12 +1308,13 @@ async function downloadSelectedWorkerApk(selectionId,revision){
  apkStatus.textContent='Pobieranie i weryfikacja SHA-256 APK…';
  let downloaded=false;
  try{
-  await invoke('download_worker_apk',{selectionId});
+  // server/workerId only address best-effort update history (#375).
+  await invoke('download_worker_apk',{selectionId,...updateHistoryTarget()});
   downloaded=true;
   if(revision!==updateChannelRevision)return;
   apkProgress.value=100;
   apkStatus.textContent='APK pobrany. Sprawdzanie certyfikatu i wersji przez Android…';
-  const identity=await invoke('verify_downloaded_worker_apk',{selectionId});
+  const identity=await invoke('verify_downloaded_worker_apk',{selectionId,...updateHistoryTarget()});
   if(revision!==updateChannelRevision)return;
   if(selectionId===currentUpdateSelection && identity?.verified===true && identity.installer_permission===true){
    installApkButton.hidden=false;installApkButton.disabled=false;

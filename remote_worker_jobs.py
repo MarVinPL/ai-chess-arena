@@ -297,6 +297,55 @@ class DurableWorkerJobs:
         ):
             raise PermissionError('Worker authentication failed during update operation')
 
+    def attest_idle_for_update(self, worker_id, *, operator_confirmed):
+        """Admin attestation that an idle phone may reserve an update NOW.
+
+        Equivalent to a just-committed terminal result: it writes the same
+        fresh ``idle_confirmed`` row that ``complete`` writes, so the normal
+        30-second freshness window, ``update-safety`` and the atomic
+        ``reserve_update`` transaction stay the only path to installation.
+        It never creates a hold, never authorizes installation and never
+        erases outstanding state: any job, lease, fence, reservation, pause,
+        resume, maintenance hold, update hold or unapplied result refuses.
+        A later assignment overwrites the row as usual.
+        """
+        from remote_worker_assignment import table_exists
+        self._id(worker_id)
+        if operator_confirmed is not True:
+            raise ValueError('Explicit operator confirmation required')
+        with closing(self._db()) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            now = self.clock()
+            token = db.execute(
+                'SELECT expires_at,revoked_at FROM worker_tokens WHERE worker_id=?',
+                (worker_id,),
+            ).fetchone() if table_exists(db, 'worker_tokens') else None
+            if not token or token[1] is not None or token[0] <= now:
+                raise ValueError('Worker credential is not active')
+            row = db.execute(
+                'SELECT state,job_id,deadline FROM worker_job_safety WHERE worker_id=?',
+                (worker_id,),
+            ).fetchone()
+            if row is not None and row not in (('idle_confirmed', None, None), ('unknown', None, None)):
+                raise ValueError('Worker has a job or lease; update window refused')
+            for table in ('worker_update_holds', 'worker_update_pause_requests',
+                          'worker_update_resume', 'worker_inference_assignments',
+                          'worker_journal_init_fences', 'worker_resource_reservations',
+                          'worker_model_maintenance_holds'):
+                if table_exists(db, table) and db.execute(
+                    f'SELECT 1 FROM {table} WHERE worker_id=?', (worker_id,),
+                ).fetchone():
+                    raise ValueError('Worker has outstanding state; update window refused')
+            if table_exists(db, 'worker_result_journal') and db.execute(
+                "SELECT 1 FROM worker_result_journal WHERE worker_id=? AND state='pending_application'",
+                (worker_id,),
+            ).fetchone():
+                raise ValueError('Worker has unapplied results; update window refused')
+            db.execute('''INSERT INTO worker_job_safety VALUES (?,NULL,'idle_confirmed',NULL,?)
+                ON CONFLICT(worker_id) DO UPDATE SET job_id=NULL,state='idle_confirmed',
+                deadline=NULL,updated_at=excluded.updated_at''', (worker_id, now))
+        return now
+
     def reserve_update(self, worker_id, *, ttl_seconds=300, hold_token=None, machine_token=None):
         """Atomically reserve a recently confirmed idle worker for update.
 
