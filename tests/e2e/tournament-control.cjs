@@ -130,6 +130,19 @@ const root=path.resolve(__dirname,'../..');
     await page.locator('[data-view-link="tournaments"]').click();
     await waitButton('Zatrzymaj turniej');
     assert.equal(posts,4);
+    // #752: status chips filter by hiding cards, without rebuilding them.
+    const filter=page.getByRole('group',{name:'Filtruj turnieje według statusu'});
+    const chip=label=>filter.getByRole('button',{name:label,exact:true});
+    await chip('W toku 1').waitFor();
+    assert.equal(await chip('Wszystkie 1').getAttribute('aria-pressed'),'true');
+    await chip('Zakończone 0').click();
+    assert.equal(await chip('Zakończone 0').getAttribute('aria-pressed'),'true');
+    assert(await card.isHidden());
+    assert.match(await page.locator('#tournament-filter-summary').textContent(),/Brak turniejów o statusie „Zakończone”/);
+    await chip('W toku 1').click();
+    assert(await card.isVisible());
+    assert.match(await page.locator('#tournament-filter-summary').textContent(),/Pokazano 1 z 1/);
+    await chip('Wszystkie 1').click();
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
     console.log(name+': START/STOP/RESUME, error, tab switch, viewport PASS');
    }finally{await ctx.close();}

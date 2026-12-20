@@ -641,6 +641,60 @@ refreshModelPermissions();
 const tournamentControl={pending:null,rows:[],signature:null,reading:false,epoch:0,dirty:false};
 refresh();loadLeague();refreshLive();setInterval(refresh,1200);setInterval(refreshLive,1000);setInterval(loadLeague,10000);setInterval(syncTournamentCards,1000);
 function tableRows(target,rows,headers){const host=$(target);host.textContent='';if(!rows.length){host.textContent='Brak danych.';return}const t=document.createElement('table');t.className='league-table';const head=document.createElement('tr');headers.forEach(h=>{const th=document.createElement('th');th.textContent=h;head.appendChild(th)});t.appendChild(head);rows.forEach(row=>{const tr=document.createElement('tr');row.forEach(v=>{const td=document.createElement('td');td.textContent=String(v);tr.appendChild(td)});t.appendChild(tr)});host.appendChild(t)}
+// #752: Elo ranking tiles, change column and a W/R/P bar. The bar is
+// decorative; each row also has the counts as text for readers and print.
+function renderEloRanking(target,rows,format){
+ const host=$(target);host.textContent='';
+ if(!rows.length){host.textContent='Brak danych.';return}
+ const n=v=>Number.isFinite(Number(v))?Number(v):0;
+ const signed=v=>(v>0?'+':v<0?'−':'')+Math.abs(v);
+ const plural=(v,one,few,many)=>v===1?one:(v%10>=2&&v%10<=4&&(v%100<10||v%100>=20))?few:many;
+ const tiles=document.createElement('div');tiles.className='elo-ranking__tiles';
+ const tile=(label,value,detail,icon)=>{
+  const box=document.createElement('div');box.className='elo-ranking__tile';
+  const name=document.createElement('span');name.className='elo-ranking__tile-label';name.dataset.icon=icon;name.textContent=label;
+  const main=document.createElement('strong');main.className='elo-ranking__tile-value';main.textContent=value;main.title=value;
+  const extra=document.createElement('span');extra.className='elo-ranking__tile-detail';extra.textContent=detail;
+  box.append(name,main,extra);tiles.appendChild(box);
+ };
+ const leader=rows[0];
+ tile('Lider',leader.name,n(leader.elo)+' Elo'+(n(leader.games)?'':' · bez partii'),'trophy');
+ const withChange=rows.filter(x=>Number.isFinite(Number(x.elo_change))&&n(x.games)>0);
+ const best=withChange.reduce((a,x)=>!a||n(x.elo_change)>n(a.elo_change)?x:a,null);
+ if(best&&n(best.elo_change)>0)tile('Największy wzrost',best.name,signed(n(best.elo_change))+' pkt od startu','chart-bar');
+ else tile('Największy wzrost','—','Żaden model nie zyskał jeszcze punktów','chart-bar');
+ // Each game counts once per player, so league totals are halved.
+ const games=Math.round(rows.reduce((a,x)=>a+n(x.games),0)/2),draws=Math.round(rows.reduce((a,x)=>a+n(x.draws),0)/2);
+ tile('Remisy w lidze',games?Math.round(100*draws/games)+'%':'—',draws+' z '+games+' partii','activity');
+ const wrap=document.createElement('div');wrap.className='elo-ranking__scroll';wrap.tabIndex=0;wrap.setAttribute('role','region');wrap.setAttribute('aria-label','Tabela rankingu Elo '+format);
+ const t=document.createElement('table');t.className='league-table elo-ranking-table';
+ const caption=document.createElement('caption');caption.className='sr-only';caption.textContent='Ranking Elo '+format+': pozycja, model, Elo, zmiana od startu, partie oraz wygrane, remisy i porażki';t.appendChild(caption);
+ const thead=document.createElement('thead'),head=document.createElement('tr');
+ ['#','Model','Elo','Zmiana','Partie','Wygrane / remisy / porażki'].forEach(h=>{const th=document.createElement('th');th.scope='col';th.textContent=h;head.appendChild(th)});
+ thead.appendChild(head);t.appendChild(thead);
+ const body=document.createElement('tbody');
+ rows.forEach((x,i)=>{
+  const tr=document.createElement('tr');
+  const cell=(v,cls)=>{const td=document.createElement('td');if(cls)td.className=cls;if(v!==undefined)td.textContent=String(v);tr.appendChild(td);return td};
+  cell(i+1);cell(x.name,'elo-ranking__model');cell(n(x.elo));
+  const change=cell(undefined,'elo-ranking__change');
+  if(Number.isFinite(Number(x.elo_change))){const v=n(x.elo_change);change.dataset.trend=v>0?'up':v<0?'down':'flat';const arrow=document.createElement('span');arrow.setAttribute('aria-hidden','true');arrow.textContent=v>0?'▲ ':v<0?'▼ ':'';change.append(arrow,document.createTextNode(signed(v)))}else change.textContent='—';
+  cell(n(x.games));
+  const wdl=cell(undefined,'elo-ranking__wdl');
+  const w=n(x.wins),d=n(x.draws),l=n(x.losses),total=w+d+l;
+  const bar=document.createElement('span');bar.className='wdl-bar';bar.setAttribute('aria-hidden','true');
+  [['win',w],['draw',d],['loss',l]].forEach(([k,v])=>{const seg=document.createElement('span');seg.className='wdl-bar__seg wdl-bar__seg--'+k;seg.style.width=(total?100*v/total:0)+'%';bar.appendChild(seg)});
+  if(!total)bar.classList.add('wdl-bar--empty');
+  const text=document.createElement('span');text.className='wdl-text';text.setAttribute('aria-hidden','true');text.textContent=w+' / '+d+' / '+l;
+  const sr=document.createElement('span');sr.className='sr-only';sr.textContent=w+' '+plural(w,'wygrana','wygrane','wygranych')+', '+d+' '+plural(d,'remis','remisy','remisów')+', '+l+' '+plural(l,'porażka','porażki','porażek');
+  wdl.append(bar,text,sr);
+  body.appendChild(tr);
+ });
+ t.appendChild(body);wrap.appendChild(t);
+ const legend=document.createElement('p');legend.className='wdl-legend';legend.setAttribute('aria-hidden','true');
+ [['win','wygrane'],['draw','remisy'],['loss','porażki']].forEach(([k,label])=>{const item=document.createElement('span');item.className='wdl-legend__item';const sw=document.createElement('span');sw.className='wdl-bar__seg wdl-bar__seg--'+k+' wdl-legend__swatch';item.append(sw,document.createTextNode(label));legend.appendChild(item)});
+ host.append(tiles,wrap,legend);
+}
 let selectedTournamentId=null;
 let tournamentViewRequest=0;
 const tournamentTabs=['standings','fixtures','bracket'];
@@ -1222,13 +1276,45 @@ async function syncTournamentCards(){
   else if(tournamentControl.signature===null)$('tournament-list').textContent='Nie udało się odczytać turniejów: '+e;
  }finally{tournamentControl.reading=false}
 }
+// #752: status chips with counters. Cards are hidden, never rebuilt, so
+// their controls, IDs and handlers stay as renderTournaments created them.
+const tournamentFilterGroups=[['all','Wszystkie',()=>true],['running','W toku',t=>t.status==='running'],['planned','Zaplanowane',t=>t.status==='planned'],['completed','Zakończone',t=>t.status==='completed'],['interrupted','Przerwane',t=>['stopped','failed'].includes(t.status)]];
+let tournamentFilter='all';
+function applyTournamentFilter(rows){
+ const bar=$('tournament-status-filter');
+ if(!bar||typeof bar.querySelector!=='function')return;
+ const chips=bar.querySelector('.tournament-filter__chips');
+ const group=tournamentFilterGroups.find(g=>g[0]===tournamentFilter)||tournamentFilterGroups[0];
+ bar.hidden=!rows.length;
+ tournamentFilterGroups.forEach(([key,label,match])=>{
+  let chip=chips.querySelector('[data-tournament-filter="'+key+'"]');
+  if(!chip){
+   chip=document.createElement('button');chip.type='button';chip.className='tournament-filter__chip';chip.dataset.tournamentFilter=key;
+   const name=document.createElement('span');name.className='tournament-filter__label';name.textContent=label;
+   const count=document.createElement('span');count.className='tournament-filter__count';
+   chip.append(name,document.createTextNode(' '),count);
+   chip.onclick=()=>{tournamentFilter=key;applyTournamentFilter(tournamentControl.rows)};
+   chips.appendChild(chip);
+  }
+  chip.querySelector('.tournament-filter__count').textContent=String(rows.filter(match).length);
+  chip.setAttribute('aria-pressed',String(key===group[0]));
+ });
+ let shown=0;
+ $('tournament-list').querySelectorAll('.tournament-card').forEach(card=>{
+  const t=rows.find(row=>String(row.id)===card.dataset.tournamentId);
+  card.hidden=Boolean(t)&&!group[2](t);
+  if(!card.hidden)shown++;
+ });
+ const summary=$('tournament-filter-summary');
+ summary.textContent=!rows.length?'':shown?'Pokazano '+shown+' z '+rows.length+' turniejów.':'Brak turniejów o statusie „'+group[1]+'”. Wybierz „Wszystkie”, aby zobaczyć pozostałe.';
+}
 function renderTournaments(rows,force=false){
  const host=$('tournament-list');
  // Preserve an open diagnostic (and its focused controls) across routine polling.
  const signature=JSON.stringify(rows.map(t=>[t.id,t.status,t.resume_blocked]));
  const changed=signature!==tournamentControl.signature;
  tournamentControl.rows=rows;
- if(!force&&!changed&&(host.contains(document.activeElement)||expandedTournamentDiagnostics.size)){tournamentControl.dirty=true;return;}
+ if(!force&&!changed&&(host.contains(document.activeElement)||expandedTournamentDiagnostics.size)){tournamentControl.dirty=true;applyTournamentFilter(rows);return;}
  tournamentControl.dirty=false;
  tournamentControl.signature=signature;
  const activeIds=new Set(rows.filter(t=>['planned','stopped','failed'].includes(t.status)).map(t=>t.id));
@@ -1236,6 +1322,7 @@ function renderTournaments(rows,force=false){
  for(const id of expandedTournamentDiagnostics)if(!activeIds.has(id))expandedTournamentDiagnostics.delete(id);
  host.classList.add('tournament-list');
  host.textContent='';
+ applyTournamentFilter(rows);
  if(!rows.length){host.textContent='Brak turniejów.';return}
  const statusLabels={planned:'Zaplanowany',running:'W trakcie',stopped:'Zatrzymany',failed:'Błąd',completed:'Zakończony'};
  const addField=(grid,label,value)=>{
@@ -1346,6 +1433,7 @@ function renderTournaments(rows,force=false){
   card.appendChild(actions);host.appendChild(card);
   if(expandedTournamentDiagnostics.has(t.id))showPreflight();
  });
+ applyTournamentFilter(rows);
 }
 function renderModelStatus(models,storage){
  arenaModels=Array.isArray(models)?models:[];
@@ -1730,7 +1818,7 @@ function renderModelAdmission(items){
   host.appendChild(card)
  });
 }
-async function loadLeague(){try{const urls=['/api/league','/api/league/engine','/api/models','/api/tournaments','/api/storage','/api/model-admission'];const results=await Promise.allSettled(urls.map(async u=>{const r=await fetch(u,{cache:'no-store'});if(!r.ok)throw Error(u+' HTTP '+r.status);return r.json()}));const [pureResult,engineResult,modelsResult,tournamentsResult,storageResult,admissionResult]=results;const pure=pureResult.status==='fulfilled'?pureResult.value:[];const engine=engineResult.status==='fulfilled'?engineResult.value:[];const models=modelsResult.status==='fulfilled'?modelsResult.value:[];const tournaments=tournamentsResult.status==='fulfilled'&&Array.isArray(tournamentsResult.value)?tournamentsResult.value:[];const storage=storageResult.status==='fulfilled'?storageResult.value:null;if(admissionResult.status==='fulfilled')renderModelAdmission(admissionResult.value);else {$('model-admission-list').textContent='Rejestr dopuszczeń niedostępny. Odśwież dane przed wykonaniem akcji.';$('league-message').textContent='Nie udało się odświeżyć rejestru dopuszczeń: '+admissionResult.reason;}if(tournamentControl.signature===null&&!tournamentControl.pending&&tournamentsResult.status==='fulfilled')renderTournaments(tournaments);renderModelStatus(models,storage);if(pureResult.status!=='fulfilled'||engineResult.status!=='fulfilled')$('league-message').textContent='Nie udało się odczytać części rankingu: '+[pureResult,engineResult].filter(r=>r.status!=='fulfilled').map(r=>String(r.reason)).join('; ');tableRows('pure-ranking',pure.map(x=>[x.name,x.elo,x.wins,x.draws,x.losses,x.games]),['Model','Elo','W','D','L','G']);tableRows('engine-ranking',engine.map(x=>[x.name,x.elo,x.wins,x.draws,x.losses,x.games]),['Model','Elo','W','D','L','G']);renderRegistryCards(models,storage,admissionResult.status==='fulfilled'?admissionResult.value:null);if(modelsResult.status!=='fulfilled')$('model-list').textContent='Nie udało się odczytać modeli: '+modelsResult.reason;models.filter(x=>!x.license_verified&&x.version_id&&x.source).forEach(x=>{const evidenceButton=document.createElement('button');evidenceButton.textContent='Pobierz dowody licencji: '+x.name;evidenceButton.dataset.icon='download';evidenceButton.style.margin='5px 5px 0 0';evidenceButton.onclick=async()=>{evidenceButton.disabled=true;try{const r=await fetch('/api/models/license-evidence',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({version_id:x.version_id})});const d=await r.json();if(!r.ok)throw Error(d.error||r.status);const ev=d.evidence;const files=(ev.license_files||[]).join(' | ');$('league-message').textContent='Dowody z Hugging Face: licencja='+(ev.license||'brak deklaracji')+'; pliki licencji='+(files||'nie znaleziono')+'; model bazowy='+(ev.base_model||'brak')+'. Zapisano dowody i czas pobrania. To nie zatwierdza licencji — otwórz plik i sprawdź warunki ręcznie.';await loadLeague()}catch(e){$('league-message').textContent='Nie udało się pobrać dowodów licencji: '+e}finally{evidenceButton.disabled=false}};(registryCardFor(x)||$('model-list')).appendChild(evidenceButton);if((!x.license||x.license.toLowerCase()==='nieustalona')&&!(x.license_evidence&&(x.license_evidence.license_files||[]).length))return;const b=document.createElement('button');b.textContent='Potwierdź sprawdzenie licencji: '+x.name;b.dataset.icon='check';b.style.margin='5px 5px 0 0';b.onclick=async()=>{const reviewedLicense=x.license||prompt('Otwórz plik licencji w repozytorium, sprawdź warunki i wpisz dokładny identyfikator (np. Apache-2.0):');if(!reviewedLicense)return;if(!confirm('Czy otworzyłeś dokument licencji i samodzielnie sprawdziłeś, że pozwala na użycie modelu w tym projekcie?'))return;try{const r=await fetch('/api/models/verify-license',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({version_id:x.version_id,confirm_review:true,license:reviewedLicense})});const d=await r.json();if(!r.ok)throw Error(d.error||r.status);$('league-message').textContent='Licencja oznaczona jako sprawdzona. Model może być uwzględniony w nowym turnieju.';await loadLeague()}catch(e){$('league-message').textContent='Nie udało się zatwierdzić licencji: '+e}};(registryCardFor(x)||$('model-list')).appendChild(b)});applyRegistryFilters();if(!selectedTournamentId||!tournaments.some(t=>Number(t.id)===selectedTournamentId)){const preferred=tournaments.find(t=>t.status==='running')||tournaments[0];if(preferred)await loadTournamentView(preferred.id);else renderTournamentRosterCounts(null)}else await loadTournamentView(selectedTournamentId);if(storage){$('storage-info').textContent='Wolne miejsce: '+(storage.free_bytes/1073741824).toFixed(1)+' GiB. Magazyn areny: '+storage.managed_models.length+' plików; wolne '+(storage.managed_free_bytes/1073741824).toFixed(1)+' GiB. Współdzielone modele nie są usuwane.';const host=$('managed-models');host.textContent='';const owned=models.filter(x=>(x.managed_copy&&x.filename)||(x.draft_managed_copy&&x.draft_filename));if(!owned.length)host.textContent='Brak kopii pobranych przez arenę.';owned.forEach(x=>{const row=document.createElement('div');row.style.margin='8px 0';const label=document.createElement('span');label.textContent=`${x.name} · wersja ${x.version_id} · ${x.filename||'brak target'}${x.draft_filename?' + '+x.draft_filename:''} `;const btn=document.createElement('button');btn.className='stop';btn.textContent='Usuń kopię areny';btn.dataset.icon='trash-2';btn.onclick=async()=>{if(!confirm('Usunąć wyłącznie tę kopię pobraną przez arenę? Metadane i wyniki pozostaną.'))return;try{const r=await fetch('/api/models/cleanup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({version_id:x.version_id,confirm_delete:true})});const d=await r.json();if(!r.ok)throw Error(d.error||r.status);$('league-message').textContent='Usunięto kopię areny; metadane zachowane.';await loadLeague()}catch(e){$('league-message').textContent='Nie usunięto pliku: '+e}};row.append(label,btn);host.appendChild(row)})}else{$('storage-info').textContent='Nie udało się odczytać stanu magazynu: '+storageResult.reason;$('managed-models').textContent='Stan magazynu niedostępny.'}}catch(e){renderTournamentRosterCounts(null);$('league-message').textContent='Błąd odczytu ligi: '+e}}
+async function loadLeague(){try{const urls=['/api/league','/api/league/engine','/api/models','/api/tournaments','/api/storage','/api/model-admission'];const results=await Promise.allSettled(urls.map(async u=>{const r=await fetch(u,{cache:'no-store'});if(!r.ok)throw Error(u+' HTTP '+r.status);return r.json()}));const [pureResult,engineResult,modelsResult,tournamentsResult,storageResult,admissionResult]=results;const pure=pureResult.status==='fulfilled'?pureResult.value:[];const engine=engineResult.status==='fulfilled'?engineResult.value:[];const models=modelsResult.status==='fulfilled'?modelsResult.value:[];const tournaments=tournamentsResult.status==='fulfilled'&&Array.isArray(tournamentsResult.value)?tournamentsResult.value:[];const storage=storageResult.status==='fulfilled'?storageResult.value:null;if(admissionResult.status==='fulfilled')renderModelAdmission(admissionResult.value);else {$('model-admission-list').textContent='Rejestr dopuszczeń niedostępny. Odśwież dane przed wykonaniem akcji.';$('league-message').textContent='Nie udało się odświeżyć rejestru dopuszczeń: '+admissionResult.reason;}if(tournamentControl.signature===null&&!tournamentControl.pending&&tournamentsResult.status==='fulfilled')renderTournaments(tournaments);renderModelStatus(models,storage);if(pureResult.status!=='fulfilled'||engineResult.status!=='fulfilled')$('league-message').textContent='Nie udało się odczytać części rankingu: '+[pureResult,engineResult].filter(r=>r.status!=='fulfilled').map(r=>String(r.reason)).join('; ');renderEloRanking('pure-ranking',pure,'PURE_AI');renderEloRanking('engine-ranking',engine,'AI_ENGINE');renderRegistryCards(models,storage,admissionResult.status==='fulfilled'?admissionResult.value:null);if(modelsResult.status!=='fulfilled')$('model-list').textContent='Nie udało się odczytać modeli: '+modelsResult.reason;models.filter(x=>!x.license_verified&&x.version_id&&x.source).forEach(x=>{const evidenceButton=document.createElement('button');evidenceButton.textContent='Pobierz dowody licencji: '+x.name;evidenceButton.dataset.icon='download';evidenceButton.style.margin='5px 5px 0 0';evidenceButton.onclick=async()=>{evidenceButton.disabled=true;try{const r=await fetch('/api/models/license-evidence',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({version_id:x.version_id})});const d=await r.json();if(!r.ok)throw Error(d.error||r.status);const ev=d.evidence;const files=(ev.license_files||[]).join(' | ');$('league-message').textContent='Dowody z Hugging Face: licencja='+(ev.license||'brak deklaracji')+'; pliki licencji='+(files||'nie znaleziono')+'; model bazowy='+(ev.base_model||'brak')+'. Zapisano dowody i czas pobrania. To nie zatwierdza licencji — otwórz plik i sprawdź warunki ręcznie.';await loadLeague()}catch(e){$('league-message').textContent='Nie udało się pobrać dowodów licencji: '+e}finally{evidenceButton.disabled=false}};(registryCardFor(x)||$('model-list')).appendChild(evidenceButton);if((!x.license||x.license.toLowerCase()==='nieustalona')&&!(x.license_evidence&&(x.license_evidence.license_files||[]).length))return;const b=document.createElement('button');b.textContent='Potwierdź sprawdzenie licencji: '+x.name;b.dataset.icon='check';b.style.margin='5px 5px 0 0';b.onclick=async()=>{const reviewedLicense=x.license||prompt('Otwórz plik licencji w repozytorium, sprawdź warunki i wpisz dokładny identyfikator (np. Apache-2.0):');if(!reviewedLicense)return;if(!confirm('Czy otworzyłeś dokument licencji i samodzielnie sprawdziłeś, że pozwala na użycie modelu w tym projekcie?'))return;try{const r=await fetch('/api/models/verify-license',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({version_id:x.version_id,confirm_review:true,license:reviewedLicense})});const d=await r.json();if(!r.ok)throw Error(d.error||r.status);$('league-message').textContent='Licencja oznaczona jako sprawdzona. Model może być uwzględniony w nowym turnieju.';await loadLeague()}catch(e){$('league-message').textContent='Nie udało się zatwierdzić licencji: '+e}};(registryCardFor(x)||$('model-list')).appendChild(b)});applyRegistryFilters();if(!selectedTournamentId||!tournaments.some(t=>Number(t.id)===selectedTournamentId)){const preferred=tournaments.find(t=>t.status==='running')||tournaments[0];if(preferred)await loadTournamentView(preferred.id);else renderTournamentRosterCounts(null)}else await loadTournamentView(selectedTournamentId);if(storage){$('storage-info').textContent='Wolne miejsce: '+(storage.free_bytes/1073741824).toFixed(1)+' GiB. Magazyn areny: '+storage.managed_models.length+' plików; wolne '+(storage.managed_free_bytes/1073741824).toFixed(1)+' GiB. Współdzielone modele nie są usuwane.';const host=$('managed-models');host.textContent='';const owned=models.filter(x=>(x.managed_copy&&x.filename)||(x.draft_managed_copy&&x.draft_filename));if(!owned.length)host.textContent='Brak kopii pobranych przez arenę.';owned.forEach(x=>{const row=document.createElement('div');row.style.margin='8px 0';const label=document.createElement('span');label.textContent=`${x.name} · wersja ${x.version_id} · ${x.filename||'brak target'}${x.draft_filename?' + '+x.draft_filename:''} `;const btn=document.createElement('button');btn.className='stop';btn.textContent='Usuń kopię areny';btn.dataset.icon='trash-2';btn.onclick=async()=>{if(!confirm('Usunąć wyłącznie tę kopię pobraną przez arenę? Metadane i wyniki pozostaną.'))return;try{const r=await fetch('/api/models/cleanup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({version_id:x.version_id,confirm_delete:true})});const d=await r.json();if(!r.ok)throw Error(d.error||r.status);$('league-message').textContent='Usunięto kopię areny; metadane zachowane.';await loadLeague()}catch(e){$('league-message').textContent='Nie usunięto pliku: '+e}};row.append(label,btn);host.appendChild(row)})}else{$('storage-info').textContent='Nie udało się odczytać stanu magazynu: '+storageResult.reason;$('managed-models').textContent='Stan magazynu niedostępny.'}}catch(e){renderTournamentRosterCounts(null);$('league-message').textContent='Błąd odczytu ligi: '+e}}
 
 async function addModelVariant(m,f,draft=null,thinking=false){
  const label=(draft?'target + MTP draft':'target solo')+' · thinking '+(thinking?'ON':'OFF');

@@ -18,6 +18,18 @@
     '#ff9f68',
   ]);
 
+  // #752: every series also differs by line style, never by colour alone.
+  const SERIES_DASHES = Object.freeze([
+    '',
+    '8 5',
+    '2 4',
+    '12 4 2 4',
+    '4 4',
+    '14 6',
+    '2 4 2 8',
+    '8 3 2 3 2 3',
+  ]);
+
   let currentGames = [];
   let currentHistory = null;
   let fetchWrapped = false;
@@ -770,6 +782,8 @@
     for (let i = 0; i < selected.length; i += 1) {
       const series = selected[i];
       const color = SERIES_PALETTE[i % SERIES_PALETTE.length];
+      const dash = SERIES_DASHES[i % SERIES_DASHES.length];
+      const dashAttr = dash ? '" stroke-dasharray="' + dash : '';
       const isHighlighted = highlightSet.size > 0 && highlightSet.has(series.model);
       const isDimmed = highlightSet.size > 0 && !isHighlighted;
       const strokeW = isHighlighted ? '2.8' : '2';
@@ -789,6 +803,7 @@
           color +
           '" stroke-width="' +
           strokeW +
+          dashAttr +
           '" stroke-linejoin="round" stroke-linecap="round" opacity="' +
           opacity +
           '" points="' +
@@ -839,8 +854,9 @@
 
       legendMarkup +=
         '<g class="elo-chart__legend-item">' +
-        '<rect x="' + lx + '" y="' + (ly - 9) + '" width="12" height="10" rx="2" fill="' + color + '" opacity="' + opacity + '"/>' +
-        '<text x="' + (lx + 18) + '" y="' + ly + '" font-size="11" font-family="Inter,system-ui,sans-serif" style="fill:var(--tx)">' +
+        '<line class="elo-chart__legend-line" x1="' + lx + '" y1="' + (ly - 4) + '" x2="' + (lx + 26) + '" y2="' + (ly - 4) +
+        '" stroke="' + color + dashAttr + '" stroke-width="2.6" stroke-linecap="round" opacity="' + opacity + '"/>' +
+        '<text x="' + (lx + 32) + '" y="' + ly + '" font-size="11" font-family="Inter,system-ui,sans-serif" style="fill:var(--tx)">' +
         escapeXml(legendText) +
         '</text></g>';
     }

@@ -230,3 +230,42 @@ button.stop{background:var(--dn-bg);border-color:var(--dn);color:var(--dn-fg)}
 .execution-progress{border-color:var(--ln-2);background:var(--s1)}
 .formrow label{align-self:center;color:var(--tx-2);font-size:13px}
 #view-tournaments h4,#view-history h4{font-family:var(--font-display);font-weight:600}
+
+/* #752 (EPIC #756) part 2: status chips with counters, Elo ranking tiles,
+   change column and W/R/P bar. Counts are always also shown as text. */
+.tournament-filter{margin-top:14px}
+.tournament-filter[hidden]{display:none}
+.tournament-filter__chips{display:flex;flex-wrap:wrap;gap:8px}
+.tournament-filter__chip{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:8px 14px;border:1px solid var(--ln-2);border-radius:999px;background:var(--s1);color:var(--tx);font-size:14px;font-weight:600}
+.tournament-filter__chip[aria-pressed="true"]{border-color:var(--ac-strong);background:var(--ac-bg);color:var(--ac-fg)}
+.tournament-filter__chip:focus-visible{outline:3px solid var(--am-fg);outline-offset:3px}
+.tournament-filter__count{min-width:24px;padding:1px 7px;border-radius:999px;background:var(--s3);color:var(--tx);font-size:12px;font-variant-numeric:tabular-nums;text-align:center}
+.tournament-filter__summary{margin:8px 0 0;color:var(--tx-2);font-size:13px}
+.tournament-filter__summary:empty{display:none}
+.tournament-card[hidden]{display:none}
+#pure-ranking,#engine-ranking{max-height:none;overflow:visible}
+.elo-ranking__tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:6px 0 12px}
+.elo-ranking__tile{display:flex;flex-direction:column;gap:3px;min-width:0;padding:12px;border:1px solid var(--ln);border-radius:12px;background:var(--s1)}
+.elo-ranking__tile-label{color:var(--mu);font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase}
+.elo-ranking__tile-value{color:var(--tx);font-family:var(--font-display);font-size:18px;overflow-wrap:anywhere}
+.elo-ranking__tile-detail{color:var(--tx-2);font-size:13px}
+.elo-ranking__scroll{max-width:100%;overflow-x:auto}
+.elo-ranking__scroll:focus-visible{outline:3px solid var(--am-fg);outline-offset:3px}
+.elo-ranking-table .elo-ranking__model{overflow-wrap:anywhere}
+.elo-ranking__change{white-space:nowrap}
+.elo-ranking__change[data-trend="up"]{color:var(--ok)}
+.elo-ranking__change[data-trend="down"]{color:var(--dn-fg)}
+.elo-ranking__wdl{min-width:120px}
+.wdl-bar{display:flex;width:100%;height:10px;overflow:hidden;border-radius:999px;background:var(--s3)}
+.wdl-bar__seg{display:block;height:100%}
+.wdl-bar__seg--win{background:var(--ac)}
+.wdl-bar__seg--draw{background:var(--mu)}
+.wdl-bar__seg--loss{background:var(--dn)}
+.wdl-text{display:block;margin-top:3px;color:var(--tx-2);font-size:12px;font-variant-numeric:tabular-nums}
+.wdl-legend{display:flex;flex-wrap:wrap;gap:14px;margin:8px 0 0;color:var(--tx-2);font-size:12px}
+.wdl-legend__item{display:inline-flex;align-items:center;gap:6px}
+.wdl-legend__swatch{width:14px;height:10px;border-radius:3px}
+@media(orientation:portrait),(max-width:760px){.elo-ranking__tiles{grid-template-columns:1fr}}
+.elo-ranking-table th,.elo-ranking-table td:not(.elo-ranking__model){white-space:nowrap}
+.elo-ranking-table th:last-child{white-space:normal}
+.elo-ranking__tile-value{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;font-size:16px}
