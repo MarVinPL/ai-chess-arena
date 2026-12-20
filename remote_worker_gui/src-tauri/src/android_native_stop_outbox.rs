@@ -137,7 +137,7 @@ impl VerifiedStopReceipt {
         let (job, request, lease) = report.recovery_identity(origin, worker)?;
         if !hex(nonce, 32) || body.len() > 4096 { return Err(OutboxError::Invalid); }
         let wire: StopReceiptWire = serde_json::from_slice(body).map_err(|_| OutboxError::Invalid)?;
-        let digest = format!("{:x}", Sha256::digest(lease.as_bytes()));
+        let digest = crate::hexfmt::hex(Sha256::digest(lease.as_bytes()));
         if !wire.authenticated || wire.source != "coordinator"
             || wire.state != "stop_report_received" || wire.install_allowed || wire.dispatch_allowed
             || wire.worker_id != worker || wire.job_id != job || wire.request_id != request
@@ -158,7 +158,7 @@ impl VerifiedStopReceipt {
         use sha2::{Digest, Sha256};
         let report = StopReport::decode(raw.as_bytes())?;
         if !self.matches_report(&report) { return Err(OutboxError::Conflict); }
-        let report_digest = format!("{:x}", Sha256::digest(raw.as_bytes()));
+        let report_digest = crate::hexfmt::hex(Sha256::digest(raw.as_bytes()));
         let mut digest = Sha256::new();
         digest.update(b"native-stop-delete-v1");
         for field in [&self.origin, &self.worker_id, &self.job_id,
@@ -166,15 +166,15 @@ impl VerifiedStopReceipt {
             digest.update((field.len() as u64).to_be_bytes());
             digest.update(field.as_bytes());
         }
-        let binding = format!("{}{:x}", report_digest, digest.finalize());
-        Ok(format!("{}{:x}", binding, Sha256::digest(binding.as_bytes())))
+        let binding = format!("{}{}", report_digest, crate::hexfmt::hex(digest.finalize()));
+        Ok(format!("{}{}", binding, crate::hexfmt::hex(Sha256::digest(binding.as_bytes()))))
     }
 
     pub(crate) fn matches_report(&self, report: &StopReport) -> bool {
         use sha2::{Digest, Sha256};
         report.recovery_identity(&self.origin, &self.worker_id).map(|(job, request, lease)| {
             self.job_id == job && self.request_id == request
-                && self.lease_sha256 == format!("{:x}", Sha256::digest(lease.as_bytes()))
+                && self.lease_sha256 == crate::hexfmt::hex(Sha256::digest(lease.as_bytes()))
         }).unwrap_or(false)
     }
 }
@@ -661,7 +661,7 @@ pub(crate) fn test_verified_stop(request_char: &str, nonce_char: &str) -> (Strin
     let body = serde_json::json!({
         "authenticated": true, "source": "coordinator", "worker_id": worker,
         "job_id": job, "request_id": request, "nonce": nonce,
-        "lease_sha256": format!("{:x}", Sha256::digest(lease.as_bytes())),
+        "lease_sha256": crate::hexfmt::hex(Sha256::digest(lease.as_bytes())),
         "state": "stop_report_received", "install_allowed": false, "dispatch_allowed": false
     });
     let receipt = VerifiedStopReceipt::validate(origin, worker, &nonce, &report,
@@ -683,7 +683,7 @@ mod receipt_tests {
     fn reply() -> Value {
         json!({"authenticated":true,"source":"coordinator","worker_id":WORKER,
             "nonce":NONCE,"state":"stop_report_received","job_id":"job_12345678",
-            "request_id":"a".repeat(32),"lease_sha256":format!("{:x}", Sha256::digest("b".repeat(64).as_bytes())),
+            "request_id":"a".repeat(32),"lease_sha256":crate::hexfmt::hex(Sha256::digest("b".repeat(64).as_bytes())),
             "install_allowed":false,"dispatch_allowed":false})
     }
     fn validate(value: &Value) -> Result<VerifiedStopReceipt> {

@@ -117,7 +117,7 @@ pub(crate) async fn probe_local_model_alias() -> Result<String, String> {
 // The diagnostic and readiness probe share a bounded, loopback-only reader.
 #[cfg(target_os = "android")]
 async fn inspect_model_alias() -> Result<String, (&'static str, &'static str)> {
-    let client = reqwest::Client::builder()
+    let client = crate::tls::client_builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(3))
@@ -214,7 +214,7 @@ pub(crate) async fn infer_local_uci(job: &Value) -> Result<String, String> {
         || !(1..=600).contains(&timeout) || !(1..=1024).contains(&tokens) {
         return Err("Nieprawidłowe dane zadania inferencji".into());
     }
-    let client = reqwest::Client::builder()
+    let client = crate::tls::client_builder()
         .no_proxy()
         .connect_timeout(Duration::from_secs(3))
         .timeout(Duration::from_secs(timeout))

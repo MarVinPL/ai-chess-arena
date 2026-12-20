@@ -576,7 +576,7 @@ mod tests {
                 model_id: 1,
                 version_id: 2,
                 decision_id: 3,
-                sha256: format!("{:x}", Sha256::digest(&bytes)),
+                sha256: crate::hexfmt::hex(Sha256::digest(&bytes)),
                 size_bytes: bytes.len() as u64,
                 source_url: "not-used".into(),
             };
@@ -683,7 +683,7 @@ mod tests {
         // Correct digest/size but incorrect magic.
         let old = f.path();
         let bad = b"FAILnot-a-gguf";
-        f.model.sha256 = format!("{:x}", Sha256::digest(bad));
+        f.model.sha256 = crate::hexfmt::hex(Sha256::digest(bad));
         f.model.size_bytes = bad.len() as u64;
         fs::remove_file(old).unwrap();
         fs::write(f.path(), bad).unwrap();
