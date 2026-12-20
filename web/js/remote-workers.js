@@ -483,7 +483,83 @@
     return section;
   }
 
-  function workerCard(worker, version) {
+  // #375: observational update history. Only confirmed_after_restart with a
+  // Package Manager observation is success; a missing event is a gap.
+  const updateStates = {
+    succeeded: 'Zainstalowano (potwierdzone po restarcie)',
+    failed: 'Nieudana',
+    cancelled: 'Anulowana',
+    in_progress: 'W toku',
+    unknown: 'Brak nowych zdarzeń (stan nieznany)',
+  };
+  const updatePhases = {
+    download_started: 'pobieranie rozpoczęte',
+    downloaded: 'APK pobrany',
+    verified: 'podpis i wersja zgodne',
+    awaiting_consent: 'czeka na zgodę Androida',
+    install_submitted: 'przekazano do instalatora',
+    confirmed_after_restart: 'potwierdzone po restarcie',
+    failed: 'błąd',
+    cancelled: 'anulowano',
+  };
+  const updateReasons = {
+    download_error: 'błąd pobierania',
+    checksum_mismatch: 'niezgodna suma kontrolna',
+    signature_mismatch: 'niezgodny podpis lub pakiet',
+    package_mismatch: 'niezgodny pakiet',
+    version_mismatch: 'niezgodna wersja',
+    system_rejected: 'odrzucone przez Androida',
+    storage_error: 'błąd zapisu',
+    restart_mismatch: 'po restarcie inna wersja',
+    user_cancelled: 'anulowane przez użytkownika',
+    consent_declined: 'brak zgody w Androidzie',
+    superseded: 'zastąpione nowszą operacją',
+    unknown: 'przyczyna nieznana',
+  };
+  const UPDATE_HISTORY_SHOWN = 5;
+
+  function buildUpdateHistory(operations) {
+    const section = document.createElement('section');
+    section.className = 'worker-update-history';
+    const heading = document.createElement('h4');
+    heading.textContent = 'Historia aktualizacji';
+    section.append(heading);
+    if (operations === null) {
+      const note = document.createElement('p');
+      note.textContent = 'Odczyt historii aktualizacji jest niedostępny.';
+      section.append(note);
+      return section;
+    }
+    if (!operations?.length) {
+      const note = document.createElement('p');
+      note.textContent = 'Brak zgłoszonych aktualizacji. Aplikacja wysyła historię od wersji 0.1.6.';
+      section.append(note);
+      return section;
+    }
+    // Plain rows, not <li>: one list item per worker card (E2E contract).
+    const list = document.createElement('div');
+    list.className = 'worker-update-list';
+    for (const operation of operations.slice(0, UPDATE_HISTORY_SHOWN)) {
+      const row = document.createElement('div');
+      row.className = 'worker-update-row';
+      row.dataset.state = operation.state in updateStates ? operation.state : 'unknown';
+      const codes = `${operation.previous_version_code ?? '?'} → ${operation.target_version_code ?? '?'}`;
+      const phase = updatePhases[operation.last_phase] ?? operation.last_phase;
+      const reason = operation.reason_code ? ` (${updateReasons[operation.reason_code] ?? operation.reason_code})` : '';
+      const parts = [
+        formatTime(operation.last_observed_at),
+        `versionCode ${codes}`,
+        `${updateStates[operation.state] ?? updateStates.unknown}: ${phase}${reason}`,
+      ];
+      if (operation.gap) parts.push('brak części zdarzeń');
+      row.textContent = parts.join(' · ');
+      list.append(row);
+    }
+    section.append(list);
+    return section;
+  }
+
+  function workerCard(worker, version, updateOperations = null) {
     const readiness = deriveReadiness(worker);
     const readinessKey = readiness.status in readinessLabels ? readiness.status : 'not_ready';
     const card = document.createElement('li');
@@ -545,7 +621,7 @@
     }
 
     const recentJobs = buildRecentJobs(worker);
-    card.append(header, kpis, smokeTest, details, recentJobs);
+    card.append(header, kpis, smokeTest, details, recentJobs, buildUpdateHistory(updateOperations));
     return card;
   }
 
@@ -585,6 +661,14 @@
     return new Map(data.versions.map(version => [version.worker_id, version]));
   }
 
+  async function fetchUpdateHistory() {
+    const response = await fetch('/api/remote-workers/update-history', readOptions);
+    if (!response.ok) throw new Error(String(response.status));
+    const data = await response.json();
+    if (!Array.isArray(data.workers)) throw new Error('invalid');
+    return new Map(data.workers.map(entry => [entry.worker_id, Array.isArray(entry.operations) ? entry.operations : []]));
+  }
+
   let loading = false;
   async function loadRegistry() {
     if (loading || !registry || !status || !refresh) return;
@@ -595,9 +679,13 @@
       const response = await fetch('/api/remote-workers/registry', readOptions);
       if (!response.ok) throw new Error(String(response.status));
       const data = await response.json();
-      const versions = data.workers.length ? await fetchVersions().catch(() => null) : new Map();
+      const [versions, history] = data.workers.length
+        ? await Promise.all([fetchVersions().catch(() => null), fetchUpdateHistory().catch(() => null)])
+        : [new Map(), new Map()];
       renderSummary(data.workers);
-      registry.replaceChildren(...data.workers.map(worker => workerCard(worker, versions?.get(worker.worker_id))));
+      registry.replaceChildren(...data.workers.map(worker => workerCard(
+        worker, versions?.get(worker.worker_id),
+        history === null ? null : (history.get(worker.worker_id) ?? []))));
       status.textContent = data.workers.length
         ? `Urządzenia: ${data.workers.length}. Stan na ${formatTime(data.observed_at)}.`
           + (versions === null ? ' Odczyt raportów wersji jest niedostępny.' : '')
@@ -629,6 +717,7 @@
     renderSmokeTestResult,
     buildSmokeTest,
     deriveReadiness,
+    buildUpdateHistory,
     resetSmokeState: () => {
       smokeResults.clear();
       smokeDrafts.clear();

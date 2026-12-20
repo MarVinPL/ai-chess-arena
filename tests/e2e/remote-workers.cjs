@@ -67,6 +67,14 @@ async function run() {
                 selected_channel: 'pre-release', evidence_kind: 'declared', received_at: now - 90000},
             ]}});
           }
+          if (pathname === '/api/remote-workers/update-history') {
+            return route.fulfill({json: {observed_at: now, workers: [{worker_id: workers[0].worker_id, operations: [{
+              operation_id: 'a'.repeat(32), previous_version_code: 1006, target_version_code: 1007,
+              release_identity: 'b'.repeat(64), channel: 'latest', state: 'succeeded',
+              last_phase: 'confirmed_after_restart', reason_code: null, gap: false,
+              started_at: now - 120, last_observed_at: now - 60, events: [],
+            }]}]}});
+          }
           if (pathname === '/api/remote-workers/metrics') {
             return route.fulfill({json: {workers: [{
               worker_id: 'worker_stale', tasks: 2, successes: 2, errors: 0, cancelled: 0,
@@ -79,6 +87,9 @@ async function run() {
         await page.getByText('worker_without_tasks', {exact: true}).waitFor();
         await page.locator('#rows').getByText('worker_stale', {exact: true}).waitFor();
         assert.equal(await page.getByRole('listitem').count(), 4);
+        assert(await page.getByText('versionCode 1006 → 1007', {exact: false}).isVisible());
+        assert(await page.getByText('Zainstalowano (potwierdzone po restarcie)', {exact: false}).isVisible());
+        assert.equal(await page.getByText('Brak zgłoszonych aktualizacji.', {exact: false}).count(), 3);
         assert(await page.getByText('0.1.3', {exact: true}).isVisible());
         assert(await page.getByText('0.1.2 (nieświeży raport)', {exact: true}).isVisible());
         assert(await page.getByText('1003', {exact: true}).isVisible());
