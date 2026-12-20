@@ -56,10 +56,32 @@ jobs:
       run:
         working-directory: remote_worker_gui
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
+      # Windows cannot check out deploy/ paths containing backslashes (systemd unit
+      # names), so export only the Worker tree like the CI windows job does.
+      - name: Export pinned Worker tree without checking out deployment paths
+        working-directory: .
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q .
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+          test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          git update-ref HEAD "$GITHUB_SHA"
+          tree=$(git rev-parse --verify "$GITHUB_SHA:remote_worker_gui")
+          test "$(git cat-file -t "$tree")" = tree
+          echo "Worker tree $tree at $GITHUB_SHA"
+          git archive --format=tar --prefix=remote_worker_gui/ "$tree" | tar -xf -
+          test -f remote_worker_gui/src-tauri/tauri.conf.json
+          test ! -e deploy
+          mkdir -p scripts .github/actions
+          git show HEAD:.gitmodules > .gitmodules
+          git show HEAD:scripts/verify_cached_setup_node.py > scripts/verify_cached_setup_node.py
+          for helper in scripts/ci_npm_toolchain.cjs scripts/ci_npm_cache_key.cjs; do
+            git show "HEAD:$helper" > "$helper"
+          done
+          git update-index --add --cacheinfo "100644,$(git rev-parse HEAD:.gitmodules),.gitmodules"
+          git update-index --add --cacheinfo "160000,$(git rev-parse HEAD:.github/actions/setup-node),.github/actions/setup-node"
       - name: Read and validate setup-node gitlink
         id: node-pin
         working-directory: .
