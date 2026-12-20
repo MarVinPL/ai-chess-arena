@@ -40,6 +40,36 @@
     return section;
   };
   views.live.append(layout, livePanel);
+  // #751 supersedes #303 A2 for compact layouts only. Move the actual nodes
+  // so reading and keyboard order follow the visible layout, including on resize.
+  const matchSummary = layout.querySelector('.live-match-summary');
+  const blackSummary = layout.querySelector('.player-summary--black');
+  const rules = document.getElementById('variant-rules');
+  const roster = document.getElementById('tournament-roster-counters');
+  const afterBoard = document.getElementById('last-move-note');
+  const boardPanel = matchSummary?.parentElement;
+  if (boardPanel && [blackSummary, rules, roster, afterBoard].every(
+      node => node?.parentElement === boardPanel) && window.matchMedia) {
+    const compactLayout = window.matchMedia('(orientation:portrait),(max-width:760px)');
+    let compactApplied = false;
+    function arrangeMatchSummary() {
+      const compact = compactLayout.matches;
+      if (compactApplied === compact) return;
+      const focused = document.activeElement;
+      const restoreFocus = matchSummary.contains(focused);
+      if (compact) {
+        boardPanel.insertBefore(matchSummary, afterBoard);
+        boardPanel.insertBefore(roster, afterBoard);
+      } else {
+        boardPanel.insertBefore(matchSummary, rules);
+        boardPanel.insertBefore(roster, blackSummary);
+      }
+      compactApplied = compact;
+      if (restoreFocus && document.activeElement !== focused) focused.focus();
+    }
+    arrangeMatchSummary();
+    compactLayout.addEventListener('change', arrangeMatchSummary);
+  }
   views.tournaments.append(panel('Turnieje i drabinka', tournamentsColumn));
   const rankContents = document.createElement('div');
   rankContents.className = 'arena-rankings';

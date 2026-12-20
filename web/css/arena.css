@@ -218,3 +218,15 @@ button.stop{background:var(--dn-bg);border-color:var(--dn);color:var(--dn-fg)}
 .tournament-bundle-link{display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px;max-width:100%;padding:10px 14px;border:1px solid var(--ac);border-radius:9px;background:var(--ac-ln);color:var(--tx);font-size:14px;font-weight:650;text-decoration:none;overflow-wrap:anywhere;box-sizing:border-box}
 .tournament-bundle-link:hover{background:var(--ac-ln)}
 .tournament-bundle-link:focus-visible{outline:3px solid var(--am-fg);outline-offset:3px}
+
+/* #752 (EPIC #756): tournaments and Elo ranking in „Nocna arena”. Lists use
+   the body font; only real move/FEN/model text stays monospaced. Look only. */
+.panel{box-shadow:none}
+#view-tournaments .moves,#view-models .moves,#view-history .moves{font-family:var(--font-body);font-size:14px;line-height:1.6}
+#moves,#live-fen,#live-legal,#live-response,#live-events{font-family:var(--font-mono);font-size:13px}
+.league-table th{color:var(--mu);font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase}
+.league-table td,.history td,#tournament-standings td{font-variant-numeric:tabular-nums}
+.league-table tbody tr:hover,#tournament-standings tbody tr:hover{background:var(--s3)}
+.execution-progress{border-color:var(--ln-2);background:var(--s1)}
+.formrow label{align-self:center;color:var(--tx-2);font-size:13px}
+#view-tournaments h4,#view-history h4{font-family:var(--font-display);font-weight:600}

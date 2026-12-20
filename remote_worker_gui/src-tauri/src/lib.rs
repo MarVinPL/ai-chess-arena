@@ -1,3 +1,5 @@
+#[cfg(target_os = "android")]
+mod jni_bridge;
 mod hexfmt;
 mod tls;
 #[cfg(any(target_os = "android", all(test, unix)))]

@@ -3,7 +3,7 @@
 //! Sessions can disappear after completion; absence is NEVER success or
 //! evidence that the coordinator hold may be cleared.
 
-use jni::{objects::{JObject, JString}, JavaVM, JNIEnv};
+use jni::{objects::JObject, Env};
 use crate::android_update_identity::WORKER_PACKAGE_ID;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,11 +18,9 @@ fn jni_error(_: jni::errors::Error) -> String {
     "Nie można odczytać własnych sesji instalatora Android".into()
 }
 
-fn java_string(env: &mut JNIEnv<'_>, object: JObject<'_>) -> Result<Option<String>, String> {
+fn java_string(env: &mut Env<'_>, object: JObject<'_>) -> Result<Option<String>, String> {
     if object.is_null() { return Ok(None); }
-    let value = env.get_string(&JString::from(object))
-        .map_err(jni_error)?.to_string_lossy().into_owned();
-    Ok(Some(value))
+    Ok(Some(crate::jni_bridge::object_to_string(env, object).map_err(jni_error)?))
 }
 
 /// Classify only sessions belonging to this installed app and naming Worker
@@ -39,32 +37,28 @@ pub(crate) fn observe_own_session_details() -> Result<(SessionObservation, Optio
 /// install. A missing or rewritten value is ambiguous.
 pub(crate) fn observe_own_session_details_for_referrer(expected: Option<&str>)
     -> Result<(SessionObservation, Option<i32>), String> {
-    let ctx = ndk_context::android_context();
-    let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }.map_err(jni_error)?;
-    let mut env = vm.attach_current_thread().map_err(jni_error)?;
-    let result = (|| {
-        let context = unsafe { JObject::from_raw(ctx.context().cast()) };
-        let package = env.call_method(&context, "getPackageName", "()Ljava/lang/String;", &[])
+    crate::jni_bridge::with_context_checked("Nie można odczytać sesji instalatora", |env, context| {
+        let package = env.call_method(context, jni::jni_str!("getPackageName"), jni::jni_sig!("()Ljava/lang/String;"), &[])
             .map_err(jni_error)?.l().map_err(jni_error)?;
-        let own_package = java_string(&mut env, package)?
+        let own_package = java_string(env, package)?
             .ok_or("Android nie udostępnił nazwy własnej aplikacji")?;
         if own_package != WORKER_PACKAGE_ID {
             return Err("Uruchomiono inną aplikację niż Worker".into());
         }
 
-        let pm = env.call_method(&context, "getPackageManager",
-            "()Landroid/content/pm/PackageManager;", &[])
+        let pm = env.call_method(context, jni::jni_str!("getPackageManager"),
+            jni::jni_sig!("()Landroid/content/pm/PackageManager;"), &[])
             .map_err(jni_error)?.l().map_err(jni_error)?;
         if pm.is_null() { return Err("Brak Android PackageManager".into()); }
-        let installer = env.call_method(&pm, "getPackageInstaller",
-            "()Landroid/content/pm/PackageInstaller;", &[])
+        let installer = env.call_method(&pm, jni::jni_str!("getPackageInstaller"),
+            jni::jni_sig!("()Landroid/content/pm/PackageInstaller;"), &[])
             .map_err(jni_error)?.l().map_err(jni_error)?;
         if installer.is_null() { return Err("Brak Android PackageInstaller".into()); }
-        let sessions = env.call_method(&installer, "getMySessions",
-            "()Ljava/util/List;", &[])
+        let sessions = env.call_method(&installer, jni::jni_str!("getMySessions"),
+            jni::jni_sig!("()Ljava/util/List;"), &[])
             .map_err(jni_error)?.l().map_err(jni_error)?;
         if sessions.is_null() { return Err("Brak listy własnych sesji Android".into()); }
-        let count = env.call_method(&sessions, "size", "()I", &[])
+        let count = env.call_method(&sessions, jni::jni_str!("size"), jni::jni_sig!("()I"), &[])
             .map_err(jni_error)?.i().map_err(jni_error)?;
         if count < 0 || count > 1 {
             // Do not choose an arbitrary session if another install is ongoing.
@@ -72,51 +66,46 @@ pub(crate) fn observe_own_session_details_for_referrer(expected: Option<&str>)
         }
         if count == 0 { return Ok((SessionObservation::NoVisibleSession, None)); }
 
-        let info = env.call_method(&sessions, "get", "(I)Ljava/lang/Object;",
+        let info = env.call_method(&sessions, jni::jni_str!("get"), jni::jni_sig!("(I)Ljava/lang/Object;"),
             &[jni::objects::JValue::Int(0)])
             .map_err(jni_error)?.l().map_err(jni_error)?;
         if info.is_null() { return Err("Nieprawidłowa sesja instalatora".into()); }
-        let package = env.call_method(&info, "getAppPackageName",
-            "()Ljava/lang/String;", &[])
+        let package = env.call_method(&info, jni::jni_str!("getAppPackageName"),
+            jni::jni_sig!("()Ljava/lang/String;"), &[])
             .map_err(jni_error)?.l().map_err(jni_error)?;
-        let target = java_string(&mut env, package)?;
-        let installer_name = env.call_method(&info, "getInstallerPackageName",
-            "()Ljava/lang/String;", &[])
+        let target = java_string(env, package)?;
+        let installer_name = env.call_method(&info, jni::jni_str!("getInstallerPackageName"),
+            jni::jni_sig!("()Ljava/lang/String;"), &[])
             .map_err(jni_error)?.l().map_err(jni_error)?;
-        let owner = java_string(&mut env, installer_name)?;
+        let owner = java_string(env, installer_name)?;
         if target.as_deref() != Some(WORKER_PACKAGE_ID)
             || owner.as_deref() != Some(WORKER_PACKAGE_ID) {
             return Ok((SessionObservation::Ambiguous, None));
         }
         if let Some(expected) = expected {
-            let uri = env.call_method(&info, "getReferrerUri", "()Landroid/net/Uri;", &[])
+            let uri = env.call_method(&info, jni::jni_str!("getReferrerUri"), jni::jni_sig!("()Landroid/net/Uri;"), &[])
                 .map_err(jni_error)?.l().map_err(jni_error)?;
             if uri.is_null() { return Ok((SessionObservation::Ambiguous, None)); }
-            let value = env.call_method(&uri, "toString", "()Ljava/lang/String;", &[])
+            let value = env.call_method(&uri, jni::jni_str!("toString"), jni::jni_sig!("()Ljava/lang/String;"), &[])
                 .map_err(jni_error)?.l().map_err(jni_error)?;
-            if java_string(&mut env, value)?.as_deref() != Some(expected)
-                || env.call_method(&info, "isMultiPackage", "()Z", &[]).map_err(jni_error)?.z().map_err(jni_error)?
-                || env.call_method(&info, "hasParentSessionId", "()Z", &[]).map_err(jni_error)?.z().map_err(jni_error)?
-                || env.call_method(&info, "isStaged", "()Z", &[]).map_err(jni_error)?.z().map_err(jni_error)?
-                || env.call_method(&info, "getMode", "()I", &[]).map_err(jni_error)?.i().map_err(jni_error)? != 1
+            if java_string(env, value)?.as_deref() != Some(expected)
+                || env.call_method(&info, jni::jni_str!("isMultiPackage"), jni::jni_sig!("()Z"), &[]).map_err(jni_error)?.z().map_err(jni_error)?
+                || env.call_method(&info, jni::jni_str!("hasParentSessionId"), jni::jni_sig!("()Z"), &[]).map_err(jni_error)?.z().map_err(jni_error)?
+                || env.call_method(&info, jni::jni_str!("isStaged"), jni::jni_sig!("()Z"), &[]).map_err(jni_error)?.z().map_err(jni_error)?
+                || env.call_method(&info, jni::jni_str!("getMode"), jni::jni_sig!("()I"), &[]).map_err(jni_error)?.i().map_err(jni_error)? != 1
             { return Ok((SessionObservation::Ambiguous, None)); }
         }
-        let session_id = env.call_method(&info, "getSessionId", "()I", &[])
+        let session_id = env.call_method(&info, jni::jni_str!("getSessionId"), jni::jni_sig!("()I"), &[])
             .map_err(jni_error)?.i().map_err(jni_error)?;
         if session_id < 0 { return Err("Nieprawidłowy identyfikator sesji".into()); }
-        let committed = env.call_method(&info, "isCommitted", "()Z", &[])
+        let committed = env.call_method(&info, jni::jni_str!("isCommitted"), jni::jni_sig!("()Z"), &[])
             .map_err(jni_error)?.z().map_err(jni_error)?;
         Ok((if committed {
             SessionObservation::CommittedOrAwaitingConsent
         } else {
             SessionObservation::Uncommitted
         }, Some(session_id)))
-    })();
-    if env.exception_check().map_err(jni_error)? {
-        env.exception_clear().map_err(jni_error)?;
-        return Err("Nie można odczytać sesji instalatora".into());
-    }
-    result
+    }).map_err(|e| e.0)
 }
 
 /* Native PackageInstaller staging. This is deliberately internal: the
@@ -150,18 +139,15 @@ pub(crate) fn stage_verified_apk_session(
         || !(1024..=200 * 1024 * 1024).contains(&meta.len()) {
         return Err("Nieprawidłowy plik APK do instalacji".into());
     }
-    let ctx = ndk_context::android_context();
-    let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }.map_err(jni_error)?;
-    let mut env = vm.attach_current_thread().map_err(jni_error)?;
-    let context = unsafe { JObject::from_raw(ctx.context().cast()) };
-    let pm = env.call_method(&context, "getPackageManager",
-        "()Landroid/content/pm/PackageManager;", &[])
+    crate::jni_bridge::with_context(|env, context| {
+    let pm = env.call_method(context, jni::jni_str!("getPackageManager"),
+        jni::jni_sig!("()Landroid/content/pm/PackageManager;"), &[])
         .map_err(jni_error)?.l().map_err(jni_error)?;
-    let allowed = env.call_method(&pm, "canRequestPackageInstalls", "()Z", &[])
+    let allowed = env.call_method(&pm, jni::jni_str!("canRequestPackageInstalls"), jni::jni_sig!("()Z"), &[])
         .map_err(jni_error)?.z().map_err(jni_error)?;
     if !allowed { return Err("Android nie zezwolił na instalację aplikacji".into()); }
-    let installer = env.call_method(&pm, "getPackageInstaller",
-        "()Landroid/content/pm/PackageInstaller;", &[])
+    let installer = env.call_method(&pm, jni::jni_str!("getPackageInstaller"),
+        jni::jni_sig!("()Landroid/content/pm/PackageInstaller;"), &[])
         .map_err(jni_error)?.l().map_err(jni_error)?;
     if installer.is_null() { return Err("Brak Android PackageInstaller".into()); }
     if observe_own_session()? != SessionObservation::NoVisibleSession {
@@ -175,22 +161,22 @@ pub(crate) fn stage_verified_apk_session(
             != (intent.install_times, intent.callback)
     { return Err("Zamiar sesji lub stan Androida zmienił się".into()); }
     let referrer = intent.referrer()?;
-    let params = env.new_object("android/content/pm/PackageInstaller$SessionParams", "(I)V",
+    let params = env.new_object(jni::jni_str!("android/content/pm/PackageInstaller$SessionParams"), jni::jni_sig!("(I)V"),
         &[JValue::Int(1)]).map_err(jni_error)?;
     let package_name = env.new_string(WORKER_PACKAGE_ID).map_err(jni_error)?;
-    env.call_method(&params, "setAppPackageName",
-        "(Ljava/lang/String;)V", &[JValue::Object(package_name.as_ref())])
+    env.call_method(&params, jni::jni_str!("setAppPackageName"),
+        jni::jni_sig!("(Ljava/lang/String;)V"), &[JValue::Object(package_name.as_ref())])
         .map_err(jni_error)?;
     // Internal URN identifying the wizard operation; no token, endpoint or
     // URL to retrieve. Require explicit Android consent as before.
     let referrer_text = env.new_string(&referrer).map_err(jni_error)?;
-    let referrer_uri = env.call_static_method("android/net/Uri", "parse", "(Ljava/lang/String;)Landroid/net/Uri;",
+    let referrer_uri = env.call_static_method(jni::jni_str!("android/net/Uri"), jni::jni_str!("parse"), jni::jni_sig!("(Ljava/lang/String;)Landroid/net/Uri;"),
         &[JValue::Object(referrer_text.as_ref())]).map_err(jni_error)?.l().map_err(jni_error)?;
-    env.call_method(&params, "setReferrerUri", "(Landroid/net/Uri;)V", &[JValue::Object(&referrer_uri)])
+    env.call_method(&params, jni::jni_str!("setReferrerUri"), jni::jni_sig!("(Landroid/net/Uri;)V"), &[JValue::Object(&referrer_uri)])
         .map_err(jni_error)?;
-    env.call_method(&params, "setRequireUserAction", "(I)V", &[JValue::Int(1)]).map_err(jni_error)?;
-    let id = env.call_method(&installer, "createSession",
-        "(Landroid/content/pm/PackageInstaller$SessionParams;)I",
+    env.call_method(&params, jni::jni_str!("setRequireUserAction"), jni::jni_sig!("(I)V"), &[JValue::Int(1)]).map_err(jni_error)?;
+    let id = env.call_method(&installer, jni::jni_str!("createSession"),
+        jni::jni_sig!("(Landroid/content/pm/PackageInstaller$SessionParams;)I"),
         &[JValue::Object(&params)]).map_err(jni_error)?.i().map_err(jni_error)?;
     if id < 0 { return Err("Android zwrócił nieprawidłową sesję".into()); }
 
@@ -207,13 +193,13 @@ pub(crate) fn stage_verified_apk_session(
     { return Err("Niepotwierdzony zapis dokładnej sesji".into()); }
     // A copy/fsync error leaves the exact session and journals fenced.
     let result = (|| -> Result<(), String> {
-        let session = env.call_method(&installer, "openSession",
-            "(I)Landroid/content/pm/PackageInstaller$Session;",
+        let session = env.call_method(&installer, jni::jni_str!("openSession"),
+            jni::jni_sig!("(I)Landroid/content/pm/PackageInstaller$Session;"),
             &[JValue::Int(id)]).map_err(jni_error)?.l().map_err(jni_error)?;
         let result = (|| -> Result<(), String> {
             let entry = env.new_string("base.apk").map_err(jni_error)?;
-            let stream = env.call_method(&session, "openWrite",
-                "(Ljava/lang/String;JJ)Ljava/io/OutputStream;",
+            let stream = env.call_method(&session, jni::jni_str!("openWrite"),
+                jni::jni_sig!("(Ljava/lang/String;JJ)Ljava/io/OutputStream;"),
                 &[JValue::Object(entry.as_ref()), JValue::Long(0),
                     JValue::Long(meta.len() as i64)])
                 .map_err(jni_error)?.l().map_err(jni_error)?;
@@ -236,28 +222,29 @@ pub(crate) fn stage_verified_apk_session(
                     digest.update(&buffer[..count]);
                     let bytes = env.byte_array_from_slice(&buffer[..count])
                         .map_err(jni_error)?;
-                    env.call_method(&stream, "write", "([BII)V",
+                    env.call_method(&stream, jni::jni_str!("write"), jni::jni_sig!("([BII)V"),
                         &[JValue::Object(bytes.as_ref()), JValue::Int(0),
                             JValue::Int(count as i32)]).map_err(jni_error)?;
                     // APKs can contain thousands of chunks; release every
                     // Java local reference before processing the next one.
-                    env.delete_local_ref(bytes).map_err(jni_error)?;
+                    env.delete_local_ref(bytes);
                 }
                 if written != meta.len() { return Err("APK jest niekompletny".into()); }
                 if crate::hexfmt::hex(digest.finalize()) != expected_sha256 {
                     return Err("APK zmienił zawartość podczas przekazania Androidowi".into());
                 }
-                env.call_method(&session, "fsync", "(Ljava/io/OutputStream;)V",
+                env.call_method(&session, jni::jni_str!("fsync"), jni::jni_sig!("(Ljava/io/OutputStream;)V"),
                     &[JValue::Object(&stream)]).map_err(jni_error)?;
                 Ok(())
             })();
-            let _ = env.call_method(&stream, "close", "()V", &[]);
+            let _ = env.call_method(&stream, jni::jni_str!("close"), jni::jni_sig!("()V"), &[]);
             copy_result
         })();
-        let _ = env.call_method(&session, "close", "()V", &[]);
+        let _ = env.call_method(&session, jni::jni_str!("close"), jni::jni_sig!("()V"), &[]);
         result
     })();
-    result.map(|()| journal)
+    result.map(|()| journal).map_err(crate::jni_bridge::JniFail::from)
+    }).map_err(|e| e.0)
 }
 
 
@@ -275,30 +262,27 @@ pub(crate) fn abandon_precommit_session(hold: &crate::android_update_recovery::P
         || crate::android_update_install_journal::load()?.as_ref() != Some(journal)
         || collect_for_intent(intent)?.precommit_action(intent, Some(id)) != PrecommitAction::Abandon(id)
     { return Err("Brak dowodu do anulowania sesji".into()); }
-    let ctx = ndk_context::android_context();
-    let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }.map_err(jni_error)?;
-    let mut env = vm.attach_current_thread().map_err(jni_error)?;
-    let context = unsafe { JObject::from_raw(ctx.context().cast()) };
-    let pm = env.call_method(&context, "getPackageManager", "()Landroid/content/pm/PackageManager;", &[])
+    crate::jni_bridge::with_context(|env, context| {
+    let pm = env.call_method(context, jni::jni_str!("getPackageManager"), jni::jni_sig!("()Landroid/content/pm/PackageManager;"), &[])
         .map_err(jni_error)?.l().map_err(jni_error)?;
-    let installer = env.call_method(&pm, "getPackageInstaller", "()Landroid/content/pm/PackageInstaller;", &[])
+    let installer = env.call_method(&pm, jni::jni_str!("getPackageInstaller"), jni::jni_sig!("()Landroid/content/pm/PackageInstaller;"), &[])
         .map_err(jni_error)?.l().map_err(jni_error)?;
-    let session = env.call_method(&installer, "openSession", "(I)Landroid/content/pm/PackageInstaller$Session;",
+    let session = env.call_method(&installer, jni::jni_str!("openSession"), jni::jni_sig!("(I)Landroid/content/pm/PackageInstaller$Session;"),
         &[JValue::Int(id)]).map_err(jni_error)?.l().map_err(jni_error)?;
     if session.is_null() { return Err("Nie można otworzyć dokładnej sesji do anulowania".into()); }
     let result = (|| -> Result<(), String> {
         if collect_for_intent(intent)?.precommit_action(intent, Some(id)) != PrecommitAction::Abandon(id)
         { return Err("Sesja zmieniła się przed anulowaniem".into()); }
-        env.call_method(&session, "abandon", "()V", &[]).map_err(jni_error)?;
+        env.call_method(&session, jni::jni_str!("abandon"), jni::jni_sig!("()V"), &[]).map_err(jni_error)?;
         Ok(())
     })();
-    let _ = env.call_method(&session, "close", "()V", &[]);
-    // No OS exception may be mistaken for successful cancellation.
-    if env.exception_check().map_err(jni_error)? {
-        env.exception_clear().map_err(jni_error)?;
+    let _ = env.call_method(&session, jni::jni_str!("close"), jni::jni_sig!("()V"), &[]);
+    if env.exception_check() {
+        env.exception_clear();
         return Err("Nie potwierdzono anulowania sesji Android".into());
     }
-    result
+    result.map_err(crate::jni_bridge::JniFail::from)
+    }).map_err(|e| e.0)
 }
 
 /// Commit only the named, still-uncommitted session of the currently installed
@@ -319,29 +303,26 @@ pub(crate) fn commit_staged_session(session_id: i32) -> Result<(), String> {
         || observe_own_session_details_for_referrer(Some(&intent.referrer()?))?
             != (SessionObservation::Uncommitted, Some(session_id))
     { return Err("Sesja nie może zostać zatwierdzona".into()); }
-    let ctx = ndk_context::android_context();
-    let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }.map_err(jni_error)?;
-    let mut env = vm.attach_current_thread().map_err(jni_error)?;
-    let context = unsafe { JObject::from_raw(ctx.context().cast()) };
-    let pm = env.call_method(&context, "getPackageManager",
-        "()Landroid/content/pm/PackageManager;", &[])
+    crate::jni_bridge::with_context(|env, context| {
+    let pm = env.call_method(context, jni::jni_str!("getPackageManager"),
+        jni::jni_sig!("()Landroid/content/pm/PackageManager;"), &[])
         .map_err(jni_error)?.l().map_err(jni_error)?;
-    let installer = env.call_method(&pm, "getPackageInstaller",
-        "()Landroid/content/pm/PackageInstaller;", &[])
+    let installer = env.call_method(&pm, jni::jni_str!("getPackageInstaller"),
+        jni::jni_sig!("()Landroid/content/pm/PackageInstaller;"), &[])
         .map_err(jni_error)?.l().map_err(jni_error)?;
-    let info = env.call_method(&installer, "getSessionInfo",
-        "(I)Landroid/content/pm/PackageInstaller$SessionInfo;",
+    let info = env.call_method(&installer, jni::jni_str!("getSessionInfo"),
+        jni::jni_sig!("(I)Landroid/content/pm/PackageInstaller$SessionInfo;"),
         &[JValue::Int(session_id)]).map_err(jni_error)?.l().map_err(jni_error)?;
     if info.is_null() { return Err("Android nie znalazł sesji APK".into()); }
-    let pkg = env.call_method(&info, "getAppPackageName",
-        "()Ljava/lang/String;", &[]).map_err(jni_error)?.l().map_err(jni_error)?;
-    let owner = env.call_method(&info, "getInstallerPackageName",
-        "()Ljava/lang/String;", &[]).map_err(jni_error)?.l().map_err(jni_error)?;
-    if java_string(&mut env, pkg)?.as_deref() != Some(WORKER_PACKAGE_ID)
-        || java_string(&mut env, owner)?.as_deref() != Some(WORKER_PACKAGE_ID) {
+    let pkg = env.call_method(&info, jni::jni_str!("getAppPackageName"),
+        jni::jni_sig!("()Ljava/lang/String;"), &[]).map_err(jni_error)?.l().map_err(jni_error)?;
+    let owner = env.call_method(&info, jni::jni_str!("getInstallerPackageName"),
+        jni::jni_sig!("()Ljava/lang/String;"), &[]).map_err(jni_error)?.l().map_err(jni_error)?;
+    if java_string(env, pkg)?.as_deref() != Some(WORKER_PACKAGE_ID)
+        || java_string(env, owner)?.as_deref() != Some(WORKER_PACKAGE_ID) {
         return Err("Sesja nie należy do tej aplikacji".into());
     }
-    if env.call_method(&info, "isCommitted", "()Z", &[])
+    if env.call_method(&info, jni::jni_str!("isCommitted"), jni::jni_sig!("()Z"), &[])
         .map_err(jni_error)?.z().map_err(jni_error)? {
         return Err("Sesja została już zatwierdzona".into());
     }
@@ -352,40 +333,40 @@ pub(crate) fn commit_staged_session(session_id: i32) -> Result<(), String> {
     let action = env.new_string(
         "pl.marvin.aichessarena.worker.INSTALL_STATUS"
     ).map_err(jni_error)?;
-    let intent = env.new_object("android/content/Intent", "()V", &[])
+    let intent = env.new_object(jni::jni_str!("android/content/Intent"), jni::jni_sig!("()V"), &[])
         .map_err(jni_error)?;
-    env.call_method(&intent, "setClassName",
-        "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;",
+    env.call_method(&intent, jni::jni_str!("setClassName"),
+        jni::jni_sig!("(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;"),
         &[JValue::Object(name.as_ref()), JValue::Object(receiver.as_ref())])
         .map_err(jni_error)?;
-    env.call_method(&intent, "setAction",
-        "(Ljava/lang/String;)Landroid/content/Intent;",
+    env.call_method(&intent, jni::jni_str!("setAction"),
+        jni::jni_sig!("(Ljava/lang/String;)Landroid/content/Intent;"),
         &[JValue::Object(action.as_ref())])
         .map_err(jni_error)?;
     // FLAG_MUTABLE is required: PackageInstaller fills status extras.
     // Explicit component prevents an implicit mutable PendingIntent.
     const FLAG_UPDATE_CURRENT: i32 = 0x08000000;
     const FLAG_MUTABLE: i32 = 0x02000000;
-    let pending = env.call_static_method("android/app/PendingIntent", "getBroadcast",
-        "(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;",
-        &[JValue::Object(&context), JValue::Int(session_id),
+    let pending = env.call_static_method(jni::jni_str!("android/app/PendingIntent"), jni::jni_str!("getBroadcast"), jni::jni_sig!("(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;"),
+        &[JValue::Object(context), JValue::Int(session_id),
           JValue::Object(&intent),
           JValue::Int(FLAG_UPDATE_CURRENT | FLAG_MUTABLE)])
         .map_err(jni_error)?.l().map_err(jni_error)?;
     if pending.is_null() { return Err("Android nie przygotował odbiornika instalacji".into()); }
-    let sender = env.call_method(&pending, "getIntentSender",
-        "()Landroid/content/IntentSender;", &[])
+    let sender = env.call_method(&pending, jni::jni_str!("getIntentSender"),
+        jni::jni_sig!("()Landroid/content/IntentSender;"), &[])
         .map_err(jni_error)?.l().map_err(jni_error)?;
     if sender.is_null() { return Err("Brak wyniku sesji instalatora".into()); }
-    let session = env.call_method(&installer, "openSession",
-        "(I)Landroid/content/pm/PackageInstaller$Session;",
+    let session = env.call_method(&installer, jni::jni_str!("openSession"),
+        jni::jni_sig!("(I)Landroid/content/pm/PackageInstaller$Session;"),
         &[JValue::Int(session_id)]).map_err(jni_error)?.l().map_err(jni_error)?;
     if session.is_null() { return Err("Nie można otworzyć sesji instalatora".into()); }
-    let result = env.call_method(&session, "commit",
-        "(Landroid/content/IntentSender;)V", &[JValue::Object(&sender)])
+    let result = env.call_method(&session, jni::jni_str!("commit"),
+        jni::jni_sig!("(Landroid/content/IntentSender;)V"), &[JValue::Object(&sender)])
         .map_err(jni_error);
-    let _ = env.call_method(&session, "close", "()V", &[]);
-    result.map(|_| ())
+    let _ = env.call_method(&session, jni::jni_str!("close"), jni::jni_sig!("()V"), &[]);
+    result.map(|_| ()).map_err(crate::jni_bridge::JniFail::from)
+    }).map_err(|e| e.0)
 }
 
 
@@ -403,28 +384,24 @@ pub(crate) fn read_session_result(expected_session_id: i32) -> Result<Option<i32
 
 pub(crate) fn read_callback_snapshot() -> Result<Option<(i32, i32)>, String> {
     use jni::objects::JValue;
-    let ctx = ndk_context::android_context();
-    let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }.map_err(jni_error)?;
-    let mut env = vm.attach_current_thread().map_err(jni_error)?;
-    let result = (|| {
-        let context = unsafe { JObject::from_raw(ctx.context().cast()) };
+    crate::jni_bridge::with_context_checked("Nie można odczytać callbacku instalatora", |env, context| {
         let pref_name = env.new_string("worker_android_installer_status_v1").map_err(jni_error)?;
-        let prefs = env.call_method(&context, "getSharedPreferences",
-            "(Ljava/lang/String;I)Landroid/content/SharedPreferences;",
+        let prefs = env.call_method(context, jni::jni_str!("getSharedPreferences"),
+            jni::jni_sig!("(Ljava/lang/String;I)Landroid/content/SharedPreferences;"),
             &[JValue::Object(pref_name.as_ref()), JValue::Int(0)])
             .map_err(jni_error)?.l().map_err(jni_error)?;
-        let map = env.call_method(&prefs, "getAll", "()Ljava/util/Map;", &[])
+        let map = env.call_method(&prefs, jni::jni_str!("getAll"), jni::jni_sig!("()Ljava/util/Map;"), &[])
             .map_err(jni_error)?.l().map_err(jni_error)?;
         if map.is_null() { return Err("Brak odczytu callbacku".into()); }
         let mut read = |key: &str| -> Result<Option<i32>, String> {
             let name = env.new_string(key).map_err(jni_error)?;
-            let value = env.call_method(&map, "get", "(Ljava/lang/Object;)Ljava/lang/Object;",
+            let value = env.call_method(&map, jni::jni_str!("get"), jni::jni_sig!("(Ljava/lang/Object;)Ljava/lang/Object;"),
                 &[JValue::Object(name.as_ref())]).map_err(jni_error)?.l().map_err(jni_error)?;
             if value.is_null() { return Ok(None); }
-            if !env.is_instance_of(&value, "java/lang/Integer").map_err(jni_error)? {
+            if !env.is_instance_of(&value, jni::jni_str!("java/lang/Integer")).map_err(jni_error)? {
                 return Err("Nieprawidłowy typ callbacku".into());
             }
-            Ok(Some(env.call_method(&value, "intValue", "()I", &[])
+            Ok(Some(env.call_method(&value, jni::jni_str!("intValue"), jni::jni_sig!("()I"), &[])
                 .map_err(jni_error)?.i().map_err(jni_error)?))
         };
         match (read("session_id")?, read("installer_status")?) {
@@ -433,12 +410,7 @@ pub(crate) fn read_callback_snapshot() -> Result<Option<(i32, i32)>, String> {
                 Ok(Some((id, status))),
             _ => Err("Niepełny lub nieznany callback instalatora".into()),
         }
-    })();
-    if env.exception_check().map_err(jni_error)? {
-        env.exception_clear().map_err(jni_error)?;
-        return Err("Nie można odczytać callbacku instalatora".into());
-    }
-    result
+    }).map_err(|e| e.0)
 }
 
 pub(crate) fn observation_is_terminal(_observation: SessionObservation) -> bool {
