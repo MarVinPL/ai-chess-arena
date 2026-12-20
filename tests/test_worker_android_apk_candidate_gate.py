@@ -92,7 +92,7 @@ def test_native_release_checker_actually_uses_candidate_gate_and_displays_result
     assert "info.apk_asset_available===true" in ui
     assert "Brak kwalifikującego się pliku APK ARM64" in ui
     assert "Instalacja pozostaje wyłączona." in ui
-    assert "invoke('download_worker_apk',{selectionId})" in ui
+    assert "invoke('download_worker_apk',{selectionId,...updateHistoryTarget()})" in ui
     assert "invoke('install_update')" not in ui
     assert "invoke('check_worker_release',{channel})" in ui
     assert "invoke('download_update')" not in ui
@@ -102,7 +102,7 @@ def test_download_is_real_native_command_with_private_verified_staging():
     lib = LIB.read_text(encoding="utf-8")
     source = (ROOT / "remote_worker_gui/src-tauri/src/android_update_download.rs").read_text(encoding="utf-8")
     ui = (ROOT / "remote_worker_gui/public/index.html").read_text(encoding="utf-8")
-    start = lib.index("async fn download_worker_apk(app:")
+    start = lib.index("async fn download_worker_apk(\n    app: tauri::AppHandle, selection_id: String,")
     end = lib.index("// Fail closed: a missing coordinator confirmation", start)
     command = lib[start:end]
     assert "mod android_update_download;" in lib
@@ -176,7 +176,8 @@ def test_android_packagemanager_verifies_real_downloaded_apk_before_reporting_su
     inspect = lib.split("fn inspect_pinned_apk(", 1)[1].split("\n}", 1)[0]
     assert "refresh_pinned_candidate(&selection_id).await?" in verify
     assert "staged_apk_path(&app, &candidate.release_operation_id)" in verify
-    assert "inspect_pinned_apk(&apk, &candidate.apk(), candidate.version_code)?" in verify
+    assert "match inspect_pinned_apk(&apk, &candidate.apk(), candidate.version_code) {" in verify
+    assert "Err(error) => {" in verify and "return Err(error);" in verify
     assert "std::fs::symlink_metadata(apk)" in inspect
     assert "verify_apk_stream(&mut file, candidate)" in inspect
     assert "inspect_staged_worker_apk_details(apk)" in inspect
@@ -189,7 +190,7 @@ def test_android_packagemanager_verifies_real_downloaded_apk_before_reporting_su
     assert 'hasMultipleSigners' in bridge
     assert 'GET_SIGNING_CERTIFICATES: i32 = 0x08000000' in bridge
     assert 'check_platform_apk_identity(&installed_identity, &candidate_identity)' in bridge
-    assert "invoke('verify_downloaded_worker_apk',{selectionId})" in ui
+    assert "invoke('verify_downloaded_worker_apk',{selectionId,...updateHistoryTarget()})" in ui
     assert "Instalacja nadal wyłączona" in ui
     assert "install_update" not in bridge
     assert "PackageInstaller" not in bridge

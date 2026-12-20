@@ -84,6 +84,10 @@ Zmiana nie osłabia kontroli `SO_PEERCRED`/`allowed_uid` ani allowlisty endpoint
 
 G3A (#467): źródłowa autoryzacja transakcyjna S01/S02, bez aktywacji dispatch/handoff/benchmark, zmiany bazy lub nowych uprawnień. G3B/S03, G3C/S04 i G4 oraz #295 pozostają HOLD; wymagany odrębny odbiór CI i operacyjny.
 
+## Historia aktualizacji z aplikacji (#375)
+
+Worker Android wysyła obserwacyjne zdarzenia aktualizacji do Areny (jedna kolejka w tle, bez wpływu na instalację). Szczegóły: [wspólne elementy Workera](workery-wspolne.md#historia-operacji-aktualizacji-375).
+
 ## Wspólny kreator aktualizacji (#463)
 
 Kreator rozróżnia wybór wydania, pobranie, weryfikację, przekazanie do systemowego instalatora oraz stan rezerwacji i checkpointu. Nie deklaruje wznowienia na podstawie samego odczytu. Przekazanie hold po przerwanym zadaniu i zaufane wznowienie pozostają późniejszym zakresem; fizyczny odbiór w #473.
