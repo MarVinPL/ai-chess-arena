@@ -174,3 +174,7 @@ Sam Worker może zmienić własną nazwę wyświetlaną przez `POST /internal/re
 ## Zasoby statyczne motywu i fontów (#749)
 
 Allowlista statyczna `web_panel_assets.py` dostała jawnie wymienione zasoby `GET /assets/theme-tokens.css` (`text/css; charset=utf-8`) i `GET /assets/theme.js` (`text/javascript; charset=utf-8`) oraz sześć plików fontów `GET /assets/fonts/{inter|space-grotesk|jetbrains-mono}-{latin|latin-ext}-wght-normal.woff2` (`font/woff2`) z katalogu `web/vendor/fonts/`. Nazwy są budowane wyłącznie ze stałych list w kodzie, bez interpolacji ścieżki z żądania; nieznana ścieżka daje `404`. Zasoby leżą za tą samą bramką sesji co reszta `/assets/` (`VIEWER`), z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`. Endpointy i dane API bez zmian.
+
+## Ikona karty przeglądarki (#809)
+
+`GET /favicon.svg` (`image/svg+xml`), `GET /favicon.ico` (`image/x-icon`) i `GET /apple-touch-icon.png` (`image/png`) zwracają stałe pliki z `web/icons/` według dokładnej allowlisty `PUBLIC_ICONS` w `web_panel_assets.py`, bez interpolacji ścieżki z żądania. Trasy działają bez sesji WWW (ikona jest widoczna na stronie logowania), z nagłówkami `Cache-Control: public, max-age=86400` i `X-Content-Type-Options: nosniff`; SVG dostaje dodatkowo `Content-Security-Policy: default-src 'none'`. Każda inna ścieżka, w tym `/assets/*`, pozostaje za bramką sesji. Endpointy i dane `/api/*` bez zmian.
