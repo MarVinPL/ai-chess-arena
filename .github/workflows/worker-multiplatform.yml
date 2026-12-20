@@ -1,6 +1,8 @@
 name: Worker selective builds (Linux, Windows, Android)
 
-# Build only relevant Worker sources or the two reviewed Android CI policy files.
+# Build only relevant Worker sources or the reviewed Android CI policy and release files.
+# The trusted release workflow is included because a Latest release requires
+# android_main / apk on the exact main commit that changed it.
 # Unrelated workflows, docs, tests and Arena code do not trigger APK builds.
 on:
   push:
@@ -28,6 +30,7 @@ on:
       - 'remote_worker_gui/android/**'
       - '.github/workflows/worker-multiplatform.yml'
       - '.github/workflows/android-worker-apk.yml'
+      - '.github/workflows/worker-android-trusted-release.yml'
       - 'scripts/ci_npm_toolchain.cjs'
       - 'scripts/ci_npm_cache_key.cjs'
       - 'scripts/gradle_dependency_cache_key.py'
@@ -61,6 +64,7 @@ on:
       - 'remote_worker_gui/android/**'
       - '.github/workflows/worker-multiplatform.yml'
       - '.github/workflows/android-worker-apk.yml'
+      - '.github/workflows/worker-android-trusted-release.yml'
       - 'scripts/ci_npm_toolchain.cjs'
       - 'scripts/ci_npm_cache_key.cjs'
       - 'scripts/gradle_dependency_cache_key.py'
@@ -157,6 +161,7 @@ jobs:
               - 'remote_worker_gui/src-tauri/icons/android-pawn.svg'
               - '.github/workflows/worker-multiplatform.yml'
               - '.github/workflows/android-worker-apk.yml'
+              - '.github/workflows/worker-android-trusted-release.yml'
               - 'scripts/ci_npm_toolchain.cjs'
               - 'scripts/ci_npm_cache_key.cjs'
               - 'scripts/gradle_dependency_cache_key.py'
