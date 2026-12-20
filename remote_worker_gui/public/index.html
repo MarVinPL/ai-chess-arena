@@ -1257,6 +1257,10 @@ downloadApkButton.addEventListener('click',()=>{
  confirmUpdateAction(downloadApkButton,'Potwierdź pobranie',
   'Worker pobierze i sprawdzi APK wybranego wydania.',downloadSelectedWorkerApk);
 });
+function updateHistoryTarget(){
+ const server=document.getElementById('server').value.trim(), workerId=document.getElementById('workerId').value.trim();
+ return server&&workerId?{server,workerId}:{};
+}
 async function downloadSelectedWorkerApk(selectionId,revision){
  const invoke=window.__TAURI__?.core?.invoke;
  if(!invoke){apkStatus.textContent='Pobieranie wymaga aplikacji Android.';return;}
@@ -1265,12 +1269,13 @@ async function downloadSelectedWorkerApk(selectionId,revision){
  apkStatus.textContent='Pobieranie i weryfikacja SHA-256 APK…';
  let downloaded=false;
  try{
-  await invoke('download_worker_apk',{selectionId});
+  // server/workerId only address best-effort update history (#375).
+  await invoke('download_worker_apk',{selectionId,...updateHistoryTarget()});
   downloaded=true;
   if(revision!==updateChannelRevision)return;
   apkProgress.value=100;
   apkStatus.textContent='APK pobrany. Sprawdzanie certyfikatu i wersji przez Android…';
-  const identity=await invoke('verify_downloaded_worker_apk',{selectionId});
+  const identity=await invoke('verify_downloaded_worker_apk',{selectionId,...updateHistoryTarget()});
   if(revision!==updateChannelRevision)return;
   if(selectionId===currentUpdateSelection && identity?.verified===true && identity.installer_permission===true){
    installApkButton.hidden=false;installApkButton.disabled=false;

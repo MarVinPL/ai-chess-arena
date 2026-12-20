@@ -32,6 +32,8 @@ mod android_update_package_manager;
 #[cfg(target_os = "android")]
 mod android_update_package_installer;
 mod android_update_coordinator;
+#[cfg(any(target_os = "android", test))]
+mod android_update_events;
 #[cfg(target_os = "android")]
 mod android_version_report;
 mod android_update_recovery;
@@ -1093,21 +1095,54 @@ async fn read_worker_release_notes(selection_id: String) -> Result<Option<String
     }
 }
 
+// Issue #375: identity of one observational update-history operation. The
+// operation ID is the native random selection ID, later reused as the session
+// intent correlation so the post-restart confirmation joins the same operation.
+#[cfg(target_os = "android")]
+fn update_event_operation(
+    selection_id: &str, candidate: &android_release_candidate::ReleaseCandidate,
+    previous_version_code: Option<u64>,
+) -> android_update_events::UpdateOperation {
+    android_update_events::UpdateOperation {
+        operation_id: selection_id.to_owned(),
+        previous_version_code,
+        target_version_code: Some(candidate.version_code),
+        release_identity: Some(candidate.release_operation_id.clone()),
+        channel: match candidate.channel() {
+            Ok(WorkerReleaseChannel::Latest) => Some("latest"),
+            Ok(WorkerReleaseChannel::PreRelease) => Some("pre-release"),
+            Err(_) => None,
+        },
+    }
+}
+
 // The WebView supplies only the opaque ID issued for the native selection.
+// Optional server/worker ID only address best-effort update history (#375).
 #[tauri::command]
-async fn download_worker_apk(app: tauri::AppHandle, selection_id: String) -> Result<(), String> {
+async fn download_worker_apk(
+    app: tauri::AppHandle, selection_id: String,
+    server: Option<String>, worker_id: Option<String>,
+) -> Result<(), String> {
     #[cfg(not(target_os = "android"))]
     {
-        let _ = (app, selection_id);
+        let _ = (app, selection_id, server, worker_id);
         Err("Pobieranie APK jest dostępne wyłącznie na Androidzie".into())
     }
     #[cfg(target_os = "android")]
     {
+        use android_update_events::{report, FailReason, Phase};
         let (candidate, _) = refresh_pinned_candidate(&selection_id).await?;
-        android_update_download::stage_candidate(
+        let op = update_event_operation(&selection_id, &candidate, None);
+        let (server, worker_id) = (server.as_deref(), worker_id.as_deref());
+        report(server, worker_id, &op, Phase::DownloadStarted);
+        if let Err(error) = android_update_download::stage_candidate(
             &app, candidate.apk(), &candidate.release_operation_id,
-        ).await?;
+        ).await {
+            report(server, worker_id, &op, Phase::Failed(FailReason::DownloadError));
+            return Err(error);
+        }
         release_selection()?.require(&selection_id)?;
+        report(server, worker_id, &op, Phase::Downloaded);
         Ok(())
     }
 }
@@ -1122,18 +1157,29 @@ struct WorkerApkIdentityResult {
 #[tauri::command]
 async fn verify_downloaded_worker_apk(
     app: tauri::AppHandle, selection_id: String,
+    server: Option<String>, worker_id: Option<String>,
 ) -> Result<WorkerApkIdentityResult, String> {
     #[cfg(not(target_os = "android"))]
     {
-        let _ = (app, selection_id);
+        let _ = (app, selection_id, server, worker_id);
         Err("Sprawdzanie APK jest dostępne wyłącznie na Androidzie".into())
     }
     #[cfg(target_os = "android")]
     {
+        use android_update_events::{report, FailReason, Phase};
         let (candidate, _) = refresh_pinned_candidate(&selection_id).await?;
         let apk = android_update_download::staged_apk_path(&app, &candidate.release_operation_id)?;
-        inspect_pinned_apk(&apk, &candidate.apk(), candidate.version_code)?;
+        let (server, worker_id) = (server.as_deref(), worker_id.as_deref());
+        let (previous, _) = match inspect_pinned_apk(&apk, &candidate.apk(), candidate.version_code) {
+            Ok(codes) => codes,
+            Err(error) => {
+                let op = update_event_operation(&selection_id, &candidate, None);
+                report(server, worker_id, &op, Phase::Failed(FailReason::SignatureMismatch));
+                return Err(error);
+            }
+        };
         release_selection()?.require(&selection_id)?;
+        report(server, worker_id, &update_event_operation(&selection_id, &candidate, Some(previous)), Phase::Verified);
         Ok(WorkerApkIdentityResult {
             verified: true,
             installer_permission: android_update_package_manager::
@@ -1195,10 +1241,25 @@ async fn install_downloaded_worker_apk(
         let (machine_token, generation) = token_entry()?.bound_password(&server, &worker_id)?;
         let (install_times, callback) = android_update_install_evidence::collect(None)?
             .creation_baseline(previous)?;
-        let mut correlation = [0u8; 16];
-        getrandom::getrandom(&mut correlation).map_err(|_| "Brak identyfikatora zamiaru sesji")?;
+        // The native selection ID is already a fresh CSPRNG 128-bit value.
+        // Its FIRST install attempt reuses it as correlation so update history
+        // joins across restart (#375); any retry of the same selection gets a
+        // fresh random correlation, so an intent is never reused.
+        let correlation = {
+            static INTENT_SELECTIONS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+            let mut used = INTENT_SELECTIONS.lock().map_err(|_| "Brak identyfikatora zamiaru sesji")?;
+            if used.contains(&selection_id) {
+                let mut random = [0u8; 16];
+                getrandom::getrandom(&mut random).map_err(|_| "Brak identyfikatora zamiaru sesji")?;
+                random.iter().map(|b| format!("{b:02x}")).collect::<String>()
+            } else {
+                used.push(selection_id.clone());
+                selection_id.clone()
+            }
+        };
+        let event_operation_id = correlation.clone();
         let intent = android_update_recovery::SessionIntent {
-            schema_version: 1, correlation: correlation.iter().map(|b| format!("{b:02x}")).collect(),
+            schema_version: 1, correlation,
             credential_generation: generation, release_operation_id: pinned.release_operation_id.clone(),
             apk_sha256: candidate.expected_sha256.clone(), previous_version_code: previous,
             target_version_code: target, install_times, callback,
@@ -1308,6 +1369,11 @@ async fn install_downloaded_worker_apk(
         let session_id = journal.session_id;
         android_update_package_installer::commit_staged_session(session_id)?;
         selection.invalidate(&selection_id);
+        drop(selection);
+        let op = update_event_operation(&event_operation_id, &pinned, Some(previous));
+        for phase in [android_update_events::Phase::AwaitingConsent, android_update_events::Phase::InstallSubmitted] {
+            android_update_events::report(Some(&server), Some(&worker_id), &op, phase);
+        }
         Ok("submitted")
     }
 }
@@ -1712,6 +1778,23 @@ async fn reconcile_installed_worker_update() -> Result<&'static str, String> {
             &pending.server, &pending.worker_id, &machine_token,
         ).await?;
         credential_journal::record_install_release(&receipt, &journal, outcome)?;
+        // Issue #375: observational history only, after the durable release
+        // record. Legacy journals without a session intent have no operation ID.
+        if let Some(intent) = &pending.session_intent {
+            use android_update_events::{CancelReason, Phase, UpdateOperation};
+            let op = UpdateOperation {
+                operation_id: intent.correlation.clone(),
+                previous_version_code: Some(journal.previous_version_code),
+                target_version_code: Some(journal.target_version_code),
+                release_identity: Some(intent.release_operation_id.clone()),
+                channel: None,
+            };
+            let phase = match outcome {
+                InstallOutcome::Installed => Phase::ConfirmedAfterRestart,
+                _ => Phase::Cancelled(CancelReason::Unknown),
+            };
+            android_update_events::report(Some(&pending.server), Some(&pending.worker_id), &op, phase);
+        }
         // The coordinator returns UNKNOWN. A real worker resume dispatcher
         // must independently reconcile its checkpoint and lease.
         Ok(outcome.label())
