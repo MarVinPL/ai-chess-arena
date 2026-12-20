@@ -93,15 +93,15 @@ class IsolationTests(unittest.TestCase):
             '"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n')
         with (worker / "src-tauri/Cargo.lock").open("a") as f:
             for name, version, checksum in (
-                ("tauri-build", "2.8.0", "97cc0781e9d66f684d7150507d5423fc05322312ddfd12f24c30e833cf183153"),
-                ("tauri-utils", "2.11.0", "4b3bb2217a2c5632f25a375c305f5a1f9b3beaa7b0614a21e79f297b6b3cbc92"),
+                ("tauri-build", "2.8.1", "a797d51e2e7e59c3679aa4b32019ce5c6c21769eaf05846364d41024c76ab9c1"),
+                ("tauri-utils", "2.11.1", "08abe4436b8c4f1e616aa25f54e226bb51342fe490472cdf65465c814ab62015"),
             ):
                 f.write(f'\n[[package]]\nname = "{name}"\nversion = "{version}"\n'
                         f'checksum = "{checksum}"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n')
         (worker / "package-lock.json").write_text(
-            '{"packages":{"node_modules/@tauri-apps/cli":{"version":"2.13.0","integrity":"sha512-fixture"}}}')
+            '{"packages":{"node_modules/@tauri-apps/cli":{"version":"2.13.1","integrity":"sha512-fixture"}}}')
 
-    def generated(self, path="/cargo/registry/src/index/tauri-2.13.0/mobile/android"):
+    def generated(self, path="/cargo/registry/src/index/tauri-2.13.1/mobile/android"):
         (self.android / "tauri.settings.gradle").write_text(
             mod.DECLARATION_START + path + mod.DECLARATION_END)
         (self.android / "app/tauri.build.gradle.kts").write_text(mod.DEPENDENCIES)
@@ -282,7 +282,7 @@ class IsolationTests(unittest.TestCase):
         self.generated()
         self.prepare()
         before = mod.verify(self.worker, generated=True)
-        self.generated("/different/cargo/tauri-2.13.0/mobile/android")
+        self.generated("/different/cargo/tauri-2.13.1/mobile/android")
         self.assertEqual(mod.verify(self.worker, generated=True), before)
         self.assertEqual((self.android / "settings.gradle").read_bytes(), mod.SETTINGS)
         self.generated("/wrong/tauri-2.12.7/mobile/android")
@@ -371,7 +371,7 @@ class IsolationTests(unittest.TestCase):
     def test_unqualified_generator_and_missing_app_binding_refused(self):
         lock = self.worker / "src-tauri/Cargo.lock"
         original = lock.read_text()
-        lock.write_text(original.replace('version = "2.8.0"', 'version = "2.8.1"'))
+        lock.write_text(original.replace('version = "2.8.1"', 'version = "2.8.2"'))
         with self.assertRaisesRegex(ValueError, "tauri-build crate lock"):
             self.prepare()
         lock.write_text(original)

@@ -9,7 +9,7 @@
 //! this will correctly report unavailable. NEVER activate production dispatch
 //! based on this diagnostic alone.
 #[cfg(target_os = "android")]
-use jni::{objects::{JObject, JString}, JavaVM};
+use jni::objects::JString;
 #[cfg(target_os = "android")]
 use crate::native_bridge_loader::{open_library, LoadErrors};
 #[cfg(target_os = "android")]
@@ -19,30 +19,25 @@ use std::path::{Path, PathBuf};
 
 #[cfg(target_os = "android")]
 pub(crate) fn native_library_dir() -> Result<PathBuf, String> {
-    let context = ndk_context::android_context();
-    let vm = unsafe { JavaVM::from_raw(context.vm().cast()) }
-        .map_err(|_| "Brak środowiska Android JNI")?;
-    let mut env = vm.attach_current_thread()
-        .map_err(|_| "Nie można odczytać bibliotek aplikacji")?;
-    let context = unsafe { JObject::from_raw(context.context().cast()) };
-    let app_info = env.call_method(
-        &context, "getApplicationInfo",
-        "()Landroid/content/pm/ApplicationInfo;", &[],
-    ).map_err(|_| "Brak danych pakietu Android")?.l()
-        .map_err(|_| "Brak danych pakietu Android")?;
-    if app_info.is_null() {
-        return Err("Nieznany pakiet Android".into());
-    }
-    let dir = env.get_field(
-        &app_info, "nativeLibraryDir", "Ljava/lang/String;",
-    ).map_err(|_| "Brak katalogu natywnych bibliotek")?.l()
-        .map_err(|_| "Brak katalogu natywnych bibliotek")?;
-    if dir.is_null() {
-        return Err("Brak katalogu natywnych bibliotek".into());
-    }
-    let dir = env.get_string(&JString::from(dir))
-        .map_err(|_| "Nieprawidłowy katalog natywny")?
-        .to_string_lossy().into_owned();
+    let dir = crate::jni_bridge::with_context(|env, context| {
+        let app_info = env.call_method(
+            context, jni::jni_str!("getApplicationInfo"),
+            jni::jni_sig!("()Landroid/content/pm/ApplicationInfo;"), &[],
+        ).map_err(|_| "Brak danych pakietu Android")?.l()
+            .map_err(|_| "Brak danych pakietu Android")?;
+        if app_info.is_null() {
+            return Err("Nieznany pakiet Android".into());
+        }
+        let dir = env.get_field(
+            &app_info, jni::jni_str!("nativeLibraryDir"), jni::jni_sig!("Ljava/lang/String;"),
+        ).map_err(|_| "Brak katalogu natywnych bibliotek")?.l()
+            .map_err(|_| "Brak katalogu natywnych bibliotek")?;
+        if dir.is_null() {
+            return Err("Brak katalogu natywnych bibliotek".into());
+        }
+        let dir = unsafe { JString::from_raw(env, dir.into_raw()) };
+        Ok(dir.try_to_string(env).map_err(|_| "Nieprawidłowy katalog natywny")?)
+    }).map_err(|e| e.0)?;
     let root = PathBuf::from(dir);
     if !root.is_absolute() {
         return Err("Nieprawidłowa ścieżka natywnego katalogu".into());

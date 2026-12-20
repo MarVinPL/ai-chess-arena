@@ -123,7 +123,7 @@ impl Connection {
             worker_id: worker_id.into(),
             generation,
         };
-        let client = reqwest::Client::builder()
+        let client = crate::tls::client_builder()
             .redirect(reqwest::redirect::Policy::none())
             .no_proxy()
             .timeout(Duration::from_secs(6))
