@@ -154,4 +154,8 @@ Gdy token Workera trzeba wymienić (wygasł, wyciekł lub aplikacja straciła ma
 
 Stary lub nieużywany wpis Workera można w panelu ukryć (Admin): znika z listy urządzeń, ale jego token i dane zostają, a ukrycie można cofnąć. To nie unieważnia tokenu.
 
+## Wspólne logo skoczka (#811)
+
+Wspólny master `icon.png` (512 px) i logo w nagłówku `public/index.html` to ta sama grafika skoczka co favicon panelu WWW (#809). Nagłówek rysuje ją jako inline SVG, bez żądania sieciowego i bez glifu z fontu (wcześniej ♞ przez `data-glyph`). Test pilnuje odcisku SHA-256 zdekodowanego mastera.
+
 Zakładka „Aktualizacje” ([#815](https://github.com/MarVinPL/ai-chess-arena/issues/815)) dopisuje do komunikatu o nieudanym sprawdzeniu wydań lub stanu zadań powód zwrócony przez aplikację (najwyżej 200 znaków, bez tokenu). Gdy lokalne dzienniki aktualizacji nie są zainicjalizowane, zamiast surowego błędu pokazuje, że administrator musi otworzyć okno „Zezwól na aktualizację teraz”, a potem w ciągu 30 s trzeba nacisnąć „Uzgodnij dzienniki aktualizacji”.

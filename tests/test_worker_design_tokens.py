@@ -68,7 +68,8 @@ class WorkerDesignTokenTests(unittest.TestCase):
     def test_header_and_bottom_tabs_keep_ids_and_reach_sections(self):
         for element_id in ('id="version"', 'id="status"', 'id="server"', 'id="pair"', 'id="code"'):
             self.assertEqual(HTML.count(element_id), 1)
-        self.assertIn('<span class="brand-mark" aria-hidden="true" data-glyph="♞"></span>', HTML)
+        # #809: the Arena knight logo inline (no fetch, no glyph font), same artwork as the panel favicon.
+        self.assertIn('<svg class="brand-mark" aria-hidden="true" focusable="false" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#3fd0bd"/>', HTML)
         links = re.findall(r'<a href="#worker-tab-([a-z]+)" data-tab-link="\1">', HTML)
         self.assertEqual(links, ["connect", "job", "limits", "updates"])
         for tab in links:
