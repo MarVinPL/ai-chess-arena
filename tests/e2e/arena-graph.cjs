@@ -11,6 +11,8 @@ const assets = {
   '/assets/arena.css': ['web/css/arena.css', 'text/css'],
   '/assets/arena-graph.css': ['web/css/arena-graph.css', 'text/css'],
   '/assets/arena-graph.js': ['web/js/arena-graph.js', 'text/javascript'],
+  '/favicon.svg': ['web/icons/favicon.svg', 'image/svg+xml'],
+  '/favicon.ico': ['web/icons/favicon.ico', 'image/x-icon'],
 };
 for (const family of ['inter', 'space-grotesk', 'jetbrains-mono']) {
   for (const subset of ['latin', 'latin-ext']) {

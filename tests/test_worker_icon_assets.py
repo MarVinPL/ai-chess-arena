@@ -186,6 +186,8 @@ def test_android_launcher_uses_the_arena_knight_without_external_assets():
     group = root.find(ns+"g")
     path = group.find(ns+"path")
     assert path.get("fill") == "#06201d" and path.get("d") == KNIGHT_PATH
+    # Same artwork as the web panel favicon (#809).
+    assert f'd="{KNIGHT_PATH}"' in (ROOT / "web/icons/favicon.svg").read_text(encoding="utf-8")
     # Knight (64-unit artwork, ~39x45 units) scaled to stay inside the adaptive-icon safe zone.
     scale = float(re.search(r"scale\(([0-9.]+)\)", group.get("transform")).group(1))
     assert 45 * scale <= 512 * 66 / 108
