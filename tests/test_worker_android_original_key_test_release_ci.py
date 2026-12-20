@@ -22,19 +22,19 @@ def test_manual_main_only_trusted_signing_and_permissions():
     assert "contents: write" in publish
     assert "secrets.WORKER_ANDROID_DEBUG" not in publish
     assert "secrets: inherit" not in text
-    assert signed.count("uses: actions/download-artifact@v4") == 1
+    assert signed.count("uses: actions/download-artifact@v8") == 1
     assert "run-id: 45018325702" in signed
     assert "repository: ${{ github.repository }}" in signed
     assert "github-token: ${{ github.token }}" in signed
     assert "name: ai-chess-arena-worker-arm64-debug" in signed
     assert "path: input" in signed
-    assert publish.count("uses: actions/download-artifact@v4") == 1
+    assert publish.count("uses: actions/download-artifact@v8") == 1
     assert "name: worker-v0.1.0-test1-original-key-verified" in publish
     assert "path: dist" in publish
     assert "run-id:" not in publish
     assert "github-token:" not in publish
     assert "gh run download" not in text
-    assert "actions/upload-artifact@v4" in signed
+    assert "actions/upload-artifact@v7" in signed
     assert "npx tauri android build" not in text
     assert "gradle" not in text.lower()
     assert "WORKER_ANDROID_DEBUG_KEYSTORE_B64" in signed
@@ -55,7 +55,7 @@ def test_pinned_provenance_and_verify_before_upload():
     assert '"$tools/apksigner" verify --verbose "$apk"' in text
     assert '"$tools/zipalign" -c -p 4 "$apk"' in text
     assert "trap 'rm -f \"$ks\"' EXIT" in text
-    assert text.index('test "$certificate" = ' + CERT) < text.index('actions/upload-artifact@v4')
+    assert text.index('test "$certificate" = ' + CERT) < text.index('actions/upload-artifact@v7')
     assert "worker-v0.1.0-test.1" in text
     assert "ai-chess-arena-worker-v0.1.0-pre1-arm64.apk" in text
     assert "ai-chess-arena-worker-v0.1.0-test1-arm64.apk" not in text
