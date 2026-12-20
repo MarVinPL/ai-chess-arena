@@ -1,6 +1,7 @@
 """Cross-platform Worker icons. Only stdlib; no build or Pillow dependency."""
 from pathlib import Path
 import json
+import re
 import hashlib
 import xml.etree.ElementTree as ET
 import struct
@@ -65,41 +66,40 @@ def rgba(data: bytes) -> bytes:
     return bytes(result)
 
 
-# SHA-256 of decoded 64x64 RGBA pixels from main 2e098d3.
-ORIGINAL_RGBA_SHA256 = "27080740025e3cf527633f7a82fab579fe4813243aea61cf7f79a7d7e7bce521"
+# #809: desktop icons are the Arena knight logo (same artwork as the web panel favicon).
+# SHA-256 of the decoded 512x512 RGBA master, so an accidental redraw is caught.
+KNIGHT_MASTER_RGBA_SHA256 = "1786805ba8f415c014bb19fc57a16c3618600bc2c3c388dee8d8978831046981"
+TEAL = bytes((0x3f, 0xd0, 0xbd, 255))
+DARK = bytes((0x06, 0x20, 0x1d, 255))
 
 
-def original_pixels():
+def assert_knight_logo(data, size):
+    """Rounded teal square with a dark knight: transparent corner, teal edge, dark base."""
+    assert png_size(data) == (size, size)
+    pixels = rgba(data)
+    px = lambda x, y: pixels[(y * size + x) * 4:(y * size + x) * 4 + 4]
+    assert px(0, 0)[3] == 0, "corner must stay transparent (rounded square)"
+    assert px(int(size * .1), size // 2) == TEAL
+    assert px(size // 2, int(size * .8)) == DARK
+    dark = sum(pixels[i:i + 4] == DARK for i in range(0, len(pixels), 4))
+    assert dark > size * size // 8
+
+
+def test_desktop_master_is_the_knight_logo():
     master = (ICONS / "icon.png").read_bytes()
     assert png_size(master) == (512, 512)
-    full = rgba(master)
-    source = b"".join(full[(y * 8 * 512 + x * 8) * 4:(y * 8 * 512 + x * 8) * 4 + 4]
-                      for y in range(64) for x in range(64))
-    assert hashlib.sha256(source).hexdigest() == ORIGINAL_RGBA_SHA256
-    return source
+    assert hashlib.sha256(rgba(master)).hexdigest() == KNIGHT_MASTER_RGBA_SHA256
+    assert_knight_logo(master, 512)
 
 
-def assert_matches_original(data, size, source):
-    assert png_size(data) == (size, size)
-    expected = bytearray()
-    for y in range(size):
-        for x in range(size):
-            pos = ((2*y+1)*64//(2*size)*64 + (2*x+1)*64//(2*size))*4
-            expected.extend(source[pos:pos+4])
-    assert rgba(data) == expected
-
-
-def test_linux_png_sizes_and_same_exact_source_graphic():
-    source = original_pixels()
-    for name, size in (("icon.png", 512), ("32x32.png", 32),
-                       ("128x128.png", 128), ("128x128@2x.png", 256)):
-        assert_matches_original((ICONS / name).read_bytes(), size, source)
+def test_linux_png_sizes_show_the_knight_logo():
+    for name, size in (("32x32.png", 32), ("128x128.png", 128), ("128x128@2x.png", 256)):
+        assert_knight_logo((ICONS / name).read_bytes(), size)
 
 
 def test_windows_ico_has_each_required_layer():
     data = (ICONS / "icon.ico").read_bytes()
     assert struct.unpack_from("<HHH", data) == (0, 1, 6)
-    source = original_pixels()
     sizes = []
     spans = []
     for index in range(6):
@@ -109,7 +109,10 @@ def test_windows_ico_has_each_required_layer():
         assert size == (h or 256)
         assert (colors, reserved, planes, bpp) == (0, 0, 1, 32)
         assert offset >= 102 and length > 0 and offset + length <= len(data)
-        assert_matches_original(data[offset:offset+length], size, source)
+        if size >= 24:
+            assert_knight_logo(data[offset:offset+length], size)
+        else:
+            assert png_size(data[offset:offset+length]) == (size, size)
         sizes.append(size)
         spans.append((offset, offset + length))
     assert sizes == [32, 16, 24, 48, 64, 256]
@@ -159,29 +162,35 @@ def test_platform_filters_rebuild_only_affected_icons():
     assert "scripts/android_manual_ci_guard.sh" in workflow
 
 
-def test_android_launcher_uses_the_web_panel_pawn_without_external_assets():
-    """Exact U+265F symbol from index.html, rendered as standalone vector for Android."""
-    index = (ROOT / "index.html").read_text(encoding="utf-8")
-    assert "<h1>♟ Local AI Chess Arena</h1>" in index
+KNIGHT_PATH = ("M17 55h31v-6h-3c0-10-1-18-5-25-2-5-1-10 2-14-6 0-11 2-14 6l-3-5-2 7c-4 3-7 8-8 14"
+               "-1 3 1 5 4 5 3 0 4-2 7-3 2-1 5-1 6-3 1 4-3 8-6 12-3 4-5 7-5 9h-4z")
+
+
+def test_android_launcher_uses_the_arena_knight_without_external_assets():
+    """#809: Android launcher = Arena knight logo, full-bleed teal for adaptive masks.
+
+    The file keeps its historical name android-pawn.svg so the release workflows,
+    CI path filters and install_pawn_icons.sh stay untouched.
+    """
     svg_path = ICONS / "android-pawn.svg"
     svg = svg_path.read_text(encoding="utf-8")
     root = ET.fromstring(svg)
-    assert root.tag == "{http://www.w3.org/2000/svg}svg"
+    ns = "{http://www.w3.org/2000/svg}"
+    assert root.tag == ns + "svg"
     assert root.get("viewBox") == "0 0 512 512"
     assert (root.get("width"), root.get("height")) == ("512", "512")
-    ns = "{http://www.w3.org/2000/svg}"
-    assert [child.tag for child in root] == [ns+"title", ns+"desc", ns+"rect", ns+"path"]
+    assert [child.tag for child in root] == [ns+"title", ns+"desc", ns+"rect", ns+"g"]
     rect = root.find(ns+"rect")
-    assert rect is not None
     assert tuple(rect.get(k) for k in ("x", "y", "width", "height", "fill")) == (
-        "0", "0", "512", "512", "#10151d")
+        "0", "0", "512", "512", "#3fd0bd")
+    group = root.find(ns+"g")
+    path = group.find(ns+"path")
+    assert path.get("fill") == "#06201d" and path.get("d") == KNIGHT_PATH
+    # Knight (64-unit artwork, ~39x45 units) scaled to stay inside the adaptive-icon safe zone.
+    scale = float(re.search(r"scale\(([0-9.]+)\)", group.get("transform")).group(1))
+    assert 45 * scale <= 512 * 66 / 108
     assert all(not any(k.endswith("href") for k in node.attrib) for node in root.iter())
-    assert "U+265F" in svg
-    assert "#10151d" in svg and "#e8edf5" in svg
-    shapes = root.findall("{http://www.w3.org/2000/svg}path")
-    assert len(shapes) == 1 and len(shapes[0].get("d", "")) > 200
-    assert shapes[0].get("fill") == "#e8edf5"
-    assert not any(token in svg for token in ("https://", "@font-face", "<image", "xlink:href", "<text"))
+    assert not any(token in svg for token in ("https://", "@font-face", "<image", "xlink:href", "<text", "<script"))
     assert svg.count("http://") == 1  # The SVG namespace URI only.
 
 
