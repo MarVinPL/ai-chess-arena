@@ -99,7 +99,7 @@ W ścieżce compile-only Android (`android-worker-apk.yml`, #652) krok `Verify s
 
 ## Aktualizator Windows (#724)
 
-Konfiguracja Tauri zawiera sekcję `plugins.updater` z kluczem publicznym właściciela (minisign, ID `FF40658E0BC01354`, od 20.12.2026), więc aktualizator działa tylko na Windows i tylko w trybie sprawdzania. Rejestracja jest możliwa wyłącznie na Windows; Linux (wstrzymany) i macOS (planowany) jej nie mają. `bundle.active` pozostaje `false`, więc CI nadal buduje tylko niepodpisany EXE. Instalator NSIS i podpisywanie to kolejne etapy [#724](https://github.com/MarVinPL/ai-chess-arena/issues/724).
+Konfiguracja Tauri zawiera sekcję `plugins.updater` z kluczem publicznym właściciela (minisign, ID `FF40658E0BC01354`, od 20.12.2026), więc aktualizator działa tylko na Windows: sprawdza wydania, a od etapu 3 po kliknięciu użytkownika pobiera, weryfikuje i instaluje wskazaną wersję. Rejestracja jest możliwa wyłącznie na Windows; Linux (wstrzymany) i macOS (planowany) jej nie mają. `bundle.active` pozostaje `false`, więc CI nadal buduje tylko niepodpisany EXE. Instalator NSIS i podpisywanie to kolejne etapy [#724](https://github.com/MarVinPL/ai-chess-arena/issues/724).
 
 ## Instalator Windows (#724, etap 2a)
 

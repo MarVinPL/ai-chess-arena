@@ -1,8 +1,9 @@
 name: Windows Worker trusted update signing (Issue #724)
 
 # Manual, trusted signing of the Windows Worker updater artifact. Only workflow_dispatch;
-# never PR events. Produces a workflow artifact only: it does NOT
-# create a tag or GitHub Release (RELEASE NO-GO; publishing is a separate approved stage).
+# never PR events. By default it produces a workflow artifact only. With publish=true
+# (owner decision) the separate publish job, after verification, creates the
+# worker-windows-vX.Y.Z release and replaces latest.json in worker-windows-stable.
 on:
   workflow_dispatch:
     inputs:
@@ -15,6 +16,11 @@ on:
         required: false
         type: string
         default: ''
+      publish:
+        description: Publish the verified installer and latest.json (owner decision)
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -225,3 +231,41 @@ jobs:
           path: signed/
           retention-days: 30
           if-no-files-found: error
+
+  publish:
+    needs: manifest
+    if: ${{ inputs.publish }}
+    runs-on: ubuntu-24.04
+    # Publishing is an owner decision: same protected, main-only environment as signing.
+    environment: windows-update-signing
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: worker-windows-update-verified
+          path: verified
+      - name: Publish worker-windows-vX.Y.Z and update worker-windows-stable/latest.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          set -euo pipefail
+          (cd verified && sha256sum -c --strict SHA256SUMS)
+          version=$(python3 -I -c "import json;print(json.load(open('verified/latest.json'))['version'])")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'bad version in latest.json'; exit 1; }
+          setup="verified/AI.Chess.Arena.Worker_${version}_x64-setup.exe"
+          test -f "$setup"
+          tag="worker-windows-v${version}"
+          if gh release view "$tag" >/dev/null 2>&1; then echo "Release $tag already exists"; exit 1; fi
+          # Never Latest: the Android Worker 0.1.5 discovers APKs via the Latest release.
+          gh release create "$tag" "$setup" verified/SHA256SUMS --target "$GITHUB_SHA" \
+            --title "AI Chess Arena Worker Windows ${version}" --notes "$NOTES" --latest=false
+          if ! gh release view worker-windows-stable >/dev/null 2>&1; then
+            gh release create worker-windows-stable --target "$GITHUB_SHA" --latest=false \
+              --title 'Worker Windows: kanał aktualizacji' \
+              --notes 'Manifest aktualizatora Windows (latest.json). Instalator jest w wydaniu worker-windows-vX.Y.Z.'
+          fi
+          gh release upload worker-windows-stable verified/latest.json --clobber
+          echo "PUBLISHED $tag and worker-windows-stable/latest.json"

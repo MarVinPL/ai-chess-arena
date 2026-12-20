@@ -64,15 +64,33 @@ def test_plugin_registered_only_on_windows_with_valid_config():
 
 def test_check_command_is_read_only_and_hides_url_and_signature():
     lib = _lib()
-    command = lib.split("async fn check_windows_update(", 1)[1].split("\n#[cfg_attr(mobile", 1)[0]
-    assert "updater.check().await" in command
-    assert "desktop_update_policy::accept_candidate(" in command
-    assert "install_enabled: false" in command
+    helper = lib.split("async fn checked_windows_update(", 1)[1].split("\n#[tauri::command]", 1)[0]
+    assert "updater.check().await" in helper
+    assert "desktop_update_policy::accept_candidate(" in helper
+    command = lib.split("async fn check_windows_update(", 1)[1].split("\n// Issue #724 stage 3", 1)[0]
+    assert "checked_windows_update(&app" in command
+    assert "install_enabled: candidate.is_some()" in command
     for forbidden in (".download(", "download_and_install", ".install(", "std::process::Command"):
-        assert forbidden not in command
+        assert forbidden not in command and forbidden not in helper
     status = lib.split("struct WindowsUpdateStatus {", 1)[1].split("}", 1)[0]
     assert "download_url" not in status and "signature" not in status
-    assert "check_windows_update, " in lib.split("generate_handler![", 1)[1]
+    assert "check_windows_update, install_windows_update, " in lib.split("generate_handler![", 1)[1]
+
+
+def test_install_command_is_bound_to_user_consent_and_plugin_verification():
+    lib = _lib()
+    command = lib.split("async fn install_windows_update(", 1)[1].split("\n#[cfg_attr(mobile", 1)[0]
+    # JS sends only the version the user clicked; no URL, path or signature parameter.
+    assert command.startswith("app: tauri::AppHandle, version: String) -> Result<(), String>")
+    assert "WINDOWS_UPDATE_INSTALLING.swap(true" in command
+    assert "WINDOWS_UPDATE_INSTALLING.store(false" in command
+    assert "desktop_update_policy::install_matches_consent(" in command
+    # Plugin download() verifies signature + signed version; install() verifies again.
+    assert "update.download(" in command and "update.install(&bytes)" in command
+    assert command.index("install_matches_consent(") < command.index("update.download(") < command.index("update.install(")
+    assert "MAX_INSTALLER_BYTES" in command
+    for forbidden in ("download_and_install", "std::process::Command", "installer_args", "on_before_exit"):
+        assert forbidden not in command
 
 
 def test_window_permissions_do_not_expose_updater_plugin_commands():
@@ -80,12 +98,23 @@ def test_window_permissions_do_not_expose_updater_plugin_commands():
     assert caps["permissions"] == ["core:default"]
 
 
-def test_gui_only_checks_and_states_install_is_disabled():
+def test_gui_installs_only_after_explicit_click_on_offered_version():
     html = (GUI / "public" / "index.html").read_text(encoding="utf-8")
     assert 'id="checkWindowsUpdate"' in html
+    assert '<button type="button" id="installWindowsUpdate" hidden>' in html
     assert "invoke('check_windows_update')" in html
-    assert "Instalacja z aplikacji jest jeszcze wyłączona" in html
+    assert "invoke('install_windows_update',{version:offeredVersion})" in html
+    assert "if(info.install_enabled===true){offeredVersion=info.version;" in html
     assert "plugin:updater" not in html
+
+
+def test_windows_updater_block_is_hidden_outside_windows():
+    html = (GUI / "public" / "index.html").read_text(encoding="utf-8")
+    assert '<div id="windowsUpdater" hidden>' in html
+    script = html.split("Issue #724: check signed Windows updates", 1)[1].split("</script>", 1)[0]
+    assert "/Windows NT/.test(" in script
+    assert "block.hidden=!onWindows" in script
+    assert script.index("if(!onWindows)return;") < script.index("addEventListener('click'")
 
 
 def test_no_private_signing_key_material_in_repository_files():
