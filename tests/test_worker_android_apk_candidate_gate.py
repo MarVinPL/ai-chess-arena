@@ -164,7 +164,7 @@ def test_android_packagemanager_verifies_real_downloaded_apk_before_reporting_su
     bridge = (ROOT / "remote_worker_gui/src-tauri/src/android_update_package_manager.rs").read_text(encoding="utf-8")
     manifest = (ROOT / "remote_worker_gui/src-tauri/Cargo.toml").read_text(encoding="utf-8")
     lock = (ROOT / "remote_worker_gui/src-tauri/Cargo.lock").read_text(encoding="utf-8")
-    assert 'jni = "=0.21.1"' in manifest
+    assert 'jni = "=0.22.5"' in manifest
     assert 'ndk-context = "=0.1.1"' in manifest
     assert '"jni"' in lock and '"ndk-context"' in lock
     assert '#[cfg(target_os = "android")]\nmod android_update_package_manager;' in lib
