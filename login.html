@@ -41,6 +41,7 @@ footer{margin-top:22px;color:#75869d;font-size:11px;text-align:center}
 const form=document.getElementById('login-form');
 const button=document.getElementById('submit');
 const message=document.getElementById('message');
+if(new URLSearchParams(window.location.search).get('expired')==='1')message.textContent='Sesja wygasła lub jej brak. Zaloguj się ponownie.';
 form.addEventListener('submit',async event=>{
   event.preventDefault();
   button.disabled=true;message.textContent='';

@@ -203,7 +203,7 @@ def test_all_panel_routes_require_their_original_authentication(http):
     public_get = {"/", "/login", "/api/auth/status"}
     for pattern in GET_PATTERNS:
         path = concrete(pattern)
-        expected = 200 if pattern in public_get else 401
+        expected = 200 if pattern in public_get else (303 if pattern in {"/remote-workers", "/graph"} else 401)
         code, _, _ = http("GET", path, machine=True)
         assert code == expected, (pattern, code)
     for path in POST_PATTERNS:

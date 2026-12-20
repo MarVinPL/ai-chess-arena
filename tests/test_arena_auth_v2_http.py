@@ -189,6 +189,25 @@ def test_anonymous_is_401_and_status_is_open(http):
     assert json.loads(call(http, "/api/auth/status")[1])["authenticated"] is False
 
 
+def test_anonymous_page_navigation_redirects_to_login(http):
+    host, port = http.replace("http://", "").split(":")
+    for path in ("/graph", "/remote-workers"):
+        conn = http_client_connect(host, port)
+        conn.request("GET", path)
+        resp = conn.getresponse()
+        resp.read()
+        assert resp.status == 303, path
+        assert resp.getheader("Location") == "/login?expired=1"
+        conn.close()
+    # API calls keep the machine-readable 401.
+    assert call(http, "/api/state")[0] == 401
+
+
+def http_client_connect(host, port):
+    import http.client as hc
+    return hc.HTTPConnection(host, int(port), timeout=10)
+
+
 def test_gate_decisions_over_http(http):
     sessions = {role: login(http, user)[0:2] for user, role in
                 (("arena", "ADMIN"), ("op", "OPERATOR"), ("view", "VIEWER"))}
