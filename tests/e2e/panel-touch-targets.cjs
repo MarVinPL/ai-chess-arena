@@ -59,6 +59,10 @@ async function measure(page, name) {
     for (let i=0;i<targets.length;i++) for(const b of targets.slice(i+1)){
       const a=targets[i];
       if(a.n.contains(b.n)||b.n.contains(a.n)) continue;
+      // #750: the phone bottom tab bar is position:fixed, so page content
+      // scrolls under it; only targets inside the same layer can collide.
+      if(!!a.n.closest('#arena-nav')!==!!b.n.closest('#arena-nav') &&
+         getComputedStyle(document.getElementById('arena-nav')).position==='fixed') continue;
       if(Math.min(a.c.right,b.c.right)-Math.max(a.c.left,b.c.left)>1 &&
          Math.min(a.c.bottom,b.c.bottom)-Math.max(a.c.top,b.c.top)>1)
         problems.push(a.label+' overlaps '+b.label);

@@ -75,13 +75,13 @@
 
 .board-shortcuts__btn[aria-pressed="true"],
 .board-shortcuts__btn[aria-expanded="true"] {
-  background: #1d5753;
-  border-color: #66d4c5;
-  color: #f1fffc;
+  background: var(--ac-ln);
+  border-color: var(--ac);
+  color: var(--tx);
 }
 
 .board-shortcuts__btn:focus-visible {
-  outline: 3px solid #f1d99d;
+  outline: 3px solid var(--am-fg);
   outline-offset: 3px;
 }
 
@@ -90,7 +90,7 @@
   min-height: 0;
   font-size: 12px;
   line-height: 1.4;
-  color: #cfe6e4;
+  color: var(--tx-2);
   overflow-wrap: anywhere;
 }
 
@@ -101,10 +101,10 @@
 .board-shortcuts-help {
   margin-top: 8px;
   padding: 10px 12px;
-  border: 1px solid #355060;
+  border: 1px solid var(--ln-2);
   border-radius: 10px;
-  background: #0d1921;
-  color: #e8f1f0;
+  background: var(--s1);
+  color: var(--tx);
   min-width: 0;
   max-width: 100%;
   overflow-wrap: anywhere;
@@ -126,7 +126,7 @@
 .board-shortcuts-help__header h4 {
   margin: 0;
   font-size: 13px;
-  color: #e8f1f0;
+  color: var(--tx);
 }
 
 .board-shortcuts-help__list {
@@ -142,7 +142,7 @@
   gap: 10px;
   flex-wrap: wrap;
   padding-top: 6px;
-  border-top: 1px solid #223744;
+  border-top: 1px solid var(--ln);
 }
 
 .board-shortcuts-help__row:first-child {
@@ -153,13 +153,13 @@
 .board-shortcuts-help__row dt {
   margin: 0;
   font-weight: 700;
-  color: #f1fffc;
+  color: var(--tx);
 }
 
 .board-shortcuts-help__row dd {
   margin: 0;
   font-size: 12px;
-  color: #cfe0ea;
+  color: var(--tx);
   flex: 1 1 160px;
   min-width: 0;
 }
@@ -167,10 +167,10 @@
 .board-shortcuts-help__row kbd {
   display: inline-block;
   padding: 2px 6px;
-  border: 1px solid #4d6c7d;
+  border: 1px solid var(--ln-2);
   border-radius: 5px;
-  background: #1a2e3b;
-  color: #f1fffc;
+  background: var(--s3);
+  color: var(--tx);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 11px;
   font-weight: 700;

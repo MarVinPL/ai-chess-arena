@@ -91,7 +91,10 @@ class ArenaAuthHttpTests(unittest.TestCase):
             with patch.object(server, "DB", db_path):
                 self.assertEqual(self.request(route)[0], 401)
                 self.assertEqual(self.request(route, cookie=f"worker_token={token}")[0], 401)
-                self.assertEqual(self.request("/remote-workers")[0], 401)
+                # Browser page without a session: redirected to the login form (the final hop is the public login page).
+                status, body, _ = self.request("/remote-workers")
+                self.assertEqual(status, 200)
+                self.assertIn("Zaloguj się", body.decode("utf-8"))
                 cookie = server.arena_auth.session_cookie(
                     server.arena_auth.create_session_token("arena")
                 ).split(";", 1)[0]
@@ -189,6 +192,53 @@ class ArenaAuthHttpTests(unittest.TestCase):
                 self.assertEqual(status, 200, body)
                 self.assertEqual(headers["Cache-Control"], "no-store")
                 self.assertEqual(json.loads(body)["versions"][0]["app_version"], "0.1.3")
+                self.assertNotIn(token.encode(), body)
+                tokens.revoke(worker)
+                self.assertEqual(self.request(submit, "POST", payload)[0], 401)
+
+    def test_worker_update_event_separates_machine_and_web_auth(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        import time
+
+        submit = "/api/remote-workers/update-event"
+        reads = "/api/remote-workers/update-history"
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / "arena.sqlite3"
+            server.remote_worker_update_events.initialize_update_events(path)
+            tokens = server.remote_worker_tokens.WorkerTokenStore(path)
+            worker = "worker_update01"
+            token = tokens.issue(worker)
+            cookie = server.arena_auth.session_cookie(
+                server.arena_auth.create_session_token("arena")
+            ).split(";", 1)[0]
+            event = {
+                "schema_version": 1, "event_id": "b" * 32, "operation_id": "d" * 32,
+                "phase": "download_started", "previous_version_code": 1003,
+                "target_version_code": 1004, "release_identity": None, "channel": "latest",
+                "outcome": "pending", "reason_code": None, "evidence_kind": "declared",
+                "observed_at": int(time.time()),
+            }
+            payload = {"worker_id": worker, "token": token, "nonce": "a" * 32, "event": event}
+            with patch.object(server, "DB", path):
+                self.assertEqual(self.request(reads, cookie=f"worker_token={token}")[0], 401)
+                self.assertEqual(self.request(submit, "POST", dict(payload, token=""), cookie=cookie)[0], 401)
+                self.assertEqual(self.request(submit, "POST", dict(payload, nonce="invalid"))[0], 400)
+                bad = dict(payload, event=dict(event, outcome="succeeded"))
+                self.assertEqual(self.request(submit, "POST", bad)[0], 400)
+                status, body, _ = self.request(submit, "POST", payload)
+                self.assertEqual(status, 200, body)
+                self.assertEqual(json.loads(body)["status"], "accepted")
+                replay = self.request(submit, "POST", dict(payload, nonce="c" * 32))
+                self.assertEqual(json.loads(replay[1])["status"], "duplicate")
+                conflict = dict(payload, event=dict(event, channel="pre-release"))
+                self.assertEqual(self.request(submit, "POST", conflict)[0], 409)
+                status, body, headers = self.request(reads, cookie=cookie)
+                self.assertEqual(status, 200, body)
+                self.assertEqual(headers["Cache-Control"], "no-store")
+                operation = json.loads(body)["workers"][0]["operations"][0]
+                self.assertEqual((operation["state"], operation["last_phase"]),
+                                 ("in_progress", "download_started"))
                 self.assertNotIn(token.encode(), body)
                 tokens.revoke(worker)
                 self.assertEqual(self.request(submit, "POST", payload)[0], 401)

@@ -8,7 +8,7 @@
 
 .elo-history__status {
   margin: 0 0 12px;
-  color: #c6d6c7;
+  color: var(--tx-2);
   overflow-wrap: anywhere;
 }
 
@@ -17,9 +17,9 @@
   max-width: 100%;
   min-width: 0;
   padding: 10px;
-  border: 1px solid #2b4350;
+  border: 1px solid var(--ln);
   border-radius: 12px;
-  background: #0b161e;
+  background: var(--s1);
   overflow: hidden;
 }
 
@@ -33,14 +33,14 @@
 .elo-h2h {
   margin-top: 16px;
   padding-top: 14px;
-  border-top: 1px solid #2a414b;
+  border-top: 1px solid var(--ac-ln);
   min-width: 0;
 }
 
 .elo-h2h h3 {
   margin: 0 0 10px;
   font-size: 16px;
-  color: #e8f1f0;
+  color: var(--tx);
 }
 
 .elo-h2h__controls {
@@ -61,7 +61,7 @@
 .elo-h2h__field label {
   font-size: 12px;
   font-weight: 700;
-  color: #b8ccd4;
+  color: var(--tx-2);
 }
 
 .elo-h2h__select {
@@ -70,9 +70,9 @@
   min-height: 44px;
   max-width: 100%;
   padding: 9px 10px;
-  background: #0c1820;
-  color: #e8f1f0;
-  border: 1px solid #829da8;
+  background: var(--s1);
+  color: var(--tx);
+  border: 1px solid var(--mu);
   border-radius: 8px;
   font-size: 14px;
   box-sizing: border-box;
@@ -93,10 +93,10 @@
 
 .elo-h2h__result {
   padding: 12px;
-  border: 1px solid #2a414b;
+  border: 1px solid var(--ac-ln);
   border-radius: 12px;
-  background: #0d1921;
-  color: #e8f1f0;
+  background: var(--s1);
+  color: var(--tx);
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -104,7 +104,7 @@
 .elo-h2h__empty {
   margin: 0;
   font-size: 13px;
-  color: #b8ccd4;
+  color: var(--tx-2);
   overflow-wrap: anywhere;
 }
 
@@ -116,12 +116,12 @@
   flex-wrap: wrap;
   margin-bottom: 10px;
   padding-bottom: 8px;
-  border-bottom: 1px solid #223845;
+  border-bottom: 1px solid var(--ln);
 }
 
 .elo-h2h__matchup {
   font-size: 15px;
-  color: #e8f1f0;
+  color: var(--tx);
   overflow-wrap: anywhere;
 }
 
@@ -129,9 +129,9 @@
   display: inline-block;
   padding: 3px 9px;
   border-radius: 999px;
-  border: 1px solid #355865;
-  background: #132531;
-  color: #8ce5d9;
+  border: 1px solid var(--ac-ln);
+  background: var(--s2);
+  color: var(--ac-fg);
   font-size: 12px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -149,15 +149,15 @@
   min-width: 0;
   padding: 9px 10px;
   border-radius: 9px;
-  border: 1px solid #243944;
-  background: #11202a;
+  border: 1px solid var(--ln);
+  background: var(--s2);
 }
 
 .elo-h2h__metric-label {
   display: block;
   font-size: 11px;
   font-weight: 650;
-  color: #b8ccd4;
+  color: var(--tx-2);
   margin-bottom: 4px;
 }
 
@@ -165,29 +165,29 @@
   display: block;
   font-size: 15px;
   font-weight: 750;
-  color: #e8f1f0;
+  color: var(--tx);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
 
 .elo-h2h__metric--pos .elo-h2h__metric-value {
-  color: #9ce3c4;
+  color: var(--ac-fg);
 }
 
 .elo-h2h__metric--neg .elo-h2h__metric-value {
-  color: #ffb8b8;
+  color: var(--dn-fg);
 }
 
 .elo-h2h__recent {
   margin-top: 12px;
   padding-top: 10px;
-  border-top: 1px solid #223845;
+  border-top: 1px solid var(--ln);
 }
 
 .elo-h2h__recent-title {
   margin: 0 0 8px;
   font-size: 13px;
-  color: #b8ccd4;
+  color: var(--tx-2);
 }
 
 .elo-h2h__recent-list {
@@ -201,9 +201,9 @@
 .elo-h2h__recent-item {
   padding: 7px 9px;
   border-radius: 8px;
-  border: 1px solid #223845;
-  background: #101e28;
-  color: #dce9f0;
+  border: 1px solid var(--ln);
+  background: var(--s2);
+  color: var(--tx);
   font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   overflow-wrap: anywhere;
 }

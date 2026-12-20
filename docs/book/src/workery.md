@@ -142,3 +142,19 @@ Opis wykonawczego smoke testu FEN powyżej dokumentuje historyczny kontrakt #664
 ## Aktualizator Windows z podpisem minisign (#724, etap 1)
 
 Desktopowy Worker ma wtyczkę `tauri-plugin-updater` 2.14.1, rejestrowaną tylko na Windows i tylko przy poprawnym kluczu publicznym minisign w `plugins.updater.pubkey`. Klucz jest pusty, więc aktualizator jest wyłączony. Komenda `check_windows_update` jedynie sprawdza manifest wydania; nie pobiera i nie instaluje. Szczegóły i etapy: [Windows Worker](workery-windows.md#aktualizator-i-podpis-instalatora-724).
+
+## Instalator NSIS Windows (#724, etap 2a)
+
+CI Windows buduje niepodpisany instalator NSIS per-user i sprawdza go cichą instalacją i deinstalacją. Szczegóły: [Windows Worker](workery-windows.md#instalator-nsis-w-ci-724-etap-2a).
+
+## Podpisywanie aktualizacji Windows (#724, etap 2b)
+
+Ręczny, zaufany workflow podpisuje artefakt aktualizatora Windows kluczem właściciela (GitHub Secret) i weryfikuje go kluczem publicznym przed utworzeniem `latest.json`. Bez klucza publicznego odmawia. Nie publikuje wydania. Szczegóły: [Windows Worker](workery-windows.md#zaufany-workflow-podpisujący-aktualizacje-724-etap-2b).
+
+## Wygląd GUI „Nocna arena” (#754)
+
+GUI Workera używa tokenów kolorów panelu (#749) z trybem jasnym według systemu, fontów OFL pakowanych w `remote_worker_gui/public/fonts/`, znaku skoczka w nagłówku i dolnego paska sekcji na wąskich ekranach. ID, logika i CSP bez zmian. Szczegóły: [wspólne elementy Workera](workery-wspolne.md#wygląd-gui-nocna-arena-754).
+
+## Ekrany zakładek Workera (#755)
+
+Kroki połączenia, przycisk „Pokaż/Ukryj” dla tokenu (zmienia tylko typ pola), karta sprawdzonego wydania i wyraźniejszy podgląd zadania. Bramy aktualizatora i STOP bez zmian. Szczegóły: [wspólne elementy Workera](workery-wspolne.md#ekrany-zakładek-workera-755).

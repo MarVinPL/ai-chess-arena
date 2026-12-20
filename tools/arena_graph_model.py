@@ -6,7 +6,9 @@ HOLD markers. Titles and bodies never reach this module.
 
 Independent axes per node: ``state`` (OPEN/CLOSED), ``draft`` (PR only), ``hold``
 (HOLD/NONE/UNKNOWN) and ``blocked`` (YES/NO/UNKNOWN). Missing data is UNKNOWN, never "no
-blocker". Edges are typed: PARENT_OF, BLOCKS (both directions merged into one edge with
+blocker". ``hold`` is HOLD when the ``## Status`` section has a marker or when the node
+carries the owner's ``HOLD`` state label (marker ``LABEL HOLD``, AG-06). The ``BLOCKED``
+label stays a plain label: ``blocked`` is native dependencies only. Edges are typed: PARENT_OF, BLOCKS (both directions merged into one edge with
 its evidence) and QUEUE_NEXT (a BLOCKS edge inside one ``kolejka:`` label). Closing
 references are not modelled (PARTIAL/UNKNOWN by contract).
 """
@@ -20,6 +22,8 @@ MAX_NODES = 4096
 MAX_EDGES_PER_NODE = 2000
 QUEUE_PREFIX = "kolejka: "
 EPIC_LABEL = "epic"
+HOLD_LABEL = "HOLD"
+HOLD_LABEL_MARKER = "LABEL HOLD"
 KINDS = ("ISSUE", "PR")
 STATES = ("open", "closed")
 HOLD_VALUES = ("HOLD", "NONE", "UNKNOWN")
@@ -116,13 +120,17 @@ def build(document, nodes):
         if is_pr and EPIC_LABEL in names:
             contradictions.append({"type": "EPIC_ON_PR", "node": n})
         classification = "PR" if is_pr else ("EPIC" if EPIC_LABEL in names else "ISSUE")
+        hold_value, hold_markers = node["hold"]["value"], set(node["hold"]["markers"])
+        if HOLD_LABEL in names:  # owner's state label (AG-06): a deliberate HOLD/NO-GO
+            hold_value = "HOLD"
+            hold_markers.add(HOLD_LABEL_MARKER)
         out[n] = {
             "number": n, "kind": node["kind"], "classification": classification,
             "state": node["state"].upper(),
             "draft": (node.get("draft") if is_pr and type(node.get("draft")) is bool else None),
             "labels": names,
             "queues": [x[len(QUEUE_PREFIX):] for x in names if x.startswith(QUEUE_PREFIX)],
-            "hold": {"value": node["hold"]["value"], "markers": sorted(node["hold"]["markers"])},
+            "hold": {"value": hold_value, "markers": sorted(hold_markers)},
         }
 
     # ---- PARENT_OF: node.parent and E10 lists must agree where both sides were read
@@ -265,6 +273,7 @@ def build(document, nodes):
         "hold_hold": sum(1 for r in out.values() if r["hold"]["value"] == "HOLD"),
         "hold_none": sum(1 for r in out.values() if r["hold"]["value"] == "NONE"),
         "hold_unknown": sum(1 for r in out.values() if r["hold"]["value"] == "UNKNOWN"),
+        "hold_label": sum(1 for r in out.values() if HOLD_LABEL_MARKER in r["hold"]["markers"]),
         "blocked_yes": sum(1 for r in out.values() if r["blocked"] == "YES"),
         "blocked_no": sum(1 for r in out.values() if r["blocked"] == "NO"),
         "blocked_unknown": sum(1 for r in out.values() if r["blocked"] == "UNKNOWN"),

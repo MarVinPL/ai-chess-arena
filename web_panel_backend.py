@@ -7,8 +7,21 @@ import json
 
 import arena_auth
 import arena_route_policy
+import worker_credential_admin
 from web_panel_read_api import dispatch_panel_read
 from web_panel_write_api import dispatch_panel_write
+
+
+_LOGIN_REDIRECT_PAGES = frozenset(('/graph', '/remote-workers'))
+
+
+def _redirect_to_login(self):
+    """Browser page without a session: send the user to the login form, not raw JSON."""
+    self.send_response(303)
+    self.send_header('Location', '/login?expired=1')
+    self.send_header('Cache-Control', 'no-store')
+    self.send_header('Content-Length', '0')
+    self.end_headers()
 
 
 def dispatch_panel_get(self, path, raw_path, *, DB, lock, state, get_live,
@@ -34,6 +47,9 @@ def dispatch_panel_get(self, path, raw_path, *, DB, lock, state, get_live,
         self.send_html_file('login.html')
         return
     if not user:
+        if path in _LOGIN_REDIRECT_PAGES:
+            _redirect_to_login(self)
+            return
         self.send_json({'error': 'Wymagane logowanie', 'login_url': '/login'}, 401)
         return
     dispatch_panel_read(
@@ -170,10 +186,16 @@ def _dispatch_get_v2(self, path, raw_path, authority, *, DB, lock, state, get_li
         self.send_html_file('login.html')
         return
     if not principal:
+        if path in _LOGIN_REDIRECT_PAGES:
+            _redirect_to_login(self)
+            return
         _send_v2(self, _DENY_401, 401)
         return
     if not arena_route_policy.decide('GET', path, principal.role):
         _send_v2(self, _DENY_403, 403)
+        return
+    if path == worker_credential_admin.OPERATION_PATH:
+        worker_credential_admin.handle_operation(self, DB, raw_path)
         return
     dispatch_panel_read(
         self, path, raw_path, principal.username, DB=DB, lock=lock, state=state,
@@ -246,6 +268,11 @@ def _dispatch_post_v2(self, path, authority, *, DB, lock, state, do_step, run_lo
         return
     if authority.authorize_mutation(cookie, csrf, origin, minimum) is None:
         _send_v2(self, _DENY_403, 403)
+        return
+    if path == worker_credential_admin.CREATE_PATH:
+        peer = arena_auth.client_key(self.headers.get('X-Forwarded-For'), self.client_address[0])
+        worker_credential_admin.handle_create(
+            self, path, authority, minimum, DB, cookie=cookie, csrf=csrf, origin=origin, peer=peer[:120])
         return
     dispatch_panel_write(
         self, path, principal.username, DB=DB, lock=lock, state=state, do_step=do_step,

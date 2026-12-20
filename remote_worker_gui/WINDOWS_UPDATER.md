@@ -1,8 +1,9 @@
 # Windows Worker — aktualizator Tauri z podpisem minisign (Issue #724)
 
-Stan: **etap 1 — fundament, fail-closed**. Aktualizator potrafi tylko
-sprawdzić, czy istnieje nowsza podpisana wersja. Nie pobiera i nie instaluje
-niczego. Nie ma jeszcze wydania Windows (RELEASE NO-GO).
+Stan: **etap 1 (PR #730) i 2a (PR #731) scalone, etap 2b w toku** (zaufany
+workflow podpisujący). Aktualizator potrafi tylko sprawdzić, czy istnieje nowsza
+podpisana wersja, i jest wyłączony bez klucza publicznego. Nie ma wydania
+Windows (RELEASE NO-GO).
 
 ## Jak to działa
 
@@ -40,6 +41,46 @@ Pełna weryfikacja podpisu pobranych bajtów, wersji w podpisie i zakazu
 downgrade jest wykonywana przez wtyczkę przy pobieraniu — to część etapu 3,
 razem z instalacją i testem E2E.
 
+## Instalator NSIS (etap 2a)
+
+- `src-tauri/tauri.windows.conf.json` to nakładka konfiguracyjna Tauri używana
+  **wyłącznie na Windows**: `bundle.active=true`, cel `nsis`, instalacja
+  per-user (`currentUser`, bez UAC, katalog `%LOCALAPPDATA%\AI Chess Arena Worker`),
+  `allowDowngrades=false`, `createUpdaterArtifacts=false`. Bazowy
+  `tauri.conf.json` dalej ma `bundle.active=false`, więc Android i Linux bez zmian.
+- Job `windows` w `worker-multiplatform.yml` po zbudowaniu EXE buduje
+  `AI Chess Arena Worker_X.Y.Z_x64-setup.exe`, sprawdza nagłówek PE, brak
+  podpisu Authenticode i brak plików `.sig`, instaluje go cicho (`/S`),
+  sprawdza zainstalowany EXE (PE x64, wersja, rozmiar, brak podpisu), deinstaluje i sprawdza
+  usunięcie. Na `main` instalator trafia do artefaktu `worker-windows-unsigned`
+  jako `ai-chess-arena-worker-windows-setup.exe` z wpisem w `SHA256SUMS`.
+- Job nie ma sekretów; obecność `TAURI_SIGNING_PRIVATE_KEY` przerywa krok.
+
+## Zaufany workflow podpisujący (etap 2b)
+
+Plik `.github/workflows/worker-windows-update-signing.yml`, tylko
+`workflow_dispatch` (nigdy zdarzenia PR), tylko z `main` i tylko dla podanego
+dokładnego SHA bieżącego `main`:
+
+1. `guard` (Ubuntu): sprawdza gałąź i SHA oraz
+   `scripts/windows_updater_manifest.py check-config` — **odmawia, dopóki w
+   `tauri.conf.json` nie ma klucza publicznego**.
+2. `sign` (Windows, environment `windows-update-signing` z akceptacją
+   właściciela): jedyny job z sekretami `TAURI_SIGNING_PRIVATE_KEY` i
+   `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Bez cache Cargo i bez zapisu cache.
+   Buduje instalator NSIS z `createUpdaterArtifacts=true` (nadpisanie
+   `--config` tylko tutaj) i plik `.sig`, bez podpisu Authenticode.
+3. `manifest` (Ubuntu, bez sekretów): sprawdza SHA-256 z joba `sign`,
+   weryfikuje podpis minisign kluczem **publicznym z repo** (tylko podpisy
+   prehashed `ED`, zgodny identyfikator klucza, podpis globalny, wersja w
+   zaufanym komentarzu), dopiero wtedy zapisuje `latest.json` i zmienia nazwę
+   instalatora na nazwę zasobu GitHub (`AI.Chess.Arena.Worker_X.Y.Z_x64-setup.exe`).
+
+Wynik to wyłącznie artefakt workflow `worker-windows-update-verified`
+(30 dni). Workflow **nie tworzy tagu ani wydania**; publikacja
+`worker-windows-vX.Y.Z` i `worker-windows-stable/latest.json` to etap 3 za
+zgodą właściciela.
+
 ## Klucz podpisu — tylko właściciel, tylko GitHub Secret
 
 Klucza prywatnego **nie ma w repo, w logach ani w czacie** i nie wolno go tam
@@ -69,8 +110,9 @@ Sekrety nigdy nie są przekazywane do jobów `pull_request`.
 
 | Etap | Zakres | Stan |
 |---|---|---|
-| 1 | Wtyczka, polityka, przycisk sprawdzania, testy, dokumentacja | ten PR |
-| 2 | Instalator NSIS (`bundle`, `createUpdaterArtifacts`) w CI; zaufany workflow podpisujący artefakt aktualizatora i generujący `latest.json` | do zrobienia |
+| 1 | Wtyczka, polityka, przycisk sprawdzania, testy, dokumentacja | scalony (PR #730) |
+| 2a | Niepodpisany instalator NSIS w CI (`tauri.windows.conf.json`), kontrola PE, cicha instalacja i deinstalacja na runnerze | scalony (PR #731) |
+| 2b | Zaufany workflow ręczny podpisujący artefakt aktualizatora (`createUpdaterArtifacts` tylko tam) i generujący `latest.json` | w toku; uruchomienie wymaga klucza |
 | 3 | Pobranie + instalacja za zgodą użytkownika, przy bezczynnym Workerze; E2E na `windows-latest` z kluczem testowym; wydanie tylko za zgodą właściciela | do zrobienia |
 | 4 | Opcjonalny podpis instalatora własnym certyfikatem self-signed (bez kosztów) | decyzja właściciela 19.12.2026: model bez kosztów |
 
@@ -106,6 +148,9 @@ dla aktualizacji i ewentualnie certyfikat self-signed dla instalatora, ze
   URL, podpis, notatki). Para testowa w `src-tauri/tests/fixtures/` pochodzi z
   jednorazowego klucza, którego prywatna część została zniszczona zaraz po
   podpisaniu; nie jest kluczem wydań i nie trafia do `tauri.conf.json`.
-- Python: `tests/test_windows_updater_stage1.py` (pusty klucz = wyłączone,
+- Python: `tests/test_windows_updater_manifest.py` (weryfikacja minisign,
+  kształt `latest.json` zgodny z polityką Rust, odmowa bez klucza),
+  `tests/test_windows_update_signing_workflow.py` (tylko ręczne uruchomienie,
+  sekrety tylko w jobie `sign`, brak publikacji), `tests/test_windows_updater_stage1.py` (pusty klucz = wyłączone,
   rejestracja tylko na Windows, brak instalacji, brak sekretów w repo,
   uprawnienia okna bez zmian).
