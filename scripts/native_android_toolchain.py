@@ -16,7 +16,7 @@ import tempfile
 import urllib.request
 
 NDK = "30.0.16248370"
-CMAKE = "4.5.1"
+CMAKE = "4.5.2"
 NINJA = "1.13.2"
 RESERVE = 10_000_000_000
 # #640: entry threshold, not an upper bound on the full build's allocations.
@@ -29,8 +29,8 @@ CLANG_REV = "r574158c"
 ARCHIVES = {
     "ndk": ("https://dl.google.com/android/repository/android-ndk-r30-linux.zip",
             738633529, "753611f410d002cfcd3f3dc2ef49aad532089d3180b436c060a90bf0fcb64df2"),
-    "cmake": ("https://github.com/Kitware/CMake/releases/download/v4.5.1/cmake-4.5.1-linux-x86_64.tar.gz",
-              67009694, "83b71181fb62b4fe8f26067a9321448572e7a43bd04ff6c7f54a24c33698f16d"),
+    "cmake": ("https://github.com/Kitware/CMake/releases/download/v4.5.2/cmake-4.5.2-linux-x86_64.tar.gz",
+              66999551, "0a00a79ae6bf9f829d9b88a9b1a770db7a5d6fc188cc18cdec698916ec9c257a"),
     "ninja": ("https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-linux.zip",
               134040, "5749cbc4e668273514150a80e387a957f933c6ed3f5f11e03fb30955e2bbead6"),
 }
@@ -234,7 +234,7 @@ def bootstrap():
             archive.extractall(unpack, filter="data")
         (unpack / "ninja").mkdir()
         subprocess.run(["unzip", "-q", str(stage / "ninja"), "-d", str(unpack / "ninja")], check=True)
-        for path in (unpack / "cmake-4.5.1-linux-x86_64/bin/cmake", unpack / "ninja/ninja"):
+        for path in (unpack / "cmake-4.5.2-linux-x86_64/bin/cmake", unpack / "ninja/ninja"):
             require(path.is_file() and os.access(path, os.X_OK), "missing native executable")
         # No overwrite of a preinstalled toolchain. Publication is exclusive to job.
         require(not tools.exists(), "native install appeared")
@@ -252,7 +252,7 @@ def bootstrap():
                            ("ARENA_NATIVE_TOOLS_ROOT", tools)):
             print(f"{key}={value}", file=out)
     with Path(os.environ["GITHUB_PATH"]).open("a") as out:
-        print(tools / "cmake-4.5.1-linux-x86_64/bin", file=out)
+        print(tools / "cmake-4.5.2-linux-x86_64/bin", file=out)
         print(tools / "ninja", file=out)
 
 
@@ -271,7 +271,7 @@ def observe(sdk):
     root = Path(os.environ["ARENA_NATIVE_TOOLS_ROOT"]).resolve(strict=True)
     require(root == Path(os.environ["RUNNER_TEMP"]).resolve(strict=True) / "arena-native-tools",
             "unqualified native tools root")
-    tools = {"cmake": contained(root, "cmake-4.5.1-linux-x86_64/bin/cmake"),
+    tools = {"cmake": contained(root, "cmake-4.5.2-linux-x86_64/bin/cmake"),
              "ninja": contained(root, "ninja/ninja")}
     for name, file in tools.items():
         selected = shutil.which(name)
