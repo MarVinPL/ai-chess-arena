@@ -145,7 +145,7 @@ Opis wykonawczego smoke testu FEN powyżej dokumentuje historyczny kontrakt #664
 
 ## Aktualizator Windows z podpisem minisign (#724, etap 1)
 
-Desktopowy Worker ma wtyczkę `tauri-plugin-updater` 2.14.1, rejestrowaną tylko na Windows i tylko przy poprawnym kluczu publicznym minisign w `plugins.updater.pubkey`. Klucz jest pusty, więc aktualizator jest wyłączony. Komenda `check_windows_update` jedynie sprawdza manifest wydania; nie pobiera i nie instaluje. Szczegóły i etapy: [Windows Worker](workery-windows.md#aktualizator-i-podpis-instalatora-724).
+Desktopowy Worker ma wtyczkę `tauri-plugin-updater` 2.14.1, rejestrowaną tylko na Windows i tylko przy poprawnym kluczu publicznym minisign w `plugins.updater.pubkey`. Konfiguracja zawiera klucz publiczny właściciela (ID `FF40658E0BC01354`), więc sprawdzanie aktualizacji działa na Windows; nadal nic nie jest wydane. Komenda `check_windows_update` jedynie sprawdza manifest wydania; nie pobiera i nie instaluje. Szczegóły i etapy: [Windows Worker](workery-windows.md#aktualizator-i-podpis-instalatora-724).
 
 ## Instalator NSIS Windows (#724, etap 2a)
 
