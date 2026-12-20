@@ -189,4 +189,4 @@ Piąty etap EPIC #756. Kolory `/graph` pochodzą z tokenów panelu: otwarte węz
 
 ## Ikona karty przeglądarki (#809)
 
-Wszystkie strony panelu (`/`, `/login`, `/graph`, `/remote-workers`) mają w `<head>` odnośniki do ikony karty: `/favicon.ico` (16, 32 i 48 px), `/favicon.svg` i `/apple-touch-icon.png` (180 px, ikona skrótu na ekranie telefonu). Ikona to skoczek na turkusowym tle akcentu „Nocna arena”, ten sam znak co `.brand-mark` w nagłówku. Pliki leżą w `web/icons/`.
+Wszystkie strony panelu (`/`, `/login`, `/graph`, `/remote-workers`) mają w `<head>` odnośniki do ikony karty: `/favicon.ico` (16, 32 i 48 px), `/favicon.svg` i `/apple-touch-icon.png` (180 px, ikona skrótu na ekranie telefonu). Ikona to skoczek na turkusowym tle akcentu „Nocna arena”, ten sam znak co `.brand-mark` w nagłówku. Pliki leżą w `web/icons/`. Ten sam plik `/favicon.svg` jest logo w nagłówku panelu (`img.brand-mark`, wcześniej glif ♞ z fontu) i na stronie logowania (wcześniej glif ♟), a z nagłówka `h1` zniknął osobny glif ♟, więc wszędzie widać jeden znak.
