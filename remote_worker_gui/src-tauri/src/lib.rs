@@ -1,4 +1,5 @@
 mod hexfmt;
+mod tls;
 #[cfg(any(target_os = "android", all(test, unix)))]
 #[allow(dead_code)]
 mod android_native_stop_outbox;
@@ -584,7 +585,7 @@ async fn authenticate_worker(server: &str, worker_id: &str, token: &str) -> Resu
         return Err("Nieprawidłowy identyfikator komputera".into());
     }
     let url = credential_vault::coordinator_url(server)?;
-    let client = reqwest::Client::builder()
+    let client = crate::tls::client_builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(12))
         .build().map_err(|_| "Błąd klienta HTTPS")?;
@@ -712,7 +713,7 @@ async fn preview_worker_job(server: String, worker_id: String) -> Result<Option<
     }
     let url = credential_vault::coordinator_url(&server)?;
     let token = token_entry()?.get_password(&server, &worker_id)?;
-    let client = reqwest::Client::builder()
+    let client = crate::tls::client_builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(12)).build()
         .map_err(|_| "Błąd klienta HTTPS")?;
@@ -787,7 +788,7 @@ async fn check_update_safety(server: String, worker_id: String) -> Result<String
     }
     let url = credential_vault::coordinator_url(&server)?;
     let token = token_entry()?.get_password(&server, &worker_id)?;
-    let client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none())
+    let client = crate::tls::client_builder().redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(12)).build().map_err(|_| "Błąd klienta HTTPS")?;
     let endpoint = url.join("api/remote-workers/update-safety")
         .map_err(|_| "Nieprawidłowy endpoint")?;
@@ -893,7 +894,7 @@ fn newest_worker_release(releases: &[serde_json::Value], channel: WorkerReleaseC
 // The desktop informational check can read public GitHub release listings.
 #[cfg(not(target_os = "android"))]
 async fn fetch_worker_releases() -> Result<Vec<serde_json::Value>, String> {
-    let client = reqwest::Client::builder()
+    let client = crate::tls::client_builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(8))
         .build().map_err(|_| "Błąd klienta HTTPS")?;
@@ -924,7 +925,7 @@ async fn fetch_android_release_candidates() -> Result<android_release_candidate:
     // Official release evidence is independent of the configurable game coordinator.
     const CANDIDATE_FEED_URL: &str =
         "https://arena.148-113-182-137.sslip.io/api/android-worker/release-candidates/v1";
-    let client = reqwest::Client::builder()
+    let client = crate::tls::client_builder()
         .https_only(true)
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(28))
@@ -1071,7 +1072,7 @@ async fn read_worker_release_notes(selection_id: String) -> Result<Option<String
             body: Option<String>,
         }
         let candidate = release_selection()?.require(&selection_id)?.clone();
-        let client = reqwest::Client::builder()
+        let client = crate::tls::client_builder()
             .https_only(true)
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(8))
@@ -1967,6 +1968,7 @@ async fn check_windows_update(app: tauri::AppHandle) -> Result<WindowsUpdateStat
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    tls::ensure_provider();
     tauri::Builder::default()
         .setup(|app| {
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -2002,5 +2004,15 @@ mod manual_benchmark_gate_tests {
             super::benchmark_reserved_phone_gguf("invalid-origin".into(), "invalid-worker".into())
         );
         assert_eq!(result.unwrap_err(), "Benchmark natywny wyłączony");
+    }
+}
+
+#[cfg(test)]
+mod tls_provider_tests {
+    #[test]
+    fn ring_provider_installs_and_https_client_builds() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        assert!(rustls::crypto::CryptoProvider::get_default().is_some());
+        crate::tls::client_builder().build().expect("https client with ring provider");
     }
 }
