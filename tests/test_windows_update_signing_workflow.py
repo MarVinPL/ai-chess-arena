@@ -28,19 +28,20 @@ def test_only_manual_dispatch_from_exact_main_commit():
 def test_secrets_only_in_protected_signing_job_without_cache_or_publish():
     text, data, _ = _load()
     jobs = data["jobs"]
-    assert list(jobs) == ["guard", "sign", "manifest"]
+    assert list(jobs) == ["guard", "sign", "manifest", "publish"]
     sign = jobs["sign"]
     assert sign["environment"] == "windows-update-signing"
     assert sign["needs"] == "guard" and sign["permissions"] == {"contents": "read"}
     sign_text = text.split("\n  sign:\n", 1)[1].split("\n  manifest:\n", 1)[0]
-    manifest_text = text.split("\n  manifest:\n", 1)[1]
+    manifest_text = text.split("\n  manifest:\n", 1)[1].split("\n  publish:\n", 1)[0]
     assert sign_text.count("secrets.") == 2
     assert "secrets.TAURI_SIGNING_PRIVATE_KEY }}" in sign_text
     assert "secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}" in sign_text
     assert "secrets." not in manifest_text and "secrets: inherit" not in text
     assert "rust-cache" not in text and "actions/cache/save" not in text
+    before_publish = text.split("\n  publish:\n", 1)[0]
     for forbidden in ("contents: write", "gh release", "releases", "git tag", "git push"):
-        assert forbidden not in text.replace("releases/download", "")
+        assert forbidden not in before_publish.replace("releases/download", "")
     # The sign job never stores a git credential: it fetches anonymously (no checkout).
     assert "actions/checkout" not in sign_text and "github.token" not in sign_text
     # Inline JSON loses its quotes in PowerShell; the override goes through a file.
@@ -50,7 +51,7 @@ def test_secrets_only_in_protected_signing_job_without_cache_or_publish():
 
 def test_manifest_job_verifies_before_publishing_artifact():
     text, data, _ = _load()
-    manifest = text.split("\n  manifest:\n", 1)[1]
+    manifest = text.split("\n  manifest:\n", 1)[1].split("\n  publish:\n", 1)[0]
     verify = manifest.index("verify-and-build")
     upload = manifest.index("name: worker-windows-update-verified")
     assert manifest.index("sha256sum -c --strict") < verify < upload
@@ -77,3 +78,25 @@ def test_windows_sign_job_exports_worker_tree_instead_of_full_checkout():
     assert 'test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"' in export
     assert "git archive --format=tar --prefix=remote_worker_gui/" in export
     assert "test ! -e deploy" in export
+
+
+def test_publish_is_opt_in_after_verification_and_never_latest():
+    text, data, triggers = _load()
+    publish_input = triggers["workflow_dispatch"]["inputs"]["publish"]
+    assert publish_input["type"] == "boolean" and publish_input["default"] is False
+    job = data["jobs"]["publish"]
+    assert job["needs"] == "manifest" and job["if"] == "${{ inputs.publish }}"
+    assert job["environment"] == "windows-update-signing"
+    assert job["permissions"] == {"contents": "write"}
+    publish = text.split("\n  publish:\n", 1)[1]
+    assert "secrets." not in publish and "actions/checkout" not in publish
+    assert "name: worker-windows-update-verified" in publish
+    run = job["steps"][1]["run"]
+    assert run.index("sha256sum -c --strict SHA256SUMS") < run.index("gh release create")
+    assert 'echo "Release $tag already exists"; exit 1' in run
+    # Never mark a Windows release as Latest: Android 0.1.5 discovers APKs via Latest.
+    assert run.count("gh release create") == 2 and run.count("--latest=false") == 2
+    assert 'tag="worker-windows-v${version}"' in run
+    assert "gh release upload worker-windows-stable verified/latest.json --clobber" in run
+    for forbidden in ("gh release delete", "git push", "--latest=true", "--prerelease"):
+        assert forbidden not in run

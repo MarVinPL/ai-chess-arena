@@ -90,9 +90,25 @@ dokładnego SHA bieżącego `main`:
    instalatora na nazwę zasobu GitHub (`AI.Chess.Arena.Worker_X.Y.Z_x64-setup.exe`).
 
 Wynik to wyłącznie artefakt workflow `worker-windows-update-verified`
-(30 dni). Workflow **nie tworzy tagu ani wydania**; publikacja
-`worker-windows-vX.Y.Z` i `worker-windows-stable/latest.json` to etap 3 za
-zgodą właściciela.
+(30 dni). Domyślnie workflow **nie tworzy tagu ani wydania**.
+
+4. `publish` (Ubuntu, tylko gdy przy uruchomieniu zaznaczono `publish=true`,
+   environment `windows-update-signing`, `contents: write`, bez sekretów
+   podpisu): pobiera zweryfikowany artefakt, ponownie sprawdza `SHA256SUMS`,
+   odmawia, jeśli wydanie `worker-windows-vX.Y.Z` już istnieje, tworzy je
+   z instalatorem i `SHA256SUMS`, tworzy w razie potrzeby wydanie
+   `worker-windows-stable` i podmienia w nim `latest.json`. Oba wydania mają
+   `--latest=false`, bo Worker Android 0.1.5 szuka APK w wydaniu oznaczonym
+   jako Latest. Uruchomienie z `publish=true` to decyzja właściciela.
+
+### Jak pobrać Workera Windows (po wydaniu)
+
+Pierwsza instalacja: strona wydania `worker-windows-vX.Y.Z` →
+`AI.Chess.Arena.Worker_X.Y.Z_x64-setup.exe`. Instalator nie ma podpisu
+Authenticode, więc SmartScreen pokaże „System Windows ochronił ten komputer”:
+„Więcej informacji” → „Uruchom mimo to”. Instalacja jest per-user, bez
+uprawnień administratora. Kolejne wersje: w aplikacji „Sprawdź aktualizację
+Windows” → „Zainstaluj wersję X.Y.Z”.
 
 ## Klucz podpisu — tylko właściciel, tylko GitHub Secret
 
