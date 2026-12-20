@@ -138,3 +138,7 @@ Tabela `worker_labels` (worker_id, label, updated_at, updated_by) przechowuje na
 Rotacja tokena Workera (#691): `WorkerTokenStore.rotate` podmienia skrót tokenu istniejącego `worker_id` w jednej transakcji `BEGIN IMMEDIATE` i zapisuje receipt w `worker_credential_rotations`; trasa `/api/admin/worker-credentials/rotate` jest w tym samym module Admina co tworzenie.
 
 Ukrywanie Workera (#691): `worker_labels.set_hidden` zapisuje id w tabeli `worker_hidden`, a trasa rejestru `/api/remote-workers/registry` odfiltrowuje takie id z listy `workers` i zwraca je w `hidden_workers`.
+
+## Ikona karty przeglądarki przed bramką sesji (#809)
+
+`server.py` w `do_GET`, zaraz po publicznym odczycie wydań Androida, wywołuje `web_panel_assets.send_public_icon`. Funkcja obsługuje wyłącznie trzy stałe ścieżki z allowlisty `PUBLIC_ICONS` (`/favicon.svg`, `/favicon.ico`, `/apple-touch-icon.png`, pliki w `web/icons/`); dla każdej innej ścieżki zwraca `False` i żądanie trafia jak dotąd do `web_panel_backend.py`. Dzięki temu ikona jest widoczna na stronie logowania, a granica sesji dla `/assets/*`, stron i `/api/*` się nie zmienia.

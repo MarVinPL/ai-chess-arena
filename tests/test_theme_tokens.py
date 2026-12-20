@@ -101,8 +101,8 @@ class ThemeTokenTests(unittest.TestCase):
 
     def test_header_has_brand_mark_and_theme_toggle(self):
         index = (ROOT / "index.html").read_text(encoding="utf-8")
-        self.assertIn('<span class="brand-mark" aria-hidden="true">♞</span>', index)
-        self.assertIn('<h1>♟ Local AI Chess Arena</h1>', index)
+        self.assertIn('<img class="brand-mark" src="/favicon.svg" alt="" width="44" height="44">', index)
+        self.assertIn('<h1>Local AI Chess Arena</h1>', index)
         self.assertIn('<button id="theme-toggle" type="button" class="secondary theme-toggle" data-theme-toggle data-icon="eye"><span data-theme-label>', index)
         self.assertLess(index.index('id="theme-toggle"'), index.index('id="logout"'))
         nav = (ROOT / "web/css/navigation.css").read_text(encoding="utf-8")
