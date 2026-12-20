@@ -64,7 +64,7 @@ def test_android_reads_private_partition_without_user_selected_path():
     block = CACHE.split('fn android_private_free_bytes()', 1)[1].split(
         '/// Planning is pure:', 1
     )[0]
-    assert 'ndk_context::android_context()' in block
+    assert 'crate::jni_bridge::with_context(' in block
     assert 'if usable < 0' in block
     assert 'std::env::' not in block
     assert 'getExternalStorage' not in block
@@ -144,7 +144,7 @@ def test_http3_requires_native_lease_throughout_transfer():
     transfer = bridge.split("fun downloadApproved(", 1)[1]
     assert transfer.count("requirePreparation()") >= 6
     assert "private external fun nativePreparationAllowed(force: Boolean): Boolean" in bridge
-    assert 'sig: "(Z)Z"' in rust
+    assert 'jni::jni_str!("(Z)Z")' in rust
     assert "force: jni::sys::jboolean" in rust
     assert "check(nativePreparationAllowed(force))" in bridge
     assert transfer.count("requirePreparation(true)") == 2

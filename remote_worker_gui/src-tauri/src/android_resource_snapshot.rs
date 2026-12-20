@@ -82,7 +82,7 @@ mod platform {
     use crate::android_hardware_profile::platform::{
         memory_bytes, optional, system_service, with_android_context,
     };
-    use jni::{objects::JValue, JNIEnv};
+    use jni::{objects::JValue, Env};
     use std::{
         fs::File,
         io::{BufRead, BufReader, Read},
@@ -131,16 +131,13 @@ mod platform {
         Some(ticks)
     }
 
-    fn process_pss(env: &mut JNIEnv<'_>) -> Option<u64> {
+    fn process_pss(env: &mut Env<'_>) -> Option<u64> {
         optional(env, |env| {
-            let info = env.new_object("android/os/Debug$MemoryInfo", "()V", &[])?;
-            env.call_static_method(
-                "android/os/Debug",
-                "getMemoryInfo",
-                "(Landroid/os/Debug$MemoryInfo;)V",
+            let info = env.new_object(jni::jni_str!("android/os/Debug$MemoryInfo"), jni::jni_sig!("()V"), &[])?;
+            env.call_static_method(jni::jni_str!("android/os/Debug"), jni::jni_str!("getMemoryInfo"), jni::jni_sig!("(Landroid/os/Debug$MemoryInfo;)V"),
                 &[JValue::Object(&info)],
             )?;
-            let kib = env.call_method(&info, "getTotalPss", "()I", &[])?.i()?;
+            let kib = env.call_method(&info, jni::jni_str!("getTotalPss"), jni::jni_sig!("()I"), &[])?.i()?;
             Ok(u64::try_from(kib)
                 .ok()
                 .and_then(|value| value.checked_mul(1024)))
@@ -148,20 +145,15 @@ mod platform {
         .flatten()
     }
 
-    fn in_foreground(env: &mut JNIEnv<'_>) -> Option<bool> {
+    fn in_foreground(env: &mut Env<'_>) -> Option<bool> {
         optional(env, |env| {
-            let process = env.new_object(
-                "android/app/ActivityManager$RunningAppProcessInfo",
-                "()V",
+            let process = env.new_object(jni::jni_str!("android/app/ActivityManager$RunningAppProcessInfo"), jni::jni_sig!("()V"),
                 &[],
             )?;
-            env.call_static_method(
-                "android/app/ActivityManager",
-                "getMyMemoryState",
-                "(Landroid/app/ActivityManager$RunningAppProcessInfo;)V",
+            env.call_static_method(jni::jni_str!("android/app/ActivityManager"), jni::jni_str!("getMyMemoryState"), jni::jni_sig!("(Landroid/app/ActivityManager$RunningAppProcessInfo;)V"),
                 &[JValue::Object(&process)],
             )?;
-            Ok(env.get_field(&process, "importance", "I")?.i()? == 100)
+            Ok(env.get_field(&process, jni::jni_str!("importance"), jni::jni_sig!("I"))?.i()? == 100)
         })
     }
 
@@ -169,14 +161,14 @@ mod platform {
         with_android_context(|env, _| Ok(in_foreground(env) == Some(true)))
     }
 
-    fn read_energy(env: &mut JNIEnv<'_>, context: &jni::objects::JObject<'_>) -> super::SafetyEnergy {
+    fn read_energy(env: &mut Env<'_>, context: &jni::objects::JObject<'_>) -> super::SafetyEnergy {
         let battery_percent = optional(env, |env| {
             let service = system_service(env, context, "batterymanager")?;
             if service.is_null() {
                 return Ok(None);
             }
             let percent = env
-                .call_method(service, "getIntProperty", "(I)I", &[JValue::Int(4)])?
+                .call_method(service, jni::jni_str!("getIntProperty"), jni::jni_sig!("(I)I"), &[JValue::Int(4)])?
                 .i()?;
             Ok(u8::try_from(percent)
                 .ok()
@@ -188,7 +180,7 @@ mod platform {
             if service.is_null() {
                 return Ok(None);
             }
-            env.call_method(service, "isCharging", "()Z", &[])?
+            env.call_method(service, jni::jni_str!("isCharging"), jni::jni_sig!("()Z"), &[])?
                 .z()
                 .map(Some)
         })
@@ -199,7 +191,7 @@ mod platform {
                 return Ok(None);
             }
             let code = env
-                .call_method(service, "getCurrentThermalStatus", "()I", &[])?
+                .call_method(service, jni::jni_str!("getCurrentThermalStatus"), jni::jni_sig!("()I"), &[])?
                 .i()?;
             Ok(u8::try_from(code).ok().filter(|candidate| *candidate <= 6))
         })
@@ -265,7 +257,7 @@ mod platform {
 
             let ticks = read_system_ticks();
             let process_ms = optional(env, |env| {
-                env.call_static_method("android/os/Process", "getElapsedCpuTime", "()J", &[])?
+                env.call_static_method(jni::jni_str!("android/os/Process"), jni::jni_str!("getElapsedCpuTime"), jni::jni_sig!("()J"), &[])?
                     .j()
             })
             .and_then(|value| u64::try_from(value).ok());
@@ -284,21 +276,19 @@ mod platform {
             });
             let app_storage_available_bytes = optional(env, |env| {
                 let directory = env
-                    .call_method(context, "getFilesDir", "()Ljava/io/File;", &[])?
+                    .call_method(context, jni::jni_str!("getFilesDir"), jni::jni_sig!("()Ljava/io/File;"), &[])?
                     .l()?;
                 if directory.is_null() {
                     return Ok(None);
                 }
                 let path = env
-                    .call_method(&directory, "getAbsolutePath", "()Ljava/lang/String;", &[])?
+                    .call_method(&directory, jni::jni_str!("getAbsolutePath"), jni::jni_sig!("()Ljava/lang/String;"), &[])?
                     .l()?;
-                let stat = env.new_object(
-                    "android/os/StatFs",
-                    "(Ljava/lang/String;)V",
+                let stat = env.new_object(jni::jni_str!("android/os/StatFs"), jni::jni_sig!("(Ljava/lang/String;)V"),
                     &[JValue::Object(&path)],
                 )?;
                 let bytes = env
-                    .call_method(&stat, "getAvailableBytes", "()J", &[])?
+                    .call_method(&stat, jni::jni_str!("getAvailableBytes"), jni::jni_sig!("()J"), &[])?
                     .j()?;
                 Ok(u64::try_from(bytes).ok())
             })
