@@ -60,11 +60,11 @@ jobs:
         run: |
           set -euo pipefail
           pin="$(git ls-tree HEAD -- .github/actions/setup-node | awk '$1=="160000" && $2=="commit" {print $3}')"
-          test "$pin" = '949feb2413d6458794dcd2491c4babbbce0c15c1'
+          test "$pin" = '8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce'
           test "$(git config -f .gitmodules --get submodule.setup-node.url)" = 'https://github.com/actions/setup-node.git'
           test "$(git config -f .gitmodules --get submodule.setup-node.path)" = '.github/actions/setup-node'
           echo "key=action-source-v1-${RUNNER_OS}-${RUNNER_ARCH}-setup-node-$pin" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: node-source
         with:
           path: .github/actions/setup-node
@@ -76,14 +76,14 @@ jobs:
         run: |
           set -euo pipefail
           git -c core.autocrlf=false -c protocol.file.allow=never submodule update --init --depth 1 -- .github/actions/setup-node
-          test "$(git -C .github/actions/setup-node rev-parse HEAD)" = '949feb2413d6458794dcd2491c4babbbce0c15c1'
+          test "$(git -C .github/actions/setup-node rev-parse HEAD)" = '8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce'
           test -f .github/actions/setup-node/.git
           rm .github/actions/setup-node/.git
       - name: Verify setup-node source
         working-directory: .
         shell: bash
         run: python scripts/verify_cached_setup_node.py
-      - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         if: steps.node-source.outputs.cache-hit != 'true'
         with:
           path: .github/actions/setup-node
@@ -107,7 +107,7 @@ jobs:
         id: npm-cache-key
         working-directory: .
         run: node scripts/ci_npm_cache_key.cjs remote_worker_gui/package-lock.json
-      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: npm-cache
         with:
           path: ${{ steps.npm-cache-key.outputs.path }}
@@ -123,7 +123,7 @@ jobs:
           test "$(git config -f .gitmodules --get submodule.setup-java.url)" = 'https://github.com/actions/setup-java.git'
           test "$(git config -f .gitmodules --get submodule.setup-java.path)" = '.github/actions/setup-java'
           echo "key=action-source-v1-${RUNNER_OS}-${RUNNER_ARCH}-setup-java-$pin" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: java-source
         with:
           path: .github/actions/setup-java
@@ -141,7 +141,7 @@ jobs:
       - name: Verify setup-java source
         working-directory: .
         run: python3 scripts/verify_cached_setup_java.py
-      - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         if: steps.java-source.outputs.cache-hit != 'true'
         with:
           path: .github/actions/setup-java
@@ -197,7 +197,7 @@ jobs:
           rm -- "$RUNNER_TEMP/OpenJDK27U-jdk_x64_linux_hotspot_27.0.1.1_4.tar.gz"
       - name: Restore independent Gradle wrapper cache
         id: wrapper-cache
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: /home/runner/.gradle/wrapper
           key: setup-java-${{ runner.os }}-x64-gradle-wrapper-${{ hashFiles('.github/gradle-cache/gradle-wrapper.properties') }}
@@ -323,7 +323,7 @@ jobs:
           set -euo pipefail
           python3 -I scripts/gradle_toolchain.py verify --worker remote_worker_gui --pin .github/gradle-cache/gradle-wrapper.properties
           python3 scripts/gradle_dependency_cache_key.py --android-platform 37.2
-      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: modules-cache
         with:
           path: ~/.gradle/caches/modules-2
