@@ -1,4 +1,5 @@
 """Issue #724 stage 1: signed Windows updater stays fail-closed and read-only."""
+import base64
 import json
 import re
 from pathlib import Path
@@ -13,11 +14,20 @@ def _lib() -> str:
     return (TAURI / "src" / "lib.rs").read_text(encoding="utf-8")
 
 
-def test_updater_config_is_reviewed_and_disabled_without_public_key():
+OWNER_PUBKEY_ID = "FF40658E0BC01354"
+OWNER_PUBKEY_B64 = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXkgRkY0MDY1OEUwQkMwMTM1NApSV1JVRThBTGptVkEvLzhuNndia0RNMzE3WHlKNExUUEhiQlltTVU2ampqLzFTSUlTTzNUbk5EYgo="
+
+
+def test_updater_config_is_reviewed_and_pinned_to_owner_public_key():
     cfg = json.loads((TAURI / "tauri.conf.json").read_text(encoding="utf-8"))
     updater = cfg["plugins"]["updater"]
-    # Stage 1 ships no key: the owner adds the public key in a separate PR.
-    assert updater["pubkey"] == ""
+    # Owner's minisign public key (Issue #724); changing it needs a reviewed PR.
+    assert updater["pubkey"] == OWNER_PUBKEY_B64
+    decoded = base64.b64decode(OWNER_PUBKEY_B64, validate=True).decode("ascii").splitlines()
+    assert decoded[0] == f"untrusted comment: minisign public key {OWNER_PUBKEY_ID}"
+    raw = base64.b64decode(decoded[1], validate=True)
+    assert len(raw) == 42 and raw[:2] == b"Ed"
+    assert raw[2:10][::-1].hex().upper() == OWNER_PUBKEY_ID
     assert updater["endpoints"] == [ENDPOINT]
     assert updater["requireSignedVersion"] is True
     for risky in ("dangerousInsecureTransportProtocol", "dangerousAcceptInvalidCerts",

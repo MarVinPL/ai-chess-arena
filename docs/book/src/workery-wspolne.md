@@ -112,7 +112,7 @@ Opis wykonawczego smoke testu FEN powyżej dokumentuje historyczny kontrakt #664
 
 ## Polityka aktualizacji desktop (#724)
 
-Moduł `desktop_update_policy.rs` jest wspólną, czystą polityką dla aktualizacji desktopowych: tylko stabilne `X.Y.Z` wyższe od zainstalowanej, tylko zasób NSIS wydania `worker-windows-vX.Y.Z` w tym repozytorium, poprawny format podpisu minisign i ograniczone notatki. Do interfejsu trafia tylko wersja i notatki, bez URL i podpisu. Uprawnienia okna pozostają `core:default`, więc komendy JavaScript samej wtyczki są niedostępne. Android nadal używa własnej ścieżki APK.
+Moduł `desktop_update_policy.rs` jest wspólną, czystą polityką dla aktualizacji desktopowych: tylko stabilne `X.Y.Z` wyższe od zainstalowanej, tylko zasób NSIS wydania `worker-windows-vX.Y.Z` w tym repozytorium, poprawny format podpisu minisign i ograniczone notatki. Do interfejsu trafia tylko wersja i notatki, bez URL i podpisu. Uprawnienia okna pozostają `core:default`, więc komendy JavaScript samej wtyczki są niedostępne. Android nadal używa własnej ścieżki APK. Klucz publiczny właściciela (ID `FF40658E0BC01354`) jest w `tauri.conf.json`, a test Rust sprawdza, że ta konfiguracja daje stan `Configured`.
 
 ## Historia operacji aktualizacji (#375)
 
