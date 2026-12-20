@@ -38,10 +38,12 @@ def test_deny_by_default_and_malformed():
     assert policy.decide("GET", "/api/state", "ADMIN") is False
 
 
-def test_unqualified_routes_denied_for_everyone():
+def test_workers_and_graph_reads_are_operator_level():
     for path in ("/graph", "/api/arena-graph/model", "/api/remote-workers/metrics",
-                 "/api/remote-workers/registry", "/api/remote-workers/versions"):
-        assert policy.required_role("GET", path) is None
+                 "/api/remote-workers/registry", "/api/remote-workers/versions",
+                 "/api/remote-workers/update-history"):
+        assert policy.required_role("GET", path).name == "OPERATOR", path
+    assert policy.required_role("GET", "/api/not-a-route") is None
 
 
 @pytest.mark.parametrize("method,path,minimum", [
@@ -67,9 +69,7 @@ def test_matrix_roles(method, path, minimum):
 
 def test_every_literal_route_in_handlers_is_classified_or_denied_on_purpose():
     """Drift guard: a new route literal in the dispatchers must be handled here."""
-    deliberately_denied = {"/graph", "/api/arena-graph/model", "/api/remote-workers/metrics",
-                           "/api/remote-workers/registry", "/api/remote-workers/versions",
-                           "/api/remote-workers/update-history"}
+    deliberately_denied = set()
     found = set()
     for name in ("web_panel_read_api.py", "web_panel_write_api.py"):
         text = (ROOT / name).read_text(encoding="utf-8")
@@ -189,6 +189,25 @@ def test_anonymous_is_401_and_status_is_open(http):
     assert json.loads(call(http, "/api/auth/status")[1])["authenticated"] is False
 
 
+def test_anonymous_page_navigation_redirects_to_login(http):
+    host, port = http.replace("http://", "").split(":")
+    for path in ("/graph", "/remote-workers"):
+        conn = http_client_connect(host, port)
+        conn.request("GET", path)
+        resp = conn.getresponse()
+        resp.read()
+        assert resp.status == 303, path
+        assert resp.getheader("Location") == "/login?expired=1"
+        conn.close()
+    # API calls keep the machine-readable 401.
+    assert call(http, "/api/state")[0] == 401
+
+
+def http_client_connect(host, port):
+    import http.client as hc
+    return hc.HTTPConnection(host, int(port), timeout=10)
+
+
 def test_gate_decisions_over_http(http):
     sessions = {role: login(http, user)[0:2] for user, role in
                 (("arena", "ADMIN"), ("op", "OPERATOR"), ("view", "VIEWER"))}
@@ -211,7 +230,7 @@ def test_gate_decisions_over_http(http):
     # Denied requests never reached a dispatcher: only allowed ones were recorded.
     for method, path, _user in DISPATCHED:
         assert any(policy.decide(method, path, r) for r in ROLES)
-    assert not any(p in ("/graph", "/api/nope", "/api/not-a-route") for _, p, _ in DISPATCHED)
+    assert not any(p in ("/api/nope", "/api/not-a-route") for _, p, _ in DISPATCHED)
 
 
 def test_mutation_requires_csrf_and_origin(http):

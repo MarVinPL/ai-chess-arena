@@ -12,6 +12,18 @@ from web_panel_read_api import dispatch_panel_read
 from web_panel_write_api import dispatch_panel_write
 
 
+_LOGIN_REDIRECT_PAGES = frozenset(('/graph', '/remote-workers'))
+
+
+def _redirect_to_login(self):
+    """Browser page without a session: send the user to the login form, not raw JSON."""
+    self.send_response(303)
+    self.send_header('Location', '/login?expired=1')
+    self.send_header('Cache-Control', 'no-store')
+    self.send_header('Content-Length', '0')
+    self.end_headers()
+
+
 def dispatch_panel_get(self, path, raw_path, *, DB, lock, state, get_live,
                        search_hf_models, _read_tournament_events, _event_journal,
                        tournament_preflight, authority=None):
@@ -35,6 +47,9 @@ def dispatch_panel_get(self, path, raw_path, *, DB, lock, state, get_live,
         self.send_html_file('login.html')
         return
     if not user:
+        if path in _LOGIN_REDIRECT_PAGES:
+            _redirect_to_login(self)
+            return
         self.send_json({'error': 'Wymagane logowanie', 'login_url': '/login'}, 401)
         return
     dispatch_panel_read(
@@ -171,6 +186,9 @@ def _dispatch_get_v2(self, path, raw_path, authority, *, DB, lock, state, get_li
         self.send_html_file('login.html')
         return
     if not principal:
+        if path in _LOGIN_REDIRECT_PAGES:
+            _redirect_to_login(self)
+            return
         _send_v2(self, _DENY_401, 401)
         return
     if not arena_route_policy.decide('GET', path, principal.role):
