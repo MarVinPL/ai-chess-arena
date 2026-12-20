@@ -12,5 +12,19 @@ pub(crate) fn ensure_provider() {
 
 pub(crate) fn client_builder() -> reqwest::ClientBuilder {
     ensure_provider();
-    reqwest::Client::builder()
+    let builder = reqwest::Client::builder();
+    // rustls-platform-verifier needs an Android JNI/Java initialisation this app does not
+    // perform, and then panics inside the first HTTPS request (the UI waits forever).
+    // On Android trust the bundled Mozilla roots only; other platforms keep the OS verifier.
+    #[cfg(target_os = "android")]
+    let builder = builder.tls_certs_only(android_roots());
+    builder
+}
+
+#[cfg(target_os = "android")]
+fn android_roots() -> Vec<reqwest::Certificate> {
+    webpki_root_certs::TLS_SERVER_ROOT_CERTS
+        .iter()
+        .filter_map(|der| reqwest::Certificate::from_der(der.as_ref()).ok())
+        .collect()
 }
