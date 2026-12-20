@@ -13,7 +13,9 @@
 //!
 //! The private signing key never appears here: it lives only in a GitHub
 //! Secret of a protected environment (see `WINDOWS_UPDATER.md`).
-//! Installation is NOT enabled in stage 1.
+//! Stage 3: installation runs only after an explicit user click bound to the
+//! exact version the user saw (`install_matches_consent`); the plugin then
+//! verifies the downloaded bytes again before starting the NSIS installer.
 
 use base64::Engine as _;
 
@@ -138,6 +140,20 @@ pub(crate) fn accept_candidate(
     Some(WindowsUpdateCandidate { version: candidate_version.to_owned(), notes })
 }
 
+/// Largest installer the Worker accepts from the updater (current build ~3.6 MiB).
+pub(crate) const MAX_INSTALLER_BYTES: usize = 256 * 1024 * 1024;
+
+/// Stage 3: the user consents to one exact version. A fresh check right before
+/// download must offer exactly that version; anything else is refused, so a
+/// manifest that changes between the click and the download is never installed.
+pub(crate) fn install_matches_consent(
+    candidate: Option<&WindowsUpdateCandidate>,
+    consented_version: &str,
+) -> bool {
+    stable_version(consented_version).is_some()
+        && candidate.is_some_and(|row| row.version == consented_version)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -260,5 +276,15 @@ mod tests {
         assert!(key.verify(b"issue-724 updater fixture\n", &signature, false).is_ok());
         assert!(key.verify(b"tampered\n", &signature, false).is_err());
         assert!(signature.trusted_comment().contains("version:0.1.6"));
+    }
+
+    #[test]
+    fn install_requires_consent_for_the_exact_offered_version() {
+        let offered = WindowsUpdateCandidate { version: "0.1.8".into(), notes: None };
+        assert!(install_matches_consent(Some(&offered), "0.1.8"));
+        for other in ["0.1.9", "0.1.7", "", "0.1.8 ", "v0.1.8", "0.1.8-rc.1"] {
+            assert!(!install_matches_consent(Some(&offered), other), "{other}");
+        }
+        assert!(!install_matches_consent(None, "0.1.8"));
     }
 }

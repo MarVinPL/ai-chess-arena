@@ -114,6 +114,8 @@ Opis wykonawczego smoke testu FEN powyżej dokumentuje historyczny kontrakt #664
 
 Moduł `desktop_update_policy.rs` jest wspólną, czystą polityką dla aktualizacji desktopowych: tylko stabilne `X.Y.Z` wyższe od zainstalowanej, tylko zasób NSIS wydania `worker-windows-vX.Y.Z` w tym repozytorium, poprawny format podpisu minisign i ograniczone notatki. Do interfejsu trafia tylko wersja i notatki, bez URL i podpisu. Uprawnienia okna pozostają `core:default`, więc komendy JavaScript samej wtyczki są niedostępne. Android nadal używa własnej ścieżki APK. Klucz publiczny właściciela (ID `FF40658E0BC01354`) jest w `tauri.conf.json`, a test Rust sprawdza, że ta konfiguracja daje stan `Configured`.
 
+Etap 3: funkcja `install_matches_consent` wymaga, by przy ponownym sprawdzeniu tuż przed pobraniem wtyczka zaoferowała dokładnie tę wersję, którą użytkownik kliknął; inaczej instalacja jest odrzucana. Limit rozmiaru instalatora to 256 MiB. Android nie używa tej komendy.
+
 ## Zezwolenie Admina na aktualizację (#473)
 
 Telefon bez zadań nie dostaje od Areny świeżego `idle_confirmed`, więc przycisk „Zainstaluj aktualizację” odmawia („Najpierw bezpiecznie przerwij zadanie Workera”). Admin może w panelu Workery użyć karty „Zezwól na aktualizację teraz”: Arena przez 30 sekund potwierdza bezczynność tak samo jak po zakończonym zadaniu. Działa to także dla Workerów, które już są na telefonach (np. 0.1.5), bo zmiana jest tylko po stronie serwera. Szczegóły i granice: [Bezpieczeństwo](bezpieczenstwo.md).
