@@ -13,7 +13,10 @@ WF = ROOT / ".github/workflows"
 CALLER = (WF / "worker-multiplatform.yml").read_text()
 BUILD = (WF / "android-worker-apk.yml").read_text()
 POLICY = {".github/workflows/android-worker-apk.yml", ".github/workflows/worker-multiplatform.yml"}
-ANDROID_POLICY = POLICY | {".github/gradle-cache/gradle-wrapper.properties"}
+# The trusted release workflow also rebuilds Android on main: a Latest release
+# requires android_main / apk on the exact main commit that changed it.
+ANDROID_POLICY = POLICY | {".github/gradle-cache/gradle-wrapper.properties",
+                           ".github/workflows/worker-android-trusted-release.yml"}
 CERT = "3f0449ec3a2399ec669cce2dcbd6aa7262671345dfb983c33e2cadf4d1b0da12"
 
 

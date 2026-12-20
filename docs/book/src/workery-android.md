@@ -249,6 +249,8 @@ C5.3E.1 usuwa źródłowo historyczne obejście brakujących reguł ProGuard i k
 
 C5.3E.2 przygotowuje W10 w izolowanym AppPlugin.kt: bezpośrednie publiczne API OnBackPressedDispatcher, bez zmiany historii WebView, listenerów i sekwencji wyłączenie/delegacja/aktualizacja. Wyjątki zachowują dotychczasową semantykę. Wry ma osobny legacy callback poza zakresem; rzeczywisty graf AndroidX i zachowanie Back pozostają do odbioru.
 
+Zaufane wydanie (`worker-android-trusted-release.yml`) od 20.12.2026 odczytuje skrót certyfikatu podpisanego APK tak samo, akceptując format Build Tools 37 (`V3.0 Signer:`) i dawny (`Signer #1`); oczekiwany certyfikat pozostaje ten sam.
+
 W kroku weryfikacji podpisu CI (`android-worker-apk.yml`, #652) wynik `apksigner verify --print-certs` jest zapisywany do zmiennej przed odczytem skrótu SHA-256 certyfikatu przez `awk`, co zapobiega błędom `SIGPIPE` pod `set -euo pipefail` bez zmiany zasad weryfikacji podpisu ani polityki compile-only.
 
 ## Powiązanie przydziału telefonu z decyzją admission (#638)

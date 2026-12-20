@@ -86,7 +86,7 @@ jobs:
       - name: Package static site for validation or deployment
         id: pages
         if: ${{ (steps.build.outcome == 'success') && !(github.repository == 'MarVinPL/ai-chess-arena' && (github.ref == 'refs/heads/feat/issue-508-ci-toolchain' || (github.event_name == 'pull_request' && (github.event.pull_request.number == 577 || (github.event.pull_request.head.repo.full_name == 'MarVinPL/ai-chess-arena' && github.head_ref == 'feat/issue-508-ci-toolchain'))))) }}
-        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           name: ${{ steps.package.outputs.name }}
           path: docs/book/book/
