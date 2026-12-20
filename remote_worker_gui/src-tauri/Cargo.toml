@@ -34,6 +34,9 @@ tokio = { version = "1", features = ["sync", "time"] }
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "=0.22.5"
 ndk-context = "=0.1.1"
+# reqwest 0.13 verifies TLS through rustls-platform-verifier, which panics on Android unless
+# its Java side is initialised (never done here). Android uses bundled webpki roots instead.
+webpki-root-certs = "1"
 
 
 # Issue #724: signed (minisign) desktop updates; registered only with a valid public key.
