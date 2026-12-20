@@ -160,3 +160,5 @@ Główna nawigacja `#arena-nav` to na komputerze płaskie zakładki z podkreśle
 ## Dodawanie workera i token (Admin)
 
 Strona Workery pokazuje roli Admin kartę „Dodaj workera i wygeneruj token” (moduł `worker-credential-admin.js`). Formularz wymaga identyfikatora (8–96 znaków `A-Za-z0-9_-`), jego powtórzenia, ważności (7, 30 lub 90 dni) i hasła zalogowanego konta (potwierdzenie). Wysyła `POST /api/admin/worker-credentials/create` z nagłówkiem CSRF; token wraca jednokrotnie w odpowiedzi 201, jest tylko w DOM (nie w storage ani adresie) i znika po „Gotowe”. Operator i Viewer karty nie widzą. Cofnięcie i rotacja tokenu nadal nie istnieją w panelu. Serwer wymaga `ARENA_WORKER_CREDENTIAL_ADMIN=1`, inaczej zwraca 503 `disabled`.
+
+Druga karta Admina, „Zezwól na aktualizację teraz” (ten sam moduł), wymaga identyfikatora workera, jego powtórzenia i hasła. Wysyła `POST /api/admin/worker-update-window/open` i po sukcesie odlicza 30 sekund, w których w aplikacji Worker trzeba dotknąć „Zainstaluj aktualizację”. Błąd `not_idle` oznacza zadanie, rezerwację lub inny nierozliczony stan. Serwer wymaga `ARENA_WORKER_UPDATE_WINDOW_ADMIN=1`.

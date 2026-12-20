@@ -66,7 +66,7 @@ _exact('POST', VIEWER, '/api/tournament-notifications/read')
 _exact('POST', OPERATOR, '/api/tournaments/start', '/api/tournaments/stop',
        '/api/tournaments/entries', '/api/step', '/api/run', '/api/stop',
        '/api/model-permissions/request', '/api/model-review-submissions')
-_exact('POST', ADMIN, '/api/admin/worker-credentials/create', '/api/remote-workers/smoke-test', '/api/reset', '/api/tournaments',
+_exact('POST', ADMIN, '/api/admin/worker-credentials/create', '/api/admin/worker-update-window/open', '/api/remote-workers/smoke-test', '/api/reset', '/api/tournaments',
        '/api/tournaments/admissions', '/api/models/register', '/api/models/license-evidence',
        '/api/models/verify-license', '/api/models/download', '/api/models/cleanup',
        '/api/model-admission/admit', '/api/model-admission/revoke',

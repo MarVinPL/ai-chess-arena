@@ -330,6 +330,7 @@
         "web_panel_backend.py",
         "arena_route_policy.py",
         "worker_credential_admin.py",
+        "worker_update_window_admin.py",
         "arena_graph_panel.py",
         "web_panel_assets.py",
         "web_panel_read_api.py",

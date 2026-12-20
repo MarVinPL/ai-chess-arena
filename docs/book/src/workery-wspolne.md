@@ -114,6 +114,10 @@ Opis wykonawczego smoke testu FEN powyżej dokumentuje historyczny kontrakt #664
 
 Moduł `desktop_update_policy.rs` jest wspólną, czystą polityką dla aktualizacji desktopowych: tylko stabilne `X.Y.Z` wyższe od zainstalowanej, tylko zasób NSIS wydania `worker-windows-vX.Y.Z` w tym repozytorium, poprawny format podpisu minisign i ograniczone notatki. Do interfejsu trafia tylko wersja i notatki, bez URL i podpisu. Uprawnienia okna pozostają `core:default`, więc komendy JavaScript samej wtyczki są niedostępne. Android nadal używa własnej ścieżki APK.
 
+## Zezwolenie Admina na aktualizację (#473)
+
+Telefon bez zadań nie dostaje od Areny świeżego `idle_confirmed`, więc przycisk „Zainstaluj aktualizację” odmawia („Najpierw bezpiecznie przerwij zadanie Workera”). Admin może w panelu Workery użyć karty „Zezwól na aktualizację teraz”: Arena przez 30 sekund potwierdza bezczynność tak samo jak po zakończonym zadaniu. Działa to także dla Workerów, które już są na telefonach (np. 0.1.5), bo zmiana jest tylko po stronie serwera. Szczegóły i granice: [Bezpieczeństwo](bezpieczenstwo.md).
+
 ## Historia operacji aktualizacji (#375)
 
 Worker raportuje przebieg jednej operacji aktualizacji APK jako ciąg zdarzeń `WorkerUpdateEvent` powiązanych stabilnym `operation_id`. Arena przechowuje je w tej samej SQLite co raporty wersji, z retencją 90 dni liczoną od odbioru. Fazy w obrębie operacji muszą rosnąć, a znane pola tożsamości (poprzedni i docelowy versionCode, `release_identity`, kanał) nie mogą się zmienić. Powtórzenie zdarzenia jest idempotentne i nie odświeża stanu. Sukces oznacza wyłącznie `confirmed_after_restart` z obserwacją Package Manager docelowego versionCode; `install_submitted` to nadal operacja w toku. Brak zdarzeń przez 24 godziny daje stan `unknown`, a pominięte fazy są oznaczane jako `gap`. Historia jest obserwacyjna: nie autoryzuje instalacji, nie zwalnia hold, nie wznawia zadania i nie zastępuje PendingHold/PendingInstall. Natywne wysyłanie zdarzeń z trwałym ponawianiem po restarcie oraz prezentacja w panelu to kolejne etapy #375. Szczegóły kontraktu: [API](api.md).
