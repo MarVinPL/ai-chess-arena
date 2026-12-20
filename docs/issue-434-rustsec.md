@@ -1,5 +1,31 @@
 # RustSec remediation — #434
 
+## 2026-12-20: re-audit after the Rust dependency updates
+
+Owner decision 2026-12-20: run this stage only after the package updates #768, #770, #772 and #774 are merged. Baseline: main `7f49671` (all four merged). Tooling: cargo-audit 0.23.0, advisory database `c5d0516f42507460e57f18636b3dccc07e4344cb` (1663 advisories), lockfile `remote_worker_gui/src-tauri/Cargo.lock`, 484 packages, yanked check against the crates.io index. No ignores or suppressions.
+
+Result: **0 vulnerabilities, 0 unsound, 0 yanked, 3 unmaintained.**
+
+| Advisory | Before (2026-12-13) | Now |
+| --- | --- | --- |
+| RUSTSEC-2026-0594 cookie | 0.18.3, fixed | not reported |
+| RUSTSEC-2026-0543 chrono (unmaintained) | chrono 0.4.45 via serde_with/tauri-utils | resolved: chrono is no longer in the lockfile since Tauri 2.13.1 and the cargo update in PR #744 |
+| RUSTSEC-2024-0370 proc-macro-error (unmaintained) | 1.0.4 via GTK 0.18 macros | resolved: not in the lockfile (GTK 0.19 stack) |
+| RUSTSEC-2024-0429 glib (unsound, patched >=0.20.0) | glib 0.18.5 | resolved: glib 0.22.11 |
+| RUSTSEC-2026-0370 zvariant 5.15.1, RUSTSEC-2026-0371 zbus_names 4.3.5, RUSTSEC-2026-0372 zvariant_derive 5.15.1 (unmaintained) | not present | new, introduced by keyring 4.2 (PR #772); accepted risk, see below |
+
+Before keyring 4 (main `b1ab9dd`, same database) the audit reported 0 vulnerabilities and 0 warnings; #768, #770 and #774 alone add no warnings.
+
+### Accepted risk: zbus 5 sub-crates (Linux only)
+
+Path: `keyring 4.2.0` (feature `v1`) → `zbus-secret-service-keyring-store 1.0.1` → `secret-service 5.2.0` → `zbus 5.19.0` → `zvariant`, `zbus_names`, `zvariant_derive`. Upstream merged these crates into zbus 6.0.0 (`wire` module), so the advisories are informational, with no patched version of the old crates and no known vulnerability.
+
+Graph evidence: `cargo tree --locked --target TARGET -e normal,build,features -i PACKAGE` for the three packages shows nothing on `aarch64-linux-android`, `x86_64-pc-windows-msvc` and `aarch64-apple-darwin`; only `x86_64-unknown-linux-gnu` reaches them (the dependency is gated to non-Apple, non-Android Unix). The Android Worker and the Windows Worker do not compile this code. The Linux Worker stays paused.
+
+Why not fixed now: `keyring` 4.2 `v1` hardcodes the zbus Secret Service store on Linux (`src/v1.rs`). Removing zbus would mean replacing the `v1` module with `keyring-core` plus `dbus-secret-service-keyring-store` (libdbus, like keyring 3 `sync-secret-service`), which changes the credential code path on a paused platform. `secret-service` 6.0.0 already exists; the clean fix is a new `zbus-secret-service-keyring-store`/`keyring` release on zbus 6, picked up by an ordinary `cargo update`. Re-check before activating the Linux Worker. The advisories stay visible; nothing is suppressed.
+
+No code, lockfile, runtime, deployment or platform activation changes in this stage.
+
 ## 2026-12-13: serde_json remediation and refreshed triage
 
 Baseline: `117b656c3355f93e5127aa7a4400a361798b6ca6`. Implementation, tests and a PR were explicitly authorized by the owner after the read-only audit; no merge or deployment is authorized by that decision.
