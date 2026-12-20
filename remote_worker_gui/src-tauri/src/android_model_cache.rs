@@ -57,7 +57,7 @@ pub(crate) fn verify_model_cancellable<R: Read>(
     }
     if cancelled() { return Err(io::Error::new(io::ErrorKind::Interrupted, "GGUF verification cancelled")); }
     Ok(count == size && prefix == *b"GGUF" &&
-        format!("{:x}", hash.finalize()) == digest)
+        crate::hexfmt::hex(hash.finalize()) == digest)
 }
 
 fn regular_file(path: &Path) -> Result<Option<fs::Metadata>, String> {
@@ -322,7 +322,7 @@ mod tests {
             serial));
         fs::create_dir(&root).unwrap();
         let bytes = b"GGUFtest-file-model".to_vec();
-        let digest = format!("{:x}", Sha256::digest(&bytes));
+        let digest = crate::hexfmt::hex(Sha256::digest(&bytes));
         (root, digest, bytes)
     }
 

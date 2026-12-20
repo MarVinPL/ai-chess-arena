@@ -121,7 +121,7 @@ pub(crate) fn verify_apk_stream<R: Read>(
     }
     if bytes_read != candidate.size { return Ok(false); }
     let digest = sha.finalize();
-    let actual = format!("{digest:x}");
+    let actual = crate::hexfmt::hex(digest);
     Ok(actual == candidate.expected_sha256)
 }
 
@@ -150,7 +150,7 @@ mod tests {
     fn streaming_digest_checks_exact_size_and_bytes() {
         use std::io::Cursor;
         let payload = vec![b'W'; 2048];
-        let expected = format!("{:x}", Sha256::digest(&payload));
+        let expected = crate::hexfmt::hex(Sha256::digest(&payload));
         let mut candidate = select_apk_candidate(&release(), "worker-v1.2.3").unwrap();
         candidate.size = payload.len() as u64;
         candidate.expected_sha256 = expected;
