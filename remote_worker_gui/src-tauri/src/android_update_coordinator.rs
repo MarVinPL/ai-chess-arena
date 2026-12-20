@@ -14,7 +14,7 @@ const MAX_FUTURE_SKEW_MS: u64 = 5_000;
 
 pub(crate) fn random_nonce() -> Result<String, String> {
     let mut bytes = [0u8; 16];
-    getrandom::getrandom(&mut bytes)
+    getrandom::fill(&mut bytes)
         .map_err(|_| "Brak bezpiecznego źródła losowości")?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect::<String>())
 }
@@ -339,7 +339,7 @@ fn valid_worker_id(worker_id: &str) -> bool {
 
 #[allow(dead_code)]
 fn update_http_client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
+    crate::tls::client_builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(12))
         .build().map_err(|_| "Nie można utworzyć klienta HTTPS".into())
@@ -547,7 +547,7 @@ pub(crate) async fn reserve_update(
     }
     let endpoint = coordinator_endpoint(base, "update-reserve")?;
     let mut secret = [0u8; 32];
-    getrandom::getrandom(&mut secret)
+    getrandom::fill(&mut secret)
         .map_err(|_| "Brak losowego tokenu rezerwacji")?;
     let hold_token: String = secret.iter().map(|b| format!("{b:02x}")).collect();
     let pending = crate::android_update_recovery::PendingHold {
@@ -698,7 +698,7 @@ mod interrupted_update {
         let reply: Reply = serde_json::from_value(body)
             .map_err(|_| "Nieprawidłowe potwierdzenie przerwanej aktualizacji")?;
         let r = reply.receipt;
-        let hold_sha = format!("{:x}", Sha256::digest(pending.hold_token.as_bytes()));
+        let hold_sha = crate::hexfmt::hex(Sha256::digest(pending.hold_token.as_bytes()));
         if nonce.len() != 32 || !nonce.bytes().all(|c|
                 c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
             || !reply.authenticated || reply.source != "coordinator" || reply.nonce != nonce
@@ -799,7 +799,7 @@ mod interrupted_update {
         let stop = verify_offer(crate::bounded_json_response(response, 4096).await?,
                                 worker_id, &origin, &nonce)?;
         let mut secret = [0u8; 32];
-        getrandom::getrandom(&mut secret).map_err(|_| "Brak losowego tokenu rezerwacji")?;
+        getrandom::fill(&mut secret).map_err(|_| "Brak losowego tokenu rezerwacji")?;
         let pending = PendingHold {
             server, worker_id: worker_id.to_owned(),
             hold_token: secret.iter().map(|b| format!("{b:02x}")).collect(),
@@ -855,7 +855,7 @@ mod interrupted_update {
                     "job_id":op.stop.job_id,"request_id":op.stop.request_id,
                     "lease_sha256":op.stop.lease_sha256,"checkpoint_sha256":op.stop.checkpoint_sha256,
                     "release_operation_id":op.release_operation_id,
-                    "hold_sha256":format!("{:x}",Sha256::digest(p.hold_token.as_bytes())),
+                    "hold_sha256":crate::hexfmt::hex(Sha256::digest(p.hold_token.as_bytes())),
                     "created_at_unix_ms":100_000,"expires_at_unix_ms":400_000,
                     "state":"reserved","install_allowed":false,"resume_available":false}})
         }
@@ -953,7 +953,7 @@ impl VerifiedUpdateRelease {
 
 #[cfg(any(target_os = "android", test))]
 fn release_matches_hold(response: &Value, hold_token: &str) -> bool {
-    let digest = format!("{:x}", Sha256::digest(hold_token.as_bytes()));
+    let digest = crate::hexfmt::hex(Sha256::digest(hold_token.as_bytes()));
     response.get("hold_sha256").and_then(Value::as_str) == Some(digest.as_str())
         && response.get("released_at_unix_ms").and_then(Value::as_u64)
             .is_some_and(|time| time > 0)
@@ -1216,7 +1216,7 @@ pub(crate) async fn offer_supervisor_handoff(
     }
     let endpoint = coordinator_endpoint(base, "native-stop-handoff")?;
     let nonce = random_nonce()?;
-    let lease_sha256 = format!("{:x}", Sha256::digest(lease_token.as_bytes()));
+    let lease_sha256 = crate::hexfmt::hex(Sha256::digest(lease_token.as_bytes()));
     let response = update_http_client()?.post(endpoint)
         .json(&serde_json::json!({
             "worker_id": worker_id, "token": machine_token, "nonce": nonce,
@@ -1583,7 +1583,7 @@ impl VerifiedSupervisedStop {
         handoff.verify_binding(base, worker_id)?;
         let (job, _, lease) = self.0.recovery_identity(base, worker_id)
             .map_err(|_| "Niezgodne przekazanie nadzorowanego STOP")?;
-        if job != handoff.job_id() || format!("{:x}", Sha256::digest(lease.as_bytes())) != handoff.lease_sha256() {
+        if job != handoff.job_id() || crate::hexfmt::hex(Sha256::digest(lease.as_bytes())) != handoff.lease_sha256() {
             return Err("Dowód STOP dotyczy innej generacji".into());
         }
         Ok(())
@@ -1614,7 +1614,7 @@ impl VerifiedSupervisedStop {
             || body.get("job_id").and_then(Value::as_str) != Some(job_id.as_str())
             || body.get("request_id").and_then(Value::as_str) != Some(request_id.as_str())
             || body.get("lease_sha256").and_then(Value::as_str) != Some(lease_token_sha256.as_str())
-            || format!("{:x}", Sha256::digest(lease.as_bytes())) != *lease_token_sha256
+            || crate::hexfmt::hex(Sha256::digest(lease.as_bytes())) != *lease_token_sha256
             || !body.get("checkpoint_sha256").and_then(Value::as_str)
                 .is_some_and(crate::android_model_cache::valid_digest)
         {
@@ -1659,7 +1659,7 @@ mod tests {
     fn supervised_stop_proof_matches_worker_nonce_instruction_and_lease() {
         use sha2::{Digest, Sha256};
         let lease = "a".repeat(64);
-        let digest = format!("{:x}", Sha256::digest(lease.as_bytes()));
+        let digest = crate::hexfmt::hex(Sha256::digest(lease.as_bytes()));
         let request = "1".repeat(32);
         let base = "https://arena.example/";
         let worker = "worker_12345678";
@@ -1847,7 +1847,7 @@ mod tests {
     #[test]
     fn release_requires_the_exact_hold_and_committed_timestamp() {
         let hold = "a".repeat(64);
-        let digest = format!("{:x}", Sha256::digest(hold.as_bytes()));
+        let digest = crate::hexfmt::hex(Sha256::digest(hold.as_bytes()));
         assert!(!release_matches_hold(&serde_json::json!({}), &hold));
         let receipt = serde_json::json!({"hold_sha256":digest,"released_at_unix_ms":10});
         assert!(release_matches_hold(&receipt, &hold));
@@ -1992,7 +1992,7 @@ pub(crate) async fn test_unavailable_stop_transport(
         }
     });
     let endpoint = reqwest::Url::parse(&format!("https://{address}/api/remote-workers/native-stop-recovery")).unwrap();
-    let client = reqwest::Client::builder().no_proxy()
+    let client = crate::tls::client_builder().no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(4)).build().unwrap();
     let result = stop_request_at(endpoint, client, StopRoute::Recovery,
@@ -2019,7 +2019,7 @@ mod stop_transport_tests {
             "state":"stop_recovery_validated","install_allowed":false,"dispatch_allowed":false});
         if received {
             v["state"] = serde_json::json!("stop_report_received");
-            v["lease_sha256"] = serde_json::json!(format!("{:x}", Sha256::digest("b".repeat(64).as_bytes())));
+            v["lease_sha256"] = serde_json::json!(crate::hexfmt::hex(Sha256::digest("b".repeat(64).as_bytes())));
         }
         v
     }
@@ -2099,7 +2099,7 @@ mod stop_transport_tests {
             write!(stream, "HTTP/1.1 {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\nLocation: http://127.0.0.1:1/\r\n\r\n", status, body.len()).unwrap();
             let _ = stream.write_all(&body);
         });
-        let client = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none())
+        let client = crate::tls::client_builder().no_proxy().redirect(reqwest::redirect::Policy::none())
             .timeout(std::time::Duration::from_secs(4)).build().unwrap();
         let endpoint = reqwest::Url::parse(&format!("http://{address}/")).unwrap();
         let result = stop_request_at(endpoint, client, route, BASE, WORKER, "synthetic-token", NONCE, &report()).await;
@@ -2211,7 +2211,7 @@ mod stop_transport_tests {
         tauri::async_runtime::block_on(
             crate::credential_journal::tests::check_http_receipt_drain(raw, |stored| async move {
                 let report = crate::android_native_stop_outbox::test_decode_stop(&stored);
-                let client = reqwest::Client::builder().no_proxy()
+                let client = crate::tls::client_builder().no_proxy()
                     .redirect(reqwest::redirect::Policy::none())
                     .timeout(std::time::Duration::from_secs(3)).build().unwrap();
                 receipt_with_retry(

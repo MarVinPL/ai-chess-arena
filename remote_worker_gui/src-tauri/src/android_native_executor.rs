@@ -122,7 +122,7 @@ fn supervise<T>(
     on_stop: impl FnOnce(JoinHandle<T>, Result<(), String>, String, Instant) -> Result<String, String>,
 ) -> Result<Supervised<T>, String> {
     let mut engine = EngineThread { owner: Some(owner), signal, observations };
-    let digest = format!("{:x}", Sha256::digest(lease_token.as_bytes()));
+    let digest = crate::hexfmt::hex(Sha256::digest(lease_token.as_bytes()));
     let completion = loop {
         if cancelled.load(Ordering::Acquire) || Instant::now() >= deadline {
             observations.mark_outcome(crate::android_model_lifecycle::OwnerOutcome::Cancelled);
@@ -196,7 +196,7 @@ fn post_join_stop(
     quiescence: impl FnOnce() -> Result<(), String>,
     persist: impl FnOnce(&str) -> Result<(), String>,
 ) -> Result<bool, String> {
-    let digest = format!("{:x}", Sha256::digest(lease_token.as_bytes()));
+    let digest = crate::hexfmt::hex(Sha256::digest(lease_token.as_bytes()));
     let request = stop_for_lease(instruction, job_id, &digest)?;
     quiescence()?;
     match request {
@@ -354,7 +354,7 @@ mod android {
         }
         let assignment = exact_v4_job(&reply, None)?;
         let job: Job = serde_json::from_value(assignment.clone()).map_err(|_| "Nieprawidłowy przydział v4")?;
-        if job.job_id != handoff.job_id() || format!("{:x}", Sha256::digest(job.lease_token.as_bytes())) != handoff.lease_sha256()
+        if job.job_id != handoff.job_id() || crate::hexfmt::hex(Sha256::digest(job.lease_token.as_bytes())) != handoff.lease_sha256()
             || !(1..=600).contains(&job.timeout_seconds) || !(1..=1024).contains(&job.max_tokens) {
             return Err("Przydział nie odpowiada dziennikowi przekazania".into());
         }
@@ -592,7 +592,7 @@ mod tests {
         StopInstruction::NativeStopCheckpoint {
             job_id: "game_12345678".into(),
             request_id: "b".repeat(32),
-            lease_token_sha256: format!("{:x}", Sha256::digest(lease.as_bytes())),
+            lease_token_sha256: crate::hexfmt::hex(Sha256::digest(lease.as_bytes())),
         }
     }
 
@@ -622,7 +622,7 @@ mod tests {
             || std::future::ready(Ok(polls.pop_front().unwrap())),
             || std::future::ready(Err("assignment fenced".into())),
         )).unwrap();
-        let digest = format!("{:x}", Sha256::digest(lease.as_bytes()));
+        let digest = crate::hexfmt::hex(Sha256::digest(lease.as_bytes()));
         assert_eq!(stop_for_lease(stop, "game_12345678", &digest).unwrap(), Some("b".repeat(32)));
         assert!(polls.is_empty());
 

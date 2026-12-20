@@ -56,7 +56,7 @@ pub(crate) async fn send_observation(server: &str, worker_id: &str, channel: &st
         evidence_kind: if installed_version_code.is_some() { "package_manager" } else { "declared" },
         observed_at: system_unix_ms()? / 1000,
     };
-    let client = reqwest::Client::builder()
+    let client = crate::tls::client_builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(8))
         .build().map_err(|_| "Błąd klienta HTTPS")?;

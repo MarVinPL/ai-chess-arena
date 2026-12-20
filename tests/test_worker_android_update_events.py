@@ -64,7 +64,7 @@ def test_update_flow_reports_each_phase_after_it_happened():
 def test_intent_correlation_is_never_reused_on_retry():
     install = LIB.split("async fn install_downloaded_worker_apk(", 1)[1].split("\n}\n", 1)[0]
     assert "if used.contains(&selection_id)" in install
-    assert "getrandom::getrandom(&mut random)" in install
+    assert "getrandom::fill(&mut random)" in install
 
 
 def test_ui_passes_only_history_target_to_download_and_verify():
