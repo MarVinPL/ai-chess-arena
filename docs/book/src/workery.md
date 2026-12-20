@@ -165,3 +165,7 @@ GUI Workera używa tokenów kolorów panelu (#749) z trybem jasnym według syste
 ## Ekrany zakładek Workera (#755)
 
 Kroki połączenia, przycisk „Pokaż/Ukryj” dla tokenu (zmienia tylko typ pola), karta sprawdzonego wydania i wyraźniejszy podgląd zadania. Bramy aktualizatora i STOP bez zmian. Szczegóły: [wspólne elementy Workera](workery-wspolne.md#ekrany-zakładek-workera-755).
+
+## Ikona skoczka Areny (#811)
+
+Wszystkie ikony Workera pokazują logo skoczka Areny, tę samą grafikę co favicon panelu WWW (#809): ikona launchera Androida (`android-pawn.svg`, nazwa historyczna), ikony Windows (`icon.ico`) i Linux (PNG) oraz logo w nagłówku aplikacji (inline SVG). Szczegóły plików: `remote_worker_gui/ICONS.md`. Nowa ikona trafia do użytkowników dopiero z następnym wydaniem; zmiana nie jest wydaniem i nie zmienia RELEASE NO-GO.
