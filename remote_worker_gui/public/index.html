@@ -158,7 +158,7 @@ input[type=range]{accent-color:var(--ac);min-height:44px}
 <p class="muted">Uzgodnienie nie włącza udostępniania. W razie zmiany powiązania poprzednia zgoda na serwerze może pozostać niepotwierdzona.</p>
 <p id="telemetrySharingStatus" class="muted" role="status" aria-live="polite">Udostępnianie wyłączone lokalnie; stan Areny nieznany.</p>
 </div>
-</section></section></div><section class="panel updates-panel" id="worker-tab-updates" data-worker-tab="updates" style="margin-top:16px" aria-labelledby="updateTitle"><h2 id="updateTitle">Aktualizacje aplikacji</h2><label for="updateChannel">Kanał aktualizacji</label><select id="updateChannel" aria-describedby="updateChannelHelp"><option value="latest">Latest — stabilne</option><option value="pre-release">Pre-release — testowe</option></select><p class="muted" id="updateChannelHelp">Kanał określa, które wydania zobaczysz. Sam wybór nie pobiera ani nie instaluje APK.</p><p class="muted" id="updateStatus" role="status">Sprawdź dostępne wydanie. Po pobraniu i weryfikacji APK możesz osobno rozpocząć instalację.</p><div id="windowsUpdater"><button type="button" id="checkWindowsUpdate">Sprawdź aktualizację Windows</button><p class="muted" id="windowsUpdateStatus" role="status">Aktualizator Windows sprawdza wyłącznie wydania podpisane kluczem minisign projektu. Instalacja z aplikacji jest jeszcze wyłączona.</p></div>
+</section></section></div><section class="panel updates-panel" id="worker-tab-updates" data-worker-tab="updates" style="margin-top:16px" aria-labelledby="updateTitle"><h2 id="updateTitle">Aktualizacje aplikacji</h2><label for="updateChannel">Kanał aktualizacji</label><select id="updateChannel" aria-describedby="updateChannelHelp"><option value="latest">Latest — stabilne</option><option value="pre-release">Pre-release — testowe</option></select><p class="muted" id="updateChannelHelp">Kanał określa, które wydania zobaczysz. Sam wybór nie pobiera ani nie instaluje APK.</p><p class="muted" id="updateStatus" role="status">Sprawdź dostępne wydanie. Po pobraniu i weryfikacji APK możesz osobno rozpocząć instalację.</p><div id="windowsUpdater" hidden><button type="button" id="checkWindowsUpdate">Sprawdź aktualizację Windows</button><p class="muted" id="windowsUpdateStatus" role="status">Aktualizator Windows sprawdza wyłącznie wydania podpisane kluczem minisign projektu. Instalacja z aplikacji jest jeszcze wyłączona.</p></div>
 <dl id="updateCandidateDetails" hidden aria-label="Szczegóły sprawdzonego wydania">
  <dt>Wydanie</dt><dd id="updateCandidateTag"></dd>
  <dt>versionCode</dt><dd id="updateCandidateCode"></dd>
@@ -1797,6 +1797,12 @@ document.getElementById('previewJob').addEventListener('click',async()=>{
  const button=document.getElementById('checkWindowsUpdate');
  const status=document.getElementById('windowsUpdateStatus');
  if(!button||!status)return;
+ // Show the Windows block only in the Windows app (WebView2 reports "Windows NT").
+ // Android/Linux/macOS keep it hidden; the native command is a no-op there anyway.
+ const block=document.getElementById('windowsUpdater');
+ const onWindows=/Windows NT/.test(String(navigator.userAgent||''))&&!/Android/i.test(String(navigator.userAgent||''));
+ if(block)block.hidden=!onWindows;
+ if(!onWindows)return;
  let checking=false;
  button.addEventListener('click',async()=>{
   const invoke=window.__TAURI__?.core?.invoke;
