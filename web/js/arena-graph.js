@@ -284,6 +284,9 @@
   });
   $('ag-reset').addEventListener('click', function () { defaults(); buildFilters(); rebuild(); });
   window.addEventListener('resize', function () { if (model) { fit(); draw(); } });
+  // #753: redraw with the new palette when the panel theme changes.
+  document.addEventListener('arena-theme-change', function () { if (model) draw(); });
+  if (window.matchMedia) { var scheme = window.matchMedia('(prefers-color-scheme: light)'); if (scheme.addEventListener) scheme.addEventListener('change', function () { if (model) draw(); }); }
   function fail(text) { stateEl.textContent = text; }
   defaults();
   fetch('/api/arena-graph/model', {credentials: 'same-origin', cache: 'no-store'}).then(function (r) {

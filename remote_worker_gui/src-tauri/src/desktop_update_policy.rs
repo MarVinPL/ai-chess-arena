@@ -180,6 +180,15 @@ mod tests {
     }
 
     #[test]
+    fn repository_config_enables_updater_with_owner_key() {
+        // Issue #724: the owner's public key (id FF40658E0BC01354) is in tauri.conf.json.
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let updater = conf.pointer("/plugins/updater");
+        assert_eq!(updater_state(updater), UpdaterState::Configured);
+        assert_ne!(updater.unwrap()["pubkey"].as_str().unwrap().trim(), TEST_PUBKEY_B64.trim());
+    }
+
+    #[test]
     fn missing_or_unreviewed_config_keeps_updater_off() {
         assert_eq!(updater_state(None), UpdaterState::NotConfigured);
         assert_eq!(updater_state(Some(&json!({"pubkey": "", "endpoints": [UPDATE_ENDPOINT], "requireSignedVersion": true}))), UpdaterState::NotConfigured);

@@ -99,9 +99,14 @@ def _conf(tmp_path, pubkey, version="0.1.6"):
     return path
 
 
-def test_repository_config_is_refused_until_owner_adds_public_key(capsys):
+def test_repository_config_carries_owner_public_key(capsys):
     conf = ROOT / "remote_worker_gui/src-tauri/tauri.conf.json"
-    assert m.main(["check-config", "--conf", str(conf)]) == 1
+    assert m.main(["check-config", "--conf", str(conf)]) == 0
+    assert "UPDATER_CONFIG_OK" in capsys.readouterr().out
+
+
+def test_empty_public_key_is_refused(tmp_path, capsys):
+    assert m.main(["check-config", "--conf", str(_conf(tmp_path, ""))]) == 1
     assert "pubkey is empty" in capsys.readouterr().err
 
 
