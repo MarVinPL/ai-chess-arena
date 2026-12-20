@@ -8,6 +8,34 @@ GRAPH_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src '
 HTML_CSP = {'graph.html': GRAPH_CSP}
 
 
+# Browser tab icons: fixed files, no session needed (the login page shows them too).
+# Exact URL allowlist, no user input reaches the filesystem path.
+PUBLIC_ICONS = {
+    '/favicon.svg': ('web/icons/favicon.svg', 'image/svg+xml'),
+    '/favicon.ico': ('web/icons/favicon.ico', 'image/x-icon'),
+    '/apple-touch-icon.png': ('web/icons/apple-touch-icon.png', 'image/png'),
+}
+
+
+def send_public_icon(self, ROOT, url_path):
+    """Serve a tab icon before the session gate; False when the path is not an icon."""
+    entry = PUBLIC_ICONS.get(url_path)
+    if entry is None:
+        return False
+    filename, content_type = entry
+    body = (ROOT / filename).read_bytes()
+    self.send_response(200)
+    self.send_header('Content-Type', content_type)
+    self.send_header('Content-Length', str(len(body)))
+    self.send_header('Cache-Control', 'public, max-age=86400')
+    self.send_header('X-Content-Type-Options', 'nosniff')
+    if content_type == 'image/svg+xml':
+        self.send_header('Content-Security-Policy', "default-src 'none'")
+    self.end_headers()
+    self.wfile.write(body)
+    return True
+
+
 def send_html_file(self, ROOT, filename, code=200):
     body = (ROOT / filename).read_bytes()
     self.send_response(code)
