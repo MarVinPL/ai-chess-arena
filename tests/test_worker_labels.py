@@ -98,3 +98,69 @@ def test_worker_can_rename_itself_with_its_own_token(tmp_path):
         assert worker_labels.read_labels(path) == {'worker_id'.replace('worker_id', 'worker_12345678'): 'Telefon Marcina'}
     finally:
         server.shutdown(); server.server_close(); t.join(timeout=3)
+
+
+HIDE = wla.HIDE_PATH
+
+
+def hide(http, cookie, csrf, payload):
+    return call(http, HIDE, "POST", payload, cookie=cookie, csrf=csrf)
+
+
+def registry(db):
+    """Run the real registry read route against ``db`` with a minimal handler."""
+    import threading
+    import web_panel_read_api
+
+    class Handler:
+        sent = None
+
+        def send_json(self, data, status=200):
+            self.sent = (status, data)
+
+    handler = Handler()
+    web_panel_read_api.dispatch_panel_read(
+        handler, "/api/remote-workers/registry", "/api/remote-workers/registry", "arena",
+        DB=db, lock=threading.Lock(), state={}, get_live=lambda: {}, search_hf_models=None,
+        _read_tournament_events=None, _event_journal=None, tournament_preflight=None)
+    assert handler.sent[0] == 200
+    return handler.sent[1]
+
+
+def test_admin_hides_and_shows_worker_in_registry(http, store_db):
+    cookie, csrf, _ = login(http, "arena")
+    status, raw, _ = hide(http, cookie, csrf, {"worker_id": "phone-worker-01", "hidden": True})
+    assert status == 200 and json.loads(raw) == {"ok": True, "worker_id": "phone-worker-01", "hidden": True}
+    assert worker_labels.read_hidden(store_db) == {"phone-worker-01"}
+    data = registry(store_db)
+    assert data["workers"] == [] and data["hidden_workers"] == ["phone-worker-01"]
+    # The credential itself is untouched.
+    with sqlite3.connect(store_db) as conn:
+        assert conn.execute("SELECT revoked_at FROM worker_tokens").fetchone() == (None,)
+    assert hide(http, cookie, csrf, {"worker_id": "phone-worker-01", "hidden": False})[0] == 200
+    assert worker_labels.read_hidden(store_db) == set()
+    data = registry(store_db)
+    assert [w["worker_id"] for w in data["workers"]] == ["phone-worker-01"] and "hidden_workers" not in data
+
+
+@pytest.mark.parametrize("user", ["op", "view"])
+def test_hide_denied_for_non_admin(http, store_db, user):
+    cookie, csrf, _ = login(http, user)
+    assert hide(http, cookie, csrf, {"worker_id": "phone-worker-01", "hidden": True})[0] == 403
+    assert worker_labels.read_hidden(store_db) == set()
+
+
+def test_hide_anonymous_denied(http, store_db):
+    assert call(http, HIDE, "POST", {"worker_id": "phone-worker-01", "hidden": True})[0] == 401
+
+
+@pytest.mark.parametrize("payload,status", [
+    ({"worker_id": "unknown-worker-99", "hidden": True}, 404),
+    ({"worker_id": "phone-worker-01", "hidden": "yes"}, 400),
+    ({"worker_id": "phone-worker-01"}, 400),
+    ({"worker_id": "phone-worker-01", "hidden": True, "x": 1}, 400),
+    ({"worker_id": "short", "hidden": True}, 400)])
+def test_hide_validation(http, store_db, payload, status):
+    cookie, csrf, _ = login(http, "arena")
+    assert hide(http, cookie, csrf, payload)[0] == status
+    assert worker_labels.read_hidden(store_db) == set()

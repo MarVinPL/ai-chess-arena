@@ -136,3 +136,5 @@ Wygląd panelu ma jedną warstwę tokenów: `web/css/theme-tokens.css` (kolory d
 Tabela `worker_labels` (worker_id, label, updated_at, updated_by) przechowuje nazwy wyświetlane Workerów obok tożsamości technicznej; moduły `worker_labels.py` (magazyn) i `worker_label_admin.py` (adapter HTTP) nie są importowane przez trasy maszynowe.
 
 Rotacja tokena Workera (#691): `WorkerTokenStore.rotate` podmienia skrót tokenu istniejącego `worker_id` w jednej transakcji `BEGIN IMMEDIATE` i zapisuje receipt w `worker_credential_rotations`; trasa `/api/admin/worker-credentials/rotate` jest w tym samym module Admina co tworzenie.
+
+Ukrywanie Workera (#691): `worker_labels.set_hidden` zapisuje id w tabeli `worker_hidden`, a trasa rejestru `/api/remote-workers/registry` odfiltrowuje takie id z listy `workers` i zwraca je w `hidden_workers`.

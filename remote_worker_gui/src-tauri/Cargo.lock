@@ -48,6 +48,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-updater",
  "tokio",
+ "webpki-root-certs",
 ]
 
 [[package]]
