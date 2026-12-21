@@ -152,12 +152,11 @@ function nordFocusSetup(box){
  if(document.getElementById('nordFocus'))return;
  const main=document.querySelector('main.shell');if(!main)return;
  const css=document.createElement('style');
- css.textContent='body.nord-focus main.shell>*:not(header):not(#nordFocus),body.nord-focus #workerTabs{display:none!important}';
+ css.textContent='body.nord-focus>*:not(#nordFocus){display:none!important}#nordFocus{padding:max(48px,env(safe-area-inset-top)) 16px 16px}';
  document.head.appendChild(css);
  const wrap=document.createElement('section');wrap.id='nordFocus';
  const toggle=document.createElement('button');toggle.type='button';toggle.className='secondary';
- const header=main.querySelector('header');
- if(header&&header.parentNode===main)header.after(wrap);else main.prepend(wrap);
+ document.body.prepend(wrap);
  wrap.appendChild(box);wrap.appendChild(toggle);
  function set(on){document.body.classList.toggle('nord-focus',on);toggle.textContent=on?'Pokaż całą aplikację':'Pokaż tylko test Qwen4';}
  toggle.addEventListener('click',()=>set(!document.body.classList.contains('nord-focus')));
