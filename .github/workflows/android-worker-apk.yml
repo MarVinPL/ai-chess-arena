@@ -316,6 +316,11 @@ jobs:
         run: |
           set -euo pipefail
           bash android/build_embedded_llama.sh
+      - name: Build and bundle pinned optional nord engine for ARM64
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash android/build_nord_engine.sh
       - name: Fingerprint generated Gradle dependency inputs
         id: modules
         working-directory: .
@@ -372,7 +377,7 @@ jobs:
           "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -P 16 4 "$apk"
           python3 -I ../scripts/verify_android_native.py "$apk"
           entries="$(unzip -Z1 "$apk")"
-          for name in llama ggml ggml-base ggml-cpu arena_llama_bridge; do
+          for name in llama ggml ggml-base ggml-cpu arena_llama_bridge nord_engine; do
             grep -Fxq "lib/arm64-v8a/lib${name}.so" <<< "$entries"
           done
           python3 android/verify_apk_launcher.py "$apk"

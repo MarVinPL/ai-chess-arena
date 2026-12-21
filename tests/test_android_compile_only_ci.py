@@ -156,6 +156,8 @@ def test_compile_only_verifier_success_and_refusal_without_android_runtime():
                     for lib in ("llama", "ggml", "ggml-base", "ggml-cpu", "arena_llama_bridge", "arena_worker_lib"):
                         if case != "library" or lib != "ggml":
                             z.writestr(f"lib/arm64-v8a/lib{lib}.so", elf_fixture(align=4096 if case == "elf" and lib == "llama" else 16384))
+                    # Optional nord engine (#861): a PIE executable packaged as a jniLib.
+                    z.writestr("lib/arm64-v8a/libnord_engine.so", elf_fixture(interp=b"/system/bin/linker64\0"))
             env = dict(os.environ, ANDROID_HOME=str(root / "sdk"), RUNNER_TEMP=td,
                        MOCK_CERT=CERT if case == "cert" else "a"*64,
                        MOCK_SIGN="no" if case == "signature" else "yes",

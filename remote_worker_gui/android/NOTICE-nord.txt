@@ -1,7 +1,8 @@
-nord engine (Issue #841, experimental)
+nord engine (optional engine, Issues #841 and #861)
 Source: https://github.com/off-grid-ai/qwen4-phone, commit 1dab7b50e9cab87e40d03f0a99d724f884309c66, engine/nord
 Authors: Mohammed Ali Chherawalla / Off Grid AI. The upstream repository declares no license;
-the AI Chess Arena owner decided on 2026-12-21 to proceed (see #841). Not for public release.
+the AI Chess Arena owner decided on 2026-12-21 to use it and to ship it as an optional engine,
+off by default (see #841, #861).
 
 Portions (engine/nord/tables.h, IQ lookup tables) are copied from llama.cpp, ggml/src/ggml-common.h:
 

@@ -1,18 +1,17 @@
 #!/usr/bin/env bash
-# Issue #841 (A3, experimental, OFF): build the nord engine for Qwen4-35B-A3B
+# Issue #841/#861: build the optional nord engine for Qwen4-35B-A3B
 # (off-grid-ai/qwen4-phone) as an app-private executable packaged like a
 # native library (jniLibs/arm64-v8a/libnord_engine.so), so Android extracts it
 # to nativeLibraryDir, the only app location it may execute from.
 #
-# Opt-in only: runs when ARENA_EXPERIMENTAL_NORD=1. No release workflow calls
-# it, so no published APK contains nord (RELEASE NO-GO in #841).
+# Called by the Android CI and trusted release builds after
+# build_embedded_llama.sh (#861). The engine ships OFF: the person enables
+# "Opcjonalny silnik Qwen4-35B (nord)" in the app before anything is
+# downloaded or run. Builds with ARENA_EXPERIMENTAL_NORD=1 are the separate
+# test app (#841), which has it always on.
 # CPU-only build (no GPU/DSP glue), ARMv8.2-A + dotprod + fp16, 16 KiB pages.
 set -euo pipefail
 umask 022
-if [ "${ARENA_EXPERIMENTAL_NORD:-0}" != 1 ]; then
-  echo 'nord engine not built (set ARENA_EXPERIMENTAL_NORD=1; experimental, #841)'
-  exit 0
-fi
 
 NORD_COMMIT=1dab7b50e9cab87e40d03f0a99d724f884309c66
 NORD_REPO=https://github.com/off-grid-ai/qwen4-phone.git

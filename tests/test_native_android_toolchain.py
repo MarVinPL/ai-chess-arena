@@ -421,7 +421,7 @@ class NativeToolchainTests(unittest.TestCase):
                     isolated.pin_ndk(bad, anchor)
 
 
-def elf_fixture(needed=("libc.so",), *, align=16384, machine=183, load_offset=0):
+def elf_fixture(needed=("libc.so",), *, align=16384, machine=183, load_offset=0, interp=None):
     # Synthetic data only. No compiler, linker, or executable instructions.
     data = bytearray(1024)
     table = b"\0"
@@ -432,7 +432,12 @@ def elf_fixture(needed=("libc.so",), *, align=16384, machine=183, load_offset=0)
     dynamic = [(1, n) for n in offsets] + [(5, 512), (10, len(table)), (0, 0)]
     ident = b"\x7fELF\x02\x01\x01" + b"\0" * 9
     struct.pack_into("<16sHHIQQQIHHHHHH", data, 0, ident, 3, machine, 1, 0,
-                     64, 0, 0, 64, 56, 2, 0, 0, 0)
+                     64, 0, 0, 64, 56, 2 if interp is None else 3, 0, 0, 0)
+    if interp is not None:
+        # PT_INTERP of a PIE executable; bytes only, nothing runs.
+        data[900:900 + len(interp)] = interp
+        struct.pack_into("<IIQQQQQQ", data, 176, 3, 4, 900, 900, 900,
+                         len(interp), len(interp), 1)
     struct.pack_into("<IIQQQQQQ", data, 64, 1, 5, load_offset, 0, 0,
                      len(data) - load_offset, len(data), align)
     struct.pack_into("<IIQQQQQQ", data, 120, 2, 4, 256, 256, 256,
@@ -500,6 +505,25 @@ class ElfTests(unittest.TestCase):
             self.make_apk(extra=(("lib/arm64-v8a/libllama.so", elf_fixture()),))
         with self.assertRaisesRegex(ValueError, "duplicate APK entry"):
             apk.verify_apk(self.path)
+
+    def test_only_the_nord_engine_may_be_a_pie_executable(self):
+        linker = b"/system/bin/linker64\0"
+        libs = {n: elf_fixture() for n in apk.WORKER}
+        libs["libnord_engine.so"] = elf_fixture(("libc.so", "libm.so", "libdl.so"), interp=linker)
+        self.make_apk(libs)
+        self.assertEqual(apk.verify_apk(self.path)["libnord_engine.so"], {"libc.so", "libm.so", "libdl.so"})
+        # Any other library with an interpreter, a foreign interpreter, or an
+        # engine without one is refused.
+        for name, data in (("libllama.so", elf_fixture(interp=linker)),
+                           ("libnord_engine.so", elf_fixture(interp=b"/tmp/evil\0")),
+                           ("libnord_engine.so", elf_fixture(interp=b"/system/bin/linker\0")),
+                           ("libnord_engine.so", elf_fixture())):
+            with self.subTest(name=name, interp=data[900:920]):
+                bad = dict(libs)
+                bad[name] = data
+                self.make_apk(bad)
+                with self.assertRaisesRegex(ValueError, "interpreter"):
+                    apk.verify_apk(self.path)
 
     def test_supervisor_different_required_set(self):
         self.make_apk({"libarena_stop_probe.so": elf_fixture()})

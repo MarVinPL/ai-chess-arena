@@ -104,3 +104,7 @@ Konfiguracja Tauri zawiera sekcję `plugins.updater` z kluczem publicznym właś
 ## Instalator Windows (#724, etap 2a)
 
 Bundling jest włączony tylko nakładką `tauri.windows.conf.json`; bazowa konfiguracja dalej ma `bundle.active=false`. CI Windows buduje i testuje (cicha instalacja/deinstalacja) niepodpisany instalator NSIS. To dowód kompilacji i instalowalności na hostowanym runnerze, nie odbiór na fizycznym Windows ani wydanie.
+
+## Opcjonalny silnik nord w APK (#861)
+
+Build Android CI i zaufane wydanie dołączają `libnord_engine.so` (plik wykonywalny PIE z przypiętego commitu `off-grid-ai/qwen4-phone@1dab7b5`, NDK r30, ARM64, strony 16 KiB). Silnik jest wyłączony, dopóki użytkownik go nie włączy w aplikacji; wydanie APK z nim nadal wymaga zwykłej decyzji właściciela. Windows i Linux go nie zawierają.
