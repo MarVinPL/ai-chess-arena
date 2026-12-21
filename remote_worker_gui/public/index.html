@@ -158,7 +158,8 @@ function nordRenderFiles(details){
   const anchor=document.getElementById('nordExperimentState');anchor.after(list);
  }
  const order={downloading:0,checking:1,paused:2,failed:3,queued:4,missing:5,verified:6};
- const rows=details.slice().sort((a,b)=>(order[a.state]??9)-(order[b.state]??9));
+ // Files at 100% (verified or being checked) are hidden; the summary counts them.
+ const rows=details.filter(d=>d.state!=='verified'&&!(d.state!=='failed'&&d.size>0&&d.bytes>=d.size)).sort((a,b)=>(order[a.state]??9)-(order[b.state]??9));
  list.replaceChildren(...rows.map(d=>{
   const li=document.createElement('li');
   const pct=d.size?Math.floor(d.bytes*1000/d.size)/10:0;
