@@ -252,6 +252,8 @@ pub(crate) fn load_verified_embedded_model(
         || crate::android_update_install_journal::load()?.is_some() {
         return Err("Aktualizacja APK blokuje uruchomienie modelu".into());
     }
+    // #295 practical path: small model + free RAM checked before start.
+    gate.plan_model(expected_size)?;
     gate.storage(0)?;
     gate.verify(Operation::Load, true)?;
     probe_embedded_llama_library()?;
@@ -288,6 +290,7 @@ pub(crate) fn load_verified_embedded_model(
     if unsafe { open(raw_path.as_ptr()) } != 0 {
         return Err("Wbudowany silnik nie załadował modelu GGUF".into());
     }
+    gate.mark_model_loaded();
     Ok(EmbeddedLlamaModel {
         close, is_open, generate, _lib: lib, _verified_file: verified,
         _not_send: PhantomData,
@@ -355,6 +358,7 @@ pub(crate) async fn run_reserved_benchmark(base: String, worker: String)
                 requested
             };
             let mut gate = Gate::new()?;
+            gate.plan_model(model.size_bytes)?;
             gate.verify(Operation::Benchmark, true)?;
             let load_started = Instant::now();
             let engine = load_verified_embedded_model(&model.sha256, model.size_bytes, interrupted, &mut gate)?;

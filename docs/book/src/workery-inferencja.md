@@ -34,7 +34,17 @@ Istniejąca ręczna diagnostyka wyświetla snapshot #394: fazę w chwili odczytu
 
 ## Admission zasobów przed natywnym wykonaniem (#295, etap A)
 
-Natywny executor w istniejącym ownerze, ładowanie modelu i ręczny benchmark korzystają ze wspólnej bramki preferencji; przed inicjalizacją llama.cpp i generacją sprawdzają tę samą rewizję, istniejące uprawnienia oraz zasoby. Bez wiarygodnej estymacji dodatkowego szczytu pamięci zwracają odmowę przed load, bez sztucznych kosztów, bez pobierania lub benchmarku dla uzyskania estymacji. Zachowano legalne UCI, konfigurację mostu, join, cleanup, STOP/ACK, istniejący lease i brak aktywacji dispatchu/benchmarku/nadzorcy. Odrębny etap dostarczy estymator i applied evidence.
+Natywny executor w istniejącym ownerze, ładowanie modelu i ręczny benchmark korzystają ze wspólnej bramki preferencji; przed inicjalizacją llama.cpp i generacją sprawdzają tę samą rewizję, istniejące uprawnienia oraz zasoby. Od 21.12.2026 zamiast pełnej estymacji szczytu pamięci stosują praktyczne sprawdzenie wolnej RAM przed startem (sekcja niżej); bez pobierania lub benchmarku dla uzyskania estymacji. Zachowano legalne UCI, konfigurację mostu, join, cleanup, STOP/ACK, istniejący lease i brak aktywacji dispatchu/benchmarku/nadzorcy. Odrębny etap dostarczy estymator i applied evidence.
+
+## Praktyczne sprawdzenie RAM przed startem (#295, 21.12.2026)
+
+Decyzja właściciela z 21.12.2026: zamiast pełnego dowodu granicy pamięci (F3B NO-GO) Worker Android uruchamia tylko małe modele i sprawdza wolną RAM tuż przed załadowaniem. `android_resource_gate::check_memory` dopuszcza Load/Inference/Benchmark, gdy:
+
+- plik GGUF ma najwyżej 3 GiB (`MAX_SMALL_MODEL_BYTES`), inaczej błąd `model_too_large`;
+- szacunek = rozmiar pliku + 512 MiB + 1/8 rozmiaru (kontekst 2048, KV, bufory) mieści się w `max_execution_ram_bytes`, jeśli operator go ustawił;
+- `ActivityManager.MemoryInfo` podaje `availMem` co najmniej szacunek + rezerwa RAM operatora (minimum 512 MiB) i `lowMemory=false`; za mało RAM daje `insufficient_memory`, brak odczytu `memory_unknown`.
+
+Błąd kończy zadanie przed otwarciem modelu. Po udanym `arena_llama_model_open` ta sama sesja nie liczy modelu ponownie (mmap). To sprawdzenie przed startem, nie twardy limit pamięci ani MemoryEstimate. `NATIVE_DISPATCH_ENABLED`, `SUPERVISOR_HANDOFF_ENABLED` i ręczny benchmark pozostają wyłączone do osobnej zgody.
 
 ## Źródła i ograniczenia estymatora pamięci (#295, etap B)
 
@@ -52,11 +62,11 @@ Most C++ udostępnia arena_llama_planner_metadata_v1 wyłącznie jako ograniczon
 
 ## Powiązanie dowodu cache z rzeczywistą weryfikacją (#295, C1)
 
-CacheObservation dotyczy dokładnego ApprovedGguf po readbacku z istniejącej ścieżki przygotowania. Dopasowanie wymaga model/version/decision/digest/size, nie tylko nazwy modelu lub digestu. Odmowa lub anulowanie końcowej autoryzacji nie publikuje kandydata. Nie zmieniono istniejącego ponownego pełnego SHA przed otwarciem modelu. Nie dowodzi to załadowania modelu, rezydencji wag, applied revision ani pamięci RAM; MemoryEstimate nadal unknown, wszystkie pełne składniki null, gate Load/Inference/Benchmark nadal odmawia. Nie zmieniono statycznego planera B.
+CacheObservation dotyczy dokładnego ApprovedGguf po readbacku z istniejącej ścieżki przygotowania. Dopasowanie wymaga model/version/decision/digest/size, nie tylko nazwy modelu lub digestu. Odmowa lub anulowanie końcowej autoryzacji nie publikuje kandydata. Nie zmieniono istniejącego ponownego pełnego SHA przed otwarciem modelu. Nie dowodzi to załadowania modelu, rezydencji wag, applied revision ani pamięci RAM; MemoryEstimate nadal unknown, wszystkie pełne składniki null; Load/Inference/Benchmark przechodzą wyłącznie przez praktyczne sprawdzenie wolnej RAM przed startem (sekcja niżej). Nie zmieniono statycznego planera B.
 
 ## Zakres sprawdzonych limitów (#295, C2)
 
-last_preparation_check zachowuje rewizję sprawdzoną przez Gate, policy_version=1, rodzaj sprawdzanej operacji prepare/reuse, owner_kind=preparation_operation i znaczniki czasu końcowego sprawdzenia, dysku i energii. Dla aktywnych limitów baterii/termiki/ładowania zapisuje rzeczywiście odczytane wartości; not_configured lub not_required bez wartości observed. RAM reserve, max execution RAM, max context i threads oznaczają not_applicable w prepare/reuse, nawet gdy zapisano preferencje. Nie ma pomiaru RAM ani zastosowanego limitu; Load/Inference/Benchmark nadal odmawiają przy braku kompletnego MemoryEstimate. Historyczny dowód przygotowania nie przypisuje się do current_session, verified_digest, efektywnych getterów lub last_complete_measurement silnika. applied_revision pozostaje null nawet gdy istnieją historyczne pomiary runtime, ponieważ nie ma dowodu wykonania z zatwierdzonymi limitami i pełną autoryzacją pamięci.
+last_preparation_check zachowuje rewizję sprawdzoną przez Gate, policy_version=1, rodzaj sprawdzanej operacji prepare/reuse, owner_kind=preparation_operation i znaczniki czasu końcowego sprawdzenia, dysku i energii. Dla aktywnych limitów baterii/termiki/ładowania zapisuje rzeczywiście odczytane wartości; not_configured lub not_required bez wartości observed. RAM reserve, max execution RAM, max context i threads oznaczają not_applicable w prepare/reuse, nawet gdy zapisano preferencje. Prepare/reuse nie mierzy RAM i nie stosuje limitu; Load/Inference/Benchmark wymagają praktycznego sprawdzenia wolnej RAM przed startem (sekcja niżej), nie kompletnego MemoryEstimate. Historyczny dowód przygotowania nie przypisuje się do current_session, verified_digest, efektywnych getterów lub last_complete_measurement silnika. applied_revision pozostaje null nawet gdy istnieją historyczne pomiary runtime, ponieważ nie ma dowodu wykonania z zatwierdzonymi limitami i pełną autoryzacją pamięci.
 
 ## Odrębne obserwacje przygotowania i silnika (#295, C3)
 

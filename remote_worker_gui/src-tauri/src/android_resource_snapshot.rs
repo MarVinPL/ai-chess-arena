@@ -76,6 +76,19 @@ pub(crate) fn safety_energy() -> Result<SafetyEnergy, String> {
     platform::safety_energy()
 }
 
+/// System RAM as Android reports it right now (#295 practical pre-start check).
+#[cfg(target_os = "android")]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct SystemMemory {
+    pub(crate) available_bytes: Option<u64>,
+    pub(crate) low_memory: Option<bool>,
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn system_memory() -> Result<SystemMemory, String> {
+    platform::system_memory()
+}
+
 #[cfg(target_os = "android")]
 mod platform {
     use super::*;
@@ -197,6 +210,28 @@ mod platform {
         })
         .flatten();
         super::SafetyEnergy { battery_percent, charging, thermal_status }
+    }
+
+    pub(super) fn system_memory() -> Result<super::SystemMemory, String> {
+        // Explicit operation boundary only; no telemetry state is touched.
+        with_android_context(|env, context| {
+            let low_memory = optional(env, |env| {
+                let manager = system_service(env, context, "activity")?;
+                if manager.is_null() {
+                    return Ok(None);
+                }
+                let info = env.new_object(jni::jni_str!("android/app/ActivityManager$MemoryInfo"), jni::jni_sig!("()V"), &[])?;
+                env.call_method(&manager, jni::jni_str!("getMemoryInfo"), jni::jni_sig!("(Landroid/app/ActivityManager$MemoryInfo;)V"),
+                    &[JValue::Object(&info)],
+                )?;
+                Ok(Some(env.get_field(&info, jni::jni_str!("lowMemory"), jni::jni_sig!("Z"))?.z()?))
+            })
+            .flatten();
+            Ok(super::SystemMemory {
+                available_bytes: memory_bytes(env, context, "availMem"),
+                low_memory,
+            })
+        })
     }
 
     pub(super) fn safety_energy() -> Result<super::SafetyEnergy, String> {
