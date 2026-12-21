@@ -146,3 +146,19 @@ Ukrywanie Workera (#691): `worker_labels.set_hidden` zapisuje id w tabeli `worke
 ## Ikona karty przeglądarki przed bramką sesji (#809)
 
 `server.py` w `do_GET`, zaraz po publicznym odczycie wydań Androida, wywołuje `web_panel_assets.send_public_icon`. Funkcja obsługuje wyłącznie trzy stałe ścieżki z allowlisty `PUBLIC_ICONS` (`/favicon.svg`, `/favicon.ico`, `/apple-touch-icon.png`, pliki w `web/icons/`); dla każdej innej ścieżki zwraca `False` i żądanie trafia jak dotąd do `web_panel_backend.py`. Dzięki temu ikona jest widoczna na stronie logowania, a granica sesji dla `/assets/*`, stron i `/api/*` się nie zmienia.
+
+## Kliencki moduł analityki modeli (#834)
+
+Podsumowanie stylu gry poszczególnych modeli (bilans kolorów, rozkład sposobów zakończenia i repertuar debiutów) zostało wydzielone do niezależnych zasobów `web/js/model-analytics.js` i `web/css/model-analytics.css`, zarejestrowanych w statycznej allowliście `web_panel_assets.py` i ładowanych w `index.html` przed `arena.js`. Moduł eksportuje czyste funkcje `classifyTermination`, `computeModelAnalytics` oraz `buildTerminationSvg` przez `module.exports` i `window.ArenaModelAnalytics`, wykorzystuje opcjonalnie `window.ArenaEcoOpenings.classifyOpening` (lub przekazany `options.classifyOpening`) do klasyfikacji top 3 debiutów i pasywnie przechwytuje wyłącznie odpowiedzi `GET /api/games` przez `response.clone()` — bez zmian w backendzie, bazie SQLite ani w `web/js/arena.js`.
+
+## Kliencki moduł inspektora pozycji FEN / UCI (#833)
+
+Walidacja 6 pól FEN (`parseAndValidateFen`), odtwarzanie kanonicznego zapisu (`buildNormalizedFen`) oraz inspekcja pozycji FEN i sekwencji ruchów UCI (`inspectPosition`, z delegacją do `window.ArenaEvalBar` i `window.ArenaEcoOpenings` oraz równoważnym lokalnym fallbackiem) zostały wydzielone do samowystarczalnego modułu `web/js/fen-sandbox.js` (eksportującego `SANDBOX_PRESETS`, `parseAndValidateFen`, `buildNormalizedFen` i `inspectPosition` przez `module.exports` i `window.ArenaFenSandbox`) oraz arkusza `web/css/fen-sandbox.css`. Pliki są ładowane w `index.html` przed `arena.js` i serwowane przez jawną allowlistę `web_panel_assets.py`, bez modyfikacji `web/js/arena.js`, backendu ani bazy danych.
+
+## Kliencki moduł syntezowanych dźwięków ruchów (#835)
+
+Synteza dźwięków ruchów szachowych została wydzielona do samowystarczalnego modułu klienckiego `web/js/sound-fx.js` (eksportującego `STORAGE_KEY`, `SOUND_PROFILES`, `classifyMoveSound` i `createSoundEngine` przez `module.exports` oraz `window.ArenaSoundFx`) i arkusza `web/css/sound-fx.css`, ładowanych w `index.html` przed `arena.js` i zarejestrowanych w dokładnej allowliście `web_panel_assets.py`. Moduł pasywnie obserwuje odczyty `GET /api/live` przez `response.clone()` bez modyfikacji `arena.js`, backendu ani schematu bazy danych, deduplikuje zdarzenia po tożsamości partii, liczbie ruchów i stanie zakończenia gry oraz pomija odtwarzanie na początkowej migawce po załadowaniu strony.
+
+## Drabinka pucharowa potęg dwójki i niezmienniki (#836)
+
+Poprawka w `league.next_draft_match` i `league.draft_champion` nie zmienia schematu SQLite ani tras HTTP: runda `round_no = 0` jest rezerwowana wyłącznie dla rzeczywistych meczów play-in przy niepotęgowej liczbie zakwalifikowanych (`n < size`), natomiast dla `n == size` (`2, 4, 8, ...`) drabinka rozpoczyna się od `round_no = 1` w kolejności `_seed_order(size)` i tylko zakończony finał z `round_no >= 1` wyznacza mistrza. Zestaw `tests/test_tournament_schedule_invariants.py` weryfikuje te niezmienniki razem z harmonogramem ligowym i rundą eksportu PGN przez `web_panel_read_api.py` i `tournament_statistics.py`.
