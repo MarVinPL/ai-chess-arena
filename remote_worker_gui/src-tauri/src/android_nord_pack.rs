@@ -105,11 +105,22 @@ pub(crate) fn acquire() -> Result<Busy, String> {
 pub(crate) fn cancel() { CANCEL.store(true, Ordering::Release); }
 pub(crate) fn busy() -> bool { BUSY.load(Ordering::Acquire) }
 
+fn err_chain(e: reqwest::Error) -> String {
+    let mut out = e.to_string();
+    let mut src = std::error::Error::source(&e);
+    while let Some(s) = src { out.push_str(": "); out.push_str(&s.to_string()); src = s.source(); }
+    out
+}
+
 /// Download every missing file with HTTP Range resume, verifying each one.
 /// `free_bytes` reads usable space on the same volume as `root`.
 pub(crate) async fn download_all(root: &Path, free_bytes: impl Fn() -> Result<u64, String>) -> Result<(), String> {
     use reqwest::{redirect, header};
-    use crate::android_model_download::allowed_redirect;
+    // Hugging Face serves large files from its own CDN hosts (*.hf.co), which change over time.
+    fn allowed_redirect(u: &reqwest::Url) -> bool {
+        u.scheme() == "https" && u.port().is_none() && u.username().is_empty() && u.password().is_none()
+            && u.host_str().is_some_and(|h| h == "huggingface.co" || h.ends_with(".huggingface.co") || h == "hf.co" || h.ends_with(".hf.co"))
+    }
     fs::create_dir_all(root).map_err(|_| "Nie można utworzyć katalogu modelu".to_string())?;
     if free_bytes()? < space_needed(root) {
         return Err(format!("Za mało miejsca: potrzeba ok. {:.1} GB wolnego", space_needed(root) as f64 / 1e9));
@@ -128,17 +139,24 @@ pub(crate) async fn download_all(root: &Path, free_bytes: impl Fn() -> Result<u6
         if have < f.size {
             let mut req = client.get(file_url(f)).header(header::USER_AGENT, "ai-chess-arena-worker-nord-experiment");
             if have > 0 { req = req.header(header::RANGE, format!("bytes={have}-")); }
-            let mut resp = req.send().await.map_err(|_| format!("Nie udało się pobrać {}", f.name))?;
-            if !allowed_redirect(resp.url()) { return Err("Niezaufany adres pobierania".into()); }
+            let mut resp = req.send().await.map_err(|e| format!("Nie udało się pobrać {}: {}", f.name, err_chain(e.without_url())))?;
+            if !allowed_redirect(resp.url()) { return Err(format!("Niezaufany adres pobierania: {}", resp.url().host_str().unwrap_or("?"))); }
             match resp.status().as_u16() {
                 206 if have > 0 => {}
                 200 => { have = 0; }
-                s => return Err(format!("Serwer zwrócił {s} dla {}", f.name)),
+                s => {
+                    let to = resp.headers().get(header::LOCATION).and_then(|v| v.to_str().ok())
+                        .and_then(|v| reqwest::Url::parse(v).ok()).and_then(|u| u.host_str().map(str::to_owned));
+                    return Err(match to {
+                        Some(h) => format!("Serwer zwrócił {s} dla {} (przekierowanie na {h})", f.name),
+                        None => format!("Serwer zwrócił {s} dla {}", f.name),
+                    });
+                }
             }
             let mut out = OpenOptions::new().create(true).write(true).append(have > 0).truncate(have == 0)
                 .open(&p).map_err(|_| "Nie można zapisać pliku tymczasowego".to_string())?;
             let mut since_check = 0u64;
-            while let Some(chunk) = resp.chunk().await.map_err(|_| format!("Przerwane pobieranie {} (wznów)", f.name))? {
+            while let Some(chunk) = resp.chunk().await.map_err(|e| format!("Przerwane pobieranie {} (wznów): {}", f.name, err_chain(e.without_url())))? {
                 if CANCEL.load(Ordering::Acquire) { return Err("Przerwano (można wznowić)".into()); }
                 have += chunk.len() as u64;
                 if have > f.size { let _ = fs::remove_file(&p); return Err(format!("{} większy niż oczekiwano", f.name)); }

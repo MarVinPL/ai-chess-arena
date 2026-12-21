@@ -147,6 +147,7 @@ input[type=range]{accent-color:var(--ac);min-height:44px}
 let nordPoll=null;
 function nordGb(b){return (b/1e9).toFixed(1)+' GB';}
 let nordSamples=[];
+let nordLastError='';
 // Experimental build only: show just this test, with a switch back to the full app.
 // Inline style properties (CSSOM) only: Tauri's CSP blocks <style> elements added at runtime.
 function nordFocusSetup(box){
@@ -190,7 +191,7 @@ async function nordRefresh(){
  nordFocusSetup(box);
  const state=document.getElementById('nordExperimentState');
  const free=st.free_bytes==null?'nieznane':nordGb(st.free_bytes);
- state.textContent=(st.complete?'Model pobrany i sprawdzony ('+st.verified_files+'/'+st.files+' plików).':'Pobrano '+nordGb(st.downloaded)+' z '+nordGb(st.total)+' ('+(st.total?Math.floor(st.downloaded*1000/st.total)/10:0).toFixed(1)+'%, '+st.verified_files+'/'+st.files+' plików sprawdzonych).')+' Wolne miejsce: '+free+'.'+(st.busy?' Trwa operacja…':'')+nordEta(st);
+ state.textContent=(st.complete?'Model pobrany i sprawdzony ('+st.verified_files+'/'+st.files+' plików).':'Pobrano '+nordGb(st.downloaded)+' z '+nordGb(st.total)+' ('+(st.total?Math.floor(st.downloaded*1000/st.total)/10:0).toFixed(1)+'%, '+st.verified_files+'/'+st.files+' plików sprawdzonych).')+' Wolne miejsce: '+free+'.'+(st.busy?' Trwa operacja…':'')+nordEta(st)+(nordLastError&&!st.busy?' Ostatni błąd: '+nordLastError:'');
  document.getElementById('nordDownload').disabled=st.busy||st.complete;
  document.getElementById('nordTest').disabled=st.busy||!st.complete;
  document.getElementById('nordRemove').disabled=st.busy||st.downloaded===0;
@@ -202,9 +203,9 @@ function nordStopPoll(){if(nordPoll){clearInterval(nordPoll);nordPoll=null;}}
 async function nordRun(command,doneText){
  const invoke=window.__TAURI__?.core?.invoke;
  const state=document.getElementById('nordExperimentState');
- nordStartPoll();
+ nordStartPoll();nordLastError='';
  try{const r=await invoke(command);await nordRefresh();if(doneText)state.textContent=doneText+' '+state.textContent;return r;}
- catch(error){await nordRefresh();state.textContent='Błąd: '+String(error||'nieznany')+'. '+state.textContent;return null;}
+ catch(error){nordLastError=String(error||'nieznany');await nordRefresh();return null;}
  finally{nordStopPoll();void nordRefresh();}
 }
 document.getElementById('nordDownload').addEventListener('click',()=>{void nordRun('nord_experiment_download','Gotowe.');});
