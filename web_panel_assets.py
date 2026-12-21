@@ -88,6 +88,8 @@ def send_panel_asset(self, ROOT, url_path):
         '/assets/board-shortcuts.js': ('web/js/board-shortcuts.js', 'text/javascript; charset=utf-8'),
         '/assets/model-analytics.css': ('web/css/model-analytics.css', 'text/css; charset=utf-8'),
         '/assets/model-analytics.js': ('web/js/model-analytics.js', 'text/javascript; charset=utf-8'),
+        '/assets/fen-sandbox.css': ('web/css/fen-sandbox.css', 'text/css; charset=utf-8'),
+        '/assets/fen-sandbox.js': ('web/js/fen-sandbox.js', 'text/javascript; charset=utf-8'),
     }
     for style in ('cburnett', 'merida', 'shapes', 'chessnut'):
         for color in 'wb':

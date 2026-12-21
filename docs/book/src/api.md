@@ -182,3 +182,7 @@ Allowlista statyczna `web_panel_assets.py` dostała jawnie wymienione zasoby `GE
 ## Zasoby statyczne analityki modeli (#834)
 
 Allowlista statyczna `web_panel_assets.py` została rozszerzona o dwa jawnie wymienione zasoby: `GET /assets/model-analytics.css` (`text/css; charset=utf-8`) oraz `GET /assets/model-analytics.js` (`text/javascript; charset=utf-8`), serwowane wyłącznie za bramką sesji panelu WWW z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`. Moduł działa wyłącznie po stronie klienta na bazie istniejącego odczytowego endpointu `GET /api/games`; zamrożony inwentarz tras HTTP i kontrakty `/api/*` pozostają bez zmian.
+
+## Zasoby statyczne inspektora pozycji FEN / UCI (#833)
+
+Allowlista statyczna `web_panel_assets.py` została rozszerzona o dwa jawnie wymienione zasoby: `GET /assets/fen-sandbox.css` (`text/css; charset=utf-8`) oraz `GET /assets/fen-sandbox.js` (`text/javascript; charset=utf-8`), serwowane wyłącznie za bramką sesji panelu WWW z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`. Moduł działa wyłącznie po stronie przeglądarki i nie wprowadza nowych tras HTTP ani zmian w inwentarzu `/api/*`.
