@@ -842,7 +842,7 @@ def next_draft_match(tournament_id):
   if last is None:
    n=len(seeds); size=1
    while size<n: size*=2
-   playin=2*n-size
+   playin=0 if n==size else 2*n-size
    if playin:
     lower=list(range(n-playin+1,n+1))
     pairs=[(seed_map[lower[i]],seed_map[lower[-1-i]]) for i in range(len(lower)//2)]
@@ -895,7 +895,7 @@ def record_draft_result(pairing_id,result):
 def draft_champion(tournament_id):
  with connect() as c:
   last=c.execute("SELECT MAX(round_no) FROM tournament_pairings WHERE tournament_id=? AND stage='draft'",(tournament_id,)).fetchone()[0]
-  if last is None: return None
+  if last is None or last==0: return None
   rows=c.execute("SELECT winner_model_id,status FROM tournament_pairings WHERE tournament_id=? AND stage='draft' AND round_no=? ORDER BY match_no",(tournament_id,last)).fetchall()
   if len(rows)==1 and rows[0]['status']=='completed': return rows[0]['winner_model_id']
   return None

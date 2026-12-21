@@ -164,7 +164,7 @@ class SyntheticInventoryTests(unittest.TestCase):
         self.assertEqual(report["capacity_profile"], "HOLD")
         self.assertEqual(report["execution"], "HOLD")
         self.assertEqual(report["reclaim_credit"], 0)
-        self.assertFalse(h.QUALIFIED_PROFILES)
+        self.assertEqual(set(h.QUALIFIED_PROFILES), {"20261129.29.1"})
         lines = list(s.report_lines(report))
         rebuilt = json.loads("".join(line.split(" ", 2)[2] for line in lines[1:-1]))
         self.assertEqual(rebuilt, report)

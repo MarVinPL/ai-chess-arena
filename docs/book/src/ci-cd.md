@@ -594,6 +594,10 @@ Każda ścieżka zapisu jest sprawdzana: brak dowiązań w rodzicach, właściwe
 
 Raport kanoniczny JSON wiąże repozytorium, SHA, workflow, run/attempt/job, `ImageOS`/`ImageVersion`, mounty, stan przed/po i szczyty zajętości puli; w logu jako `STAGING_QUALIFICATION_BEGIN`, numerowane `PART` do 8000 znaków i `END` z SHA-256, a także artefakt `staging-qualification-<run>-<attempt>` (14 dni). Wynik `PHYSICAL_EVIDENCE_PASS` daje jedynie `profile_candidate` ze statusem CANDIDATE_ONLY; `QUALIFIED_PROFILES` w `hosted_disk_admission.py` pozostaje pusty do osobnego odbioru właściciela. Każda luka (admission, granice puli, niepełny staging, niezgodność drzewa, sondy, sprzątanie, wyjątek) daje NO-GO i kod wyjścia 1.
 
+### Zatwierdzony profil stagingu (#631, 21.12.2026)
+
+Właściciel zatwierdził pierwszy wpis `QUALIFIED_PROFILES` na podstawie przebiegu PHYSICAL_EVIDENCE_PASS (PR #825, run 50781316716, attempt 1, `ImageVersion=20261129.29.1`, raport SHA-256 `06846802556d3ac2ef3cecc733083ef8249f9b1831f789aee2b95e140cc76449`). Wpis obejmuje wyłącznie ten obraz i fazy `setup` oraz `bootstrap` dla roli `sdk`, z granicą równą fizycznie egzekwowanej puli: 6000000000 B i 65000 i-węzłów (zmierzony szczyt 4797505536 B / 57643). Fazy configure, cold, snapshot i warm nie mają zmierzonej granicy, więc `profile_bounds()` nadal odmawia trybów configure i cold-warm jako niekompletnych (CAPACITY_HOLD). Inna wersja obrazu runnera daje odmowę „no approved image”; nowy obraz wymaga nowego przebiegu kwalifikacji i osobnej zgody. Wpis nie uruchamia żadnego builda, cache ani sprzątania obrazu.
+
 ## Poprawki regresji CI po #577 (#645)
 
 Po scaleniu #577 (`npm 12.2.3`, Node 26.15.0, Rust 1.100.1) skorygowano trzy niezgodności na runnerach GitHub:

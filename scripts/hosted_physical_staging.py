@@ -15,7 +15,7 @@ drift, identity mismatch or interruption fail closed. Cleanup removes only the
 two image files created by this run, after unmount.
 
 The result is evidence only. QUALIFIED_PROFILES in hosted_disk_admission.py
-stays empty; a profile needs separate acceptance by the owner.
+changes only by a separate owner acceptance and its own PR.
 """
 import argparse
 import hashlib
@@ -588,7 +588,7 @@ def main():
                 "image_version": ctx["image_version"], "status": "CANDIDATE_ONLY",
                 "pool_peak_used_bytes": report["staging"]["peak"]["pool_used_bytes"],
                 "pool_peak_used_inodes": report["staging"]["peak"]["pool_used_inodes"],
-                "note": "not admitted; QUALIFIED_PROFILES stays empty until owner acceptance"}
+                "note": "not admitted; QUALIFIED_PROFILES changes only by owner acceptance"}
         report["report_sha256"] = canonical(report)[1]
         (args.evidence_dir / "report.json").write_text(
             json.dumps(report, sort_keys=True, indent=1) + "\n", encoding="utf-8")
