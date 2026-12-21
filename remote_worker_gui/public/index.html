@@ -142,6 +142,53 @@ input[type=range]{accent-color:var(--ac);min-height:44px}
 <p class="muted" id="nativeDiagnosticFeedback" role="status" aria-live="polite">Obecność bibliotek i plików nie potwierdza gotowości do obliczeń.</p>
 <p class="muted">Próba sieciowa HEAD nie pobiera modeli. HTTPS jest poprawnym wynikiem negocjacji.</p>
 <div id="phoneModelDownload"><h3>Model na telefon</h3><p class="muted">Lista modeli dopuszczonych przez Arenę (do 3 GiB). Pobieranie zużywa dane, lepiej przez Wi-Fi i przy ładowaniu.</p><div class="buttons"><button id="listPhoneModels" type="button" class="secondary" data-icon="↻">Pokaż modele do pobrania</button></div><ul id="phoneModelList" class="phone-model-list"></ul><p class="muted" id="phoneModelStatus" role="status" aria-live="polite">Lista wymaga połączenia z Areną i zapisanego tokenu.</p></div>
+<div id="nordExperiment" hidden><h3>Qwen4-35B na telefonie (eksperyment)</h3><p class="muted">Wersja testowa: model off-grid-ai/qwen4-35b-a3b-phone (ok. 23,9 GB) pobierany prosto z Hugging Face do pamięci aplikacji i lokalny test 5 ruchów na silniku nord. Bez Areny i bez turniejów. Pobieraj przez Wi-Fi, przy ładowaniu.</p><p class="muted" id="nordExperimentState" role="status" aria-live="polite">Sprawdzanie…</p><div class="buttons"><button id="nordDownload" type="button" class="secondary" data-icon="↓">Pobierz / wznów</button><button id="nordTest" type="button" class="secondary" data-icon="▶">Test 5 ruchów</button><button id="nordCancel" type="button" class="secondary">Przerwij</button><button id="nordRemove" type="button" class="secondary">Usuń model (24 GB)</button></div><ul id="nordResults" class="phone-model-list"></ul></div><script>
+// Issue #841: local Qwen4/nord experiment; visible only in experimental APKs.
+let nordPoll=null;
+function nordGb(b){return (b/1e9).toFixed(1)+' GB';}
+async function nordRefresh(){
+ const invoke=window.__TAURI__?.core?.invoke;
+ if(typeof invoke!=='function')return null;
+ let st;try{st=await invoke('nord_experiment_status');}catch(error){return null;}
+ const box=document.getElementById('nordExperiment');
+ if(!st||!st.enabled){box.hidden=true;return st;}
+ box.hidden=false;
+ const state=document.getElementById('nordExperimentState');
+ const free=st.free_bytes==null?'nieznane':nordGb(st.free_bytes);
+ state.textContent=(st.complete?'Model pobrany i sprawdzony ('+st.verified_files+'/'+st.files+' plików).':'Pobrano '+nordGb(st.downloaded)+' z '+nordGb(st.total)+' ('+st.verified_files+'/'+st.files+' plików sprawdzonych).')+' Wolne miejsce: '+free+'.'+(st.busy?' Trwa operacja…':'');
+ document.getElementById('nordDownload').disabled=st.busy||st.complete;
+ document.getElementById('nordTest').disabled=st.busy||!st.complete;
+ document.getElementById('nordRemove').disabled=st.busy||st.downloaded===0;
+ document.getElementById('nordCancel').disabled=!st.busy;
+ return st;
+}
+function nordStartPoll(){if(!nordPoll)nordPoll=setInterval(()=>{void nordRefresh();},3000);}
+function nordStopPoll(){if(nordPoll){clearInterval(nordPoll);nordPoll=null;}}
+async function nordRun(command,doneText){
+ const invoke=window.__TAURI__?.core?.invoke;
+ const state=document.getElementById('nordExperimentState');
+ nordStartPoll();
+ try{const r=await invoke(command);await nordRefresh();if(doneText)state.textContent=doneText+' '+state.textContent;return r;}
+ catch(error){await nordRefresh();state.textContent='Błąd: '+String(error||'nieznany')+'. '+state.textContent;return null;}
+ finally{nordStopPoll();void nordRefresh();}
+}
+document.getElementById('nordDownload').addEventListener('click',()=>{void nordRun('nord_experiment_download','Gotowe.');});
+document.getElementById('nordCancel').addEventListener('click',()=>{const invoke=window.__TAURI__?.core?.invoke;if(typeof invoke==='function')void invoke('nord_experiment_cancel');});
+document.getElementById('nordRemove').addEventListener('click',()=>{void nordRun('nord_experiment_remove','Usunięto.');});
+document.getElementById('nordTest').addEventListener('click',async()=>{
+ const list=document.getElementById('nordResults');list.replaceChildren();
+ const state=document.getElementById('nordExperimentState');
+ state.textContent='Uruchamiam silnik (ładowanie ok. 30 s), potem 5 ruchów po ok. 10–20 s…';
+ const r=await nordRun('nord_experiment_test');
+ if(!r)return;
+ const add=t=>{const li=document.createElement('li');li.textContent=t;list.append(li);};
+ add('Ładowanie modelu: '+r.load_s.toFixed(1)+' s');
+ let ok=0;
+ for(const m of r.moves){if(m.ok){ok++;add('LEGALNY '+m.move+' · '+m.seconds.toFixed(1)+' s (prompt '+m.prompt_tokens+' tok, prefill '+m.prefill_s.toFixed(1)+' s)');}else add('BŁĄD · '+m.seconds.toFixed(1)+' s · '+m.error);}
+ add('Wynik: '+ok+'/'+r.moves.length+' · zatrzymanie '+r.shutdown_s.toFixed(2)+' s'+(r.cancelled?' · przerwano':''));
+});
+void nordRefresh();
+</script>
 </div><p id="localInferenceStatus" class="muted" role="status" aria-live="polite">Aby liczyć na telefonie, uruchom lokalny llama.cpp na porcie 8088, a następnie sprawdź połączenie z Areną.</p></section><section class="panel job-panel" id="worker-tab-job" data-worker-tab="job"><h2>Aktualne zadanie</h2><div class="metric">Model podglądu: <strong id="jobModel" style="word-break:break-all">Brak</strong></div><div class="metric">FEN: <strong id="jobPosition" style="word-break:break-all">—</strong></div><div class="metric">ID: <strong id="jobMove">—</strong></div><div class="metric"><span class="muted">Model SHA-256</span><strong id="myAssignedModel">Brak</strong></div><div class="metric"><span class="muted">Zadanie</span><strong id="myAssignedGame">—</strong></div><div class="metric"><span class="muted">Wykonywanie</span><strong id="myAssignedStatus">Brak przydziału</strong></div><div id="myWorkerBoardSection" hidden><p class="muted" id="myWorkerBoardTitle"></p><div id="myWorkerBoard" class="worker-board" role="img" aria-label="Szachownica partii wykonywanej przez ten telefon"></div><p class="muted" id="myWorkerBoardProgress" role="status"></p></div><p class="muted" id="myWorkerBoardEmpty">Brak aktywnej partii przypisanej do tego telefonu.</p></section><section class="panel" id="worker-tab-limits-device" data-worker-tab="limits"><h2>Stan urządzenia</h2><div class="metric"><span class="muted">Połączenie</span><span class="status" id="connectionStatus">Nieaktywne</span></div><div class="metric"><span class="muted">Wykonywanie obliczeń</span><strong>Wyłączone</strong></div><div class="metric"><span class="muted">Wykorzystanie zasobów</span><strong>Brak pomiaru</strong></div>
 <section id="androidHardwarePanel" aria-labelledby="androidHardwareTitle" hidden>
 <h3 id="androidHardwareTitle">Sprzęt Androida</h3>
@@ -545,6 +592,7 @@ async function downloadPhoneModel(model,button){
  }
 }
 document.getElementById('listPhoneModels').addEventListener('click',()=>{void listPhoneModels();});
+
 document.getElementById('checkQuicProtocol').addEventListener('click',()=>{void inspectQuicProtocol();});
 
 const phoneStartButton=document.getElementById('start');
@@ -1958,4 +2006,5 @@ document.getElementById('previewJob').addEventListener('click',async()=>{
   ['saveToken','forgetToken','disconnect'].forEach(function(id){var b=document.getElementById(id);if(b)b.addEventListener('click',function(){set(false);});});
   set(false);
 }());
+
 </script></body></html>
