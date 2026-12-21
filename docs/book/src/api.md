@@ -186,3 +186,7 @@ Allowlista statyczna `web_panel_assets.py` została rozszerzona o dwa jawnie wym
 ## Zasoby statyczne inspektora pozycji FEN / UCI (#833)
 
 Allowlista statyczna `web_panel_assets.py` została rozszerzona o dwa jawnie wymienione zasoby: `GET /assets/fen-sandbox.css` (`text/css; charset=utf-8`) oraz `GET /assets/fen-sandbox.js` (`text/javascript; charset=utf-8`), serwowane wyłącznie za bramką sesji panelu WWW z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`. Moduł działa wyłącznie po stronie przeglądarki i nie wprowadza nowych tras HTTP ani zmian w inwentarzu `/api/*`.
+
+## Zasoby statyczne syntezowanych dźwięków ruchów (#835)
+
+Allowlista statyczna `web_panel_assets.py` została rozszerzona o dwa jawnie wymienione zasoby: `GET /assets/sound-fx.css` (`text/css; charset=utf-8`) oraz `GET /assets/sound-fx.js` (`text/javascript; charset=utf-8`), serwowane wyłącznie za bramką sesji panelu WWW z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`. Moduł działa wyłącznie po stronie przeglądarki (pasywny odczyt `GET /api/live` przez `response.clone()`, Web Audio API bez zewnętrznych plików audio) i nie dodaje żadnych tras `/api/*` ani zmian po stronie backendu.

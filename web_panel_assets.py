@@ -90,6 +90,8 @@ def send_panel_asset(self, ROOT, url_path):
         '/assets/model-analytics.js': ('web/js/model-analytics.js', 'text/javascript; charset=utf-8'),
         '/assets/fen-sandbox.css': ('web/css/fen-sandbox.css', 'text/css; charset=utf-8'),
         '/assets/fen-sandbox.js': ('web/js/fen-sandbox.js', 'text/javascript; charset=utf-8'),
+        '/assets/sound-fx.css': ('web/css/sound-fx.css', 'text/css; charset=utf-8'),
+        '/assets/sound-fx.js': ('web/js/sound-fx.js', 'text/javascript; charset=utf-8'),
     }
     for style in ('cburnett', 'merida', 'shapes', 'chessnut'):
         for color in 'wb':
