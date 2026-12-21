@@ -14,7 +14,7 @@ Do fizycznego odbioru stosować wyłącznie zatwierdzone, właściwie podpisane 
 
 ## Inferencja i modele
 
-W kodzie znajdują się moduły osadzonego llama.cpp, natywnego executora, cyklu życia modelu, preflight, cache, pobierania i QUIC. Aktualną wartość źródłowej bramki natywnego dispatchu podaje [generowana macierz](workery-platformy.md#bramki-z-kodu). Według rozliczenia [#295](https://github.com/MarVinPL/ai-chess-arena/issues/295) domyślna ścieżka używa lokalnej usługi llama.cpp; działająca ścieżka bez Termux pozostaje do odbioru. Obecność modułu nie jest dowodem jego aktywacji. Zobacz [inferencję](workery-inferencja.md) i [telemetrię](workery-telemetria.md).
+W kodzie znajdują się moduły osadzonego llama.cpp, natywnego executora, cyklu życia modelu, preflight, cache, pobierania i QUIC. Aktualną wartość źródłowej bramki natywnego dispatchu podaje [generowana macierz](workery-platformy.md#bramki-z-kodu). Według rozliczenia [#295](https://github.com/MarVinPL/ai-chess-arena/issues/295) domyślna ścieżka używa lokalnej usługi llama.cpp; działająca ścieżka bez Termux pozostaje do odbioru. Obecność modułu nie jest dowodem jego aktywacji. Od 21.12.2026 natywny dispatch jest włączony w kodzie: zadania v4 liczy wbudowany llama.cpp w procesie aplikacji, po sprawdzeniu wolnej RAM; nadzorca (handoff) pozostaje wyłączony. Działa to dopiero od następnego APK, a granie na telefonie nadal włącza się osobno dla turnieju. Fizyczny test na telefonie jest wymagany przed użyciem w turniejach. Zobacz [inferencję](workery-inferencja.md) i [telemetrię](workery-telemetria.md).
 
 ## Aktualizacje i diagnostyka
 
