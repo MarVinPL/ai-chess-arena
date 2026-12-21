@@ -46,4 +46,8 @@ install -m 0755 "$STAGING/nord" "$LIB_DIR/libnord_engine.so"
 # Upstream has no LICENSE; tables.h is copied from llama.cpp (MIT). Ship the notice.
 install -m 0644 android/NOTICE-nord.txt "$APP/src/main/assets/NOTICE-nord.txt" 2>/dev/null || {
   mkdir -p "$APP/src/main/assets" && install -m 0644 android/NOTICE-nord.txt "$APP/src/main/assets/NOTICE-nord.txt"; }
+# System DownloadManager bridge for the 24 GB pack (experiment only).
+JAVA_DIR="$APP/src/main/java/pl/marvin/aichessarena/worker"
+test -d "$JAVA_DIR"
+install -m 0644 android/WorkerNordDownloads.kt "$JAVA_DIR/WorkerNordDownloads.kt"
 echo "nord engine: $(sha256sum "$LIB_DIR/libnord_engine.so" | cut -d' ' -f1) from $NORD_COMMIT"

@@ -81,6 +81,8 @@ mod android_nord_engine;
 #[cfg(any(target_os = "android", all(test, unix)))]
 #[allow(dead_code)]
 mod android_nord_pack;
+#[cfg(target_os = "android")]
+mod android_nord_dm;
 mod android_hardware_profile;
 mod android_resource_snapshot;
 #[cfg(any(target_os = "android", all(test, unix)))]
@@ -540,10 +542,16 @@ async fn prepare_reserved_phone_gguf(server: String, worker_id: String) -> Resul
 // Issue #841: local in-app Qwen4/nord experiment. Every command refuses unless
 // the APK was built with ARENA_EXPERIMENTAL_NORD=1; release builds never are.
 // No Arena token, reservation, admission or dispatch is involved.
+// The pack lives in the app's external files dir, where the system
+// DownloadManager can write it; the old internal location is cleaned up.
 #[cfg(target_os = "android")]
-fn nord_pack_root() -> Result<std::path::PathBuf, String> {
-    let gguf = android_model_quic::android_gguf_cache_root()?;
-    Ok(gguf.parent().ok_or("Brak katalogu aplikacji")?.join("nord-pack-r13"))
+fn nord_pack_root() -> Result<std::path::PathBuf, String> { android_nord_dm::pack_dir() }
+
+#[cfg(target_os = "android")]
+fn nord_remove_legacy_internal_pack() {
+    if let Ok(gguf) = android_model_quic::android_gguf_cache_root() {
+        if let Some(parent) = gguf.parent() { let _ = std::fs::remove_dir_all(parent.join("nord-pack-r13")); }
+    }
 }
 
 #[tauri::command]
@@ -552,7 +560,7 @@ async fn nord_experiment_status() -> Result<serde_json::Value, String> {
     {
         if !android_nord_pack::experimental_enabled() { return Ok(serde_json::json!({"enabled": false})); }
         let root = nord_pack_root()?;
-        let s = android_nord_pack::status(&root);
+        let s = android_nord_pack::status_with(&root, &android_nord_dm::AndroidDownloads);
         let free = android_model_cache::android_private_free_bytes().ok();
         Ok(serde_json::json!({"enabled": true, "verified_files": s.verified_files,
             "files": android_nord_engine::PACK_FILES.len(), "downloaded": s.downloaded, "total": s.total,
@@ -570,7 +578,8 @@ async fn nord_experiment_download() -> Result<(), String> {
         android_nord_pack::require_enabled()?;
         let _busy = android_nord_pack::acquire()?;
         let root = nord_pack_root()?;
-        android_nord_pack::download_all(&root, android_model_cache::android_private_free_bytes).await
+        nord_remove_legacy_internal_pack();
+        android_nord_pack::download_with_system(&root, &android_nord_dm::AndroidDownloads, android_model_cache::android_private_free_bytes).await
     }
     #[cfg(not(target_os = "android"))]
     { Err("Android required".into()) }
@@ -582,7 +591,13 @@ fn nord_experiment_cancel() { #[cfg(target_os = "android")] android_nord_pack::c
 #[tauri::command]
 async fn nord_experiment_remove() -> Result<(), String> {
     #[cfg(target_os = "android")]
-    { android_nord_pack::require_enabled()?; android_nord_pack::remove_all(&nord_pack_root()?) }
+    {
+        android_nord_pack::require_enabled()?;
+        let root = nord_pack_root()?;
+        if android_nord_pack::busy() { return Err("Najpierw przerwij pobieranie lub test".into()); }
+        android_nord_pack::cancel_system(&root, &android_nord_dm::AndroidDownloads);
+        android_nord_pack::remove_all(&root)
+    }
     #[cfg(not(target_os = "android"))]
     { Err("Android required".into()) }
 }

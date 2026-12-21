@@ -196,6 +196,106 @@ async fn download_once(root: &Path, free_bytes: &impl Fn() -> Result<u64, String
     Ok(())
 }
 
+/// Android system DownloadManager, abstracted so the orchestration is testable.
+pub(crate) trait SystemDownloads {
+    /// Enqueue `url` into `<pack dir>/<file_name>`; returns the download id.
+    fn enqueue(&self, url: &str, file_name: &str, title: &str) -> Result<i64, String>;
+    /// `Some((status, bytes_so_far))` or `None` when the id is unknown.
+    fn query(&self, id: i64) -> Result<Option<(i32, u64)>, String>;
+    fn remove(&self, id: i64) -> Result<(), String>;
+}
+// android.app.DownloadManager status codes.
+const DM_SUCCESSFUL: i32 = 8;
+const DM_FAILED: i32 = 16;
+
+fn dm_id_path(root: &Path, f: &PackFile) -> PathBuf { root.join(format!("{}.dmid", f.name)) }
+fn dm_id(root: &Path, f: &PackFile) -> Option<i64> {
+    fs::read_to_string(dm_id_path(root, f)).ok().and_then(|s| s.trim().parse().ok())
+}
+
+/// Progress including bytes the system is still writing for us.
+pub(crate) fn status_with(root: &Path, dm: &impl SystemDownloads) -> PackStatus {
+    let mut s = status(root);
+    s.downloaded = PACK_FILES.iter().map(|f| {
+        if is_verified(root, f) { return f.size; }
+        match dm_id(root, f).and_then(|id| dm.query(id).ok().flatten()) {
+            Some((_, b)) => b.min(f.size).max(on_disk(root, f)),
+            None => on_disk(root, f),
+        }
+    }).sum();
+    s
+}
+
+/// One pass: verify finished files, restart failed ones, enqueue missing ones.
+/// Returns Ok(true) when every file is verified.
+pub(crate) fn dm_step(root: &Path, dm: &impl SystemDownloads, failures: &mut [u32]) -> Result<bool, String> {
+    let mut done = true;
+    for (i, f) in PACK_FILES.iter().enumerate() {
+        if is_verified(root, f) { continue; }
+        done = false;
+        let state = match dm_id(root, f) {
+            Some(id) => dm.query(id)?.map(|q| (id, q.0)),
+            None => None,
+        };
+        match state {
+            Some((_, st)) if st != DM_SUCCESSFUL && st != DM_FAILED => {}
+            Some((id, DM_SUCCESSFUL)) => {
+                let r = finalize(root, f);
+                let _ = fs::remove_file(dm_id_path(root, f));
+                let _ = dm.remove(id);
+                if let Err(e) = r {
+                    if CANCEL.load(Ordering::Acquire) { return Err(e); }
+                    failures[i] += 1;
+                    if failures[i] >= 3 { return Err(e); }
+                }
+            }
+            other => {
+                if let Some((id, _)) = other {
+                    failures[i] += 1;
+                    let _ = dm.remove(id);
+                    if failures[i] >= 5 { let _ = fs::remove_file(dm_id_path(root, f)); return Err(format!("System nie pobrał {} (5 prób)", f.name)); }
+                }
+                let _ = fs::remove_file(dm_id_path(root, f));
+                // A complete partial left by an earlier attempt only needs verification.
+                if on_disk(root, f) == f.size { finalize(root, f)?; continue; }
+                let _ = fs::remove_file(partial(root, f));
+                let id = dm.enqueue(&file_url(f), &format!("{}.partial", f.name), f.name)?;
+                fs::write(dm_id_path(root, f), id.to_string()).map_err(|_| "Nie można zapisać identyfikatora pobierania".to_string())?;
+            }
+        }
+    }
+    Ok(done)
+}
+
+/// Hand the pack to the system DownloadManager and wait, verifying each file.
+/// The system keeps downloading when the app is in the background; pressing
+/// the button again later re-attaches to the same downloads.
+pub(crate) async fn download_with_system(root: &Path, dm: &impl SystemDownloads, free_bytes: impl Fn() -> Result<u64, String>) -> Result<(), String> {
+    fs::create_dir_all(root).map_err(|_| "Nie można utworzyć katalogu modelu".to_string())?;
+    let pending: u64 = PACK_FILES.iter().filter(|f| dm_id(root, f).is_none()).map(|f| f.size - on_disk(root, f)).sum();
+    if free_bytes()? < pending + FREE_RESERVE_BYTES {
+        return Err(format!("Za mało miejsca: potrzeba ok. {:.1} GB wolnego", (pending + FREE_RESERVE_BYTES) as f64 / 1e9));
+    }
+    let mut failures = vec![0u32; PACK_FILES.len()];
+    loop {
+        if CANCEL.load(Ordering::Acquire) { cancel_system(root, dm); return Err("Przerwano (pobrane pliki zostają)".into()); }
+        if dm_step(root, dm, &mut failures)? { return Ok(()); }
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    }
+}
+
+/// Stop unfinished system downloads (DownloadManager deletes their partial files).
+pub(crate) fn cancel_system(root: &Path, dm: &impl SystemDownloads) {
+    for f in PACK_FILES {
+        if let Some(id) = dm_id(root, f) {
+            if !matches!(dm.query(id), Ok(Some((DM_SUCCESSFUL, _)))) {
+                let _ = dm.remove(id);
+                let _ = fs::remove_file(dm_id_path(root, f));
+            }
+        }
+    }
+}
+
 /// Remove the whole experimental pack (files, partials, markers).
 pub(crate) fn remove_all(root: &Path) -> Result<(), String> {
     if busy() { return Err("Najpierw przerwij pobieranie lub test".into()); }
@@ -323,4 +423,41 @@ mod tests {
         assert!(!is_transient("Za mało miejsca: potrzeba ok. 26.0 GB wolnego"));
         assert!(!is_transient("Przerwano (można wznowić)"));
     }
+
+    struct FakeDm { next: std::cell::Cell<i64>, states: std::cell::RefCell<std::collections::HashMap<i64, (i32, u64)>>, removed: std::cell::RefCell<Vec<i64>> }
+    impl FakeDm { fn new() -> Self { Self { next: std::cell::Cell::new(1), states: Default::default(), removed: Default::default() } } }
+    impl SystemDownloads for FakeDm {
+        fn enqueue(&self, url: &str, name: &str, _t: &str) -> Result<i64, String> {
+            assert!(url.starts_with("https://huggingface.co/") && name.ends_with(".partial"));
+            let id = self.next.get(); self.next.set(id + 1);
+            self.states.borrow_mut().insert(id, (2, 0)); Ok(id)
+        }
+        fn query(&self, id: i64) -> Result<Option<(i32, u64)>, String> { Ok(self.states.borrow().get(&id).copied()) }
+        fn remove(&self, id: i64) -> Result<(), String> { self.removed.borrow_mut().push(id); self.states.borrow_mut().remove(&id); Ok(()) }
+    }
+
+    #[test]
+    fn system_downloads_enqueue_once_restart_failures_and_report_progress() {
+        let d = tmp("dm"); let root = d.as_path();
+        let dm = FakeDm::new();
+        let mut fails = vec![0u32; PACK_FILES.len()];
+        assert!(!dm_step(root, &dm, &mut fails).unwrap());
+        assert_eq!(dm.states.borrow().len(), PACK_FILES.len());
+        // Running downloads are left alone.
+        assert!(!dm_step(root, &dm, &mut fails).unwrap());
+        assert_eq!(dm.next.get() as usize, PACK_FILES.len() + 1);
+        // Progress comes from the system while running.
+        dm.states.borrow_mut().insert(1, (2, 1000));
+        assert_eq!(status_with(root, &dm).downloaded, 1000);
+        // A failed one is removed and enqueued again.
+        dm.states.borrow_mut().insert(1, (DM_FAILED, 0));
+        assert!(!dm_step(root, &dm, &mut fails).unwrap());
+        assert_eq!(*dm.removed.borrow(), vec![1]);
+        assert_eq!(fails[0], 1);
+        assert_eq!(dm_id(root, &PACK_FILES[0]), Some(PACK_FILES.len() as i64 + 1));
+        // Cancel stops unfinished downloads and forgets them.
+        cancel_system(root, &dm);
+        assert!(PACK_FILES.iter().all(|f| dm_id(root, f).is_none()));
+    }
 }
+
