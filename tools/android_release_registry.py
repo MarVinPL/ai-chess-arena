@@ -1454,8 +1454,23 @@ def release_metadata(api, code):
     return project_release_metadata(request, code, lifecycle[code]["signed"][0], receipt)
 
 
+# Older published releases may be deleted (the tag stays); these newest ones never.
+RETAINED_RELEASES = 3
+
+
+def retained_codes(records, codes):
+    """Newest releases overall plus the newest one in each channel."""
+    ordered = sorted(codes)
+    newest = {records[code]["channel"]: code for code in ordered}
+    return set(ordered[-RETAINED_RELEASES:]) | set(newest.values())
+
+
 def release_candidates(api):
-    """Project all current V1 publications from one validated registry snapshot."""
+    """Project current V1 publications from one validated registry snapshot.
+
+    A release outside the retention window may be absent. A missing retained
+    release, or a deleted tag of a present one, still fails closed.
+    """
     baseline, records, claims, receipts, lifecycle = read_registry(api, include_lifecycle=True)
     require(baseline is not None, "release registry is not initialized")
     releases = api("releases?per_page=100", pages=True)
@@ -1471,11 +1486,14 @@ def release_candidates(api):
         require(tag not in published, "duplicate Worker publication")
         published[tag] = release
     expected = {records[code]["release_tag"] for code in receipts}
-    require(expected == published.keys(), "incomplete Worker publications")
+    retained = {records[code]["release_tag"] for code in retained_codes(records, receipts)}
+    require(retained <= published.keys() <= expected, "incomplete Worker publications")
 
     candidates = []
     for code in sorted(receipts):
         request = records[code]
+        if request["release_tag"] not in published:
+            continue
         claim = claims[code][0]
         require(claim["schema"] == 2, "complete publication claim required")
         tag_sha = release_tag_sha(api, request)
