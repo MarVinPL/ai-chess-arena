@@ -1,0 +1,35 @@
+/* Issue #835: Optional synthesized chess move sound effects toggle control. */
+
+.sound-fx-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  max-width: 100%;
+  padding: 8px 11px;
+  border: 1px solid var(--ln-2);
+  background: var(--s3);
+  color: var(--tx);
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.25;
+  box-sizing: border-box;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.sound-fx-toggle[aria-pressed="true"] {
+  background: var(--ac-bg);
+  border-color: var(--ac);
+  color: var(--ac-fg);
+}
+
+.sound-fx-toggle:focus-visible {
+  outline: 3px solid var(--am-fg);
+  outline-offset: 3px;
+}
+
+body.kiosk-mode #view-live #sound-fx-toggle {
+  display: none !important;
+}
