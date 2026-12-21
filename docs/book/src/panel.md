@@ -167,6 +167,8 @@ Strona Workery pokazuje roli Admin kartę „Dodaj workera i wygeneruj token” 
 
 Druga karta Admina, „Zezwól na aktualizację teraz” (ten sam moduł), wymaga identyfikatora workera, jego powtórzenia i hasła. Wysyła `POST /api/admin/worker-update-window/open` i po sukcesie odlicza 30 sekund, w których w aplikacji Worker trzeba dotknąć „Zainstaluj aktualizację”. Błąd `not_idle` oznacza zadanie, rezerwację lub inny nierozliczony stan. Serwer wymaga `ARENA_WORKER_UPDATE_WINDOW_ADMIN=1`.
 
+Karta Admina „Zwolnij rezerwację pobierania modelu” (#830) wymaga identyfikatora workera i jego powtórzenia. Wysyła `POST /api/admin/worker-preparation/release`. Służy tylko wtedy, gdy telefon zaczął pobierać model GGUF i nie zgłosił końca, a rezerwacja (15 minut) wygasła. Komunikaty: „Rezerwacja jeszcze trwa”, „Ten worker nie ma rezerwacji pobierania” i konflikt z innym otwartym stanem.
+
 Karta Admina ma opcjonalne pole „Nazwa wyświetlana” (zapisywane po utworzeniu tokenu) i formularz „Zmień nazwę wyświetlaną workera”; strona Workery pokazuje nazwę w nagłówku karty (identyfikator w podpowiedzi), a bez nazwy identyfikator jak dotąd.
 
 Admin ma też formularz „Ukryj workera na liście” (identyfikator i przyciski „Ukryj” oraz „Pokaż ponownie”) i listę ukrytych id; ukrycie usuwa workera tylko z widoku, bez kasowania czegokolwiek.

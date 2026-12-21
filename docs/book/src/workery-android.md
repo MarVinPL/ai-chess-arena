@@ -262,6 +262,10 @@ W warstwie koordynatora `ArenaPhoneMoveProvider` przekazuje dokładny selektor A
 Klient HTTPS Workera (`tls::client_builder`) na Androidzie weryfikuje certyfikaty serwera wbudowanymi korzeniami Mozilli (`webpki-root-certs`, `tls_certs_only`). Domyślny weryfikator platformowy reqwest 0.13 (`rustls-platform-verifier`) wymaga inicjalizacji po stronie Javy, której aplikacja nie wykonuje, i panikuje przy pierwszym żądaniu HTTPS; zapis tokenu, który najpierw łączy się z Areną, wisiał wtedy bez komunikatu. Pozostałe platformy zachowują weryfikator systemowy. Fizyczny odbiór na telefonie pozostaje odrębny.
 
 Gdy token jest zapisany w magazynie Androida, ekran „Połącz” nie pokazuje pustego pola tokenu z przyciskiem „Pokaż”: widoczna jest notatka „Token zapisany w tym urządzeniu.”, „Sprawdź połączenie HTTPS” i „Zmień token”. Po „Zmień token” wracają pole, „Pokaż” i „Zapisz token”. Zmiana dotyczy wyłącznie prezentacji; token nadal nie jest nigdy odczytywany ani wyświetlany.
+## Przycisk „Pobierz” w aplikacji Worker (#830)
+
+Na Androidzie w diagnostyce natywnej jest blok „Model na telefon”. „Pokaż modele do pobrania” wywołuje natywną komendę `list_phone_models` (trasa `resource-models`); WebView dostaje tylko nazwę, plik, rozmiar, SHA-256 i licencję, nigdy token ani identyfikator rezerwacji. „Pobierz” wywołuje `download_phone_model`: rezerwacja `resource-request`, istniejące `download_reserved_preparation` (weryfikacja rozmiaru i SHA-256, bramka dysku), zapis gotowości natywnej (#829) i raport `resource-complete` z rzeczywistym skrótem i rozmiarem pliku. Przy błędzie aplikacja wysyła `failed`; gdy i to się nie uda, Admin zwalnia wygasłą rezerwację w panelu. Pobieranie jest zablokowane, gdy telefon odbiera zadania. Rezerwacja trwa 15 minut, więc duży model na wolnym łączu może nie zdążyć.
+
 ## Raport wersji (#375, #822)
 
 Moduł raportu wersji nazywa się teraz `worker_version_report.rs` (wcześniej `android_version_report.rs`) i działa też na desktopie. Na Androidzie zachowanie bez zmian: kod wersji z Package Managera, `evidence_kind: package_manager`, protokół telefonu 3. Raport idzie po każdym udanym „Sprawdź połączenie”, także gdy telefon nie obsługuje inferencji.
@@ -269,3 +273,7 @@ Moduł raportu wersji nazywa się teraz `worker_version_report.rs` (wcześniej `
 ## Ikona launchera: skoczek Areny (#811)
 
 `android-pawn.svg` zawiera od #811 logo skoczka na pełnym turkusowym tle; skoczek mieści się w strefie bezpiecznej ikony adaptacyjnej (środkowe 66%). Nazwa pliku i skrypt `android/install_pawn_icons.sh` pozostały, więc kolejność generowania ikon w workflowach i weryfikacja `verify_apk_launcher.py` są bez zmian. Telefon pokaże nową ikonę dopiero po instalacji następnego APK (decyzja właściciela z 20.12.2026: wdrożenie razem z nową wersją Workera Android); fizyczna kontrola ikony na urządzeniu należy do tego wydania.
+
+## Pobieranie modelu GGUF z telefonu (#830)
+
+Wariant A (decyzja Marcina 21.12.2026): pobieranie uruchamia osoba przy telefonie. Serwer udostępnia trzy trasy Workera: `resource-models` (lista dopuszczonych modeli `PURE_AI`, jeden plik GGUF, do 3 GiB jak bramka RAM #821), `resource-request` (rezerwacja `prepare_gguf` na 900 s z tokenem telefonu) i `resource-complete` (raport `prepared` albo `failed`). Po raporcie `prepared` telefon zgłasza gotowość natywną (protokół 4, #829) i może dostać zadanie v4 (#828). Gdy telefon nie zgłosi końca, Admin zwalnia wygasłą rezerwację kartą w panelu. Przycisk „Pobierz” i automatyczny raport w aplikacji Worker to osobny PR; do tego czasu trasy nie są używane przez wydane APK. Szczegóły tras: [API](api.md).
