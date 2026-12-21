@@ -197,6 +197,43 @@
     load();
   }
 
+  function buildPreparationRelease() {
+    var heading = el('h3', { text: 'Zwolnij rezerwację pobierania modelu' });
+    var hint = el('p', { text: 'Tylko gdy telefon zaczął pobierać model GGUF i nie zgłosił końca (np. stracił sieć), a rezerwacja już wygasła. Telefon musi potem ponownie zgłosić gotowość.' });
+    var idInput = el('input', { id: 'worker-prep-release-id', autocomplete: 'off', spellcheck: 'false', maxlength: '96', required: 'required' });
+    var confirmId = el('input', { id: 'worker-prep-release-confirm', autocomplete: 'off', spellcheck: 'false', maxlength: '96', required: 'required' });
+    var submit = el('button', { type: 'submit', 'class': 'secondary', text: 'Zwolnij rezerwację' });
+    var note = el('p', { id: 'worker-prep-release-status', role: 'status', 'aria-live': 'polite' });
+    var form = el('form', { id: 'worker-prep-release-form', 'class': 'worker-admin-form' }, [
+      field('worker-prep-release-id', 'Identyfikator workera', idInput),
+      field('worker-prep-release-confirm', 'Powtórz identyfikator', confirmId), submit]);
+    var MESSAGES = {
+      not_expired: 'Rezerwacja jeszcze trwa (do 15 minut). Poczekaj albo dokończ pobieranie na telefonie.',
+      no_reservation: 'Ten worker nie ma rezerwacji pobierania.',
+      conflict: 'Worker ma inny otwarty stan (zadanie, aktualizację). Nic nie zmieniono.',
+      invalid: REASONS.invalid
+    };
+    section.appendChild(heading); section.appendChild(hint); section.appendChild(form); section.appendChild(note);
+    form.addEventListener('submit', function (event) {
+      event.preventDefault();
+      var id = idInput.value.trim();
+      if (!WORKER.test(id) || confirmId.value.trim() !== id) { note.textContent = REASONS.invalid; return; }
+      submit.disabled = true; note.textContent = 'Wysyłam…';
+      fetch('/api/admin/worker-preparation/release', {
+        method: 'POST', credentials: 'same-origin', cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ worker_id: id, confirm_worker_id: id })
+      }).then(function (response) {
+        return response.json().catch(function () { return {}; }).then(function (body) { return { ok: response.ok && body.ok, body: body }; });
+      }, function () { return { ok: false, body: {} }; }).then(function (reply) {
+        note.textContent = reply.ok ? 'Zwolniono rezerwację workera ' + id + '.'
+          : (MESSAGES[reply.body && reply.body.reason_code] || 'Nie udało się zwolnić rezerwacji.');
+        if (reply.ok) { form.reset(); var refresh = document.getElementById('refresh-workers'); if (refresh) refresh.click(); }
+        submit.disabled = false;
+      });
+    });
+  }
+
   function buildRotate() {
     var heading = el('h3', { text: 'Wygeneruj nowy token dla istniejącego workera' });
     var hint = el('p', { text: 'Identyfikator zostaje ten sam. Poprzedni token przestaje działać od razu, a nowy wklejasz w aplikacji Worker. Token zobaczysz tylko raz.' });
@@ -275,7 +312,7 @@
   fetch('/api/auth/status', { credentials: 'same-origin', cache: 'no-store' })
     .then(function (response) { return response.ok ? response.json() : {}; })
     .then(function (data) {
-      if (data && data.authenticated && data.role === 'ADMIN') { section.hidden = false; build(); buildRename(); buildHide(); buildRotate(); }
+      if (data && data.authenticated && data.role === 'ADMIN') { section.hidden = false; build(); buildRename(); buildHide(); buildRotate(); buildPreparationRelease(); }
     }, function () { /* card stays hidden */ });
 })();
 

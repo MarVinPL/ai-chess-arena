@@ -231,3 +231,203 @@ class WorkerResourceReservations:
             )
             if deleted.rowcount != 1:
                 raise ValueError('Reservation changed')
+
+
+# --- #830 practical path: phone-initiated preparation ("Pobierz" in Worker) ---
+#
+# Deliberate, documented deviation from S06 (Marcin, 21.12.2026, variant A):
+# the phone that holds the reservation reports the outcome itself, signed by
+# its machine token. That report is recorded as a WORKER REPORT, never as an
+# independent cleanup observation, and never consumes or fakes
+# worker_resource_cleanup_evidence. reconcile() above stays unchanged.
+#
+# Size cap equals the Android RAM gate MAX_SMALL_MODEL_BYTES (#821).
+NATIVE_PREPARATION_MAX_BYTES = 3 * 1024**3
+NATIVE_PREPARATION_TTL_SECONDS = 900
+NATIVE_PREPARATION_LIST_LIMIT = 20
+WORKER_REPORT_OUTCOMES = ('prepared', 'failed', 'admin_released')
+
+
+def _ensure_worker_reports(db):
+    db.execute('''CREATE TABLE IF NOT EXISTS worker_resource_worker_reports (
+        reservation_id TEXT PRIMARY KEY, worker_id TEXT NOT NULL,
+        purpose TEXT NOT NULL, admission_json TEXT NOT NULL,
+        outcome TEXT NOT NULL CHECK(outcome IN ('prepared','failed','admin_released')),
+        actor TEXT NOT NULL, created_at REAL NOT NULL, expires_at REAL NOT NULL,
+        reported_at REAL NOT NULL)''')
+
+
+def _native_preparation_artifact(db, model_id, version_id):
+    """Exact admitted single-file PURE_AI GGUF small enough for the phone gate."""
+    from remote_worker_model_registry import _NAME
+    artifact = resolve_admitted_artifact(db, model_id=model_id, version_id=version_id, scope='PURE_AI')
+    canonical_admission(artifact)
+    if (not _NAME.fullmatch(artifact['source_path'])
+            or not 4 <= artifact['size_bytes'] <= NATIVE_PREPARATION_MAX_BYTES):
+        raise ValueError('Unsupported native preparation artifact')
+    columns = {row[1] for row in db.execute('PRAGMA table_info(model_versions)')}
+    draft = 'draft_filename' if 'draft_filename' in columns else 'NULL'
+    version = db.execute(f'SELECT {draft} FROM model_versions WHERE id=?', (version_id,)).fetchone()
+    if version is None or version[0]:
+        raise ValueError('Native companion GGUF not supported')
+    return artifact
+
+
+class WorkerPreparationRequests:
+    """Worker-token routes resource-models / resource-request / resource-complete
+    and the Admin release of an expired, unreported reservation."""
+
+    def __init__(self, path, *, clock, resolve_admission=_resolve_sqlite_admission):
+        self.path = str(path)
+        self.clock = clock
+        self.reservations = WorkerResourceReservations(path, clock=clock, resolve_admission=resolve_admission)
+        self.jobs = self.reservations.jobs
+
+    def _authenticated(self, db, worker_id, machine_token, now):
+        self.jobs._id(worker_id)
+        if not WorkerTokenStore.authenticate_in_snapshot(db, worker_id, machine_token, clock=lambda: now):
+            raise PermissionError('Worker authentication failed')
+
+    def models(self, worker_id, *, machine_token):
+        """Read only: admitted GGUF files the phone may download."""
+        with closing(self.jobs._db()) as db, db:
+            db.execute('BEGIN')
+            now = self.clock()
+            self._authenticated(db, worker_id, machine_token, now)
+            if not table_exists(db, 'model_admission_decisions') or not table_exists(db, 'model_versions'):
+                return {'state': 'models', 'models': []}
+            rows = db.execute(
+                "SELECT v.model_id, v.id, m.name FROM model_versions v "
+                "JOIN league_models m ON m.id=v.model_id "
+                "JOIN model_admission_decisions d ON d.model_id=v.model_id "
+                "WHERE m.active=1 AND m.format='PURE_AI' AND d.status='admitted' "
+                "ORDER BY v.model_id, v.id").fetchall()
+            models = []
+            for model_id, version_id, name in rows:
+                try:
+                    artifact = _native_preparation_artifact(db, model_id, version_id)
+                except ValueError:
+                    continue
+                models.append({'model_id': model_id, 'version_id': version_id,
+                               'name': str(name)[:120], 'source_path': artifact['source_path'],
+                               'sha256': artifact['sha256'], 'size_bytes': artifact['size_bytes'],
+                               'license': artifact['license'][:60]})
+                if len(models) == NATIVE_PREPARATION_LIST_LIMIT:
+                    break
+            return {'state': 'models', 'models': models,
+                    'max_size_bytes': NATIVE_PREPARATION_MAX_BYTES}
+
+    def request(self, worker_id, model_id, version_id, *, machine_token):
+        """Phone presses "Pobierz": create the existing prepare_gguf hold.
+
+        The authenticated request is the same presence/idle signal as ready
+        plus heartbeat (both token-only). Only a phone the coordinator already
+        knows as idle_confirmed (or a first registration) can reserve;
+        reserve() then rechecks every blocker, credential and admission.
+        """
+        for value in (model_id, version_id):
+            if type(value) is not int or not 0 < value < 2**53:
+                raise ValueError('Invalid model identity')
+        from remote_worker_assignment import check_assignment_blockers
+        from remote_worker_heartbeat import WorkerHeartbeatStore
+        with closing(self.jobs._db()) as db, db:
+            db.execute('PRAGMA synchronous=FULL')
+            db.execute('BEGIN IMMEDIATE')
+            now = self.clock()
+            self._authenticated(db, worker_id, machine_token, now)
+            check_assignment_blockers(db, worker_id)
+            from remote_worker_assignment import reject_resource_reservation
+            reject_resource_reservation(db, worker_id)
+            artifact = _native_preparation_artifact(db, model_id, version_id)
+            row = db.execute('SELECT state,job_id,deadline FROM worker_job_safety WHERE worker_id=?',
+                             (worker_id,)).fetchone()
+            if row is None:
+                db.execute("INSERT INTO worker_job_safety (worker_id,job_id,state,deadline,updated_at) "
+                           "VALUES (?,NULL,'idle_confirmed',NULL,?)", (worker_id, now))
+            elif row == ('idle_confirmed', None, None):
+                db.execute("UPDATE worker_job_safety SET updated_at=? WHERE worker_id=? "
+                           "AND state='idle_confirmed' AND job_id IS NULL AND deadline IS NULL",
+                           (now, worker_id))
+            else:
+                raise ValueError('Worker not confirmed idle')
+        WorkerHeartbeatStore(self.path, clock=self.clock).record(worker_id, machine_token)
+        try:
+            self.reservations.reserve(worker_id, 'prepare_gguf', artifact, machine_token=machine_token,
+                                      ttl_seconds=NATIVE_PREPARATION_TTL_SECONDS)
+        except sqlite3.IntegrityError as exc:
+            raise ValueError('Reservation already exists') from exc
+        return self.reservations.transport_snapshot(worker_id, machine_token=machine_token)
+
+    def _release(self, db, worker_id, row, outcome, actor, now):
+        if self.reservations._cleanup_sealed(db, row[0]):
+            raise ValueError('Reservation sealed for cleanup')
+        state = db.execute('SELECT state,job_id,deadline FROM worker_job_safety WHERE worker_id=?',
+                           (worker_id,)).fetchone()
+        if state not in (('idle_confirmed', None, None), ('unknown', None, None)):
+            raise ValueError('Worker state requires reconciliation')
+        conflict = reconciliation_conflict(db, worker_id, own='worker_resource_reservations')
+        if conflict:
+            raise ValueError('Reservation release has conflicting state')
+        _ensure_worker_reports(db)
+        try:
+            db.execute('INSERT INTO worker_resource_worker_reports VALUES (?,?,?,?,?,?,?,?,?)',
+                       (row[0], worker_id, row[1], row[3], outcome, actor, row[4], row[5], now))
+        except sqlite3.IntegrityError as exc:
+            raise ValueError('Reservation already reported') from exc
+        deleted = db.execute(
+            'DELETE FROM worker_resource_reservations WHERE worker_id=? AND reservation_id=? '
+            'AND purpose=? AND token_digest=? AND admission_json=? AND created_at=? AND expires_at=?',
+            (worker_id, *row[:6]),
+        )
+        if deleted.rowcount != 1:
+            raise ValueError('Reservation changed')
+        # The phone must announce its (new) local model again before any
+        # assignment; the previous alias is no longer evidence.
+        if table_exists(db, 'worker_inference_capabilities'):
+            db.execute('DELETE FROM worker_inference_capabilities WHERE worker_id=?', (worker_id,))
+
+    def complete(self, worker_id, reservation_id, outcome, sha256, size_bytes, *, machine_token):
+        """The reserving phone reports prepared/failed; exact compare-and-delete."""
+        if outcome not in ('prepared', 'failed'):
+            raise ValueError('Invalid outcome')
+        if not isinstance(reservation_id, str) or not re.fullmatch(r'[a-f0-9]{64}', reservation_id):
+            raise ValueError('Invalid reservation')
+        if outcome == 'prepared' and (not isinstance(sha256, str) or not re.fullmatch(r'[a-f0-9]{64}', sha256)
+                                      or type(size_bytes) is not int or size_bytes < 4):
+            raise ValueError('Invalid prepared artifact')
+        if outcome == 'failed' and (sha256 is not None or size_bytes is not None):
+            raise ValueError('Failed outcome carries no artifact')
+        with closing(self.jobs._db()) as db, db:
+            db.execute('PRAGMA synchronous=FULL')
+            db.execute('BEGIN IMMEDIATE')
+            now = self.clock()
+            self._authenticated(db, worker_id, machine_token, now)
+            row = db.execute('SELECT reservation_id,purpose,token_digest,admission_json,created_at,expires_at '
+                             'FROM worker_resource_reservations WHERE worker_id=?', (worker_id,)).fetchone()
+            if (not row or row[0] != reservation_id or row[1] != 'prepare_gguf'
+                    or row[2] != WorkerTokenStore._digest(machine_token)):
+                raise ValueError('Reservation absent or mismatched')
+            if outcome == 'prepared':
+                artifact = json.loads(row[3])
+                if (artifact['sha256'], artifact['size_bytes']) != (sha256, size_bytes):
+                    raise ValueError('Prepared artifact mismatch')
+            self._release(db, worker_id, row, outcome, 'worker', now)
+        return {'state': 'released', 'outcome': outcome}
+
+    def admin_release_expired(self, worker_id, *, actor):
+        """ADMIN-confirmed release of an EXPIRED hold the phone never reported."""
+        if not isinstance(actor, str) or not 1 <= len(actor) <= 120:
+            raise ValueError('Invalid actor')
+        with closing(self.jobs._db()) as db, db:
+            self.jobs._id(worker_id)
+            db.execute('PRAGMA synchronous=FULL')
+            db.execute('BEGIN IMMEDIATE')
+            now = self.clock()
+            row = db.execute('SELECT reservation_id,purpose,token_digest,admission_json,created_at,expires_at '
+                             'FROM worker_resource_reservations WHERE worker_id=?', (worker_id,)).fetchone()
+            if not row or row[1] != 'prepare_gguf':
+                raise ValueError('No preparation reservation')
+            if now < row[5]:
+                raise ValueError('Reservation not expired')
+            self._release(db, worker_id, row, 'admin_released', 'admin:' + actor, now)
+        return {'state': 'released', 'outcome': 'admin_released', 'reservation_id': row[0]}
