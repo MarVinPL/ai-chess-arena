@@ -219,7 +219,9 @@ pub(crate) fn status_with(root: &Path, dm: &impl SystemDownloads) -> PackStatus 
     s.downloaded = PACK_FILES.iter().map(|f| {
         if is_verified(root, f) { return f.size; }
         match dm_id(root, f).and_then(|id| dm.query(id).ok().flatten()) {
-            Some((_, b)) => b.min(f.size).max(on_disk(root, f)),
+            // The system preallocates the whole file, so only its own byte count is meaningful.
+            Some((DM_SUCCESSFUL, _)) => f.size,
+            Some((_, b)) => b.min(f.size),
             None => on_disk(root, f),
         }
     }).sum();
