@@ -26,6 +26,8 @@ Zadanie zawiera tożsamość modelu, pozycję i limity inferencji; wynik jest sp
 
 Pasywna diagnostyka poświadczeń Android (#465) pokazuje wyłącznie ostatnią zredagowaną obserwację istniejącego odczytu natywnego w bieżącym procesie. Nie wykonuje dodatkowego odczytu magazynu i nie potwierdza aktualnej autoryzacji ani gotowości Workera. Brak rozstrzygającej obserwacji oznacza UNKNOWN. Szczegóły: [Android Worker](workery-android.md). Wskazanie jest czyszczone po zakończeniu lokalnej zmiany poświadczeń, także gdy odczyt diagnostyczny wyprzedził jej zakończenie.
 
+Raport wersji aplikacji (`worker_version_report.rs`, #822) wysyłają wszystkie platformy po udanym sprawdzeniu połączenia: Android z kodem APK z Package Managera, desktop tylko jako deklarację wersji. Szczegóły: [architektura i komunikacja](workery-wspolne.md).
+
 ## Telemetria i platformy
 
 Walidacja telemetrii i zasobów jest wspólna dla mechanizmów koordynatora; zobacz [telemetrię](workery-telemetria.md). Workflow multiplatform zawiera selektywną kompilację źródeł Workera, a oddzielny workflow testuje Rust. Status każdej platformy wymaga niezależnych dowodów: [macierz platform](workery-platformy.md).

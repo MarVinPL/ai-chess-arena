@@ -51,7 +51,7 @@ function check(t,state){assert.equal(t.state(),state);assert.ok(t.get('connectio
  assert.equal(t.calls.at(-1),'report_worker_version');
  assert.deepEqual(JSON.parse(JSON.stringify(t.payloads.at(-1))),{server:'https://old.example',workerId:'worker_old_01',channel:'pre-release'});
  await reject(t,'report unavailable');check(t,'ok');assert.match(t.get('connectionFeedbackText').textContent,/Raport wersji nie został potwierdzony/);
- t=setup();work=t.click();await resolve(t,'saved');await resolve(t,true);await resolve(t,false);await work;check(t,'ok');assert.ok(!t.calls.includes('report_worker_version'));
+ t=setup();work=t.click();await resolve(t,'saved');await resolve(t,true);await resolve(t,false);await work;check(t,'ok');assert.equal(t.calls.at(-1),'report_worker_version');assert.equal(t.run('phoneSupported'),false);
  t=setup({persist:false});work=t.click();await resolve(t,'saved');await resolve(t,true);await resolve(t,true);await work;check(t,'error');assert.equal(t.run('phonePaired'),false);
  for(const err of ['Brak zapisanego tokenu','network','secret-should-not-be-shown']){
   t=setup();work=t.click();await resolve(t,'saved');await reject(t,err);await work;check(t,err==='Brak zapisanego tokenu'?'missing':'error');assert.equal(t.get('pair').disabled,false);assert.ok(!t.get('connectionFeedbackText').textContent.includes('secret-should-not-be-shown'));

@@ -38,8 +38,7 @@ mod android_update_package_installer;
 mod android_update_coordinator;
 #[cfg(any(target_os = "android", test))]
 mod android_update_events;
-#[cfg(target_os = "android")]
-mod android_version_report;
+mod worker_version_report;
 mod android_update_recovery;
 mod android_update_install_journal;
 #[allow(dead_code)]
@@ -558,15 +557,7 @@ async fn verify_worker_connection(server: String, worker_id: String) -> Result<b
 
 #[tauri::command]
 async fn report_worker_version(server: String, worker_id: String, channel: String) -> Result<(), String> {
-    #[cfg(target_os = "android")]
-    {
-        android_version_report::send_observation(&server, &worker_id, &channel).await
-    }
-    #[cfg(not(target_os = "android"))]
-    {
-        let _ = (server, worker_id, channel);
-        Err("Raport wersji jest dostępny na Androidzie".into())
-    }
+    worker_version_report::send_observation(&server, &worker_id, &channel).await
 }
 
 #[derive(Deserialize)]

@@ -574,6 +574,10 @@
     const channel = feedChannels[version.selected_channel];
     if (!channel) return unknown('Nieznany: brak wybranego kanału');
     const code = version.installed_version_code;
+    if (version.evidence_kind === 'declared' && code == null) {
+      // Desktop Workers (Windows, Linux) only declare their app version.
+      return unknown('Nieznany: wersja zgłoszona przez aplikację, bez kodu APK do porównania');
+    }
     if (version.evidence_kind !== 'package_manager' || !Number.isSafeInteger(code) || code <= 0) {
       return unknown('Nieznany: brak kodu wersji z Package Managera');
     }
