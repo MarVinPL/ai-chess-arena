@@ -297,7 +297,8 @@ pub(crate) async fn download_with_system(root: &Path, dm: &impl SystemDownloads,
     let mut failures = vec![0u32; PACK_FILES.len()];
     loop {
         if CANCEL.load(Ordering::Acquire) { cancel_system(root, dm); return Err("Przerwano (pobrane pliki zostają)".into()); }
-        if dm_step(root, dm, &mut failures)? { return Ok(()); }
+        // SHA-256 of a multi-GB file takes minutes: let the runtime move other tasks off this thread.
+        if tokio::task::block_in_place(|| dm_step(root, dm, &mut failures))? { return Ok(()); }
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
     }
 }

@@ -148,7 +148,7 @@ let nordPoll=null;
 function nordGb(b){return (b/1e9).toFixed(1)+' GB';}
 let nordSamples=[];
 let nordLastError='';
-const NORD_STATES={verified:'gotowy, SHA-256 OK',checking:'pobrany, sprawdzam SHA-256',downloading:'pobieranie',queued:'w kolejce',paused:'wstrzymany (czeka na Wi-Fi lub ponowienie)',failed:'błąd, ponowię',missing:'nie rozpoczęto'};
+const NORD_STATES={verified:'gotowy, SHA-256 OK',checking:'pobrany, sprawdzam SHA-256 (1–2 min)',downloading:'pobieranie',queued:'w kolejce',paused:'wstrzymany (czeka na Wi-Fi lub ponowienie)',failed:'błąd, ponowię',missing:'nie rozpoczęto'};
 function nordSize(b,ref){return ref>=1e9?nordGb(b):(b/1e6).toFixed(ref>=1e7?0:1)+' MB';}
 const nordFileSamples={};
 function nordDuration(sec){const h=Math.floor(sec/3600),m=Math.ceil((sec%3600)/60);return (h>0?h+' h ':'')+m+' min';}
@@ -170,8 +170,8 @@ function nordRenderFiles(details){
   const anchor=document.getElementById('nordExperimentState');anchor.after(list);
  }
  const order={downloading:0,checking:1,paused:2,failed:3,queued:4,missing:5,verified:6};
- // Files at 100% (verified or being checked) are hidden; the summary counts them.
- const rows=details.filter(d=>d.state!=='verified'&&!(d.state!=='failed'&&d.size>0&&d.bytes>=d.size)).sort((a,b)=>(order[a.state]??9)-(order[b.state]??9));
+ // Verified files and finished-but-unchecked ones are hidden; a file being checked stays visible.
+ const rows=details.filter(d=>d.state!=='verified'&&(d.state==='checking'||d.state==='failed'||!(d.size>0&&d.bytes>=d.size))).sort((a,b)=>(order[a.state]??9)-(order[b.state]??9));
  list.replaceChildren(...rows.map(d=>{
   const li=document.createElement('li');
   const pct=d.size?Math.floor(d.bytes*1000/d.size)/10:0;
