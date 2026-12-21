@@ -75,6 +75,12 @@ async function run() {
               started_at: now - 120, last_observed_at: now - 60, events: [],
             }]}]}});
           }
+          if (pathname === '/api/android-worker/release-candidates/v1') {
+            return route.fulfill({json: {schema_version: 1, state: 'verified', verified_at: now - 60,
+              expires_at: Math.floor(Date.now() / 1000) + 1800, candidates: [
+                {channel: 'Latest', version_code: 1010, version_name: '0.1.9'},
+              ]}});
+          }
           if (pathname === '/api/remote-workers/metrics') {
             return route.fulfill({json: {workers: [{
               worker_id: 'worker_stale', tasks: 2, successes: 2, errors: 0, cancelled: 0,
@@ -93,6 +99,9 @@ async function run() {
         assert(await page.getByText('0.1.3', {exact: true}).isVisible());
         assert(await page.getByText('0.1.2 (nieświeży raport)', {exact: true}).isVisible());
         assert(await page.getByText('1003', {exact: true}).isVisible());
+        assert(await page.getByText('Dostępna nowsza wersja: 0.1.9 (kod 1010).', {exact: true}).isVisible());
+        assert.equal(await page.locator('[data-release-status="outdated"]').count(), 1);
+        assert.equal(await page.locator('[data-release-status="unknown"]').count(), 3);
         for (const label of ['Online', 'Sygnał nieświeży', 'Offline', 'Brak sygnału', 'Cofnięte', 'job_12345678', 'Bieżąca próbka', 'Ostatnia próbka jest nieświeża', 'Brak aktywnej zgody', '0%', 'Arenaphone test']) {
           assert(await page.getByText(label, {exact: true}).isVisible());
         }
