@@ -1,0 +1,29 @@
+nord engine (optional engine, Issues #841 and #861)
+Source: https://github.com/off-grid-ai/qwen4-phone, commit 1dab7b50e9cab87e40d03f0a99d724f884309c66, engine/nord
+Authors: Mohammed Ali Chherawalla / Off Grid AI. The upstream repository declares no license;
+the AI Chess Arena owner decided on 2026-12-21 to use it and to ship it as an optional engine,
+off by default (see #841, #861).
+
+Portions (engine/nord/tables.h, IQ lookup tables) are copied from llama.cpp, ggml/src/ggml-common.h:
+
+MIT License
+
+Copyright (c) 2023-2026 The ggml authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

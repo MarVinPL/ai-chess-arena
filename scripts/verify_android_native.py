@@ -2,6 +2,9 @@
 
 Reads bytes as data, never extracts or executes libraries. API31 system
 library names are from the qualified NDK r30 meta/system_libs.json.
+Exactly one packaged entry may be a PIE executable rather than a shared
+library: the optional nord engine (#861), which must name the Android
+64-bit dynamic linker as its interpreter.
 """
 import argparse
 import re
@@ -18,6 +21,10 @@ libneuralnetworks.so libstdc++.so libsync.so libvulkan.so libz.so""".split())
 WORKER = frozenset("lib" + n + ".so" for n in
                    ("llama", "ggml", "ggml-base", "ggml-cpu",
                     "arena_llama_bridge", "arena_worker_lib"))
+# PIE executables packaged as jniLibs so Android extracts them to
+# nativeLibraryDir (the only app location they may run from).
+EXECUTABLES = frozenset({"libnord_engine.so"})
+INTERPRETER = b"/system/bin/linker64\0"
 LIB = re.compile(r"lib[A-Za-z0-9_.+-]+[.]so")
 PAGE = 16384
 LIMIT = 536870912
@@ -28,20 +35,24 @@ def require(ok, message):
         raise ValueError(message)
 
 
-def elf(data):
+def elf(data, executable=False):
     require(len(data) >= 64 and data[:7] == b"\x7fELF\x02\x01\x01",
             "not little-endian ELF64")
     h = struct.unpack_from("<16sHHIQQQIHHHHHH", data)
     require(h[1:4] == (3, 183, 1) and h[8:10] == (64, 56) and
             0 < h[10] <= 1024 and 64 <= h[5] <= len(data) - h[10] * 56,
             "not bounded AArch64 ET_DYN")
-    loads, dynamic = [], []
+    loads, dynamic, interpreters = [], [], 0
     for i in range(h[10]):
         kind, _, offset, vaddr, _, filesz, memsz, align = struct.unpack_from(
             "<IIQQQQQQ", data, h[5] + i * 56)
         require(offset <= len(data) and filesz <= len(data) - offset,
                 "ELF segment exceeds file")
-        require(kind != 3, "unexpected ELF interpreter")
+        if kind == 3:
+            require(executable and data[offset:offset + filesz] == INTERPRETER,
+                    "unexpected ELF interpreter")
+            interpreters += 1
+            require(interpreters == 1, "duplicate ELF interpreter")
         if kind == 1:
             require(filesz <= memsz and align >= PAGE and align & (align - 1) == 0 and
                     offset % align == vaddr % align, "unaligned PT_LOAD")
@@ -49,6 +60,7 @@ def elf(data):
         elif kind == 2:
             dynamic.append((offset, vaddr, filesz))
     require(loads and len(dynamic) == 1, "missing or ambiguous ELF load/dynamic segments")
+    require(interpreters == (1 if executable else 0), "missing ELF interpreter")
     offset, vaddr, size = dynamic[0]
     require(size > 0 and size % 16 == 0 and size <= 1048576 and
             any(v <= vaddr and vaddr + size <= v + n and offset == o + vaddr - v
@@ -108,7 +120,7 @@ def verify_apk(path, kind="worker"):
             require(0 < entry.file_size <= LIMIT and total + entry.file_size <= LIMIT,
                     "oversized native input")
             total += entry.file_size
-            result[parts[2]] = elf(archive.read(entry))
+            result[parts[2]] = elf(archive.read(entry), parts[2] in EXECUTABLES)
     mandatory = WORKER if kind == "worker" else {"libarena_stop_probe.so"}
     require(mandatory <= result.keys(), "required native libraries absent")
     for name, deps in result.items():
