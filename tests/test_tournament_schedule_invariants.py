@@ -874,9 +874,9 @@ class AiPgnRoundTripInvariantTests(unittest.TestCase):
             self.assertNotIn('}', _node_comment(node))
             self.assertNotIn('\n', _node_comment(node))
             self.assertNotIn('\r', _node_comment(node))
-        self.assertIn('worker=gpu-(0)/node) ;injected', nodes[0].comment)
-        self.assertIn('retries=1', nodes[0].comment)
-        self.assertIn('arbiter=1', nodes[1].comment)
+        self.assertIn('worker=gpu-(0)/node) ;injected', _node_comment(nodes[0]))
+        self.assertIn('retries=1', _node_comment(nodes[0]))
+        self.assertIn('arbiter=1', _node_comment(nodes[1]))
 
     def test_enrichment_preserves_existing_comments_and_is_idempotent(self):
         raw_pgn = (
@@ -913,7 +913,7 @@ class AiPgnRoundTripInvariantTests(unittest.TestCase):
             expected_black='Beta',
             expected_result='1-0',
         )
-        comments = [n.comment for n in parsed.mainline()]
+        comments = [_node_comment(n) for n in parsed.mainline()]
         self.assertEqual(comments[0], 'opening book')
         self.assertEqual(comments[1], '0.75s, worker=w(2)')
         self.assertEqual(comments[2], '1.10s, worker=w1')
