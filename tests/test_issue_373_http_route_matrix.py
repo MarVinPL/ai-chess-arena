@@ -29,6 +29,7 @@ from remote_worker_rate_policy import ROUTE_LIMITS, WorkerRatePolicy
 from remote_worker_stop_observer_api import ROUTE as OBSERVER
 from remote_worker_tokens import WorkerTokenStore
 from remote_worker_update_pause import WorkerUpdatePause
+import worker_backend
 from worker_telemetry import WorkerTelemetryStore
 
 PREFIX = "/api/remote-workers/"
@@ -38,6 +39,8 @@ SHA = "a" * 64
 JOB = "game_matrix_373_01"
 LEASE = "7" * 64
 HOLD = "b" * 64
+RESUME = {"origin": "https://arena.invalid", "job_id": JOB, "request_id": "3" * 32,
+          "checkpoint_sha256": SHA, "credential_generation": "9" * 32}
 # No nonce in these two legacy envelopes.
 WITHOUT_NONCE = {"authenticate", "job"}
 
@@ -69,6 +72,8 @@ def extra_fields(route):
         "native-stop-report": lambda: {"job_id": JOB, "request_id": "3" * 32, "lease_token": LEASE},
         "native-stop-recovery": lambda: {"job_id": JOB, "request_id": "3" * 32, "lease_token": LEASE},
         "journal-init-complete": lambda: {"pair_marker": "4" * 64, "origin": "https://arena.invalid"},
+        "resume-authorize": lambda: RESUME,
+        "resume-checkpoint": lambda: {**RESUME, "resume_generation_id": "8" * 64},
         "update-reserve": lambda: {"hold_token": HOLD},
         "update-release": lambda: {"hold_token": HOLD},
         "update-hold-status": lambda: {"hold_token": HOLD},
@@ -105,6 +110,9 @@ def arena(tmp_path, monkeypatch):
     monkeypatch.setenv("ARENA_PHONE_WORKER_API_ENABLED", "1")
     monkeypatch.setenv("ARENA_ANDROID_STOP_OBSERVER_API_ENABLED", "1")
     monkeypatch.setenv("ARENA_PHONE_INFERENCE_ENABLED", "0")
+    # Switched off in production (#308); the matrix checks the boundary behind the switch.
+    monkeypatch.setattr(worker_backend, "RESUME_CHECKPOINT_TRANSPORT_ENABLED", True)
+    monkeypatch.setenv("ARENA_AUTH_ORIGIN", "https://arena.invalid")
 
     def no_session(self):
         raise AssertionError("machine route consulted browser session")
@@ -182,9 +190,10 @@ def arena(tmp_path, monkeypatch):
         thread.join(timeout=5)
 
 
-# route -> (status of a valid request, does it store anything). The three 409
-# routes need a bound v4 STOP checkpoint; their accepted path is covered by
-# test_remote_worker_phone_sandbox.py. Here 409 proves that authentication passed.
+# route -> (status of a valid request, does it store anything). The 409 routes
+# need a bound v4 STOP checkpoint; their accepted path is covered by
+# test_remote_worker_phone_sandbox.py and test_remote_worker_resume_transport.py.
+# Here 409 proves that authentication passed.
 ACCEPTED = {
     "authenticate": (200, False), "board-view": (200, False), "job": (200, False),
     "job-poll": (200, False), "job-result": (200, True), "journal-init-acquire": (200, True),
@@ -193,7 +202,8 @@ ACCEPTED = {
     "native-stop-proof-poll": (200, False), "native-stop-recovery": (409, False),
     "native-stop-report": (409, False), "ready": (200, True), "resource-complete": (200, True),
     "resource-models": (200, False), "resource-poll": (200, False), "resource-request": (200, True),
-    "resource-validate": (200, False), "telemetry-consent": (200, True), "telemetry-report": (200, True),
+    "resource-validate": (200, False), "resume-authorize": (409, False),
+    "resume-checkpoint": (409, False), "telemetry-consent": (200, True), "telemetry-report": (200, True),
     "update-event": (200, True), "update-hold-status": (200, False),
     "update-journal-evidence": (200, False), "update-pause-poll": (200, False),
     "update-release": (200, True), "update-reserve": (200, True), "update-resume-status": (200, False),
@@ -272,8 +282,9 @@ def test_revocation_before_authentication_has_no_effect(arena, route, monkeypatc
 # and answer for the moment of their single check.
 CHECKED_TWICE = ("job", "job-poll", "job-result", "model-source", "ready", "resource-complete",
                  "resource-models", "resource-poll", "resource-request", "resource-validate",
-                 "telemetry-consent", "telemetry-report", "update-hold-status", "update-release",
-                 "update-reserve", "update-resume-status")
+                 "resume-authorize", "resume-checkpoint", "telemetry-consent",
+                 "telemetry-report", "update-hold-status", "update-release", "update-reserve",
+                 "update-resume-status")
 
 
 @pytest.mark.parametrize("route", CHECKED_TWICE)
