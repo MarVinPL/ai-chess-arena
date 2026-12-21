@@ -305,3 +305,7 @@ Ukrywanie Workera (`/api/admin/worker-labels/hide`) jest kosmetyczne i odwracaln
 ## Publiczna ikona karty przeglądarki (#809)
 
 Jedynymi nowymi zasobami dostępnymi bez sesji są trzy stałe pliki ikony: `/favicon.svg`, `/favicon.ico`, `/apple-touch-icon.png`. Obsługuje je dokładna allowlista przed bramką sesji (ta sama zasada co strona logowania); nie zawierają danych Areny ani skryptów, a SVG jest serwowany z `Content-Security-Policy: default-src 'none'` i `nosniff`. Test `tests/test_panel_favicon.py` pilnuje, że sąsiednie ścieżki (`/assets/*`, `/favicon.png`, `/web/icons/...`) nadal zwracają `401`.
+
+## Granica bezpieczeństwa inspektora pozycji FEN / UCI (#833)
+
+Zasoby `/assets/fen-sandbox.css` i `/assets/fen-sandbox.js` są serwowane wyłącznie przez dokładną, statyczną allowlistę `web_panel_assets.py` (bez interpolacji ścieżek, za bramką sesji panelu WWW, z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`). Moduł `web/js/fen-sandbox.js` nie korzysta z `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write` ani `eval`, renderuje szachownicę 8×8, metadane oraz komunikaty błędów wyłącznie przez `document.createElement`, `setAttribute` i `textContent`, ściśle waliduje 6 pól FEN (w tym znaki kontrolne, sumę 8 pól w rzędzie i dokładnie po jednym królu obu stron) i nie wysyła żadnych żądań sieciowych.

@@ -146,3 +146,7 @@ Ukrywanie Workera (#691): `worker_labels.set_hidden` zapisuje id w tabeli `worke
 ## Ikona karty przeglądarki przed bramką sesji (#809)
 
 `server.py` w `do_GET`, zaraz po publicznym odczycie wydań Androida, wywołuje `web_panel_assets.send_public_icon`. Funkcja obsługuje wyłącznie trzy stałe ścieżki z allowlisty `PUBLIC_ICONS` (`/favicon.svg`, `/favicon.ico`, `/apple-touch-icon.png`, pliki w `web/icons/`); dla każdej innej ścieżki zwraca `False` i żądanie trafia jak dotąd do `web_panel_backend.py`. Dzięki temu ikona jest widoczna na stronie logowania, a granica sesji dla `/assets/*`, stron i `/api/*` się nie zmienia.
+
+## Kliencki moduł inspektora pozycji FEN / UCI (#833)
+
+Walidacja 6 pól FEN (`parseAndValidateFen`), odtwarzanie kanonicznego zapisu (`buildNormalizedFen`) oraz inspekcja pozycji FEN i sekwencji ruchów UCI (`inspectPosition`, z delegacją do `window.ArenaEvalBar` i `window.ArenaEcoOpenings` oraz równoważnym lokalnym fallbackiem) zostały wydzielone do samowystarczalnego modułu `web/js/fen-sandbox.js` (eksportującego `SANDBOX_PRESETS`, `parseAndValidateFen`, `buildNormalizedFen` i `inspectPosition` przez `module.exports` i `window.ArenaFenSandbox`) oraz arkusza `web/css/fen-sandbox.css`. Pliki są ładowane w `index.html` przed `arena.js` i serwowane przez jawną allowlistę `web_panel_assets.py`, bez modyfikacji `web/js/arena.js`, backendu ani bazy danych.
