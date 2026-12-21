@@ -328,3 +328,76 @@ def test_server_publishes_remote_move_via_atomic_checkpoint_commit():
     assert "db.execute(\"BEGIN IMMEDIATE\")" in delivery
     assert "worker_inference_results" in delivery
     assert "state='idle_confirmed'" in delivery
+
+
+def prepare_native(tmp_path, *, clock=lambda: 1000.0):
+    db = tmp_path / "remote_phone_v4.sqlite"
+    seed_assignment_admission(db, MODEL)
+    delivery = WorkerInferenceDelivery(db, clock=clock)
+    token = WorkerTokenStore(db, clock=clock).issue(WORKER)
+    assert delivery.register_local_ready(
+        WORKER, MODEL, 4, machine_token=token) == "ready"
+    return db, delivery, token
+
+
+@pytest.mark.parametrize("board_factory, variant", [
+    (chess.Board, "standard"),
+])
+def test_pool_sends_fenced_v4_to_native_phone(tmp_path, board_factory, variant):
+    """#828: a phone announcing protocol 4 gets a v4 job with a lease."""
+    db, delivery, _ = prepare_native(tmp_path)
+    checkpoint = initialize_arena_checkpoint(db)
+    seen = []
+
+    def native(worker_id, job_id, fen, player):
+        job = delivery.poll_assigned_job(worker_id)["job"]
+        seen.append(job)
+        assert job["version"] == 4 and job["variant"] == variant
+        assert len(job["lease_token"]) == 64
+        # Wrong or missing lease is rejected; correct lease is accepted.
+        with pytest.raises(ValueError):
+            delivery.submit_inference_result(worker_id, {
+                "version": 2, "job_id": job_id, "uci": "e2e4", "lease_token": "f" * 64})
+        with pytest.raises(ValueError):
+            delivery.submit_inference_result(worker_id, {
+                "version": 1, "job_id": job_id, "uci": "e2e4"})
+        assert delivery.submit_inference_result(worker_id, {
+            "version": 2, "job_id": job_id, "uci": "e2e4",
+            "lease_token": job["lease_token"]})["state"] == "received_not_applied"
+
+    pool = ArenaPhonePoolProvider(db, clock=lambda: 1000.0, sleep=lambda _: None,
+                                  on_assignment=native)
+    move, _ = pool(board_factory(), {**FIXTURE_SELECTOR, "model_sha256": MODEL},
+                   threading.Event(), {"max_tokens": 16})
+    assert move == chess.Move.from_uci("e2e4") and len(seen) == 1
+    after, record = next_arena_checkpoint(checkpoint, "e2e4")
+    pool.commit_checkpoint_for_record(1, after, record)
+    with sqlite3.connect(db) as conn:
+        assert conn.execute("SELECT count(*) FROM worker_inference_assignments").fetchone()[0] == 0
+        assert conn.execute(
+            "SELECT state,job_id FROM worker_job_safety WHERE worker_id=?", (WORKER,)
+        ).fetchone() == ("idle_confirmed", None)
+
+
+def test_legacy_phone_keeps_v2_job(tmp_path):
+    """#828: protocol 2/3 phones never receive v4."""
+    db, delivery, _ = prepare(tmp_path)
+    initialize_arena_checkpoint(db)
+    versions = []
+
+    def legacy(worker_id, job_id, fen, player):
+        job = delivery.poll_assigned_job(worker_id)["job"]
+        versions.append(job["version"])
+        assert "lease_token" not in job
+        delivery.submit_inference_result(worker_id, {"version": 1, "job_id": job_id, "uci": "e2e4"})
+
+    pool = ArenaPhonePoolProvider(db, clock=lambda: 1000.0, sleep=lambda _: None,
+                                  on_assignment=legacy)
+    pool(chess.Board(), {**FIXTURE_SELECTOR, "model_sha256": MODEL}, threading.Event(), {})
+    assert versions == [2]
+
+
+def test_provider_rejects_non_bool_protocol_selection(tmp_path):
+    db, _, _ = prepare(tmp_path)
+    with pytest.raises(ValueError):
+        ArenaPhoneMoveProvider(db, WORKER, native_v4=1)

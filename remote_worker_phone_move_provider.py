@@ -28,7 +28,10 @@ class ArenaPhoneMoveProvider:
         poll_seconds=0.25, timeout_seconds=600,
         on_assignment: Callable | None = None,
         on_heartbeat: Callable | None = None,
+        native_v4: bool = False,
     ):
+        if type(native_v4) is not bool:
+            raise ValueError("Invalid phone protocol selection")
         if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= 600:
             raise ValueError("Invalid phone inference timeout")
         if not 0 < poll_seconds <= 2:
@@ -42,6 +45,9 @@ class ArenaPhoneMoveProvider:
         self.timeout_seconds = timeout_seconds
         self.on_assignment = on_assignment
         self.on_heartbeat = on_heartbeat
+        # #828: v4 (fenced lease) only for a phone that announced protocol 4,
+        # i.e. the embedded native llama.cpp executor (#295).
+        self.native_v4 = native_v4
         # In-memory receipt awaiting the ONLY authoritative Arena checkpoint.
         self.pending_result = None
 
@@ -71,7 +77,10 @@ class ArenaPhoneMoveProvider:
             "max_tokens": tokens,
             "timeout_seconds": self.timeout_seconds,
         }
-        if variant == "elimination":
+        if self.native_v4:
+            # assign_from_arena generates the lease_token inside its transaction.
+            job.update(version=4, variant=variant)
+        elif variant == "elimination":
             job.update(version=3, variant=variant)
         # No remote dispatch until the selected phone has a FRESH verified
         # ready marker matching this model and no update/pause/resume barriers.
@@ -170,7 +179,13 @@ class ArenaPhonePoolProvider:
             raise PhoneMoveUnavailable("Invalid player for phone selection")
         sha256 = player.get("model_sha256")
         try:
-            worker_id = self.delivery.find_ready_worker(sha256, 3 if isinstance(board, EliminationBoard) else 2)
+            # #828: prefer a phone with the native executor (protocol 4);
+            # otherwise the existing v2/v3 path. Once assigned, never fall back.
+            worker_id = self.delivery.find_ready_worker(sha256, 4)
+            native_v4 = worker_id is not None
+            if worker_id is None:
+                worker_id = self.delivery.find_ready_worker(
+                    sha256, 3 if isinstance(board, EliminationBoard) else 2)
         except ValueError as exc:
             raise PhoneMoveUnavailable("Player model has no verified SHA-256") from exc
         if worker_id is None:
@@ -182,6 +197,7 @@ class ArenaPhonePoolProvider:
             timeout_seconds=self.timeout_seconds,
             on_assignment=self.on_assignment,
             on_heartbeat=self.on_heartbeat,
+            native_v4=native_v4,
         )
         if self.active_provider is not None:
             raise PhoneMoveUnavailable("Previous remote move not checkpointed by Arena")
