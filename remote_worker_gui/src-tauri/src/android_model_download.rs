@@ -74,7 +74,7 @@ pub(crate) fn verify_partial_absent(root: &Path, digest: &str) -> Result<(), Str
     }
 }
 
-fn allowed_redirect(url: &Url) -> bool {
+pub(crate) fn allowed_redirect(url: &Url) -> bool {
     url.scheme() == "https" && url.port().is_none()
         && url.username().is_empty() && url.password().is_none()
         && matches!(url.host_str(), Some(
