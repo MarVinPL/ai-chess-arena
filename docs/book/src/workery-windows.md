@@ -39,3 +39,14 @@ Ręczny workflow `worker-windows-update-signing.yml` (tylko `workflow_dispatch` 
 ## Ikona skoczka (#811)
 
 `icon.ico` ma nadal sześć warstw PNG (32, 16, 24, 48, 64, 256 px), teraz z logo skoczka Areny w zaokrąglonym kwadracie. Testy sprawdzają strukturę ICO i barwy logo w warstwach od 24 px. Budowy Windows pozostają wstrzymane jak dotąd.
+
+## Lokalny serwer silnika (#873, krok W1 z #868)
+
+Moduł `desktop_engine_server.rs` uruchamia silnik szachowy jako osobny proces z API zgodnym z OpenAI. Każdy silnik ma krótki profil: argumenty, zmienną z kluczem i ścieżkę gotowości. Pierwszy i na razie jedyny profil to `llama-server` z llama.cpp.
+
+- **Sieć:** silnik dostaje adres `127.0.0.1`, wolny port i losowy klucz na sesję. Klucz idzie przez zmienną środowiskową, więc nie widać go na liście procesów. Silnik nie dziedziczy środowiska Workera poza kilkoma zmiennymi systemowymi.
+- **Gotowość:** Worker czeka, aż silnik wczyta model, i sprawdza nazwę modelu (SHA-256 podany przy starcie). To kontrola zgodności, a nie dowód zawartości pliku.
+- **Ruch:** przyjmowany jest tylko ruch z listy legalnych ruchów. Błąd nie przełącza na inny silnik.
+- **STOP:** na Windows silnik i jego procesy potomne należą do jednego Job Object. STOP kończy je wszystkie i czeka na potwierdzenie systemu, także w trakcie liczenia. Zamknięcie lub awaria Workera też kończy silnik. Bez potwierdzenia Worker nie uruchomi kolejnego silnika do czasu restartu.
+
+**Stan:** kod i testy, bez działania w aplikacji. Nic go jeszcze nie wywołuje: nie ma pobierania silnika, ekranu ani zadań Areny (kolejne kroki [#868](https://github.com/MarVinPL/ai-chess-arena/issues/868)). Job `windows` uruchamia testy modułu na prawdziwym Windows z atrapą serwera.

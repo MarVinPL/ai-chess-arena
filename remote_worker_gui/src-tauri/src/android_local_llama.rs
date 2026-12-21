@@ -90,12 +90,12 @@ pub(crate) fn generation_active() -> bool {
     GENERATION_ACTIVE.load(Ordering::SeqCst)
 }
 
-fn valid_hex_sha256(digest: &str) -> bool {
+pub(crate) fn valid_hex_sha256(digest: &str) -> bool {
     digest.len() == 64
         && digest.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-fn model_alias_matches(models: &Value, expected: &str) -> bool {
+pub(crate) fn model_alias_matches(models: &Value, expected: &str) -> bool {
     if !valid_hex_sha256(expected) {
         return false;
     }

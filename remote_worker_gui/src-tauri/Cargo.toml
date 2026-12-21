@@ -49,3 +49,14 @@ minisign-verify = "=0.3.2"
 # Already locked transitively; nonblocking inotify for local cache evidence.
 [target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
 libc = "=0.2.192"
+
+# Issue #868: Job Object that ends a desktop engine with all its descendants.
+# Already locked transitively (tokio, mio).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = [
+  "Win32_Foundation", "Win32_Security", "Win32_System_Diagnostics_ToolHelp",
+  "Win32_System_JobObjects", "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "net"] }
