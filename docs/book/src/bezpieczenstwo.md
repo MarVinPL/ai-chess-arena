@@ -305,3 +305,7 @@ Ukrywanie Workera (`/api/admin/worker-labels/hide`) jest kosmetyczne i odwracaln
 ## Publiczna ikona karty przeglądarki (#809)
 
 Jedynymi nowymi zasobami dostępnymi bez sesji są trzy stałe pliki ikony: `/favicon.svg`, `/favicon.ico`, `/apple-touch-icon.png`. Obsługuje je dokładna allowlista przed bramką sesji (ta sama zasada co strona logowania); nie zawierają danych Areny ani skryptów, a SVG jest serwowany z `Content-Security-Policy: default-src 'none'` i `nosniff`. Test `tests/test_panel_favicon.py` pilnuje, że sąsiednie ścieżki (`/assets/*`, `/favicon.png`, `/web/icons/...`) nadal zwracają `401`.
+
+## Granica bezpieczeństwa analityki modeli (#834)
+
+Zasoby `/assets/model-analytics.css` oraz `/assets/model-analytics.js` są udostępniane wyłącznie przez dokładną, statyczną allowlistę w `web_panel_assets.py` za bramką sesji panelu WWW (bez interpolacji ścieżek, z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`). Generator wykresu SVG (`buildTerminationSvg`) stosuje ścisłe escapowanie XML wszystkich nazw modeli, etykiet i atrybutów, korzysta wyłącznie ze stałej mapy tokenów kolorów i montuje wykres przez `DOMParser('image/svg+xml')`, natomiast pozostałe elementy interfejsu powstają wyłącznie przez `document.createElement` i `textContent` (zero `innerHTML`, `outerHTML`, `insertAdjacentHTML`), eliminując ryzyko XSS. Pasywny obserwator `window.fetch` klonuje wyłącznie odczyty `GET /api/games` i nie modyfikuje żądań ani odpowiedzi.
