@@ -18,7 +18,7 @@ Poniższy blok jest deterministycznie sprawdzany względem źródeł bieżącego
 | Android — main | Warunkowa selekcja (push / ręczna kwalifikacja) |
 | macOS Apple Silicon | Brak osobnego joba w tym workflow |
 
-Stała źródłowa `NATIVE_DISPATCH_ENABLED`: **false**.
+Stała źródłowa `NATIVE_DISPATCH_ENABLED`: **true**.
 
 <!-- END generated: worker-ci-gates -->
 
@@ -47,7 +47,7 @@ Android release zweryfikowano przez publiczne [metadane Latest](https://github.c
 
 ## Granica nadzorowanego dispatchu (#291)
 
-Oprócz generowanej powyżej bramki NATIVE_DISPATCH_ENABLED kod Android zawiera osobną stałą SUPERVISOR_HANDOFF_ENABLED, również ustawioną na false. Kontrolna kompilacja nadzorcy i kontraktu Binder nie jest dowodem aktywacji ani podpisanego wydania osobnego pakietu. Nie zmienia statusu Windows, Linux i macOS Apple Silicon ani wymagań fizycznego odbioru #473. Zobacz [walidację nadzorcy](ci-cd.md#walidacja-nadzorcy-stop).
+Oprócz generowanej powyżej bramki NATIVE_DISPATCH_ENABLED kod Android zawiera osobną stałą SUPERVISOR_HANDOFF_ENABLED, ustawioną na false (natywny dispatch działa w procesie aplikacji, bez nadzorcy). Kontrolna kompilacja nadzorcy i kontraktu Binder nie jest dowodem aktywacji ani podpisanego wydania osobnego pakietu. Nie zmienia statusu Windows, Linux i macOS Apple Silicon ani wymagań fizycznego odbioru #473. Zobacz [walidację nadzorcy](ci-cd.md#walidacja-nadzorcy-stop).
 
 ## Diagnostyka natywnego Androida (#394)
 
