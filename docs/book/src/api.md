@@ -24,12 +24,15 @@ Walidator `validate_job` akceptuje komunikat o dokładnym zestawie pól. Podstaw
 | 2 | Kompletna, posortowana lista legalnych ruchów UCI |
 | 3 | Jak v2 oraz wariant gry |
 | 4 | Jak v3 oraz token dzierżawy (fencing) |
+| 5 | Jak v4 oraz `engine_id` (`llama.cpp` albo `nord`, #869) |
 
-`validate_result` porównuje pozycję i wariant z przydziałem, identyfikator zadania i legalność UCI. Dla zadania v4 wymagany jest wynik v2 z pasującym fencing tokenem; dla wcześniejszych wersji wynik v1. Nieznane pola lub niepoprawne typy są odrzucane. To kontrakt walidatora, a nie deklaracja, które wersje są włączone w aktualnym wdrożeniu.
+`validate_result` porównuje pozycję i wariant z przydziałem, identyfikator zadania i legalność UCI. Dla zadania v4 i v5 wymagany jest wynik v2 z pasującym fencing tokenem; dla wcześniejszych wersji wynik v1. Nieznane pola lub niepoprawne typy są odrzucane. To kontrakt walidatora, a nie deklaracja, które wersje są włączone w aktualnym wdrożeniu.
 
 ## Granica transportu i odzyskiwanie
 
 `handle_phone_request` obsługuje rozpoznane trasy Workera po sprawdzeniu osobnej flagi przez wywołującego. Wymaga określonych pól i waliduje nonce; błędna struktura jest odrzucana. Walidator HTTP czyta jeden obiekt JSON UTF-8 i odrzuca niejednoznaczne ramowanie. Zadania STOP i recovery nie są równoznaczne z dowodem zakończenia fizycznego procesu; weryfikacja checkpointu i ścieżek odzyskiwania pozostaje częścią odbioru.
+
+Silnik w gotowości (#869): `/ready` przyjmuje opcjonalne `engine_id` tylko razem z `protocol_version = 5`. Gotowość v2–v4 oznacza wyłącznie llama.cpp. Arena przydziela zadanie tylko telefonowi, który zgłosił ten sam model i ten sam silnik; niezgodny silnik oznacza odmowę, bez przejścia na inny silnik. Telefon zgłaszający v5 z llama.cpp nadal dostaje zadania v4 z llama.cpp. Żaden kod Areny nie tworzy jeszcze zadań v5; to kolejne etapy #869.
 
 Nie publikujemy wartości tokenów, konfiguracji połączeń ani danych sesji.
 

@@ -18,7 +18,9 @@ from model_allowlist import resolve_admitted_artifact
 from remote_worker_assignment import check_assignment, check_assignment_blockers, record_liveness, table_exists, resource_reserved
 from remote_worker_jobs import DurableWorkerJobs
 from remote_worker_tokens import WorkerTokenStore
-from remote_worker_protocol import validate_job, validate_result
+from remote_worker_protocol import (
+    DEFAULT_ENGINE, ENGINES, FENCED_VERSIONS, validate_job, validate_result,
+)
 from remote_worker_result_journal import WorkerResultJournal, encode_assignment_admission_history
 
 MAX_JOB_BYTES = 16_384
@@ -98,6 +100,9 @@ class WorkerInferenceDelivery:
             db.execute("BEGIN IMMEDIATE")
             if 'protocol_version' not in {row[1] for row in db.execute('PRAGMA table_info(worker_inference_capabilities)')}:
                 db.execute('ALTER TABLE worker_inference_capabilities ADD COLUMN protocol_version INTEGER NOT NULL DEFAULT 2')
+            if 'engine_id' not in {row[1] for row in db.execute('PRAGMA table_info(worker_inference_capabilities)')}:
+                # #869: NULL = legacy v2-v4 readiness, which is llama.cpp only.
+                db.execute('ALTER TABLE worker_inference_capabilities ADD COLUMN engine_id TEXT')
 
             assignment_columns = {
                 row[1] for row in db.execute('PRAGMA table_info(worker_inference_assignments)')
@@ -113,7 +118,7 @@ class WorkerInferenceDelivery:
                     db.execute(f'ALTER TABLE worker_inference_assignments ADD COLUMN {name} {sql_type}')
             WorkerResultJournal.ensure_schema_in_transaction(db)
 
-    def register_local_ready(self, worker_id, model_sha256, protocol_version=2, *, machine_token):
+    def register_local_ready(self, worker_id, model_sha256, protocol_version=2, *, machine_token, engine_id=None):
         """Machine-token authenticated, fail-closed readiness from a phone.
 
         Only an idle client without existing assignments, holds or checkpoints
@@ -125,8 +130,14 @@ class WorkerInferenceDelivery:
             c in "0123456789abcdef" for c in model_sha256
         ):
             raise ValueError("Invalid model digest")
-        if type(protocol_version) is not int or protocol_version not in (2, 3, 4):
+        if type(protocol_version) is not int or protocol_version not in (2, 3, 4, 5):
             raise ValueError("Unsupported Worker protocol")
+        # #869: v5 must name its engine; older protocols must not.
+        if protocol_version == 5:
+            if not isinstance(engine_id, str) or engine_id not in ENGINES:
+                raise ValueError("Unsupported inference engine")
+        elif engine_id is not None:
+            raise ValueError("Engine requires Worker protocol v5")
         with closing(self.jobs._db()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             now = self.clock()
@@ -184,15 +195,16 @@ class WorkerInferenceDelivery:
                     (now, worker_id),
                 )
             db.execute(
-                """INSERT INTO worker_inference_capabilities (worker_id,model_sha256,checked_at,protocol_version) VALUES (?,?,?,?)
+                """INSERT INTO worker_inference_capabilities (worker_id,model_sha256,checked_at,protocol_version,engine_id) VALUES (?,?,?,?,?)
                 ON CONFLICT(worker_id) DO UPDATE SET
-                model_sha256=excluded.model_sha256, checked_at=excluded.checked_at, protocol_version=excluded.protocol_version""",
-                (worker_id, model_sha256, now, protocol_version),
+                model_sha256=excluded.model_sha256, checked_at=excluded.checked_at,
+                protocol_version=excluded.protocol_version, engine_id=excluded.engine_id""",
+                (worker_id, model_sha256, now, protocol_version, engine_id),
             )
             record_liveness(db, worker_id, machine_token, 'ready')
         return "ready"
 
-    def find_ready_worker(self, model_sha256, protocol_version=2):
+    def find_ready_worker(self, model_sha256, protocol_version=2, engine_id=DEFAULT_ENGINE):
         """Select an idle phone for an exact, recent model alias.
 
         Read-only hint; assign_from_arena must recheck the same evidence
@@ -202,16 +214,21 @@ class WorkerInferenceDelivery:
             c in "0123456789abcdef" for c in model_sha256
         ):
             raise ValueError("Invalid requested model")
+        if engine_id not in ENGINES or (engine_id != DEFAULT_ENGINE and protocol_version < 5):
+            raise ValueError("Engine requires Worker protocol v5")
         now = self.clock()
         with closing(self.jobs._db()) as db, db:
             db.execute("BEGIN")
             candidates = db.execute(
                 """SELECT worker_id FROM worker_inference_capabilities
                 WHERE model_sha256=? AND checked_at BETWEEN ? AND ? AND protocol_version>=?
+                AND COALESCE(engine_id, ?)=?
                 ORDER BY checked_at DESC, worker_id ASC""",
-                (model_sha256, now - 30, now, protocol_version),
+                (model_sha256, now - 30, now, protocol_version, DEFAULT_ENGINE, engine_id),
             )
             job = {'model_sha256': model_sha256, 'version': protocol_version}
+            if protocol_version == 5:
+                job['engine_id'] = engine_id
             for worker_id, in candidates:
                 try:
                     check_assignment(db, worker_id, now, phone_job=job)
@@ -230,7 +247,7 @@ class WorkerInferenceDelivery:
         ID and predecessor digest. Those values stay off the Worker wire.
         """
         self.jobs._id(worker_id)
-        if isinstance(job, dict) and job.get("version") == 4:
+        if isinstance(job, dict) and job.get("version") in FENCED_VERSIONS:
             if "lease_token" in job:
                 raise ValueError("Arena generates the fencing token at assignment")
             job = dict(job, lease_token=secrets.token_hex(32))
@@ -450,7 +467,7 @@ class WorkerInferenceDelivery:
             )
             if db.execute("SELECT 1 FROM worker_result_journal WHERE job_id=?", (job_id,)).fetchone():
                 raise ValueError("Conflicting existing result journal identity")
-            if job["version"] == 4:
+            if job["version"] in FENCED_VERSIONS:
                 binding = db.execute(
                     "SELECT stop_tournament_id,stop_pairing_id,stop_predecessor_sha256 "
                     "FROM worker_inference_assignments WHERE worker_id=? AND job_id=?",
@@ -619,7 +636,7 @@ class WorkerInferenceDelivery:
         job = validate_job(json.loads(row[1]))
         if job["job_id"] != row[0]:
             raise ValueError("Inference job was changed")
-        if job["version"] == 4 and table_exists(db, "worker_native_stop_handoffs") and db.execute(
+        if job["version"] in FENCED_VERSIONS and table_exists(db, "worker_native_stop_handoffs") and db.execute(
             "SELECT 1 FROM worker_native_stop_handoffs WHERE worker_id=? AND job_id=? AND lease_sha256=?",
             (worker_id, job["job_id"], hashlib.sha256(job["lease_token"].encode("ascii")).hexdigest()),
         ).fetchone():
@@ -633,7 +650,7 @@ class WorkerInferenceDelivery:
             raise ValueError("Result requires an active coordinator transaction")
         move = validate_result(result, job, board_for_variant(job["fen"], job.get("variant", "standard")))
         receipt = {"version": 1, "job_id": job["job_id"], "uci": move.uci()}
-        if job["version"] == 4:
+        if job["version"] in FENCED_VERSIONS:
             receipt.update(version=2, lease_token=job["lease_token"])
         canonical = json.dumps(
             receipt,

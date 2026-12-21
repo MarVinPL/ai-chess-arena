@@ -62,7 +62,7 @@ def test_registry_snapshot_details_exposes_model_readiness_and_recent_jobs(tmp_p
             ],
         )
         db.executemany(
-            'INSERT INTO worker_inference_capabilities VALUES (?, ?, ?, ?)',
+            'INSERT INTO worker_inference_capabilities (worker_id,model_sha256,checked_at,protocol_version) VALUES (?, ?, ?, ?)',
             [
                 ('worker_ready_01', sha_known, now - 4, 4),
                 ('worker_busy_01', sha_unknown, now - 45, 4),
