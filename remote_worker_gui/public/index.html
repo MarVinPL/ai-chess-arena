@@ -147,6 +147,22 @@ input[type=range]{accent-color:var(--ac);min-height:44px}
 let nordPoll=null;
 function nordGb(b){return (b/1e9).toFixed(1)+' GB';}
 let nordSamples=[];
+// Experimental build only: show just this test, with a switch back to the full app.
+function nordFocusSetup(box){
+ if(document.getElementById('nordFocus'))return;
+ const main=document.querySelector('main.shell');if(!main)return;
+ const css=document.createElement('style');
+ css.textContent='body.nord-focus main.shell>*:not(header):not(#nordFocus),body.nord-focus #workerTabs{display:none!important}';
+ document.head.appendChild(css);
+ const wrap=document.createElement('section');wrap.id='nordFocus';
+ const toggle=document.createElement('button');toggle.type='button';toggle.className='secondary';
+ const header=main.querySelector('header');
+ if(header&&header.parentNode===main)header.after(wrap);else main.prepend(wrap);
+ wrap.appendChild(box);wrap.appendChild(toggle);
+ function set(on){document.body.classList.toggle('nord-focus',on);toggle.textContent=on?'Pokaż całą aplikację':'Pokaż tylko test Qwen4';}
+ toggle.addEventListener('click',()=>set(!document.body.classList.contains('nord-focus')));
+ set(true);
+}
 function nordEta(st){
  if(!st.busy||st.complete){nordSamples=[];return '';}
  const now=Date.now();nordSamples.push([now,st.downloaded]);
@@ -164,6 +180,7 @@ async function nordRefresh(){
  const box=document.getElementById('nordExperiment');
  if(!st||!st.enabled){box.hidden=true;return st;}
  box.hidden=false;
+ nordFocusSetup(box);
  const state=document.getElementById('nordExperimentState');
  const free=st.free_bytes==null?'nieznane':nordGb(st.free_bytes);
  state.textContent=(st.complete?'Model pobrany i sprawdzony ('+st.verified_files+'/'+st.files+' plików).':'Pobrano '+nordGb(st.downloaded)+' z '+nordGb(st.total)+' ('+(st.total?Math.floor(st.downloaded*1000/st.total)/10:0).toFixed(1)+'%, '+st.verified_files+'/'+st.files+' plików sprawdzonych).')+' Wolne miejsce: '+free+'.'+(st.busy?' Trwa operacja…':'')+nordEta(st);
