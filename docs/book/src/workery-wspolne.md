@@ -167,3 +167,11 @@ Wspólny master `icon.png` (512 px) i logo w nagłówku `public/index.html` to t
 ## Powód błędu na zakładce Aktualizacje (#815)
 
 Zakładka „Aktualizacje” ([#815](https://github.com/MarVinPL/ai-chess-arena/issues/815)) dopisuje do komunikatu o nieudanym sprawdzeniu wydań lub stanu zadań powód zwrócony przez aplikację (najwyżej 200 znaków, bez tokenu). Gdy lokalne dzienniki aktualizacji nie są zainicjalizowane, zamiast surowego błędu pokazuje, że administrator musi otworzyć okno „Zezwól na aktualizację teraz”, a potem w ciągu 30 s trzeba nacisnąć „Uzgodnij dzienniki aktualizacji”.
+
+## Sekcja „Silniki” (#864)
+
+Zakładka „Limity” ma sekcję „Silniki” z przełącznikami silników wbudowanych w aplikację. Lista pochodzi z części natywnej (`list_worker_engines`), a przy pustej liście sekcja jest ukryta, więc wersje desktopowe jej nie pokazują. Odmowa zmiany, na przykład podczas zadania, przywraca przełącznik i pokazuje powód. Blok pobierania i testu Qwen4 jest teraz w tej sekcji zamiast w diagnostyce. Szczegóły: [workery-android.md](workery-android.md).
+
+## Dostarczenie zapisu przerwanej partii (#308)
+
+`remote_worker_rate_policy.py` i `worker_backend.py` mają dwie nowe trasy: `resume-authorize` i `resume-checkpoint`. Są wyłączone w kodzie. Pobranie zapisu jest tylko odczytem: Worker pozostaje w stanie `unknown`, pauza i zapis zostają, a nowe zadania są nadal blokowane.

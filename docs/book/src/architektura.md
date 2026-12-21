@@ -164,3 +164,7 @@ Synteza dźwięków ruchów szachowych została wydzielona do samowystarczalnego
 ## Drabinka pucharowa potęg dwójki i niezmienniki (#836)
 
 Poprawka w `league.next_draft_match` i `league.draft_champion` nie zmienia schematu SQLite ani tras HTTP: runda `round_no = 0` jest rezerwowana wyłącznie dla rzeczywistych meczów play-in przy niepotęgowej liczbie zakwalifikowanych (`n < size`), natomiast dla `n == size` (`2, 4, 8, ...`) drabinka rozpoczyna się od `round_no = 1` w kolejności `_seed_order(size)` i tylko zakończony finał z `round_no >= 1` wyznacza mistrza. Zestaw `tests/test_tournament_schedule_invariants.py` weryfikuje te niezmienniki razem z harmonogramem ligowym i rundą eksportu PGN przez `web_panel_read_api.py` i `tournament_statistics.py`.
+
+## Transport zapisu przerwanej partii (#308)
+
+`remote_worker_resume_transport.py` korzysta z istniejącego magazynu `worker_update_resume` i nie tworzy drugiej kopii zapisu. Własna tabela `worker_resume_authorizations` przechowuje najwyżej jedną rezerwację na Workera. Jest osobna, a nie dopisana kolumnami do `worker_update_resume`, dlatego starsza wersja serwera po rollbacku działa bez zmian i po prostu jej nie czyta. `worker_backend.py` waliduje żądanie i wysyła surowe bajty, a natywny `android_resume_checkpoint.rs` je sprawdza. Odtworzenie silnika, Resume ACK i aktywacja dzierżawy pozostają w #309.

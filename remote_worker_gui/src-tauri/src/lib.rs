@@ -38,6 +38,9 @@ mod android_update_package_installer;
 mod android_update_coordinator;
 #[cfg(any(target_os = "android", test))]
 mod android_update_events;
+#[cfg(any(target_os = "android", test))]
+#[allow(dead_code)] // Issue #308: consumed by the native restore in #309.
+mod android_resume_checkpoint;
 mod worker_version_report;
 mod android_update_recovery;
 mod android_update_install_journal;
@@ -83,6 +86,10 @@ mod android_nord_engine;
 mod android_nord_pack;
 #[cfg(target_os = "android")]
 mod android_nord_dm;
+// Issue #864: packaged engines and the person's choice between them.
+#[cfg(any(target_os = "android", all(test, unix)))]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod android_engine_catalog;
 mod android_hardware_profile;
 mod android_resource_snapshot;
 #[cfg(any(target_os = "android", all(test, unix)))]
@@ -566,15 +573,60 @@ fn nord_engine_packaged() -> bool {
         .unwrap_or(false)
 }
 
+/// App-private directory (outside the GGUF cache) that keeps the llama.cpp choice.
+#[cfg(target_os = "android")]
+fn engine_settings_dir() -> Result<std::path::PathBuf, String> {
+    let gguf = android_model_quic::android_gguf_cache_root()?;
+    gguf.parent().map(|p| p.to_path_buf()).ok_or_else(|| "Brak katalogu aplikacji".to_string())
+}
+
+/// Packaged engines with their state on this phone. Read-only: nothing is loaded.
+/// Empty where the person has no choice (desktop and the separate Qwen4 test app).
 #[tauri::command]
-fn nord_engine_set_enabled(enabled: bool) -> Result<(), String> {
+async fn list_worker_engines() -> Result<Vec<serde_json::Value>, String> {
     #[cfg(target_os = "android")]
     {
-        if enabled && !nord_engine_packaged() { return Err("Ta wersja aplikacji nie zawiera silnika nord".into()); }
-        android_nord_pack::set_enabled_in(&nord_settings_dir()?, enabled)
+        use android_engine_catalog::{describe, llama_enabled_in, nord_cpu_supported, Engine, Observed};
+        if android_nord_pack::test_build() { return Ok(Vec::new()); }
+        tauri::async_runtime::spawn_blocking(|| {
+            let native = android_embedded_llama::native_library_dir()?;
+            let gguf = android_model_quic::android_gguf_cache_root()?;
+            Ok(vec![
+                describe(Engine::LlamaCpp, &Observed {
+                    packaged: native.join("libarena_llama_bridge.so").is_file(),
+                    cpu_supported: true,
+                    enabled: llama_enabled_in(&engine_settings_dir()?),
+                    model_ready: android_native_readiness::current(&gguf).is_some(),
+                }),
+                describe(Engine::Nord, &Observed {
+                    packaged: nord_engine_packaged(),
+                    cpu_supported: nord_cpu_supported(),
+                    enabled: android_nord_pack::enabled_in(&nord_settings_dir()?),
+                    model_ready: android_nord_pack::is_complete(&nord_pack_root()?),
+                }),
+            ])
+        }).await.map_err(|_| "Odczyt silników przerwany".to_string())?
     }
     #[cfg(not(target_os = "android"))]
-    { let _ = enabled; Err("Android required".into()) }
+    { Ok(Vec::new()) }
+}
+
+#[tauri::command]
+fn set_worker_engine_enabled(id: String, enabled: bool) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        use android_engine_catalog::{nord_cpu_supported, set_enabled, Engine};
+        let engine = Engine::from_id(&id)?;
+        // Refused while a job, a model load or a download owns the engine.
+        let idle = android_local_llama::acquire_local_operation()?;
+        if engine == Engine::Nord && enabled {
+            if !nord_engine_packaged() { return Err("Ta wersja aplikacji nie zawiera silnika nord".into()); }
+            if !nord_cpu_supported() { return Err("Procesor tego telefonu nie obsługuje silnika nord".into()); }
+        }
+        set_enabled(&idle, engine, enabled, &engine_settings_dir()?, &nord_settings_dir()?)
+    }
+    #[cfg(not(target_os = "android"))]
+    { let _ = (id, enabled); Err("Android required".into()) }
 }
 
 #[cfg(target_os = "android")]
@@ -660,10 +712,13 @@ async fn nord_experiment_test() -> Result<serde_json::Value, String> {
     #[cfg(target_os = "android")]
     {
         nord_require_enabled()?;
+        // One engine at a time: the same permit guards llama.cpp jobs (#864).
+        let operation = android_local_llama::acquire_local_operation()?;
         let busy = android_nord_pack::acquire()?;
         let root = nord_pack_root()?;
         let engine = android_nord_engine::engine_path(&android_embedded_llama::native_library_dir()?);
         tauri::async_runtime::spawn_blocking(move || {
+            let _operation = operation;
             let _busy = busy;
             android_nord_pack::run_local_test(&engine, &root)
         }).await.map_err(|_| "Test nord przerwany".to_string())?
@@ -1733,6 +1788,11 @@ async fn execute_phone_inference_once(
         let state = assignment.get("state").and_then(serde_json::Value::as_str)
             .ok_or("Brak stanu przydziału Areny")?;
         if state == "none" {
+            // #864: a turned-off engine is never advertised, so no new job
+            // arrives. A job assigned earlier, STOP and recovery above still run.
+            if !android_engine_catalog::llama_enabled_in(&engine_settings_dir()?) {
+                return Ok(serde_json::json!({"state": "engine_disabled"}));
+            }
             // Only an actually reachable on-phone llama.cpp instance with a
             // SHA-formatted model alias may advertise readiness. This alias
             // is NOT cryptographic GGUF byte verification.
@@ -2352,7 +2412,7 @@ pub fn run() {
             let _ = app;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![check_windows_update, install_windows_update, worker_version, worker_status, inspect_phone_model_storage, inspect_embedded_llama_engine, prepare_reserved_phone_gguf, list_phone_models, download_phone_model, nord_experiment_status, nord_engine_set_enabled, nord_experiment_download, nord_experiment_cancel, nord_experiment_notifications, nord_experiment_remove, nord_experiment_test, benchmark_reserved_phone_gguf, inspect_phone_quic_protocol, inspect_phone_local_model, inspect_android_hardware_profile, read_local_resource_preferences, initialize_local_resource_preferences, save_local_resource_preferences, set_local_resource_monitoring, inspect_android_resource_snapshot, set_telemetry_sharing, sync_worker_telemetry, reconcile_telemetry_consent, pause_worker_telemetry, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, report_worker_version, preview_worker_job, check_worker_release, read_worker_release_notes, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, execute_phone_inference_once, phone_inference_supported, reconcile_idle_phone_after_update, #[cfg(target_os = "android")] inspect_worker_credential_diagnostic])
+        .invoke_handler(tauri::generate_handler![check_windows_update, install_windows_update, worker_version, worker_status, inspect_phone_model_storage, inspect_embedded_llama_engine, prepare_reserved_phone_gguf, list_phone_models, download_phone_model, nord_experiment_status, list_worker_engines, set_worker_engine_enabled, nord_experiment_download, nord_experiment_cancel, nord_experiment_notifications, nord_experiment_remove, nord_experiment_test, benchmark_reserved_phone_gguf, inspect_phone_quic_protocol, inspect_phone_local_model, inspect_android_hardware_profile, read_local_resource_preferences, initialize_local_resource_preferences, save_local_resource_preferences, set_local_resource_monitoring, inspect_android_resource_snapshot, set_telemetry_sharing, sync_worker_telemetry, reconcile_telemetry_consent, pause_worker_telemetry, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, report_worker_version, preview_worker_job, check_worker_release, read_worker_release_notes, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, execute_phone_inference_once, phone_inference_supported, reconcile_idle_phone_after_update, #[cfg(target_os = "android")] inspect_worker_credential_diagnostic])
         .run(tauri::generate_context!())
         .expect("failed to run remote worker GUI");
 }
