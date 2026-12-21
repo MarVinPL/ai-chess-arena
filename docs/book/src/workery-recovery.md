@@ -83,3 +83,7 @@ Awaria przed zapisem PendingInstall: tylko nowy trwały zamiar, aktualna generac
 ## Rekoncyliacja rezerwacji bez kasowania konfliktów (#639, S04)
 
 `WorkerResourceReservations.reconcile` (przygotowanie GGUF i ręczny benchmark) przed konsumpcją zapieczętowanego dowodu cleanup sprawdza tę samą listę konfliktów co `release_model_maintenance`: blokadę i pauzę/wznowienie aktualizacji, idle recovery, przydział inferencji, fence inicjalizacji dziennika, blokadę konserwacji modelu oraz wynik w stanie `pending_application`. Wspólna funkcja `reconciliation_conflict` w `remote_worker_jobs.py` pomija wyłącznie tabelę rekoncyliowanej blokady. Konflikt oznacza odmowę i rollback: dowód pozostaje nieskonsumowany, rezerwacja i stan Workera bez zmian. Końcowe usunięcie rezerwacji jest dokładnym compare-and-delete (wszystkie pola wiersza, `rowcount == 1`). Brak cleanup przez HTTP, brak nadawania idle i brak kasowania stanów konfliktowych.
+
+## Pobranie zapisu po aktualizacji (#308, nieaktywne)
+
+Rezerwacja jest możliwa dopiero po zwolnieniu blokady aktualizacji, gdy Worker ma stan `unknown` bez zadania, a pauza v4 ma potwierdzony STOP dla tego samego zapisu. Po utracie odpowiedzi, przerwanym transferze lub restarcie aplikacji telefon powtarza całą wymianę: w czasie 300 s dostaje tę samą generację, później nową, a poprzednia przestaje działać. Żaden odczyt, błąd ani wygaśnięcie nie usuwa zapisu i nie wznawia partii. `reconcile_resume` nadal odmawia dla zadań v4 do czasu Resume ACK z #309.

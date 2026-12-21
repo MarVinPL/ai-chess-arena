@@ -24,6 +24,100 @@ from remote_worker_stop_observer_api import ROUTE as STOP_OBSERVER_ROUTE, handle
 # separate decision after B3. No new route, runtime configuration or listener.
 INTERRUPTED_UPDATE_ENABLED = False
 
+# Issue #308: checkpoint transport is source-integrated only. It stays off until
+# the native restore and durable Resume ACK (#309) exist and are accepted.
+RESUME_CHECKPOINT_TRANSPORT_ENABLED = False
+
+
+def _configured_origin(claimed):
+    """The configured public HTTPS origin is the authority, never Host or a
+    forwarded header. A missing or mismatched configuration fails closed."""
+    origin = os.environ.get("ARENA_AUTH_ORIGIN", "")
+    if (not re.fullmatch(r"https://[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?", origin)
+            or claimed != origin
+            or any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+                   for label in origin[8:].split("."))):
+        raise WorkerRequestError(400)
+    return origin
+
+
+def _send_resume_checkpoint(self, body, binding, nonce, generation):
+    """Original bytes only: no JSON envelope, re-encoding or compression."""
+    self.send_response(200)
+    for name, value in (
+        ('Content-Type', 'application/octet-stream'), ('Content-Length', str(len(body))),
+        ('Cache-Control', 'no-store'), ('X-Content-Type-Options', 'nosniff'),
+        ('X-Arena-Worker-ID', binding.worker_id), ('X-Arena-Job-ID', binding.job_id),
+        ('X-Arena-Request-ID', binding.request_id), ('X-Arena-Origin', binding.origin),
+        ('X-Arena-Nonce', nonce), ('X-Arena-Resume-Generation', generation),
+        ('X-Arena-Credential-Generation', binding.credential_generation),
+        ('X-Arena-Checkpoint-Schema', '1'), ('X-Arena-Checkpoint-SHA256', binding.checkpoint_sha256),
+    ):
+        self.send_header(name, value)
+    self.end_headers()
+    self.wfile.write(body)
+
+
+def _handle_resume_transport(self, path, DB):
+    """Reserve or read a preserved checkpoint; never starts or resumes a job."""
+    if (not RESUME_CHECKPOINT_TRANSPORT_ENABLED
+            or os.environ.get('ARENA_PHONE_WORKER_API_ENABLED') != '1'):
+        self.close_connection = True
+        self.send_json({'error': 'Wznowienie partii nie jest jeszcze włączone'}, 503)
+        return
+    from remote_worker_resume_transport import (
+        ResumeBinding, ResumeCheckpointTransport, ResumeClockUnavailable)
+    download = path == '/api/remote-workers/resume-checkpoint'
+    try:
+        payload = self._read_worker_request(path)
+        required = {'worker_id', 'token', 'nonce', 'origin', 'job_id', 'request_id',
+                    'checkpoint_sha256', 'credential_generation'}
+        if set(payload) != (required | {'resume_generation_id'} if download else required):
+            raise WorkerRequestError(400)
+        if any(not isinstance(value, str) for value in payload.values()):
+            raise WorkerRequestError(400)
+        worker_id, token, nonce = payload['worker_id'], payload['token'], payload['nonce']
+        if (not re.fullmatch(r'[0-9a-f]{32}', nonce)
+                or not re.fullmatch(r'[A-Za-z0-9_-]{8,96}', payload['job_id'])
+                or not re.fullmatch(r'[0-9a-f]{32}', payload['request_id'])
+                or not re.fullmatch(r'[0-9a-f]{64}', payload['checkpoint_sha256'])
+                or not re.fullmatch(r'[0-9a-f]{32}', payload['credential_generation'])
+                or download and not re.fullmatch(r'[0-9a-f]{64}', payload['resume_generation_id'])):
+            raise WorkerRequestError(400)
+        origin = _configured_origin(payload['origin'])
+        if not remote_worker_tokens.WorkerTokenStore(DB).authenticate(worker_id, token):
+            raise PermissionError('Worker authentication failed')
+        self._admit_worker_identity(path, worker_id)
+        binding = ResumeBinding(worker_id, payload['job_id'], payload['request_id'],
+                                payload['checkpoint_sha256'], origin, payload['credential_generation'])
+        transport = ResumeCheckpointTransport(DB)
+        if download:
+            generation = payload['resume_generation_id']
+            body = transport.read_checkpoint(binding, generation, machine_token=token)
+        else:
+            result = transport.authorize(binding, machine_token=token)
+    except WorkerRequestError as exc:
+        self._reject_worker_request(exc)
+    except PermissionError:
+        self.send_json({'error': 'Brak autoryzacji'}, 401)
+    except ValueError:
+        self.send_json({'error': 'Zapis partii nie pasuje lub autoryzacja wygasła'}, 409)
+    except (sqlite3.Error, ResumeClockUnavailable):
+        self.send_json({'error': 'Zapis partii jest chwilowo niedostępny'}, 503)
+    except Exception:
+        self.send_json({'error': 'Nie można dostarczyć zapisu partii'}, 500)
+    else:
+        if download:
+            _send_resume_checkpoint(self, body, binding, nonce, generation)
+        else:
+            self.send_json({
+                'authenticated': True, 'source': 'coordinator', 'nonce': nonce,
+                'worker_id': worker_id, 'origin': origin, 'job_id': binding.job_id,
+                'request_id': binding.request_id, 'checkpoint_sha256': binding.checkpoint_sha256,
+                'credential_generation': binding.credential_generation,
+                'state': 'resume_reserved', 'resume_available': False, **result,
+            })
+
 
 def _handle_interrupted_update(self, path, DB, payload):
     """Strict variants of the existing authenticated update routes."""
@@ -42,14 +136,7 @@ def _handle_interrupted_update(self, path, DB, payload):
     worker_id, token, nonce = (payload[k] for k in ("worker_id", "token", "nonce"))
     if not isinstance(nonce, str) or not re.fullmatch(r"[a-f0-9]{32}", nonce):
         raise WorkerRequestError(400)
-    # The configured public HTTPS origin is the authority, never Host or a
-    # forwarded header. A missing/mismatched configuration fails closed.
-    origin = os.environ.get("ARENA_AUTH_ORIGIN", "")
-    if (not re.fullmatch(r"https://[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?", origin)
-            or payload["origin"] != origin
-            or any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
-                   for label in origin[8:].split("."))):
-        raise WorkerRequestError(400)
+    origin = _configured_origin(payload["origin"])
     if not remote_worker_tokens.WorkerTokenStore(DB).authenticate(worker_id, token):
         raise PermissionError("Worker authentication failed")
     self._admit_worker_identity(path, worker_id)
@@ -364,6 +451,9 @@ def dispatch_worker_post(self, path, DB, live_lock, live_status):
             self.send_json({'error': 'Nieprawidłowe żądanie wznowienia'}, 400)
         except Exception:
             self.send_json({'error': 'Nie można potwierdzić wznowienia'}, 500)
+        return True
+    if path in ('/api/remote-workers/resume-authorize', '/api/remote-workers/resume-checkpoint'):
+        _handle_resume_transport(self, path, DB)
         return True
     if path in ('/api/remote-workers/update-reserve', '/api/remote-workers/update-release',
                  '/api/remote-workers/update-hold-status'):
