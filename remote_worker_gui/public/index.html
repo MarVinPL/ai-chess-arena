@@ -148,18 +148,26 @@ let nordPoll=null;
 function nordGb(b){return (b/1e9).toFixed(1)+' GB';}
 let nordSamples=[];
 // Experimental build only: show just this test, with a switch back to the full app.
+// Inline style properties (CSSOM) only: Tauri's CSP blocks <style> elements added at runtime.
 function nordFocusSetup(box){
  if(document.getElementById('nordFocus'))return;
- const main=document.querySelector('main.shell');if(!main)return;
- const css=document.createElement('style');
- css.textContent='body.nord-focus>*:not(#nordFocus){display:none!important}#nordFocus{padding:max(48px,env(safe-area-inset-top)) 16px 16px}';
- document.head.appendChild(css);
  const wrap=document.createElement('section');wrap.id='nordFocus';
+ wrap.style.padding='max(48px, env(safe-area-inset-top)) 16px 16px';
  const toggle=document.createElement('button');toggle.type='button';toggle.className='secondary';
  document.body.prepend(wrap);
  wrap.appendChild(box);wrap.appendChild(toggle);
- function set(on){document.body.classList.toggle('nord-focus',on);toggle.textContent=on?'Pokaż całą aplikację':'Pokaż tylko test Qwen4';}
- toggle.addEventListener('click',()=>set(!document.body.classList.contains('nord-focus')));
+ let on=false;
+ function set(value){
+  on=value;
+  for(const el of Array.from(document.body.children)){
+   if(el===wrap||el.tagName==='SCRIPT'||el.tagName==='STYLE')continue;
+   if(on)el.style.setProperty('display','none','important');else el.style.removeProperty('display');
+  }
+  toggle.textContent=on?'Pokaż całą aplikację':'Pokaż tylko test Qwen4';
+ }
+ toggle.addEventListener('click',()=>set(!on));
+ // Elements parsed after this point are hidden once the page has loaded.
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>set(on));
  set(true);
 }
 function nordEta(st){
