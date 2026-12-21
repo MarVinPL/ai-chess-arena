@@ -269,3 +269,7 @@ Moduł raportu wersji nazywa się teraz `worker_version_report.rs` (wcześniej `
 ## Ikona launchera: skoczek Areny (#811)
 
 `android-pawn.svg` zawiera od #811 logo skoczka na pełnym turkusowym tle; skoczek mieści się w strefie bezpiecznej ikony adaptacyjnej (środkowe 66%). Nazwa pliku i skrypt `android/install_pawn_icons.sh` pozostały, więc kolejność generowania ikon w workflowach i weryfikacja `verify_apk_launcher.py` są bez zmian. Telefon pokaże nową ikonę dopiero po instalacji następnego APK (decyzja właściciela z 20.12.2026: wdrożenie razem z nową wersją Workera Android); fizyczna kontrola ikony na urządzeniu należy do tego wydania.
+
+## Pobieranie modelu GGUF z telefonu (#830)
+
+Wariant A (decyzja Marcina 21.12.2026): pobieranie uruchamia osoba przy telefonie. Serwer udostępnia trzy trasy Workera: `resource-models` (lista dopuszczonych modeli `PURE_AI`, jeden plik GGUF, do 3 GiB jak bramka RAM #821), `resource-request` (rezerwacja `prepare_gguf` na 900 s z tokenem telefonu) i `resource-complete` (raport `prepared` albo `failed`). Po raporcie `prepared` telefon zgłasza gotowość natywną (protokół 4, #829) i może dostać zadanie v4 (#828). Gdy telefon nie zgłosi końca, Admin zwalnia wygasłą rezerwację kartą w panelu. Przycisk „Pobierz” i automatyczny raport w aplikacji Worker to osobny PR; do tego czasu trasy nie są używane przez wydane APK. Szczegóły tras: [API](api.md).
