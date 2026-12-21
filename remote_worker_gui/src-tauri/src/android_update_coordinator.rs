@@ -125,8 +125,8 @@ pub(crate) fn verify_release_reply(
 /// Frontend callers must never receive or persist the reservation capability.
 /// Never follow cross-origin/HTTP redirects with the machine credential.
 #[allow(dead_code)]
-fn coordinator_endpoint(base: &str, action: &str) -> Result<reqwest::Url, String> {
-    if !matches!(action, "update-reserve" | "update-release" | "update-hold-status" | "update-pause-poll" | "update-resume-status" | "board-view" | "job-poll" | "job-result" | "ready" | "model-source" | "resource-poll" | "resource-validate" | "resource-models" | "resource-request" | "resource-complete" | "native-stop-handoff" | "native-stop-handoff-status" | "native-stop-proof-poll" | "native-stop-report" | "native-stop-recovery" | "journal-init-acquire" | "journal-init-complete" | "update-event") {
+pub(crate) fn coordinator_endpoint(base: &str, action: &str) -> Result<reqwest::Url, String> {
+    if !matches!(action, "update-reserve" | "update-release" | "update-hold-status" | "update-pause-poll" | "update-resume-status" | "board-view" | "job-poll" | "job-result" | "ready" | "model-source" | "resource-poll" | "resource-validate" | "resource-models" | "resource-request" | "resource-complete" | "native-stop-handoff" | "native-stop-handoff-status" | "native-stop-proof-poll" | "native-stop-report" | "native-stop-recovery" | "journal-init-acquire" | "journal-init-complete" | "update-event" | "resume-authorize" | "resume-checkpoint") {
         return Err("Nieznana operacja koordynatora".into());
     }
     let url = crate::credential_vault::coordinator_url(base)?;
@@ -332,13 +332,13 @@ pub(crate) async fn pending_stop_dispatch_gate<F: std::future::Future<Output = R
     }
 }
 #[allow(dead_code)]
-fn valid_worker_id(worker_id: &str) -> bool {
+pub(crate) fn valid_worker_id(worker_id: &str) -> bool {
     (8..=96).contains(&worker_id.len()) && worker_id.bytes().all(|c|
         c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
 }
 
 #[allow(dead_code)]
-fn update_http_client() -> Result<reqwest::Client, String> {
+pub(crate) fn update_http_client() -> Result<reqwest::Client, String> {
     crate::tls::client_builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(12))

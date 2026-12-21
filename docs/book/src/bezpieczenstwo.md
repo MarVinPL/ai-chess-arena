@@ -319,3 +319,11 @@ Zasoby `/assets/fen-sandbox.css` i `/assets/fen-sandbox.js` są serwowane wyłą
 ## Granica bezpieczeństwa syntezowanych dźwięków ruchów (#835)
 
 Zasoby `/assets/sound-fx.css` oraz `/assets/sound-fx.js` są serwowane wyłącznie z dokładnej, statycznej allowlisty `web_panel_assets.py` za bramką sesji panelu WWW (bez interpolacji ścieżek, z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`). Moduł `web/js/sound-fx.js` działa w pełni lokalnie przez Web Audio API bez zewnętrznych plików audio i bez inicjowania żądań sieciowych, nie używa `innerHTML`, `outerHTML`, `insertAdjacentHTML` ani `eval` (aktualizuje etykietę przełącznika wyłącznie przez `textContent` i `setAttribute`), zapisuje w `localStorage` wyłącznie wartość logiczną pod kluczem `arena_sound_fx_enabled` (domyślnie wyciszony) oraz pasywnie klonuje wyłącznie odpowiedzi `GET /api/live` bez mutowania żądań i odpowiedzi.
+
+## Granica transportu zapisu przerwanej partii (#308, nieaktywny)
+
+Poświadczenie Workera jest sprawdzane ponownie w tej samej transakcji SQLite co zapis partii, pauza, STOP i przydział Areny. Rezerwacja wiąże dokładny Worker, zadanie, żądanie STOP, SHA-256 zapisu, skonfigurowany origin, digest tokenu i generację lokalnego poświadczenia. Rotacja, odwołanie lub wygaśnięcie tokenu, nowa blokada aktualizacji, zmiana zapisu albo postęp partii w Arenie kończą dostęp.
+
+Ważność 300 s mierzy `CLOCK_BOOTTIME` powiązany z identyfikatorem uruchomienia systemu, więc cofnięcie zegara jej nie wydłuża, a restart hosta ją kończy. Ponowienie nie odnawia czasu. Telefon dostaje tylko SHA-256 przyszłego tokenu fencingu; sam token i stara dzierżawa STOP nigdy nie są zwracane.
+
+Klient Android nie podąża za przekierowaniami, odrzuca zduplikowane lub nadmiarowe metadane (razem do 4096 B), kompresję, inny rozmiar i inny digest. Limit 4096 B jest sprawdzany po sparsowaniu nagłówków; w trakcie parsowania działają tylko wbudowane limity biblioteki HTTP.
