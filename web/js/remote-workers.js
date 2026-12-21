@@ -559,7 +559,39 @@
     return section;
   }
 
-  function workerCard(worker, version, updateOperations = null) {
+  const RELEASE_FEED_ENDPOINT = '/api/android-worker/release-candidates/v1';
+  const feedChannels = {latest: 'Latest', 'pre-release': 'Pre-release'};
+
+  // Informational only (#375): compares the reported versionCode with the newest
+  // verified publication of the Worker's own channel. Never authorises installs.
+  function deriveReleaseStatus(version, feed, nowSeconds = Date.now() / 1000) {
+    const unknown = text => ({state: 'unknown', text});
+    if (!feed || feed.state !== 'verified' || !Array.isArray(feed.candidates)
+      || !Number.isFinite(feed.expires_at) || nowSeconds >= feed.expires_at) {
+      return unknown('Nieznany: brak zweryfikowanej listy wydań');
+    }
+    if (!version) return unknown('Nieznany: brak raportu wersji');
+    const channel = feedChannels[version.selected_channel];
+    if (!channel) return unknown('Nieznany: brak wybranego kanału');
+    const code = version.installed_version_code;
+    if (version.evidence_kind !== 'package_manager' || !Number.isSafeInteger(code) || code <= 0) {
+      return unknown('Nieznany: brak kodu wersji z Package Managera');
+    }
+    let newest = null;
+    for (const candidate of feed.candidates) {
+      if (candidate?.channel !== channel || !Number.isSafeInteger(candidate.version_code)) continue;
+      if (!newest || candidate.version_code > newest.version_code) newest = candidate;
+    }
+    if (!newest) return unknown(`Nieznany: brak wydań w kanale ${channel}`);
+    const release = `${newest.version_name} (kod ${newest.version_code})`;
+    const stale = version.stale ? ' Raport wersji jest nieświeży.' : '';
+    if (code >= newest.version_code) {
+      return {state: version.stale ? 'stale' : 'current', text: `Aktualna, najnowsze w kanale: ${release}.${stale}`};
+    }
+    return {state: version.stale ? 'stale' : 'outdated', text: `Dostępna nowsza wersja: ${release}.${stale}`};
+  }
+
+  function workerCard(worker, version, updateOperations = null, releaseFeed = null) {
     const readiness = deriveReadiness(worker);
     const readinessKey = readiness.status in readinessLabels ? readiness.status : 'not_ready';
     const card = document.createElement('li');
@@ -582,6 +614,8 @@
     const smokeTest = buildSmokeTest(worker);
 
     const details = document.createElement('dl');
+    const releaseStatus = deriveReleaseStatus(version, releaseFeed);
+    card.dataset.releaseStatus = releaseStatus.state;
     const capability = worker.capability;
     const reasonSummary = readiness.eligible
       ? 'Gotowy do przydziału'
@@ -606,6 +640,7 @@
       ['Wersja aplikacji', version ? version.app_version + (version.stale ? ' (nieświeży raport)' : '') : 'Brak danych'],
       ['Kod wersji APK', version?.installed_version_code ?? 'Brak danych'],
       ['Wybrany kanał', channels[version?.selected_channel] ?? 'Brak danych'],
+      ['Stan aktualności', releaseStatus.text],
       ['Źródło obserwacji', evidence[version?.evidence_kind] ?? 'Brak danych'],
       ['Raport odebrano', formatTime(version?.received_at)],
       ...telemetryFields(worker.telemetry_ref),
@@ -669,6 +704,12 @@
     return new Map(data.workers.map(entry => [entry.worker_id, Array.isArray(entry.operations) ? entry.operations : []]));
   }
 
+  async function fetchReleaseFeed() {
+    const response = await fetch(RELEASE_FEED_ENDPOINT, readOptions);
+    const data = await response.json();
+    return data && typeof data === 'object' ? data : null;
+  }
+
   let loading = false;
   async function loadRegistry() {
     if (loading || !registry || !status || !refresh) return;
@@ -679,13 +720,14 @@
       const response = await fetch('/api/remote-workers/registry', readOptions);
       if (!response.ok) throw new Error(String(response.status));
       const data = await response.json();
-      const [versions, history] = data.workers.length
-        ? await Promise.all([fetchVersions().catch(() => null), fetchUpdateHistory().catch(() => null)])
-        : [new Map(), new Map()];
+      const [versions, history, releaseFeed] = data.workers.length
+        ? await Promise.all([fetchVersions().catch(() => null), fetchUpdateHistory().catch(() => null),
+          fetchReleaseFeed().catch(() => null)])
+        : [new Map(), new Map(), null];
       renderSummary(data.workers);
       registry.replaceChildren(...data.workers.map(worker => workerCard(
         worker, versions?.get(worker.worker_id),
-        history === null ? null : (history.get(worker.worker_id) ?? []))));
+        history === null ? null : (history.get(worker.worker_id) ?? []), releaseFeed)));
       status.textContent = data.workers.length
         ? `Urządzenia: ${data.workers.length}. Stan na ${formatTime(data.observed_at)}.`
           + (versions === null ? ' Odczyt raportów wersji jest niedostępny.' : '')
@@ -718,6 +760,8 @@
     buildSmokeTest,
     deriveReadiness,
     buildUpdateHistory,
+    deriveReleaseStatus,
+    RELEASE_FEED_ENDPOINT,
     resetSmokeState: () => {
       smokeResults.clear();
       smokeDrafts.clear();
