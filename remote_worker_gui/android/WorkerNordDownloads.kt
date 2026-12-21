@@ -7,6 +7,9 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
+import android.provider.Settings
+import androidx.core.app.NotificationManagerCompat
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
@@ -114,6 +117,27 @@ object WorkerNordDownloads {
         }
         nm.notify(NOTIFICATION_ID, builder.build())
     }
+
+    /** True when this app may show notifications (permission and the user's switch). */
+    @JvmStatic
+    fun notificationsEnabled(context: Context): Boolean =
+        canNotify(context) && NotificationManagerCompat.from(context).areNotificationsEnabled()
+
+    /** Ask for the permission; if the system will not show the prompt, open the app's notification settings. */
+    @JvmStatic
+    fun openNotificationSettings(context: Context) {
+        val activity = context as? Activity
+        if (activity != null && Build.VERSION.SDK_INT >= 33 && !canNotify(context) && !asked) {
+            asked = true
+            requestNotifications(context)
+            return
+        }
+        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+    }
+    private var asked = false
 
     @JvmStatic
     fun cancelVerify(context: Context) {

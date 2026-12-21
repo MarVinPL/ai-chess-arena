@@ -566,6 +566,7 @@ async fn nord_experiment_status() -> Result<serde_json::Value, String> {
             "files": android_nord_engine::PACK_FILES.len(), "downloaded": s.downloaded, "total": s.total,
             "free_bytes": free, "space_needed": android_nord_pack::space_needed(&root),
             "busy": android_nord_pack::busy(), "complete": android_nord_pack::is_complete(&root),
+            "notifications": android_nord_dm::notifications_enabled(),
             "details": android_nord_pack::file_details(&root, &android_nord_dm::AndroidDownloads).into_iter()
                 .map(|d| serde_json::json!({"name": d.name, "size": d.size, "bytes": d.bytes, "state": d.state, "checked": d.checked, "reason": d.reason}))
                 .collect::<Vec<_>>()}))
@@ -586,6 +587,17 @@ async fn nord_experiment_download() -> Result<(), String> {
         let result = android_nord_pack::download_with_system(&root, &android_nord_dm::AndroidDownloads, android_model_cache::android_private_free_bytes).await;
         android_nord_dm::verify_finished(&result);
         result
+    }
+    #[cfg(not(target_os = "android"))]
+    { Err("Android required".into()) }
+}
+
+#[tauri::command]
+fn nord_experiment_notifications() -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        android_nord_pack::require_enabled()?;
+        android_nord_dm::open_notification_settings()
     }
     #[cfg(not(target_os = "android"))]
     { Err("Android required".into()) }
@@ -2305,7 +2317,7 @@ pub fn run() {
             let _ = app;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![check_windows_update, install_windows_update, worker_version, worker_status, inspect_phone_model_storage, inspect_embedded_llama_engine, prepare_reserved_phone_gguf, list_phone_models, download_phone_model, nord_experiment_status, nord_experiment_download, nord_experiment_cancel, nord_experiment_remove, nord_experiment_test, benchmark_reserved_phone_gguf, inspect_phone_quic_protocol, inspect_phone_local_model, inspect_android_hardware_profile, read_local_resource_preferences, initialize_local_resource_preferences, save_local_resource_preferences, set_local_resource_monitoring, inspect_android_resource_snapshot, set_telemetry_sharing, sync_worker_telemetry, reconcile_telemetry_consent, pause_worker_telemetry, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, report_worker_version, preview_worker_job, check_worker_release, read_worker_release_notes, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, execute_phone_inference_once, phone_inference_supported, reconcile_idle_phone_after_update, #[cfg(target_os = "android")] inspect_worker_credential_diagnostic])
+        .invoke_handler(tauri::generate_handler![check_windows_update, install_windows_update, worker_version, worker_status, inspect_phone_model_storage, inspect_embedded_llama_engine, prepare_reserved_phone_gguf, list_phone_models, download_phone_model, nord_experiment_status, nord_experiment_download, nord_experiment_cancel, nord_experiment_notifications, nord_experiment_remove, nord_experiment_test, benchmark_reserved_phone_gguf, inspect_phone_quic_protocol, inspect_phone_local_model, inspect_android_hardware_profile, read_local_resource_preferences, initialize_local_resource_preferences, save_local_resource_preferences, set_local_resource_monitoring, inspect_android_resource_snapshot, set_telemetry_sharing, sync_worker_telemetry, reconcile_telemetry_consent, pause_worker_telemetry, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, report_worker_version, preview_worker_job, check_worker_release, read_worker_release_notes, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, execute_phone_inference_once, phone_inference_supported, reconcile_idle_phone_after_update, #[cfg(target_os = "android")] inspect_worker_credential_diagnostic])
         .run(tauri::generate_context!())
         .expect("failed to run remote worker GUI");
 }

@@ -129,3 +129,21 @@ fn cancel_notification() {
         Ok(())
     });
 }
+
+/// Whether the SHA-256 progress notification can be shown at all.
+pub(crate) fn notifications_enabled() -> Option<bool> {
+    with_class(|env, context, class| {
+        Ok(env.call_static_method(class, jni::jni_str!("notificationsEnabled"),
+            jni::jni_sig!("(Landroid/content/Context;)Z"), &[JValue::Object(context)])?.z()?)
+    }).ok()
+}
+
+/// Ask for the permission, or open the app's notification settings.
+pub(crate) fn open_notification_settings() -> Result<(), String> {
+    with_class(|env, context, class| {
+        env.call_static_method(class, jni::jni_str!("openNotificationSettings"),
+            jni::jni_sig!("(Landroid/content/Context;)V"), &[JValue::Object(context)])
+            .map_err(|_| "Nie można otworzyć ustawień powiadomień")?;
+        Ok(())
+    })
+}

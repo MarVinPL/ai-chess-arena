@@ -142,7 +142,7 @@ input[type=range]{accent-color:var(--ac);min-height:44px}
 <p class="muted" id="nativeDiagnosticFeedback" role="status" aria-live="polite">Obecność bibliotek i plików nie potwierdza gotowości do obliczeń.</p>
 <p class="muted">Próba sieciowa HEAD nie pobiera modeli. HTTPS jest poprawnym wynikiem negocjacji.</p>
 <div id="phoneModelDownload"><h3>Model na telefon</h3><p class="muted">Lista modeli dopuszczonych przez Arenę (do 3 GiB). Pobieranie zużywa dane, lepiej przez Wi-Fi i przy ładowaniu.</p><div class="buttons"><button id="listPhoneModels" type="button" class="secondary" data-icon="↻">Pokaż modele do pobrania</button></div><ul id="phoneModelList" class="phone-model-list"></ul><p class="muted" id="phoneModelStatus" role="status" aria-live="polite">Lista wymaga połączenia z Areną i zapisanego tokenu.</p></div>
-<div id="nordExperiment" hidden><h3>Qwen4-35B na telefonie (eksperyment)</h3><p class="muted">Wersja testowa: model off-grid-ai/qwen4-35b-a3b-phone (ok. 23,9 GB) pobierany prosto z Hugging Face do pamięci aplikacji i lokalny test 5 ruchów na silniku nord. Bez Areny i bez turniejów. Pobieraj przez Wi-Fi, przy ładowaniu.</p><p class="muted" id="nordExperimentState" role="status" aria-live="polite">Sprawdzanie…</p><div class="buttons"><button id="nordDownload" type="button" class="secondary" data-icon="↓">Pobierz / wznów</button><button id="nordTest" type="button" class="secondary" data-icon="▶">Test 5 ruchów</button><button id="nordCancel" type="button" class="secondary">Przerwij</button><button id="nordRemove" type="button" class="secondary">Usuń model (24 GB)</button></div><ul id="nordResults" class="phone-model-list"></ul></div><script>
+<div id="nordExperiment" hidden><h3>Qwen4-35B na telefonie (eksperyment)</h3><p class="muted">Wersja testowa: model off-grid-ai/qwen4-35b-a3b-phone (ok. 23,9 GB) pobierany prosto z Hugging Face do pamięci aplikacji i lokalny test 5 ruchów na silniku nord. Bez Areny i bez turniejów. Pobieraj przez Wi-Fi, przy ładowaniu.</p><p class="muted" id="nordExperimentState" role="status" aria-live="polite">Sprawdzanie…</p><div class="buttons"><button id="nordDownload" type="button" class="secondary" data-icon="↓">Pobierz / wznów</button><button id="nordTest" type="button" class="secondary" data-icon="▶">Test 5 ruchów</button><button id="nordCancel" type="button" class="secondary">Przerwij</button><button id="nordRemove" type="button" class="secondary">Usuń model (24 GB)</button><button id="nordNotify" type="button" class="secondary" hidden>Włącz powiadomienia</button></div><ul id="nordResults" class="phone-model-list"></ul></div><script>
 // Issue #841: local Qwen4/nord experiment; visible only in experimental APKs.
 let nordPoll=null;
 function nordGb(b){return (b/1e9).toFixed(1)+' GB';}
@@ -254,6 +254,7 @@ async function nordRefresh(){
  document.getElementById('nordTest').disabled=st.busy||!st.complete;
  document.getElementById('nordRemove').disabled=st.busy||st.downloaded===0;
  document.getElementById('nordCancel').disabled=!st.busy;
+ document.getElementById('nordNotify').hidden=st.notifications!==false;
  return st;
 }
 function nordStartPoll(){if(!nordPoll)nordPoll=setInterval(()=>{void nordRefresh();},3000);}
@@ -267,6 +268,7 @@ async function nordRun(command,doneText){
  finally{nordStopPoll();void nordRefresh();}
 }
 document.getElementById('nordDownload').addEventListener('click',()=>{void nordRun('nord_experiment_download','Gotowe.');});
+document.getElementById('nordNotify').addEventListener('click',()=>{const invoke=window.__TAURI__?.core?.invoke;if(typeof invoke==='function')void invoke('nord_experiment_notifications').catch(e=>{nordLastError=String(e);});});
 document.getElementById('nordCancel').addEventListener('click',()=>{const invoke=window.__TAURI__?.core?.invoke;if(typeof invoke==='function')void invoke('nord_experiment_cancel');});
 document.getElementById('nordRemove').addEventListener('click',()=>{void nordRun('nord_experiment_remove','Usunięto.');});
 document.getElementById('nordTest').addEventListener('click',async()=>{
