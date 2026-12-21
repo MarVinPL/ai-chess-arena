@@ -13,7 +13,7 @@ from contextlib import closing
 
 from model_allowlist import resolve_admitted_artifact
 from remote_worker_assignment import check_assignment, table_exists
-from remote_worker_jobs import DurableWorkerJobs
+from remote_worker_jobs import DurableWorkerJobs, reconciliation_conflict
 from remote_worker_tokens import WorkerTokenStore
 
 _FIELDS = {'model_id', 'version_id', 'decision_id', 'repo_id', 'revision',
@@ -201,6 +201,13 @@ class WorkerResourceReservations:
             state = db.execute('SELECT state,job_id,deadline FROM worker_job_safety WHERE worker_id=?', (worker_id,)).fetchone()
             if state not in (('idle_confirmed', None, None), ('unknown', None, None)):
                 raise ValueError('Worker state requires reconciliation')
+            # #639 S04: never erase other outstanding state; checked before the
+            # sealed evidence is consumed. Only this exact reservation is skipped.
+            conflict = reconciliation_conflict(db, worker_id, own='worker_resource_reservations')
+            if conflict == 'worker_result_journal':
+                raise ValueError('Reservation reconciliation has unapplied result')
+            if conflict:
+                raise ValueError('Reservation reconciliation has conflicting state')
             consumed = db.execute(
                 'UPDATE worker_resource_cleanup_evidence SET consumed_at=? '
                 'WHERE reservation_id=? AND worker_id=? AND purpose=? AND admission_json=? '
@@ -217,5 +224,10 @@ class WorkerResourceReservations:
             for table in ('worker_assignment_liveness', 'worker_heartbeats', 'worker_inference_capabilities'):
                 if table_exists(db, table):
                     db.execute(f'DELETE FROM {table} WHERE worker_id=?', (worker_id,))
-            db.execute('DELETE FROM worker_resource_reservations WHERE worker_id=? AND reservation_id=?',
-                       (worker_id, reservation_id))
+            deleted = db.execute(
+                'DELETE FROM worker_resource_reservations WHERE worker_id=? AND reservation_id=? '
+                'AND purpose=? AND admission_json=? AND token_digest=? AND created_at=? AND expires_at=?',
+                (worker_id, reservation_id, *row[1:6]),
+            )
+            if deleted.rowcount != 1:
+                raise ValueError('Reservation changed')
