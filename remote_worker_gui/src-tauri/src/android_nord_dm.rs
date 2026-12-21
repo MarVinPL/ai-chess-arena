@@ -114,15 +114,18 @@ fn verify_progress(name: &str, done: u64, size: u64, elapsed: std::time::Duratio
 
 /// Final notification after the download/check loop ends.
 pub(crate) fn verify_finished(result: &Result<(), String>) {
+    // The progress notification disappears when the check ends; only an error stays visible.
     match result {
-        Ok(()) => notify("Model Qwen4 gotowy", "Wszystkie pliki pobrane i sprawdzone. Możesz uruchomić „Test 5 ruchów”.", -1, false),
-        Err(e) if e.starts_with("Przerwano") => {
-            let _ = with_class(|env, context, class| {
-                env.call_static_method(class, jni::jni_str!("cancelVerify"),
-                    jni::jni_sig!("(Landroid/content/Context;)V"), &[JValue::Object(context)])?;
-                Ok(())
-            });
-        }
+        Ok(()) => cancel_notification(),
+        Err(e) if e.starts_with("Przerwano") => cancel_notification(),
         Err(e) => notify("Model Qwen4: błąd", e, -1, false),
     }
+}
+
+fn cancel_notification() {
+    let _ = with_class(|env, context, class| {
+        env.call_static_method(class, jni::jni_str!("cancelVerify"),
+            jni::jni_sig!("(Landroid/content/Context;)V"), &[JValue::Object(context)])?;
+        Ok(())
+    });
 }
