@@ -158,3 +158,7 @@ Walidacja 6 pól FEN (`parseAndValidateFen`), odtwarzanie kanonicznego zapisu (`
 ## Kliencki moduł syntezowanych dźwięków ruchów (#835)
 
 Synteza dźwięków ruchów szachowych została wydzielona do samowystarczalnego modułu klienckiego `web/js/sound-fx.js` (eksportującego `STORAGE_KEY`, `SOUND_PROFILES`, `classifyMoveSound` i `createSoundEngine` przez `module.exports` oraz `window.ArenaSoundFx`) i arkusza `web/css/sound-fx.css`, ładowanych w `index.html` przed `arena.js` i zarejestrowanych w dokładnej allowliście `web_panel_assets.py`. Moduł pasywnie obserwuje odczyty `GET /api/live` przez `response.clone()` bez modyfikacji `arena.js`, backendu ani schematu bazy danych, deduplikuje zdarzenia po tożsamości partii, liczbie ruchów i stanie zakończenia gry oraz pomija odtwarzanie na początkowej migawce po załadowaniu strony.
+
+## Drabinka pucharowa potęg dwójki i niezmienniki (#836)
+
+Poprawka w `league.next_draft_match` i `league.draft_champion` nie zmienia schematu SQLite ani tras HTTP: runda `round_no = 0` jest rezerwowana wyłącznie dla rzeczywistych meczów play-in przy niepotęgowej liczbie zakwalifikowanych (`n < size`), natomiast dla `n == size` (`2, 4, 8, ...`) drabinka rozpoczyna się od `round_no = 1` w kolejności `_seed_order(size)` i tylko zakończony finał z `round_no >= 1` wyznacza mistrza. Zestaw `tests/test_tournament_schedule_invariants.py` weryfikuje te niezmienniki razem z harmonogramem ligowym i rundą eksportu PGN przez `web_panel_read_api.py` i `tournament_statistics.py`.
