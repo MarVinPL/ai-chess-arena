@@ -55,8 +55,8 @@ const assets = new Map([
   ['/remote-workers',['remote_workers.html','text/html']],
   ['/favicon.svg',['web/icons/favicon.svg','image/svg+xml']],
   ['/favicon.ico',['web/icons/favicon.ico','image/x-icon']],
-  ...['theme-tokens','arena','navigation','board-redesign','kiosk-mode','eval-bar','multi-board','panel-alerts','move-telemetry','elo-history','eco-openings','replay-player','board-shortcuts','leaderboard-tools','model-analytics','remote-workers'].map(n=>['/assets/'+n+'.css',['web/css/'+n+'.css','text/css']]),
-  ...['theme','arena','navigation','panel-icons','csrf-client','kiosk-mode','eval-bar','multi-board','panel-alerts','move-telemetry','elo-history','tournament-bundle','eco-openings','replay-player','board-shortcuts','leaderboard-tools','model-analytics','remote-workers','worker-credential-admin'].map(n=>['/assets/'+n+'.js',['web/js/'+n+'.js','application/javascript']]),
+  ...['theme-tokens','arena','navigation','board-redesign','kiosk-mode','eval-bar','multi-board','panel-alerts','move-telemetry','elo-history','eco-openings','replay-player','board-shortcuts','leaderboard-tools','model-analytics','fen-sandbox','remote-workers'].map(n=>['/assets/'+n+'.css',['web/css/'+n+'.css','text/css']]),
+  ...['theme','arena','navigation','panel-icons','csrf-client','kiosk-mode','eval-bar','multi-board','panel-alerts','move-telemetry','elo-history','tournament-bundle','eco-openings','replay-player','board-shortcuts','leaderboard-tools','model-analytics','fen-sandbox','remote-workers','worker-credential-admin'].map(n=>['/assets/'+n+'.js',['web/js/'+n+'.js','application/javascript']]),
   ...['inter','space-grotesk','jetbrains-mono'].flatMap(f=>['latin','latin-ext'].map(s=>f+'-'+s+'-wght-normal.woff2')).map(n=>['/assets/fonts/'+n,['web/vendor/fonts/'+n,'font/woff2']]),
 ]);
 
