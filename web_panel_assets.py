@@ -86,6 +86,8 @@ def send_panel_asset(self, ROOT, url_path):
         '/assets/eco-openings.js': ('web/js/eco-openings.js', 'text/javascript; charset=utf-8'),
         '/assets/replay-player.js': ('web/js/replay-player.js', 'text/javascript; charset=utf-8'),
         '/assets/board-shortcuts.js': ('web/js/board-shortcuts.js', 'text/javascript; charset=utf-8'),
+        '/assets/sound-fx.css': ('web/css/sound-fx.css', 'text/css; charset=utf-8'),
+        '/assets/sound-fx.js': ('web/js/sound-fx.js', 'text/javascript; charset=utf-8'),
     }
     for style in ('cburnett', 'merida', 'shapes', 'chessnut'):
         for color in 'wb':

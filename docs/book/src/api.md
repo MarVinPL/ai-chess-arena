@@ -178,3 +178,7 @@ Allowlista statyczna `web_panel_assets.py` dostała jawnie wymienione zasoby `GE
 ## Ikona karty przeglądarki (#809)
 
 `GET /favicon.svg` (`image/svg+xml`), `GET /favicon.ico` (`image/x-icon`) i `GET /apple-touch-icon.png` (`image/png`) zwracają stałe pliki z `web/icons/` według dokładnej allowlisty `PUBLIC_ICONS` w `web_panel_assets.py`, bez interpolacji ścieżki z żądania. Trasy działają bez sesji WWW (ikona jest widoczna na stronie logowania), z nagłówkami `Cache-Control: public, max-age=86400` i `X-Content-Type-Options: nosniff`; SVG dostaje dodatkowo `Content-Security-Policy: default-src 'none'`. Każda inna ścieżka, w tym `/assets/*`, pozostaje za bramką sesji. Endpointy i dane `/api/*` bez zmian.
+
+## Zasoby statyczne syntezowanych dźwięków ruchów (#835)
+
+Allowlista statyczna `web_panel_assets.py` została rozszerzona o dwa jawnie wymienione zasoby: `GET /assets/sound-fx.css` (`text/css; charset=utf-8`) oraz `GET /assets/sound-fx.js` (`text/javascript; charset=utf-8`), serwowane wyłącznie za bramką sesji panelu WWW z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`. Moduł działa wyłącznie po stronie przeglądarki (pasywny odczyt `GET /api/live` przez `response.clone()`, Web Audio API bez zewnętrznych plików audio) i nie dodaje żadnych tras `/api/*` ani zmian po stronie backendu.

@@ -146,3 +146,7 @@ Ukrywanie Workera (#691): `worker_labels.set_hidden` zapisuje id w tabeli `worke
 ## Ikona karty przeglądarki przed bramką sesji (#809)
 
 `server.py` w `do_GET`, zaraz po publicznym odczycie wydań Androida, wywołuje `web_panel_assets.send_public_icon`. Funkcja obsługuje wyłącznie trzy stałe ścieżki z allowlisty `PUBLIC_ICONS` (`/favicon.svg`, `/favicon.ico`, `/apple-touch-icon.png`, pliki w `web/icons/`); dla każdej innej ścieżki zwraca `False` i żądanie trafia jak dotąd do `web_panel_backend.py`. Dzięki temu ikona jest widoczna na stronie logowania, a granica sesji dla `/assets/*`, stron i `/api/*` się nie zmienia.
+
+## Kliencki moduł syntezowanych dźwięków ruchów (#835)
+
+Synteza dźwięków ruchów szachowych została wydzielona do samowystarczalnego modułu klienckiego `web/js/sound-fx.js` (eksportującego `STORAGE_KEY`, `SOUND_PROFILES`, `classifyMoveSound` i `createSoundEngine` przez `module.exports` oraz `window.ArenaSoundFx`) i arkusza `web/css/sound-fx.css`, ładowanych w `index.html` przed `arena.js` i zarejestrowanych w dokładnej allowliście `web_panel_assets.py`. Moduł pasywnie obserwuje odczyty `GET /api/live` przez `response.clone()` bez modyfikacji `arena.js`, backendu ani schematu bazy danych, deduplikuje zdarzenia po tożsamości partii, liczbie ruchów i stanie zakończenia gry oraz pomija odtwarzanie na początkowej migawce po załadowaniu strony.

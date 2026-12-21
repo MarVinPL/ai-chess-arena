@@ -305,3 +305,7 @@ Ukrywanie Workera (`/api/admin/worker-labels/hide`) jest kosmetyczne i odwracaln
 ## Publiczna ikona karty przeglądarki (#809)
 
 Jedynymi nowymi zasobami dostępnymi bez sesji są trzy stałe pliki ikony: `/favicon.svg`, `/favicon.ico`, `/apple-touch-icon.png`. Obsługuje je dokładna allowlista przed bramką sesji (ta sama zasada co strona logowania); nie zawierają danych Areny ani skryptów, a SVG jest serwowany z `Content-Security-Policy: default-src 'none'` i `nosniff`. Test `tests/test_panel_favicon.py` pilnuje, że sąsiednie ścieżki (`/assets/*`, `/favicon.png`, `/web/icons/...`) nadal zwracają `401`.
+
+## Granica bezpieczeństwa syntezowanych dźwięków ruchów (#835)
+
+Zasoby `/assets/sound-fx.css` oraz `/assets/sound-fx.js` są serwowane wyłącznie z dokładnej, statycznej allowlisty `web_panel_assets.py` za bramką sesji panelu WWW (bez interpolacji ścieżek, z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`). Moduł `web/js/sound-fx.js` działa w pełni lokalnie przez Web Audio API bez zewnętrznych plików audio i bez inicjowania żądań sieciowych, nie używa `innerHTML`, `outerHTML`, `insertAdjacentHTML` ani `eval` (aktualizuje etykietę przełącznika wyłącznie przez `textContent` i `setAttribute`), zapisuje w `localStorage` wyłącznie wartość logiczną pod kluczem `arena_sound_fx_enabled` (domyślnie wyciszony) oraz pasywnie klonuje wyłącznie odpowiedzi `GET /api/live` bez mutowania żądań i odpowiedzi.
