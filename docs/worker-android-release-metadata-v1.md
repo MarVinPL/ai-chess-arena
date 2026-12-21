@@ -96,9 +96,9 @@ order, and Unix timestamps in whole seconds. A verified empty list means no
 publication qualified. Historical releases listed in the registry's fixed
 baseline mapping are outside the V1 candidate set.
 
-Old releases may be deleted on GitHub (their Git tags stay). The three newest
-publications and the newest one in each channel must exist; older deleted ones
-are left out of the candidates. A missing retained release makes the feed
+Releases may be deleted on GitHub (their Git tags stay). A deleted release is
+left out of the candidates, so its channel falls back to the previous release
+or has none. A present release with changed evidence makes the feed
 unavailable.
 
 HTTP 503 with `state: "unknown"`, an empty list and null timestamps indicates
