@@ -493,7 +493,8 @@ def test_preparation_keeps_separate_reservation_and_retains_hold():
         assert f"{field}: None" in estimator
     assert 'state: "unknown"' in estimator
     gate = (src / "android_resource_gate.rs").read_text()
-    assert "Native memory estimate unknown" in gate
+    # #295 practical path: pre-start free-RAM check for small models only.
+    assert "memory_unknown:" in gate and "MAX_SMALL_MODEL_BYTES" in gate
     for forbidden in ("reqwest::", "llama_model_load", "llama_init_from_model", "android_telemetry::", "set_enabled("):
         assert forbidden not in estimator
 
@@ -523,7 +524,7 @@ def test_resource_revisions_are_local_history_and_never_admission():
     scope = observation.split("impl Scope<'_>", 1)[1].split("static STORE:", 1)[0]
     assert "resource_revisions" not in scope and "preparation_epoch" not in scope
     assert "state.lock()" not in scope
-    assert 'Native memory estimate unknown' in gate
+    assert 'return check_memory(limits, memory);' in gate
     for term in ("android_telemetry::", "release_reservation(", "send_ack("):
         assert term not in gate
 
