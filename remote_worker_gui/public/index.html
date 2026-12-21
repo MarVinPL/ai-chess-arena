@@ -141,6 +141,7 @@ input[type=range]{accent-color:var(--ac);min-height:44px}
 <div class="buttons"><button id="checkNativeDiagnostics" type="button" class="secondary" data-icon="⚙">Sprawdź silnik i pamięć</button><button id="checkQuicProtocol" type="button" class="secondary" data-icon="⇄">Sprawdź QUIC / HTTP3</button></div>
 <p class="muted" id="nativeDiagnosticFeedback" role="status" aria-live="polite">Obecność bibliotek i plików nie potwierdza gotowości do obliczeń.</p>
 <p class="muted">Próba sieciowa HEAD nie pobiera modeli. HTTPS jest poprawnym wynikiem negocjacji.</p>
+<div id="phoneModelDownload"><h3>Model na telefon</h3><p class="muted">Lista modeli dopuszczonych przez Arenę (do 3 GiB). Pobieranie zużywa dane, lepiej przez Wi-Fi i przy ładowaniu.</p><div class="buttons"><button id="listPhoneModels" type="button" class="secondary" data-icon="↻">Pokaż modele do pobrania</button></div><ul id="phoneModelList" class="phone-model-list"></ul><p class="muted" id="phoneModelStatus" role="status" aria-live="polite">Lista wymaga połączenia z Areną i zapisanego tokenu.</p></div>
 </div><p id="localInferenceStatus" class="muted" role="status" aria-live="polite">Aby liczyć na telefonie, uruchom lokalny llama.cpp na porcie 8088, a następnie sprawdź połączenie z Areną.</p></section><section class="panel job-panel" id="worker-tab-job" data-worker-tab="job"><h2>Aktualne zadanie</h2><div class="metric">Model podglądu: <strong id="jobModel" style="word-break:break-all">Brak</strong></div><div class="metric">FEN: <strong id="jobPosition" style="word-break:break-all">—</strong></div><div class="metric">ID: <strong id="jobMove">—</strong></div><div class="metric"><span class="muted">Model SHA-256</span><strong id="myAssignedModel">Brak</strong></div><div class="metric"><span class="muted">Zadanie</span><strong id="myAssignedGame">—</strong></div><div class="metric"><span class="muted">Wykonywanie</span><strong id="myAssignedStatus">Brak przydziału</strong></div><div id="myWorkerBoardSection" hidden><p class="muted" id="myWorkerBoardTitle"></p><div id="myWorkerBoard" class="worker-board" role="img" aria-label="Szachownica partii wykonywanej przez ten telefon"></div><p class="muted" id="myWorkerBoardProgress" role="status"></p></div><p class="muted" id="myWorkerBoardEmpty">Brak aktywnej partii przypisanej do tego telefonu.</p></section><section class="panel" id="worker-tab-limits-device" data-worker-tab="limits"><h2>Stan urządzenia</h2><div class="metric"><span class="muted">Połączenie</span><span class="status" id="connectionStatus">Nieaktywne</span></div><div class="metric"><span class="muted">Wykonywanie obliczeń</span><strong>Wyłączone</strong></div><div class="metric"><span class="muted">Wykorzystanie zasobów</span><strong>Brak pomiaru</strong></div>
 <section id="androidHardwarePanel" aria-labelledby="androidHardwareTitle" hidden>
 <h3 id="androidHardwareTitle">Sprzęt Androida</h3>
@@ -494,6 +495,56 @@ async function inspectQuicProtocol(){
  finally{button.disabled=false;}
 }
 document.getElementById('checkNativeDiagnostics').addEventListener('click',()=>{void inspectNativeDiagnostics();});
+// #830: the person at the phone picks a model; download is native, verified and reported.
+let phoneModelBusy=false;
+function formatModelSize(bytes){return (bytes/1073741824>=1?(bytes/1073741824).toFixed(2)+' GiB':(bytes/1048576).toFixed(0)+' MiB');}
+async function listPhoneModels(){
+ const invoke=window.__TAURI__?.core?.invoke;
+ const status=document.getElementById('phoneModelStatus');
+ const list=document.getElementById('phoneModelList');
+ if(typeof invoke!=='function'||phoneModelBusy)return;
+ const snapshot=connectionSnapshot();
+ status.textContent='Pobieram listę modeli z Areny…';
+ try{
+  const result=await invoke('list_phone_models',{server:snapshot.server,workerId:snapshot.workerId});
+  if(!connectionIsCurrent(snapshot))return;
+  list.textContent='';
+  const models=Array.isArray(result?.models)?result.models:[];
+  for(const model of models){
+   const item=document.createElement('li');
+   const label=document.createElement('span');
+   label.textContent=(model.name||model.file)+' · '+model.file+' · '+formatModelSize(model.size_bytes)+' · '+model.license;
+   const button=document.createElement('button');
+   button.type='button';button.className='secondary';button.textContent='Pobierz';
+   button.addEventListener('click',()=>{void downloadPhoneModel(model,button);});
+   item.append(label,' ',button);list.append(item);
+  }
+  status.textContent=models.length?'Wybierz model i dotknij „Pobierz”.':'Arena nie ma teraz modeli dopuszczonych dla telefonu.';
+ }catch(error){
+  if(connectionIsCurrent(snapshot))status.textContent='Nie udało się pobrać listy: '+String(error||'nieznany błąd');
+ }
+}
+async function downloadPhoneModel(model,button){
+ const invoke=window.__TAURI__?.core?.invoke;
+ const status=document.getElementById('phoneModelStatus');
+ if(typeof invoke!=='function'||phoneModelBusy)return;
+ if(phoneWorkerEnabled){status.textContent='Najpierw zatrzymaj odbieranie zadań.';return;}
+ phoneModelBusy=true;
+ document.querySelectorAll('#phoneModelList button').forEach(b=>{b.disabled=true;});
+ const snapshot=connectionSnapshot();
+ status.textContent='Pobieram '+model.file+' ('+formatModelSize(model.size_bytes)+'). Nie zamykaj aplikacji, rezerwacja trwa 15 minut.';
+ try{
+  await invoke('download_phone_model',{server:snapshot.server,workerId:snapshot.workerId,modelId:model.model_id,versionId:model.version_id});
+  status.textContent='Model pobrany i sprawdzony (SHA-256). Arena zwolniła rezerwację. Uruchom odbieranie zadań, aby zgłosić gotowość.';
+ }catch(error){
+  status.textContent='Pobieranie nieudane: '+String(error||'nieznany błąd');
+ }finally{
+  phoneModelBusy=false;
+  document.querySelectorAll('#phoneModelList button').forEach(b=>{b.disabled=false;});
+  if(button&&connectionIsCurrent(snapshot))button.focus();
+ }
+}
+document.getElementById('listPhoneModels').addEventListener('click',()=>{void listPhoneModels();});
 document.getElementById('checkQuicProtocol').addEventListener('click',()=>{void inspectQuicProtocol();});
 
 const phoneStartButton=document.getElementById('start');
