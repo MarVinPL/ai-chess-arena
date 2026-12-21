@@ -341,3 +341,85 @@ def test_independent_signed_cleanup_observer(env, bad):
     with closing(sqlite3.connect(path)) as db, db:
         assert db.execute('SELECT consumed_at FROM worker_resource_cleanup_evidence').fetchone() == (now[0],)
         assert db.execute('SELECT count(*) FROM worker_resource_reservations').fetchone() == (0,)
+
+
+def _insert_conflict(path, table):
+    """Fixture-only raw row for a contradictory state (#639 S04)."""
+    with closing(sqlite3.connect(path)) as db, db:
+        columns = db.execute(f'PRAGMA table_info({table})').fetchall()
+        if not columns:
+            db.execute(f'CREATE TABLE {table} (worker_id TEXT, state TEXT)')
+            columns = db.execute(f'PRAGMA table_info({table})').fetchall()
+        values = {}
+        for _, name, kind, notnull, default, _pk in columns:
+            if name == 'worker_id':
+                values[name] = W
+            elif name == 'state' and table == 'worker_result_journal':
+                values[name] = 'pending_application'
+            elif notnull and default is None:
+                kind = (kind or '').upper()
+                values[name] = (b'\x01' * 32 if 'BLOB' in kind else
+                                1 if 'INT' in kind or 'REAL' in kind else 'f' * 64)
+        names = ','.join(values)
+        db.execute(f'PRAGMA ignore_check_constraints=ON')
+        db.execute(f'INSERT INTO {table} ({names}) VALUES ({",".join("?" * len(values))})',
+                   tuple(values.values()))
+
+
+@pytest.mark.parametrize('table', [
+    'worker_update_holds', 'worker_update_pause_requests', 'worker_update_resume',
+    'worker_idle_update_recovery', 'worker_inference_assignments',
+    'worker_journal_init_fences', 'worker_model_maintenance_holds', 'worker_result_journal',
+])
+def test_reconcile_refuses_conflicting_state_without_consuming(env, table):
+    path, _, _, _, _, token, _, store = env
+    rid = reserve(store, token)
+    store.record_verified_cleanup(W, rid, observe_cleanup=trusted_observation)
+    with closing(sqlite3.connect(path)) as db:
+        before_state = db.execute('SELECT state FROM worker_job_safety WHERE worker_id=?', (W,)).fetchone()
+    _insert_conflict(path, table)
+    with pytest.raises(ValueError, match='unapplied result' if table == 'worker_result_journal'
+                       else 'conflicting state'):
+        store.reconcile(W, rid)
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute('SELECT consumed_at FROM worker_resource_cleanup_evidence').fetchone() == (None,)
+        assert db.execute('SELECT reservation_id FROM worker_resource_reservations').fetchone() == (rid,)
+        assert db.execute('SELECT state FROM worker_job_safety WHERE worker_id=?', (W,)).fetchone() == before_state
+        assert db.execute(f'SELECT count(*) FROM {table} WHERE worker_id=?', (W,)).fetchone() == (1,)
+    # Removing the conflict (outside reconciliation) lets the same sealed proof be used once.
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute(f'DELETE FROM {table} WHERE worker_id=?', (W,))
+    WorkerResourceReservations(path, clock=store.clock).reconcile(W, rid)
+    with pytest.raises(ValueError):
+        store.reconcile(W, rid)
+
+
+def test_reconcile_requires_exact_delete_and_rolls_back(env):
+    path, _, _, now, _, token, _, store = env
+    rid = reserve(store, token)
+    store.record_verified_cleanup(W, rid, observe_cleanup=trusted_observation)
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("""CREATE TRIGGER skip_release BEFORE DELETE ON worker_resource_reservations
+                      BEGIN SELECT RAISE(IGNORE); END""")
+    with pytest.raises(ValueError, match='Reservation changed'):
+        store.reconcile(W, rid)
+    with closing(sqlite3.connect(path)) as db, db:
+        assert db.execute('SELECT consumed_at FROM worker_resource_cleanup_evidence').fetchone() == (None,)
+        assert db.execute('SELECT reservation_id FROM worker_resource_reservations').fetchone() == (rid,)
+        assert db.execute('SELECT count(*) FROM worker_heartbeats WHERE worker_id=?', (W,)).fetchone() == (1,)
+        db.execute('DROP TRIGGER skip_release')
+    store.reconcile(W, rid)
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute('SELECT consumed_at FROM worker_resource_cleanup_evidence').fetchone() == (now[0],)
+
+
+def test_reconciliation_conflict_owner_is_explicit(env):
+    from remote_worker_jobs import RECONCILIATION_CONFLICT_TABLES, reconciliation_conflict
+    path, _, _, _, _, token, _, store = env
+    reserve(store, token)
+    with closing(sqlite3.connect(path)) as db:
+        with pytest.raises(ValueError):
+            reconciliation_conflict(db, W, own='worker_jobs')
+        assert reconciliation_conflict(db, W, own='worker_resource_reservations') is None
+        assert reconciliation_conflict(db, W, own='worker_model_maintenance_holds') == 'worker_resource_reservations'
+    assert 'worker_resource_reservations' in RECONCILIATION_CONFLICT_TABLES
