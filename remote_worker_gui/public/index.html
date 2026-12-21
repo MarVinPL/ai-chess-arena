@@ -155,14 +155,18 @@ function nordSize(b,ref){return ref>=1e9?nordGb(b):(b/1e6).toFixed(ref>=1e7?0:1)
 const nordFileSamples={};
 function nordDuration(sec){const h=Math.floor(sec/3600),m=Math.ceil((sec%3600)/60);return (h>0?h+' h ':'')+m+' min';}
 // Per-file speed from the last minute of samples; ETA only while a file is downloading.
-function nordFileEta(d){
- const now=Date.now(),list=(nordFileSamples[d.name]=(nordFileSamples[d.name]||[]).filter(x=>now-x[0]<=60000&&x[1]<=d.bytes));
- list.push([now,d.bytes]);
- if(d.state!=='downloading')return '';
- const first=list[0],dt=(now-first[0])/1000,db=d.bytes-first[1];
+// Speed and time left from the last 60 s of samples under one key (download bytes or SHA-256 bytes checked).
+function nordRateEta(key,value,size){
+ const now=Date.now(),list=(nordFileSamples[key]=(nordFileSamples[key]||[]).filter(x=>now-x[0]<=60000&&x[1]<=value));
+ list.push([now,value]);
+ const first=list[0],dt=(now-first[0])/1000,db=value-first[1];
  if(dt<9||db<=0)return ', liczę czas…';
  const rate=db/dt;
- return ', '+(rate/1e6).toFixed(1)+' MB/s, ok. '+nordDuration((d.size-d.bytes)/rate);
+ return ', '+(rate/1e6).toFixed(1)+' MB/s, ok. '+nordDuration((size-value)/rate);
+}
+function nordFileEta(d){
+ if(d.state!=='downloading'){nordRateEta(d.name,d.bytes,d.size);return '';}
+ return nordRateEta(d.name,d.bytes,d.size);
 }
 function nordRenderFiles(details){
  if(!Array.isArray(details))return;
@@ -182,7 +186,7 @@ function nordRenderFiles(details){
   const pct=d.size?Math.floor(d.bytes*1000/d.size)/10:0;
   if(d.state==='checking'){
    const c=d.checked;
-   text.textContent=d.name+' — '+(c!=null?'sprawdzam SHA-256: '+(Math.floor(c*1000/d.size)/10).toFixed(1)+'%':'pobrany, czeka na sprawdzenie SHA-256');
+   text.textContent=d.name+' — '+(c!=null?'sprawdzam SHA-256: '+(Math.floor(c*1000/d.size)/10).toFixed(1)+'%'+nordRateEta('sha:'+d.name,c,d.size):'pobrany, czeka na sprawdzenie SHA-256');
    bar.value=c!=null?c:0;
    bar.style.accentColor='#f59e0b';
   }else{
