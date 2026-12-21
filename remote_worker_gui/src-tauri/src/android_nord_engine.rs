@@ -83,7 +83,8 @@ pub(crate) fn verify_pack_layout(dir: &Path) -> Result<(), String> {
 }
 
 /// Engine settings chosen by the app, never by a job. Defaults match the
-/// stage-1 no-root test: 64 hot experts per layer, 8192 context, 4 experts.
+/// stage-1 no-root tests on a 12 GB phone: 96 hot experts per layer was the
+/// fastest that left ~2.3 GB free (8–17 s per move), 8192 context, 4 experts.
 #[derive(Clone, Debug)]
 pub(crate) struct EngineSettings {
     pub(crate) hot_experts: u32,
@@ -94,7 +95,7 @@ pub(crate) struct EngineSettings {
 
 impl Default for EngineSettings {
     fn default() -> Self {
-        Self { hot_experts: 64, context: 8192, cpus: Vec::new(), top_k_experts: 4 }
+        Self { hot_experts: 96, context: 8192, cpus: Vec::new(), top_k_experts: 4 }
     }
 }
 
@@ -572,7 +573,7 @@ mod tests {
     fn engine_args_are_fixed_and_settings_bounded() {
         let a = EngineSettings::default().args(Path::new("/pack")).unwrap();
         assert!(a.contains(&"--serve".to_string()));
-        assert!(a.windows(2).any(|w| w[0] == "--nvq-hot" && w[1] == "64"));
+        assert!(a.windows(2).any(|w| w[0] == "--nvq-hot" && w[1] == "96"));
         assert!(a.iter().filter(|x| x.starts_with('/')).all(|x| x.split(',').all(|p| p.starts_with("/pack/"))));
         assert!(EngineSettings { hot_experts: 300, ..Default::default() }.args(Path::new("/p")).is_err());
         assert!(EngineSettings { context: 1 << 20, ..Default::default() }.args(Path::new("/p")).is_err());
