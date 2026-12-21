@@ -114,7 +114,29 @@ fn err_chain(e: reqwest::Error) -> String {
 
 /// Download every missing file with HTTP Range resume, verifying each one.
 /// `free_bytes` reads usable space on the same volume as `root`.
+/// Retries network drops (Android cuts sockets of backgrounded apps) for up to ~1 h,
+/// resuming with Range each time; space, hash and cancel errors stop at once.
 pub(crate) async fn download_all(root: &Path, free_bytes: impl Fn() -> Result<u64, String>) -> Result<(), String> {
+    const RETRIES: u32 = 720;
+    let mut attempt = 0;
+    loop {
+        match download_once(root, &free_bytes).await {
+            Err(e) if is_transient(&e) && attempt < RETRIES && !CANCEL.load(Ordering::Acquire) => {
+                attempt += 1;
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                if CANCEL.load(Ordering::Acquire) { return Err("Przerwano (można wznowić)".into()); }
+            }
+            other => return other,
+        }
+    }
+}
+
+fn is_transient(e: &str) -> bool {
+    e.starts_with("Nie udało się pobrać ") || e.starts_with("Przerwane pobieranie ")
+        || e.starts_with("Serwer zwrócił 5") || e.starts_with("Serwer zwrócił 429")
+}
+
+async fn download_once(root: &Path, free_bytes: &impl Fn() -> Result<u64, String>) -> Result<(), String> {
     use reqwest::{redirect, header};
     // Hugging Face serves large files from its own CDN hosts (*.hf.co), which change over time.
     fn allowed_redirect(u: &reqwest::Url) -> bool {
@@ -290,5 +312,15 @@ mod tests {
         drop(g);
         remove_all(&d).unwrap();
         assert!(!d.exists());
+    }
+
+    #[test]
+    fn only_network_errors_are_retried() {
+        assert!(is_transient("Przerwane pobieranie trunk-slim.gguf (wznów): reset"));
+        assert!(is_transient("Nie udało się pobrać a: dns"));
+        assert!(is_transient("Serwer zwrócił 503 dla a"));
+        assert!(!is_transient("Serwer zwrócił 404 dla a"));
+        assert!(!is_transient("Za mało miejsca: potrzeba ok. 26.0 GB wolnego"));
+        assert!(!is_transient("Przerwano (można wznowić)"));
     }
 }
