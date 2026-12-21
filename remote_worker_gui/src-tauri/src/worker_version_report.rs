@@ -56,7 +56,12 @@ fn installed_version_code() -> Option<u64> {
 
 #[cfg(target_os = "android")]
 fn protocol_version() -> Option<u8> {
-    Some(PHONE_PROTOCOL_VERSION)
+    // #829: the native executor announces protocol 4 when enabled.
+    Some(if crate::android_native_executor::NATIVE_DISPATCH_ENABLED {
+        crate::android_native_readiness::NATIVE_PROTOCOL_VERSION
+    } else {
+        PHONE_PROTOCOL_VERSION
+    })
 }
 
 #[cfg(not(target_os = "android"))]

@@ -29,6 +29,8 @@ Protokół akceptuje określone pola i weryfikuje korelację wyniku oraz legalno
 
 Przydział v4 może zostać trwale powiązany przez Arenę z konkretnym poprzednikiem checkpointu. Worker i niezależny obserwator mają odrębne granice zaufania; token Workera nie zastępuje podpisu obserwatora ani nie jest przekazywany do izolowanego executora. Nierozliczone przekazanie blokuje zwykłą zmianę poświadczeń i kolejną lokalną operację. Uwierzytelniony odczyt statusu dokładnej dzierżawy nie zatwierdza ruchu, nie zwalnia dzierżawy Areny i nie stanowi zgody na instalację. Zobacz [API](api.md#nadzorowana-inferencja-android-v4) i [recovery](workery-recovery.md#nadzorowany-stop-i-recovery-291).
 
+Od #828 dostawca ruchów Areny (`ArenaPhonePoolProvider`) najpierw szuka telefonu, który zgłosił gotowość z protokołem 4 (natywny llama.cpp, #295), i wysyła mu zadanie v4 z `variant` oraz `lease_token` generowanym w transakcji `assign_from_arena`. Wynik musi mieć wersję 2 i ten sam `lease_token`. Telefony z protokołem 2/3 dostają zadania v2/v3 jak dotąd. Po przydziale nie ma przełączenia na inny telefon ani inną ścieżkę. Granie na telefonie nadal wymaga `ARENA_PHONE_INFERENCE_ENABLED=1`.
+
 ## Granica koordynatora HTTP (#314)
 
 `worker_backend.py` konsumuje 26 znanych operacji maszynowych i osobną operację podpisanego obserwatora STOP. Korzysta z dotychczasowego Handlera, parsera, limitera i autorytatywnej bazy oraz stanu koordynatora. Wspólne moduły domenowe nie są przenoszone do pakietów wykonawczych. Odmienne flagi Phone API, obserwatora, inferencji i informacyjnego feedu wydań pozostają niezależne. Refaktoryzacja #314 nie zmieniała klienta Android. #396 dodaje natywny transport telemetrii bez rozszerzenia izolowanych pakietów runtime.
