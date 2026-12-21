@@ -44,7 +44,7 @@ Decyzja właściciela z 21.12.2026: zamiast pełnego dowodu granicy pamięci (F3
 - szacunek = rozmiar pliku + 512 MiB + 1/8 rozmiaru (kontekst 2048, KV, bufory) mieści się w `max_execution_ram_bytes`, jeśli operator go ustawił;
 - `ActivityManager.MemoryInfo` podaje `availMem` co najmniej szacunek + rezerwa RAM operatora (minimum 512 MiB) i `lowMemory=false`; za mało RAM daje `insufficient_memory`, brak odczytu `memory_unknown`.
 
-Błąd kończy zadanie przed otwarciem modelu. Po udanym `arena_llama_model_open` ta sama sesja nie liczy modelu ponownie (mmap). To sprawdzenie przed startem, nie twardy limit pamięci ani MemoryEstimate. `NATIVE_DISPATCH_ENABLED`, `SUPERVISOR_HANDOFF_ENABLED` i ręczny benchmark pozostają wyłączone do osobnej zgody.
+Błąd kończy zadanie przed otwarciem modelu. Po udanym `arena_llama_model_open` ta sama sesja nie liczy modelu ponownie (mmap). To sprawdzenie przed startem, nie twardy limit pamięci ani MemoryEstimate. Od decyzji z 21.12.2026 `NATIVE_DISPATCH_ENABLED` jest włączone (wykonanie w procesie aplikacji); `SUPERVISOR_HANDOFF_ENABLED` i ręczny benchmark pozostają wyłączone.
 
 ## Źródła i ograniczenia estymatora pamięci (#295, etap B)
 

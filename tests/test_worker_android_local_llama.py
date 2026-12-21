@@ -168,12 +168,13 @@ def test_native_stop_serializes_token_changes_and_installation():
     assert install.index('acquire_local_operation()?') < install.index('StopOutbox.load()') < install.index('reserve_update(')
 
 
-def test_native_dispatch_is_explicitly_disabled_and_never_falls_back():
+def test_native_dispatch_is_enabled_in_process_and_never_falls_back():
     executor = (ROOT / "remote_worker_gui/src-tauri/src/android_native_executor.rs").read_text()
     dispatch = LIB.split('async fn execute_phone_inference_once(', 1)[1].split(
         '/// Arena is the sole owner of the chessboard', 1
     )[0]
-    assert 'const NATIVE_DISPATCH_ENABLED: bool = false;' in executor
+    assert 'const NATIVE_DISPATCH_ENABLED: bool = true;' in executor
+    assert 'const SUPERVISOR_HANDOFF_ENABLED: bool = false;' in executor
     native = dispatch.split('DispatchRoute::NativeV4 => {', 1)[1].split(
         'DispatchRoute::Blocked =>', 1
     )[0]

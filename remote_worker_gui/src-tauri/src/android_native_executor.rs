@@ -8,7 +8,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 // Deliberate source-level opt-in; no IPC or remote switch.
-pub(crate) const NATIVE_DISPATCH_ENABLED: bool = false;
+pub(crate) const NATIVE_DISPATCH_ENABLED: bool = true;
 // Activation requires a production supervisor that owns the actual executor.
 pub(crate) const SUPERVISOR_HANDOFF_ENABLED: bool = false;
 
@@ -727,8 +727,11 @@ mod tests {
     }
 
     #[test]
-    fn dispatch_is_off_and_quiescence_fails_closed() {
-        assert!(!NATIVE_DISPATCH_ENABLED);
+    fn dispatch_is_on_handoff_off_and_quiescence_fails_closed() {
+        // #295 practical path (owner decision 21.12.2026): in-process native
+        // dispatch ON, isolated supervisor handoff stays OFF.
+        assert!(NATIVE_DISPATCH_ENABLED);
+        assert!(!SUPERVISOR_HANDOFF_ENABLED);
         assert!(require_quiescence(Ok(true)).is_ok());
         assert!(require_quiescence(Ok(false)).is_err());
         assert!(require_quiescence(Err("bridge unavailable".into())).is_err());
