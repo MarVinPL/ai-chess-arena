@@ -534,6 +534,52 @@ async fn prepare_reserved_phone_gguf(server: String, worker_id: String) -> Resul
     }
 }
 
+// #830 variant A: list models the Arena admitted for this phone. The token
+// stays native; the WebView receives only display fields.
+#[tauri::command]
+async fn list_phone_models(server: String, worker_id: String) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "android")]
+    { android_update_coordinator::list_preparation_models(&server, &worker_id).await }
+    #[cfg(not(target_os = "android"))]
+    { let _ = (server, worker_id); Err("Android required".into()) }
+}
+
+// #830 variant A: explicit "Pobierz" by the person at the phone. Reserve,
+// download through the existing verified path, remember native readiness
+// and report the outcome so the Arena releases the hold.
+#[tauri::command]
+async fn download_phone_model(server: String, worker_id: String, model_id: u64, version_id: u64)
+    -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "android")]
+    {
+        let hold = android_update_coordinator::request_preparation(&server, &worker_id, model_id, version_id).await?;
+        let reservation = hold.id().to_owned();
+        let outcome = async {
+            let (path, _protocol, _local_proof, memory_estimate) =
+                android_model_quic::download_reserved_preparation(server.clone(), worker_id.clone(), |_, _| {}).await?;
+            record_native_ready(&path)?;
+            let digest = path.file_name().and_then(|n| n.to_str())
+                .and_then(|n| n.strip_suffix(".gguf")).ok_or("Nieprawidłowa nazwa GGUF")?.to_owned();
+            let size = std::fs::symlink_metadata(&path).map_err(|_| "Brak pliku GGUF")?.len();
+            Ok::<_, String>((digest, size, memory_estimate))
+        }.await;
+        match outcome {
+            Ok((digest, size, memory_estimate)) => {
+                android_update_coordinator::complete_preparation(&server, &worker_id, &reservation, Some((&digest, size))).await?;
+                Ok(serde_json::json!({"status": "prepared", "sha256": digest, "size_bytes": size,
+                    "memory_estimate": memory_estimate}))
+            }
+            Err(error) => {
+                // Best effort: an unreported hold needs the Admin release button.
+                let reported = android_update_coordinator::complete_preparation(&server, &worker_id, &reservation, None).await.is_ok();
+                Err(if reported { error } else { format!("{error} (rezerwacja nie zgłoszona, Admin może ją zwolnić po 15 min)") })
+            }
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    { let _ = (server, worker_id, model_id, version_id); Err("Android required".into()) }
+}
+
 // Independent of native inference dispatch; #395/#398 must enforce resource limits.
 const MANUAL_NATIVE_BENCHMARK_ENABLED: bool = false;
 
@@ -2168,7 +2214,7 @@ pub fn run() {
             let _ = app;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![check_windows_update, install_windows_update, worker_version, worker_status, inspect_phone_model_storage, inspect_embedded_llama_engine, prepare_reserved_phone_gguf, benchmark_reserved_phone_gguf, inspect_phone_quic_protocol, inspect_phone_local_model, inspect_android_hardware_profile, read_local_resource_preferences, initialize_local_resource_preferences, save_local_resource_preferences, set_local_resource_monitoring, inspect_android_resource_snapshot, set_telemetry_sharing, sync_worker_telemetry, reconcile_telemetry_consent, pause_worker_telemetry, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, report_worker_version, preview_worker_job, check_worker_release, read_worker_release_notes, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, execute_phone_inference_once, phone_inference_supported, reconcile_idle_phone_after_update, #[cfg(target_os = "android")] inspect_worker_credential_diagnostic])
+        .invoke_handler(tauri::generate_handler![check_windows_update, install_windows_update, worker_version, worker_status, inspect_phone_model_storage, inspect_embedded_llama_engine, prepare_reserved_phone_gguf, list_phone_models, download_phone_model, benchmark_reserved_phone_gguf, inspect_phone_quic_protocol, inspect_phone_local_model, inspect_android_hardware_profile, read_local_resource_preferences, initialize_local_resource_preferences, save_local_resource_preferences, set_local_resource_monitoring, inspect_android_resource_snapshot, set_telemetry_sharing, sync_worker_telemetry, reconcile_telemetry_consent, pause_worker_telemetry, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, report_worker_version, preview_worker_job, check_worker_release, read_worker_release_notes, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, execute_phone_inference_once, phone_inference_supported, reconcile_idle_phone_after_update, #[cfg(target_os = "android")] inspect_worker_credential_diagnostic])
         .run(tauri::generate_context!())
         .expect("failed to run remote worker GUI");
 }

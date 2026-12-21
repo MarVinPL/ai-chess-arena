@@ -126,7 +126,7 @@ pub(crate) fn verify_release_reply(
 /// Never follow cross-origin/HTTP redirects with the machine credential.
 #[allow(dead_code)]
 fn coordinator_endpoint(base: &str, action: &str) -> Result<reqwest::Url, String> {
-    if !matches!(action, "update-reserve" | "update-release" | "update-hold-status" | "update-pause-poll" | "update-resume-status" | "board-view" | "job-poll" | "job-result" | "ready" | "model-source" | "resource-poll" | "resource-validate" | "native-stop-handoff" | "native-stop-handoff-status" | "native-stop-proof-poll" | "native-stop-report" | "native-stop-recovery" | "journal-init-acquire" | "journal-init-complete" | "update-event") {
+    if !matches!(action, "update-reserve" | "update-release" | "update-hold-status" | "update-pause-poll" | "update-resume-status" | "board-view" | "job-poll" | "job-result" | "ready" | "model-source" | "resource-poll" | "resource-validate" | "resource-models" | "resource-request" | "resource-complete" | "native-stop-handoff" | "native-stop-handoff-status" | "native-stop-proof-poll" | "native-stop-report" | "native-stop-recovery" | "journal-init-acquire" | "journal-init-complete" | "update-event") {
         return Err("Nieznana operacja koordynatora".into());
     }
     let url = crate::credential_vault::coordinator_url(base)?;
@@ -2293,6 +2293,155 @@ pub(crate) async fn fetch_resource_reservation(
         }
     }
     Ok(hold)
+}
+
+/// #830: phone-initiated preparation. Native-only; the token never reaches JS.
+/// Returns the verified coordinator envelope and the nonce it must echo.
+#[cfg(target_os = "android")]
+async fn post_preparation(
+    base: &str, worker_id: &str, action: &str, extra: serde_json::Map<String, Value>, limit: usize,
+) -> Result<(Value, String), String> {
+    if !valid_worker_id(worker_id)
+        || !matches!(action, "resource-models" | "resource-request" | "resource-complete") {
+        return Err("Invalid preparation request".into());
+    }
+    let _credential_use = crate::credential_use_permit()?;
+    let token = crate::token_entry()?.get_password(base, worker_id)?;
+    let nonce = random_nonce()?;
+    let mut payload = serde_json::json!({"worker_id": worker_id, "token": token, "nonce": nonce});
+    for (key, value) in extra { payload[key] = value; }
+    let response = update_http_client()?.post(coordinator_endpoint(base, action)?)
+        .json(&payload).send().await.map_err(|_| "Brak połączenia z Areną")?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(match status.as_u16() {
+            401 => "Arena nie przyjęła tokenu Workera".into(),
+            409 => "Arena odmówiła: Worker zajęty, model niedopuszczony albo rezerwacja nieaktualna".into(),
+            429 => "Za dużo prób, spróbuj za minutę".into(),
+            503 => "API telefonu w Arenie jest wyłączone".into(),
+            _ => "Arena odrzuciła żądanie".into(),
+        });
+    }
+    let body: Value = crate::bounded_json_response(response, limit).await
+        .map_err(|_| "Nieprawidłowa odpowiedź Areny")?;
+    if crate::token_entry()?.get_password(base, worker_id)? != token {
+        return Err("Token Workera zmienił się w trakcie".into());
+    }
+    if !preparation_envelope_ok(&body, worker_id, &nonce) {
+        return Err("Nieprawidłowa odpowiedź Areny".into());
+    }
+    Ok((body, nonce))
+}
+
+#[cfg(any(target_os = "android", test))]
+fn preparation_envelope_ok(body: &Value, worker_id: &str, nonce: &str) -> bool {
+    body["authenticated"].as_bool() == Some(true)
+        && body["source"].as_str() == Some("coordinator")
+        && body["worker_id"].as_str() == Some(worker_id)
+        && body["nonce"].as_str() == Some(nonce)
+}
+
+/// Only fields the WebView may show; never the token or reservation id.
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn sanitize_preparation_models(body: &Value) -> Result<Value, String> {
+    if body["state"].as_str() != Some("models") {
+        return Err("Nieprawidłowa lista modeli".into());
+    }
+    let list = body["models"].as_array().ok_or("Nieprawidłowa lista modeli")?;
+    let mut models = Vec::new();
+    for item in list.iter().take(20) {
+        let (Some(model_id), Some(version_id), Some(size)) = (
+            item["model_id"].as_u64(), item["version_id"].as_u64(), item["size_bytes"].as_u64(),
+        ) else { continue };
+        let sha = item["sha256"].as_str().unwrap_or("");
+        if model_id == 0 || version_id == 0 || !crate::android_model_cache::valid_digest(sha) {
+            continue;
+        }
+        let text = |key: &str| item[key].as_str().unwrap_or("").chars().take(120).collect::<String>();
+        models.push(serde_json::json!({
+            "model_id": model_id, "version_id": version_id, "name": text("name"),
+            "file": text("source_path"), "size_bytes": size, "sha256": sha, "license": text("license"),
+        }));
+    }
+    Ok(serde_json::json!({"models": models,
+        "max_size_bytes": body["max_size_bytes"].as_u64().unwrap_or(0)}))
+}
+
+#[cfg(target_os = "android")]
+pub(crate) async fn list_preparation_models(base: &str, worker_id: &str) -> Result<Value, String> {
+    let (body, _) = post_preparation(base, worker_id, "resource-models", Default::default(), 64 * 1024).await?;
+    sanitize_preparation_models(&body)
+}
+
+/// Ask the coordinator for a prepare_gguf hold; parsed like resource-poll.
+#[cfg(target_os = "android")]
+pub(crate) async fn request_preparation(
+    base: &str, worker_id: &str, model_id: u64, version_id: u64,
+) -> Result<crate::android_model_lifecycle::ResourceReservation, String> {
+    use crate::android_model_lifecycle::ResourceReservation;
+    if model_id == 0 || version_id == 0 {
+        return Err("Nieprawidłowy model".into());
+    }
+    let mut extra = serde_json::Map::new();
+    extra.insert("model_id".into(), serde_json::json!(model_id));
+    extra.insert("version_id".into(), serde_json::json!(version_id));
+    let (body, nonce) = post_preparation(base, worker_id, "resource-request", extra, 8192).await?;
+    let hold = ResourceReservation::parse(&body, worker_id, &nonce, system_unix_ms()?)?
+        .ok_or("Arena nie utworzyła rezerwacji")?;
+    if hold.purpose() != "prepare_gguf" {
+        return Err("Nieprawidłowa rezerwacja".into());
+    }
+    Ok(hold)
+}
+
+/// Report the outcome of the phone's own preparation (prepared needs the
+/// verified local digest and size; failed carries none).
+#[cfg(target_os = "android")]
+pub(crate) async fn complete_preparation(
+    base: &str, worker_id: &str, reservation_id: &str, prepared: Option<(&str, u64)>,
+) -> Result<(), String> {
+    if !crate::android_model_cache::valid_digest(reservation_id) {
+        return Err("Nieprawidłowa rezerwacja".into());
+    }
+    let mut extra = serde_json::Map::new();
+    extra.insert("reservation_id".into(), serde_json::json!(reservation_id));
+    match prepared {
+        Some((sha, size)) => {
+            extra.insert("outcome".into(), serde_json::json!("prepared"));
+            extra.insert("sha256".into(), serde_json::json!(sha));
+            extra.insert("size_bytes".into(), serde_json::json!(size));
+        }
+        None => {
+            extra.insert("outcome".into(), serde_json::json!("failed"));
+            extra.insert("sha256".into(), Value::Null);
+            extra.insert("size_bytes".into(), Value::Null);
+        }
+    }
+    let (body, _) = post_preparation(base, worker_id, "resource-complete", extra, 4096).await?;
+    if body["state"].as_str() != Some("released") {
+        return Err("Arena nie zwolniła rezerwacji".into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn preparation_models_are_sanitized_and_bounded() {
+    let digest = "a".repeat(64);
+    let body = serde_json::json!({"authenticated": true, "source": "coordinator", "worker_id": "android_test_01",
+        "nonce": "n", "state": "models", "max_size_bytes": 3_221_225_472u64, "models": [
+        {"model_id": 1, "version_id": 2, "name": "Mały", "source_path": "m.gguf", "sha256": digest,
+         "size_bytes": 1234, "license": "mit", "token": "secret"},
+        {"model_id": 0, "version_id": 2, "sha256": digest, "size_bytes": 1},
+        {"model_id": 3, "version_id": 4, "sha256": "zz", "size_bytes": 1}]});
+    assert!(preparation_envelope_ok(&body, "android_test_01", "n"));
+    assert!(!preparation_envelope_ok(&body, "android_test_01", "other"));
+    let out = sanitize_preparation_models(&body).unwrap();
+    assert_eq!(out["models"].as_array().unwrap().len(), 1);
+    assert_eq!(out["models"][0]["file"], "m.gguf");
+    assert!(out["models"][0].get("token").is_none());
+    assert_eq!(out["max_size_bytes"], 3_221_225_472u64);
+    assert!(sanitize_preparation_models(&serde_json::json!({"state": "x"})).is_err());
 }
 
 #[cfg(test)]

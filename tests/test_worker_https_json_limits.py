@@ -77,11 +77,16 @@ def test_all_native_coordinator_json_replies_are_bounded():
         "fetch_resume_status": "4096",
         "poll_pause_instruction": "4096",
         "post_update_event": "4096",
+        # #830: one transport, every caller passes a literal bound (checked below).
+        "post_preparation": "limit",
     }
     assert coordinator.count("crate::bounded_json_response(") == len(limits)
     for name, limit in limits.items():
         body = _function_body(coordinator, name)
         assert re.search(rf"crate::bounded_json_response\((?:response|reply), {re.escape(limit)}\)\.await", body), name
+    for name, bound in (("list_preparation_models", "64 * 1024"), ("request_preparation", "8192"),
+                        ("complete_preparation", "4096")):
+        assert re.search(rf"post_preparation\([^;]*, {re.escape(bound)}\)\.await", _function_body(coordinator, name)), name
 
 def test_native_stop_recovery_reply_is_bounded():
     coordinator = (SOURCE.parent / "android_update_coordinator.rs").read_text()
