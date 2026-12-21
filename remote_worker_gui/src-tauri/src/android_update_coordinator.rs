@@ -1060,8 +1060,10 @@ pub(crate) fn verify_pause_poll_reply(
 #[allow(dead_code)]
 pub(crate) async fn announce_phone_ready(
     base: &str, worker_id: &str, machine_token: &str, model_sha256: &str,
+    protocol_version: u8,
 ) -> Result<&'static str, String> {
     if !valid_worker_id(worker_id) || machine_token.is_empty()
+        || !matches!(protocol_version, 3 | 4)
         || model_sha256.len() != 64 || !model_sha256.bytes().all(|b|
             b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
         return Err("Nieprawidłowa gotowość lokalnego modelu".into());
@@ -1071,7 +1073,7 @@ pub(crate) async fn announce_phone_ready(
     let response = update_http_client()?.post(endpoint)
         .json(&serde_json::json!({
             "worker_id": worker_id, "token": machine_token, "nonce": nonce,
-            "model_sha256": model_sha256, "protocol_version": PHONE_PROTOCOL_VERSION,
+            "model_sha256": model_sha256, "protocol_version": protocol_version,
         }))
         .send().await.map_err(|_| "Arena jest niedostępna podczas zgłoszenia gotowości")?;
     if !response.status().is_success() {
