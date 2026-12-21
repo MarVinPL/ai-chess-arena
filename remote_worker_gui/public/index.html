@@ -245,7 +245,7 @@ async function nordRefresh(){
  nordFocusSetup(box);
  const state=document.getElementById('nordExperimentState');
  const free=st.free_bytes==null?'nieznane':nordGb(st.free_bytes);
- state.textContent=(st.complete?'Model pobrany i sprawdzony ('+st.verified_files+'/'+st.files+' plików).':'Pobrano '+nordGb(st.downloaded)+' z '+nordGb(st.total)+' ('+(st.total?Math.floor(st.downloaded*1000/st.total)/10:0).toFixed(1)+'%, '+st.verified_files+'/'+st.files+' plików sprawdzonych).')+' Wolne miejsce: '+free+'.'+(st.busy?' Trwa operacja…':'')+nordEta(st)+(nordLastError&&!st.busy?' Ostatni błąd: '+nordLastError:'');
+ state.textContent=(st.complete?'Model pobrany i sprawdzony ('+st.verified_files+'/'+st.files+' plików).':'Pobrano '+nordGb(st.downloaded)+' z '+nordGb(st.total)+' ('+(st.total?Math.floor(st.downloaded*1000/st.total)/10:0).toFixed(1)+'%, '+st.verified_files+'/'+st.files+' plików sprawdzonych).')+' Wolne miejsce: '+free+'.'+(st.busy?(st.operation?' Trwa: '+st.operation.text+' — od '+(st.operation.seconds<60?st.operation.seconds+' s':Math.floor(st.operation.seconds/60)+' min '+(st.operation.seconds%60)+' s')+'.':' Trwa operacja…'):'')+nordEta(st)+(nordLastError&&!st.busy?' Ostatni błąd: '+nordLastError:'');
  let total=document.getElementById('nordTotal');
  if(!total){total=document.createElement('progress');total.id='nordTotal';total.style.width='100%';total.style.height='12px';total.style.accentColor='#3b82f6';state.after(total);}
  total.max=st.total||1;total.value=st.downloaded||0;total.hidden=!!st.complete||(st.total>0&&st.downloaded>=st.total);

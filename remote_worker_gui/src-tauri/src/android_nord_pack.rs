@@ -124,11 +124,22 @@ pub(crate) fn finalize(root: &Path, f: &PackFile) -> Result<(), String> {
 }
 
 pub(crate) struct Busy;
-impl Drop for Busy { fn drop(&mut self) { BUSY.store(false, Ordering::Release); } }
+impl Drop for Busy { fn drop(&mut self) { BUSY.store(false, Ordering::Release); set_operation(""); } }
 pub(crate) fn acquire() -> Result<Busy, String> {
     BUSY.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
         .map(|_| { CANCEL.store(false, Ordering::Release); Busy })
         .map_err(|_| "Inna operacja Qwen4 już trwa".into())
+}
+/// What the running operation is doing now, for the status line: (text, since).
+static OPERATION: std::sync::Mutex<Option<(String, std::time::Instant)>> = std::sync::Mutex::new(None);
+pub(crate) fn set_operation(text: &str) {
+    if let Ok(mut g) = OPERATION.lock() {
+        *g = if text.is_empty() { None } else { Some((text.to_owned(), std::time::Instant::now())) };
+    }
+}
+/// `(text, seconds since this step started)` of the running operation.
+pub(crate) fn operation() -> Option<(String, u64)> {
+    OPERATION.lock().ok().and_then(|g| g.as_ref().map(|(t, at)| (t.clone(), at.elapsed().as_secs())))
 }
 pub(crate) fn cancel() { CANCEL.store(true, Ordering::Release); }
 pub(crate) fn busy() -> bool { BUSY.load(Ordering::Acquire) }
@@ -332,6 +343,7 @@ pub(crate) async fn download_with_system(root: &Path, dm: &impl SystemDownloads,
         return Err(format!("Za mało miejsca: potrzeba ok. {:.1} GB wolnego", (pending + FREE_RESERVE_BYTES) as f64 / 1e9));
     }
     let mut failures = vec![0u32; PACK_FILES.len()];
+    set_operation("pobieranie i sprawdzanie SHA-256 plików modelu");
     loop {
         if CANCEL.load(Ordering::Acquire) { cancel_system(root, dm); return Err("Przerwano (pobrane pliki zostają)".into()); }
         // SHA-256 of a multi-GB file takes minutes: let the runtime move other tasks off this thread.
@@ -378,14 +390,21 @@ pub(crate) fn run_local_test(engine: &Path, root: &Path) -> Result<serde_json::V
     if !is_complete(root) { return Err("Model nie jest jeszcze pobrany i sprawdzony".into()); }
     let tok = Tokenizer::from_gguf(&root.join("vocab-qwen4.gguf"))?;
     let t0 = Instant::now();
+    set_operation("Test 5 ruchów: uruchamiam silnik nord i ładuję model (zwykle 20–60 s)");
     let mut eng = NordEngine::start(engine, root, &EngineSettings::default(), Duration::from_secs(900))?;
     let load_s = t0.elapsed().as_secs_f64();
     let mut moves = Vec::new();
-    for (fen, legal) in TEST_POSITIONS {
+    let mut last = format!("model załadowany w {load_s:.0} s");
+    for (i, (fen, legal)) in TEST_POSITIONS.iter().enumerate() {
         if CANCEL.load(Ordering::Acquire) { break; }
+        set_operation(&format!("Test 5 ruchów: ruch {}/{} ({last})", i + 1, TEST_POSITIONS.len()));
         let legal: Vec<String> = legal.split(' ').map(String::from).collect();
         let t = Instant::now();
         let r = eng.propose_uci(&tok, fen, &legal, Duration::from_secs(600));
+        last = match &r {
+            Ok((mv, _)) => format!("poprzedni: {mv} w {:.0} s", t.elapsed().as_secs_f64()),
+            Err(_) => format!("poprzedni: błąd po {:.0} s", t.elapsed().as_secs_f64()),
+        };
         moves.push(match r {
             Ok((mv, st)) => serde_json::json!({"ok": true, "move": mv, "seconds": t.elapsed().as_secs_f64(),
                 "prompt_tokens": st.prompt_tokens, "prefill_s": st.prefill_s, "decode_s": st.decode_s}),
@@ -393,6 +412,7 @@ pub(crate) fn run_local_test(engine: &Path, root: &Path) -> Result<serde_json::V
         });
     }
     let t1 = Instant::now();
+    set_operation("Test 5 ruchów: zamykam silnik");
     eng.shutdown()?;
     Ok(serde_json::json!({"load_s": load_s, "moves": moves, "shutdown_s": t1.elapsed().as_secs_f64(),
         "cancelled": CANCEL.load(Ordering::Acquire)}))
