@@ -170,8 +170,8 @@ function nordRenderFiles(details){
   const anchor=document.getElementById('nordExperimentState');anchor.after(list);
  }
  const order={downloading:0,checking:1,paused:2,failed:3,queued:4,missing:5,verified:6};
- // Verified files and finished-but-unchecked ones are hidden; a file being checked stays visible.
- const rows=details.filter(d=>d.state!=='verified'&&(d.state==='checking'||d.state==='failed'||!(d.size>0&&d.bytes>=d.size))).sort((a,b)=>(order[a.state]??9)-(order[b.state]??9));
+ // Only files whose SHA-256 is verified leave the list.
+ const rows=details.filter(d=>d.state!=='verified').sort((a,b)=>(order[a.state]??9)-(order[b.state]??9));
  list.replaceChildren(...rows.map(d=>{
   const li=document.createElement('li');
   const pct=d.size?Math.floor(d.bytes*1000/d.size)/10:0;
