@@ -1455,7 +1455,7 @@ def release_metadata(api, code):
 
 
 # Cleanup keeps these newest releases; see scripts/worker_release_retention.py.
-RETAINED_RELEASES = 3
+RETAINED_RELEASES = 2
 
 
 def retained_codes(records, codes):

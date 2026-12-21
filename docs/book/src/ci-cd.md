@@ -692,7 +692,7 @@ Workflow działa tylko z `main`: po udanym przebiegu wydania Androida lub podpis
 
 ## Usuwanie starych wydań Workera (#856)
 
-Na GitHubie zostają 3 najnowsze wydania każdej aplikacji Worker, a dla Androida także najnowsze w każdym kanale. Wydanie skasowane, także ręcznie, jest pomijane: rejestr Androida (`release_candidates`) i indeks pokazują w kanale poprzednie wydanie albo `null`. Wydanie istniejące, ale zmienione, nadal blokuje rejestr. Tagi Git zostają jako historia rejestru.
+Na GitHubie zostają 2 najnowsze wydania każdej aplikacji Worker, a dla Androida także najnowsze w każdym kanale. Wydanie skasowane, także ręcznie, jest pomijane: rejestr Androida (`release_candidates`) i indeks pokazują w kanale poprzednie wydanie albo `null`. Wydanie istniejące, ale zmienione, nadal blokuje rejestr. Tagi Git zostają jako historia rejestru.
 
 `worker-release-retention.yml` działa tylko ręcznie z `main`. Bez parametru wypisuje listę, a usuwa wyłącznie wtedy, gdy `confirm_tags` zawiera dokładnie te same tagi (`scripts/worker_release_retention.py`). Nie rusza `worker-index`, `worker-windows-stable` ani wydań spoza Workera. Usunięcia wydania nie da się cofnąć. Przed pierwszym usunięciem serwer Areny musi mieć wdrożoną tę wersję rejestru, bo starsza przestaje podawać feed aktualizacji Androida.
 
