@@ -9,6 +9,9 @@ on:
       - Android Worker trusted signing and release
       - Windows Worker trusted update signing (Issue #724)
     types: [completed]
+  # Drops releases deleted by hand on GitHub.
+  schedule:
+    - cron: '17 3 * * *'
   workflow_dispatch:
     inputs:
       publish:
@@ -28,7 +31,7 @@ jobs:
   index:
     if: >-
       github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -46,7 +49,7 @@ jobs:
           python3 scripts/release_index.py --out "$RUNNER_TEMP/index.json"
           cat "$RUNNER_TEMP/index.json"
       - name: Replace index.json in the worker-index release
-        if: github.event_name == 'workflow_run' || inputs.publish
+        if: github.event_name != 'workflow_dispatch' || inputs.publish
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
