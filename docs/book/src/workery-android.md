@@ -249,7 +249,7 @@ C5.3E.1 usuwa źródłowo historyczne obejście brakujących reguł ProGuard i k
 
 C5.3E.2 przygotowuje W10 w izolowanym AppPlugin.kt: bezpośrednie publiczne API OnBackPressedDispatcher, bez zmiany historii WebView, listenerów i sekwencji wyłączenie/delegacja/aktualizacja. Wyjątki zachowują dotychczasową semantykę. Wry ma osobny legacy callback poza zakresem; rzeczywisty graf AndroidX i zachowanie Back pozostają do odbioru.
 
-Rejestr wydań Androida (`tools/android_release_registry.py`, [#815](https://github.com/MarVinPL/ai-chess-arena/issues/815)) uznaje za historię Androida tylko tagi i wydania `worker-v*`. Tagi Workera Windows (`worker-windows-*`) mają własną przestrzeń i nie blokują feedu `/api/android-worker/release-candidates/v1` ani zaufanego wydania APK; nieznany tag `worker-v*` nadal blokuje rejestr.
+Rejestr wydań Androida (`tools/android_release_registry.py`, [#815](https://github.com/MarVinPL/ai-chess-arena/issues/815)) uznaje za historię Androida tylko tagi i wydania `worker-v*`. Tagi Workera Windows (`worker-windows-*`) mają własną przestrzeń i nie blokują feedu `/api/android-worker/release-candidates/v1` ani zaufanego wydania APK; nieznany tag `worker-v*` nadal blokuje rejestr. Starsze wydania mogą być usunięte z GitHuba (tag zostaje): rejestr wymaga 3 najnowszych oraz najnowszego w każdym kanale (#856).
 
 Zaufane wydanie (`worker-android-trusted-release.yml`) od 20.12.2026 odczytuje skrót certyfikatu podpisanego APK tak samo, akceptując format Build Tools 37 (`V3.0 Signer:`) i dawny (`Signer #1`); oczekiwany certyfikat pozostaje ten sam.
 

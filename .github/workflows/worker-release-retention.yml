@@ -1,0 +1,38 @@
+name: Worker release retention (Issue #856)
+
+# Manual only. Lists old Worker releases; deletes them only when the exact list
+# of tags is given. Git tags stay. Deploy the matching registry code to the
+# Arena server first, or its release feed stops until it is updated.
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_tags:
+        description: Exact comma-separated tags to delete (empty = only list)
+        required: false
+        type: string
+        default: ''
+
+permissions: {}
+
+# Never delete while a trusted Android release is running.
+concurrency:
+  group: worker-android-trusted-release
+  cancel-in-progress: false
+
+jobs:
+  retention:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: List or delete old Worker releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONFIRM_TAGS: ${{ inputs.confirm_tags }}
+        run: python3 scripts/worker_release_retention.py --confirm "$CONFIRM_TAGS"
