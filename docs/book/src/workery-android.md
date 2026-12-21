@@ -262,6 +262,10 @@ W warstwie koordynatora `ArenaPhoneMoveProvider` przekazuje dokładny selektor A
 Klient HTTPS Workera (`tls::client_builder`) na Androidzie weryfikuje certyfikaty serwera wbudowanymi korzeniami Mozilli (`webpki-root-certs`, `tls_certs_only`). Domyślny weryfikator platformowy reqwest 0.13 (`rustls-platform-verifier`) wymaga inicjalizacji po stronie Javy, której aplikacja nie wykonuje, i panikuje przy pierwszym żądaniu HTTPS; zapis tokenu, który najpierw łączy się z Areną, wisiał wtedy bez komunikatu. Pozostałe platformy zachowują weryfikator systemowy. Fizyczny odbiór na telefonie pozostaje odrębny.
 
 Gdy token jest zapisany w magazynie Androida, ekran „Połącz” nie pokazuje pustego pola tokenu z przyciskiem „Pokaż”: widoczna jest notatka „Token zapisany w tym urządzeniu.”, „Sprawdź połączenie HTTPS” i „Zmień token”. Po „Zmień token” wracają pole, „Pokaż” i „Zapisz token”. Zmiana dotyczy wyłącznie prezentacji; token nadal nie jest nigdy odczytywany ani wyświetlany.
+## Raport wersji (#375, #822)
+
+Moduł raportu wersji nazywa się teraz `worker_version_report.rs` (wcześniej `android_version_report.rs`) i działa też na desktopie. Na Androidzie zachowanie bez zmian: kod wersji z Package Managera, `evidence_kind: package_manager`, protokół telefonu 3. Raport idzie po każdym udanym „Sprawdź połączenie”, także gdy telefon nie obsługuje inferencji.
+
 ## Ikona launchera: skoczek Areny (#811)
 
 `android-pawn.svg` zawiera od #811 logo skoczka na pełnym turkusowym tle; skoczek mieści się w strefie bezpiecznej ikony adaptacyjnej (środkowe 66%). Nazwa pliku i skrypt `android/install_pawn_icons.sh` pozostały, więc kolejność generowania ikon w workflowach i weryfikacja `verify_apk_launcher.py` są bez zmian. Telefon pokaże nową ikonę dopiero po instalacji następnego APK (decyzja właściciela z 20.12.2026: wdrożenie razem z nową wersją Workera Android); fizyczna kontrola ikony na urządzeniu należy do tego wydania.
