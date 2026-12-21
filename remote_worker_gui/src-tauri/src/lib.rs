@@ -565,7 +565,10 @@ async fn nord_experiment_status() -> Result<serde_json::Value, String> {
         Ok(serde_json::json!({"enabled": true, "verified_files": s.verified_files,
             "files": android_nord_engine::PACK_FILES.len(), "downloaded": s.downloaded, "total": s.total,
             "free_bytes": free, "space_needed": android_nord_pack::space_needed(&root),
-            "busy": android_nord_pack::busy(), "complete": android_nord_pack::is_complete(&root)}))
+            "busy": android_nord_pack::busy(), "complete": android_nord_pack::is_complete(&root),
+            "details": android_nord_pack::file_details(&root, &android_nord_dm::AndroidDownloads).into_iter()
+                .map(|(name, size, bytes, state)| serde_json::json!({"name": name, "size": size, "bytes": bytes, "state": state}))
+                .collect::<Vec<_>>()}))
     }
     #[cfg(not(target_os = "android"))]
     { Ok(serde_json::json!({"enabled": false})) }

@@ -228,6 +228,22 @@ pub(crate) fn status_with(root: &Path, dm: &impl SystemDownloads) -> PackStatus 
     s
 }
 
+/// Per-file view for the UI: (name, size, bytes, state).
+/// state: verified | queued | downloading | paused | checking | failed | missing
+pub(crate) fn file_details(root: &Path, dm: &impl SystemDownloads) -> Vec<(&'static str, u64, u64, &'static str)> {
+    PACK_FILES.iter().map(|f| {
+        if is_verified(root, f) { return (f.name, f.size, f.size, "verified"); }
+        match dm_id(root, f).and_then(|id| dm.query(id).ok().flatten()) {
+            Some((DM_SUCCESSFUL, _)) => (f.name, f.size, f.size, "checking"),
+            Some((DM_FAILED, b)) => (f.name, f.size, b.min(f.size), "failed"),
+            Some((1, b)) => (f.name, f.size, b.min(f.size), "queued"),
+            Some((4, b)) => (f.name, f.size, b.min(f.size), "paused"),
+            Some((_, b)) => (f.name, f.size, b.min(f.size), "downloading"),
+            None => (f.name, f.size, on_disk(root, f), "missing"),
+        }
+    }).collect()
+}
+
 /// One pass: verify finished files, restart failed ones, enqueue missing ones.
 /// Returns Ok(true) when every file is verified.
 pub(crate) fn dm_step(root: &Path, dm: &impl SystemDownloads, failures: &mut [u32]) -> Result<bool, String> {
@@ -457,6 +473,9 @@ mod tests {
         assert_eq!(*dm.removed.borrow(), vec![1]);
         assert_eq!(fails[0], 1);
         assert_eq!(dm_id(root, &PACK_FILES[0]), Some(PACK_FILES.len() as i64 + 1));
+        let d = file_details(root, &dm);
+        assert_eq!(d.len(), PACK_FILES.len());
+        assert_eq!(d[0].3, "downloading");
         // Cancel stops unfinished downloads and forgets them.
         cancel_system(root, &dm);
         assert!(PACK_FILES.iter().all(|f| dm_id(root, f).is_none()));
