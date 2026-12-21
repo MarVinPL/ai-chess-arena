@@ -146,3 +146,7 @@ Ukrywanie Workera (#691): `worker_labels.set_hidden` zapisuje id w tabeli `worke
 ## Ikona karty przeglądarki przed bramką sesji (#809)
 
 `server.py` w `do_GET`, zaraz po publicznym odczycie wydań Androida, wywołuje `web_panel_assets.send_public_icon`. Funkcja obsługuje wyłącznie trzy stałe ścieżki z allowlisty `PUBLIC_ICONS` (`/favicon.svg`, `/favicon.ico`, `/apple-touch-icon.png`, pliki w `web/icons/`); dla każdej innej ścieżki zwraca `False` i żądanie trafia jak dotąd do `web_panel_backend.py`. Dzięki temu ikona jest widoczna na stronie logowania, a granica sesji dla `/assets/*`, stron i `/api/*` się nie zmienia.
+
+## Kliencki moduł analityki modeli (#834)
+
+Podsumowanie stylu gry poszczególnych modeli (bilans kolorów, rozkład sposobów zakończenia i repertuar debiutów) zostało wydzielone do niezależnych zasobów `web/js/model-analytics.js` i `web/css/model-analytics.css`, zarejestrowanych w statycznej allowliście `web_panel_assets.py` i ładowanych w `index.html` przed `arena.js`. Moduł eksportuje czyste funkcje `classifyTermination`, `computeModelAnalytics` oraz `buildTerminationSvg` przez `module.exports` i `window.ArenaModelAnalytics`, wykorzystuje opcjonalnie `window.ArenaEcoOpenings.classifyOpening` (lub przekazany `options.classifyOpening`) do klasyfikacji top 3 debiutów i pasywnie przechwytuje wyłącznie odpowiedzi `GET /api/games` przez `response.clone()` — bez zmian w backendzie, bazie SQLite ani w `web/js/arena.js`.
