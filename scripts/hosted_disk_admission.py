@@ -21,9 +21,22 @@ REF = "refs/heads/feat/issue-508-ci-toolchain"
 WORKFLOW_REF = REPOSITORY + "/.github/workflows/gradle-dependencies-warmup.yml@" + REF
 MODES = ("synthetic", "configure", "cold-warm")
 # Exact image version and measured peak bytes/inodes per role are required.
-# No approved profile is available in C6.0B.2. Do not populate from dispatch
-# inputs, environment overrides or a presumed 14 GB image specification.
-QUALIFIED_PROFILES = {}
+# Do not populate from dispatch inputs, environment overrides or a presumed
+# 14 GB image specification.
+# #631 owner acceptance 21.12.2026 ("Zatwierdz profil"), evidence: PR #825,
+# run 50781316716 attempt 1, ImageVersion 20261129.29.1, report SHA-256
+# 06846802556d3ac2ef3cecc733083ef8249f9b1831f789aee2b95e140cc76449.
+# Measured staging peak 4797505536 B / 57643 inodes inside the enforced pool;
+# the bound is the physically enforced pool A=6000000000 B / J=65000 inodes.
+# Only SDK/NDK staging phases are qualified. configure/cold/snapshot/warm have
+# no measured bound, so profile_bounds() still refuses those modes as
+# incomplete (CAPACITY_HOLD).
+QUALIFIED_PROFILES = {
+    "20261129.29.1": {
+        "setup": {"sdk": (6_000_000_000, 65_000)},
+        "bootstrap": {"sdk": (6_000_000_000, 65_000)},
+    },
+}
 CANDIDATES = ("/usr/share/dotnet", "/usr/local/.ghcup", "/usr/share/swift",
               "/usr/local/julia")
 

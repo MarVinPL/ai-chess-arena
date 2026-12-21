@@ -226,7 +226,7 @@ class FixtureTests(unittest.TestCase):
         with self.assertRaises(s.Refused):self.setup_adapter([(p,m,b)])
 
     def test_ET12_HOLD_limits(self):
-        self.assertEqual(h.QUALIFIED_PROFILES,{})
+        self.assertEqual(h.QUALIFIED_PROFILES,{"20261129.29.1": {"setup": {"sdk": (6_000_000_000, 65_000)}, "bootstrap": {"sdk": (6_000_000_000, 65_000)}}})
         self.assertEqual((s.RESERVE,s.BOOTSTRAP,s.SNAPSHOT),(10000000000,16000000000,1000000000))
         self.assertEqual((s.BYTE_CAP,s.ENTRY_CAP),(6000000000,65000))
         self.assertEqual(len(s.pins()),16)

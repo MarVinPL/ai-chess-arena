@@ -68,10 +68,24 @@ class HostedDiskTests(unittest.TestCase):
                 h.admit(rows, {"temp": bad})
 
     def test_no_profile_or_synthetic_allocation(self):
-        self.assertFalse(h.QUALIFIED_PROFILES)
         for mode in h.MODES:
             with self.assertRaises(ValueError):
                 h.profile_bounds(dict(self.env, ARENA_HOSTED_MODE=mode), "setup")
+
+    def test_only_owner_approved_staging_profile(self):
+        # #631: one exact image, staging phases only; other modes stay HOLD.
+        self.assertEqual(h.QUALIFIED_PROFILES, {"20261129.29.1": {
+            "setup": {"sdk": (6_000_000_000, 65_000)},
+            "bootstrap": {"sdk": (6_000_000_000, 65_000)}}})
+        env = dict(self.env, ImageVersion="20261129.29.1")
+        for mode in ("configure", "cold-warm"):
+            with self.assertRaisesRegex(ValueError, "incomplete"):
+                h.profile_bounds(dict(env, ARENA_HOSTED_MODE=mode), "setup")
+        with self.assertRaisesRegex(ValueError, "no approved image"):
+            h.profile_bounds(dict(env, ImageVersion="20261206.1.1",
+                                  ARENA_HOSTED_MODE="configure"), "setup")
+        with self.assertRaisesRegex(ValueError, "synthetic"):
+            h.profile_bounds(dict(env, ARENA_HOSTED_MODE="synthetic"), "setup")
         with mock.patch.object(h, "QUALIFIED_PROFILES", {"fixture": {"setup": {"temp": (1, 1)}}}):
             with self.assertRaisesRegex(ValueError, "incomplete"):
                 h.profile_bounds(dict(self.env, ARENA_HOSTED_MODE="cold-warm"), "setup")

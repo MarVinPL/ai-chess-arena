@@ -49,7 +49,7 @@ class StaticStagingTests(unittest.TestCase):
         self.assertEqual(sum(x.regular_alloc_4096 for x in p),4758614016)
         self.assertEqual((s.RESERVE,s.BOOTSTRAP,s.SNAPSHOT),(h.RESERVE,h.BOOTSTRAP,h.SNAPSHOT))
         self.assertEqual((s.BYTE_CAP,s.ENTRY_CAP,s.AUX_BYTES,s.AUX_ENTRIES),(6000000000,65000,100000000,2000))
-        self.assertEqual(h.QUALIFIED_PROFILES,{})
+        self.assertEqual(h.QUALIFIED_PROFILES,{"20261129.29.1": {"setup": {"sdk": (6_000_000_000, 65_000)}, "bootstrap": {"sdk": (6_000_000_000, 65_000)}}})
         self.assertEqual([x.archive_bytes for x in p],sorted([x.archive_bytes for x in p],reverse=True))
 
     def test_model_only_success_and_peaks(self):
