@@ -171,3 +171,7 @@ Kroki połączenia, przycisk „Pokaż/Ukryj” dla tokenu (zmienia tylko typ po
 ## Ikona skoczka Areny (#811)
 
 Wszystkie ikony Workera pokazują logo skoczka Areny, tę samą grafikę co favicon panelu WWW (#809): ikona launchera Androida (`android-pawn.svg`, nazwa historyczna), ikony Windows (`icon.ico`) i Linux (PNG) oraz logo w nagłówku aplikacji (inline SVG). Szczegóły plików: `remote_worker_gui/ICONS.md`. Nowa ikona trafia do użytkowników dopiero z następnym wydaniem; zmiana nie jest wydaniem i nie zmienia RELEASE NO-GO.
+
+## Opcjonalny silnik nord na Androidzie (#861)
+
+APK Workera zawiera opcjonalny silnik nord dla modelu Qwen4-35B-A3B (#841). Jest domyślnie wyłączony: dopiero przełącznik „Włącz silnik Qwen4-35B (nord)” w diagnostyce natywnej pokazuje pobieranie pakietu (ok. 24 GB, tylko Wi-Fi) i lokalny test 5 ruchów. Silnik nie gra jeszcze w turniejach Areny; Worker nadal liczy ruchy przez llama.cpp. Szczegóły: [workery-android.md](workery-android.md).

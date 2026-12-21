@@ -2,9 +2,10 @@
 //! text pack straight from Hugging Face into app-private storage and run the
 //! nord adapter locally on five fixed chess positions.
 //!
-//! Compiled in only when the APK is built with `ARENA_EXPERIMENTAL_NORD=1`
-//! (`experimental_enabled`). Release builds never set it, so every command
-//! here answers "wyłączone". Nothing talks to the Arena: no token, no
+//! The engine ships in every Android build but stays off until the person
+//! turns it on in the app (#861, `enabled_in`); until then every command
+//! answers "wyłączony". The test app built with `ARENA_EXPERIMENTAL_NORD=1`
+//! (`test_build`) has it always on. Nothing talks to the Arena: no token, no
 //! reservation, no admission, no dispatch. URLs are fixed to the pinned
 //! revision; the WebView cannot pass a path, URL or file name.
 use crate::android_nord_engine::{PackFile, PACK_FILES, PACK_HF_REVISION};
@@ -20,12 +21,40 @@ pub(crate) const FREE_RESERVE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 static BUSY: AtomicBool = AtomicBool::new(false);
 static CANCEL: AtomicBool = AtomicBool::new(false);
 
-pub(crate) fn experimental_enabled() -> bool {
+/// The separate test app (#841, package `…worker.nord`), built with
+/// `ARENA_EXPERIMENTAL_NORD=1`: the engine is always on and the app shows only this block.
+pub(crate) fn test_build() -> bool {
     option_env!("ARENA_EXPERIMENTAL_NORD") == Some("1")
 }
 
-pub(crate) fn require_enabled() -> Result<(), String> {
-    if experimental_enabled() { Ok(()) } else { Err("Eksperyment Qwen4/nord jest wyłączony w tej wersji".into()) }
+/// Marker file, next to the pack dir, that records the person's choice to turn
+/// the optional engine on (#861). Off by default; removed with the app's data.
+const ENABLED_MARKER: &str = "nord-engine-enabled";
+
+pub(crate) fn enabled_in(settings_dir: &Path) -> bool {
+    test_build() || fs::symlink_metadata(settings_dir.join(ENABLED_MARKER)).map(|m| m.is_file()).unwrap_or(false)
+}
+
+pub(crate) fn require_enabled_in(settings_dir: &Path) -> Result<(), String> {
+    if enabled_in(settings_dir) { Ok(()) } else { Err("Silnik Qwen4/nord jest wyłączony. Włącz go w aplikacji.".into()) }
+}
+
+/// Turn the optional engine on or off. Turning it off keeps the downloaded
+/// pack (the person removes it with "Usuń model"), but not during an operation.
+pub(crate) fn set_enabled_in(settings_dir: &Path, on: bool) -> Result<(), String> {
+    if test_build() { return Err("W aplikacji testowej silnik jest zawsze włączony".into()); }
+    if !on && busy() { return Err("Najpierw przerwij pobieranie lub test".into()); }
+    let marker = settings_dir.join(ENABLED_MARKER);
+    if on {
+        fs::create_dir_all(settings_dir).map_err(|_| "Nie można zapisać ustawienia".to_string())?;
+        fs::write(&marker, b"1").map_err(|_| "Nie można zapisać ustawienia".to_string())
+    } else {
+        match fs::remove_file(&marker) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(_) => Err("Nie można zapisać ustawienia".into()),
+        }
+    }
 }
 
 pub(crate) fn file_url(f: &PackFile) -> String {
@@ -430,9 +459,23 @@ mod tests {
     }
 
     #[test]
-    fn disabled_unless_built_with_flag() {
-        assert_eq!(experimental_enabled(), option_env!("ARENA_EXPERIMENTAL_NORD") == Some("1"));
-        if !experimental_enabled() { assert!(require_enabled().is_err()); }
+    fn optional_engine_is_off_until_turned_on() {
+        let d = tmp("toggle");
+        if test_build() {
+            assert!(enabled_in(&d));
+            assert!(set_enabled_in(&d, false).is_err());
+            return;
+        }
+        assert!(!enabled_in(&d));
+        assert!(require_enabled_in(&d).is_err());
+        set_enabled_in(&d, true).unwrap();
+        assert!(enabled_in(&d) && require_enabled_in(&d).is_ok());
+        set_enabled_in(&d, false).unwrap();
+        assert!(!enabled_in(&d));
+        set_enabled_in(&d, false).unwrap();
+        // A directory with the marker's name does not count as "on".
+        fs::create_dir_all(d.join(ENABLED_MARKER)).unwrap();
+        assert!(!enabled_in(&d));
     }
 
     #[test]
