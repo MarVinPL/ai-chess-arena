@@ -622,6 +622,17 @@ class _FakeReadHandler:
         self.status = code
 
 
+
+def _node_comment(node) -> str:
+    """Return joined move comment text across python-chess 1.x (.comment) and 2.x (.comments)."""
+    if hasattr(node, "comments"):
+        raw = getattr(node, "comments")
+        if isinstance(raw, str):
+            return raw
+        return " ".join(str(part) for part in raw if part)
+    return str(getattr(node, "comment", "") or "")
+
+
 class AiPgnRoundTripInvariantTests(unittest.TestCase):
     def _assert_round_trip(self, enriched_pgn, expected_ucis, *, expected_white=None, expected_black=None,
                            expected_result=None, expected_final_fen=None, expect_elimination=False):
@@ -681,10 +692,10 @@ class AiPgnRoundTripInvariantTests(unittest.TestCase):
                 nodes = list(parsed.mainline())
                 self.assertEqual(len(nodes), len(ucis))
                 for node, meta in zip(nodes, move_meta):
-                    self.assertIn(f"{meta['seconds']:.2f}s", node.comment)
-                    self.assertIn(f"worker={meta['worker_id']}", node.comment)
+                    self.assertIn(f"{meta['seconds']:.2f}s", _node_comment(node))
+                    self.assertIn(f"worker={meta['worker_id']}", _node_comment(node))
                     if meta.get('arbiter_intervention'):
-                        self.assertIn('arbiter=1', node.comment)
+                        self.assertIn('arbiter=1', _node_comment(node))
 
     def test_curated_chess_features_castling_en_passant_promotion_and_checkmate(self):
         cases = [
@@ -859,10 +870,10 @@ class AiPgnRoundTripInvariantTests(unittest.TestCase):
         nodes = list(parsed.mainline())
         self.assertEqual(len(nodes), len(ucis))
         for node in nodes:
-            self.assertNotIn('{', node.comment)
-            self.assertNotIn('}', node.comment)
-            self.assertNotIn('\n', node.comment)
-            self.assertNotIn('\r', node.comment)
+            self.assertNotIn('{', _node_comment(node))
+            self.assertNotIn('}', _node_comment(node))
+            self.assertNotIn('\n', _node_comment(node))
+            self.assertNotIn('\r', _node_comment(node))
         self.assertIn('worker=gpu-(0)/node) ;injected', nodes[0].comment)
         self.assertIn('retries=1', nodes[0].comment)
         self.assertIn('arbiter=1', nodes[1].comment)
