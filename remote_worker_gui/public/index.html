@@ -184,12 +184,16 @@ function nordRenderFiles(details){
    const c=d.checked;
    text.textContent=d.name+' — '+(c!=null?'sprawdzam SHA-256: '+(Math.floor(c*1000/d.size)/10).toFixed(1)+'%':'pobrany, czeka na sprawdzenie SHA-256');
    bar.value=c!=null?c:0;
+   bar.style.accentColor='#f59e0b';
   }else{
    text.textContent=d.name+' — '+nordSize(d.bytes,d.size)+' / '+nordSize(d.size,d.size)+' ('+pct.toFixed(1)+'%) — '+(NORD_STATES[d.state]||d.state)+nordFileEta(d)
     +((d.state==='paused'||d.state==='failed')&&d.reason!=null?' — powód: '+(NORD_REASONS[d.reason]||('kod '+d.reason)):'');
    bar.value=d.bytes;
+   bar.style.accentColor='#3b82f6';
   }
-  li.append(text,bar);
+  // A waiting file (queued, not started, or waiting for its SHA-256 check) gets no bar.
+  const waiting=d.state==='queued'||d.state==='missing'||(d.state==='checking'?d.checked==null:!d.bytes);
+  if(waiting)li.append(text);else li.append(text,bar);
   return li;
  }));
 }
@@ -239,7 +243,7 @@ async function nordRefresh(){
  const free=st.free_bytes==null?'nieznane':nordGb(st.free_bytes);
  state.textContent=(st.complete?'Model pobrany i sprawdzony ('+st.verified_files+'/'+st.files+' plików).':'Pobrano '+nordGb(st.downloaded)+' z '+nordGb(st.total)+' ('+(st.total?Math.floor(st.downloaded*1000/st.total)/10:0).toFixed(1)+'%, '+st.verified_files+'/'+st.files+' plików sprawdzonych).')+' Wolne miejsce: '+free+'.'+(st.busy?' Trwa operacja…':'')+nordEta(st)+(nordLastError&&!st.busy?' Ostatni błąd: '+nordLastError:'');
  let total=document.getElementById('nordTotal');
- if(!total){total=document.createElement('progress');total.id='nordTotal';total.style.width='100%';total.style.height='12px';state.after(total);}
+ if(!total){total=document.createElement('progress');total.id='nordTotal';total.style.width='100%';total.style.height='12px';total.style.accentColor='#3b82f6';state.after(total);}
  total.max=st.total||1;total.value=st.downloaded||0;total.hidden=!!st.complete;
  nordRenderFiles(st.details);
  document.getElementById('nordDownload').disabled=st.busy||st.complete;
