@@ -1,5 +1,8 @@
 //! Local execution admission, not coordinator authority or applied evidence.
-//! No complete trusted memory estimate producer exists; execution fails closed.
+//! #295 practical path (owner decision 21.12.2026): no complete memory-bound
+//! proof exists. Execution is admitted only for small GGUF files when the
+//! system reports enough free RAM *before* loading; otherwise the job fails
+//! with a readable error. This is a pre-start check, not a hard RAM limit.
 use crate::android_model_cache::DEFAULT_FREE_RESERVE_BYTES;
 use crate::android_resource_preferences::{Limits, Preference};
 use crate::android_resource_snapshot::SafetyEnergy;
@@ -35,10 +38,95 @@ pub(crate) fn required_disk(reserve: u64, additional: u64) -> Result<u64, String
         .checked_add(additional)
         .ok_or("Resource storage arithmetic overflow".into())
 }
+/// Practical "small model" ceiling for the GGUF file (0.5–3B in Q4/Q5).
+pub(crate) const MAX_SMALL_MODEL_BYTES: u64 = 3 * 1024 * 1024 * 1024;
+/// Fixed runtime overhead for the current bridge (context 2048, KV cache,
+/// compute buffers), plus `model / RUNTIME_OVERHEAD_MODEL_DIVISOR`.
+pub(crate) const RUNTIME_OVERHEAD_BYTES: u64 = 512 * 1024 * 1024;
+pub(crate) const RUNTIME_OVERHEAD_MODEL_DIVISOR: u64 = 8;
+/// Floor for the operator's RAM reserve left to Android and other apps.
+pub(crate) const MIN_RAM_RESERVE_BYTES: u64 = 512 * 1024 * 1024;
+const MIB: u64 = 1024 * 1024;
+
+/// One explicit pre-start memory read. `model_loaded` means this owner has
+/// already opened the model, so it is not counted a second time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct MemoryObservation {
+    pub(crate) model_bytes: Option<u64>,
+    pub(crate) available_bytes: Option<u64>,
+    pub(crate) low_memory: Option<bool>,
+    pub(crate) model_loaded: bool,
+}
+
+/// Estimated RAM for running a GGUF of `model_bytes` with the fixed bridge.
+pub(crate) fn execution_estimate(model_bytes: u64) -> Option<u64> {
+    model_bytes
+        .checked_add(RUNTIME_OVERHEAD_BYTES)?
+        .checked_add(model_bytes / RUNTIME_OVERHEAD_MODEL_DIVISOR)
+}
+
+fn mib(bytes: u64) -> u64 {
+    bytes.div_ceil(MIB)
+}
+
+pub(crate) fn check_memory(limits: &Limits, memory: MemoryObservation) -> Result<(), String> {
+    let reserve = configured(&limits.ram_reserve_bytes)?.max(MIN_RAM_RESERVE_BYTES);
+    let model = memory
+        .model_bytes
+        .ok_or("memory_unknown: rozmiar modelu GGUF nieznany")?;
+    if model == 0 {
+        return Err("memory_unknown: pusty plik GGUF".into());
+    }
+    if model > MAX_SMALL_MODEL_BYTES {
+        return Err(format!(
+            "model_too_large: model {} MiB, limit małych modeli {} MiB",
+            mib(model),
+            mib(MAX_SMALL_MODEL_BYTES)
+        ));
+    }
+    let estimate = execution_estimate(model).ok_or("Resource memory arithmetic overflow")?;
+    if let Some(max) = optional(&limits.max_execution_ram_bytes)? {
+        if estimate > max {
+            return Err(format!(
+                "insufficient_memory: szacunek {} MiB przekracza limit operatora {} MiB",
+                mib(estimate),
+                max / MIB
+            ));
+        }
+    }
+    if memory.model_loaded {
+        // Already admitted and opened by this owner; mmap pages are counted
+        // by the system now. Never re-count the same model.
+        return Ok(());
+    }
+    let available = memory
+        .available_bytes
+        .ok_or("memory_unknown: Android nie podał wolnej RAM")?;
+    match memory.low_memory {
+        Some(false) => {}
+        Some(true) => return Err("insufficient_memory: system zgłasza niski poziom RAM".into()),
+        None => return Err("memory_unknown: brak stanu lowMemory".into()),
+    }
+    let need = estimate
+        .checked_add(reserve)
+        .ok_or("Resource memory arithmetic overflow")?;
+    if available < need {
+        return Err(format!(
+            "insufficient_memory: wolne {} MiB, potrzeba {} MiB (model {} MiB + narzut + rezerwa {} MiB)",
+            available / MIB,
+            mib(need),
+            mib(model),
+            mib(reserve)
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn check(
     limits: &Limits,
     operation: Operation,
     energy: SafetyEnergy,
+    memory: MemoryObservation,
 ) -> Result<(), String> {
     disk_reserve(limits)?;
     if let Some(min) = optional(&limits.min_battery_percent)? {
@@ -69,7 +157,7 @@ pub(crate) fn check(
         if optional(&limits.max_execution_ram_bytes)? == Some(0) {
             return Err("Positive execution memory prohibited".into());
         }
-        return Err("Native memory estimate unknown (stage B required)".into());
+        return check_memory(limits, memory);
     }
     Ok(())
 }
@@ -229,7 +317,8 @@ impl CheckedPreparation {
             || !disk.time.fresh_at(now)
             || !energy.time.fresh_at(now)
             || !disk.time.fresh_at(energy.time)
-            || check(&preferences.limits, operation, energy.value).is_err()
+            || check(&preferences.limits, operation, energy.value, MemoryObservation::default())
+                .is_err()
         {
             return None;
         }
@@ -364,6 +453,8 @@ pub(crate) mod platform {
         preferences: ExecutionPreferences,
         last_energy: Option<Instant>,
         forced_energy: Option<EnergyCheck>,
+        model_bytes: Option<u64>,
+        model_loaded: bool,
     }
     impl Gate {
         // Caller already owns the existing operation and credential permits.
@@ -372,7 +463,37 @@ pub(crate) mod platform {
                 preferences: execution_snapshot()?,
                 last_energy: None,
                 forced_energy: None,
+                model_bytes: None,
+                model_loaded: false,
             })
+        }
+        /// Size of the verified GGUF this owner is about to run.
+        pub(crate) fn plan_model(&mut self, bytes: u64) -> Result<(), String> {
+            if self.model_bytes.is_some_and(|planned| planned != bytes) {
+                return Err("Inny model GGUF niż sprawdzony przed startem".into());
+            }
+            self.model_bytes = Some(bytes);
+            Ok(())
+        }
+        /// The bridge opened the planned model; stop re-counting it.
+        pub(crate) fn mark_model_loaded(&mut self) {
+            self.model_loaded = self.model_bytes.is_some();
+        }
+        fn memory(&self, operation: Operation) -> Result<MemoryObservation, String> {
+            if matches!(operation, Operation::Prepare | Operation::Reuse) {
+                return Ok(MemoryObservation::default());
+            }
+            let mut memory = MemoryObservation {
+                model_bytes: self.model_bytes,
+                model_loaded: self.model_loaded,
+                ..MemoryObservation::default()
+            };
+            if !self.model_loaded {
+                let system = crate::android_resource_snapshot::system_memory()?;
+                memory.available_bytes = system.available_bytes;
+                memory.low_memory = system.low_memory;
+            }
+            Ok(memory)
         }
         pub(crate) fn reserve(&self) -> Result<u64, String> {
             disk_reserve(&self.preferences.limits)
@@ -389,7 +510,7 @@ pub(crate) mod platform {
             {
                 let energy = crate::android_resource_snapshot::safety_energy()?;
                 let sampled = CheckTime::capture();
-                check(&self.preferences.limits, operation, energy)?;
+                check(&self.preferences.limits, operation, energy, self.memory(operation)?)?;
                 self.last_energy = Some(now);
                 if force && matches!(operation, Operation::Prepare | Operation::Reuse) {
                     observed = sampled.map(|time| EnergyCheck {
@@ -400,7 +521,12 @@ pub(crate) mod platform {
                 }
             } else if !matches!(operation, Operation::Prepare | Operation::Reuse) {
                 // Never reuse a transfer authorization for execution.
-                check(&self.preferences.limits, operation, SafetyEnergy::default())?;
+                check(
+                    &self.preferences.limits,
+                    operation,
+                    SafetyEnergy::default(),
+                    self.memory(operation)?,
+                )?;
             }
             // Final revision check is the authorization linearization point.
             // No store mutex is held across engine or transport I/O.
@@ -506,9 +632,9 @@ mod tests {
         l.ram_reserve_bytes = Preference::Unknown;
         l.max_threads = Preference::Unknown;
         for op in [Operation::Prepare, Operation::Reuse] {
-            assert!(check(&l, op, SafetyEnergy::default()).is_ok());
+            assert!(check(&l, op, SafetyEnergy::default(), MemoryObservation::default()).is_ok());
             l.require_charging = Preference::Unknown;
-            assert!(check(&l, op, SafetyEnergy::default()).is_err());
+            assert!(check(&l, op, SafetyEnergy::default(), MemoryObservation::default()).is_err());
             l.require_charging = Preference::Configured(false);
         }
     }
@@ -518,39 +644,121 @@ mod tests {
         l.min_battery_percent = Preference::Configured(20);
         l.max_thermal_status = Preference::Configured(3);
         l.require_charging = Preference::Configured(true);
-        assert!(check(&l, Operation::Prepare, SafetyEnergy::default()).is_err());
+        assert!(check(&l, Operation::Prepare, SafetyEnergy::default(), MemoryObservation::default()).is_err());
         let mut e = SafetyEnergy {
             battery_percent: Some(20),
             charging: Some(true),
             thermal_status: Some(3),
         };
-        assert!(check(&l, Operation::Reuse, e).is_ok());
+        assert!(check(&l, Operation::Reuse, e, MemoryObservation::default()).is_ok());
         e.thermal_status = Some(4);
-        assert!(check(&l, Operation::Reuse, e).is_err());
+        assert!(check(&l, Operation::Reuse, e, MemoryObservation::default()).is_err());
         e.thermal_status = Some(3);
         e.charging = Some(false);
-        assert!(check(&l, Operation::Prepare, e).is_err());
+        assert!(check(&l, Operation::Prepare, e, MemoryObservation::default()).is_err());
     }
     #[test]
     fn all_execution_routes_deny_unproven_memory_and_incompatible_fixed_config() {
         for op in [Operation::Load, Operation::Inference, Operation::Benchmark] {
             let mut l = limits();
-            assert!(check(&l, op, SafetyEnergy::default())
+            assert!(check(&l, op, SafetyEnergy::default(), MemoryObservation::default())
                 .unwrap_err()
-                .contains("memory estimate unknown"));
+                .contains("memory_unknown"));
             l.max_execution_ram_bytes = Preference::Configured(0);
-            assert!(check(&l, op, SafetyEnergy::default())
+            assert!(check(&l, op, SafetyEnergy::default(), MemoryObservation::default())
                 .unwrap_err()
                 .contains("prohibited"));
             l.max_threads = Preference::Configured(1);
-            assert!(check(&l, op, SafetyEnergy::default())
+            assert!(check(&l, op, SafetyEnergy::default(), MemoryObservation::default())
                 .unwrap_err()
                 .contains("threads"));
             l.max_context_size = Preference::Configured(2047);
-            assert!(check(&l, op, SafetyEnergy::default())
+            assert!(check(&l, op, SafetyEnergy::default(), MemoryObservation::default())
                 .unwrap_err()
                 .contains("context"));
         }
+    }
+    const GIB: u64 = 1024 * 1024 * 1024;
+    fn ready(model: u64, available: u64) -> MemoryObservation {
+        MemoryObservation {
+            model_bytes: Some(model),
+            available_bytes: Some(available),
+            low_memory: Some(false),
+            model_loaded: false,
+        }
+    }
+    #[test]
+    fn practical_path_admits_small_model_with_enough_free_ram() {
+        let l = limits();
+        let model = GIB;
+        let need = execution_estimate(model).unwrap() + MIN_RAM_RESERVE_BYTES;
+        for op in [Operation::Load, Operation::Inference, Operation::Benchmark] {
+            assert!(check(&l, op, SafetyEnergy::default(), ready(model, need)).is_ok());
+            let err = check(&l, op, SafetyEnergy::default(), ready(model, need - 1)).unwrap_err();
+            assert!(err.starts_with("insufficient_memory"), "{err}");
+        }
+    }
+    #[test]
+    fn practical_path_operator_reserve_above_floor_is_honoured() {
+        let mut l = limits();
+        l.ram_reserve_bytes = Preference::Configured(2 * GIB);
+        let need = execution_estimate(GIB).unwrap() + 2 * GIB;
+        assert!(check_memory(&l, ready(GIB, need)).is_ok());
+        assert!(check_memory(&l, ready(GIB, need - 1)).is_err());
+        l.ram_reserve_bytes = Preference::NotConfigured;
+        assert!(check_memory(&l, ready(GIB, u64::MAX)).is_err());
+        l.ram_reserve_bytes = Preference::Unknown;
+        assert!(check_memory(&l, ready(GIB, u64::MAX)).is_err());
+    }
+    #[test]
+    fn practical_path_rejects_large_models_before_reading_ram() {
+        let l = limits();
+        assert!(check_memory(&l, ready(MAX_SMALL_MODEL_BYTES, u64::MAX)).is_ok());
+        let err = check_memory(&l, ready(MAX_SMALL_MODEL_BYTES + 1, u64::MAX)).unwrap_err();
+        assert!(err.starts_with("model_too_large"), "{err}");
+        let mut loaded = ready(MAX_SMALL_MODEL_BYTES + 1, 0);
+        loaded.model_loaded = true;
+        assert!(check_memory(&l, loaded).unwrap_err().starts_with("model_too_large"));
+    }
+    #[test]
+    fn practical_path_unknown_or_low_memory_fails_the_job() {
+        let l = limits();
+        let mut m = ready(GIB, u64::MAX);
+        m.model_bytes = None;
+        assert!(check_memory(&l, m).unwrap_err().starts_with("memory_unknown"));
+        m = ready(0, u64::MAX);
+        assert!(check_memory(&l, m).unwrap_err().starts_with("memory_unknown"));
+        m = ready(GIB, u64::MAX);
+        m.available_bytes = None;
+        assert!(check_memory(&l, m).unwrap_err().starts_with("memory_unknown"));
+        m = ready(GIB, u64::MAX);
+        m.low_memory = None;
+        assert!(check_memory(&l, m).unwrap_err().starts_with("memory_unknown"));
+        m.low_memory = Some(true);
+        assert!(check_memory(&l, m).unwrap_err().starts_with("insufficient_memory"));
+    }
+    #[test]
+    fn practical_path_operator_execution_ceiling_and_loaded_model() {
+        let mut l = limits();
+        let estimate = execution_estimate(GIB).unwrap();
+        l.max_execution_ram_bytes = Preference::Configured(estimate);
+        assert!(check_memory(&l, ready(GIB, u64::MAX)).is_ok());
+        l.max_execution_ram_bytes = Preference::Configured(estimate - 1);
+        assert!(check_memory(&l, ready(GIB, u64::MAX)).unwrap_err().contains("limit operatora"));
+        l.max_execution_ram_bytes = Preference::NotConfigured;
+        // Once opened, the same model is not re-counted against free RAM.
+        let mut loaded = ready(GIB, 0);
+        loaded.low_memory = None;
+        loaded.model_loaded = true;
+        assert!(check_memory(&l, loaded).is_ok());
+    }
+    #[test]
+    fn practical_path_estimate_overflow_is_refused() {
+        assert!(execution_estimate(u64::MAX).is_none());
+        assert_eq!(
+            execution_estimate(8 * GIB),
+            Some(8 * GIB + RUNTIME_OVERHEAD_BYTES + GIB)
+        );
     }
     fn c2_owner() -> SessionIdentity {
         SessionIdentity {
@@ -636,9 +844,9 @@ mod tests {
             thermal_status: Some(3),
         };
         for op in [Operation::Load, Operation::Inference, Operation::Benchmark] {
-            assert!(check(&prefs.limits, op, good)
+            assert!(check(&prefs.limits, op, good, MemoryObservation::default())
                 .unwrap_err()
-                .contains("memory estimate unknown"));
+                .contains("memory_unknown"));
             assert!(CheckedPreparation::from_success(
                 &prefs,
                 c2_owner(),

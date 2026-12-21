@@ -282,6 +282,7 @@ mod android {
             // Local and credential permits are retained through verification and IPC.
             let _credential = credential;
             let mut gate = crate::android_resource_gate::platform::Gate::new()?;
+            gate.plan_model(model.size_bytes)?;
             gate.verify(crate::android_resource_gate::Operation::Inference, true)?;
             // Isolated supervisor has no applied-resource contract yet.
             // Keep the existing handoff flag OFF; no policy bypass via recovery.
@@ -464,6 +465,7 @@ mod android {
                     };
                     if interrupted() { return Err("Wykonanie anulowane".into()); }
                     let mut gate = crate::android_resource_gate::platform::Gate::new()?;
+                    gate.plan_model(model.size_bytes)?;
                     gate.verify(crate::android_resource_gate::Operation::Inference, true)?;
                     let load_started = Instant::now();
                     let engine = load_verified_embedded_model(&model.sha256, model.size_bytes, &interrupted, &mut gate)?;
