@@ -137,7 +137,7 @@ Osobna strona `/graph` (plik `graph.html`, zasoby `arena-graph.css` i `arena-gra
 
 ## Poprawki widoku `/graph`: układ 2D, dopasowanie, pinch-zoom (#727)
 
-Po odbiorze na telefonie `/graph` dostał cztery zmiany, wyłącznie po stronie klienta (`graph.html`, `arena-graph.js`, `arena-graph.css`; model, endpointy i dane bez zmian). Pasek `.ag-tools` ma przyciski „Pokaż też zamknięte” (dodaje/usuwa `CLOSED` w filtrze Stan GitHub, zsynchronizowany z checkboxem), „Układ siłowy”, „Układ 2D (drzewo)” (drzewo po krawędziach rodzic → dziecko: głębokość w poziomie, liście w pionie, korzenie bez rodzica, EPIC-i pierwsze) i „Dopasuj widok”. Widok siłowy ma silniejszą grawitację, a automatyczne dopasowanie pomija 3% skrajnych węzłów, żeby odległy EPIC nie zmniejszał całości (przycisk „Dopasuj widok” pokazuje wszystko); w układzie drzewa skala dopasowuje się do szerokości, a lista zaczyna od góry. Ramka ma wysokość 52vh (300–560 px). Na ekranach dotykowych działa powiększanie dwoma palcami (pinch) obok przesuwania jednym; kółko myszy bez zmian. Test `tests/e2e/arena-graph.cjs` pokrywa przyciski, układ drzewa, dopasowanie, gest dwupunktowy i wysokość ramki.
+Po odbiorze na telefonie `/graph` dostał cztery zmiany, wyłącznie po stronie klienta (`graph.html`, `arena-graph.js`, `arena-graph.css`; model, endpointy i dane bez zmian). Pasek `.ag-tools` ma przyciski „Pokaż też zamknięte” (dodaje/usuwa `CLOSED` w filtrze Stan GitHub, zsynchronizowany z checkboxem), „Układ siłowy”, „Układ 2D (drzewo)” (drzewo po krawędziach rodzic → dziecko: głębokość w poziomie, od #843 jeden wiersz na węzeł, korzenie bez rodzica, EPIC-i pierwsze) i „Dopasuj widok”. Widok siłowy ma silniejszą grawitację, a automatyczne dopasowanie pomija 3% skrajnych węzłów, żeby odległy EPIC nie zmniejszał całości (przycisk „Dopasuj widok” pokazuje wszystko); w układzie drzewa skala dopasowuje się do szerokości, a lista zaczyna od góry. Ramka ma wysokość 52vh (300–560 px). Na ekranach dotykowych działa powiększanie dwoma palcami (pinch) obok przesuwania jednym; kółko myszy bez zmian. Test `tests/e2e/arena-graph.cjs` pokrywa przyciski, układ drzewa, dopasowanie, gest dwupunktowy i wysokość ramki.
 
 ## Tokeny designu „Nocna arena” i tryb jasny/ciemny (#749)
 
@@ -197,6 +197,12 @@ Druga część #752 uzupełnia brakujący zakres z makiety:
 ## Widok `/graph` w stylu „Nocna arena” (#753)
 
 Piąty etap EPIC #756. Kolory `/graph` pochodzą z tokenów panelu: otwarte węzły `--ok`, blokady `--dn`, krawędzie rodzic → dziecko `--mu`; kolory zamkniętych węzłów i kolejek mają własne wartości dla trybu jasnego i ciemnego. Strona słucha tego samego wyboru motywu co panel (`html[data-theme]` albo ustawienia systemu) i ma własny przycisk `#ag-theme` z atrybutem `data-theme-toggle`. Po zmianie motywu (przycisk lub system) `arena-graph.js` przerysowuje płótno; `theme.js` wysyła w tym celu zdarzenie `arena-theme-change`. Kafelki liczników, grupy filtrów i płótno mają tło i ramki z tokenów zamiast `currentColor`, liczby są w JetBrains Mono, a aktywny układ jest wyróżniony akcentem. CSP strony bez zmian (`font-src 'self'` z #749 wystarcza), model, endpointy i filtry bez zmian.
+
+## Tytuły Issues i PR w `/graph` (#843)
+
+Każdy węzeł ma etykietę `#<numer> <tytuł>` z tłem w kolorze płótna, czytelną w trybie jasnym i ciemnym. „Układ 2D (drzewo)” ma teraz jeden wiersz na węzeł i wcięcie na poziom, dzięki czemu tytuł ma wolne miejsce po prawej stronie węzła także na telefonie; tytuł dłuższy niż płótno kończy się wielokropkiem. W układzie siłowym węzły leżą gęsto, więc tytuł, który zasłoniłby inny węzeł lub etykietę, skraca się do samego `#<numer>` i pojawia się po powiększeniu widoku. Najechanie myszą na węzeł albo jego etykietę pokazuje pełny tytuł w dymku `#ag-tip`. Po wybraniu węzła (kliknięcie lub dotknięcie) panel `#ag-info` pokazuje jego pełny tytuł oraz tytuły wszystkich powiązanych węzłów na liście krawędzi.
+
+Tytuły pochodzą z pliku modelu. Plik zbudowany przed #843 działa bez zmian, ale pokazuje same numery i komunikat „Ten plik modelu nie ma jeszcze tytułów”; tytuły pojawią się po nowym odczycie inventory, przebudowie modelu i skopiowaniu go do katalogu panelu. Test `tests/e2e/arena-graph.cjs` sprawdza etykiety na płótnie, skracanie, dymek, listę powiązań i wrogi tytuł pokazany jako zwykły tekst.
 
 ## Ikona karty przeglądarki (#809)
 
