@@ -47,10 +47,26 @@ def test_registry_accepts_missing_old_releases(published):
                                    ("Latest", "0.1.7"), ("Latest", "0.1.8")]
 
 
-@pytest.mark.parametrize("tag", ["worker-v0.1.6", "worker-v0.1.7", "worker-v0.1.8", "worker-v0.1.4-test.1"])
-def test_missing_retained_release_still_fails_closed(published, tag):
-    drop(published, tag)
-    with pytest.raises(registry.RegistryError, match="incomplete Worker publications"):
+def test_deleted_newest_release_falls_back_to_the_previous_one(published):
+    drop(published, "worker-v0.1.8")
+    assert versions(published)[-1] == ("Latest", "0.1.7")
+    # Three existing releases are kept, not three registered ones.
+    assert names(published) == ["worker-v0.1.4"]
+
+
+def test_emptied_channel_leaves_the_other_one(published):
+    drop(published, "worker-v0.1.4-test.1")
+    assert {channel for channel, _ in versions(published)} == {"Latest"}
+
+
+def test_all_releases_deleted_is_a_verified_empty_list(published):
+    published.releases.clear()
+    assert versions(published) == []
+
+
+def test_changed_release_still_fails_closed(published):
+    published.published_assets[86][0]["id"] += 500
+    with pytest.raises(registry.RegistryError):
         registry.release_candidates(published)
 
 
