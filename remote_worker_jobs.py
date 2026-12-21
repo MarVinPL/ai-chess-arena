@@ -17,6 +17,39 @@ from remote_worker_tokens import WorkerTokenStore
 _ID = re.compile(r'[A-Za-z0-9_-]{8,96}\Z')
 
 
+# Outstanding per-worker states that a trusted reconciliation must never erase.
+# Each caller skips only the table of the exact hold it is reconciling.
+RECONCILIATION_CONFLICT_TABLES = (
+    'worker_update_holds', 'worker_update_pause_requests',
+    'worker_update_resume', 'worker_idle_update_recovery',
+    'worker_inference_assignments', 'worker_journal_init_fences',
+    'worker_resource_reservations', 'worker_model_maintenance_holds',
+)
+
+
+def reconciliation_conflict(db, worker_id, *, own):
+    """Return the first conflicting table for worker_id, or None.
+
+    Read inside the caller's BEGIN IMMEDIATE transaction. A pending result
+    application is reported as 'worker_result_journal'. Uncertainty is never
+    treated as a release: callers must refuse and roll back.
+    """
+    from remote_worker_assignment import table_exists
+    if own not in RECONCILIATION_CONFLICT_TABLES:
+        raise ValueError('Unknown reconciliation owner')
+    for table in RECONCILIATION_CONFLICT_TABLES:
+        if table != own and table_exists(db, table) and db.execute(
+            f'SELECT 1 FROM {table} WHERE worker_id=?', (worker_id,),
+        ).fetchone():
+            return table
+    if table_exists(db, 'worker_result_journal') and db.execute(
+        "SELECT 1 FROM worker_result_journal WHERE worker_id=? AND state='pending_application'",
+        (worker_id,),
+    ).fetchone():
+        return 'worker_result_journal'
+    return None
+
+
 class DurableWorkerJobs:
     def __init__(self, path, *, clock=time.time):
         self.path = str(path)
@@ -238,19 +271,11 @@ class DurableWorkerJobs:
                 raise ValueError('Maintenance cleanup not verified')
             observed = observer.verify(envelope, binding, clock=self.clock)
             # Other outstanding states must not be silently erased by reconciliation.
-            for table in ('worker_update_holds', 'worker_update_pause_requests',
-                          'worker_update_resume', 'worker_idle_update_recovery',
-                          'worker_inference_assignments', 'worker_journal_init_fences',
-                          'worker_resource_reservations'):
-                if table_exists(db, table) and db.execute(
-                    f'SELECT 1 FROM {table} WHERE worker_id=?', (worker_id,),
-                ).fetchone():
-                    raise ValueError('Maintenance reconciliation has conflicting state')
-            if table_exists(db, 'worker_result_journal') and db.execute(
-                "SELECT 1 FROM worker_result_journal WHERE worker_id=? AND state='pending_application'",
-                (worker_id,),
-            ).fetchone():
+            conflict = reconciliation_conflict(db, worker_id, own='worker_model_maintenance_holds')
+            if conflict == 'worker_result_journal':
                 raise ValueError('Maintenance reconciliation has unapplied result')
+            if conflict:
+                raise ValueError('Maintenance reconciliation has conflicting state')
             # Reuse the cleanup ledger; the maintenance observation is consumed
             # in the same transaction as the hold release. No raw capability is stored.
             try:
