@@ -567,7 +567,7 @@ async fn nord_experiment_status() -> Result<serde_json::Value, String> {
             "free_bytes": free, "space_needed": android_nord_pack::space_needed(&root),
             "busy": android_nord_pack::busy(), "complete": android_nord_pack::is_complete(&root),
             "details": android_nord_pack::file_details(&root, &android_nord_dm::AndroidDownloads).into_iter()
-                .map(|(name, size, bytes, state)| serde_json::json!({"name": name, "size": size, "bytes": bytes, "state": state}))
+                .map(|d| serde_json::json!({"name": d.name, "size": d.size, "bytes": d.bytes, "state": d.state, "checked": d.checked, "reason": d.reason}))
                 .collect::<Vec<_>>()}))
     }
     #[cfg(not(target_os = "android"))]

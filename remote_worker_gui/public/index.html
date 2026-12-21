@@ -148,7 +148,9 @@ let nordPoll=null;
 function nordGb(b){return (b/1e9).toFixed(1)+' GB';}
 let nordSamples=[];
 let nordLastError='';
-const NORD_STATES={verified:'gotowy, SHA-256 OK',checking:'pobrany, sprawdzam SHA-256 (1–2 min)',downloading:'pobieranie',queued:'w kolejce',paused:'wstrzymany (czeka na Wi-Fi lub ponowienie)',failed:'błąd, ponowię',missing:'nie rozpoczęto'};
+// android.app.DownloadManager COLUMN_REASON (paused 1-4, failed 1000+ or HTTP code).
+const NORD_REASONS={1:'czeka na ponowienie po błędzie sieci',2:'czeka na sieć',3:'czeka na Wi-Fi',4:'nieznany',1001:'błąd zapisu pliku',1002:'nieobsłużony kod HTTP',1004:'błąd danych HTTP',1005:'za dużo przekierowań',1006:'za mało miejsca',1007:'brak pamięci zewnętrznej',1008:'serwer nie wznawia pobierania',1009:'plik już istnieje'};
+const NORD_STATES={verified:'gotowy, SHA-256 OK',checking:'pobrany, sprawdzam SHA-256',downloading:'pobieranie',queued:'w kolejce',paused:'wstrzymany przez Androida',failed:'błąd, ponowię',missing:'nie rozpoczęto'};
 function nordSize(b,ref){return ref>=1e9?nordGb(b):(b/1e6).toFixed(ref>=1e7?0:1)+' MB';}
 const nordFileSamples={};
 function nordDuration(sec){const h=Math.floor(sec/3600),m=Math.ceil((sec%3600)/60);return (h>0?h+' h ':'')+m+' min';}
@@ -175,7 +177,9 @@ function nordRenderFiles(details){
  list.replaceChildren(...rows.map(d=>{
   const li=document.createElement('li');
   const pct=d.size?Math.floor(d.bytes*1000/d.size)/10:0;
-  li.textContent=d.name+' — '+nordSize(d.bytes,d.size)+' / '+nordSize(d.size,d.size)+' ('+pct.toFixed(1)+'%) — '+(NORD_STATES[d.state]||d.state)+nordFileEta(d);
+  li.textContent=d.name+' — '+nordSize(d.bytes,d.size)+' / '+nordSize(d.size,d.size)+' ('+pct.toFixed(1)+'%) — '+(NORD_STATES[d.state]||d.state)+nordFileEta(d)
+   +(d.state==='checking'&&d.checked!=null&&d.size?': '+(Math.floor(d.checked*1000/d.size)/10).toFixed(1)+'%':'')
+   +((d.state==='paused'||d.state==='failed')&&d.reason!=null?' — powód: '+(NORD_REASONS[d.reason]||('kod '+d.reason)):'');
   return li;
  }));
 }

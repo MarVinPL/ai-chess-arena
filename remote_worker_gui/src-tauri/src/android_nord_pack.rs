@@ -69,15 +69,30 @@ pub(crate) fn space_needed(root: &Path) -> u64 {
     PACK_FILES.iter().map(|f| f.size - on_disk(root, f)).sum::<u64>() + FREE_RESERVE_BYTES
 }
 
+/// File currently being hashed and bytes hashed so far (for the UI).
+static HASHING: std::sync::Mutex<Option<(String, u64)>> = std::sync::Mutex::new(None);
+fn hashing_set(v: Option<(String, u64)>) { if let Ok(mut g) = HASHING.lock() { *g = v; } }
+pub(crate) fn hashing_progress(name: &str) -> Option<u64> {
+    HASHING.lock().ok().and_then(|g| g.as_ref().filter(|(n, _)| n == name).map(|(_, b)| *b))
+}
+
 fn sha256_file(path: &Path) -> Result<String, String> {
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("").trim_end_matches(".partial").to_owned();
     let mut f = File::open(path).map_err(|_| "Nie można odczytać pliku do weryfikacji".to_string())?;
     let mut h = Sha256::new();
     let mut buf = vec![0u8; 1 << 20];
+    let mut done = 0u64;
+    hashing_set(Some((name.clone(), 0)));
+    struct Clear;
+    impl Drop for Clear { fn drop(&mut self) { hashing_set(None); } }
+    let _clear = Clear;
     loop {
         if CANCEL.load(Ordering::Acquire) { return Err("Przerwano".into()); }
         let n = f.read(&mut buf).map_err(|_| "Błąd odczytu przy weryfikacji".to_string())?;
         if n == 0 { break; }
         h.update(&buf[..n]);
+        done += n as u64;
+        if done % (64 << 20) < n as u64 { hashing_set(Some((name.clone(), done))); }
     }
     Ok(crate::hexfmt::hex(h.finalize()))
 }
@@ -203,6 +218,8 @@ pub(crate) trait SystemDownloads {
     /// `Some((status, bytes_so_far))` or `None` when the id is unknown.
     fn query(&self, id: i64) -> Result<Option<(i32, u64)>, String>;
     fn remove(&self, id: i64) -> Result<(), String>;
+    /// DownloadManager COLUMN_REASON for a paused/failed download.
+    fn reason(&self, _id: i64) -> Option<i32> { None }
 }
 // android.app.DownloadManager status codes.
 const DM_SUCCESSFUL: i32 = 8;
@@ -228,18 +245,25 @@ pub(crate) fn status_with(root: &Path, dm: &impl SystemDownloads) -> PackStatus 
     s
 }
 
-/// Per-file view for the UI: (name, size, bytes, state).
+/// Per-file view for the UI.
 /// state: verified | queued | downloading | paused | checking | failed | missing
-pub(crate) fn file_details(root: &Path, dm: &impl SystemDownloads) -> Vec<(&'static str, u64, u64, &'static str)> {
+pub(crate) struct FileDetail { pub(crate) name: &'static str, pub(crate) size: u64, pub(crate) bytes: u64,
+    pub(crate) state: &'static str, pub(crate) checked: Option<u64>, pub(crate) reason: Option<i32> }
+
+pub(crate) fn file_details(root: &Path, dm: &impl SystemDownloads) -> Vec<FileDetail> {
     PACK_FILES.iter().map(|f| {
-        if is_verified(root, f) { return (f.name, f.size, f.size, "verified"); }
-        match dm_id(root, f).and_then(|id| dm.query(id).ok().flatten()) {
-            Some((DM_SUCCESSFUL, _)) => (f.name, f.size, f.size, "checking"),
-            Some((DM_FAILED, b)) => (f.name, f.size, b.min(f.size), "failed"),
-            Some((1, b)) => (f.name, f.size, b.min(f.size), "queued"),
-            Some((4, b)) => (f.name, f.size, b.min(f.size), "paused"),
-            Some((_, b)) => (f.name, f.size, b.min(f.size), "downloading"),
-            None => (f.name, f.size, on_disk(root, f), "missing"),
+        let d = |bytes: u64, state: &'static str, reason: Option<i32>| FileDetail {
+            name: f.name, size: f.size, bytes: bytes.min(f.size), state, checked: hashing_progress(f.name), reason };
+        if is_verified(root, f) { return d(f.size, "verified", None); }
+        let id = dm_id(root, f);
+        match id.and_then(|id| dm.query(id).ok().flatten()) {
+            Some((DM_SUCCESSFUL, _)) => d(f.size, "checking", None),
+            Some((DM_FAILED, b)) => d(b, "failed", id.and_then(|i| dm.reason(i))),
+            Some((1, b)) => d(b, "queued", None),
+            Some((4, b)) => d(b, "paused", id.and_then(|i| dm.reason(i))),
+            Some((_, b)) => d(b, "downloading", None),
+            None if hashing_progress(f.name).is_some() => d(f.size, "checking", None),
+            None => d(on_disk(root, f), "missing", None),
         }
     }).collect()
 }
@@ -476,7 +500,7 @@ mod tests {
         assert_eq!(dm_id(root, &PACK_FILES[0]), Some(PACK_FILES.len() as i64 + 1));
         let d = file_details(root, &dm);
         assert_eq!(d.len(), PACK_FILES.len());
-        assert_eq!(d[0].3, "downloading");
+        assert_eq!(d[0].state, "downloading");
         // Cancel stops unfinished downloads and forgets them.
         cancel_system(root, &dm);
         assert!(PACK_FILES.iter().all(|f| dm_id(root, f).is_none()));

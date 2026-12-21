@@ -60,6 +60,16 @@ impl SystemDownloads for AndroidDownloads {
         Ok(Some((status, bytes)))
     }
 
+    fn reason(&self, id: i64) -> Option<i32> {
+        let raw = with_class(|env, context, class| {
+            let s = env.call_static_method(class, jni::jni_str!("query"),
+                jni::jni_sig!("(Landroid/content/Context;J)Ljava/lang/String;"),
+                &[JValue::Object(context), JValue::Long(id)]).map_err(|_| "Błąd odczytu pobierania")?.l()?;
+            Ok(object_to_string(env, s)?)
+        }).ok()?;
+        raw.split(',').nth(3).and_then(|v| v.parse().ok())
+    }
+
     fn remove(&self, id: i64) -> Result<(), String> {
         with_class(|env, context, class| {
             env.call_static_method(class, jni::jni_str!("remove"),
