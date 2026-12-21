@@ -148,6 +148,10 @@ Operator może uruchomić z poziomu `/remote-workers` jednorazowy test inferencj
 
 Opis wykonawczego smoke testu FEN powyżej dokumentuje historyczny kontrakt #664, nie aktywną funkcjonalność w kandydacie #638. Po walidacji wejścia funkcja `run_fen_smoke_test` bezwarunkowo odmawia wykonania (HTTP 409 `unavailable`), przed inicjalizacją delivery, przydziałem, rezerwacją lub sprzątaniem. Odczytowa diagnostyka gotowości pozostaje dostępna; brak nowej authority, automatycznego zwolnienia dzierżawy lub zmiany J2/STOP. Przywrócenie wykonania wymaga osobnego odbioru dokładnego selektora admission i niezależnej terminalności.
 
+## Lokalny serwer silnika na Windows (#873)
+
+Worker desktopowy ma moduł, który uruchamia silnik (na początek `llama-server`) jako osobny proces na `127.0.0.1`, przyjmuje tylko legalny ruch i kończy proces z potomnymi. Moduł nie jest jeszcze podłączony do aplikacji. Szczegóły: [Windows Worker](workery-windows.md#lokalny-serwer-silnika-873-krok-w1-z-868).
+
 ## Aktualizator Windows z podpisem minisign (#724, etap 1)
 
 Desktopowy Worker ma wtyczkę `tauri-plugin-updater` 2.14.1, rejestrowaną tylko na Windows i tylko przy poprawnym kluczu publicznym minisign w `plugins.updater.pubkey`. Konfiguracja zawiera klucz publiczny właściciela (ID `FF40658E0BC01354`), więc sprawdzanie aktualizacji działa na Windows; nadal nic nie jest wydane. Komenda `check_windows_update` sprawdza manifest wydania; pobranie i instalacja (`install_windows_update`) startują dopiero po kliknięciu użytkownika i tylko dla wersji, którą zobaczył. Szczegóły i etapy: [Windows Worker](workery-windows.md#aktualizator-i-podpis-instalatora-724).

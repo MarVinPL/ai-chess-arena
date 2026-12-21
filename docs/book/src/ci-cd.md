@@ -107,6 +107,8 @@ Automatyczne joby android / apk (PR do main) i android_main / apk (push main) wy
 
 ## Przypięcie Rust Cache (#335, B1)
 
+Job `windows` po zbudowaniu instalatora uruchamia testy `desktop_engine_server` na `windows-2022` (#873): start, ruch i STOP lokalnego silnika na atrapie serwera. Zmiana w `remote_worker_gui/src-tauri/tests/**` uruchamia ten job.
+
 Aktywne ścieżki Android compile-only, Android Trusted Release i Windows przypinają swatinem/rust-cache do commita `d1527c8f67ef9af357290475d4af4b0fab8f12e0` (2.9.3). Zrezygnowano z dodatkowego submodułu i cache źródeł akcji: nie wykazano korzyści względem bezpośredniego SHA. B1 nie zmienia kluczy, ścieżek ani polityki zapisu Cargo; Android compile-only pozostaje restore-only. Linux pozostaje w pauzie, trzy historyczne workflow wydaniowe są wyłączone i niezmienione. Zmiany polityki Cargo, pomiary cold/warm, izolacja nowych przestrzeni cache i odbiór #528/#578 pozostają dalszym zakresem. Przypięcie nie jest dowodem BUILD/REUSE ani zgodą na wydanie.
 
 ## Polityka Cargo (#335, B2.1–B2.2)
