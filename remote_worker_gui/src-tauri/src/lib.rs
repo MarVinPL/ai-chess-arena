@@ -582,7 +582,10 @@ async fn nord_experiment_download() -> Result<(), String> {
         let _busy = android_nord_pack::acquire()?;
         let root = nord_pack_root()?;
         nord_remove_legacy_internal_pack();
-        android_nord_pack::download_with_system(&root, &android_nord_dm::AndroidDownloads, android_model_cache::android_private_free_bytes).await
+        android_nord_dm::enable_verify_notifications();
+        let result = android_nord_pack::download_with_system(&root, &android_nord_dm::AndroidDownloads, android_model_cache::android_private_free_bytes).await;
+        android_nord_dm::verify_finished(&result);
+        result
     }
     #[cfg(not(target_os = "android"))]
     { Err("Android required".into()) }

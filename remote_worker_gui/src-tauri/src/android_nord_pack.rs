@@ -71,6 +71,12 @@ pub(crate) fn space_needed(root: &Path) -> u64 {
 
 /// File currently being hashed and bytes hashed so far (for the UI).
 static HASHING: std::sync::Mutex<Option<(String, u64)>> = std::sync::Mutex::new(None);
+/// Optional observer of SHA-256 progress: (file, bytes checked, file size, time since start).
+/// The Android experiment shows it as a system notification.
+pub(crate) static VERIFY_HOOK: std::sync::OnceLock<fn(&str, u64, u64, std::time::Duration)> = std::sync::OnceLock::new();
+fn verify_hook(name: &str, done: u64, size: u64, start: std::time::Instant) {
+    if let Some(hook) = VERIFY_HOOK.get() { hook(name, done, size, start.elapsed()); }
+}
 fn hashing_set(v: Option<(String, u64)>) { if let Ok(mut g) = HASHING.lock() { *g = v; } }
 pub(crate) fn hashing_progress(name: &str) -> Option<u64> {
     HASHING.lock().ok().and_then(|g| g.as_ref().filter(|(n, _)| n == name).map(|(_, b)| *b))
@@ -82,7 +88,10 @@ fn sha256_file(path: &Path) -> Result<String, String> {
     let mut h = Sha256::new();
     let mut buf = vec![0u8; 1 << 20];
     let mut done = 0u64;
+    let size = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let start = std::time::Instant::now();
     hashing_set(Some((name.clone(), 0)));
+    verify_hook(&name, 0, size, start);
     struct Clear;
     impl Drop for Clear { fn drop(&mut self) { hashing_set(None); } }
     let _clear = Clear;
@@ -92,8 +101,12 @@ fn sha256_file(path: &Path) -> Result<String, String> {
         if n == 0 { break; }
         h.update(&buf[..n]);
         done += n as u64;
-        if done % (64 << 20) < n as u64 { hashing_set(Some((name.clone(), done))); }
+        if done % (64 << 20) < n as u64 {
+            hashing_set(Some((name.clone(), done)));
+            verify_hook(&name, done, size, start);
+        }
     }
+    verify_hook(&name, done, size, start);
     Ok(crate::hexfmt::hex(h.finalize()))
 }
 

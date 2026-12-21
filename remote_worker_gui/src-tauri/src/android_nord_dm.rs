@@ -79,3 +79,50 @@ impl SystemDownloads for AndroidDownloads {
         })
     }
 }
+
+fn notify(title: &str, text: &str, permille: i32, ongoing: bool) {
+    let _ = with_class(|env, context, class| {
+        let (t, x) = (env.new_string(title)?, env.new_string(text)?);
+        env.call_static_method(class, jni::jni_str!("notifyVerify"),
+            jni::jni_sig!("(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;IZ)V"),
+            &[JValue::Object(context), JValue::Object(t.as_ref()), JValue::Object(x.as_ref()), JValue::Int(permille), JValue::Bool(ongoing)])?;
+        Ok(())
+    });
+}
+
+/// Ask for the notification permission (Android 13+) and register the SHA-256 progress hook.
+pub(crate) fn enable_verify_notifications() {
+    let _ = crate::android_nord_pack::VERIFY_HOOK.set(verify_progress);
+    let _ = with_class(|env, context, class| {
+        env.call_static_method(class, jni::jni_str!("requestNotifications"),
+            jni::jni_sig!("(Landroid/content/Context;)V"), &[JValue::Object(context)])?;
+        Ok(())
+    });
+}
+
+fn verify_progress(name: &str, done: u64, size: u64, elapsed: std::time::Duration) {
+    let permille = if size == 0 { 0 } else { (done.saturating_mul(1000) / size) as i32 };
+    let mut text = format!("{name}: {:.1}%", permille as f64 / 10.0);
+    let secs = elapsed.as_secs_f64();
+    if secs >= 10.0 && done > 0 && done < size {
+        let rate = done as f64 / secs;
+        let left = ((size - done) as f64 / rate / 60.0).ceil() as u64;
+        text.push_str(&format!(", {:.0} MB/s, ok. {} min", rate / 1e6, left.max(1)));
+    }
+    notify("Sprawdzam model Qwen4 (SHA-256)", &text, permille, true);
+}
+
+/// Final notification after the download/check loop ends.
+pub(crate) fn verify_finished(result: &Result<(), String>) {
+    match result {
+        Ok(()) => notify("Model Qwen4 gotowy", "Wszystkie pliki pobrane i sprawdzone. Możesz uruchomić „Test 5 ruchów”.", -1, false),
+        Err(e) if e.starts_with("Przerwano") => {
+            let _ = with_class(|env, context, class| {
+                env.call_static_method(class, jni::jni_str!("cancelVerify"),
+                    jni::jni_sig!("(Landroid/content/Context;)V"), &[JValue::Object(context)])?;
+                Ok(())
+            });
+        }
+        Err(e) => notify("Model Qwen4: błąd", e, -1, false),
+    }
+}

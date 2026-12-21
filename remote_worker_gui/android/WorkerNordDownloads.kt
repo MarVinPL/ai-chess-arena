@@ -1,7 +1,15 @@
 package pl.marvin.aichessarena.worker
 
+import android.Manifest
+import android.app.Activity
 import android.app.DownloadManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
 import android.net.Uri
 import java.io.File
 
@@ -60,4 +68,55 @@ object WorkerNordDownloads {
 
     private fun manager(context: Context): DownloadManager =
         context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+
+    private const val CHANNEL = "nord_verify"
+    private const val NOTIFICATION_ID = 8410
+
+    private fun canNotify(context: Context): Boolean =
+        Build.VERSION.SDK_INT < 33 ||
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+    /** Ask once for the notification permission (Android 13+), when the context is the activity. */
+    @JvmStatic
+    fun requestNotifications(context: Context) {
+        if (canNotify(context)) return
+        val activity = context as? Activity ?: return
+        activity.runOnUiThread {
+            activity.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIFICATION_ID)
+        }
+    }
+
+    /**
+     * One notification for the SHA-256 check of the pack. `permille` < 0 = no bar.
+     * `ongoing` = check in progress (not dismissable); false = final result.
+     */
+    @JvmStatic
+    fun notifyVerify(context: Context, title: String, text: String, permille: Int, ongoing: Boolean) {
+        if (!canNotify(context)) return
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= 26) {
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL, "Sprawdzanie modelu Qwen4", NotificationManager.IMPORTANCE_LOW))
+        }
+        val icon = if (ongoing) android.R.drawable.stat_sys_download else android.R.drawable.stat_sys_download_done
+        val builder = NotificationCompat.Builder(context, CHANNEL)
+            .setSmallIcon(icon)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setOnlyAlertOnce(true)
+            .setOngoing(ongoing)
+            .setAutoCancel(!ongoing)
+        if (permille >= 0) builder.setProgress(1000, permille.coerceIn(0, 1000), false)
+        context.packageManager.getLaunchIntentForPackage(context.packageName)?.let { intent ->
+            builder.setContentIntent(PendingIntent.getActivity(context, 0, intent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+        }
+        nm.notify(NOTIFICATION_ID, builder.build())
+    }
+
+    @JvmStatic
+    fun cancelVerify(context: Context) {
+        (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(NOTIFICATION_ID)
+    }
 }
