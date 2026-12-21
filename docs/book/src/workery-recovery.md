@@ -79,3 +79,7 @@ Awaria przed zapisem PendingInstall: tylko nowy trwały zamiar, aktualna generac
 ## Marker cyklu życia istniejącej blokady koordynatora (#692 B1.1)
 
 `CoordinatorLock.ownership_token` to wyłącznie lokalny marker tożsamości danego udanego nabycia tego samego flock; zmienia się przy ponownym nabyciu i znika przy close. Nie jest kluczem, lease ani nową authority; nie zmienia zachowania blokady POSIX, STOP, Worker recovery czy dispatch. Niewłączony fundament sesji WWW V2 wiąże epokę z markerem, aby nie zaakceptować starych sesji po zwolnieniu i ponownym zajęciu blokady nawet przy ponownym użyciu numeru deskryptora. Integracja z lifecycle HTTP i dowód wykluczenia hot-restore/writerów pozostają HOLD.
+
+## Rekoncyliacja rezerwacji bez kasowania konfliktów (#639, S04)
+
+`WorkerResourceReservations.reconcile` (przygotowanie GGUF i ręczny benchmark) przed konsumpcją zapieczętowanego dowodu cleanup sprawdza tę samą listę konfliktów co `release_model_maintenance`: blokadę i pauzę/wznowienie aktualizacji, idle recovery, przydział inferencji, fence inicjalizacji dziennika, blokadę konserwacji modelu oraz wynik w stanie `pending_application`. Wspólna funkcja `reconciliation_conflict` w `remote_worker_jobs.py` pomija wyłącznie tabelę rekoncyliowanej blokady. Konflikt oznacza odmowę i rollback: dowód pozostaje nieskonsumowany, rezerwacja i stan Workera bez zmian. Końcowe usunięcie rezerwacji jest dokładnym compare-and-delete (wszystkie pola wiersza, `rowcount == 1`). Brak cleanup przez HTTP, brak nadawania idle i brak kasowania stanów konfliktowych.
