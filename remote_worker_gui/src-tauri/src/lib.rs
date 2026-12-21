@@ -48,6 +48,8 @@ mod android_embedded_llama;
 mod native_bridge_loader;
 #[allow(dead_code)]
 mod android_model_cache;
+#[cfg(any(target_os = "android", test))]
+mod android_native_readiness;
 #[allow(dead_code)]
 mod android_cache_observation;
 #[allow(dead_code)]
@@ -495,14 +497,26 @@ async fn inspect_embedded_llama_engine() -> Result<serde_json::Value, String> {
     Err("Diagnostyka dostępna tylko na Androidzie".into())
 }
 
+#[cfg(target_os = "android")]
+fn record_native_ready(path: &std::path::Path) -> Result<(), String> {
+    let digest = path.file_name().and_then(|n| n.to_str())
+        .and_then(|n| n.strip_suffix(".gguf")).ok_or("Nieprawidłowa nazwa GGUF")?;
+    let size = std::fs::symlink_metadata(path).map_err(|_| "Brak pliku GGUF")?.len();
+    let root = path.parent().ok_or("Nieprawidłowy katalog GGUF")?;
+    android_native_readiness::record_prepared(root, digest, size)
+}
+
 // Explicit manual command, never called by polling or automatic dispatch.
 // Only a coordinator-issued preparation reservation can authorize transfer.
 #[tauri::command]
 async fn prepare_reserved_phone_gguf(server: String, worker_id: String) -> Result<serde_json::Value, String> {
     #[cfg(target_os = "android")]
     {
-        let (_path, _protocol, _local_proof, memory_estimate) =
+        let (path, _protocol, _local_proof, memory_estimate) =
             android_model_quic::download_reserved_preparation(server, worker_id, |_, _| {}).await?;
+        // #829: remember the verified model for native readiness. The
+        // content-addressed file name is the verified SHA-256.
+        record_native_ready(&path)?;
         // Local success is not independent cleanup evidence or a release.
         // Partial payloads are not a RAM authorization or applied evidence.
         Ok(serde_json::json!({"status":"prepared_local_hold_retained",
@@ -1533,9 +1547,24 @@ async fn execute_phone_inference_once(
             // Only an actually reachable on-phone llama.cpp instance with a
             // SHA-formatted model alias may advertise readiness. This alias
             // is NOT cryptographic GGUF byte verification.
+            if android_native_executor::NATIVE_DISPATCH_ENABLED {
+                // #829: advertise only the model recorded after a verified
+                // preparation in the app-private cache, as protocol 4. Never
+                // the Termux alias. Full SHA-256 is re-verified before load.
+                let root = android_model_quic::android_gguf_cache_root()?;
+                let Some(digest) = android_native_readiness::current(&root) else {
+                    return Ok(serde_json::json!({"state": "no_native_model"}));
+                };
+                let ready = android_update_coordinator::announce_phone_ready(
+                    &server, &worker_id, &token, &digest,
+                    android_native_readiness::NATIVE_PROTOCOL_VERSION,
+                ).await?;
+                return Ok(serde_json::json!({"state": ready}));
+            }
             let model_alias = android_local_llama::probe_local_model_alias().await?;
             let ready = android_update_coordinator::announce_phone_ready(
                 &server, &worker_id, &token, &model_alias,
+                android_update_coordinator::PHONE_PROTOCOL_VERSION,
             ).await?;
             return Ok(serde_json::json!({"state": ready}));
         }
@@ -1623,9 +1652,17 @@ async fn reconcile_idle_phone_after_update(
         }
         // A local llama.cpp SHA alias is a routing check, NOT byte-level GGUF
         // attestation. No new inference job is started by this command.
-        let digest = android_local_llama::probe_local_model_alias().await?;
+        let (digest, protocol) = if android_native_executor::NATIVE_DISPATCH_ENABLED {
+            let root = android_model_quic::android_gguf_cache_root()?;
+            (android_native_readiness::current(&root)
+                .ok_or("Brak zweryfikowanego modelu GGUF w pamięci telefonu")?,
+             android_native_readiness::NATIVE_PROTOCOL_VERSION)
+        } else {
+            (android_local_llama::probe_local_model_alias().await?,
+             android_update_coordinator::PHONE_PROTOCOL_VERSION)
+        };
         let status = android_update_coordinator::announce_phone_ready(
-            &server, &worker_id, &token, &digest,
+            &server, &worker_id, &token, &digest, protocol,
         ).await?;
         if status != "ready" {
             return Err("Arena nie potwierdziła bezczynnego Workera".into());

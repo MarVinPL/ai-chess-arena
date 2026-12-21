@@ -189,3 +189,22 @@ def test_native_dispatch_is_explicitly_disabled_and_never_falls_back():
     assert dispatch.index('.drain_pending(') < dispatch.index('dispatch_route(')
     assert dispatch.index('get_password(&server, &worker_id)?') < dispatch.index('dispatch_route(')
     assert dispatch.index('DispatchRoute::Blocked => return') < dispatch.index('infer_local_uci(')
+
+
+def test_native_readiness_uses_verified_cache_record_not_termux_alias():
+    """#829: with native dispatch ON the phone advertises the recorded
+    verified cache model as protocol 4; the Termux alias stays protocol 3."""
+    readiness = (ROOT / "remote_worker_gui/src-tauri/src/android_native_readiness.rs").read_text()
+    assert "pub(crate) const NATIVE_PROTOCOL_VERSION: u8 = 4;" in readiness
+    once = LIB.split("async fn execute_phone_inference_once(", 1)[1].split(
+        "/// Arena is the sole owner of the chessboard", 1)[0]
+    native = once.split("if android_native_executor::NATIVE_DISPATCH_ENABLED {\n                // #829", 1)[1].split(
+        "let model_alias = android_local_llama::probe_local_model_alias().await?", 1)[0]
+    assert "android_native_readiness::current(&root)" in native
+    assert "NATIVE_PROTOCOL_VERSION" in native
+    assert "probe_local_model_alias" not in native
+    assert '"no_native_model"' in native
+    assert "android_update_coordinator::PHONE_PROTOCOL_VERSION," in once
+    assert "|| !matches!(protocol_version, 3 | 4)" in COORD
+    prepare = LIB.split("async fn prepare_reserved_phone_gguf(", 1)[1].split("#[tauri::command]", 1)[0]
+    assert prepare.index("download_reserved_preparation(") < prepare.index("record_native_ready(&path)?")
