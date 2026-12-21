@@ -146,3 +146,7 @@ Ukrywanie Workera (#691): `worker_labels.set_hidden` zapisuje id w tabeli `worke
 ## Ikona karty przeglądarki przed bramką sesji (#809)
 
 `server.py` w `do_GET`, zaraz po publicznym odczycie wydań Androida, wywołuje `web_panel_assets.send_public_icon`. Funkcja obsługuje wyłącznie trzy stałe ścieżki z allowlisty `PUBLIC_ICONS` (`/favicon.svg`, `/favicon.ico`, `/apple-touch-icon.png`, pliki w `web/icons/`); dla każdej innej ścieżki zwraca `False` i żądanie trafia jak dotąd do `web_panel_backend.py`. Dzięki temu ikona jest widoczna na stronie logowania, a granica sesji dla `/assets/*`, stron i `/api/*` się nie zmienia.
+
+## Drabinka pucharowa potęg dwójki i niezmienniki (#836)
+
+Poprawka w `league.next_draft_match` i `league.draft_champion` nie zmienia schematu SQLite ani tras HTTP: runda `round_no = 0` jest rezerwowana wyłącznie dla rzeczywistych meczów play-in przy niepotęgowej liczbie zakwalifikowanych (`n < size`), natomiast dla `n == size` (`2, 4, 8, ...`) drabinka rozpoczyna się od `round_no = 1` w kolejności `_seed_order(size)` i tylko zakończony finał z `round_no >= 1` wyznacza mistrza. Zestaw `tests/test_tournament_schedule_invariants.py` weryfikuje te niezmienniki razem z harmonogramem ligowym i rundą eksportu PGN przez `web_panel_read_api.py` i `tournament_statistics.py`.
