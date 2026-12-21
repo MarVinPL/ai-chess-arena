@@ -73,6 +73,11 @@ mod android_model_runtime_guard;
 #[allow(dead_code)]
 mod android_llama_runtime;
 mod android_local_llama;
+// Issue #841: experimental nord engine adapter (Qwen4-35B-A3B phone pack).
+// Not wired to dispatch; OFF until a separately approved stage.
+#[cfg(any(target_os = "android", all(test, unix)))]
+#[allow(dead_code)]
+mod android_nord_engine;
 mod android_hardware_profile;
 mod android_resource_snapshot;
 #[cfg(any(target_os = "android", all(test, unix)))]
