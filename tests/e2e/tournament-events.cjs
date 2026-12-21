@@ -4,8 +4,8 @@ const { chromium } = require('playwright');
 
 const root = path.resolve(__dirname, '../..');
 const assets = new Map([
-  ['theme.js', 'js'], ['arena.js', 'js'], ['navigation.js', 'js'], ['panel-icons.js', 'js'], ['csrf-client.js', 'js'], ['kiosk-mode.js', 'js'], ['eval-bar.js', 'js'], ['multi-board.js', 'js'], ['panel-alerts.js', 'js'], ['move-telemetry.js', 'js'], ['elo-history.js', 'js'], ['tournament-bundle.js', 'js'], ['eco-openings.js', 'js'], ['replay-player.js', 'js'], ['board-shortcuts.js', 'js'], ['leaderboard-tools.js', 'js'], ['sound-fx.js', 'js'],
-  ['theme-tokens.css', 'css'], ['arena.css', 'css'], ['navigation.css', 'css'], ['board-redesign.css', 'css'], ['kiosk-mode.css', 'css'], ['eval-bar.css', 'css'], ['multi-board.css', 'css'], ['panel-alerts.css', 'css'], ['move-telemetry.css', 'css'], ['elo-history.css', 'css'], ['eco-openings.css', 'css'], ['replay-player.css', 'css'], ['board-shortcuts.css', 'css'], ['leaderboard-tools.css', 'css'], ['sound-fx.css', 'css'],
+  ['theme.js', 'js'], ['arena.js', 'js'], ['navigation.js', 'js'], ['panel-icons.js', 'js'], ['csrf-client.js', 'js'], ['kiosk-mode.js', 'js'], ['eval-bar.js', 'js'], ['multi-board.js', 'js'], ['panel-alerts.js', 'js'], ['move-telemetry.js', 'js'], ['elo-history.js', 'js'], ['tournament-bundle.js', 'js'], ['eco-openings.js', 'js'], ['replay-player.js', 'js'], ['board-shortcuts.js', 'js'], ['leaderboard-tools.js', 'js'], ['model-analytics.js', 'js'], ['fen-sandbox.js', 'js'], ['sound-fx.js', 'js'],
+  ['theme-tokens.css', 'css'], ['arena.css', 'css'], ['navigation.css', 'css'], ['board-redesign.css', 'css'], ['kiosk-mode.css', 'css'], ['eval-bar.css', 'css'], ['multi-board.css', 'css'], ['panel-alerts.css', 'css'], ['move-telemetry.css', 'css'], ['elo-history.css', 'css'], ['eco-openings.css', 'css'], ['replay-player.css', 'css'], ['board-shortcuts.css', 'css'], ['leaderboard-tools.css', 'css'], ['model-analytics.css', 'css'], ['fen-sandbox.css', 'css'], ['sound-fx.css', 'css'],
 ]);
 
 async function verifyJournal(browser, width, height) {
