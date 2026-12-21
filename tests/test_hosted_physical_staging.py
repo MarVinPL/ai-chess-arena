@@ -43,7 +43,7 @@ class AdmissionTests(unittest.TestCase):
     def test_limits_unchanged(self):
         self.assertEqual((ctl.RESERVE, ctl.BOOTSTRAP, ctl.SNAPSHOT), (10**10, 16 * 10**9, 10**9))
         self.assertEqual((hps.POOL_BYTES, hps.POOL_INODES), (6_000_000_000, 65_000))
-        self.assertEqual(hda.QUALIFIED_PROFILES, {})
+        self.assertEqual(hda.QUALIFIED_PROFILES, {"20261129.29.1": {"setup": {"sdk": (6_000_000_000, 65_000)}, "bootstrap": {"sdk": (6_000_000_000, 65_000)}}})
 
     def test_rule(self):
         need = max(ctl.BOOTSTRAP, ctl.RESERVE + hps.POOL_BYTES + hps.EVIDENCE_BYTES
