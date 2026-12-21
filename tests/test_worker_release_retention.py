@@ -47,10 +47,26 @@ def test_registry_accepts_missing_old_releases(published):
                                    ("Latest", "0.1.7"), ("Latest", "0.1.8")]
 
 
-@pytest.mark.parametrize("tag", ["worker-v0.1.6", "worker-v0.1.7", "worker-v0.1.8", "worker-v0.1.4-test.1"])
-def test_missing_retained_release_still_fails_closed(published, tag):
-    drop(published, tag)
-    with pytest.raises(registry.RegistryError, match="incomplete Worker publications"):
+def test_deleted_newest_release_falls_back_to_the_previous_one(published):
+    drop(published, "worker-v0.1.8")
+    assert versions(published)[-1] == ("Latest", "0.1.7")
+    # Two existing releases are kept, not two registered ones.
+    assert names(published) == ["worker-v0.1.4", "worker-v0.1.5"]
+
+
+def test_emptied_channel_leaves_the_other_one(published):
+    drop(published, "worker-v0.1.4-test.1")
+    assert {channel for channel, _ in versions(published)} == {"Latest"}
+
+
+def test_all_releases_deleted_is_a_verified_empty_list(published):
+    published.releases.clear()
+    assert versions(published) == []
+
+
+def test_changed_release_still_fails_closed(published):
+    published.published_assets[86][0]["id"] += 500
+    with pytest.raises(registry.RegistryError):
         registry.release_candidates(published)
 
 
@@ -60,7 +76,7 @@ def test_only_old_worker_releases_are_listed(published):
     published.releases += [{"tag_name": tag, "draft": False} for tag in others]
     published.releases.append({"tag_name": "worker-windows-v0.1.1", "draft": True})
     assert names(published) == ["worker-v0.1.3-test.5", "worker-v0.1.4", "worker-v0.1.5",
-                                "worker-windows-v0.1.7"]
+                                "worker-v0.1.6", "worker-windows-v0.1.7", "worker-windows-v0.1.8"]
 
 
 @pytest.fixture
@@ -81,15 +97,15 @@ def test_default_only_lists(run, capsys):
     assert "nothing deleted" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("tags", ["worker-v0.1.4", "worker-v0.1.4,worker-v0.1.5,worker-v0.1.8"])
+@pytest.mark.parametrize("tags", ["worker-v0.1.4", "worker-v0.1.4,worker-v0.1.5,worker-v0.1.6,worker-v0.1.8"])
 def test_other_list_than_the_plan_deletes_nothing(run, tags):
     assert run("--confirm", tags) == (1, [])
 
 
 def test_exact_list_is_deleted_and_registry_stays_valid(run, published):
-    assert run("--confirm", "worker-v0.1.4, worker-v0.1.5") == (0, [82, 83])
+    assert run("--confirm", "worker-v0.1.4, worker-v0.1.5, worker-v0.1.6") == (0, [82, 83, 84])
     assert versions(published)[-1] == ("Latest", "0.1.8")
-    assert run() == (0, [82, 83])
+    assert run() == (0, [82, 83, 84])
 
 
 def test_workflow_is_manual_main_only_and_lists_by_default():

@@ -23,8 +23,10 @@ WINDOWS_TAG = re.compile(r"worker-windows-v([0-9]+)\.([0-9]+)\.([0-9]+)")
 
 def removable(records, receipts, releases: list[dict]) -> list[dict]:
     """Published releases outside the retention window, oldest first."""
-    codes = {records[code]["release_tag"]: code for code in receipts}
-    retained = registry.retained_codes(records, receipts)
+    present = {release["tag_name"] for release in releases if not release["draft"]}
+    codes = {records[code]["release_tag"]: code for code in receipts
+             if records[code]["release_tag"] in present}
+    retained = registry.retained_codes(records, codes.values())
     android, windows = [], []
     for release in releases:
         tag = release["tag_name"]
