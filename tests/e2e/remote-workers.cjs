@@ -138,6 +138,7 @@ async function run() {
         let labelBody = null;
         let rotateBody = null;
         let hideBody = null;
+        let releaseBody = null;
         await page.route('**/*', route => {
           const url = new URL(route.request().url());
           if (url.origin !== 'http://arena.test') return route.abort();
@@ -162,6 +163,10 @@ async function run() {
           if (pathname === '/api/admin/worker-labels/hide') {
             hideBody = JSON.parse(route.request().postData());
             return route.fulfill({json: {ok: true, worker_id: hideBody.worker_id, hidden: hideBody.hidden}});
+          }
+          if (pathname === '/api/admin/worker-preparation/release') {
+            releaseBody = JSON.parse(route.request().postData());
+            return route.fulfill({status: 409, json: {error: 'not_expired', reason_code: 'not_expired'}});
           }
           if (pathname === '/api/admin/worker-labels/set') {
             labelBody = JSON.parse(route.request().postData());
@@ -206,6 +211,13 @@ async function run() {
         await page.getByRole('button', {name: 'Pokaż ponownie'}).click();
         await page.waitForFunction(() => document.getElementById('worker-hide-status').textContent.includes('Pokazano android_new_01'));
         assert.deepEqual(hideBody, {worker_id: 'android_new_01', hidden: false});
+        // #830: release an expired, unreported GGUF preparation hold.
+        await page.getByRole('heading', {name: 'Zwolnij rezerwację pobierania modelu'}).waitFor();
+        await page.fill('#worker-prep-release-id', 'android_new_01');
+        await page.fill('#worker-prep-release-confirm', 'android_new_01');
+        await page.getByRole('button', {name: 'Zwolnij rezerwację'}).click();
+        await page.waitForFunction(() => document.getElementById('worker-prep-release-status').textContent.includes('Rezerwacja jeszcze trwa'));
+        assert.deepEqual(releaseBody, {worker_id: 'android_new_01', confirm_worker_id: 'android_new_01'});
         // Rotation: new token for an existing id, shown once, never stored.
         await page.getByRole('heading', {name: 'Wygeneruj nowy token dla istniejącego workera'}).waitFor();
         await page.fill('#worker-rotate-id', 'android_new_01');

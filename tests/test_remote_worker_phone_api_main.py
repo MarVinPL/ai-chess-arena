@@ -372,3 +372,21 @@ def test_model_source_preserves_assignment_identity(gateway, monkeypatch, condit
     with sqlite3.connect(path) as db:
         assert db.execute("SELECT * FROM worker_inference_assignments").fetchall() == before
     assert delivery.jobs.state(WORKER) == "running"
+
+
+def test_preparation_routes_contract(gateway, monkeypatch):
+    path, token, post = gateway
+    auth = credentials(token)
+    assert post("resource-models", auth)[0] == 503
+    monkeypatch.setenv("ARENA_PHONE_WORKER_API_ENABLED", "1")
+    assert post("resource-models", credentials("invalid-token-" + "0"*40))[0] == 401
+    code, body = post("resource-models", auth)
+    assert code == 200 and body["state"] == "models" and isinstance(body["models"], list)
+    assert body["max_size_bytes"] == 3 * 1024**3
+    assert post("resource-request", {**auth, "model_id": 1})[0] == 400
+    assert post("resource-request", {**auth, "model_id": "1", "version_id": 1})[0] == 409
+    assert post("resource-complete", {**auth, "reservation_id": "a"*64, "outcome": "prepared",
+                                      "sha256": SHA, "size_bytes": 10})[0] == 409
+    assert post("resource-complete", {**auth, "reservation_id": "a"*64, "outcome": "prepared"})[0] == 400
+    with closing(sqlite3.connect(path)) as db, db:
+        assert db.execute("SELECT count(*) FROM worker_resource_reservations").fetchone() == (0,)

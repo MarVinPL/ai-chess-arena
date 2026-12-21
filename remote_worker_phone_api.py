@@ -26,6 +26,9 @@ ROUTES = frozenset({
     "/api/remote-workers/model-source",
     "/api/remote-workers/resource-poll",
     "/api/remote-workers/resource-validate",
+    "/api/remote-workers/resource-models",
+    "/api/remote-workers/resource-request",
+    "/api/remote-workers/resource-complete",
 })
 
 
@@ -43,6 +46,10 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
             if path.endswith("/ready") else
             {"worker_id", "token", "nonce", "reservation_id", "purpose"}
             if path.endswith("/resource-validate") else
+            {"worker_id", "token", "nonce", "model_id", "version_id"}
+            if path.endswith("/resource-request") else
+            {"worker_id", "token", "nonce", "reservation_id", "outcome", "sha256", "size_bytes"}
+            if path.endswith("/resource-complete") else
             {"worker_id", "token", "nonce", "result"}
             if path.endswith("/job-result") else
             {"worker_id", "token", "nonce", "job_id", "lease_token"}
@@ -147,6 +154,22 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
                     raise ValueError("Invalid resource identity")
                 args = dict(reservation_id=rid, purpose=purpose)
             response.update(WorkerResourceReservations(db, clock=time.time).transport_snapshot(worker_id, machine_token=token, **args))
+        elif path.endswith(("/resource-models", "/resource-request", "/resource-complete")):
+            # #830 variant A: the phone itself starts and reports preparation.
+            import time
+            from remote_worker_resource_reservations import WorkerPreparationRequests
+            requests = WorkerPreparationRequests(db, clock=time.time)
+            if path.endswith("/resource-models"):
+                response.update(requests.models(worker_id, machine_token=token))
+            elif path.endswith("/resource-request"):
+                response.update(requests.request(
+                    worker_id, payload["model_id"], payload["version_id"], machine_token=token,
+                ))
+            else:
+                response.update(requests.complete(
+                    worker_id, payload["reservation_id"], payload["outcome"],
+                    payload["sha256"], payload["size_bytes"], machine_token=token,
+                ))
         elif path.endswith("/model-source"):
             from remote_worker_model_registry import worker_assignment_source
             approved = worker_assignment_source(db, worker_id, token)
@@ -173,7 +196,8 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
         handler.send_json({"error": "Brak autoryzacji Workera"}, 401)
     except (ValueError, TypeError, json.JSONDecodeError):
         # A stale/invalid result is a conflict; no lease or checkpoint changed.
-        code = 409 if path.endswith(("/job-result", "/native-stop-report", "/model-source", "/resource-poll", "/resource-validate")) else 400
+        code = 409 if path.endswith(("/job-result", "/native-stop-report", "/model-source", "/resource-poll", "/resource-validate",
+                                        "/resource-models", "/resource-request", "/resource-complete")) else 400
         handler.send_json({"error": "Niedozwolony lub nieaktualny stan Workera"}, code)
     except Exception:
         # Never disclose secrets, private paths, database schemas or tracebacks.
