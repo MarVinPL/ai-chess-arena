@@ -1,0 +1,50 @@
+name: Android staging physical qualification (#631)
+
+# Physical evidence only. Stages the 16 pinned SDK/NDK archives from
+# scripts/static_staging_pins.json into a fixed-size loop-mounted ext4 pool on a
+# standard GitHub-hosted runner (free for this public repository). No build,
+# no cache, no publish, no secrets. QUALIFIED_PROFILES stays empty.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - scripts/hosted_physical_staging.py
+      - scripts/static_staging_controller.py
+      - scripts/static_staging_pins.json
+      - .github/workflows/android-staging-qualification.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-staging-qualification-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  qualify:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    cache-mode: none
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Source tests (synthetic)
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_hosted_physical_staging.py
+
+      - name: Physical staging qualification
+        run: python3 -I -B scripts/hosted_physical_staging.py --evidence-dir "$RUNNER_TEMP/staging-evidence"
+
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: staging-qualification-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/staging-evidence
+          retention-days: 14
+          if-no-files-found: warn

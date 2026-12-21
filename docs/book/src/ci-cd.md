@@ -579,6 +579,21 @@ Moduł static_staging_fixture_adapter.py ćwiczy kontrakt E1–E6 wyłącznie w 
 
 ET01–ET12 sprawdzają ścieżki pozytywne i negatywne na fixture. Obserwacje pojemności, inode, własności, urządzenia i mountu są symulowane; nie potwierdzają fizycznej izolacji, atomowości, trwałości po awarii ani ochrony dysku runnera. Operacyjna bramka zawsze odmawia, niezależnie od przekazanych dowodów. Brak wejścia CLI, transportu, rzeczywistych zapisów archiwum, instalacji lub wywołań procesów. Wszystkie HOLD, pusty QUALIFIED_PROFILES i limity 10/16/1 GB oraz model 6 GB/65000 wpisów zachowano. Fizyczne dopuszczenie i rzeczywisty adapter systemu plików nadal niezaimplementowane i wymagają osobnego odbioru.
 
+## Fizyczna kwalifikacja stagingu SDK/NDK (#631)
+
+Workflow `android-staging-qualification.yml` (pull_request ze zmianą skryptu, rejestru przypięć lub samego workflow oraz workflow_dispatch; tylko PR z tego repozytorium; `permissions: contents: read`, bez sekretów, cache i publikacji) uruchamia `scripts/hosted_physical_staging.py` (PhysicalStagingQualificationV1) na standardowym runnerze `ubuntu-24.04`, darmowym dla publicznego repozytorium. Skrypt pobiera 16 archiwów z `static_staging_pins.json` w kolejności kontrolera, weryfikuje rozmiar i SHA-256 (`verify_archive`), rozpakowuje je i porównuje liczbę katalogów, plików, dowiązań oraz bajty logiczne z przypięciami.
+
+Granice są fizyczne, egzekwowane przez system plików, nie przez model:
+
+- A = 6000000000 B: pula stagingu to w pełni prealokowany (`posix_fallocate`, sprawdzenie `st_blocks`) obraz ext4 montowany przez loop z `nosuid,nodev,noexec`; zapis ponad pulę kończy się ENOSPC i nie zajmuje dysku runnera.
+- J = 65000 i-węzłów: `mkfs.ext4 -N` na puli (ext4 zaokrągla w górę do grupy).
+- E = 64 MiB i K = 256 i-węzłów (+2 pliki obrazów na hoście): osobny obraz ext4 na dziennik zdarzeń.
+- Admission przed alokacją na urządzeniu `RUNNER_TEMP`: `F >= max(16000000000, 10000000000 + A + E + 32 MiB sondy)` oraz wolne i-węzły > K.
+
+Każda ścieżka zapisu jest sprawdzana: brak dowiązań w rodzicach, właściwe urządzenie montowania, brak dryfu mountu/urządzenia puli; archiwa zip i tar odrzucają ścieżki bezwzględne, `..` i dowiązania wychodzące poza drzewo. Sondy fail-closed na małej puli 32 MiB / 128 i-węzłów potwierdzają fizyczne ENOSPC dla bajtów i i-węzłów bez zmiany wolnego miejsca hosta, usunięcie częściowego pliku po SIGKILL procesu piszącego oraz odmowę zapisu poza pulą. Sprzątanie odmontowuje i usuwa wyłącznie obrazy utworzone przez dany run (sprawdzenie `losetup -j`) i weryfikuje powrót wolnego miejsca hosta (tolerancja 512 MiB na zapisy runnera, bez kredytu). Kredyt za sprzątanie obrazu runnera pozostaje zerowy.
+
+Raport kanoniczny JSON wiąże repozytorium, SHA, workflow, run/attempt/job, `ImageOS`/`ImageVersion`, mounty, stan przed/po i szczyty zajętości puli; w logu jako `STAGING_QUALIFICATION_BEGIN`, numerowane `PART` do 8000 znaków i `END` z SHA-256, a także artefakt `staging-qualification-<run>-<attempt>` (14 dni). Wynik `PHYSICAL_EVIDENCE_PASS` daje jedynie `profile_candidate` ze statusem CANDIDATE_ONLY; `QUALIFIED_PROFILES` w `hosted_disk_admission.py` pozostaje pusty do osobnego odbioru właściciela. Każda luka (admission, granice puli, niepełny staging, niezgodność drzewa, sondy, sprzątanie, wyjątek) daje NO-GO i kod wyjścia 1.
+
 ## Poprawki regresji CI po #577 (#645)
 
 Po scaleniu #577 (`npm 12.2.3`, Node 26.15.0, Rust 1.100.1) skorygowano trzy niezgodności na runnerach GitHub:
