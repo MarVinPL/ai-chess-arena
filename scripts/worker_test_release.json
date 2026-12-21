@@ -1,0 +1,20 @@
+{
+  "version": "0.1.9-test.22",
+  "version_code": 1009,
+  "package": "pl.marvin.aichessarena.worker.nord",
+  "files": [
+    {
+      "abi": "arm64-v8a",
+      "url": null,
+      "private": true,
+      "size": 82800660,
+      "sha256": "9e5429754bcc8362c0724d4ee61bd52921155fee80cb2d31ba44c530d1074ca9"
+    }
+  ],
+  "signing": {
+    "type": "android-cert-sha256",
+    "value": "2bb4991bf7a7ed699c849224c52ec84fad39baa61b0e69157e3e44adfa658e37"
+  },
+  "notes": "Worker Qwen4 test: ekran pokazuje, która operacja trwa.",
+  "published_at": "2026-12-21T21:01:30Z"
+}
