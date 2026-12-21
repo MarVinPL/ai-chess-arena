@@ -146,6 +146,17 @@ input[type=range]{accent-color:var(--ac);min-height:44px}
 // Issue #841: local Qwen4/nord experiment; visible only in experimental APKs.
 let nordPoll=null;
 function nordGb(b){return (b/1e9).toFixed(1)+' GB';}
+let nordSamples=[];
+function nordEta(st){
+ if(!st.busy||st.complete){nordSamples=[];return '';}
+ const now=Date.now();nordSamples.push([now,st.downloaded]);
+ nordSamples=nordSamples.filter(s=>now-s[0]<=60000);
+ const first=nordSamples[0],dt=(now-first[0])/1000,db=st.downloaded-first[1];
+ if(dt<9||db<=0)return ' Liczę szybkość…';
+ const rate=db/dt,left=(st.total-st.downloaded)/rate;
+ const h=Math.floor(left/3600),m=Math.ceil((left%3600)/60);
+ return ' Szybkość '+(rate/1e6).toFixed(1)+' MB/s, zostało ok. '+(h>0?h+' h ':'')+m+' min.';
+}
 async function nordRefresh(){
  const invoke=window.__TAURI__?.core?.invoke;
  if(typeof invoke!=='function')return null;
@@ -155,7 +166,7 @@ async function nordRefresh(){
  box.hidden=false;
  const state=document.getElementById('nordExperimentState');
  const free=st.free_bytes==null?'nieznane':nordGb(st.free_bytes);
- state.textContent=(st.complete?'Model pobrany i sprawdzony ('+st.verified_files+'/'+st.files+' plików).':'Pobrano '+nordGb(st.downloaded)+' z '+nordGb(st.total)+' ('+st.verified_files+'/'+st.files+' plików sprawdzonych).')+' Wolne miejsce: '+free+'.'+(st.busy?' Trwa operacja…':'');
+ state.textContent=(st.complete?'Model pobrany i sprawdzony ('+st.verified_files+'/'+st.files+' plików).':'Pobrano '+nordGb(st.downloaded)+' z '+nordGb(st.total)+' ('+(st.total?Math.floor(st.downloaded*1000/st.total)/10:0).toFixed(1)+'%, '+st.verified_files+'/'+st.files+' plików sprawdzonych).')+' Wolne miejsce: '+free+'.'+(st.busy?' Trwa operacja…':'')+nordEta(st);
  document.getElementById('nordDownload').disabled=st.busy||st.complete;
  document.getElementById('nordTest').disabled=st.busy||!st.complete;
  document.getElementById('nordRemove').disabled=st.busy||st.downloaded===0;
