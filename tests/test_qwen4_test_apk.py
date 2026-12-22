@@ -99,6 +99,23 @@ def test_rename_changes_only_package_and_label(tmp_path):
         m.rename(tmp_path)
 
 
+def test_recolor_changes_only_the_accent_of_the_launcher_icon(tmp_path):
+    source = (ROOT / "remote_worker_gui/src-tauri/icons/android-pawn.svg").read_text()
+    icon = tmp_path / "icon.svg"
+    icon.write_text(source)
+    m.recolor(icon)
+    assert m.ICON_ACCENT != m.OFFICIAL_ACCENT
+    assert icon.read_text() == source.replace(m.OFFICIAL_ACCENT, m.ICON_ACCENT) != source
+    with pytest.raises(m.TestApkError):
+        m.recolor(icon)
+
+
+def test_workflow_recolors_the_icon_before_installing_it():
+    text = WORKFLOW.read_text()
+    assert text.index("qwen4_test_apk.py recolor --icon src-tauri/icons/android-pawn.svg") \
+        < text.index("bash android/install_pawn_icons.sh")
+
+
 def bundle(**changes):
     row = {"keystore_b64": base64.b64encode(b"keystore").decode(), "store_password": "pw-secret",
            "ssh_key": "KEY", "ssh_known_hosts": "host key", "ssh_target": "upload@example.test",
