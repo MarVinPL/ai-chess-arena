@@ -115,3 +115,9 @@ def test_workflow_is_manual_main_only_and_lists_by_default():
     assert "github.ref == 'refs/heads/main'" in text and "secrets." not in text
     assert "default: ''" in trigger
     assert "group: worker-android-trusted-release" in text
+
+
+def test_windows_test_tags_have_their_own_pattern():
+    assert m.WINDOWS_TEST_TAG.fullmatch("worker-windows-v0.1.17-test.16")
+    assert not m.WINDOWS_TAG.fullmatch("worker-windows-v0.1.17-test.16")
+    assert not m.WINDOWS_TEST_TAG.fullmatch("worker-windows-v0.1.17")

@@ -357,10 +357,13 @@ class WorkerPreparationRequests:
             db.execute('BEGIN IMMEDIATE')
             now = self.clock()
             self._authenticated(db, worker_id, machine_token, now)
-            check_assignment_blockers(db, worker_id)
-            from remote_worker_assignment import reject_resource_reservation
-            reject_resource_reservation(db, worker_id)
             artifact = _native_preparation_artifact(db, model_id, version_id)
+            resume = self._own_preparation(db, worker_id, machine_token, artifact, now)
+            # Only its owner may pass its own hold; every other blocker still applies.
+            check_assignment_blockers(db, worker_id, resource_owner=resume)
+            if not resume:
+                from remote_worker_assignment import reject_resource_reservation
+                reject_resource_reservation(db, worker_id)
             row = db.execute('SELECT state,job_id,deadline FROM worker_job_safety WHERE worker_id=?',
                              (worker_id,)).fetchone()
             if row is None:
@@ -377,12 +380,29 @@ class WorkerPreparationRequests:
             else:
                 raise ValueError('Worker not confirmed idle')
         WorkerHeartbeatStore(self.path, clock=self.clock).record(worker_id, machine_token)
+        if resume:
+            return self.reservations.transport_snapshot(worker_id, machine_token=machine_token)
         try:
             self.reservations.reserve(worker_id, 'prepare_gguf', artifact, machine_token=machine_token,
                                       ttl_seconds=NATIVE_PREPARATION_TTL_SECONDS)
         except sqlite3.IntegrityError as exc:
             raise ValueError('Reservation already exists') from exc
         return self.reservations.transport_snapshot(worker_id, machine_token=machine_token)
+
+    def _own_preparation(self, db, worker_id, machine_token, artifact, now):
+        """Android may kill the app during a background download, and the phone's
+        hold then stays behind. When the same credential asks again: an unexpired
+        hold for the same file is resumed (True); an expired preparation hold is
+        closed as failed so a new one can be made. Anything else is left alone."""
+        row = db.execute('SELECT reservation_id,purpose,token_digest,admission_json,created_at,expires_at '
+                         'FROM worker_resource_reservations WHERE worker_id=?', (worker_id,)).fetchone()
+        if (not row or row[1] != 'prepare_gguf' or row[2] != WorkerTokenStore._digest(machine_token)
+                or self.reservations._cleanup_sealed(db, row[0])):
+            return False
+        if now >= row[5]:
+            self._release(db, worker_id, row, 'failed', 'worker', now)
+            return False
+        return row[3] == self.reservations._admission(db, worker_id, row[1], artifact)
 
     def _release(self, db, worker_id, row, outcome, actor, now):
         if self.reservations._cleanup_sealed(db, row[0]):
