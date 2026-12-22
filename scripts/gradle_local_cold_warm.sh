@@ -103,7 +103,7 @@ bash "$root/scripts/gradle_local_verify_apk.sh"
 admit snapshot --cold "$cold" --warm "$warm"
 python3 "$root/scripts/gradle_local_snapshot.py" "$cold" "$warm" "$base/manifest.json"
 admit checkpoint
-(cd "$native"; sha256sum lib{llama,ggml,ggml-base,ggml-cpu,arena_llama_bridge}.so) > "$base/native.sha256"
+(cd "$native"; sha256sum lib{llama,ggml,ggml-base,ggml-cpu-android_armv8.0_1,ggml-cpu-android_armv8.2_1,ggml-cpu-android_armv8.2_2,ggml-cpu-android_armv8.6_1,arena_llama_bridge}.so) > "$base/native.sha256"
 # Prevent the warm build from silently using the original Gradle home.
 mv "$cold" "$base/cold-retired"
 rm -rf --one-file-system -- "$base/cold-retired"
@@ -113,7 +113,7 @@ export CARGO_NET_OFFLINE=true
 cd "$second/remote_worker_gui"
 prepare --offline
 mkdir -p "$native"
-for lib in llama ggml ggml-base ggml-cpu arena_llama_bridge; do
+for lib in llama ggml ggml-base ggml-cpu-android_armv8.0_1 ggml-cpu-android_armv8.2_1 ggml-cpu-android_armv8.2_2 ggml-cpu-android_armv8.6_1 arena_llama_bridge; do
   cp "$root/remote_worker_gui/$native/lib${lib}.so" "$native/"
 done
 (cd "$native"; sha256sum --check "$base/native.sha256")

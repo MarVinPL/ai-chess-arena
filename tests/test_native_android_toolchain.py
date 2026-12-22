@@ -559,7 +559,8 @@ class NativeWorkflowTests(unittest.TestCase):
         self.assertIn(hashlib.sha256(recipe).hexdigest(), estimator)
         self.assertIn(b"LLAMA_COMMIT=055a5ff6dc75d2d1bd8b98ea808ee3dac367a904", recipe)
         for token in (b"ANDROID_PLATFORM=android-31", b"ANDROID_ABI=arm64-v8a",
-                      b"aarch64-linux-android31-clang++", b"--parallel 2 --target llama",
+                      b"aarch64-linux-android31-clang++", b'--parallel 2 --target llama "${CPU_LIBS[@]}"',
+                      b"-DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON",
                       b"-Wl,-z,max-page-size=16384"):
             self.assertIn(token, recipe)
         self.assertIn("--release 11", (ROOT / "tests/android/stop-supervisor-prototype/build.sh").read_text())

@@ -206,7 +206,7 @@ jobs:
           python3 android/verify_apk_backup.py "$tools/aapt" "$apk"
           python3 -I ../scripts/verify_android_native.py "$apk"
           entries="$(unzip -Z1 "$apk")"
-          for name in llama ggml ggml-base ggml-cpu arena_llama_bridge nord_engine; do
+          for name in llama ggml ggml-base ggml-cpu-android_armv8.0_1 ggml-cpu-android_armv8.2_1 ggml-cpu-android_armv8.2_2 ggml-cpu-android_armv8.6_1 arena_llama_bridge nord_engine; do
             grep -Fxq "lib/arm64-v8a/lib${name}.so" <<< "$entries"
           done
           mkdir "$RUNNER_TEMP/apk"
