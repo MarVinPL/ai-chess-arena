@@ -52,6 +52,8 @@ install -m 0644 android/WorkerNordDownloads.kt "$JAVA_DIR/WorkerNordDownloads.kt
 # Updates from the private test index (#887): only in the separate test app.
 if [[ "${ARENA_TEST_APP_UPDATES:-}" == 1 ]]; then
   install -m 0644 android/WorkerTestUpdate.kt "$JAVA_DIR/WorkerTestUpdate.kt"
+  # Background work and self-update without a tap, behind the person's switch.
+  python3 -I android/inject_background.py
 fi
 # SHA-256 progress notification (experiment only): Android 13+ needs POST_NOTIFICATIONS.
 MANIFEST="$APP/src/main/AndroidManifest.xml"

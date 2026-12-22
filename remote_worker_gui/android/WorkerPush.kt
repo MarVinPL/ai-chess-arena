@@ -7,6 +7,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -35,6 +36,9 @@ object WorkerPush {
     private val KEYS = arrayOf("project_id", "app_id", "api_key", "sender_id")
 
     @Volatile private var onScreen = false
+    /** Set while the background service runs: the page collects commands by itself. */
+    @Volatile var handledInBackground = false
+    private const val CONFIRM_ID = 9343
     private var watching = false
 
     @JvmStatic
@@ -87,7 +91,7 @@ object WorkerPush {
 
     fun show(context: Context) {
         // On screen the app collects the command by itself within seconds.
-        if (onScreen || !canNotify(context)) return
+        if (onScreen || handledInBackground || !canNotify(context)) return
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= 26) {
             manager.createNotificationChannel(
@@ -102,6 +106,25 @@ object WorkerPush {
             .setAutoCancel(true)
             .setTimeoutAfter(COMMAND_LIFETIME_MS)
             .setContentIntent(PendingIntent.getActivity(context, NOTIFICATION_ID, open,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+            .build())
+    }
+
+    /** Android blocks opening its install window from the background: offer it as a notification. */
+    fun offerInstallConfirmation(context: Context, confirmation: Intent) {
+        if (!watching || onScreen || !canNotify(context)) return
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= 26) {
+            manager.createNotificationChannel(
+                NotificationChannel(CHANNEL, "Polecenia z panelu Areny", NotificationManager.IMPORTANCE_HIGH))
+        }
+        manager.notify(CONFIRM_ID, NotificationCompat.Builder(context, CHANNEL)
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setContentTitle("Aktualizacja czeka na potwierdzenie")
+            .setContentText("Dotknij, aby zainstalować nową wersję.")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(PendingIntent.getActivity(context, CONFIRM_ID, confirmation,
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
             .build())
     }

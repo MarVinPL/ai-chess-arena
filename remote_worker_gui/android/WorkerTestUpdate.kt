@@ -7,6 +7,7 @@ import android.content.pm.PackageInfo
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import java.io.File
 import java.security.MessageDigest
@@ -58,6 +59,10 @@ object WorkerTestUpdate {
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
         params.setAppPackageName(context.packageName)
         params.setSize(file.length())
+        // With "Działaj w tle" on, ask Android to update without its window; it may still ask.
+        if (Build.VERSION.SDK_INT >= 31 && WorkerBackground.isEnabled(context)) {
+            params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+        }
         val id = installer.createSession(params)
         try {
             installer.openSession(id).use { session ->

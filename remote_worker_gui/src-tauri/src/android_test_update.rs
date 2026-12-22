@@ -205,6 +205,8 @@ mod android {
         let apk = stage(app, &release).await?;
         if version_code(Some(&apk))? != chosen { return Err("APK ma inną wersję niż indeks".into()); }
         let path = apk.to_str().ok_or("Nieprawidłowa ścieżka APK")?.to_owned();
+        // Installing ends the process; leave a panel command time to report first.
+        tokio::time::sleep(Duration::from_secs(5)).await;
         let session = tauri::async_runtime::spawn_blocking(move || {
             let failed = "Android nie przyjął APK do instalacji";
             with_class(failed, |env, context, class| {
