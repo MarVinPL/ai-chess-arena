@@ -31,6 +31,7 @@ impl PendingInstall {
         self.recovery == Some(RecoveryKind::CancelBeforeCommit)
     }
 
+    #[cfg(any(target_os = "android", test))]
     /// Both normal and cancellation-only records bind the exact pre-create
     /// hold. A cancellation record can never authorize staging or commit.
     pub(crate) fn for_intent(hold: &crate::android_update_recovery::PendingHold,

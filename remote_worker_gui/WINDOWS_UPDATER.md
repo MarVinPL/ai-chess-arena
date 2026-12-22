@@ -90,7 +90,7 @@ dokładnego SHA bieżącego `main`:
    instalatora na nazwę zasobu GitHub (`AI.Chess.Arena.Worker_X.Y.Z_x64-setup.exe`).
 
 Wynik to wyłącznie artefakt workflow `worker-windows-update-verified`
-(30 dni). Domyślnie workflow **nie tworzy tagu ani wydania**.
+(7 dni). Domyślnie workflow **nie tworzy tagu ani wydania**.
 
 4. `publish` (Ubuntu, tylko gdy przy uruchomieniu zaznaczono `publish=true`,
    environment `windows-update-signing`, `contents: write`, bez sekretów
