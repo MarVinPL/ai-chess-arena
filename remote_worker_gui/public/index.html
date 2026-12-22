@@ -2060,6 +2060,18 @@ document.getElementById('pair').addEventListener('click',async()=>{
   button.disabled=false;
  }
 });
+// #916: on app start, run the HTTPS check once when everything it needs is already filled in.
+async function autoCheckConnection(){
+ const invoke=window.__TAURI__?.core?.invoke;
+ const server=document.getElementById('server').value.trim();
+ const workerId=document.getElementById('workerId').value.trim();
+ if(!invoke||!server.startsWith('https://')||!/^[A-Za-z0-9_-]{8,96}$/.test(workerId))return;
+ const revision=connectionRevision;
+ try{if(await invoke('worker_token_state')!=='saved')return;}catch(_error){return;}
+ // The user already typed something or pressed the button: leave it to them.
+ if(checkingConnection||revision!==connectionRevision||server!==document.getElementById('server').value.trim()||workerId!==document.getElementById('workerId').value.trim())return;
+ document.getElementById('pair').click();
+}
 document.getElementById('previewJob').addEventListener('click',async()=>{
  const button=document.getElementById('previewJob');
  const status=document.getElementById('jobFeedback');
@@ -2176,6 +2188,7 @@ if(window.__TAURI__?.event?.listen){
 testUpdateEl('Check').addEventListener('click',()=>{void testUpdateCheck();});
 testUpdateEl('Install').addEventListener('click',()=>{void testUpdateInstall();});
 void testUpdateCheck();
+autoCheckConnection();
 </script><script src="credential_diagnostic.js"></script><script>
 /* #754: bottom tab bar on narrow screens. It scrolls to a section and marks
    the section in view; every section stays visible, so native flows that

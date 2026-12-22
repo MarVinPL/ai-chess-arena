@@ -66,3 +66,28 @@ function check(t,state){assert.equal(t.state(),state);assert.ok(t.get('connectio
 })().catch(e=>{console.error(e);process.exitCode=1;});
 """
     subprocess.run(['node', '-e', script, str(UI)], check=True, timeout=15)
+
+
+def test_connection_checked_automatically_on_start():
+    if not shutil.which('node'):
+        pytest.skip('Node.js required')
+    script = r"""
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const html=fs.readFileSync(process.argv[1],'utf8');
+const start=html.indexOf('async function autoCheckConnection(){'),end=html.indexOf("document.getElementById('previewJob').addEventListener('click'",start);
+assert.ok(start>=0&&end>start&&html.includes('\nautoCheckConnection();\n'));
+async function run({token='saved',server='https://arena.example',workerId='android_test_01',native=true,edit=false}={}){
+ const fields={server:{value:server},workerId:{value:workerId},pair:{clicks:0,click(){this.clicks++;}}};
+ const context=vm.createContext({document:{getElementById:id=>fields[id]},window:native?{__TAURI__:{core:{invoke:async()=>{if(edit)fields.server.value='https://other.example';if(token==='error')throw new Error('x');return token;}}}}:{}});
+ vm.runInContext('let connectionRevision=0,checkingConnection=false;'+html.slice(start,end),context);
+ await context.autoCheckConnection();
+ return fields.pair.clicks;
+}
+(async()=>{
+ assert.equal(await run(),1);
+ for(const options of [{token:'missing'},{token:'unavailable'},{token:'error'},{server:''},{server:'http://arena.example'},{workerId:''},{native:false},{edit:true}])
+  assert.equal(await run(options),0,JSON.stringify(options));
+})().catch(e=>{console.error(e);process.exit(1);});
+"""
+    result = subprocess.run(['node', '-e', script, str(UI)], capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
