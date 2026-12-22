@@ -155,7 +155,7 @@ def test_compile_only_verifier_success_and_refusal_without_android_runtime():
             apk.unlink(missing_ok=True)
             if case != "missing":
                 with zipfile.ZipFile(apk, "w") as z:
-                    for lib in ("llama", "ggml", "ggml-base", "ggml-cpu", "arena_llama_bridge", "arena_worker_lib"):
+                    for lib in ("llama", "ggml", "ggml-base", "ggml-cpu-android_armv8.0_1", "ggml-cpu-android_armv8.2_1", "ggml-cpu-android_armv8.2_2", "ggml-cpu-android_armv8.6_1", "arena_llama_bridge", "arena_worker_lib"):
                         if case != "library" or lib != "ggml":
                             z.writestr(f"lib/arm64-v8a/lib{lib}.so", elf_fixture(align=4096 if case == "elf" and lib == "llama" else 16384))
                     # Optional nord engine (#861): a PIE executable packaged as a jniLib.

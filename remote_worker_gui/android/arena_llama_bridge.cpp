@@ -15,6 +15,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -24,6 +25,19 @@ std::mutex engine_mutex;
 llama_model * loaded_model = nullptr;
 FILE * loaded_file = nullptr; // Own the duplicate until model destruction.
 bool backend_initialized = false;
+// The CPU backend is a separate library per instruction set. Load the best one
+// for this phone, only from the app-private directory that holds this bridge.
+bool load_cpu_backend() {
+    if (ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU) != nullptr) return true;
+    static const char anchor = 0;
+    Dl_info self{};
+    if (dladdr(&anchor, &self) == 0 || self.dli_fname == nullptr) return false;
+    const std::string path(self.dli_fname);
+    const auto slash = path.rfind('/');
+    if (path.front() != '/' || slash == std::string::npos) return false;
+    ggml_backend_load_all_from_path(path.substr(0, slash).c_str());
+    return ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU) != nullptr;
+}
 // STOP may be raised while generation holds engine_mutex. It remains sticky
 // until the old model is destroyed; a new invocation must not clear it.
 std::atomic<bool> stop_requested{false};
@@ -85,6 +99,10 @@ static int open_model(const char * path, FILE * file) noexcept {
     if (file != nullptr && fseeko(file, 0, SEEK_SET) != 0) return -1;
     observe_phase(RuntimePhase::Loading);
     if (!backend_initialized) {
+        if (!load_cpu_backend()) {
+            observe_phase(RuntimePhase::NoModel);
+            return -5;
+        }
         llama_backend_init();
         backend_initialized = true;
     }
