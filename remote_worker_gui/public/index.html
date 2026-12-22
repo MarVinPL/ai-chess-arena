@@ -85,6 +85,8 @@ input:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid var(-
 .step-actions{align-items:center}
 .step-actions::before{margin-inline-end:2px}
 input[type=text],input[type=password],select{min-height:48px}
+/* Author display rules (.token-row, label) would otherwise beat the hidden attribute. */
+[hidden]{display:none!important}
 .token-row{display:flex;gap:8px;align-items:stretch}
 .token-row input{flex:1 1 auto;min-width:0}
 .token-row button{flex:none;min-width:76px}
@@ -2339,6 +2341,8 @@ document.getElementById('pair').addEventListener('click',async()=>{
   if(ok && !persistWorkerIdentity()){invalidateJobPreview();setConnectionFeedback('error','Nie udało się zapamiętać identyfikatora Workera.');return;}
   verifiedJobPreviewConnection=ok?{server,workerId}:null;
   document.getElementById('previewJob').disabled=!ok;
+  // A rejected token opens the entry field; an accepted one closes it unless a new token is being typed.
+  if(!ok||!document.getElementById('code').value)applyTokenEntryView(ok);
   setConnectionFeedback(ok?'ok':'rejected',ok?'Połączenie HTTPS działa. Arena zaakceptowała token.':'Arena odrzuciła token.');
   if(ok){
    // Android adds the APK versionCode; desktop only declares its app version.
