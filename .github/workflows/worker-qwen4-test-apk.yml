@@ -192,7 +192,7 @@ jobs:
           python3 android/force_extracted_native_libs.py
           bash android/build_embedded_llama.sh
           bash android/build_nord_engine.sh
-          python3 -I ../scripts/qwen4_test_apk.py recolor --icon src-tauri/icons/android-pawn.svg
+          python3 -I ../scripts/qwen4_test_apk.py recolor --icon src-tauri/icons/android-pawn.svg --page public/index.html
           bash android/install_pawn_icons.sh
           python3 -I ../scripts/gradle_toolchain.py verify --worker . --pin "$pin"
           python3 -I ../scripts/tauri_android_module.py verify --worker . --allow-build
