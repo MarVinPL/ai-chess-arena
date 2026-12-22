@@ -14,6 +14,7 @@ const assets = {
   '/assets/csrf-client.js': ['web/js/csrf-client.js', 'text/javascript'],
   '/assets/remote-workers.js': ['web/js/remote-workers.js', 'text/javascript'],
   '/assets/worker-credential-admin.js': ['web/js/worker-credential-admin.js', 'text/javascript'],
+  '/assets/worker-commands.js': ['web/js/worker-commands.js', 'text/javascript'],
 };
 for (const family of ['inter', 'space-grotesk', 'jetbrains-mono']) {
   for (const subset of ['latin', 'latin-ext']) {

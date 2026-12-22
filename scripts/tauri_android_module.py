@@ -343,6 +343,8 @@ RELEASE_TYPE_SET = (
     b'            signingConfig = signingConfigs.getByName("debug")\n'
     b'            isDebuggable = false\n'
     b'            optimization {\n               enable = false\n            }\n')
+# android/inject_package_installer.py: the one pinned Firebase dependency (#934).
+FIREBASE = b'    implementation("com.google.firebase:firebase-messaging:26.0.3")\n'
 PROBE = b"\n// fingerprint-change-test\n"
 
 
@@ -359,6 +361,10 @@ def normalize_app(data):
         require(data.count(b"android {\n" + NATIVE_PACKAGING) == 1 and
                 data.count(NATIVE_PACKAGING) == 1, "unqualified native packaging placement")
         data = data.replace(b"android {\n" + NATIVE_PACKAGING, b"android {\n", 1)
+    if FIREBASE in data:
+        require(data.count(b"\ndependencies {\n" + FIREBASE) == 1 and data.count(FIREBASE) == 1,
+                "unqualified Firebase dependency placement")
+        data = data.replace(FIREBASE, b"", 1)
     if RELEASE_TYPE_SET in data:
         data = data.replace(RELEASE_TYPE_SET, RELEASE_TYPE, 1)
     data, n = re.subn(rb"(?m)^        minSdk = (?:[1-9]|[1-3][0-9])$", b"        minSdk = @MIN@", data)

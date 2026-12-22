@@ -22,6 +22,7 @@ import model_allowlist
 import model_permissions
 import model_review_submissions
 import model_store
+import remote_worker_commands
 import remote_worker_metrics
 import remote_worker_update_events
 import remote_worker_version_reports
@@ -30,6 +31,7 @@ import tournament_eta
 import tournament_notifications
 import tournament_statistics
 from remote_worker_registry import registry_snapshot
+import worker_command_admin
 import worker_labels
 
 
@@ -577,6 +579,12 @@ def dispatch_panel_read(self, path, raw_path, user, *, DB, lock, state, get_live
             self.send_json(remote_worker_update_events.update_history(DB))
         except sqlite3.Error:
             self.send_json({'error': 'Nie udało się odczytać historii aktualizacji'}, 503)
+        return
+    if path == '/api/remote-workers/commands':
+        try:
+            self.send_json({'enabled': worker_command_admin.enabled(), **remote_worker_commands.read_commands(DB)})
+        except sqlite3.Error:
+            self.send_json({'error': 'Nie udało się odczytać poleceń'}, 503)
         return
     if path.startswith('/assets/'):
         self.send_panel_asset(path)

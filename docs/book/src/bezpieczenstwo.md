@@ -335,3 +335,15 @@ W `model_allowlist.py` pakiet `nord` (wieloplikowy zestaw bez pojedynczego pliku
 ## Granica bezpieczeństwa odzyskiwania stanu idle po restarcie (#899)
 
 Jednorazowy bilet w `worker_clean_restart_recovery` powstaje wyłącznie w ścieżce czystego zamknięcia `server.py` (`shutdown_requested.is_set()`) i wyłącznie dla workerów w stanie `idle_confirmed` bez żadnego zadania, blokady, rezerwacji ani niezastosowanego wyniku; `recover_after_restart()` nadal resetuje wszystkie wiersze do `unknown`. Awaria procesu, jawne `invalidate()`, nowe przydzielenie zadania, konflikt stanu lub wygaśnięcie biletu (> 24 h) utrzymują stan fail-closed `unknown`. Awaryjny endpoint `POST /api/admin/worker-recovery/confirm-idle` wymaga roli `ADMIN`, dokładnego `Origin`, CSRF i powtórzenia `worker_id`, nigdy nie ujawnia treści wyjątków i odrzuca workery z aktywnymi zadaniami, rezerwacjami lub nieaplikowanymi wynikami.
+
+## Granica poleceń z panelu do telefonu
+
+- Lista jest zamknięta (`connect`, `start`, `stop`, `download`, `remove`). Polecenie nie zawiera adresu, ścieżki, limitu, tokenu ani dowolnego tekstu. Pobranie wskazuje dopuszczony model dwoma numerami, usunięcie wskazuje plik jego SHA-256.
+- Polecenia od Claude'a (aktor `claude` w historii) wymagają dodatkowo przełącznika włączanego przez Admina osobno dla każdej aplikacji, domyślnie wyłączonego. Wyłączenie odrzuca czekające polecenia Claude'a. To reguła pilnowana przez skrypt na serwerze: kto może zapisać bazę Areny, może ją obejść.
+- Telefon pobiera na polecenie tylko po sieci bez limitu danych (sprawdzane przy starcie), nie pobiera i nie usuwa w trakcie odbierania zadań, a usunięcia odmawia, gdy model jest załadowany. Ekran aplikacji nie wskazuje pliku do usunięcia: oddaje tylko numer polecenia, a część natywna kasuje raz ten plik, który Arena podała w tym poleceniu (`android_panel_models.rs`).
+- Wymagane są jednocześnie: `ARENA_WORKER_REMOTE_COMMANDS=1` na serwerze, rola Admin z CSRF oraz przełącznik na telefonie, domyślnie wyłączony i przypisany do pary adres–identyfikator Workera.
+- Polecenie jest jednorazowe i wygasa po 10 minutach, a odebrane bez raportu po 2 minutach (pobieranie po 30 minutach). Wyłączenie zgody na telefonie odrzuca czekające polecenie.
+- Stop naciśnięty na telefonie blokuje zdalny Start do czasu naciśnięcia Start na telefonie.
+- Zdalny Start tylko włącza odbieranie zadań. Limity baterii, temperatury i pamięci sprawdza nadal telefon, a przydział zadania Arena.
+- Powiadomienia wymagają dwóch plików poza repozytorium: `ARENA_FCM_CLIENT_CONFIG_FILE` (`google-services.json`) i `ARENA_FCM_SERVICE_ACCOUNT_FILE` (klucz konta usługi, sekret, tylko dla użytkownika usługi Areny). Bez nich nic nie jest wysyłane do Google.
+- Do Google trafia token telefonu i stały znacznik `panel_command`, bez identyfikatora Workera, rodzaju polecenia i adresu Areny. Telefon kontaktuje się z Firebase dopiero po włączeniu zgody. Wyłączenie zgody usuwa token z Areny.
