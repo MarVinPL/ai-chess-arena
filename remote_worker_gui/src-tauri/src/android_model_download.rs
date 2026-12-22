@@ -27,6 +27,19 @@ impl Drop for TransferGuard {
     fn drop(&mut self) { ACTIVE_TRANSFER.store(false, Ordering::Release); }
 }
 
+/// Limits progress events for the page: transports report every small chunk.
+/// The first report and the completed transfer always pass.
+#[derive(Default)]
+pub(crate) struct ProgressThrottle { last: Option<std::time::Instant> }
+impl ProgressThrottle {
+    pub(crate) fn due(&mut self, now: std::time::Instant, received: u64, total: u64) -> bool {
+        let due = received >= total
+            || self.last.is_none_or(|last| now.duration_since(last) >= Duration::from_millis(500));
+        if due { self.last = Some(now); }
+        due
+    }
+}
+
 /// Reconcile a crash-left partial download for one exact approved model.
 /// The trusted caller must independently verify that the coordinator has no
 /// active lease, that no model load is using the file, and that the previous
@@ -286,6 +299,18 @@ mod tests {
         fs::remove_file(partial).unwrap();
         fs::remove_file(foreign).unwrap();
         fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
+    fn progress_is_rate_limited_but_first_and_last_always_pass() {
+        let start = std::time::Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut throttle = ProgressThrottle::default();
+        assert!(throttle.due(at(0), 1, 100));
+        assert!(!throttle.due(at(499), 2, 100));
+        assert!(throttle.due(at(500), 3, 100));
+        assert!(!throttle.due(at(900), 99, 100));
+        assert!(throttle.due(at(901), 100, 100));
     }
 
     #[test]
