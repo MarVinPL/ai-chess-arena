@@ -187,6 +187,12 @@ impl ReleaseCandidate {
         }
     }
 
+    /// Copy on the Arena server (#917), used only when GitHub fails. The same
+    /// size, SHA-256, package and signer are required from either source.
+    pub(crate) fn mirror_url(&self) -> String {
+        format!("{}{}/{}", crate::android_update_download::MIRROR_PREFIX, self.release_tag, self.asset_name)
+    }
+
     pub(crate) fn release_id(&self) -> u64 {
         self.release_id
     }
