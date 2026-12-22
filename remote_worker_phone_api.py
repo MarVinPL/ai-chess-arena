@@ -46,6 +46,10 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
             fields.remove("protocol_version")
             # #869: engine_id only together with protocol_version (v5).
             fields.discard("engine_id")
+        elif path.endswith("/command-poll"):
+            fields.discard("cached")
+        elif path.endswith("/command-result"):
+            fields.discard("detail")
         if fields != (
             {"worker_id", "token", "nonce", "model_sha256"}
             if path.endswith("/ready") else
@@ -191,10 +195,12 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
                 from remote_worker_commands import WorkerCommands
                 commands = WorkerCommands(db)
                 if path.endswith("/command-poll"):
-                    response.update(commands.poll(worker_id, payload["allowed"], machine_token=token))
+                    response.update(commands.poll(worker_id, payload["allowed"], machine_token=token,
+                                                  cached=payload.get("cached")))
                 else:
                     response.update(commands.report(worker_id, payload["command_id"], payload["outcome"],
-                                                    payload["reason"], machine_token=token))
+                                                    payload["reason"], machine_token=token,
+                                                    detail=payload.get("detail")))
         elif path.endswith("/push-register"):
             from worker_command_admin import enabled
             from worker_push import client_config

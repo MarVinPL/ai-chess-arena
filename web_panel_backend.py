@@ -302,6 +302,9 @@ def _dispatch_post_v2(self, path, authority, *, DB, lock, state, do_step, run_lo
     if path == worker_idle_recovery_admin.CONFIRM_IDLE_PATH:
         worker_idle_recovery_admin.handle_confirm_idle(self, DB, principal.username)
         return
+    if path == worker_command_admin.AGENT_PATH:
+        worker_command_admin.handle_agent(self, DB, principal.username)
+        return
     if path == worker_command_admin.SEND_PATH:
         worker_command_admin.handle_send(self, DB, principal.username)
         return

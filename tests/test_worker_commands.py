@@ -132,7 +132,7 @@ def test_admin_route(http, monkeypatch, tmp_path):
     assert send(body) == (503, {"error": "disabled", "reason_code": "disabled"})
     monkeypatch.setenv(wca.ENV_SWITCH, "1")
     assert send(body, csrf=None)[0] == 403
-    for bad in ({**body, "kind": "download"}, {**body, "kind": ["start"]}, {**body, "url": "x"}, {"worker_id": W}):
+    for bad in ({**body, "kind": "reboot"}, {**body, "kind": ["start"]}, {**body, "url": "x"}, {"worker_id": W}):
         assert send(bad)[0] == 400
     for user in ("op", "view"):
         c, s, _ = login(http, user)
