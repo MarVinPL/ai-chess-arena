@@ -461,7 +461,7 @@
 .worker-card-actions { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; margin-top: .5rem; }
 .worker-action-dialog { max-width: min(30rem, 92vw); background: var(--bg, Canvas); color: var(--tx, CanvasText); border: 1px solid var(--mu); border-radius: 12px; padding: 1rem; }
 .worker-action-dialog::backdrop { background: rgb(0 0 0 / .55); }
-.worker-action-dialog > button { margin-top: .75rem; }
+.worker-action-dialog > .worker-action-close { float: right; width: 44px; height: 44px; margin: -.4rem -.4rem 0 .5rem; padding: 0; font-size: 1.1rem; }
 .worker-action-target { font-family: var(--font-mono, monospace); font-size: .85rem; overflow-wrap: anywhere; }
 .worker-admin-field[hidden] { display: none; }
 #worker-hide-status:empty, #worker-hidden-status:empty { display: none; }

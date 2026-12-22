@@ -46,15 +46,16 @@
       who.textContent = 'Worker: ' + workerId;
       var done = document.createElement('button');
       done.type = 'button';
-      done.className = 'secondary';
-      done.textContent = 'Zamknij';
+      done.className = 'secondary worker-action-close';
+      done.textContent = '✕';
+      done.setAttribute('aria-label', 'Zamknij');
       done.addEventListener('click', close);
       action.ids.forEach(function (input) {
         input.value = workerId;
         input.parentNode.hidden = true;
       });
       dialog.textContent = '';
-      dialog.append(who, action.block, done);
+      dialog.append(done, who, action.block);
       dialog.showModal();
     }
   };
