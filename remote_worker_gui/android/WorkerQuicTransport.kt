@@ -357,8 +357,10 @@ object WorkerQuicTransport {
         val text = "test ${context.packageName}"
         file.writeText(text)
         check(file.readText() == text) { "odczytana treść się różni" }
-        val others = dir.list()?.size ?: 0
-        "Udało się: Pobrane/AiChessArena/${file.name}. Apka widzi w tym folderze plików: $others."
+        val names = dir.list()?.sorted().orEmpty()
+        val more = if (names.size > 30) "\n… i ${names.size - 30} więcej" else ""
+        "Udało się: Pobrane/AiChessArena/${file.name}.\nApka widzi w tym folderze plików: ${names.size}\n" +
+            names.take(30).joinToString("\n") { "• $it" } + more
     } catch (e: Exception) {
         "Nie udało się: ${e.javaClass.simpleName} (${e.message})"
     }
