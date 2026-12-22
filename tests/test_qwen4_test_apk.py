@@ -94,7 +94,7 @@ def test_rename_changes_only_package_and_label(tmp_path):
     m.rename(tmp_path)
     assert gradle.read_text() == source.replace('applicationId = "pl.marvin.aichessarena.worker"',
                                                 f'applicationId = "{m.PACKAGE}"')
-    assert strings.read_text().count(m.LABEL) == 2
+    assert strings.read_text().count(">Worker Nord test<") == 2
     with pytest.raises(m.TestApkError):
         m.rename(tmp_path)
 

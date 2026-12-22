@@ -26,7 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from qwen4_test_receiver import CERTIFICATE, FIRST_CODE, MAX_APK, MAX_NOTES, PACKAGE  # noqa: E402
 
 OFFICIAL_PACKAGE = "pl.marvin.aichessarena.worker"
-LABEL = "Worker Qwen4 test"
+LABEL = "Worker Nord test"
 OFFICIAL_ACCENT = "#3fd0bd"
 ICON_ACCENT = "#ff9f43"  # Issue #928: tell the two apps apart on the home screen.
 INDEX_ASSET = "assets/qwen4-test-index.json"

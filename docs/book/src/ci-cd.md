@@ -715,7 +715,7 @@ Każda aplikacja ma jeden własny indeks. Serwer Areny czyta dodatkowo pełną l
 | Worker Android | `index.json` w wydaniu `worker-index` | `worker-release-index.yml` |
 | Feed Androida w Arenie | `android-candidates.json` w wydaniu `worker-index` | `worker-release-index.yml` |
 | Worker Windows | `latest.json` w wydaniu `worker-windows-stable` | `worker-windows-update-signing.yml` |
-| Worker Qwen4 test | `index.json` na VPS pod losowym adresem | `scripts/qwen4_test_receiver.py` (następna sekcja) |
+| Worker Nord test | `index.json` na VPS pod losowym adresem | `scripts/qwen4_test_receiver.py` (następna sekcja) |
 
 `worker-release-index.yml` składa indeks Androida z oboma kanałami (`latest`, `prerelease`; `null` znaczy brak wydania). Robi to `scripts/release_index.py` na podstawie sprawdzonego rejestru wydań (`tools/android_release_registry.py`). Każdy wpis ma wersję, adres pliku, rozmiar, SHA-256, dane podpisu i opis. Niezgodność danych przerywa generowanie i zostawia poprzedni plik.
 
@@ -737,7 +737,7 @@ Instalacja na VPS (ręczna, za zgodą właściciela): użytkownik systemowy `wor
 
 ## Testowe APK Qwen4 z osobnym indeksem (#856, #876)
 
-`worker-qwen4-test-apk.yml` buduje osobną aplikację testową „Worker Qwen4 test” (pakiet `pl.marvin.aichessarena.worker.nord`, pełny Worker z sekcją „Silniki”, bez `ARENA_EXPERIMENTAL_NORD` od #869). Uruchamia się tylko ręcznie z `main`. Nie tworzy tagu, wydania GitHub ani wpisu w rejestrze Androida i nie dotyka oficjalnego `index.json`.
+`worker-qwen4-test-apk.yml` buduje osobną aplikację testową „Worker Nord test” (pakiet `pl.marvin.aichessarena.worker.nord`, pełny Worker z sekcją „Silniki”, bez `ARENA_EXPERIMENTAL_NORD` od #869). Uruchamia się tylko ręcznie z `main`. Nie tworzy tagu, wydania GitHub ani wpisu w rejestrze Androida i nie dotyka oficjalnego `index.json`.
 
 - Job `build` kompiluje wskazany commit (domyślnie bieżący `main`) bez żadnych sekretów. `scripts/qwen4_test_apk.py` ustawia `versionCode` = 2 000 000 + numer przebiegu, a po kontrolach narzędzi zmienia tylko `applicationId` i nazwę aplikacji. Przed instalacją ikon zmienia też tło skoczka z turkusowego na pomarańczowe (#928), żeby odróżnić obie aplikacje na ekranie telefonu. Z `publish=false` (domyślnie) na tym się kończy.
 - Job `publish` (tylko `publish=true`, environment `qwen4-test-apk` ograniczone do `main`) używa skryptów z `main`. Dopisuje do APK plik `assets/qwen4-test-index.json` z adresem indeksu, podpisuje kluczem testowym `2bb4991b…658e37`, sprawdza pakiet, wersję, ABI i certyfikat, a potem wysyła plik na VPS przez SSH.
