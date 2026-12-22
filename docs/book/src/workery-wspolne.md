@@ -174,7 +174,7 @@ Zakładka „Limity” ma sekcję „Silniki” z przełącznikami silników wbu
 
 Na Androidzie komenda `download_worker_apk` przekazuje do pobierania także adres kopii APK na serwerze Areny, używany po błędzie GitHuba (#917).
 
-W aplikacji testowej Qwen4 zakładka „Aktualizacje” pokazuje dodatkowo przyciski „Sprawdź aktualizację” i „Pobierz i zainstaluj” (`test_app_update_check`, `test_app_update_install`, #887). W zwykłym Workerze ta część jest ukryta, a komendy odmawiają działania.
+W aplikacji testowej Qwen4 zakładka „Aktualizacje” pokazuje dodatkowo przyciski „Sprawdź aktualizację” i „Pobierz i zainstaluj” (`test_app_update_check`, `test_app_update_install`, #887). Komunikat o nowej wersji podaje numer kompilacji do pobrania i numer kompilacji zainstalowanej. W zwykłym Workerze ta część jest ukryta, a komendy odmawiają działania.
 
 ## Dostarczenie zapisu przerwanej partii (#308)
 
