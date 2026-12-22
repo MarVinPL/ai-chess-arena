@@ -101,6 +101,11 @@ def install():
             p = ET.Element("uses-permission")
             p.set(A + "name", permission)
             root.insert(0, p)
+    # Test app folder picker (#954); unexported, the official app never starts it.
+    probe = "pl.marvin.aichessarena.worker.WorkerFolderProbeActivity"
+    if not any(a.get(A + "name") == probe for a in app.findall("activity")):
+        ET.SubElement(app, "activity", {A + "name": probe, A + "exported": "false",
+                      A + "theme": "@android:style/Theme.Translucent.NoTitleBar"})
     TARGET.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(SOURCE, TARGET)
     shutil.copyfile(VAULT_SOURCE, VAULT_TARGET)
