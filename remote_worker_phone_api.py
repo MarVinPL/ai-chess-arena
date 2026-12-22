@@ -155,10 +155,8 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
                 if not isinstance(rid, str) or not re.fullmatch(r"[a-f0-9]{64}", rid) or purpose not in ("prepare_gguf", "benchmark"):
                     raise ValueError("Invalid resource identity")
                 args = dict(reservation_id=rid, purpose=purpose)
-                # A downloading phone sends nothing else, and the snapshot below needs a
-                # heartbeat at most 30 s old: this authenticated check is that heartbeat.
-                from remote_worker_heartbeat import WorkerHeartbeatStore
-                WorkerHeartbeatStore(db, clock=time.time).record(worker_id, token)
+                WorkerResourceReservations(db, clock=time.time).keep_alive(
+                    worker_id, machine_token=token, **args)
             response.update(WorkerResourceReservations(db, clock=time.time).transport_snapshot(worker_id, machine_token=token, **args))
         elif path.endswith(("/resource-models", "/resource-request", "/resource-complete")):
             # #830 variant A: the phone itself starts and reports preparation.
