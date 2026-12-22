@@ -2448,7 +2448,7 @@ async function testUpdateCheck(){
   testUpdateEl('').hidden=!r.supported;
   if(!r.supported)return;
   testUpdate=r.newer;
-  state.textContent=r.newer?'Jest nowa wersja '+r.newer.version+' ('+Math.round(r.newer.size/1e6)+' MB). Masz kompilację '+r.installed+'.':'Masz najnowszą wersję testową (kompilacja '+r.installed+').';
+  state.textContent=r.newer?'Jest nowa wersja '+r.newer.version+', kompilacja '+r.newer.version_code+' ('+Math.round(r.newer.size/1e6)+' MB). Masz kompilację '+r.installed+'.':'Masz najnowszą wersję testową (kompilacja '+r.installed+').';
   if(r.newer){notes.textContent=r.newer.notes;notes.hidden=!r.newer.notes;install.hidden=false;}
  }catch(error){testUpdateEl('').hidden=false;state.textContent='Nie udało się sprawdzić aktualizacji: '+String(error);}
  finally{testUpdateLock(false);}
