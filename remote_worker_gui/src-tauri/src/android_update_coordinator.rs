@@ -2400,7 +2400,9 @@ pub(crate) async fn poll_panel_command(
     extra.insert("allowed".into(), serde_json::json!(allowed));
     extra.insert("cached".into(), serde_json::json!(cached));
     let (body, _) = post_preparation(base, worker_id, "command-poll", extra, 2048).await?;
-    sanitize_panel_command(&body)
+    let command = sanitize_panel_command(&body)?;
+    crate::android_panel_models::remember(&command);
+    Ok(command)
 }
 
 /// `None` means done; otherwise a refusal from the Arena's closed list.

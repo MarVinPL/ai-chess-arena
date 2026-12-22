@@ -87,7 +87,8 @@ function app(){
  c.phoneWorkerEnabled=true;await c.command(remove);c.phoneWorkerEnabled=false;
  c.downloadError='Arena odmówiła';await c.command(download);
  assert.deepEqual(c.reasons(),['no_wifi',null,null,'busy','failed']);
- assert.equal(c.models[0][1].modelId,11);assert.equal(c.models[1][1].sha256,'b'.repeat(64));
+ assert.equal(c.models[0][1].modelId,11);
+ assert.deepEqual(Object.keys(c.models[1][1]),['commandId']); // the page never names a file
  assert.equal(c.calls.filter(x=>x[0]==='report_panel_command').at(-1)[1].detail,'Arena odmówiła');
  assert.equal(c.phoneModelBusy,false);
 })().catch(e=>{console.error(e);process.exit(1);});

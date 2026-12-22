@@ -902,7 +902,7 @@ async function runModelCommand(kind,command){
  const snapshot=connectionSnapshot();
  phoneModelBusy=true;
  try{
-  if(kind==='remove'){await invoke('remove_phone_model',{sha256:command.sha256});return null;}
+  if(kind==='remove'){await invoke('remove_phone_model',{commandId:command.command_id});return null;}
   if(await invoke('network_is_metered'))return 'no_wifi';
   panelControlStatus.textContent='Polecenie z panelu: pobieram model. Nie zamykaj aplikacji.';
   await invoke('download_phone_model',{server:snapshot.server,workerId:snapshot.workerId,modelId:command.model_id,versionId:command.version_id});

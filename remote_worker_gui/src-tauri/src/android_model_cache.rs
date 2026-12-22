@@ -322,7 +322,6 @@ mod tests {
     #[test]
     fn only_content_addressed_files_are_listed_for_the_panel() {
         let root = std::env::temp_dir().join(format!("arena-digests-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
         assert!(cached_digests(&root).is_empty());
         fs::create_dir(&root).unwrap();
         let digest = "ab".repeat(32);
@@ -330,8 +329,12 @@ mod tests {
             fs::write(root.join(name), b"x").unwrap();
         }
         fs::create_dir(root.join(format!("{}.gguf", "cd".repeat(32)))).unwrap();
-        assert_eq!(cached_digests(&root), vec![digest]);
-        fs::remove_dir_all(&root).unwrap();
+        assert_eq!(cached_digests(&root), vec![digest.clone()]);
+        for name in [format!("{digest}.gguf"), "notes.txt".into(), "short.gguf".into()] {
+            fs::remove_file(root.join(name)).unwrap();
+        }
+        fs::remove_dir(root.join(format!("{}.gguf", "cd".repeat(32)))).unwrap();
+        fs::remove_dir(&root).unwrap();
     }
 
     fn fixture() -> (PathBuf, String, Vec<u8>) {

@@ -52,6 +52,7 @@ mod android_embedded_llama;
 #[cfg(any(target_os = "android", all(test, unix)))]
 mod native_bridge_loader;
 #[allow(dead_code)]
+mod android_panel_models;
 mod android_model_cache;
 #[cfg(any(target_os = "android", test))]
 mod android_native_readiness;
@@ -935,18 +936,18 @@ async fn network_is_metered() -> Result<bool, String> {
     { Err("Android required".into()) }
 }
 
-// Removes one cached GGUF named by its SHA-256; refused while a model is loaded.
+// Removes the one GGUF the Arena's command named; the WebView passes only the command id.
 #[tauri::command]
-async fn remove_phone_model(sha256: String) -> Result<bool, String> {
+async fn remove_phone_model(command_id: String) -> Result<bool, String> {
     #[cfg(target_os = "android")]
     {
         tauri::async_runtime::spawn_blocking(move || {
             let root = android_model_quic::android_gguf_cache_root()?;
-            android_model_cache::retire_model(&root, &sha256, false, false)
+            android_panel_models::remove_ordered(&root, &command_id)
         }).await.map_err(|_| "Usuwanie modelu przerwane")?
     }
     #[cfg(not(target_os = "android"))]
-    { let _ = sha256; Err("Android required".into()) }
+    { let _ = command_id; Err("Android required".into()) }
 }
 
 // Notification that opens the app when a panel command waits; tokens stay native.
