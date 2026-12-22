@@ -6,6 +6,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Environment
+import android.provider.DocumentsContract
 import android.net.http.HttpEngine
 import android.net.http.HttpException
 import android.net.http.UrlRequest
@@ -327,12 +328,105 @@ object WorkerQuicTransport {
         val text = "test ${context.packageName}"
         file.writeText(text)
         check(file.readText() == text) { "odczytana treść się różni" }
-        val others = dir.list()?.size ?: 0
-        "Udało się: Pobrane/AiChessArena/${file.name}. Apka widzi w tym folderze plików: $others."
+        val names = dir.list()?.sorted().orEmpty()
+        val more = if (names.size > 30) "\n… i ${names.size - 30} więcej" else ""
+        "Udało się: Pobrane/AiChessArena/${file.name}.\nApka widzi w tym folderze plików: ${names.size}\n" +
+            names.take(30).joinToString("\n") { "• $it" } + more
+    } catch (e: Exception) {
+        "Nie udało się: ${e.javaClass.simpleName} (${e.message})"
+    }
+
+    /** Test app only: opens the system folder picker at Download/AiChessArena. */
+    @JvmStatic
+    fun pickProbeFolder(context: Context): String = try {
+        context.startActivity(
+            android.content.Intent(context, WorkerFolderProbeActivity::class.java)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        "Wybierz folder w oknie systemu, a potem kliknij „2. Test ścieżki”."
+    } catch (e: Exception) {
+        "Nie udało się otworzyć wyboru folderu: ${e.javaClass.simpleName} (${e.message})"
+    }
+
+    /**
+     * Test app only: can a file of another app in the picked folder be opened by
+     * a path? Tries the document handle, /proc/self/fd and the ordinary path.
+     */
+    @JvmStatic
+    fun testProbeFolderPath(context: Context): String = try {
+        val resolver = context.contentResolver
+        val tree = resolver.persistedUriPermissions.filter { it.isReadPermission }
+            .maxByOrNull { it.persistedTime }?.uri
+        checkNotNull(tree) { "najpierw „1. Wybierz folder”" }
+        val treeId = DocumentsContract.getTreeDocumentId(tree)
+        val files = mutableListOf<Pair<String, String>>()
+        resolver.query(
+            DocumentsContract.buildChildDocumentsUriUsingTree(tree, treeId),
+            arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE),
+            null, null, null
+        )?.use { cursor ->
+            while (cursor.moveToNext()) {
+                if (cursor.getString(2) != DocumentsContract.Document.MIME_TYPE_DIR) {
+                    files += cursor.getString(0) to cursor.getString(1)
+                }
+            }
+        }
+        // Our own test files open by path anyway, so only a foreign one says something.
+        val foreign = files.firstOrNull { !it.second.startsWith("test-") }
+        val head = "Folder: $treeId, plików: ${files.size}"
+        if (foreign == null) {
+            "$head\nSkopiuj do folderu dowolny PDF i kliknij jeszcze raz."
+        } else {
+            val (id, name) = foreign
+            resolver.openFileDescriptor(DocumentsContract.buildDocumentUriUsingTree(tree, id), "r").use { handle ->
+                checkNotNull(handle) { "brak uchwytu" }
+                fun probe(open: () -> java.io.FileInputStream): String = try {
+                    open().use { input ->
+                        check(input.read(ByteArray(16)) > 0) { "pusty plik" }
+                        input.channel.map(java.nio.channels.FileChannel.MapMode.READ_ONLY, 0, 1).get(0)
+                        "DZIAŁA"
+                    }
+                } catch (e: Exception) {
+                    "nie działa (${e.message})"
+                }
+                val direct = File(Environment.getExternalStorageDirectory(), treeId.substringAfter(':') + "/" + name)
+                head + "\nPlik: $name" +
+                    "\n• przez uchwyt: " + probe { java.io.FileInputStream(handle.fileDescriptor) } +
+                    "\n• przez /proc/self/fd: " + probe { java.io.FileInputStream("/proc/self/fd/${handle.fd}") } +
+                    "\n• zwykłą ścieżką: " + probe { java.io.FileInputStream(direct) }
+            }
+        }
     } catch (e: Exception) {
         "Nie udało się: ${e.javaClass.simpleName} (${e.message})"
     }
 
     private fun manager(context: Context): DownloadManager =
         context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+}
+
+/** Test app only: asks once for one folder and remembers the permission. */
+class WorkerFolderProbeActivity : android.app.Activity() {
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (savedInstanceState != null) return
+        val start = DocumentsContract.buildDocumentUri(
+            "com.android.externalstorage.documents", "primary:Download/AiChessArena"
+        )
+        startActivityForResult(
+            android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT_TREE)
+                .putExtra(DocumentsContract.EXTRA_INITIAL_URI, start),
+            1
+        )
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        val tree = data?.data
+        if (resultCode == RESULT_OK && tree != null) {
+            contentResolver.takePersistableUriPermission(tree, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        finish()
+    }
 }
