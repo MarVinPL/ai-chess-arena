@@ -688,11 +688,19 @@ Job `windows` w `worker-multiplatform.yml` po kompilacji EXE buduje niepodpisany
 
 Pierwszy udany przebieg próbny: 20.12.2026, run 50645607514 na `main` 3c00054 (wersja 0.1.7, `UPDATER_MANIFEST_OK`). Etap 3 dodaje do workflow opcjonalny job `publish` (wejście `publish=true`, domyślnie `false`, environment `windows-update-signing`, `contents: write`, bez sekretów podpisu): po ponownym sprawdzeniu `SHA256SUMS` tworzy wydanie `worker-windows-vX.Y.Z` (odmawia, jeśli istnieje) i podmienia `latest.json` w wydaniu `worker-windows-stable`; oba z `--latest=false`, żeby nie przejąć oznaczenia Latest, z którego Worker Android 0.1.5 pobiera APK. Instalacja na kliknięcie działa po stronie aplikacji, a testy Pythona i Rust w CI sprawdzają, że komenda instalacji jest związana z wybraną wersją i że weryfikację podpisu robi wtyczka.
 
-## Wspólny indeks wydań Workera (#856)
+## Indeksy wydań Workera (#856, #878)
 
-`worker-release-index.yml` składa jeden plik `index.json` ze wszystkimi oficjalnymi aplikacjami Worker (`worker-android`, `worker-windows`) i oboma kanałami (`latest`, `prerelease`; `null` znaczy brak wydania). Robi to `scripts/release_index.py`: wpis Androida pochodzi ze sprawdzonego rejestru wydań (`tools/android_release_registry.py`), a wpis Windows z `latest.json` i z danych opublikowanego instalatora. Każdy wpis ma wersję, adres pliku, rozmiar, SHA-256, dane podpisu i opis. Niezgodność danych przerywa generowanie i zostawia poprzedni plik.
+Każda aplikacja ma jeden własny indeks:
 
-Workflow działa tylko z `main`: po udanym przebiegu wydania Androida lub podpisu Windows, raz dziennie (żeby zniknęły wydania skasowane ręcznie) oraz ręcznie, gdzie domyślnie tylko pokazuje plik (`publish=false`). Nie ma sekretów podpisu. Plik trafia do wydania `worker-index` (pre-release, nigdy Latest). Indeks tylko wskazuje pliki: aplikacja nadal sama sprawdza swój pakiet, klucz podpisu, wersję i SHA-256. Na razie żadna aplikacja go nie czyta, a `latest.json` Windows i feed Androida działają bez zmian. Aplikacja testowa Qwen4 nie ma tu wpisu, tylko własny indeks (następna sekcja).
+| Aplikacja | Indeks | Kto go zapisuje |
+| --- | --- | --- |
+| Worker Android | `index.json` w wydaniu `worker-index` | `worker-release-index.yml` |
+| Worker Windows | `latest.json` w wydaniu `worker-windows-stable` | `worker-windows-update-signing.yml` |
+| Worker Qwen4 test | `index.json` na VPS pod losowym adresem | `scripts/qwen4_test_receiver.py` (następna sekcja) |
+
+`worker-release-index.yml` składa indeks Androida z oboma kanałami (`latest`, `prerelease`; `null` znaczy brak wydania). Robi to `scripts/release_index.py` na podstawie sprawdzonego rejestru wydań (`tools/android_release_registry.py`). Każdy wpis ma wersję, adres pliku, rozmiar, SHA-256, dane podpisu i opis. Niezgodność danych przerywa generowanie i zostawia poprzedni plik.
+
+Workflow działa tylko z `main`: po udanym wydaniu Androida, raz dziennie (żeby zniknęły wydania skasowane ręcznie) oraz ręcznie, gdzie domyślnie tylko pokazuje plik (`publish=false`). Nie ma sekretów podpisu. Plik trafia do wydania `worker-index` (pre-release, nigdy Latest). Indeks tylko wskazuje pliki: aplikacja nadal sama sprawdza swój pakiet, klucz podpisu, wersję i SHA-256. Na razie żadna aplikacja nie czyta indeksu Androida, a feed Androida działa bez zmian.
 
 ## Testowe APK Qwen4 z osobnym indeksem (#856, #876)
 
