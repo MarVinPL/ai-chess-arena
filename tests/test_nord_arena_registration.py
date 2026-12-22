@@ -161,3 +161,19 @@ def test_single_provider_rejects_unknown_engine(tmp_path):
     db, _ = phone(tmp_path, 5, 'nord')
     with pytest.raises(ValueError):
         ArenaPhoneMoveProvider(db, WORKER, engine_id='vllm')
+
+
+def test_cli_writes_to_the_database_the_server_uses(tmp_path, monkeypatch):
+    """The CLI must follow ARENA_DATABASE_PATH like server.py, not the code dir."""
+    import nord_model_registration
+    target = tmp_path / 'prod.sqlite3'
+    monkeypatch.setenv('ARENA_DATABASE_PATH', str(target))
+    monkeypatch.setattr(league, 'DB', tmp_path / 'wrong.sqlite3')
+    assert nord_model_registration.main([
+        '--license', 'apache-2.0',
+        '--license-evidence', 'https://huggingface.co/off-grid-ai/qwen4-35b-a3b-phone',
+        '--decision-reference', 'Issue #869', '--confirm']) == 0
+    assert not (tmp_path / 'wrong.sqlite3').exists()
+    with sqlite3.connect(target) as connection:
+        assert connection.execute('SELECT runtime FROM model_versions WHERE sha256=?',
+                                  (nord.MANIFEST_SHA256,)).fetchone() == ('nord',)
