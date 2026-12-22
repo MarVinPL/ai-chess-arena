@@ -195,6 +195,41 @@ fn available_pair(root: &Path) -> Result<String, String> {
     pair_id(root)?.ok_or_else(|| ERROR.into())
 }
 
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+const PAIR_INTENT_NEXT: &str = "credential-pair.intent.next";
+
+/// Compares a saved pairing intent with the current attempt. An intent left
+/// by an attempt that never reached the server (no stage, no committed pair)
+/// is moved to the current app version, keeping its nonce so that a fence
+/// the coordinator may already hold still matches (#908).
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn reconcile_intent(root: &Path, intent: &str, marker: &str, baseline: &str) -> Result<bool, String> {
+    let (nonce, digest) = intent[..PAIR_ID_LEN].split_at(NONCE_LEN);
+    if digest != marker {
+        return Err(format!("{ERROR}: zapisana wcześniejsza próba uzgodnienia dotyczy innego tokenu"));
+    }
+    if intent[PAIR_ID_LEN..] == *baseline {
+        return Ok(false);
+    }
+    if read_pair_record(&root.join(PAIR_STAGE))?.is_some()
+        || read_pair_record(&root.join(PAIR_MARKER))?.is_some()
+    {
+        return Err(format!(
+            "{ERROR}: częściowo zapisana próba uzgodnienia z innej wersji aplikacji"
+        ));
+    }
+    let next = root.join(PAIR_INTENT_NEXT);
+    match fs::remove_file(&next) {
+        Ok(()) => (),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+        Err(_) => return Err(ERROR.into()),
+    }
+    write_pair_record(&next, &format!("{nonce}{digest}{baseline}"))?;
+    fs::rename(&next, root.join(PAIR_INTENT)).map_err(|_| ERROR)?;
+    sync_dir(root)?;
+    Ok(true)
+}
+
 fn write_pair_record(path: &Path, identity: &str) -> Result<(), String> {
     let mut record = OpenOptions::new().write(true).create_new(true).mode(0o600)
         .open(path).map_err(|_| ERROR)?;
@@ -723,16 +758,13 @@ mod android {
         let _credentials = crate::credential_change_gate()?;
         let token = crate::token_entry()?.get_password(server, worker_id)?;
         let guard = GATE.lock().map_err(|_| ERROR)?;
-        if *guard { return Err(ERROR.into()); }
+        if *guard { return Err(format!("{ERROR}: trwa inna operacja dziennika")); }
         let root = crate::android_worker_token_store::journal_root()?;
         let path = root.join(PAIR_INTENT);
         if let Some(intent) = read_intent(&root)? {
-            let (nonce, digest) = intent[..PAIR_ID_LEN].split_at(NONCE_LEN);
-            if digest != authorization_marker(server, worker_id, &token, nonce)?
-                || intent[PAIR_ID_LEN..] != baseline_digest(expectation)
-            {
-                return Err(ERROR.into());
-            }
+            let nonce = &intent[..NONCE_LEN];
+            let marker = authorization_marker(server, worker_id, &token, nonce)?;
+            reconcile_intent(&root, &intent, &marker, &baseline_digest(expectation))?;
             File::open(&path).and_then(|file| file.sync_all()).map_err(|_| ERROR)?;
             sync_dir(&root)?;
             // A committed pair retries only the coordinator completion call.
@@ -749,10 +781,12 @@ mod android {
             verify_installer(expectation)?;
             return Ok((token, nonce.into(), false));
         }
-        if pair_id(&root)?.is_some() { return Err(ERROR.into()); }
+        if pair_id(&root)?.is_some() {
+            return Err(format!("{ERROR}: dziennik ma już zapisaną parę bez zapisanej próby"));
+        }
         for slot in [Slot::PendingHold, Slot::PendingInstall] {
             if state(&dir(&root, slot)?)? != State::Uninitialized || Native(slot).read()?.is_some() {
-                return Err(ERROR.into());
+                return Err(format!("{ERROR}: w dzienniku zostały zapisy wcześniejszej aktualizacji"));
             }
         }
         verify_installer(expectation)?;
@@ -1608,6 +1642,41 @@ pub(crate) mod tests {
         initialize_pair(&root.0, &hold, &install, &holds, &installs, IDENTITY, PROVEN).unwrap();
         assert_eq!(pair_id(&root.0), Ok(Some(IDENTITY.into())));
         assert!(read_intent(&root.0).unwrap().is_some());
+    }
+
+    #[test]
+    fn intent_from_older_app_version_moves_to_current_version_with_same_nonce() {
+        let root = Temp::new();
+        let (nonce, marker) = IDENTITY.split_at(NONCE_LEN);
+        let old = format!("{IDENTITY}{}", "a".repeat(64));
+        write_pair_record(&root.0.join(PAIR_INTENT), &old).unwrap();
+        assert_eq!(reconcile_intent(&root.0, &old, marker, &"a".repeat(64)), Ok(false));
+        assert_eq!(read_intent(&root.0).unwrap(), Some(old.clone()));
+        assert_eq!(reconcile_intent(&root.0, &old, marker, &"b".repeat(64)), Ok(true));
+        let moved = read_intent(&root.0).unwrap().unwrap();
+        assert_eq!(moved, format!("{nonce}{marker}{}", "b".repeat(64)));
+        assert!(!root.0.join(PAIR_INTENT_NEXT).exists());
+        // A leftover temporary file from an interrupted move is replaced.
+        write_pair_record(&root.0.join(PAIR_INTENT_NEXT), "partial").unwrap();
+        assert_eq!(reconcile_intent(&root.0, &moved, marker, &"c".repeat(64)), Ok(true));
+        assert!(read_intent(&root.0).unwrap().unwrap().ends_with(&"c".repeat(64)));
+    }
+
+    #[test]
+    fn intent_for_other_token_or_partial_pair_stays_blocked() {
+        let root = Temp::new();
+        let marker = &IDENTITY[NONCE_LEN..];
+        let old = format!("{IDENTITY}{}", "a".repeat(64));
+        write_pair_record(&root.0.join(PAIR_INTENT), &old).unwrap();
+        let other = "f".repeat(PAIR_ID_LEN - NONCE_LEN);
+        assert!(reconcile_intent(&root.0, &old, &other, &"a".repeat(64)).unwrap_err().contains("innego tokenu"));
+        write_pair_record(&root.0.join(PAIR_STAGE), IDENTITY).unwrap();
+        assert!(reconcile_intent(&root.0, &old, marker, &"b".repeat(64)).unwrap_err().contains("częściowo"));
+        assert_eq!(read_intent(&root.0).unwrap(), Some(old.clone()));
+        fs::remove_file(root.0.join(PAIR_STAGE)).unwrap();
+        write_pair_record(&root.0.join(PAIR_MARKER), IDENTITY).unwrap();
+        assert!(reconcile_intent(&root.0, &old, marker, &"b".repeat(64)).is_err());
+        assert_eq!(read_intent(&root.0).unwrap(), Some(old));
     }
 
     #[test]
