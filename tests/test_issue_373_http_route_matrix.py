@@ -22,6 +22,7 @@ from assignment_admission_fixture import FIXTURE_SELECTOR, seed_assignment_admis
 import remote_worker_update_events
 import remote_worker_version_reports
 import server
+from remote_worker_commands import WorkerCommands
 from remote_worker_inference_delivery import WorkerInferenceDelivery
 from remote_worker_job_registry import WorkerJobRegistry
 from remote_worker_phone_api import ROUTES as PHONE_ROUTES
@@ -62,6 +63,8 @@ def extra_fields(route):
             "schema_version": 1, "consent_epoch": "f" * 32, "stream_kind": "resources", "sequence": 1,
             "sample_id": "1" * 32, "observed_at_ms": now * 1000, "payload": {"battery_percent": 50}},
         "ready": lambda: {"model_sha256": SHA},
+        "command-poll": lambda: {"allowed": True},
+        "command-result": lambda: {"command_id": "6" * 32, "outcome": "done", "reason": None},
         "job-result": lambda: {"result": {"version": 1, "job_id": JOB, "uci": "e2e4"}},
         "resource-validate": lambda: {"reservation_id": "2" * 64, "purpose": "prepare_gguf"},
         "resource-request": lambda: {"model_id": 1, "version_id": 1},
@@ -110,6 +113,7 @@ def arena(tmp_path, monkeypatch):
     monkeypatch.setenv("ARENA_PHONE_WORKER_API_ENABLED", "1")
     monkeypatch.setenv("ARENA_ANDROID_STOP_OBSERVER_API_ENABLED", "1")
     monkeypatch.setenv("ARENA_PHONE_INFERENCE_ENABLED", "0")
+    monkeypatch.setenv("ARENA_WORKER_REMOTE_COMMANDS", "1")
     # Switched off in production (#308); the matrix checks the boundary behind the switch.
     monkeypatch.setattr(worker_backend, "RESUME_CHECKPOINT_TRANSPORT_ENABLED", True)
     monkeypatch.setenv("ARENA_AUTH_ORIGIN", "https://arena.invalid")
@@ -168,6 +172,10 @@ def arena(tmp_path, monkeypatch):
             with closing(sqlite3.connect(path)) as db:
                 payload["reservation_id"] = db.execute(
                     "SELECT reservation_id FROM worker_resource_reservations").fetchone()[0]
+        elif route == "command-result":
+            before("command-poll")
+            WorkerCommands(path).send(WORKER, "start", actor="matrix")
+            payload["command_id"] = before("command-poll")["command_id"]
         elif route == "telemetry-report":
             payload["consent_epoch"] = before("telemetry-consent")["consent_epoch"]
         elif route == "journal-init-complete":
@@ -195,7 +203,8 @@ def arena(tmp_path, monkeypatch):
 # test_remote_worker_phone_sandbox.py and test_remote_worker_resume_transport.py.
 # Here 409 proves that authentication passed.
 ACCEPTED = {
-    "authenticate": (200, False), "board-view": (200, False), "job": (200, False),
+    "authenticate": (200, False), "board-view": (200, False),
+    "command-poll": (200, True), "command-result": (200, True), "job": (200, False),
     "job-poll": (200, False), "job-result": (200, True), "journal-init-acquire": (200, True),
     "journal-init-complete": (200, True), "model-source": (200, False),
     "native-stop-handoff": (409, False), "native-stop-handoff-status": (200, False),
@@ -280,7 +289,7 @@ def test_revocation_before_authentication_has_no_effect(arena, route, monkeypatc
 # discloses Worker data. The remaining storing routes authenticate only inside
 # it. authenticate, board-view, update-pause-poll and update-safety are read-only
 # and answer for the moment of their single check.
-CHECKED_TWICE = ("job", "job-poll", "job-result", "model-source", "ready", "resource-complete",
+CHECKED_TWICE = ("command-poll", "command-result", "job", "job-poll", "job-result", "model-source", "ready", "resource-complete",
                  "resource-models", "resource-poll", "resource-request", "resource-validate",
                  "resume-authorize", "resume-checkpoint", "telemetry-consent",
                  "telemetry-report", "update-hold-status", "update-release", "update-reserve",

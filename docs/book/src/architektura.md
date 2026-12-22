@@ -172,3 +172,7 @@ Poprawka w `league.next_draft_match` i `league.draft_champion` nie zmienia schem
 ## Odzyskiwanie stanu idle po czystym restarcie i adapter `worker_idle_recovery_admin.py` (#899)
 
 Po czystym zatrzymaniu serwera HTTP (`SIGTERM`/`SIGINT`) `server.py` wywołuje `WorkerJobRegistry(DB).mark_clean_shutdown()`, utrwalając w `worker_clean_restart_recovery` jednorazowe bilety dla czysto bezczynnych workerów przed kolejnym startem i `recover_after_restart()`. Konsumpcję biletu realizuje wspólna funkcja `consume_clean_restart_recovery()` w `remote_worker_jobs.py`, używana przez `remote_worker_inference_delivery.py` i `remote_worker_resource_reservations.py`. Ręczny fallback dla Admina obsługuje moduł `worker_idle_recovery_admin.py` podpięty do bramki V2 w `web_panel_backend.py` i `arena_route_policy.py`.
+
+## Polecenia z panelu (`remote_worker_commands.py`)
+
+Arena nie łączy się z telefonem. `worker_command_admin.py` zapisuje polecenie w `worker_remote_commands`, a telefon odbiera je własnym odpytywaniem. `worker_remote_control` przechowuje zgodę zgłoszoną przez telefon i czas ostatniego kontaktu. Na Workera przypada najwyżej jedno otwarte polecenie (częściowy indeks unikalny), a Stop zastępuje wcześniejsze. Moduł nie zmienia `worker_job_safety`, rezerwacji, przydziałów ani zapisów partii.

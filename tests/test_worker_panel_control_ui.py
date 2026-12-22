@@ -1,0 +1,82 @@
+"""Panel commands in the Android Worker: consent, local Stop wins, closed list."""
+from pathlib import Path
+import shutil
+import subprocess
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1] / "remote_worker_gui"
+HTML = ROOT / "public" / "index.html"
+LIB = (ROOT / "src-tauri" / "src" / "lib.rs").read_text()
+
+SCRIPT = r'''
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const html=fs.readFileSync(process.argv[1],'utf8');
+const a=html.indexOf('const allowPanelControl='),b=html.indexOf('// Read-only assignment polling.',a);
+assert.ok(a>0&&b>a);
+function app(){
+ const nodes={},store={},calls=[],inbox=[];
+ const node=id=>nodes[id]??={id,value:'',checked:false,hidden:id==='panelControl',on:{},
+  addEventListener(name,fn){this.on[name]=fn;},click(){this.on.click?.();}};
+ node('server').value='https://arena.test';node('workerId').value='phone-worker-01';
+ const c={calls,inbox,node,store,setTimeout:fn=>{fn();},setInterval(){},
+  document:{hidden:false,getElementById:node,addEventListener(){}},
+  localStorage:{getItem:k=>store[k]??null,setItem:(k,v)=>{store[k]=v;},removeItem:k=>{delete store[k];}},
+  phoneWorkerEnabled:false,phonePaired:true,phoneModelBusy:false,localModelProbeInFlight:false,
+  comparisonStarted:false,checkingConnection:false,
+  connectionSnapshot:()=>({server:node('server').value,workerId:node('workerId').value}),
+  connectionIsCurrent:s=>s.workerId===node('workerId').value,
+  activatePhoneJobPolling:()=>(c.phoneWorkerEnabled=true),stopNewPhoneJobs:()=>{c.phoneWorkerEnabled=false;}};
+ c.window={__TAURI__:{core:{invoke:async(name,args)=>{
+  if(name==='phone_inference_supported')return true;
+  calls.push([name,args]);
+  if(name==='poll_panel_command')return args.allowed&&inbox.length?{state:'command',command_id:'a'.repeat(32),kind:inbox.shift()}:{state:'none'};
+ }}}};
+ vm.createContext(c);vm.runInContext(html.slice(a,b),c);
+ c.reasons=()=>calls.filter(x=>x[0]==='report_panel_command').map(x=>x[1].reason);
+ c.settle=async()=>{for(let i=0;i<20;i++)await new Promise(r=>setImmediate(r));};
+ c.toggle=async on=>{node('allowPanelControl').checked=on;node('allowPanelControl').on.change();await c.settle();};
+ c.command=async kind=>{inbox.push(kind);await vm.runInContext('pollPanelCommand()',c);};
+ return c;
+}
+(async()=>{
+ let c=app();await c.settle();
+ assert.equal(c.node('panelControl').hidden,false);
+ await c.command('start');
+ assert.deepEqual(c.calls,[]);                       // off by default: total silence
+ c.inbox.length=0;await c.toggle(true);
+ await c.command('start');assert.equal(c.phoneWorkerEnabled,true);
+ await c.command('stop');assert.equal(c.phoneWorkerEnabled,false);
+ vm.runInContext('setStoppedOnPhone(true)',c);
+ await c.command('start');assert.equal(c.phoneWorkerEnabled,false);
+ vm.runInContext('setStoppedOnPhone(false)',c);
+ c.phoneModelBusy=true;await c.command('start');c.phoneModelBusy=false;
+ await c.command('erase');
+ c.phonePaired=false;await c.command('start');
+ assert.deepEqual(c.reasons(),[null,null,'stopped_on_phone','busy','unsupported','not_connected']);
+ c.calls.length=0;await c.toggle(false);
+ assert.deepEqual(c.calls.map(x=>x[1].allowed),[false]); // the Arena is told once
+ await c.command('start');assert.equal(c.calls.length,1);
+ c=app();await c.settle();await c.toggle(true);
+ c.document.hidden=true;c.calls.length=0;await c.command('start');assert.deepEqual(c.calls,[]);
+ c.document.hidden=false;c.node('workerId').value='phone-worker-02'; // consent belongs to one identity
+ await c.command('start');assert.deepEqual(c.calls,[]);assert.equal(c.phoneWorkerEnabled,false);
+})().catch(e=>{console.error(e);process.exit(1);});
+'''
+
+
+def test_consent_and_local_stop_behaviour():
+    if not shutil.which("node"):
+        pytest.skip("Node.js required")
+    done = subprocess.run(["node", "-e", SCRIPT, str(HTML)], capture_output=True, text=True, timeout=30)
+    assert done.returncode == 0, done.stderr
+
+
+def test_local_stop_and_start_are_remembered():
+    html = HTML.read_text()
+    assert html.count("setStoppedOnPhone(true);stopNewPhoneJobs();") == 2
+    assert "setStoppedOnPhone(false);activatePhoneJobPolling();" in html
+
+
+def test_commands_are_registered():
+    assert "poll_panel_command, report_panel_command," in LIB

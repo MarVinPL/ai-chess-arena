@@ -1,0 +1,113 @@
+// Admin: send one command from a closed list to the Worker app (Start, Stop, connection check).
+// The phone collects it itself, only while "Pozwól sterować z panelu" is on, and may refuse.
+(function () {
+  'use strict';
+  if (typeof window === 'undefined' || typeof fetch !== 'function' || !window.ArenaWorkerActions) return;
+  var READ = { credentials: 'same-origin', cache: 'no-store' };
+  var KINDS = { connect: 'Sprawdź połączenie', start: 'Start', stop: 'Stop po ruchu' };
+  var STATES = {
+    queued: 'Czeka, aż telefon odbierze', delivered: 'Telefon odebrał, wykonuje', done: 'Wykonane',
+    refused: 'Telefon odmówił', expired: 'Wygasło bez odpowiedzi', replaced: 'Zastąpione przez Stop'
+  };
+  var REASONS = {
+    stopped_on_phone: 'na telefonie kliknięto Stop, więc Start trzeba tam nacisnąć ręcznie',
+    not_connected: 'telefon nie ma sprawdzonego połączenia z Areną',
+    busy: 'telefon jest zajęty (pobieranie, porównanie silników)',
+    unsupported: 'ta aplikacja nie umie wykonać polecenia',
+    failed: 'polecenie się nie udało',
+    switched_off: 'sterowanie z panelu wyłączono na telefonie'
+  };
+  var ERRORS = {
+    disabled: 'Polecenia są wyłączone na serwerze.',
+    unsupported: 'Ta aplikacja nie zgłosiła jeszcze obsługi poleceń. Zaktualizuj Workera i otwórz go na telefonie.',
+    not_allowed: 'Na telefonie włącz „Pozwól sterować z panelu” (zakładka Połącz).',
+    pending: 'Poprzednie polecenie jeszcze czeka. Możesz wysłać Stop.',
+    invalid: 'Nieprawidłowe polecenie.',
+    unavailable: 'Serwer chwilowo nie może zapisać polecenia.'
+  };
+  var worker = null;
+  var timer = null;
+
+  function el(tag, props, children) {
+    var node = document.createElement(tag);
+    Object.keys(props || {}).forEach(function (key) {
+      if (key === 'text') node.textContent = props[key];
+      else node.setAttribute(key, props[key]);
+    });
+    (children || []).forEach(function (child) { node.appendChild(child); });
+    return node;
+  }
+  function clock(seconds) { return new Date(seconds * 1000).toLocaleTimeString('pl-PL'); }
+  function describe(item) {
+    var text = clock(item.created_at) + ' · ' + (KINDS[item.kind] || 'Polecenie') + ': ' + (STATES[item.state] || 'Stan nieznany');
+    return item.reason ? text + ' (' + (REASONS[item.reason] || 'powód nieznany') + ')' : text;
+  }
+
+  function build() {
+    var phone = el('p', { id: 'worker-command-phone' });
+    var status = el('p', { id: 'worker-command-status', role: 'status', 'aria-live': 'polite' });
+    var history = el('ul', { id: 'worker-command-history', 'class': 'worker-command-history' });
+    var buttons = Object.keys(KINDS).map(function (kind) {
+      var button = el('button', { type: 'button', 'data-command': kind, text: KINDS[kind] });
+      if (kind !== 'start') button.className = 'secondary';
+      button.addEventListener('click', function () { send(kind); });
+      return button;
+    });
+    var block = el('div', {}, [
+      el('h3', { text: 'Steruj aplikacją' }), phone,
+      el('div', { 'class': 'worker-command-buttons' }, buttons), status, history
+    ]);
+
+    function enable(on) { buttons.forEach(function (button) { button.disabled = !on; }); }
+    function render(data) {
+      var entry = (data.workers || []).filter(function (item) { return item.worker_id === worker; })[0];
+      history.textContent = '';
+      if (!data.enabled) { phone.textContent = ERRORS.disabled; enable(false); return; }
+      if (!entry) { phone.textContent = ERRORS.unsupported; enable(false); return; }
+      enable(entry.allowed);
+      phone.textContent = !entry.allowed ? ERRORS.not_allowed
+        : entry.listening ? 'Telefon słucha poleceń.'
+          : 'Aplikacja nie jest teraz na ekranie telefonu (ostatnio ' + clock(entry.seen_at) + '). Polecenie poczeka do 10 minut.';
+      entry.commands.forEach(function (item) { history.appendChild(el('li', { text: describe(item) })); });
+    }
+    function load() {
+      var asked = worker;
+      window.clearTimeout(timer);
+      if (!asked) return;
+      fetch('/api/remote-workers/commands', READ).then(function (response) {
+        if (!response.ok) throw new Error('read');
+        return response.json();
+      }).then(function (data) { if (worker === asked) render(data); }, function () {
+        if (worker === asked) phone.textContent = 'Nie udało się odczytać stanu poleceń.';
+      }).then(function () {
+        if (worker !== asked) return;
+        window.clearTimeout(timer);
+        timer = window.setTimeout(load, 3000);
+      });
+    }
+    function send(kind) {
+      var asked = worker;
+      enable(false);
+      status.textContent = 'Wysyłam…';
+      fetch('/api/admin/worker-commands/send', {
+        method: 'POST', credentials: 'same-origin', cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ worker_id: asked, kind: kind })
+      }).then(function (response) {
+        return response.json().catch(function () { return {}; }).then(function (body) { return { ok: response.ok && body.ok, body: body }; });
+      }, function () { return { ok: false, body: {} }; }).then(function (reply) {
+        if (worker !== asked) return;
+        status.textContent = reply.ok ? 'Wysłano: ' + KINDS[kind] + '.'
+          : (ERRORS[reply.body && reply.body.reason_code] || 'Nie udało się wysłać polecenia.');
+        load();
+      });
+    }
+    window.ArenaWorkerActions.register('command', 'Steruj aplikacją', block, [],
+      function () { worker = null; window.clearTimeout(timer); history.textContent = ''; phone.textContent = ''; },
+      function (workerId) { worker = workerId; enable(false); load(); });
+  }
+
+  fetch('/api/auth/status', READ)
+    .then(function (response) { return response.ok ? response.json() : {}; })
+    .then(function (data) { if (data && data.authenticated && data.role === 'ADMIN') build(); }, function () { /* no buttons */ });
+})();

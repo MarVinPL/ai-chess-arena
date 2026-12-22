@@ -17,6 +17,7 @@ ROUTE_LIMITS = {
     'update-release': 12, 'update-hold-status': 30, 'update-journal-evidence': 12,
     'stop-observations': 60, 'native-stop-handoff': 30, 'native-stop-handoff-status': 60, 'native-stop-proof-poll': 30, 'journal-init-acquire': 12, 'journal-init-complete': 12, 'version-report': 12, 'update-event': 30,
     'resume-authorize': 12, 'resume-checkpoint': 6,
+    'command-poll': 60, 'command-result': 12,
     'telemetry-consent': 12, 'telemetry-report': 12,
 }
 

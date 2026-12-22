@@ -213,3 +213,10 @@ Oba żądania mają dokładny zestaw pól: `worker_id`, `token`, `nonce`, `origi
 ## Potwierdzenie bezczynności workera po restarcie `POST /api/admin/worker-recovery/confirm-idle` (#899)
 
 Trasa w `web_panel_backend.py` / `worker_idle_recovery_admin.py` (rola `ADMIN` w `arena_route_policy.py`, dokładny `Origin` i token CSRF w bramce V2) przyjmuje wyłącznie pola `{"worker_id": "…", "confirm_worker_id": "…"}` i wywołuje `BoundWorkerResults.confirm_idle_after_restart(worker_id, operator_confirmed=True, worker_reconnected=True)`. Zwraca `200` z `{"ok": true, "worker_id": "…", "state": "idle_confirmed"}` albo zamknięte kody błędu (`400 invalid`, `409 not_eligible`, `409 conflict`, `503 unavailable`).
+
+## Polecenia z panelu do telefonu (sterowanie Workerem)
+
+- `POST /api/admin/worker-commands/send` (rola `ADMIN`, dokładny `Origin` i CSRF, pola `worker_id`, `kind` = `connect`|`start`|`stop`): zapisuje jedno polecenie. Odmowy: `400 invalid`, `409 unsupported` (telefon nigdy nie zgłosił obsługi), `409 not_allowed` (brak zgody na telefonie), `409 pending`, `503 disabled` (brak `ARENA_WORKER_REMOTE_COMMANDS=1`), `503 unavailable`.
+- `GET /api/remote-workers/commands` (rola `OPERATOR`): zgoda, ostatni kontakt i do 5 ostatnich poleceń każdego telefonu.
+- `POST /api/remote-workers/command-poll` (`worker_id`, `token`, `nonce`, `allowed`): telefon zgłasza stan zgody i odbiera najwyżej jedno polecenie, jeden raz.
+- `POST /api/remote-workers/command-result` (`+ command_id`, `outcome` = `done`|`refused`, `reason`): wynik odebranego polecenia; powtórzenie tego samego raportu jest dozwolone, inny lub spóźniony daje 409.

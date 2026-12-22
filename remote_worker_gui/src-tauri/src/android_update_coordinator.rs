@@ -2320,7 +2320,8 @@ async fn post_preparation(
     base: &str, worker_id: &str, action: &str, extra: serde_json::Map<String, Value>, limit: usize,
 ) -> Result<(Value, String), String> {
     if !valid_worker_id(worker_id)
-        || !matches!(action, "resource-models" | "resource-request" | "resource-complete") {
+        || !matches!(action, "resource-models" | "resource-request" | "resource-complete"
+            | "command-poll" | "command-result") {
         return Err("Invalid preparation request".into());
     }
     let _credential_use = crate::credential_use_permit()?;
@@ -2357,6 +2358,66 @@ fn preparation_envelope_ok(body: &Value, worker_id: &str, nonce: &str) -> bool {
         && body["source"].as_str() == Some("coordinator")
         && body["worker_id"].as_str() == Some(worker_id)
         && body["nonce"].as_str() == Some(nonce)
+}
+
+/// Exactly one known command, or none; anything else is refused.
+#[cfg(any(target_os = "android", test))]
+fn sanitize_panel_command(body: &Value) -> Result<Value, String> {
+    match body["state"].as_str() {
+        Some("none" | "disabled") => Ok(serde_json::json!({"state": "none"})),
+        Some("command") => {
+            let id = body["command_id"].as_str().filter(|id| valid_command_id(id));
+            let kind = body["kind"].as_str().filter(|kind| matches!(*kind, "connect" | "start" | "stop"));
+            match (id, kind) {
+                (Some(id), Some(kind)) => Ok(serde_json::json!({"state": "command", "command_id": id, "kind": kind})),
+                _ => Err("Nieznane polecenie z panelu".into()),
+            }
+        }
+        _ => Err("Nieprawidłowa odpowiedź Areny".into()),
+    }
+}
+
+#[cfg(any(target_os = "android", test))]
+fn valid_command_id(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+#[cfg(target_os = "android")]
+pub(crate) async fn poll_panel_command(base: &str, worker_id: &str, allowed: bool) -> Result<Value, String> {
+    let mut extra = serde_json::Map::new();
+    extra.insert("allowed".into(), serde_json::json!(allowed));
+    let (body, _) = post_preparation(base, worker_id, "command-poll", extra, 2048).await?;
+    sanitize_panel_command(&body)
+}
+
+/// `None` means done; otherwise a refusal from the Arena's closed list.
+#[cfg(target_os = "android")]
+pub(crate) async fn report_panel_command(
+    base: &str, worker_id: &str, command_id: &str, reason: Option<String>,
+) -> Result<(), String> {
+    if !valid_command_id(command_id) {
+        return Err("Nieprawidłowe polecenie".into());
+    }
+    let mut extra = serde_json::Map::new();
+    extra.insert("command_id".into(), serde_json::json!(command_id));
+    extra.insert("outcome".into(), serde_json::json!(if reason.is_some() { "refused" } else { "done" }));
+    extra.insert("reason".into(), serde_json::json!(reason));
+    post_preparation(base, worker_id, "command-result", extra, 2048).await.map(|_| ())
+}
+
+#[cfg(test)]
+#[test]
+fn panel_commands_are_a_closed_list() {
+    let id = "a".repeat(32);
+    let ok = serde_json::json!({"state": "command", "command_id": id, "kind": "start", "token": "x"});
+    assert_eq!(sanitize_panel_command(&ok).unwrap(),
+        serde_json::json!({"state": "command", "command_id": id, "kind": "start"}));
+    assert_eq!(sanitize_panel_command(&serde_json::json!({"state": "disabled"})).unwrap()["state"], "none");
+    for bad in [serde_json::json!({"state": "command", "command_id": id, "kind": "delete"}),
+                serde_json::json!({"state": "command", "command_id": "../x", "kind": "stop"}),
+                serde_json::json!({})] {
+        assert!(sanitize_panel_command(&bad).is_err());
+    }
 }
 
 /// Only fields the WebView may show; never the token or reservation id.

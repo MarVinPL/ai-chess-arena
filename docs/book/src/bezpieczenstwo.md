@@ -335,3 +335,11 @@ W `model_allowlist.py` pakiet `nord` (wieloplikowy zestaw bez pojedynczego pliku
 ## Granica bezpieczeństwa odzyskiwania stanu idle po restarcie (#899)
 
 Jednorazowy bilet w `worker_clean_restart_recovery` powstaje wyłącznie w ścieżce czystego zamknięcia `server.py` (`shutdown_requested.is_set()`) i wyłącznie dla workerów w stanie `idle_confirmed` bez żadnego zadania, blokady, rezerwacji ani niezastosowanego wyniku; `recover_after_restart()` nadal resetuje wszystkie wiersze do `unknown`. Awaria procesu, jawne `invalidate()`, nowe przydzielenie zadania, konflikt stanu lub wygaśnięcie biletu (> 24 h) utrzymują stan fail-closed `unknown`. Awaryjny endpoint `POST /api/admin/worker-recovery/confirm-idle` wymaga roli `ADMIN`, dokładnego `Origin`, CSRF i powtórzenia `worker_id`, nigdy nie ujawnia treści wyjątków i odrzuca workery z aktywnymi zadaniami, rezerwacjami lub nieaplikowanymi wynikami.
+
+## Granica poleceń z panelu do telefonu
+
+- Lista jest zamknięta (`connect`, `start`, `stop`). Polecenie nie zawiera adresu, pliku, limitu, tokenu ani dowolnego tekstu.
+- Wymagane są jednocześnie: `ARENA_WORKER_REMOTE_COMMANDS=1` na serwerze, rola Admin z CSRF oraz przełącznik na telefonie, domyślnie wyłączony i przypisany do pary adres–identyfikator Workera.
+- Polecenie jest jednorazowe i wygasa po 10 minutach, a odebrane bez raportu po 2 minutach. Wyłączenie zgody na telefonie odrzuca czekające polecenie.
+- Stop naciśnięty na telefonie blokuje zdalny Start do czasu naciśnięcia Start na telefonie.
+- Zdalny Start tylko włącza odbieranie zadań. Limity baterii, temperatury i pamięci sprawdza nadal telefon, a przydział zadania Arena.

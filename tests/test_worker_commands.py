@@ -1,0 +1,144 @@
+"""Panel -> phone commands: closed list, consent on the phone, one-time delivery."""
+import json
+
+import pytest
+
+import remote_worker_commands as rwc
+import server
+import worker_command_admin as wca
+from remote_worker_tokens import WorkerTokenStore
+from tests.test_arena_auth_v2_http import (  # noqa: F401  (fixtures)
+    DISPATCHED, ORIGIN, PASSWORD, call, http, login, raw_status, v2)
+
+W, OTHER = "phone-worker-01", "phone-worker-02"
+
+
+class Clock:
+    now = 1_800_000_000.0
+
+    def __call__(self):
+        return self.now
+
+
+@pytest.fixture
+def env(tmp_path):
+    db, clock = tmp_path / "w.sqlite3", Clock()
+    tokens = WorkerTokenStore(db, clock=clock)
+    return rwc.WorkerCommands(db, clock=clock), clock, tokens.issue(W), tokens.issue(OTHER), db
+
+
+def latest(env):
+    return rwc.read_commands(env[4], clock=env[1])["workers"][0]["commands"][0]
+
+
+def test_command_needs_known_phone_and_consent(env):
+    commands, _, token, _, _ = env
+    with pytest.raises(rwc.CommandRefused, match="unsupported"):
+        commands.send(W, "start", actor="arena")
+    commands.poll(W, False, machine_token=token)
+    with pytest.raises(rwc.CommandRefused, match="not_allowed"):
+        commands.send(W, "start", actor="arena")
+
+
+def test_command_is_delivered_once_and_reported(env):
+    commands, _, token, other, _ = env
+    commands.poll(W, True, machine_token=token)
+    commands.poll(OTHER, True, machine_token=other)
+    sent = commands.send(W, "start", actor="arena")
+    assert commands.poll(OTHER, True, machine_token=other) == {"state": "none"}
+    assert commands.poll(W, True, machine_token=token) == {
+        "state": "command", "command_id": sent["command_id"], "kind": "start"}
+    assert commands.poll(W, True, machine_token=token) == {"state": "none"}
+    with pytest.raises(ValueError):
+        commands.report(OTHER, sent["command_id"], "done", None, machine_token=other)
+    for _ in range(2):  # a lost reply may be repeated
+        assert commands.report(W, sent["command_id"], "refused", "stopped_on_phone",
+                               machine_token=token) == {"state": "recorded"}
+    with pytest.raises(ValueError):
+        commands.report(W, sent["command_id"], "done", None, machine_token=token)
+    assert (latest(env)["state"], latest(env)["reason"]) == ("refused", "stopped_on_phone")
+
+
+def test_old_command_is_never_delivered(env):
+    commands, clock, token, _, _ = env
+    commands.poll(W, True, machine_token=token)
+    commands.send(W, "start", actor="arena")
+    clock.now += rwc.TTL_SECONDS
+    assert latest(env)["state"] == "expired"
+    assert commands.poll(W, True, machine_token=token) == {"state": "none"}
+    commands.send(W, "connect", actor="arena")
+
+
+def test_unreported_command_expires_and_unblocks(env):
+    commands, clock, token, _, _ = env
+    commands.poll(W, True, machine_token=token)
+    sent = commands.send(W, "start", actor="arena")
+    commands.poll(W, True, machine_token=token)
+    with pytest.raises(rwc.CommandRefused, match="pending"):
+        commands.send(W, "connect", actor="arena")
+    clock.now += rwc.REPORT_SECONDS
+    commands.send(W, "connect", actor="arena")
+    with pytest.raises(ValueError):
+        commands.report(W, sent["command_id"], "done", None, machine_token=token)
+
+
+def test_stop_replaces_waiting_start(env):
+    commands, _, token, _, _ = env
+    commands.poll(W, True, machine_token=token)
+    commands.send(W, "start", actor="arena")
+    commands.send(W, "stop", actor="arena")
+    assert commands.poll(W, True, machine_token=token)["kind"] == "stop"
+    assert commands.poll(W, True, machine_token=token) == {"state": "none"}
+
+
+def test_switching_off_cancels_waiting_command(env):
+    commands, _, token, _, _ = env
+    commands.poll(W, True, machine_token=token)
+    commands.send(W, "start", actor="arena")
+    assert commands.poll(W, False, machine_token=token) == {"state": "none"}
+    assert latest(env)["reason"] == "switched_off"
+    assert commands.poll(W, True, machine_token=token) == {"state": "none"}
+
+
+@pytest.mark.parametrize("allowed", [1, "true", None])
+def test_flag_must_be_boolean(env, allowed):
+    with pytest.raises(ValueError):
+        env[0].poll(W, allowed, machine_token=env[2])
+
+
+def test_wrong_token_stores_nothing(env):
+    with pytest.raises(PermissionError):
+        env[0].poll(W, True, machine_token=env[3])
+    assert rwc.read_commands(env[4], clock=env[1])["workers"] == []
+
+
+def test_read_works_before_first_use(tmp_path):
+    assert rwc.read_commands(tmp_path / "empty.sqlite3")["workers"] == []
+
+
+def test_admin_route(http, monkeypatch, tmp_path):
+    db = tmp_path / "workers.sqlite3"
+    token = WorkerTokenStore(db).issue(W)
+    rwc.WorkerCommands(db).poll(W, True, machine_token=token)
+    monkeypatch.setattr(server, "DB", db)
+    body = {"worker_id": W, "kind": "start"}
+    cookie, csrf, _ = login(http, "arena")
+
+    def send(payload, **kw):
+        status, raw, _ = call(http, wca.SEND_PATH, "POST", payload, **{"cookie": cookie, "csrf": csrf, **kw})
+        return status, json.loads(raw)
+
+    monkeypatch.delenv(wca.ENV_SWITCH, raising=False)
+    assert send(body) == (503, {"error": "disabled", "reason_code": "disabled"})
+    monkeypatch.setenv(wca.ENV_SWITCH, "1")
+    assert send(body, csrf=None)[0] == 403
+    for bad in ({**body, "kind": "download"}, {**body, "kind": ["start"]}, {**body, "url": "x"}, {"worker_id": W}):
+        assert send(bad)[0] == 400
+    for user in ("op", "view"):
+        c, s, _ = login(http, user)
+        assert send(body, cookie=c, csrf=s)[0] == 403
+    assert send(body)[0] == 200
+    assert send(body) == (409, {"error": "pending", "reason_code": "pending"})
+    listed = rwc.read_commands(db)
+    assert listed["workers"][0]["listening"] is True and listed["workers"][0]["commands"][0]["actor"] == "arena"
+    assert token not in json.dumps(listed)

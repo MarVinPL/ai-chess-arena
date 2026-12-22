@@ -1,0 +1,153 @@
+"""Panel -> phone commands from one closed list, pulled by the phone.
+
+The Arena never connects to a phone. An Admin queues at most one command for
+one Worker; the Worker collects it over its own authenticated poll, and only
+while the person at the phone keeps "Pozwól sterować z panelu" switched on.
+A command is a request: the phone checks its own limits and may refuse. It
+never carries a path, URL, limit, token or free text, never assigns a job and
+never touches worker_job_safety, reservations or checkpoints.
+"""
+from contextlib import closing
+import re
+import secrets
+import sqlite3
+import time
+
+from remote_worker_tokens import WorkerTokenStore
+
+KINDS = ('connect', 'start', 'stop')
+REASONS = ('stopped_on_phone', 'not_connected', 'busy', 'unsupported', 'failed')
+TTL_SECONDS = 600
+# After delivery the phone has this long to report before the panel stops waiting.
+REPORT_SECONDS = 120
+LISTENING_SECONDS = 30
+HISTORY_LIMIT = 5
+_ID = re.compile(r'[0-9a-f]{32}\Z')
+
+
+class CommandRefused(ValueError):
+    """Closed reason vocabulary for the panel."""
+
+
+class WorkerCommands:
+    def __init__(self, path, *, clock=time.time):
+        self.path = str(path)
+        self.clock = clock
+        with closing(self._db()) as db, db:
+            db.execute('''CREATE TABLE IF NOT EXISTS worker_remote_control (
+                worker_id TEXT PRIMARY KEY, allowed INTEGER NOT NULL CHECK(allowed IN (0,1)),
+                seen_at REAL NOT NULL)''')
+            db.execute('''CREATE TABLE IF NOT EXISTS worker_remote_commands (
+                seq INTEGER PRIMARY KEY AUTOINCREMENT, command_id TEXT NOT NULL UNIQUE,
+                worker_id TEXT NOT NULL,
+                kind TEXT NOT NULL CHECK(kind IN ('connect','start','stop')),
+                state TEXT NOT NULL CHECK(state IN ('queued','delivered','done','refused','expired','replaced')),
+                reason TEXT, actor TEXT NOT NULL, created_at REAL NOT NULL, expires_at REAL NOT NULL,
+                delivered_at REAL, finished_at REAL)''')
+            db.execute('''CREATE UNIQUE INDEX IF NOT EXISTS worker_remote_commands_open
+                ON worker_remote_commands(worker_id) WHERE state IN ('queued','delivered')''')
+
+    def _db(self):
+        return sqlite3.connect(self.path, timeout=10)
+
+    @staticmethod
+    def _expire(db, worker_id, now):
+        db.execute("UPDATE worker_remote_commands SET state='expired',finished_at=? WHERE worker_id=? "
+                   "AND ((state='queued' AND expires_at<=?) OR (state='delivered' AND delivered_at<=?))",
+                   (now, worker_id, now, now - REPORT_SECONDS))
+
+    def _authenticated(self, db, worker_id, token, now):
+        if not WorkerTokenStore.authenticate_in_snapshot(db, worker_id, token, clock=lambda: now):
+            raise PermissionError('Worker authentication failed')
+
+    def send(self, worker_id, kind, *, actor):
+        """Admin queues one command. Stop replaces whatever was still open."""
+        WorkerTokenStore._worker(worker_id)
+        if kind not in KINDS or not isinstance(actor, str) or not 1 <= len(actor) <= 120:
+            raise ValueError('Invalid command')
+        with closing(self._db()) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            now = self.clock()
+            row = db.execute('SELECT allowed FROM worker_remote_control WHERE worker_id=?', (worker_id,)).fetchone()
+            if row is None:
+                raise CommandRefused('unsupported')
+            if row[0] != 1:
+                raise CommandRefused('not_allowed')
+            self._expire(db, worker_id, now)
+            if kind == 'stop':
+                db.execute("UPDATE worker_remote_commands SET state='replaced',finished_at=? "
+                           "WHERE worker_id=? AND state IN ('queued','delivered')", (now, worker_id))
+            elif db.execute("SELECT 1 FROM worker_remote_commands WHERE worker_id=? "
+                            "AND state IN ('queued','delivered')", (worker_id,)).fetchone():
+                raise CommandRefused('pending')
+            command_id = secrets.token_hex(16)
+            db.execute('INSERT INTO worker_remote_commands (command_id,worker_id,kind,state,actor,created_at,expires_at) '
+                       "VALUES (?,?,?,'queued',?,?,?)", (command_id, worker_id, kind, actor, now, now + TTL_SECONDS))
+        return {'command_id': command_id, 'kind': kind, 'state': 'queued', 'expires_at': now + TTL_SECONDS}
+
+    def poll(self, worker_id, allowed, *, machine_token):
+        """Record the phone's switch and hand over at most one command, once."""
+        if type(allowed) is not bool:
+            raise ValueError('Invalid remote control flag')
+        with closing(self._db()) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            now = self.clock()
+            self._authenticated(db, worker_id, machine_token, now)
+            db.execute('INSERT INTO worker_remote_control VALUES (?,?,?) ON CONFLICT(worker_id) DO UPDATE '
+                       'SET allowed=excluded.allowed,seen_at=excluded.seen_at', (worker_id, int(allowed), now))
+            self._expire(db, worker_id, now)
+            if not allowed:
+                db.execute("UPDATE worker_remote_commands SET state='refused',reason='switched_off',finished_at=? "
+                           "WHERE worker_id=? AND state IN ('queued','delivered')", (now, worker_id))
+                return {'state': 'none'}
+            row = db.execute("SELECT command_id,kind FROM worker_remote_commands "
+                             "WHERE worker_id=? AND state='queued'", (worker_id,)).fetchone()
+            if row is None:
+                return {'state': 'none'}
+            db.execute("UPDATE worker_remote_commands SET state='delivered',delivered_at=? WHERE command_id=?",
+                       (now, row[0]))
+            return {'state': 'command', 'command_id': row[0], 'kind': row[1]}
+
+    def report(self, worker_id, command_id, outcome, reason, *, machine_token):
+        """The phone reports a delivered command; a repeated equal report is fine."""
+        if (not isinstance(command_id, str) or not _ID.fullmatch(command_id)
+                or not ((outcome == 'done' and reason is None) or (outcome == 'refused' and reason in REASONS))):
+            raise ValueError('Invalid command report')
+        with closing(self._db()) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            now = self.clock()
+            self._authenticated(db, worker_id, machine_token, now)
+            row = db.execute('SELECT state,reason FROM worker_remote_commands WHERE command_id=? AND worker_id=?',
+                             (command_id, worker_id)).fetchone()
+            if row == (outcome, reason):
+                return {'state': 'recorded'}
+            if row is None or row[0] != 'delivered':
+                raise ValueError('Command is not awaiting a report')
+            db.execute('UPDATE worker_remote_commands SET state=?,reason=?,finished_at=? WHERE command_id=?',
+                       (outcome, reason, now, command_id))
+        return {'state': 'recorded'}
+
+
+def read_commands(path, *, clock=time.time):
+    """Read-only panel view: the phone's switch and its latest commands."""
+    now = clock()
+    with closing(sqlite3.connect(path, timeout=10)) as db:
+        db.execute('PRAGMA query_only=ON')
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='worker_remote_control'").fetchone():
+            return {'observed_at': now, 'workers': []}
+        workers = {}
+        for worker_id, allowed, seen_at in db.execute(
+                'SELECT worker_id,allowed,seen_at FROM worker_remote_control ORDER BY worker_id'):
+            workers[worker_id] = {'worker_id': worker_id, 'allowed': allowed == 1, 'seen_at': seen_at,
+                                  'listening': allowed == 1 and 0 <= now - seen_at <= LISTENING_SECONDS,
+                                  'commands': []}
+            for row in db.execute(
+                    'SELECT command_id,kind,state,reason,actor,created_at,expires_at,delivered_at,finished_at '
+                    'FROM worker_remote_commands WHERE worker_id=? ORDER BY seq DESC LIMIT ?', (worker_id, HISTORY_LIMIT)):
+                item = dict(zip(('command_id', 'kind', 'state', 'reason', 'actor', 'created_at', 'expires_at',
+                                 'delivered_at', 'finished_at'), row))
+                if ((item['state'] == 'queued' and item['expires_at'] <= now)
+                        or (item['state'] == 'delivered' and item['delivered_at'] <= now - REPORT_SECONDS)):
+                    item['state'] = 'expired'
+                workers[worker_id]['commands'].append(item)
+        return {'observed_at': now, 'workers': list(workers.values())}

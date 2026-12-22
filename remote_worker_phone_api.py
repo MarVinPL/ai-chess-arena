@@ -29,6 +29,8 @@ ROUTES = frozenset({
     "/api/remote-workers/resource-models",
     "/api/remote-workers/resource-request",
     "/api/remote-workers/resource-complete",
+    "/api/remote-workers/command-poll",
+    "/api/remote-workers/command-result",
 })
 
 
@@ -52,6 +54,10 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
             if path.endswith("/resource-request") else
             {"worker_id", "token", "nonce", "reservation_id", "outcome", "sha256", "size_bytes"}
             if path.endswith("/resource-complete") else
+            {"worker_id", "token", "nonce", "allowed"}
+            if path.endswith("/command-poll") else
+            {"worker_id", "token", "nonce", "command_id", "outcome", "reason"}
+            if path.endswith("/command-result") else
             {"worker_id", "token", "nonce", "result"}
             if path.endswith("/job-result") else
             {"worker_id", "token", "nonce", "job_id", "lease_token"}
@@ -172,6 +178,18 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
                     worker_id, payload["reservation_id"], payload["outcome"],
                     payload["sha256"], payload["size_bytes"], machine_token=token,
                 ))
+        elif path.endswith(("/command-poll", "/command-result")):
+            from worker_command_admin import enabled
+            if not enabled():
+                response["state"] = "disabled"
+            else:
+                from remote_worker_commands import WorkerCommands
+                commands = WorkerCommands(db)
+                if path.endswith("/command-poll"):
+                    response.update(commands.poll(worker_id, payload["allowed"], machine_token=token))
+                else:
+                    response.update(commands.report(worker_id, payload["command_id"], payload["outcome"],
+                                                    payload["reason"], machine_token=token))
         elif path.endswith("/model-source"):
             from remote_worker_model_registry import worker_assignment_source
             approved = worker_assignment_source(db, worker_id, token)
@@ -200,7 +218,8 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
     except (ValueError, TypeError, json.JSONDecodeError):
         # A stale/invalid result is a conflict; no lease or checkpoint changed.
         code = 409 if path.endswith(("/job-result", "/native-stop-report", "/model-source", "/resource-poll", "/resource-validate",
-                                        "/resource-models", "/resource-request", "/resource-complete")) else 400
+                                        "/resource-models", "/resource-request", "/resource-complete",
+                                        "/command-result")) else 400
         handler.send_json({"error": "Niedozwolony lub nieaktualny stan Workera"}, code)
     except Exception:
         # Never disclose secrets, private paths, database schemas or tracebacks.
