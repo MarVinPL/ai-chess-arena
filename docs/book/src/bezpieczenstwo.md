@@ -327,3 +327,7 @@ Poświadczenie Workera jest sprawdzane ponownie w tej samej transakcji SQLite co
 Ważność 300 s mierzy `CLOCK_BOOTTIME` powiązany z identyfikatorem uruchomienia systemu, więc cofnięcie zegara jej nie wydłuża, a restart hosta ją kończy. Ponowienie nie odnawia czasu. Telefon dostaje tylko SHA-256 przyszłego tokenu fencingu; sam token i stara dzierżawa STOP nigdy nie są zwracane.
 
 Klient Android nie podąża za przekierowaniami, odrzuca zduplikowane lub nadmiarowe metadane (razem do 4096 B), kompresję, inny rozmiar i inny digest. Limit 4096 B jest sprawdzany po sparsowaniu nagłówków; w trakcie parsowania działają tylko wbudowane limity biblioteki HTTP.
+
+## Allowlista pakietu nord (#869)
+
+W `model_allowlist.py` pakiet `nord` (wieloplikowy zestaw bez pojedynczego pliku GGUF) jest zwolniony z wymagania pojedynczego przypiętego adresu `download_url` wyłącznie wtedy, gdy `meta.engine == 'nord'` oraz jego dokładny pin artefaktu (`exact`) został wcześniej zweryfikowany względem wkompilowanego manifestu `nord_pack_manifest.py` (repozytorium, rewizja, rozmiar i SHA-256 kanonicznego manifestu). Pozostałe kontrole allowlisty (zatwierdzona decyzja, zgodność repozytorium, licencja, wykluczenia) oraz walidacja każdego ruchu po stronie Areny pozostają bez zmian; w `server.py` pomijany jest jedynie lokalny test Passkey na runtime VPS, na którym `nord` nie działa.
