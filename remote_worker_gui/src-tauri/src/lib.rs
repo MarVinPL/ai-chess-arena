@@ -803,10 +803,11 @@ async fn engine_comparison_status() -> Result<serde_json::Value, String> {
                 .map(|(engine, contender)| serde_json::json!({"engine": engine, "contender": contender})).collect::<Vec<_>>(),
             "saved": android_engine_comparison::saved(&engine_comparison_dir()?),
             "live": android_engine_comparison::live(),
+            "test_app": android_test_update::enabled(),
         }))).await.map_err(|_| "Odczyt porównania przerwany".to_string())?
     }
     #[cfg(not(target_os = "android"))]
-    { Ok(serde_json::json!({"ready": [], "saved": [], "live": null})) }
+    { Ok(serde_json::json!({"ready": [], "saved": [], "live": null, "test_app": false})) }
 }
 
 /// Runs until all positions are answered, the person pauses or the engine fails.
