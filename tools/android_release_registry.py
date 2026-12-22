@@ -1454,8 +1454,8 @@ def release_metadata(api, code):
     return project_release_metadata(request, code, lifecycle[code]["signed"][0], receipt)
 
 
-# Older published releases may be deleted (the tag stays); these newest ones never.
-RETAINED_RELEASES = 3
+# Cleanup keeps these newest releases; see scripts/worker_release_retention.py.
+RETAINED_RELEASES = 2
 
 
 def retained_codes(records, codes):
@@ -1468,8 +1468,8 @@ def retained_codes(records, codes):
 def release_candidates(api):
     """Project current V1 publications from one validated registry snapshot.
 
-    A release outside the retention window may be absent. A missing retained
-    release, or a deleted tag of a present one, still fails closed.
+    A release deleted on GitHub is simply no candidate. An unknown release, or
+    a present one whose evidence or tag changed, still fails closed.
     """
     baseline, records, claims, receipts, lifecycle = read_registry(api, include_lifecycle=True)
     require(baseline is not None, "release registry is not initialized")
@@ -1486,8 +1486,7 @@ def release_candidates(api):
         require(tag not in published, "duplicate Worker publication")
         published[tag] = release
     expected = {records[code]["release_tag"] for code in receipts}
-    retained = {records[code]["release_tag"] for code in retained_codes(records, receipts)}
-    require(retained <= published.keys() <= expected, "incomplete Worker publications")
+    require(published.keys() <= expected, "Worker publication without a receipt")
 
     candidates = []
     for code in sorted(receipts):

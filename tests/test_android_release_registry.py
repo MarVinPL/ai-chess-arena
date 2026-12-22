@@ -759,14 +759,12 @@ def test_release_candidates_include_both_channels_at_same_base_version(tmp_path,
     ]
 
 
-@pytest.mark.parametrize("fault", ["not-reconciled", "missing", "duplicate", "changed-asset", "changed-tag"])
+@pytest.mark.parametrize("fault", ["not-reconciled", "duplicate", "changed-asset", "changed-tag"])
 def test_release_candidates_reject_incomplete_publications(claimed_release, fault):
     api, operation, code = claimed_release
     if fault != "not-reconciled":
         registry.reconcile_publication(api, operation, code)
-    if fault == "missing":
-        api.releases.clear()
-    elif fault == "duplicate":
+    if fault == "duplicate":
         api.releases.append(dict(api.releases[0]))
     elif fault == "changed-asset":
         api.published_assets[81][0]["id"] += 500

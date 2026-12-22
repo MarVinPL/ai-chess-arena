@@ -72,13 +72,17 @@ def test_apk_that_differs_from_the_registry_is_refused(field, value):
 
 def test_windows_manifest_must_point_at_the_published_installer():
     manifest, setup = windows()
-    with pytest.raises(m.ReleaseIndexError, match="missing release"):
-        m.build_index([], [], manifest, NOW)
     with pytest.raises(m.ReleaseIndexError, match="draft"):
         m.build_index([], [setup | {"draft": True}], manifest, NOW)
     manifest["platforms"]["windows-x86_64"]["url"] = "https://example.test/setup.exe"
     with pytest.raises(m.ReleaseIndexError, match="unexpected file"):
         m.build_index([], [setup], manifest, NOW)
+
+
+def test_deleted_windows_release_is_an_empty_channel():
+    manifest, _setup = windows()
+    index = m.build_index([], [], manifest, NOW)
+    assert index["apps"]["worker-windows"] == {"latest": None, "prerelease": None}
 
 
 def test_windows_manifest_is_read_from_the_stable_release():

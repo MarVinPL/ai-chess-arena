@@ -98,7 +98,8 @@ def windows_channels(manifest: dict | None, releases: dict[str, dict]) -> dict:
     require(platform["url"] == url, "Windows manifest points at an unexpected file")
     require(bool(platform["signature"]), "Windows manifest has no signature")
     tag = f"worker-windows-v{version}"
-    require(tag in releases, f"missing release {tag}")
+    if tag not in releases:  # deleted on GitHub
+        return result
     result["latest"] = entry(
         releases[tag], published_asset(releases[tag], windows.asset_name(version)),
         version=version, abi="x86_64", url=url,
