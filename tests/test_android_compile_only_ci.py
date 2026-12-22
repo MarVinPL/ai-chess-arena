@@ -63,7 +63,7 @@ def test_compile_only_exact_routing_and_real_build_on_both_events():
         assert "contents: read" in section and "secrets:" not in section
     assert "github.ref == 'refs/heads/main'" in CALLER.split("\n  android_main:", 1)[1]
     assert "continue-on-error:" not in BUILD
-    assert "npx --no-install tauri android build --apk --target aarch64 --ci --debug" in BUILD
+    assert "npx --no-install tauri android build --apk --target aarch64 --ci\n" in BUILD
     assert BUILD.index("Compile Android Worker") < BUILD.index("Verify signature and SHA-256")
     rust = (WF / "worker-rust-tests.yml").read_text()
     assert all(f"      - '{p}'" in rust for p in POLICY)
@@ -147,9 +147,11 @@ def test_compile_only_verifier_success_and_refusal_without_android_runtime():
         (root / "android").mkdir()
         for name in ("verify_apk_launcher.py", "verify_apk_backup.py"):
             (root / "android" / name).write_text('import os; assert os.environ["MOCK_MANIFEST"] == "yes"\n')
-        apk = root / "src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk"
+        (root / "android/verify_apk_release_variant.py").write_text(
+            'import os; assert os.environ["MOCK_VARIANT"] == "release"\n')
+        apk = root / "src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk"
         apk.parent.mkdir(parents=True)
-        for case in ("valid", "missing", "cert", "signature", "version", "manifest", "library", "elf", "alignment"):
+        for case in ("valid", "missing", "cert", "signature", "version", "manifest", "debuggable", "library", "elf", "alignment"):
             apk.unlink(missing_ok=True)
             if case != "missing":
                 with zipfile.ZipFile(apk, "w") as z:
@@ -163,6 +165,7 @@ def test_compile_only_verifier_success_and_refusal_without_android_runtime():
                        MOCK_SIGN="no" if case == "signature" else "yes",
                        MOCK_VERSION="bad" if case == "version" else "1.2.3",
                        MOCK_MANIFEST="no" if case == "manifest" else "yes",
+                       MOCK_VARIANT="debug" if case == "debuggable" else "release",
                        MOCK_ALIGN="no" if case == "alignment" else "yes")
             r = subprocess.run(["bash", "-c", body], cwd=root, env=env, text=True, capture_output=True)
             assert (r.returncode == 0) == (case == "valid"), (case, r.stdout, r.stderr)

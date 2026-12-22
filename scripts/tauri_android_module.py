@@ -295,6 +295,15 @@ APP_SHA = ("414f1a3ee3a3115fba827ebb7a05deb30f8a1558e5f4393d1063d7abaccc2df0",
 LIB_MIGRATED_SHA = "a877cf966893f041821263ace53178ebc2960cc1264d1b1928eb8995b7a5fd04"
 RUST_NORMALIZED_SHA = "11f4c937fcedfc2bdee528694a4c5c1ea27ec28c98a4015a6fdc419a142dd39f"
 NATIVE_PACKAGING = b"    packaging {\n        jniLibs.useLegacyPackaging = true\n    }\n"
+# android/configure_release_build.py: throwaway signature, no debuggable, no R8.
+RELEASE_TYPE = (
+    b'        getByName("release") {\n'
+    b'            optimization {\n               enable = true\n            }\n')
+RELEASE_TYPE_SET = (
+    b'        getByName("release") {\n'
+    b'            signingConfig = signingConfigs.getByName("debug")\n'
+    b'            isDebuggable = false\n'
+    b'            optimization {\n               enable = false\n            }\n')
 PROBE = b"\n// fingerprint-change-test\n"
 
 
@@ -311,6 +320,8 @@ def normalize_app(data):
         require(data.count(b"android {\n" + NATIVE_PACKAGING) == 1 and
                 data.count(NATIVE_PACKAGING) == 1, "unqualified native packaging placement")
         data = data.replace(b"android {\n" + NATIVE_PACKAGING, b"android {\n", 1)
+    if RELEASE_TYPE_SET in data:
+        data = data.replace(RELEASE_TYPE_SET, RELEASE_TYPE, 1)
     data, n = re.subn(rb"(?m)^        minSdk = (?:[1-9]|[1-3][0-9])$", b"        minSdk = @MIN@", data)
     require(n == 1, "unqualified app minSdk")
     data, n = re.subn(rb'(?m)^    rootDirRel = "(?:\.\./){1,6}\.\./?"$', b'    rootDirRel = "@ROOT@"', data)

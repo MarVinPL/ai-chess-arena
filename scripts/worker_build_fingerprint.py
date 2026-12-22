@@ -82,7 +82,7 @@ def fingerprint_android_pr(
         or not isinstance(inputs.version_name, str)
         or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", inputs.version_name)
         or inputs.abi != "arm64-v8a"
-        or inputs.mode != "debug"
+        or inputs.mode != "release"
         or not _complete_digests(inputs.materials, MATERIALS)
         or not _complete_digests(inputs.toolchains, TOOLCHAINS)
     ):

@@ -86,6 +86,9 @@ mod android_nord_engine;
 mod android_nord_pack;
 #[cfg(target_os = "android")]
 mod android_nord_dm;
+// Issue #869: v5 Arena jobs on the nord engine.
+#[cfg(target_os = "android")]
+mod android_nord_executor;
 // Issue #864: packaged engines and the person's choice between them.
 #[cfg(any(target_os = "android", all(test, unix)))]
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
@@ -577,6 +580,18 @@ fn nord_engine_packaged() -> bool {
         .unwrap_or(false)
 }
 
+/// #869: nord may take Arena jobs: packaged, CPU supported, turned on (not the
+/// separate test app) and the pinned pack downloaded and verified.
+#[cfg(target_os = "android")]
+fn nord_plays_arena() -> Result<bool, String> {
+    Ok(android_native_executor::NORD_DISPATCH_ENABLED
+        && !android_nord_pack::test_build()
+        && nord_engine_packaged()
+        && android_engine_catalog::nord_cpu_supported()
+        && android_nord_pack::enabled_in(&nord_settings_dir()?)
+        && android_nord_pack::is_complete(&nord_pack_root()?))
+}
+
 /// App-private directory (outside the GGUF cache) that keeps the llama.cpp choice.
 #[cfg(target_os = "android")]
 fn engine_settings_dir() -> Result<std::path::PathBuf, String> {
@@ -626,6 +641,10 @@ fn set_worker_engine_enabled(id: String, enabled: bool) -> Result<(), String> {
         if engine == Engine::Nord && enabled {
             if !nord_engine_packaged() { return Err("Ta wersja aplikacji nie zawiera silnika nord".into()); }
             if !nord_cpu_supported() { return Err("Procesor tego telefonu nie obsługuje silnika nord".into()); }
+        }
+        if engine == Engine::Nord && !enabled {
+            // #869: release the warm Arena engine (about 5 GB RAM).
+            android_nord_executor::shutdown_session()?;
         }
         set_enabled(&idle, engine, enabled, &engine_settings_dir()?, &nord_settings_dir()?)
     }
@@ -704,6 +723,9 @@ async fn nord_experiment_remove() -> Result<(), String> {
         nord_require_enabled()?;
         let root = nord_pack_root()?;
         if android_nord_pack::busy() { return Err("Najpierw przerwij pobieranie lub test".into()); }
+        // #869: never delete files a running or warm Arena engine still uses.
+        let _idle = android_local_llama::acquire_local_operation()?;
+        android_nord_executor::shutdown_session()?;
         android_nord_pack::cancel_system(&root, &android_nord_dm::AndroidDownloads);
         android_nord_pack::remove_all(&root)
     }
@@ -719,6 +741,8 @@ async fn nord_experiment_test() -> Result<serde_json::Value, String> {
         // One engine at a time: the same permit guards llama.cpp jobs (#864).
         let operation = android_local_llama::acquire_local_operation()?;
         let busy = android_nord_pack::acquire()?;
+        // #869: one nord process at a time; the test starts its own.
+        android_nord_executor::shutdown_session()?;
         let root = nord_pack_root()?;
         let engine = android_nord_engine::engine_path(&android_embedded_llama::native_library_dir()?);
         tauri::async_runtime::spawn_blocking(move || {
@@ -1786,12 +1810,36 @@ async fn execute_phone_inference_once(
                     android_native_executor::Outcome::StopReportDelivered => Ok(serde_json::json!({"state": "stop_report_delivered"})),
                 };
             }
+            DispatchRoute::NordV5 => {
+                // #869: only when the person has turned nord on; never llama.cpp or Termux.
+                if !nord_plays_arena()? {
+                    return Ok(serde_json::json!({"state": "engine_disabled"}));
+                }
+                let engine = android_nord_engine::engine_path(&android_embedded_llama::native_library_dir()?);
+                return match android_nord_executor::run(server, worker_id, permit, _credential_use, assignment,
+                        engine, nord_pack_root()?).await? {
+                    android_native_executor::Outcome::AwaitingSupervisor => Ok(serde_json::json!({"state": "awaiting_supervisor"})),
+                    android_native_executor::Outcome::MoveReceived(state) => Ok(serde_json::json!({"state": state})),
+                    android_native_executor::Outcome::StopReportDelivered => Ok(serde_json::json!({"state": "stop_report_delivered"})),
+                };
+            }
             DispatchRoute::Blocked => return Ok(serde_json::json!({"state": "blocked"})),
             DispatchRoute::Legacy => permit.mark_legacy_generation(),
         }
         let state = assignment.get("state").and_then(serde_json::Value::as_str)
             .ok_or("Brak stanu przydziału Areny")?;
         if state == "none" {
+            // #869: with llama.cpp turned off and nord on and ready, the phone
+            // offers the pinned Qwen4 pack (protocol 5). One engine at a time.
+            if android_native_executor::NATIVE_DISPATCH_ENABLED
+                && !android_engine_catalog::llama_enabled_in(&engine_settings_dir()?)
+                && nord_plays_arena()?
+            {
+                let ready = android_update_coordinator::announce_phone_ready(
+                    &server, &worker_id, &token, &android_nord_engine::pack_manifest_sha256(), 5, Some("nord"),
+                ).await?;
+                return Ok(serde_json::json!({"state": ready}));
+            }
             // #864: a turned-off engine is never advertised, so no new job
             // arrives. A job assigned earlier, STOP and recovery above still run.
             if !android_engine_catalog::llama_enabled_in(&engine_settings_dir()?) {
@@ -1810,14 +1858,14 @@ async fn execute_phone_inference_once(
                 };
                 let ready = android_update_coordinator::announce_phone_ready(
                     &server, &worker_id, &token, &digest,
-                    android_native_readiness::NATIVE_PROTOCOL_VERSION,
+                    android_native_readiness::NATIVE_PROTOCOL_VERSION, None,
                 ).await?;
                 return Ok(serde_json::json!({"state": ready}));
             }
             let model_alias = android_local_llama::probe_local_model_alias().await?;
             let ready = android_update_coordinator::announce_phone_ready(
                 &server, &worker_id, &token, &model_alias,
-                android_update_coordinator::PHONE_PROTOCOL_VERSION,
+                android_update_coordinator::PHONE_PROTOCOL_VERSION, None,
             ).await?;
             return Ok(serde_json::json!({"state": ready}));
         }
@@ -1905,17 +1953,20 @@ async fn reconcile_idle_phone_after_update(
         }
         // A local llama.cpp SHA alias is a routing check, NOT byte-level GGUF
         // attestation. No new inference job is started by this command.
-        let (digest, protocol) = if android_native_executor::NATIVE_DISPATCH_ENABLED {
+        let (digest, protocol, engine) = if android_native_executor::NATIVE_DISPATCH_ENABLED
+            && !android_engine_catalog::llama_enabled_in(&engine_settings_dir()?) && nord_plays_arena()? {
+            (android_nord_engine::pack_manifest_sha256(), 5, Some("nord"))
+        } else if android_native_executor::NATIVE_DISPATCH_ENABLED {
             let root = android_model_quic::android_gguf_cache_root()?;
             (android_native_readiness::current(&root)
                 .ok_or("Brak zweryfikowanego modelu GGUF w pamięci telefonu")?,
-             android_native_readiness::NATIVE_PROTOCOL_VERSION)
+             android_native_readiness::NATIVE_PROTOCOL_VERSION, None)
         } else {
             (android_local_llama::probe_local_model_alias().await?,
-             android_update_coordinator::PHONE_PROTOCOL_VERSION)
+             android_update_coordinator::PHONE_PROTOCOL_VERSION, None)
         };
         let status = android_update_coordinator::announce_phone_ready(
-            &server, &worker_id, &token, &digest, protocol,
+            &server, &worker_id, &token, &digest, protocol, engine,
         ).await?;
         if status != "ready" {
             return Err("Arena nie potwierdziła bezczynnego Workera".into());
@@ -2437,7 +2488,7 @@ mod manual_benchmark_gate_tests {
 mod tls_provider_tests {
     #[test]
     fn ring_provider_installs_and_https_client_builds() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        crate::tls::ensure_provider();
         assert!(rustls::crypto::CryptoProvider::get_default().is_some());
         crate::tls::client_builder().build().expect("https client with ring provider");
     }

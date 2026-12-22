@@ -136,7 +136,7 @@ class CiToolchainContractTests(unittest.TestCase):
         )
         self.assertIn("GRADLE_KEY: ${{ steps.modules.outputs.key }}", measurement)
         self.assertIn('python3 -m scripts.worker_build_measurements "$GRADLE_KEY"', measurement)
-        self.assertIn("tauri android build --apk --target aarch64 --ci --debug", compile_step)
+        self.assertIn("tauri android build --apk --target aarch64 --ci\n", compile_step)
         self.assertNotRegex(compile_step, r"(?m)^        (?:if|continue-on-error):")
 
     def test_toolchain_only_isolated(self):
