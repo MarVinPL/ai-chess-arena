@@ -202,7 +202,7 @@ ACCEPTED = {
     "native-stop-proof-poll": (200, False), "native-stop-recovery": (409, False),
     "native-stop-report": (409, False), "ready": (200, True), "resource-complete": (200, True),
     "resource-models": (200, False), "resource-poll": (200, False), "resource-request": (200, True),
-    "resource-validate": (200, False), "resume-authorize": (409, False),
+    "resource-validate": (200, True), "resume-authorize": (409, False),
     "resume-checkpoint": (409, False), "telemetry-consent": (200, True), "telemetry-report": (200, True),
     "update-event": (200, True), "update-hold-status": (200, False),
     "update-journal-evidence": (200, False), "update-pause-poll": (200, False),

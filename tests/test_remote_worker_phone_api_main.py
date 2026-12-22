@@ -390,3 +390,27 @@ def test_preparation_routes_contract(gateway, monkeypatch):
     assert post("resource-complete", {**auth, "reservation_id": "a"*64, "outcome": "prepared"})[0] == 400
     with closing(sqlite3.connect(path)) as db, db:
         assert db.execute("SELECT count(*) FROM worker_resource_reservations").fetchone() == (0,)
+
+
+def test_long_download_keeps_its_preparation_reservation(gateway, monkeypatch, tmp_path):
+    """A download sends only resource-validate, for longer than the heartbeat window."""
+    from tests.test_worker_preparation_requests import ART, seed_admitted
+    post = gateway[2]
+    import league
+    path = tmp_path / "preparation.sqlite3"
+    monkeypatch.setattr(league, "DB", path)
+    monkeypatch.setattr(server, "DB", path)
+    league.init()
+    token = WorkerTokenStore(path).issue(WORKER, ttl_seconds=600)
+    auth = credentials(token)
+    monkeypatch.setenv("ARENA_PHONE_WORKER_API_ENABLED", "1")
+    artifact = dict(ART, model_id=41, version_id=42, decision_id=43, sha256="d" * 64,
+                    repo_id="test/long-download")
+    seed_admitted(path, artifact, name="Long download")
+    code, hold = post("resource-request", {**auth, "model_id": 41, "version_id": 42})
+    assert code == 200, hold
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("UPDATE worker_heartbeats SET observed_at=observed_at-90")
+    code, body = post("resource-validate", {**auth, "reservation_id": hold["reservation_id"],
+                                            "purpose": "prepare_gguf"})
+    assert code == 200 and body["state"] == "resource_reserved", body
