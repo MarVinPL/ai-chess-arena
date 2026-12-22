@@ -313,6 +313,12 @@ Test na Redmi Note 14 Pro+ (HyperOS 3, Android 16) wykazał problemy, które dot
 - **Plik wykonywalny w jniLibs.** `scripts/verify_android_native.py` odrzuca `libnord_engine.so` („unexpected ELF interpreter”), bo jest to plik wykonywalny PIE, a nie biblioteka. Zanim nord trafi do builda CI, weryfikator musi dostać osobną, jawną regułę dla tego pliku.
 - **Postęp i szacowany czas.** Przy pobieraniu wielogigabajtowym użytkownik oczekuje procentu, szybkości i szacowanego czasu (eksperyment liczy je w UI z ostatniej minuty).
 
+## Zapasowe pobieranie aktualizacji (#917)
+
+Oficjalny Worker Android pobiera APK najpierw z GitHuba. Gdy to się nie uda (błąd, limit, zerwane albo uszkodzone pobranie), zaczyna od nowa z kopii na serwerze Areny: `https://apk.148-113-182-137.sslip.io/releases/<tag>/<plik APK>`. Dozwolony jest tylko ten adres z dokładną nazwą wybranego APK i bez przekierowań. Rozmiar, SHA-256, pakiet, certyfikat i `versionCode` są sprawdzane tak samo jak dla pliku z GitHuba. Gdy zawiodą oba źródła, komunikat podaje oba powody.
+
+Lista wydań pochodzi jak dotąd z feedu Areny. Od #917 feed nie zużywa limitu API GitHuba i działa z kopii na serwerze, gdy GitHub nie odpowiada (rozdział CI/CD). Ta część działa też w już zainstalowanych Workerach, a zapasowe pobieranie APK dopiero od wydania z tą zmianą.
+
 ## Aktualizacje aplikacji testowej Qwen4 (#887)
 
 Aplikacja „Worker Qwen4 test” ma własny, prosty aktualizator (`android_test_update.rs`, `WorkerTestUpdate.kt`). Oficjalny Worker go nie używa: komendy sprawdzają `ARENA_TEST_APP_UPDATES=1`, a klasa Kotlin trafia tylko do buildu testowego.

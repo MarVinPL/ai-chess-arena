@@ -1,6 +1,6 @@
 name: Worker release index (Issue #856)
 
-# Rebuilds index.json for the Android Worker and both channels from the published
+# Rebuilds index.json and android-candidates.json (read by the Arena, #917) for the Android Worker and both channels from the published
 # releases. Windows keeps its own index: worker-windows-stable/latest.json. No signing secrets and no PR events. A failed build keeps the
 # previously published index.
 on:
@@ -43,10 +43,14 @@ jobs:
       - name: Build index.json from published releases
         env:
           GH_TOKEN: ${{ github.token }}
+          # Public ids of the two rulesets that protect the registry tags.
+          ANDROID_RELEASE_RULESET_ID: '28413459'
+          ANDROID_RELEASE_CREATION_RULESET_ID: '28436624'
         run: |
           set -euo pipefail
-          python3 scripts/release_index.py --out "$RUNNER_TEMP/index.json"
-          cat "$RUNNER_TEMP/index.json"
+          python3 scripts/release_index.py --out "$RUNNER_TEMP/index.json" \
+            --candidates-out "$RUNNER_TEMP/android-candidates.json"
+          cat "$RUNNER_TEMP/index.json" "$RUNNER_TEMP/android-candidates.json"
       - name: Replace index.json in the worker-index release
         if: github.event_name != 'workflow_dispatch' || inputs.publish
         env:
@@ -60,4 +64,4 @@ jobs:
               --title 'Worker: indeks wydań' \
               --notes 'Plik index.json wskazuje najnowsze wydania Workera Android w obu kanałach. Nie zawiera instalatorów.'
           fi
-          gh release upload worker-index "$RUNNER_TEMP/index.json" --clobber
+          gh release upload worker-index "$RUNNER_TEMP/index.json" "$RUNNER_TEMP/android-candidates.json" --clobber

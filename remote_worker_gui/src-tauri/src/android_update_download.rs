@@ -50,6 +50,17 @@ fn official_asset_api_url(url: &Url) -> bool {
                 && id.parse::<u64>().is_ok_and(|value| value > 0))
 }
 
+pub(crate) const MIRROR_PREFIX: &str = "https://apk.148-113-182-137.sslip.io/releases/";
+
+/// `MIRROR_PREFIX/<release tag>/<this APK>`, nothing else.
+fn official_mirror_url(url: &Url, name: &str) -> bool {
+    let Some(path) = url.as_str().strip_prefix(MIRROR_PREFIX) else { return false };
+    path.split_once('/').is_some_and(|(tag, file)| {
+        file == name && tag.starts_with("worker-v")
+            && tag.bytes().all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
+    })
+}
+
 fn download_client() -> Result<Client, String> {
     crate::tls::client_builder()
         .redirect(redirect::Policy::custom(|attempt| {
@@ -65,19 +76,31 @@ fn download_client() -> Result<Client, String> {
         .map_err(|_| "Nie udało się utworzyć klienta pobierania".to_owned())
 }
 
+/// GitHub first, then the copy on the Arena server (#917).
 /// A plain callback keeps the transfer testable without an Android context.
 pub(crate) async fn download_apk_to_private_dir<F: FnMut(u64, u64)>(
     client: &Client,
     candidate: &ApkCandidate,
+    mirror: &str,
     target: &Path,
     progress: F,
 ) -> Result<(), String> {
     let url = Url::parse(&candidate.download_url)
         .map_err(|_| "Nieprawidłowy adres APK")?;
-    if !official_asset_api_url(&url) {
+    let mirror = Url::parse(mirror).map_err(|_| "Nieprawidłowy adres APK")?;
+    if !official_asset_api_url(&url) || !official_mirror_url(&mirror, &candidate.name) {
         return Err("Nieoficjalny adres APK".into());
     }
-    receive_apk(client, url, official_asset_redirect, candidate, target, progress).await
+    receive_with_fallback(client, url, mirror, candidate, target, progress).await
+}
+
+async fn receive_with_fallback<F: FnMut(u64, u64)>(
+    client: &Client, url: Url, mirror: Url, candidate: &ApkCandidate, target: &Path, mut progress: F,
+) -> Result<(), String> {
+    let Err(primary) = receive_apk(client, url, official_asset_redirect, candidate, target, &mut progress).await
+        else { return Ok(()) };
+    receive_apk(client, mirror, |_| false, candidate, target, &mut progress).await
+        .map_err(|fallback| format!("{primary} (GitHub). Serwer zapasowy: {fallback}"))
 }
 
 /// The caller has already checked `url` against its own allowed source.
@@ -160,6 +183,7 @@ pub(crate) fn staged_apk_path(
 pub(crate) async fn stage_candidate(
     app: &tauri::AppHandle,
     candidate: ApkCandidate,
+    mirror: &str,
     operation_id: &str,
 ) -> Result<(), String> {
     let _download_slot = DownloadSlot::acquire()?;
@@ -186,7 +210,7 @@ pub(crate) async fn stage_candidate(
         fs::remove_file(&partial).map_err(|_| "Nie można wyczyścić przerwanego pobierania")?;
     }
     let client = download_client()?;
-    download_apk_to_private_dir(&client, &candidate, &target, |received, total| {
+    download_apk_to_private_dir(&client, &candidate, mirror, &target, |received, total| {
         let _ = app.emit("worker-apk-download-progress",
             serde_json::json!({"received":received, "total":total}));
     }).await?;
@@ -207,6 +231,66 @@ mod tests {
         }
         let other_repo = "https://api.github.com/repos/other/ai-chess-arena/releases/assets/815635420";
         assert!(!official_asset_api_url(&Url::parse(other_repo).unwrap()));
+    }
+
+    #[test]
+    fn only_the_exact_apk_on_the_arena_mirror_is_accepted() {
+        let name = "ai-chess-arena-worker-v0.1.13-arm64.apk";
+        let ok = |raw: String| official_mirror_url(&Url::parse(&raw).unwrap(), name);
+        assert!(ok(format!("{MIRROR_PREFIX}worker-v0.1.13/{name}")));
+        assert!(ok(format!("{MIRROR_PREFIX}worker-v0.1.13-test.2/{name}")));
+        for raw in [
+            format!("{MIRROR_PREFIX}worker-v0.1.13/other.apk"),
+            format!("{MIRROR_PREFIX}worker-v0.1.13/x/{name}"),
+            format!("{MIRROR_PREFIX}worker-v0.1.13/{name}?a=1"),
+            format!("{MIRROR_PREFIX}worker-windows-v0.1.8/{name}").replace("worker-windows", "other"),
+            format!("{MIRROR_PREFIX}{name}"),
+            format!("http://apk.148-113-182-137.sslip.io/releases/worker-v0.1.13/{name}"),
+            format!("https://evil.test/releases/worker-v0.1.13/{name}"),
+        ] {
+            assert!(!ok(raw.clone()), "{raw}");
+        }
+    }
+
+    /// Answers one request on localhost with the given status and body.
+    fn serve_once(status: &'static str, body: Vec<u8>) -> Url {
+        use std::io::Read;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = Url::parse(&format!("http://{}/a.apk", listener.local_addr().unwrap())).unwrap();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.read(&mut [0u8; 4096]);
+            let head = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+            let _ = stream.write_all(head.as_bytes()).and_then(|()| stream.write_all(&body));
+        });
+        url
+    }
+
+    #[test]
+    fn mirror_is_used_after_a_github_failure_and_checked_the_same_way() {
+        use sha2::{Digest, Sha256};
+        let apk = vec![7u8; 2048];
+        let candidate = ApkCandidate {
+            name: "a.apk".into(), download_url: String::new(), size: 2048,
+            expected_sha256: crate::hexfmt::hex(Sha256::digest(&apk)),
+        };
+        let client = crate::tls::client_builder().no_proxy().build().unwrap();
+        let root = std::env::temp_dir().join(format!("arena-mirror-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let run = |primary: Url, mirror: Url, file: &str| {
+            let target = root.join(file);
+            let result = tauri::async_runtime::block_on(
+                receive_with_fallback(&client, primary, mirror, &candidate, &target, |_, _| {}));
+            assert!(!target.with_extension("apk.partial").exists());
+            assert_eq!(result.is_ok(), target.exists());
+            result
+        };
+        assert!(run(serve_once("403 Forbidden", vec![]), serve_once("200 OK", apk.clone()), "limit.apk").is_ok());
+        // A damaged GitHub transfer does not leave a file that blocks the mirror.
+        assert!(run(serve_once("200 OK", vec![8u8; 2048]), serve_once("200 OK", apk.clone()), "damaged.apk").is_ok());
+        let error = run(serve_once("500 Error", vec![]), serve_once("200 OK", vec![8u8; 2048]), "bad.apk").unwrap_err();
+        assert!(error.contains("GitHub") && error.contains("SHA-256"), "{error}");
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

@@ -1466,7 +1466,7 @@ async fn download_worker_apk(
         let (server, worker_id) = (server.as_deref(), worker_id.as_deref());
         report(server, worker_id, &op, Phase::DownloadStarted);
         if let Err(error) = android_update_download::stage_candidate(
-            &app, candidate.apk(), &candidate.release_operation_id,
+            &app, candidate.apk(), &candidate.mirror_url(), &candidate.release_operation_id,
         ).await {
             report(server, worker_id, &op, Phase::Failed(FailReason::DownloadError));
             return Err(error);
