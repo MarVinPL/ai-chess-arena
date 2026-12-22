@@ -311,6 +311,7 @@ jobs:
           # version-controlled PackageInstaller receiver before compiling.
           python3 android/inject_package_installer.py
           python3 android/force_extracted_native_libs.py
+          python3 android/configure_release_build.py
       - name: Build and bundle pinned embedded llama.cpp for ARM64
         shell: bash
         run: |
@@ -361,7 +362,7 @@ jobs:
           set -euo pipefail
           python3 -I ../scripts/gradle_toolchain.py verify --worker . --pin ../.github/gradle-cache/gradle-wrapper.properties
           python3 -I ../scripts/tauri_android_module.py verify --worker . --allow-build
-          python3 ../scripts/retry_http_429.py npx --no-install tauri android build --apk --target aarch64 --ci --debug
+          python3 ../scripts/retry_http_429.py npx --no-install tauri android build --apk --target aarch64 --ci
           python3 -I ../scripts/gradle_toolchain.py verify-resolved --worker . --pin ../.github/gradle-cache/gradle-wrapper.properties --gradle-home "${GRADLE_USER_HOME:-$HOME/.gradle}"
           python3 -I ../scripts/tauri_android_module.py verify --worker . --generated --allow-build
       - name: Observe manual resources (after-compile)
@@ -372,7 +373,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          apk=src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
+          apk=src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
           test -s "$apk"
           "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -P 16 4 "$apk"
           python3 -I ../scripts/verify_android_native.py "$apk"
@@ -380,8 +381,9 @@ jobs:
           for name in llama ggml ggml-base ggml-cpu arena_llama_bridge nord_engine; do
             grep -Fxq "lib/arm64-v8a/lib${name}.so" <<< "$entries"
           done
-          python3 android/verify_apk_launcher.py "$apk"
+          python3 android/verify_apk_launcher.py "$apk" "$ANDROID_HOME/build-tools/37.0.0/aapt2"
           python3 android/verify_apk_backup.py "$ANDROID_HOME/build-tools/37.0.0/aapt" "$apk"
+          python3 android/verify_apk_release_variant.py "$ANDROID_HOME/build-tools/37.0.0/aapt" "$apk"
           signer="$ANDROID_HOME/build-tools/37.0.0/apksigner"
           test -x "$signer"
           "$signer" verify --verbose "$apk"

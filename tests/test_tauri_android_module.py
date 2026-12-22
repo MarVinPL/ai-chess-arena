@@ -497,6 +497,15 @@ class MigrationNormalizationTests(unittest.TestCase):
             with self.subTest(data=malformed), self.assertRaises(ValueError):
                 mod.normalize_app(malformed)
 
+    def test_release_variant_edit_is_the_only_accepted_build_type_change(self):
+        abi = b"".join(b'                jniLibs.keepDebugSymbols.add("*/' + name + b'/*.so")\n'
+                       for name in (b"arm64-v8a", b"armeabi-v7a", b"x86", b"x86_64"))
+        base = b'        minSdk = 24\n    rootDirRel = "../../.."\n' + abi
+        original = mod.normalize_app(base + mod.RELEASE_TYPE)
+        self.assertEqual(mod.normalize_app(base + mod.RELEASE_TYPE_SET), original)
+        changed = mod.RELEASE_TYPE_SET.replace(b"isDebuggable = false", b"isDebuggable = true")
+        self.assertNotEqual(mod.normalize_app(base + changed), original)
+
     def test_rust_mapping_and_source_identity(self):
         template = (b"val defaultAbiList = listOf(@abi-list@);\n"
                     b"val defaultArchList = listOf(@arch-list@);\n"
