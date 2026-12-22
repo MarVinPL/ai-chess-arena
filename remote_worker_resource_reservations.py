@@ -150,6 +150,22 @@ class WorkerResourceReservations:
                 raise ValueError('Reserved artifact mismatch')
             return True
 
+    def keep_alive(self, worker_id, *, machine_token, reservation_id, purpose):
+        """A downloading phone sends only resource-validate, while every check of the
+        hold needs a heartbeat at most 30 s old. So the holder's authenticated check
+        of its own unexpired hold refreshes that heartbeat, and nothing else does."""
+        self.jobs._id(worker_id)
+        with closing(self.jobs._db()) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            now = self.clock()
+            if not WorkerTokenStore.authenticate_in_snapshot(db, worker_id, machine_token, clock=lambda: now):
+                raise PermissionError('Worker authentication failed')
+            row = db.execute('SELECT reservation_id,purpose,token_digest,created_at,expires_at '
+                             'FROM worker_resource_reservations WHERE worker_id=?', (worker_id,)).fetchone()
+            if (row and row[:3] == (reservation_id, purpose, WorkerTokenStore._digest(machine_token))
+                    and row[3] <= now < row[4] and table_exists(db, 'worker_heartbeats')):
+                db.execute('UPDATE worker_heartbeats SET observed_at=? WHERE worker_id=?', (now, worker_id))
+
     def transport_snapshot(self, worker_id, *, machine_token, reservation_id=None, purpose=None):
         """Read only: deliver an existing coordinator-issued hold, not a new one."""
         self.jobs._id(worker_id)

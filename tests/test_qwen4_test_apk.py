@@ -94,9 +94,67 @@ def test_rename_changes_only_package_and_label(tmp_path):
     m.rename(tmp_path)
     assert gradle.read_text() == source.replace('applicationId = "pl.marvin.aichessarena.worker"',
                                                 f'applicationId = "{m.PACKAGE}"')
-    assert strings.read_text().count(m.LABEL) == 2
+    assert strings.read_text().count(">Worker Nord test<") == 2
     with pytest.raises(m.TestApkError):
         m.rename(tmp_path)
+
+
+def test_recolor_changes_only_the_accent_of_the_launcher_icon(tmp_path):
+    source = (ROOT / "remote_worker_gui/src-tauri/icons/android-pawn.svg").read_text()
+    icon = tmp_path / "icon.svg"
+    icon.write_text(source)
+    m.recolor(icon)
+    assert m.ICON_ACCENT != m.OFFICIAL_ACCENT
+    assert icon.read_text() == source.replace(m.OFFICIAL_ACCENT, m.ICON_ACCENT) != source
+    with pytest.raises(m.TestApkError):
+        m.recolor(icon)
+
+
+def test_workflow_recolors_the_icon_before_installing_it():
+    text = WORKFLOW.read_text()
+    assert text.index("qwen4_test_apk.py recolor --icon src-tauri/icons/android-pawn.svg") \
+        < text.index("bash android/install_pawn_icons.sh")
+
+
+PAGE = ROOT / "remote_worker_gui" / "public" / "index.html"
+
+
+def contrast(a, b):
+    def luminance(color):
+        parts = [int(color[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+        r_, g, b_ = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in parts]
+        return 0.2126 * r_ + 0.7152 * g + 0.0722 * b_
+    low, high = sorted((luminance(a), luminance(b)))
+    return (high + 0.05) / (low + 0.05)
+
+
+def test_recolor_page_turns_every_accent_orange(tmp_path):
+    source = PAGE.read_text(encoding="utf-8")
+    page = tmp_path / "index.html"
+    page.write_text(source, encoding="utf-8")
+    m.recolor_page(page)
+    themed = page.read_text(encoding="utf-8")
+    for old, new in m.PAGE_COLORS:
+        assert old not in themed and themed.count(new) == 1
+    assert themed.count(f'fill="{m.ICON_ACCENT}"') == source.count(f'fill="{m.OFFICIAL_ACCENT}"') > 0
+    assert m.OFFICIAL_ACCENT not in themed
+    with pytest.raises(m.TestApkError):
+        m.recolor_page(page)
+
+
+def test_orange_theme_stays_readable_in_both_modes():
+    dark, light = [dict(part.split(":") for part in new.rstrip(";").split(";")) for _, new in m.PAGE_COLORS]
+    for theme, surfaces in ((dark, ("#0b1117", "#121b24", "#16212c")), (light, ("#f3f5f7", "#ffffff", "#f6f8fa"))):
+        assert contrast(theme["--ac"], theme["--acx"]) >= 4.5
+        assert contrast(theme["--ac-fg"], theme["--ac-bg"]) >= 4.5
+        for surface in surfaces:
+            assert contrast(theme["--ac"], surface) >= 4.5
+            assert contrast(theme["--ac-fg"], surface) >= 4.5
+
+
+def test_workflow_recolors_the_page_before_the_build():
+    text = WORKFLOW.read_text()
+    assert text.index("--page public/index.html") < text.index("tauri android build")
 
 
 def bundle(**changes):

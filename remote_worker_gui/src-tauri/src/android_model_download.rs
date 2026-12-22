@@ -90,9 +90,7 @@ pub(crate) fn verify_partial_absent(root: &Path, digest: &str) -> Result<(), Str
 pub(crate) fn allowed_redirect(url: &Url) -> bool {
     url.scheme() == "https" && url.port().is_none()
         && url.username().is_empty() && url.password().is_none()
-        && matches!(url.host_str(), Some(
-            "cdn-lfs.hf.co" | "cas-bridge.xethub.hf.co" |
-            "transfer.xethub.hf.co" | "huggingface.co"))
+        && url.host_str().is_some_and(|host| host == "huggingface.co" || host.ends_with(".hf.co"))
 }
 fn client() -> Result<Client, String> {
     crate::tls::client_builder()
@@ -319,7 +317,7 @@ mod tests {
     fn redirects_are_only_to_known_https_model_storage() {
         for host in [
             "cdn-lfs.hf.co", "cas-bridge.xethub.hf.co",
-            "transfer.xethub.hf.co", "huggingface.co",
+            "transfer.xethub.hf.co", "huggingface.co", "us.aws.cdn.hf.co",
         ] {
             assert!(allowed_redirect(&Url::parse(
                 &format!("https://{host}/file?token=opaque")).unwrap()));
@@ -327,6 +325,7 @@ mod tests {
         for raw in [
             "http://cdn-lfs.hf.co/path", "https://attacker.invalid/path",
             "https://cdn-lfs.hf.co.evil.invalid/path",
+            "https://evilhf.co/path", "https://hf.co/path",
             "https://user@cas-bridge.xethub.hf.co/file",
             "https://huggingface.co:8443/path",
         ] {

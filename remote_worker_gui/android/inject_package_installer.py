@@ -69,11 +69,14 @@ def install():
         receiver.set(A + "exported", "false")
     elif receivers[0].get(A + "exported") != "false":
         raise RuntimeError("Installer receiver must not be exported")
-    permission = "android.permission.REQUEST_INSTALL_PACKAGES"
-    if not any(p.get(A + "name") == permission for p in root.findall("uses-permission")):
-        p = ET.Element("uses-permission")
-        p.set(A + "name", permission)
-        root.insert(0, p)
+    # HttpEngine (model download) watches the network from its own thread and
+    # crashes the whole app without ACCESS_NETWORK_STATE.
+    for permission in ("android.permission.REQUEST_INSTALL_PACKAGES",
+                       "android.permission.ACCESS_NETWORK_STATE"):
+        if not any(p.get(A + "name") == permission for p in root.findall("uses-permission")):
+            p = ET.Element("uses-permission")
+            p.set(A + "name", permission)
+            root.insert(0, p)
     TARGET.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(SOURCE, TARGET)
     shutil.copyfile(VAULT_SOURCE, VAULT_TARGET)
