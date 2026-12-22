@@ -92,7 +92,7 @@ def build_fingerprint(evidence):
             re.fullmatch(r"(?:0|[1-9][0-9]{0,2})(?:\.(?:0|[1-9][0-9]{0,2})){2}",
                          evidence["version_name"]), "invalid versionName")
     require((evidence["package"], evidence["abi"], evidence["mode"]) ==
-            (PACKAGE, "arm64-v8a", "debug"), "unexpected build identity")
+            (PACKAGE, "arm64-v8a", "release"), "unexpected build identity")
     tools = evidence["toolchain"]
     require(isinstance(tools, dict) and set(tools) == TOOLCHAIN, "incomplete toolchain")
     require(all(isinstance(v, str) and v.strip() and
@@ -279,7 +279,7 @@ def collect_build_inputs(root, *, source, workflow_sha, workflow_file,
     groups["native_sources"]["native-toolchain-observed-v1"] = canonical_digest(observed)
     evidence = {"schema": 1, "source": source, "workflow_sha": workflow_sha,
                 "version_code": version_code, "version_name": version_name,
-                "package": PACKAGE, "abi": "arm64-v8a", "mode": "debug",
+                "package": PACKAGE, "abi": "arm64-v8a", "mode": "release",
                 "toolchain": collect_toolchain(worker, sdk, observed=observed), "files": groups}
     build_fingerprint(evidence)
     return evidence
@@ -336,7 +336,7 @@ def verify_native_record(path, expected):
 
 def normalize_gradle_report(report, configuration):
     """Keep the resolved graph, not the volatile Gradle console envelope."""
-    require(configuration in {"universalDebugCompileClasspath", "universalDebugRuntimeClasspath"},
+    require(configuration in {"universalReleaseCompileClasspath", "universalReleaseRuntimeClasspath"},
             "unexpected Gradle configuration")
     lines = report.splitlines()
     headers = [i for i, line in enumerate(lines) if line.startswith(configuration + " - ")]

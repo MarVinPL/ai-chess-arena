@@ -11,7 +11,7 @@ def evidence():
         "schema": 1,
         "source": {"sha": "a" * 40, "tree": "b" * 40, "gitlinks": {"vendor/llama": "c" * 40}},
         "workflow_sha": "d" * 40, "version_code": 1005, "version_name": "0.1.4",
-        "package": fp.PACKAGE, "abi": "arm64-v8a", "mode": "debug",
+        "package": fp.PACKAGE, "abi": "arm64-v8a", "mode": "release",
         "toolchain": {name: "1.2.3" for name in fp.TOOLCHAIN},
         "files": {name: {"input": "e" * 64} for name in fp.FILE_GROUPS},
     }
@@ -300,7 +300,7 @@ def test_current_native_record_gate_preserves_historical_validation(tmp_path):
 
 def test_gradle_report_normalization_removes_volatile_console_output():
     from tools.android_release_fingerprint import normalize_gradle_report
-    config = "universalDebugRuntimeClasspath"
+    config = "universalReleaseRuntimeClasspath"
     graph = config + " - Runtime classpath\n+--- one:two:3\n|    \\--- three:four:5\n\\--- project ':tauri-android'\n\n"
     first = normalize_gradle_report("warning\n" + graph + "BUILD SUCCESSFUL in 23s\n", config)
     second = normalize_gradle_report(graph + "BUILD SUCCESSFUL in 39s\n", config)
