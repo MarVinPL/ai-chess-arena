@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 GUI = ROOT / "remote_worker_gui"
 TAURI = GUI / "src-tauri"
 ENDPOINT = "https://github.com/MarVinPL/ai-chess-arena/releases/download/worker-windows-stable/latest.json"
+FALLBACK = "https://arena.148-113-182-137.sslip.io/aktualizacje/windows.json"
 
 
 def _lib() -> str:
@@ -28,7 +29,7 @@ def test_updater_config_is_reviewed_and_pinned_to_owner_public_key():
     raw = base64.b64decode(decoded[1], validate=True)
     assert len(raw) == 42 and raw[:2] == b"Ed"
     assert raw[2:10][::-1].hex().upper() == OWNER_PUBKEY_ID
-    assert updater["endpoints"] == [ENDPOINT]
+    assert updater["endpoints"] == [ENDPOINT, FALLBACK]
     assert updater["requireSignedVersion"] is True
     for risky in ("dangerousInsecureTransportProtocol", "dangerousAcceptInvalidCerts",
                   "dangerousAcceptInvalidHostnames", "allowDowngrades"):
@@ -39,6 +40,7 @@ def test_updater_config_is_reviewed_and_pinned_to_owner_public_key():
 def test_policy_endpoint_matches_config():
     policy = (TAURI / "src" / "desktop_update_policy.rs").read_text(encoding="utf-8")
     assert f'"{ENDPOINT}"' in policy.replace("\n    ", "")
+    assert f'"{FALLBACK}"' in policy
 
 
 def test_plugin_is_pinned_desktop_only_and_locked():
@@ -143,7 +145,7 @@ def test_check_uses_channel_feed_and_installed_app_version():
     lib = _lib()
     helper = lib.split("async fn checked_windows_update(", 1)[1].split("\n#[tauri::command]", 1)[0]
     assert "channel: desktop_update_policy::UpdateChannel," in helper
-    assert ".endpoints(vec![endpoint])" in helper and "channel.endpoint()" in helper
+    assert ".endpoints(endpoints)" in helper and "channel.endpoints()" in helper
     # Test builds override the version in tauri.conf.json, not in Cargo.toml.
     assert "app.package_info().version.to_string()" in helper
     assert 'env!("CARGO_PKG_VERSION")' not in helper

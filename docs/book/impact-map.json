@@ -147,7 +147,8 @@
         "remote_worker_gui/**/tauri.conf.json",
         "remote_worker_gui/**/package*.json",
         "remote_worker_gui/**/gradle*",
-        "android_release_feed.py"
+        "android_release_feed.py",
+        "worker_release_page.py"
       ],
       "chapters": [
         "ci-cd.md"

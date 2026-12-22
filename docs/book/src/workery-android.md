@@ -360,7 +360,7 @@ Gdy pobrany APK przejdzie weryfikację, a Android nie pozwala aplikacji instalow
 
 ## Polecenia z panelu na telefonie
 
-Przełącznik „Pozwól sterować z panelu” jest pod statusem lokalnej inferencji, tylko na Androidzie, i domyślnie jest wyłączony. Bez zgody aplikacja nie odpytuje o polecenia. Ze zgodą robi to co 7 sekund, gdy jest na ekranie (`poll_panel_command`, `report_panel_command`; token zostaje w części natywnej). Polecenie „Pobierz model” działa tylko po Wi-Fi (sieć bez limitu danych) i korzysta z tej samej drogi co przycisk „Pobierz”; „Usuń model” kasuje jeden plik z pamięci aplikacji (`remove_phone_model`). Pakietu Qwen4 te polecenia nie obejmują. Aplikacja odmawia, gdy odbiera zadania (przy pobieraniu i usuwaniu), gdy pobiera model, porównuje silniki, nie ma połączenia albo gdy na telefonie naciśnięto Stop lub Pauzę.
+Przełącznik „Pozwól sterować z panelu” jest pod statusem lokalnej inferencji, tylko na Androidzie, i domyślnie jest wyłączony. Bez zgody aplikacja nie odpytuje o polecenia. Ze zgodą robi to co 7 sekund, gdy jest na ekranie (`poll_panel_command`, `report_panel_command`; token zostaje w części natywnej). Polecenie „Pobierz model” działa tylko po Wi-Fi (sieć bez limitu danych) i korzysta z tej samej drogi co przycisk „Pobierz”; „Usuń model” kasuje jeden plik z pamięci aplikacji (`remove_phone_model`). Pakietu Qwen4 te polecenia nie obejmują. „Aktualizuj aplikację” działa tylko w aplikacji testowej i korzysta z tej samej drogi co przycisk „Pobierz i zainstaluj” (podpis, rozmiar i SHA-256 sprawdza część natywna). Telefon odpowiada, że ma już najnowszą wersję, odmawia w trakcie zadań i pobierania, a po pobraniu APK zgłasza wykonanie i zostawia potwierdzenie instalacji człowiekowi. Oficjalny Worker odpowiada, że nie umie tego polecenia. Aplikacja odmawia, gdy odbiera zadania (przy pobieraniu i usuwaniu), gdy pobiera model, porównuje silniki, nie ma połączenia albo gdy na telefonie naciśnięto Stop lub Pauzę.
 
 Podczas odbierania zadań aplikacja prosi system o niewygaszanie ekranu (`navigator.wakeLock`), bo po zgaszeniu przestaje liczyć.
 
@@ -371,3 +371,7 @@ Po włączeniu zgody aplikacja pobiera z Areny identyfikatory Firebase, prosi An
 `inject_package_installer.py` dodaje `firebase-messaging` w stałej wersji, usługę `WorkerPushService` i wyłącza automatyczne tworzenie tokenu. Plik `google-services.json` nie jest częścią repozytorium ani APK. Powiadomienia wymagają usług Google Play. Na Xiaomi mogą wymagać włączenia autostartu i zdjęcia ograniczeń baterii.
 
 Tylko aplikacja testowa ma na samej górze, pod nagłówkiem, przycisk „Test folderu w Pobranych” (wynik widać pod nim): tworzy `Download/AiChessArena/`, zapisuje i odczytuje tam mały plik bez żadnych uprawnień i zostawia go do obejrzenia.
+
+## Strona zapasowa po błędzie aktualizacji (#949)
+
+Gdy oficjalny Worker nie odczyta listy wydań albo nie pobierze APK, można pobrać plik ze strony `/aktualizacje` (rozdział CI/CD) i zainstalować go na obecnej aplikacji. W aplikacji testowej odpowiedź 404 z indeksu jest teraz błędem. Wcześniej wyglądała jak „Masz najnowszą wersję testową”. Lista wydań oficjalnego Workera pochodzi z tego samego serwera co strona, więc awaria całego serwera Areny wyłącza obie.

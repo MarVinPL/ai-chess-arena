@@ -20,6 +20,8 @@ from pathlib import Path
 
 REPO_DOWNLOAD = "https://github.com/MarVinPL/ai-chess-arena/releases/download"
 ENDPOINT = f"{REPO_DOWNLOAD}/worker-windows-stable/latest.json"
+# Asked only when the first one fails (#949, worker_release_page.py).
+FALLBACK_ENDPOINT = "https://arena.148-113-182-137.sslip.io/aktualizacje/windows.json"
 # Nord (test) builds are X.Y.Z-test.N, one patch above the official version they are
 # built from, and are shown to people as <base>.<2000000 + N>.
 TEST_RE = re.compile(r"(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.([1-9][0-9]{0,8})-test\.([1-9][0-9]{0,5})")
@@ -145,7 +147,7 @@ def configured_updater(conf: dict) -> tuple[str, str]:
     pubkey = updater.get("pubkey", "")
     require(VERSION_RE.fullmatch(version) is not None, "tauri.conf.json: version must be stable X.Y.Z")
     require(bool(pubkey), "tauri.conf.json: plugins.updater.pubkey is empty (owner has not added the public key)")
-    require(updater.get("endpoints") == [ENDPOINT], "tauri.conf.json: unexpected updater endpoint")
+    require(updater.get("endpoints") == [ENDPOINT, FALLBACK_ENDPOINT], "tauri.conf.json: unexpected updater endpoint")
     require(updater.get("requireSignedVersion") is True, "tauri.conf.json: requireSignedVersion must be true")
     parse_public_key(pubkey)
     return version, pubkey

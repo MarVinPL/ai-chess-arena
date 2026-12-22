@@ -11,8 +11,10 @@ Windows (RELEASE NO-GO do decyzji właściciela).
 1. `tauri.conf.json` → `plugins.updater` zawiera:
    - `pubkey` — publiczny klucz minisign (base64 całego pliku `.pub`);
      **na razie pusty**, więc aktualizator jest wyłączony;
-   - `endpoints` — jedyny dozwolony manifest:
-     `https://github.com/MarVinPL/ai-chess-arena/releases/download/worker-windows-stable/latest.json`;
+   - `endpoints` — dokładnie dwa manifesty w tej kolejności; drugi jest pytany
+     dopiero po błędzie pierwszego (#949):
+     `https://github.com/MarVinPL/ai-chess-arena/releases/download/worker-windows-stable/latest.json`,
+     `https://arena.148-113-182-137.sslip.io/aktualizacje/windows.json`;
    - `requireSignedVersion: true` — wersja w podpisie musi być równa wersji
      z manifestu (chroni przed podsunięciem starszego, poprawnie podpisanego
      wydania pod nowszym numerem);
@@ -20,7 +22,7 @@ Windows (RELEASE NO-GO do decyzji właściciela).
 2. Przy starcie (`setup` w `lib.rs`) wtyczka `tauri-plugin-updater` 2.14.1 jest
    rejestrowana **tylko na Windows** i tylko gdy
    `desktop_update_policy::updater_state` uzna konfigurację za poprawną:
-   prawidłowy klucz minisign, dokładnie ten jeden endpoint,
+   prawidłowy klucz minisign, dokładnie te dwa endpointy,
    `requireSignedVersion=true` i brak opcji `dangerous*`/`allowDowngrades`.
    W każdym innym przypadku wtyczki nie ma, a komenda zwraca
    `not_configured`.
@@ -214,3 +216,5 @@ Wydanie testowe: workflow podpisu z `channel=nord` i `publish=true` tworzy
 manifest Nord. Wydanie oficjalne (`channel=latest`) podmienia oba manifesty.
 Retencja trzyma wydania testowe w osobnym oknie, więc nie wypierają
 oficjalnych.
+
+Kanał Latest ma też adres zapasowy na serwerze Areny (#949). Kanał Nord go nie ma, bo serwer kopiuje tylko wydania oficjalne.
