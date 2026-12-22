@@ -199,6 +199,8 @@ async function run() {
         const dialog = page.locator('dialog.worker-action-dialog');
         const act = async name => {
           if (await dialog.isVisible()) await dialog.getByRole('button', {name: 'Zamknij'}).click();
+          const menu = card.locator('details.worker-status-menu').first();
+          if (!await menu.evaluate(node => node.open)) await menu.locator('summary').click();
           await card.getByRole('button', {name, exact: true}).click();
         };
         await act('Zmień nazwę');

@@ -636,7 +636,19 @@
     const badge = document.createElement('span');
     badge.className = `worker-badge worker-badge--${readinessKey.replace('_', '-')}`;
     badge.textContent = readinessLabels[readinessKey];
-    header.append(heading, badge);
+    // Admin: the status badge opens the actions for this Worker (#914).
+    const adminActions = buildAdminActions(worker.worker_id);
+    if (adminActions) {
+      const menu = document.createElement('details');
+      menu.className = 'worker-status-menu';
+      const summary = document.createElement('summary');
+      summary.className = badge.className;
+      summary.textContent = `${badge.textContent} ▾`;
+      menu.append(summary, adminActions);
+      header.append(heading, menu);
+    } else {
+      header.append(heading, badge);
+    }
 
     const kpis = buildKpis(worker);
     const smokeTest = buildSmokeTest(worker);
@@ -685,8 +697,6 @@
 
     const recentJobs = buildRecentJobs(worker);
     card.append(header, kpis, smokeTest, details, recentJobs, buildUpdateHistory(updateOperations));
-    const adminActions = buildAdminActions(worker.worker_id);
-    if (adminActions) card.append(adminActions);
     return card;
   }
 
