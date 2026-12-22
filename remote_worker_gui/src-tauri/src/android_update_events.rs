@@ -27,6 +27,8 @@ pub(crate) enum Phase {
 pub(crate) enum FailReason {
     DownloadError,
     SignatureMismatch,
+    /// Part of the server contract; the app always knows a more exact reason today.
+    #[cfg_attr(not(test), allow(dead_code))]
     Unknown,
 }
 

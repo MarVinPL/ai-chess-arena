@@ -12,6 +12,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 /// Protocol announced for jobs executed by the embedded native llama.cpp.
+#[cfg(target_os = "android")]
 pub(crate) const NATIVE_PROTOCOL_VERSION: u8 = 4;
 const RECORD_NAME: &str = "worker-native-ready.json";
 const MAX_RECORD_BYTES: u64 = 1024;

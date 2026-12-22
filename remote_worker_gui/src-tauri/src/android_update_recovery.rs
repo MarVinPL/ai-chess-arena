@@ -86,6 +86,7 @@ impl SessionIntent {
             && self.callback.map_or(true, |(id, status)| id >= 0 && (0..=8).contains(&status))
     }
 
+    #[cfg(target_os = "android")]
     pub(crate) fn referrer(&self) -> Result<String, String> {
         if !self.valid() { return Err("Nieprawidłowy zamiar utworzenia sesji".into()); }
         Ok(format!("urn:arena:worker-update:{}", self.correlation))

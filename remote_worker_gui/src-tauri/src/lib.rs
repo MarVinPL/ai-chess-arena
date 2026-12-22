@@ -2591,7 +2591,7 @@ mod manual_benchmark_gate_tests {
 mod tls_provider_tests {
     #[test]
     fn ring_provider_installs_and_https_client_builds() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        crate::tls::ensure_provider();
         assert!(rustls::crypto::CryptoProvider::get_default().is_some());
         crate::tls::client_builder().build().expect("https client with ring provider");
     }

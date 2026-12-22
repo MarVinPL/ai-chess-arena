@@ -22,8 +22,11 @@ function main() {
   }
   // The preceding workflow step verifies npm and npx on PATH. Independently
   // select the installed npm shim with the same PATH (Windows uses cmd.exe).
-  const npm = spawnSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['--version'],
-    { encoding: 'utf8', shell: process.platform === 'win32', timeout: 15000 });
+  // The Windows shim needs a shell: pass one constant command, not an args array.
+  const options = { encoding: 'utf8', timeout: 15000 };
+  const npm = process.platform === 'win32'
+    ? spawnSync('npm.cmd --version', { ...options, shell: true })
+    : spawnSync('npm', ['--version'], options);
   if (npm.error || npm.status !== 0 || process.versions.node !== '26.15.1' ||
       npm.stdout.trim() !== '12.2.3') throw new Error('Unexpected npm toolchain');
   const bytes = fs.readFileSync(lock);

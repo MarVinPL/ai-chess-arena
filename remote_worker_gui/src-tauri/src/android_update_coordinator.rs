@@ -8,6 +8,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(target_os = "android")]
 pub(crate) const PHONE_PROTOCOL_VERSION: u8 = 3;
 const MAX_IDLE_AGE_MS: u64 = 30_000;
 const MAX_FUTURE_SKEW_MS: u64 = 5_000;
