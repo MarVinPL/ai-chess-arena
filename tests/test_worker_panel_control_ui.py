@@ -22,14 +22,14 @@ function app(){
  const c={calls,inbox,node,store,setTimeout:fn=>{fn();},setInterval(){},
   document:{hidden:false,getElementById:node,addEventListener(){}},
   localStorage:{getItem:k=>store[k]??null,setItem:(k,v)=>{store[k]=v;},removeItem:k=>{delete store[k];}},
-  pushes:[],pushReady:true,Date,phoneWorkerEnabled:false,phonePaired:true,phoneModelBusy:false,localModelProbeInFlight:false,
+  pushes:[],pushReady:true,pushError:null,Date,phoneWorkerEnabled:false,phonePaired:true,phoneModelBusy:false,localModelProbeInFlight:false,
   comparisonStarted:false,checkingConnection:false,
   connectionSnapshot:()=>({server:node('server').value,workerId:node('workerId').value}),
   connectionIsCurrent:s=>s.workerId===node('workerId').value,
   activatePhoneJobPolling:()=>(c.phoneWorkerEnabled=true),stopNewPhoneJobs:()=>{c.phoneWorkerEnabled=false;}};
  c.window={__TAURI__:{core:{invoke:async(name,args)=>{
   if(name==='phone_inference_supported')return true;
-  if(name==='register_panel_push'){c.pushes.push(args);return c.pushReady;}
+  if(name==='register_panel_push'){c.pushes.push(args);if(c.pushError)throw c.pushError;return c.pushReady;}
   calls.push([name,args]);
   if(name==='poll_panel_command')return args.allowed&&inbox.length?{state:'command',command_id:'a'.repeat(32),kind:inbox.shift()}:{state:'none'};
  }}}};
@@ -69,6 +69,12 @@ function app(){
  c.document.hidden=true;c.calls.length=0;await c.command('start');assert.deepEqual(c.calls,[]);
  c.document.hidden=false;c.node('workerId').value='phone-worker-02'; // consent belongs to one identity
  await c.command('start');assert.deepEqual(c.calls,[]);assert.equal(c.phoneWorkerEnabled,false);
+ // Switched on before the app started: the permission is asked again, and a failure is shown.
+ c=app();c.pushError='Nie udało się włączyć powiadomień: SERVICE_NOT_AVAILABLE';
+ c.store['arena-panel-allowed:https://arena.test|phone-worker-01']='1';
+ await c.command('stop');await c.settle();
+ assert.deepEqual(c.pushes.map(x=>x.ask),[true]);
+ assert.match(c.node('panelControlStatus').textContent,/SERVICE_NOT_AVAILABLE/);
 })().catch(e=>{console.error(e);process.exit(1);});
 '''
 

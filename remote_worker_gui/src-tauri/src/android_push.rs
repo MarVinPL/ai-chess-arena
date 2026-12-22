@@ -36,6 +36,7 @@ pub(crate) fn token(config: &[String; 4]) -> Result<String, String> {
             &[JValue::Object(context), JValue::Object(project.as_ref()), JValue::Object(app.as_ref()),
               JValue::Object(key.as_ref()), JValue::Object(sender.as_ref())])
             .map_err(|_| FAILED)?.l()?;
-        Ok(object_to_string(env, token)?)
-    })
+        let token = object_to_string(env, token)?;
+        Ok(token.strip_prefix('!').map_or_else(|| Ok(token.clone()), |why| Err(format!("{FAILED}: {why}"))))
+    })?
 }

@@ -40,9 +40,17 @@ object WorkerPush {
     @JvmStatic
     fun packageName(context: Context): String = context.packageName
 
-    /** Blocking; call off the main thread. Returns this installation's push token. */
+    /** Blocking; call off the main thread. The push token, or "!" and why there is none. */
     @JvmStatic
-    fun token(context: Context, projectId: String, appId: String, apiKey: String, senderId: String): String {
+    fun token(context: Context, projectId: String, appId: String, apiKey: String, senderId: String): String =
+        try {
+            fetchToken(context, projectId, appId, apiKey, senderId)
+        } catch (error: Throwable) {
+            val cause = error.cause ?: error
+            "!" + (cause.message ?: cause.javaClass.simpleName).take(160)
+        }
+
+    private fun fetchToken(context: Context, projectId: String, appId: String, apiKey: String, senderId: String): String {
         val values = arrayOf(projectId, appId, apiKey, senderId)
         val stored = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
         if (KEYS.indices.any { stored.getString(KEYS[it], null) != values[it] }) {
