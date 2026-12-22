@@ -182,7 +182,7 @@ APK Workera zawiera opcjonalny silnik nord dla modelu Qwen4-35B-A3B (#841). Jest
 
 Oficjalny Worker Android pobiera aktualizację z GitHuba, a gdy to się nie uda, z kopii na serwerze Areny (#917).
 
-Osobna aplikacja „Worker Qwen4 test” ma własne aktualizacje, czytane z jej własnego indeksu (#887). Oficjalny Worker z nich nie korzysta. Szczegóły są w rozdziale Workery Android.
+Osobna aplikacja „Worker Nord test” ma własne aktualizacje, czytane z jej własnego indeksu (#887). Oficjalny Worker z nich nie korzysta. Szczegóły są w rozdziale Workery Android.
 
 ## Wybór silnika w Workerze Android (#864)
 

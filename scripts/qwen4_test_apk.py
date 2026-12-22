@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Issue #856: identity, signing and upload of the separate Qwen4 test app.
 
-`configure` and `rename` run in the build job, which has no secrets.
+`configure`, `recolor` and `rename` run in the build job, which has no secrets.
 `publish` runs in the signing job. Its only secret, QWEN4_TEST_BUNDLE, is one
 base64 line with JSON: the test keystore, the upload SSH key and the private
 address of the test index, which is added to the APK as an asset.
@@ -26,7 +26,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from qwen4_test_receiver import CERTIFICATE, FIRST_CODE, MAX_APK, MAX_NOTES, PACKAGE  # noqa: E402
 
 OFFICIAL_PACKAGE = "pl.marvin.aichessarena.worker"
-LABEL = "Worker Qwen4 test"
+LABEL = "Worker Nord test"
+OFFICIAL_ACCENT = "#3fd0bd"
+ICON_ACCENT = "#ff9f43"  # Issue #928: tell the two apps apart on the home screen.
 INDEX_ASSET = "assets/qwen4-test-index.json"
 KEY_ALIAS = "androiddebugkey"
 BUNDLE_KEYS = {"keystore_b64", "store_password", "ssh_key", "ssh_known_hosts", "ssh_target", "index_url"}
@@ -54,6 +56,13 @@ def configure(config: Path, run_number: int) -> None:
     data.setdefault("bundle", {}).setdefault("android", {}).update(
         versionCode=version_code(run_number), autoIncrementVersionCode=False)
     config.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
+def recolor(icon: Path) -> None:
+    """Give the launcher icon source of this checkout the test app's color."""
+    text = icon.read_text(encoding="utf-8")
+    require(f'<rect x="0" y="0" width="512" height="512" fill="{OFFICIAL_ACCENT}"/>' in text, "unexpected launcher icon")
+    icon.write_text(text.replace(OFFICIAL_ACCENT, ICON_ACCENT), encoding="utf-8")
 
 
 def rename(android_app: Path) -> None:
@@ -179,6 +188,8 @@ def main(argv: list[str] | None = None) -> int:
     step = commands.add_parser("configure")
     step.add_argument("--config", type=Path, required=True)
     step.add_argument("--run-number", type=int, required=True)
+    step = commands.add_parser("recolor")
+    step.add_argument("--icon", type=Path, required=True)
     step = commands.add_parser("rename")
     step.add_argument("--android-app", type=Path, required=True)
     for command in ("verify", "publish"):
@@ -190,6 +201,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "configure":
             configure(args.config, args.run_number)
+        elif args.command == "recolor":
+            recolor(args.icon)
         elif args.command == "rename":
             rename(args.android_app)
         elif args.command == "verify":
