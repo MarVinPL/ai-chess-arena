@@ -1,0 +1,20 @@
+{
+  "dataset_id": "engine-comparison-v1",
+  "generator": "scripts/build_engine_comparison_dataset.py",
+  "license": "CC0-1.0",
+  "phase_counts": {
+    "endgame": 40,
+    "middlegame": 80,
+    "opening": 60,
+    "tactical": 20
+  },
+  "purpose": "compare inference engines, not a training set",
+  "rows": 200,
+  "score_cap_cp": 1000,
+  "score_engine": "Stockfish 16",
+  "score_nodes": 1000000,
+  "score_pov": "side to move",
+  "seed": 20261221,
+  "sha256": "c82d324a031e8872207671c9af9674e07cfc60f4031b1c0f9feacecac5f8c0fa",
+  "variant": "standard"
+}
