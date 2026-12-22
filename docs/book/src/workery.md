@@ -180,6 +180,8 @@ Wszystkie ikony Workera pokazują logo skoczka Areny, tę samą grafikę co favi
 
 APK Workera zawiera opcjonalny silnik nord dla modelu Qwen4-35B-A3B (#841). Jest domyślnie wyłączony: dopiero włączenie nord w sekcji „Silniki” (#864) pokazuje pobieranie pakietu (ok. 24 GB, tylko Wi-Fi) i lokalny test 5 ruchów. Silnik nie gra jeszcze w turniejach Areny; Worker nadal liczy ruchy przez llama.cpp. Szczegóły: [workery-android.md](workery-android.md).
 
+Osobna aplikacja „Worker Qwen4 test” ma własne aktualizacje, czytane z jej własnego indeksu (#887). Oficjalny Worker z nich nie korzysta. Szczegóły są w rozdziale Workery Android.
+
 ## Wybór silnika w Workerze Android (#864)
 
 Sekcja „Silniki” w zakładce Limity pokazuje silniki wbudowane w APK: `llama.cpp` (domyślnie włączony) i `nord` (domyślnie wyłączony). Naraz liczy tylko jeden, a wyboru nie można zmienić w trakcie zadania. Wyłączony `llama.cpp` nie zgłasza Arenie gotowości, więc telefon nie dostaje nowych zadań. Projekt i kolejne kroki: [#863](https://github.com/MarVinPL/ai-chess-arena/issues/863), szczegóły: [workery-android.md](workery-android.md).

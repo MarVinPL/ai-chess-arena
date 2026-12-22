@@ -309,6 +309,18 @@ Test na Redmi Note 14 Pro+ (HyperOS 3, Android 16) wykazał problemy, które dot
 - **Plik wykonywalny w jniLibs.** `scripts/verify_android_native.py` odrzuca `libnord_engine.so` („unexpected ELF interpreter”), bo jest to plik wykonywalny PIE, a nie biblioteka. Zanim nord trafi do builda CI, weryfikator musi dostać osobną, jawną regułę dla tego pliku.
 - **Postęp i szacowany czas.** Przy pobieraniu wielogigabajtowym użytkownik oczekuje procentu, szybkości i szacowanego czasu (eksperyment liczy je w UI z ostatniej minuty).
 
+## Aktualizacje aplikacji testowej Qwen4 (#887)
+
+Aplikacja „Worker Qwen4 test” ma własny, prosty aktualizator (`android_test_update.rs`, `WorkerTestUpdate.kt`). Oficjalny Worker go nie używa: komendy sprawdzają `ARENA_TEST_APP_UPDATES=1`, a klasa Kotlin trafia tylko do buildu testowego.
+
+- Adres indeksu pochodzi z `assets/qwen4-test-index.json`, który dopisuje job podpisu. Bez tego pliku aktualizacje nie działają.
+- Po otwarciu i po naciśnięciu „Sprawdź aktualizację” aplikacja pokazuje nowszą kompilację z opisem zmian. Niczego nie pobiera bez naciśnięcia „Pobierz i zainstaluj”.
+- APK musi leżeć obok indeksu, bez przekierowań. Przed instalacją zgadzać się muszą rozmiar, SHA-256, pakiet, certyfikat testowy i dokładny, wyższy `versionCode`.
+- Przyciski są w zakładce „Aktualizacje”. Gdy telefon odbiera zadania Areny, trzeba je najpierw zatrzymać.
+- Instalacja wymaga wspólnego pozwolenia na lokalną operację i nie rusza podczas testu, partii ani pobierania modelu. Zgodę zawsze daje użytkownik w oknie Androida. Pakiet modelu zostaje.
+
+Ten aktualizator nie rezerwuje przerwy w Arenie i nie zapisuje historii aktualizacji. Test na telefonie: NOT VERIFIED.
+
 ## Odbiór zapisu przerwanej partii (#308, nieaktywny)
 
 `android_resume_checkpoint.rs` rezerwuje generację, pobiera zapis i sprawdza kolejno metadane, rozmiar (do 1 MiB), SHA-256, wersję schematu i identyfikator zadania. Po transferze ponownie porównuje generację poświadczenia w CredentialVault. Wynik jest tylko w pamięci i traci ważność razem z rezerwacją. Moduł jest wyłączony stałą w kodzie i nie ma jeszcze wywołania z interfejsu; użyje go odtworzenie partii w #309. Testy obejmują lokalny serwer HTTP; test na telefonie: NOT VERIFIED.

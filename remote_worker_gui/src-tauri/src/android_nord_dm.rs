@@ -11,16 +11,22 @@ use std::path::PathBuf;
 
 const CLASS: &str = "pl.marvin.aichessarena.worker.WorkerNordDownloads";
 
-fn with_class<T>(action: impl FnOnce(&mut Env<'_>, &JObject<'_>, &JClass<'_>) -> Result<T, JniFail>) -> Result<T, String> {
-    with_context_checked("Android DownloadManager zgłosił błąd", |env, context| {
+/// Run `action` with one of the app's own Kotlin classes, loaded by the app's class loader.
+pub(crate) fn with_app_class<T>(name: &str, missing: &'static str, failed: &'static str,
+    action: impl FnOnce(&mut Env<'_>, &JObject<'_>, &JClass<'_>) -> Result<T, JniFail>) -> Result<T, String> {
+    with_context_checked(failed, |env, context| {
         let loader = env.call_method(context, jni::jni_str!("getClassLoader"), jni::jni_sig!("()Ljava/lang/ClassLoader;"), &[])?.l()?;
-        let name = env.new_string(CLASS)?;
+        let name = env.new_string(name)?;
         let class = env.call_method(&loader, jni::jni_str!("loadClass"), jni::jni_sig!("(Ljava/lang/String;)Ljava/lang/Class;"),
-            &[JValue::Object(name.as_ref())]).map_err(|_| "Brak mostu DownloadManager w tej wersji")?.l()?;
-        if class.is_null() { return Err("Brak mostu DownloadManager w tej wersji".into()); }
+            &[JValue::Object(name.as_ref())]).map_err(|_| missing)?.l()?;
+        if class.is_null() { return Err(missing.into()); }
         let class = unsafe { JClass::from_raw(env, class.into_raw()) };
         action(env, context, &class)
     }).map_err(|e| e.0)
+}
+
+fn with_class<T>(action: impl FnOnce(&mut Env<'_>, &JObject<'_>, &JClass<'_>) -> Result<T, JniFail>) -> Result<T, String> {
+    with_app_class(CLASS, "Brak mostu DownloadManager w tej wersji", "Android DownloadManager zgłosił błąd", action)
 }
 
 /// `<external files dir>/nord-pack-r13`, created if missing.
