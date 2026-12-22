@@ -166,12 +166,18 @@ Wspólny master `icon.png` (512 px) i logo w nagłówku `public/index.html` to t
 
 ## Powód błędu na zakładce Aktualizacje (#815)
 
-Zakładka „Aktualizacje” ([#815](https://github.com/MarVinPL/ai-chess-arena/issues/815)) dopisuje do komunikatu o nieudanym sprawdzeniu wydań lub stanu zadań powód zwrócony przez aplikację (najwyżej 200 znaków, bez tokenu). Gdy lokalne dzienniki aktualizacji nie są zainicjalizowane, zamiast surowego błędu pokazuje, że administrator musi otworzyć okno „Zezwól na aktualizację teraz”, a potem w ciągu 30 s trzeba nacisnąć „Uzgodnij dzienniki aktualizacji”.
+Zakładka „Aktualizacje” ([#815](https://github.com/MarVinPL/ai-chess-arena/issues/815)) dopisuje do komunikatu o nieudanym sprawdzeniu wydań lub stanu zadań powód zwrócony przez aplikację (najwyżej 200 znaków, bez tokenu). Gdy lokalne dzienniki aktualizacji nie są zainicjalizowane, zamiast surowego błędu pokazuje, że administrator musi otworzyć okno „Zezwól na aktualizację teraz”, a potem w ciągu 30 s trzeba nacisnąć „Uzgodnij dzienniki aktualizacji”. Gdy uzgodnienie się nie uda, komunikat podaje krok ([#901](https://github.com/MarVinPL/ai-chess-arena/issues/901)): 1/3 stan dziennika w telefonie, 2/3 stan instalatora Androida (z nazwą pierwszego niespełnionego warunku, np. zapisany wynik wcześniejszej próby instalacji albo otwarta sesja instalacji), 3/3 uzgodnienie z Areną (przygotowanie, zgoda serwera, zapis, potwierdzenie). Warunki bezpieczeństwa się nie zmieniły. Znacznik „● Połączony/Niepołączony” w nagłówku pokazuje wynik ostatniego „Sprawdź połączenie HTTPS” ([#903](https://github.com/MarVinPL/ai-chess-arena/issues/903)); wcześniej zawsze był „Niepołączony”.
 
 ## Sekcja „Silniki” (#864)
 
 Zakładka „Limity” ma sekcję „Silniki” z przełącznikami silników wbudowanych w aplikację. Lista pochodzi z części natywnej (`list_worker_engines`), a przy pustej liście sekcja jest ukryta, więc wersje desktopowe jej nie pokazują. Odmowa zmiany, na przykład podczas zadania, przywraca przełącznik i pokazuje powód. Blok pobierania i testu Qwen4 jest teraz w tej sekcji zamiast w diagnostyce. Szczegóły: [workery-android.md](workery-android.md).
 
+W aplikacji testowej Qwen4 zakładka „Aktualizacje” pokazuje dodatkowo przyciski „Sprawdź aktualizację” i „Pobierz i zainstaluj” (`test_app_update_check`, `test_app_update_install`, #887). W zwykłym Workerze ta część jest ukryta, a komendy odmawiają działania.
+
 ## Dostarczenie zapisu przerwanej partii (#308)
 
 `remote_worker_rate_policy.py` i `worker_backend.py` mają dwie nowe trasy: `resume-authorize` i `resume-checkpoint`. Są wyłączone w kodzie. Pobranie zapisu jest tylko odczytem: Worker pozostaje w stanie `unknown`, pauza i zapis zostają, a nowe zadania są nadal blokowane.
+
+## Wspólna konsumpcja biletu czystego restartu (#899)
+
+Zarówno ścieżka zgłoszenia gotowości (`WorkerInferenceDelivery.register_local_ready`), jak i ścieżka rezerwacji pobierania modelu (`WorkerPreparationRequests.request`) wywołują `consume_clean_restart_recovery()` dla stanu `('unknown', NULL, NULL)`, dzięki czemu po planowym restarcie serwera bezczynny Worker od razu odzyskuje `idle_confirmed` przy pierwszym uwierzytelnionym żądaniu.

@@ -176,6 +176,8 @@ jobs:
       # never announces nord to the Arena. Same package keeps the 24 GB pack.
       - name: Compile the test app without secrets
         shell: bash
+        env:
+          ARENA_TEST_APP_UPDATES: '1'
         run: |
           set -euo pipefail
           pin=../.github/gradle-cache/gradle-wrapper.properties

@@ -327,3 +327,11 @@ Poświadczenie Workera jest sprawdzane ponownie w tej samej transakcji SQLite co
 Ważność 300 s mierzy `CLOCK_BOOTTIME` powiązany z identyfikatorem uruchomienia systemu, więc cofnięcie zegara jej nie wydłuża, a restart hosta ją kończy. Ponowienie nie odnawia czasu. Telefon dostaje tylko SHA-256 przyszłego tokenu fencingu; sam token i stara dzierżawa STOP nigdy nie są zwracane.
 
 Klient Android nie podąża za przekierowaniami, odrzuca zduplikowane lub nadmiarowe metadane (razem do 4096 B), kompresję, inny rozmiar i inny digest. Limit 4096 B jest sprawdzany po sparsowaniu nagłówków; w trakcie parsowania działają tylko wbudowane limity biblioteki HTTP.
+
+## Allowlista pakietu nord (#869)
+
+W `model_allowlist.py` pakiet `nord` (wieloplikowy zestaw bez pojedynczego pliku GGUF) jest zwolniony z wymagania pojedynczego przypiętego adresu `download_url` wyłącznie wtedy, gdy `meta.engine == 'nord'` oraz jego dokładny pin artefaktu (`exact`) został wcześniej zweryfikowany względem wkompilowanego manifestu `nord_pack_manifest.py` (repozytorium, rewizja, rozmiar i SHA-256 kanonicznego manifestu). Pozostałe kontrole allowlisty (zatwierdzona decyzja, zgodność repozytorium, licencja, wykluczenia) oraz walidacja każdego ruchu po stronie Areny pozostają bez zmian; w `server.py` pomijany jest jedynie lokalny test Passkey na runtime VPS, na którym `nord` nie działa.
+
+## Granica bezpieczeństwa odzyskiwania stanu idle po restarcie (#899)
+
+Jednorazowy bilet w `worker_clean_restart_recovery` powstaje wyłącznie w ścieżce czystego zamknięcia `server.py` (`shutdown_requested.is_set()`) i wyłącznie dla workerów w stanie `idle_confirmed` bez żadnego zadania, blokady, rezerwacji ani niezastosowanego wyniku; `recover_after_restart()` nadal resetuje wszystkie wiersze do `unknown`. Awaria procesu, jawne `invalidate()`, nowe przydzielenie zadania, konflikt stanu lub wygaśnięcie biletu (> 24 h) utrzymują stan fail-closed `unknown`. Awaryjny endpoint `POST /api/admin/worker-recovery/confirm-idle` wymaga roli `ADMIN`, dokładnego `Origin`, CSRF i powtórzenia `worker_id`, nigdy nie ujawnia treści wyjątków i odrzuca workery z aktywnymi zadaniami, rezerwacjami lub nieaplikowanymi wynikami.

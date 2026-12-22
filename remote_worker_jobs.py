@@ -27,6 +27,59 @@ RECONCILIATION_CONFLICT_TABLES = (
 )
 
 
+CLEAN_RESTART_RECOVERY_TTL_SECONDS = 86400
+
+
+def _any_outstanding_state(db, worker_id):
+    from remote_worker_assignment import table_exists
+    for table in RECONCILIATION_CONFLICT_TABLES:
+        if table_exists(db, table) and db.execute(
+            f'SELECT 1 FROM {table} WHERE worker_id=?', (worker_id,),
+        ).fetchone():
+            return table
+    if table_exists(db, 'worker_result_journal') and db.execute(
+        "SELECT 1 FROM worker_result_journal WHERE worker_id=? AND state='pending_application'",
+        (worker_id,),
+    ).fetchone():
+        return 'worker_result_journal'
+    return None
+
+
+def clear_clean_restart_recovery(db, worker_id):
+    from remote_worker_assignment import table_exists
+    if table_exists(db, 'worker_clean_restart_recovery'):
+        db.execute('DELETE FROM worker_clean_restart_recovery WHERE worker_id=?', (worker_id,))
+
+
+def consume_clean_restart_recovery(db, worker_id, now):
+    """Atomically promote ('unknown', None, None) -> ('idle_confirmed', None, None)
+    using a one-time ticket written only during clean coordinator shutdown (#899).
+
+    Must run inside the caller's BEGIN IMMEDIATE transaction after worker authentication.
+    """
+    from remote_worker_assignment import table_exists
+    if not table_exists(db, 'worker_clean_restart_recovery'):
+        return False
+    ticket = db.execute(
+        'SELECT marked_at FROM worker_clean_restart_recovery WHERE worker_id=?',
+        (worker_id,),
+    ).fetchone()
+    if not ticket or not (0 <= now - ticket[0] <= CLEAN_RESTART_RECOVERY_TTL_SECONDS):
+        return False
+    if _any_outstanding_state(db, worker_id):
+        return False
+    restored = db.execute(
+        """UPDATE worker_job_safety SET state='idle_confirmed',
+        updated_at=? WHERE worker_id=? AND state='unknown'
+        AND job_id IS NULL AND deadline IS NULL""",
+        (now, worker_id),
+    )
+    if restored.rowcount != 1:
+        return False
+    db.execute('DELETE FROM worker_clean_restart_recovery WHERE worker_id=?', (worker_id,))
+    return True
+
+
 def reconciliation_conflict(db, worker_id, *, own):
     """Return the first conflicting table for worker_id, or None.
 
@@ -127,6 +180,10 @@ class DurableWorkerJobs:
             db.execute('''CREATE TABLE IF NOT EXISTS worker_idle_update_recovery (
                 worker_id TEXT PRIMARY KEY,
                 released_at REAL NOT NULL
+            )''')
+            db.execute('''CREATE TABLE IF NOT EXISTS worker_clean_restart_recovery (
+                worker_id TEXT PRIMARY KEY,
+                marked_at REAL NOT NULL
             )''')
 
     @staticmethod
@@ -533,6 +590,7 @@ class DurableWorkerJobs:
                 ON CONFLICT(worker_id) DO UPDATE SET job_id=excluded.job_id,
                 state='running',deadline=excluded.deadline,updated_at=excluded.updated_at''',
                 (worker_id, job_id, now + timeout_seconds, now))
+            clear_clean_restart_recovery(db, worker_id)
 
     def complete(self, worker_id, job_id):
         """Only after coordinator validates and commits terminal result."""
@@ -868,6 +926,31 @@ class DurableWorkerJobs:
                 'install_allowed': False,
             }
 
+    def mark_clean_shutdown(self):
+        """Record one-time recovery tickets for workers cleanly idle at graceful shutdown (#899).
+
+        Only called after HTTP stops on SIGTERM/SIGINT; never on crash/SIGKILL.
+        Workers with any active job, hold, reservation or pending result are skipped.
+        """
+        with closing(self._db()) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            now = self.clock()
+            db.execute('DELETE FROM worker_clean_restart_recovery')
+            rows = db.execute(
+                "SELECT worker_id FROM worker_job_safety "
+                "WHERE state='idle_confirmed' AND job_id IS NULL AND deadline IS NULL"
+            ).fetchall()
+            marked = 0
+            for (worker_id,) in rows:
+                if _any_outstanding_state(db, worker_id):
+                    continue
+                db.execute(
+                    'INSERT INTO worker_clean_restart_recovery (worker_id, marked_at) VALUES (?, ?)',
+                    (worker_id, now),
+                )
+                marked += 1
+            return marked
+
     def recover_after_restart(self):
         """Invalidate every persisted idle/running claim on coordinator boot.
 
@@ -883,6 +966,8 @@ class DurableWorkerJobs:
         """Coordinator restart/revocation/uncertain state: never infer idle."""
         self._id(worker_id)
         with closing(self._db()) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            clear_clean_restart_recovery(db, worker_id)
             db.execute('''INSERT INTO worker_job_safety VALUES (?,NULL,'unknown',NULL,?)
                 ON CONFLICT(worker_id) DO UPDATE SET job_id=NULL,state='unknown',
                 deadline=NULL,updated_at=excluded.updated_at''', (worker_id, self.clock()))

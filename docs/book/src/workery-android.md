@@ -20,6 +20,8 @@ W kodzie znajdują się moduły osadzonego llama.cpp, natywnego executora, cyklu
 
 Kod rozdziela rozpoznanie kandydata, pobieranie, tożsamość pakietu, stan instalacji, dziennik i recovery. Aktualizacja wymaga właściwej weryfikacji pakietu i koordynatorowego zezwolenia; sam stan online lub deklaracja idle nie wystarcza. Podpisywanie i wydanie są odrębne od zwykłego CI (zobacz [CI/CD](ci-cd.md)). Testy feedu sprawdzają brak podawania starych kandydatów po awarii, współdzielenie odświeżenia i kontrolę paginacji, nie fizyczną instalację. Przy nierozliczonym STOP lub checkpoint obowiązuje [blokada odzyskiwania](workery-recovery.md). Lokalny trening poza Windows pozostaje odłożonym zakresem [#502](https://github.com/MarVinPL/ai-chess-arena/issues/502).
 
+Nieudane „Uzgodnij dzienniki aktualizacji” podaje krok i pierwszy niespełniony warunek stanu instalatora Androida ([#901](https://github.com/MarVinPL/ai-chess-arena/issues/901)), bez tokenu i identyfikatorów; same warunki się nie zmieniły.
+
 Źródła kodu i testów (main): [.github/workflows/worker-multiplatform.yml](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/.github/workflows/worker-multiplatform.yml), [remote_worker_gui/src-tauri/src/android_native_executor.rs](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_gui/src-tauri/src/android_native_executor.rs), [remote_worker_gui/src-tauri/src/android_embedded_llama.rs](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_gui/src-tauri/src/android_embedded_llama.rs), [remote_worker_gui/src-tauri/src/android_model_lifecycle.rs](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_gui/src-tauri/src/android_model_lifecycle.rs), [remote_worker_gui/src-tauri/src/android_model_cache.rs](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_gui/src-tauri/src/android_model_cache.rs), [remote_worker_gui/src-tauri/src/android_model_quic.rs](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_gui/src-tauri/src/android_model_quic.rs), [remote_worker_gui/src-tauri/src/android_update_coordinator.rs](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_gui/src-tauri/src/android_update_coordinator.rs), [remote_worker_gui/src-tauri/src/android_update_identity.rs](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/remote_worker_gui/src-tauri/src/android_update_identity.rs), [android_release_feed.py](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/android_release_feed.py), [tests/test_android_release_feed.py](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/tests/test_android_release_feed.py), [tests/test_android_release_registry.py](https://github.com/MarVinPL/ai-chess-arena/blob/bf8bed264ccb903fc996f5253c32ca1200b75aa2/tests/test_android_release_registry.py).
 
 ## Pasywna diagnostyka poświadczeń (#465)
@@ -308,6 +310,18 @@ Test na Redmi Note 14 Pro+ (HyperOS 3, Android 16) wykazał problemy, które dot
 - **CSP Tauri blokuje style dodane w trakcie działania.** Tauri dodaje nonce do CSP, więc `style-src 'unsafe-inline'` nie obejmuje elementu style utworzonego z JS. Na urządzeniu taki styl po prostu nie działa, choć w zwykłej przeglądarce działa. Dynamiczne zmiany wyglądu trzeba robić przez `element.style` albo przez klasy zdefiniowane w statycznym CSS.
 - **Plik wykonywalny w jniLibs.** `scripts/verify_android_native.py` odrzuca `libnord_engine.so` („unexpected ELF interpreter”), bo jest to plik wykonywalny PIE, a nie biblioteka. Zanim nord trafi do builda CI, weryfikator musi dostać osobną, jawną regułę dla tego pliku.
 - **Postęp i szacowany czas.** Przy pobieraniu wielogigabajtowym użytkownik oczekuje procentu, szybkości i szacowanego czasu (eksperyment liczy je w UI z ostatniej minuty).
+
+## Aktualizacje aplikacji testowej Qwen4 (#887)
+
+Aplikacja „Worker Qwen4 test” ma własny, prosty aktualizator (`android_test_update.rs`, `WorkerTestUpdate.kt`). Oficjalny Worker go nie używa: komendy sprawdzają `ARENA_TEST_APP_UPDATES=1`, a klasa Kotlin trafia tylko do buildu testowego.
+
+- Adres indeksu pochodzi z `assets/qwen4-test-index.json`, który dopisuje job podpisu. Bez tego pliku aktualizacje nie działają.
+- Po otwarciu i po naciśnięciu „Sprawdź aktualizację” aplikacja pokazuje nowszą kompilację z opisem zmian. Niczego nie pobiera bez naciśnięcia „Pobierz i zainstaluj”.
+- APK musi leżeć obok indeksu, bez przekierowań. Przed instalacją zgadzać się muszą rozmiar, SHA-256, pakiet, certyfikat testowy i dokładny, wyższy `versionCode`.
+- Przyciski są w zakładce „Aktualizacje”. Gdy telefon odbiera zadania Areny, trzeba je najpierw zatrzymać.
+- Instalacja wymaga wspólnego pozwolenia na lokalną operację i nie rusza podczas testu, partii ani pobierania modelu. Zgodę zawsze daje użytkownik w oknie Androida. Pakiet modelu zostaje.
+
+Ten aktualizator nie rezerwuje przerwy w Arenie i nie zapisuje historii aktualizacji. Test na telefonie: NOT VERIFIED.
 
 ## Odbiór zapisu przerwanej partii (#308, nieaktywny)
 

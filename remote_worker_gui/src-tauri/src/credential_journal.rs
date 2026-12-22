@@ -696,10 +696,11 @@ mod android {
 
     impl JournalBaseline {
         pub(crate) fn inspect() -> Result<Self, String> {
-            let evidence = crate::android_update_install_evidence::collect(None)?;
+            let evidence = crate::android_update_install_evidence::collect(None)
+                .map_err(|e| format!("stan instalatora Androida: {e}"))?;
             let version = evidence.identity().long_version_code;
-            if !evidence.accepts_attested_baseline(version) {
-                return Err(ERROR.into());
+            if let Some(reason) = evidence.baseline_rejection(version) {
+                return Err(format!("{ERROR}: {reason}"));
             }
             Ok(Self(version))
         }

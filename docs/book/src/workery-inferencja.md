@@ -110,3 +110,7 @@ Po audycie #503 (llama-cpp-2 NO-GO, własny most C ABI zostaje) jedyne miejsce �
 ## Admission V3 przydziału oraz finalizacja J2 (#638)
 
 W istniejącym `BEGIN IMMEDIATE` koordynator sprawdza bramki przydziału i dokładną decyzję `PURE_AI`, zapisując kanoniczny dowód wraz z zadaniem i lease. Poll i odczyt źródła modelu porównują dowód z autorytetem; legacy bez dowodu nie pozwala na ponowne wydanie zadania. `finalize_arena_result` ponownie waliduje przydział, wynik i checkpoint, zachowuje fencing v4, a następnie atomowo zapisuje checkpoint i historię J2 oraz rozlicza aktywny przydział i wynik. Powtórzenie nie odtwarza ruchu; konflikt istniejącego ID dziennika blokuje ponowne użycie. Nie jest to zgoda na rzeczywistą inferencję ani migrację.
+
+## Powrót do gotowości po czystym restarcie koordynatora (#899)
+
+W `WorkerInferenceDelivery.register_local_ready` dla wiersza `('unknown', NULL, NULL)` po sprawdzeniu biletu po aktualizacji (`worker_idle_update_recovery`) sprawdzany jest dodatkowo jednorazowy bilet czystego restartu (`consume_clean_restart_recovery`). Brak ważnego biletu lub dowolny konflikt nadal zwraca `blocked`.

@@ -37,11 +37,24 @@ impl InstallEvidence {
     pub(crate) fn history(&self) -> InstallHistory { self.history }
     pub(crate) fn outcome(&self) -> Outcome { self.outcome }
     pub(crate) fn accepts_attested_baseline(&self, version: u64) -> bool {
-        self.identity.long_version_code == version
-            && matches!(self.history, InstallHistory::FirstInstallHint | InstallHistory::Updated)
-            && self.session == Session::NoneVisible
-            && self.callback.is_none()
-            && self.expected.is_none()
+        self.baseline_rejection(version).is_none()
+    }
+    /// The first failed baseline condition, shown to the owner (#901). No
+    /// identifiers or secrets: only which Android fact blocks the baseline.
+    pub(crate) fn baseline_rejection(&self, version: u64) -> Option<&'static str> {
+        if self.identity.long_version_code != version {
+            Some("wersja aplikacji zmieniła się w trakcie sprawdzania")
+        } else if !matches!(self.history, InstallHistory::FirstInstallHint | InstallHistory::Updated) {
+            Some("Android nie podał spójnych czasów instalacji aplikacji")
+        } else if self.session != Session::NoneVisible {
+            Some("Android ma otwartą sesję instalacji tej aplikacji")
+        } else if self.callback.is_some() {
+            Some("zapisany wynik wcześniejszej próby instalacji")
+        } else if self.expected.is_some() {
+            Some("oczekiwana instalacja z dziennika")
+        } else {
+            None
+        }
     }
     pub(crate) fn expected(&self) -> Option<ExpectedInstall> { self.expected }
     /// No local operation and no visible session is only a diagnostic empty
@@ -179,8 +192,16 @@ mod tests {
         ] {
             let observation = evaluate(identity(10), times, session, callback, None).unwrap();
             assert_eq!(observation.accepts_attested_baseline(10), accepted);
+            assert_eq!(observation.baseline_rejection(10).is_none(), accepted);
             assert!(!observation.accepts_attested_baseline(11));
         }
+    }
+
+    #[test]
+    fn baseline_rejection_names_the_leftover_install_callback() {
+        let e = evaluate(identity(10), (1, 2), Session::NoneVisible, Some((7, 0)), None).unwrap();
+        assert_eq!(e.baseline_rejection(10), Some("zapisany wynik wcześniejszej próby instalacji"));
+        assert_eq!(e.baseline_rejection(11), Some("wersja aplikacji zmieniła się w trakcie sprawdzania"));
     }
 
     #[test]
