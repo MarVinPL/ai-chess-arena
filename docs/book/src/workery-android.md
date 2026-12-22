@@ -356,4 +356,4 @@ R8 pozostaje wyłączony, bo Rust wywołuje klasy Workera po nazwie przez JNI. `
 
 Gdy pobrany APK przejdzie weryfikację, a Android nie pozwala aplikacji instalować pakietów, zakładka „Aktualizacje” pokazuje przycisk „Zezwól na instalowanie”, który otwiera ekran „Instaluj nieznane aplikacje” dla Workera. Po włączeniu zgody pobierz aktualizację jeszcze raz.
 
-Tylko aplikacja testowa ma w Aktualizacjach przycisk „Test folderu w Pobranych”: tworzy `Download/AiChessArena/`, zapisuje i odczytuje tam mały plik bez żadnych uprawnień i zostawia go do obejrzenia.
+Tylko aplikacja testowa ma na samej górze, pod nagłówkiem, przycisk „Test folderu w Pobranych” (wynik widać pod nim): tworzy `Download/AiChessArena/`, zapisuje i odczytuje tam mały plik bez żadnych uprawnień i zostawia go do obejrzenia.
