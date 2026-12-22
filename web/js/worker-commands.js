@@ -40,7 +40,8 @@
   function clock(seconds) { return new Date(seconds * 1000).toLocaleTimeString('pl-PL'); }
   function describe(item) {
     var text = clock(item.created_at) + ' · ' + (KINDS[item.kind] || 'Polecenie') + ': ' + (STATES[item.state] || 'Stan nieznany');
-    return item.reason ? text + ' (' + (REASONS[item.reason] || 'powód nieznany') + ')' : text;
+    return item.reason ? text + ' (' + (REASONS[item.reason] || 'powód nieznany') + ')'
+      : item.state === 'queued' && item.push ? text + (item.push === 'sent' ? ' (powiadomienie wysłane)' : ' (powiadomienie nie wyszło)') : text;
   }
 
   function build() {
@@ -67,7 +68,8 @@
       enable(entry.allowed);
       phone.textContent = !entry.allowed ? ERRORS.not_allowed
         : entry.listening ? 'Telefon słucha poleceń.'
-          : 'Aplikacja nie jest teraz na ekranie telefonu (ostatnio ' + clock(entry.seen_at) + '). Polecenie poczeka do 10 minut.';
+          : 'Aplikacja nie jest teraz na ekranie telefonu (ostatnio ' + clock(entry.seen_at) + '). '
+            + (entry.push ? 'Na Start i Sprawdź połączenie dostanie powiadomienie, którego trzeba dotknąć w ciągu 10 minut.' : 'Polecenie poczeka do 10 minut.');
       entry.commands.forEach(function (item) { history.appendChild(el('li', { text: describe(item) })); });
     }
     function load() {

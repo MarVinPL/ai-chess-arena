@@ -229,3 +229,5 @@ W sekcji administratora na stronie `/remote-workers` (`web/js/worker-credential-
 ## Sterowanie aplikacją Worker
 
 Akcja „Steruj aplikacją” na karcie Workera (`web/js/worker-commands.js`, tylko Admin) wysyła „Sprawdź połączenie”, „Start” albo „Stop po ruchu”. Okno pokazuje, czy telefon słucha, oraz historię: czeka, odebrane, wykonane, odmowa z powodem albo wygasło. Przyciski są nieaktywne, gdy na telefonie nie włączono „Pozwól sterować z panelu”.
+
+Gdy aplikacji nie ma na ekranie, a powiadomienia są skonfigurowane, przy czekającym poleceniu widać „powiadomienie wysłane” albo „powiadomienie nie wyszło”. „Wysłane” oznacza przyjęcie przez Google, nie wyświetlenie na telefonie.

@@ -220,3 +220,6 @@ Trasa w `web_panel_backend.py` / `worker_idle_recovery_admin.py` (rola `ADMIN` w
 - `GET /api/remote-workers/commands` (rola `OPERATOR`): zgoda, ostatni kontakt i do 5 ostatnich poleceń każdego telefonu.
 - `POST /api/remote-workers/command-poll` (`worker_id`, `token`, `nonce`, `allowed`): telefon zgłasza stan zgody i odbiera najwyżej jedno polecenie, jeden raz.
 - `POST /api/remote-workers/command-result` (`+ command_id`, `outcome` = `done`|`refused`, `reason`): wynik odebranego polecenia; powtórzenie tego samego raportu jest dozwolone, inny lub spóźniony daje 409.
+- `POST /api/remote-workers/push-register` (`+ package_name`, `push_token` albo `null`): z `null` zwraca `config` (identyfikatory klienta Firebase dla tej aplikacji), z tokenem telefonu zapisuje go (`registered`). Bez zgody na telefonie 409, a gdy powiadomienia nie są skonfigurowane, `disabled`.
+
+Pole `push` w `GET /api/remote-workers/commands` mówi, czy telefon może dostać powiadomienie, a przy poleceniu: `sent`, `failed` albo `null`. Token telefonu nie jest zwracany.

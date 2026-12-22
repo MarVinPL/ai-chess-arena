@@ -361,3 +361,9 @@ Gdy pobrany APK przejdzie weryfikację, a Android nie pozwala aplikacji instalow
 Przełącznik „Pozwól sterować z panelu” jest pod statusem lokalnej inferencji, tylko na Androidzie, i domyślnie jest wyłączony. Bez zgody aplikacja nie odpytuje o polecenia. Ze zgodą robi to co 7 sekund, gdy jest na ekranie (`poll_panel_command`, `report_panel_command`; token zostaje w części natywnej). Aplikacja odmawia, gdy pobiera model, porównuje silniki, nie ma połączenia albo gdy na telefonie naciśnięto Stop lub Pauzę.
 
 Podczas odbierania zadań aplikacja prosi system o niewygaszanie ekranu (`navigator.wakeLock`), bo po zgaszeniu przestaje liczyć.
+
+### Powiadomienie o poleceniu
+
+Po włączeniu zgody aplikacja pobiera z Areny identyfikatory Firebase, prosi Androida o zgodę na powiadomienia i rejestruje token (`register_panel_push`, `android_push.rs`, `WorkerPush.kt`). Gdy aplikacji nie ma na ekranie, Start i „Sprawdź połączenie” pokazują powiadomienie „Polecenie z panelu Areny”. Trzeba go dotknąć w ciągu 10 minut. Aplikacja nie uruchamia się sama. Stop nie wysyła powiadomienia, bo poza ekranem aplikacja nie bierze nowych zadań.
+
+`inject_package_installer.py` dodaje `firebase-messaging` w stałej wersji, usługę `WorkerPushService` i wyłącza automatyczne tworzenie tokenu. Plik `google-services.json` nie jest częścią repozytorium ani APK. Powiadomienia wymagają usług Google Play. Na Xiaomi mogą wymagać włączenia autostartu i zdjęcia ograniczeń baterii.

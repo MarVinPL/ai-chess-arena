@@ -23,6 +23,7 @@ REPORT_SECONDS = 120
 LISTENING_SECONDS = 30
 HISTORY_LIMIT = 5
 _ID = re.compile(r'[0-9a-f]{32}\Z')
+_PUSH_TOKEN = re.compile(r'[A-Za-z0-9_:.-]{20,1024}\Z')
 
 
 class CommandRefused(ValueError):
@@ -43,7 +44,10 @@ class WorkerCommands:
                 kind TEXT NOT NULL CHECK(kind IN ('connect','start','stop')),
                 state TEXT NOT NULL CHECK(state IN ('queued','delivered','done','refused','expired','replaced')),
                 reason TEXT, actor TEXT NOT NULL, created_at REAL NOT NULL, expires_at REAL NOT NULL,
-                delivered_at REAL, finished_at REAL)''')
+                delivered_at REAL, finished_at REAL,
+                push TEXT CHECK(push IN ('sent','failed')))''')
+            db.execute('''CREATE TABLE IF NOT EXISTS worker_push_tokens (
+                worker_id TEXT PRIMARY KEY, push_token TEXT NOT NULL UNIQUE, updated_at REAL NOT NULL)''')
             db.execute('''CREATE UNIQUE INDEX IF NOT EXISTS worker_remote_commands_open
                 ON worker_remote_commands(worker_id) WHERE state IN ('queued','delivered')''')
 
@@ -99,6 +103,7 @@ class WorkerCommands:
             if not allowed:
                 db.execute("UPDATE worker_remote_commands SET state='refused',reason='switched_off',finished_at=? "
                            "WHERE worker_id=? AND state IN ('queued','delivered')", (now, worker_id))
+                db.execute('DELETE FROM worker_push_tokens WHERE worker_id=?', (worker_id,))
                 return {'state': 'none'}
             row = db.execute("SELECT command_id,kind FROM worker_remote_commands "
                              "WHERE worker_id=? AND state='queued'", (worker_id,)).fetchone()
@@ -127,6 +132,38 @@ class WorkerCommands:
                        (outcome, reason, now, command_id))
         return {'state': 'recorded'}
 
+    def register_push(self, worker_id, push_token, *, machine_token):
+        """Remember where to send the wake-up; only while the phone allows control."""
+        if not isinstance(push_token, str) or not _PUSH_TOKEN.fullmatch(push_token):
+            raise ValueError('Invalid push token')
+        with closing(self._db()) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            now = self.clock()
+            self._authenticated(db, worker_id, machine_token, now)
+            if db.execute('SELECT 1 FROM worker_remote_control WHERE worker_id=? AND allowed=1',
+                          (worker_id,)).fetchone() is None:
+                raise ValueError('Remote control is not allowed')
+            # One installation has one token: after a new worker id the old row is stale.
+            db.execute('DELETE FROM worker_push_tokens WHERE worker_id=? OR push_token=?', (worker_id, push_token))
+            db.execute('INSERT INTO worker_push_tokens VALUES (?,?,?)', (worker_id, push_token, now))
+        return {'state': 'registered'}
+
+    def push_target(self, command_id):
+        """(token, seconds left) for a command that still waits. Stop needs no wake-up."""
+        with closing(self._db()) as db:
+            row = db.execute("SELECT t.push_token,c.expires_at FROM worker_remote_commands c "
+                             "JOIN worker_push_tokens t ON t.worker_id=c.worker_id "
+                             "WHERE c.command_id=? AND c.state='queued' AND c.kind<>'stop'", (command_id,)).fetchone()
+        left = row[1] - self.clock() if row else 0
+        return (row[0], left) if left > 0 else None
+
+    def push_result(self, command_id, push_token, result):
+        with closing(self._db()) as db, db:
+            db.execute('UPDATE worker_remote_commands SET push=? WHERE command_id=?',
+                       ('sent' if result == 'sent' else 'failed', command_id))
+            if result == 'gone':
+                db.execute('DELETE FROM worker_push_tokens WHERE push_token=?', (push_token,))
+
 
 def read_commands(path, *, clock=time.time):
     """Read-only panel view: the phone's switch and its latest commands."""
@@ -136,16 +173,18 @@ def read_commands(path, *, clock=time.time):
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='worker_remote_control'").fetchone():
             return {'observed_at': now, 'workers': []}
         workers = {}
-        for worker_id, allowed, seen_at in db.execute(
-                'SELECT worker_id,allowed,seen_at FROM worker_remote_control ORDER BY worker_id'):
+        for worker_id, allowed, seen_at, push in db.execute(
+                'SELECT worker_id,allowed,seen_at,EXISTS(SELECT 1 FROM worker_push_tokens t '
+                'WHERE t.worker_id=c.worker_id) FROM worker_remote_control c ORDER BY worker_id'):
             workers[worker_id] = {'worker_id': worker_id, 'allowed': allowed == 1, 'seen_at': seen_at,
+                                  'push': allowed == 1 and push == 1,
                                   'listening': allowed == 1 and 0 <= now - seen_at <= LISTENING_SECONDS,
                                   'commands': []}
             for row in db.execute(
-                    'SELECT command_id,kind,state,reason,actor,created_at,expires_at,delivered_at,finished_at '
+                    'SELECT command_id,kind,state,reason,actor,created_at,expires_at,delivered_at,finished_at,push '
                     'FROM worker_remote_commands WHERE worker_id=? ORDER BY seq DESC LIMIT ?', (worker_id, HISTORY_LIMIT)):
                 item = dict(zip(('command_id', 'kind', 'state', 'reason', 'actor', 'created_at', 'expires_at',
-                                 'delivered_at', 'finished_at'), row))
+                                 'delivered_at', 'finished_at', 'push'), row))
                 if ((item['state'] == 'queued' and item['expires_at'] <= now)
                         or (item['state'] == 'delivered' and item['delivered_at'] <= now - REPORT_SECONDS)):
                     item['state'] = 'expired'

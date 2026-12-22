@@ -176,3 +176,5 @@ Po czystym zatrzymaniu serwera HTTP (`SIGTERM`/`SIGINT`) `server.py` wywołuje `
 ## Polecenia z panelu (`remote_worker_commands.py`)
 
 Arena nie łączy się z telefonem. `worker_command_admin.py` zapisuje polecenie w `worker_remote_commands`, a telefon odbiera je własnym odpytywaniem. `worker_remote_control` przechowuje zgodę zgłoszoną przez telefon i czas ostatniego kontaktu. Na Workera przypada najwyżej jedno otwarte polecenie (częściowy indeks unikalny), a Stop zastępuje wcześniejsze. Moduł nie zmienia `worker_job_safety`, rezerwacji, przydziałów ani zapisów partii.
+
+`worker_push.py` wysyła przez Firebase Cloud Messaging (HTTP v1) powiadomienie, że polecenie czeka. Dzieje się to w osobnym wątku po zapisaniu polecenia, bez ponawiania. Powiadomienie niczego nie wykonuje: po dotknięciu otwiera się aplikacja, która odbiera polecenie zwykłym odpytaniem. Błąd Firebase nie wpływa na polecenie. Token telefonu jest w `worker_push_tokens`.

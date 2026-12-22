@@ -339,6 +339,7 @@
         "worker_idle_recovery_admin.py",
         "worker_command_admin.py",
         "remote_worker_commands.py",
+        "worker_push.py",
         "worker_labels.py",
         "arena_graph_panel.py",
         "web_panel_assets.py",

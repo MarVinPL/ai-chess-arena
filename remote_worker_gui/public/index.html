@@ -866,6 +866,7 @@ const allowPanelControl=document.getElementById('allowPanelControl');
 const panelControlStatus=document.getElementById('panelControlStatus');
 let panelCommandInFlight=false;
 let panelControlAnnounced=null;
+let panelPush={key:null,ready:false,retryAt:0,ask:false};
 function panelControlKey(name){
  const snapshot=connectionSnapshot();
  return 'arena-panel-'+name+':'+snapshot.server+'|'+snapshot.workerId;
@@ -877,7 +878,14 @@ function setPanelControlFlag(name,on){
 function setStoppedOnPhone(on){setPanelControlFlag('stopped',on);}
 function renderPanelControl(){
  allowPanelControl.checked=panelControlFlag('allowed');
- panelControlStatus.textContent=allowPanelControl.checked?'Telefon słucha poleceń z panelu, gdy aplikacja jest na ekranie.':'Sterowanie z panelu wyłączone.';
+ panelControlStatus.textContent=allowPanelControl.checked?'Telefon słucha poleceń z panelu, gdy aplikacja jest na ekranie.'+(panelPush.ready&&panelPush.key===panelControlKey('allowed')?' Gdy jej nie ma, dostaniesz powiadomienie, jeśli Android na nie pozwala.':''):'Sterowanie z panelu wyłączone.';
+}
+// Lets the Arena show a notification while the app is off screen. Optional: commands work without it.
+async function registerPanelPush(snapshot,key,ask){
+ if(panelPush.key===key&&(panelPush.ready||Date.now()<panelPush.retryAt))return;
+ const mine=panelPush={key,ready:false,retryAt:Date.now()+600000,ask:false};
+ try{mine.ready=await window.__TAURI__.core.invoke('register_panel_push',{server:snapshot.server,workerId:snapshot.workerId,ask})===true;}catch(_){/* tried again later */}
+ if(mine===panelPush&&mine.ready)renderPanelControl();
 }
 async function checkConnectionFromPanel(){
  if(checkingConnection)return false;
@@ -913,6 +921,7 @@ async function pollPanelCommand(){
  try{
   const result=await invoke('poll_panel_command',{server:snapshot.server,workerId:snapshot.workerId,allowed});
   panelControlAnnounced=allowed?key:null;
+  if(allowed)void registerPanelPush(snapshot,key,panelPush.ask);
   if(result?.state!=='command'||!connectionIsCurrent(snapshot))return;
   let reason='failed';
   try{reason=allowPanelControl.checked?await runPanelCommand(result.kind):'stopped_on_phone';}catch(_){reason='failed';}
@@ -925,6 +934,7 @@ async function pollPanelCommand(){
 allowPanelControl.addEventListener('change',()=>{
  const on=allowPanelControl.checked;
  if(!on)panelControlAnnounced=panelControlKey('allowed');
+ panelPush={key:null,ready:false,retryAt:0,ask:on};
  if(!setPanelControlFlag('allowed',on)&&on)allowPanelControl.checked=false;
  renderPanelControl();
  void pollPanelCommand();

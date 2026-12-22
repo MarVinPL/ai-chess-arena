@@ -22,13 +22,14 @@ function app(){
  const c={calls,inbox,node,store,setTimeout:fn=>{fn();},setInterval(){},
   document:{hidden:false,getElementById:node,addEventListener(){}},
   localStorage:{getItem:k=>store[k]??null,setItem:(k,v)=>{store[k]=v;},removeItem:k=>{delete store[k];}},
-  phoneWorkerEnabled:false,phonePaired:true,phoneModelBusy:false,localModelProbeInFlight:false,
+  pushes:[],pushReady:true,Date,phoneWorkerEnabled:false,phonePaired:true,phoneModelBusy:false,localModelProbeInFlight:false,
   comparisonStarted:false,checkingConnection:false,
   connectionSnapshot:()=>({server:node('server').value,workerId:node('workerId').value}),
   connectionIsCurrent:s=>s.workerId===node('workerId').value,
   activatePhoneJobPolling:()=>(c.phoneWorkerEnabled=true),stopNewPhoneJobs:()=>{c.phoneWorkerEnabled=false;}};
  c.window={__TAURI__:{core:{invoke:async(name,args)=>{
   if(name==='phone_inference_supported')return true;
+  if(name==='register_panel_push'){c.pushes.push(args);return c.pushReady;}
   calls.push([name,args]);
   if(name==='poll_panel_command')return args.allowed&&inbox.length?{state:'command',command_id:'a'.repeat(32),kind:inbox.shift()}:{state:'none'};
  }}}};
@@ -44,7 +45,10 @@ function app(){
  assert.equal(c.node('panelControl').hidden,false);
  await c.command('start');
  assert.deepEqual(c.calls,[]);                       // off by default: total silence
+ assert.deepEqual(c.pushes,[]);
  c.inbox.length=0;await c.toggle(true);
+ assert.deepEqual(c.pushes.map(x=>x.ask),[true]);      // asked once, with the switch
+ assert.match(c.node('panelControlStatus').textContent,/powiadomienie/);
  await c.command('start');assert.equal(c.phoneWorkerEnabled,true);
  await c.command('stop');assert.equal(c.phoneWorkerEnabled,false);
  vm.runInContext('setStoppedOnPhone(true)',c);
@@ -54,10 +58,14 @@ function app(){
  await c.command('erase');
  c.phonePaired=false;await c.command('start');
  assert.deepEqual(c.reasons(),[null,null,'stopped_on_phone','busy','unsupported','not_connected']);
+ assert.equal(c.pushes.length,1);
  c.calls.length=0;await c.toggle(false);
  assert.deepEqual(c.calls.map(x=>x[1].allowed),[false]); // the Arena is told once
  await c.command('start');assert.equal(c.calls.length,1);
- c=app();await c.settle();await c.toggle(true);
+ await c.toggle(true);assert.equal(c.pushes.length,2);  // the Arena forgot the token
+ c=app();c.pushReady=false;await c.settle();await c.toggle(true);await c.command('stop');
+ assert.equal(c.pushes.length,1);                       // no hammering when it is off
+ assert.doesNotMatch(c.node('panelControlStatus').textContent,/powiadomienie/);
  c.document.hidden=true;c.calls.length=0;await c.command('start');assert.deepEqual(c.calls,[]);
  c.document.hidden=false;c.node('workerId').value='phone-worker-02'; // consent belongs to one identity
  await c.command('start');assert.deepEqual(c.calls,[]);assert.equal(c.phoneWorkerEnabled,false);
@@ -79,4 +87,4 @@ def test_local_stop_and_start_are_remembered():
 
 
 def test_commands_are_registered():
-    assert "poll_panel_command, report_panel_command," in LIB
+    assert "poll_panel_command, report_panel_command, register_panel_push," in LIB

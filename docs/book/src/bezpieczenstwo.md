@@ -343,3 +343,5 @@ Jednorazowy bilet w `worker_clean_restart_recovery` powstaje wyłącznie w ście
 - Polecenie jest jednorazowe i wygasa po 10 minutach, a odebrane bez raportu po 2 minutach. Wyłączenie zgody na telefonie odrzuca czekające polecenie.
 - Stop naciśnięty na telefonie blokuje zdalny Start do czasu naciśnięcia Start na telefonie.
 - Zdalny Start tylko włącza odbieranie zadań. Limity baterii, temperatury i pamięci sprawdza nadal telefon, a przydział zadania Arena.
+- Powiadomienia wymagają dwóch plików poza repozytorium: `ARENA_FCM_CLIENT_CONFIG_FILE` (`google-services.json`) i `ARENA_FCM_SERVICE_ACCOUNT_FILE` (klucz konta usługi, sekret, tylko dla użytkownika usługi Areny). Bez nich nic nie jest wysyłane do Google.
+- Do Google trafia token telefonu i stały znacznik `panel_command`, bez identyfikatora Workera, rodzaju polecenia i adresu Areny. Telefon kontaktuje się z Firebase dopiero po włączeniu zgody. Wyłączenie zgody usuwa token z Areny.

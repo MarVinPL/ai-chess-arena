@@ -31,6 +31,7 @@ from remote_worker_stop_observer_api import ROUTE as OBSERVER
 from remote_worker_tokens import WorkerTokenStore
 from remote_worker_update_pause import WorkerUpdatePause
 import worker_backend
+import worker_push
 from worker_telemetry import WorkerTelemetryStore
 
 PREFIX = "/api/remote-workers/"
@@ -65,6 +66,7 @@ def extra_fields(route):
         "ready": lambda: {"model_sha256": SHA},
         "command-poll": lambda: {"allowed": True},
         "command-result": lambda: {"command_id": "6" * 32, "outcome": "done", "reason": None},
+        "push-register": lambda: {"package_name": "pl.example.worker", "push_token": "p" * 40},
         "job-result": lambda: {"result": {"version": 1, "job_id": JOB, "uci": "e2e4"}},
         "resource-validate": lambda: {"reservation_id": "2" * 64, "purpose": "prepare_gguf"},
         "resource-request": lambda: {"model_id": 1, "version_id": 1},
@@ -114,6 +116,7 @@ def arena(tmp_path, monkeypatch):
     monkeypatch.setenv("ARENA_ANDROID_STOP_OBSERVER_API_ENABLED", "1")
     monkeypatch.setenv("ARENA_PHONE_INFERENCE_ENABLED", "0")
     monkeypatch.setenv("ARENA_WORKER_REMOTE_COMMANDS", "1")
+    monkeypatch.setattr(worker_push, "client_config", lambda package: {"project_id": "arena-test"})
     # Switched off in production (#308); the matrix checks the boundary behind the switch.
     monkeypatch.setattr(worker_backend, "RESUME_CHECKPOINT_TRANSPORT_ENABLED", True)
     monkeypatch.setenv("ARENA_AUTH_ORIGIN", "https://arena.invalid")
@@ -176,6 +179,8 @@ def arena(tmp_path, monkeypatch):
             before("command-poll")
             WorkerCommands(path).send(WORKER, "start", actor="matrix")
             payload["command_id"] = before("command-poll")["command_id"]
+        elif route == "push-register":
+            before("command-poll")
         elif route == "telemetry-report":
             payload["consent_epoch"] = before("telemetry-consent")["consent_epoch"]
         elif route == "journal-init-complete":
@@ -209,7 +214,7 @@ ACCEPTED = {
     "journal-init-complete": (200, True), "model-source": (200, False),
     "native-stop-handoff": (409, False), "native-stop-handoff-status": (200, False),
     "native-stop-proof-poll": (200, False), "native-stop-recovery": (409, False),
-    "native-stop-report": (409, False), "ready": (200, True), "resource-complete": (200, True),
+    "native-stop-report": (409, False), "push-register": (200, True), "ready": (200, True), "resource-complete": (200, True),
     "resource-models": (200, False), "resource-poll": (200, False), "resource-request": (200, True),
     "resource-validate": (200, False), "resume-authorize": (409, False),
     "resume-checkpoint": (409, False), "telemetry-consent": (200, True), "telemetry-report": (200, True),
@@ -289,7 +294,7 @@ def test_revocation_before_authentication_has_no_effect(arena, route, monkeypatc
 # discloses Worker data. The remaining storing routes authenticate only inside
 # it. authenticate, board-view, update-pause-poll and update-safety are read-only
 # and answer for the moment of their single check.
-CHECKED_TWICE = ("command-poll", "command-result", "job", "job-poll", "job-result", "model-source", "ready", "resource-complete",
+CHECKED_TWICE = ("command-poll", "command-result", "job", "job-poll", "job-result", "model-source", "push-register", "ready", "resource-complete",
                  "resource-models", "resource-poll", "resource-request", "resource-validate",
                  "resume-authorize", "resume-checkpoint", "telemetry-consent",
                  "telemetry-report", "update-hold-status", "update-release", "update-reserve",

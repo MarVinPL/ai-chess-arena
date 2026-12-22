@@ -2321,7 +2321,7 @@ async fn post_preparation(
 ) -> Result<(Value, String), String> {
     if !valid_worker_id(worker_id)
         || !matches!(action, "resource-models" | "resource-request" | "resource-complete"
-            | "command-poll" | "command-result") {
+            | "command-poll" | "command-result" | "push-register") {
         return Err("Invalid preparation request".into());
     }
     let _credential_use = crate::credential_use_permit()?;
@@ -2403,6 +2403,56 @@ pub(crate) async fn report_panel_command(
     extra.insert("outcome".into(), serde_json::json!(if reason.is_some() { "refused" } else { "done" }));
     extra.insert("reason".into(), serde_json::json!(reason));
     post_preparation(base, worker_id, "command-result", extra, 2048).await.map(|_| ())
+}
+
+/// project_id, app_id, api_key, sender_id; `None` when the Arena sends no notifications.
+#[cfg(any(target_os = "android", test))]
+fn sanitize_push_config(body: &Value) -> Result<Option<[String; 4]>, String> {
+    match body["state"].as_str() {
+        Some("disabled") => Ok(None),
+        Some("config") => {
+            let field = |name: &str| body[name].as_str()
+                .filter(|v| (1..=200).contains(&v.len())
+                    && v.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'-' | b'_')))
+                .map(str::to_owned).ok_or("Nieprawidłowa konfiguracja powiadomień");
+            Ok(Some([field("project_id")?, field("app_id")?, field("api_key")?, field("sender_id")?]))
+        }
+        _ => Err("Nieprawidłowa odpowiedź Areny".into()),
+    }
+}
+
+/// Returns whether the Arena can now wake this phone with a notification.
+#[cfg(target_os = "android")]
+pub(crate) async fn register_panel_push(base: &str, worker_id: &str, ask: bool) -> Result<bool, String> {
+    let package = crate::android_push::package_name()?;
+    let request = |token: Option<String>| {
+        let mut extra = serde_json::Map::new();
+        extra.insert("package_name".into(), serde_json::json!(package));
+        extra.insert("push_token".into(), serde_json::json!(token));
+        extra
+    };
+    let (body, _) = post_preparation(base, worker_id, "push-register", request(None), 2048).await?;
+    let Some(config) = sanitize_push_config(&body)? else { return Ok(false) };
+    if ask { crate::android_push::request_notifications()?; }
+    let token = tauri::async_runtime::spawn_blocking(move || crate::android_push::token(&config))
+        .await.map_err(|_| "Nie udało się włączyć powiadomień")??;
+    let (body, _) = post_preparation(base, worker_id, "push-register", request(Some(token)), 2048).await?;
+    Ok(body["state"].as_str() == Some("registered"))
+}
+
+#[cfg(test)]
+#[test]
+fn push_config_is_checked_before_use() {
+    let good = serde_json::json!({"state": "config", "project_id": "arena-1", "app_id": "1:2:android:3",
+        "api_key": "key_x-1", "sender_id": "2"});
+    assert_eq!(sanitize_push_config(&good).unwrap().unwrap()[1], "1:2:android:3");
+    assert!(sanitize_push_config(&serde_json::json!({"state": "disabled"})).unwrap().is_none());
+    for (key, value) in [("api_key", serde_json::json!("a b")), ("app_id", serde_json::json!("")),
+                         ("sender_id", serde_json::json!(5)), ("state", serde_json::json!("other"))] {
+        let mut bad = good.clone();
+        bad[key] = value;
+        assert!(sanitize_push_config(&bad).is_err());
+    }
 }
 
 #[cfg(test)]

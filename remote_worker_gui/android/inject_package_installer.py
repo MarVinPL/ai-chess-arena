@@ -13,6 +13,9 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "android" / "WorkerInstallStatusReceiver.kt"
 VAULT_SOURCE = ROOT / "android" / "WorkerCredentialVault.kt"
 QUIC_SOURCE = ROOT / "android" / "WorkerQuicTransport.kt"
+PUSH_SOURCE = ROOT / "android" / "WorkerPush.kt"
+GRADLE = ROOT / "src-tauri" / "gen" / "android" / "app" / "build.gradle.kts"
+FIREBASE = '    implementation("com.google.firebase:firebase-messaging:26.0.3")\n'
 ANDROID = ROOT / "src-tauri" / "gen" / "android" / "app" / "src" / "main"
 MANIFEST = ANDROID / "AndroidManifest.xml"
 TARGET = ANDROID / "java" / "pl" / "marvin" / "aichessarena" / "worker" / SOURCE.name
@@ -48,8 +51,29 @@ def configure_backup(app):
         if ET.tostring(ET.parse(path).getroot()) != ET.tostring(rules):
             raise RuntimeError("Backup rules verification failed")
 
+def add_push(root, app):
+    """Wake-up notifications for panel commands (#934); silent until allowed in the app."""
+    content = GRADLE.read_text(encoding="utf-8")
+    if FIREBASE not in content:
+        if content.count("\ndependencies {\n") != 1 or "firebase" in content:
+            raise RuntimeError("Generated Android dependencies layout changed")
+        GRADLE.write_text(content.replace("\ndependencies {\n", "\ndependencies {\n" + FIREBASE, 1), encoding="utf-8")
+    shutil.copyfile(PUSH_SOURCE, TARGET.parent / PUSH_SOURCE.name)
+    permission = "android.permission.POST_NOTIFICATIONS"
+    if not any(p.get(A + "name") == permission for p in root.findall("uses-permission")):
+        root.insert(0, ET.Element("uses-permission", {A + "name": permission}))
+    # No Firebase token exists before the person allows control from the panel.
+    flag = "firebase_messaging_auto_init_enabled"
+    if not any(m.get(A + "name") == flag for m in app.findall("meta-data")):
+        ET.SubElement(app, "meta-data", {A + "name": flag, A + "value": "false"})
+    cls = "pl.marvin.aichessarena.worker.WorkerPushService"
+    if not any(s.get(A + "name") == cls for s in app.findall("service")):
+        service = ET.SubElement(app, "service", {A + "name": cls, A + "exported": "false"})
+        ET.SubElement(ET.SubElement(service, "intent-filter"), "action",
+                      {A + "name": "com.google.firebase.MESSAGING_EVENT"})
+
 def install():
-    if not MANIFEST.is_file() or not SOURCE.is_file() or not VAULT_SOURCE.is_file() or not QUIC_SOURCE.is_file():
+    if not MANIFEST.is_file() or not SOURCE.is_file() or not VAULT_SOURCE.is_file() or not QUIC_SOURCE.is_file() or not PUSH_SOURCE.is_file() or not GRADLE.is_file():
         raise RuntimeError("Android Tauri init or installer source is missing")
     tree = ET.parse(MANIFEST)
     root = tree.getroot()
@@ -78,6 +102,7 @@ def install():
     shutil.copyfile(SOURCE, TARGET)
     shutil.copyfile(VAULT_SOURCE, VAULT_TARGET)
     shutil.copyfile(QUIC_SOURCE, VAULT_TARGET.parent / QUIC_SOURCE.name)
+    add_push(root, app)
     # The companion is a distinct package/UID. Copy only the client and peer
     # verifier into the Worker, never the observer signer or isolated service.
     supervisor = ROOT / "android" / "stop_supervisor"
@@ -100,6 +125,9 @@ def install():
                for r in output.findall("./application/receiver")):
         raise RuntimeError("Installer receiver was not registered")
     output_app = output.find("application")
+    if [s.get(A + "exported") for s in output_app.findall("service")
+            if s.get(A + "name") == "pl.marvin.aichessarena.worker.WorkerPushService"] != ["false"]:
+        raise RuntimeError("Push service was not registered")
     if any(output_app.get(A + key) != value for key, value in (
         ("allowBackup", "false"),
         ("fullBackupContent", "@xml/" + BACKUP_RULES),
@@ -112,7 +140,7 @@ def install():
         raise RuntimeError("Android Keystore credential vault source was not copied")
     if not (VAULT_TARGET.parent / QUIC_SOURCE.name).is_file():
         raise RuntimeError("Android QUIC transport source was not copied")
-    print("Android Worker receiver, credential vault and QUIC bridge installed")
+    print("Android Worker receiver, credential vault, QUIC bridge and push service installed")
 
 if __name__ == "__main__":
     install()

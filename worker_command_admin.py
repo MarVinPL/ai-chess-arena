@@ -36,10 +36,13 @@ def handle_send(handler, db_path, actor, *, commands_factory=None):
     if not isinstance(worker_id, str) or not _WORKER.fullmatch(worker_id) or kind not in KINDS:
         return _refuse(handler, 400, 'invalid')
     try:
-        result = (commands_factory or WorkerCommands)(db_path).send(
+        commands = (commands_factory or WorkerCommands)(db_path)
+        result = commands.send(
             worker_id, kind, actor=str(actor)[:120] or 'admin')
     except CommandRefused as exc:
         return _refuse(handler, 409, str(exc))
     except Exception:
         return _refuse(handler, 503, 'unavailable')
     handler.send_json({'ok': True, 'worker_id': worker_id, **result}, 200)
+    from worker_push import notify_in_background
+    notify_in_background(commands, result['command_id'])
