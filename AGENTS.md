@@ -10,3 +10,8 @@ Zasada właściciela z 16.12.2026 obowiązuje w całym projekcie AI Chess Arena.
 - Rozróżniaj projekt, implementację, odbiór i wdrożenie. Brak dowodu nie jest PASS. Kompresja czatu nie zastępuje dokumentacji na GitHub.
 - Jeżeli etap wyklucza zapis (np. jest wyłącznie odczytowy), zachowaj wynik w raporcie i uzyskaj odrębną zgodę na publikację; nie obchodź ograniczeń operacji zapisu.
 - Zasada nie jest zgodą na zmianę kodu, CI, merge, zamknięcie Issue, aktywację, wdrożenie lub dodatkowe koszty. Zachowaj wszystkie obowiązujące HOLD, osobne zgody, politykę zerowych dodatkowych kosztów i proces 1 implementacyjne Issue → 1 branch → 1 PR do main. Nie zmieniaj bezpośrednio main.
+
+## Bramka dokumentacji przed Pull Requestem
+
+- Przed otwarciem PR i po każdym nowym commicie zapisz opis PR w pliku i uruchom `python3 docs/book/check_pr_docs.py --body <plik>`. To ta sama kontrola co job `docs` w CI.
+- Przy `FAIL` uzupełnij wskazany rozdział albo dodaj do opisu PR wypisaną linię `Docs-no-impact` / `Docs-unclassified` z prawdziwym uzasadnieniem. PR otwieraj dopiero po `PASS`.
