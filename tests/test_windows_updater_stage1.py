@@ -170,5 +170,6 @@ def test_gui_auto_update_modes_default_to_notify_and_respect_off():
     # Automatic install only in "auto" mode and only for the version the check just accepted.
     assert "if(automatic&&mode==='auto')autoInstall=info.version;" in script
     assert "const AUTO_CHECK_MS=6*60*60*1000;" in script
-    assert script.index("if(!onWindows)return;") < script.index("setInterval(")
+    assert script.index("if(!onWindows)return;") < script.index("schedule(15000);")
+    assert "finally{schedule(AUTO_CHECK_MS);}" in script
     assert "document.getElementById('updateChannel')?.value==='pre-release'?'pre-release':'latest'" in script

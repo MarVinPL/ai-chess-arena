@@ -2482,8 +2482,9 @@ document.getElementById('previewJob').addEventListener('click',async()=>{
  }
  button.addEventListener('click',()=>{void runCheck(false);});
  installButton.addEventListener('click',()=>{void install(offeredVersion,offeredChannel,false);});
- setTimeout(()=>{void runCheck(true);},15000);
- setInterval(()=>{void runCheck(true);},AUTO_CHECK_MS);
+ // One timer at a time: the next check is planned after the previous one ends.
+ const schedule=delay=>setTimeout(async()=>{try{await runCheck(true);}finally{schedule(AUTO_CHECK_MS);}},delay);
+ schedule(15000);
 })();
 autoCheckConnection();
 // Issue #887: updates of the Qwen4 test app from its own index. The page only
