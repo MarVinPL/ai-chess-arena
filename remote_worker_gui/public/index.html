@@ -363,7 +363,7 @@ void refreshEngines();
  <button id="checkUpdate" type="button" class="secondary">Sprawdź aktualizacje</button>
  <button id="readUpdateNotes" type="button" class="secondary" hidden>Sprawdź opis wydania</button>
  <button id="downloadWorkerApk" type="button" class="secondary" hidden disabled>Pobierz APK</button>
- <button id="installWorkerApk" type="button" hidden disabled>Zainstaluj aktualizację</button>
+ <button id="installWorkerApk" type="button" hidden disabled>Zainstaluj aktualizację</button><button id="openInstallPermission" type="button" class="secondary" hidden>Zezwól na instalowanie</button>
 </div>
 <p class="muted" id="updateReleaseNotes" role="status" hidden style="white-space:pre-wrap;overflow-wrap:anywhere"></p>
 <fieldset id="updateConfirmation" hidden>
@@ -1199,12 +1199,12 @@ function buildPreferenceEditor(){
  }
  return {
   render(limits,reset){
-   // Never edited: the app already runs on these defaults (#910).
-   const untouched=controls.every(c=>(limits?.[c.key]?.state||'unknown')==='unknown');
+   // An unset limit already runs on its default (#910, #923).
    for(const c of controls){
     const value=limits?.[c.key];
-    c.saved.textContent=untouched?'Nie zapisano — działają wartości domyślne. Zastosowane: niezweryfikowane.':'Zapisane: '+(value?.state==='configured'?String(value.value):value?.state==='not_configured'?'świadomie nieskonfigurowane':'nieznane')+'. Zastosowane: niezweryfikowane.';
-    if(reset){const shown=untouched?(c.key.endsWith('_reserve_bytes')?{state:'configured',value:0}:{state:'not_configured'}):value;c.state.value=shown?.state||'unknown';c.input.value=shown?.state==='configured'?String(shown.value):'';c.toggle();}
+    const unset=(value?.state||'unknown')==='unknown';
+    c.saved.textContent=unset?'Nie zapisano — działa wartość domyślna. Zastosowane: niezweryfikowane.':'Zapisane: '+(value?.state==='configured'?String(value.value):value?.state==='not_configured'?'świadomie nieskonfigurowane':'nieznane')+'. Zastosowane: niezweryfikowane.';
+    if(reset){const shown=unset?(c.key.endsWith('_reserve_bytes')?{state:'configured',value:0}:{state:'not_configured'}):value;c.state.value=shown?.state||'unknown';c.input.value=shown?.state==='configured'?String(shown.value):'';c.toggle();}
    }
   },
   read(){
@@ -1547,6 +1547,13 @@ const apkProgress=document.getElementById('apkDownloadProgress');
 const apkStatus=document.getElementById('apkDownloadStatus');
 const downloadApkButton=document.getElementById('downloadWorkerApk');
 const installApkButton=document.getElementById('installWorkerApk');
+// #923: shown only when the verified APK waits for Android's permission.
+const installPermissionButton=document.getElementById('openInstallPermission');
+installPermissionButton?.addEventListener('click',()=>{
+ window.__TAURI__?.core?.invoke('open_install_permission')
+  .then(()=>{apkStatus.textContent='Włącz zgodę, wróć do aplikacji i pobierz aktualizację jeszcze raz.';})
+  .catch(()=>{apkStatus.textContent='Nie udało się otworzyć ustawień. Włącz „Instaluj nieznane aplikacje” w ustawieniach telefonu.';});
+});
 // The app emits progress from the native transfer; JS supplies no URL, hash,
 // filename or destination and can never authorize APK installation.
 if(window.__TAURI__?.event?.listen){
@@ -1569,6 +1576,7 @@ async function downloadSelectedWorkerApk(selectionId,revision){
  const invoke=window.__TAURI__?.core?.invoke;
  if(!invoke){apkStatus.textContent='Pobieranie wymaga aplikacji Android.';return;}
  installApkButton.hidden=true;installApkButton.disabled=true;
+ if(installPermissionButton)installPermissionButton.hidden=true;
  downloadRevision=revision;downloadingWorkerApk=true;downloadApkButton.disabled=true;apkProgress.hidden=false;apkProgress.value=0;
  apkStatus.textContent='Pobieranie i weryfikacja SHA-256 APK…';
  let downloaded=false;
@@ -1584,6 +1592,7 @@ async function downloadSelectedWorkerApk(selectionId,revision){
   if(selectionId===currentUpdateSelection && identity?.verified===true && identity.installer_permission===true){
    installApkButton.hidden=false;installApkButton.disabled=false;
   }
+  if(installPermissionButton)installPermissionButton.hidden=!(identity?.verified===true && identity.installer_permission===false);
   apkStatus.textContent=identity?.verified===true
    ?(identity.installer_permission===true
      ?'APK: certyfikat, pakiet i versionCode zgodne. Możesz rozpocząć procedurę instalacji. Wymaga rezerwacji koordynatora i potwierdzenia w Androidzie.'
@@ -1591,7 +1600,7 @@ async function downloadSelectedWorkerApk(selectionId,revision){
    :'APK odrzucony: certyfikat, pakiet lub wersja nie spełniają warunków. Instalacja wyłączona.';
  }catch(_){
   if(revision!==updateChannelRevision)return;
-  installApkButton.hidden=true;installApkButton.disabled=true;
+  installApkButton.hidden=true;installApkButton.disabled=true;if(installPermissionButton)installPermissionButton.hidden=true;
   apkProgress.hidden=true;
   apkStatus.textContent=downloaded?'Weryfikacja pobranego APK nie powiodła się. Sprawdź wydanie ponownie.':
    'Pobieranie APK nie powiodło się. Możesz spróbować ponownie.';
@@ -2060,6 +2069,18 @@ document.getElementById('pair').addEventListener('click',async()=>{
   button.disabled=false;
  }
 });
+// #916: on app start, run the HTTPS check once when everything it needs is already filled in.
+async function autoCheckConnection(){
+ const invoke=window.__TAURI__?.core?.invoke;
+ const server=document.getElementById('server').value.trim();
+ const workerId=document.getElementById('workerId').value.trim();
+ if(!invoke||!server.startsWith('https://')||!/^[A-Za-z0-9_-]{8,96}$/.test(workerId))return;
+ const revision=connectionRevision;
+ try{if(await invoke('worker_token_state')!=='saved')return;}catch(_error){return;}
+ // The user already typed something or pressed the button: leave it to them.
+ if(checkingConnection||revision!==connectionRevision||server!==document.getElementById('server').value.trim()||workerId!==document.getElementById('workerId').value.trim())return;
+ document.getElementById('pair').click();
+}
 document.getElementById('previewJob').addEventListener('click',async()=>{
  const button=document.getElementById('previewJob');
  const status=document.getElementById('jobFeedback');
@@ -2133,6 +2154,7 @@ document.getElementById('previewJob').addEventListener('click',async()=>{
   }finally{busy=false;button.disabled=false;installButton.disabled=false;}
  });
 })();
+autoCheckConnection();
 // Issue #887: updates of the Qwen4 test app from its own index. The page only
 // repeats the version it was given; native code checks everything else.
 let testUpdate=null,testUpdateBusy=false;
