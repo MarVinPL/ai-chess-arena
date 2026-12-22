@@ -228,7 +228,7 @@ W sekcji administratora na stronie `/remote-workers` (`web/js/worker-credential-
 
 ## Sterowanie aplikacją Worker
 
-Akcja „Steruj aplikacją” na karcie Workera (`web/js/worker-commands.js`, tylko Admin) wysyła „Sprawdź połączenie”, „Start” albo „Stop po ruchu”. Sekcja „Modele na telefonie” pokazuje dopuszczone modele z przyciskiem „Pobierz” albo „Usuń”. Przełącznik „Pozwól Claude’owi wysyłać polecenia” jest domyślnie wyłączony. Okno pokazuje, czy telefon słucha, oraz historię: czeka, odebrane, wykonane, odmowa z powodem albo wygasło. Przyciski są nieaktywne, gdy na telefonie nie włączono „Pozwól sterować z panelu”.
+Akcja „Steruj aplikacją” na karcie Workera (`web/js/worker-commands.js`, tylko Admin) wysyła „Sprawdź połączenie”, „Start”, „Stop po ruchu” albo „Aktualizuj aplikację”. Aktualizację wykonuje tylko aplikacja testowa: „Wykonane” znaczy tu, że APK się pobrał, a instalację trzeba potwierdzić w oknie Androida. Sekcja „Modele na telefonie” pokazuje dopuszczone modele z przyciskiem „Pobierz” albo „Usuń”. Przełącznik „Pozwól Claude’owi wysyłać polecenia” jest domyślnie wyłączony. Okno pokazuje, czy telefon słucha, oraz historię: czeka, odebrane, wykonane, odmowa z powodem albo wygasło. Przyciski są nieaktywne, gdy na telefonie nie włączono „Pozwól sterować z panelu”.
 
 Gdy aplikacji nie ma na ekranie, a powiadomienia są skonfigurowane, przy czekającym poleceniu widać „powiadomienie wysłane” albo „powiadomienie nie wyszło”. „Wysłane” oznacza przyjęcie przez Google, nie wyświetlenie na telefonie.
 

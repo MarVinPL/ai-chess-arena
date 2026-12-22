@@ -934,6 +934,20 @@ async function runModelCommand(kind,command){
  }catch(error){command.detail=String(error?.message||error).slice(0,200);return 'failed';}
  finally{phoneModelBusy=false;}
 }
+// The test app only. Installing ends the process, so "done" is reported as soon
+// as the APK is here; Android's window still asks the person to confirm.
+async function runUpdateCommand(command){
+ if(phoneWorkerEnabled||phoneWorkerRunning||phoneModelBusy||localModelProbeInFlight||comparisonStarted||testUpdateBusy)return 'busy';
+ const check=await testUpdateCheck();
+ if(!check){command.detail=testUpdateEl('State').textContent.slice(0,200);return 'failed';}
+ if(!check.supported)return 'unsupported';
+ if(!check.newer)return 'up_to_date';
+ const downloaded=new Promise(resolve=>{testUpdateDownloaded=()=>resolve(undefined);});
+ const error=await Promise.race([testUpdateInstall(),downloaded]);
+ testUpdateDownloaded=null;
+ if(!error)return null;
+ command.detail=error.slice(0,200);return 'failed';
+}
 async function runPanelCommand(kind,command){
  if(kind==='stop'){stopNewPhoneJobs();return null;}
  if(kind==='connect'){
@@ -942,6 +956,7 @@ async function runPanelCommand(kind,command){
   return await checkConnectionFromPanel()?null:'not_connected';
  }
  if(kind==='download'||kind==='remove')return runModelCommand(kind,command);
+ if(kind==='update')return runUpdateCommand(command);
  if(kind!=='start')return 'unsupported';
  if(panelControlFlag('stopped'))return 'stopped_on_phone';
  if(phoneWorkerEnabled)return null;
@@ -967,7 +982,7 @@ async function pollPanelCommand(){
   if(result?.state!=='command'||!connectionIsCurrent(snapshot))return;
   let reason='failed';
   try{reason=allowPanelControl.checked?await runPanelCommand(result.kind,result):'stopped_on_phone';}catch(_){reason='failed';}
-  const names={connect:'sprawdzenie połączenia',start:'Start',stop:'Stop',download:'pobranie modelu',remove:'usunięcie modelu'};
+  const names={connect:'sprawdzenie połączenia',start:'Start',stop:'Stop',download:'pobranie modelu',remove:'usunięcie modelu',update:'aktualizacja aplikacji'};
   panelControlStatus.textContent='Polecenie z panelu: '+(names[result.kind]||'nieznane')+(reason?' — odmowa.':' — wykonane.');
   await invoke('report_panel_command',{server:snapshot.server,workerId:snapshot.workerId,commandId:result.command_id,reason,detail:result.detail??null});
  }catch(_){/* no network or an older Arena: the next poll tries again */}
@@ -2508,7 +2523,7 @@ document.getElementById('previewJob').addEventListener('click',async()=>{
 autoCheckConnection();
 // Issue #887: updates of the Qwen4 test app from its own index. The page only
 // repeats the version it was given; native code checks everything else.
-let testUpdate=null,testUpdateBusy=false;
+let testUpdate=null,testUpdateBusy=false,testUpdateDownloaded=null;
 const testUpdateEl=id=>document.getElementById('testAppUpdate'+id);
 function testUpdateLock(on){testUpdateBusy=on;testUpdateEl('Check').disabled=on;testUpdateEl('Install').disabled=on;}
 async function testUpdateCheck(){
@@ -2521,19 +2536,21 @@ async function testUpdateCheck(){
   updateSourceFailed('test',false);
   testUpdateEl('').hidden=!r.supported;
   document.getElementById('testDownloadsTop').hidden=!r.supported;
-  if(!r.supported)return;
+  if(!r.supported)return r;
   testUpdate=r.newer;
   state.textContent=r.newer?'Jest nowa wersja '+r.newer.version+', kompilacja '+r.newer.version_code+' ('+Math.round(r.newer.size/1e6)+' MB). Masz kompilację '+r.installed+'.':'Masz najnowszą wersję testową (kompilacja '+r.installed+').';
   if(r.newer){notes.textContent=r.newer.notes;notes.hidden=!r.newer.notes;install.hidden=false;}
+  return r;
  }catch(error){testUpdateEl('').hidden=false;document.getElementById('testDownloadsTop').hidden=false;state.textContent='Nie udało się sprawdzić aktualizacji: '+String(error);updateSourceFailed('test',true);}
  finally{testUpdateLock(false);}
 }
+// Resolves to nothing on success, otherwise to the reason shown on screen.
 async function testUpdateInstall(){
  const invoke=window.__TAURI__?.core?.invoke;
  if(typeof invoke!=='function'||testUpdateBusy||!testUpdate)return;
  const state=testUpdateEl('State'),progress=testUpdateEl('Progress');
  // Installing ends the process, also between two moves of an Arena game.
- if(phoneWorkerEnabled||phoneWorkerRunning){state.textContent='Najpierw zatrzymaj odbieranie zadań Areny.';return;}
+ if(phoneWorkerEnabled||phoneWorkerRunning){state.textContent='Najpierw zatrzymaj odbieranie zadań Areny.';return state.textContent;}
  testUpdateLock(true);progress.value=0;progress.hidden=false;
  state.textContent='Pobieram '+testUpdate.version+'. Nie zamykaj aplikacji. Model zostaje na telefonie.';
  try{state.textContent=await invoke('test_app_update_install',{versionCode:testUpdate.version_code});}
@@ -2541,6 +2558,7 @@ async function testUpdateInstall(){
   state.textContent=String(error);
   // A missing permission or the person's own "no" is not a broken source.
   if(!/^(Zezwól|Instalacja anulowana)/.test(String(error)))updateSourceFailed('test',true);
+  return state.textContent;
  }
  finally{progress.hidden=true;testUpdateLock(false);}
 }
@@ -2549,7 +2567,7 @@ if(window.__TAURI__?.event?.listen){
   const done=Number(event.payload?.received),total=Number(event.payload?.total);
   if(!testUpdateBusy||!(total>0)||!(done>=0)||done>total)return;
   testUpdateEl('Progress').value=Math.floor(done/total*100);
-  if(done===total)testUpdateEl('State').textContent='Pobrano. Sprawdzam plik, a potem potwierdź instalację w oknie Androida.';
+  if(done===total){testUpdateEl('State').textContent='Pobrano. Sprawdzam plik, a potem potwierdź instalację w oknie Androida.';testUpdateDownloaded?.();}
  }).catch(()=>{});
 }
 testUpdateEl('Check').addEventListener('click',()=>{void testUpdateCheck();});
