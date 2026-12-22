@@ -10,7 +10,7 @@ use std::io::{BufReader, Read, Seek, SeekFrom};
 
 pub(crate) const PIN: &str = "055a5ff6dc75d2d1bd8b98ea808ee3dac367a904";
 const BRIDGE_SHA: &str = "87f9a8d32d8a9dfd01e0b3ada5cc503696ec82520bbd67bd6a5f14846af6c28c";
-const RECIPE_SHA: &str = "9696b88ebaba91ffcec2dc17becee01029fbbca1ded52042c94ad7677f33b630";
+const RECIPE_SHA: &str = "76e9af0e0bc6d04b5d2a18e98f42de8835e1c1f2d3a7ea353c745f46142f3240";
 const BRIDGE: &[u8] = include_bytes!("../../android/arena_llama_bridge.cpp");
 const RECIPE: &[u8] = include_bytes!("../../android/build_embedded_llama.sh");
 // Parser support quotas, NOT model memory estimates or defaults.

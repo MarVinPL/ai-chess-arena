@@ -77,10 +77,10 @@ def test_revision_guard_accepts_whitespace_and_rejects_drift(tmp_path):
 def test_apksigner_print_certs_avoids_pipefail_sigpipe(tmp_path):
     workflow = (ROOT / ".github/workflows/android-worker-apk.yml").read_text(encoding="utf-8")
     assert 'verify --print-certs "$apk" |' not in workflow
-    assert 'certs="$("$signer" verify --print-certs "$apk")"' in workflow
+    assert 'certs="$("$signer" -J-enable-native-access=ALL-UNNAMED verify --print-certs "$apk")"' in workflow
     step = workflow.split("      - name: Verify signature and SHA-256\n", 1)[1].split("\n      - ", 1)[0]
     lines = [line.strip() for line in step.splitlines()
-             if 'certs="$("$signer" verify --print-certs "$apk")"' in line
+             if 'certs="$("$signer" -J-enable-native-access=ALL-UNNAMED verify --print-certs "$apk")"' in line
              or 'signed_cert="$(awk' in line
              or '[[ "$signed_cert" =~' in line]
     assert len(lines) == 3

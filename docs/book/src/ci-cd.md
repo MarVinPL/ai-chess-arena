@@ -520,6 +520,24 @@ C5.3E.2 kwalifikuje wyłącznie W10 w izolowanym AppPlugin.kt. Oryginał SHA-256
 
 Kwalifikacja źródłowa obejmuje zadeklarowaną bibliotekę AppCompat 1.6.0/Activity 1.6.0 oraz zadeklarowane przez aplikację AppCompat 1.7.1/Activity 1.10.1. Oficjalne archiwa źródeł zweryfikowano z SHA-256 wydawcy; ComponentActivity.onBackPressed deleguje do tego samego dispatchera. W 1.10.1 dispatcher najpierw obsługuje inProgressCallback i zeruje go przed wywołaniem, w przeciwnym razie wybiera ostatni włączony callback; obie ścieżki zachowują ten sam dispatcher i fallback AndroidX. Przypięte źródła MainActivity, TauriActivity i WryActivity nie nadpisują onBackPressed. Wry 0.58.2 ma osobne wywołanie legacy Back poza zakresem W10; nie modyfikowano go i nie uznano wszystkich ostrzeżeń Back za usunięte. Efektywny graf AndroidX, ewentualne dodatkowe override w rzeczywiście wygenerowanym projekcie, gest predictive Back, obsługa wyjątków i kolejność callbacków na urządzeniu wymagają osobnego odbioru wykonawczego WR16. Manifest izolowanego modułu wiąże upstream i nowy digest; historyczne dowody, Cargo.lock, cache Cargo, GC01–GC16 i wszystkie HOLD pozostają. Brak builda, instalacji lub uruchomienia Kotlin/Android.
 
+Aktualizacja 22.12.2026 (#402): kontrakt WarningResolutionV1 obejmuje też W14 i W15. Ostrzeżenia znikają przez usunięcie przyczyny, bez filtrów i flag wyciszających.
+
+- **W14:** w izolowanym `Plugin.kt` usunięto pięć przestarzałych, pustych zdarzeń bez argumentu (`onPause`, `onResume`, `onRestart`, `onStop`, `onDestroy`) i ich wywołania. Zdarzenia z argumentem `Activity` zostają bez zmian. Skrypt odmawia, gdy którykolwiek plugin w archiwum nadpisuje usunięte zdarzenie.
+- **W15:** `:app` i `:tauri-android` kompilują Javę i Kotlin do wersji 17 zamiast 1.8, a `buildSrc` ma jawny cel 17 dla obu kompilatorów. `minSdk` się nie zmienia, bo D8 dostosowuje bajtkod do starszych Androidów.
+- `apksigner` w buildzie APK i w zaufanym wydaniu dostaje `--enable-native-access=ALL-UNNAMED`. Java wymaga tej zgody dla biblioteki Conscrypt i w przyszłych wersjach bez niej ją zablokuje.
+- Budowa llama.cpp ma `GGML_CCACHE=OFF`, bo CI nie używa ccache.
+- Testy `LlamafileRuntime` zamykają wątek nadzorcy. Wcześniej zostawał do końca przebiegu i każdy późniejszy `fork()` w testach ostrzegał przed zakleszczeniem.
+
+Ostrzeżenia spoza naszego kodu zostają widoczne:
+
+| Ostrzeżenie | Kiedy zniknie |
+| --- | --- |
+| `onBackPressed` i `databaseEnabled` w plikach generowanych przez Wry 0.58.2 | poprawka w Wry (0.58.2 jest najnowsza) |
+| „Deprecated Gradle features” (`Configuration.setVisible` w pluginie Kotlina dołączonym do AGP 9.5.3) | AGP dołączy nowszy plugin Kotlina albo podniesiemy go sami w osobnej zmianie |
+| „Detected Java 27, but Gradle 9.9.4…” z Tauri CLI 2.13.1; Gradle 9.9.4 obsługuje Javę 27 | poprawka w Tauri CLI (2.13.1 jest najnowsze stabilne) |
+| `Buffer()` w `actions/download-artifact@v8` | poprawka w tej akcji |
+| podpowiedź gita o nazwie domyślnej gałęzi w `actions/checkout` | Git 3.0 |
+
 Małe oficjalne pliki wrappera są przygotowane w prywatnym katalogu joba, bez repozytoryjnego artefaktu binarnego. Lokalny cold/warm przygotowuje je raz przed cold i używa tych samych zweryfikowanych bajtów offline w warm. Po buildzie kontrolowany jest rzeczywisty zapisany artefakt AGP; lista wersji Kotlin w cache jest tylko diagnostyką, nie dowodem efektywnego KGP. Przypięty SHA-256 dystrybucji chroni pobierany ZIP, nie stanowi niezależnej atestacji już rozpakowanego cache. Odbiór rzeczywistej dystrybucji, dwukrotnej regeneracji przez CLI, rozwiązanego grafu Gradle, budżetu 1 000 000 000 B, oraz cold/warm nadal wymaga odrębnej zgody. Zachować GC01–GC16, pomiary #629/#440/#442, politykę #630, wszystkie HOLD i rezerwę VPS 10 000 000 000 B. Poniższe wyniki Gradle 9.6.1 są historyczne i nie dowodzą gotowości nowego toolchainu.
 
 ### Kontrolowany odbiór Gradle cold/warm (#508, 3E)

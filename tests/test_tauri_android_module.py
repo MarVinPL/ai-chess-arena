@@ -15,6 +15,22 @@ ROOT = Path(__file__).resolve().parents[1]
 WF = ROOT / ".github/workflows"
 
 
+JVM_OLD = b"".join(old + b"\n" for old, _, count in mod.JVM_TARGETS for _ in range(count))
+JVM_NEW = b"".join(new + b"\n" for _, new, count in mod.JVM_TARGETS for _ in range(count))
+
+
+def lifecycle_source(deprecated):
+    source = b"open class Plugin {\n"
+    for event in mod.LIFECYCLE_EVENTS:
+        source += b"  open fun on" + event + b"(activity: AppCompatActivity) {}\n"
+        if deprecated:
+            source += (b"  /**\n   * Old event.\n   */\n  @Deprecated(\"use the Activity variant\")\n"
+                       b"  open fun on" + event + b"() {}\n")
+        source += b"  internal fun triggerOn" + event + b"() {\n    on" + event + b"(activity)\n"
+        source += b"    on" + event + b"()\n  }\n" if deprecated else b"  }\n"
+    return source + b"}\n"
+
+
 class IsolationTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -25,19 +41,25 @@ class IsolationTests(unittest.TestCase):
         self.staging = self.root / "stage"
         self.staging.mkdir()
         (self.android / "app").mkdir(parents=True)
-        self.sources = {"build.gradle.kts": b'plugins {\n    id("org.jetbrains.kotlin.android")\n}\n' + mod.LIB_NDK_ANCHOR,
+        self.sources = {"build.gradle.kts": b'plugins {\n    id("org.jetbrains.kotlin.android")\n}\n' + mod.LIB_NDK_ANCHOR + JVM_OLD,
                         "src/main/java/app/tauri/Test.kt": b"// unchanged Kotlin source\n",
                         "consumer-rules.pro": b"# keep\n",
                         mod.REFLECTION: b"// fixture traversal\n" + mod.REFLECTION_OLD,
                         mod.BACK_PLUGIN: b"// fixture delegation\n          this.isEnabled = false\n" +
-                                         mod.BACK_OLD + b"          updateCallback()\n"}
+                                         mod.BACK_OLD + b"          updateCallback()\n",
+                        mod.LIFECYCLE_PLUGIN: lifecycle_source(True)}
         self.root_gradle = b'buildscript {\n' + mod.KGP_CLASSPATH + b'}\n'
         self.flags = b"# unchanged properties\n" + mod.PROGUARD_OPT_OUT + b"".join(mod.OPT_OUTS)
         self.app_rules = b"# original app rules\n"
         self.app = (b'plugins {\n' + mod.KOTLIN_PLUGIN + b'}\n' +
-                    mod.APP_NDK_ANCHOR + mod.APP_PROGUARD_OLD + b'compileSdk = 37\napply(from = file("tauri.build.gradle.kts"))\n')
+                    mod.APP_NDK_ANCHOR + mod.APP_PROGUARD_OLD + JVM_OLD + b'compileSdk = 37\napply(from = file("tauri.build.gradle.kts"))\n')
         self.rust_plugin = b"fixture Rust plugin"
-        self.migrated_app = mod.pin_ndk(self.app.replace(mod.KOTLIN_PLUGIN, b""), mod.APP_NDK_ANCHOR).replace(mod.APP_PROGUARD_OLD, mod.APP_PROGUARD_NEW)
+        self.migrated_app = mod.pin_ndk(self.app.replace(mod.KOTLIN_PLUGIN, b""), mod.APP_NDK_ANCHOR).replace(mod.APP_PROGUARD_OLD, mod.APP_PROGUARD_NEW).replace(JVM_OLD, JVM_NEW)
+        self.migrated = dict(self.sources, **{
+            "build.gradle.kts": mod.pin_ndk(self.sources["build.gradle.kts"].replace(mod.KOTLIN_PLUGIN, b""), mod.LIB_NDK_ANCHOR).replace(JVM_OLD, JVM_NEW),
+            mod.REFLECTION: self.sources[mod.REFLECTION].replace(mod.REFLECTION_OLD, mod.REFLECTION_NEW),
+            mod.BACK_PLUGIN: self.sources[mod.BACK_PLUGIN].replace(mod.BACK_OLD, mod.BACK_NEW),
+            mod.LIFECYCLE_PLUGIN: lifecycle_source(False)})
         def pair(data, after):
             return mod.digest(data), mod.digest(after)
         for name, value in (
@@ -47,7 +69,8 @@ class IsolationTests(unittest.TestCase):
             ("REFLECTION_SHA", mod.digest(self.sources[mod.REFLECTION].replace(mod.REFLECTION_OLD, mod.REFLECTION_NEW))),
             ("BACK_SHA", mod.digest(self.sources[mod.BACK_PLUGIN].replace(mod.BACK_OLD, mod.BACK_NEW))),
             ("APP_SHA", pair(self.app, self.migrated_app)),
-            ("LIB_MIGRATED_SHA", mod.digest(mod.pin_ndk(self.sources["build.gradle.kts"].replace(mod.KOTLIN_PLUGIN, b""), mod.LIB_NDK_ANCHOR))),
+            ("LIB_MIGRATED_SHA", mod.digest(self.migrated["build.gradle.kts"])),
+            ("LIFECYCLE_SHA", mod.digest(self.migrated[mod.LIFECYCLE_PLUGIN])),
             ("normalize_app", lambda data: data),
             ("qualify_rust_plugin", lambda data: mod.require(data == self.rust_plugin, "unknown Rust plugin template")),
         ):
@@ -131,9 +154,8 @@ class IsolationTests(unittest.TestCase):
         for name, data in before.items():
             if name not in ("settings.gradle", "build.gradle.kts", "gradle.properties", "app/build.gradle.kts"):
                 self.assertEqual(first[name], data)
-        for name, data in self.sources.items():
-            self.assertEqual((self.android / mod.MODULE / name).read_bytes(),
-                             mod.pin_ndk(data.replace(mod.KOTLIN_PLUGIN, b""), mod.LIB_NDK_ANCHOR) if name == "build.gradle.kts" else data.replace(mod.REFLECTION_OLD, mod.REFLECTION_NEW) if name == mod.REFLECTION else data.replace(mod.BACK_OLD, mod.BACK_NEW) if name == mod.BACK_PLUGIN else data)
+        for name, data in self.migrated.items():
+            self.assertEqual((self.android / mod.MODULE / name).read_bytes(), data)
         self.assertEqual(mod.verify(self.worker)[mod.MANIFEST], mod.digest(mod.manifest_bytes()))
         self.assertIn(b"new File(settingsDir, 'arena-tauri-android')", mod.SETTINGS)
         self.assertIn(b"project(':tauri-android').projectDir = arenaModuleDir", mod.SETTINGS)
@@ -191,6 +213,29 @@ class IsolationTests(unittest.TestCase):
         target.write_bytes(original)
         with self.assertRaisesRegex(ValueError, "isolated module source differs"):
             mod.verify(self.worker)
+
+    def test_lifecycle_and_jvm_target_exact_delta(self):
+        self.prepare()
+        self.assertEqual((self.android / mod.MODULE / mod.LIFECYCLE_PLUGIN).read_bytes(),
+                         lifecycle_source(False))
+        self.assertIn(mod.EXPECTED[mod.LIFECYCLE_PLUGIN].encode(), mod.manifest_bytes())
+        for name in ("app/build.gradle.kts", mod.MODULE + "/build.gradle.kts"):
+            data = (self.android / name).read_bytes()
+            self.assertIn(JVM_NEW, data)
+            self.assertNotIn(b"1_8", data)
+        for data in (JVM_OLD + JVM_OLD, JVM_NEW, JVM_OLD.replace(b"JvmTarget.JVM_1_8", b"")):
+            with self.subTest(data=data), self.assertRaisesRegex(ValueError, "JVM target"):
+                mod.raise_jvm_target(data)
+
+    def test_plugin_using_removed_lifecycle_event_refused(self):
+        for event in mod.LIFECYCLE_EVENTS:
+            files = dict(self.sources, **{"src/main/java/app/tauri/Other.kt":
+                                          b"  override fun on" + event + b"() {}\n"})
+            with self.subTest(event=event), self.assertRaisesRegex(ValueError, "removed lifecycle"):
+                mod.migrate_lifecycle(files)
+        files = dict(self.sources, **{mod.LIFECYCLE_PLUGIN: lifecycle_source(True) + b"// drift"})
+        with self.assertRaisesRegex(ValueError, "lifecycle input"):
+            mod.migrate_lifecycle(files)
 
     def test_unknown_back_and_partial_delegation_refused(self):
         source = self.sources[mod.BACK_PLUGIN]

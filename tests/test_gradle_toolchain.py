@@ -42,7 +42,7 @@ class ToolchainTests(unittest.TestCase):
         source_hashes = {k: gt.digest(v) for k, v in self.original.items()
                          if k not in gt.AGP_FILES}
         agp_hashes = {k: (gt.digest(self.original[k]),
-                         gt.digest(self.original[k].replace(b":9.5.2", b":9.5.3")))
+                         gt.digest(self.migrated(k)))
                       for k in gt.AGP_FILES}
         wrapper_files = {k: (path, gt.digest(self.target_wrapper[k]))
                          for k, (path, _) in gt.WRAPPER_FILES.items()}
@@ -57,6 +57,10 @@ class ToolchainTests(unittest.TestCase):
         (self.stage / "gradle-wrapper.properties").write_bytes(gt.PIN_BYTES)
         for name, data in self.target_wrapper.items():
             (self.stage / name).write_bytes(data)
+
+    def migrated(self, name):
+        data = self.original[name].replace(b":9.5.2", b":9.5.3")
+        return data + gt.BUILD_SRC_TARGET if name == gt.BUILD_SRC else data
 
     def regenerate(self, android):
         for name, data in self.original.items():
@@ -101,7 +105,7 @@ class ToolchainTests(unittest.TestCase):
 
             self.assertEqual(first["gradlew"][1] & 0o777, 0o755)
             for name in gt.AGP_FILES:
-                self.assertEqual(first[name][0], self.original[name].replace(b":9.5.2", b":9.5.3"))
+                self.assertEqual(first[name][0], self.migrated(name))
             with mock.patch.object(gt, "replace_file", side_effect=AssertionError("unexpected write")):
                 self.prepare()
             self.regenerate(self.android)

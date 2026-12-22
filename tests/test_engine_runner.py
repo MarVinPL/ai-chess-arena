@@ -16,6 +16,13 @@ class FakeRuntime:
 
 
 class EngineRunnerTests(unittest.TestCase):
+    @classmethod
+    def tearDownClass(cls):
+        # A leaked watchdog makes the whole pytest process multi-threaded, and later
+        # tests that fork() can then deadlock.
+        leaked = [t.name for t in threading.enumerate() if t.name == 'llamafile-watchdog']
+        assert not leaked, leaked
+
     def play_capture_game(self, runtime, white, black, **kwargs):
         from unittest.mock import patch
         from elimination_chess import EliminationBoard
@@ -192,6 +199,7 @@ class EngineRunnerTests(unittest.TestCase):
         from engine_runner import LlamafileRuntime
         events = []
         runtime = LlamafileRuntime(on_status=lambda stage, message, **fields: events.append((stage, message, fields)))
+        self.addCleanup(runtime.shutdown)
         runtime._notify('generating', 'Model generuje ruch', model='test.gguf', color='white')
         self.assertEqual(events[0][0], 'generating')
         self.assertEqual(events[0][2]['model'], 'test.gguf')
@@ -214,6 +222,7 @@ class EngineRunnerTests(unittest.TestCase):
                 def wait(self,timeout=None): return 0
                 def kill(self): pass
             runtime=LlamafileRuntime(binary=binary,popen=lambda args,**kwargs:(calls.append(args) or Process()))
+            self.addCleanup(runtime.shutdown)
             with patch.object(runtime,'_healthy',return_value=True):
                 runtime.ensure_loaded(target,draft)
             args=calls[0]
@@ -337,6 +346,7 @@ class EngineRunnerTests(unittest.TestCase):
             return Response(next(outputs))
         events = []
         runtime = LlamafileRuntime(on_status=lambda stage, message, **fields: events.append((stage, fields)))
+        self.addCleanup(runtime.shutdown)
         board = chess.Board()
         with patch.object(runtime, 'ensure_loaded'), patch('urllib.request.urlopen', side_effect=fake_urlopen):
             move, meta = runtime.generate('/tmp/model.gguf', board)
@@ -442,6 +452,7 @@ class EngineRunnerTests(unittest.TestCase):
             requests.append(json.loads(request.data.decode()))
             return Response(next(outputs))
         runtime = LlamafileRuntime()
+        self.addCleanup(runtime.shutdown)
         with patch.object(runtime, 'ensure_loaded'), patch('urllib.request.urlopen', side_effect=fake_urlopen):
             with self.assertRaisesRegex(RunnerError, 'po 2 próbach'):
                 runtime.generate('/tmp/model.gguf', chess.Board())
@@ -517,6 +528,7 @@ class EngineRunnerTests(unittest.TestCase):
                 def kill(self): self.returncode = -9
             first = Process()
             runtime = LlamafileRuntime(binary=binary, popen=lambda args, **kwargs: (calls.append(args) or Process()))
+            self.addCleanup(runtime.shutdown)
             runtime._process = first
             runtime._model_path = model.resolve()
             runtime._desired_model_path = model.resolve()
@@ -539,6 +551,7 @@ class EngineRunnerTests(unittest.TestCase):
             binary.write_text('#!/bin/sh\\n'); binary.chmod(0o700); model.write_bytes(b'model')
             calls = []
             runtime = LlamafileRuntime(binary=binary, popen=lambda args, **kwargs: (calls.append(args) or object()))
+            self.addCleanup(runtime.shutdown)
             runtime._desired_model_path = model.resolve()
             runtime.stop()
             with patch.object(runtime, 'ensure_loaded') as ensure_loaded:
@@ -599,6 +612,7 @@ class EngineRunnerTests(unittest.TestCase):
         board = chess.Board('4k3/8/8/8/8/8/8/4K1R1 w - - 0 1')
         history = [{'ply': 1, 'color': 'white', 'uci': 'h1g1', 'piece': 'R'}]
         runtime = LlamafileRuntime()
+        self.addCleanup(runtime.shutdown)
         with patch.object(runtime, 'ensure_loaded'), patch('urllib.request.urlopen', side_effect=fake_urlopen):
             move, _ = runtime.generate('/tmp/model.gguf', board, recent_moves=history)
         self.assertEqual(move.uci(), 'g1g2')
