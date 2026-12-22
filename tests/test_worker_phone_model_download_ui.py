@@ -44,7 +44,7 @@ def test_both_transports_report_progress_to_the_page():
     # Android 14+ downloads in Kotlin, so progress has to cross JNI.
     assert "private external fun nativeTransferProgress(received: Long, total: Long)" in kotlin
     transfer = kotlin.split("fun downloadApproved(", 1)[1]
-    assert transfer.index("stream.write(bytes)") < transfer.index("nativeTransferProgress(received, expectedBytes)")
+    assert "nativeTransferProgress(soFar.coerceAtLeast(0L), expectedBytes)" in kotlin
     assert 'jni::jni_str!("nativeTransferProgress"), jni::jni_str!("(JJ)V")' in quic
     assert "ProgressScope::enter(progress)" in quic
 

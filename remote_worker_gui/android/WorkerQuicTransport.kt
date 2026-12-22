@@ -1,6 +1,10 @@
 package pl.marvin.aichessarena.worker
 
+import android.app.ActivityManager
+import android.app.DownloadManager
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Uri
 import android.net.http.HttpEngine
 import android.net.http.HttpException
 import android.net.http.UrlRequest
@@ -136,9 +140,94 @@ object WorkerQuicTransport {
         }
     }
 
+    private const val INCOMING = "gguf-incoming"
+
     /**
-     * Only callable from a trusted worker thread; synchronous JNI boundary
-     * awaits the asynchronous platform callback. Returns negotiated protocol.
+     * Issue #854: the Android system DownloadManager keeps downloading while the app
+     * is in the background and resumes after network drops. It can only write to the
+     * app's external files dir, so the result is staged there.
+     * A download started earlier for the same file is picked up again.
+     */
+    private fun fetchInBackground(
+        context: Context, sourceUrl: String, sha256: String,
+        expectedBytes: Long, reserveBytes: Long
+    ): Pair<File, Long> {
+        val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+        val external = context.getExternalFilesDir(null) ?: error("No external app storage")
+        val dir = File(external, INCOMING)
+        check(dir.isDirectory || dir.mkdir()) { "GGUF incoming dir unavailable" }
+        val staged = File(dir, "$sha256.gguf")
+        val title = "Model ${sha256.take(12)}"
+
+        var id = -1L
+        manager.query(DownloadManager.Query()).use { c ->
+            while (id < 0 && c != null && c.moveToNext()) {
+                val same = c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TITLE)) == title
+                if (!same) continue
+                val found = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_ID))
+                val status = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+                val usable = status != DownloadManager.STATUS_FAILED &&
+                    (status != DownloadManager.STATUS_SUCCESSFUL || staged.length() == expectedBytes)
+                if (usable) id = found else manager.remove(found)
+            }
+        }
+        if (id < 0) {
+            val network = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            check(!network.isActiveNetworkMetered) { "Connect to Wi-Fi to download a model" }
+            check(!staged.exists() || staged.delete()) { "GGUF stale download cleanup unverified" }
+            // One copy from DownloadManager and one private copy exist for a moment.
+            check(external.usableSpace >=
+                Math.addExact(Math.multiplyExact(expectedBytes, 2L), reserveBytes)) { "insufficient_storage" }
+            id = manager.enqueue(DownloadManager.Request(Uri.parse(sourceUrl))
+                .setTitle(title)
+                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
+                .setAllowedOverMetered(false)
+                .setAllowedOverRoaming(false)
+                .setDestinationInExternalFilesDir(context, null, "$INCOMING/$sha256.gguf"))
+        }
+
+        val deadline = System.nanoTime() + TimeUnit.HOURS.toNanos(2)
+        while (true) {
+            var status = -1
+            var reason = 0
+            var soFar = 0L
+            manager.query(DownloadManager.Query().setFilterById(id)).use { c ->
+                if (c != null && c.moveToFirst()) {
+                    status = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+                    reason = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
+                    soFar = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
+                }
+            }
+            check(status != -1) { "GGUF download canceled" }
+            if (status == DownloadManager.STATUS_FAILED) {
+                manager.remove(id)
+                error("GGUF download failed, code $reason")
+            }
+            if (soFar > expectedBytes) {
+                manager.remove(id)
+                error("GGUF exceeds approved size")
+            }
+            nativeTransferProgress(soFar.coerceAtLeast(0L), expectedBytes)
+            if (status == DownloadManager.STATUS_SUCCESSFUL) return Pair(staged, id)
+            check(System.nanoTime() < deadline) { "GGUF transfer timed out" }
+            Thread.sleep(1000)
+        }
+    }
+
+    /** The system may cut the app's own connections in the background (seen on HyperOS). */
+    private fun awaitForeground() {
+        val state = ActivityManager.RunningAppProcessInfo()
+        val deadline = System.nanoTime() + TimeUnit.HOURS.toNanos(2)
+        while (true) {
+            ActivityManager.getMyMemoryState(state)
+            if (state.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND) return
+            check(System.nanoTime() < deadline) { "GGUF publication timed out" }
+            Thread.sleep(1000)
+        }
+    }
+
+    /**
+     * Only callable from a trusted worker thread; synchronous JNI boundary.
      * Rust must still rehash the final file and require an active registry
      * approval before marking any model as READY.
      */
@@ -154,11 +243,6 @@ object WorkerQuicTransport {
         requirePreparation(true)
         check(busy.compareAndSet(false, true)) { "GGUF transfer already active" }
         var partial: File? = null
-        var request: UrlRequest? = null
-        var engine: HttpEngine? = null
-        val executor = Executors.newSingleThreadExecutor()
-        // A timed-out transfer must never be promoted by a late callback.
-        val aborted = AtomicBoolean(false)
         try {
             val root = File(context.filesDir, "worker-gguf-models")
             check((root.isDirectory || root.mkdir()) && !java.nio.file.Files.isSymbolicLink(root.toPath()))
@@ -170,168 +254,54 @@ object WorkerQuicTransport {
             if (java.nio.file.Files.isRegularFile(pending.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
                 check(pending.delete()) { "GGUF stale partial cleanup unverified" }
             }
+
+            val (staged, id) = fetchInBackground(context, sourceUrl, sha256, expectedBytes, reserveBytes)
+
             check(pending.createNewFile()) { "GGUF partial exists; require trusted reconciliation" }
             partial = pending
             check(root.usableSpace >= Math.addExact(expectedBytes, reserveBytes)) {
                 "insufficient_storage"
             }
-
-            engine = HttpEngine.Builder(context)
-                .setEnableQuic(true)
-                .setEnableHttp2(true)
-                .build()
-
-            val done = CountDownLatch(1)
-            var error: String? = null
-            var protocol = ""
-            var received = 0L
-            var headerBytes = 0
-            val header = ByteArray(4)
-            var redirects = 0
             val sha = MessageDigest.getInstance("SHA-256")
-            val stream = FileOutputStream(pending, false)
-            val buffer = ByteBuffer.allocateDirect(64 * 1024)
-            val callback = object : UrlRequest.Callback {
-                override fun onRedirectReceived(
-                    request: UrlRequest, info: UrlResponseInfo, newLocationUrl: String
-                ) {
-                    try {
-                        check(!aborted.get()) { "GGUF transfer aborted" }
-                        requirePreparation()
-                        check(redirects++ < 3) { "Too many redirects" }
-                        canonicalUri(newLocationUrl)
-                        request.followRedirect()
-                    } catch (e: Exception) {
-                        // Host only: the redirect URL carries a signed query.
-                        error = "Untrusted GGUF redirect: " +
-                            (runCatching { URI(newLocationUrl).host }.getOrNull() ?: "?")
-                        request.cancel()
-                    }
-                }
-
-                override fun onResponseStarted(request: UrlRequest, info: UrlResponseInfo) {
-                    try {
-                        check(!aborted.get()) { "GGUF transfer aborted" }
-                        requirePreparation()
-                        check(info.httpStatusCode == 200) { "Unexpected GGUF status" }
-                        val reportedLength = info.headers.asMap.entries
-                            .firstOrNull { it.key.equals("content-length", ignoreCase = true) }
-                            ?.value?.firstOrNull()?.toLongOrNull()
-                        if (reportedLength != null) {
-                            check(reportedLength == expectedBytes) { "GGUF length mismatch" }
+            var received = 0L
+            val header = ByteArray(4)
+            staged.inputStream().use { input ->
+                FileOutputStream(pending, false).use { stream ->
+                    val bytes = ByteArray(1024 * 1024)
+                    while (true) {
+                        val count = input.read(bytes)
+                        if (count < 0) break
+                        for (i in 0 until count) {
+                            if (received + i >= header.size) break
+                            header[(received + i).toInt()] = bytes[i]
                         }
-                        canonicalUri(info.url)
-                        protocol = info.negotiatedProtocol
-                        buffer.clear()
-                        request.read(buffer)
-                    } catch (e: Exception) {
-                        error = "Invalid GGUF response"
-                        request.cancel()
-                    }
-                }
-
-                override fun onReadCompleted(
-                    request: UrlRequest, info: UrlResponseInfo, byteBuffer: ByteBuffer
-                ) {
-                    try {
-                        check(!aborted.get()) { "GGUF transfer aborted" }
-                        requirePreparation()
-                        byteBuffer.flip()
-                        val count = byteBuffer.remaining()
                         received = Math.addExact(received, count.toLong())
                         check(received <= expectedBytes) { "GGUF exceeds approved size" }
-                        check(root.usableSpace >=
-                            Math.addExact(expectedBytes - received + count.toLong(), reserveBytes)) {
-                            "insufficient_storage"
-                        }
-                        val bytes = ByteArray(count)
-                        byteBuffer.get(bytes)
-                        if (headerBytes < header.size) {
-                            val take = minOf(bytes.size, header.size - headerBytes)
-                            bytes.copyInto(header, headerBytes, 0, take)
-                            headerBytes += take
-                            if (headerBytes == header.size) {
-                                check(header.contentEquals(byteArrayOf(71, 71, 85, 70))) {
-                                    "GGUF header mismatch"
-                                }
-                            }
-                        }
-                        check(!aborted.get()) { "GGUF transfer aborted" }
-                        requirePreparation()
-                        stream.write(bytes)
-                        sha.update(bytes)
-                        nativeTransferProgress(received, expectedBytes)
-                        byteBuffer.clear()
-                        request.read(byteBuffer)
-                    } catch (e: Exception) {
-                        error = "GGUF storage, length or stream failure"
-                        request.cancel()
+                        stream.write(bytes, 0, count)
+                        sha.update(bytes, 0, count)
                     }
-                }
-
-                override fun onSucceeded(request: UrlRequest, info: UrlResponseInfo) {
-                    try {
-                        check(!aborted.get()) { "GGUF transfer aborted" }
-                        requirePreparation()
-                        stream.fd.sync()
-                        check(headerBytes == header.size &&
-                            header.contentEquals(byteArrayOf(71, 71, 85, 70))) {
-                            "GGUF header mismatch"
-                        }
-                        check(received == expectedBytes) { "Truncated GGUF" }
-                        val actual = sha.digest().joinToString("") { "%02x".format(it) }
-                        check(actual == sha256) { "GGUF SHA-256 mismatch" }
-                        check(root.usableSpace >= reserveBytes) { "insufficient_storage" }
-                        check(!java.nio.file.Files.exists(complete.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) { "GGUF target already exists" }
-                        check(!aborted.get()) { "GGUF transfer aborted" }
-                        requirePreparation()
-                        check(protocol in setOf("h3", "h2", "http/1.1")) { "Unknown transport" }
-                    } catch (e: Exception) {
-                        error = "GGUF integrity or publishing failed"
-                    } finally { done.countDown() }
-                }
-
-                override fun onFailed(request: UrlRequest, info: UrlResponseInfo?,
-                    exception: HttpException) {
-                    error = "GGUF network transfer failed"
-                    done.countDown()
-                }
-                override fun onCanceled(request: UrlRequest, info: UrlResponseInfo?) {
-                    if (error == null) error = "GGUF transfer canceled"
-                    done.countDown()
+                    stream.fd.sync()
                 }
             }
-            try {
-                request = engine.newUrlRequestBuilder(sourceUrl, executor, callback).build()
-                request.start()
-                val deadline = System.nanoTime() + TimeUnit.HOURS.toNanos(2)
-                while (!done.await(1, TimeUnit.SECONDS)) {
-                    requirePreparation()
-                    check(System.nanoTime() < deadline) { "GGUF transfer timed out" }
-                }
-            } finally {
-                // Abort publication before asynchronous cancellation returns.
-                aborted.set(true)
-                request?.cancel()
-                executor.shutdown()
-                // If a callback is still running, retain the busy fence until it exits.
-                while (!executor.awaitTermination(1, TimeUnit.SECONDS)) { }
-                stream.close()
+            val actual = sha.digest().joinToString("") { "%02x".format(it) }
+            if (received != expectedBytes || actual != sha256 ||
+                !header.contentEquals(byteArrayOf(71, 71, 85, 70))) {
+                // A bad download must not be picked up again.
+                manager(context).remove(id)
+                error("GGUF integrity check failed")
             }
-            check(error == null) { error ?: "GGUF transfer failed" }
             check(root.usableSpace >= reserveBytes) { "insufficient_storage" }
-            check(!java.nio.file.Files.exists(complete.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS))
+            check(!java.nio.file.Files.exists(complete.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) { "GGUF target already exists" }
+            awaitForeground()
+            // If the Arena's approval ran out meanwhile, the downloaded file stays and the
+            // next attempt only verifies it.
             requirePreparation(true)
             java.nio.file.Files.move(pending.toPath(), complete.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
-            return protocol
+            manager(context).remove(id)
+            return "download-manager"
         } finally {
-            aborted.set(true)
             // The published target is never deleted on error, only our own
             // incomplete staging file. No recursive cleanup.
-            // Keep the busy fence latched on uncertain cleanup.
-            executor.shutdownNow()
-            while (!executor.awaitTermination(1, TimeUnit.SECONDS)) { }
-            engine?.shutdown()
             partial?.let {
                 val path = it.toPath()
                 java.nio.file.Files.deleteIfExists(path)
@@ -342,4 +312,7 @@ object WorkerQuicTransport {
             busy.set(false)
         }
     }
+
+    private fun manager(context: Context): DownloadManager =
+        context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
 }

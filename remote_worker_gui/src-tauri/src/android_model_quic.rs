@@ -190,7 +190,7 @@ fn download_verified_gguf_via_http3(
         }
         let protocol: String = crate::jni_bridge::object_to_string(env, result)
             .map_err(|_| "Nie można odczytać użytego protokołu")?;
-        if !matches!(protocol.as_str(), "h3" | "h2" | "http/1.1") {
+        if protocol != "download-manager" {
             return Err("Nieznany protokół pobierania GGUF".into());
         }
         Ok(protocol)
