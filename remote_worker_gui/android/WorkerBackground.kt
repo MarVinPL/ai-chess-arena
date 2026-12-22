@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.ComponentName
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -48,6 +49,16 @@ object WorkerBackground {
             context.stopService(service)
         }
         return on
+    }
+
+    /** HyperOS/MIUI "Autostart" list; no app can switch it, only show it. Elsewhere the app's own page. */
+    @JvmStatic
+    fun openAutostart(context: Context) {
+        val miui = Intent().setComponent(ComponentName("com.miui.securitycenter",
+            "com.miui.permcenter.autostart.AutoStartManagementActivity")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (runCatching { context.startActivity(miui) }.isSuccess) return
+        context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     /** "Display over other apps": with it Android lets the app open itself from the background. */
