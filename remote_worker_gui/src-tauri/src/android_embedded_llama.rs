@@ -61,7 +61,7 @@ fn inspect_library(path: &Path) -> Result<(), String> {
         c"llama_backend_init",
         c"llama_model_load_from_file",
         c"llama_init_from_model",
-        c"llama_decode",
+        c"llama_process",
         c"llama_sampler_init_greedy",
     ];
     for symbol in SYMBOLS {
