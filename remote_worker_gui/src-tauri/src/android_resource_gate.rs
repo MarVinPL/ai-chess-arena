@@ -38,8 +38,9 @@ pub(crate) fn required_disk(reserve: u64, additional: u64) -> Result<u64, String
         .checked_add(additional)
         .ok_or("Resource storage arithmetic overflow".into())
 }
-/// Practical "small model" ceiling for the GGUF file (0.5–3B in Q4/Q5).
-pub(crate) const MAX_SMALL_MODEL_BYTES: u64 = 3 * 1024 * 1024 * 1024;
+/// GGUF ceiling = phone model cache limit (#905). Whether a model fits is
+/// decided by the free-RAM check below, not by a fixed "small model" size.
+pub(crate) const MAX_SMALL_MODEL_BYTES: u64 = crate::android_model_cache::MAX_MODEL_BYTES;
 /// Fixed runtime overhead for the current bridge (context 2048, KV cache,
 /// compute buffers), plus `model / RUNTIME_OVERHEAD_MODEL_DIVISOR`.
 pub(crate) const RUNTIME_OVERHEAD_BYTES: u64 = 512 * 1024 * 1024;
@@ -69,6 +70,13 @@ fn mib(bytes: u64) -> u64 {
     bytes.div_ceil(MIB)
 }
 
+/// #905: RAM a model needs before it may start (estimate + minimal reserve),
+/// shown on the "Pobierz" list. The operator's own reserve may be higher.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn listing_ram_need(model_bytes: u64) -> Option<u64> {
+    execution_estimate(model_bytes)?.checked_add(MIN_RAM_RESERVE_BYTES)
+}
+
 pub(crate) fn check_memory(limits: &Limits, memory: MemoryObservation) -> Result<(), String> {
     let reserve = configured(&limits.ram_reserve_bytes)?.max(MIN_RAM_RESERVE_BYTES);
     let model = memory
@@ -79,7 +87,7 @@ pub(crate) fn check_memory(limits: &Limits, memory: MemoryObservation) -> Result
     }
     if model > MAX_SMALL_MODEL_BYTES {
         return Err(format!(
-            "model_too_large: model {} MiB, limit małych modeli {} MiB",
+            "model_too_large: model {} MiB, limit pamięci modeli telefonu {} MiB",
             mib(model),
             mib(MAX_SMALL_MODEL_BYTES)
         ));
@@ -709,6 +717,11 @@ mod tests {
         assert!(check_memory(&l, ready(GIB, u64::MAX)).is_err());
         l.ram_reserve_bytes = Preference::Unknown;
         assert!(check_memory(&l, ready(GIB, u64::MAX)).is_err());
+    }
+    #[test]
+    fn listing_ram_need_is_estimate_plus_minimal_reserve() {
+        assert_eq!(listing_ram_need(8 * GIB), Some(8 * GIB + RUNTIME_OVERHEAD_BYTES + GIB + MIN_RAM_RESERVE_BYTES));
+        assert_eq!(listing_ram_need(u64::MAX), None);
     }
     #[test]
     fn practical_path_rejects_large_models_before_reading_ram() {

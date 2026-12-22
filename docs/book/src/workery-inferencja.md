@@ -40,7 +40,7 @@ Natywny executor w istniejącym ownerze, ładowanie modelu i ręczny benchmark k
 
 Decyzja właściciela z 21.12.2026: zamiast pełnego dowodu granicy pamięci (F3B NO-GO) Worker Android uruchamia tylko małe modele i sprawdza wolną RAM tuż przed załadowaniem. `android_resource_gate::check_memory` dopuszcza Load/Inference/Benchmark, gdy:
 
-- plik GGUF ma najwyżej 3 GiB (`MAX_SMALL_MODEL_BYTES`), inaczej błąd `model_too_large`;
+- plik GGUF ma najwyżej 16 GiB (`MAX_SMALL_MODEL_BYTES` = limit pamięci modeli telefonu, #905; wcześniej 3 GiB), inaczej błąd `model_too_large`; o tym, czy model się zmieści, decyduje wolna RAM poniżej;
 - szacunek = rozmiar pliku + 512 MiB + 1/8 rozmiaru (kontekst 2048, KV, bufory) mieści się w `max_execution_ram_bytes`, jeśli operator go ustawił;
 - `ActivityManager.MemoryInfo` podaje `availMem` co najmniej szacunek + rezerwa RAM operatora (minimum 512 MiB) i `lowMemory=false`; za mało RAM daje `insufficient_memory`, brak odczytu `memory_unknown`.
 

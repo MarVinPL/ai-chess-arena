@@ -72,7 +72,7 @@ def test_lists_only_admitted_small_single_gguf(env):
     seed_admitted(path, dict(ART, model_id=5, version_id=6, decision_id=7, sha256='c' * 64,
                              size_bytes=NATIVE_PREPARATION_MAX_BYTES + 1), name='Too big')
     listed = requests.models(W, machine_token=token)
-    assert listed['max_size_bytes'] == 3 * 1024**3
+    assert listed['max_size_bytes'] == 16 * 1024**3
     assert [(m['model_id'], m['version_id'], m['sha256'], m['size_bytes'])
             for m in listed['models']] == [(1, 2, 'a' * 64, 1234)]
     with pytest.raises(PermissionError):

@@ -794,7 +794,19 @@ async fn test_app_update_install(app: tauri::AppHandle, version_code: u64) -> Re
 #[tauri::command]
 async fn list_phone_models(server: String, worker_id: String) -> Result<serde_json::Value, String> {
     #[cfg(target_os = "android")]
-    { android_update_coordinator::list_preparation_models(&server, &worker_id).await }
+    {
+        let mut list = android_update_coordinator::list_preparation_models(&server, &worker_id).await?;
+        // #905: every model is listed; the person sees whether it fits now.
+        let available = android_resource_snapshot::system_memory().ok().and_then(|m| m.available_bytes);
+        if let Some(models) = list["models"].as_array_mut() {
+            for model in models {
+                let need = model["size_bytes"].as_u64().and_then(android_resource_gate::listing_ram_need);
+                model["ram_needed_bytes"] = serde_json::json!(need);
+                model["ram_available_bytes"] = serde_json::json!(available);
+            }
+        }
+        Ok(list)
+    }
     #[cfg(not(target_os = "android"))]
     { let _ = (server, worker_id); Err("Android required".into()) }
 }

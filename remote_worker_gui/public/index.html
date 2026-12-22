@@ -707,6 +707,12 @@ async function listPhoneModels(){
    const item=document.createElement('li');
    const label=document.createElement('span');
    label.textContent=(model.name||model.file)+' · '+model.file+' · '+formatModelSize(model.size_bytes)+' · '+model.license;
+   // #905: all models are listed; warn when this one does not fit in free RAM now.
+   if(Number.isFinite(model.ram_needed_bytes)){
+    label.textContent+=' · potrzebuje ok. '+formatModelSize(model.ram_needed_bytes)+' RAM';
+    if(Number.isFinite(model.ram_available_bytes)&&model.ram_available_bytes<model.ram_needed_bytes)
+     label.textContent+=' · ⚠ teraz się nie zmieści (wolne '+formatModelSize(model.ram_available_bytes)+'); zamknij inne aplikacje albo wybierz mniejszy model';
+   }
    const button=document.createElement('button');
    button.type='button';button.className='secondary';button.textContent='Pobierz';
    button.addEventListener('click',()=>{void downloadPhoneModel(model,button);});
