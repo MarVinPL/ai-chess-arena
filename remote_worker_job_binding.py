@@ -117,6 +117,8 @@ class BoundWorkerResults(WorkerResultJournal):
             if pending:
                 raise ValueError('Worker has unapplied results')
             db.execute("UPDATE worker_job_safety SET state='idle_confirmed',updated_at=? WHERE worker_id=? AND state='unknown' AND job_id IS NULL", (self.clock(), worker_id))
+            from remote_worker_jobs import clear_clean_restart_recovery
+            clear_clean_restart_recovery(db, worker_id)
             return True
 
     def apply_bound(self, job_id, checkpoint):

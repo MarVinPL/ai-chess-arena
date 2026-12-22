@@ -7,7 +7,7 @@ from __future__ import annotations
 from contextlib import closing
 
 import time
-from remote_worker_jobs import DurableWorkerJobs
+from remote_worker_jobs import DurableWorkerJobs, clear_clean_restart_recovery
 from remote_worker_assignment import check_assignment
 
 
@@ -42,6 +42,7 @@ class WorkerJobRegistry(DurableWorkerJobs):
                 ON CONFLICT(worker_id) DO UPDATE SET job_id=excluded.job_id,
                 state='running',deadline=excluded.deadline,updated_at=excluded.updated_at""",
                 (worker_id, job_id, deadline, now))
+            clear_clean_restart_recovery(db, worker_id)
 
     def record_terminal(self, worker_id: str, job_id: str):
         self.complete(worker_id, job_id)

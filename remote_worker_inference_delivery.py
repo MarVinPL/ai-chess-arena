@@ -159,22 +159,25 @@ class WorkerInferenceDelivery:
                     "SELECT released_at FROM worker_idle_update_recovery WHERE worker_id=?",
                     (worker_id,),
                 ).fetchone()
-                if not recovery or not (0 <= now - recovery[0] <= 86400):
-                    # Unknown crash state or expired proof: never take over
-                    # another job merely because the phone claims readiness.
-                    return "blocked"
-                restored = db.execute(
-                    """UPDATE worker_job_safety SET state='idle_confirmed',
-                    updated_at=? WHERE worker_id=? AND state='unknown'
-                    AND job_id IS NULL AND deadline IS NULL""",
-                    (now, worker_id),
-                )
-                if restored.rowcount != 1:
-                    raise ValueError("Worker state changed during idle-update recovery")
-                db.execute(
-                    "DELETE FROM worker_idle_update_recovery WHERE worker_id=?",
-                    (worker_id,),
-                )
+                if recovery and (0 <= now - recovery[0] <= 86400):
+                    restored = db.execute(
+                        """UPDATE worker_job_safety SET state='idle_confirmed',
+                        updated_at=? WHERE worker_id=? AND state='unknown'
+                        AND job_id IS NULL AND deadline IS NULL""",
+                        (now, worker_id),
+                    )
+                    if restored.rowcount != 1:
+                        raise ValueError("Worker state changed during idle-update recovery")
+                    db.execute(
+                        "DELETE FROM worker_idle_update_recovery WHERE worker_id=?",
+                        (worker_id,),
+                    )
+                else:
+                    from remote_worker_jobs import consume_clean_restart_recovery
+                    if not consume_clean_restart_recovery(db, worker_id, now):
+                        # Unknown crash state or expired proof: never take over
+                        # another job merely because the phone claims readiness.
+                        return "blocked"
             elif row is not None and row != ("idle_confirmed", None, None):
                 # A running job, UNKNOWN with another job, or crash without
                 # the verified update receipt must NOT become idle.

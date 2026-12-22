@@ -209,3 +209,7 @@ Dwie trasy maszynowe są wyłączone stałą `RESUME_CHECKPOINT_TRANSPORT_ENABLE
 - `POST /api/remote-workers/resume-checkpoint` (6/min na Workera) wymaga dodatkowo `resume_generation_id` i zwraca oryginalne bajty UTF-8 jako `application/octet-stream`, bez JSON, kompresji i ponownej serializacji. Tożsamość, nonce, generacje, schemat i SHA-256 są w pojedynczych nagłówkach `X-Arena-*`.
 
 Oba żądania mają dokładny zestaw pól: `worker_id`, `token`, `nonce`, `origin`, `job_id`, `request_id`, `checkpoint_sha256`, `credential_generation`. Kody odmowy: 400 (format lub origin), 401 (poświadczenie), 409 (inna partia, zmieniony stan albo wygasła generacja), 429 (limit), 503 (wyłączone, brak bazy lub zegara). Odmowa nie zawiera tożsamości, nonce ani treści zapisu.
+
+## Potwierdzenie bezczynności workera po restarcie `POST /api/admin/worker-recovery/confirm-idle` (#899)
+
+Trasa w `web_panel_backend.py` / `worker_idle_recovery_admin.py` (rola `ADMIN` w `arena_route_policy.py`, dokładny `Origin` i token CSRF w bramce V2) przyjmuje wyłącznie pola `{"worker_id": "…", "confirm_worker_id": "…"}` i wywołuje `BoundWorkerResults.confirm_idle_after_restart(worker_id, operator_confirmed=True, worker_reconnected=True)`. Zwraca `200` z `{"ok": true, "worker_id": "…", "state": "idle_confirmed"}` albo zamknięte kody błędu (`400 invalid`, `409 not_eligible`, `409 conflict`, `503 unavailable`).

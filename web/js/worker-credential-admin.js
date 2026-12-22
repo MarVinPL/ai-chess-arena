@@ -234,6 +234,42 @@
     });
   }
 
+  function buildConfirmIdle() {
+    var heading = el('h3', { text: 'Potwierdź bezczynność workera po restarcie' });
+    var hint = el('p', { text: 'Awaryjna akcja Admina, gdy worker utknął w stanie unknown po awarii lub nieplanowanym restarcie (czyste restarty odzyskują stan automatycznie). Potwierdź tylko, gdy telefon nie liczy starego zadania.' });
+    var idInput = el('input', { id: 'worker-confirm-idle-id', autocomplete: 'off', spellcheck: 'false', maxlength: '96', required: 'required' });
+    var confirmId = el('input', { id: 'worker-confirm-idle-confirm', autocomplete: 'off', spellcheck: 'false', maxlength: '96', required: 'required' });
+    var submit = el('button', { type: 'submit', 'class': 'secondary', text: 'Potwierdź bezczynność' });
+    var note = el('p', { id: 'worker-confirm-idle-status', role: 'status', 'aria-live': 'polite' });
+    var form = el('form', { id: 'worker-confirm-idle-form', 'class': 'worker-admin-form' }, [
+      field('worker-confirm-idle-id', 'Identyfikator workera', idInput),
+      field('worker-confirm-idle-confirm', 'Powtórz identyfikator', confirmId), submit]);
+    var MESSAGES = {
+      not_eligible: 'Ten worker nie jest w stanie unknown bez aktywnego zadania.',
+      conflict: 'Worker ma aktywną rezerwację, blokadę lub niezastosowany wynik. Nic nie zmieniono.',
+      invalid: REASONS.invalid
+    };
+    section.appendChild(heading); section.appendChild(hint); section.appendChild(form); section.appendChild(note);
+    form.addEventListener('submit', function (event) {
+      event.preventDefault();
+      var id = idInput.value.trim();
+      if (!WORKER.test(id) || confirmId.value.trim() !== id) { note.textContent = REASONS.invalid; return; }
+      submit.disabled = true; note.textContent = 'Wysyłam…';
+      fetch('/api/admin/worker-recovery/confirm-idle', {
+        method: 'POST', credentials: 'same-origin', cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ worker_id: id, confirm_worker_id: id })
+      }).then(function (response) {
+        return response.json().catch(function () { return {}; }).then(function (body) { return { ok: response.ok && body.ok, body: body }; });
+      }, function () { return { ok: false, body: {} }; }).then(function (reply) {
+        note.textContent = reply.ok ? 'Potwierdzono bezczynność workera ' + id + ' (idle_confirmed).'
+          : (MESSAGES[reply.body && reply.body.reason_code] || 'Nie udało się potwierdzić bezczynności.');
+        if (reply.ok) { form.reset(); var refresh = document.getElementById('refresh-workers'); if (refresh) refresh.click(); }
+        submit.disabled = false;
+      });
+    });
+  }
+
   function buildRotate() {
     var heading = el('h3', { text: 'Wygeneruj nowy token dla istniejącego workera' });
     var hint = el('p', { text: 'Identyfikator zostaje ten sam. Poprzedni token przestaje działać od razu, a nowy wklejasz w aplikacji Worker. Token zobaczysz tylko raz.' });
@@ -312,7 +348,7 @@
   fetch('/api/auth/status', { credentials: 'same-origin', cache: 'no-store' })
     .then(function (response) { return response.ok ? response.json() : {}; })
     .then(function (data) {
-      if (data && data.authenticated && data.role === 'ADMIN') { section.hidden = false; build(); buildRename(); buildHide(); buildRotate(); buildPreparationRelease(); }
+      if (data && data.authenticated && data.role === 'ADMIN') { section.hidden = false; build(); buildRename(); buildHide(); buildRotate(); buildPreparationRelease(); buildConfirmIdle(); }
     }, function () { /* card stays hidden */ });
 })();
 
