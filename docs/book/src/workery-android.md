@@ -364,6 +364,8 @@ Przełącznik „Pozwól sterować z panelu” jest pod statusem lokalnej infere
 
 Podczas odbierania zadań aplikacja prosi system o niewygaszanie ekranu (`navigator.wakeLock`), bo po zgaszeniu przestaje liczyć.
 
+„Porównaj” uruchamia porównanie silników (#890) dla pierwszego gotowego silnika, który nie ma jeszcze kompletu odpowiedzi, więc kolejne polecenie przechodzi do następnego. Telefon zgłasza wykonanie, gdy porównanie ruszy, a nie gdy się skończy. Odmawia, gdy odbiera zadania, pobiera model, żaden silnik nie jest gotowy albo wszystkie są ukończone. „Wstrzymaj porównanie” wstrzymuje je tak jak przycisk na telefonie i cofa czekające jeszcze „Porównaj”. Pauza naciśnięta na telefonie ma pierwszeństwo: panel nie wznowi porównania, dopóki ktoś nie uruchomi go na telefonie. Starsza aplikacja nie rozpozna tych poleceń i wygasną bez odpowiedzi.
+
 ### Powiadomienie o poleceniu
 
 Po włączeniu zgody aplikacja pobiera z Areny identyfikatory Firebase, prosi Androida o zgodę na powiadomienia i rejestruje token (`register_panel_push`, `android_push.rs`, `WorkerPush.kt`). Gdy aplikacji nie ma na ekranie, Start i „Sprawdź połączenie” pokazują powiadomienie „Polecenie z panelu Areny”. Trzeba go dotknąć w ciągu 10 minut. Aplikacja nie uruchamia się sama. Stop nie wysyła powiadomienia, bo poza ekranem aplikacja nie bierze nowych zadań.

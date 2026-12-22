@@ -105,14 +105,16 @@ def test_update_waits_like_a_download_and_may_find_nothing_new(env):
 
 
 @pytest.mark.parametrize("kinds,extra", [
-    (",'download','remove','update'", ",\n    model_id INTEGER, version_id INTEGER, sha256 TEXT, detail TEXT"),
-    (",'update'", ""),
-], ids=["stage-one", "with-model-commands"])
+    (",'download','remove','update','compare','compare_pause'",
+     ",\n    model_id INTEGER, version_id INTEGER, sha256 TEXT, detail TEXT"),
+    (",'update','compare','compare_pause'", ""),
+    (",'compare','compare_pause'", ""),
+], ids=["stage-one", "with-model-commands", "with-update"])
 def test_older_table_is_rebuilt_with_its_history(tmp_path, kinds, extra):
     db = tmp_path / "old.sqlite3"
     with closing(sqlite3.connect(db)) as con, con:
         old = rwc._COMMANDS.replace(kinds, "").replace(extra, "")
-        assert "'update'" not in old
+        assert "'compare_pause'" not in old
         con.execute(old)
         con.execute("INSERT INTO worker_remote_commands (command_id,worker_id,kind,state,actor,created_at,expires_at)"
                     " VALUES ('a',?,'start','done','arena',1,2)", (W,))
