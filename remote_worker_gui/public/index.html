@@ -1199,12 +1199,12 @@ function buildPreferenceEditor(){
  }
  return {
   render(limits,reset){
-   // Never edited: the app already runs on these defaults (#910).
-   const untouched=controls.every(c=>(limits?.[c.key]?.state||'unknown')==='unknown');
+   // An unset limit already runs on its default (#910, #923).
    for(const c of controls){
     const value=limits?.[c.key];
-    c.saved.textContent=untouched?'Nie zapisano — działają wartości domyślne. Zastosowane: niezweryfikowane.':'Zapisane: '+(value?.state==='configured'?String(value.value):value?.state==='not_configured'?'świadomie nieskonfigurowane':'nieznane')+'. Zastosowane: niezweryfikowane.';
-    if(reset){const shown=untouched?(c.key.endsWith('_reserve_bytes')?{state:'configured',value:0}:{state:'not_configured'}):value;c.state.value=shown?.state||'unknown';c.input.value=shown?.state==='configured'?String(shown.value):'';c.toggle();}
+    const unset=(value?.state||'unknown')==='unknown';
+    c.saved.textContent=unset?'Nie zapisano — działa wartość domyślna. Zastosowane: niezweryfikowane.':'Zapisane: '+(value?.state==='configured'?String(value.value):value?.state==='not_configured'?'świadomie nieskonfigurowane':'nieznane')+'. Zastosowane: niezweryfikowane.';
+    if(reset){const shown=unset?(c.key.endsWith('_reserve_bytes')?{state:'configured',value:0}:{state:'not_configured'}):value;c.state.value=shown?.state||'unknown';c.input.value=shown?.state==='configured'?String(shown.value):'';c.toggle();}
    }
   },
   read(){
