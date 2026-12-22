@@ -1288,6 +1288,11 @@ def tournament_loop(tournament_id):
                 return False
             if player_id in tested_players:
                 return True
+            if player.get('engine_id') == 'nord':
+                # #869: the Passkey check runs on the VPS runtime, where the
+                # nord pack never runs. Its moves are still validated per job.
+                tested_players.add(player_id)
+                return True
             with sqlite3.connect(DB) as db:
                 known_rows = db.execute("SELECT DISTINCT question_fingerprint FROM passkey_test_answers WHERE model_id=? AND status='answered' AND question_no>0 AND question_fingerprint IS NOT NULL",
                                         (player_id,)).fetchall()

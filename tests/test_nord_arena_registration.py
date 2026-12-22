@@ -196,3 +196,22 @@ def test_tournament_entry_status_accepts_the_registered_nord_pack(league_db):
     connection.execute("UPDATE model_versions SET size_bytes=size_bytes+1 WHERE id=?", (created['version_id'],))
     (entry,) = league.tournament_entry_status(tid, db=connection)
     assert entry['blockers'] == ['niekompletny lub nieprzypięty manifest']
+
+
+def test_registered_nord_pack_passes_tournament_admission(league_db):
+    """#869: preflight's allowlist check must not ask the pack for a GGUF URL."""
+    _, connection = league_db
+    created = register(connection)
+    entry = {e['model_id']: e for e in model_allowlist.load_allowlist(connection)['models']}[created['model_id']]
+    assert entry['block_reason'] is None and entry['exact_artifact_pin'] is True
+    assert model_allowlist.tournament_admission_blockers(
+        entry, model_id=created['model_id'], version_id=created['version_id'],
+        repo_id=nord.REPO_ID, revision=nord.REVISION, license_name='apache-2.0',
+        license_verified=True, tournament_format='PURE_AI') == []
+
+
+def test_passkey_check_is_skipped_for_nord_players():
+    """#869: the Passkey check needs the VPS runtime, where nord never runs."""
+    source = (ROOT / 'server.py').read_text()
+    body = source.split('def ensure_player_test(player, pairing):', 1)[1].split('known_rows', 1)[0]
+    assert "player.get('engine_id') == 'nord'" in body and 'tested_players.add(player_id)' in body
