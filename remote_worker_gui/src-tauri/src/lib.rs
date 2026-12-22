@@ -38,6 +38,9 @@ mod android_update_package_installer;
 mod android_update_coordinator;
 #[cfg(any(target_os = "android", test))]
 mod android_update_events;
+#[cfg(any(target_os = "android", test))]
+#[allow(dead_code)] // Issue #308: consumed by the native restore in #309.
+mod android_resume_checkpoint;
 mod worker_version_report;
 mod android_update_recovery;
 mod android_update_install_journal;

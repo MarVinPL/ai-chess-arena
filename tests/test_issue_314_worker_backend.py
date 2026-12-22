@@ -13,6 +13,8 @@ from remote_worker_phone_api import ROUTES
 from remote_worker_rate_policy import ROUTE_LIMITS, WorkerRatePolicy
 from remote_worker_stop_observer_api import ROUTE as OBSERVER
 
+# Issue #308: off in code, so both answer 503 before parsing anything.
+RESUME_OFF = {"/api/remote-workers/resume-authorize", "/api/remote-workers/resume-checkpoint"}
 EXPECTED = {"/api/remote-workers/" + suffix for suffix in (
     "authenticate", "version-report", "job", "job-poll", "ready", "job-result",
     "update-pause-poll", "native-stop-handoff", "native-stop-handoff-status",
@@ -22,6 +24,7 @@ EXPECTED = {"/api/remote-workers/" + suffix for suffix in (
     "journal-init-acquire", "journal-init-complete", "update-journal-evidence",
     "update-safety", "update-resume-status", "update-reserve", "update-release",
     "update-hold-status", "telemetry-consent", "telemetry-report", "update-event",
+    "resume-authorize", "resume-checkpoint",
 )} | {OBSERVER}
 
 
@@ -45,7 +48,7 @@ def test_exact_route_inventory_matches_authoritative_rate_policy():
         else:
             assert comparator.id == "STOP_OBSERVER_ROUTE"
             routes.append(OBSERVER)
-    assert len(routes) == len(set(routes)) == 31
+    assert len(routes) == len(set(routes)) == 33
     assert set(routes) == EXPECTED
     assert {route.rsplit("/", 1)[1] for route in routes} == set(ROUTE_LIMITS)
 
@@ -90,11 +93,12 @@ def test_all_27_routes_fail_closed_before_www_when_enabled(endpoint, monkeypatch
     monkeypatch.setenv("ARENA_ANDROID_STOP_OBSERVER_API_ENABLED", "1")
     for route in sorted(EXPECTED):
         code, reply = endpoint(route)
-        expected = 401 if route == "/api/remote-workers/job" else 400
+        expected = (503 if route in RESUME_OFF
+                    else 401 if route == "/api/remote-workers/job" else 400)
         assert code == expected, (route, code, reply)
         assert "login_url" not in reply
         code, reply = endpoint(route + "?unexpected=1")
-        assert code == 400, (route, code, reply)
+        assert code == (503 if route in RESUME_OFF else 400), (route, code, reply)
         assert "login_url" not in reply
 
 
@@ -103,7 +107,7 @@ def test_all_27_routes_preserve_independent_default_off_gates(endpoint, monkeypa
     monkeypatch.delenv("ARENA_ANDROID_STOP_OBSERVER_API_ENABLED", raising=False)
     for route in sorted(EXPECTED):
         code, reply = endpoint(route)
-        expected = (503 if route in ROUTES or route == OBSERVER
+        expected = (503 if route in ROUTES or route == OBSERVER or route in RESUME_OFF
                     else 401 if route == "/api/remote-workers/job" else 400)
         assert code == expected, (route, code, reply)
         assert "login_url" not in reply

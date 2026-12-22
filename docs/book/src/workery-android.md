@@ -305,3 +305,6 @@ Test na Redmi Note 14 Pro+ (HyperOS 3, Android 16) wykazał problemy, które dot
 - **Plik wykonywalny w jniLibs.** `scripts/verify_android_native.py` odrzuca `libnord_engine.so` („unexpected ELF interpreter”), bo jest to plik wykonywalny PIE, a nie biblioteka. Zanim nord trafi do builda CI, weryfikator musi dostać osobną, jawną regułę dla tego pliku.
 - **Postęp i szacowany czas.** Przy pobieraniu wielogigabajtowym użytkownik oczekuje procentu, szybkości i szacowanego czasu (eksperyment liczy je w UI z ostatniej minuty).
 
+## Odbiór zapisu przerwanej partii (#308, nieaktywny)
+
+`android_resume_checkpoint.rs` rezerwuje generację, pobiera zapis i sprawdza kolejno metadane, rozmiar (do 1 MiB), SHA-256, wersję schematu i identyfikator zadania. Po transferze ponownie porównuje generację poświadczenia w CredentialVault. Wynik jest tylko w pamięci i traci ważność razem z rezerwacją. Moduł jest wyłączony stałą w kodzie i nie ma jeszcze wywołania z interfejsu; użyje go odtworzenie partii w #309. Testy obejmują lokalny serwer HTTP; test na telefonie: NOT VERIFIED.

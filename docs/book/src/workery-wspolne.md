@@ -171,3 +171,7 @@ Zakładka „Aktualizacje” ([#815](https://github.com/MarVinPL/ai-chess-arena/
 ## Sekcja „Silniki” (#864)
 
 Zakładka „Limity” ma sekcję „Silniki” z przełącznikami silników wbudowanych w aplikację. Lista pochodzi z części natywnej (`list_worker_engines`), a przy pustej liście sekcja jest ukryta, więc wersje desktopowe jej nie pokazują. Odmowa zmiany, na przykład podczas zadania, przywraca przełącznik i pokazuje powód. Blok pobierania i testu Qwen4 jest teraz w tej sekcji zamiast w diagnostyce. Szczegóły: [workery-android.md](workery-android.md).
+
+## Dostarczenie zapisu przerwanej partii (#308)
+
+`remote_worker_rate_policy.py` i `worker_backend.py` mają dwie nowe trasy: `resume-authorize` i `resume-checkpoint`. Są wyłączone w kodzie. Pobranie zapisu jest tylko odczytem: Worker pozostaje w stanie `unknown`, pauza i zapis zostają, a nowe zadania są nadal blokowane.
