@@ -336,3 +336,6 @@ Ten aktualizator nie rezerwuje przerwy w Arenie i nie zapisuje historii aktualiz
 Kompilacja kontrolna i zaufane wydanie budują wariant `release`: Rust z optymalizacją, bez `debuggable`, bez zgody na nieszyfrowany HTTP w WebView i z usuniętymi symbolami debugowania. `android/configure_release_build.py` po `tauri android init` ustawia podpis jednorazowym kluczem debug runnera, a zaufane wydanie w odizolowanym jobie zastępuje go dotychczasowym kluczem Workera. Certyfikat i identyfikator pakietu się nie zmieniają, więc aktualizacja instaluje się na poprzednią wersję.
 
 R8 pozostaje wyłączony, bo Rust wywołuje klasy Workera po nazwie przez JNI. `android/verify_apk_release_variant.py` odrzuca APK z `debuggable` lub `usesCleartextTraffic`, a joby atestacji i podpisu ponownie odrzucają APK z `debuggable`. Skrypty kontroli ikon i backupu czytają ścieżki z tabeli zasobów, bo wariant release je skraca. Warmup Gradle i lokalne skrypty pomiarowe nadal budują wariant debug i nie publikują APK.
+
+
+Gdy pobrany APK przejdzie weryfikację, a Android nie pozwala aplikacji instalować pakietów, zakładka „Aktualizacje” pokazuje przycisk „Zezwól na instalowanie”, który otwiera ekran „Instaluj nieznane aplikacje” dla Workera. Po włączeniu zgody pobierz aktualizację jeszcze raz.
