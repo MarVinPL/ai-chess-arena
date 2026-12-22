@@ -65,4 +65,4 @@ jobs:
           name: huggingface-existing-model-check-${{ github.run_id }}
           path: reports/huggingface-catalog-sync.json
           if-no-files-found: ignore
-          retention-days: 90
+          retention-days: 7

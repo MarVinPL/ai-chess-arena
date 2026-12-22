@@ -17,17 +17,22 @@ use serde_json::json;
 #[cfg(target_os = "android")]
 const LOCAL_SERVER: &str = "http://127.0.0.1:8088";
 static GENERATION_ACTIVE: AtomicBool = AtomicBool::new(false);
+#[cfg(any(target_os = "android", test))]
 static NATIVE_CLEANUP_UNCERTAIN: AtomicBool = AtomicBool::new(false);
+#[cfg(any(target_os = "android", test))]
 static LOCAL_OPERATION_ACTIVE: AtomicBool = AtomicBool::new(false);
 
+#[cfg(any(target_os = "android", test))]
 pub(crate) struct LocalOperationPermit;
 
+#[cfg(any(target_os = "android", test))]
 impl Drop for LocalOperationPermit {
     fn drop(&mut self) {
         LOCAL_OPERATION_ACTIVE.store(false, Ordering::SeqCst);
     }
 }
 
+#[cfg(any(target_os = "android", test))]
 pub(crate) fn acquire_local_operation() -> Result<LocalOperationPermit, String> {
     let permit = acquire_operation_inner()?;
     #[cfg(target_os = "android")]
@@ -35,6 +40,7 @@ pub(crate) fn acquire_local_operation() -> Result<LocalOperationPermit, String> 
     Ok(permit)
 }
 
+#[cfg(any(target_os = "android", test))]
 fn acquire_operation_inner() -> Result<LocalOperationPermit, String> {
     LOCAL_OPERATION_ACTIVE
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
@@ -46,25 +52,28 @@ fn acquire_operation_inner() -> Result<LocalOperationPermit, String> {
     Ok(permit)
 }
 
+#[cfg(any(target_os = "android", test))]
 pub(crate) struct LocalGenerationPermit {
     _operation: LocalOperationPermit,
 }
 
+#[cfg(any(target_os = "android", test))]
 impl LocalGenerationPermit {
     // When the controlled dispatcher selects v1-v3, preserve the legacy
     // generation diagnostic without releasing the common operation permit.
-    #[cfg(any(target_os = "android", test))]
     pub(crate) fn mark_legacy_generation(&mut self) {
         GENERATION_ACTIVE.store(true, Ordering::SeqCst);
     }
 }
 
+#[cfg(any(target_os = "android", test))]
 impl Drop for LocalGenerationPermit {
     fn drop(&mut self) {
         GENERATION_ACTIVE.store(false, Ordering::SeqCst);
     }
 }
 
+#[cfg(any(target_os = "android", test))]
 pub(crate) fn acquire_generation() -> Result<LocalGenerationPermit, String> {
     let operation = acquire_local_operation()?;
     GENERATION_ACTIVE.store(true, Ordering::SeqCst);
@@ -143,6 +152,7 @@ async fn inspect_model_alias() -> Result<String, (&'static str, &'static str)> {
     parse_model_alias(&body).map_err(|message| (message, "incompatible"))
 }
 
+#[cfg(any(target_os = "android", test))]
 fn parse_model_alias(body: &[u8]) -> Result<String, &'static str> {
     let models: Value = serde_json::from_slice(body)
         .map_err(|_| "Nieprawidłowa lista modeli llama.cpp")?;
@@ -160,6 +170,7 @@ fn parse_model_alias(body: &[u8]) -> Result<String, &'static str> {
     Ok(alias.to_owned())
 }
 
+#[cfg(any(target_os = "android", test))]
 fn acquire_diagnostic() -> Option<LocalOperationPermit> {
     acquire_local_operation().ok()
 }
