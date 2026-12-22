@@ -116,7 +116,7 @@ def test_quic_bridge_is_private_and_packaged():
     rust = (BASE / "remote_worker_gui/src-tauri/src/android_model_quic.rs").read_text()
     assert ".setEnableQuic(true)" in bridge
     assert ".setEnableHttp2(true)" in bridge
-    assert 'setOf("h3", "h2", "http/1.1")' in bridge
+    assert 'return "download-manager"' in bridge and 'protocol != "download-manager"' in rust
     assert "WorkerQuicTransport.kt" in injector
     assert "shutil.copyfile(QUIC_SOURCE" in injector
     assert "getClassLoader" in rust and "loadClass" in rust
@@ -125,30 +125,38 @@ def test_quic_bridge_is_private_and_packaged():
     assert "#[tauri::command]" not in rust
 
 
-def test_quic_publication_follows_successful_callback_and_reserve_check():
+def test_publication_follows_verification_and_a_fresh_lease():
     bridge = (BASE / "remote_worker_gui/android/WorkerQuicTransport.kt").read_text()
     transfer = bridge.split("fun downloadApproved(", 1)[1]
-    callback = transfer.split("override fun onSucceeded", 1)[1].split("override fun onFailed", 1)[0]
-    assert "check(actual == sha256)" in callback
-    assert "stream.fd.sync()" in callback
-    assert "Files.move" not in callback
-    assert transfer.index("done.await(1, TimeUnit.SECONDS)") < transfer.index("Files.move")
-    assert transfer.index("check(error == null)") < transfer.index("Files.move")
-    assert "expectedBytes - received + count.toLong()" in transfer
+    move = transfer.index("Files.move")
+    for guard in ("actual != sha256", "received != expectedBytes", "byteArrayOf(71, 71, 85, 70)",
+                  "stream.fd.sync()", "awaitForeground()"):
+        assert transfer.index(guard) < move, guard
     assert "StandardCopyOption.ATOMIC_MOVE" in transfer
     assert "LinkOption.NOFOLLOW_LINKS" in transfer
+
+
+def test_background_download_is_wifi_only_and_resumes_the_same_file():
+    bridge = (BASE / "remote_worker_gui/android/WorkerQuicTransport.kt").read_text()
+    fetch = bridge.split("private fun fetchInBackground(", 1)[1].split("private fun awaitForeground", 1)[0]
+    assert "setAllowedOverMetered(false)" in fetch and "isActiveNetworkMetered" in fetch
+    assert fetch.index("manager.query(DownloadManager.Query())") < fetch.index("manager.enqueue(")
+    assert "Math.multiplyExact(expectedBytes, 2L)" in fetch
+
 
 def test_http3_requires_native_lease_throughout_transfer():
     bridge = (BASE / "remote_worker_gui/android/WorkerQuicTransport.kt").read_text()
     rust = (BASE / "remote_worker_gui/src-tauri/src/android_model_quic.rs").read_text()
     transfer = bridge.split("fun downloadApproved(", 1)[1]
-    assert transfer.count("requirePreparation()") >= 6
     assert "private external fun nativePreparationAllowed(force: Boolean): Boolean" in bridge
     assert 'jni::jni_str!("(Z)Z")' in rust
     assert "force: jni::sys::jboolean" in rust
     assert "check(nativePreparationAllowed(force))" in bridge
     assert transfer.count("requirePreparation(true)") == 2
     assert transfer.index("requirePreparation(true)") < transfer.index("busy.compareAndSet")
+    # Checked before and after the background transfer, never during it: the hold
+    # must survive the app being in the background.
+    assert "requirePreparation" not in bridge.split("private fun fetchInBackground(", 1)[1].split("fun downloadApproved(", 1)[0]
     assert transfer.rsplit("requirePreparation(true)", 1)[1].lstrip().startswith("java.nio.file.Files.move(")
     assert "register_native_methods" in rust
     assert 'let _gate = crate::android_model_runtime_guard::begin_exclusive_update()?' in rust
