@@ -88,8 +88,8 @@ def test_request_reserves_and_phone_reports_prepared(env):
     rid = snapshot['reservation_id']
     jobs = DurableWorkerJobs(path, clock=requests.clock)
     assert jobs.state(W) == 'unknown'  # the hold blocks every assignment
-    with pytest.raises(ValueError):
-        requests.request(W, 1, 2, machine_token=token)
+    # Asking again with the same credential resumes the same hold (#854).
+    assert requests.request(W, 1, 2, machine_token=token)['reservation_id'] == rid
     with pytest.raises(ValueError, match='mismatch'):
         requests.complete(W, rid, 'prepared', 'd' * 64, 1234, machine_token=token)
     with pytest.raises(ValueError):
@@ -107,6 +107,31 @@ def test_request_reserves_and_phone_reports_prepared(env):
     assert delivery.register_local_ready(W, 'a' * 64, 4, machine_token=token) == 'ready'
     with pytest.raises(ValueError):
         requests.complete(W, rid, 'prepared', 'a' * 64, 1234, machine_token=token)
+
+
+def test_app_killed_mid_download_resumes_or_replaces_its_own_hold(env):
+    path, now, token, requests = env
+    rid = requests.request(W, 1, 2, machine_token=token)['reservation_id']
+    now[0] += 300  # no heartbeat since the app died
+    assert requests.request(W, 1, 2, machine_token=token)['reservation_id'] == rid
+    now[0] += 900  # the hold has expired
+    fresh = requests.request(W, 1, 2, machine_token=token)['reservation_id']
+    assert fresh != rid
+    assert rows(path, 'SELECT reservation_id,outcome FROM worker_resource_worker_reports') == [(rid, 'failed')]
+    assert rows(path, 'SELECT reservation_id FROM worker_resource_reservations') == [(fresh,)]
+
+
+def test_another_credential_or_model_cannot_take_over_a_hold(env):
+    path, now, token, requests = env
+    seed_admitted(path, dict(ART, model_id=5, version_id=6, decision_id=7, sha256='c' * 64), name='Other')
+    rid = requests.request(W, 1, 2, machine_token=token)['reservation_id']
+    with pytest.raises(ValueError):
+        requests.request(W, 5, 6, machine_token=token)  # still unexpired, another file
+    now[0] += 1000
+    rotated = WorkerTokenStore(path, clock=requests.clock).issue(W)
+    with pytest.raises(ValueError):
+        requests.request(W, 1, 2, machine_token=rotated)
+    assert rows(path, 'SELECT reservation_id FROM worker_resource_reservations') == [(rid,)]
 
 
 def test_failed_report_releases_without_artifact(env):
