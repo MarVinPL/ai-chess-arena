@@ -370,7 +370,7 @@ void refreshEngines();
 <p class="muted">Uzgodnienie nie włącza udostępniania. W razie zmiany powiązania poprzednia zgoda na serwerze może pozostać niepotwierdzona.</p>
 <p id="telemetrySharingStatus" class="muted" role="status" aria-live="polite">Udostępnianie wyłączone lokalnie; stan Areny nieznany.</p>
 </div>
-</section></section></div><section class="panel updates-panel" id="worker-tab-updates" data-worker-tab="updates" style="margin-top:16px" aria-labelledby="updateTitle"><h2 id="updateTitle">Aktualizacje aplikacji</h2><label for="updateChannel">Kanał aktualizacji</label><select id="updateChannel" aria-describedby="updateChannelHelp"><option value="latest">Latest — stabilne</option><option value="pre-release">Pre-release — testowe</option></select><p class="muted" id="updateChannelHelp">Kanał określa, które wydania zobaczysz. Sam wybór nie pobiera ani nie instaluje APK.</p><p class="muted" id="updateStatus" role="status">Sprawdź dostępne wydanie. Po pobraniu i weryfikacji APK możesz osobno rozpocząć instalację.</p><div id="windowsUpdater" hidden><button type="button" id="checkWindowsUpdate">Sprawdź aktualizację Windows</button> <button type="button" id="installWindowsUpdate" hidden>Zainstaluj aktualizację</button><p class="muted" id="windowsUpdateStatus" role="status">Aktualizator Windows przyjmuje wyłącznie wydania podpisane kluczem minisign projektu. Instalacja startuje dopiero po Twoim kliknięciu.</p></div>
+</section></section></div><section class="panel updates-panel" id="worker-tab-updates" data-worker-tab="updates" style="margin-top:16px" aria-labelledby="updateTitle"><h2 id="updateTitle">Aktualizacje aplikacji</h2><div id="testAppUpdate" hidden><h3>Aktualizacja aplikacji testowej</h3><p class="muted">Ta aplikacja testowa aktualizuje się tutaj. Opcje poniżej dotyczą oficjalnego Workera.</p><p class="muted" id="testAppUpdateState" role="status" aria-live="polite">Sprawdzanie…</p><p id="testAppUpdateNotes" hidden></p><progress id="testAppUpdateProgress" max="100" value="0" aria-label="Pobieranie aktualizacji" hidden></progress><div class="buttons"><button id="testAppUpdateCheck" type="button" class="secondary" data-icon="↻">Sprawdź aktualizację</button><button id="testAppUpdateInstall" type="button" hidden>Pobierz i zainstaluj</button></div></div><label for="updateChannel">Kanał aktualizacji</label><select id="updateChannel" aria-describedby="updateChannelHelp"><option value="latest">Latest — stabilne</option><option value="pre-release">Pre-release — testowe</option></select><p class="muted" id="updateChannelHelp">Kanał określa, które wydania zobaczysz. Sam wybór nie pobiera ani nie instaluje APK.</p><p class="muted" id="updateStatus" role="status">Sprawdź dostępne wydanie. Po pobraniu i weryfikacji APK możesz osobno rozpocząć instalację.</p><div id="windowsUpdater" hidden><button type="button" id="checkWindowsUpdate">Sprawdź aktualizację Windows</button> <button type="button" id="installWindowsUpdate" hidden>Zainstaluj aktualizację</button><p class="muted" id="windowsUpdateStatus" role="status">Aktualizator Windows przyjmuje wyłącznie wydania podpisane kluczem minisign projektu. Instalacja startuje dopiero po Twoim kliknięciu.</p></div>
 <dl id="updateCandidateDetails" hidden aria-label="Szczegóły sprawdzonego wydania">
  <dt>Wydanie</dt><dd id="updateCandidateTag"></dd>
  <dt>versionCode</dt><dd id="updateCandidateCode"></dd>
@@ -2293,6 +2293,49 @@ document.getElementById('previewJob').addEventListener('click',async()=>{
   }finally{busy=false;button.disabled=false;installButton.disabled=false;}
  });
 })();
+// Issue #887: updates of the Qwen4 test app from its own index. The page only
+// repeats the version it was given; native code checks everything else.
+let testUpdate=null,testUpdateBusy=false;
+const testUpdateEl=id=>document.getElementById('testAppUpdate'+id);
+function testUpdateLock(on){testUpdateBusy=on;testUpdateEl('Check').disabled=on;testUpdateEl('Install').disabled=on;}
+async function testUpdateCheck(){
+ const invoke=window.__TAURI__?.core?.invoke;
+ if(typeof invoke!=='function'||testUpdateBusy)return;
+ const state=testUpdateEl('State'),notes=testUpdateEl('Notes'),install=testUpdateEl('Install');
+ testUpdateLock(true);testUpdate=null;install.hidden=true;notes.hidden=true;state.textContent='Sprawdzanie…';
+ try{
+  const r=await invoke('test_app_update_check');
+  testUpdateEl('').hidden=!r.supported;
+  if(!r.supported)return;
+  testUpdate=r.newer;
+  state.textContent=r.newer?'Jest nowa wersja '+r.newer.version+' ('+Math.round(r.newer.size/1e6)+' MB). Masz kompilację '+r.installed+'.':'Masz najnowszą wersję testową (kompilacja '+r.installed+').';
+  if(r.newer){notes.textContent=r.newer.notes;notes.hidden=!r.newer.notes;install.hidden=false;}
+ }catch(error){testUpdateEl('').hidden=false;state.textContent='Nie udało się sprawdzić aktualizacji: '+String(error);}
+ finally{testUpdateLock(false);}
+}
+async function testUpdateInstall(){
+ const invoke=window.__TAURI__?.core?.invoke;
+ if(typeof invoke!=='function'||testUpdateBusy||!testUpdate)return;
+ const state=testUpdateEl('State'),progress=testUpdateEl('Progress');
+ // Installing ends the process, also between two moves of an Arena game.
+ if(phoneWorkerEnabled||phoneWorkerRunning){state.textContent='Najpierw zatrzymaj odbieranie zadań Areny.';return;}
+ testUpdateLock(true);progress.value=0;progress.hidden=false;
+ state.textContent='Pobieram '+testUpdate.version+'. Nie zamykaj aplikacji. Model zostaje na telefonie.';
+ try{state.textContent=await invoke('test_app_update_install',{versionCode:testUpdate.version_code});}
+ catch(error){state.textContent=String(error);}
+ finally{progress.hidden=true;testUpdateLock(false);}
+}
+if(window.__TAURI__?.event?.listen){
+ void window.__TAURI__.event.listen('test-app-update-progress',event=>{
+  const done=Number(event.payload?.received),total=Number(event.payload?.total);
+  if(!testUpdateBusy||!(total>0)||!(done>=0)||done>total)return;
+  testUpdateEl('Progress').value=Math.floor(done/total*100);
+  if(done===total)testUpdateEl('State').textContent='Pobrano. Sprawdzam plik, a potem potwierdź instalację w oknie Androida.';
+ }).catch(()=>{});
+}
+testUpdateEl('Check').addEventListener('click',()=>{void testUpdateCheck();});
+testUpdateEl('Install').addEventListener('click',()=>{void testUpdateInstall();});
+void testUpdateCheck();
 </script><script src="credential_diagnostic.js"></script><script>
 /* #754: bottom tab bar on narrow screens. It scrolls to a section and marks
    the section in view; every section stays visible, so native flows that
