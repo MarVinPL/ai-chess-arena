@@ -598,7 +598,7 @@ Granice są fizyczne, egzekwowane przez system plików, nie przez model:
 
 Każda ścieżka zapisu jest sprawdzana: brak dowiązań w rodzicach, właściwe urządzenie montowania, brak dryfu mountu/urządzenia puli; archiwa zip i tar odrzucają ścieżki bezwzględne, `..` i dowiązania wychodzące poza drzewo. Sondy fail-closed na małej puli 32 MiB / 128 i-węzłów potwierdzają fizyczne ENOSPC dla bajtów i i-węzłów bez zmiany wolnego miejsca hosta, usunięcie częściowego pliku po SIGKILL procesu piszącego oraz odmowę zapisu poza pulą. Sprzątanie odmontowuje i usuwa wyłącznie obrazy utworzone przez dany run (sprawdzenie `losetup -j`) i weryfikuje powrót wolnego miejsca hosta (tolerancja 512 MiB na zapisy runnera, bez kredytu). Kredyt za sprzątanie obrazu runnera pozostaje zerowy.
 
-Raport kanoniczny JSON wiąże repozytorium, SHA, workflow, run/attempt/job, `ImageOS`/`ImageVersion`, mounty, stan przed/po i szczyty zajętości puli; w logu jako `STAGING_QUALIFICATION_BEGIN`, numerowane `PART` do 8000 znaków i `END` z SHA-256, a także artefakt `staging-qualification-<run>-<attempt>` (14 dni). Wynik `PHYSICAL_EVIDENCE_PASS` daje jedynie `profile_candidate` ze statusem CANDIDATE_ONLY; `QUALIFIED_PROFILES` w `hosted_disk_admission.py` pozostaje pusty do osobnego odbioru właściciela. Każda luka (admission, granice puli, niepełny staging, niezgodność drzewa, sondy, sprzątanie, wyjątek) daje NO-GO i kod wyjścia 1.
+Raport kanoniczny JSON wiąże repozytorium, SHA, workflow, run/attempt/job, `ImageOS`/`ImageVersion`, mounty, stan przed/po i szczyty zajętości puli; w logu jako `STAGING_QUALIFICATION_BEGIN`, numerowane `PART` do 8000 znaków i `END` z SHA-256, a także artefakt `staging-qualification-<run>-<attempt>` (7 dni). Wynik `PHYSICAL_EVIDENCE_PASS` daje jedynie `profile_candidate` ze statusem CANDIDATE_ONLY; `QUALIFIED_PROFILES` w `hosted_disk_admission.py` pozostaje pusty do osobnego odbioru właściciela. Każda luka (admission, granice puli, niepełny staging, niezgodność drzewa, sondy, sprzątanie, wyjątek) daje NO-GO i kod wyjścia 1.
 
 ### Zatwierdzony profil stagingu (#631, 21.12.2026)
 
@@ -704,7 +704,7 @@ Workflow działa tylko z `main`: po udanym wydaniu Androida, raz dziennie (żeby
 
 ## Testowe APK Qwen4 z osobnym indeksem (#856, #876)
 
-`worker-qwen4-test-apk.yml` buduje osobną aplikację testową „Worker Qwen4 test” (pakiet `pl.marvin.aichessarena.worker.nord`, `ARENA_EXPERIMENTAL_NORD=1`). Uruchamia się tylko ręcznie z `main`. Nie tworzy tagu, wydania GitHub ani wpisu w rejestrze Androida i nie dotyka oficjalnego `index.json`.
+`worker-qwen4-test-apk.yml` buduje osobną aplikację testową „Worker Qwen4 test” (pakiet `pl.marvin.aichessarena.worker.nord`, pełny Worker z sekcją „Silniki”, bez `ARENA_EXPERIMENTAL_NORD` od #869). Uruchamia się tylko ręcznie z `main`. Nie tworzy tagu, wydania GitHub ani wpisu w rejestrze Androida i nie dotyka oficjalnego `index.json`.
 
 - Job `build` kompiluje wskazany commit (domyślnie bieżący `main`) bez żadnych sekretów. `scripts/qwen4_test_apk.py` ustawia `versionCode` = 2 000 000 + numer przebiegu, a po kontrolach narzędzi zmienia tylko `applicationId` i nazwę aplikacji. Z `publish=false` (domyślnie) na tym się kończy.
 - Job `publish` (tylko `publish=true`, environment `qwen4-test-apk` ograniczone do `main`) używa skryptów z `main`. Dopisuje do APK plik `assets/qwen4-test-index.json` z adresem indeksu, podpisuje kluczem testowym `2bb4991b…658e37`, sprawdza pakiet, wersję, ABI i certyfikat, a potem wysyła plik na VPS przez SSH.
