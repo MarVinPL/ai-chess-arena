@@ -1,8 +1,9 @@
 """AG-03.3: ArenaGraphModelV1, an offline model built from one AG02-LIVE-RESULT-V1 inventory.
 
 Pure function of its input: no network, no clock, no randomness. Output is canonical JSON
-(sorted keys, no spaces) with a SHA-256, holding only numbers, typed tokens, label names and
-HOLD markers. Titles and bodies never reach this module.
+(sorted keys, no spaces) with a SHA-256, holding only numbers, typed tokens, label names,
+HOLD markers and the optional sanitized ``title`` (#843; absent for older inventories).
+Bodies never reach this module.
 
 Independent axes per node: ``state`` (OPEN/CLOSED), ``draft`` (PR only), ``hold``
 (HOLD/NONE/UNKNOWN) and ``blocked`` (YES/NO/UNKNOWN). Missing data is UNKNOWN, never "no
@@ -15,6 +16,8 @@ references are not modelled (PARTIAL/UNKNOWN by contract).
 import hashlib
 import json
 import os
+
+from tools.arena_graph_title import clean_title
 
 INPUT_SCHEMA = "AG02-LIVE-RESULT-V1"
 SCHEMA = "AG03-MODEL-V1"
@@ -79,6 +82,8 @@ def _check_input(document, nodes):
                 or node.get("state") not in STATES or type(node.get("edges")) is not dict
                 or type(node.get("label_ids")) is not list):
             _fail("INPUT_INVALID")
+        if type(node.get("title")) not in (str, type(None)):
+            _fail("INPUT_INVALID")
         _int(node.get("number"))
         if node["number"] in seen:
             _fail("DUPLICATE_NODE")
@@ -132,6 +137,9 @@ def build(document, nodes):
             "queues": [x[len(QUEUE_PREFIX):] for x in names if x.startswith(QUEUE_PREFIX)],
             "hold": {"value": hold_value, "markers": sorted(hold_markers)},
         }
+        title = clean_title(node.get("title"))
+        if title is not None:
+            out[n]["title"] = title
 
     # ---- PARENT_OF: node.parent and E10 lists must agree where both sides were read
     external_parents = 0

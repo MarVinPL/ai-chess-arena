@@ -82,7 +82,6 @@ class LoaderTests(unittest.TestCase):
 
     def test_unknown_fields_never_reach_the_browser(self):
         doc = document()
-        doc["nodes"][0]["title"] = "SECRET TITLE"
         doc["nodes"][0]["body"] = "SECRET BODY"
         doc["edges"][0]["token"] = "ghs_secret"
         doc["secret"] = "x"
@@ -90,6 +89,17 @@ class LoaderTests(unittest.TestCase):
         text = json.dumps(panel.load(self.db, {}))
         for word in ("SECRET", "ghs_secret", '"secret"', "title", "body", "token"):
             self.assertNotIn(word, text)
+
+    def test_optional_title_is_projected_and_sanitized(self):
+        doc = document()
+        doc["nodes"][0]["title"] = "Graf EPIC-ów i zadań"
+        doc["nodes"][1]["title"] = "a\nb " + "gh" + "s_" + "x" * 36 + " " + "y" * 300
+        self.write(doc)
+        nodes = panel.load(self.db, {})["model"]["nodes"]
+        self.assertEqual(nodes[0]["title"], "Graf EPIC-ów i zadań")
+        self.assertTrue(nodes[1]["title"].startswith("a b [usunięto] yyy"))
+        self.assertEqual(len(nodes[1]["title"]), 256)
+        self.assertNotIn("title", nodes[2])  # model files older than #843
 
     def test_invalid_documents_give_fixed_reason_codes(self):
         cases = {
@@ -99,6 +109,7 @@ class LoaderTests(unittest.TestCase):
             "DUPLICATE_NODE": lambda d: d["nodes"].append(copy.deepcopy(d["nodes"][0])),
             "DANGLING_EDGE": lambda d: d["edges"][0].update(to=99),
             "INVALID_SHAPE": lambda d: d.update(nodes="x"),
+            "INVALID_TITLE": lambda d: d["nodes"][1].update(title={"x": 1}),
             "INVALID_TEXT": lambda d: d["nodes"][1].update(labels=["a\nb"]),
         }
         for reason, mutate in cases.items():

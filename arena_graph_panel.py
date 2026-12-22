@@ -3,12 +3,15 @@
 The panel never calls GitHub and holds no token: it only reads a local copy of
 ``ag03-model-complete.json`` produced offline by ``tools.arena_graph_model``.
 The document is validated and projected onto a fixed set of fields, so unknown
-fields (and therefore any accidental text) never reach the browser.
+fields (and therefore any accidental text) never reach the browser. The optional ``title``
+(#843) is sanitized here again; model files without titles stay valid.
 """
 import hashlib
 import json
 import os
 from pathlib import Path
+
+from tools.arena_graph_title import clean_title
 
 SCHEMA = "AG03-MODEL-V1"
 FILE_NAME = "ag03-model-complete.json"
@@ -87,6 +90,10 @@ def project(document):
         blockers = raw.get("open_blockers")
         if type(blockers) is not list or len(blockers) > MAX_LIST:
             raise ModelError("INVALID_LIST")
+        title = raw.get("title")
+        if type(title) not in (str, type(None)):
+            raise ModelError("INVALID_TITLE")
+        title = clean_title(title)
         nodes.append({
             "number": number,
             "kind": _choice(raw.get("kind"), KINDS),
@@ -100,6 +107,8 @@ def project(document):
             "queues": _texts(raw.get("queues", [])),
             "open_blockers": [_number(b) for b in blockers],
         })
+        if title is not None:
+            nodes[-1]["title"] = title
     edges = []
     for raw in raw_edges:
         if type(raw) is not dict:

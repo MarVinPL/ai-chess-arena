@@ -10,7 +10,9 @@ again and checked against their B counters.
 COMPLETE means "terminal and self-consistent within the observation window", never an
 atomic snapshot of a changing repository. Results and the stored inventory hold only
 numbers, ids, states, timestamps and counts, plus one ``label_table`` (label id -> label
-name, labels are repository metadata): no titles, bodies or file names.
+name, labels are repository metadata), and in the stored inventory the sanitized ``title``
+of each node (#843, ``tools.arena_graph_title``): no bodies or file names. The emitted
+result document has no titles.
 The fixture reducer ``tools.arena_graph_inventory`` (FIXTURE_ONLY) is unchanged.
 """
 from dataclasses import dataclass, field
@@ -26,6 +28,7 @@ from tools.arena_graph_https import (
     project,
 )
 from tools.arena_graph_offline import ORIGIN, REPO_ID, Operation
+from tools.arena_graph_title import clean_title
 
 SCHEMA = "AG02-LIVE-RESULT-V1"
 MODE = "LIVE_READONLY"
@@ -119,7 +122,7 @@ def extract_hold(body):
 
 
 def project_live(operation, row, repo_id):
-    """F04 projection extended, for the issue-view only, by relation counters and labels."""
+    """F04 projection extended, for the issue-view only, by relation counters, labels and title."""
     base = project(operation, row, repo_id)
     if operation.value not in ("E02", "E04"):
         return base
@@ -130,6 +133,7 @@ def project_live(operation, row, repo_id):
         "blocked_by_total": _counter(deps, "total_blocked_by"),
         "blocking_total": _counter(deps, "total_blocking"),
         "labels": _labels(row),
+        "title": clean_title(row.get("title")),
     })
     hold = extract_hold(row.get("body")) if "pull_request" not in row else ("UNKNOWN", ())
     base["hold"] = hold
@@ -443,7 +447,7 @@ def observe(transport, *, now=None, clock=time.monotonic, max_requests=MAX_REQUE
         files = nodes_out.get(n, {}).get("files")
         inventory.append({
             "number": n, "id": r["id"], "kind": "PR" if r["is_pr"] else "ISSUE",
-            "state": r["state"], "updated_at": r["updated_at"],
+            "title": r["title"], "state": r["state"], "updated_at": r["updated_at"],
             "draft": pulls_b.get(n, pulls.get(n, {})).get("draft") if r["is_pr"] else None,
             "parent": r["parent"], "sub_total": r["sub_total"],
             "blocked_by_total": r["blocked_by_total"], "blocking_total": r["blocking_total"],

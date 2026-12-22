@@ -2,11 +2,12 @@
   'use strict';
   var REPO = 'https://github.com/MarVinPL/ai-chess-arena/issues/';
   var $ = function (id) { return document.getElementById(id); };
-  var stateEl = $('ag-state'), sourceEl = $('ag-source'), tilesEl = $('ag-tiles'), infoEl = $('ag-info');
+  var stateEl = $('ag-state'), sourceEl = $('ag-source'), tilesEl = $('ag-tiles'), infoEl = $('ag-info'), tipEl = $('ag-tip');
   var canvas = $('ag-canvas'), cx = canvas.getContext('2d');
   var model = null, nodes = new Map(), G = [], E = [], gmap = new Map();
   var sel = null, cam = {x: 0, y: 0, k: 1}, W = 0, H = 0, dpr = 1;
   var F = {}, layout = 'force', laidOut = null;
+  var boxes = [], widths = new Map(), widthsFont = '', INDENT = 28;
   var GROUPS = {
     kind: [['ISSUE', 'Issue'], ['PR', 'PR'], ['EPIC', 'EPIC']],
     state: [['OPEN', 'Otwarte'], ['CLOSED', 'Zamknięte']],
@@ -32,6 +33,8 @@
     a.rel = 'noopener noreferrer';
     return a;
   }
+  // #843: titles are optional (older model files) and untrusted: textContent and fillText only.
+  function name(d) { return '#' + d.number + (d.title ? ' ' + d.title : ''); }
   function checkbox(group, value, label) {
     var l = el('label'), c = document.createElement('input');
     c.type = 'checkbox';
@@ -103,19 +106,17 @@
     draw();
   }
   function treeLayout() {
-    var kids = new Map(), hasParent = new Set(), pos = new Map(), row = 0;
+    var kids = new Map(), hasParent = new Set(), row = 0;
     G.forEach(function (g) { kids.set(g.n, []); });
     E.forEach(function (x) {
       if (x.t !== 'PARENT_OF' || hasParent.has(x.b.n)) return;
       hasParent.add(x.b.n); kids.get(x.a.n).push(x.b);
     });
     function place(g, depth, seen) {
+      // one row per node, so every title has free space to the right of its node (#843)
       seen.add(g.n);
-      var ys = [];
-      kids.get(g.n).forEach(function (c) { if (!seen.has(c.n)) ys.push(place(c, depth + 1, seen)); });
-      var y = ys.length ? (ys[0] + ys[ys.length - 1]) / 2 : row++ * 34;
-      g.x = depth * 130; g.y = y; g.vx = 0; g.vy = 0;
-      return y;
+      g.x = depth * INDENT; g.y = row++ * 34; g.vx = 0; g.vy = 0;
+      kids.get(g.n).forEach(function (c) { if (!seen.has(c.n)) place(c, depth + 1, seen); });
     }
     var seen = new Set();
     G.filter(function (g) { return !hasParent.has(g.n); }).sort(function (a, b) {
@@ -178,6 +179,48 @@
     E.forEach(function (x) { if (x.a === g) s.add(x.b); if (x.b === g) s.add(x.a); });
     return s;
   }
+  function shorten(text, max) {
+    if (!widths.has(text)) widths.set(text, cx.measureText(text).width);
+    var full = widths.get(text), n, cut;
+    if (full <= max) return text;
+    n = Math.max(1, Math.ceil(text.length * max / full) + 2);
+    do { cut = text.slice(0, n).replace(/[\uD800-\uDBFF]$/, '').trimEnd() + '…'; n--; } while (n > 0 && cx.measureText(cut).width > max);
+    return cut;
+  }
+  // Labels are laid out in CSS pixels. A title that would cover another label or node
+  // shrinks to "#<n>"; zooming in makes room for it.
+  function drawLabels(nb) {
+    var size = Math.min(Math.max(12 * Math.sqrt(cam.k), 11), 15), tree = layout === 'tree', color = css('--tx'), back = css('--s1');
+    cx.setTransform(dpr, 0, 0, dpr, 0, 0); cx.font = '600 ' + size + 'px system-ui'; cx.textAlign = 'left';
+    if (widthsFont !== cx.font) { widths.clear(); widthsFont = cx.font; }
+    function rank(g) { return g === sel ? 0 : g.d.classification === 'EPIC' ? 1 : 2; }
+    function radius(g) { return g.rad * (g.d.classification === 'EPIC' ? 1.25 : 1) * cam.k; }
+    function box(g, sx, sy, text) {
+      var w = cx.measureText(text).width, r = radius(g);
+      var x = tree ? sx + r + 6 : Math.max(4, Math.min(sx - w / 2, W - w - 4)), y = tree ? sy + size * 0.35 : sy - r - 6;
+      return {g: g, sx: sx, sy: sy, r: r, text: text, x: x, y: y, x0: x - 3, x1: x + w + 3, y0: y - size, y1: y + size * 0.35};
+    }
+    function covers(b, o) {
+      return (o.x0 < b.x1 && b.x0 < o.x1 && o.y0 < b.y1 && b.y0 < o.y1) ||
+        (o.sx + o.r > b.x0 && o.sx - o.r < b.x1 && o.sy + o.r > b.y0 && o.sy - o.r < b.y1);
+    }
+    boxes = [];
+    G.slice().sort(function (a, b) { return rank(a) - rank(b); }).forEach(function (g) {
+      var sx = g.x * cam.k + cam.x, sy = g.y * cam.k + cam.y;
+      if (sy < -20 || sy > H + 20 || sx > W + 20 || sx < (tree ? -W : -20) || (nb && !tree && !nb.has(g))) return;
+      boxes.push(box(g, sx, sy, '#' + g.n));
+    });
+    boxes.forEach(function (b, i) {
+      var full = box(b.g, b.sx, b.sy, shorten(name(b.g.d), tree ? Math.max(60, W - b.x - 8) : Math.min(200, W * 0.55)));
+      if (!boxes.some(function (o) { return o !== b && covers(full, o); })) boxes[i] = full;
+    });
+    boxes.slice().reverse().forEach(function (b) {
+      var alpha = nb && !nb.has(b.g) ? 0.35 : 1;
+      cx.globalAlpha = 0.82 * alpha; cx.fillStyle = back; cx.fillRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0);
+      cx.globalAlpha = alpha; cx.fillStyle = color; cx.fillText(b.text, b.x, b.y);
+    });
+    cx.globalAlpha = 1;
+  }
   function draw() {
     cx.setTransform(dpr, 0, 0, dpr, 0, 0); cx.clearRect(0, 0, W, H);
     cx.fillStyle = getComputedStyle(canvas).color;
@@ -205,11 +248,7 @@
       if (g.d.blocked === 'YES') { cx.lineWidth = 2.4 * sk; cx.strokeStyle = css('--ag-blk'); cx.stroke(); }
       if (g === sel) { cx.lineWidth = 3.2 * sk; cx.strokeStyle = getComputedStyle(canvas).color; cx.stroke(); }
     });
-    cx.globalAlpha = 1; cx.font = '600 ' + 12 * sk + 'px system-ui'; cx.textAlign = 'center';
-    G.forEach(function (g) {
-      if (sel ? !nb.has(g) : !(g.d.classification === 'EPIC' || cam.k > 1.4)) return;
-      cx.fillStyle = getComputedStyle(canvas).color; cx.fillText('#' + g.n, g.x, g.y - g.rad - 4 * sk);
-    });
+    drawLabels(nb);
   }
   function select(g) {
     sel = g; infoEl.textContent = '';
@@ -220,11 +259,13 @@
       (d.draft === true ? ' · draft' : '') + ' · HOLD: ' + d.hold.value + (d.hold.markers.length ? ' (' + d.hold.markers.join(', ') + ')' : '') +
       ' · blokada: ' + d.blocked + (d.queues.length ? ' · kolejka: ' + d.queues.join(', ') : '')));
     infoEl.appendChild(line);
+    if (d.title) infoEl.appendChild(el('strong', d.title, 'ag-title'));
     var ul = el('ul');
     E.filter(function (x) { return x.a === g || x.b === g; }).forEach(function (x) {
       var li = el('li'), other = x.a === g ? x.b : x.a;
       li.appendChild(document.createTextNode(x.t + (x.a === g ? ' → ' : ' ← ')));
       li.appendChild(link(other.n));
+      if (other.d.title) li.appendChild(document.createTextNode(' ' + other.d.title));
       li.appendChild(document.createTextNode(' (dowód: ' + x.e.evidence.join(', ') + (x.e.queue ? '; kolejka ' + x.e.queue : '') + ')'));
       ul.appendChild(li);
     });
@@ -234,7 +275,18 @@
   function hit(px, py) {
     var w = toWorld(px, py), best = null, bd = 1e9;
     G.forEach(function (g) { var d = Math.hypot(g.x - w[0], g.y - w[1]); if (d <= g.rad * 1.3 + 6 / cam.k && d < bd) { bd = d; best = g; } });
-    return best;
+    if (best) return best;
+    var b = boxes.find(function (o) { return px >= o.x0 && px <= o.x1 && py >= o.y0 && py <= o.y1; });
+    return b ? b.g : null;
+  }
+  function tip(g, px, py) {
+    tipEl.hidden = !g;
+    if (!g) return;
+    tipEl.textContent = name(g.d);
+    tipEl.style.left = '0px'; tipEl.style.top = '0px';   // measure at full width before placing
+    var w = tipEl.offsetWidth, h = tipEl.offsetHeight;
+    tipEl.style.left = Math.max(8, Math.min(px + 14, W - w - 8)) + 'px';
+    tipEl.style.top = (py + 18 + h > H && py - h - 10 >= 0 ? py - h - 10 : py + 18) + 'px';
   }
   var pan = null, moved = 0, ptrs = new Map(), pinch = 0;
   function pos(e) { var r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
@@ -243,13 +295,16 @@
     cam.x = px - (px - cam.x) * r; cam.y = py - (py - cam.y) * r; cam.k = k; draw();
   }
   canvas.addEventListener('pointerdown', function (e) {
+    tip(null);
     try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* synthetic or ended pointer */ }
     var p = pos(e); ptrs.set(e.pointerId, p);
     if (ptrs.size === 2) { var a = Array.from(ptrs.values()); pinch = Math.hypot(a[0][0] - a[1][0], a[0][1] - a[1][1]); pan = null; moved = 99; return; }
     pan = {x: p[0], y: p[1]}; moved = 0;
   });
   canvas.addEventListener('pointermove', function (e) {
-    if (!ptrs.has(e.pointerId)) return; var p = pos(e); ptrs.set(e.pointerId, p);
+    var p = pos(e);
+    if (!ptrs.has(e.pointerId)) { if (model && e.pointerType !== 'touch') tip(hit(p[0], p[1]), p[0], p[1]); return; }
+    ptrs.set(e.pointerId, p);
     if (ptrs.size === 2) {
       var a = Array.from(ptrs.values()), d = Math.hypot(a[0][0] - a[1][0], a[0][1] - a[1][1]);
       if (pinch > 0 && d > 0) zoom((a[0][0] + a[1][0]) / 2, (a[0][1] + a[1][1]) / 2, d / pinch);
@@ -265,9 +320,10 @@
     pan = null;
   }
   canvas.addEventListener('pointerup', up);
+  canvas.addEventListener('pointerleave', function () { tip(null); });
   canvas.addEventListener('pointercancel', function (e) { ptrs.delete(e.pointerId); pinch = 0; pan = null; });
   canvas.addEventListener('wheel', function (e) {
-    e.preventDefault(); var p = pos(e); zoom(p[0], p[1], e.deltaY < 0 ? 1.15 : 1 / 1.15);
+    e.preventDefault(); tip(null); var p = pos(e); zoom(p[0], p[1], e.deltaY < 0 ? 1.15 : 1 / 1.15);
   }, {passive: false});
   $('ag-closed').addEventListener('click', function () {
     if (!model) return; if (F.state.has('CLOSED')) F.state.delete('CLOSED'); else F.state.add('CLOSED');
@@ -296,7 +352,8 @@
     if (data.state === 'EMPTY') { fail('Brak pliku modelu grafu. Skopiuj ag03-model-complete.json do katalogu danych panelu.'); return; }
     if (data.state !== 'OK' || !data.model) { fail('Model grafu jest nieprawidłowy (' + String(data.reason || 'błąd') + ').'); return; }
     model = data.model; model.nodes.forEach(function (n) { nodes.set(n.number, n); });
-    stateEl.textContent = 'Model ' + model.schema + ', status ' + model.status + '.';
+    stateEl.textContent = 'Model ' + model.schema + ', status ' + model.status + '.' +
+      (model.nodes.some(function (n) { return n.title; }) ? '' : ' Ten plik modelu nie ma jeszcze tytułów.');
     sourceEl.textContent = 'SHA-256 pliku: ' + String(data.sha256).slice(0, 16) + '…';
     buildFilters(); rebuild();
   }).catch(function () { fail('Nie udało się pobrać modelu grafu. Sprawdź logowanie i stan serwera.'); });

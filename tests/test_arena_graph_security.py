@@ -129,7 +129,8 @@ class GraphSecurity(unittest.TestCase):
         n = projected["nodes"][0]
         self.assertEqual(n["hold"], {"value": "HOLD", "markers": ["LABEL HOLD"]})
         self.assertIn("<img src=x onerror=alert(1)>", n["labels"])  # rendered via textContent only
-        self.assertEqual(set(n), {"number", "kind", "classification", "state", "draft", "hold",
+        self.assertEqual(n["title"], "[usunięto]")
+        self.assertEqual(set(n), {"number", "title", "kind", "classification", "state", "draft", "hold",
                                   "blocked", "labels", "queues", "open_blockers"})
 
 
