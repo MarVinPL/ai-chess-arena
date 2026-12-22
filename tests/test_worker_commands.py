@@ -142,3 +142,17 @@ def test_admin_route(http, monkeypatch, tmp_path):
     listed = rwc.read_commands(db)
     assert listed["workers"][0]["listening"] is True and listed["workers"][0]["commands"][0]["actor"] == "arena"
     assert token not in json.dumps(listed)
+
+
+def test_compare_pause_takes_back_a_waiting_comparison_only(env):
+    commands, _, token, _, _ = env
+    commands.poll(W, True, machine_token=token)
+    commands.send(W, "compare", actor="arena")
+    commands.send(W, "compare_pause", actor="arena")
+    assert commands.poll(W, True, machine_token=token)["kind"] == "compare_pause"
+    with pytest.raises(rwc.CommandRefused, match="pending"):
+        commands.send(W, "compare_pause", actor="arena")
+    commands.send(W, "stop", actor="arena")
+    commands.poll(W, True, machine_token=token)
+    with pytest.raises(rwc.CommandRefused, match="pending"):
+        commands.send(W, "compare_pause", actor="arena")

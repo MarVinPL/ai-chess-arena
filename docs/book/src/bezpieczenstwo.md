@@ -338,7 +338,7 @@ Jednorazowy bilet w `worker_clean_restart_recovery` powstaje wyłącznie w ście
 
 ## Granica poleceń z panelu do telefonu
 
-- Lista jest zamknięta (`connect`, `start`, `stop`, `download`, `remove`). Polecenie nie zawiera adresu, ścieżki, limitu, tokenu ani dowolnego tekstu. Pobranie wskazuje dopuszczony model dwoma numerami, usunięcie wskazuje plik jego SHA-256.
+- Lista jest zamknięta (`connect`, `start`, `stop`, `download`, `remove`, `update`, `compare`, `compare_pause`). Polecenie nie zawiera adresu, ścieżki, limitu, tokenu ani dowolnego tekstu. Pobranie wskazuje dopuszczony model dwoma numerami, usunięcie wskazuje plik jego SHA-256.
 - Polecenia od Claude'a (aktor `claude` w historii) wymagają dodatkowo przełącznika włączanego przez Admina osobno dla każdej aplikacji, domyślnie wyłączonego. Wyłączenie odrzuca czekające polecenia Claude'a. To reguła pilnowana przez skrypt na serwerze: kto może zapisać bazę Areny, może ją obejść.
 - Telefon pobiera na polecenie tylko po sieci bez limitu danych (sprawdzane przy starcie), nie pobiera i nie usuwa w trakcie odbierania zadań, a usunięcia odmawia, gdy model jest załadowany. Ekran aplikacji nie wskazuje pliku do usunięcia: oddaje tylko numer polecenia, a część natywna kasuje raz ten plik, który Arena podała w tym poleceniu (`android_panel_models.rs`).
 - Wymagane są jednocześnie: `ARENA_WORKER_REMOTE_COMMANDS=1` na serwerze, rola Admin z CSRF oraz przełącznik na telefonie, domyślnie wyłączony i przypisany do pary adres–identyfikator Workera.

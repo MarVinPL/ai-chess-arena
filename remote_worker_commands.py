@@ -20,7 +20,7 @@ import time
 
 from remote_worker_tokens import WorkerTokenStore
 
-KINDS = ('connect', 'start', 'stop', 'download', 'remove', 'update')
+KINDS = ('connect', 'start', 'stop', 'download', 'remove', 'update', 'compare', 'compare_pause')
 # These need an app that reports its cached models (stage B).
 MODEL_KINDS = ('download', 'remove')
 REASONS = ('stopped_on_phone', 'not_connected', 'busy', 'unsupported', 'failed', 'no_wifi', 'up_to_date')
@@ -40,7 +40,7 @@ _DIGEST = re.compile(r'[0-9a-f]{64}\Z')
 _COMMANDS = '''CREATE TABLE IF NOT EXISTS worker_remote_commands (
     seq INTEGER PRIMARY KEY AUTOINCREMENT, command_id TEXT NOT NULL UNIQUE,
     worker_id TEXT NOT NULL,
-    kind TEXT NOT NULL CHECK(kind IN ('connect','start','stop','download','remove','update')),
+    kind TEXT NOT NULL CHECK(kind IN ('connect','start','stop','download','remove','update','compare','compare_pause')),
     state TEXT NOT NULL CHECK(state IN ('queued','delivered','done','refused','expired','replaced')),
     reason TEXT, actor TEXT NOT NULL, created_at REAL NOT NULL, expires_at REAL NOT NULL,
     delivered_at REAL, finished_at REAL,
@@ -85,7 +85,7 @@ class WorkerCommands:
         def outdated():
             row = db.execute("SELECT sql FROM sqlite_master WHERE type='table' "
                              "AND name='worker_remote_commands'").fetchone()
-            return row is not None and "'update'" not in row[0]
+            return row is not None and "'compare_pause'" not in row[0]
         if not outdated():
             return
         db.execute('BEGIN IMMEDIATE')
@@ -163,6 +163,10 @@ class WorkerCommands:
             if kind == 'stop':
                 db.execute("UPDATE worker_remote_commands SET state='replaced',finished_at=? "
                            "WHERE worker_id=? AND state IN ('queued','delivered')", (now, worker_id))
+            elif kind == 'compare_pause' and db.execute(
+                    "UPDATE worker_remote_commands SET state='replaced',finished_at=? WHERE worker_id=? "
+                    "AND kind='compare' AND state IN ('queued','delivered')", (now, worker_id)).rowcount:
+                pass  # a comparison that was still waiting is simply taken back
             elif db.execute("SELECT 1 FROM worker_remote_commands WHERE worker_id=? "
                             "AND state IN ('queued','delivered')", (worker_id,)).fetchone():
                 raise CommandRefused('pending')
