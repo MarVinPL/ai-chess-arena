@@ -63,6 +63,20 @@ fn with_android_files<T>(
     }).map_err(|e| e.0)
 }
 
+/// Read and clear the Java exception of a failed transfer. Left pending, jni replaces
+/// our message with a generic bridge error and the real reason is lost.
+fn transfer_failure(env: &mut Env<'_>) -> String {
+    let base = "Android HttpEngine przerwał pobieranie GGUF";
+    match env.exception_catch() {
+        Err(jni::errors::Error::CaughtJavaException { name, msg, .. }) => {
+            // Never echo a signed URL query from a platform message.
+            let detail: String = msg.split('?').next().unwrap_or("").chars().take(160).collect();
+            format!("{base}: {} ({detail})", name.rsplit('.').next().unwrap_or("?"))
+        }
+        _ => base.to_owned(),
+    }
+}
+
 /// Canonical app-private root shared with WorkerQuicTransport.kt.
 /// Unlike Tauri app_data_dir(), this resolves exactly Context.filesDir.
 pub(crate) fn android_gguf_cache_root() -> Result<PathBuf, String> {
@@ -134,7 +148,7 @@ fn download_verified_gguf_via_http3(
                 JValue::Long(i64::try_from(reserve_bytes)
                     .map_err(|_| "Nieprawidłowa rezerwa pamięci")?),
             ],
-        ).map_err(|_| "Android HttpEngine przerwał pobieranie GGUF")?
+        ).map_err(|_| transfer_failure(env))?
             .l().map_err(|_| "Android zwrócił błędny wynik transferu")?;
         if result.is_null() {
             return Err("Brak protokołu odpowiedzi transferu".into());
