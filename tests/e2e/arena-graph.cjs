@@ -25,11 +25,14 @@ const csp = /GRAPH_CSP = \(("[^"]*")\s*\n\s*("[^"]*")\)/.exec(readFileSync(path.
 assert.ok(csp, 'GRAPH_CSP not found in web_panel_assets.py');
 const graphCsp = JSON.parse(csp[1]) + JSON.parse(csp[2]);
 const XSS = ['<img src=x onerror="window.__xss=1">', '"><script>window.__xss=2</script>', 'javascript:window.__xss=3'];
+// #843: a long title, a hostile title and (nodes 4, 5) model files without titles.
+const TITLES = {1: 'EPIC: Graf zależności — zażółć gęślą jaźń ' + 'bardzo długi tytuł '.repeat(8).trim(),
+  2: 'Krótki tytuł', 3: '<img src=x onerror="window.__xss=4"> tytuł'};
 const hold = value => ({value, markers: value === 'HOLD' ? ['HOLD'] : []});
 const node = (number, extra) => Object.assign({number, kind: 'ISSUE', classification: 'ISSUE', state: 'OPEN', draft: null,
   hold: hold('UNKNOWN'), blocked: 'NO', labels: ['alpha'], queues: [], open_blockers: []}, extra);
 const model = {schema: 'AG03-MODEL-V1', status: 'COMPLETE', counts: {}, closing_references: 'PARTIAL/UNKNOWN',
-  nodes: [node(1, {classification: 'EPIC'}), node(2, {labels: ['alpha', XSS[0]]}), node(3, {blocked: 'YES', open_blockers: [2], hold: {value: 'HOLD', markers: ['HOLD', XSS[1]]}, queues: ['q1']}),
+  nodes: [node(1, {classification: 'EPIC', title: TITLES[1]}), node(2, {title: TITLES[2], labels: ['alpha', XSS[0]]}), node(3, {title: TITLES[3], blocked: 'YES', open_blockers: [2], hold: {value: 'HOLD', markers: ['HOLD', XSS[1]]}, queues: ['q1']}),
     node(4, {state: 'CLOSED', labels: ['beta']}), node(5, {kind: 'PR', classification: 'PR', draft: true, blocked: 'UNKNOWN', labels: []})],
   edges: [
     {type: 'PARENT_OF', from: 1, to: 2, evidence: ['E10:sub_issues']},
@@ -50,6 +53,13 @@ async function run() {
       for (const [width, height] of [[360, 780], [844, 390], [1348, 900]]) {
         const page = await browser.newPage({serviceWorkers: 'block', viewport: {width, height}});
         const problems = [];
+        // Records what the canvas shows: labels are drawn in CSS pixels, left edge and baseline.
+        await page.addInitScript(() => {
+          const proto = CanvasRenderingContext2D.prototype, clear = proto.clearRect, fill = proto.fillText;
+          window.__labels = [];
+          proto.clearRect = function (...a) { window.__labels = []; return clear.apply(this, a); };
+          proto.fillText = function (text, x, y) { window.__labels.push({text, x, y}); return fill.call(this, text, x, y); };
+        });
         page.on('pageerror', e => problems.push(e.message));
         page.on('console', m => { if (m.type() === 'error') problems.push(m.text()); });
         try {
@@ -106,6 +116,33 @@ async function run() {
           assert.equal(await page.getAttribute('#ag-force', 'aria-pressed'), 'false');
           t = await tiles();
           assert.equal(t['Na grafie'], '3');
+          // #843: every node in the tree has "#<n> <title>"; a title wider than the canvas ends with an ellipsis
+          const labels2d = () => page.evaluate(() => window.__labels);
+          let drawn = await labels2d();
+          assert.deepEqual(drawn.map(l => l.text.split(' ')[0]).sort(), ['#1', '#2', '#3']);
+          assert.ok(drawn.some(l => l.text === '#2 ' + TITLES[2]), JSON.stringify(drawn));
+          const long = drawn.find(l => l.text.startsWith('#1 ')).text;
+          assert.ok(long.endsWith('…') && ('#1 ' + TITLES[1]).startsWith(long.slice(0, -1)), long);
+          assert.ok(long.length > 20, 'title cut too short: ' + long);
+          // hover shows the whole title as text, leaving hides it
+          await page.locator('#ag-canvas').scrollIntoViewIfNeeded();
+          for (const n of [1, 3]) {
+            const at = (await labels2d()).find(l => l.text.startsWith('#' + n + ' ')), c = await page.locator('#ag-canvas').boundingBox();
+            await page.mouse.move(c.x + at.x + 6, c.y + at.y - 3);
+            await page.waitForSelector('#ag-tip', {state: 'visible'});
+            assert.equal(await page.textContent('#ag-tip'), '#' + n + ' ' + TITLES[n]);
+            const tip = await page.locator('#ag-tip').boundingBox();
+            assert.ok(tip.x >= 0 && tip.x + tip.width <= width, 'tooltip outside the screen ' + JSON.stringify(tip));
+          }
+          await page.mouse.move(1, 1);
+          await page.waitForSelector('#ag-tip', {state: 'hidden'});
+          // details: full title of the node and titles of all its neighbours
+          const first = (await labels2d()).find(l => l.text.startsWith('#1 ')), area = await page.locator('#ag-canvas').boundingBox();
+          await page.mouse.click(area.x + first.x + 6, area.y + first.y - 3);
+          assert.equal(await page.textContent('#ag-info .ag-title'), TITLES[1]);
+          const list = await page.$$eval('#ag-info li', ls => ls.map(l => l.textContent));
+          assert.equal(list.length, 2);
+          assert.ok(list.some(l => l.includes('#2 ' + TITLES[2])) && list.some(l => l.includes('#3 ' + TITLES[3])), list.join('|'));
           await page.click('#ag-fit');
           await page.evaluate(() => {
             const c = document.getElementById('ag-canvas'), r = c.getBoundingClientRect();
@@ -116,6 +153,9 @@ async function run() {
           });
           await page.click('#ag-force');
           assert.equal(await page.getAttribute('#ag-force', 'aria-pressed'), 'true');
+          drawn = await labels2d();   // force layout: every node is labelled, colliding titles shrink to "#<n>"
+          assert.deepEqual(drawn.map(l => l.text.split(' ')[0]).sort(), ['#1', '#2', '#3']);
+          assert.ok(drawn.some(l => l.text.includes(' ')), 'no title in the force layout');
           const canvasH = await page.$eval('#ag-canvas', c => c.getBoundingClientRect().height);
           assert.ok(canvasH <= 561, 'canvas too tall ' + canvasH);
           const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

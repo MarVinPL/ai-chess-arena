@@ -20,6 +20,7 @@ on:
       - 'remote_worker_gui/src-tauri/icons/icon.ico'
       - 'remote_worker_gui/src-tauri/gen/windows/**'
       - 'remote_worker_gui/src-tauri/windows/**'
+      - 'remote_worker_gui/src-tauri/tests/**'
       - 'remote_worker_gui/src-tauri/tauri.windows.conf.json'
       - 'scripts/cargo_cache_key.py'
       - 'scripts/cargo_cache_policy.py'
@@ -54,6 +55,7 @@ on:
       - 'remote_worker_gui/src-tauri/icons/icon.ico'
       - 'remote_worker_gui/src-tauri/gen/windows/**'
       - 'remote_worker_gui/src-tauri/windows/**'
+      - 'remote_worker_gui/src-tauri/tests/**'
       - 'remote_worker_gui/src-tauri/tauri.windows.conf.json'
       - 'scripts/cargo_cache_key.py'
       - 'scripts/cargo_cache_policy.py'
@@ -150,6 +152,7 @@ jobs:
             windows:
               - 'remote_worker_gui/src-tauri/gen/windows/**'
               - 'remote_worker_gui/src-tauri/windows/**'
+              - 'remote_worker_gui/src-tauri/tests/**'
               - 'remote_worker_gui/src-tauri/tauri.windows.conf.json'
               - 'remote_worker_gui/src-tauri/icons/icon.ico'
               - 'scripts/cargo_cache_key.py'
@@ -512,6 +515,13 @@ jobs:
           $hash = (Get-FileHash dist/ai-chess-arena-worker-windows-setup.exe -Algorithm SHA256).Hash
           "$hash  ai-chess-arena-worker-windows-setup.exe" | Add-Content dist/SHA256SUMS -Encoding ascii
           Write-Host "NSIS version=$version bytes=$($setup.Length) SHA256=$hash"
+      # Last: this also rebuilds the plain EXE in target/release (Issue #868, W1).
+      - name: Test desktop engine process control on Windows
+        shell: pwsh
+        working-directory: remote_worker_gui/src-tauri
+        run: |
+          cargo test --locked --release --test desktop_engine_server
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v7
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:

@@ -31,11 +31,6 @@ CHANNELS = ("latest", "prerelease")
 ANDROID_CHANNELS = {"Latest": "latest", "Pre-release": "prerelease"}
 WINDOWS_MANIFEST_TAG = "worker-windows-stable"
 WINDOWS_PLATFORM = "windows-x86_64"
-# Test APK on the VPS, not in GitHub releases. The committed entry never holds its address.
-TEST_APP = "worker-android-qwen4-test"
-TEST_PACKAGE = "pl.marvin.aichessarena.worker.nord"
-TEST_CERTIFICATE = "2bb4991bf7a7ed699c849224c52ec84fad39baa61b0e69157e3e44adfa658e37"
-TEST_RELEASE = Path(__file__).with_name("worker_test_release.json")
 
 
 class ReleaseIndexError(ValueError):
@@ -108,28 +103,7 @@ def windows_channels(manifest: dict | None, releases: dict[str, dict]) -> dict:
     return result
 
 
-def private_test_channels(row: dict | None) -> dict:
-    result = dict.fromkeys(CHANNELS)
-    if row is None:
-        return result
-    require(row.keys() == {"version", "version_code", "package", "files", "signing", "notes", "published_at"},
-            "test release: invalid fields")
-    require(row["package"] == TEST_PACKAGE, "test release: unexpected package")
-    require(row["signing"] == {"type": "android-cert-sha256", "value": TEST_CERTIFICATE},
-            "test release: unexpected signing certificate")
-    require(type(row["version_code"]) is int and row["version_code"] > 0, "test release: invalid version code")
-    require(len(row["files"]) == 1, "test release: exactly one file expected")
-    file = row["files"][0]
-    require(file.keys() == {"abi", "url", "private", "size", "sha256"}
-            and file["abi"] == "arm64-v8a" and type(file["size"]) is int and file["size"] > 0
-            and re.fullmatch(r"[0-9a-f]{64}", file["sha256"]) is not None, "test release: invalid file")
-    require(file["url"] is None and file["private"] is True, "test release: address must stay private")
-    require(len(row["notes"]) <= MAX_NOTES, "test release: notes too long")
-    result["prerelease"] = row
-    return result
-
-
-def build_index(candidates, releases, manifest, generated_at: dt.datetime, test_release=None) -> dict:
+def build_index(candidates, releases, manifest, generated_at: dt.datetime) -> dict:
     by_tag = {release["tag_name"]: release for release in releases}
     index = {
         "schema": SCHEMA,
@@ -137,7 +111,6 @@ def build_index(candidates, releases, manifest, generated_at: dt.datetime, test_
         "apps": {
             "worker-android": android_channels(candidates, by_tag),
             "worker-windows": windows_channels(manifest, by_tag),
-            TEST_APP: private_test_channels(test_release),
         },
     }
     require(len(render(index).encode("utf-8")) <= MAX_BYTES, "index too large")
@@ -175,8 +148,7 @@ def main(argv: list[str] | None = None) -> int:
         releases = api("releases?per_page=100", pages=True)
         index = build_index(registry.release_candidates(api), releases,
                             read_windows_manifest(releases, download_asset),
-                            dt.datetime.now(dt.timezone.utc),
-                            registry.strict_json(TEST_RELEASE.read_text(encoding="utf-8")))
+                            dt.datetime.now(dt.timezone.utc))
         args.out.write_text(render(index), encoding="utf-8")
     except (ReleaseIndexError, registry.RegistryError, OSError, ValueError, LookupError, TypeError) as exc:
         print(f"RELEASE_INDEX_REFUSED: {type(exc).__name__}: {exc}", file=sys.stderr)
