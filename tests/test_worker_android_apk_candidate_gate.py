@@ -111,7 +111,7 @@ def test_download_is_real_native_command_with_private_verified_staging():
         assert command_name in handler
     download = command.split("\n}", 1)[0]
     assert "refresh_pinned_candidate(&selection_id).await?" in download
-    assert "candidate.apk(), &candidate.release_operation_id" in download
+    assert "candidate.apk(), &candidate.mirror_url(), &candidate.release_operation_id" in download
     assert "release_selection()?.require(&selection_id)?" in download
     assert "fetch_worker_releases" not in download
     assert '#[cfg(target_os = "android")]' in command
