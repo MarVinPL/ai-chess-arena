@@ -15,7 +15,8 @@ A = "{http://schemas.android.com/apk/res/android}"
 ET.register_namespace("android", "http://schemas.android.com/apk/res/android")
 PACKAGE = "pl.marvin.aichessarena.worker"
 PERMISSIONS = ("FOREGROUND_SERVICE", "FOREGROUND_SERVICE_SPECIAL_USE", "WAKE_LOCK",
-               "UPDATE_PACKAGES_WITHOUT_USER_ACTION")
+               "UPDATE_PACKAGES_WITHOUT_USER_ACTION",
+               "SYSTEM_ALERT_WINDOW")
 
 
 def add_background(manifest: Path) -> None:

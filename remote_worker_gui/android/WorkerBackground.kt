@@ -9,9 +9,11 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 
@@ -25,7 +27,7 @@ object WorkerBackground {
     private const val PREFERENCES = "worker_background_v1"
     private const val CHANNEL = "background_work"
     const val NOTIFICATION_ID = 9341
-    private const val UPDATED_ID = 9342
+    const val UPDATED_ID = 9342
 
     @JvmStatic
     fun isEnabled(context: Context): Boolean =
@@ -34,15 +36,26 @@ object WorkerBackground {
     /** Stores the switch and starts or stops the service; call while the app is visible. */
     @JvmStatic
     fun setEnabled(context: Context, on: Boolean): Boolean {
+        val was = isEnabled(context)
         context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit().putBoolean("enabled", on).commit()
         val service = Intent(context, WorkerBackgroundService::class.java)
         if (on) {
             WorkerPush.requestNotifications(context)
             ContextCompat.startForegroundService(context, service)
+            // Only when the person switches it on, never at a later app start.
+            if (!was && !Settings.canDrawOverlays(context)) openOverlaySettings(context)
         } else {
             context.stopService(service)
         }
         return on
+    }
+
+    /** "Display over other apps": with it Android lets the app open itself from the background. */
+    private fun openOverlaySettings(context: Context) {
+        runCatching {
+            context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
     }
 
     fun notification(context: Context, title: String, text: String, stop: PendingIntent?): Notification {
@@ -63,8 +76,16 @@ object WorkerBackground {
         return builder.build()
     }
 
-    /** Android closes the app to update it and does not let it reopen by itself. */
-    fun showUpdated(context: Context) {
+    /** Android closes the app to update it; reopen it where the person allowed that. */
+    fun reopen(context: Context) {
+        // The notification stays in case the system (for example HyperOS) blocks the start.
+        showUpdated(context)
+        if (!Settings.canDrawOverlays(context)) return
+        val open = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return
+        runCatching { context.startActivity(open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    }
+
+    private fun showUpdated(context: Context) {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         runCatching {
             manager.notify(UPDATED_ID, notification(context, "Worker zaktualizowany",
@@ -93,6 +114,8 @@ class WorkerBackgroundService : Service() {
             return START_NOT_STICKY
         }
         WorkerPush.handledInBackground = true
+        (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+            .cancel(WorkerBackground.UPDATED_ID)
         if (wake == null) {
             wake = (getSystemService(Context.POWER_SERVICE) as PowerManager)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "arena:worker-background").apply { acquire() }
@@ -121,7 +144,7 @@ class WorkerBackgroundService : Service() {
 class WorkerUpdatedReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED && WorkerBackground.isEnabled(context)) {
-            WorkerBackground.showUpdated(context)
+            WorkerBackground.reopen(context)
         }
     }
 }
