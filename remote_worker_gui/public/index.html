@@ -372,7 +372,7 @@ void refreshEngines();
 <p class="muted">Uzgodnienie nie włącza udostępniania. W razie zmiany powiązania poprzednia zgoda na serwerze może pozostać niepotwierdzona.</p>
 <p id="telemetrySharingStatus" class="muted" role="status" aria-live="polite">Udostępnianie wyłączone lokalnie; stan Areny nieznany.</p>
 </div>
-</section></section></div><section class="panel" id="worker-tab-compare" data-worker-tab="compare" style="margin-top:16px" aria-labelledby="compareTabTitle" hidden><h2 id="compareTabTitle">Porównanie silników</h2></section><section class="panel updates-panel" id="worker-tab-updates" data-worker-tab="updates" style="margin-top:16px" aria-labelledby="updateTitle"><h2 id="updateTitle">Aktualizacje aplikacji</h2><div id="testAppUpdate" hidden><h3>Aktualizacja aplikacji testowej</h3><p class="muted">Ta aplikacja testowa aktualizuje się tutaj. Opcje poniżej dotyczą oficjalnego Workera.</p><p class="muted" id="testAppUpdateState" role="status" aria-live="polite">Sprawdzanie…</p><p id="testAppUpdateNotes" hidden></p><progress id="testAppUpdateProgress" max="100" value="0" aria-label="Pobieranie aktualizacji" hidden></progress><div class="buttons"><button id="testAppUpdateCheck" type="button" class="secondary" data-icon="↻">Sprawdź aktualizację</button><button id="testAppUpdateInstall" type="button" hidden>Pobierz i zainstaluj</button></div></div><label for="updateChannel">Kanał aktualizacji</label><select id="updateChannel" aria-describedby="updateChannelHelp"><option value="latest">Latest — stabilne</option><option value="pre-release">Pre-release — testowe</option></select><p class="muted" id="updateChannelHelp">Kanał określa, które wydania zobaczysz. Sam wybór nie pobiera ani nie instaluje APK.</p><p class="muted" id="updateStatus" role="status">Sprawdź dostępne wydanie. Po pobraniu i weryfikacji APK możesz osobno rozpocząć instalację.</p><div id="windowsUpdater" hidden><button type="button" id="checkWindowsUpdate">Sprawdź aktualizację Windows</button> <button type="button" id="installWindowsUpdate" hidden>Zainstaluj aktualizację</button><p class="muted" id="windowsUpdateStatus" role="status">Aktualizator Windows przyjmuje wyłącznie wydania podpisane kluczem minisign projektu. Instalacja startuje dopiero po Twoim kliknięciu.</p></div>
+</section></section></div><section class="panel" id="worker-tab-compare" data-worker-tab="compare" style="margin-top:16px" aria-labelledby="compareTabTitle" hidden><h2 id="compareTabTitle">Porównanie silników</h2></section><section class="panel updates-panel" id="worker-tab-updates" data-worker-tab="updates" style="margin-top:16px" aria-labelledby="updateTitle"><h2 id="updateTitle">Aktualizacje aplikacji</h2><div id="testAppUpdate" hidden><h3>Aktualizacja aplikacji testowej</h3><p class="muted">Ta aplikacja testowa aktualizuje się tutaj. Opcje poniżej dotyczą oficjalnego Workera.</p><p class="muted" id="testAppUpdateState" role="status" aria-live="polite">Sprawdzanie…</p><p id="testAppUpdateNotes" hidden></p><progress id="testAppUpdateProgress" max="100" value="0" aria-label="Pobieranie aktualizacji" hidden></progress><div class="buttons"><button id="testAppUpdateCheck" type="button" class="secondary" data-icon="↻">Sprawdź aktualizację</button><button id="testAppUpdateInstall" type="button" hidden>Pobierz i zainstaluj</button></div></div><div id="updateBackup" class="notice" role="status" hidden><p>Możesz pobrać nową wersję ze strony zapasowej Areny. Zainstaluj ją na obecnej aplikacji, bez odinstalowywania.</p><button id="openUpdateBackup" type="button" class="secondary">Otwórz stronę zapasową</button><p class="muted" id="updateBackupState"></p></div><label for="updateChannel">Kanał aktualizacji</label><select id="updateChannel" aria-describedby="updateChannelHelp"><option value="latest">Latest — stabilne</option><option value="pre-release">Pre-release — testowe</option></select><p class="muted" id="updateChannelHelp">Kanał określa, które wydania zobaczysz. Sam wybór nie pobiera ani nie instaluje APK.</p><p class="muted" id="updateStatus" role="status">Sprawdź dostępne wydanie. Po pobraniu i weryfikacji APK możesz osobno rozpocząć instalację.</p><div id="windowsUpdater" hidden><button type="button" id="checkWindowsUpdate">Sprawdź aktualizację Windows</button> <button type="button" id="installWindowsUpdate" hidden>Zainstaluj aktualizację</button><p class="muted" id="windowsUpdateStatus" role="status">Aktualizator Windows przyjmuje wyłącznie wydania podpisane kluczem minisign projektu. Instalacja startuje dopiero po Twoim kliknięciu.</p></div>
 <dl id="updateCandidateDetails" hidden aria-label="Szczegóły sprawdzonego wydania">
  <dt>Wydanie</dt><dd id="updateCandidateTag"></dd>
  <dt>versionCode</dt><dd id="updateCandidateCode"></dd>
@@ -1788,6 +1788,18 @@ updateToggle.addEventListener('change',()=>{
   document.getElementById('updateStatus').textContent='Nie można zapisać ustawienia automatycznego sprawdzania.';
  }
 });
+// #949: shown after a failed check, download or install; hidden once that source works again.
+const failedUpdateSources=new Set();
+function updateSourceFailed(source,failed){
+ failedUpdateSources[failed?'add':'delete'](source);
+ document.getElementById('updateBackup').hidden=failedUpdateSources.size===0;
+}
+document.getElementById('openUpdateBackup').addEventListener('click',async()=>{
+ const state=document.getElementById('updateBackupState');
+ state.textContent='';
+ try{await window.__TAURI__.core.invoke('open_update_page');}
+ catch(_){state.textContent='Otwórz w przeglądarce: https://arena.148-113-182-137.sslip.io/aktualizacje';}
+});
 let checkingUpdate=false, channelChangedDuringCheck=false, updateChannelRevision=0;
 async function checkForWorkerUpdate(){
  if(installingWorkerApk)return;
@@ -1806,6 +1818,7 @@ async function checkForWorkerUpdate(){
   const info=await invoke('check_worker_release',{channel});
   if(revision!==updateChannelRevision)return;
   if(channel!==releaseChannel.value)return; // Never show results from the old channel.
+  updateSourceFailed('official',false);
   const download=document.getElementById('downloadWorkerApk');
   currentUpdateSelection=typeof info.selection_id==='string' && info.update_available===true
    && info.apk_asset_available===true?info.selection_id:null;
@@ -1839,7 +1852,11 @@ async function checkForWorkerUpdate(){
   readUpdateNotes.hidden=!currentUpdateSelection;
   try{localStorage.setItem(updateLastKey+'-'+channel,String(Date.now()));}catch(_){}
  }catch(error){
-  if(revision===updateChannelRevision&&channel===releaseChannel.value)status.textContent='Nie udało się sprawdzić wydań w kanale '+(channel==='latest'?'Latest':'Pre-release')+'. Spróbuj później.'+workerErrorDetail(error);
+  if(revision===updateChannelRevision&&channel===releaseChannel.value){
+   status.textContent='Nie udało się sprawdzić wydań w kanale '+(channel==='latest'?'Latest':'Pre-release')+'. Spróbuj później.'+workerErrorDetail(error);
+   // The test app never uses this check: that refusal is not a lost source.
+   if(!String(error).startsWith('Aplikacja testowa'))updateSourceFailed('official',true);
+  }
  }finally{
   checkingUpdate=false;
   button.disabled=false;
@@ -1926,7 +1943,7 @@ async function downloadSelectedWorkerApk(selectionId,revision){
  try{
   // server/workerId only address best-effort update history (#375).
   await invoke('download_worker_apk',{selectionId,...updateHistoryTarget()});
-  downloaded=true;
+  downloaded=true;updateSourceFailed('official-download',false);
   if(revision!==updateChannelRevision)return;
   apkProgress.value=100;
   apkStatus.textContent='APK pobrany. Sprawdzanie certyfikatu i wersji przez Android…';
@@ -1947,6 +1964,7 @@ async function downloadSelectedWorkerApk(selectionId,revision){
   apkProgress.hidden=true;
   apkStatus.textContent=downloaded?'Weryfikacja pobranego APK nie powiodła się. Sprawdź wydanie ponownie.':
    'Pobieranie APK nie powiodło się. Możesz spróbować ponownie.';
+  updateSourceFailed('official-download',true);
  }finally{downloadRevision=null;downloadingWorkerApk=false;downloadApkButton.disabled=downloadApkButton.hidden||!currentUpdateSelection;}
 }
 // The native command rechecks coordinator state, SHA-256 and signer
@@ -2474,6 +2492,7 @@ document.getElementById('previewJob').addEventListener('click',async()=>{
   status.textContent='Sprawdzanie podpisanych aktualizacji Windows…';
   try{
    const info=await invoke('check_windows_update');
+   updateSourceFailed('windows',false);
    if(info?.updater!=='configured'){
     status.textContent='Aktualizator Windows nie jest skonfigurowany (brak klucza publicznego minisign albo inny system).';
    }else if(info.update_available===true&&typeof info.version==='string'){
@@ -2484,6 +2503,7 @@ document.getElementById('previewJob').addEventListener('click',async()=>{
    }
   }catch(error){
    status.textContent=typeof error==='string'?error:'Nie udało się sprawdzić aktualizacji Windows.';
+   updateSourceFailed('windows',true);
   }finally{busy=false;button.disabled=false;}
  });
  installButton.addEventListener('click',async()=>{
@@ -2495,6 +2515,7 @@ document.getElementById('previewJob').addEventListener('click',async()=>{
    await invoke('install_windows_update',{version:offeredVersion});
   }catch(error){
    status.textContent=typeof error==='string'?error:'Nie udało się zainstalować aktualizacji Windows.';
+   updateSourceFailed('windows',true);
    hideInstall();
   }finally{busy=false;button.disabled=false;installButton.disabled=false;}
  });
@@ -2512,6 +2533,7 @@ async function testUpdateCheck(){
  testUpdateLock(true);testUpdate=null;install.hidden=true;notes.hidden=true;state.textContent='Sprawdzanie…';
  try{
   const r=await invoke('test_app_update_check');
+  updateSourceFailed('test',false);
   testUpdateEl('').hidden=!r.supported;
   document.getElementById('testDownloadsTop').hidden=!r.supported;
   if(!r.supported)return r;
@@ -2519,7 +2541,7 @@ async function testUpdateCheck(){
   state.textContent=r.newer?'Jest nowa wersja '+r.newer.version+', kompilacja '+r.newer.version_code+' ('+Math.round(r.newer.size/1e6)+' MB). Masz kompilację '+r.installed+'.':'Masz najnowszą wersję testową (kompilacja '+r.installed+').';
   if(r.newer){notes.textContent=r.newer.notes;notes.hidden=!r.newer.notes;install.hidden=false;}
   return r;
- }catch(error){testUpdateEl('').hidden=false;document.getElementById('testDownloadsTop').hidden=false;state.textContent='Nie udało się sprawdzić aktualizacji: '+String(error);}
+ }catch(error){testUpdateEl('').hidden=false;document.getElementById('testDownloadsTop').hidden=false;state.textContent='Nie udało się sprawdzić aktualizacji: '+String(error);updateSourceFailed('test',true);}
  finally{testUpdateLock(false);}
 }
 // Resolves to nothing on success, otherwise to the reason shown on screen.
@@ -2532,7 +2554,12 @@ async function testUpdateInstall(){
  testUpdateLock(true);progress.value=0;progress.hidden=false;
  state.textContent='Pobieram '+testUpdate.version+'. Nie zamykaj aplikacji. Model zostaje na telefonie.';
  try{state.textContent=await invoke('test_app_update_install',{versionCode:testUpdate.version_code});}
- catch(error){state.textContent=String(error);return state.textContent;}
+ catch(error){
+  state.textContent=String(error);
+  // A missing permission or the person's own "no" is not a broken source.
+  if(!/^(Zezwól|Instalacja anulowana)/.test(String(error)))updateSourceFailed('test',true);
+  return state.textContent;
+ }
  finally{progress.hidden=true;testUpdateLock(false);}
 }
 if(window.__TAURI__?.event?.listen){

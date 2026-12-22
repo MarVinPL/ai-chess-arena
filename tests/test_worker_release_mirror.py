@@ -63,11 +63,12 @@ def test_copies_new_releases_once_and_keeps_three_plus_the_newest_per_channel(tm
     # Newest three by number (0.1.10 > 0.1.9), and the newest pre-release.
     # Releases GitHub still has beyond that are not copied.
     kept = {"worker-v0.1.9-test.2", "worker-v0.1.10", "worker-v0.1.12", "worker-v0.1.13",
-            "worker-windows-v0.1.8", "other", m.CANDIDATES}
+            "worker-windows-v0.1.8", "other", m.CANDIDATES, m.WINDOWS_MANIFEST}
     assert names(tmp_path) == kept
     copy = tmp_path / "worker-v0.1.13" / "worker-v0.1.13.apk"
     assert copy.read_bytes() == b"worker-v0.1.13" and copy.stat().st_mode & 0o777 == 0o644
     assert (tmp_path / m.CANDIDATES).read_bytes() == files[f"worker-index/{m.CANDIDATES}"]
+    assert (tmp_path / m.WINDOWS_MANIFEST).read_bytes() == files["worker-windows-stable/latest.json"]
     asked.clear()
     assert run(tmp_path) == 0
     assert names(tmp_path) == kept
@@ -86,7 +87,7 @@ def test_bad_android_data_copies_and_removes_nothing_but_windows_goes_on(tmp_pat
     rows[0].update(change)
     files[f"worker-index/{m.CANDIDATES}"] = json.dumps({"candidates": rows}).encode()
     assert run(tmp_path) == 1
-    assert names(tmp_path) == {*old, "worker-windows-v0.1.8"}
+    assert names(tmp_path) == {*old, "worker-windows-v0.1.8", m.WINDOWS_MANIFEST}
 
 
 def test_offline_github_changes_nothing(tmp_path, github):
@@ -94,6 +95,13 @@ def test_offline_github_changes_nothing(tmp_path, github):
     (tmp_path / "worker-v0.1.9").mkdir()
     assert run(tmp_path) == 1
     assert names(tmp_path) == {"worker-v0.1.9"}
+
+
+def test_windows_manifest_never_points_at_a_missing_copy(tmp_path, github):
+    publish(github[0], "worker-v0.1.13")
+    github[0][f"worker-windows-v0.1.8/{SETUP}"] = b"changed"
+    assert run(tmp_path) == 1
+    assert names(tmp_path) == {"worker-v0.1.13", m.CANDIDATES}
 
 
 def test_full_disk_stops_the_copy(tmp_path, github, monkeypatch):

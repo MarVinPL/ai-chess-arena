@@ -148,8 +148,7 @@ mod android {
         let index = index_url(&index_asset()?)?;
         let response = client(Duration::from_secs(15))?.get(index.clone())
             .send().await.map_err(|_| "Brak połączenia z indeksem testowym")?;
-        // Nothing published yet.
-        if response.status() == reqwest::StatusCode::NOT_FOUND { return Ok(None); }
+        // Also 404: this app came from that address, so a missing index is never "up to date" (#949).
         if response.status() != reqwest::StatusCode::OK { return Err("Indeks testowy jest niedostępny".into()); }
         parse_index(&crate::bounded_json_response(response, MAX_INDEX_BYTES).await?, &index)
     }
