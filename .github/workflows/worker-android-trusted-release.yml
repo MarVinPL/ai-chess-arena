@@ -408,7 +408,7 @@ jobs:
           grep -Fq "native-code: 'arm64-v8a'" <<< "$badging"
           if grep -Fq application-debuggable <<< "$badging"; then echo 'Debuggable APK refused' >&2; exit 1; fi
           entries="$(unzip -Z1 "$apk")"
-          for name in llama ggml ggml-base ggml-cpu arena_llama_bridge nord_engine; do
+          for name in llama ggml ggml-base ggml-cpu-android_armv8.0_1 ggml-cpu-android_armv8.2_1 ggml-cpu-android_armv8.2_2 ggml-cpu-android_armv8.6_1 arena_llama_bridge nord_engine; do
             grep -Fxq "lib/arm64-v8a/lib${name}.so" <<< "$entries"
           done
           mkdir -p dist-original-key
@@ -559,7 +559,7 @@ jobs:
           grep -Fq "native-code: 'arm64-v8a'" <<< "$badging"
           if grep -Fq application-debuggable <<< "$badging"; then echo 'Debuggable APK refused' >&2; exit 1; fi
           entries="$(unzip -Z1 "$apk")"
-          for name in llama ggml ggml-base ggml-cpu arena_llama_bridge nord_engine; do
+          for name in llama ggml ggml-base ggml-cpu-android_armv8.0_1 ggml-cpu-android_armv8.2_1 ggml-cpu-android_armv8.2_2 ggml-cpu-android_armv8.6_1 arena_llama_bridge nord_engine; do
             grep -Fxq "lib/arm64-v8a/lib${name}.so" <<< "$entries"
           done
       - name: Verify protected Android versionCode reservation
@@ -726,7 +726,7 @@ jobs:
           grep -Fq "native-code: 'arm64-v8a'" <<< "$badging"
           if grep -Fq application-debuggable <<< "$badging"; then echo 'Debuggable APK refused' >&2; exit 1; fi
           entries="$(unzip -Z1 "$apk")"
-          for name in llama ggml ggml-base ggml-cpu arena_llama_bridge nord_engine; do
+          for name in llama ggml ggml-base ggml-cpu-android_armv8.0_1 ggml-cpu-android_armv8.2_1 ggml-cpu-android_armv8.2_2 ggml-cpu-android_armv8.6_1 arena_llama_bridge nord_engine; do
             grep -Fxq "lib/arm64-v8a/lib${name}.so" <<< "$entries"
           done
       - name: Verify protected Android versionCode reservation
@@ -804,7 +804,7 @@ jobs:
           grep -Fq "native-code: 'arm64-v8a'" <<< "$badging"
           if grep -Fq application-debuggable <<< "$badging"; then echo 'Debuggable APK refused' >&2; exit 1; fi
           entries="$(unzip -Z1 "$apk")"
-          for name in llama ggml ggml-base ggml-cpu arena_llama_bridge nord_engine; do
+          for name in llama ggml ggml-base ggml-cpu-android_armv8.0_1 ggml-cpu-android_armv8.2_1 ggml-cpu-android_armv8.2_2 ggml-cpu-android_armv8.6_1 arena_llama_bridge nord_engine; do
             grep -Fxq "lib/arm64-v8a/lib${name}.so" <<< "$entries"
           done
           (cd dist && sha256sum worker-arm64.apk > SHA256SUMS)

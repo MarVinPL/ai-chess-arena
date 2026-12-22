@@ -100,7 +100,7 @@ def _build_fixture(td: str, *, include_apk: bool = True, missing_lib: str | None
     apk.parent.mkdir(parents=True)
     if include_apk:
         with zipfile.ZipFile(apk, "w") as zf:
-            for lib in ("llama", "ggml", "ggml-base", "ggml-cpu", "arena_llama_bridge", "arena_worker_lib"):
+            for lib in ("llama", "ggml", "ggml-base", "ggml-cpu-android_armv8.0_1", "ggml-cpu-android_armv8.2_1", "ggml-cpu-android_armv8.2_2", "ggml-cpu-android_armv8.6_1", "arena_llama_bridge", "arena_worker_lib"):
                 if lib == missing_lib:
                     continue
                 align = 4096 if lib == bad_elf_lib else 16384

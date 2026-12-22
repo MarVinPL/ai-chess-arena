@@ -118,7 +118,21 @@ inline size_t ggml_graph_overhead_custom(size_t capacity, bool grads) {
     if (!sizing_enabled || grads) std::abort();
     ++sizing_calls; sizing_capacity = capacity; return sizing_graph;
 }
-inline void llama_backend_init() {}
+// The CPU backend is absent until the bridge loads it from its own directory.
+enum ggml_backend_dev_type { GGML_BACKEND_DEVICE_TYPE_CPU };
+struct ggml_backend_device {};
+inline ggml_backend_device cpu_device;
+inline bool cpu_loadable = true, cpu_loaded = false;
+inline int cpu_load_calls = 0;
+inline ggml_backend_device * ggml_backend_dev_by_type(ggml_backend_dev_type) {
+    return cpu_loaded ? &cpu_device : nullptr;
+}
+inline void ggml_backend_load_all_from_path(const char * dir) {
+    if (dir == nullptr || dir[0] != '/') std::abort();
+    ++cpu_load_calls;
+    cpu_loaded = cpu_loadable;
+}
+inline void llama_backend_init() { if (!cpu_loaded) std::abort(); }
 inline llama_model_params llama_model_default_params() {return {};}
 inline llama_model * llama_model_load_from_file(const char *path, llama_model_params params) {
     pause_when(1);
@@ -262,7 +276,13 @@ int main() {
     assert(arena_llama_request_stop() == 0);
     assert(arena_llama_model_open("/synthetic") < 0);
     assert(arena_llama_begin_session() == 0);
+    // No usable CPU library: refuse before touching the model, then recover.
+    cpu_loadable = false;
+    assert(arena_llama_model_open("/synthetic") == -5);
+    assert(arena_llama_runtime_phase() == 0);
+    cpu_loadable = true;
     expect_phase(1, []{ assert(arena_llama_model_open("/synthetic") < 0); }, true);
+    assert(cpu_load_calls == 2);
     assert(arena_llama_inference_quiesced() == 1);
     assert(arena_llama_begin_session() == 0);
     assert(arena_llama_model_open("/invalid") < 0);

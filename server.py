@@ -1288,6 +1288,11 @@ def tournament_loop(tournament_id):
                 return False
             if player_id in tested_players:
                 return True
+            if player.get('engine_id') == 'nord':
+                # #869: the Passkey check runs on the VPS runtime, where the
+                # nord pack never runs. Its moves are still validated per job.
+                tested_players.add(player_id)
+                return True
             with sqlite3.connect(DB) as db:
                 known_rows = db.execute("SELECT DISTINCT question_fingerprint FROM passkey_test_answers WHERE model_id=? AND status='answered' AND question_no>0 AND question_fingerprint IS NOT NULL",
                                         (player_id,)).fetchall()
@@ -2032,6 +2037,8 @@ if __name__ == '__main__':
             bound_host, bound_port = http_server.server_address[:2]
             print(f'Local AI Chess Arena: http://{bound_host}:{bound_port}', flush=True)
             _serve_http_until_shutdown(http_server, shutdown_requested)
+            if shutdown_requested.is_set():
+                remote_worker_job_registry.WorkerJobRegistry(DB).mark_clean_shutdown()
     finally:
         try:
             if runtime_api_worker is not None:

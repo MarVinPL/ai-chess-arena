@@ -180,7 +180,7 @@ class IsolatedAuthenticatedGate:
             "package": registry.PACKAGE, "abi": "arm64-v8a",
             "version_code": model.code, "version_name": model.request["version"],
             "zipalign": True, "backup_disabled": True,
-            "native_libs": ["arena_llama_bridge", "ggml", "ggml-base", "ggml-cpu", "llama"],
+            "native_libs": ["arena_llama_bridge", "ggml", "ggml-base", "ggml-cpu-android_armv8.0_1", "ggml-cpu-android_armv8.2_1", "ggml-cpu-android_armv8.2_2", "ggml-cpu-android_armv8.6_1", "llama"],
             "sha256": fp.file_digest(apk), "size": apk.stat().st_size,
         }
         registry.require(isinstance(observed, dict) and observed.keys() == expected.keys()
@@ -358,7 +358,7 @@ def prepare_signed_observation(pipeline, tmp_path):
                 "package": registry.PACKAGE, "abi": "arm64-v8a",
                 "version_code": model.code, "version_name": model.request["version"],
                 "zipalign": True, "backup_disabled": True,
-                "native_libs": ["arena_llama_bridge", "ggml", "ggml-base", "ggml-cpu", "llama"],
+                "native_libs": ["arena_llama_bridge", "ggml", "ggml-base", "ggml-cpu-android_armv8.0_1", "ggml-cpu-android_armv8.2_1", "ggml-cpu-android_armv8.2_2", "ggml-cpu-android_armv8.6_1", "llama"],
                 "sha256": sha256(original).hexdigest(), "size": len(original)}
     (directory / "worker-arm64.apk").write_bytes(original)
     (directory / "PROVENANCE.txt").write_text(provenance)

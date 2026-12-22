@@ -290,7 +290,12 @@ def _load_allowlist_snapshot(connection):
             parsed.path.strip('/') == decision_repo or parsed.path.strip('/').startswith(decision_repo + '/resolve/')):
             reasons.append('źródło pliku nie zgadza się z zatwierdzonym repozytorium')
         url = meta.get('download_url')
-        if not isinstance(url, str) or f'/resolve/{revision}/' not in url or not url.startswith('https://huggingface.co/' + decision_repo + '/'):
+        # #869: a nord pack has no single download URL; its exact pin was
+        # already checked above against the compiled pack manifest.
+        nord_pack = exact is not None and meta.get('engine') == 'nord'
+        if nord_pack:
+            pass
+        elif not isinstance(url, str) or f'/resolve/{revision}/' not in url or not url.startswith('https://huggingface.co/' + decision_repo + '/'):
             reasons.append('brak przypiętego HTTPS URL artefaktu')
         if is_excluded_model_identity(name=row['name'] or '', source=src, metadata=meta):
             reasons.append('repozytorium wyłączone z Areny')

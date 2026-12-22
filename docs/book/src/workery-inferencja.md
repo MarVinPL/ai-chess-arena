@@ -46,6 +46,12 @@ Decyzja właściciela z 21.12.2026: zamiast pełnego dowodu granicy pamięci (F3
 
 Błąd kończy zadanie przed otwarciem modelu. Po udanym `arena_llama_model_open` ta sama sesja nie liczy modelu ponownie (mmap). To sprawdzenie przed startem, nie twardy limit pamięci ani MemoryEstimate. Od decyzji z 21.12.2026 `NATIVE_DISPATCH_ENABLED` jest włączone (wykonanie w procesie aplikacji); `SUPERVISOR_HANDOFF_ENABLED` i ręczny benchmark pozostają wyłączone.
 
+### Warianty CPU llama.cpp na Androidzie
+
+APK zawiera cztery biblioteki CPU zbudowane z tego samego przypiętego commitu llama.cpp: `android_armv8.0_1` (bazowa), `android_armv8.2_1` (dotprod), `android_armv8.2_2` (dotprod i fp16) oraz `android_armv8.6_1` (dodatkowo i8mm). Przed pierwszym otwarciem modelu most wybiera najlepszą, którą obsługuje procesor telefonu. Szuka ich wyłącznie w prywatnym katalogu bibliotek aplikacji, w którym leży sam most. Gdy żadna się nie załaduje, `arena_llama_model_open` zwraca `-5` i zadanie kończy się błędem, bez próby liczenia.
+
+Warianty SVE i SME nie są budowane. Na procesorach z dotprod llama.cpp przepakowuje część wag do zwykłej pamięci RAM zamiast czytać je z pliku przez mmap. Powyższy szacunek przed startem i tak zakłada cały rozmiar pliku z zapasem, więc jego progi się nie zmieniają. Przyspieszenie zależy od modelu i telefonu; nie jest tu deklarowane bez pomiaru.
+
 ## Źródła i ograniczenia estymatora pamięci (#295, etap B)
 
 Przypięte llama.cpp 055a5ff6dc75d2d1bd8b98ea808ee3dac367a904: ggml.c oraz ggml-common.h określają rozmiar bloków typów, gguf.cpp wymaga kolejnych wyrównanych offsetów i sprawdza długość danych. llama-model-loader.cpp i llama-model.cpp pokazują zależne od backendu ścieżki mapowania, buforów i kopii. llama-context.cpp ustawia F16 K/V, jedną sekwencję i wyrównuje kontekst do 256; llama-hparams.cpp i llama-kv-cache.cpp wyznaczają szerokość GQA oraz osobne tensory K i V. Przy stałej polityce mostu CPU, n_ctx=2048, n_batch/n_ubatch=1024, n_threads/n_threads_batch=2 nominalny payload KV dla obsługiwanego gęstego Llama = warstwy * 2048 * głowy KV * (wymiar K + wymiar V) * 2 bajty. Tensor payload jest sumą rzeczywistych rozmiarów bloków tensorów opisanych w zweryfikowanym pliku, bez paddingu. Obie liczby są rozłączne, ale nie są upper bound RAM. Nie twierdzimy, że wszystkie zapisane tensory będą użyte lub że rzeczywista konfiguracja została już zastosowana.
@@ -104,3 +110,7 @@ Po audycie #503 (llama-cpp-2 NO-GO, własny most C ABI zostaje) jedyne miejsce �
 ## Admission V3 przydziału oraz finalizacja J2 (#638)
 
 W istniejącym `BEGIN IMMEDIATE` koordynator sprawdza bramki przydziału i dokładną decyzję `PURE_AI`, zapisując kanoniczny dowód wraz z zadaniem i lease. Poll i odczyt źródła modelu porównują dowód z autorytetem; legacy bez dowodu nie pozwala na ponowne wydanie zadania. `finalize_arena_result` ponownie waliduje przydział, wynik i checkpoint, zachowuje fencing v4, a następnie atomowo zapisuje checkpoint i historię J2 oraz rozlicza aktywny przydział i wynik. Powtórzenie nie odtwarza ruchu; konflikt istniejącego ID dziennika blokuje ponowne użycie. Nie jest to zgoda na rzeczywistą inferencję ani migrację.
+
+## Powrót do gotowości po czystym restarcie koordynatora (#899)
+
+W `WorkerInferenceDelivery.register_local_ready` dla wiersza `('unknown', NULL, NULL)` po sprawdzeniu biletu po aktualizacji (`worker_idle_update_recovery`) sprawdzany jest dodatkowo jednorazowy bilet czystego restartu (`consume_clean_restart_recovery`). Brak ważnego biletu lub dowolny konflikt nadal zwraca `blocked`.

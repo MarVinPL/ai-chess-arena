@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "generated_at": "2026-12-22T00:00:00Z",
+  "apps": {
+    "worker-android-qwen4-test": {
+      "latest": null,
+      "prerelease": {
+        "version": "0.1.10-test.2",
+        "version_code": 2000002,
+        "package": "pl.marvin.aichessarena.worker.nord",
+        "files": [
+          {
+            "abi": "arm64-v8a",
+            "url": "https://apk.example.test/qwen4-test/abc/worker-qwen4-test-2000002.apk",
+            "size": 77289357,
+            "sha256": "8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f"
+          }
+        ],
+        "signing": {
+          "type": "android-cert-sha256",
+          "value": "2bb4991bf7a7ed699c849224c52ec84fad39baa61b0e69157e3e44adfa658e37"
+        },
+        "notes": "Nowy przycisk",
+        "published_at": "2026-12-22T00:00:00Z"
+      }
+    }
+  }
+}
