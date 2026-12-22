@@ -127,7 +127,7 @@ pub(crate) fn verify_release_reply(
 /// Never follow cross-origin/HTTP redirects with the machine credential.
 #[allow(dead_code)]
 pub(crate) fn coordinator_endpoint(base: &str, action: &str) -> Result<reqwest::Url, String> {
-    if !matches!(action, "update-reserve" | "update-release" | "update-hold-status" | "update-pause-poll" | "update-resume-status" | "board-view" | "job-poll" | "job-result" | "ready" | "model-source" | "resource-poll" | "resource-validate" | "resource-models" | "resource-request" | "resource-complete" | "native-stop-handoff" | "native-stop-handoff-status" | "native-stop-proof-poll" | "native-stop-report" | "native-stop-recovery" | "journal-init-acquire" | "journal-init-complete" | "update-event" | "resume-authorize" | "resume-checkpoint") {
+    if !matches!(action, "update-reserve" | "update-release" | "update-hold-status" | "update-pause-poll" | "update-resume-status" | "board-view" | "job-poll" | "job-result" | "ready" | "model-source" | "resource-poll" | "resource-validate" | "resource-models" | "resource-request" | "resource-complete" | "native-stop-handoff" | "native-stop-handoff-status" | "native-stop-proof-poll" | "native-stop-report" | "native-stop-recovery" | "journal-init-acquire" | "journal-init-complete" | "update-event" | "resume-authorize" | "resume-checkpoint" | "command-poll" | "command-result" | "push-register") {
         return Err("Nieznana operacja koordynatora".into());
     }
     let url = crate::credential_vault::coordinator_url(base)?;
@@ -2598,5 +2598,14 @@ fn assigned_model_source_requires_exact_admission_identity() {
             bad["model"][field] = value;
             assert!(verify(&bad).is_err());
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn panel_command_endpoints_are_reachable() {
+    for action in ["command-poll", "command-result", "push-register"] {
+        let url = coordinator_endpoint("https://arena.example", action).unwrap();
+        assert_eq!(url.path(), format!("/api/remote-workers/{action}"));
     }
 }
