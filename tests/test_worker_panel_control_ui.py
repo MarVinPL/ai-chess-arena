@@ -1,0 +1,112 @@
+"""Panel commands in the Android Worker: consent, local Stop wins, closed list."""
+from pathlib import Path
+import shutil
+import subprocess
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1] / "remote_worker_gui"
+HTML = ROOT / "public" / "index.html"
+LIB = (ROOT / "src-tauri" / "src" / "lib.rs").read_text()
+
+SCRIPT = r'''
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const html=fs.readFileSync(process.argv[1],'utf8');
+const a=html.indexOf('const allowPanelControl='),b=html.indexOf('// Read-only assignment polling.',a);
+assert.ok(a>0&&b>a);
+function app(){
+ const nodes={},store={},calls=[],inbox=[];
+ const node=id=>nodes[id]??={id,value:'',checked:false,hidden:id==='panelControl',on:{},
+  addEventListener(name,fn){this.on[name]=fn;},click(){this.on.click?.();}};
+ node('server').value='https://arena.test';node('workerId').value='phone-worker-01';
+ const c={calls,inbox,node,store,setTimeout:fn=>{fn();},setInterval(){},
+  document:{hidden:false,getElementById:node,addEventListener(){}},
+  localStorage:{getItem:k=>store[k]??null,setItem:(k,v)=>{store[k]=v;},removeItem:k=>{delete store[k];}},
+  models:[],metered:false,downloadError:null,pushes:[],pushReady:true,pushError:null,Date,phoneWorkerEnabled:false,phonePaired:true,phoneModelBusy:false,localModelProbeInFlight:false,
+  comparisonStarted:false,checkingConnection:false,
+  connectionSnapshot:()=>({server:node('server').value,workerId:node('workerId').value}),
+  connectionIsCurrent:s=>s.workerId===node('workerId').value,
+  activatePhoneJobPolling:()=>(c.phoneWorkerEnabled=true),stopNewPhoneJobs:()=>{c.phoneWorkerEnabled=false;}};
+ c.window={__TAURI__:{core:{invoke:async(name,args)=>{
+  if(name==='phone_inference_supported')return true;
+  if(name==='network_is_metered')return c.metered;
+  if(name==='remove_phone_model'){c.models.push(['remove',args]);return true;}
+  if(name==='download_phone_model'){c.models.push(['download',args]);if(c.downloadError)throw c.downloadError;return {};}
+  if(name==='register_panel_push'){c.pushes.push(args);if(c.pushError)throw c.pushError;return c.pushReady;}
+  calls.push([name,args]);
+  if(name==='poll_panel_command'){const next=args.allowed&&inbox.length?inbox.shift():null;return next?{state:'command',command_id:'a'.repeat(32),...(typeof next==='string'?{kind:next}:next)}:{state:'none'};}
+ }}}};
+ vm.createContext(c);vm.runInContext(html.slice(a,b),c);
+ c.reasons=()=>calls.filter(x=>x[0]==='report_panel_command').map(x=>x[1].reason);
+ c.settle=async()=>{for(let i=0;i<20;i++)await new Promise(r=>setImmediate(r));};
+ c.toggle=async on=>{node('allowPanelControl').checked=on;node('allowPanelControl').on.change();await c.settle();};
+ c.command=async kind=>{inbox.push(kind);await vm.runInContext('pollPanelCommand()',c);};
+ return c;
+}
+(async()=>{
+ let c=app();await c.settle();
+ assert.equal(c.node('panelControl').hidden,false);
+ await c.command('start');
+ assert.deepEqual(c.calls,[]);                       // off by default: total silence
+ assert.deepEqual(c.pushes,[]);
+ c.inbox.length=0;await c.toggle(true);
+ assert.deepEqual(c.pushes.map(x=>x.ask),[true]);      // asked once, with the switch
+ assert.match(c.node('panelControlStatus').textContent,/powiadomienie/);
+ await c.command('start');assert.equal(c.phoneWorkerEnabled,true);
+ await c.command('stop');assert.equal(c.phoneWorkerEnabled,false);
+ vm.runInContext('setStoppedOnPhone(true)',c);
+ await c.command('start');assert.equal(c.phoneWorkerEnabled,false);
+ vm.runInContext('setStoppedOnPhone(false)',c);
+ c.phoneModelBusy=true;await c.command('start');c.phoneModelBusy=false;
+ await c.command('erase');
+ c.phonePaired=false;await c.command('start');
+ assert.deepEqual(c.reasons(),[null,null,'stopped_on_phone','busy','unsupported','not_connected']);
+ assert.equal(c.pushes.length,1);
+ c.calls.length=0;await c.toggle(false);
+ assert.deepEqual(c.calls.map(x=>x[1].allowed),[false]); // the Arena is told once
+ await c.command('start');assert.equal(c.calls.length,1);
+ await c.toggle(true);assert.equal(c.pushes.length,2);  // the Arena forgot the token
+ c=app();c.pushReady=false;await c.settle();await c.toggle(true);await c.command('stop');
+ assert.equal(c.pushes.length,1);                       // no hammering when it is off
+ assert.doesNotMatch(c.node('panelControlStatus').textContent,/powiadomienie/);
+ c.document.hidden=true;c.calls.length=0;await c.command('start');assert.deepEqual(c.calls,[]);
+ c.document.hidden=false;c.node('workerId').value='phone-worker-02'; // consent belongs to one identity
+ await c.command('start');assert.deepEqual(c.calls,[]);assert.equal(c.phoneWorkerEnabled,false);
+ // Switched on before the app started: the permission is asked again, and a failure is shown.
+ c=app();c.pushError='Nie udało się włączyć powiadomień: SERVICE_NOT_AVAILABLE';
+ c.store['arena-panel-allowed:https://arena.test|phone-worker-01']='1';
+ await c.command('stop');await c.settle();
+ assert.deepEqual(c.pushes.map(x=>x.ask),[true]);
+ assert.match(c.node('panelControlStatus').textContent,/SERVICE_NOT_AVAILABLE/);
+// Model commands: Wi-Fi only for downloads, never during jobs, the error comes back.
+ c=app();await c.settle();await c.toggle(true);c.calls.length=0;
+ const download={kind:'download',model_id:11,version_id:3},remove={kind:'remove',sha256:'b'.repeat(64)};
+ c.metered=true;await c.command(download);c.metered=false;
+ assert.deepEqual(c.models,[]);
+ await c.command(download);await c.command(remove);
+ c.phoneWorkerEnabled=true;await c.command(remove);c.phoneWorkerEnabled=false;
+ c.downloadError='Arena odmówiła';await c.command(download);
+ assert.deepEqual(c.reasons(),['no_wifi',null,null,'busy','failed']);
+ assert.equal(c.models[0][1].modelId,11);
+ assert.deepEqual(Object.keys(c.models[1][1]),['commandId']); // the page never names a file
+ assert.equal(c.calls.filter(x=>x[0]==='report_panel_command').at(-1)[1].detail,'Arena odmówiła');
+ assert.equal(c.phoneModelBusy,false);
+})().catch(e=>{console.error(e);process.exit(1);});
+'''
+
+
+def test_consent_and_local_stop_behaviour():
+    if not shutil.which("node"):
+        pytest.skip("Node.js required")
+    done = subprocess.run(["node", "-e", SCRIPT, str(HTML)], capture_output=True, text=True, timeout=30)
+    assert done.returncode == 0, done.stderr
+
+
+def test_local_stop_and_start_are_remembered():
+    html = HTML.read_text()
+    assert html.count("setStoppedOnPhone(true);stopNewPhoneJobs();") == 2
+    assert "setStoppedOnPhone(false);activatePhoneJobPolling();" in html
+
+
+def test_commands_are_registered():
+    assert "poll_panel_command, report_panel_command, register_panel_push," in LIB

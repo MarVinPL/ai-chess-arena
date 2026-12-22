@@ -32,6 +32,37 @@ unsafe extern "system" fn native_preparation_allowed(
     if allowed && !PREPARATION_REVOKED.load(Ordering::Acquire) { jni::sys::JNI_TRUE } else { jni::sys::JNI_FALSE }
 }
 
+type TransferProgress = Box<dyn FnMut(u64, u64) + Send>;
+static PROGRESS: Mutex<Option<TransferProgress>> = Mutex::new(None);
+
+/// Display only: never authorizes, delays or fails the transfer.
+unsafe extern "system" fn native_transfer_progress(
+    _env: EnvUnowned<'_>, _class: JClass<'_>,
+    received: jni::sys::jlong, total: jni::sys::jlong,
+) {
+    let _ = std::panic::catch_unwind(|| {
+        let (Ok(received), Ok(total)) = (u64::try_from(received), u64::try_from(total)) else { return };
+        if let Ok(mut slot) = PROGRESS.lock() {
+            if let Some(report) = slot.as_mut() { report(received, total); }
+        }
+    });
+}
+
+struct ProgressScope;
+impl ProgressScope {
+    fn enter(progress: impl FnMut(u64, u64) + Send + 'static) -> Self {
+        // A panic in an earlier callback must not hide progress for good.
+        *PROGRESS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Box::new(progress));
+        PROGRESS.clear_poison();
+        Self
+    }
+}
+impl Drop for ProgressScope {
+    fn drop(&mut self) {
+        *PROGRESS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    }
+}
+
 struct PreparationScope;
 impl PreparationScope {
     fn enter(check: Arc<Mutex<PreparationCheck>>) -> Result<Self, String> {
@@ -61,6 +92,22 @@ fn with_android_files<T>(
         }
         Ok(action(env, context, &files)?)
     }).map_err(|e| e.0)
+}
+
+/// ConnectivityManager.isActiveNetworkMetered; also true when there is no network.
+pub(crate) fn active_network_is_metered() -> Result<bool, String> {
+    with_android_files(|env, context, _| {
+        let failed = "Nie można sprawdzić rodzaju sieci";
+        let name = env.new_string("connectivity").map_err(|_| failed)?;
+        let manager = env.call_method(context, jni::jni_str!("getSystemService"),
+                jni::jni_sig!("(Ljava/lang/String;)Ljava/lang/Object;"), &[(&name).into()])
+            .map_err(|_| failed)?.l().map_err(|_| failed)?;
+        if manager.is_null() {
+            return Err(failed.into());
+        }
+        env.call_method(&manager, jni::jni_str!("isActiveNetworkMetered"), jni::jni_sig!("()Z"), &[])
+            .map_err(|_| failed)?.z().map_err(|_| failed.into())
+    })
 }
 
 /// Read and clear the Java exception of a failed transfer. Left pending, jni replaces
@@ -128,11 +175,15 @@ fn download_verified_gguf_via_http3(
             .map_err(|_| "Brak mostu QUIC")?.l().map_err(|_| "Brak mostu QUIC")?;
         if class.is_null() { return Err("Brak mostu QUIC".into()); }
         let class = unsafe { JClass::from_raw(env, class.into_raw()) };
-        // SAFETY: native_preparation_allowed matches the static `(Z)Z` signature.
+        // SAFETY: native_preparation_allowed matches the static `(Z)Z` signature
+        // and native_transfer_progress matches the static `(JJ)V` signature.
         unsafe {
             env.register_native_methods(&class, &[NativeMethod::from_raw_parts(
                 jni::jni_str!("nativePreparationAllowed"), jni::jni_str!("(Z)Z"),
                 native_preparation_allowed as *mut std::ffi::c_void,
+            ), NativeMethod::from_raw_parts(
+                jni::jni_str!("nativeTransferProgress"), jni::jni_str!("(JJ)V"),
+                native_transfer_progress as *mut std::ffi::c_void,
             )])
         }.map_err(|_| "Nie można zarejestrować kontroli dzierżawy")?;
         let result = env.call_static_method(
@@ -182,7 +233,7 @@ async fn download_with_controlled_fallback<P, L>(
     approved: &ApprovedGguf, progress: P, mut check_preparation_lease: L,
     reserve_bytes: u64,
 ) -> Result<(PathBuf, String), String>
-where P: FnMut(u64, u64), L: FnMut(bool) -> Result<(), String> + Send + 'static {
+where P: FnMut(u64, u64) + Send + 'static, L: FnMut(bool) -> Result<(), String> + Send + 'static {
     validate_model_source(approved)?;
     check_preparation_lease(true)?;
     if crate::android_update_recovery::load_pending()?.is_some()
@@ -201,6 +252,7 @@ where P: FnMut(u64, u64), L: FnMut(bool) -> Result<(), String> + Send + 'static 
             }
             check_preparation_lease(force)
         })));
+        let _progress = ProgressScope::enter(progress);
         // Caller must execute on a background worker; no automatic retry
         // after any HttpEngine failure (including revoked lease or bad bytes).
         let result = download_verified_gguf_via_http3(approved, check.clone(), reserve_bytes)?;
@@ -326,6 +378,25 @@ where
         if let Some(observation) = observation { observation.publish(_gate.cache_mutation()); }
         Ok((path, protocol, proof, memory_estimate))
     }).await.map_err(|_| "Preparation transport task failed".to_owned())?
+}
+
+/// Test app only: write and read back one small file in the public Downloads.
+pub(crate) fn probe_downloads_folder() -> Result<String, String> {
+    with_android_files(|env, context, _| {
+        let loader = env.call_method(context, jni::jni_str!("getClassLoader"), jni::jni_sig!("()Ljava/lang/ClassLoader;"), &[])
+            .map_err(|_| "Brak classloadera")?.l().map_err(|_| "Brak classloadera")?;
+        let name = env.new_string("pl.marvin.aichessarena.worker.WorkerQuicTransport")
+            .map_err(|_| "Brak nazwy mostu")?;
+        let class = env.call_method(&loader, jni::jni_str!("loadClass"), jni::jni_sig!("(Ljava/lang/String;)Ljava/lang/Class;"),
+            &[JValue::Object(name.as_ref())])
+            .map_err(|_| "Brak mostu")?.l().map_err(|_| "Brak mostu")?;
+        if class.is_null() { return Err("Brak mostu".into()); }
+        let result = env.call_static_method(unsafe { JClass::from_raw(env, class.into_raw()) }, jni::jni_str!("probeDownloadsFolder"),
+            jni::jni_sig!("(Landroid/content/Context;)Ljava/lang/String;"), &[JValue::Object(context)])
+            .map_err(|_| "Test folderu nie ruszył")?.l().map_err(|_| "Brak wyniku testu")?;
+        if result.is_null() { return Err("Brak wyniku testu".into()); }
+        Ok(crate::jni_bridge::object_to_string(env, result).map_err(|_| "Nieprawidłowy wynik testu")?)
+    })
 }
 
 /// Explicit fixed-host HEAD diagnostic, independent of model transfer.

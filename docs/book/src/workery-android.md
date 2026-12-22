@@ -274,6 +274,8 @@ Po otwarciu aplikacji „Sprawdź połączenie HTTPS” uruchamia się samo (jed
 
 Na Androidzie w diagnostyce natywnej jest blok „Model na telefon”. „Pokaż modele do pobrania” wywołuje natywną komendę `list_phone_models` (trasa `resource-models`); WebView dostaje tylko nazwę, plik, rozmiar, SHA-256 i licencję, nigdy token ani identyfikator rezerwacji. „Pobierz” wywołuje `download_phone_model`: rezerwacja `resource-request`, istniejące `download_reserved_preparation` (weryfikacja rozmiaru i SHA-256, bramka dysku), zapis gotowości natywnej (#829) i raport `resource-complete` z rzeczywistym skrótem i rozmiarem pliku. Przy błędzie aplikacja wysyła `failed`; gdy i to się nie uda, Admin zwalnia wygasłą rezerwację w panelu. Pobieranie jest zablokowane, gdy telefon odbiera zadania. Rezerwacja trwa 15 minut, więc duży model na wolnym łączu może nie zdążyć.
 
+Od #926 przy pobieranym modelu widać pasek: pobrane i pełny rozmiar, procent, szybkość i szacowany czas, a po pobraniu informację o sprawdzaniu SHA-256. Postęp zgłaszają obie ścieżki transferu: `WorkerQuicTransport.kt` (Android 14+) przez JNI `nativeTransferProgress` oraz reqwest na starszych systemach. Rust wysyła go do ekranu zdarzeniem `phone-model-download-progress` najwyżej co pół sekundy. Zdarzenie służy tylko do wyświetlania i nie wpływa na rezerwację, bramkę miejsca ani weryfikację pliku. Pobieranie nadal wymaga otwartej aplikacji (#854). Test na telefonie: NOT VERIFIED.
+
 ## Raport wersji (#375, #822)
 
 Moduł raportu wersji nazywa się teraz `worker_version_report.rs` (wcześniej `android_version_report.rs`) i działa też na desktopie. Na Androidzie zachowanie bez zmian: kod wersji z Package Managera, `evidence_kind: package_manager`, protokół telefonu 3. Raport idzie po każdym udanym „Sprawdź połączenie”, także gdy telefon nie obsługuje inferencji.
@@ -355,3 +357,17 @@ R8 pozostaje wyłączony, bo Rust wywołuje klasy Workera po nazwie przez JNI. `
 
 
 Gdy pobrany APK przejdzie weryfikację, a Android nie pozwala aplikacji instalować pakietów, zakładka „Aktualizacje” pokazuje przycisk „Zezwól na instalowanie”, który otwiera ekran „Instaluj nieznane aplikacje” dla Workera. Po włączeniu zgody pobierz aktualizację jeszcze raz.
+
+## Polecenia z panelu na telefonie
+
+Przełącznik „Pozwól sterować z panelu” jest pod statusem lokalnej inferencji, tylko na Androidzie, i domyślnie jest wyłączony. Bez zgody aplikacja nie odpytuje o polecenia. Ze zgodą robi to co 7 sekund, gdy jest na ekranie (`poll_panel_command`, `report_panel_command`; token zostaje w części natywnej). Polecenie „Pobierz model” działa tylko po Wi-Fi (sieć bez limitu danych) i korzysta z tej samej drogi co przycisk „Pobierz”; „Usuń model” kasuje jeden plik z pamięci aplikacji (`remove_phone_model`). Pakietu Qwen4 te polecenia nie obejmują. Aplikacja odmawia, gdy odbiera zadania (przy pobieraniu i usuwaniu), gdy pobiera model, porównuje silniki, nie ma połączenia albo gdy na telefonie naciśnięto Stop lub Pauzę.
+
+Podczas odbierania zadań aplikacja prosi system o niewygaszanie ekranu (`navigator.wakeLock`), bo po zgaszeniu przestaje liczyć.
+
+### Powiadomienie o poleceniu
+
+Po włączeniu zgody aplikacja pobiera z Areny identyfikatory Firebase, prosi Androida o zgodę na powiadomienia i rejestruje token (`register_panel_push`, `android_push.rs`, `WorkerPush.kt`). Gdy aplikacji nie ma na ekranie, Start i „Sprawdź połączenie” pokazują powiadomienie „Polecenie z panelu Areny”. Trzeba go dotknąć w ciągu 10 minut. Aplikacja nie uruchamia się sama. Stop nie wysyła powiadomienia, bo poza ekranem aplikacja nie bierze nowych zadań.
+
+`inject_package_installer.py` dodaje `firebase-messaging` w stałej wersji, usługę `WorkerPushService` i wyłącza automatyczne tworzenie tokenu. Plik `google-services.json` nie jest częścią repozytorium ani APK. Powiadomienia wymagają usług Google Play. Na Xiaomi mogą wymagać włączenia autostartu i zdjęcia ograniczeń baterii.
+
+Tylko aplikacja testowa ma na samej górze, pod nagłówkiem, przycisk „Test folderu w Pobranych” (wynik widać pod nim): tworzy `Download/AiChessArena/`, zapisuje i odczytuje tam mały plik bez żadnych uprawnień i zostawia go do obejrzenia.

@@ -117,7 +117,7 @@ input[type=range]{accent-color:var(--ac);min-height:44px}
 #comparisonContenders p,#comparisonPairs p{margin:6px 0}
 #comparisonBrowse select{width:100%;min-height:44px}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}}
-</style></head><body><main class="shell"><header class="top"><div class="brand"><svg class="brand-mark" aria-hidden="true" focusable="false" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#3fd0bd"/><path fill="#06201d" d="M17 55h31v-6h-3c0-10-1-18-5-25-2-5-1-10 2-14-6 0-11 2-14 6l-3-5-2 7c-4 3-7 8-8 14-1 3 1 5 4 5 3 0 4-2 7-3 2-1 5-1 6-3 1 4-3 8-6 12-3 4-5 7-5 9h-4z"/><circle cx="25" cy="22" r="1.8" fill="#3fd0bd"/></svg><div><div class="eyebrow">AI CHESS ARENA · REMOTE WORKER</div><h1>Worker Areny</h1><p>Ty decydujesz, kiedy i ile zasobów udostępniasz.</p></div></div><div class="top-pills"><span class="pill" id="version">Wersja: sprawdzanie…</span><span class="pill" id="status">● Niepołączony</span></div></header><div class="grid"><section class="panel" id="worker-tab-connect" data-worker-tab="connect"><h2>Połącz z Areną</h2><label for="server" class="step-label">Adres serwera HTTPS</label><input id="server" type="text" value="https://arena.148-113-182-137.sslip.io" placeholder="https://arena.148-113-182-137.sslip.io" autocomplete="off"><label for="workerId">Identyfikator komputera</label><input id="workerId" type="text" placeholder="np. komputer_domowy_01" autocomplete="off"><label for="deviceLabel">Nazwa urządzenia (opcjonalnie)</label><div class="token-row"><input id="deviceLabel" type="text" maxlength="40" placeholder="np. telefon_marcina" autocomplete="off"><button id="applyDeviceLabel" type="button" class="secondary">Użyj w identyfikatorze</button></div><label for="code" class="step-label">Token dostępu</label><p class="muted" id="tokenSavedNote" role="status" hidden>Token zapisany w tym urządzeniu.</p><button id="changeToken" type="button" class="secondary" hidden>Zmień token</button><div class="token-row" id="tokenEntryRow"><input id="code" type="password" placeholder="Token wygenerowany w panelu Areny" autocomplete="off"><button id="toggleTokenVisibility" type="button" class="secondary" aria-controls="code" aria-pressed="false">Pokaż</button></div><label id="rememberTokenLabel"><input id="rememberToken" type="checkbox" checked> Zapamiętaj token bezpiecznie na tym komputerze</label><div class="buttons step-actions"><button id="saveToken" type="button">Zapisz token</button><button id="pair" type="button" aria-describedby="connectionFeedback">Sprawdź połączenie HTTPS</button><div id="connectionFeedback" class="connection-feedback" role="status" aria-live="polite" aria-atomic="true" data-state="idle"><span id="connectionFeedbackIcon" aria-hidden="true">ⓘ</span><span id="connectionFeedbackText">Nie sprawdzono jeszcze połączenia.</span></div><button id="previewJob" type="button" class="secondary" disabled>Sprawdź przydzielone zadanie</button><button class="secondary" id="forgetToken" type="button">Usuń zapisany token</button><button class="secondary" id="disconnect" disabled>Odłącz</button></div><p class="muted" id="jobFeedback" role="status" aria-live="polite">Podgląd zadania wymaga zaakceptowanego tokenu. Nie uruchamia obliczeń.</p><p class="muted">Token musi zostać wcześniej wygenerowany przez administratora Areny.</p></section><section class="panel" id="worker-tab-limits" data-worker-tab="limits"><h2>Limity zasobów</h2><div id="legacyResourceControls"><p class="muted">Ustawienia poglądowe — nie potwierdzają egzekwowania limitów.</p><label for="cpu">CPU: <strong id="cpuValue">50%</strong></label><input id="cpu" type="range" min="10" max="90" step="10" value="50"><label for="ram">RAM: <strong id="ramValue">2048 MB</strong></label><input id="ram" type="range" min="512" max="8192" step="512" value="2048"><label for="gpu">GPU: <strong id="gpuValue">Wyłączone</strong></label><input id="gpu" type="checkbox"></div>
+</style></head><body><main class="shell"><header class="top"><div class="brand"><svg class="brand-mark" aria-hidden="true" focusable="false" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#3fd0bd"/><path fill="#06201d" d="M17 55h31v-6h-3c0-10-1-18-5-25-2-5-1-10 2-14-6 0-11 2-14 6l-3-5-2 7c-4 3-7 8-8 14-1 3 1 5 4 5 3 0 4-2 7-3 2-1 5-1 6-3 1 4-3 8-6 12-3 4-5 7-5 9h-4z"/><circle cx="25" cy="22" r="1.8" fill="#3fd0bd"/></svg><div><div class="eyebrow">AI CHESS ARENA · REMOTE WORKER</div><h1>Worker Areny</h1><p>Ty decydujesz, kiedy i ile zasobów udostępniasz.</p></div></div><div class="top-pills"><span class="pill" id="version">Wersja: sprawdzanie…</span><span class="pill" id="status">● Niepołączony</span></div></header><div id="testDownloadsTop" hidden><div class="buttons"><button id="testDownloadsFolder" type="button" class="secondary">Test folderu w Pobranych</button></div><p class="muted" id="testDownloadsFolderState" role="status" aria-live="polite"></p></div><div class="grid"><section class="panel" id="worker-tab-connect" data-worker-tab="connect"><h2>Połącz z Areną</h2><label for="server" class="step-label">Adres serwera HTTPS</label><input id="server" type="text" value="https://arena.148-113-182-137.sslip.io" placeholder="https://arena.148-113-182-137.sslip.io" autocomplete="off"><label for="workerId">Identyfikator komputera</label><input id="workerId" type="text" placeholder="np. komputer_domowy_01" autocomplete="off"><label for="deviceLabel">Nazwa urządzenia (opcjonalnie)</label><div class="token-row"><input id="deviceLabel" type="text" maxlength="40" placeholder="np. telefon_marcina" autocomplete="off"><button id="applyDeviceLabel" type="button" class="secondary">Użyj w identyfikatorze</button></div><label for="code" class="step-label">Token dostępu</label><p class="muted" id="tokenSavedNote" role="status" hidden>Token zapisany w tym urządzeniu.</p><button id="changeToken" type="button" class="secondary" hidden>Zmień token</button><div class="token-row" id="tokenEntryRow"><input id="code" type="password" placeholder="Token wygenerowany w panelu Areny" autocomplete="off"><button id="toggleTokenVisibility" type="button" class="secondary" aria-controls="code" aria-pressed="false">Pokaż</button></div><label id="rememberTokenLabel"><input id="rememberToken" type="checkbox" checked> Zapamiętaj token bezpiecznie na tym komputerze</label><div class="buttons step-actions"><button id="saveToken" type="button">Zapisz token</button><button id="pair" type="button" aria-describedby="connectionFeedback">Sprawdź połączenie HTTPS</button><div id="connectionFeedback" class="connection-feedback" role="status" aria-live="polite" aria-atomic="true" data-state="idle"><span id="connectionFeedbackIcon" aria-hidden="true">ⓘ</span><span id="connectionFeedbackText">Nie sprawdzono jeszcze połączenia.</span></div><button id="previewJob" type="button" class="secondary" disabled>Sprawdź przydzielone zadanie</button><button class="secondary" id="forgetToken" type="button">Usuń zapisany token</button><button class="secondary" id="disconnect" disabled>Odłącz</button></div><p class="muted" id="jobFeedback" role="status" aria-live="polite">Podgląd zadania wymaga zaakceptowanego tokenu. Nie uruchamia obliczeń.</p><p class="muted">Token musi zostać wcześniej wygenerowany przez administratora Areny.</p></section><section class="panel" id="worker-tab-limits" data-worker-tab="limits"><h2>Limity zasobów</h2><div id="legacyResourceControls"><p class="muted">Ustawienia poglądowe — nie potwierdzają egzekwowania limitów.</p><label for="cpu">CPU: <strong id="cpuValue">50%</strong></label><input id="cpu" type="range" min="10" max="90" step="10" value="50"><label for="ram">RAM: <strong id="ramValue">2048 MB</strong></label><input id="ram" type="range" min="512" max="8192" step="512" value="2048"><label for="gpu">GPU: <strong id="gpuValue">Wyłączone</strong></label><input id="gpu" type="checkbox"></div>
 <section id="nativePreferencesPanel" aria-labelledby="nativePreferencesTitle" hidden>
 <h3 id="nativePreferencesTitle">Preferencje operatora Android</h3>
 <p class="muted" id="preferencesHelp">Zapis lokalny, także offline. Przygotowanie sprawdza wymagane limity dysku i energii; zastosowanie limitów wykonania pozostaje niezweryfikowane (#295). Nieznane to nie to samo co świadomie nieskonfigurowane. Zero bajtów maksymalnej pamięci wyklucza dodatnie zapotrzebowanie.</p>
@@ -355,7 +355,7 @@ document.getElementById('workerEngineList').addEventListener('change',async even
 });
 void refreshEngines();
 </script>
-</div><p id="localInferenceStatus" class="muted" role="status" aria-live="polite">Aby liczyć na telefonie, uruchom lokalny llama.cpp na porcie 8088, a następnie sprawdź połączenie z Areną.</p></section><section class="panel job-panel" id="worker-tab-job" data-worker-tab="job"><h2>Aktualne zadanie</h2><div class="metric">Model podglądu: <strong id="jobModel" style="word-break:break-all">Brak</strong></div><div class="metric">FEN: <strong id="jobPosition" style="word-break:break-all">—</strong></div><div class="metric">ID: <strong id="jobMove">—</strong></div><div class="metric"><span class="muted">Model SHA-256</span><strong id="myAssignedModel">Brak</strong></div><div class="metric"><span class="muted">Zadanie</span><strong id="myAssignedGame">—</strong></div><div class="metric"><span class="muted">Wykonywanie</span><strong id="myAssignedStatus">Brak przydziału</strong></div><div id="myWorkerBoardSection" hidden><p class="muted" id="myWorkerBoardTitle"></p><div id="myWorkerBoard" class="worker-board" role="img" aria-label="Szachownica partii wykonywanej przez ten telefon"></div><p class="muted" id="myWorkerBoardProgress" role="status"></p></div><p class="muted" id="myWorkerBoardEmpty">Brak aktywnej partii przypisanej do tego telefonu.</p></section><section class="panel" id="worker-tab-limits-device" data-worker-tab="limits"><h2>Stan urządzenia</h2><div class="metric"><span class="muted">Połączenie</span><span class="status" id="connectionStatus">Nieaktywne</span></div><div class="metric"><span class="muted">Wykonywanie obliczeń</span><strong>Wyłączone</strong></div><div class="metric"><span class="muted">Wykorzystanie zasobów</span><strong>Brak pomiaru</strong></div>
+</div><p id="localInferenceStatus" class="muted" role="status" aria-live="polite">Aby liczyć na telefonie, uruchom lokalny llama.cpp na porcie 8088, a następnie sprawdź połączenie z Areną.</p><div id="panelControl" hidden><label><input id="allowPanelControl" type="checkbox" aria-describedby="panelControlHelp"> Pozwól sterować z panelu</label><p id="panelControlHelp" class="muted">Administrator Areny może wtedy sprawdzić połączenie, włączyć i zatrzymać odbieranie zadań oraz pobierać (tylko po Wi-Fi) i usuwać modele. Może też pozwolić na to Claude’owi. Limity telefonu nadal obowiązują. Po kliknięciu Stop na telefonie tylko Start na telefonie wznowi pracę.</p><p id="panelControlStatus" class="muted" role="status" aria-live="polite">Sterowanie z panelu wyłączone.</p></div></section><section class="panel job-panel" id="worker-tab-job" data-worker-tab="job"><h2>Aktualne zadanie</h2><div class="metric">Model podglądu: <strong id="jobModel" style="word-break:break-all">Brak</strong></div><div class="metric">FEN: <strong id="jobPosition" style="word-break:break-all">—</strong></div><div class="metric">ID: <strong id="jobMove">—</strong></div><div class="metric"><span class="muted">Model SHA-256</span><strong id="myAssignedModel">Brak</strong></div><div class="metric"><span class="muted">Zadanie</span><strong id="myAssignedGame">—</strong></div><div class="metric"><span class="muted">Wykonywanie</span><strong id="myAssignedStatus">Brak przydziału</strong></div><div id="myWorkerBoardSection" hidden><p class="muted" id="myWorkerBoardTitle"></p><div id="myWorkerBoard" class="worker-board" role="img" aria-label="Szachownica partii wykonywanej przez ten telefon"></div><p class="muted" id="myWorkerBoardProgress" role="status"></p></div><p class="muted" id="myWorkerBoardEmpty">Brak aktywnej partii przypisanej do tego telefonu.</p></section><section class="panel" id="worker-tab-limits-device" data-worker-tab="limits"><h2>Stan urządzenia</h2><div class="metric"><span class="muted">Połączenie</span><span class="status" id="connectionStatus">Nieaktywne</span></div><div class="metric"><span class="muted">Wykonywanie obliczeń</span><strong>Wyłączone</strong></div><div class="metric"><span class="muted">Wykorzystanie zasobów</span><strong>Brak pomiaru</strong></div>
 <section id="androidHardwarePanel" aria-labelledby="androidHardwareTitle" hidden>
 <h3 id="androidHardwareTitle">Sprzęt Androida</h3>
 <button id="readHardwareProfile" type="button" class="secondary">Odczytaj profil sprzętowy</button>
@@ -711,6 +711,29 @@ document.getElementById('checkNativeDiagnostics').addEventListener('click',()=>{
 // #830: the person at the phone picks a model; download is native, verified and reported.
 let phoneModelBusy=false;
 function formatModelSize(bytes){return (bytes/1073741824>=1?(bytes/1073741824).toFixed(2)+' GiB':(bytes/1048576).toFixed(0)+' MiB');}
+// #926: progress of the one running download, shown on the card of that model.
+// Display only: the native side checks size and SHA-256 on its own.
+let phoneModelProgress=null;
+function showPhoneModelProgress(model,button){
+ const box=document.createElement('div'),text=document.createElement('div'),bar=document.createElement('progress');
+ text.textContent='Czekam na początek pobierania…';
+ bar.style.width='100%';bar.style.height='12px';bar.style.accentColor='#3b82f6';
+ bar.max=model.size_bytes;bar.value=0;bar.setAttribute('aria-label','Postęp pobierania '+model.file);
+ box.append(text,bar);button.closest('li').append(box);
+ delete nordFileSamples.phoneModel;
+ phoneModelProgress={size:model.size_bytes,box,text,bar};
+}
+function hidePhoneModelProgress(){phoneModelProgress?.box.remove();phoneModelProgress=null;}
+if(window.__TAURI__?.event?.listen){
+ void window.__TAURI__.event.listen('phone-model-download-progress',event=>{
+  const p=phoneModelProgress,done=Number(event.payload?.received),total=Number(event.payload?.total);
+  if(!p||total!==p.size||!Number.isSafeInteger(done)||done<0||done>total)return;
+  const complete=done===total;
+  p.bar.value=done;if(complete)p.bar.style.accentColor='#f59e0b';
+  p.text.textContent=nordSize(done,total)+' / '+nordSize(total,total)+' ('+(Math.floor(done*1000/total)/10).toFixed(1)+'%)'
+   +(complete?' — pobrany, sprawdzam SHA-256…':nordRateEta('phoneModel',done,total));
+ }).catch(()=>{});
+}
 async function listPhoneModels(){
  const invoke=window.__TAURI__?.core?.invoke;
  const status=document.getElementById('phoneModelStatus');
@@ -758,13 +781,14 @@ async function downloadPhoneModel(model,button){
  document.querySelectorAll('#phoneModelList button').forEach(b=>{b.disabled=true;});
  const snapshot=connectionSnapshot();
  status.textContent='Pobieram '+model.file+' ('+formatModelSize(model.size_bytes)+'). Nie zamykaj aplikacji, rezerwacja trwa 15 minut.';
+ showPhoneModelProgress(model,button);
  try{
   await invoke('download_phone_model',{server:snapshot.server,workerId:snapshot.workerId,modelId:model.model_id,versionId:model.version_id});
   status.textContent='Model pobrany i sprawdzony (SHA-256). Arena zwolniła rezerwację. Uruchom odbieranie zadań, aby zgłosić gotowość.';
  }catch(error){
   status.textContent='Pobieranie nieudane: '+String(error||'nieznany błąd');
  }finally{
-  phoneModelBusy=false;
+  phoneModelBusy=false;hidePhoneModelProgress();
   document.querySelectorAll('#phoneModelList button').forEach(b=>{b.disabled=false;});
   if(button&&connectionIsCurrent(snapshot))button.focus();
  }
@@ -781,9 +805,21 @@ function refreshPhoneButtons(){
  phoneStartButton.disabled=!phoneSupported||!phonePaired||phoneWorkerEnabled;
  phonePauseButton.disabled=!phoneWorkerEnabled;
  phoneStopButton.disabled=!phoneWorkerEnabled;
+ void keepScreenForJobs();
  const resume=document.getElementById('resumeWorkerGame');
  if(resume)resume.disabled=phoneWorkerEnabled||resumeReadinessState!=='no_checkpoint';
 }
+// The app works only on screen, so the screen stays on while jobs are accepted.
+let jobScreenLock=null;
+async function keepScreenForJobs(){
+ if(!phoneWorkerEnabled){const held=jobScreenLock;jobScreenLock=null;try{await held?.release();}catch(_){}return;}
+ if(document.hidden||(jobScreenLock&&!jobScreenLock.released))return;
+ try{
+  const lock=await navigator.wakeLock?.request('screen');
+  if(phoneWorkerEnabled)jobScreenLock=lock||null;else await lock?.release();
+ }catch(_){jobScreenLock=null;}
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)void keepScreenForJobs();});
 async function processOnePhoneMove(){
  const invoke=window.__TAURI__?.core?.invoke;
  if(!phonePaired||!phoneWorkerEnabled||phoneWorkerRunning||document.hidden||localModelProbeInFlight||typeof invoke!=='function')return;
@@ -838,7 +874,7 @@ function activatePhoneJobPolling(){
  void processOnePhoneMove();
  return true;
 }
-phoneStartButton.addEventListener('click',()=>{activatePhoneJobPolling();});
+phoneStartButton.addEventListener('click',()=>{setStoppedOnPhone(false);activatePhoneJobPolling();});
 function stopNewPhoneJobs(){
  phoneWorkerEnabled=false;
  phoneInferenceStatus.textContent=phoneWorkerRunning
@@ -846,9 +882,113 @@ function stopNewPhoneJobs(){
   :'Nowe zadania na telefonie zostały wstrzymane.';
  refreshPhoneButtons();
 }
-phonePauseButton.addEventListener('click',stopNewPhoneJobs);
-phoneStopButton.addEventListener('click',stopNewPhoneJobs);
+phonePauseButton.addEventListener('click',()=>{setStoppedOnPhone(true);stopNewPhoneJobs();});
+phoneStopButton.addEventListener('click',()=>{setStoppedOnPhone(true);stopNewPhoneJobs();});
 setInterval(()=>{void processOnePhoneMove();},7000);
+
+// Commands from the panel: collected only on screen and only with the switch on.
+// A Stop pressed on the phone wins until Start is pressed on the phone.
+const allowPanelControl=document.getElementById('allowPanelControl');
+const panelControlStatus=document.getElementById('panelControlStatus');
+let panelCommandInFlight=false;
+let panelControlAnnounced=null;
+let panelPush={key:null,ready:false,retryAt:0,ask:true};
+function panelControlKey(name){
+ const snapshot=connectionSnapshot();
+ return 'arena-panel-'+name+':'+snapshot.server+'|'+snapshot.workerId;
+}
+function panelControlFlag(name){try{return localStorage.getItem(panelControlKey(name))==='1';}catch(_){return false;}}
+function setPanelControlFlag(name,on){
+ try{if(on)localStorage.setItem(panelControlKey(name),'1');else localStorage.removeItem(panelControlKey(name));return true;}catch(_){return false;}
+}
+function setStoppedOnPhone(on){setPanelControlFlag('stopped',on);}
+function renderPanelControl(){
+ allowPanelControl.checked=panelControlFlag('allowed');
+ panelControlStatus.textContent=allowPanelControl.checked?'Telefon słucha poleceń z panelu, gdy aplikacja jest na ekranie.'+(panelPush.key!==panelControlKey('allowed')?'':panelPush.ready?' Gdy jej nie ma, dostaniesz powiadomienie, jeśli Android na nie pozwala.':panelPush.error?' '+panelPush.error:''):'Sterowanie z panelu wyłączone.';
+}
+// Lets the Arena show a notification while the app is off screen. Optional: commands work without it.
+async function registerPanelPush(snapshot,key,ask){
+ if(panelPush.key===key&&(panelPush.ready||Date.now()<panelPush.retryAt))return;
+ const mine=panelPush={key,ready:false,retryAt:Date.now()+600000,ask:false};
+ try{mine.ready=await window.__TAURI__.core.invoke('register_panel_push',{server:snapshot.server,workerId:snapshot.workerId,ask})===true;}catch(e){mine.error=String(e?.message||e).slice(0,200);/* tried again later */}
+ if(mine===panelPush&&(mine.ready||mine.error))renderPanelControl();
+}
+async function checkConnectionFromPanel(){
+ if(checkingConnection)return false;
+ document.getElementById('pair').click();
+ for(let i=0;i<60&&checkingConnection;i++)await new Promise(resolve=>setTimeout(resolve,500));
+ return phonePaired&&!checkingConnection;
+}
+// Model commands name only admitted ids (download) or a cached digest (remove).
+async function runModelCommand(kind,command){
+ const invoke=window.__TAURI__.core.invoke;
+ if(phoneWorkerEnabled||phoneModelBusy||localModelProbeInFlight||comparisonStarted)return 'busy';
+ const snapshot=connectionSnapshot();
+ phoneModelBusy=true;
+ try{
+  if(kind==='remove'){await invoke('remove_phone_model',{commandId:command.command_id});return null;}
+  if(await invoke('network_is_metered'))return 'no_wifi';
+  panelControlStatus.textContent='Polecenie z panelu: pobieram model. Nie zamykaj aplikacji.';
+  await invoke('download_phone_model',{server:snapshot.server,workerId:snapshot.workerId,modelId:command.model_id,versionId:command.version_id});
+  return null;
+ }catch(error){command.detail=String(error?.message||error).slice(0,200);return 'failed';}
+ finally{phoneModelBusy=false;}
+}
+async function runPanelCommand(kind,command){
+ if(kind==='stop'){stopNewPhoneJobs();return null;}
+ if(kind==='connect'){
+  // While jobs are accepted this poll itself proves the connection; do not interrupt them.
+  if(phoneWorkerEnabled)return null;
+  return await checkConnectionFromPanel()?null:'not_connected';
+ }
+ if(kind==='download'||kind==='remove')return runModelCommand(kind,command);
+ if(kind!=='start')return 'unsupported';
+ if(panelControlFlag('stopped'))return 'stopped_on_phone';
+ if(phoneWorkerEnabled)return null;
+ if(phoneModelBusy||localModelProbeInFlight||comparisonStarted)return 'busy';
+ if(!phonePaired&&!await checkConnectionFromPanel())return 'not_connected';
+ // The switch or a local Stop may have changed while the connection was checked.
+ if(!allowPanelControl.checked||panelControlFlag('stopped'))return 'stopped_on_phone';
+ return activatePhoneJobPolling()?null:'unsupported';
+}
+async function pollPanelCommand(){
+ const invoke=window.__TAURI__?.core?.invoke;
+ if(panelCommandInFlight||document.hidden||document.getElementById('panelControl').hidden||typeof invoke!=='function')return;
+ allowPanelControl.checked=panelControlFlag('allowed');
+ const snapshot=connectionSnapshot(),allowed=allowPanelControl.checked,key=panelControlKey('allowed');
+ // Switched off: tell the Arena once, then stay silent.
+ if(!allowed&&panelControlAnnounced!==key)return;
+ if(!snapshot.server||!snapshot.workerId)return;
+ panelCommandInFlight=true;
+ try{
+  const result=await invoke('poll_panel_command',{server:snapshot.server,workerId:snapshot.workerId,allowed});
+  panelControlAnnounced=allowed?key:null;
+  if(allowed)void registerPanelPush(snapshot,key,panelPush.ask);
+  if(result?.state!=='command'||!connectionIsCurrent(snapshot))return;
+  let reason='failed';
+  try{reason=allowPanelControl.checked?await runPanelCommand(result.kind,result):'stopped_on_phone';}catch(_){reason='failed';}
+  const names={connect:'sprawdzenie połączenia',start:'Start',stop:'Stop',download:'pobranie modelu',remove:'usunięcie modelu'};
+  panelControlStatus.textContent='Polecenie z panelu: '+(names[result.kind]||'nieznane')+(reason?' — odmowa.':' — wykonane.');
+  await invoke('report_panel_command',{server:snapshot.server,workerId:snapshot.workerId,commandId:result.command_id,reason,detail:result.detail??null});
+ }catch(_){/* no network or an older Arena: the next poll tries again */}
+ finally{panelCommandInFlight=false;}
+}
+allowPanelControl.addEventListener('change',()=>{
+ const on=allowPanelControl.checked;
+ if(!on)panelControlAnnounced=panelControlKey('allowed');
+ panelPush={key:null,ready:false,retryAt:0,ask:on};
+ if(!setPanelControlFlag('allowed',on)&&on)allowPanelControl.checked=false;
+ renderPanelControl();
+ void pollPanelCommand();
+});
+for(const field of ['server','workerId'])document.getElementById(field).addEventListener('input',renderPanelControl);
+setInterval(()=>{void pollPanelCommand();},7000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)void pollPanelCommand();});
+void (async()=>{
+ try{if(await window.__TAURI__?.core?.invoke('phone_inference_supported')!==true)return;}catch(_){return;}
+ document.getElementById('panelControl').hidden=false;
+ renderPanelControl();void pollPanelCommand();
+})();
 
 // Read-only assignment polling. These labels do NOT claim model inference.
 let workerJobPollInFlight=false;
@@ -2358,11 +2498,12 @@ async function testUpdateCheck(){
  try{
   const r=await invoke('test_app_update_check');
   testUpdateEl('').hidden=!r.supported;
+  document.getElementById('testDownloadsTop').hidden=!r.supported;
   if(!r.supported)return;
   testUpdate=r.newer;
   state.textContent=r.newer?'Jest nowa wersja '+r.newer.version+', kompilacja '+r.newer.version_code+' ('+Math.round(r.newer.size/1e6)+' MB). Masz kompilację '+r.installed+'.':'Masz najnowszą wersję testową (kompilacja '+r.installed+').';
   if(r.newer){notes.textContent=r.newer.notes;notes.hidden=!r.newer.notes;install.hidden=false;}
- }catch(error){testUpdateEl('').hidden=false;state.textContent='Nie udało się sprawdzić aktualizacji: '+String(error);}
+ }catch(error){testUpdateEl('').hidden=false;document.getElementById('testDownloadsTop').hidden=false;state.textContent='Nie udało się sprawdzić aktualizacji: '+String(error);}
  finally{testUpdateLock(false);}
 }
 async function testUpdateInstall(){
@@ -2386,6 +2527,12 @@ if(window.__TAURI__?.event?.listen){
  }).catch(()=>{});
 }
 testUpdateEl('Check').addEventListener('click',()=>{void testUpdateCheck();});
+document.getElementById('testDownloadsFolder').addEventListener('click',async()=>{
+ const out=document.getElementById('testDownloadsFolderState'),invoke=window.__TAURI__?.core?.invoke;
+ if(typeof invoke!=='function')return;
+ out.textContent='Sprawdzam…';
+ try{out.textContent=await invoke('test_downloads_folder');}catch(error){out.textContent=String(error);}
+});
 testUpdateEl('Install').addEventListener('click',()=>{void testUpdateInstall();});
 void testUpdateCheck();
 </script><script src="credential_diagnostic.js"></script><script>

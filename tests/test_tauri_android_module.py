@@ -551,6 +551,20 @@ class MigrationNormalizationTests(unittest.TestCase):
         changed = mod.RELEASE_TYPE_SET.replace(b"isDebuggable = false", b"isDebuggable = true")
         self.assertNotEqual(mod.normalize_app(base + changed), original)
 
+    def test_only_the_pinned_firebase_dependency_is_accepted(self):
+        base = (b'android {\n        minSdk = 24\n    rootDirRel = "../../../"\n' +
+                b"".join(b'                jniLibs.keepDebugSymbols.add("*/' + abi + b'/*.so")\n'
+                         for abi in (b"arm64-v8a", b"armeabi-v7a", b"x86", b"x86_64")) + b"}\n")
+        empty = b"\ndependencies {\n}\n"
+        original = mod.normalize_app(base + empty)
+        added = base + b"\ndependencies {\n" + mod.FIREBASE + b"}\n"
+        self.assertEqual(mod.normalize_app(added), original)
+        self.assertNotEqual(mod.normalize_app(added.replace(b"26.0.3", b"26.0.4")), original)
+        with self.assertRaises(ValueError):
+            mod.normalize_app(base + empty + mod.FIREBASE)
+        injector = (ROOT / "remote_worker_gui/android/inject_package_installer.py").read_text()
+        self.assertIn(mod.FIREBASE.decode().strip(), injector)
+
     def test_rust_mapping_and_source_identity(self):
         template = (b"val defaultAbiList = listOf(@abi-list@);\n"
                     b"val defaultArchList = listOf(@arch-list@);\n"
