@@ -731,9 +731,17 @@ Ten sam przebieg zapisuje `android-candidates.json`: komplet rekordów z `releas
 
 Zostają 3 najnowsze wydania każdej aplikacji oraz najnowsze w każdym kanale; starsze kopie skrypt usuwa. Inne katalogi pomija. Poniżej ok. 2,2 GB wolnego miejsca nie pobiera niczego.
 
-Caddy podaje pliki pod `https://apk.148-113-182-137.sslip.io/releases/<tag>/<plik>`. Worker Android używa tego adresu tylko po nieudanym pobraniu z GitHuba (rozdział Workery Android). Worker Windows nie ma jeszcze zapasowego adresu.
+Caddy podaje pliki pod `https://apk.148-113-182-137.sslip.io/releases/<tag>/<plik>`. Worker Android używa tego adresu tylko po nieudanym pobraniu z GitHuba (rozdział Workery Android). Worker Windows używa kopii przez `/aktualizacje/windows.json` (#949, niżej).
 
 Instalacja na VPS (ręczna, za zgodą właściciela): użytkownik systemowy `worker-mirror` bez powłoki jako właściciel `/var/www/arena-releases`, skrypt w `/usr/local/lib/worker-release-mirror/` (właściciel root), oba pliki jednostek w `/etc/systemd/system/`, potem `systemctl enable --now worker-release-mirror.timer`. Po zmianie skryptu w repo kopię na VPS trzeba podmienić. Wycofanie: `systemctl disable --now worker-release-mirror.timer`; kopie zostają.
+
+## Strona zapasowa `/aktualizacje` (#949)
+
+`worker_release_page.py` podaje na serwerze Areny publiczną stronę `https://arena.148-113-182-137.sslip.io/aktualizacje`. Buduje ją wyłącznie z kopii w `/var/www/arena-releases`, więc działa bez GitHuba. Pokazuje najnowsze wydanie Androida w każdym kanale (starsze Pre-release niż Latest pomija) i Windows: wersję, rozmiar, SHA-256 i link do kopii.
+
+`/aktualizacje/windows.json` to drugi adres aktualizatora Windows. Skrypt kopii zapisuje opublikowany `latest.json` jako `windows-latest.json`, dopiero gdy instalator jest już na dysku i ma zgodne SHA-256. Serwer podmienia w nim tylko adres pliku na kopię. Bez kopii odpowiada 503.
+
+Wdrożenie (za zgodą właściciela): serwer oraz nowa kopia `worker_release_mirror.py` w `/usr/local/lib/worker-release-mirror/`. Zmienna `ARENA_QWEN4_TEST_INDEX` z pełną ścieżką testowego `index.json` na VPS włącza na stronie część aplikacji testowej; bez niej strona o tej aplikacji nie wspomina. Po zmianie katalogu testowego trzeba zmienić zmienną.
 
 ## Testowe APK Qwen4 z osobnym indeksem (#856, #876)
 
@@ -752,3 +760,7 @@ Na GitHubie zostają 2 najnowsze wydania każdej aplikacji Worker, a dla Android
 `worker-release-retention.yml` działa tylko ręcznie z `main`. Bez parametru wypisuje listę, a usuwa wyłącznie wtedy, gdy `confirm_tags` zawiera dokładnie te same tagi (`scripts/worker_release_retention.py`). Nie rusza `worker-index`, `worker-windows-stable` ani wydań spoza Workera. Usunięcia wydania nie da się cofnąć. Przed pierwszym usunięciem serwer Areny musi mieć wdrożoną tę wersję rejestru, bo starsza przestaje podawać feed aktualizacji Androida.
 
 Aktualizacja akcji 20.12.2026: actions/setup-node 7.2.0 (8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce, także submoduł `.github/actions/setup-node` i manifest w `scripts/verify_cached_setup_node.py`: 153 pliki, 8121581 B), actions/cache 6.1.0 (55cc8345863c7cc4c66a329aec7e433d2d1c52a9, major), actions/upload-pages-artifact 5.0.1 (184611a949513b20f61dfa428290541c8711cfdf) i taiki-e/install-action 2.91.5 (8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112). W workflow podpisu aktualizacji Windows actions/download-artifact v4 zastąpiono v8, tak jak w pozostałych workflow. Wersje mdBook, Node, Java, NDK i uprawnienia jobów bez zmian.
+
+## Wydania testowe Windows (Nord)
+
+`worker-windows-update-signing.yml` ma wejście `channel` (`latest` domyślnie albo `nord`). Job `guard` wylicza wersję (`scripts/windows_updater_manifest.py check-config --channel ... --run-number ...`) i przekazuje ją dalej przez `env`. Dla Nord job `sign` nadpisuje wersję w konfiguracji Tauri i ustawia `ARENA_WORKER_BUILD_VERSION`, a `publish` tworzy wydanie z `--prerelease --latest=false` i podmienia tylko `worker-windows-nord/latest.json`. Wydanie oficjalne podmienia oba manifesty. Zgoda właściciela i environment `windows-update-signing` obowiązują jak dotąd.

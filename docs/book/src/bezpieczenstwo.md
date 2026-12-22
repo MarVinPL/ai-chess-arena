@@ -347,3 +347,9 @@ Jednorazowy bilet w `worker_clean_restart_recovery` powstaje wyłącznie w ście
 - Zdalny Start tylko włącza odbieranie zadań. Limity baterii, temperatury i pamięci sprawdza nadal telefon, a przydział zadania Arena.
 - Powiadomienia wymagają dwóch plików poza repozytorium: `ARENA_FCM_CLIENT_CONFIG_FILE` (`google-services.json`) i `ARENA_FCM_SERVICE_ACCOUNT_FILE` (klucz konta usługi, sekret, tylko dla użytkownika usługi Areny). Bez nich nic nie jest wysyłane do Google.
 - Do Google trafia token telefonu i stały znacznik `panel_command`, bez identyfikatora Workera, rodzaju polecenia i adresu Areny. Telefon kontaktuje się z Firebase dopiero po włączeniu zgody. Wyłączenie zgody usuwa token z Areny.
+
+## Strona zapasowa wydań (#949)
+
+`/aktualizacje` i `/aktualizacje/windows.json` są publiczne, bo wskazują tylko pliki, które i tak są publiczne. Strona nie ma skryptów, a CSP dopuszcza jedynie jej własny styl. Adres aplikacji testowej trafia do odpowiedzi tylko dla administratora (V2: rola ADMIN).
+
+Strona nie jest źródłem zaufania. Android odrzuci APK z innym podpisem niż zainstalowana aplikacja, a Worker Windows sprawdza podpis minisign instalatora wbudowanym kluczem, niezależnie od tego, który adres podał manifest. Przycisk w aplikacji otwiera jeden stały adres zapisany w kodzie; ekran nie przekazuje żadnego URL.

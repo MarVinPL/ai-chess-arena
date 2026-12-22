@@ -23,6 +23,7 @@ from urllib.parse import urlsplit
 DOWNLOAD = "https://github.com/MarVinPL/ai-chess-arena/releases/download/"
 ASSET_HOSTS = {"release-assets.githubusercontent.com", "objects.githubusercontent.com"}
 CANDIDATES = "android-candidates.json"
+WINDOWS_MANIFEST = "windows-latest.json"
 ANDROID_TAG = re.compile(r"worker-v(\d+)\.(\d+)\.(\d+)(?:-test\.(\d+))?")
 WINDOWS_TAG = re.compile(r"worker-windows-v(\d+)\.(\d+)\.(\d+)")
 FILE_NAME = re.compile(r"[0-9A-Za-z_][0-9A-Za-z._-]{0,127}")
@@ -105,6 +106,14 @@ def prune(root: Path, pattern: re.Pattern, current: set[str]) -> None:
             print(f"REMOVED {path.name}")
 
 
+def write_index(root: Path, name: str, raw: bytes) -> None:
+    """The Arena reads these copies when GitHub is down, so they go after the files."""
+    partial = root / f".{name}.partial"
+    partial.write_bytes(raw)
+    partial.chmod(0o644)
+    partial.replace(root / name)
+
+
 def mirror_android(root: Path) -> None:
     raw = small(f"worker-index/{CANDIDATES}")
     rows = json.loads(raw)["candidates"]
@@ -118,16 +127,13 @@ def mirror_android(root: Path) -> None:
         if row["release_tag"] not in wanted:
             continue
         copy_file(root, row["release_tag"], row["asset_name"], row["asset_size"], row["signed_apk_sha256"])
-    # The Arena reads this copy when GitHub is down, so it goes last.
-    partial = root / ".candidates"
-    partial.write_bytes(raw)
-    partial.chmod(0o644)
-    partial.replace(root / CANDIDATES)
+    write_index(root, CANDIDATES, raw)
     prune(root, ANDROID_TAG, current)
 
 
 def mirror_windows(root: Path) -> None:
-    url = json.loads(small("worker-windows-stable/latest.json"))["platforms"]["windows-x86_64"]["url"]
+    raw = small("worker-windows-stable/latest.json")
+    url = json.loads(raw)["platforms"]["windows-x86_64"]["url"]
     require(url.startswith(DOWNLOAD) and url.count("/") == DOWNLOAD.count("/") + 1, "unexpected Windows address")
     tag, name = url.removeprefix(DOWNLOAD).split("/")
     require(WINDOWS_TAG.fullmatch(tag) is not None, "unexpected Windows tag")
@@ -135,6 +141,7 @@ def mirror_windows(root: Path) -> None:
     sums = {file.lstrip("*"): sha256 for file, sha256 in sums.items()}
     require(name in sums, f"{tag}: no SHA-256 for {name}")
     copy_file(root, tag, name, None, sums[name])
+    write_index(root, WINDOWS_MANIFEST, raw)
     prune(root, WINDOWS_TAG, {tag})
 
 

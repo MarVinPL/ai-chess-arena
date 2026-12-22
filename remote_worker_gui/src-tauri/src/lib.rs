@@ -125,6 +125,8 @@ mod android_update_install_state;
 // Issue #724: signed Windows updater policy (fail-closed; install only on user click).
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod desktop_update_policy;
+#[cfg(target_os = "windows")]
+mod windows_open_page;
 // Issue #868 (W1): local OpenAI-compatible engine server; nothing calls it yet.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 #[allow(dead_code)]
@@ -462,7 +464,12 @@ fn forget_worker_token() -> Result<(), String> {
 
 #[tauri::command]
 fn worker_version() -> &'static str {
-    env!("CARGO_PKG_VERSION")
+    // Windows Nord test builds set ARENA_WORKER_BUILD_VERSION (X.Y.Z-test.N, the same
+    // value as the tauri.conf.json override); every other build reports Cargo's version.
+    match option_env!("ARENA_WORKER_BUILD_VERSION") {
+        Some(version) if !version.is_empty() => version,
+        _ => env!("CARGO_PKG_VERSION"),
+    }
 }
 
 #[derive(Serialize)]
@@ -877,6 +884,21 @@ fn open_install_permission() -> Result<(), String> {
     { android_install_permission::open_install_permission() }
     #[cfg(not(target_os = "android"))]
     { Err("Android required".into()) }
+}
+
+/// Fallback page of the Arena server (#949, worker_release_page.py).
+pub(crate) const UPDATE_PAGE: &str = "https://arena.148-113-182-137.sslip.io/aktualizacje";
+
+/// Opens that one fixed page in the system browser; the GUI passes no address.
+#[tauri::command]
+fn open_update_page() -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    { android_install_permission::open_update_page() }
+    #[cfg(target_os = "windows")]
+    { windows_open_page::open_update_page() }
+    // Elsewhere the GUI shows the address instead.
+    #[cfg(not(any(target_os = "android", target_os = "windows")))]
+    { Err("Otwórz stronę w przeglądarce".into()) }
 }
 
 // Issue #887: updates of the separate Qwen4 test app. The page names only the
@@ -2594,6 +2616,7 @@ static WINDOWS_UPDATE_INSTALLING: std::sync::atomic::AtomicBool = std::sync::ato
 async fn checked_windows_update(
     app: &tauri::AppHandle,
     timeout: Duration,
+    channel: desktop_update_policy::UpdateChannel,
 ) -> Result<Option<(tauri_plugin_updater::Update, desktop_update_policy::WindowsUpdateCandidate)>, String> {
     use tauri::Manager;
     use tauri_plugin_updater::UpdaterExt;
@@ -2602,15 +2625,24 @@ async fn checked_windows_update(
     if !configured {
         return Err("not_configured".into());
     }
+    // Only reviewed feeds; JS picks a channel name, never a URL.
+    let endpoints = channel.endpoints().iter()
+        .map(|url| reqwest::Url::parse(url))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| "Aktualizator jest niedostępny")?;
     let updater = app.updater_builder()
+        .endpoints(endpoints)
+        .map_err(|_| "Aktualizator jest niedostępny")?
         .timeout(timeout)
         .build()
         .map_err(|_| "Aktualizator jest niedostępny")?;
+    // Version from tauri.conf.json: test builds override it (X.Y.Z-test.N), Cargo does not.
+    let installed = app.package_info().version.to_string();
     let update = updater.check().await.map_err(|_| "Nie udało się sprawdzić aktualizacji Windows")?;
     Ok(update.and_then(|row| {
         let candidate = desktop_update_policy::accept_candidate(
-            env!("CARGO_PKG_VERSION"), &row.version, &row.target,
-            row.download_url.as_str(), &row.signature, row.body.as_deref(),
+            &installed, &row.version, &row.target,
+            row.download_url.as_str(), &row.signature, row.body.as_deref(), channel,
         )?;
         Some((row, candidate))
     }))
@@ -2618,18 +2650,19 @@ async fn checked_windows_update(
 
 // Check only. Never downloads or installs; no URL or signature reaches JS.
 #[tauri::command]
-async fn check_windows_update(app: tauri::AppHandle) -> Result<WindowsUpdateStatus, String> {
+async fn check_windows_update(app: tauri::AppHandle, channel: String) -> Result<WindowsUpdateStatus, String> {
     let off = WindowsUpdateStatus {
         updater: "not_configured", update_available: false, version: None, notes: None, install_enabled: false,
     };
     #[cfg(any(target_os = "android", target_os = "ios"))]
     {
-        let _ = app;
+        let _ = (app, channel);
         Ok(off)
     }
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
-        let candidate = match checked_windows_update(&app, Duration::from_secs(20)).await {
+        let channel = desktop_update_policy::UpdateChannel::from_gui(&channel).ok_or("Nieznany kanał aktualizacji")?;
+        let candidate = match checked_windows_update(&app, Duration::from_secs(20), channel).await {
             Err(reason) if reason == "not_configured" => return Ok(off),
             Err(reason) => return Err(reason),
             Ok(found) => found.map(|(_, candidate)| candidate),
@@ -2644,25 +2677,27 @@ async fn check_windows_update(app: tauri::AppHandle) -> Result<WindowsUpdateStat
     }
 }
 
-// Issue #724 stage 3: download, verify and install ONE version the user clicked.
-// The plugin verifies the minisign signature (owner key from tauri.conf.json) and the
-// signed version before it starts the NSIS installer; on success the app exits and the
-// installer (passive mode) restarts it. JS passes only the version, never a URL.
+// Issue #724 stage 3: download, verify and install ONE version the user approved, by a
+// click or by choosing the "install automatically" mode. The plugin verifies the minisign
+// signature (owner key from tauri.conf.json) and the signed version before it starts the
+// NSIS installer; on success the app exits and the installer (passive mode) restarts it.
+// JS passes only the version and the channel name, never a URL.
 #[tauri::command]
-async fn install_windows_update(app: tauri::AppHandle, version: String) -> Result<(), String> {
+async fn install_windows_update(app: tauri::AppHandle, version: String, channel: String) -> Result<(), String> {
     #[cfg(any(target_os = "android", target_os = "ios"))]
     {
-        let _ = (app, version);
+        let _ = (app, version, channel);
         Err("Aktualizacja Windows jest dostępna tylko w aplikacji Windows".into())
     }
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         use std::sync::atomic::Ordering;
+        let channel = desktop_update_policy::UpdateChannel::from_gui(&channel).ok_or("Nieznany kanał aktualizacji")?;
         if WINDOWS_UPDATE_INSTALLING.swap(true, Ordering::SeqCst) {
             return Err("Aktualizacja Windows już trwa".into());
         }
         let result = async {
-            let found = match checked_windows_update(&app, Duration::from_secs(600)).await {
+            let found = match checked_windows_update(&app, Duration::from_secs(600), channel).await {
                 Err(reason) if reason == "not_configured" => return Err("Aktualizator Windows nie jest skonfigurowany".to_owned()),
                 other => other?,
             };
@@ -2708,7 +2743,7 @@ pub fn run() {
             let _ = app;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![check_windows_update, install_windows_update, worker_version, worker_status, inspect_phone_model_storage, inspect_embedded_llama_engine, prepare_reserved_phone_gguf, list_phone_models, download_phone_model, nord_experiment_status, list_worker_engines, set_worker_engine_enabled, nord_experiment_download, nord_experiment_cancel, nord_experiment_notifications, nord_experiment_remove, nord_experiment_test, engine_comparison_status, engine_comparison_start, engine_comparison_pause, engine_comparison_results, engine_comparison_reset, test_app_update_check, test_app_update_install, test_downloads_folder, benchmark_reserved_phone_gguf, inspect_phone_quic_protocol, inspect_phone_local_model, inspect_android_hardware_profile, read_local_resource_preferences, initialize_local_resource_preferences, save_local_resource_preferences, set_local_resource_monitoring, inspect_android_resource_snapshot, set_telemetry_sharing, sync_worker_telemetry, reconcile_telemetry_consent, pause_worker_telemetry, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, report_worker_version, preview_worker_job, poll_panel_command, report_panel_command, register_panel_push, network_is_metered, remove_phone_model, check_worker_release, read_worker_release_notes, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, open_install_permission, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, execute_phone_inference_once, phone_inference_supported, reconcile_idle_phone_after_update, #[cfg(target_os = "android")] inspect_worker_credential_diagnostic])
+        .invoke_handler(tauri::generate_handler![check_windows_update, install_windows_update, open_update_page, worker_version, worker_status, inspect_phone_model_storage, inspect_embedded_llama_engine, prepare_reserved_phone_gguf, list_phone_models, download_phone_model, nord_experiment_status, list_worker_engines, set_worker_engine_enabled, nord_experiment_download, nord_experiment_cancel, nord_experiment_notifications, nord_experiment_remove, nord_experiment_test, engine_comparison_status, engine_comparison_start, engine_comparison_pause, engine_comparison_results, engine_comparison_reset, test_app_update_check, test_app_update_install, test_downloads_folder, benchmark_reserved_phone_gguf, inspect_phone_quic_protocol, inspect_phone_local_model, inspect_android_hardware_profile, read_local_resource_preferences, initialize_local_resource_preferences, save_local_resource_preferences, set_local_resource_monitoring, inspect_android_resource_snapshot, set_telemetry_sharing, sync_worker_telemetry, reconcile_telemetry_consent, pause_worker_telemetry, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, report_worker_version, preview_worker_job, poll_panel_command, report_panel_command, register_panel_push, network_is_metered, remove_phone_model, check_worker_release, read_worker_release_notes, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, open_install_permission, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, execute_phone_inference_once, phone_inference_supported, reconcile_idle_phone_after_update, #[cfg(target_os = "android")] inspect_worker_credential_diagnostic])
         .run(tauri::generate_context!())
         .expect("failed to run remote worker GUI");
 }

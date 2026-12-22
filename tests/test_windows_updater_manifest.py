@@ -128,3 +128,18 @@ def test_cli_verifies_installer_and_writes_manifest(tmp_path, capsys):
     setup.write_bytes(b"MZ tampered")
     assert m.main(args) == 1 and not out.exists()
     assert "verification failed" in capsys.readouterr().err
+
+
+def test_nord_version_is_next_patch_and_shows_base_with_test_number():
+    assert m.channel_version("0.1.16", "nord", 16) == "0.1.17-test.16"
+    assert m.channel_version("0.1.16", "latest", 16) == "0.1.16"
+    assert m.display_version("0.1.17-test.16") == "0.1.16.2000016"
+    assert m.display_version("0.1.16") == "0.1.16"
+    m.require_version_for("0.1.16", "nord", "0.1.17-test.16")
+    for channel, version in [("latest", "0.1.17-test.16"), ("nord", "0.1.16"), ("nord", "0.1.16-test.1"),
+                             ("nord", "0.1.18-test.1"), ("nord", "0.1.17-rc.1"), ("other", "0.1.16")]:
+        with pytest.raises(m.UpdaterError):
+            m.require_version_for("0.1.16", channel, version)
+    manifest = m.build_manifest("0.1.17-test.16", "c2ln", "", dt.datetime.now(dt.timezone.utc))
+    assert manifest["platforms"]["windows-x86_64"]["url"].endswith(
+        "/worker-windows-v0.1.17-test.16/AI.Chess.Arena.Worker_0.1.17-test.16_x64-setup.exe")

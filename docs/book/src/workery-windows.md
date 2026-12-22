@@ -50,3 +50,11 @@ Moduł `desktop_engine_server.rs` uruchamia silnik szachowy jako osobny proces z
 - **STOP:** na Windows silnik i jego procesy potomne należą do jednego Job Object. STOP kończy je wszystkie i czeka na potwierdzenie systemu, także w trakcie liczenia. Zamknięcie lub awaria Workera też kończy silnik. Bez potwierdzenia Worker nie uruchomi kolejnego silnika do czasu restartu.
 
 **Stan:** kod i testy, bez działania w aplikacji. Nic go jeszcze nie wywołuje: nie ma pobierania silnika, ekranu ani zadań Areny (kolejne kroki [#868](https://github.com/MarVinPL/ai-chess-arena/issues/868)). Job `windows` uruchamia testy modułu na prawdziwym Windows z atrapą serwera.
+
+## Zapasowy adres aktualizacji (#949)
+
+Aktualizator ma dwa stałe adresy: `latest.json` na GitHubie, a po jego błędzie `/aktualizacje/windows.json` na serwerze Areny. Drugi manifest wskazuje kopię instalatora na tym serwerze. Podpis minisign, wersja i zgoda użytkownika są sprawdzane tak samo. Zainstalowane wcześniej wersje znają tylko pierwszy adres.
+
+## Kanały i automatyczne aktualizacje Windows (#724)
+
+Worker Windows ma kanał Latest (oficjalny) i Pre-release, czyli Nord (testowy), każdy z własnym manifestem i tym samym kluczem. Testowa wersja wyświetla się jako `0.1.16.2000016`: baza i numer testu. Automatyczne aktualizacje mają tryby Powiadom (domyślnie), Instaluj sama i Wyłączone; sprawdzanie odbywa się po starcie i co 6 godzin. Szczegóły: `remote_worker_gui/WINDOWS_UPDATER.md`.

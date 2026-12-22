@@ -20,6 +20,13 @@ from pathlib import Path
 
 REPO_DOWNLOAD = "https://github.com/MarVinPL/ai-chess-arena/releases/download"
 ENDPOINT = f"{REPO_DOWNLOAD}/worker-windows-stable/latest.json"
+# Asked only when the first one fails (#949, worker_release_page.py).
+FALLBACK_ENDPOINT = "https://arena.148-113-182-137.sslip.io/aktualizacje/windows.json"
+# Nord (test) builds are X.Y.Z-test.N, one patch above the official version they are
+# built from, and are shown to people as <base>.<2000000 + N>.
+TEST_RE = re.compile(r"(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.([1-9][0-9]{0,8})-test\.([1-9][0-9]{0,5})")
+TEST_DISPLAY_BASE = 2_000_000
+CHANNELS = ("latest", "nord")
 VERSION_RE = re.compile(r"(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})")
 MAX_NOTES = 8 * 1024
 
@@ -53,6 +60,34 @@ def _lines(blob_b64: str, what: str) -> list[str]:
         return _b64(blob_b64, what).decode("utf-8").splitlines()
     except UnicodeDecodeError as exc:
         raise UpdaterError(f"{what}: not UTF-8") from exc
+
+
+def channel_version(base: str, channel: str, run_number: int) -> str:
+    """Version to build: the official one, or the next patch's test build N."""
+    require(channel in CHANNELS, "unknown channel")
+    require(VERSION_RE.fullmatch(base) is not None, "tauri.conf.json: version must be stable X.Y.Z")
+    if channel == "latest":
+        return base
+    require(0 < run_number < 1_000_000, "invalid run number")
+    major, minor, patch = base.split(".")
+    return f"{major}.{minor}.{int(patch) + 1}-test.{run_number}"
+
+
+def display_version(version: str) -> str:
+    match = TEST_RE.fullmatch(version)
+    if match is None:
+        return version
+    major, minor, patch, number = (int(part) for part in match.groups())
+    return f"{major}.{minor}.{patch - 1}.{TEST_DISPLAY_BASE + number}"
+
+
+def require_version_for(base: str, channel: str, version: str) -> None:
+    if channel == "latest":
+        require(version == base, "Latest channel publishes only the tauri.conf.json version")
+        return
+    match = TEST_RE.fullmatch(version)
+    require(match is not None, "Nord channel publishes only X.Y.Z-test.N")
+    require(version == channel_version(base, "nord", int(match[4])), "test version must be one patch above the base")
 
 
 def parse_public_key(pubkey_b64: str) -> tuple[bytes, bytes]:
@@ -90,7 +125,8 @@ def verify_signature(pubkey_b64: str, signature_b64: str, data: bytes, version: 
 
 
 def build_manifest(version: str, signature_b64: str, notes: str, pub_date: dt.datetime) -> dict:
-    require(VERSION_RE.fullmatch(version) is not None, "version must be stable X.Y.Z")
+    require(VERSION_RE.fullmatch(version) is not None or TEST_RE.fullmatch(version) is not None,
+            "version must be X.Y.Z or X.Y.Z-test.N")
     notes = notes.strip()
     require(len(notes) <= MAX_NOTES, "notes too long")
     require(not any(ord(c) < 32 and c not in "\n\r\t" for c in notes), "notes contain control characters")
@@ -111,7 +147,7 @@ def configured_updater(conf: dict) -> tuple[str, str]:
     pubkey = updater.get("pubkey", "")
     require(VERSION_RE.fullmatch(version) is not None, "tauri.conf.json: version must be stable X.Y.Z")
     require(bool(pubkey), "tauri.conf.json: plugins.updater.pubkey is empty (owner has not added the public key)")
-    require(updater.get("endpoints") == [ENDPOINT], "tauri.conf.json: unexpected updater endpoint")
+    require(updater.get("endpoints") == [ENDPOINT, FALLBACK_ENDPOINT], "tauri.conf.json: unexpected updater endpoint")
     require(updater.get("requireSignedVersion") is True, "tauri.conf.json: requireSignedVersion must be true")
     parse_public_key(pubkey)
     return version, pubkey
@@ -122,19 +158,26 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     check = sub.add_parser("check-config", help="fail unless a reviewed public key is configured")
     check.add_argument("--conf", type=Path, required=True)
+    check.add_argument("--channel", choices=CHANNELS, default="latest")
+    check.add_argument("--run-number", type=int, default=0)
     build = sub.add_parser("verify-and-build", help="verify the signed installer and write latest.json")
     build.add_argument("--conf", type=Path, required=True)
     build.add_argument("--setup", type=Path, required=True)
     build.add_argument("--sig", type=Path, required=True)
     build.add_argument("--notes", default="")
     build.add_argument("--out", type=Path, required=True)
+    build.add_argument("--channel", choices=CHANNELS, default="latest")
+    build.add_argument("--version", default="", help="built version (default: tauri.conf.json)")
     args = parser.parse_args(argv)
     try:
         conf = json.loads(args.conf.read_text(encoding="utf-8"))
-        version, pubkey = configured_updater(conf)
+        base, pubkey = configured_updater(conf)
         if args.command == "check-config":
+            version = channel_version(base, args.channel, args.run_number)
             print(f"UPDATER_CONFIG_OK version={version}")
             return 0
+        version = args.version or base
+        require_version_for(base, args.channel, version)
         require(args.setup.name == f"AI Chess Arena Worker_{version}_x64-setup.exe", "unexpected installer name")
         signature = args.sig.read_text(encoding="ascii").strip()
         verify_signature(pubkey, signature, args.setup.read_bytes(), version)

@@ -108,3 +108,7 @@ Bundling jest włączony tylko nakładką `tauri.windows.conf.json`; bazowa konf
 ## Opcjonalny silnik nord w APK (#861)
 
 Build Android CI i zaufane wydanie dołączają `libnord_engine.so` (plik wykonywalny PIE z przypiętego commitu `off-grid-ai/qwen4-phone@1dab7b5`, NDK r30, ARM64, strony 16 KiB). Silnik jest wyłączony, dopóki użytkownik go nie włączy w aplikacji; wydanie APK z nim nadal wymaga zwykłej decyzji właściciela. Windows i Linux go nie zawierają.
+
+## Kanały aktualizacji według platformy
+
+Windows: dwa manifesty (`worker-windows-stable`, `worker-windows-nord`), instalacja przez instalator NSIS, opcjonalnie automatyczna. Android zachowuje własną ścieżkę APK bez zmian; Linux (wstrzymany) i macOS (planowany) nie mają aktualizatora.

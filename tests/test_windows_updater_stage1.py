@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 GUI = ROOT / "remote_worker_gui"
 TAURI = GUI / "src-tauri"
 ENDPOINT = "https://github.com/MarVinPL/ai-chess-arena/releases/download/worker-windows-stable/latest.json"
+FALLBACK = "https://arena.148-113-182-137.sslip.io/aktualizacje/windows.json"
 
 
 def _lib() -> str:
@@ -28,7 +29,7 @@ def test_updater_config_is_reviewed_and_pinned_to_owner_public_key():
     raw = base64.b64decode(decoded[1], validate=True)
     assert len(raw) == 42 and raw[:2] == b"Ed"
     assert raw[2:10][::-1].hex().upper() == OWNER_PUBKEY_ID
-    assert updater["endpoints"] == [ENDPOINT]
+    assert updater["endpoints"] == [ENDPOINT, FALLBACK]
     assert updater["requireSignedVersion"] is True
     for risky in ("dangerousInsecureTransportProtocol", "dangerousAcceptInvalidCerts",
                   "dangerousAcceptInvalidHostnames", "allowDowngrades"):
@@ -39,6 +40,7 @@ def test_updater_config_is_reviewed_and_pinned_to_owner_public_key():
 def test_policy_endpoint_matches_config():
     policy = (TAURI / "src" / "desktop_update_policy.rs").read_text(encoding="utf-8")
     assert f'"{ENDPOINT}"' in policy.replace("\n    ", "")
+    assert f'"{FALLBACK}"' in policy
 
 
 def test_plugin_is_pinned_desktop_only_and_locked():
@@ -81,7 +83,8 @@ def test_install_command_is_bound_to_user_consent_and_plugin_verification():
     lib = _lib()
     command = lib.split("async fn install_windows_update(", 1)[1].split("\n#[cfg_attr(mobile", 1)[0]
     # JS sends only the version the user clicked; no URL, path or signature parameter.
-    assert command.startswith("app: tauri::AppHandle, version: String) -> Result<(), String>")
+    assert command.startswith("app: tauri::AppHandle, version: String, channel: String) -> Result<(), String>")
+    assert "UpdateChannel::from_gui(&channel)" in command
     assert "WINDOWS_UPDATE_INSTALLING.swap(true" in command
     assert "WINDOWS_UPDATE_INSTALLING.store(false" in command
     assert "desktop_update_policy::install_matches_consent(" in command
@@ -102,9 +105,9 @@ def test_gui_installs_only_after_explicit_click_on_offered_version():
     html = (GUI / "public" / "index.html").read_text(encoding="utf-8")
     assert 'id="checkWindowsUpdate"' in html
     assert '<button type="button" id="installWindowsUpdate" hidden>' in html
-    assert "invoke('check_windows_update')" in html
-    assert "invoke('install_windows_update',{version:offeredVersion})" in html
-    assert "if(info.install_enabled===true){offeredVersion=info.version;" in html
+    assert "invoke('check_windows_update',{channel:chosenChannel})" in html
+    assert "invoke('install_windows_update',{version,channel:chosenChannel})" in html
+    assert "offeredVersion=info.version;offeredChannel=chosenChannel;" in html
     assert "plugin:updater" not in html
 
 
@@ -136,3 +139,39 @@ def test_documentation_covers_key_handling_and_free_signing_options():
     for phrase in ("npx tauri signer generate", "TAURI_SIGNING_PRIVATE_KEY", "GitHub Secret",
                    "SignPath Foundation", "zero dodatkowych kosztów", "RELEASE NO-GO"):
         assert phrase in doc
+
+
+def test_check_uses_channel_feed_and_installed_app_version():
+    lib = _lib()
+    helper = lib.split("async fn checked_windows_update(", 1)[1].split("\n#[tauri::command]", 1)[0]
+    assert "channel: desktop_update_policy::UpdateChannel," in helper
+    assert ".endpoints(endpoints)" in helper and "channel.endpoints()" in helper
+    # Test builds override the version in tauri.conf.json, not in Cargo.toml.
+    assert "app.package_info().version.to_string()" in helper
+    assert 'env!("CARGO_PKG_VERSION")' not in helper
+    command = lib.split("async fn check_windows_update(", 1)[1].split("\n// Issue #724 stage 3", 1)[0]
+    assert command.startswith("app: tauri::AppHandle, channel: String)")
+    assert "UpdateChannel::from_gui(&channel).ok_or(" in command
+
+
+def test_worker_version_reports_test_build_version():
+    lib = _lib()
+    body = lib.split("fn worker_version() -> &'static str {", 1)[1].split("\n}\n", 1)[0]
+    assert 'option_env!("ARENA_WORKER_BUILD_VERSION")' in body
+    assert 'env!("CARGO_PKG_VERSION")' in body
+
+
+def test_gui_auto_update_modes_default_to_notify_and_respect_off():
+    html = (GUI / "public" / "index.html").read_text(encoding="utf-8")
+    assert '<select id="windowsAutoUpdate"' in html
+    for value in ('value="notify"', 'value="auto"', 'value="off"'):
+        assert value in html.split('<select id="windowsAutoUpdate"', 1)[1].split("</select>", 1)[0]
+    script = html.split("Issue #724: check signed Windows updates", 1)[1].split("</script>", 1)[0]
+    assert "return modes.includes(v)?v:'notify';" in script
+    assert "if(automatic&&mode==='off')return;" in script
+    # Automatic install only in "auto" mode and only for the version the check just accepted.
+    assert "if(automatic&&mode==='auto')autoInstall=info.version;" in script
+    assert "const AUTO_CHECK_MS=6*60*60*1000;" in script
+    assert script.index("if(!onWindows)return;") < script.index("schedule(15000);")
+    assert "finally{schedule(AUTO_CHECK_MS);}" in script
+    assert "document.getElementById('updateChannel')?.value==='pre-release'?'pre-release':'latest'" in script

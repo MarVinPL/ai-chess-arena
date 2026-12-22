@@ -63,14 +63,14 @@ const invoke=(name,args)=>{calls.push([name,args&&{...args}]);
  if(name==='test_app_update_check')return answer instanceof Error?Promise.reject(answer.message):Promise.resolve(answer);
  return new Promise((ok,no)=>{finish={ok,no};});};
 const listen=async(name,f)=>{assert.equal(name,'test-app-update-progress');progress=f;};
-let arena=false;
-const run=async()=>{ids.clear();calls=[];vm.runInContext('{const phoneWorkerEnabled='+arena+',phoneWorkerRunning=false;'+script+'}',vm.createContext({window:{__TAURI__:{core:{invoke},event:{listen}}},document:{getElementById:get}}));await tick();};
+let arena=false,backup={};
+const run=async()=>{ids.clear();calls=[];vm.runInContext('{const phoneWorkerEnabled='+arena+',phoneWorkerRunning=false;'+script+'}',vm.createContext({updateSourceFailed:(source,failed)=>{backup[source]=failed;},window:{__TAURI__:{core:{invoke},event:{listen}}},document:{getElementById:get}}));await tick();};
 (async()=>{
  answer={supported:false};await run();assert.equal(el('').hidden,true);
  answer={supported:true,installed:2000002,newer:null};await run();
- assert.equal(el('').hidden,false);assert.equal(el('Install').hidden,true);assert.match(el('State').textContent,/najnowszą/);
+ assert.equal(el('').hidden,false);assert.equal(el('Install').hidden,true);assert.match(el('State').textContent,/najnowszą/);assert.equal(backup.test,false);
  answer=new Error('Brak połączenia');await run();
- assert.equal(el('').hidden,false);assert.match(el('State').textContent,/Brak połączenia/);assert.equal(el('Check').disabled,false);
+ assert.equal(el('').hidden,false);assert.match(el('State').textContent,/Brak połączenia/);assert.equal(backup.test,true);assert.equal(el('Check').disabled,false);
  answer={supported:true,installed:2000002,newer:{version:'0.1.10-test.3',version_code:2000003,size:77000000,notes:'<b>x</b>'}};await run();
  assert.equal(el('Install').hidden,false);assert.equal(el('Notes').textContent,'<b>x</b>');
  assert.equal(el('State').textContent,'Jest nowa wersja 0.1.10-test.3, kompilacja 2000003 (77 MB). Masz kompilację 2000002.');
@@ -82,5 +82,7 @@ const run=async()=>{ids.clear();calls=[];vm.runInContext('{const phoneWorkerEnab
  progress({payload:{received:300,total:200}});assert.equal(el('Progress').value,25);
  finish.no('Instalacja anulowana');await tick();
  assert.equal(el('State').textContent,'Instalacja anulowana');assert.equal(el('Install').disabled,false);assert.equal(el('Progress').hidden,true);
+ assert.equal(backup.test,false);
+ el('Install').listeners.click();finish.no('Nie udało się pobrać APK');await tick();assert.equal(backup.test,true);
 })().catch(e=>{console.error(e);process.exit(1);});
 """, str(PAGE)], check=True)
