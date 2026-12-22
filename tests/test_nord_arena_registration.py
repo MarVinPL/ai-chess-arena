@@ -177,3 +177,22 @@ def test_cli_writes_to_the_database_the_server_uses(tmp_path, monkeypatch):
     with sqlite3.connect(target) as connection:
         assert connection.execute('SELECT runtime FROM model_versions WHERE sha256=?',
                                   (nord.MANIFEST_SHA256,)).fetchone() == ('nord',)
+
+
+def test_tournament_entry_status_accepts_the_registered_nord_pack(league_db):
+    """#869: the multi-file pack is a pinned manifest, never a VPS download."""
+    _, connection = league_db
+    created = register(connection)
+    connection.execute('BEGIN')
+    tid = connection.execute(
+        "INSERT INTO tournaments(name,format,created_at,rules_version,qualification_percent) "
+        "VALUES('t','PURE_AI','2026-12-22T00:00:00Z','2',80)").lastrowid
+    connection.execute('INSERT INTO tournament_entries(tournament_id,model_id,version_id) VALUES(?,?,?)',
+                       (tid, created['model_id'], created['version_id']))
+    connection.execute('COMMIT')
+    (entry,) = league.tournament_entry_status(tid, db=connection)
+    assert entry['blockers'] == [] and entry['manifest_ready'] is True
+    assert entry['download_on_demand'] is False
+    connection.execute("UPDATE model_versions SET size_bytes=size_bytes+1 WHERE id=?", (created['version_id'],))
+    (entry,) = league.tournament_entry_status(tid, db=connection)
+    assert entry['blockers'] == ['niekompletny lub nieprzypięty manifest']
