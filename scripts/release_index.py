@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Issue #856: build one public index of the newest Worker releases.
+"""Issue #856: build the public index of the newest Android Worker releases.
 
-The index covers every Worker app and both channels. It only points at files:
-an app must still check its own pinned package, signing key and allowed hosts,
-the version, the size and SHA-256 before it installs anything.
+The index covers both channels. It only points at files: the app must still
+check its own pinned package, signing key and allowed hosts, the version, the
+size and SHA-256 before it installs anything.
 
-Read-only against GitHub. Android entries come from the validated release
-registry, Windows entries from the published updater manifest (latest.json).
+Read-only against GitHub: entries come from the validated release registry.
+Windows has its own index, the updater manifest worker-windows-stable/latest.json.
 """
 from __future__ import annotations
 
@@ -14,14 +14,13 @@ import argparse
 import datetime as dt
 import json
 import re
-import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "scripts")]
 
-import windows_updater_manifest as windows  # noqa: E402
+from windows_updater_manifest import REPO_DOWNLOAD  # noqa: E402
 from tools import android_release_registry as registry  # noqa: E402
 
 SCHEMA = 1
@@ -29,8 +28,6 @@ MAX_BYTES = 256 * 1024
 MAX_NOTES = 8 * 1024
 CHANNELS = ("latest", "prerelease")
 ANDROID_CHANNELS = {"Latest": "latest", "Pre-release": "prerelease"}
-WINDOWS_MANIFEST_TAG = "worker-windows-stable"
-WINDOWS_PLATFORM = "windows-x86_64"
 
 
 class ReleaseIndexError(ValueError):
@@ -76,41 +73,19 @@ def android_channels(candidates: list[dict], releases: dict[str, dict]) -> dict:
         result[ANDROID_CHANNELS[row["channel"]]] = entry(
             release, asset, version=row["version_name"], version_code=row["version_code"],
             package=row["package_id"], abi=row["abi"],
-            url=f"{windows.REPO_DOWNLOAD}/{row['release_tag']}/{row['asset_name']}",
+            url=f"{REPO_DOWNLOAD}/{row['release_tag']}/{row['asset_name']}",
             signing={"type": "android-cert-sha256", "value": row["certificate_sha256"]},
             notes=release["body"] or "")
     return result
 
 
-def windows_channels(manifest: dict | None, releases: dict[str, dict]) -> dict:
-    result = dict.fromkeys(CHANNELS)
-    if manifest is None:
-        return result
-    version = manifest["version"]
-    require(windows.VERSION_RE.fullmatch(version) is not None, "Windows version must be stable X.Y.Z")
-    platform = manifest["platforms"][WINDOWS_PLATFORM]
-    url = windows.download_url(version)
-    require(platform["url"] == url, "Windows manifest points at an unexpected file")
-    require(bool(platform["signature"]), "Windows manifest has no signature")
-    tag = f"worker-windows-v{version}"
-    if tag not in releases:  # deleted on GitHub
-        return result
-    result["latest"] = entry(
-        releases[tag], published_asset(releases[tag], windows.asset_name(version)),
-        version=version, abi="x86_64", url=url,
-        signing={"type": "tauri-minisign", "value": platform["signature"]},
-        notes=manifest.get("notes", ""))
-    return result
-
-
-def build_index(candidates, releases, manifest, generated_at: dt.datetime) -> dict:
+def build_index(candidates, releases, generated_at: dt.datetime) -> dict:
     by_tag = {release["tag_name"]: release for release in releases}
     index = {
         "schema": SCHEMA,
         "generated_at": generated_at.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "apps": {
             "worker-android": android_channels(candidates, by_tag),
-            "worker-windows": windows_channels(manifest, by_tag),
         },
     }
     require(len(render(index).encode("utf-8")) <= MAX_BYTES, "index too large")
@@ -121,24 +96,6 @@ def render(index: dict) -> str:
     return json.dumps(index, indent=2, ensure_ascii=False) + "\n"
 
 
-def read_windows_manifest(releases: list[dict], download) -> dict | None:
-    stable = [release for release in releases if release["tag_name"] == WINDOWS_MANIFEST_TAG]
-    if not stable:
-        return None
-    asset = published_asset(stable[0], "latest.json")
-    require(asset["size"] <= MAX_BYTES, "Windows manifest too large")
-    return registry.strict_json(download(asset["id"]))
-
-
-def download_asset(asset_id: int) -> str:
-    result = subprocess.run(
-        ["gh", "api", "-H", "Accept: application/octet-stream",
-         f"repos/{registry.REPOSITORY}/releases/assets/{asset_id}"],
-        capture_output=True, text=True, check=False)
-    require(result.returncode == 0, "cannot download the Windows manifest")
-    return result.stdout
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
@@ -146,9 +103,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         api = registry.GitHub(registry.REPOSITORY).api
         releases = api("releases?per_page=100", pages=True)
-        index = build_index(registry.release_candidates(api), releases,
-                            read_windows_manifest(releases, download_asset),
-                            dt.datetime.now(dt.timezone.utc))
+        index = build_index(registry.release_candidates(api), releases, dt.datetime.now(dt.timezone.utc))
         args.out.write_text(render(index), encoding="utf-8")
     except (ReleaseIndexError, registry.RegistryError, OSError, ValueError, LookupError, TypeError) as exc:
         print(f"RELEASE_INDEX_REFUSED: {type(exc).__name__}: {exc}", file=sys.stderr)
