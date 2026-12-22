@@ -311,11 +311,12 @@ Test na Redmi Note 14 Pro+ (HyperOS 3, Android 16) wykazał problemy, które dot
 
 ## Aktualizacje aplikacji testowej Qwen4 (#887)
 
-Aplikacja „Worker Qwen4 test” ma własny, prosty aktualizator (`android_test_update.rs`, `WorkerTestUpdate.kt`). Oficjalny Worker go nie używa: komendy sprawdzają `ARENA_EXPERIMENTAL_NORD=1`, a klasa Kotlin trafia tylko do buildu testowego.
+Aplikacja „Worker Qwen4 test” ma własny, prosty aktualizator (`android_test_update.rs`, `WorkerTestUpdate.kt`). Oficjalny Worker go nie używa: komendy sprawdzają `ARENA_TEST_APP_UPDATES=1`, a klasa Kotlin trafia tylko do buildu testowego.
 
 - Adres indeksu pochodzi z `assets/qwen4-test-index.json`, który dopisuje job podpisu. Bez tego pliku aktualizacje nie działają.
 - Po otwarciu i po naciśnięciu „Sprawdź aktualizację” aplikacja pokazuje nowszą kompilację z opisem zmian. Niczego nie pobiera bez naciśnięcia „Pobierz i zainstaluj”.
 - APK musi leżeć obok indeksu, bez przekierowań. Przed instalacją zgadzać się muszą rozmiar, SHA-256, pakiet, certyfikat testowy i dokładny, wyższy `versionCode`.
+- Przyciski są w zakładce „Aktualizacje”. Gdy telefon odbiera zadania Areny, trzeba je najpierw zatrzymać.
 - Instalacja wymaga wspólnego pozwolenia na lokalną operację i nie rusza podczas testu, partii ani pobierania modelu. Zgodę zawsze daje użytkownik w oknie Androida. Pakiet modelu zostaje.
 
 Ten aktualizator nie rezerwuje przerwy w Arenie i nie zapisuje historii aktualizacji. Test na telefonie: NOT VERIFIED.

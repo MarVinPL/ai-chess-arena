@@ -1,4 +1,4 @@
-//! Issue #887: the separate Qwen4 test app (`ARENA_EXPERIMENTAL_NORD=1`) checks
+//! Issue #887: the separate Qwen4 test app (`ARENA_TEST_APP_UPDATES=1`) checks
 //! its own private index and installs a newer build after Android's consent.
 //!
 //! The index address is not in this public source. The signing job writes it to
@@ -15,6 +15,9 @@ const PACKAGE: &str = "pl.marvin.aichessarena.worker.nord";
 const CERTIFICATE_SHA256: &str = "2bb4991bf7a7ed699c849224c52ec84fad39baa61b0e69157e3e44adfa658e37";
 const MAX_INDEX_BYTES: usize = 256 * 1024;
 const MAX_NOTES_CHARS: usize = 4096;
+
+/// Only worker-qwen4-test-apk.yml builds with this flag; the official Worker has its own updater.
+pub(crate) fn enabled() -> bool { option_env!("ARENA_TEST_APP_UPDATES") == Some("1") }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TestRelease {

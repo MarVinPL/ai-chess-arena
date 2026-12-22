@@ -765,7 +765,7 @@ async fn nord_experiment_test() -> Result<serde_json::Value, String> {
 async fn test_app_update_check() -> Result<serde_json::Value, String> {
     #[cfg(target_os = "android")]
     {
-        if !android_nord_pack::test_build() { return Ok(serde_json::json!({"supported": false})); }
+        if !android_test_update::enabled() { return Ok(serde_json::json!({"supported": false})); }
         android_test_update::check().await
     }
     #[cfg(not(target_os = "android"))]
@@ -776,7 +776,7 @@ async fn test_app_update_check() -> Result<serde_json::Value, String> {
 async fn test_app_update_install(app: tauri::AppHandle, version_code: u64) -> Result<String, String> {
     #[cfg(target_os = "android")]
     {
-        if !android_nord_pack::test_build() { return Err("Tylko w aplikacji testowej".into()); }
+        if !android_test_update::enabled() { return Err("Tylko w aplikacji testowej".into()); }
         // Installing ends the process: never during a test, a game or a model download.
         let _operation = android_local_llama::acquire_local_operation()?;
         if android_nord_pack::busy() { return Err("Najpierw przerwij pobieranie lub test".into()); }

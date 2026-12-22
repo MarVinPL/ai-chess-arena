@@ -36,12 +36,17 @@ def test_app_and_vps_agree_on_the_index(tmp_path):
 
 def test_only_the_test_build_can_update_this_way():
     check, install = rust_body("async fn test_app_update_check("), rust_body("async fn test_app_update_install(")
-    assert check.index("test_build()") < check.index("android_test_update::check()")
+    assert check.index("android_test_update::enabled()") < check.index("android_test_update::check()")
     # Installing ends the process, so nothing else may be running.
-    assert install.index("test_build()") < install.index("acquire_local_operation()?") \
+    assert install.index("android_test_update::enabled()") < install.index("acquire_local_operation()?") \
         < install.index("busy()") < install.index("android_test_update::install(")
     script = (WORKER / "android" / "build_nord_engine.sh").read_text(encoding="utf-8")
-    condition = script.index('if [[ "${ARENA_EXPERIMENTAL_NORD:-}" == 1 ]]; then')
+    # Without the flag in its build the published test app could not update itself.
+    workflow = (ROOT / ".github" / "workflows" / "worker-qwen4-test-apk.yml").read_text(encoding="utf-8")
+    assert "ARENA_TEST_APP_UPDATES: '1'" in workflow
+    others = [p for p in (ROOT / ".github").rglob("*.yml") if "ARENA_TEST_APP_UPDATES" in p.read_text(encoding="utf-8")]
+    assert [p.name for p in others] == ["worker-qwen4-test-apk.yml"]
+    condition = script.index('if [[ "${ARENA_TEST_APP_UPDATES:-}" == 1 ]]; then')
     assert condition < script.index("WorkerTestUpdate.kt") < script.index("\nfi\n", condition)
 
 
@@ -49,7 +54,7 @@ def test_page_offers_and_installs_only_the_reported_version():
     subprocess.run(["node", "-e", r"""
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const html=fs.readFileSync(process.argv[1],'utf8');
-const a=html.indexOf('let testUpdate=null'),b=html.indexOf('// Issue #864: packaged engines',a);assert.ok(a>0&&b>a);
+const a=html.indexOf('let testUpdate=null'),b=html.indexOf('</script>',a);assert.ok(a>0&&b>a);
 const script=html.slice(a,b);assert.ok(!/innerHTML|fetch\(|https?:/.test(script));
 const ids=new Map(),get=id=>{if(!ids.has(id))ids.set(id,{listeners:{},hidden:true,addEventListener(k,f){this.listeners[k]=f;}});return ids.get(id);};
 const el=n=>get('testAppUpdate'+n),tick=()=>new Promise(r=>setImmediate(r));
@@ -58,7 +63,8 @@ const invoke=(name,args)=>{calls.push([name,args&&{...args}]);
  if(name==='test_app_update_check')return answer instanceof Error?Promise.reject(answer.message):Promise.resolve(answer);
  return new Promise((ok,no)=>{finish={ok,no};});};
 const listen=async(name,f)=>{assert.equal(name,'test-app-update-progress');progress=f;};
-const run=async()=>{ids.clear();calls=[];vm.runInContext('{'+script+'}',vm.createContext({window:{__TAURI__:{core:{invoke},event:{listen}}},document:{getElementById:get}}));await tick();};
+let arena=false;
+const run=async()=>{ids.clear();calls=[];vm.runInContext('{const phoneWorkerEnabled='+arena+',phoneWorkerRunning=false;'+script+'}',vm.createContext({window:{__TAURI__:{core:{invoke},event:{listen}}},document:{getElementById:get}}));await tick();};
 (async()=>{
  answer={supported:false};await run();assert.equal(el('').hidden,true);
  answer={supported:true,installed:2000002,newer:null};await run();
@@ -67,6 +73,8 @@ const run=async()=>{ids.clear();calls=[];vm.runInContext('{'+script+'}',vm.creat
  assert.equal(el('').hidden,false);assert.match(el('State').textContent,/Brak połączenia/);assert.equal(el('Check').disabled,false);
  answer={supported:true,installed:2000002,newer:{version:'0.1.10-test.3',version_code:2000003,size:77000000,notes:'<b>x</b>'}};await run();
  assert.equal(el('Install').hidden,false);assert.equal(el('Notes').textContent,'<b>x</b>');
+ arena=true;await run();el('Install').listeners.click();assert.equal(calls.length,1);assert.match(el('State').textContent,/zatrzymaj/);
+ arena=false;await run();
  el('Install').listeners.click();el('Install').listeners.click();el('Check').listeners.click();
  assert.deepEqual(calls.slice(1),[['test_app_update_install',{versionCode:2000003}]]);
  progress({payload:{received:50,total:200}});assert.equal(el('Progress').value,25);

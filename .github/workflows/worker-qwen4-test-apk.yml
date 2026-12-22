@@ -175,6 +175,7 @@ jobs:
         shell: bash
         env:
           ARENA_EXPERIMENTAL_NORD: '1'
+          ARENA_TEST_APP_UPDATES: '1'
         run: |
           set -euo pipefail
           pin=../.github/gradle-cache/gradle-wrapper.properties

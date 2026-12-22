@@ -13,7 +13,7 @@ import java.security.MessageDigest
 
 /**
  * Issue #887, Qwen4 test app only (copied by build_nord_engine.sh when
- * ARENA_EXPERIMENTAL_NORD=1): Android side of updates from the private test
+ * ARENA_TEST_APP_UPDATES=1): Android side of updates from the private test
  * index. Rust decides what may be installed; Android asks the person.
  */
 object WorkerTestUpdate {

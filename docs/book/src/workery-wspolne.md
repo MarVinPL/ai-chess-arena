@@ -172,7 +172,7 @@ Zakładka „Aktualizacje” ([#815](https://github.com/MarVinPL/ai-chess-arena/
 
 Zakładka „Limity” ma sekcję „Silniki” z przełącznikami silników wbudowanych w aplikację. Lista pochodzi z części natywnej (`list_worker_engines`), a przy pustej liście sekcja jest ukryta, więc wersje desktopowe jej nie pokazują. Odmowa zmiany, na przykład podczas zadania, przywraca przełącznik i pokazuje powód. Blok pobierania i testu Qwen4 jest teraz w tej sekcji zamiast w diagnostyce. Szczegóły: [workery-android.md](workery-android.md).
 
-W buildzie testowym Qwen4 wspólny interfejs pokazuje dodatkowo przyciski „Sprawdź aktualizację” i „Pobierz i zainstaluj” (`test_app_update_check`, `test_app_update_install`, #887). W zwykłym Workerze ta część jest ukryta, a komendy odmawiają działania.
+W aplikacji testowej Qwen4 zakładka „Aktualizacje” pokazuje dodatkowo przyciski „Sprawdź aktualizację” i „Pobierz i zainstaluj” (`test_app_update_check`, `test_app_update_install`, #887). W zwykłym Workerze ta część jest ukryta, a komendy odmawiają działania.
 
 ## Dostarczenie zapisu przerwanej partii (#308)
 
