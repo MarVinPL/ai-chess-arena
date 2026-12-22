@@ -1531,13 +1531,19 @@ async function checkLocalBackend(){
   }
 }
 checkLocalBackend();
+// Test builds are X.Y.Z-test.N internally (one patch above their base) and are
+// shown as <base>.<2000000+N>, e.g. 0.1.17-test.16 -> 0.1.16.2000016.
+function displayWorkerVersion(version){
+  const m=/^(\d+)\.(\d+)\.([1-9]\d*)-test\.([1-9]\d*)$/.exec(String(version));
+  return m?m[1]+'.'+m[2]+'.'+(Number(m[3])-1)+'.'+(2000000+Number(m[4])):String(version);
+}
 (async()=>{
   const label=document.getElementById('version');
   const invoke=window.__TAURI__?.core?.invoke;
   if(!invoke){label.textContent='Wersja: podgląd';return;}
   try{
     const version=await invoke('worker_version');
-    label.textContent=/^\d+\.\d+\.\d+(?:[-+][a-zA-Z0-9.-]+)?$/.test(version)?'Wersja: '+version:'Wersja: nieznana';
+    label.textContent=/^\d+\.\d+\.\d+(?:[-+][a-zA-Z0-9.-]+)?$/.test(version)?'Wersja: '+displayWorkerVersion(version):'Wersja: nieznana';
   }catch(_){label.textContent='Wersja: niedostępna';}
 })();
 const updateToggle=document.getElementById('autoUpdateCheck');
@@ -2321,7 +2327,7 @@ document.getElementById('previewJob').addEventListener('click',async()=>{
   const invoke=window.__TAURI__?.core?.invoke;
   if(!invoke||busy||!version)return;
   busy=true;button.disabled=true;installButton.disabled=true;
-  status.textContent=(automatic?'Automatyczna aktualizacja: ':'')+'pobieranie i weryfikacja podpisu wersji '+version+'… Po weryfikacji aplikacja się zamknie i uruchomi instalator.';
+  status.textContent=(automatic?'Automatyczna aktualizacja: ':'')+'pobieranie i weryfikacja podpisu wersji '+displayWorkerVersion(version)+'… Po weryfikacji aplikacja się zamknie i uruchomi instalator.';
   try{
    await invoke('install_windows_update',{version,channel:chosenChannel});
   }catch(error){
@@ -2344,10 +2350,10 @@ document.getElementById('previewJob').addEventListener('click',async()=>{
    if(info?.updater!=='configured'){
     status.textContent='Aktualizator Windows nie jest skonfigurowany (brak klucza publicznego minisign albo inny system).';
    }else if(info.update_available===true&&typeof info.version==='string'){
-    status.textContent='Dostępna wersja '+info.version+(info.notes?': '+info.notes:'.')+' Instalacja zamknie aplikację, a instalator uruchomi ją ponownie.';
+    status.textContent='Dostępna wersja '+displayWorkerVersion(info.version)+(info.notes?': '+info.notes:'.')+' Instalacja zamknie aplikację, a instalator uruchomi ją ponownie.';
     if(info.install_enabled===true){
      offeredVersion=info.version;offeredChannel=chosenChannel;
-     installButton.textContent='Zainstaluj wersję '+info.version;installButton.hidden=false;
+     installButton.textContent='Zainstaluj wersję '+displayWorkerVersion(info.version);installButton.hidden=false;
      if(automatic&&mode==='auto')autoInstall=info.version;
     }
    }else{

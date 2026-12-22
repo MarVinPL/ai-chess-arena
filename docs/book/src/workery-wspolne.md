@@ -183,3 +183,7 @@ W aplikacji testowej Qwen4 zakładka „Aktualizacje” pokazuje dodatkowo przyc
 ## Wspólna konsumpcja biletu czystego restartu (#899)
 
 Zarówno ścieżka zgłoszenia gotowości (`WorkerInferenceDelivery.register_local_ready`), jak i ścieżka rezerwacji pobierania modelu (`WorkerPreparationRequests.request`) wywołują `consume_clean_restart_recovery()` dla stanu `('unknown', NULL, NULL)`, dzięki czemu po planowym restarcie serwera bezczynny Worker od razu odzyskuje `idle_confirmed` przy pierwszym uwierzytelnionym żądaniu.
+
+## Kanały i wersje testowe Windows
+
+`desktop_update_policy.rs` zna tylko dwa kanały (`UpdateChannel`) z wpisanymi na stałe adresami; interfejs przekazuje nazwę kanału, nigdy URL. `WorkerVersion` przyjmuje `X.Y.Z` i `X.Y.Z-test.N`; kanał Latest odrzuca wersje testowe, żaden kanał nie cofa wersji. Raport wersji do Areny wysyła pełny zapis wewnętrzny (np. `0.1.17-test.16`), więc panel pokazuje, kto jest na której wersji; aplikacja wyświetla go jako `0.1.16.2000016`.

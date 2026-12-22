@@ -186,3 +186,31 @@ dla aktualizacji i ewentualnie certyfikat self-signed dla instalatora, ze
   sekrety tylko w jobie `sign`, brak publikacji), `tests/test_windows_updater_stage1.py` (pusty klucz = wyłączone,
   rejestracja tylko na Windows, instalacja tylko na kliknięcie wybranej wersji,
   brak sekretów w repo, uprawnienia okna bez zmian).
+
+## Kanały i automatyczne aktualizacje (Windows)
+
+Kanał wybiera wspólna lista „Kanał aktualizacji”:
+
+| Kanał | Manifest | Co proponuje |
+|---|---|---|
+| Latest | `worker-windows-stable/latest.json` | tylko wydania oficjalne `X.Y.Z` |
+| Pre-release (Nord) | `worker-windows-nord/latest.json` | wydania testowe i oficjalne |
+
+Wersja testowa to wewnętrznie `X.Y.(Z+1)-test.N`, gdzie `X.Y.Z` to wersja
+z `main`, z której powstała, a `N` to numer przebiegu workflow podpisu.
+Aplikacja pokazuje ją jako `X.Y.Z.(2000000+N)`, np. `0.1.16.2000016`.
+Kolejność wynika z semver: `0.1.16` < `0.1.17-test.N` < `0.1.17`, więc test
+jest nowszy od bazy, a oficjalne 0.1.17 zastępuje testy. Przełączenie z Nord
+na Latest nie cofa wersji.
+
+Tryby w aplikacji (zapisane lokalnie): **Powiadom** (domyślnie), **Instaluj
+sama**, **Wyłączone**. W dwóch pierwszych aplikacja sprawdza kanał 15 s po
+starcie i co 6 godzin. „Instaluj sama” pobiera, weryfikuje podpis, zamyka
+aplikację i uruchamia instalator; instaluje wyłącznie wersję, którą właśnie
+zaakceptowała polityka.
+
+Wydanie testowe: workflow podpisu z `channel=nord` i `publish=true` tworzy
+`worker-windows-vX.Y.Z-test.N` (prerelease, nigdy Latest) i podmienia tylko
+manifest Nord. Wydanie oficjalne (`channel=latest`) podmienia oba manifesty.
+Retencja trzyma wydania testowe w osobnym oknie, więc nie wypierają
+oficjalnych.

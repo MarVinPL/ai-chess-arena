@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT))
 from tools import android_release_registry as registry  # noqa: E402
 
 WINDOWS_TAG = re.compile(r"worker-windows-v([0-9]+)\.([0-9]+)\.([0-9]+)")
+WINDOWS_TEST_TAG = re.compile(r"worker-windows-v([0-9]+)\.([0-9]+)\.([0-9]+)-test\.([0-9]+)")
 
 
 def removable(records, receipts, releases: list[dict]) -> list[dict]:
@@ -27,7 +28,7 @@ def removable(records, receipts, releases: list[dict]) -> list[dict]:
     codes = {records[code]["release_tag"]: code for code in receipts
              if records[code]["release_tag"] in present}
     retained = registry.retained_codes(records, codes.values())
-    android, windows = [], []
+    android, windows, windows_test = [], [], []
     for release in releases:
         tag = release["tag_name"]
         if release["draft"]:
@@ -35,13 +36,17 @@ def removable(records, receipts, releases: list[dict]) -> list[dict]:
         version = WINDOWS_TAG.fullmatch(tag)
         if version:
             windows.append((tuple(map(int, version.groups())), release))
+        elif test := WINDOWS_TEST_TAG.fullmatch(tag):
+            windows_test.append((tuple(map(int, test.groups())), release))
         elif tag in registry.HISTORICAL_CODES:
             android.append((registry.HISTORICAL_CODES[tag], release))
         elif tag in codes and codes[tag] not in retained:
             android.append((codes[tag], release))
     by_age = {"key": lambda item: item[0]}
     old_windows = sorted(windows, **by_age)[:-registry.RETAINED_RELEASES]
-    return [release for _, release in sorted(android, **by_age) + old_windows]
+    # Test (Nord) builds have their own window, so they never push out official ones.
+    old_tests = sorted(windows_test, **by_age)[:-registry.RETAINED_RELEASES]
+    return [release for _, release in sorted(android, **by_age) + old_windows + old_tests]
 
 
 def delete_release(release_id: int) -> None:
