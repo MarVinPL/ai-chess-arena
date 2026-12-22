@@ -81,13 +81,20 @@ def check_assignment(db, worker_id, now, *, phone_job=None, offline=False, heart
             raise ValueError('Worker heartbeat is not current')
         return True
     capability = db.execute(
-        'SELECT model_sha256,checked_at,protocol_version FROM worker_inference_capabilities WHERE worker_id=?',
+        'SELECT model_sha256,checked_at,protocol_version,'
+        + ('engine_id' if 'engine_id' in {r[1] for r in db.execute('PRAGMA table_info(worker_inference_capabilities)')} else 'NULL')
+        + ' FROM worker_inference_capabilities WHERE worker_id=?',
         (worker_id,),
     ).fetchone()
     if not capability or capability[0] != phone_job['model_sha256'] or not 0 <= now - capability[1] <= 30:
         raise ValueError('Worker did not recently confirm the requested local model')
     if capability[2] < phone_job['version']:
         raise ValueError('Worker protocol is incompatible with job')
+    # #869: the engine must match exactly; no silent fallback to another one.
+    from remote_worker_protocol import DEFAULT_ENGINE
+    wanted = phone_job.get('engine_id', DEFAULT_ENGINE) if phone_job['version'] == 5 else DEFAULT_ENGINE
+    if (capability[3] or DEFAULT_ENGINE) != wanted:
+        raise ValueError('Worker engine is incompatible with job')
     return True
 
 

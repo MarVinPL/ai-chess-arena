@@ -17,7 +17,7 @@ def verify(aapt, apk):
     attrs = app.group(2)
     if not re.search(r"android:allowBackup\([^)]*\)=\(type 0x12\)0x0+$", attrs, re.M):
         raise ValueError("allowBackup is not false")
-    resources = subprocess.check_output([aapt, "dump", "resources", apk], text=True)
+    resources = subprocess.check_output([aapt, "dump", "--values", "resources", apk], text=True)
     with zipfile.ZipFile(apk) as z:
         for attr, name, sections in (
             ("fullBackupContent", "worker_backup_rules", ("full-backup-content",)),
@@ -26,8 +26,10 @@ def verify(aapt, apk):
             ref = re.search(r"android:" + attr + r"\([^)]*\)=@(0x[0-9a-f]+)", attrs)
             if not ref or not re.search(r"resource\s+" + ref.group(1) + r"\s+[^\s]+:xml/" + name + r"\b", resources):
                 raise ValueError("Missing or incorrect resource reference: " + attr)
-            paths = [p for p in z.namelist() if p == "res/xml/" + name + ".xml"]
-            if len(paths) != 1:
+            # The release variant shortens packaged paths; the resource table names the file.
+            paths = re.findall(r"resource " + ref.group(1) + r" [^\s]+:xml/" + name +
+                               r': [^\n]*\n\s+\(string8\) "([^"]+)"', resources)
+            if len(paths) != 1 or z.namelist().count(paths[0]) != 1:
                 raise ValueError("Missing compiled backup XML: " + name)
             tree = dump(paths[0])
             for section in sections:

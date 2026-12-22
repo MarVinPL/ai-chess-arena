@@ -47,9 +47,9 @@ impl Engine {
         }
     }
 
-    /// Only llama.cpp computes Arena jobs until step 4 of #863.
+    /// Both engines can compute Arena jobs; nord since #869 (v5 jobs).
     fn plays_arena(self) -> bool {
-        self == Self::LlamaCpp
+        true
     }
 }
 
@@ -172,7 +172,7 @@ mod tests {
         assert_eq!(state(true, true, true, false), "no_model");
         assert_eq!(state(true, true, true, true), "ready");
         let seen = Observed { packaged: true, cpu_supported: true, enabled: true, model_ready: true };
-        assert_eq!(describe(Engine::Nord, &seen)["plays_arena"], false);
+        assert_eq!(describe(Engine::Nord, &seen)["plays_arena"], true);
         assert_eq!(describe(Engine::LlamaCpp, &seen)["plays_arena"], true);
     }
 }

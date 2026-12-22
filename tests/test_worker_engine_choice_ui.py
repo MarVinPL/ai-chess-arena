@@ -30,9 +30,14 @@ def test_disabled_llama_only_stops_new_readiness():
     body = rust_body("async fn execute_phone_inference_once(")
     gate = body.index("llama_enabled_in(")
     # STOP recovery and an already assigned job come first and are not gated.
-    assert body.count("llama_enabled_in(") == 1
+    # #869: the first check picks nord readiness (llama.cpp off), the second
+    # refuses any readiness with every engine off.
+    assert body.count("llama_enabled_in(") == 2
     assert body.index("drain_pending(") < body.index("android_native_executor::run(") < gate
+    assert body.index("android_nord_executor::run(") < gate
     assert gate < body.index("announce_phone_ready(")
+    nord = body.index('Some("nord")')
+    assert gate < nord < body.index('"engine_disabled"', nord)
 
 
 def test_engines_have_their_own_section():

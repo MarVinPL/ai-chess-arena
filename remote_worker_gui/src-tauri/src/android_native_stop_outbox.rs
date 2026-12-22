@@ -386,6 +386,42 @@ impl StopOutbox {
         Self::persist_quiesced_stop(control, base, worker_id, job_id, request_id, lease_token)
     }
 
+    /// #869: STOP of a nord v5 move. The engine process is killed and reaped
+    /// (`quiesced`) after the owner thread has joined; only then is the report
+    /// written. Same durable report and delivery as v4.
+    pub(crate) fn persist_after_nord_join<T>(
+        _permit: &mut crate::android_local_llama::LocalGenerationPermit,
+        engine: std::thread::JoinHandle<T>,
+        signal: std::result::Result<(), String>,
+        stop: std::result::Result<String, String>,
+        quiesced: impl FnOnce() -> std::result::Result<(), String>,
+        base: &str, worker_id: &str, job_id: &str, lease_token: &str,
+    ) -> std::result::Result<String, String> {
+        complete_joined_stop_observed(engine, signal, stop, || {}, |request_id| {
+            persist_only_if_quiesced(quiesced, || {
+                let report = StopReport::bound(base, worker_id, job_id, request_id, lease_token)
+                    .map_err(|_| "Nieprawidłowy raport STOP")?;
+                crate::credential_journal::native_stop_insert(&ReportableStop(report))
+                    .map_err(|_| "Nie zapisano trwałego raportu STOP".into())
+            }).map_err(|_| OutboxError::Storage)
+        })
+    }
+
+    /// #869: a STOP seen after a finished nord move. The caller has already
+    /// joined the owner and killed and reaped the engine (`quiesced`).
+    pub(crate) fn persist_after_nord_finished(
+        _permit: &mut crate::android_local_llama::LocalGenerationPermit,
+        quiesced: impl FnOnce() -> std::result::Result<(), String>,
+        base: &str, worker_id: &str, job_id: &str, request_id: &str, lease_token: &str,
+    ) -> std::result::Result<(), String> {
+        persist_only_if_quiesced(quiesced, || {
+            let report = StopReport::bound(base, worker_id, job_id, request_id, lease_token)
+                .map_err(|_| "Nieprawidłowy raport STOP")?;
+            crate::credential_journal::native_stop_insert(&ReportableStop(report))
+                .map_err(|_| "Nie zapisano trwałego raportu STOP".into())
+        })
+    }
+
     // Both entry points prove join before this private constructor can
     // reach CredentialVault. A bridge error must not mint STOP evidence.
     fn persist_quiesced_stop(
