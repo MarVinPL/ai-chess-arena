@@ -108,28 +108,6 @@ pub(crate) fn observe_own_session_details_for_referrer(expected: Option<&str>)
     }).map_err(|e| e.0)
 }
 
-/// #923: Android's own "install unknown apps" switch for this app. Some phones
-/// (HyperOS) do not offer it anywhere obvious in the system settings.
-pub(crate) fn open_install_permission() -> Result<(), String> {
-    use jni::objects::JValue;
-    crate::jni_bridge::with_context(|env, context| {
-        let action = env.new_string("android.settings.MANAGE_UNKNOWN_APP_SOURCES").map_err(jni_error)?;
-        let address = env.new_string(format!("package:{WORKER_PACKAGE_ID}")).map_err(jni_error)?;
-        let uri = env.call_static_method(jni::jni_str!("android/net/Uri"), jni::jni_str!("parse"),
-            jni::jni_sig!("(Ljava/lang/String;)Landroid/net/Uri;"), &[JValue::Object(address.as_ref())])
-            .map_err(jni_error)?.l().map_err(jni_error)?;
-        let intent = env.new_object(jni::jni_str!("android/content/Intent"),
-            jni::jni_sig!("(Ljava/lang/String;Landroid/net/Uri;)V"),
-            &[JValue::Object(action.as_ref()), JValue::Object(&uri)]).map_err(jni_error)?;
-        // FLAG_ACTIVITY_NEW_TASK
-        env.call_method(&intent, jni::jni_str!("addFlags"), jni::jni_sig!("(I)Landroid/content/Intent;"),
-            &[JValue::Int(0x1000_0000)]).map_err(jni_error)?;
-        env.call_method(context, jni::jni_str!("startActivity"), jni::jni_sig!("(Landroid/content/Intent;)V"),
-            &[JValue::Object(&intent)]).map_err(jni_error)?;
-        Ok(())
-    }).map_err(|e| e.0)
-}
-
 /* Native PackageInstaller staging. This is deliberately internal: the
  * caller must have checked the downloaded bytes and the installed + staged
  * certificates, package and versionCode immediately beforehand. The session
