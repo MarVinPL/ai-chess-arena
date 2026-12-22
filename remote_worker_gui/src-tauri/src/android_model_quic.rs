@@ -382,7 +382,19 @@ where
 
 /// Test app only: write and read back one small file in the public Downloads.
 pub(crate) fn probe_downloads_folder() -> Result<String, String> {
-    with_android_files(|env, context, _| {
+    call_folder_probe(jni::jni_str!("probeDownloadsFolder"))
+}
+
+pub(crate) fn pick_probe_folder() -> Result<String, String> {
+    call_folder_probe(jni::jni_str!("pickProbeFolder"))
+}
+
+pub(crate) fn test_probe_folder_path() -> Result<String, String> {
+    call_folder_probe(jni::jni_str!("testProbeFolderPath"))
+}
+
+fn call_folder_probe(method: &'static jni::strings::JNIStr) -> Result<String, String> {
+    with_android_files(move |env, context, _| {
         let loader = env.call_method(context, jni::jni_str!("getClassLoader"), jni::jni_sig!("()Ljava/lang/ClassLoader;"), &[])
             .map_err(|_| "Brak classloadera")?.l().map_err(|_| "Brak classloadera")?;
         let name = env.new_string("pl.marvin.aichessarena.worker.WorkerQuicTransport")
@@ -391,7 +403,7 @@ pub(crate) fn probe_downloads_folder() -> Result<String, String> {
             &[JValue::Object(name.as_ref())])
             .map_err(|_| "Brak mostu")?.l().map_err(|_| "Brak mostu")?;
         if class.is_null() { return Err("Brak mostu".into()); }
-        let result = env.call_static_method(unsafe { JClass::from_raw(env, class.into_raw()) }, jni::jni_str!("probeDownloadsFolder"),
+        let result = env.call_static_method(unsafe { JClass::from_raw(env, class.into_raw()) }, method,
             jni::jni_sig!("(Landroid/content/Context;)Ljava/lang/String;"), &[JValue::Object(context)])
             .map_err(|_| "Test folderu nie ruszył")?.l().map_err(|_| "Brak wyniku testu")?;
         if result.is_null() { return Err("Brak wyniku testu".into()); }
