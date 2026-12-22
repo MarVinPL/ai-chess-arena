@@ -267,7 +267,7 @@ W warstwie koordynatora `ArenaPhoneMoveProvider` przekazuje dokładny selektor A
 
 Klient HTTPS Workera (`tls::client_builder`) na Androidzie weryfikuje certyfikaty serwera wbudowanymi korzeniami Mozilli (`webpki-root-certs`, `tls_certs_only`). Domyślny weryfikator platformowy reqwest 0.13 (`rustls-platform-verifier`) wymaga inicjalizacji po stronie Javy, której aplikacja nie wykonuje, i panikuje przy pierwszym żądaniu HTTPS; zapis tokenu, który najpierw łączy się z Areną, wisiał wtedy bez komunikatu. Pozostałe platformy zachowują weryfikator systemowy. Fizyczny odbiór na telefonie pozostaje odrębny.
 
-Gdy token jest zapisany w magazynie Androida, ekran „Połącz” nie pokazuje pustego pola tokenu z przyciskiem „Pokaż”: widoczna jest notatka „Token zapisany w tym urządzeniu.”, „Sprawdź połączenie HTTPS” i „Zmień token”. Po „Zmień token” wracają pole, „Pokaż” i „Zapisz token”. Zmiana dotyczy wyłącznie prezentacji; token nadal nie jest nigdy odczytywany ani wyświetlany.
+Gdy token jest zapisany w magazynie Androida, ekran „Połącz” nie pokazuje pustego pola tokenu z przyciskiem „Pokaż”: widoczna jest notatka „Token zapisany w tym urządzeniu.”, „Sprawdź połączenie HTTPS” i „Zmień token”. Po „Zmień token” wracają pole, „Pokaż” i „Zapisz token”; wracają też same, gdy Arena odrzuci token. Udane sprawdzenie połączenia znów je chowa, chyba że w polu jest już wpisany nowy token. Zmiana dotyczy wyłącznie prezentacji; token nadal nie jest nigdy odczytywany ani wyświetlany.
 
 Po otwarciu aplikacji „Sprawdź połączenie HTTPS” uruchamia się samo (jeden raz), gdy token jest zapisany, a adres i identyfikator Workera są wypełnione. Gdy czegoś brakuje albo użytkownik zdążył zmienić pole, aplikacja czeka na ręczne kliknięcie.
 ## Przycisk „Pobierz” w aplikacji Worker (#830)
@@ -310,7 +310,7 @@ Telefon zgłasza pakiet Qwen4 do Areny tylko wtedy, gdy llama.cpp jest wyłączo
 
 ### Porównanie silników na 200 pozycjach (#890)
 
-Sekcja „Porównanie silników” w aplikacji daje każdemu gotowemu silnikowi te same 200 pozycji standardowych szachów: 60 otwarć, 80 gier środkowych, 40 końcówek i 20 pozycji taktycznych. Zestaw `src-tauri/engine_comparison/positions-v1.jsonl` zawiera ocenę Stockfisha dla każdego legalnego ruchu, policzoną wcześniej skryptem `scripts/build_engine_comparison_dataset.py`, więc telefon nie uruchamia Stockfisha. Ekran pokazuje na szachownicy pozycję, nad którą myśli model, a potem ruch modelu i najlepszy ruch w każdej rozegranej pozycji.
+Sekcja „Porównanie silników” w aplikacji daje każdemu gotowemu silnikowi te same 200 pozycji standardowych szachów: 60 otwarć, 80 gier środkowych, 40 końcówek i 20 pozycji taktycznych. Zestaw `src-tauri/engine_comparison/positions-v1.jsonl` zawiera ocenę Stockfisha dla każdego legalnego ruchu, policzoną wcześniej skryptem `scripts/build_engine_comparison_dataset.py`, więc telefon nie uruchamia Stockfisha. Ekran pokazuje na szachownicy pozycję, nad którą myśli model, a potem ruch modelu i najlepszy ruch w każdej rozegranej pozycji. W aplikacji testowej sekcja ma własną zakładkę „Porównaj” na dolnym pasku, widoczną także wtedy, gdy żaden silnik nie jest gotowy. W oficjalnym Workerze zostaje w „Limitach”.
 
 Każdy silnik dostaje instrukcję, której używa w zadaniach Areny, a odpowiedź przechodzi tę samą regułę przyjęcia ruchu. Dlatego wynik porównuje cały zestaw silnik + model, a nie sam kod silnika. Strata to różnica między najlepszym a wybranym ruchem, liczona najwyżej do 10 pionków. Odrzucone odpowiedzi są liczone osobno i nie wchodzą do średniej. Punktem odniesienia jest średnia strata losowego legalnego ruchu w tych samych pozycjach. Dwa zestawy są porównywane na wspólnych pozycjach z 95% przedziałem ufności (bootstrap), a poniżej 20 wspólnych pozycji aplikacja nie wskazuje lepszego.
 
@@ -357,3 +357,17 @@ R8 pozostaje wyłączony, bo Rust wywołuje klasy Workera po nazwie przez JNI. `
 
 
 Gdy pobrany APK przejdzie weryfikację, a Android nie pozwala aplikacji instalować pakietów, zakładka „Aktualizacje” pokazuje przycisk „Zezwól na instalowanie”, który otwiera ekran „Instaluj nieznane aplikacje” dla Workera. Po włączeniu zgody pobierz aktualizację jeszcze raz.
+
+## Polecenia z panelu na telefonie
+
+Przełącznik „Pozwól sterować z panelu” jest pod statusem lokalnej inferencji, tylko na Androidzie, i domyślnie jest wyłączony. Bez zgody aplikacja nie odpytuje o polecenia. Ze zgodą robi to co 7 sekund, gdy jest na ekranie (`poll_panel_command`, `report_panel_command`; token zostaje w części natywnej). Polecenie „Pobierz model” działa tylko po Wi-Fi (sieć bez limitu danych) i korzysta z tej samej drogi co przycisk „Pobierz”; „Usuń model” kasuje jeden plik z pamięci aplikacji (`remove_phone_model`). Pakietu Qwen4 te polecenia nie obejmują. Aplikacja odmawia, gdy odbiera zadania (przy pobieraniu i usuwaniu), gdy pobiera model, porównuje silniki, nie ma połączenia albo gdy na telefonie naciśnięto Stop lub Pauzę.
+
+Podczas odbierania zadań aplikacja prosi system o niewygaszanie ekranu (`navigator.wakeLock`), bo po zgaszeniu przestaje liczyć.
+
+### Powiadomienie o poleceniu
+
+Po włączeniu zgody aplikacja pobiera z Areny identyfikatory Firebase, prosi Androida o zgodę na powiadomienia i rejestruje token (`register_panel_push`, `android_push.rs`, `WorkerPush.kt`). Gdy aplikacji nie ma na ekranie, Start i „Sprawdź połączenie” pokazują powiadomienie „Polecenie z panelu Areny”. Trzeba go dotknąć w ciągu 10 minut. Aplikacja nie uruchamia się sama. Stop nie wysyła powiadomienia, bo poza ekranem aplikacja nie bierze nowych zadań.
+
+`inject_package_installer.py` dodaje `firebase-messaging` w stałej wersji, usługę `WorkerPushService` i wyłącza automatyczne tworzenie tokenu. Plik `google-services.json` nie jest częścią repozytorium ani APK. Powiadomienia wymagają usług Google Play. Na Xiaomi mogą wymagać włączenia autostartu i zdjęcia ograniczeń baterii.
+
+Tylko aplikacja testowa ma na samej górze, pod nagłówkiem, przycisk „Test folderu w Pobranych” (wynik widać pod nim): tworzy `Download/AiChessArena/`, zapisuje i odczytuje tam mały plik bez żadnych uprawnień i zostawia go do obejrzenia.

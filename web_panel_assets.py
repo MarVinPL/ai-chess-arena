@@ -73,6 +73,7 @@ def send_panel_asset(self, ROOT, url_path):
         '/assets/remote-workers.css': ('web/css/remote-workers.css', 'text/css; charset=utf-8'),
         '/assets/remote-workers.js': ('web/js/remote-workers.js', 'text/javascript; charset=utf-8'),
         '/assets/worker-credential-admin.js': ('web/js/worker-credential-admin.js', 'text/javascript; charset=utf-8'),
+        '/assets/worker-commands.js': ('web/js/worker-commands.js', 'text/javascript; charset=utf-8'),
         '/assets/eval-bar.css': ('web/css/eval-bar.css', 'text/css; charset=utf-8'),
         '/assets/eval-bar.js': ('web/js/eval-bar.js', 'text/javascript; charset=utf-8'),
         '/assets/elo-history.css': ('web/css/elo-history.css', 'text/css; charset=utf-8'),

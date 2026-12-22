@@ -52,6 +52,7 @@ mod android_embedded_llama;
 #[cfg(any(target_os = "android", all(test, unix)))]
 mod native_bridge_loader;
 #[allow(dead_code)]
+mod android_panel_models;
 mod android_model_cache;
 #[cfg(any(target_os = "android", test))]
 mod android_native_readiness;
@@ -88,6 +89,8 @@ mod android_nord_engine;
 mod android_nord_pack;
 #[cfg(target_os = "android")]
 mod android_nord_dm;
+#[cfg(target_os = "android")]
+mod android_push;
 // Issue #887: the Qwen4 test app updates itself from its own private index.
 #[cfg(any(target_os = "android", test))]
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
@@ -800,10 +803,11 @@ async fn engine_comparison_status() -> Result<serde_json::Value, String> {
                 .map(|(engine, contender)| serde_json::json!({"engine": engine, "contender": contender})).collect::<Vec<_>>(),
             "saved": android_engine_comparison::saved(&engine_comparison_dir()?),
             "live": android_engine_comparison::live(),
+            "test_app": android_test_update::enabled(),
         }))).await.map_err(|_| "Odczyt porównania przerwany".to_string())?
     }
     #[cfg(not(target_os = "android"))]
-    { Ok(serde_json::json!({"ready": [], "saved": [], "live": null})) }
+    { Ok(serde_json::json!({"ready": [], "saved": [], "live": null, "test_app": false})) }
 }
 
 /// Runs until all positions are answered, the person pauses or the engine fails.
@@ -889,6 +893,18 @@ async fn test_app_update_check() -> Result<serde_json::Value, String> {
 }
 
 #[tauri::command]
+async fn test_downloads_folder() -> Result<String, String> {
+    #[cfg(target_os = "android")]
+    {
+        if !android_test_update::enabled() { return Err("Tylko w aplikacji testowej".into()); }
+        tauri::async_runtime::spawn_blocking(android_model_quic::probe_downloads_folder)
+            .await.map_err(|_| "Test folderu przerwany")?
+    }
+    #[cfg(not(target_os = "android"))]
+    { Err("Android required".into()) }
+}
+
+#[tauri::command]
 async fn test_app_update_install(app: tauri::AppHandle, version_code: u64) -> Result<String, String> {
     #[cfg(target_os = "android")]
     {
@@ -900,6 +916,60 @@ async fn test_app_update_install(app: tauri::AppHandle, version_code: u64) -> Re
     }
     #[cfg(not(target_os = "android"))]
     { let _ = (app, version_code); Err("Android required".into()) }
+}
+
+// Panel commands: the token stays native, the WebView sees only a closed kind.
+#[tauri::command]
+async fn poll_panel_command(server: String, worker_id: String, allowed: bool) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "android")]
+    {
+        let cached = android_model_quic::android_gguf_cache_root()
+            .map(|root| android_model_cache::cached_digests(&root)).unwrap_or_default();
+        android_update_coordinator::poll_panel_command(&server, &worker_id, allowed, cached).await
+    }
+    #[cfg(not(target_os = "android"))]
+    { let _ = (server, worker_id, allowed); Err("Android required".into()) }
+}
+
+#[tauri::command]
+async fn report_panel_command(server: String, worker_id: String, command_id: String, reason: Option<String>,
+    detail: Option<String>) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    { android_update_coordinator::report_panel_command(&server, &worker_id, &command_id, reason, detail).await }
+    #[cfg(not(target_os = "android"))]
+    { let _ = (server, worker_id, command_id, reason, detail); Err("Android required".into()) }
+}
+
+// A download ordered from the panel starts only on an unmetered network.
+#[tauri::command]
+async fn network_is_metered() -> Result<bool, String> {
+    #[cfg(target_os = "android")]
+    { android_model_quic::active_network_is_metered() }
+    #[cfg(not(target_os = "android"))]
+    { Err("Android required".into()) }
+}
+
+// Removes the one GGUF the Arena's command named; the WebView passes only the command id.
+#[tauri::command]
+async fn remove_phone_model(command_id: String) -> Result<bool, String> {
+    #[cfg(target_os = "android")]
+    {
+        tauri::async_runtime::spawn_blocking(move || {
+            let root = android_model_quic::android_gguf_cache_root()?;
+            android_panel_models::remove_ordered(&root, &command_id)
+        }).await.map_err(|_| "Usuwanie modelu przerwane")?
+    }
+    #[cfg(not(target_os = "android"))]
+    { let _ = command_id; Err("Android required".into()) }
+}
+
+// Notification that opens the app when a panel command waits; tokens stay native.
+#[tauri::command]
+async fn register_panel_push(server: String, worker_id: String, ask: bool) -> Result<bool, String> {
+    #[cfg(target_os = "android")]
+    { android_update_coordinator::register_panel_push(&server, &worker_id, ask).await }
+    #[cfg(not(target_os = "android"))]
+    { let _ = (server, worker_id, ask); Err("Android required".into()) }
 }
 
 // #830 variant A: list models the Arena admitted for this phone. The token
@@ -2638,7 +2708,7 @@ pub fn run() {
             let _ = app;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![check_windows_update, install_windows_update, worker_version, worker_status, inspect_phone_model_storage, inspect_embedded_llama_engine, prepare_reserved_phone_gguf, list_phone_models, download_phone_model, nord_experiment_status, list_worker_engines, set_worker_engine_enabled, nord_experiment_download, nord_experiment_cancel, nord_experiment_notifications, nord_experiment_remove, nord_experiment_test, engine_comparison_status, engine_comparison_start, engine_comparison_pause, engine_comparison_results, engine_comparison_reset, test_app_update_check, test_app_update_install, benchmark_reserved_phone_gguf, inspect_phone_quic_protocol, inspect_phone_local_model, inspect_android_hardware_profile, read_local_resource_preferences, initialize_local_resource_preferences, save_local_resource_preferences, set_local_resource_monitoring, inspect_android_resource_snapshot, set_telemetry_sharing, sync_worker_telemetry, reconcile_telemetry_consent, pause_worker_telemetry, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, report_worker_version, preview_worker_job, check_worker_release, read_worker_release_notes, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, open_install_permission, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, execute_phone_inference_once, phone_inference_supported, reconcile_idle_phone_after_update, #[cfg(target_os = "android")] inspect_worker_credential_diagnostic])
+        .invoke_handler(tauri::generate_handler![check_windows_update, install_windows_update, worker_version, worker_status, inspect_phone_model_storage, inspect_embedded_llama_engine, prepare_reserved_phone_gguf, list_phone_models, download_phone_model, nord_experiment_status, list_worker_engines, set_worker_engine_enabled, nord_experiment_download, nord_experiment_cancel, nord_experiment_notifications, nord_experiment_remove, nord_experiment_test, engine_comparison_status, engine_comparison_start, engine_comparison_pause, engine_comparison_results, engine_comparison_reset, test_app_update_check, test_app_update_install, test_downloads_folder, benchmark_reserved_phone_gguf, inspect_phone_quic_protocol, inspect_phone_local_model, inspect_android_hardware_profile, read_local_resource_preferences, initialize_local_resource_preferences, save_local_resource_preferences, set_local_resource_monitoring, inspect_android_resource_snapshot, set_telemetry_sharing, sync_worker_telemetry, reconcile_telemetry_consent, pause_worker_telemetry, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, report_worker_version, preview_worker_job, poll_panel_command, report_panel_command, register_panel_push, network_is_metered, remove_phone_model, check_worker_release, read_worker_release_notes, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, open_install_permission, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, execute_phone_inference_once, phone_inference_supported, reconcile_idle_phone_after_update, #[cfg(target_os = "android")] inspect_worker_credential_diagnostic])
         .run(tauri::generate_context!())
         .expect("failed to run remote worker GUI");
 }

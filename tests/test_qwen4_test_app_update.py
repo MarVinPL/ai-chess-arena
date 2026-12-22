@@ -73,6 +73,7 @@ const run=async()=>{ids.clear();calls=[];vm.runInContext('{const phoneWorkerEnab
  assert.equal(el('').hidden,false);assert.match(el('State').textContent,/Brak połączenia/);assert.equal(el('Check').disabled,false);
  answer={supported:true,installed:2000002,newer:{version:'0.1.10-test.3',version_code:2000003,size:77000000,notes:'<b>x</b>'}};await run();
  assert.equal(el('Install').hidden,false);assert.equal(el('Notes').textContent,'<b>x</b>');
+ assert.equal(el('State').textContent,'Jest nowa wersja 0.1.10-test.3, kompilacja 2000003 (77 MB). Masz kompilację 2000002.');
  arena=true;await run();el('Install').listeners.click();assert.equal(calls.length,1);assert.match(el('State').textContent,/zatrzymaj/);
  arena=false;await run();
  el('Install').listeners.click();el('Install').listeners.click();el('Check').listeners.click();

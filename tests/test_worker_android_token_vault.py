@@ -82,7 +82,10 @@ def test_generated_android_project_copies_the_token_vault(tmp_path, monkeypatch)
         '<manifest xmlns:android="http://schemas.android.com/apk/res/android" '
         'package="pl.marvin.aichessarena.worker"><application /></manifest>'
     )
+    gradle = tmp_path / "gen/android/app/build.gradle.kts"
+    gradle.write_text("android {\n}\n\ndependencies {\n}\n")
     dest = main / "java/pl/marvin/aichessarena/worker"
+    monkeypatch.setattr(mod, "GRADLE", gradle)
     monkeypatch.setattr(mod, "MANIFEST", main / "AndroidManifest.xml")
     monkeypatch.setattr(mod, "TARGET", dest / "WorkerInstallStatusReceiver.kt")
     monkeypatch.setattr(mod, "VAULT_TARGET", dest / "WorkerCredentialVault.kt")

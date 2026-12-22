@@ -22,6 +22,8 @@ class BackupPolicyTests(unittest.TestCase):
             main.mkdir(parents=True)
             manifest = main / "AndroidManifest.xml"
             manifest.write_text('<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application android:allowBackup="true"/></manifest>')
+            gradle = root / "src-tauri/gen/android/app/build.gradle.kts"
+            gradle.write_text("android {\n}\n\ndependencies {\n    implementation(\"x:y:1\")\n}\n")
             for _ in range(2):
                 subprocess.run([sys.executable, str(root / "android/inject_package_installer.py")], check=True, capture_output=True)
             app = ET.parse(manifest).getroot().find("application")
@@ -29,6 +31,10 @@ class BackupPolicyTests(unittest.TestCase):
             self.assertEqual(app.get(A + "fullBackupContent"), "@xml/worker_backup_rules")
             self.assertEqual(app.get(A + "dataExtractionRules"), "@xml/worker_data_extraction_rules")
             self.assertEqual(len(app.findall("receiver")), 1)
+            self.assertEqual(gradle.read_text().count("com.google.firebase:firebase-messaging:"), 1)
+            self.assertEqual([s.get(A + "exported") for s in app.findall("service")], ["false"])
+            self.assertEqual([(m.get(A + "name"), m.get(A + "value")) for m in app.findall("meta-data")],
+                             [("firebase_messaging_auto_init_enabled", "false")])
             legacy = ET.parse(main / "res/xml/worker_backup_rules.xml").getroot()
             modern = ET.parse(main / "res/xml/worker_data_extraction_rules.xml").getroot()
             self.assertEqual(legacy.tag, "full-backup-content")
