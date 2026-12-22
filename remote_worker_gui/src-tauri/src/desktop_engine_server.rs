@@ -206,18 +206,21 @@ impl<G> EngineServer<G> {
     /// error the caller must stop this server.
     pub(crate) async fn wait_ready(&self, timeout: Duration) -> Result<(), String> {
         let deadline = Instant::now() + timeout;
-        loop {
+        let models = loop {
             self.require_running()?;
             let health = self.client.get(format!("{}{}", self.base_url, self.profile.health_path))
                 .timeout(PROBE_TIMEOUT).send().await;
-            if health.is_ok_and(|r| r.status() == reqwest::StatusCode::OK) { break; }
+            if health.is_ok_and(|r| r.status() == reqwest::StatusCode::OK) {
+                // Only our engine knows the key. A refusal can come from another
+                // program that took the port first, so keep watching the process.
+                let request = self.client.get(format!("{}/v1/models", self.base_url)).timeout(PROBE_TIMEOUT);
+                if let Ok(models) = self.send(request).await { break models; }
+            }
             if Instant::now() >= deadline {
                 return Err("Silnik nie wczytał modelu w limicie czasu".into());
             }
             tokio::time::sleep(POLL).await;
-        }
-        let request = self.client.get(format!("{}/v1/models", self.base_url)).timeout(PROBE_TIMEOUT);
-        let models = self.send(request).await?;
+        };
         if !crate::android_local_llama::model_alias_matches(&models, &self.model) {
             return Err("Silnik wczytał inny model niż wybrany".into());
         }
@@ -495,6 +498,7 @@ mod tests {
         let Some(model) = argument("model") else { return };
         let mode = Path::new(&model).file_stem().unwrap().to_str().unwrap().to_owned();
         if mode == "exits" { return; }
+        if mode == "exits-late" { return std::thread::sleep(Duration::from_millis(700)); }
         let alias = if mode == "wrong-model" { "b".repeat(64) } else { argument("alias").unwrap() };
         let key = format!("bearer {}", std::env::var(KEY_ENV).unwrap());
         assert!(std::env::var_os("PATH").is_none());
@@ -631,6 +635,19 @@ mod tests {
             drop(server);
             assert!(fixture.released(), "{mode}");
         }
+    }
+
+    /// Another program can take the port before the engine opens it.
+    #[test]
+    fn an_answer_from_another_program_on_the_port_is_not_the_engine() {
+        let fixture = Fixture::new("exits-late");
+        let server = fixture.launch();
+        let port: u16 = server.base_url.rsplit(':').next().unwrap().parse().unwrap();
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).unwrap();
+        std::thread::spawn(move || for stream in listener.incoming() {
+            answer(stream.unwrap(), "ok", SHA, "bearer another-key", Instant::now());
+        });
+        assert_eq!(block_on(server.wait_ready(LOAD)).unwrap_err(), "Silnik zakończył działanie");
     }
 
     #[test]
