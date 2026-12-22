@@ -29,6 +29,9 @@ ROUTES = frozenset({
     "/api/remote-workers/resource-models",
     "/api/remote-workers/resource-request",
     "/api/remote-workers/resource-complete",
+    "/api/remote-workers/command-poll",
+    "/api/remote-workers/command-result",
+    "/api/remote-workers/push-register",
 })
 
 
@@ -43,6 +46,10 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
             fields.remove("protocol_version")
             # #869: engine_id only together with protocol_version (v5).
             fields.discard("engine_id")
+        elif path.endswith("/command-poll"):
+            fields.discard("cached")
+        elif path.endswith("/command-result"):
+            fields.discard("detail")
         if fields != (
             {"worker_id", "token", "nonce", "model_sha256"}
             if path.endswith("/ready") else
@@ -52,6 +59,12 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
             if path.endswith("/resource-request") else
             {"worker_id", "token", "nonce", "reservation_id", "outcome", "sha256", "size_bytes"}
             if path.endswith("/resource-complete") else
+            {"worker_id", "token", "nonce", "allowed"}
+            if path.endswith("/command-poll") else
+            {"worker_id", "token", "nonce", "command_id", "outcome", "reason"}
+            if path.endswith("/command-result") else
+            {"worker_id", "token", "nonce", "package_name", "push_token"}
+            if path.endswith("/push-register") else
             {"worker_id", "token", "nonce", "result"}
             if path.endswith("/job-result") else
             {"worker_id", "token", "nonce", "job_id", "lease_token"}
@@ -155,6 +168,8 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
                 if not isinstance(rid, str) or not re.fullmatch(r"[a-f0-9]{64}", rid) or purpose not in ("prepare_gguf", "benchmark"):
                     raise ValueError("Invalid resource identity")
                 args = dict(reservation_id=rid, purpose=purpose)
+                WorkerResourceReservations(db, clock=time.time).keep_alive(
+                    worker_id, machine_token=token, **args)
             response.update(WorkerResourceReservations(db, clock=time.time).transport_snapshot(worker_id, machine_token=token, **args))
         elif path.endswith(("/resource-models", "/resource-request", "/resource-complete")):
             # #830 variant A: the phone itself starts and reports preparation.
@@ -172,6 +187,34 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
                     worker_id, payload["reservation_id"], payload["outcome"],
                     payload["sha256"], payload["size_bytes"], machine_token=token,
                 ))
+        elif path.endswith(("/command-poll", "/command-result")):
+            from worker_command_admin import enabled
+            if not enabled():
+                response["state"] = "disabled"
+            else:
+                from remote_worker_commands import WorkerCommands
+                commands = WorkerCommands(db)
+                if path.endswith("/command-poll"):
+                    response.update(commands.poll(worker_id, payload["allowed"], machine_token=token,
+                                                  cached=payload.get("cached")))
+                else:
+                    response.update(commands.report(worker_id, payload["command_id"], payload["outcome"],
+                                                    payload["reason"], machine_token=token,
+                                                    detail=payload.get("detail")))
+        elif path.endswith("/push-register"):
+            from worker_command_admin import enabled
+            from worker_push import client_config
+            package = payload["package_name"]
+            if not isinstance(package, str) or len(package) > 120:
+                raise ValueError("Invalid package")
+            config = client_config(package) if enabled() else None
+            if config is None:
+                response["state"] = "disabled"
+            elif payload["push_token"] is None:
+                response.update(state="config", **config)
+            else:
+                from remote_worker_commands import WorkerCommands
+                response.update(WorkerCommands(db).register_push(worker_id, payload["push_token"], machine_token=token))
         elif path.endswith("/model-source"):
             from remote_worker_model_registry import worker_assignment_source
             approved = worker_assignment_source(db, worker_id, token)
@@ -200,7 +243,8 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
     except (ValueError, TypeError, json.JSONDecodeError):
         # A stale/invalid result is a conflict; no lease or checkpoint changed.
         code = 409 if path.endswith(("/job-result", "/native-stop-report", "/model-source", "/resource-poll", "/resource-validate",
-                                        "/resource-models", "/resource-request", "/resource-complete")) else 400
+                                        "/resource-models", "/resource-request", "/resource-complete",
+                                        "/command-result", "/push-register")) else 400
         handler.send_json({"error": "Niedozwolony lub nieaktualny stan Workera"}, code)
     except Exception:
         # Never disclose secrets, private paths, database schemas or tracebacks.

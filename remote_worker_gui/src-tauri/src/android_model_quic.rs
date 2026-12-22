@@ -94,6 +94,36 @@ fn with_android_files<T>(
     }).map_err(|e| e.0)
 }
 
+/// ConnectivityManager.isActiveNetworkMetered; also true when there is no network.
+pub(crate) fn active_network_is_metered() -> Result<bool, String> {
+    with_android_files(|env, context, _| {
+        let failed = "Nie można sprawdzić rodzaju sieci";
+        let name = env.new_string("connectivity").map_err(|_| failed)?;
+        let manager = env.call_method(context, jni::jni_str!("getSystemService"),
+                jni::jni_sig!("(Ljava/lang/String;)Ljava/lang/Object;"), &[(&name).into()])
+            .map_err(|_| failed)?.l().map_err(|_| failed)?;
+        if manager.is_null() {
+            return Err(failed.into());
+        }
+        env.call_method(&manager, jni::jni_str!("isActiveNetworkMetered"), jni::jni_sig!("()Z"), &[])
+            .map_err(|_| failed)?.z().map_err(|_| failed.into())
+    })
+}
+
+/// Read and clear the Java exception of a failed transfer. Left pending, jni replaces
+/// our message with a generic bridge error and the real reason is lost.
+fn transfer_failure(env: &mut Env<'_>) -> String {
+    let base = "Android HttpEngine przerwał pobieranie GGUF";
+    match env.exception_catch() {
+        Err(jni::errors::Error::CaughtJavaException { name, msg, .. }) => {
+            // Never echo a signed URL query from a platform message.
+            let detail: String = msg.split('?').next().unwrap_or("").chars().take(160).collect();
+            format!("{base}: {} ({detail})", name.rsplit('.').next().unwrap_or("?"))
+        }
+        _ => base.to_owned(),
+    }
+}
+
 /// Canonical app-private root shared with WorkerQuicTransport.kt.
 /// Unlike Tauri app_data_dir(), this resolves exactly Context.filesDir.
 pub(crate) fn android_gguf_cache_root() -> Result<PathBuf, String> {
@@ -169,7 +199,7 @@ fn download_verified_gguf_via_http3(
                 JValue::Long(i64::try_from(reserve_bytes)
                     .map_err(|_| "Nieprawidłowa rezerwa pamięci")?),
             ],
-        ).map_err(|_| "Android HttpEngine przerwał pobieranie GGUF")?
+        ).map_err(|_| transfer_failure(env))?
             .l().map_err(|_| "Android zwrócił błędny wynik transferu")?;
         if result.is_null() {
             return Err("Brak protokołu odpowiedzi transferu".into());
@@ -348,6 +378,25 @@ where
         if let Some(observation) = observation { observation.publish(_gate.cache_mutation()); }
         Ok((path, protocol, proof, memory_estimate))
     }).await.map_err(|_| "Preparation transport task failed".to_owned())?
+}
+
+/// Test app only: write and read back one small file in the public Downloads.
+pub(crate) fn probe_downloads_folder() -> Result<String, String> {
+    with_android_files(|env, context, _| {
+        let loader = env.call_method(context, jni::jni_str!("getClassLoader"), jni::jni_sig!("()Ljava/lang/ClassLoader;"), &[])
+            .map_err(|_| "Brak classloadera")?.l().map_err(|_| "Brak classloadera")?;
+        let name = env.new_string("pl.marvin.aichessarena.worker.WorkerQuicTransport")
+            .map_err(|_| "Brak nazwy mostu")?;
+        let class = env.call_method(&loader, jni::jni_str!("loadClass"), jni::jni_sig!("(Ljava/lang/String;)Ljava/lang/Class;"),
+            &[JValue::Object(name.as_ref())])
+            .map_err(|_| "Brak mostu")?.l().map_err(|_| "Brak mostu")?;
+        if class.is_null() { return Err("Brak mostu".into()); }
+        let result = env.call_static_method(unsafe { JClass::from_raw(env, class.into_raw()) }, jni::jni_str!("probeDownloadsFolder"),
+            jni::jni_sig!("(Landroid/content/Context;)Ljava/lang/String;"), &[JValue::Object(context)])
+            .map_err(|_| "Test folderu nie ruszył")?.l().map_err(|_| "Brak wyniku testu")?;
+        if result.is_null() { return Err("Brak wyniku testu".into()); }
+        Ok(crate::jni_bridge::object_to_string(env, result).map_err(|_| "Nieprawidłowy wynik testu")?)
+    })
 }
 
 /// Explicit fixed-host HEAD diagnostic, independent of model transfer.

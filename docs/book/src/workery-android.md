@@ -267,7 +267,7 @@ W warstwie koordynatora `ArenaPhoneMoveProvider` przekazuje dokładny selektor A
 
 Klient HTTPS Workera (`tls::client_builder`) na Androidzie weryfikuje certyfikaty serwera wbudowanymi korzeniami Mozilli (`webpki-root-certs`, `tls_certs_only`). Domyślny weryfikator platformowy reqwest 0.13 (`rustls-platform-verifier`) wymaga inicjalizacji po stronie Javy, której aplikacja nie wykonuje, i panikuje przy pierwszym żądaniu HTTPS; zapis tokenu, który najpierw łączy się z Areną, wisiał wtedy bez komunikatu. Pozostałe platformy zachowują weryfikator systemowy. Fizyczny odbiór na telefonie pozostaje odrębny.
 
-Gdy token jest zapisany w magazynie Androida, ekran „Połącz” nie pokazuje pustego pola tokenu z przyciskiem „Pokaż”: widoczna jest notatka „Token zapisany w tym urządzeniu.”, „Sprawdź połączenie HTTPS” i „Zmień token”. Po „Zmień token” wracają pole, „Pokaż” i „Zapisz token”. Zmiana dotyczy wyłącznie prezentacji; token nadal nie jest nigdy odczytywany ani wyświetlany.
+Gdy token jest zapisany w magazynie Androida, ekran „Połącz” nie pokazuje pustego pola tokenu z przyciskiem „Pokaż”: widoczna jest notatka „Token zapisany w tym urządzeniu.”, „Sprawdź połączenie HTTPS” i „Zmień token”. Po „Zmień token” wracają pole, „Pokaż” i „Zapisz token”; wracają też same, gdy Arena odrzuci token. Udane sprawdzenie połączenia znów je chowa, chyba że w polu jest już wpisany nowy token. Zmiana dotyczy wyłącznie prezentacji; token nadal nie jest nigdy odczytywany ani wyświetlany.
 
 Po otwarciu aplikacji „Sprawdź połączenie HTTPS” uruchamia się samo (jeden raz), gdy token jest zapisany, a adres i identyfikator Workera są wypełnione. Gdy czegoś brakuje albo użytkownik zdążył zmienić pole, aplikacja czeka na ręczne kliknięcie.
 ## Przycisk „Pobierz” w aplikacji Worker (#830)
@@ -322,7 +322,7 @@ Test na Redmi Note 14 Pro+ (HyperOS 3, Android 16) wykazał problemy, które dot
 
 - **Duże pobieranie musi iść przez system.** HyperOS odcina sieć aplikacji w tle. Pobieranie z procesu aplikacji (reqwest, a także HttpEngine z `WorkerQuicTransport.kt`) kończy się wtedy błędem `Software caused connection abort (os error 103)` zaraz po przełączeniu aplikacji. Systemowy DownloadManager pobiera dalej w tle, sam wznawia transfer i pokazuje postęp w powiadomieniu. Na Wi-Fi właściciela osiągnął 25–33 MB/s przy kilku plikach naraz. Produkcyjne „Pobierz” (#830) trzeba przenieść na DownloadManager albo na usługę pierwszoplanową (foreground service). Do tego czasu rezerwacja 900 s i pobieranie w aplikacji zrywają się, gdy użytkownik zmieni aplikację.
 - **DownloadManager rezerwuje od razu pełny rozmiar pliku.** Wolne miejsce spada od razu o cały rozmiar, a rozmiar pliku częściowego nie odpowiada postępowi. Postęp trzeba czytać z `COLUMN_BYTES_DOWNLOADED_SO_FAR`, a bramka miejsca musi liczyć rezerwację systemu. DownloadManager zapisuje tylko w katalogu zewnętrznym aplikacji, a nie w `filesDir`. Przeniesienie pliku do `filesDir` nie jest zwykłym `rename` (inne montowanie) i wymaga drugiej kopii, czyli podwójnego miejsca.
-- **Hugging Face przekierowuje na zmienne hosty CDN.** Stała lista hostów w `android_model_download::allowed_redirect` (`cdn-lfs.hf.co`, `cas-bridge.xethub.hf.co`, …) może przestać pasować. Eksperyment dopuszcza `huggingface.co` oraz `*.hf.co` i `*.huggingface.co` wyłącznie przez HTTPS. Błąd pobierania musi pokazywać przyczynę (host, kod HTTP, błąd sieci) i nie może znikać przy kolejnym odświeżeniu stanu.
+- **Hugging Face przekierowuje na zmienne hosty CDN.** Stała lista hostów w `android_model_download::allowed_redirect` (`cdn-lfs.hf.co`, `cas-bridge.xethub.hf.co`, …) może przestać pasować. Eksperyment dopuszcza `huggingface.co` oraz `*.hf.co` i `*.huggingface.co` wyłącznie przez HTTPS. Błąd pobierania musi pokazywać przyczynę (host, kod HTTP, błąd sieci) i nie może znikać przy kolejnym odświeżeniu stanu. Od 12.2026 produkcyjne pobieranie GGUF (Rust i `WorkerQuicTransport.kt`) dopuszcza przez HTTPS `huggingface.co` i `*.hf.co`, bo Hugging Face przeniósł pliki na `us.aws.cdn.hf.co`; o przyjęciu pliku nadal decydują rozmiar i SHA-256. Plik `.partial` po zabitym procesie jest usuwany przy następnej próbie, a komunikat błędu podaje wyjątek Androida. APK musi mieć uprawnienie `ACCESS_NETWORK_STATE`: bez niego wątek `CronetInit` HttpEngine zamyka całą aplikację przy starcie pobierania (log z telefonu 22.12). Podczas pobierania telefon wysyła tylko `resource-validate`; serwer traktuje to uwierzytelnione sprawdzenie jako heartbeat, inaczej po 30 s cofał dzierżawę.
 - **CSP Tauri blokuje style dodane w trakcie działania.** Tauri dodaje nonce do CSP, więc `style-src 'unsafe-inline'` nie obejmuje elementu style utworzonego z JS. Na urządzeniu taki styl po prostu nie działa, choć w zwykłej przeglądarce działa. Dynamiczne zmiany wyglądu trzeba robić przez `element.style` albo przez klasy zdefiniowane w statycznym CSS.
 - **Plik wykonywalny w jniLibs.** `scripts/verify_android_native.py` odrzuca `libnord_engine.so` („unexpected ELF interpreter”), bo jest to plik wykonywalny PIE, a nie biblioteka. Zanim nord trafi do builda CI, weryfikator musi dostać osobną, jawną regułę dla tego pliku.
 - **Postęp i szacowany czas.** Przy pobieraniu wielogigabajtowym użytkownik oczekuje procentu, szybkości i szacowanego czasu (eksperyment liczy je w UI z ostatniej minuty).
@@ -335,7 +335,7 @@ Lista wydań pochodzi jak dotąd z feedu Areny. Od #917 feed nie zużywa limitu 
 
 ## Aktualizacje aplikacji testowej Qwen4 (#887)
 
-Aplikacja „Worker Qwen4 test” ma własny, prosty aktualizator (`android_test_update.rs`, `WorkerTestUpdate.kt`). Oficjalny Worker go nie używa: komendy sprawdzają `ARENA_TEST_APP_UPDATES=1`, a klasa Kotlin trafia tylko do buildu testowego.
+Aplikacja „Worker Nord test” ma własny, prosty aktualizator (`android_test_update.rs`, `WorkerTestUpdate.kt`). Oficjalny Worker go nie używa: komendy sprawdzają `ARENA_TEST_APP_UPDATES=1`, a klasa Kotlin trafia tylko do buildu testowego.
 
 - Adres indeksu pochodzi z `assets/qwen4-test-index.json`, który dopisuje job podpisu. Bez tego pliku aktualizacje nie działają.
 - Po otwarciu i po naciśnięciu „Sprawdź aktualizację” aplikacja pokazuje nowszą kompilację z opisem zmian. Niczego nie pobiera bez naciśnięcia „Pobierz i zainstaluj”.
@@ -357,3 +357,17 @@ R8 pozostaje wyłączony, bo Rust wywołuje klasy Workera po nazwie przez JNI. `
 
 
 Gdy pobrany APK przejdzie weryfikację, a Android nie pozwala aplikacji instalować pakietów, zakładka „Aktualizacje” pokazuje przycisk „Zezwól na instalowanie”, który otwiera ekran „Instaluj nieznane aplikacje” dla Workera. Po włączeniu zgody pobierz aktualizację jeszcze raz.
+
+## Polecenia z panelu na telefonie
+
+Przełącznik „Pozwól sterować z panelu” jest pod statusem lokalnej inferencji, tylko na Androidzie, i domyślnie jest wyłączony. Bez zgody aplikacja nie odpytuje o polecenia. Ze zgodą robi to co 7 sekund, gdy jest na ekranie (`poll_panel_command`, `report_panel_command`; token zostaje w części natywnej). Polecenie „Pobierz model” działa tylko po Wi-Fi (sieć bez limitu danych) i korzysta z tej samej drogi co przycisk „Pobierz”; „Usuń model” kasuje jeden plik z pamięci aplikacji (`remove_phone_model`). Pakietu Qwen4 te polecenia nie obejmują. Aplikacja odmawia, gdy odbiera zadania (przy pobieraniu i usuwaniu), gdy pobiera model, porównuje silniki, nie ma połączenia albo gdy na telefonie naciśnięto Stop lub Pauzę.
+
+Podczas odbierania zadań aplikacja prosi system o niewygaszanie ekranu (`navigator.wakeLock`), bo po zgaszeniu przestaje liczyć.
+
+### Powiadomienie o poleceniu
+
+Po włączeniu zgody aplikacja pobiera z Areny identyfikatory Firebase, prosi Androida o zgodę na powiadomienia i rejestruje token (`register_panel_push`, `android_push.rs`, `WorkerPush.kt`). Gdy aplikacji nie ma na ekranie, Start i „Sprawdź połączenie” pokazują powiadomienie „Polecenie z panelu Areny”. Trzeba go dotknąć w ciągu 10 minut. Aplikacja nie uruchamia się sama. Stop nie wysyła powiadomienia, bo poza ekranem aplikacja nie bierze nowych zadań.
+
+`inject_package_installer.py` dodaje `firebase-messaging` w stałej wersji, usługę `WorkerPushService` i wyłącza automatyczne tworzenie tokenu. Plik `google-services.json` nie jest częścią repozytorium ani APK. Powiadomienia wymagają usług Google Play. Na Xiaomi mogą wymagać włączenia autostartu i zdjęcia ograniczeń baterii.
+
+Tylko aplikacja testowa ma na samej górze, pod nagłówkiem, przycisk „Test folderu w Pobranych” (wynik widać pod nim): tworzy `Download/AiChessArena/`, zapisuje i odczytuje tam mały plik bez żadnych uprawnień i zostawia go do obejrzenia.

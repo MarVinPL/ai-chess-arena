@@ -140,7 +140,7 @@ Nagłówek ma znak skoczka ♞ w kwadracie akcentu, wersję (`#version`) i stan 
 
 ## Ekrany zakładek Workera (#755)
 
-Ciąg dalszy #754, wyłącznie wygląd. „Połącz” pokazuje numerowane kroki (adres, token, zapis i test HTTPS), pola mają 48 px wysokości, a komunikat połączenia jest w ramce w kolorze stanu. Przycisk `#toggleTokenVisibility` („Pokaż”/„Ukryj”, `aria-pressed`) przełącza tylko typ pola `#code`; zapis, magazyn kluczy i bramy czytają wartość jak dotąd, a po zapisaniu, usunięciu tokenu lub odłączeniu pole wraca do ukrytego. „Zadanie” ma szachownicę w ramce, liczby czcionką o stałej szerokości i wyróżniony postęp ruchu. „Aktualizacje” pokazują sprawdzone wydanie jako kartę, potwierdzenie kroku jako ostrzeżenie i opcję awaryjną w ramce. Bramy aktualizatora, STOP i wszystkie ID są bez zmian. Wskaźniki tok/s, temperatury i baterii oraz historia na ekranie dojdą dopiero, gdy aplikacja będzie miała te dane.
+Ciąg dalszy #754, wyłącznie wygląd. „Połącz” pokazuje numerowane kroki (adres, token, zapis i test HTTPS), pola mają 48 px wysokości, a komunikat połączenia jest w ramce w kolorze stanu. Przycisk `#toggleTokenVisibility` („Pokaż”/„Ukryj”, `aria-pressed`) przełącza tylko typ pola `#code`; zapis, magazyn kluczy i bramy czytają wartość jak dotąd, a po zapisaniu, usunięciu tokenu lub odłączeniu pole wraca do ukrytego. „Zadanie” ma szachownicę w ramce, liczby czcionką o stałej szerokości i wyróżniony postęp ruchu. „Aktualizacje” pokazują sprawdzone wydanie jako kartę, potwierdzenie kroku jako ostrzeżenie i opcję awaryjną w ramce. Bramy aktualizatora, STOP i wszystkie ID są bez zmian. Wskaźniki tok/s, temperatury i baterii oraz historia na ekranie dojdą dopiero, gdy aplikacja będzie miała te dane. Atrybut `hidden` zawsze ukrywa element, także gdy inna reguła CSS ustawia mu `display` (#943).
 
 ## Nazwa wyświetlana Workera (#691)
 
@@ -174,7 +174,7 @@ Zakładka „Limity” ma sekcję „Silniki” z przełącznikami silników wbu
 
 Na Androidzie komenda `download_worker_apk` przekazuje do pobierania także adres kopii APK na serwerze Areny, używany po błędzie GitHuba (#917).
 
-W aplikacji testowej Qwen4 zakładka „Aktualizacje” pokazuje dodatkowo przyciski „Sprawdź aktualizację” i „Pobierz i zainstaluj” (`test_app_update_check`, `test_app_update_install`, #887). W zwykłym Workerze ta część jest ukryta, a komendy odmawiają działania.
+W aplikacji testowej Qwen4 zakładka „Aktualizacje” pokazuje dodatkowo przyciski „Sprawdź aktualizację” i „Pobierz i zainstaluj” (`test_app_update_check`, `test_app_update_install`, #887). Komunikat o nowej wersji podaje numer kompilacji do pobrania i numer kompilacji zainstalowanej. W zwykłym Workerze ta część jest ukryta, a komendy odmawiają działania.
 
 ## Dostarczenie zapisu przerwanej partii (#308)
 

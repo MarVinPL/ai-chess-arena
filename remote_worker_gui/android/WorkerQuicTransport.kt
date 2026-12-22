@@ -1,6 +1,7 @@
 package pl.marvin.aichessarena.worker
 
 import android.content.Context
+import android.os.Environment
 import android.net.http.HttpEngine
 import android.net.http.HttpException
 import android.net.http.UrlRequest
@@ -47,16 +48,16 @@ object WorkerQuicTransport {
     private val pinned = Regex(
         "^/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/resolve/[0-9a-fA-F]{40}/[A-Za-z0-9_.-]+\\.gguf$"
     )
-    private val redirectHosts = setOf(
-        "huggingface.co", "cdn-lfs.hf.co",
-        "cas-bridge.xethub.hf.co", "transfer.xethub.hf.co"
-    )
+    // Hugging Face moves its storage between CDN hosts (us.aws.cdn.hf.co since 12.2026).
+    // The bytes are still accepted only with the approved size and SHA-256.
+    private fun trustedHost(host: String?): Boolean =
+        host == "huggingface.co" || (host != null && host.endsWith(".hf.co"))
 
     private fun canonicalUri(raw: String): URI {
         val uri = URI(raw)
         require(uri.scheme == "https" && uri.port == -1 && uri.rawUserInfo == null)
         require(uri.rawFragment == null)
-        require(uri.host in redirectHosts && !uri.rawPath.contains("%"))
+        require(trustedHost(uri.host) && !uri.rawPath.contains("%")) { "Untrusted GGUF host: ${uri.host}" }
         return uri
     }
 
@@ -165,6 +166,11 @@ object WorkerQuicTransport {
             val complete = File(root, "$sha256.gguf")
             check(!java.nio.file.Files.exists(complete.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) { "GGUF target exists; validate/reconcile through Rust" }
             val pending = File(root, "$sha256.gguf.partial")
+            // Only this function writes the staging file, and `busy` excludes a second
+            // transfer in the single app process: a leftover is from a killed process.
+            if (java.nio.file.Files.isRegularFile(pending.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                check(pending.delete()) { "GGUF stale partial cleanup unverified" }
+            }
             check(pending.createNewFile()) { "GGUF partial exists; require trusted reconciliation" }
             partial = pending
             check(root.usableSpace >= Math.addExact(expectedBytes, reserveBytes)) {
@@ -197,7 +203,9 @@ object WorkerQuicTransport {
                         canonicalUri(newLocationUrl)
                         request.followRedirect()
                     } catch (e: Exception) {
-                        error = "Untrusted GGUF redirect"
+                        // Host only: the redirect URL carries a signed query.
+                        error = "Untrusted GGUF redirect: " +
+                            (runCatching { URI(newLocationUrl).host }.getOrNull() ?: "?")
                         request.cancel()
                     }
                 }
@@ -334,5 +342,24 @@ object WorkerQuicTransport {
             }
             busy.set(false)
         }
+    }
+
+    /**
+     * Test app only: can the app make its own folder in the public Downloads and
+     * write and read a file there without any permission? The file is left in place
+     * so it can be seen in the phone's file manager.
+     */
+    @JvmStatic
+    fun probeDownloadsFolder(context: Context): String = try {
+        val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "AiChessArena")
+        check(dir.isDirectory || dir.mkdirs()) { "nie można utworzyć folderu" }
+        val file = File.createTempFile("test-", ".txt", dir)
+        val text = "test ${context.packageName}"
+        file.writeText(text)
+        check(file.readText() == text) { "odczytana treść się różni" }
+        val others = dir.list()?.size ?: 0
+        "Udało się: Pobrane/AiChessArena/${file.name}. Apka widzi w tym folderze plików: $others."
+    } catch (e: Exception) {
+        "Nie udało się: ${e.javaClass.simpleName} (${e.message})"
     }
 }

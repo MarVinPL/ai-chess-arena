@@ -117,6 +117,19 @@ pub(crate) fn inspect_model_cache(root: &Path) -> Result<ModelCacheInventory, St
     Ok(inventory)
 }
 
+/// SHA-256 of the cached GGUF files, for the panel. Bounded like the Arena's list.
+pub(crate) fn cached_digests(root: &Path) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(root) else { return Vec::new() };
+    let mut digests: Vec<String> = entries.flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+        .filter_map(|entry| entry.file_name().to_str()?.strip_suffix(".gguf")
+            .filter(|digest| valid_digest(digest)).map(str::to_owned))
+        .collect();
+    digests.sort();
+    digests.truncate(16);
+    digests
+}
+
 /// An entry is eligible for eviction only after the trusted coordinator
 /// reports no active lease, session, checkpoint or installation referring to
 /// it. The UI must never set these flags based on untrusted model metadata.
@@ -305,6 +318,24 @@ mod tests {
     use crate::android_model_runtime_guard::MODEL_RUNTIME_TEST_LOCK;
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn only_content_addressed_files_are_listed_for_the_panel() {
+        let root = std::env::temp_dir().join(format!("arena-digests-{}", std::process::id()));
+        assert!(cached_digests(&root).is_empty());
+        fs::create_dir(&root).unwrap();
+        let digest = "ab".repeat(32);
+        for name in [format!("{digest}.gguf"), "notes.txt".into(), "short.gguf".into()] {
+            fs::write(root.join(name), b"x").unwrap();
+        }
+        fs::create_dir(root.join(format!("{}.gguf", "cd".repeat(32)))).unwrap();
+        assert_eq!(cached_digests(&root), vec![digest.clone()]);
+        for name in [format!("{digest}.gguf"), "notes.txt".into(), "short.gguf".into()] {
+            fs::remove_file(root.join(name)).unwrap();
+        }
+        fs::remove_dir(root.join(format!("{}.gguf", "cd".repeat(32)))).unwrap();
+        fs::remove_dir(&root).unwrap();
+    }
 
     fn fixture() -> (PathBuf, String, Vec<u8>) {
         static TEST_NONCE: std::sync::atomic::AtomicU64 =

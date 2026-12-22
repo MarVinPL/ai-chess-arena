@@ -150,6 +150,22 @@ class WorkerResourceReservations:
                 raise ValueError('Reserved artifact mismatch')
             return True
 
+    def keep_alive(self, worker_id, *, machine_token, reservation_id, purpose):
+        """A downloading phone sends only resource-validate, while every check of the
+        hold needs a heartbeat at most 30 s old. So the holder's authenticated check
+        of its own unexpired hold refreshes that heartbeat, and nothing else does."""
+        self.jobs._id(worker_id)
+        with closing(self.jobs._db()) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            now = self.clock()
+            if not WorkerTokenStore.authenticate_in_snapshot(db, worker_id, machine_token, clock=lambda: now):
+                raise PermissionError('Worker authentication failed')
+            row = db.execute('SELECT reservation_id,purpose,token_digest,created_at,expires_at '
+                             'FROM worker_resource_reservations WHERE worker_id=?', (worker_id,)).fetchone()
+            if (row and row[:3] == (reservation_id, purpose, WorkerTokenStore._digest(machine_token))
+                    and row[3] <= now < row[4] and table_exists(db, 'worker_heartbeats')):
+                db.execute('UPDATE worker_heartbeats SET observed_at=? WHERE worker_id=?', (now, worker_id))
+
     def transport_snapshot(self, worker_id, *, machine_token, reservation_id=None, purpose=None):
         """Read only: deliver an existing coordinator-issued hold, not a new one."""
         self.jobs._id(worker_id)
@@ -274,6 +290,31 @@ def _native_preparation_artifact(db, model_id, version_id):
     return artifact
 
 
+def admitted_native_models(db):
+    """Admitted GGUF files a phone may download (also the panel's catalog)."""
+    if not table_exists(db, 'model_admission_decisions') or not table_exists(db, 'model_versions'):
+        return []
+    rows = db.execute(
+        "SELECT v.model_id, v.id, m.name FROM model_versions v "
+        "JOIN league_models m ON m.id=v.model_id "
+        "JOIN model_admission_decisions d ON d.model_id=v.model_id "
+        "WHERE m.active=1 AND m.format='PURE_AI' AND d.status='admitted' "
+        "ORDER BY v.model_id, v.id").fetchall()
+    models = []
+    for model_id, version_id, name in rows:
+        try:
+            artifact = _native_preparation_artifact(db, model_id, version_id)
+        except ValueError:
+            continue
+        models.append({'model_id': model_id, 'version_id': version_id,
+                       'name': str(name)[:120], 'source_path': artifact['source_path'],
+                       'sha256': artifact['sha256'], 'size_bytes': artifact['size_bytes'],
+                       'license': artifact['license'][:60]})
+        if len(models) == NATIVE_PREPARATION_LIST_LIMIT:
+            break
+    return models
+
+
 class WorkerPreparationRequests:
     """Worker-token routes resource-models / resource-request / resource-complete
     and the Admin release of an expired, unreported reservation."""
@@ -295,27 +336,7 @@ class WorkerPreparationRequests:
             db.execute('BEGIN')
             now = self.clock()
             self._authenticated(db, worker_id, machine_token, now)
-            if not table_exists(db, 'model_admission_decisions') or not table_exists(db, 'model_versions'):
-                return {'state': 'models', 'models': []}
-            rows = db.execute(
-                "SELECT v.model_id, v.id, m.name FROM model_versions v "
-                "JOIN league_models m ON m.id=v.model_id "
-                "JOIN model_admission_decisions d ON d.model_id=v.model_id "
-                "WHERE m.active=1 AND m.format='PURE_AI' AND d.status='admitted' "
-                "ORDER BY v.model_id, v.id").fetchall()
-            models = []
-            for model_id, version_id, name in rows:
-                try:
-                    artifact = _native_preparation_artifact(db, model_id, version_id)
-                except ValueError:
-                    continue
-                models.append({'model_id': model_id, 'version_id': version_id,
-                               'name': str(name)[:120], 'source_path': artifact['source_path'],
-                               'sha256': artifact['sha256'], 'size_bytes': artifact['size_bytes'],
-                               'license': artifact['license'][:60]})
-                if len(models) == NATIVE_PREPARATION_LIST_LIMIT:
-                    break
-            return {'state': 'models', 'models': models,
+            return {'state': 'models', 'models': admitted_native_models(db),
                     'max_size_bytes': NATIVE_PREPARATION_MAX_BYTES}
 
     def request(self, worker_id, model_id, version_id, *, machine_token):

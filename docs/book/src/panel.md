@@ -225,3 +225,9 @@ W pasku szybkich akcji pod szachownicą (`#board-shortcuts-bar` w `#view-live`) 
 ## Awaryjne potwierdzenie bezczynności workera w `/remote-workers` (#899)
 
 W sekcji administratora na stronie `/remote-workers` (`web/js/worker-credential-admin.js`, `buildConfirmIdle`) dodano formularz „Potwierdź bezczynność workera po restarcie” (`#worker-confirm-idle-form`), który wymaga powtórzenia identyfikatora workera i wysyła `POST /api/admin/worker-recovery/confirm-idle` (komunikaty stanu wyłącznie przez `textContent`, bez `innerHTML`). Służy do ręcznego odblokowania workera w stanie `unknown` po awarii; po czystym restarcie serwera stan wraca automatycznie.
+
+## Sterowanie aplikacją Worker
+
+Akcja „Steruj aplikacją” na karcie Workera (`web/js/worker-commands.js`, tylko Admin) wysyła „Sprawdź połączenie”, „Start” albo „Stop po ruchu”. Sekcja „Modele na telefonie” pokazuje dopuszczone modele z przyciskiem „Pobierz” albo „Usuń”. Przełącznik „Pozwól Claude’owi wysyłać polecenia” jest domyślnie wyłączony. Okno pokazuje, czy telefon słucha, oraz historię: czeka, odebrane, wykonane, odmowa z powodem albo wygasło. Przyciski są nieaktywne, gdy na telefonie nie włączono „Pozwól sterować z panelu”.
+
+Gdy aplikacji nie ma na ekranie, a powiadomienia są skonfigurowane, przy czekającym poleceniu widać „powiadomienie wysłane” albo „powiadomienie nie wyszło”. „Wysłane” oznacza przyjęcie przez Google, nie wyświetlenie na telefonie.
