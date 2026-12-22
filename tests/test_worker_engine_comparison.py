@@ -77,6 +77,13 @@ const contender=(name,extra)=>({contender:name,total:200,done:2,accepted:1,good:
 (async()=>{
  vm.runInContext(symbols+html.slice(a,b),context);await tick();
  assert.equal(get('engineComparison').hidden,true);
+ // Only the test app gets the tab, and there it stays visible without an engine.
+ const tab=get('worker-tab-compare'),link=get('compareTabLink');tab.hidden=link.hidden=true;
+ await context.refreshComparison(true);assert.equal(tab.hidden,true);
+ status.test_app=true;await context.refreshComparison(true);await context.refreshComparison(true);
+ assert.equal(tab.hidden,false);assert.equal(link.hidden,false);assert.equal(get('engineComparison').hidden,false);
+ assert.deepEqual(tab.children,[get('engineComparison')]);
+ assert.match(get('comparisonStatus').textContent,/Żaden silnik nie jest gotowy/);
  status={ready:[{engine:'nord',contender:nord},{engine:'llama.cpp',contender:llama}],saved:[],live:null};
  await context.refreshComparison(true);
  assert.equal(get('engineComparison').hidden,false);assert.equal(get('comparisonResults').hidden,true);

@@ -72,7 +72,7 @@ input:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid var(-
  html{scroll-padding-bottom:calc(88px + env(safe-area-inset-bottom))}
  h1{font-size:23px}
  .brand-mark{width:44px;height:44px}
- .worker-tabs{position:fixed;left:0;right:0;bottom:0;z-index:20;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px;padding:4px 4px calc(4px + env(safe-area-inset-bottom));background:var(--s1);border-top:1px solid var(--ln)}
+ .worker-tabs{position:fixed;left:0;right:0;bottom:0;z-index:20;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:2px;padding:4px 4px calc(4px + env(safe-area-inset-bottom));background:var(--s1);border-top:1px solid var(--ln)}
  .worker-tabs a{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:52px;min-width:0;border-radius:10px;color:var(--mu);text-decoration:none;font-size:12px;font-weight:600;text-align:center}
  .worker-tabs a .tab-icon{font-size:18px;line-height:1}
  .worker-tabs a[aria-current="page"]{background:var(--ac-bg);color:var(--ac-fg)}
@@ -372,7 +372,7 @@ void refreshEngines();
 <p class="muted">Uzgodnienie nie włącza udostępniania. W razie zmiany powiązania poprzednia zgoda na serwerze może pozostać niepotwierdzona.</p>
 <p id="telemetrySharingStatus" class="muted" role="status" aria-live="polite">Udostępnianie wyłączone lokalnie; stan Areny nieznany.</p>
 </div>
-</section></section></div><section class="panel updates-panel" id="worker-tab-updates" data-worker-tab="updates" style="margin-top:16px" aria-labelledby="updateTitle"><h2 id="updateTitle">Aktualizacje aplikacji</h2><div id="testAppUpdate" hidden><h3>Aktualizacja aplikacji testowej</h3><p class="muted">Ta aplikacja testowa aktualizuje się tutaj. Opcje poniżej dotyczą oficjalnego Workera.</p><p class="muted" id="testAppUpdateState" role="status" aria-live="polite">Sprawdzanie…</p><p id="testAppUpdateNotes" hidden></p><progress id="testAppUpdateProgress" max="100" value="0" aria-label="Pobieranie aktualizacji" hidden></progress><div class="buttons"><button id="testAppUpdateCheck" type="button" class="secondary" data-icon="↻">Sprawdź aktualizację</button><button id="testAppUpdateInstall" type="button" hidden>Pobierz i zainstaluj</button></div></div><label for="updateChannel">Kanał aktualizacji</label><select id="updateChannel" aria-describedby="updateChannelHelp"><option value="latest">Latest — stabilne</option><option value="pre-release">Pre-release — testowe</option></select><p class="muted" id="updateChannelHelp">Kanał określa, które wydania zobaczysz. Sam wybór nie pobiera ani nie instaluje APK.</p><p class="muted" id="updateStatus" role="status">Sprawdź dostępne wydanie. Po pobraniu i weryfikacji APK możesz osobno rozpocząć instalację.</p><div id="windowsUpdater" hidden><button type="button" id="checkWindowsUpdate">Sprawdź aktualizację Windows</button> <button type="button" id="installWindowsUpdate" hidden>Zainstaluj aktualizację</button><p class="muted" id="windowsUpdateStatus" role="status">Aktualizator Windows przyjmuje wyłącznie wydania podpisane kluczem minisign projektu. Instalacja startuje dopiero po Twoim kliknięciu.</p></div>
+</section></section></div><section class="panel" id="worker-tab-compare" data-worker-tab="compare" style="margin-top:16px" aria-labelledby="compareTabTitle" hidden><h2 id="compareTabTitle">Porównanie silników</h2></section><section class="panel updates-panel" id="worker-tab-updates" data-worker-tab="updates" style="margin-top:16px" aria-labelledby="updateTitle"><h2 id="updateTitle">Aktualizacje aplikacji</h2><div id="testAppUpdate" hidden><h3>Aktualizacja aplikacji testowej</h3><p class="muted">Ta aplikacja testowa aktualizuje się tutaj. Opcje poniżej dotyczą oficjalnego Workera.</p><p class="muted" id="testAppUpdateState" role="status" aria-live="polite">Sprawdzanie…</p><p id="testAppUpdateNotes" hidden></p><progress id="testAppUpdateProgress" max="100" value="0" aria-label="Pobieranie aktualizacji" hidden></progress><div class="buttons"><button id="testAppUpdateCheck" type="button" class="secondary" data-icon="↻">Sprawdź aktualizację</button><button id="testAppUpdateInstall" type="button" hidden>Pobierz i zainstaluj</button></div></div><label for="updateChannel">Kanał aktualizacji</label><select id="updateChannel" aria-describedby="updateChannelHelp"><option value="latest">Latest — stabilne</option><option value="pre-release">Pre-release — testowe</option></select><p class="muted" id="updateChannelHelp">Kanał określa, które wydania zobaczysz. Sam wybór nie pobiera ani nie instaluje APK.</p><p class="muted" id="updateStatus" role="status">Sprawdź dostępne wydanie. Po pobraniu i weryfikacji APK możesz osobno rozpocząć instalację.</p><div id="windowsUpdater" hidden><button type="button" id="checkWindowsUpdate">Sprawdź aktualizację Windows</button> <button type="button" id="installWindowsUpdate" hidden>Zainstaluj aktualizację</button><p class="muted" id="windowsUpdateStatus" role="status">Aktualizator Windows przyjmuje wyłącznie wydania podpisane kluczem minisign projektu. Instalacja startuje dopiero po Twoim kliknięciu.</p></div>
 <dl id="updateCandidateDetails" hidden aria-label="Szczegóły sprawdzonego wydania">
  <dt>Wydanie</dt><dd id="updateCandidateTag"></dd>
  <dt>versionCode</dt><dd id="updateCandidateCode"></dd>
@@ -400,7 +400,7 @@ void refreshEngines();
  <a id="updateNow" class="release-action" rel="noopener noreferrer" target="_blank" aria-describedby="updateManualHelp" hidden>Otwórz wydanie na GitHub</a>
 </details>
 <button id="resumeWorkerGame" type="button" disabled title="Wznowienie wymaga lokalnego silnika obliczeń na tym telefonie">Wznów</button><p class="muted" id="resumeWorkerStatus" role="status" aria-live="polite">Sprawdzanie możliwości wznowienia…</p><progress id="apkDownloadProgress" max="100" value="0" hidden aria-label="Postęp pobierania APK"></progress><p class="muted" id="apkDownloadStatus" role="status">Instalacja APK pozostaje wyłączona do czasu weryfikacji certyfikatu i stanu zadań.</p><button id="checkUpdateSafety" type="button" class="secondary">Sprawdź stan zadań</button><p class="muted" id="updateSafetyStatus" role="status">Instalacja aktualizacji jest wyłączona.</p><button id="checkCoordinatorStop" type="button" class="secondary">Sprawdź polecenie STOP z Areny</button><p class="muted" id="coordinatorStopStatus" role="status" aria-live="polite">Odczyt poleceń nie wstrzymuje obliczeń ani nie zezwala na instalację.</p><p class="muted" id="updateRecoveryStatus" role="status" aria-live="polite">Sprawdzanie lokalnej rezerwacji aktualizacji…</p><button id="initializeUpdateJournals" type="button" class="secondary" hidden>Uzgodnij dzienniki aktualizacji</button><p id="journalInitializationStatus" class="muted" role="status" aria-live="polite"></p><button id="inspectUpdateHold" type="button" class="secondary" hidden disabled>Sprawdź rezerwację na serwerze</button><p class="muted" id="updateHoldRemoteStatus" role="status" aria-live="polite"></p><button id="inspectAndroidSessions" type="button" class="secondary" hidden disabled>Sprawdź sesje instalatora Android</button><p class="muted" id="androidSessionsStatus" role="status" aria-live="polite"></p></section>
-<aside class="notice" role="status"><span id="backendStatus">Sprawdzanie lokalnego backendu…</span> <span id="credentialDiagnosticPanel" hidden><button type="button" class="secondary" id="inspectCredentialDiagnostic" aria-describedby="credentialDiagnosticResult">Pokaż ostatni wynik diagnostyki</button> <button type="button" class="secondary" id="clearCredentialDiagnostic">Wyczyść wynik</button> <span id="credentialDiagnosticResult" role="status" aria-live="polite"></span></span> Token można zapisać i usunąć lokalnie. Weryfikacja tokenu przez VPS jest dostępna po kliknięciu „Sprawdź połączenie HTTPS”.</aside><nav class="worker-tabs" id="workerTabs" aria-label="Sekcje Workera"><a href="#worker-tab-connect" data-tab-link="connect"><span class="tab-icon" aria-hidden="true" data-glyph="⇄"></span>Połącz</a><a href="#worker-tab-job" data-tab-link="job"><span class="tab-icon" aria-hidden="true" data-glyph="♟"></span>Zadanie</a><a href="#worker-tab-limits" data-tab-link="limits"><span class="tab-icon" aria-hidden="true" data-glyph="⚙"></span>Limity</a><a href="#worker-tab-updates" data-tab-link="updates"><span class="tab-icon" aria-hidden="true" data-glyph="↻"></span>Aktualizacje</a></nav></main><script>
+<aside class="notice" role="status"><span id="backendStatus">Sprawdzanie lokalnego backendu…</span> <span id="credentialDiagnosticPanel" hidden><button type="button" class="secondary" id="inspectCredentialDiagnostic" aria-describedby="credentialDiagnosticResult">Pokaż ostatni wynik diagnostyki</button> <button type="button" class="secondary" id="clearCredentialDiagnostic">Wyczyść wynik</button> <span id="credentialDiagnosticResult" role="status" aria-live="polite"></span></span> Token można zapisać i usunąć lokalnie. Weryfikacja tokenu przez VPS jest dostępna po kliknięciu „Sprawdź połączenie HTTPS”.</aside><nav class="worker-tabs" id="workerTabs" aria-label="Sekcje Workera"><a href="#worker-tab-connect" data-tab-link="connect"><span class="tab-icon" aria-hidden="true" data-glyph="⇄"></span>Połącz</a><a href="#worker-tab-job" data-tab-link="job"><span class="tab-icon" aria-hidden="true" data-glyph="♟"></span>Zadanie</a><a href="#worker-tab-limits" data-tab-link="limits"><span class="tab-icon" aria-hidden="true" data-glyph="⚙"></span>Limity</a><a href="#worker-tab-compare" data-tab-link="compare" id="compareTabLink" hidden><span class="tab-icon" aria-hidden="true" data-glyph="⚖"></span>Porównaj</a><a href="#worker-tab-updates" data-tab-link="updates"><span class="tab-icon" aria-hidden="true" data-glyph="↻"></span>Aktualizacje</a></nav></main><script>
 'use strict';
 // Persist the actual registered Worker ID (including user-chosen IDs like
 // android_marvin_01), not only auto-generated names. Android WebView
@@ -1181,9 +1181,17 @@ function comparisonRenderResults(){
  document.getElementById('comparisonBrowse').hidden=names.length===0;
  comparisonShowMove();
 }
+// Test app only: the comparison gets its own tab, also before any engine is ready.
+function comparisonMoveToTab(){
+ const tab=document.getElementById('worker-tab-compare');if(!tab.hidden)return;
+ tab.append(document.getElementById('engineComparison'));tab.hidden=false;
+ document.getElementById('engineComparisonTitle').hidden=true;
+ const link=document.getElementById('compareTabLink');link.hidden=false;
+ link.addEventListener('click',()=>{void refreshComparison(false);});
+}
 function comparisonRenderStatus(){
  const live=comparison.live,section=document.getElementById('engineComparison');
- section.hidden=!comparison.ready.length&&!comparison.saved.length&&!live;
+ section.hidden=!comparison.test_app&&!comparison.ready.length&&!comparison.saved.length&&!live;
  const start=document.getElementById('comparisonStart'),names=comparison.ready.map(r=>r.contender).join();
  // Rebuilt only when the engines change, so polling never drops focus or a tap.
  if(start.dataset.names!==names){start.dataset.names=names;start.replaceChildren(...comparison.ready.map(r=>{
@@ -1193,7 +1201,7 @@ function comparisonRenderStatus(){
  for(const b of start.children)b.disabled=!!live||comparisonStarted;
  const pause=document.getElementById('comparisonPause');pause.hidden=!live;pause.disabled=live?.pausing===true;
  const status=document.getElementById('comparisonStatus');
- let text=comparisonError;
+ let text=comparisonError||(comparison.ready.length?'':'Żaden silnik nie jest gotowy. Włącz silnik w Limity → Silniki i pobierz jego model.');
  if(live){
   const name=comparisonName(live.contender);
   text=live.pausing?'Wstrzymuję: '+name+'…':live.stage==='loading'?'Ładuję model: '+name+'…':
@@ -1215,7 +1223,7 @@ async function refreshComparison(force){
   const status=await invoke('engine_comparison_status');
   if(!status||!Array.isArray(status.ready))return;
   const stopped=!!comparison.live&&!status.live;
-  comparison=status;
+  comparison=status;if(status.test_app)comparisonMoveToTab();
   const done=status.live?status.live.done:-1;
   if(force||stopped||done!==comparisonShown){
    comparisonShown=done;
