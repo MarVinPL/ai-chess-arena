@@ -13,6 +13,7 @@ import sqlite3
 import time
 
 from remote_worker_jobs import DurableWorkerJobs
+from remote_worker_protocol import FENCED_VERSIONS
 
 
 class WorkerUpdatePause:
@@ -242,9 +243,9 @@ class WorkerUpdatePause:
         if assignment[0] != job_id or not isinstance(job, dict) or job.get("job_id") != job_id:
             raise ValueError("Mismatched STOP assignment")
         version = job.get("version")
-        if type(version) is not int or version not in (1, 2, 3, 4):
+        if type(version) is not int or version not in (1, 2, 3, 4, 5):
             raise ValueError("Invalid STOP assignment protocol")
-        if version != 4:
+        if version not in FENCED_VERSIONS:
             return None
         token = job.get("lease_token")
         if not isinstance(token, str) or len(token) != 64 or any(
@@ -414,7 +415,7 @@ class WorkerUpdatePause:
             return None
         snapshot = WorkerInferenceDelivery.poll_assigned_job_in_snapshot(db, worker_id, now)
         job = snapshot.get("job")
-        if snapshot["state"] != "assigned" or job["version"] != 4:
+        if snapshot["state"] != "assigned" or job["version"] not in FENCED_VERSIONS:
             return None
         if self._bound_arena_checkpoint(db, worker_id, job["job_id"]) is None:
             return None
@@ -720,7 +721,7 @@ class WorkerUpdatePause:
             if not active or binding is None or self._bound_arena_checkpoint(db, worker_id, job_id) is None:
                 raise ValueError("Completion has no current Arena assignment")
             job = validate_job(json.loads(binding[0]))
-            if (job["version"] != 4 or job["variant"] != "standard" or job["job_id"] != job_id
+            if (job["version"] not in FENCED_VERSIONS or job["variant"] != "standard" or job["job_id"] != job_id
                     or hashlib.sha256(job["lease_token"].encode("ascii")).hexdigest() != lease_digest):
                 raise ValueError("Completion lease differs from assignment")
             result = {"version": 2, "job_id": job_id, "lease_token": job["lease_token"], "uci": uci}
@@ -859,7 +860,7 @@ class WorkerUpdatePause:
         if binding is None:
             raise ValueError("Completed generation lost its Arena assignment")
         job = validate_job(json.loads(binding[0]))
-        if (job["version"] != 4 or job["job_id"] != job_id
+        if (job["version"] not in FENCED_VERSIONS or job["job_id"] != job_id
                 or hashlib.sha256(job["lease_token"].encode("ascii")).hexdigest() != lease_digest):
             raise ValueError("Completed generation lease changed")
         receipt = db.execute(
@@ -1240,7 +1241,7 @@ class WorkerUpdatePause:
                     or completed[2] not in (None, request_id)):
                 raise ValueError("Committed completion observation does not match ACK")
             job = validate_job(json.loads(binding[0]))
-            if (job["version"] != 4 or job["job_id"] != job_id
+            if (job["version"] not in FENCED_VERSIONS or job["job_id"] != job_id
                     or hashlib.sha256(job["lease_token"].encode("ascii")).hexdigest() != lease_sha256):
                 raise ValueError("Completed generation lease changed")
             receipt = db.execute(

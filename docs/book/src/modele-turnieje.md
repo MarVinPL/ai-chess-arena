@@ -10,6 +10,10 @@ Kolejka recenzji Areny i Hugging Face współdzieli schemat SQLite. Przy pierwsz
 
 Rejestr odróżnia model od wersji i konkretnego artefaktu. `model_admission.apply_decision` operuje na dokładnym artefakcie i zaufanym dowodzie decyzji; katalog nie stanowi sam w sobie zgody na dopuszczenie. Uprawnienia operacyjne są oddzielne od dopuszczenia turniejowego: testy obejmują brak domyślnych uprawnień, powiązanie zgody z dokładną rewizją, zależność EVALUATION od TEST_ONLY i brak przyznawania TOURNAMENT przez rejestr uprawnień operacyjnych.
 
+### Pakiet nord jako osobny zawodnik (#869)
+
+Qwen4-35B-A3B w silniku nord to pakiet jedenastu plików, a nie jeden GGUF. Jego tożsamością jest SHA-256 kanonicznego manifestu (`nord_pack_manifest.py`: repozytorium, przypięta rewizja oraz nazwa, rozmiar i SHA-256 każdego pliku). Wersja w rejestrze ma `runtime = nord`; dopuszczenie (`resolve_admitted_artifact`) sprawdza ją względem manifestu wkompilowanego w kod, więc baza danych może go tylko wskazać, a nie zmienić. Pakiet nie jest oferowany do pobrania przez „Pobierz” ani na VPS; na VPS (bez trybu telefonów) preflight blokuje go z komunikatem o silniku tylko dla telefonu. Elo liczy się po nazwie, więc nord jest osobnym zawodnikiem („Qwen4-35B-A3B (nord)”). Wpis tworzy `nord_model_registration.py --confirm` na VPS, tylko za zgodą właściciela. Zadania dla nord to v5 z `engine_id = nord` i trafiają wyłącznie do telefonu, który zgłosił ten silnik; wysyłanie włącza osobna zmienna `ARENA_NORD_DISPATCH_ENABLED=1` (domyślnie wyłączona).
+
 ## Plan turnieju
 
 `create_round_robin` wymaga co najmniej dwóch aktywnych wpisów po wykluczeniach i procentu awansu 75–90. Dla każdej pary tworzy dwa spotkania z zamienionymi kolorami, więc przy N uczestnikach plan ligi zawiera N × (N − 1) partii. Domyślny procent w tej funkcji wynosi 80. Plan uwzględnia brakującą wersję modelu jako przeszkodę wykonania, zamiast ukrywać uczestnika. W tabelach są także dane dotyczące późnych przyjęć i ich rozstrzygnięć; pełne warunki wykonania wymagają dalszego review.

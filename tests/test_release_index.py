@@ -42,7 +42,7 @@ def test_index_has_every_app_and_both_channels():
     manifest, setup = windows()
     index = m.build_index(rows, [*releases, setup], manifest, NOW)
     assert index["schema"] == 1 and index["generated_at"] == "2026-12-21T21:00:00Z"
-    assert set(index["apps"]) == {"worker-android", "worker-windows", "worker-android-qwen4-test"}
+    assert set(index["apps"]) == {"worker-android", "worker-windows"}
     assert all(set(channels) == {"latest", "prerelease"} for channels in index["apps"].values())
     worker = index["apps"]["worker-android"]
     assert (worker["latest"]["version"], worker["latest"]["version_code"]) == ("0.1.10", 1011)
@@ -98,30 +98,6 @@ def test_refusal_leaves_no_file(tmp_path, monkeypatch):
     out = tmp_path / "index.json"
     assert m.main(["--out", str(out)]) == 1
     assert not out.exists()
-
-
-def committed_test_release():
-    return json.loads(m.TEST_RELEASE.read_text(encoding="utf-8"))
-
-
-def test_test_apk_is_listed_without_its_address():
-    index = m.build_index([], [], None, NOW, committed_test_release())
-    app = index["apps"]["worker-android-qwen4-test"]
-    assert app["latest"] is None
-    assert app["prerelease"]["package"] == "pl.marvin.aichessarena.worker.nord"
-    assert app["prerelease"]["files"][0]["url"] is None and app["prerelease"]["files"][0]["private"] is True
-
-
-@pytest.mark.parametrize("change", [
-    {"package": m.registry.PACKAGE},
-    {"signing": {"type": "android-cert-sha256", "value": m.registry.CERTIFICATE}},
-    {"version_code": 0},
-    {"files": []},
-    {"files": [committed_test_release()["files"][0] | {"url": "https://example.test/a.apk"}]},
-])
-def test_invalid_test_release_is_refused(change):
-    with pytest.raises(m.ReleaseIndexError):
-        m.build_index([], [], None, NOW, committed_test_release() | change)
 
 
 def test_index_tag_is_not_android_release_history():

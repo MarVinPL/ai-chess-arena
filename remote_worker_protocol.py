@@ -17,6 +17,16 @@ _ID = re.compile(r"[A-Za-z0-9_-]{8,96}\Z")
 _SHA = re.compile(r"[a-f0-9]{64}\Z")
 _UCI = re.compile(r"(?:[a-h][1-8]){2}[qrbn]?\Z")
 MAX_MESSAGE_BYTES = 16384
+# #869: v5 is v4 (fenced lease) plus an explicit engine. Unknown engines are
+# refused; a job never silently runs on another engine.
+FENCED_VERSIONS = (4, 5)
+ENGINES = frozenset({'llama.cpp', 'nord'})
+DEFAULT_ENGINE = 'llama.cpp'
+
+
+def job_engine(job: dict) -> str:
+    """Engine a validated job requires; v1-v4 jobs are llama.cpp only."""
+    return job['engine_id'] if job.get('version') == 5 else DEFAULT_ENGINE
 
 
 class ProtocolError(ValueError):
@@ -38,16 +48,20 @@ def validate_job(message: Any) -> dict:
     version = message['version']
     required = {'version', 'job_id', 'fen', 'model_sha256',
                 'max_tokens', 'timeout_seconds'}
-    if version in (2, 3, 4):
+    if version in (2, 3, 4, 5):
         required.add('legal_moves')
     elif version != 1:
         raise ProtocolError('Unsupported protocol version')
-    if version in (3, 4):
+    if version in (3, 4, 5):
         required.add('variant')
-    if version == 4:
+    if version in FENCED_VERSIONS:
         required.add('lease_token')
+    if version == 5:
+        required.add('engine_id')
     data = _mapping(message, required)
-    if version == 4 and (not isinstance(data['lease_token'], str) or not _SHA.fullmatch(data['lease_token'])):
+    if version == 5 and (not isinstance(data['engine_id'], str) or data['engine_id'] not in ENGINES):
+        raise ProtocolError('Unsupported inference engine')
+    if version in FENCED_VERSIONS and (not isinstance(data['lease_token'], str) or not _SHA.fullmatch(data['lease_token'])):
         raise ProtocolError('Invalid lease fencing token')
     if not isinstance(data['job_id'], str) or not _ID.fullmatch(data['job_id']):
         raise ProtocolError('Invalid job ID')
@@ -63,7 +77,7 @@ def validate_job(message: Any) -> dict:
         board = board_for_variant(data['fen'], data.get('variant', 'standard'))
     except ValueError as exc:
         raise ProtocolError('Invalid FEN') from exc
-    if version in (2, 3, 4):
+    if version in (2, 3, 4, 5):
         moves = data['legal_moves']
         expected = sorted(move.uci() for move in board.legal_moves)
         if (not isinstance(moves, list) or not 1 <= len(moves) <= 256
@@ -76,12 +90,12 @@ def validate_result(message: Any, job: dict, board: chess.Board) -> chess.Move:
     """Verify correlation and legal UCI at the authoritative VPS coordinator."""
     if 'fen' in job and board.fen() != job['fen']:
         raise ProtocolError('Board changed since assignment')
-    if 'variant' in job or job.get('version') in (1, 2, 3, 4) and 'model_sha256' in job:
+    if 'variant' in job or job.get('version') in (1, 2, 3, 4, 5) and 'model_sha256' in job:
         expected_variant = job.get('variant', 'standard')
         actual_variant = 'elimination' if board.uci_variant == 'chess-elimination' else 'standard'
         if expected_variant != actual_variant:
             raise ProtocolError('Board variant differs from assignment')
-    fenced = job.get('version') == 4
+    fenced = job.get('version') in FENCED_VERSIONS
     fields = {'version', 'job_id', 'uci'}
     if fenced:
         fields.add('lease_token')

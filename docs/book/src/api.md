@@ -24,12 +24,15 @@ Walidator `validate_job` akceptuje komunikat o dokładnym zestawie pól. Podstaw
 | 2 | Kompletna, posortowana lista legalnych ruchów UCI |
 | 3 | Jak v2 oraz wariant gry |
 | 4 | Jak v3 oraz token dzierżawy (fencing) |
+| 5 | Jak v4 oraz `engine_id` (`llama.cpp` albo `nord`, #869) |
 
-`validate_result` porównuje pozycję i wariant z przydziałem, identyfikator zadania i legalność UCI. Dla zadania v4 wymagany jest wynik v2 z pasującym fencing tokenem; dla wcześniejszych wersji wynik v1. Nieznane pola lub niepoprawne typy są odrzucane. To kontrakt walidatora, a nie deklaracja, które wersje są włączone w aktualnym wdrożeniu.
+`validate_result` porównuje pozycję i wariant z przydziałem, identyfikator zadania i legalność UCI. Dla zadania v4 i v5 wymagany jest wynik v2 z pasującym fencing tokenem; dla wcześniejszych wersji wynik v1. Nieznane pola lub niepoprawne typy są odrzucane. To kontrakt walidatora, a nie deklaracja, które wersje są włączone w aktualnym wdrożeniu.
 
 ## Granica transportu i odzyskiwanie
 
 `handle_phone_request` obsługuje rozpoznane trasy Workera po sprawdzeniu osobnej flagi przez wywołującego. Wymaga określonych pól i waliduje nonce; błędna struktura jest odrzucana. Walidator HTTP czyta jeden obiekt JSON UTF-8 i odrzuca niejednoznaczne ramowanie. Zadania STOP i recovery nie są równoznaczne z dowodem zakończenia fizycznego procesu; weryfikacja checkpointu i ścieżek odzyskiwania pozostaje częścią odbioru.
+
+Silnik w gotowości (#869): `/ready` przyjmuje opcjonalne `engine_id` tylko razem z `protocol_version = 5`. Gotowość v2–v4 oznacza wyłącznie llama.cpp. Arena przydziela zadanie tylko telefonowi, który zgłosił ten sam model i ten sam silnik; niezgodny silnik oznacza odmowę, bez przejścia na inny silnik. Telefon zgłaszający v5 z llama.cpp nadal dostaje zadania v4 z llama.cpp. Żaden kod Areny nie tworzy jeszcze zadań v5; to kolejne etapy #869.
 
 Nie publikujemy wartości tokenów, konfiguracji połączeń ani danych sesji.
 
@@ -144,7 +147,7 @@ Allowlista statyczna `web_panel_assets.py` została rozszerzona o dwa jawnie wym
 
 ## Odczytowy endpoint modelu grafu `GET /api/arena-graph/model` (#709)
 
-Endpoint w `web_panel_read_api.py` leży za bramką sesji przeglądarki (`401` bez sesji) i zwraca zawsze `200` z obiektem `{"state": "OK" | "EMPTY" | "INVALID", ...}`. `EMPTY` oznacza brak pliku modelu, `INVALID` niesie stały kod przyczyny (`SCHEMA_MISMATCH`, `TOO_LARGE`, `NOT_JSON`, `LIMIT`, `DUPLICATE_NODE`, `DANGLING_EDGE` itd.), a `OK` zawiera `sha256` pliku i rzutowany `model` (schemat `AG03-MODEL-V1`). Panel nie wywołuje GitHuba i nie ma tokenu: czyta lokalną kopię `ag03-model-complete.json` (domyślnie `<katalog bazy>/arena-graph/ag03-model-complete.json`, nadpisywana zmienną `ARENA_GRAPH_MODEL_FILE`). Allowlista `web_panel_assets.py` obejmuje `GET /assets/arena-graph.css` i `GET /assets/arena-graph.js`; strona `GET /graph` serwuje `graph.html` z nagłówkiem `Content-Security-Policy` (stała `GRAPH_CSP` w `web_panel_assets.py`, AG-06 #710: tylko zasoby i `fetch` z tego samego źródła, bez skryptów inline i osadzania w ramkach). Brak zapisów: żaden endpoint POST nie dotyczy grafu.
+Endpoint w `web_panel_read_api.py` leży za bramką sesji przeglądarki (`401` bez sesji) i zwraca zawsze `200` z obiektem `{"state": "OK" | "EMPTY" | "INVALID", ...}`. `EMPTY` oznacza brak pliku modelu, `INVALID` niesie stały kod przyczyny (`SCHEMA_MISMATCH`, `TOO_LARGE`, `NOT_JSON`, `LIMIT`, `DUPLICATE_NODE`, `DANGLING_EDGE` itd.), a `OK` zawiera `sha256` pliku i rzutowany `model` (schemat `AG03-MODEL-V1`). Węzeł może mieć opcjonalne pole `title` (#843, do 256 znaków, oczyszczone); w plikach modelu sprzed #843 pola nie ma i odpowiedź pozostaje poprawna, a `title` innego typu niż tekst daje `INVALID` z kodem `INVALID_TITLE`. Panel nie wywołuje GitHuba i nie ma tokenu: czyta lokalną kopię `ag03-model-complete.json` (domyślnie `<katalog bazy>/arena-graph/ag03-model-complete.json`, nadpisywana zmienną `ARENA_GRAPH_MODEL_FILE`). Allowlista `web_panel_assets.py` obejmuje `GET /assets/arena-graph.css` i `GET /assets/arena-graph.js`; strona `GET /graph` serwuje `graph.html` z nagłówkiem `Content-Security-Policy` (stała `GRAPH_CSP` w `web_panel_assets.py`, AG-06 #710: tylko zasoby i `fetch` z tego samego źródła, bez skryptów inline i osadzania w ramkach). Brak zapisów: żaden endpoint POST nie dotyczy grafu.
 
 ### Administracja poświadczeniami Workera (#691, nieaktywna)
 

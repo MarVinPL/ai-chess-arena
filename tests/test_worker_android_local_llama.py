@@ -74,7 +74,7 @@ def test_phone_model_is_restricted_to_arenas_canonical_legal_moves():
     assert 'Legal UCI moves:' in LOCAL
     assert 'request["grammar"] = json!(grammar)' in LOCAL
     assert 'legal_moves.contains(&proposed.as_str())' in LOCAL
-    assert 'matches!((version, job.len()), (1, 6) | (2, 7) | (3, 8) | (4, 9))' in COORD
+    assert 'matches!((version, job.len()), (1, 6) | (2, 7) | (3, 8) | (4, 9) | (5, 10))' in COORD
     assert 'let legal = job.get("legal_moves").and_then(Value::as_array)' in COORD
     assert 'job.get("lease_token").and_then(Value::as_str)' in COORD
     assert 'return Ok(serde_json::json!({"state": "blocked"}));' in COORD
@@ -206,6 +206,6 @@ def test_native_readiness_uses_verified_cache_record_not_termux_alias():
     assert "probe_local_model_alias" not in native
     assert '"no_native_model"' in native
     assert "android_update_coordinator::PHONE_PROTOCOL_VERSION," in once
-    assert "|| !matches!(protocol_version, 3 | 4)" in COORD
+    assert "(3 | 4, None) => true," in COORD and '(5, Some("llama.cpp" | "nord")) => true,' in COORD
     prepare = LIB.split("async fn prepare_reserved_phone_gguf(", 1)[1].split("#[tauri::command]", 1)[0]
     assert prepare.index("download_reserved_preparation(") < prepare.index("record_native_ready(&path)?")
