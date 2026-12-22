@@ -333,7 +333,7 @@ Lista wydań pochodzi jak dotąd z feedu Areny. Od #917 feed nie zużywa limitu 
 
 ## Aktualizacje aplikacji testowej Qwen4 (#887)
 
-Aplikacja „Worker Qwen4 test” ma własny, prosty aktualizator (`android_test_update.rs`, `WorkerTestUpdate.kt`). Oficjalny Worker go nie używa: komendy sprawdzają `ARENA_TEST_APP_UPDATES=1`, a klasa Kotlin trafia tylko do buildu testowego.
+Aplikacja „Worker Nord test” ma własny, prosty aktualizator (`android_test_update.rs`, `WorkerTestUpdate.kt`). Oficjalny Worker go nie używa: komendy sprawdzają `ARENA_TEST_APP_UPDATES=1`, a klasa Kotlin trafia tylko do buildu testowego.
 
 - Adres indeksu pochodzi z `assets/qwen4-test-index.json`, który dopisuje job podpisu. Bez tego pliku aktualizacje nie działają.
 - Po otwarciu i po naciśnięciu „Sprawdź aktualizację” aplikacja pokazuje nowszą kompilację z opisem zmian. Niczego nie pobiera bez naciśnięcia „Pobierz i zainstaluj”.
