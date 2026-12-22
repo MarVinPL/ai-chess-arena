@@ -183,3 +183,7 @@ W aplikacji testowej Qwen4 zakładka „Aktualizacje” pokazuje dodatkowo przyc
 ## Wspólna konsumpcja biletu czystego restartu (#899)
 
 Zarówno ścieżka zgłoszenia gotowości (`WorkerInferenceDelivery.register_local_ready`), jak i ścieżka rezerwacji pobierania modelu (`WorkerPreparationRequests.request`) wywołują `consume_clean_restart_recovery()` dla stanu `('unknown', NULL, NULL)`, dzięki czemu po planowym restarcie serwera bezczynny Worker od razu odzyskuje `idle_confirmed` przy pierwszym uwierzytelnionym żądaniu.
+
+## Przycisk „Otwórz stronę zapasową” (#949)
+
+Zakładka „Aktualizacje” pokazuje ten przycisk po nieudanym sprawdzeniu, pobraniu lub instalacji aktualizacji i chowa go, gdy źródło znów działa. Komenda `open_update_page` otwiera w przeglądarce systemowej stały adres `/aktualizacje` na serwerze Areny. Gdy przeglądarki nie da się otworzyć, aplikacja pokazuje adres do przepisania.

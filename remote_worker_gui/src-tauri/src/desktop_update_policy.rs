@@ -5,10 +5,11 @@
 //! This module adds the project-specific rules that the plugin cannot know:
 //!
 //! * the updater is enabled only with a syntactically valid minisign public
-//!   key and exactly the reviewed endpoint (no key = updater OFF);
+//!   key and exactly the two reviewed endpoints (no key = updater OFF);
 //! * only stable `X.Y.Z` versions newer than the installed one;
 //! * only the Windows x86_64 NSIS asset of the matching
-//!   `worker-windows-vX.Y.Z` GitHub Release of this repository;
+//!   `worker-windows-vX.Y.Z` GitHub Release of this repository, or its copy
+//!   on the Arena server;
 //! * bounded release notes and a well-formed minisign signature.
 //!
 //! The private signing key never appears here: it lives only in a GitHub
@@ -19,9 +20,13 @@
 
 use base64::Engine as _;
 
-/// The only update manifest location the Worker accepts (stage 2 publishes it).
+/// Where the Worker looks for the update manifest first (stage 2 publishes it).
 pub(crate) const UPDATE_ENDPOINT: &str =
     "https://github.com/MarVinPL/ai-chess-arena/releases/download/worker-windows-stable/latest.json";
+/// Copy on the Arena server (#949). The plugin asks it only when the first one fails.
+pub(crate) const FALLBACK_ENDPOINT: &str = "https://arena.148-113-182-137.sslip.io/aktualizacje/windows.json";
+/// Installers named by that copy; signature and version are checked the same way.
+const MIRROR_PREFIX: &str = "https://apk.148-113-182-137.sslip.io/releases/worker-windows-v";
 const RELEASE_PATH_PREFIX: &str = "/MarVinPL/ai-chess-arena/releases/download/worker-windows-v";
 const MAX_PUBKEY_B64_LEN: usize = 1024;
 const MAX_SIGNATURE_B64_LEN: usize = 4096;
@@ -87,7 +92,7 @@ pub(crate) fn updater_state(plugin_config: Option<&serde_json::Value>) -> Update
     };
     let pubkey_ok = config.get("pubkey").and_then(|v| v.as_str()).is_some_and(valid_public_key);
     let endpoints_ok = config.get("endpoints").and_then(|v| v.as_array())
-        .is_some_and(|list| list.len() == 1 && list[0].as_str() == Some(UPDATE_ENDPOINT));
+        .is_some_and(|list| list.iter().map(|v| v.as_str()).eq([Some(UPDATE_ENDPOINT), Some(FALLBACK_ENDPOINT)]));
     let signed_version_ok = config.get("requireSignedVersion").and_then(|v| v.as_bool()) == Some(true);
     let dangerous = ["dangerousInsecureTransportProtocol", "dangerousAcceptInvalidCerts",
         "dangerousAcceptInvalidHostnames", "allowDowngrades"]
@@ -104,9 +109,11 @@ pub(crate) fn expected_asset_name(version: &str) -> String {
     format!("AI.Chess.Arena.Worker_{version}_x64-setup.exe")
 }
 
-/// Download URL must be the NSIS asset of `worker-windows-v{version}` in this repo.
+/// Download URL must be the NSIS asset of `worker-windows-v{version}` in this repo
+/// or its copy on the Arena server.
 pub(crate) fn allowed_download_url(url: &str, version: &str) -> bool {
     let Ok(parsed) = reqwest::Url::parse(url) else { return false; };
+    if url == format!("{MIRROR_PREFIX}{version}/{}", expected_asset_name(version)) { return true; }
     let expected_path = format!("{RELEASE_PATH_PREFIX}{version}/{}", expected_asset_name(version));
     parsed.scheme() == "https" && parsed.host_str() == Some("github.com")
         && parsed.port().is_none() && parsed.username().is_empty() && parsed.password().is_none()
@@ -170,7 +177,7 @@ mod tests {
     }
 
     fn configured() -> serde_json::Value {
-        json!({"pubkey": TEST_PUBKEY_B64.trim(), "endpoints": [UPDATE_ENDPOINT], "requireSignedVersion": true})
+        json!({"pubkey": TEST_PUBKEY_B64.trim(), "endpoints": [UPDATE_ENDPOINT, FALLBACK_ENDPOINT], "requireSignedVersion": true})
     }
 
     #[test]
@@ -207,14 +214,18 @@ mod tests {
     #[test]
     fn missing_or_unreviewed_config_keeps_updater_off() {
         assert_eq!(updater_state(None), UpdaterState::NotConfigured);
-        assert_eq!(updater_state(Some(&json!({"pubkey": "", "endpoints": [UPDATE_ENDPOINT], "requireSignedVersion": true}))), UpdaterState::NotConfigured);
+        assert_eq!(updater_state(Some(&json!({"pubkey": "", "endpoints": [UPDATE_ENDPOINT, FALLBACK_ENDPOINT], "requireSignedVersion": true}))), UpdaterState::NotConfigured);
         assert_eq!(updater_state(Some(&configured())), UpdaterState::Configured);
         let mut other_endpoint = configured();
         other_endpoint["endpoints"] = json!(["https://example.com/latest.json"]);
         assert_eq!(updater_state(Some(&other_endpoint)), UpdaterState::NotConfigured);
         let mut extra_endpoint = configured();
-        extra_endpoint["endpoints"] = json!([UPDATE_ENDPOINT, UPDATE_ENDPOINT]);
-        assert_eq!(updater_state(Some(&extra_endpoint)), UpdaterState::NotConfigured);
+        for endpoints in [json!([UPDATE_ENDPOINT]), json!([FALLBACK_ENDPOINT, UPDATE_ENDPOINT]),
+            json!([UPDATE_ENDPOINT, "https://example.com/latest.json"]),
+            json!([UPDATE_ENDPOINT, FALLBACK_ENDPOINT, FALLBACK_ENDPOINT])] {
+            extra_endpoint["endpoints"] = endpoints;
+            assert_eq!(updater_state(Some(&extra_endpoint)), UpdaterState::NotConfigured);
+        }
         let mut unsigned_version = configured();
         unsigned_version["requireSignedVersion"] = json!(false);
         assert_eq!(updater_state(Some(&unsigned_version)), UpdaterState::NotConfigured);
@@ -249,6 +260,12 @@ mod tests {
     #[test]
     fn download_url_is_pinned_to_matching_release_asset() {
         assert!(allowed_download_url(&url("0.1.6"), "0.1.6"));
+        let mirror = format!("{MIRROR_PREFIX}0.1.6/{}", expected_asset_name("0.1.6"));
+        assert!(allowed_download_url(&mirror, "0.1.6"));
+        for bad in [mirror.replace("https", "http"), mirror.replace("0.1.6/", "0.1.5/"), format!("{mirror}?x=1"),
+            mirror.replace("/releases/", "/qwen4-test/"), mirror.replace("sslip.io", "sslip.io.evil.example")] {
+            assert!(!allowed_download_url(&bad, "0.1.6"), "{bad}");
+        }
         let base = "https://github.com/MarVinPL/ai-chess-arena/releases/download";
         for bad in [
             format!("http://github.com/MarVinPL/ai-chess-arena/releases/download/worker-windows-v0.1.6/{}", expected_asset_name("0.1.6")),

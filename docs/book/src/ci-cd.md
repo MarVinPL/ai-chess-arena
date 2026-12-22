@@ -731,9 +731,17 @@ Ten sam przebieg zapisuje `android-candidates.json`: komplet rekordów z `releas
 
 Zostają 3 najnowsze wydania każdej aplikacji oraz najnowsze w każdym kanale; starsze kopie skrypt usuwa. Inne katalogi pomija. Poniżej ok. 2,2 GB wolnego miejsca nie pobiera niczego.
 
-Caddy podaje pliki pod `https://apk.148-113-182-137.sslip.io/releases/<tag>/<plik>`. Worker Android używa tego adresu tylko po nieudanym pobraniu z GitHuba (rozdział Workery Android). Worker Windows nie ma jeszcze zapasowego adresu.
+Caddy podaje pliki pod `https://apk.148-113-182-137.sslip.io/releases/<tag>/<plik>`. Worker Android używa tego adresu tylko po nieudanym pobraniu z GitHuba (rozdział Workery Android). Worker Windows używa kopii przez `/aktualizacje/windows.json` (#949, niżej).
 
 Instalacja na VPS (ręczna, za zgodą właściciela): użytkownik systemowy `worker-mirror` bez powłoki jako właściciel `/var/www/arena-releases`, skrypt w `/usr/local/lib/worker-release-mirror/` (właściciel root), oba pliki jednostek w `/etc/systemd/system/`, potem `systemctl enable --now worker-release-mirror.timer`. Po zmianie skryptu w repo kopię na VPS trzeba podmienić. Wycofanie: `systemctl disable --now worker-release-mirror.timer`; kopie zostają.
+
+## Strona zapasowa `/aktualizacje` (#949)
+
+`worker_release_page.py` podaje na serwerze Areny publiczną stronę `https://arena.148-113-182-137.sslip.io/aktualizacje`. Buduje ją wyłącznie z kopii w `/var/www/arena-releases`, więc działa bez GitHuba. Pokazuje najnowsze wydanie Androida w każdym kanale (starsze Pre-release niż Latest pomija) i Windows: wersję, rozmiar, SHA-256 i link do kopii.
+
+`/aktualizacje/windows.json` to drugi adres aktualizatora Windows. Skrypt kopii zapisuje opublikowany `latest.json` jako `windows-latest.json`, dopiero gdy instalator jest już na dysku i ma zgodne SHA-256. Serwer podmienia w nim tylko adres pliku na kopię. Bez kopii odpowiada 503.
+
+Wdrożenie (za zgodą właściciela): serwer oraz nowa kopia `worker_release_mirror.py` w `/usr/local/lib/worker-release-mirror/`. Zmienna `ARENA_QWEN4_TEST_INDEX` z pełną ścieżką testowego `index.json` na VPS włącza na stronie część aplikacji testowej; bez niej strona o tej aplikacji nie wspomina. Po zmianie katalogu testowego trzeba zmienić zmienną.
 
 ## Testowe APK Qwen4 z osobnym indeksem (#856, #876)
 
