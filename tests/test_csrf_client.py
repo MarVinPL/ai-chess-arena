@@ -10,7 +10,7 @@ SCRIPT = r"""
 const fs=require('fs'),vm=require('vm');
 const store={};const calls=[];
 const window={location:{href:'https://arena.example/',origin:'https://arena.example'},
-  sessionStorage:{getItem:k=>store[k]??null,setItem:(k,v)=>{store[k]=v},removeItem:k=>{delete store[k]}},
+  localStorage:{getItem:k=>store[k]??null,setItem:(k,v)=>{store[k]=v},removeItem:k=>{delete store[k]}},
   fetch:(i,o)=>{calls.push({i:String(i),h:o&&o.headers?Object.fromEntries(new Headers(o.headers)):{},m:(o&&o.method)||'GET'});return Promise.resolve({})}};
 window.window=window;
 vm.runInNewContext(fs.readFileSync('web/js/csrf-client.js','utf8'),{window,Headers,URL,Object,String});
@@ -48,7 +48,7 @@ class CsrfClientTests(unittest.TestCase):
 const fs=require('fs'),vm=require('vm');
 const nav=[];
 const window={location:{href:'https://arena.example/',origin:'https://arena.example',pathname:'/',assign:u=>nav.push(u)},
-  sessionStorage:{getItem:()=>null,setItem(){},removeItem(){}},
+  localStorage:{getItem:()=>null,setItem(){},removeItem(){}},
   fetch:(i)=>Promise.resolve({status:String(i).includes('/api/auth/login')?401:(String(i).includes('ok')?200:401)})};
 window.window=window;
 vm.runInNewContext(fs.readFileSync('web/js/csrf-client.js','utf8'),{window,Headers,URL,Object,String});

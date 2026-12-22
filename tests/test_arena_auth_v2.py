@@ -89,17 +89,17 @@ def test_digest_only_cookie_csrf_and_readonly(authority):
     for attr in ("HttpOnly", "Secure", "SameSite=Strict", "Path=/", "Max-Age=28800"):
         assert attr in auth.v2_session_cookie(cred.token)
     assert "Domain=" not in auth.v2_session_cookie(cred.token)
-    assert not v2.logout(header, cred.csrf, "https://other.example")
-    assert not v2.logout(header, cred.token, ORIGIN)
-    assert v2.logout(header, cred.csrf, ORIGIN)
+    assert not v2.logout(header, "https://other.example")
+    assert v2.principal(header)
+    assert v2.logout(header, ORIGIN)
     assert not v2.principal(header)
-    assert not v2.logout(header, cred.csrf, ORIGIN)
+    assert not v2.logout(header, ORIGIN)
 
 
 def test_one_session_logout(authority):
     v2, *_ = authority
     one, two = login(v2), login(v2)
-    assert v2.logout(cookie(one), one.csrf, ORIGIN)
+    assert v2.logout(cookie(one), ORIGIN)
     assert v2.principal(cookie(two))
 
 

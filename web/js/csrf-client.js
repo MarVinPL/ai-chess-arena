@@ -1,5 +1,7 @@
 // RBAC V2 client half: remember the per-session CSRF token returned at login and
 // send it on same-origin state-changing requests. Inert under V1 (no token stored).
+// localStorage, not sessionStorage (#907): the session cookie is shared by all tabs
+// and outlives them, so the token has to as well, or every POST (logout too) is 403.
 (function () {
   'use strict';
   var KEY = 'arena_csrf_v2';
@@ -7,13 +9,13 @@
   if (typeof nativeFetch !== 'function' || window.__arenaCsrfClient) return;
   window.__arenaCsrfClient = true;
   function token() {
-    try { return window.sessionStorage.getItem(KEY) || ''; } catch (e) { return ''; }
+    try { return window.localStorage.getItem(KEY) || ''; } catch (e) { return ''; }
   }
   window.arenaCsrf = {
     set: function (value) {
       try {
-        if (typeof value === 'string' && value) window.sessionStorage.setItem(KEY, value);
-        else window.sessionStorage.removeItem(KEY);
+        if (typeof value === 'string' && value) window.localStorage.setItem(KEY, value);
+        else window.localStorage.removeItem(KEY);
       } catch (e) { /* storage unavailable: V2 mutations will be refused server-side */ }
     },
     clear: function () { this.set(''); }

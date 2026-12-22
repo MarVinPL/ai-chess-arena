@@ -172,6 +172,11 @@ async function run() {
             labelBody = JSON.parse(route.request().postData());
             return route.fulfill({json: {ok: true, worker_id: labelBody.worker_id, label: labelBody.label}});
           }
+          if (pathname === '/api/remote-workers/registry') {
+            const hidden = hideBody && hideBody.hidden;
+            return route.fulfill({json: {observed_at: now, hidden_workers: hidden ? ['android_new_01'] : [],
+              workers: hidden ? [] : [{worker_id: 'android_new_01', presence: 'online', credential_status: 'active'}]}});
+          }
           if (pathname.startsWith('/api/remote-workers/')) return route.fulfill({json: {observed_at: now, workers: [], versions: []}});
           return route.abort();
         });
@@ -189,11 +194,23 @@ async function run() {
         assert.equal(createBody.worker_id, 'android_new_01');
         await page.waitForFunction(() => document.getElementById('worker-admin-status').textContent.includes('Zapisano nazwę'));
         assert.deepEqual(labelBody, {worker_id: 'android_new_01', label: 'Telefon Marcina'});
-        await page.fill('#worker-label-id', 'android_new_01');
+        // Per-Worker actions open from the card with the identifier already set.
+        const card = page.locator('#worker-registry');
+        const dialog = page.locator('dialog.worker-action-dialog');
+        const act = async name => {
+          if (await dialog.isVisible()) await dialog.getByRole('button', {name: 'Zamknij'}).click();
+          const menu = card.locator('details.worker-status-menu').first();
+          if (!await menu.evaluate(node => node.open)) await menu.locator('summary').click();
+          await card.getByRole('button', {name, exact: true}).click();
+        };
+        await act('Zmień nazwę');
+        assert.equal(await page.inputValue('#worker-label-id'), 'android_new_01');
+        assert.equal(await page.locator('#worker-label-id').isVisible(), false);
         await page.fill('#worker-label-name', 'Telefon Ania');
         await page.getByRole('button', {name: 'Zapisz nazwę'}).click();
         await page.waitForFunction(() => document.getElementById('worker-label-status').textContent.includes('Telefon Ania'));
         assert.deepEqual(labelBody, {worker_id: 'android_new_01', label: 'Telefon Ania'});
+        await dialog.getByRole('button', {name: 'Zamknij'}).click();
         assert.equal(createBody.ttl_seconds, 30 * 86400);
         assert.match(createBody.operation_id, /^[0-9a-f]{32}$/);
         assert.equal(await page.inputValue('#worker-admin-password'), '');
@@ -201,27 +218,13 @@ async function run() {
         assert(!stored.includes('tok_xxxx'));
         await page.getByRole('button', {name: 'Gotowe, usuń token z ekranu'}).click();
         assert.equal(await page.locator('#worker-admin-token').count(), 0);
-        // Hide / show a worker in the list (cosmetic, reversible).
-        await page.getByRole('heading', {name: 'Ukryj workera na liście'}).waitFor();
-        await page.fill('#worker-hide-id', 'android_new_01');
-        await page.getByRole('button', {name: 'Ukryj', exact: true}).click();
-        await page.waitForFunction(() => document.getElementById('worker-hide-status').textContent.includes('Ukryto android_new_01'));
-        assert.deepEqual(hideBody, {worker_id: 'android_new_01', hidden: true});
-        await page.fill('#worker-hide-id', 'android_new_01');
-        await page.getByRole('button', {name: 'Pokaż ponownie'}).click();
-        await page.waitForFunction(() => document.getElementById('worker-hide-status').textContent.includes('Pokazano android_new_01'));
-        assert.deepEqual(hideBody, {worker_id: 'android_new_01', hidden: false});
         // #830: release an expired, unreported GGUF preparation hold.
-        await page.getByRole('heading', {name: 'Zwolnij rezerwację pobierania modelu'}).waitFor();
-        await page.fill('#worker-prep-release-id', 'android_new_01');
-        await page.fill('#worker-prep-release-confirm', 'android_new_01');
-        await page.getByRole('button', {name: 'Zwolnij rezerwację'}).click();
+        await act('Zwolnij rezerwację');
+        await page.locator('#worker-prep-release-form').getByRole('button', {name: 'Zwolnij rezerwację'}).click();
         await page.waitForFunction(() => document.getElementById('worker-prep-release-status').textContent.includes('Rezerwacja jeszcze trwa'));
         assert.deepEqual(releaseBody, {worker_id: 'android_new_01', confirm_worker_id: 'android_new_01'});
         // Rotation: new token for an existing id, shown once, never stored.
-        await page.getByRole('heading', {name: 'Wygeneruj nowy token dla istniejącego workera'}).waitFor();
-        await page.fill('#worker-rotate-id', 'android_new_01');
-        await page.fill('#worker-rotate-confirm', 'android_new_01');
+        await act('Nowy token');
         await page.fill('#worker-rotate-password', 'example-password');
         await page.getByRole('button', {name: 'Wygeneruj nowy token'}).click();
         await page.locator('#worker-rotate-token').waitFor();
@@ -232,8 +235,18 @@ async function run() {
         assert.equal(await page.inputValue('#worker-rotate-password'), '');
         const storedRotate = await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]) + document.cookie + location.href);
         assert(!storedRotate.includes('new_yyyy'));
-        await page.getByRole('button', {name: 'Gotowe, usuń token z ekranu'}).click();
+        // Closing the dialog drops the token from the page.
+        await dialog.getByRole('button', {name: 'Zamknij'}).click();
         assert.equal(await page.locator('#worker-rotate-token').count(), 0);
+        // Hide from the card, show again from the list of hidden Workers.
+        await act('Ukryj');
+        await page.locator('#worker-hide-form').getByRole('button', {name: 'Ukryj', exact: true}).click();
+        await page.locator('#worker-hidden-list').getByText('android_new_01').waitFor();
+        assert.deepEqual(hideBody, {worker_id: 'android_new_01', hidden: true});
+        assert.equal(await dialog.isVisible(), false);
+        await page.getByRole('button', {name: 'Pokaż ponownie'}).click();
+        await page.waitForFunction(() => document.getElementById('worker-hidden-status').textContent.includes('Pokazano android_new_01'));
+        assert.deepEqual(hideBody, {worker_id: 'android_new_01', hidden: false});
         // A non-admin session never sees the card.
         role = 'OPERATOR';
         await page.goto('http://arena.test/remote-workers');

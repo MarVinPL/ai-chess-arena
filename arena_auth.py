@@ -606,13 +606,18 @@ class ArenaAuthV2:
         second = self.authorize_mutation(header, csrf, origin, minimum_role)
         return second if second == first else None
 
-    def logout(self, header, csrf, origin):
-        if origin != self._origin or _v2_digest(csrf) is None:
+    def same_origin(self, origin):
+        return origin == self._origin
+
+    def logout(self, header, origin):
+        """Revoke the cookie's session. No CSRF token (#907): a browser that lost
+        it could otherwise never sign out. The exact Origin is still required,
+        so another site cannot sign the user out."""
+        if origin != self._origin:
             return False
         try:
             with self._mutex, self._db(write=True) as db:
-                found = self._lookup(db, header, self._now())
-                if found is None or not hmac.compare_digest(found[1], _v2_digest(csrf)):
+                if self._lookup(db, header, self._now()) is None:
                     return False
                 return db.execute("UPDATE web_sessions_v2 SET revoked=1 WHERE digest=? AND revoked=0",
                                   (_v2_digest(_v2_cookie_token(header)),)).rowcount == 1

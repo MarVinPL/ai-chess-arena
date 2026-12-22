@@ -44,6 +44,27 @@ pub(crate) struct Limits {
     pub(crate) require_charging: Preference<bool>,
 }
 
+impl Limits {
+    /// A record nobody has edited (every limit unknown) behaves as the safe
+    /// defaults (#910): the 10 GiB disk and 512 MiB RAM floors still apply.
+    /// Any explicit choice, even a single one, is left exactly as saved.
+    fn or_defaults(self) -> Self {
+        if self != Self::default() {
+            return self;
+        }
+        Self {
+            ram_reserve_bytes: Preference::Configured(0),
+            disk_reserve_bytes: Preference::Configured(0),
+            max_execution_ram_bytes: Preference::NotConfigured,
+            max_context_size: Preference::NotConfigured,
+            max_threads: Preference::NotConfigured,
+            min_battery_percent: Preference::NotConfigured,
+            max_thermal_status: Preference::NotConfigured,
+            require_charging: Preference::NotConfigured,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DesiredPreferences {
@@ -382,7 +403,7 @@ impl Store {
         Ok(ExecutionPreferences {
             revision: record.preferences_revision,
             generation: self.generation.load(std::sync::atomic::Ordering::SeqCst),
-            limits: record.desired.limits,
+            limits: record.desired.limits.or_defaults(),
         })
     }
     fn verify_execution(
@@ -400,7 +421,7 @@ impl Store {
         if durable {
             let current = read_clean(path)?.ok_or(UNAVAILABLE)?;
             if current.preferences_revision != snapshot.revision
-                || current.desired.limits != snapshot.limits
+                || current.desired.limits.or_defaults() != snapshot.limits
             {
                 return Err(CONFLICT.into());
             }
@@ -618,6 +639,19 @@ mod tests {
         assert!(!view.background_supported);
         assert_eq!(view.enforcement, "not_verified");
         assert!(absent(&path).unwrap());
+    }
+
+    #[test]
+    fn only_a_never_edited_record_gets_the_defaults() {
+        let filled = Limits::default().or_defaults();
+        assert_eq!(filled.ram_reserve_bytes, Preference::Configured(0));
+        assert_eq!(filled.disk_reserve_bytes, Preference::Configured(0));
+        assert_eq!(filled.require_charging, Preference::NotConfigured);
+        let chosen = Limits {
+            max_threads: Preference::Configured(4),
+            ..Limits::default()
+        };
+        assert_eq!(chosen.clone().or_defaults(), chosen);
     }
 
     #[test]
