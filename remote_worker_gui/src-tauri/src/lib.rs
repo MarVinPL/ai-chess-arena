@@ -109,6 +109,10 @@ mod android_update_install_state;
 // Issue #724: signed Windows updater policy (fail-closed; install only on user click).
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod desktop_update_policy;
+// Issue #868 (W1): local OpenAI-compatible engine server; nothing calls it yet.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[allow(dead_code)]
+mod desktop_engine_server;
 
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
