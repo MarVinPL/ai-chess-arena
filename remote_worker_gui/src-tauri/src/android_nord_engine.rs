@@ -24,6 +24,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Env switch for a later wiring stage. Nothing reads it to start the engine yet.
@@ -33,6 +34,7 @@ pub(crate) const ENABLE_ENV: &str = "ARENA_NORD_ENGINE_ENABLED";
 pub(crate) const ENGINE_LIBRARY: &str = "libnord_engine.so";
 /// Source pins the engine and pack were qualified with (A1, stage 1 on 21.12.2026).
 pub(crate) const ENGINE_SOURCE_COMMIT: &str = "1dab7b50e9cab87e40d03f0a99d724f884309c66";
+pub(crate) const PACK_REPO: &str = "off-grid-ai/qwen4-35b-a3b-phone";
 pub(crate) const PACK_HF_REVISION: &str = "6bf182da8b0b9516ac30a249721630d3e9245f40";
 
 const IM_START: u32 = 248045;
@@ -68,6 +70,21 @@ pub(crate) const PACK_FILES: &[PackFile] = &[
     PackFile { name: "nord-mtp-h4s300.gguf", size: 509_894_432, sha256: "4472a8bf69b83f153dfa81c591003b8488f465a00262275605a8e0d6215ccc80" },
     PackFile { name: "nvq-rank-chat.bin", size: 40_968, sha256: "84f6402265f37352d34b2c1853bbd4a6c6ee8ac8108b3b9ed42f4db2f53a6653" },
 ];
+
+/// #869: identity of the pinned pack in Arena, the SHA-256 of the same canonical
+/// manifest the coordinator builds (nord_pack_manifest.py). Sorted by name.
+pub(crate) fn pack_manifest_text() -> String {
+    let mut files: Vec<&PackFile> = PACK_FILES.iter().collect();
+    files.sort_by(|a, b| a.name.cmp(b.name));
+    let mut text = format!("arena-nord-pack-v1\n{PACK_REPO}\n{PACK_HF_REVISION}\n");
+    for f in files { text.push_str(&format!("{} {} {}\n", f.name, f.size, f.sha256)); }
+    text
+}
+
+pub(crate) fn pack_manifest_sha256() -> String {
+    use sha2::{Digest, Sha256};
+    crate::hexfmt::hex(Sha256::digest(pack_manifest_text().as_bytes()))
+}
 
 /// Cheap presence check (regular file, exact size, no symlink). SHA-256 is
 /// verified once when the pack is staged, not on every engine start.
@@ -355,6 +372,34 @@ pub(crate) struct NordEngine {
     child: Child,
     stdin: ChildStdin,
     lines: Receiver<Result<String, String>>,
+    /// true until the child is reaped; guards the PID used by `KillHandle`.
+    alive: Arc<Mutex<bool>>,
+}
+
+/// #869: lets a STOP supervisor kill the engine from another thread while the
+/// owner thread is blocked in `generate`. It only signals while the child is
+/// not yet reaped, so a recycled PID is never hit.
+#[derive(Clone)]
+pub(crate) struct KillHandle { pid: i32, alive: Arc<Mutex<bool>> }
+
+impl KillHandle {
+    /// The child was reaped (no process left to write or hold memory).
+    pub(crate) fn reaped(&self) -> bool {
+        self.alive.lock().map(|alive| !*alive).unwrap_or(false)
+    }
+
+    pub(crate) fn kill(&self) -> Result<(), String> {
+        let alive = self.alive.lock().map_err(|_| "Stan silnika nord niedostępny".to_string())?;
+        if *alive && self.pid > 0 {
+            #[cfg(unix)]
+            unsafe {
+                unsafe extern "C" { fn kill(pid: i32, sig: i32) -> i32; }
+                kill(-self.pid, 9);
+                kill(self.pid, 9);
+            }
+        }
+        Ok(())
+    }
 }
 
 fn spawn_reader(out: impl Read + Send + 'static) -> Receiver<Result<String, String>> {
@@ -396,7 +441,7 @@ impl NordEngine {
         let mut child = cmd.spawn().map_err(|_| "Nie można uruchomić silnika nord".to_string())?;
         let stdin = child.stdin.take().ok_or("Brak wejścia silnika nord")?;
         let stdout = child.stdout.take().ok_or("Brak wyjścia silnika nord")?;
-        let mut engine = Self { child, stdin, lines: spawn_reader(stdout) };
+        let mut engine = Self { child, stdin, lines: spawn_reader(stdout), alive: Arc::new(Mutex::new(true)) };
         let deadline = Instant::now() + load_timeout;
         loop {
             let line = engine.next_line(deadline)?;
@@ -468,6 +513,10 @@ impl NordEngine {
             .map_err(|_| "Nie można zatrzymać silnika nord".into())
     }
 
+    pub(crate) fn kill_handle(&self) -> KillHandle {
+        KillHandle { pid: self.child.id() as i32, alive: Arc::clone(&self.alive) }
+    }
+
     /// Kill the whole process group and reap the child. Returns only after
     /// the child has exited, so its memory and file handles are released.
     pub(crate) fn shutdown(mut self) -> Result<(), String> { self.kill_and_reap() }
@@ -480,7 +529,11 @@ impl NordEngine {
             if pid > 0 { kill(-pid, 9); }
         }
         let _ = self.child.kill();
-        self.child.wait().map(|_| ()).map_err(|_| "Nie można potwierdzić zakończenia silnika nord".into())
+        // Hold the lock across reaping so a KillHandle cannot signal a recycled PID.
+        let mut alive = self.alive.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let reaped = self.child.wait().map(|_| ()).map_err(|_| "Nie można potwierdzić zakończenia silnika nord".into());
+        if reaped.is_ok() { *alive = false; }
+        reaped
     }
 
     /// Full move proposal: prompt, generation, legal-list check.
@@ -507,6 +560,13 @@ pub(crate) fn engine_path(native_library_dir: &Path) -> PathBuf { native_library
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pack_identity_matches_the_coordinator_manifest() {
+        // Same value as nord_pack_manifest.MANIFEST_SHA256 (tests/test_nord_arena_registration.py).
+        assert_eq!(pack_manifest_sha256(), "da20b04b246c313f6e423b56bfdaf43380dcc0f1b718e7b40ea09ebc5a9b6452");
+        assert!(pack_manifest_text().starts_with("arena-nord-pack-v1\noff-grid-ai/qwen4-35b-a3b-phone\n"));
+    }
     use std::os::unix::fs::PermissionsExt;
 
     fn gguf_with_tokenizer(path: &Path, vocab: &[&str], merges: &[&str]) {

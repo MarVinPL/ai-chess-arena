@@ -11,7 +11,7 @@ from pathlib import Path
 
 from elimination_chess import board_for_variant
 from remote_worker_inference_delivery import _revalidate_assignment_admission
-from remote_worker_protocol import validate_job, validate_result
+from remote_worker_protocol import FENCED_VERSIONS, validate_job, validate_result
 from remote_worker_result_journal import decode_assignment_admission_history
 
 
@@ -124,7 +124,7 @@ def _stop_status(pause, resume, report, receipts, handoff, assignment):
         ack = pause['ack_checkpoint_sha256']
         if assignment is not None:
             job = validate_job(json.loads(assignment['job_json']))
-            expected = _digest(job['lease_token']) if job['version'] == 4 else None
+            expected = _digest(job['lease_token']) if job['version'] in FENCED_VERSIONS else None
             if job['job_id'] != pause['job_id'] or lease != expected:
                 return 'CONFLICT'
         if lease is not None:

@@ -50,7 +50,7 @@ def test_registry_reports_current_snapshot_without_credentials_or_expired_job(tm
             ('worker_online', 'current_job', 'running', now + 1, now - 1),
             ('worker_stale', 'expired_job', 'running', now, now - 1),
         ])
-        db.execute('INSERT INTO worker_inference_capabilities VALUES (?, ?, ?, ?)',
+        db.execute('INSERT INTO worker_inference_capabilities (worker_id,model_sha256,checked_at,protocol_version) VALUES (?, ?, ?, ?)',
                    ('worker_stale', 'a' * 64, now - 31, 3))
 
     snapshot = registry_snapshot(path, clock=lambda: now)
