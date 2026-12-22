@@ -2145,6 +2145,7 @@ document.getElementById('previewJob').addEventListener('click',async()=>{
   }finally{busy=false;button.disabled=false;installButton.disabled=false;}
  });
 })();
+autoCheckConnection();
 // Issue #887: updates of the Qwen4 test app from its own index. The page only
 // repeats the version it was given; native code checks everything else.
 let testUpdate=null,testUpdateBusy=false;
@@ -2188,7 +2189,6 @@ if(window.__TAURI__?.event?.listen){
 testUpdateEl('Check').addEventListener('click',()=>{void testUpdateCheck();});
 testUpdateEl('Install').addEventListener('click',()=>{void testUpdateInstall();});
 void testUpdateCheck();
-autoCheckConnection();
 </script><script src="credential_diagnostic.js"></script><script>
 /* #754: bottom tab bar on narrow screens. It scrolls to a section and marks
    the section in view; every section stays visible, so native flows that
