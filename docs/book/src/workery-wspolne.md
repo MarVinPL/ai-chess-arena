@@ -166,7 +166,7 @@ Wspólny master `icon.png` (512 px) i logo w nagłówku `public/index.html` to t
 
 ## Powód błędu na zakładce Aktualizacje (#815)
 
-Zakładka „Aktualizacje” ([#815](https://github.com/MarVinPL/ai-chess-arena/issues/815)) dopisuje do komunikatu o nieudanym sprawdzeniu wydań lub stanu zadań powód zwrócony przez aplikację (najwyżej 200 znaków, bez tokenu). Gdy lokalne dzienniki aktualizacji nie są zainicjalizowane, zamiast surowego błędu pokazuje, że administrator musi otworzyć okno „Zezwól na aktualizację teraz”, a potem w ciągu 30 s trzeba nacisnąć „Uzgodnij dzienniki aktualizacji”.
+Zakładka „Aktualizacje” ([#815](https://github.com/MarVinPL/ai-chess-arena/issues/815)) dopisuje do komunikatu o nieudanym sprawdzeniu wydań lub stanu zadań powód zwrócony przez aplikację (najwyżej 200 znaków, bez tokenu). Gdy lokalne dzienniki aktualizacji nie są zainicjalizowane, zamiast surowego błędu pokazuje, że administrator musi otworzyć okno „Zezwól na aktualizację teraz”, a potem w ciągu 30 s trzeba nacisnąć „Uzgodnij dzienniki aktualizacji”. Gdy uzgodnienie się nie uda, komunikat podaje krok ([#901](https://github.com/MarVinPL/ai-chess-arena/issues/901)): 1/3 stan dziennika w telefonie, 2/3 stan instalatora Androida (z nazwą pierwszego niespełnionego warunku, np. zapisany wynik wcześniejszej próby instalacji albo otwarta sesja instalacji), 3/3 uzgodnienie z Areną (przygotowanie, zgoda serwera, zapis, potwierdzenie). Warunki bezpieczeństwa się nie zmieniły. Znacznik „● Połączony/Niepołączony” w nagłówku pokazuje wynik ostatniego „Sprawdź połączenie HTTPS” ([#903](https://github.com/MarVinPL/ai-chess-arena/issues/903)); wcześniej zawsze był „Niepołączony”.
 
 ## Sekcja „Silniki” (#864)
 

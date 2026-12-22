@@ -303,14 +303,17 @@ async fn initialize_update_journals(server: String, worker_id: String) -> Result
     }
     #[cfg(target_os = "android")]
     {
-        if !credential_journal::needs_initialization()? {
+        // #901: name the step that failed; most local checks share one message.
+        if !credential_journal::needs_initialization().map_err(|e| format!("Krok 1/3 (stan dziennika w telefonie): {e}"))? {
             return Ok("already_initialized");
         }
         if android_local_llama::generation_active() {
             return Err("Zatrzymaj lokalne obliczenia przed inicjalizacją dzienników.".into());
         }
-        let baseline = credential_journal::JournalBaseline::inspect()?;
-        android_update_coordinator::reconcile_journal_initialization(&server, &worker_id, &baseline).await?;
+        let baseline = credential_journal::JournalBaseline::inspect()
+            .map_err(|e| format!("Krok 2/3 (stan instalatora Androida): {e}"))?;
+        android_update_coordinator::reconcile_journal_initialization(&server, &worker_id, &baseline).await
+            .map_err(|e| format!("Krok 3/3 (uzgodnienie z Areną): {e}"))?;
         Ok("initialized")
     }
 }
