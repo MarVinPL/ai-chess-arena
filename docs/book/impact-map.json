@@ -31,6 +31,7 @@
         "league.py",
         "tournament_*.py",
         "model_*.py",
+        "nord_*.py",
         "hf_*.py",
         "existing_model_metadata_check.py",
         "manifests/**",
