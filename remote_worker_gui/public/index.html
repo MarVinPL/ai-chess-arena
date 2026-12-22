@@ -711,6 +711,29 @@ document.getElementById('checkNativeDiagnostics').addEventListener('click',()=>{
 // #830: the person at the phone picks a model; download is native, verified and reported.
 let phoneModelBusy=false;
 function formatModelSize(bytes){return (bytes/1073741824>=1?(bytes/1073741824).toFixed(2)+' GiB':(bytes/1048576).toFixed(0)+' MiB');}
+// #926: progress of the one running download, shown on the card of that model.
+// Display only: the native side checks size and SHA-256 on its own.
+let phoneModelProgress=null;
+function showPhoneModelProgress(model,button){
+ const box=document.createElement('div'),text=document.createElement('div'),bar=document.createElement('progress');
+ text.textContent='Czekam na początek pobierania…';
+ bar.style.width='100%';bar.style.height='12px';bar.style.accentColor='#3b82f6';
+ bar.max=model.size_bytes;bar.value=0;bar.setAttribute('aria-label','Postęp pobierania '+model.file);
+ box.append(text,bar);button.closest('li').append(box);
+ delete nordFileSamples.phoneModel;
+ phoneModelProgress={size:model.size_bytes,box,text,bar};
+}
+function hidePhoneModelProgress(){phoneModelProgress?.box.remove();phoneModelProgress=null;}
+if(window.__TAURI__?.event?.listen){
+ void window.__TAURI__.event.listen('phone-model-download-progress',event=>{
+  const p=phoneModelProgress,done=Number(event.payload?.received),total=Number(event.payload?.total);
+  if(!p||total!==p.size||!Number.isSafeInteger(done)||done<0||done>total)return;
+  const complete=done===total;
+  p.bar.value=done;if(complete)p.bar.style.accentColor='#f59e0b';
+  p.text.textContent=nordSize(done,total)+' / '+nordSize(total,total)+' ('+(Math.floor(done*1000/total)/10).toFixed(1)+'%)'
+   +(complete?' — pobrany, sprawdzam SHA-256…':nordRateEta('phoneModel',done,total));
+ }).catch(()=>{});
+}
 async function listPhoneModels(){
  const invoke=window.__TAURI__?.core?.invoke;
  const status=document.getElementById('phoneModelStatus');
@@ -758,13 +781,14 @@ async function downloadPhoneModel(model,button){
  document.querySelectorAll('#phoneModelList button').forEach(b=>{b.disabled=true;});
  const snapshot=connectionSnapshot();
  status.textContent='Pobieram '+model.file+' ('+formatModelSize(model.size_bytes)+'). Nie zamykaj aplikacji, rezerwacja trwa 15 minut.';
+ showPhoneModelProgress(model,button);
  try{
   await invoke('download_phone_model',{server:snapshot.server,workerId:snapshot.workerId,modelId:model.model_id,versionId:model.version_id});
   status.textContent='Model pobrany i sprawdzony (SHA-256). Arena zwolniła rezerwację. Uruchom odbieranie zadań, aby zgłosić gotowość.';
  }catch(error){
   status.textContent='Pobieranie nieudane: '+String(error||'nieznany błąd');
  }finally{
-  phoneModelBusy=false;
+  phoneModelBusy=false;hidePhoneModelProgress();
   document.querySelectorAll('#phoneModelList button').forEach(b=>{b.disabled=false;});
   if(button&&connectionIsCurrent(snapshot))button.focus();
  }

@@ -1,5 +1,9 @@
 """#830 variant A: "Pobierz" in the Android Worker (static contract checks)."""
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1] / "remote_worker_gui"
 HTML = (ROOT / "public" / "index.html").read_text()
@@ -28,3 +32,94 @@ def test_commands_registered_and_report_outcome():
 def test_preparation_routes_are_allowlisted():
     for route in ("resource-models", "resource-request", "resource-complete"):
         assert f'"{route}"' in COORD
+
+
+def test_both_transports_report_progress_to_the_page():
+    quic = (ROOT / "src-tauri" / "src" / "android_model_quic.rs").read_text()
+    kotlin = (ROOT / "android" / "WorkerQuicTransport.kt").read_text()
+    body = LIB[LIB.index("async fn download_phone_model"):]
+    body = body[:body.index("\n}\n")]
+    assert '"phone-model-download-progress"' in body
+    assert "ProgressThrottle" in body and "|_, _| {}" not in body
+    # Android 14+ downloads in Kotlin, so progress has to cross JNI.
+    assert "private external fun nativeTransferProgress(received: Long, total: Long)" in kotlin
+    transfer = kotlin.split("fun downloadApproved(", 1)[1]
+    assert transfer.index("stream.write(bytes)") < transfer.index("nativeTransferProgress(received, expectedBytes)")
+    assert 'jni::jni_str!("nativeTransferProgress"), jni::jni_str!("(JJ)V")' in quic
+    assert "ProgressScope::enter(progress)" in quic
+
+
+def _run_page_script(body):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js required for the download progress test")
+    prelude = r"""
+const assert=require('node:assert/strict');
+const html=require('node:fs').readFileSync(process.argv[1],'utf8');
+function cut(from,to){const a=html.indexOf(from),b=html.indexOf(to,a);assert.ok(a>=0&&b>a,from);return html.slice(a,b);}
+class El{constructor(tag){this.tag=tag;this.children=[];this.style={};this.textContent='';this.parent=null;}
+ append(...xs){for(const x of xs){x.parent=this;this.children.push(x);}}
+ remove(){if(this.parent)this.parent.children=this.parent.children.filter(x=>x!==this);this.parent=null;}
+ focus(){} setAttribute(k,v){this[k]=v;}
+ find(tag){for(const c of this.children){const d=c.find(tag);if(d)return d;if(c.tag===tag)return c;}return null;}}
+const status=new El('p'),item=new El('li'),button=new El('button');item.append(button);
+button.closest=()=>item;
+const document={getElementById:()=>status,querySelectorAll:()=>[button],createElement:t=>new El(t)};
+let onProgress=null,finish=null;
+const window={__TAURI__:{core:{invoke:()=>new Promise((res,rej)=>{finish={res,rej};})},
+ event:{listen:async(name,fn)=>{assert.equal(name,'phone-model-download-progress');onProgress=fn;}}}};
+let now=1000;const Date={now:()=>now};
+let phoneWorkerEnabled=false;
+const connectionSnapshot=()=>({server:'s',workerId:'w'}),connectionIsCurrent=()=>true;
+const model={file:'SmolLM2.gguf',size_bytes:200000000,model_id:1,version_id:2};
+const send=(received,total)=>onProgress({payload:{received,total}});
+const flush=()=>new Promise(r=>setImmediate(r));
+eval(cut('function nordGb','// android.app.DownloadManager')+cut('function nordSize','function nordFileEta')
+ +cut('let phoneModelBusy','async function listPhoneModels')+cut('async function downloadPhoneModel',"document.getElementById('listPhoneModels')")
+ +'\n;globalThis.run=downloadPhoneModel;');
+const run=globalThis.run;
+"""
+    done = subprocess.run([node, "-e", prelude + "(async()=>{" + body + "})().catch(e=>{console.error(e);process.exit(1);});",
+                           str(ROOT / "public" / "index.html")], capture_output=True, text=True, timeout=30)
+    assert done.returncode == 0, done.stderr
+
+
+def test_download_shows_percent_speed_and_time_left():
+    _run_page_script(r"""
+void run(model,button);
+const bar=item.find('progress');
+assert.ok(bar);assert.equal(bar.max,200000000);assert.equal(bar.value,0);
+send(50000000,200000000);
+assert.equal(bar.value,50000000);
+assert.match(item.find('div').textContent,/50 MB \/ 200 MB \(25\.0%\)/);
+now+=10000;send(100000000,200000000);
+assert.match(item.find('div').textContent,/50\.0%.*5\.0 MB\/s, ok\. 1 min/);
+""")
+
+
+def test_finished_transfer_shows_checksum_check():
+    _run_page_script(r"""
+void run(model,button);send(200000000,200000000);
+assert.match(item.find('div').textContent,/100\.0%.*SHA-256/);
+""")
+
+
+def test_progress_is_removed_after_success_and_after_error():
+    _run_page_script(r"""
+for(const end of ['res','rej']){
+ const p=run(model,button);assert.ok(item.find('progress'));
+ finish[end]('x');await p;
+ assert.equal(item.find('progress'),null);
+ send(1,200000000);assert.equal(item.find('progress'),null);
+}
+assert.match(status.textContent,/Pobieranie nieudane: x/);
+""")
+
+
+def test_progress_ignores_events_that_do_not_match_the_model():
+    _run_page_script(r"""
+send(1,200000000);
+void run(model,button);const bar=item.find('progress');
+for(const [a,b] of [[5,100],[-1,200000000],[200000001,200000000],[NaN,200000000]])send(a,b);
+assert.equal(bar.value,0);
+""")
