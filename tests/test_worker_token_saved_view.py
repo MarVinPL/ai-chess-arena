@@ -18,3 +18,13 @@ def test_saved_view_markup_and_hooks():
 def test_check_connection_stays_available_when_saved():
     # The HTTPS check button is not part of the hidden group.
     assert "'pair'" not in "['tokenEntryRow','rememberTokenLabel','saveToken']"
+
+
+def test_hidden_attribute_beats_display_rules():
+    # .token-row{display:flex} and label{display:block} used to keep "hidden" controls on screen.
+    css = HTML[HTML.index("<style>"):HTML.index("</style>")]
+    assert "[hidden]{display:none!important}" in css
+
+
+def test_connection_check_updates_the_entry_view():
+    assert "if(!ok||!document.getElementById('code').value)applyTokenEntryView(ok);" in HTML
