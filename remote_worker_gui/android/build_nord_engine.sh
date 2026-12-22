@@ -49,6 +49,10 @@ install -m 0644 android/NOTICE-nord.txt "$APP/src/main/assets/NOTICE-nord.txt" 2
 JAVA_DIR="$APP/src/main/java/pl/marvin/aichessarena/worker"
 test -d "$JAVA_DIR"
 install -m 0644 android/WorkerNordDownloads.kt "$JAVA_DIR/WorkerNordDownloads.kt"
+# Updates from the private test index (#887): only in the separate test app.
+if [[ "${ARENA_EXPERIMENTAL_NORD:-}" == 1 ]]; then
+  install -m 0644 android/WorkerTestUpdate.kt "$JAVA_DIR/WorkerTestUpdate.kt"
+fi
 # SHA-256 progress notification (experiment only): Android 13+ needs POST_NOTIFICATIONS.
 MANIFEST="$APP/src/main/AndroidManifest.xml"
 grep -q 'android.permission.POST_NOTIFICATIONS' "$MANIFEST" || \

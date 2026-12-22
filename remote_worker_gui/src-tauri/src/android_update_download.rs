@@ -70,13 +70,25 @@ pub(crate) async fn download_apk_to_private_dir<F: FnMut(u64, u64)>(
     client: &Client,
     candidate: &ApkCandidate,
     target: &Path,
-    mut progress: F,
+    progress: F,
 ) -> Result<(), String> {
     let url = Url::parse(&candidate.download_url)
         .map_err(|_| "Nieprawidłowy adres APK")?;
     if !official_asset_api_url(&url) {
         return Err("Nieoficjalny adres APK".into());
     }
+    receive_apk(client, url, official_asset_redirect, candidate, target, progress).await
+}
+
+/// The caller has already checked `url` against its own allowed source.
+pub(crate) async fn receive_apk<F: FnMut(u64, u64)>(
+    client: &Client,
+    url: Url,
+    allowed_redirect: fn(&Url) -> bool,
+    candidate: &ApkCandidate,
+    target: &Path,
+    mut progress: F,
+) -> Result<(), String> {
     if candidate.size < 1024 || candidate.size > 200 * 1024 * 1024 {
         return Err("Nieprawidłowy rozmiar APK".into());
     }
@@ -86,7 +98,7 @@ pub(crate) async fn download_apk_to_private_dir<F: FnMut(u64, u64)>(
         .header(reqwest::header::ACCEPT, "application/octet-stream")
         .send().await.map_err(|_| "Nie udało się pobrać APK")?;
     if response.status() != reqwest::StatusCode::OK
-        || !(response.url() == &url || official_asset_redirect(response.url())) {
+        || !(response.url() == &url || allowed_redirect(response.url())) {
         return Err("Nieprawidłowa odpowiedź serwera APK".into());
     }
     if response.content_length().map(|n| n != candidate.size).unwrap_or(false) {
