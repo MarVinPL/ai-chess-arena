@@ -73,7 +73,7 @@ BUILD_ID="$LLAMA_COMMIT:$BRIDGE_INPUT_SHA"
 NM="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
 READELF="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
 "$NM" -D --defined-only "$LIB_DIR/libllama.so" > "$STAGING/llama-symbols.txt"
-for sym in llama_backend_init llama_model_load_from_file llama_model_load_from_file_ptr llama_init_from_model llama_decode llama_sampler_init_greedy llama_n_ctx llama_n_batch llama_n_ubatch llama_n_threads llama_n_threads_batch; do
+for sym in llama_backend_init llama_model_load_from_file llama_model_load_from_file_ptr llama_init_from_model llama_process llama_batch_ext_init llama_batch_ext_add_token llama_batch_ext_set_pos llama_batch_ext_set_output_logits llama_sampler_init_greedy llama_n_ctx llama_n_batch llama_n_ubatch llama_n_threads llama_n_threads_batch; do
   # Read the complete symbols file; with pipefail, grep -q on a live nm/awk
   # pipe could SIGPIPE the producer and incorrectly report a missing symbol.
   awk -v expected="$sym" '$NF == expected { found=1 } END { exit !found }' \

@@ -161,8 +161,34 @@ inline int llama_tokenize(const llama_vocab *, const char *, int, llama_token *o
     *out = 1;
     return 1;
 }
-inline int llama_batch_get_one(llama_token *, int) {return 0;}
-inline int llama_decode(llama_context *, int) {pause_when(3); return 0;}
+using llama_pos = int32_t;
+struct llama_batch_ext { int size = 0; llama_pos next = 0; bool positioned = false, output = false; };
+enum llama_process_type { LLAMA_PROCESS_TYPE_ENCODE, LLAMA_PROCESS_TYPE_DECODE };
+inline int live_batches = 0;
+inline llama_batch_ext * llama_batch_ext_init(llama_context *) { ++live_batches; return new llama_batch_ext; }
+inline void llama_batch_ext_free(llama_batch_ext *batch) { --live_batches; delete batch; }
+inline void llama_batch_ext_clear(llama_batch_ext *batch) {
+    batch->size = 0;
+    batch->positioned = batch->output = false;
+}
+inline int32_t llama_batch_ext_add_token(llama_batch_ext *batch, int32_t seq, llama_token) {
+    if (seq != 0) std::abort();
+    return batch->size++;
+}
+inline bool llama_batch_ext_set_pos(llama_batch_ext *batch, int32_t, const llama_pos *pos) {
+    // Positions must continue across calls without gaps or repeats.
+    if (*pos != batch->next++) std::abort();
+    return batch->positioned = true;
+}
+inline bool llama_batch_ext_set_output_logits(llama_batch_ext *batch, int32_t idx, bool value) {
+    if (idx != batch->size - 1) std::abort();
+    return batch->output = value;
+}
+inline int32_t llama_process(llama_context *, llama_process_type type, llama_batch_ext *batch) {
+    if (type != LLAMA_PROCESS_TYPE_DECODE || !batch->positioned || !batch->output) std::abort();
+    pause_when(3);
+    return 0;
+}
 inline llama_sampler * llama_sampler_init_greedy() {return &sampler;}
 inline void llama_sampler_free(llama_sampler *) {}
 inline llama_token llama_sampler_sample(llama_sampler *, llama_context *, int) {return 0;}
@@ -294,6 +320,7 @@ int main() {
     assert(arena_llama_inference_quiesced() == 0);
     assert(arena_llama_begin_session() < 0);
     assert(arena_llama_runtime_phase() == 2);
+    assert(live_batches == 0);
     expect_phase(4, []{ arena_llama_model_close(); });
     assert(arena_llama_runtime_phase() == 0);
     assert(arena_llama_inference_quiesced() == 1);

@@ -306,8 +306,30 @@ static int generate_greedy(
     const auto tokenize_ns = ns(Clock::now() - tokenize_start);
     tokens.resize(static_cast<size_t>(n));
     if (stop_requested.load(std::memory_order_acquire)) return -11;
+    llama_batch_ext * batch = llama_batch_ext_init(ctx);
+    if (batch == nullptr) return -6;
+    struct BatchCleanup {
+        llama_batch_ext * ptr;
+        ~BatchCleanup() { llama_batch_ext_free(ptr); }
+    } batch_cleanup{batch};
+    llama_pos next_pos = 0;
+    // One sequence, consecutive positions, logits only for the last token.
+    // Positions advance only after a successful decode.
+    const auto decode = [&](const llama_token * ids, int count) {
+        llama_batch_ext_clear(batch);
+        int32_t last = -1;
+        for (int i = 0; i < count; i++) {
+            last = llama_batch_ext_add_token(batch, 0, ids[i]);
+            const llama_pos pos = next_pos + i;
+            if (last < 0 || !llama_batch_ext_set_pos(batch, last, &pos)) return -1;
+        }
+        if (!llama_batch_ext_set_output_logits(batch, last, true)) return -1;
+        const int32_t status = llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch);
+        if (status == 0) next_pos += count;
+        return static_cast<int>(status);
+    };
     const auto prompt_start = std::chrono::steady_clock::now();
-    if (llama_decode(ctx, llama_batch_get_one(tokens.data(), n)) != 0) return -6;
+    if (decode(tokens.data(), n) != 0) return -6;
     const auto prompt_end = std::chrono::steady_clock::now();
     if (stop_requested.load(std::memory_order_acquire)) return -11;
 
@@ -322,7 +344,7 @@ static int generate_greedy(
     uint64_t decoded = 0, generated = 0, decode_ns = 0, sampling_ns = 0;
     const auto decode_one = [&](llama_token next) {
         const auto start = Clock::now();
-        const int status = llama_decode(ctx, llama_batch_get_one(&next, 1));
+        const int status = decode(&next, 1);
         decode_ns += ns(Clock::now() - start);
         if (status == 0) ++decoded;
         return status;
