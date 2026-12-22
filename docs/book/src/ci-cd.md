@@ -93,9 +93,9 @@ Walidator offline przyjmuje niezależnie ustalone metadane od adaptera odczytu. 
 
 ## Fingerprint kompilacji Android PR (#440)
 
-Kontrakt offline wiąże pomiary z dokładnym checkoutem zweryfikowanym przez #439. Fingerprint obejmuje pełne drzewo Git, rzeczywiste parametry pakietu ARM64 debug oraz digesty wygenerowanego projektu, manifestu, zawartości submodułów, akcji, środowiska, rozstrzygniętych zależności i faktycznych rewizji narzędzi. Klucz Gradle #342 jest jednym ze składników. Inny commit z identycznym drzewem i kompletem identycznych pomiarów daje ten sam fingerprint. Brak lub nieznane wejście daje `BUILD`.
+Kontrakt offline wiąże pomiary z dokładnym checkoutem zweryfikowanym przez #439. Fingerprint obejmuje pełne drzewo Git, rzeczywiste parametry pakietu ARM64 release oraz digesty wygenerowanego projektu, manifestu, zawartości submodułów, akcji, środowiska, rozstrzygniętych zależności i faktycznych rewizji narzędzi. Klucz Gradle #342 jest jednym ze składników. Inny commit z identycznym drzewem i kompletem identycznych pomiarów daje ten sam fingerprint. Brak lub nieznane wejście daje `BUILD`.
 
-Zaufane zebranie pomiarów, ich powiązanie z dowodem kompilacji i decyzja o pominięciu kompilacji pozostają etapem integracji #442. Kontrakt obsługuje Android PR w trybie debug. Proces wydawniczy ma osobną politykę i wejścia.
+Zaufane zebranie pomiarów, ich powiązanie z dowodem kompilacji i decyzja o pominięciu kompilacji pozostają etapem integracji #442. Kontrakt obsługuje Android PR w trybie release. Proces wydawniczy ma osobną politykę i wejścia.
 
 ## Decyzja BUILD/REUSE (#442)
 
@@ -103,7 +103,7 @@ Selektor offline wymaga uprawnionego PR i zgodnego fingerprintu w małym manife�
 
 ## Android CI compile-only (#441 A)
 
-Automatyczne joby android / apk (PR do main) i android_main / apk (push main) wykonują pełną kompilację ARM64 debug, kontrolę niezależnego STOP supervisora, przypięty llama.cpp/JNI, zasoby launchera, backup, rzeczywisty versionName, podpis i SHA-256. APK pozostaje w efemerycznym workspace; wynik kontroli, wersja i digest pozostają w logu, bez upload-artifact, kopii dist ani manifestu do REUSE. Cache Rust jest restore-only (save-if false); automatyczny npm post-save wyłączono w tym reusable workflow. Zachowane są weryfikowane źródła akcji zapisywane przed buildem oraz restore wrappera i modules-2; oddzielne warmup zapisują tylko zależności/źródła akcji, nie workspace APK. Dwa konkretne pliki polityki Android CI uruchamiają również rzeczywisty build i testy Rust PR, bez szerokiego triggera YAML lub wznowienia desktopu. Compile-only nie uprawnia do prune Android (#206/#437); wcześniejsze artefakty zachowują własną retencję. Pełne dowody provenance/fingerprint i BUILD/REUSE pozostają późniejszym zakresem #439/#440/#442. Trusted Release #461 pozostaje osobnym autoryzowanym procesem z niezmienioną bramką sukcesu właściwego joba.
+Automatyczne joby android / apk (PR do main) i android_main / apk (push main) wykonują pełną kompilację ARM64 w wariancie release (zob. [wariant APK](workery-android.md#wariant-release-apk)), kontrolę niezależnego STOP supervisora, przypięty llama.cpp/JNI, zasoby launchera, backup, rzeczywisty versionName, podpis i SHA-256. APK pozostaje w efemerycznym workspace; wynik kontroli, wersja i digest pozostają w logu, bez upload-artifact, kopii dist ani manifestu do REUSE. Cache Rust jest restore-only (save-if false); automatyczny npm post-save wyłączono w tym reusable workflow. Zachowane są weryfikowane źródła akcji zapisywane przed buildem oraz restore wrappera i modules-2; oddzielne warmup zapisują tylko zależności/źródła akcji, nie workspace APK. Dwa konkretne pliki polityki Android CI uruchamiają również rzeczywisty build i testy Rust PR, bez szerokiego triggera YAML lub wznowienia desktopu. Compile-only nie uprawnia do prune Android (#206/#437); wcześniejsze artefakty zachowują własną retencję. Pełne dowody provenance/fingerprint i BUILD/REUSE pozostają późniejszym zakresem #439/#440/#442. Trusted Release #461 pozostaje osobnym autoryzowanym procesem z niezmienioną bramką sukcesu właściwego joba.
 
 ## Testy silnika desktopowego (#873)
 
@@ -688,11 +688,19 @@ Job `windows` w `worker-multiplatform.yml` po kompilacji EXE buduje niepodpisany
 
 Pierwszy udany przebieg próbny: 20.12.2026, run 50645607514 na `main` 3c00054 (wersja 0.1.7, `UPDATER_MANIFEST_OK`). Etap 3 dodaje do workflow opcjonalny job `publish` (wejście `publish=true`, domyślnie `false`, environment `windows-update-signing`, `contents: write`, bez sekretów podpisu): po ponownym sprawdzeniu `SHA256SUMS` tworzy wydanie `worker-windows-vX.Y.Z` (odmawia, jeśli istnieje) i podmienia `latest.json` w wydaniu `worker-windows-stable`; oba z `--latest=false`, żeby nie przejąć oznaczenia Latest, z którego Worker Android 0.1.5 pobiera APK. Instalacja na kliknięcie działa po stronie aplikacji, a testy Pythona i Rust w CI sprawdzają, że komenda instalacji jest związana z wybraną wersją i że weryfikację podpisu robi wtyczka.
 
-## Wspólny indeks wydań Workera (#856)
+## Indeksy wydań Workera (#856, #878)
 
-`worker-release-index.yml` składa jeden plik `index.json` ze wszystkimi oficjalnymi aplikacjami Worker (`worker-android`, `worker-windows`) i oboma kanałami (`latest`, `prerelease`; `null` znaczy brak wydania). Robi to `scripts/release_index.py`: wpis Androida pochodzi ze sprawdzonego rejestru wydań (`tools/android_release_registry.py`), a wpis Windows z `latest.json` i z danych opublikowanego instalatora. Każdy wpis ma wersję, adres pliku, rozmiar, SHA-256, dane podpisu i opis. Niezgodność danych przerywa generowanie i zostawia poprzedni plik.
+Każda aplikacja ma jeden własny indeks:
 
-Workflow działa tylko z `main`: po udanym przebiegu wydania Androida lub podpisu Windows, raz dziennie (żeby zniknęły wydania skasowane ręcznie) oraz ręcznie, gdzie domyślnie tylko pokazuje plik (`publish=false`). Nie ma sekretów podpisu. Plik trafia do wydania `worker-index` (pre-release, nigdy Latest). Indeks tylko wskazuje pliki: aplikacja nadal sama sprawdza swój pakiet, klucz podpisu, wersję i SHA-256. Na razie żadna aplikacja go nie czyta, a `latest.json` Windows i feed Androida działają bez zmian. Aplikacja testowa Qwen4 nie ma tu wpisu, tylko własny indeks (następna sekcja).
+| Aplikacja | Indeks | Kto go zapisuje |
+| --- | --- | --- |
+| Worker Android | `index.json` w wydaniu `worker-index` | `worker-release-index.yml` |
+| Worker Windows | `latest.json` w wydaniu `worker-windows-stable` | `worker-windows-update-signing.yml` |
+| Worker Qwen4 test | `index.json` na VPS pod losowym adresem | `scripts/qwen4_test_receiver.py` (następna sekcja) |
+
+`worker-release-index.yml` składa indeks Androida z oboma kanałami (`latest`, `prerelease`; `null` znaczy brak wydania). Robi to `scripts/release_index.py` na podstawie sprawdzonego rejestru wydań (`tools/android_release_registry.py`). Każdy wpis ma wersję, adres pliku, rozmiar, SHA-256, dane podpisu i opis. Niezgodność danych przerywa generowanie i zostawia poprzedni plik.
+
+Workflow działa tylko z `main`: po udanym wydaniu Androida, raz dziennie (żeby zniknęły wydania skasowane ręcznie) oraz ręcznie, gdzie domyślnie tylko pokazuje plik (`publish=false`). Nie ma sekretów podpisu. Plik trafia do wydania `worker-index` (pre-release, nigdy Latest). Indeks tylko wskazuje pliki: aplikacja nadal sama sprawdza swój pakiet, klucz podpisu, wersję i SHA-256. Na razie żadna aplikacja nie czyta indeksu Androida, a feed Androida działa bez zmian.
 
 ## Testowe APK Qwen4 z osobnym indeksem (#856, #876)
 

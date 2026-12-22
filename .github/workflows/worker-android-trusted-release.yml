@@ -366,12 +366,13 @@ jobs:
           python3 -I "$RUNNER_TEMP/tauri_android_module.py" prepare --worker . --staging "$RUNNER_TEMP/arena-gradle-toolchain"
           python3 android/inject_package_installer.py
           python3 android/force_extracted_native_libs.py
+          python3 android/configure_release_build.py
           bash android/build_embedded_llama.sh
           bash android/build_nord_engine.sh
           bash android/install_pawn_icons.sh
           python3 -I "$RUNNER_TEMP/gradle_toolchain.py" verify --worker . --pin "$RUNNER_TEMP/gradle-wrapper.properties"
           python3 -I "$RUNNER_TEMP/tauri_android_module.py" verify --worker . --allow-build
-          npx --no-install tauri android build --apk --target aarch64 --ci --debug
+          npx --no-install tauri android build --apk --target aarch64 --ci
           python3 -I "$RUNNER_TEMP/gradle_toolchain.py" verify-resolved --worker . --pin "$RUNNER_TEMP/gradle-wrapper.properties" --gradle-home "${GRADLE_USER_HOME:-$HOME/.gradle}"
           python3 -I "$RUNNER_TEMP/tauri_android_module.py" verify --worker . --generated --allow-build
       - name: Capture resolved dependencies from generated Android project
@@ -383,7 +384,7 @@ jobs:
           npm ls --all --json > .release-inputs/npm.json
           cargo metadata --locked --format-version 1 --manifest-path src-tauri/Cargo.toml --filter-platform aarch64-linux-android > .release-inputs/cargo.json
           for kind in Compile Runtime; do
-            config="universalDebug${kind}Classpath"
+            config="universalRelease${kind}Classpath"
             report=".release-inputs/gradle-${kind}.txt"
             (cd src-tauri/gen/android && ./gradlew --no-daemon --console=plain -PabiList=arm64-v8a -ParchList=arm64 -PtargetList=aarch64 :app:dependencies --configuration "$config") > "$RUNNER_TEMP/gradle-${kind}.raw"
             python3 -I -c 'import os, sys; from pathlib import Path; sys.path.insert(0, os.environ["RUNNER_TEMP"]); from android_release_fingerprint import normalize_gradle_report; print(normalize_gradle_report(Path(sys.argv[1]).read_text(), sys.argv[2]), end="")' "$RUNNER_TEMP/gradle-${kind}.raw" "$config" > "$report"
@@ -394,16 +395,18 @@ jobs:
         run: |
           set -euo pipefail
           tools="$ANDROID_HOME/build-tools/37.0.0"
-          apk=src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
+          apk=src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
           test -s "$apk" && test ! -L "$apk"
-          python3 android/verify_apk_launcher.py "$apk"
+          python3 android/verify_apk_launcher.py "$apk" "$tools/aapt2"
           python3 android/verify_apk_backup.py "$tools/aapt" "$apk"
+          python3 android/verify_apk_release_variant.py "$tools/aapt" "$apk"
           "$tools/apksigner" verify --verbose "$apk"
           "$tools/zipalign" -c -P 16 4 "$apk"
           python3 -I "$RUNNER_TEMP/verify_android_native.py" "$apk"
           badging="$("$tools/aapt" dump badging "$apk")"
           grep -Fq "package: name='pl.marvin.aichessarena.worker' versionCode='$VERSION_CODE' versionName='$APP_VERSION'" <<< "$badging"
           grep -Fq "native-code: 'arm64-v8a'" <<< "$badging"
+          if grep -Fq application-debuggable <<< "$badging"; then echo 'Debuggable APK refused' >&2; exit 1; fi
           entries="$(unzip -Z1 "$apk")"
           for name in llama ggml ggml-base ggml-cpu arena_llama_bridge nord_engine; do
             grep -Fxq "lib/arm64-v8a/lib${name}.so" <<< "$entries"
@@ -554,6 +557,7 @@ jobs:
           badging="$("$tools/aapt" dump badging "$apk")"
           grep -Fq "package: name='pl.marvin.aichessarena.worker' versionCode='$VERSION_CODE' versionName='$APP_VERSION'" <<< "$badging"
           grep -Fq "native-code: 'arm64-v8a'" <<< "$badging"
+          if grep -Fq application-debuggable <<< "$badging"; then echo 'Debuggable APK refused' >&2; exit 1; fi
           entries="$(unzip -Z1 "$apk")"
           for name in llama ggml ggml-base ggml-cpu arena_llama_bridge nord_engine; do
             grep -Fxq "lib/arm64-v8a/lib${name}.so" <<< "$entries"
@@ -720,6 +724,7 @@ jobs:
           badging="$("$tools/aapt" dump badging "$apk")"
           grep -Fq "package: name='pl.marvin.aichessarena.worker' versionCode='$VERSION_CODE' versionName='$APP_VERSION'" <<< "$badging"
           grep -Fq "native-code: 'arm64-v8a'" <<< "$badging"
+          if grep -Fq application-debuggable <<< "$badging"; then echo 'Debuggable APK refused' >&2; exit 1; fi
           entries="$(unzip -Z1 "$apk")"
           for name in llama ggml ggml-base ggml-cpu arena_llama_bridge nord_engine; do
             grep -Fxq "lib/arm64-v8a/lib${name}.so" <<< "$entries"
@@ -797,6 +802,7 @@ jobs:
           badging="$("$tools/aapt" dump badging "$apk")"
           grep -Fq "package: name='pl.marvin.aichessarena.worker' versionCode='$VERSION_CODE' versionName='$APP_VERSION'" <<< "$badging"
           grep -Fq "native-code: 'arm64-v8a'" <<< "$badging"
+          if grep -Fq application-debuggable <<< "$badging"; then echo 'Debuggable APK refused' >&2; exit 1; fi
           entries="$(unzip -Z1 "$apk")"
           for name in llama ggml ggml-base ggml-cpu arena_llama_bridge nord_engine; do
             grep -Fxq "lib/arm64-v8a/lib${name}.so" <<< "$entries"

@@ -16,7 +16,7 @@ def digest(value):
 def inputs():
     return AndroidBuildInputs(
         IDENTITY.checkout_sha, "b" * 40, "pl.arena.worker", 1005, "1.2.3",
-        "arm64-v8a", "debug",
+        "arm64-v8a", "release",
         {key: digest(key) for key in (
             "action_sources", "build_environment", "generated_project", "gitlink_contents",
             "gradle_cache_key", "manifest", "resolved_dependencies",
@@ -69,7 +69,7 @@ class WorkerBuildFingerprintTests(unittest.TestCase):
         self.assertEqual(fingerprint_android_pr(BUILD, original), BUILD)
         self.assertEqual(fingerprint_android_pr(IDENTITY, None), BUILD)
         for change in (
-            {"checkout_sha": "d" * 40}, {"abi": "x86_64"}, {"mode": "release"},
+            {"checkout_sha": "d" * 40}, {"abi": "x86_64"}, {"mode": "debug"},
             {"version_code": True}, {"version_name": "unknown"}, {"source_tree": "0" * 40},
             {"materials": {"gradle_cache_key": digest("cache hit")}},
             {"materials": {**original.materials, "unexpected": digest("new input")}},
