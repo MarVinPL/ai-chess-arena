@@ -288,11 +288,15 @@ Lokalny test w aplikacji (`android_nord_pack.rs`, decyzja właściciela z 21.12.
 
 ### Wykaz i wybór silników (#864)
 
-`android_engine_catalog.rs` zawiera stały wykaz silników z APK: identyfikator, zgodne modele, przypięty commit i informację, czy silnik liczy zadania Areny (dziś tylko `llama.cpp`). Ani Arena, ani zadanie, ani WebView nie mogą dodać silnika, ścieżki lub wersji. Komenda `list_worker_engines` tylko odczytuje stan: brak w APK, nieobsługiwany procesor (nord wymaga `dotprod` i `fp16`), wyłączony, brak modelu albo gotowy.
+`android_engine_catalog.rs` zawiera stały wykaz silników z APK: identyfikator, zgodne modele, przypięty commit i informację, czy silnik liczy zadania Areny (od #869 oba silniki). Ani Arena, ani zadanie, ani WebView nie mogą dodać silnika, ścieżki lub wersji. Komenda `list_worker_engines` tylko odczytuje stan: brak w APK, nieobsługiwany procesor (nord wymaga `dotprod` i `fp16`), wyłączony, brak modelu albo gotowy.
 
 `set_worker_engine_enabled` wymaga wspólnego pozwolenia na lokalną operację, więc odmawia podczas zadania, ładowania lub pobierania modelu GGUF. To samo pozwolenie trzyma test 5 ruchów nord, dlatego nord i llama.cpp nie liczą równocześnie. Wybór jest w plikach aplikacji i przetrwa restart oraz aktualizację: znacznik `llama-engine-disabled` w katalogu prywatnym oznacza wyłączony llama.cpp, a nieczytelny znacznik też jest traktowany jak wyłączenie.
 
 Wyłączony llama.cpp wstrzymuje wyłącznie zgłaszanie gotowości (stan `engine_disabled`). Wcześniej przydzielone zadanie, STOP i odzyskiwanie działają bez zmian. Nie ma automatycznego przejścia na inny silnik. Aplikacja testowa Qwen4 i wersje desktopowe nie pokazują tej sekcji.
+
+### Zadania Areny na silniku nord (#869)
+
+Telefon zgłasza pakiet Qwen4 do Areny tylko wtedy, gdy llama.cpp jest wyłączony, a nord jest włączony, ma zgodny procesor i pobrany, sprawdzony pakiet. Gotowość ma wtedy protokół 5, `engine_id = nord` i SHA-256 kanonicznego manifestu pakietu (`pack_manifest_sha256`, ten sam co `nord_pack_manifest.py` po stronie serwera). Jeden telefon zgłasza jeden silnik naraz. Zadanie v5 dla nord (`android_nord_executor.rs`) nigdy nie trafia do llama.cpp ani Termux. Przydział jest sprawdzany dwukrotnie, a STOP Areny jest odczytywany co sekundę ze skrótem dzierżawy, jak w v4. Silnik zostaje załadowany między ruchami partii (ładowanie ok. 25 s). STOP, błąd albo upływ czasu zabija i zbiera proces silnika, i dopiero potem powstaje trwały raport STOP. Ruch jest wysyłany jako wynik v2 z tokenem dzierżawy, a STOP zauważony po ruchu ma pierwszeństwo. Wyłączenie nord, test 5 ruchów i usunięcie pakietu zamykają załadowany silnik. Po stronie serwera zadania nord włącza osobno `ARENA_NORD_DISPATCH_ENABLED=1`. Fizyczny test na telefonie (E4) jest wymagany przed użyciem w turniejach.
 
 ### Wnioski z testu na telefonie do wersji produkcyjnej (21.12.2026)
 

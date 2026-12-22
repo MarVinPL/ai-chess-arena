@@ -300,7 +300,8 @@ const engineNames={'llama.cpp':'llama.cpp','nord':'nord (Qwen4)'};
 const engineStates={ready:'Gotowy.',no_model:'Włączony, brak pobranego modelu.',disabled:'Wyłączony.',
  unsupported:'Procesor tego telefonu nie obsługuje tego silnika.',not_packaged:'Ta wersja aplikacji nie zawiera tego silnika.'};
 function engineArenaNote(engine){
- return engine.plays_arena?'Liczy zadania Areny.':'Na razie tylko test na telefonie, bez zadań Areny.';
+ if(!engine.plays_arena)return 'Na razie tylko test na telefonie, bez zadań Areny.';
+ return engine.id==='nord'?'Liczy zadania Areny, gdy llama.cpp jest wyłączony (jeden silnik naraz).':'Liczy zadania Areny.';
 }
 async function refreshEngines(){
  const invoke=window.__TAURI__?.core?.invoke;

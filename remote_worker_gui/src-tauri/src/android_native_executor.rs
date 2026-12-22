@@ -11,11 +11,15 @@ use std::time::{Duration, Instant};
 pub(crate) const NATIVE_DISPATCH_ENABLED: bool = true;
 // Activation requires a production supervisor that owns the actual executor.
 pub(crate) const SUPERVISOR_HANDOFF_ENABLED: bool = false;
+// #869: v5 nord jobs. Arena sends them only with ARENA_NORD_DISPATCH_ENABLED=1
+// and only to a phone that announced nord, which the person chooses in the app.
+pub(crate) const NORD_DISPATCH_ENABLED: bool = true;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum DispatchRoute {
     Legacy,
     NativeV4,
+    NordV5,
     Blocked,
 }
 
@@ -34,6 +38,12 @@ pub(crate) fn dispatch_route(
             Some(4) => {
                 exact_v4_job(reply, None)?;
                 Ok(DispatchRoute::NativeV4)
+            },
+            // A v5 job never enters the legacy or llama.cpp paths.
+            Some(5) if !native_enabled || !NORD_DISPATCH_ENABLED => Ok(DispatchRoute::Blocked),
+            Some(5) => {
+                exact_v5_nord_job(reply, None)?;
+                Ok(DispatchRoute::NordV5)
             },
             _ => Err("Niezgodna wersja przydziału".into()),
         },
@@ -62,7 +72,7 @@ enum Completion {
     Stop(String),
 }
 
-fn stop_for_lease(
+pub(crate) fn stop_for_lease(
     instruction: StopInstruction, job_id: &str, lease_digest: &str,
 ) -> Result<Option<String>, String> {
     match instruction {
@@ -164,7 +174,7 @@ fn supervise<T>(
 // An assignment can become blocked after a clear pause poll. Recheck
 // the authenticated pause once before treating the assignment failure as
 // final, so a STOP arriving in that interval is not discarded.
-async fn pause_with_assignment_check<P, PF, V, VF>(
+pub(crate) async fn pause_with_assignment_check<P, PF, V, VF>(
     mut poll: P, validate: V,
 ) -> Result<StopInstruction, String>
 where
@@ -215,6 +225,23 @@ fn exact_v4_job(reply: &serde_json::Value, expected: Option<&serde_json::Value>)
         .ok_or("Brak aktywnego przydziału v4")?;
     if expected.is_some_and(|previous| previous != job) {
         return Err("Przydział v4 zmienił się".into());
+    }
+    Ok(job.clone())
+}
+
+/// #869: v5 assignment for the packaged nord engine and the pinned pack only.
+pub(crate) fn exact_v5_nord_job(reply: &serde_json::Value, expected: Option<&serde_json::Value>)
+    -> Result<serde_json::Value, String> {
+    let job = reply.get("job").filter(|_| reply.get("state").and_then(|v| v.as_str()) == Some("assigned"))
+        .filter(|j| j.get("version").and_then(|v| v.as_u64()) == Some(5))
+        .filter(|j| j.get("engine_id").and_then(|v| v.as_str()) == Some("nord"))
+        .filter(|j| j.get("model_sha256").and_then(|v| v.as_str())
+            == Some(crate::android_nord_engine::pack_manifest_sha256().as_str()))
+        .filter(|j| j.get("lease_token").and_then(|v| v.as_str())
+            .is_some_and(crate::android_model_cache::valid_digest))
+        .ok_or("Brak aktywnego przydziału v5 dla silnika nord")?;
+    if expected.is_some_and(|previous| previous != job) {
+        return Err("Przydział v5 zmienił się".into());
     }
     Ok(job.clone())
 }
@@ -716,6 +743,10 @@ mod tests {
         assert!(dispatch_route(true, &reply).is_err());
         reply["job"]["version"] = serde_json::json!(5);
         assert!(dispatch_route(true, &reply).is_err());
+        // #869: a v5 job is never Legacy; with dispatch off it is only blocked.
+        assert_eq!(dispatch_route(false, &reply).unwrap(), DispatchRoute::Blocked);
+        reply["job"]["version"] = serde_json::json!(6);
+        assert!(dispatch_route(true, &reply).is_err());
         assert!(dispatch_route(false, &reply).is_err());
         for state in ["none", "blocked", "expired", "awaiting_arena"] {
             let reply = serde_json::json!({"state":state});
@@ -724,6 +755,26 @@ mod tests {
             }
         }
         assert!(dispatch_route(true, &serde_json::json!({"state":"none","job":{}})).is_err());
+    }
+
+    #[test]
+    fn nord_v5_needs_engine_pack_identity_and_lease() {
+        let pack = crate::android_nord_engine::pack_manifest_sha256();
+        let good = serde_json::json!({"state":"assigned","job":{"version":5,"engine_id":"nord",
+            "model_sha256":pack,"lease_token":"a".repeat(64)}});
+        assert_eq!(dispatch_route(true, &good).unwrap(), DispatchRoute::NordV5);
+        assert_eq!(exact_v5_nord_job(&good, None).unwrap(), good["job"]);
+        for (field, value) in [("engine_id", serde_json::json!("llama.cpp")),
+                               ("model_sha256", serde_json::json!("b".repeat(64))),
+                               ("lease_token", serde_json::json!("short")),
+                               ("version", serde_json::json!(4))] {
+            let mut bad = good.clone();
+            bad["job"][field] = value;
+            assert!(exact_v5_nord_job(&bad, None).is_err(), "{field}");
+        }
+        let mut changed = good["job"].clone();
+        changed["fen"] = serde_json::json!("x");
+        assert!(exact_v5_nord_job(&good, Some(&changed)).is_err());
     }
 
     #[test]
