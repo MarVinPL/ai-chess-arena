@@ -2037,6 +2037,8 @@ if __name__ == '__main__':
             bound_host, bound_port = http_server.server_address[:2]
             print(f'Local AI Chess Arena: http://{bound_host}:{bound_port}', flush=True)
             _serve_http_until_shutdown(http_server, shutdown_requested)
+            if shutdown_requested.is_set():
+                remote_worker_job_registry.WorkerJobRegistry(DB).mark_clean_shutdown()
     finally:
         try:
             if runtime_api_worker is not None:

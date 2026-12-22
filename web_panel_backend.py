@@ -11,6 +11,7 @@ import worker_credential_admin
 import worker_update_window_admin
 import worker_label_admin
 import worker_preparation_admin
+import worker_idle_recovery_admin
 from web_panel_read_api import dispatch_panel_read
 from web_panel_write_api import dispatch_panel_write
 
@@ -295,6 +296,9 @@ def _dispatch_post_v2(self, path, authority, *, DB, lock, state, do_step, run_lo
         return
     if path == worker_preparation_admin.RELEASE_PATH:
         worker_preparation_admin.handle_release(self, DB, principal.username)
+        return
+    if path == worker_idle_recovery_admin.CONFIRM_IDLE_PATH:
+        worker_idle_recovery_admin.handle_confirm_idle(self, DB, principal.username)
         return
     dispatch_panel_write(
         self, path, principal.username, DB=DB, lock=lock, state=state, do_step=do_step,

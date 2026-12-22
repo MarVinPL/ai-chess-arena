@@ -348,6 +348,10 @@ class WorkerPreparationRequests:
                 db.execute("UPDATE worker_job_safety SET updated_at=? WHERE worker_id=? "
                            "AND state='idle_confirmed' AND job_id IS NULL AND deadline IS NULL",
                            (now, worker_id))
+            elif row == ('unknown', None, None):
+                from remote_worker_jobs import consume_clean_restart_recovery
+                if not consume_clean_restart_recovery(db, worker_id, now):
+                    raise ValueError('Worker not confirmed idle')
             else:
                 raise ValueError('Worker not confirmed idle')
         WorkerHeartbeatStore(self.path, clock=self.clock).record(worker_id, machine_token)
