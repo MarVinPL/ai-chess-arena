@@ -141,7 +141,7 @@ def test_background_download_is_wifi_only_and_resumes_the_same_file():
     fetch = bridge.split("private fun fetchInBackground(", 1)[1].split("private fun awaitForeground", 1)[0]
     assert "setAllowedOverMetered(false)" in fetch and "isActiveNetworkMetered" in fetch
     assert fetch.index("manager.query(DownloadManager.Query())") < fetch.index("manager.enqueue(")
-    assert "Math.multiplyExact(expectedBytes, 2L)" in fetch
+    assert "Math.multiplyExact(expectedBytes, if (shared) 1L else 2L)" in fetch
 
 
 def test_http3_requires_native_lease_throughout_transfer():
@@ -212,3 +212,15 @@ def test_model_download_follows_hugging_face_cdn_and_clears_killed_transfer():
     assert (transfer.index("busy.compareAndSet") < transfer.index("pending.delete()")
             < transfer.index("pending.createNewFile()"))
     assert "env.exception_catch()" in quic
+
+
+def test_shared_model_folder_is_verified_and_loaded_from_the_descriptor():
+    bridge = (BASE / "remote_worker_gui/android/WorkerQuicTransport.kt").read_text()
+    shared = bridge.split("private fun downloadShared(", 1)[1].split("private fun downloadTitle(", 1)[0]
+    assert "actual != sha256" in shared
+    # A file downloaded by the other app is never removed by a failed check.
+    assert "if (id >= 0) manager(context).remove(id)" in shared
+    src = BASE / "remote_worker_gui/src-tauri/src"
+    assert "arena_llama_model_open_fd" in (src / "android_llama_runtime.rs").read_text()
+    guard = (src / "android_model_runtime_guard.rs").read_text()
+    assert guard.index("open_cached(root, digest)") < guard.index("verify_model_cancellable(&mut file")

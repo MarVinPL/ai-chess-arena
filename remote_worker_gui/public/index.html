@@ -172,7 +172,7 @@ input[type=range]{accent-color:var(--ac);min-height:44px}
 <div class="buttons"><button id="checkNativeDiagnostics" type="button" class="secondary" data-icon="⚙">Sprawdź silnik i pamięć</button><button id="checkQuicProtocol" type="button" class="secondary" data-icon="⇄">Sprawdź QUIC / HTTP3</button></div>
 <p class="muted" id="nativeDiagnosticFeedback" role="status" aria-live="polite">Obecność bibliotek i plików nie potwierdza gotowości do obliczeń.</p>
 <p class="muted">Próba sieciowa HEAD nie pobiera modeli. HTTPS jest poprawnym wynikiem negocjacji.</p>
-<div id="phoneModelDownload"><h3>Model na telefon</h3><p class="muted">Lista modeli dopuszczonych przez Arenę. Pobieranie zużywa dane, lepiej przez Wi-Fi i przy ładowaniu.</p><div class="buttons"><button id="listPhoneModels" type="button" class="secondary" data-icon="↻">Pokaż modele do pobrania</button></div><ul id="phoneModelList" class="phone-model-list"></ul><p class="muted" id="phoneModelStatus" role="status" aria-live="polite">Lista wymaga połączenia z Areną i zapisanego tokenu.</p></div>
+<div id="phoneModelDownload"><h3>Model na telefon</h3><p class="muted">Lista modeli dopuszczonych przez Arenę. Pobieranie zużywa dane, lepiej przez Wi-Fi i przy ładowaniu.</p><div class="buttons"><button id="listPhoneModels" type="button" class="secondary" data-icon="↻">Pokaż modele do pobrania</button><button id="pickModelFolder" type="button" class="secondary">Wybierz wspólny folder</button></div><p class="muted" id="modelFolderState">Wspólny folder dla obu aplikacji: wybierz Pobrane/AiChessArena. Nowe modele trafią tam.</p><ul id="phoneModelList" class="phone-model-list"></ul><p class="muted" id="phoneModelStatus" role="status" aria-live="polite">Lista wymaga połączenia z Areną i zapisanego tokenu.</p></div>
 <script>
 // Issues #841/#861: optional Qwen4/nord engine; hidden until the person turns it on in "Silniki".
 let nordPoll=null;
@@ -2645,6 +2645,20 @@ for(const [button,command] of [['testDownloadsFolder','test_downloads_folder'],[
 }
 testUpdateEl('Install').addEventListener('click',()=>{void testUpdateInstall();});
 void testUpdateCheck();
+let modelFolderAsked=false;
+async function modelFolder(pick){
+ modelFolderAsked=true;
+ const out=document.getElementById('modelFolderState'),invoke=window.__TAURI__?.core?.invoke;
+ if(typeof invoke!=='function')return;
+ try{
+  const state=await invoke('shared_model_folder',{pick});
+  if(state==='ready')out.textContent='Wspólny folder wybrany: nowe modele trafiają do Pobrane/AiChessArena.';
+  else if(pick)out.textContent='Wskaż Pobrane/AiChessArena i zatwierdź.';
+ }catch(error){if(pick)out.textContent=String(error);}
+}
+document.getElementById('pickModelFolder').addEventListener('click',()=>modelFolder(true));
+document.addEventListener?.('visibilitychange',()=>{if(!document.hidden&&modelFolderAsked)modelFolder(false);});
+document.getElementById('listPhoneModels').addEventListener('click',()=>modelFolder(false));
 </script><script src="credential_diagnostic.js"></script><script>
 /* #754: bottom tab bar on narrow screens. It scrolls to a section and marks
    the section in view; every section stays visible, so native flows that
