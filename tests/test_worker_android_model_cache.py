@@ -193,3 +193,14 @@ def test_cache_observation_uses_existing_mutation_and_verification_boundaries():
     assert "libc::IN_MODIFY" in obs and "libc::EAGAIN" in obs
     assert "libc::IN_ONESHOT" in obs
     assert "slot.watch.quiet()" in read and "s.latest.as_ref()?.watch.quiet()" in read
+
+
+def test_model_download_follows_hugging_face_cdn_and_clears_killed_transfer():
+    bridge = (BASE / "remote_worker_gui/android/WorkerQuicTransport.kt").read_text()
+    rust = (BASE / "remote_worker_gui/src-tauri/src/android_model_download.rs").read_text()
+    quic = (BASE / "remote_worker_gui/src-tauri/src/android_model_quic.rs").read_text()
+    assert 'host.endsWith(".hf.co")' in bridge and 'host.ends_with(".hf.co")' in rust
+    transfer = bridge.split("fun downloadApproved(", 1)[1]
+    assert (transfer.index("busy.compareAndSet") < transfer.index("pending.delete()")
+            < transfer.index("pending.createNewFile()"))
+    assert "env.exception_catch()" in quic
