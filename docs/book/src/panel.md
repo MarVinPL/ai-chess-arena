@@ -202,7 +202,7 @@ Piąty etap EPIC #756. Kolory `/graph` pochodzą z tokenów panelu: otwarte węz
 
 Każdy węzeł ma etykietę `#<numer> <tytuł>` z tłem w kolorze płótna, czytelną w trybie jasnym i ciemnym. „Układ 2D (drzewo)” ma teraz jeden wiersz na węzeł i wcięcie na poziom, dzięki czemu tytuł ma wolne miejsce po prawej stronie węzła także na telefonie; tytuł dłuższy niż płótno kończy się wielokropkiem. W układzie siłowym węzły leżą gęsto, więc tytuł, który zasłoniłby inny węzeł lub etykietę, skraca się do samego `#<numer>` i pojawia się po powiększeniu widoku. Najechanie myszą na węzeł albo jego etykietę pokazuje pełny tytuł w dymku `#ag-tip`. Po wybraniu węzła (kliknięcie lub dotknięcie) panel `#ag-info` pokazuje jego pełny tytuł oraz tytuły wszystkich powiązanych węzłów na liście krawędzi.
 
-Tytuły pochodzą z pliku modelu. Plik zbudowany przed #843 działa bez zmian, ale pokazuje same numery i komunikat „Ten plik modelu nie ma jeszcze tytułów”; tytuły pojawią się po nowym odczycie inventory, przebudowie modelu i skopiowaniu go do katalogu panelu. Test `tests/e2e/arena-graph.cjs` sprawdza etykiety na płótnie, skracanie, dymek, listę powiązań i wrogi tytuł pokazany jako zwykły tekst.
+Tytuły pochodzą z pliku modelu. Plik zbudowany przed #843 działa bez zmian, ale pokazuje same numery i komunikat „Ten plik modelu nie ma jeszcze tytułów”; tytuły pojawią się po nowym odczycie inventory, przebudowie modelu i skopiowaniu go do katalogu panelu. Na VPS te trzy kroki robi od 22.12.2026 `arena-graph-refresh.timer` (decyzja właściciela), o 05:00 i 17:00 UTC. Test `tests/e2e/arena-graph.cjs` sprawdza etykiety na płótnie, skracanie, dymek, listę powiązań i wrogi tytuł pokazany jako zwykły tekst.
 
 ## Ikona karty przeglądarki (#809)
 
