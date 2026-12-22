@@ -5,6 +5,7 @@ import android.app.DownloadManager
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Uri
+import android.os.Environment
 import android.net.http.HttpEngine
 import android.net.http.HttpException
 import android.net.http.UrlRequest
@@ -311,6 +312,25 @@ object WorkerQuicTransport {
             }
             busy.set(false)
         }
+    }
+
+    /**
+     * Test app only: can the app make its own folder in the public Downloads and
+     * write and read a file there without any permission? The file is left in place
+     * so it can be seen in the phone's file manager.
+     */
+    @JvmStatic
+    fun probeDownloadsFolder(context: Context): String = try {
+        val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "AiChessArena")
+        check(dir.isDirectory || dir.mkdirs()) { "nie można utworzyć folderu" }
+        val file = File.createTempFile("test-", ".txt", dir)
+        val text = "test ${context.packageName}"
+        file.writeText(text)
+        check(file.readText() == text) { "odczytana treść się różni" }
+        val others = dir.list()?.size ?: 0
+        "Udało się: Pobrane/AiChessArena/${file.name}. Apka widzi w tym folderze plików: $others."
+    } catch (e: Exception) {
+        "Nie udało się: ${e.javaClass.simpleName} (${e.message})"
     }
 
     private fun manager(context: Context): DownloadManager =
