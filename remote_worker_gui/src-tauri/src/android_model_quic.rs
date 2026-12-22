@@ -63,6 +63,22 @@ fn with_android_files<T>(
     }).map_err(|e| e.0)
 }
 
+/// ConnectivityManager.isActiveNetworkMetered; also true when there is no network.
+pub(crate) fn active_network_is_metered() -> Result<bool, String> {
+    with_android_files(|env, context, _| {
+        let failed = "Nie można sprawdzić rodzaju sieci";
+        let name = env.new_string("connectivity").map_err(|_| failed)?;
+        let manager = env.call_method(context, jni::jni_str!("getSystemService"),
+                jni::jni_sig!("(Ljava/lang/String;)Ljava/lang/Object;"), &[(&name).into()])
+            .map_err(|_| failed)?.l().map_err(|_| failed)?;
+        if manager.is_null() {
+            return Err(failed.into());
+        }
+        env.call_method(&manager, jni::jni_str!("isActiveNetworkMetered"), jni::jni_sig!("()Z"), &[])
+            .map_err(|_| failed)?.z().map_err(|_| failed.into())
+    })
+}
+
 /// Read and clear the Java exception of a failed transfer. Left pending, jni replaces
 /// our message with a generic bridge error and the real reason is lost.
 fn transfer_failure(env: &mut Env<'_>) -> String {

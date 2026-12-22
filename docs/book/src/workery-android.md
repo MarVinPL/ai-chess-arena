@@ -358,7 +358,7 @@ Gdy pobrany APK przejdzie weryfikację, a Android nie pozwala aplikacji instalow
 
 ## Polecenia z panelu na telefonie
 
-Przełącznik „Pozwól sterować z panelu” jest pod statusem lokalnej inferencji, tylko na Androidzie, i domyślnie jest wyłączony. Bez zgody aplikacja nie odpytuje o polecenia. Ze zgodą robi to co 7 sekund, gdy jest na ekranie (`poll_panel_command`, `report_panel_command`; token zostaje w części natywnej). Aplikacja odmawia, gdy pobiera model, porównuje silniki, nie ma połączenia albo gdy na telefonie naciśnięto Stop lub Pauzę.
+Przełącznik „Pozwól sterować z panelu” jest pod statusem lokalnej inferencji, tylko na Androidzie, i domyślnie jest wyłączony. Bez zgody aplikacja nie odpytuje o polecenia. Ze zgodą robi to co 7 sekund, gdy jest na ekranie (`poll_panel_command`, `report_panel_command`; token zostaje w części natywnej). Polecenie „Pobierz model” działa tylko po Wi-Fi (sieć bez limitu danych) i korzysta z tej samej drogi co przycisk „Pobierz”; „Usuń model” kasuje jeden plik z pamięci aplikacji (`remove_phone_model`). Pakietu Qwen4 te polecenia nie obejmują. Aplikacja odmawia, gdy odbiera zadania (przy pobieraniu i usuwaniu), gdy pobiera model, porównuje silniki, nie ma połączenia albo gdy na telefonie naciśnięto Stop lub Pauzę.
 
 Podczas odbierania zadań aplikacja prosi system o niewygaszanie ekranu (`navigator.wakeLock`), bo po zgaszeniu przestaje liczyć.
 

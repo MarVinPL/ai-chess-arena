@@ -22,16 +22,19 @@ function app(){
  const c={calls,inbox,node,store,setTimeout:fn=>{fn();},setInterval(){},
   document:{hidden:false,getElementById:node,addEventListener(){}},
   localStorage:{getItem:k=>store[k]??null,setItem:(k,v)=>{store[k]=v;},removeItem:k=>{delete store[k];}},
-  pushes:[],pushReady:true,pushError:null,Date,phoneWorkerEnabled:false,phonePaired:true,phoneModelBusy:false,localModelProbeInFlight:false,
+  models:[],metered:false,downloadError:null,pushes:[],pushReady:true,pushError:null,Date,phoneWorkerEnabled:false,phonePaired:true,phoneModelBusy:false,localModelProbeInFlight:false,
   comparisonStarted:false,checkingConnection:false,
   connectionSnapshot:()=>({server:node('server').value,workerId:node('workerId').value}),
   connectionIsCurrent:s=>s.workerId===node('workerId').value,
   activatePhoneJobPolling:()=>(c.phoneWorkerEnabled=true),stopNewPhoneJobs:()=>{c.phoneWorkerEnabled=false;}};
  c.window={__TAURI__:{core:{invoke:async(name,args)=>{
   if(name==='phone_inference_supported')return true;
+  if(name==='network_is_metered')return c.metered;
+  if(name==='remove_phone_model'){c.models.push(['remove',args]);return true;}
+  if(name==='download_phone_model'){c.models.push(['download',args]);if(c.downloadError)throw c.downloadError;return {};}
   if(name==='register_panel_push'){c.pushes.push(args);if(c.pushError)throw c.pushError;return c.pushReady;}
   calls.push([name,args]);
-  if(name==='poll_panel_command')return args.allowed&&inbox.length?{state:'command',command_id:'a'.repeat(32),kind:inbox.shift()}:{state:'none'};
+  if(name==='poll_panel_command'){const next=args.allowed&&inbox.length?inbox.shift():null;return next?{state:'command',command_id:'a'.repeat(32),...(typeof next==='string'?{kind:next}:next)}:{state:'none'};}
  }}}};
  vm.createContext(c);vm.runInContext(html.slice(a,b),c);
  c.reasons=()=>calls.filter(x=>x[0]==='report_panel_command').map(x=>x[1].reason);
@@ -75,6 +78,18 @@ function app(){
  await c.command('stop');await c.settle();
  assert.deepEqual(c.pushes.map(x=>x.ask),[true]);
  assert.match(c.node('panelControlStatus').textContent,/SERVICE_NOT_AVAILABLE/);
+// Model commands: Wi-Fi only for downloads, never during jobs, the error comes back.
+ c=app();await c.settle();await c.toggle(true);c.calls.length=0;
+ const download={kind:'download',model_id:11,version_id:3},remove={kind:'remove',sha256:'b'.repeat(64)};
+ c.metered=true;await c.command(download);c.metered=false;
+ assert.deepEqual(c.models,[]);
+ await c.command(download);await c.command(remove);
+ c.phoneWorkerEnabled=true;await c.command(remove);c.phoneWorkerEnabled=false;
+ c.downloadError='Arena odmówiła';await c.command(download);
+ assert.deepEqual(c.reasons(),['no_wifi',null,null,'busy','failed']);
+ assert.equal(c.models[0][1].modelId,11);assert.equal(c.models[1][1].sha256,'b'.repeat(64));
+ assert.equal(c.calls.filter(x=>x[0]==='report_panel_command').at(-1)[1].detail,'Arena odmówiła');
+ assert.equal(c.phoneModelBusy,false);
 })().catch(e=>{console.error(e);process.exit(1);});
 '''
 

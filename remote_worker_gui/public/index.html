@@ -353,7 +353,7 @@ document.getElementById('workerEngineList').addEventListener('change',async even
 });
 void refreshEngines();
 </script>
-</div><p id="localInferenceStatus" class="muted" role="status" aria-live="polite">Aby liczyć na telefonie, uruchom lokalny llama.cpp na porcie 8088, a następnie sprawdź połączenie z Areną.</p><div id="panelControl" hidden><label><input id="allowPanelControl" type="checkbox" aria-describedby="panelControlHelp"> Pozwól sterować z panelu</label><p id="panelControlHelp" class="muted">Administrator Areny może wtedy sprawdzić połączenie oraz włączyć i zatrzymać odbieranie zadań. Limity telefonu nadal obowiązują. Po kliknięciu Stop na telefonie tylko Start na telefonie wznowi pracę.</p><p id="panelControlStatus" class="muted" role="status" aria-live="polite">Sterowanie z panelu wyłączone.</p></div></section><section class="panel job-panel" id="worker-tab-job" data-worker-tab="job"><h2>Aktualne zadanie</h2><div class="metric">Model podglądu: <strong id="jobModel" style="word-break:break-all">Brak</strong></div><div class="metric">FEN: <strong id="jobPosition" style="word-break:break-all">—</strong></div><div class="metric">ID: <strong id="jobMove">—</strong></div><div class="metric"><span class="muted">Model SHA-256</span><strong id="myAssignedModel">Brak</strong></div><div class="metric"><span class="muted">Zadanie</span><strong id="myAssignedGame">—</strong></div><div class="metric"><span class="muted">Wykonywanie</span><strong id="myAssignedStatus">Brak przydziału</strong></div><div id="myWorkerBoardSection" hidden><p class="muted" id="myWorkerBoardTitle"></p><div id="myWorkerBoard" class="worker-board" role="img" aria-label="Szachownica partii wykonywanej przez ten telefon"></div><p class="muted" id="myWorkerBoardProgress" role="status"></p></div><p class="muted" id="myWorkerBoardEmpty">Brak aktywnej partii przypisanej do tego telefonu.</p></section><section class="panel" id="worker-tab-limits-device" data-worker-tab="limits"><h2>Stan urządzenia</h2><div class="metric"><span class="muted">Połączenie</span><span class="status" id="connectionStatus">Nieaktywne</span></div><div class="metric"><span class="muted">Wykonywanie obliczeń</span><strong>Wyłączone</strong></div><div class="metric"><span class="muted">Wykorzystanie zasobów</span><strong>Brak pomiaru</strong></div>
+</div><p id="localInferenceStatus" class="muted" role="status" aria-live="polite">Aby liczyć na telefonie, uruchom lokalny llama.cpp na porcie 8088, a następnie sprawdź połączenie z Areną.</p><div id="panelControl" hidden><label><input id="allowPanelControl" type="checkbox" aria-describedby="panelControlHelp"> Pozwól sterować z panelu</label><p id="panelControlHelp" class="muted">Administrator Areny może wtedy sprawdzić połączenie, włączyć i zatrzymać odbieranie zadań oraz pobierać (tylko po Wi-Fi) i usuwać modele. Może też pozwolić na to Claude’owi. Limity telefonu nadal obowiązują. Po kliknięciu Stop na telefonie tylko Start na telefonie wznowi pracę.</p><p id="panelControlStatus" class="muted" role="status" aria-live="polite">Sterowanie z panelu wyłączone.</p></div></section><section class="panel job-panel" id="worker-tab-job" data-worker-tab="job"><h2>Aktualne zadanie</h2><div class="metric">Model podglądu: <strong id="jobModel" style="word-break:break-all">Brak</strong></div><div class="metric">FEN: <strong id="jobPosition" style="word-break:break-all">—</strong></div><div class="metric">ID: <strong id="jobMove">—</strong></div><div class="metric"><span class="muted">Model SHA-256</span><strong id="myAssignedModel">Brak</strong></div><div class="metric"><span class="muted">Zadanie</span><strong id="myAssignedGame">—</strong></div><div class="metric"><span class="muted">Wykonywanie</span><strong id="myAssignedStatus">Brak przydziału</strong></div><div id="myWorkerBoardSection" hidden><p class="muted" id="myWorkerBoardTitle"></p><div id="myWorkerBoard" class="worker-board" role="img" aria-label="Szachownica partii wykonywanej przez ten telefon"></div><p class="muted" id="myWorkerBoardProgress" role="status"></p></div><p class="muted" id="myWorkerBoardEmpty">Brak aktywnej partii przypisanej do tego telefonu.</p></section><section class="panel" id="worker-tab-limits-device" data-worker-tab="limits"><h2>Stan urządzenia</h2><div class="metric"><span class="muted">Połączenie</span><span class="status" id="connectionStatus">Nieaktywne</span></div><div class="metric"><span class="muted">Wykonywanie obliczeń</span><strong>Wyłączone</strong></div><div class="metric"><span class="muted">Wykorzystanie zasobów</span><strong>Brak pomiaru</strong></div>
 <section id="androidHardwarePanel" aria-labelledby="androidHardwareTitle" hidden>
 <h3 id="androidHardwareTitle">Sprzęt Androida</h3>
 <button id="readHardwareProfile" type="button" class="secondary">Odczytaj profil sprzętowy</button>
@@ -893,13 +893,29 @@ async function checkConnectionFromPanel(){
  for(let i=0;i<60&&checkingConnection;i++)await new Promise(resolve=>setTimeout(resolve,500));
  return phonePaired&&!checkingConnection;
 }
-async function runPanelCommand(kind){
+// Model commands name only admitted ids (download) or a cached digest (remove).
+async function runModelCommand(kind,command){
+ const invoke=window.__TAURI__.core.invoke;
+ if(phoneWorkerEnabled||phoneModelBusy||localModelProbeInFlight||comparisonStarted)return 'busy';
+ const snapshot=connectionSnapshot();
+ phoneModelBusy=true;
+ try{
+  if(kind==='remove'){await invoke('remove_phone_model',{sha256:command.sha256});return null;}
+  if(await invoke('network_is_metered'))return 'no_wifi';
+  panelControlStatus.textContent='Polecenie z panelu: pobieram model. Nie zamykaj aplikacji.';
+  await invoke('download_phone_model',{server:snapshot.server,workerId:snapshot.workerId,modelId:command.model_id,versionId:command.version_id});
+  return null;
+ }catch(error){command.detail=String(error?.message||error).slice(0,200);return 'failed';}
+ finally{phoneModelBusy=false;}
+}
+async function runPanelCommand(kind,command){
  if(kind==='stop'){stopNewPhoneJobs();return null;}
  if(kind==='connect'){
   // While jobs are accepted this poll itself proves the connection; do not interrupt them.
   if(phoneWorkerEnabled)return null;
   return await checkConnectionFromPanel()?null:'not_connected';
  }
+ if(kind==='download'||kind==='remove')return runModelCommand(kind,command);
  if(kind!=='start')return 'unsupported';
  if(panelControlFlag('stopped'))return 'stopped_on_phone';
  if(phoneWorkerEnabled)return null;
@@ -924,10 +940,10 @@ async function pollPanelCommand(){
   if(allowed)void registerPanelPush(snapshot,key,panelPush.ask);
   if(result?.state!=='command'||!connectionIsCurrent(snapshot))return;
   let reason='failed';
-  try{reason=allowPanelControl.checked?await runPanelCommand(result.kind):'stopped_on_phone';}catch(_){reason='failed';}
-  const names={connect:'sprawdzenie połączenia',start:'Start',stop:'Stop'};
+  try{reason=allowPanelControl.checked?await runPanelCommand(result.kind,result):'stopped_on_phone';}catch(_){reason='failed';}
+  const names={connect:'sprawdzenie połączenia',start:'Start',stop:'Stop',download:'pobranie modelu',remove:'usunięcie modelu'};
   panelControlStatus.textContent='Polecenie z panelu: '+(names[result.kind]||'nieznane')+(reason?' — odmowa.':' — wykonane.');
-  await invoke('report_panel_command',{server:snapshot.server,workerId:snapshot.workerId,commandId:result.command_id,reason});
+  await invoke('report_panel_command',{server:snapshot.server,workerId:snapshot.workerId,commandId:result.command_id,reason,detail:result.detail??null});
  }catch(_){/* no network or an older Arena: the next poll tries again */}
  finally{panelCommandInFlight=false;}
 }

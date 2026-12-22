@@ -222,8 +222,10 @@ class WorkerCommands:
         if (not isinstance(command_id, str) or not _ID.fullmatch(command_id)
                 or not ((outcome == 'done' and reason is None) or (outcome == 'refused' and reason in REASONS))
                 or not (detail is None or (outcome == 'refused' and isinstance(detail, str)
-                                           and 1 <= len(detail) <= MAX_DETAIL and detail.isprintable()))):
+                                           and 1 <= len(detail) <= MAX_DETAIL))):
             raise ValueError('Invalid command report')
+        if detail is not None:  # one plain line; an odd space must not lose the report
+            detail = ''.join(c if c.isprintable() else ' ' for c in detail)
         with closing(self._db()) as db, db:
             db.execute('BEGIN IMMEDIATE')
             now = self.clock()

@@ -2367,11 +2367,21 @@ fn sanitize_panel_command(body: &Value) -> Result<Value, String> {
         Some("none" | "disabled") => Ok(serde_json::json!({"state": "none"})),
         Some("command") => {
             let id = body["command_id"].as_str().filter(|id| valid_command_id(id));
-            let kind = body["kind"].as_str().filter(|kind| matches!(*kind, "connect" | "start" | "stop"));
-            match (id, kind) {
-                (Some(id), Some(kind)) => Ok(serde_json::json!({"state": "command", "command_id": id, "kind": kind})),
-                _ => Err("Nieznane polecenie z panelu".into()),
+            let kind = body["kind"].as_str()
+                .filter(|kind| matches!(*kind, "connect" | "start" | "stop" | "download" | "remove"));
+            let unknown = || "Nieznane polecenie z panelu".to_string();
+            let (Some(id), Some(kind)) = (id, kind) else { return Err(unknown()) };
+            let mut command = serde_json::json!({"state": "command", "command_id": id, "kind": kind});
+            // A model command names a model only by admitted ids or by a cached digest.
+            if kind == "download" {
+                for field in ["model_id", "version_id"] {
+                    command[field] = body[field].as_u64().filter(|value| *value > 0).ok_or_else(unknown)?.into();
+                }
+            } else if kind == "remove" {
+                command["sha256"] = body["sha256"].as_str()
+                    .filter(|digest| crate::android_model_cache::valid_digest(digest)).ok_or_else(unknown)?.into();
             }
+            Ok(command)
         }
         _ => Err("Nieprawidłowa odpowiedź Areny".into()),
     }
@@ -2383,9 +2393,12 @@ fn valid_command_id(id: &str) -> bool {
 }
 
 #[cfg(target_os = "android")]
-pub(crate) async fn poll_panel_command(base: &str, worker_id: &str, allowed: bool) -> Result<Value, String> {
+pub(crate) async fn poll_panel_command(
+    base: &str, worker_id: &str, allowed: bool, cached: Vec<String>,
+) -> Result<Value, String> {
     let mut extra = serde_json::Map::new();
     extra.insert("allowed".into(), serde_json::json!(allowed));
+    extra.insert("cached".into(), serde_json::json!(cached));
     let (body, _) = post_preparation(base, worker_id, "command-poll", extra, 2048).await?;
     sanitize_panel_command(&body)
 }
@@ -2393,7 +2406,7 @@ pub(crate) async fn poll_panel_command(base: &str, worker_id: &str, allowed: boo
 /// `None` means done; otherwise a refusal from the Arena's closed list.
 #[cfg(target_os = "android")]
 pub(crate) async fn report_panel_command(
-    base: &str, worker_id: &str, command_id: &str, reason: Option<String>,
+    base: &str, worker_id: &str, command_id: &str, reason: Option<String>, detail: Option<String>,
 ) -> Result<(), String> {
     if !valid_command_id(command_id) {
         return Err("Nieprawidłowe polecenie".into());
@@ -2401,6 +2414,13 @@ pub(crate) async fn report_panel_command(
     let mut extra = serde_json::Map::new();
     extra.insert("command_id".into(), serde_json::json!(command_id));
     extra.insert("outcome".into(), serde_json::json!(if reason.is_some() { "refused" } else { "done" }));
+    // The Arena accepts one printable line of at most 200 characters, only with a refusal.
+    if let Some(detail) = detail.filter(|_| reason.is_some()) {
+        let line: String = detail.chars().filter(|c| !c.is_control()).take(200).collect();
+        if !line.is_empty() {
+            extra.insert("detail".into(), serde_json::json!(line));
+        }
+    }
     extra.insert("reason".into(), serde_json::json!(reason));
     post_preparation(base, worker_id, "command-result", extra, 2048).await.map(|_| ())
 }
