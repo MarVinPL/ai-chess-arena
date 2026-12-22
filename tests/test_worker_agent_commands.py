@@ -91,11 +91,29 @@ def test_bad_model_list_is_refused(env, cached):
         env[0].poll(W, True, machine_token=env[2], cached=cached)
 
 
-def test_stage_one_table_is_rebuilt_with_its_history(tmp_path):
+def test_update_waits_like_a_download_and_may_find_nothing_new(env):
+    commands, clock, token, _ = env
+    commands.poll(W, True, machine_token=token)
+    commands.set_agent(W, True, actor="arena")
+    commands.send(W, "update", actor=rwc.AGENT)
+    got = commands.poll(W, True, machine_token=token)
+    assert got["kind"] == "update" and set(got) == {"state", "command_id", "kind"}
+    clock.now += rwc.REPORT_SECONDS + 60
+    assert latest(env)["state"] == "delivered"
+    commands.report(W, got["command_id"], "refused", "up_to_date", machine_token=token)
+    assert latest(env)["reason"] == "up_to_date"
+
+
+@pytest.mark.parametrize("kinds,extra", [
+    (",'download','remove','update'", ",\n    model_id INTEGER, version_id INTEGER, sha256 TEXT, detail TEXT"),
+    (",'update'", ""),
+], ids=["stage-one", "with-model-commands"])
+def test_older_table_is_rebuilt_with_its_history(tmp_path, kinds, extra):
     db = tmp_path / "old.sqlite3"
     with closing(sqlite3.connect(db)) as con, con:
-        con.execute(rwc._COMMANDS.replace(",'download','remove'", "").replace(
-            ",\n    model_id INTEGER, version_id INTEGER, sha256 TEXT, detail TEXT", ""))
+        old = rwc._COMMANDS.replace(kinds, "").replace(extra, "")
+        assert "'update'" not in old
+        con.execute(old)
         con.execute("INSERT INTO worker_remote_commands (command_id,worker_id,kind,state,actor,created_at,expires_at)"
                     " VALUES ('a',?,'start','done','arena',1,2)", (W,))
     rwc.WorkerCommands(db)
@@ -103,6 +121,8 @@ def test_stage_one_table_is_rebuilt_with_its_history(tmp_path):
     with closing(sqlite3.connect(db)) as con:
         assert con.execute("SELECT command_id,kind,sha256 FROM worker_remote_commands").fetchall() == [
             ("a", "start", None)]
+        con.execute("INSERT INTO worker_remote_commands (command_id,worker_id,kind,state,actor,created_at,expires_at)"
+                    " VALUES ('b',?,'update','done','arena',1,2)", (W,))
         sql = "SELECT name FROM sqlite_master WHERE name LIKE 'worker_remote_commands%'"
         assert sorted(r[0] for r in con.execute(sql)) == ["worker_remote_commands", "worker_remote_commands_open"]
 
