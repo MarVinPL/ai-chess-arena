@@ -5,8 +5,12 @@ use std::sync::Once;
 pub(crate) fn ensure_provider() {
     static INSTALL: Once = Once::new();
     INSTALL.call_once(|| {
+        // rustls marks ring deprecated only because it has no post-quantum key exchange.
+        // The alternative, aws-lc-rs, adds a C/assembly build for Android, so ring stays for now.
+        #[allow(deprecated)]
+        let provider = rustls::crypto::ring::default_provider();
         // Err means another provider is already installed; either is acceptable.
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = provider.install_default();
     });
 }
 
