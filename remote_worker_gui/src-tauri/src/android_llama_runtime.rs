@@ -22,6 +22,8 @@ type IsModelOpen = unsafe extern "C" fn() -> c_int;
 type GenerateGreedy = unsafe extern "C" fn(*const c_char, c_int, c_int, *mut c_char, c_int, *mut u64, c_int) -> c_int;
 
 const BRIDGE_LIBRARY: &str = "libarena_llama_bridge.so";
+/// The bridge produced no answer at all, as opposed to an answer that is not a legal move.
+pub(crate) const GENERATION_FAILED: &str = "Wbudowany silnik nie wygenerował ruchu";
 
 fn bridge_library_path() -> Result<std::path::PathBuf, String> {
     Ok(native_library_dir()?.join(BRIDGE_LIBRARY))
@@ -76,7 +78,7 @@ FEN: {fen}\nLegal UCI moves: {}\nUCI:",
                             max_tokens.min(16) as c_int, output.as_mut_ptr().cast(), output.len() as c_int, raw.as_mut_ptr(), raw.len() as c_int)
         };
         if written < 0 || written as usize >= output.len() {
-            return Err("Wbudowany silnik nie wygenerował ruchu".into());
+            return Err(GENERATION_FAILED.into());
         }
         let text = std::str::from_utf8(&output[..written as usize])
             .map_err(|_| "Niewłaściwy kod UTF-8 modelu")?;

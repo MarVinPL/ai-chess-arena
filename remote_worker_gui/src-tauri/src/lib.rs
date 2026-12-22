@@ -93,6 +93,10 @@ mod android_nord_executor;
 #[cfg(any(target_os = "android", all(test, unix)))]
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod android_engine_catalog;
+// Issue #890: engines compared on 200 fixed positions, started by the person.
+#[cfg(any(target_os = "android", all(test, unix)))]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod android_engine_comparison;
 mod android_hardware_profile;
 mod android_resource_snapshot;
 #[cfg(any(target_os = "android", all(test, unix)))]
@@ -753,6 +757,105 @@ async fn nord_experiment_test() -> Result<serde_json::Value, String> {
     }
     #[cfg(not(target_os = "android"))]
     { Err("Android required".into()) }
+}
+
+// Issue #890: local comparison of the packaged engines on 200 fixed positions.
+// The page names an engine only; paths, models and positions stay native.
+#[cfg(target_os = "android")]
+fn engine_comparison_dir() -> Result<std::path::PathBuf, String> { Ok(engine_settings_dir()?.join("engine-comparison")) }
+
+/// Engines that can be compared now: (engine id, contender with the model identity).
+#[cfg(target_os = "android")]
+fn engine_comparison_contenders() -> Result<Vec<(&'static str, String)>, String> {
+    use android_engine_comparison::android::{llama_contender, NORD};
+    let mut ready = Vec::new();
+    if nord_engine_packaged() && android_engine_catalog::nord_cpu_supported()
+        && android_nord_pack::enabled_in(&nord_settings_dir()?) && android_nord_pack::is_complete(&nord_pack_root()?) {
+        ready.push(("nord", NORD.to_string()));
+    }
+    if android_engine_catalog::llama_enabled_in(&engine_settings_dir()?) {
+        if let Some(digest) = android_native_readiness::current(&android_model_quic::android_gguf_cache_root()?) {
+            ready.push(("llama.cpp", llama_contender(&digest)));
+        }
+    }
+    Ok(ready)
+}
+
+/// Cheap enough for polling: what can run, what runs now and which results exist.
+#[tauri::command]
+async fn engine_comparison_status() -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "android")]
+    {
+        tauri::async_runtime::spawn_blocking(|| Ok(serde_json::json!({
+            "ready": engine_comparison_contenders()?.into_iter()
+                .map(|(engine, contender)| serde_json::json!({"engine": engine, "contender": contender})).collect::<Vec<_>>(),
+            "saved": android_engine_comparison::saved(&engine_comparison_dir()?),
+            "live": android_engine_comparison::live(),
+        }))).await.map_err(|_| "Odczyt porównania przerwany".to_string())?
+    }
+    #[cfg(not(target_os = "android"))]
+    { Ok(serde_json::json!({"ready": [], "saved": [], "live": null})) }
+}
+
+/// Runs until all positions are answered, the person pauses or the engine fails.
+#[tauri::command]
+async fn engine_comparison_start(engine: String) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        // One engine at a time: Arena jobs take the same permit (#864).
+        let permit = android_local_llama::acquire_native_generation()?;
+        tauri::async_runtime::spawn_blocking(move || {
+            use android_engine_comparison::android::{run_llama, run_nord};
+            let (_, contender) = engine_comparison_contenders()?.into_iter().find(|(id, _)| *id == engine)
+                .ok_or("Ten silnik nie jest gotowy: włącz go i pobierz model")?;
+            let dir = engine_comparison_dir()?;
+            if engine == "nord" {
+                let exe = android_nord_engine::engine_path(&android_embedded_llama::native_library_dir()?);
+                return run_nord(permit, &dir, exe, nord_pack_root()?);
+            }
+            let digest = contender.strip_prefix("llama-").ok_or("Nieznany model")?.to_string();
+            run_llama(permit, &dir, digest)
+        }).await.map_err(|_| "Porównanie przerwane".to_string())?
+    }
+    #[cfg(not(target_os = "android"))]
+    { let _ = engine; Err("Android required".into()) }
+}
+
+#[tauri::command]
+fn engine_comparison_pause() { #[cfg(target_os = "android")] android_engine_comparison::pause(); }
+
+/// Full results of every saved contender and the paired comparison of each two.
+#[tauri::command]
+async fn engine_comparison_results() -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "android")]
+    {
+        tauri::async_runtime::spawn_blocking(|| {
+            use android_engine_comparison::{compare, results, saved};
+            let dir = engine_comparison_dir()?;
+            let names = saved(&dir);
+            let mut pairs = Vec::new();
+            for (i, a) in names.iter().enumerate() {
+                for b in &names[i + 1..] { if let Ok(pair) = compare(&dir, a, b) { pairs.push(pair); } }
+            }
+            // A damaged file stays visible, so that the person can delete it.
+            let contenders: Vec<_> = names.iter().map(|name| results(&dir, name)
+                .unwrap_or_else(|error| serde_json::json!({"contender": name, "error": error}))).collect();
+            Ok(serde_json::json!({"contenders": contenders, "pairs": pairs}))
+        }).await.map_err(|_| "Odczyt wyników przerwany".to_string())?
+    }
+    #[cfg(not(target_os = "android"))]
+    { Ok(serde_json::json!({"contenders": [], "pairs": []})) }
+}
+
+#[tauri::command]
+fn engine_comparison_reset(contender: String) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        let _idle = android_local_llama::acquire_local_operation()?;
+        android_engine_comparison::reset(&engine_comparison_dir()?, &contender)
+    }
+    #[cfg(not(target_os = "android"))]
+    { let _ = contender; Err("Android required".into()) }
 }
 
 // #830 variant A: list models the Arena admitted for this phone. The token
@@ -2467,7 +2570,7 @@ pub fn run() {
             let _ = app;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![check_windows_update, install_windows_update, worker_version, worker_status, inspect_phone_model_storage, inspect_embedded_llama_engine, prepare_reserved_phone_gguf, list_phone_models, download_phone_model, nord_experiment_status, list_worker_engines, set_worker_engine_enabled, nord_experiment_download, nord_experiment_cancel, nord_experiment_notifications, nord_experiment_remove, nord_experiment_test, benchmark_reserved_phone_gguf, inspect_phone_quic_protocol, inspect_phone_local_model, inspect_android_hardware_profile, read_local_resource_preferences, initialize_local_resource_preferences, save_local_resource_preferences, set_local_resource_monitoring, inspect_android_resource_snapshot, set_telemetry_sharing, sync_worker_telemetry, reconcile_telemetry_consent, pause_worker_telemetry, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, report_worker_version, preview_worker_job, check_worker_release, read_worker_release_notes, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, execute_phone_inference_once, phone_inference_supported, reconcile_idle_phone_after_update, #[cfg(target_os = "android")] inspect_worker_credential_diagnostic])
+        .invoke_handler(tauri::generate_handler![check_windows_update, install_windows_update, worker_version, worker_status, inspect_phone_model_storage, inspect_embedded_llama_engine, prepare_reserved_phone_gguf, list_phone_models, download_phone_model, nord_experiment_status, list_worker_engines, set_worker_engine_enabled, nord_experiment_download, nord_experiment_cancel, nord_experiment_notifications, nord_experiment_remove, nord_experiment_test, engine_comparison_status, engine_comparison_start, engine_comparison_pause, engine_comparison_results, engine_comparison_reset, benchmark_reserved_phone_gguf, inspect_phone_quic_protocol, inspect_phone_local_model, inspect_android_hardware_profile, read_local_resource_preferences, initialize_local_resource_preferences, save_local_resource_preferences, set_local_resource_monitoring, inspect_android_resource_snapshot, set_telemetry_sharing, sync_worker_telemetry, reconcile_telemetry_consent, pause_worker_telemetry, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, report_worker_version, preview_worker_job, check_worker_release, read_worker_release_notes, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, execute_phone_inference_once, phone_inference_supported, reconcile_idle_phone_after_update, #[cfg(target_os = "android")] inspect_worker_credential_diagnostic])
         .run(tauri::generate_context!())
         .expect("failed to run remote worker GUI");
 }

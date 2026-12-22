@@ -107,6 +107,13 @@ input[type=range]{accent-color:var(--ac);min-height:44px}
 #updateFallback{margin-top:14px;padding:10px 14px;border:1px solid var(--ln);border-radius:12px}
 #updateFallback summary{min-height:44px;display:flex;align-items:center;cursor:pointer}
 .updates-panel #updateStatus{padding:10px 12px;border-left:3px solid var(--ac);background:var(--s1);border-radius:0 10px 10px 0}
+.comparison-board{margin-bottom:6px;grid-template-rows:repeat(8,minmax(0,1fr))}
+.worker-square.best{box-shadow:inset 0 0 0 4px #1f9d55}
+.worker-square.last.best{box-shadow:inset 0 0 0 4px #1f9d55,inset 0 0 0 8px #fbbf24}
+#comparisonContenders{list-style:none;padding:0;display:grid;gap:12px}
+#comparisonContenders li{padding:12px 14px;border:1px solid var(--ln);border-radius:12px;overflow-wrap:anywhere}
+#comparisonContenders p,#comparisonPairs p{margin:6px 0}
+#comparisonBrowse select{width:100%;min-height:44px}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}}
 </style></head><body><main class="shell"><header class="top"><div class="brand"><svg class="brand-mark" aria-hidden="true" focusable="false" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#3fd0bd"/><path fill="#06201d" d="M17 55h31v-6h-3c0-10-1-18-5-25-2-5-1-10 2-14-6 0-11 2-14 6l-3-5-2 7c-4 3-7 8-8 14-1 3 1 5 4 5 3 0 4-2 7-3 2-1 5-1 6-3 1 4-3 8-6 12-3 4-5 7-5 9h-4z"/><circle cx="25" cy="22" r="1.8" fill="#3fd0bd"/></svg><div><div class="eyebrow">AI CHESS ARENA · REMOTE WORKER</div><h1>Worker Areny</h1><p>Ty decydujesz, kiedy i ile zasobów udostępniasz.</p></div></div><div class="top-pills"><span class="pill" id="version">Wersja: sprawdzanie…</span><span class="pill" id="status">● Niepołączony</span></div></header><div class="grid"><section class="panel" id="worker-tab-connect" data-worker-tab="connect"><h2>Połącz z Areną</h2><label for="server" class="step-label">Adres serwera HTTPS</label><input id="server" type="text" value="https://arena.148-113-182-137.sslip.io" placeholder="https://arena.148-113-182-137.sslip.io" autocomplete="off"><label for="workerId">Identyfikator komputera</label><input id="workerId" type="text" placeholder="np. komputer_domowy_01" autocomplete="off"><label for="deviceLabel">Nazwa urządzenia (opcjonalnie)</label><div class="token-row"><input id="deviceLabel" type="text" maxlength="40" placeholder="np. telefon_marcina" autocomplete="off"><button id="applyDeviceLabel" type="button" class="secondary">Użyj w identyfikatorze</button></div><label for="code" class="step-label">Token dostępu</label><p class="muted" id="tokenSavedNote" role="status" hidden>Token zapisany w tym urządzeniu.</p><button id="changeToken" type="button" class="secondary" hidden>Zmień token</button><div class="token-row" id="tokenEntryRow"><input id="code" type="password" placeholder="Token wygenerowany w panelu Areny" autocomplete="off"><button id="toggleTokenVisibility" type="button" class="secondary" aria-controls="code" aria-pressed="false">Pokaż</button></div><label id="rememberTokenLabel"><input id="rememberToken" type="checkbox" checked> Zapamiętaj token bezpiecznie na tym komputerze</label><div class="buttons step-actions"><button id="saveToken" type="button">Zapisz token</button><button id="pair" type="button" aria-describedby="connectionFeedback">Sprawdź połączenie HTTPS</button><div id="connectionFeedback" class="connection-feedback" role="status" aria-live="polite" aria-atomic="true" data-state="idle"><span id="connectionFeedbackIcon" aria-hidden="true">ⓘ</span><span id="connectionFeedbackText">Nie sprawdzono jeszcze połączenia.</span></div><button id="previewJob" type="button" class="secondary" disabled>Sprawdź przydzielone zadanie</button><button class="secondary" id="forgetToken" type="button">Usuń zapisany token</button><button class="secondary" id="disconnect" disabled>Odłącz</button></div><p class="muted" id="jobFeedback" role="status" aria-live="polite">Podgląd zadania wymaga zaakceptowanego tokenu. Nie uruchamia obliczeń.</p><p class="muted">Token musi zostać wcześniej wygenerowany przez administratora Areny.</p></section><section class="panel" id="worker-tab-limits" data-worker-tab="limits"><h2>Limity zasobów</h2><div id="legacyResourceControls"><p class="muted">Ustawienia poglądowe — nie potwierdzają egzekwowania limitów.</p><label for="cpu">CPU: <strong id="cpuValue">50%</strong></label><input id="cpu" type="range" min="10" max="90" step="10" value="50"><label for="ram">RAM: <strong id="ramValue">2048 MB</strong></label><input id="ram" type="range" min="512" max="8192" step="512" value="2048"><label for="gpu">GPU: <strong id="gpuValue">Wyłączone</strong></label><input id="gpu" type="checkbox"></div>
 <section id="nativePreferencesPanel" aria-labelledby="nativePreferencesTitle" hidden>
@@ -124,6 +131,17 @@ input[type=range]{accent-color:var(--ac);min-height:44px}
 <ul id="workerEngineList" class="engine-list"></ul>
 <p class="muted" id="workerEngineFeedback" role="status" aria-live="polite"></p>
 <div id="nordExperiment" hidden><h3>Qwen4-35B na telefonie</h3><p class="muted">Model off-grid-ai/qwen4-35b-a3b-phone (ok. 23,9 GB) pobierany prosto z Hugging Face do pamięci aplikacji i lokalny test 5 ruchów na silniku nord. Na razie bez Areny i bez turniejów. Pobieraj przez Wi-Fi, przy ładowaniu.</p><p class="muted" id="nordExperimentState" role="status" aria-live="polite">Sprawdzanie…</p><div class="buttons"><button id="nordDownload" type="button" class="secondary" data-icon="↓">Pobierz / wznów</button><button id="nordTest" type="button" class="secondary" data-icon="▶">Test 5 ruchów</button><button id="nordCancel" type="button" class="secondary">Przerwij</button><button id="nordRemove" type="button" class="secondary">Usuń model (24 GB)</button><button id="nordNotify" type="button" class="secondary" hidden>Włącz powiadomienia</button></div><ul id="nordResults" class="phone-model-list"></ul></div>
+<section id="engineComparison" aria-labelledby="engineComparisonTitle" hidden><h3 id="engineComparisonTitle">Porównanie silników</h3>
+<p class="muted">Każdy silnik ze swoim modelem dostaje te same 200 pozycji. Ruchy ocenia zapisany wcześniej Stockfish, bez Areny i bez turniejów. Możesz wstrzymać i wrócić później. Qwen4 liczy zwykle 12–27 s na ruch, czyli około 40–90 minut na całość. Trzymaj aplikację na ekranie i podłącz ładowarkę.</p>
+<div class="buttons" id="comparisonStart"></div><div class="buttons"><button id="comparisonPause" type="button" class="secondary" hidden>Wstrzymaj</button></div>
+<p class="muted" id="comparisonStatus" role="status" aria-live="polite"></p>
+<div id="comparisonLive" hidden><h4>Teraz na szachownicy</h4><div id="comparisonLiveBoard" class="worker-board comparison-board" role="img" aria-label="Pozycja, nad którą myśli model"></div><p class="muted" id="comparisonLiveText"></p></div>
+<div id="comparisonResults" hidden><h4>Wyniki</h4><ul id="comparisonContenders"></ul><div id="comparisonPairs"></div>
+<div class="buttons"><button id="comparisonCopy" type="button" class="secondary">Kopiuj wyniki</button></div>
+<div id="comparisonBrowse"><h4>Rozegrane pozycje</h4><label for="comparisonWho">Silnik i model</label><select id="comparisonWho"></select>
+<div id="comparisonMoveBoard" class="worker-board comparison-board" role="img" aria-label="Rozegrana pozycja"></div><p id="comparisonMoveText" aria-live="polite"></p>
+<div class="buttons"><button id="comparisonPrev" type="button" class="secondary">Poprzednia</button><button id="comparisonNext" type="button" class="secondary">Następna</button></div></div></div>
+</section>
 </section><div class="buttons"><button id="start" disabled>Start lokalnie</button><button id="pause" class="secondary" disabled>Pauza po ruchu</button><button id="stop" class="secondary" disabled>Stop po ruchu</button></div><div id="localModelDiagnostics" hidden><div class="buttons"><button id="checkLocalModel" type="button" class="secondary">Sprawdź model lokalny</button></div><p id="localModelStatus" class="muted" role="status" aria-live="polite">Model niesprawdzony.</p><p class="muted">Alias SHA-256 nie potwierdza integralności pliku GGUF.</p></div><div id="nativeDiagnostics" hidden>
 <h3>Diagnostyka natywna Android</h3>
 <p class="muted">Tylko odczyt. Wbudowana inferencja v4 pozostaje nieaktywna.</p>
@@ -219,7 +237,7 @@ function nordFocusSetup(box){
  wrap.style.padding='max(48px, env(safe-area-inset-top)) 16px 16px';
  const toggle=document.createElement('button');toggle.type='button';toggle.className='secondary';
  document.body.prepend(wrap);
- wrap.appendChild(box);wrap.appendChild(toggle);
+ wrap.appendChild(box);wrap.appendChild(document.getElementById('engineComparison'));wrap.appendChild(toggle);
  let on=false;
  function set(value){
   on=value;
@@ -935,6 +953,166 @@ document.addEventListener('visibilitychange',()=>{
  if(!document.hidden)void refreshMyWorkerBoard();
 });
 void refreshMyWorkerBoard();
+// Issue #890: local comparison of the packaged engines. Positions, scores and
+// results come from the native side; the page only shows them.
+const comparisonPhases={opening:'otwarcie',middlegame:'gra środkowa',endgame:'końcówka',tactical:'taktyka'};
+let comparison={ready:[],saved:[],live:null},comparisonData={contenders:[],pairs:[]};
+let comparisonStarted=false,comparisonShown=-1,comparisonError='',comparisonReset='',comparisonIndex=0,comparisonFollow=true,comparisonBusy=false,comparisonLock=null;
+function comparisonName(contender){
+ if(contender==='nord-r13')return 'nord · Qwen4-35B';
+ return contender.startsWith('llama-')?'llama.cpp · model '+contender.slice(6,14):contender;
+}
+function comparisonNumber(value,digits=0){return Number.isFinite(value)?value.toFixed(digits).replace('.',','):'—';}
+function comparisonPawns(cp){return Number.isFinite(cp)?comparisonNumber(cp/100,2):'—';}
+function comparisonDrawBoard(board,fen,played,best){
+ const squares=uci=>uci?[uci.slice(0,2),uci.slice(2,4)]:[],marked=new Set(squares(played)),wanted=new Set(squares(best)),cells=[];
+ String(fen).split(' ')[0].split('/').forEach((rank,row)=>{
+  let file=0;
+  const add=piece=>{
+   const name='abcdefgh'[file]+String(8-row),square=document.createElement('span');
+   square.className='worker-square '+((row+file)%2===0?'light':'dark')+(marked.has(name)?' last':'')+(wanted.has(name)?' best':'');
+   square.textContent=workerPieceSymbols[piece]||'';cells.push(square);file++;
+  };
+  for(const ch of rank){if(/[1-8]/.test(ch))for(let n=Number(ch);n>0;n--)add('');else add(ch);}
+ });
+ board.replaceChildren(...cells);
+}
+function comparisonSide(fen){return String(fen).split(' ')[1]==='w'?'ruch białych':'ruch czarnych';}
+function comparisonSummary(c){
+ if(c.error)return [c.error];
+ const phases=Object.keys(comparisonPhases).filter(k=>Number.isFinite(c.phase_loss?.[k])).map(k=>comparisonPhases[k]+' '+comparisonPawns(c.phase_loss[k]));
+ return ['Pozycje: '+c.done+'/'+c.total+'. Przyjęte ruchy: '+c.accepted+'/'+c.done+'.',
+  'Średnia strata na ruch: '+comparisonPawns(c.mean_loss)+' pionka (losowy ruch: '+comparisonPawns(c.random_loss)+').',
+  'Dobre ruchy: '+c.good+'. Poważne błędy: '+c.blunders+'. Czas ruchu: '+comparisonNumber(c.median_seconds,1)+' s (mediana).',
+  ...(phases.length?['Strata według fazy: '+phases.join(', ')+'.']:[])];
+}
+function comparisonPair(p){
+ const a=comparisonName(p.a),b=comparisonName(p.b);
+ if(!p.positions)return a+' i '+b+': brak wspólnych pozycji.';
+ const head=a+' i '+b+', '+p.positions+' wspólnych pozycji: lepszy ruch '+p.a_better+' do '+p.b_better+', ten sam ruch '+p.same_move+'. ';
+ if(!Number.isFinite(p.low))return head+'Za mało pozycji, żeby wskazać lepszy zestaw.';
+ const range='różnica średniej straty '+comparisonPawns(p.mean_difference)+' pionka na ruch, przedział 95%: od '+comparisonPawns(p.low)+' do '+comparisonPawns(p.high);
+ if(p.high<0)return head+'Lepiej gra '+a+' ('+range+').';
+ if(p.low>0)return head+'Lepiej gra '+b+' ('+range+').';
+ return head+'Różnica mieści się w granicach przypadku ('+range+').';
+}
+function comparisonCurrent(){return comparisonData.contenders.find(c=>c.contender===document.getElementById('comparisonWho').value);}
+function comparisonShowMove(){
+ const moves=comparisonCurrent()?.moves||[],text=document.getElementById('comparisonMoveText'),board=document.getElementById('comparisonMoveBoard');
+ if(comparisonFollow)comparisonIndex=moves.length-1;
+ comparisonIndex=Math.max(0,Math.min(comparisonIndex,moves.length-1));
+ document.getElementById('comparisonPrev').disabled=comparisonIndex<=0;
+ document.getElementById('comparisonNext').disabled=comparisonIndex>=moves.length-1;
+ const m=moves[comparisonIndex];board.hidden=!m;
+ if(!m){text.textContent='Brak rozegranych pozycji.';return;}
+ comparisonDrawBoard(board,m.fen,m.uci,m.best);
+ text.textContent=(comparisonIndex+1)+'/'+moves.length+' · '+(comparisonPhases[m.phase]||m.phase)+', '+comparisonSide(m.fen)+'. '+
+  (m.uci?'Model: '+m.uci+' (żółte pola), strata '+comparisonPawns(m.loss)+' pionka. ':'Odpowiedź odrzucona: '+m.refusal+'. ')+
+  'Najlepszy ruch: '+m.best+' (zielona ramka). Czas: '+comparisonNumber(m.seconds,1)+' s.';
+}
+function comparisonRenderResults(){
+ const box=document.getElementById('comparisonResults'),who=document.getElementById('comparisonWho'),chosen=who.value;
+ box.hidden=comparisonData.contenders.length===0;
+ document.getElementById('comparisonContenders').replaceChildren(...comparisonData.contenders.map(c=>{
+  const item=document.createElement('li'),name=document.createElement('strong'),remove=document.createElement('button');
+  name.textContent=comparisonName(c.contender);
+  remove.type='button';remove.className='secondary';remove.dataset.reset=c.contender;remove.disabled=!!comparison.live;
+  remove.textContent=comparisonReset===c.contender?'Na pewno usunąć?':'Usuń wyniki';
+  item.append(name,...comparisonSummary(c).map(t=>{const p=document.createElement('p');p.textContent=t;return p;}),remove);return item;
+ }));
+ document.getElementById('comparisonPairs').replaceChildren(...comparisonData.pairs.map(pair=>{const p=document.createElement('p');p.textContent=comparisonPair(pair);return p;}));
+ const names=comparisonData.contenders.filter(c=>!c.error).map(c=>c.contender);
+ who.replaceChildren(...names.map(n=>{const o=document.createElement('option');o.value=n;o.textContent=comparisonName(n);return o;}));
+ if(names.length)who.value=names.includes(chosen)?chosen:(names.includes(comparison.live?.contender)?comparison.live.contender:names[0]);
+ document.getElementById('comparisonBrowse').hidden=names.length===0;
+ comparisonShowMove();
+}
+function comparisonRenderStatus(){
+ const live=comparison.live,section=document.getElementById('engineComparison');
+ section.hidden=!comparison.ready.length&&!comparison.saved.length&&!live;
+ const start=document.getElementById('comparisonStart'),names=comparison.ready.map(r=>r.contender).join();
+ // Rebuilt only when the engines change, so polling never drops focus or a tap.
+ if(start.dataset.names!==names){start.dataset.names=names;start.replaceChildren(...comparison.ready.map(r=>{
+  const b=document.createElement('button');b.type='button';b.dataset.compare=r.engine;
+  b.textContent='Porównaj: '+comparisonName(r.contender);return b;
+ }));}
+ for(const b of start.children)b.disabled=!!live||comparisonStarted;
+ const pause=document.getElementById('comparisonPause');pause.hidden=!live;pause.disabled=live?.pausing===true;
+ const status=document.getElementById('comparisonStatus');
+ let text=comparisonError;
+ if(live){
+  const name=comparisonName(live.contender);
+  text=live.pausing?'Wstrzymuję: '+name+'…':live.stage==='loading'?'Ładuję model: '+name+'…':
+   live.stage==='closing'?'Zamykam silnik: '+name+'…':name+': rozegrane '+live.done+' z '+live.total+'.';
+ }else if(comparisonStarted)text='Uruchamiam silnik…';
+ if(status.textContent!==text)status.textContent=text;
+ const position=live?.position;document.getElementById('comparisonLive').hidden=!position;
+ if(position){
+  comparisonDrawBoard(document.getElementById('comparisonLiveBoard'),position.fen);
+  document.getElementById('comparisonLiveText').textContent='Pozycja '+(live.done+1)+'/'+live.total+' · '+
+   (comparisonPhases[position.phase]||position.phase)+', '+comparisonSide(position.fen)+'. Model myśli '+live.seconds+' s.';
+ }
+}
+async function refreshComparison(force){
+ const invoke=window.__TAURI__?.core?.invoke;
+ if(typeof invoke!=='function'||comparisonBusy)return;
+ comparisonBusy=true;
+ try{
+  const status=await invoke('engine_comparison_status');
+  if(!status||!Array.isArray(status.ready))return;
+  const stopped=!!comparison.live&&!status.live;
+  comparison=status;
+  const done=status.live?status.live.done:-1;
+  if(force||stopped||done!==comparisonShown){
+   comparisonShown=done;
+   const data=await invoke('engine_comparison_results');
+   if(Array.isArray(data?.contenders))comparisonData=data;
+   comparisonRenderResults();
+  }
+  comparisonRenderStatus();
+ }catch(error){comparisonError='Nie można odczytać porównania: '+String(error||'nieznany błąd');comparisonRenderStatus();}
+ finally{comparisonBusy=false;}
+}
+// The phone must not sleep during a long run; without the lock the run still resumes.
+async function comparisonKeepAwake(){try{comparisonLock=await navigator.wakeLock?.request('screen');}catch(error){comparisonLock=null;}}
+document.getElementById('comparisonStart').addEventListener('click',async event=>{
+ const engine=event.target?.dataset?.compare,invoke=window.__TAURI__?.core?.invoke;
+ if(!engine||comparisonStarted||typeof invoke!=='function')return;
+ comparisonStarted=true;comparisonError='';comparisonFollow=true;comparisonRenderStatus();
+ void comparisonKeepAwake();
+ const chosen=comparison.ready.find(r=>r.engine===engine);
+ try{await invoke('engine_comparison_start',{engine});comparisonError='Gotowe: '+comparisonName(chosen?.contender||engine)+' ma komplet odpowiedzi.';}
+ catch(error){comparisonError=String(error||'nieznany błąd')+'. Zapisane odpowiedzi zostają, a ten sam przycisk wznawia test.';}
+ comparisonStarted=false;void comparisonLock?.release?.().catch(()=>{});comparisonLock=null;
+ comparisonBusy=false;await refreshComparison(true);
+});
+document.getElementById('comparisonPause').addEventListener('click',async()=>{
+ const invoke=window.__TAURI__?.core?.invoke;if(typeof invoke!=='function')return;
+ document.getElementById('comparisonPause').disabled=true;
+ try{await invoke('engine_comparison_pause');}catch(error){comparisonError=String(error);}
+ void refreshComparison(false);
+});
+document.getElementById('comparisonContenders').addEventListener('click',async event=>{
+ const contender=event.target?.dataset?.reset,invoke=window.__TAURI__?.core?.invoke;
+ if(!contender||typeof invoke!=='function')return;
+ if(comparisonReset!==contender){comparisonReset=contender;comparisonRenderResults();document.querySelector('#comparisonContenders button[data-reset="'+contender+'"]')?.focus();return;}
+ comparisonReset='';
+ try{await invoke('engine_comparison_reset',{contender});comparisonError='Usunięto wyniki: '+comparisonName(contender)+'.';}
+ catch(error){comparisonError='Nie usunięto wyników: '+String(error||'nieznany błąd');}
+ await refreshComparison(true);
+});
+document.getElementById('comparisonWho').addEventListener('change',()=>{comparisonFollow=true;comparisonShowMove();});
+document.getElementById('comparisonPrev').addEventListener('click',()=>{comparisonFollow=false;comparisonIndex--;comparisonShowMove();});
+document.getElementById('comparisonNext').addEventListener('click',()=>{comparisonIndex++;comparisonFollow=comparisonIndex>=(comparisonCurrent()?.moves?.length||0)-1;comparisonShowMove();});
+document.getElementById('comparisonCopy').addEventListener('click',async()=>{
+ const text=['Porównanie silników (200 pozycji)',...comparisonData.contenders.flatMap(c=>['',comparisonName(c.contender),...comparisonSummary(c)]),'',...comparisonData.pairs.map(comparisonPair)].join('\n').trim();
+ try{await navigator.clipboard.writeText(text);comparisonError='Skopiowano wyniki.';}catch(error){comparisonError='Nie udało się skopiować wyników.';}
+ comparisonRenderStatus();
+});
+setInterval(()=>{if(!document.hidden&&(comparison.live||comparisonStarted))void refreshComparison(false);},1500);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)return;if(comparisonStarted)void comparisonKeepAwake();void refreshComparison(false);});
+document.getElementById('workerEngineList').addEventListener('change',()=>{setTimeout(()=>{void refreshComparison(false);},1000);});
+void refreshComparison(true);
 async function setupAndroidHardwarePanel(){
  const invoke=window.__TAURI__?.core?.invoke;
  if(typeof invoke!=='function')return;
