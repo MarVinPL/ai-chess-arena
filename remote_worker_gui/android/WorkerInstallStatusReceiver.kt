@@ -9,7 +9,7 @@ import android.os.Build
 /**
  * Explicit, non-exported callback for PackageInstaller.Session.commit().
  *
- * Android's install consent UI is always launched by the OS; no silent install.
+ * Android decides whether to ask; only the test app may ask it not to (WorkerBackground).
  * These private preferences are diagnostics, NOT proof of an installed update.
  * Rust re-reads installed versionCode and signer through PackageManager.
  */
@@ -34,6 +34,7 @@ class WorkerInstallStatusReceiver : BroadcastReceiver() {
             if (confirmation != null) {
                 confirmation.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 context.startActivity(confirmation)
+                WorkerPush.offerInstallConfirmation(context, confirmation)
             }
         }
     }

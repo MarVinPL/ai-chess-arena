@@ -356,7 +356,7 @@ document.getElementById('workerEngineList').addEventListener('change',async even
 });
 void refreshEngines();
 </script>
-</div><p id="localInferenceStatus" class="muted" role="status" aria-live="polite">Aby liczyć na telefonie, uruchom lokalny llama.cpp na porcie 8088, a następnie sprawdź połączenie z Areną.</p><div id="panelControl" hidden><label><input id="allowPanelControl" type="checkbox" aria-describedby="panelControlHelp"> Pozwól sterować z panelu</label><p id="panelControlHelp" class="muted">Administrator Areny może wtedy sprawdzić połączenie, włączyć i zatrzymać odbieranie zadań oraz pobierać (tylko po Wi-Fi) i usuwać modele. Może też pozwolić na to Claude’owi. Limity telefonu nadal obowiązują. Po kliknięciu Stop na telefonie tylko Start na telefonie wznowi pracę.</p><p id="panelControlStatus" class="muted" role="status" aria-live="polite">Sterowanie z panelu wyłączone.</p></div></section><section class="panel job-panel" id="worker-tab-job" data-worker-tab="job"><h2>Aktualne zadanie</h2><div class="metric">Model podglądu: <strong id="jobModel" style="word-break:break-all">Brak</strong></div><div class="metric">FEN: <strong id="jobPosition" style="word-break:break-all">—</strong></div><div class="metric">ID: <strong id="jobMove">—</strong></div><div class="metric"><span class="muted">Model SHA-256</span><strong id="myAssignedModel">Brak</strong></div><div class="metric"><span class="muted">Zadanie</span><strong id="myAssignedGame">—</strong></div><div class="metric"><span class="muted">Wykonywanie</span><strong id="myAssignedStatus">Brak przydziału</strong></div><div id="myWorkerBoardSection" hidden><p class="muted" id="myWorkerBoardTitle"></p><div id="myWorkerBoard" class="worker-board" role="img" aria-label="Szachownica partii wykonywanej przez ten telefon"></div><p class="muted" id="myWorkerBoardProgress" role="status"></p></div><p class="muted" id="myWorkerBoardEmpty">Brak aktywnej partii przypisanej do tego telefonu.</p></section><section class="panel" id="worker-tab-limits-device" data-worker-tab="limits"><h2>Stan urządzenia</h2><div class="metric"><span class="muted">Połączenie</span><span class="status" id="connectionStatus">Nieaktywne</span></div><div class="metric"><span class="muted">Wykonywanie obliczeń</span><strong>Wyłączone</strong></div><div class="metric"><span class="muted">Wykorzystanie zasobów</span><strong>Brak pomiaru</strong></div>
+</div><p id="localInferenceStatus" class="muted" role="status" aria-live="polite">Aby liczyć na telefonie, uruchom lokalny llama.cpp na porcie 8088, a następnie sprawdź połączenie z Areną.</p><div id="panelControl" hidden><label><input id="allowPanelControl" type="checkbox" aria-describedby="panelControlHelp"> Pozwól sterować z panelu</label><p id="panelControlHelp" class="muted">Administrator Areny może wtedy sprawdzić połączenie, włączyć i zatrzymać odbieranie zadań oraz pobierać (tylko po Wi-Fi) i usuwać modele. Może też pozwolić na to Claude’owi. Limity telefonu nadal obowiązują. Po kliknięciu Stop na telefonie tylko Start na telefonie wznowi pracę.</p><p id="panelControlStatus" class="muted" role="status" aria-live="polite">Sterowanie z panelu wyłączone.</p><div id="backgroundWork" hidden><label><input type="checkbox" id="allowBackground"> Działaj w tle</label><p class="muted" id="backgroundStatus">Polecenia i aktualizacje bez klikania, ze stałym powiadomieniem. Zużywa więcej baterii. Zezwól na wyświetlanie nad innymi aplikacjami, a na HyperOS włącz też Autostart i usuń ograniczenia baterii.</p><button type="button" class="secondary" id="openAutostart">Otwórz ustawienia Autostartu</button></div></div></section><section class="panel job-panel" id="worker-tab-job" data-worker-tab="job"><h2>Aktualne zadanie</h2><div class="metric">Model podglądu: <strong id="jobModel" style="word-break:break-all">Brak</strong></div><div class="metric">FEN: <strong id="jobPosition" style="word-break:break-all">—</strong></div><div class="metric">ID: <strong id="jobMove">—</strong></div><div class="metric"><span class="muted">Model SHA-256</span><strong id="myAssignedModel">Brak</strong></div><div class="metric"><span class="muted">Zadanie</span><strong id="myAssignedGame">—</strong></div><div class="metric"><span class="muted">Wykonywanie</span><strong id="myAssignedStatus">Brak przydziału</strong></div><div id="myWorkerBoardSection" hidden><p class="muted" id="myWorkerBoardTitle"></p><div id="myWorkerBoard" class="worker-board" role="img" aria-label="Szachownica partii wykonywanej przez ten telefon"></div><p class="muted" id="myWorkerBoardProgress" role="status"></p></div><p class="muted" id="myWorkerBoardEmpty">Brak aktywnej partii przypisanej do tego telefonu.</p></section><section class="panel" id="worker-tab-limits-device" data-worker-tab="limits"><h2>Stan urządzenia</h2><div class="metric"><span class="muted">Połączenie</span><span class="status" id="connectionStatus">Nieaktywne</span></div><div class="metric"><span class="muted">Wykonywanie obliczeń</span><strong>Wyłączone</strong></div><div class="metric"><span class="muted">Wykorzystanie zasobów</span><strong>Brak pomiaru</strong></div>
 <section id="androidHardwarePanel" aria-labelledby="androidHardwareTitle" hidden>
 <h3 id="androidHardwareTitle">Sprzęt Androida</h3>
 <button id="readHardwareProfile" type="button" class="secondary">Odczytaj profil sprzętowy</button>
@@ -823,7 +823,7 @@ async function keepScreenForJobs(){
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)void keepScreenForJobs();});
 async function processOnePhoneMove(){
  const invoke=window.__TAURI__?.core?.invoke;
- if(!phonePaired||!phoneWorkerEnabled||phoneWorkerRunning||document.hidden||localModelProbeInFlight||typeof invoke!=='function')return;
+ if(!phonePaired||!phoneWorkerEnabled||phoneWorkerRunning||document.hidden&&window.arenaBackground!==true||localModelProbeInFlight||typeof invoke!=='function')return;
  phoneWorkerRunning=true;
  const snapshot=connectionSnapshot();
  try{
@@ -907,6 +907,27 @@ function renderPanelControl(){
  allowPanelControl.checked=panelControlFlag('allowed');
  panelControlStatus.textContent=allowPanelControl.checked?'Telefon słucha poleceń z panelu, gdy aplikacja jest na ekranie.'+(panelPush.key!==panelControlKey('allowed')?'':panelPush.ready?' Gdy jej nie ma, dostaniesz powiadomienie, jeśli Android na nie pozwala.':panelPush.error?' '+panelPush.error:''):'Sterowanie z panelu wyłączone.';
 }
+// Test app: with "Działaj w tle" on, a hidden page keeps working. Native owns the switch.
+async function setBackgroundMode(enable){
+ const box=document.getElementById('allowBackground');
+ try{
+  window.arenaBackground=await window.__TAURI__.core.invoke('background_mode',{enable})===true;
+  document.getElementById('backgroundWork').hidden=false;
+ }catch(error){
+  window.arenaBackground=false;
+  if(enable===true)document.getElementById('backgroundStatus').textContent=String(error?.message||error).slice(0,200);
+ }
+ box.checked=window.arenaBackground;
+}
+document.getElementById('allowBackground').addEventListener('change',()=>{
+ const on=document.getElementById('allowBackground').checked;
+ // Background work only ever serves panel control.
+ void setBackgroundMode(on&&allowPanelControl.checked);
+});
+document.getElementById('openAutostart').addEventListener('click',async()=>{
+ try{await window.__TAURI__.core.invoke('open_autostart_settings');}
+ catch(error){document.getElementById('backgroundStatus').textContent=String(error?.message||error).slice(0,200);}
+});
 // Lets the Arena show a notification while the app is off screen. Optional: commands work without it.
 async function registerPanelPush(snapshot,key,ask){
  if(panelPush.key===key&&(panelPush.ready||Date.now()<panelPush.retryAt))return;
@@ -992,7 +1013,10 @@ async function runPanelCommand(kind,command){
 }
 async function pollPanelCommand(){
  const invoke=window.__TAURI__?.core?.invoke;
- if(panelCommandInFlight||document.hidden||document.getElementById('panelControl').hidden||typeof invoke!=='function')return;
+ if(panelCommandInFlight||document.getElementById('panelControl').hidden||typeof invoke!=='function')return;
+ // The notification can switch background work off while the page is hidden.
+ if(document.hidden&&window.arenaBackground)await setBackgroundMode(null);
+ if(document.hidden&&window.arenaBackground!==true||panelCommandInFlight)return;
  allowPanelControl.checked=panelControlFlag('allowed');
  const snapshot=connectionSnapshot(),allowed=allowPanelControl.checked,key=panelControlKey('allowed');
  // Switched off: tell the Arena once, then stay silent.
@@ -1015,6 +1039,7 @@ async function pollPanelCommand(){
 allowPanelControl.addEventListener('change',()=>{
  const on=allowPanelControl.checked;
  if(!on)panelControlAnnounced=panelControlKey('allowed');
+ if(!on&&window.arenaBackground)void setBackgroundMode(false);
  panelPush={key:null,ready:false,retryAt:0,ask:on};
  if(!setPanelControlFlag('allowed',on)&&on)allowPanelControl.checked=false;
  renderPanelControl();
@@ -1026,7 +1051,11 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)void pollP
 void (async()=>{
  try{if(await window.__TAURI__?.core?.invoke('phone_inference_supported')!==true)return;}catch(_){return;}
  document.getElementById('panelControl').hidden=false;
- renderPanelControl();void pollPanelCommand();
+ renderPanelControl();
+ await setBackgroundMode(null);
+ // The service does not survive an app restart or update: start it again.
+ if(window.arenaBackground)await setBackgroundMode(panelControlFlag('allowed'));
+ void pollPanelCommand();
 })();
 
 // Read-only assignment polling. These labels do NOT claim model inference.
