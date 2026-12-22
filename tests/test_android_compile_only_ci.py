@@ -137,7 +137,7 @@ def test_compile_only_verifier_success_and_refusal_without_android_runtime():
         sdk = root / "sdk/build-tools/37.0.0"
         sdk.mkdir(parents=True)
         for name, body_text in {
-            "apksigner": '#!/bin/sh\nif [ "$2" = "--print-certs" ]; then printf "Signer #1 certificate SHA-256 digest: %s\\n" "$MOCK_CERT"; else test "$MOCK_SIGN" = yes; fi\n',
+            "apksigner": '#!/bin/sh\n[ "$1" = "-J-enable-native-access=ALL-UNNAMED" ] || exit 2\nshift\nif [ "$2" = "--print-certs" ]; then printf "Signer #1 certificate SHA-256 digest: %s\\n" "$MOCK_CERT"; else test "$MOCK_SIGN" = yes; fi\n',
             "aapt": '#!/bin/sh\nprintf "package: name=\x27synthetic\x27 versionName=\x27%s\x27\\n" "$MOCK_VERSION"\n',
             "zipalign": '#!/bin/sh\n[ "$1 $2 $3 $4" = "-c -P 16 4" ] && [ "$MOCK_ALIGN" = yes ]\n',
         }.items():

@@ -255,6 +255,45 @@ def migrate_back(data):
     return target
 
 
+# W14: the admitted plugin set is AppPlugin and PathPlugin; neither overrides the
+# deprecated no-argument lifecycle events. Remove those empty declarations and
+# their dispatch, keeping every event that receives the Activity.
+LIFECYCLE_PLUGIN = "src/main/java/app/tauri/plugin/Plugin.kt"
+LIFECYCLE_EVENTS = (b"Pause", b"Resume", b"Restart", b"Stop", b"Destroy")
+LIFECYCLE_SHA = "08dc39c9566899fa3fb26d36f710d46998aea2c5fe5c67a31148d898c7287086"
+
+
+def migrate_lifecycle(files):
+    data = files[LIFECYCLE_PLUGIN]
+    require(digest(data) == EXPECTED[LIFECYCLE_PLUGIN], "unqualified lifecycle input")
+    for event in LIFECYCLE_EVENTS:
+        old = b"override fun on" + event + b"()"
+        require(not any(old in source for name, source in files.items() if name.endswith(".kt")),
+                "plugin uses a removed lifecycle event")
+        declaration = (rb"  /\*\*\n(?:   \*(?!/)[^\n]*\n)+   \*/\n  @Deprecated\([^\n]*\)\n"
+                       rb"  open fun on" + event + rb"\(\) \{\}\n")
+        dispatch = b"    on" + event + b"(activity)\n    on" + event + b"()\n"
+        require(len(re.findall(declaration, data)) == 1 and data.count(dispatch) == 1,
+                "unknown or ambiguous lifecycle event")
+        data = re.sub(declaration, b"", data)
+        data = data.replace(dispatch, b"    on" + event + b"(activity)\n", 1)
+    require(digest(data) == LIFECYCLE_SHA, "unqualified lifecycle output")
+    return data
+
+
+# W15: JDK 27 reports source/target 8 as obsolete. Java 17 bytecode is desugared by
+# D8 for the unchanged minSdk, so raise Java and Kotlin together, never one alone.
+JVM_TARGETS = ((b"JavaVersion.VERSION_1_8", b"JavaVersion.VERSION_17", 2),
+               (b"JvmTarget.JVM_1_8", b"JvmTarget.JVM_17", 1))
+
+
+def raise_jvm_target(data):
+    for old, new, count in JVM_TARGETS:
+        require(data.count(old) == count and new not in data, "unqualified JVM target")
+        data = data.replace(old, new)
+    return data
+
+
 GENERATED_APP_RULES = (
     "proguard-tauri.pro",
     "src/main/java/pl/marvin/aichessarena/worker/generated/proguard-wry.pro",
@@ -291,8 +330,8 @@ ROOT_SHA = ("40ddf9322a6c48b3e13a42f10795dc37a78e943ffe88d104a6fe104cfbc9edc0",
 FLAGS_SHA = ("02a22057efb36491da460e4ecee89db4961b14c2aa48db9a33108748418a480d",
              "e2ebb80443420e1b25510aa8a6e515c8ab7a80a8aba0052c5f96e31c26bea554")
 APP_SHA = ("414f1a3ee3a3115fba827ebb7a05deb30f8a1558e5f4393d1063d7abaccc2df0",
-           "e922a6f1b9b679389f4d107ecc2a5e8b3ac11632f2e9b174efac97cd09986e43")
-LIB_MIGRATED_SHA = "a877cf966893f041821263ace53178ebc2960cc1264d1b1928eb8995b7a5fd04"
+           "799aec73a0e4d63d77cbaf380fe2f5cac8a1ff5bd11a00025dbad1bc7205cfe9")
+LIB_MIGRATED_SHA = "b8e1ffde54eeecbc6d22f662c6948f36d82ea31ca9fa55068aa6cea2f0f91e49"
 RUST_NORMALIZED_SHA = "11f4c937fcedfc2bdee528694a4c5c1ea27ec28c98a4015a6fdc419a142dd39f"
 NATIVE_PACKAGING = b"    packaging {\n        jniLibs.useLegacyPackaging = true\n    }\n"
 # android/configure_release_build.py: throwaway signature, no debuggable, no R8.
@@ -393,6 +432,7 @@ def migration_plan(android, migrated=False, generated=False):
                 target = pin_ndk(target, APP_NDK_ANCHOR)
                 require(target.count(APP_PROGUARD_OLD) == 1, "unqualified app rule declaration")
                 target = target.replace(APP_PROGUARD_OLD, APP_PROGUARD_NEW, 1)
+                target = raise_jvm_target(target)
         require(digest(measure(target)) == hashes[1], "unqualified Kotlin output: " + name)
         result[name] = target
     return result
@@ -400,16 +440,19 @@ def migration_plan(android, migrated=False, generated=False):
 
 def migrated_sources():
     return dict(EXPECTED, **{"build.gradle.kts": LIB_MIGRATED_SHA,
-                             REFLECTION: REFLECTION_SHA, BACK_PLUGIN: BACK_SHA})
+                             REFLECTION: REFLECTION_SHA, BACK_PLUGIN: BACK_SHA,
+                             LIFECYCLE_PLUGIN: LIFECYCLE_SHA})
 
 
 def migrate_library(files):
     result = dict(files)
-    result["build.gradle.kts"] = pin_ndk(remove_once(result["build.gradle.kts"], KOTLIN_PLUGIN), LIB_NDK_ANCHOR)
+    result["build.gradle.kts"] = raise_jvm_target(
+        pin_ndk(remove_once(result["build.gradle.kts"], KOTLIN_PLUGIN), LIB_NDK_ANCHOR))
     require(digest(result[REFLECTION]) == EXPECTED[REFLECTION] and
             result[REFLECTION].count(REFLECTION_OLD) == 1, "unqualified reflection input")
     result[REFLECTION] = result[REFLECTION].replace(REFLECTION_OLD, REFLECTION_NEW, 1)
     result[BACK_PLUGIN] = migrate_back(result[BACK_PLUGIN])
+    result[LIFECYCLE_PLUGIN] = migrate_lifecycle(files)
     require(digest(result["consumer-rules.pro"]) == EXPECTED["consumer-rules.pro"],
             "unqualified consumer ProGuard rules")
     require({p: digest(data) for p, data in result.items()} == migrated_sources(),
@@ -424,8 +467,9 @@ def manifest_bytes():
              'migration = "BuiltInKotlinMigrationV1"',
              'native_toolchain = "NativeToolchainMigrationV1"',
              'ndk_version = "30.0.16248370"',
-             'warnings = "WarningResolutionV1-W01-W10-W12"',
+             'warnings = "WarningResolutionV1-W01-W10-W12-W14-W15"',
              f'original_back_plugin_sha256 = "{EXPECTED[BACK_PLUGIN]}"',
+             f'original_lifecycle_sha256 = "{EXPECTED[LIFECYCLE_PLUGIN]}"',
              f'app_proguard_sha256 = "{APP_RULES_SHA}"',
              f'original_reflection_sha256 = "{EXPECTED[REFLECTION]}"',
              f'original_library_gradle_sha256 = "{EXPECTED["build.gradle.kts"]}"',

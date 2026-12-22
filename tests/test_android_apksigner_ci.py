@@ -9,13 +9,13 @@ def test_android_apksigner_comes_from_installed_sdk_build_tools():
     text = WORKFLOW.read_text(encoding="utf-8")
     assert 'signer="$ANDROID_HOME/build-tools/37.0.0/apksigner"' in text
     assert 'test -x "$signer"' in text
-    assert '"$signer" verify --verbose "$apk"' in text
+    assert '"$signer" -J-enable-native-access=ALL-UNNAMED verify --verbose "$apk"' in text
     assert '          apksigner verify --verbose "$apk"' not in text
 
 
 def test_apk_is_verified_locally_without_artifact_upload():
     text = WORKFLOW.read_text(encoding="utf-8")
-    assert text.index('"$signer" verify --verbose "$apk"') < text.index('sha256sum -- "$apk"')
+    assert text.index('"$signer" -J-enable-native-access=ALL-UNNAMED verify --verbose "$apk"') < text.index('sha256sum -- "$apk"')
     assert 'sha256sum --check "$checksum"' in text
     assert "actions/upload-artifact" not in text
     assert not any(line.strip() == "workflow_dispatch:" for line in text.splitlines())
