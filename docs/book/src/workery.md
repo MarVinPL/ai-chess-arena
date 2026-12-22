@@ -180,6 +180,8 @@ Wszystkie ikony Workera pokazują logo skoczka Areny, tę samą grafikę co favi
 
 APK Workera zawiera opcjonalny silnik nord dla modelu Qwen4-35B-A3B (#841). Jest domyślnie wyłączony: dopiero włączenie nord w sekcji „Silniki” (#864) pokazuje pobieranie pakietu (ok. 24 GB, tylko Wi-Fi) i lokalny test 5 ruchów. Silnik nie gra jeszcze w turniejach Areny; Worker nadal liczy ruchy przez llama.cpp. Szczegóły: [workery-android.md](workery-android.md).
 
+Oficjalny Worker Android pobiera aktualizację z GitHuba, a gdy to się nie uda, z kopii na serwerze Areny (#917).
+
 Osobna aplikacja „Worker Qwen4 test” ma własne aktualizacje, czytane z jej własnego indeksu (#887). Oficjalny Worker z nich nie korzysta. Szczegóły są w rozdziale Workery Android.
 
 ## Wybór silnika w Workerze Android (#864)
