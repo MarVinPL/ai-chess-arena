@@ -14,6 +14,7 @@ refused, so an existing decision is never replaced silently.
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 import json
 import sqlite3
 from datetime import datetime, timezone
@@ -87,6 +88,9 @@ def main(argv=None) -> int:
     if not args.confirm:
         parser.error('Wymagane --confirm (zgoda właściciela)')
     import league
+    from runtime_process_config import resolve_process_settings
+    # Same DB selection as server.py: ARENA_DATABASE_PATH, else the code dir.
+    league.DB, _, _ = resolve_process_settings(root=Path(league.__file__).resolve().parent)
     league.init()
     connection = league.connect()
     connection.isolation_level = None
