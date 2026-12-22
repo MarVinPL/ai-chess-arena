@@ -44,7 +44,7 @@
   }
   function clock(seconds) { return new Date(seconds * 1000).toLocaleTimeString('pl-PL'); }
   function describe(item) {
-    var text = clock(item.created_at) + ' · ' + (NAMES[item.kind] || 'Polecenie') + (item.actor === 'claude' ? ' (Claude)' : '') + ': ' + (item.kind === 'update' && item.state === 'done' ? 'Pobrane, potwierdź instalację na telefonie'
+    var text = clock(item.created_at) + ' · ' + (NAMES[item.kind] || 'Polecenie') + (item.actor === 'claude' ? ' (Claude)' : '') + ': ' + (item.kind === 'update' && item.state === 'done' ? 'Pobrane, instaluje się na telefonie (czasem trzeba potwierdzić)'
       : STATES[item.state] || 'Stan nieznany');
     return item.reason ? text + ' (' + (REASONS[item.reason] || 'powód nieznany') + (item.detail ? ': ' + item.detail : '') + ')'
       : item.state === 'queued' && item.push ? text + (item.push === 'sent' ? ' (powiadomienie wysłane)' : ' (powiadomienie nie wyszło)') : text;
