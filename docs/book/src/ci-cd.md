@@ -704,7 +704,7 @@ Workflow działa tylko z `main`: po udanym wydaniu Androida, raz dziennie (żeby
 
 ## Testowe APK Qwen4 z osobnym indeksem (#856, #876)
 
-`worker-qwen4-test-apk.yml` buduje osobną aplikację testową „Worker Qwen4 test” (pakiet `pl.marvin.aichessarena.worker.nord`, `ARENA_EXPERIMENTAL_NORD=1`). Uruchamia się tylko ręcznie z `main`. Nie tworzy tagu, wydania GitHub ani wpisu w rejestrze Androida i nie dotyka oficjalnego `index.json`.
+`worker-qwen4-test-apk.yml` buduje osobną aplikację testową „Worker Qwen4 test” (pakiet `pl.marvin.aichessarena.worker.nord`, pełny Worker z sekcją „Silniki”, bez `ARENA_EXPERIMENTAL_NORD` od #869). Uruchamia się tylko ręcznie z `main`. Nie tworzy tagu, wydania GitHub ani wpisu w rejestrze Androida i nie dotyka oficjalnego `index.json`.
 
 - Job `build` kompiluje wskazany commit (domyślnie bieżący `main`) bez żadnych sekretów. `scripts/qwen4_test_apk.py` ustawia `versionCode` = 2 000 000 + numer przebiegu, a po kontrolach narzędzi zmienia tylko `applicationId` i nazwę aplikacji. Z `publish=false` (domyślnie) na tym się kończy.
 - Job `publish` (tylko `publish=true`, environment `qwen4-test-apk` ograniczone do `main`) używa skryptów z `main`. Dopisuje do APK plik `assets/qwen4-test-index.json` z adresem indeksu, podpisuje kluczem testowym `2bb4991b…658e37`, sprawdza pakiet, wersję, ABI i certyfikat, a potem wysyła plik na VPS przez SSH.
