@@ -8,6 +8,7 @@ The production tournament does not select this provider automatically.
 """
 from __future__ import annotations
 
+import os
 import secrets
 import time
 from typing import Callable
@@ -22,6 +23,31 @@ class PhoneMoveUnavailable(RuntimeError):
     """An assigned phone move could not be safely completed."""
 
 
+NORD_DISPATCH_ENV = "ARENA_NORD_DISPATCH_ENABLED"
+
+
+def player_engine(runtime) -> str:
+    """#869: engine from model_versions.runtime; every other value is llama.cpp."""
+    return "nord" if runtime == "nord" else "llama.cpp"
+
+
+def required_readiness(engine: str, variant: str) -> tuple[int, str]:
+    """(minimum protocol, engine) a phone must have announced for this player.
+
+    nord is v5 only and stays off until the owner sets ARENA_NORD_DISPATCH_ENABLED=1
+    after the phone test (#869 E4). No fallback to another engine.
+    """
+    if variant not in ("standard", "elimination"):
+        raise ValueError("Unknown game variant")
+    if engine == "nord":
+        if os.environ.get(NORD_DISPATCH_ENV) != "1":
+            raise ValueError("nord dispatch is disabled")
+        return 5, "nord"
+    if engine != "llama.cpp":
+        raise ValueError("Unknown inference engine")
+    return (3 if variant == "elimination" else 2), "llama.cpp"
+
+
 class ArenaPhoneMoveProvider:
     def __init__(
         self, database, worker_id, *, clock=time.time, sleep=time.sleep,
@@ -29,8 +55,9 @@ class ArenaPhoneMoveProvider:
         on_assignment: Callable | None = None,
         on_heartbeat: Callable | None = None,
         native_v4: bool = False,
+        engine_id: str = "llama.cpp",
     ):
-        if type(native_v4) is not bool:
+        if type(native_v4) is not bool or engine_id not in ("llama.cpp", "nord"):
             raise ValueError("Invalid phone protocol selection")
         if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= 600:
             raise ValueError("Invalid phone inference timeout")
@@ -48,6 +75,8 @@ class ArenaPhoneMoveProvider:
         # #828: v4 (fenced lease) only for a phone that announced protocol 4,
         # i.e. the embedded native llama.cpp executor (#295).
         self.native_v4 = native_v4
+        # #869: nord jobs are v5 with an explicit engine (fenced like v4).
+        self.engine_id = engine_id
         # In-memory receipt awaiting the ONLY authoritative Arena checkpoint.
         self.pending_result = None
 
@@ -77,7 +106,9 @@ class ArenaPhoneMoveProvider:
             "max_tokens": tokens,
             "timeout_seconds": self.timeout_seconds,
         }
-        if self.native_v4:
+        if self.engine_id == "nord":
+            job.update(version=5, variant=variant, engine_id="nord")
+        elif self.native_v4:
             # assign_from_arena generates the lease_token inside its transaction.
             job.update(version=4, variant=variant)
         elif variant == "elimination":
@@ -123,7 +154,7 @@ class ArenaPhoneMoveProvider:
                 self.pending_result = (self.worker_id, job_id, uci)
                 return move, {
                     "seconds": max(0.0, min(3600.0, self.clock() - started)),
-                    "runtime": "android-local-llama-cpp",
+                    "runtime": "android-local-nord" if self.engine_id == "nord" else "android-local-llama-cpp",
                 }
             # Refresh the Arena-owned read-only live snapshot during slow
             # inference. Never transfer board/checkpoint ownership to phone.
@@ -178,14 +209,24 @@ class ArenaPhonePoolProvider:
         if not isinstance(player, dict):
             raise PhoneMoveUnavailable("Invalid player for phone selection")
         sha256 = player.get("model_sha256")
+        engine = player.get("engine_id", "llama.cpp")
+        variant = "elimination" if isinstance(board, EliminationBoard) else "standard"
         try:
-            # #828: prefer a phone with the native executor (protocol 4);
-            # otherwise the existing v2/v3 path. Once assigned, never fall back.
-            worker_id = self.delivery.find_ready_worker(sha256, 4)
-            native_v4 = worker_id is not None
-            if worker_id is None:
-                worker_id = self.delivery.find_ready_worker(
-                    sha256, 3 if isinstance(board, EliminationBoard) else 2)
+            protocol, engine = required_readiness(engine, variant)
+        except ValueError as exc:
+            raise PhoneMoveUnavailable("Player engine is not available for phones") from exc
+        try:
+            if engine == "nord":
+                # #869: only a phone that announced v5 + nord; no fallback.
+                worker_id = self.delivery.find_ready_worker(sha256, 5, "nord")
+                native_v4 = False
+            else:
+                # #828: prefer a phone with the native executor (protocol 4);
+                # otherwise the existing v2/v3 path. Once assigned, never fall back.
+                worker_id = self.delivery.find_ready_worker(sha256, 4)
+                native_v4 = worker_id is not None
+                if worker_id is None:
+                    worker_id = self.delivery.find_ready_worker(sha256, protocol)
         except ValueError as exc:
             raise PhoneMoveUnavailable("Player model has no verified SHA-256") from exc
         if worker_id is None:
@@ -198,6 +239,7 @@ class ArenaPhonePoolProvider:
             on_assignment=self.on_assignment,
             on_heartbeat=self.on_heartbeat,
             native_v4=native_v4,
+            engine_id=engine,
         )
         if self.active_provider is not None:
             raise PhoneMoveUnavailable("Previous remote move not checkpointed by Arena")

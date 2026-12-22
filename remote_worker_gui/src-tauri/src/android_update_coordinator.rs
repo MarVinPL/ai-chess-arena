@@ -1061,21 +1061,30 @@ pub(crate) fn verify_pause_poll_reply(
 #[allow(dead_code)]
 pub(crate) async fn announce_phone_ready(
     base: &str, worker_id: &str, machine_token: &str, model_sha256: &str,
-    protocol_version: u8,
+    protocol_version: u8, engine_id: Option<&str>,
 ) -> Result<&'static str, String> {
-    if !valid_worker_id(worker_id) || machine_token.is_empty()
-        || !matches!(protocol_version, 3 | 4)
+    // #869: protocol 5 always names its engine; 3 and 4 never do.
+    let engine_ok = match (protocol_version, engine_id) {
+        (3 | 4, None) => true,
+        (5, Some("llama.cpp" | "nord")) => true,
+        _ => false,
+    };
+    if !valid_worker_id(worker_id) || machine_token.is_empty() || !engine_ok
         || model_sha256.len() != 64 || !model_sha256.bytes().all(|b|
             b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
         return Err("Nieprawidłowa gotowość lokalnego modelu".into());
     }
     let endpoint = coordinator_endpoint(base, "ready")?;
     let nonce = random_nonce()?;
+    let mut body = serde_json::json!({
+        "worker_id": worker_id, "token": machine_token, "nonce": nonce,
+        "model_sha256": model_sha256, "protocol_version": protocol_version,
+    });
+    if let Some(engine) = engine_id {
+        body["engine_id"] = serde_json::Value::from(engine);
+    }
     let response = update_http_client()?.post(endpoint)
-        .json(&serde_json::json!({
-            "worker_id": worker_id, "token": machine_token, "nonce": nonce,
-            "model_sha256": model_sha256, "protocol_version": protocol_version,
-        }))
+        .json(&body)
         .send().await.map_err(|_| "Arena jest niedostępna podczas zgłoszenia gotowości")?;
     if !response.status().is_success() {
         return Err("Arena odmówiła przyjęcia gotowości lokalnego Workera".into());
@@ -1301,8 +1310,12 @@ pub(crate) async fn fetch_native_inference_job(
                 .ok_or("Brak zatwierdzonego zadania".to_owned())?;
             let version = job.get("version").and_then(Value::as_u64)
                 .ok_or("Brak wersji protokołu".to_owned())?;
-            if !matches!((version, job.len()), (1, 6) | (2, 7) | (3, 8) | (4, 9)) {
+            if !matches!((version, job.len()), (1, 6) | (2, 7) | (3, 8) | (4, 9) | (5, 10)) {
                 return Err("Niezgodny format zadania".into());
+            }
+            // #869: v5 = v4 + the packaged engine it must run on.
+            if version == 5 && !matches!(job.get("engine_id").and_then(Value::as_str), Some("llama.cpp" | "nord")) {
+                return Err("Nieznany silnik zadania".into());
             }
             let job_id = job.get("job_id").and_then(Value::as_str)
                 .ok_or("Brak ID zadania".to_owned())?;
@@ -1327,7 +1340,7 @@ pub(crate) async fn fetch_native_inference_job(
             if version >= 3 && !matches!(job.get("variant").and_then(Value::as_str), Some("standard" | "elimination")) {
                 return Err("Nieznany wariant szachów".into());
             }
-            if version == 4 && !job.get("lease_token").and_then(Value::as_str)
+            if version >= 4 && !job.get("lease_token").and_then(Value::as_str)
                 .is_some_and(crate::android_model_cache::valid_digest) {
                 return Err("Nieprawidłowy token dzierżawy v4".into());
             }

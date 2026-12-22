@@ -867,14 +867,23 @@ def _prepare_game_execution_assets(white, black, *, phone_inference_enabled=Fals
     return _prepare_game_models(white, black, on_status=on_status)
 
 
+def _engine_kwargs(engine):
+    """#869: name the engine only when it is not the legacy default."""
+    return {} if engine == 'llama.cpp' else {'engine_id': engine}
+
+
 def _require_phone_pair_ready(delivery, white, black, variant):
     """Recheck the selected pair before reserving a new checkpoint."""
+    from remote_worker_phone_move_provider import required_readiness
     if variant not in ('standard', 'elimination'):
         raise ValueError('Nieznany wariant partii')
-    protocol = 3 if variant == 'elimination' else 2
     for player in (white, black):
-        if delivery.find_ready_worker(player.get('model_sha256'), protocol) is None:
-            raise RuntimeError(f"Brak gotowego telefonu dla {player['name']} z protokołem v{protocol}")
+        try:
+            protocol, engine = required_readiness(player.get('engine_id', 'llama.cpp'), variant)
+        except ValueError as exc:
+            raise RuntimeError(f"Silnik {player['name']} nie jest dostępny na telefonach") from exc
+        if delivery.find_ready_worker(player.get('model_sha256'), protocol, **_engine_kwargs(engine)) is None:
+            raise RuntimeError(f"Brak gotowego telefonu dla {player['name']} z protokołem v{protocol} ({engine})")
 
 
 def live_moves_snapshot(move):
@@ -982,7 +991,11 @@ def tournament_preflight(tournament_id):
                 sha = model.get('sha256')
                 if protocol_error is not None:
                     raise ValueError(protocol_error)
-                if phone_delivery.find_ready_worker(sha, required_protocol) is None:
+                from remote_worker_phone_move_provider import player_engine, required_readiness
+                protocol, engine = required_readiness(
+                    player_engine(model.get('runtime')),
+                    'elimination' if required_protocol == 3 else 'standard')
+                if phone_delivery.find_ready_worker(sha, protocol, **_engine_kwargs(engine)) is None:
                     raise ValueError('no ready matching phone')
             except (KeyError, TypeError, ValueError, RuntimeError, OSError, sqlite3.Error):
                 reasons.append(protocol_error or f'brak gotowego telefonu z wymaganym lokalnym modelem i protokołem v{required_protocol}')
@@ -998,6 +1011,13 @@ def tournament_preflight(tournament_id):
                 tournament_format=tournament_format))
         if not phone_mode and not runtime_available:
             reasons.append('lokalny runtime Llamafile jest niedostępny')
+        if not phone_mode:
+            try:
+                if _version_record(entry['version_id']).get('runtime') == 'nord':
+                    # #869: the nord pack never runs on the VPS.
+                    reasons.append('silnik nord działa tylko na telefonie (tryb telefonów wyłączony)')
+            except (KeyError, TypeError, RuntimeError, OSError, sqlite3.Error):
+                pass
         entry['runtime_available'] = runtime_available
         entry['download_on_demand'] = bool(
             not reasons and entry.get('download_on_demand') and
@@ -1214,6 +1234,8 @@ def tournament_loop(tournament_id):
                 player['thinking'] = player['inference']['thinking']
                 player['model_sha256'] = manifest.get('sha256')
                 player['draft_sha256'] = manifest.get('draft_sha256')
+                from remote_worker_phone_move_provider import player_engine
+                player['engine_id'] = player_engine(manifest.get('runtime'))
             if phone_inference_enabled:
                 # One admission snapshot for the new assignments; do not infer
                 # or restore admission for any historical Worker lease.
