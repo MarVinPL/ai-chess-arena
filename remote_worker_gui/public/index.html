@@ -1318,6 +1318,7 @@ async function setupLocalResourceMonitoring(invoke){
 
 void setupAndroidHardwarePanel();
 
+let httpsConnectionConfirmed=false;
 async function checkLocalBackend(){
   const message=document.getElementById('backendStatus');
   const invoke=window.__TAURI__?.core?.invoke;
@@ -1328,7 +1329,7 @@ async function checkLocalBackend(){
   try {
     const result=await invoke('worker_status');
     if(typeof result?.connected!=='boolean'||typeof result?.running!=='boolean') throw Error('Nieprawidłowy status');
-    document.getElementById('status').textContent=result.connected?'● Połączony':'● Niepołączony';
+    document.getElementById('status').textContent=(result.connected||httpsConnectionConfirmed)?'● Połączony':'● Niepołączony';
     document.getElementById('connectionStatus').textContent=result.connected?'Połączony':'Nieaktywne';
     message.textContent=String(result.message||'Lokalny backend działa.');
   }catch(_error){
@@ -1887,6 +1888,8 @@ let verifiedJobPreviewConnection=null;
 let checkingConnection=false;
 function setConnectionFeedback(state,message){
  const icons={idle:'ⓘ',checking:'◷',ok:'✓',missing:'!',rejected:'×',error:'!'};
+ // #903: the header pill follows the last HTTPS check, not only the local backend.
+ if(state!=='checking'){httpsConnectionConfirmed=state==='ok';document.getElementById('status').textContent=httpsConnectionConfirmed?'● Połączony':'● Niepołączony';}
  document.getElementById('connectionFeedback').dataset.state=state;
  document.getElementById('connectionFeedbackIcon').textContent=icons[state];
  document.getElementById('connectionFeedbackText').textContent=message;
