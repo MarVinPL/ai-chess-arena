@@ -27,9 +27,9 @@
     <button id="ag-tree" type="button" class="secondary" aria-pressed="false">Układ 2D (drzewo)</button>
     <button id="ag-fit" type="button" class="secondary">Dopasuj widok</button>
   </div>
-  <canvas id="ag-canvas" class="ag-canvas" aria-label="Graf zależności"></canvas>
+  <div class="ag-stage"><canvas id="ag-canvas" class="ag-canvas" aria-label="Graf zależności"></canvas><div id="ag-tip" class="ag-tip" role="tooltip" hidden></div></div>
   <div id="ag-info" class="ag-info" role="status">Dotknij węzła, żeby zobaczyć szczegóły i dowody krawędzi.</div>
   <ul class="ag-legend"><li><i class="ag-dot open"></i>otwarte</li><li><i class="ag-dot closed"></i>zamknięte</li><li><i class="ag-dot epic"></i>EPIC (romb)</li><li>szara strzałka: rodzic → dziecko</li><li>czerwona przerywana: blokuje →</li><li>fioletowa kropkowana: następny w kolejce</li></ul>
-  <p class="ag-muted">Widok tylko do odczytu, bez tytułów i treści Issues. Brak danych oznacza UNKNOWN, nie brak blokady. Powiązania zamykające (closing references) są poza zakresem (PARTIAL/UNKNOWN).</p>
+  <p class="ag-muted">Widok tylko do odczytu, bez treści Issues. Najedź na węzeł albo go dotknij, żeby zobaczyć pełny tytuł. Brak danych oznacza UNKNOWN, nie brak blokady. Powiązania zamykające (closing references) są poza zakresem (PARTIAL/UNKNOWN).</p>
 </main>
 <script src="/assets/arena-graph.js"></script></body></html>

@@ -74,7 +74,7 @@ class FakeGitHub:
     def issue_row(self, n):
         d = self.nodes[n]
         row = {"id": 10_000 + n, "number": n, "state": d["state"], "updated_at": d["updated_at"],
-               "title": SECRET, "body": d.get("body", SECRET), "repository_url": ag.ORIGIN + API,
+               "title": d.get("title", f"Zadanie {n}"), "body": d.get("body", SECRET), "repository_url": ag.ORIGIN + API,
                "labels": [{"id": i, "name": LABELS[i], "color": "fff"} for i in d["labels"]]}
         if d["kind"] == "PR":
             row["pull_request"] = {"url": "x"}
@@ -338,7 +338,7 @@ class LiveProfile(unittest.TestCase):
                 self.fail("print")
         self.assertEqual(names, {"dataclasses", "datetime", "hashlib", "json", "os", "re",
                                  "time", "tools.arena_graph_https",
-                                 "tools.arena_graph_offline"})
+                                 "tools.arena_graph_offline", "tools.arena_graph_title"})
 
     def test_L15_parent_mismatch(self):
         gh = FakeGitHub(repo())
@@ -436,6 +436,24 @@ class LiveProfile(unittest.TestCase):
         self.assertNotIn("blocked_by", by[4]["edges"])
         self.assertIn("BLOCKED_BY", doc["reasons"])
         self.assertEqual(doc["status"], "PARTIAL")
+
+    def test_L24_titles_are_sanitized_and_kept_out_of_the_emitted_document(self):
+        nodes = repo()
+        nodes[1]["title"] = "EPIC: graf\n" + "gh" + "s_" + "x" * 36
+        nodes[2]["title"] = None
+        gh = FakeGitHub(nodes)
+
+        def mutate(g):
+            g.nodes[4].update(title="Nowy tytuł", updated_at="2026-12-19T01:00:00Z")
+        gh.before_b = mutate
+        doc, inv = run(gh)
+        by = {n["number"]: n for n in inv}
+        self.assertEqual(doc["status"], "COMPLETE", doc["reasons"])
+        self.assertEqual(by[1]["title"], "EPIC: graf [usunięto]")
+        self.assertIsNone(by[2]["title"])
+        self.assertEqual(by[4]["title"], "Nowy tytuł")  # drift re-read wins
+        self.assertEqual(by[7]["title"], "Zadanie 7")   # PRs have titles too
+        self.assertNotIn("Zadanie", json.dumps(doc, ensure_ascii=False))  # stdout goes to the journal
 
 
 if __name__ == "__main__":

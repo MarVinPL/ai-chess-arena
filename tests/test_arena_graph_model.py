@@ -203,10 +203,19 @@ class Model(unittest.TestCase):
 
     def test_M17_no_text_fields(self):
         nodes = [node(1, label_ids=[4])]
-        nodes[0]["title"] = "SECRET"
         nodes[0]["body"] = "SECRET"
+        nodes[0]["token"] = "SECRET"
         _, data, _ = md.build(doc(), nodes)
         self.assertNotIn(b"SECRET", data)
+
+    def test_M22_optional_title_is_sanitized_and_old_inventory_still_works(self):
+        nodes = [node(1, title="Graf\nEPIC-ów"), node(2, title="gh" + "s_" + "x" * 36), node(3, title=None), node(4)]
+        m, _, _ = md.build(doc(), nodes)
+        self.assertEqual([n.get("title") for n in m["nodes"]], ["Graf EPIC-ów", "[usunięto]", None, None])
+        self.assertNotIn("title", by(m)[3])
+        self.assertNotIn("title", by(m)[4])
+        with self.assertRaises(md.ModelError):
+            md.build(doc(), [node(1, title=["x"])])
 
     def test_M18_counts(self):
         nodes = [node(1, label_ids=[1]), node(2, kind="PR", draft=True), node(3, state="closed")]
@@ -224,7 +233,7 @@ class Model(unittest.TestCase):
                 names.add(n.module)
             elif isinstance(n, ast.Call) and getattr(n.func, "id", None) == "print":
                 self.fail("print")
-        self.assertEqual(names, {"hashlib", "json", "os"})
+        self.assertEqual(names, {"hashlib", "json", "os", "tools.arena_graph_title"})
 
     def test_M20_main_writes_slots(self):
         nodes = [node(1), node(2)]
