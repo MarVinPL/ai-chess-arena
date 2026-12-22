@@ -928,15 +928,24 @@ async fn list_phone_models(server: String, worker_id: String) -> Result<serde_js
 // download through the existing verified path, remember native readiness
 // and report the outcome so the Arena releases the hold.
 #[tauri::command]
-async fn download_phone_model(server: String, worker_id: String, model_id: u64, version_id: u64)
+async fn download_phone_model(app: tauri::AppHandle, server: String, worker_id: String, model_id: u64, version_id: u64)
     -> Result<serde_json::Value, String> {
     #[cfg(target_os = "android")]
     {
         let hold = android_update_coordinator::request_preparation(&server, &worker_id, model_id, version_id).await?;
         let reservation = hold.id().to_owned();
+        // Issue #926: display-only progress for the page; bytes and hashes are checked natively.
+        let mut throttle = android_model_download::ProgressThrottle::default();
+        let progress = move |received: u64, total: u64| {
+            use tauri::Emitter;
+            if throttle.due(std::time::Instant::now(), received, total) {
+                let _ = app.emit("phone-model-download-progress",
+                    serde_json::json!({"received": received, "total": total}));
+            }
+        };
         let outcome = async {
             let (path, _protocol, _local_proof, memory_estimate) =
-                android_model_quic::download_reserved_preparation(server.clone(), worker_id.clone(), |_, _| {}).await?;
+                android_model_quic::download_reserved_preparation(server.clone(), worker_id.clone(), progress).await?;
             record_native_ready(&path)?;
             let digest = path.file_name().and_then(|n| n.to_str())
                 .and_then(|n| n.strip_suffix(".gguf")).ok_or("Nieprawidłowa nazwa GGUF")?.to_owned();
@@ -957,7 +966,7 @@ async fn download_phone_model(server: String, worker_id: String, model_id: u64, 
         }
     }
     #[cfg(not(target_os = "android"))]
-    { let _ = (server, worker_id, model_id, version_id); Err("Android required".into()) }
+    { let _ = (app, server, worker_id, model_id, version_id); Err("Android required".into()) }
 }
 
 // Independent of native inference dispatch; #395/#398 must enforce resource limits.

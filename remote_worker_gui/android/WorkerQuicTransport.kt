@@ -35,6 +35,10 @@ object WorkerQuicTransport {
     @JvmStatic
     private external fun nativePreparationAllowed(force: Boolean): Boolean
 
+    // Display only. Registered by Rust together with the lease check.
+    @JvmStatic
+    private external fun nativeTransferProgress(received: Long, total: Long)
+
     private fun requirePreparation(force: Boolean = false) {
         check(nativePreparationAllowed(force)) { "GGUF preparation lease revoked" }
     }
@@ -249,6 +253,7 @@ object WorkerQuicTransport {
                         requirePreparation()
                         stream.write(bytes)
                         sha.update(bytes)
+                        nativeTransferProgress(received, expectedBytes)
                         byteBuffer.clear()
                         request.read(byteBuffer)
                     } catch (e: Exception) {
