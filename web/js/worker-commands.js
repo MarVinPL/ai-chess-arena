@@ -5,11 +5,11 @@
   'use strict';
   if (typeof window === 'undefined' || typeof fetch !== 'function' || !window.ArenaWorkerActions) return;
   var READ = { credentials: 'same-origin', cache: 'no-store' };
-  var KINDS = { connect: 'Sprawdź połączenie', start: 'Start', stop: 'Stop po ruchu', update: 'Aktualizuj aplikację' };
-  var NAMES = { connect: KINDS.connect, start: KINDS.start, stop: KINDS.stop, download: 'Pobierz model', remove: 'Usuń model', update: KINDS.update };
+  var KINDS = { connect: 'Sprawdź połączenie', start: 'Start', stop: 'Stop po ruchu', update: 'Aktualizuj aplikację', compare: 'Porównaj', compare_pause: 'Wstrzymaj porównanie' };
+  var NAMES = { connect: KINDS.connect, start: KINDS.start, stop: KINDS.stop, download: 'Pobierz model', remove: 'Usuń model', update: KINDS.update, compare: KINDS.compare, compare_pause: KINDS.compare_pause };
   var STATES = {
     queued: 'Czeka, aż telefon odbierze', delivered: 'Telefon odebrał, wykonuje', done: 'Wykonane',
-    refused: 'Telefon odmówił', expired: 'Wygasło bez odpowiedzi', replaced: 'Zastąpione przez Stop'
+    refused: 'Telefon odmówił', expired: 'Wygasło bez odpowiedzi', replaced: 'Zastąpione nowszym poleceniem'
   };
   var REASONS = {
     stopped_on_phone: 'na telefonie kliknięto Stop, więc Start trzeba tam nacisnąć ręcznie',

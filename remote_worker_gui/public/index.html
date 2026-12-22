@@ -970,7 +970,30 @@ async function runUpdateCommand(command){
  if(!error)return null;
  command.detail=error.slice(0,200);return 'failed';
 }
+// The first ready engine that still has positions to answer. The run takes long,
+// so "done" means it has started; a quick failure is reported instead.
+async function runCompareCommand(command){
+ if(comparisonStarted)return null;
+ if(phoneWorkerEnabled||phoneWorkerRunning||phoneModelBusy||localModelProbeInFlight||testUpdateBusy)return 'busy';
+ if(panelControlFlag('compare-paused'))return 'stopped_on_phone';
+ const invoke=window.__TAURI__.core.invoke;
+ const status=await invoke('engine_comparison_status');
+ if(status.live)return null;
+ if(!status.ready.length){command.detail='Żaden silnik nie jest gotowy';return 'failed';}
+ const saved=(await invoke('engine_comparison_results')).contenders;
+ const next=status.ready.find(r=>!saved.some(c=>c.contender===r.contender&&(c.error||c.done>=c.total)));
+ if(!next){command.detail='Gotowe silniki mają komplet odpowiedzi albo uszkodzony zapis';return 'failed';}
+ // The switch may have changed while the phone was asked.
+ if(!allowPanelControl.checked)return 'stopped_on_phone';
+ comparison=status;
+ const run=startComparison(next.engine);
+ const error=await Promise.race([run,new Promise(resolve=>setTimeout(()=>resolve(null),3000))]);
+ if(!error)return null;
+ command.detail=error.slice(0,200);return 'failed';
+}
 async function runPanelCommand(kind,command){
+ if(kind==='compare')return runCompareCommand(command);
+ if(kind==='compare_pause'){if(comparisonStarted)await window.__TAURI__.core.invoke('engine_comparison_pause');return null;}
  if(kind==='stop'){stopNewPhoneJobs();return null;}
  if(kind==='connect'){
   // While jobs are accepted this poll itself proves the connection; do not interrupt them.
@@ -1007,7 +1030,7 @@ async function pollPanelCommand(){
   if(result?.state!=='command'||!connectionIsCurrent(snapshot))return;
   let reason='failed';
   try{reason=allowPanelControl.checked?await runPanelCommand(result.kind,result):'stopped_on_phone';}catch(_){reason='failed';}
-  const names={connect:'sprawdzenie połączenia',start:'Start',stop:'Stop',download:'pobranie modelu',remove:'usunięcie modelu',update:'aktualizacja aplikacji'};
+  const names={connect:'sprawdzenie połączenia',start:'Start',stop:'Stop',download:'pobranie modelu',remove:'usunięcie modelu',update:'aktualizacja aplikacji',compare:'porównanie silników',compare_pause:'wstrzymanie porównania'};
   panelControlStatus.textContent='Polecenie z panelu: '+(names[result.kind]||'nieznane')+(reason?' — odmowa.':' — wykonane.');
   await invoke('report_panel_command',{server:snapshot.server,workerId:snapshot.workerId,commandId:result.command_id,reason,detail:result.detail??null});
  }catch(_){/* no network or an older Arena: the next poll tries again */}
@@ -1282,20 +1305,31 @@ async function refreshComparison(force){
 }
 // The phone must not sleep during a long run; without the lock the run still resumes.
 async function comparisonKeepAwake(){try{comparisonLock=await navigator.wakeLock?.request('screen');}catch(error){comparisonLock=null;}}
-document.getElementById('comparisonStart').addEventListener('click',async event=>{
- const engine=event.target?.dataset?.compare,invoke=window.__TAURI__?.core?.invoke;
- if(!engine||comparisonStarted||typeof invoke!=='function')return;
+// Resolves when the run ends: null when complete, else why it stopped.
+async function startComparison(engine){
+ const invoke=window.__TAURI__?.core?.invoke;
+ if(!engine||comparisonStarted||typeof invoke!=='function')return null;
+ let failure=null;
  comparisonStarted=true;comparisonError='';comparisonFollow=true;comparisonRenderStatus();
  void comparisonKeepAwake();
  const chosen=comparison.ready.find(r=>r.engine===engine);
  try{await invoke('engine_comparison_start',{engine});comparisonError='Gotowe: '+comparisonName(chosen?.contender||engine)+' ma komplet odpowiedzi.';}
- catch(error){comparisonError=String(error||'nieznany błąd')+'. Zapisane odpowiedzi zostają, a ten sam przycisk wznawia test.';}
+ catch(error){failure=String(error||'nieznany błąd');comparisonError=failure+'. Zapisane odpowiedzi zostają, a ten sam przycisk wznawia test.';}
  comparisonStarted=false;void comparisonLock?.release?.().catch(()=>{});comparisonLock=null;
  comparisonBusy=false;await refreshComparison(true);
+ return failure;
+}
+// A pause pressed on the phone wins until a comparison is started on the phone.
+document.getElementById('comparisonStart').addEventListener('click',event=>{
+ const engine=event.target?.dataset?.compare;
+ if(!engine)return;
+ setPanelControlFlag('compare-paused',false);
+ return startComparison(engine);
 });
 document.getElementById('comparisonPause').addEventListener('click',async()=>{
  const invoke=window.__TAURI__?.core?.invoke;if(typeof invoke!=='function')return;
  document.getElementById('comparisonPause').disabled=true;
+ setPanelControlFlag('compare-paused',true);
  try{await invoke('engine_comparison_pause');}catch(error){comparisonError=String(error);}
  void refreshComparison(false);
 });

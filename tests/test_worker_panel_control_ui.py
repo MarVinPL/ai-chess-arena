@@ -93,6 +93,30 @@ function app(){
  assert.deepEqual(Object.keys(c.models[1][1]),['commandId']); // the page never names a file
  assert.equal(c.calls.filter(x=>x[0]==='report_panel_command').at(-1)[1].detail,'Arena odmówiła');
  assert.equal(c.phoneModelBusy,false);
+// Engine comparison: the first unfinished ready engine; a pause on the phone wins.
+ c=app();await c.settle();await c.toggle(true);
+ const runs=[];let ready=[{engine:'nord',contender:'n'},{engine:'llama.cpp',contender:'l'}],saved=[{contender:'n',done:200,total:200}],startError=null;
+ const base=c.window.__TAURI__.core.invoke;
+ c.setTimeout=setImmediate;                           // the start's error arrives before the wait ends
+ c.window.__TAURI__.core.invoke=async(name,args)=>{
+  if(name==='engine_comparison_status')return {ready,live:null};
+  if(name==='engine_comparison_results')return {contenders:saved};
+  if(name==='engine_comparison_pause'){runs.push('pause');return;}
+  return base(name,args);
+ };
+ c.startComparison=engine=>{runs.push(engine);return Promise.resolve(startError);};
+ await c.command('compare');await c.command('compare_pause');
+ assert.deepEqual(runs,['llama.cpp']);                  // nothing runs, so nothing to pause
+ c.comparisonStarted=true;await c.command('compare_pause');await c.command('compare');c.comparisonStarted=false;
+ assert.deepEqual(runs,['llama.cpp','pause']);
+ vm.runInContext("setPanelControlFlag('compare-paused',true)",c);await c.command('compare');
+ vm.runInContext("setPanelControlFlag('compare-paused',false)",c);
+ c.phoneWorkerEnabled=true;await c.command('compare');c.phoneWorkerEnabled=false;
+ saved=[{contender:'n',done:200,total:200},{contender:'l',done:200,total:200}];await c.command('compare');
+ ready=[];await c.command('compare');
+ ready=[{engine:'nord',contender:'n'}];saved=[];startError='Telefon zajęty';await c.command('compare');
+ assert.deepEqual(c.reasons(),[null,null,null,null,'stopped_on_phone','busy','failed','failed','failed']);
+ assert.equal(c.calls.filter(x=>x[0]==='report_panel_command').at(-1)[1].detail,'Telefon zajęty');
 // App update (test app): done once the APK is here, although installing never returns.
  c=app();await c.settle();await c.toggle(true);
  let found,installs=0,outcome=()=>new Promise(()=>{});

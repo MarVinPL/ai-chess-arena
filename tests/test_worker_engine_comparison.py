@@ -66,7 +66,8 @@ const invoke=(name,args)=>{calls.push([name,args]);
  if(name==='engine_comparison_results')return Promise.resolve(structuredClone(data));
  if(name==='engine_comparison_start')return new Promise((ok,fail)=>{finish={ok,fail};});
  return Promise.resolve();};
-const context=vm.createContext({window:{__TAURI__:{core:{invoke}}},setInterval(){},setTimeout,structuredClone,
+const flags=[];
+const context=vm.createContext({setPanelControlFlag:(name,on)=>flags.push([name,on]),window:{__TAURI__:{core:{invoke}}},setInterval(){},setTimeout,structuredClone,
  navigator:{clipboard:{writeText:async t=>{copied=t;}}},
  document:{hidden:false,getElementById:get,createElement:t=>new El(t),addEventListener(){},querySelector:()=>null}});
 const tick=()=>new Promise(r=>setImmediate(r));
@@ -92,6 +93,8 @@ const contender=(name,extra)=>({contender:name,total:200,done:2,accepted:1,good:
 
  const running=get('comparisonStart').listeners.click({target:start[0]});await tick();
  assert.deepEqual({...calls.at(-1)[1]},{engine:'nord'});
+ assert.deepEqual(flags,[['compare-paused',false]]);
+ get('comparisonPause').listeners.click();await tick();assert.deepEqual(flags.at(-1),['compare-paused',true]);
  status.live={contender:nord,stage:'thinking',done:2,total:200,position:{id:'e3',phase:'endgame',fen},seconds:7,pausing:false};
  data={contenders:[contender(nord)],pairs:[]};
  await context.refreshComparison(false);
