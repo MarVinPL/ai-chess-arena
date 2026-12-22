@@ -691,7 +691,7 @@ def test_journal_init_blocks_direct_sql_for_the_fenced_worker(endpoint):
              (WORKER_ID, "job_12345678", time.time() + 30, time.time())),
             ("INSERT INTO worker_inference_assignments (worker_id,job_id,job_json,created_at) VALUES (?,?,?,?)",
              (WORKER_ID, "job_12345678", "{}", 1)),
-            ("INSERT INTO worker_inference_capabilities VALUES (?,?,?,?)", (WORKER_ID, "a"*64, 1, 2)),
+            ("INSERT INTO worker_inference_capabilities (worker_id,model_sha256,checked_at,protocol_version) VALUES (?,?,?,?)", (WORKER_ID, "a"*64, 1, 2)),
             ("INSERT INTO worker_update_holds VALUES (?,?,?,?)", (WORKER_ID, "a"*64, 1, 2)),
             ("INSERT INTO worker_update_pause_requests VALUES (?,?,?,?,?,?)",
              (WORKER_ID, "job_12345678", "req_12345678", "requested", 1, None)),

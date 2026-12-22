@@ -124,7 +124,7 @@ def test_windows_exports_only_worker_tree_and_pinned_setup_inputs():
     assert job.index("git update-index") < job.index("submodule update")
     assert job.index("python scripts/verify_cached_setup_node.py") < job.index("uses: ./.github/actions/setup-node")
     assert "0x8664" in job and "Get-AuthenticodeSignature" in job
-    assert "retention-days: 90" in job
+    assert "retention-days: 7" in job
 
 
 def test_rust_cache_pin_on_active_paths_only():

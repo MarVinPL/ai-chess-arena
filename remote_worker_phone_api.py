@@ -41,6 +41,8 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
         fields = set(payload)
         if path.endswith("/ready") and "protocol_version" in fields:
             fields.remove("protocol_version")
+            # #869: engine_id only together with protocol_version (v5).
+            fields.discard("engine_id")
         if fields != (
             {"worker_id", "token", "nonce", "model_sha256"}
             if path.endswith("/ready") else
@@ -178,6 +180,7 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
             from remote_worker_inference_delivery import WorkerInferenceDelivery
             response["state"] = WorkerInferenceDelivery(db).register_local_ready(
                 worker_id, payload["model_sha256"], payload.get("protocol_version", 2), machine_token=token,
+                engine_id=payload.get("engine_id"),
             )
         elif path.endswith("/job-result"):
             from remote_worker_inference_delivery import WorkerInferenceDelivery

@@ -52,7 +52,7 @@ Panel Android zastępuje poglądowe suwaki osiem razy wersjonowanymi stanami lim
 
 ## Automatyczna kompilacja bez dystrybucji (#441 A)
 
-PR i main wykonują pełne kontrolne buildy Android ARM64, z podpisem debug, kontrolą historycznego certyfikatu, wersji i sumy SHA-256, bez publikacji APK. Wynik compile-only nie stanowi wydania, autoryzacji instalacji ani dowodu fizycznego działania Workera. Autoryzowany Trusted Release nadal odrębny; nie zmienia się wersjonowanie, rejestr ani chronione klucze.
+PR i main wykonują pełne kontrolne buildy Android ARM64 w wariancie release, z jednorazowym podpisem debug runnera, kontrolą historycznego certyfikatu, wersji i sumy SHA-256, bez publikacji APK. Wynik compile-only nie stanowi wydania, autoryzacji instalacji ani dowodu fizycznego działania Workera. Autoryzowany Trusted Release nadal odrębny; nie zmienia się wersjonowanie, rejestr ani chronione klucze.
 
 ## Natywne bramki preferencji (#295, etap A)
 
@@ -288,11 +288,15 @@ Lokalny test w aplikacji (`android_nord_pack.rs`, decyzja właściciela z 21.12.
 
 ### Wykaz i wybór silników (#864)
 
-`android_engine_catalog.rs` zawiera stały wykaz silników z APK: identyfikator, zgodne modele, przypięty commit i informację, czy silnik liczy zadania Areny (dziś tylko `llama.cpp`). Ani Arena, ani zadanie, ani WebView nie mogą dodać silnika, ścieżki lub wersji. Komenda `list_worker_engines` tylko odczytuje stan: brak w APK, nieobsługiwany procesor (nord wymaga `dotprod` i `fp16`), wyłączony, brak modelu albo gotowy.
+`android_engine_catalog.rs` zawiera stały wykaz silników z APK: identyfikator, zgodne modele, przypięty commit i informację, czy silnik liczy zadania Areny (od #869 oba silniki). Ani Arena, ani zadanie, ani WebView nie mogą dodać silnika, ścieżki lub wersji. Komenda `list_worker_engines` tylko odczytuje stan: brak w APK, nieobsługiwany procesor (nord wymaga `dotprod` i `fp16`), wyłączony, brak modelu albo gotowy.
 
 `set_worker_engine_enabled` wymaga wspólnego pozwolenia na lokalną operację, więc odmawia podczas zadania, ładowania lub pobierania modelu GGUF. To samo pozwolenie trzyma test 5 ruchów nord, dlatego nord i llama.cpp nie liczą równocześnie. Wybór jest w plikach aplikacji i przetrwa restart oraz aktualizację: znacznik `llama-engine-disabled` w katalogu prywatnym oznacza wyłączony llama.cpp, a nieczytelny znacznik też jest traktowany jak wyłączenie.
 
 Wyłączony llama.cpp wstrzymuje wyłącznie zgłaszanie gotowości (stan `engine_disabled`). Wcześniej przydzielone zadanie, STOP i odzyskiwanie działają bez zmian. Nie ma automatycznego przejścia na inny silnik. Aplikacja testowa Qwen4 i wersje desktopowe nie pokazują tej sekcji.
+
+### Zadania Areny na silniku nord (#869)
+
+Telefon zgłasza pakiet Qwen4 do Areny tylko wtedy, gdy llama.cpp jest wyłączony, a nord jest włączony, ma zgodny procesor i pobrany, sprawdzony pakiet. Gotowość ma wtedy protokół 5, `engine_id = nord` i SHA-256 kanonicznego manifestu pakietu (`pack_manifest_sha256`, ten sam co `nord_pack_manifest.py` po stronie serwera). Jeden telefon zgłasza jeden silnik naraz. Zadanie v5 dla nord (`android_nord_executor.rs`) nigdy nie trafia do llama.cpp ani Termux. Przydział jest sprawdzany dwukrotnie, a STOP Areny jest odczytywany co sekundę ze skrótem dzierżawy, jak w v4. Silnik zostaje załadowany między ruchami partii (ładowanie ok. 25 s). STOP, błąd albo upływ czasu zabija i zbiera proces silnika, i dopiero potem powstaje trwały raport STOP. Ruch jest wysyłany jako wynik v2 z tokenem dzierżawy, a STOP zauważony po ruchu ma pierwszeństwo. Wyłączenie nord, test 5 ruchów i usunięcie pakietu zamykają załadowany silnik. Po stronie serwera zadania nord włącza osobno `ARENA_NORD_DISPATCH_ENABLED=1`. Fizyczny test na telefonie (E4) jest wymagany przed użyciem w turniejach.
 
 ### Wnioski z testu na telefonie do wersji produkcyjnej (21.12.2026)
 
@@ -308,3 +312,9 @@ Test na Redmi Note 14 Pro+ (HyperOS 3, Android 16) wykazał problemy, które dot
 ## Odbiór zapisu przerwanej partii (#308, nieaktywny)
 
 `android_resume_checkpoint.rs` rezerwuje generację, pobiera zapis i sprawdza kolejno metadane, rozmiar (do 1 MiB), SHA-256, wersję schematu i identyfikator zadania. Po transferze ponownie porównuje generację poświadczenia w CredentialVault. Wynik jest tylko w pamięci i traci ważność razem z rezerwacją. Moduł jest wyłączony stałą w kodzie i nie ma jeszcze wywołania z interfejsu; użyje go odtworzenie partii w #309. Testy obejmują lokalny serwer HTTP; test na telefonie: NOT VERIFIED.
+
+## Wariant release APK
+
+Kompilacja kontrolna i zaufane wydanie budują wariant `release`: Rust z optymalizacją, bez `debuggable`, bez zgody na nieszyfrowany HTTP w WebView i z usuniętymi symbolami debugowania. `android/configure_release_build.py` po `tauri android init` ustawia podpis jednorazowym kluczem debug runnera, a zaufane wydanie w odizolowanym jobie zastępuje go dotychczasowym kluczem Workera. Certyfikat i identyfikator pakietu się nie zmieniają, więc aktualizacja instaluje się na poprzednią wersję.
+
+R8 pozostaje wyłączony, bo Rust wywołuje klasy Workera po nazwie przez JNI. `android/verify_apk_release_variant.py` odrzuca APK z `debuggable` lub `usesCleartextTraffic`, a joby atestacji i podpisu ponownie odrzucają APK z `debuggable`. Skrypty kontroli ikon i backupu czytają ścieżki z tabeli zasobów, bo wariant release je skraca. Warmup Gradle i lokalne skrypty pomiarowe nadal budują wariant debug i nie publikują APK.

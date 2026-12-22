@@ -1,13 +1,12 @@
 name: Worker release index (Issue #856)
 
-# Rebuilds index.json for all Worker apps and both channels from the published
-# releases. No signing secrets and no PR events. A failed build keeps the
+# Rebuilds index.json for the Android Worker and both channels from the published
+# releases. Windows keeps its own index: worker-windows-stable/latest.json. No signing secrets and no PR events. A failed build keeps the
 # previously published index.
 on:
   workflow_run:
     workflows:
       - Android Worker trusted signing and release
-      - Windows Worker trusted update signing (Issue #724)
     types: [completed]
   # Drops releases deleted by hand on GitHub.
   schedule:
@@ -59,6 +58,6 @@ jobs:
           if ! gh release view worker-index >/dev/null 2>&1; then
             gh release create worker-index --target "$GITHUB_SHA" --prerelease --latest=false \
               --title 'Worker: indeks wydań' \
-              --notes 'Plik index.json wskazuje najnowsze wydania aplikacji Worker w obu kanałach. Nie zawiera instalatorów.'
+              --notes 'Plik index.json wskazuje najnowsze wydania Workera Android w obu kanałach. Nie zawiera instalatorów.'
           fi
           gh release upload worker-index "$RUNNER_TEMP/index.json" --clobber

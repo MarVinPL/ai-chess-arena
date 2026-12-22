@@ -69,6 +69,29 @@ def _legacy_catalogue_version(connection, model_id):
     return row[0] if row else None
 
 
+def _resolve_nord_pack(row, snapshot, metadata, *, model_id, version_id, scope, license_name):
+    """#869 E2: the pinned multi-file Qwen4 nord pack instead of one GGUF.
+
+    Identity is the manifest digest compiled into the code; the database can
+    only select it, never redefine it. No download URL: phones fetch the pack
+    themselves from the pinned revision.
+    """
+    import nord_pack_manifest as nord
+    pin = nord.artifact_pin(version_id)
+    if ((row['repo_id'], row['revision']) != (nord.REPO_ID, nord.REVISION) or
+            metadata.get('source_path') != nord.SOURCE_PATH or
+            metadata.get('pack_manifest_sha256') != nord.MANIFEST_SHA256 or
+            (row['sha256'], row['size_bytes']) != (pin['sha256'], pin['size_bytes']) or
+            snapshot.get('artifact_pin') != pin or 'draft_pin' in snapshot or
+            row['source'] != f'https://huggingface.co/{nord.REPO_ID}' or
+            is_excluded_model_identity(name=row['name'], source=row['source'], metadata=metadata)):
+        raise AllowlistError('Pakiet nord różni się od przypiętego manifestu')
+    return {
+        **pin, 'model_id': model_id, 'decision_id': row['decision_id'], 'repo_id': nord.REPO_ID,
+        'revision': nord.REVISION, 'scope': scope, 'license': license_name,
+    }
+
+
 def resolve_admitted_artifact(connection: sqlite3.Connection, *,
                              model_id: int, version_id: int, scope: str) -> dict:
     """Return the exact active GGUF decision from the caller's SQLite snapshot.
@@ -80,9 +103,12 @@ def resolve_admitted_artifact(connection: sqlite3.Connection, *,
             type(version_id) is not int or version_id < 1 or
             not isinstance(scope, str) or not scope.strip()):
         raise AllowlistError('Wymagane są identyfikatory modelu, wersji i zakres')
+    # Older isolated schemas have no runtime column: those are GGUF only.
+    runtime_column = ('v.runtime' if 'runtime' in {
+        r[1] for r in connection.execute('PRAGMA table_info(model_versions)')} else "''")
     cursor = connection.execute('''SELECT d.repo_id,d.revision,d.snapshot_json,d.status,
         m.name,m.active,m.format,v.license,v.license_verified,v.sha256,v.size_bytes,
-        v.source,v.metadata_json,h.id AS decision_id,h.event AS history_event,
+        v.source,v.metadata_json,''' + runtime_column + ''' AS runtime,h.id AS decision_id,h.event AS history_event,
         h.repo_id AS history_repo,h.revision AS history_revision,h.snapshot_json AS history_snapshot
         FROM model_admission_decisions d
         JOIN league_models m ON m.id=d.model_id
@@ -119,6 +145,9 @@ def resolve_admitted_artifact(connection: sqlite3.Connection, *,
             not license_name.strip() or not isinstance(row['license'], str) or
             row['license'].casefold() != license_name.casefold()):
         raise AllowlistError('Licencja nie odpowiada zatwierdzonej decyzji')
+    if row['runtime'] == 'nord':
+        return _resolve_nord_pack(row, snapshot, metadata, model_id=model_id,
+                                  version_id=version_id, scope=scope, license_name=license_name)
     path = metadata.get('source_path')
     digest, size = row['sha256'], row['size_bytes']
     if (not isinstance(path, str) or not path.lower().endswith('.gguf') or
