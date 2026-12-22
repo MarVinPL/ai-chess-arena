@@ -20,15 +20,15 @@ import time
 
 from remote_worker_tokens import WorkerTokenStore
 
-KINDS = ('connect', 'start', 'stop', 'download', 'remove')
+KINDS = ('connect', 'start', 'stop', 'download', 'remove', 'update')
 # These need an app that reports its cached models (stage B).
 MODEL_KINDS = ('download', 'remove')
-REASONS = ('stopped_on_phone', 'not_connected', 'busy', 'unsupported', 'failed', 'no_wifi')
+REASONS = ('stopped_on_phone', 'not_connected', 'busy', 'unsupported', 'failed', 'no_wifi', 'up_to_date')
 AGENT = 'claude'
 TTL_SECONDS = 600
 # After delivery the phone has this long to report before the panel stops waiting.
 REPORT_SECONDS = 120
-# A download may take as long as its reservation and a slow network.
+# A model download or app update may take as long as a slow network needs.
 DOWNLOAD_REPORT_SECONDS = 1800
 MAX_CACHED = 16
 MAX_DETAIL = 200
@@ -40,7 +40,7 @@ _DIGEST = re.compile(r'[0-9a-f]{64}\Z')
 _COMMANDS = '''CREATE TABLE IF NOT EXISTS worker_remote_commands (
     seq INTEGER PRIMARY KEY AUTOINCREMENT, command_id TEXT NOT NULL UNIQUE,
     worker_id TEXT NOT NULL,
-    kind TEXT NOT NULL CHECK(kind IN ('connect','start','stop','download','remove')),
+    kind TEXT NOT NULL CHECK(kind IN ('connect','start','stop','download','remove','update')),
     state TEXT NOT NULL CHECK(state IN ('queued','delivered','done','refused','expired','replaced')),
     reason TEXT, actor TEXT NOT NULL, created_at REAL NOT NULL, expires_at REAL NOT NULL,
     delivered_at REAL, finished_at REAL,
@@ -49,7 +49,7 @@ _COMMANDS = '''CREATE TABLE IF NOT EXISTS worker_remote_commands (
 
 
 def _report_seconds(kind):
-    return DOWNLOAD_REPORT_SECONDS if kind == 'download' else REPORT_SECONDS
+    return DOWNLOAD_REPORT_SECONDS if kind in ('download', 'update') else REPORT_SECONDS
 
 
 class CommandRefused(ValueError):
@@ -81,28 +81,27 @@ class WorkerCommands:
 
     @staticmethod
     def _migrate(db):
-        """Stage 1 allowed three kinds in a CHECK; SQLite can only rebuild the table."""
+        """Older tables allow fewer kinds in a CHECK; SQLite can only rebuild the table."""
         def outdated():
             row = db.execute("SELECT sql FROM sqlite_master WHERE type='table' "
                              "AND name='worker_remote_commands'").fetchone()
-            return row is not None and "'download'" not in row[0]
+            return row is not None and "'update'" not in row[0]
         if not outdated():
             return
         db.execute('BEGIN IMMEDIATE')
         if outdated():
-            db.execute('ALTER TABLE worker_remote_commands RENAME TO worker_remote_commands_v1')
+            db.execute('ALTER TABLE worker_remote_commands RENAME TO worker_remote_commands_old')
             db.execute(_COMMANDS)
-            old = ('seq,command_id,worker_id,kind,state,reason,actor,created_at,expires_at,'
-                   'delivered_at,finished_at,push')
-            db.execute(f'INSERT INTO worker_remote_commands ({old}) SELECT {old} FROM worker_remote_commands_v1')
-            db.execute('DROP TABLE worker_remote_commands_v1')
+            old = ','.join(row[1] for row in db.execute('PRAGMA table_info(worker_remote_commands_old)'))
+            db.execute(f'INSERT INTO worker_remote_commands ({old}) SELECT {old} FROM worker_remote_commands_old')
+            db.execute('DROP TABLE worker_remote_commands_old')
         db.commit()
 
     @staticmethod
     def _expire(db, worker_id, now):
         db.execute("UPDATE worker_remote_commands SET state='expired',finished_at=? WHERE worker_id=? "
                    "AND ((state='queued' AND expires_at<=?) OR (state='delivered' "
-                   "AND delivered_at<=?-CASE kind WHEN 'download' THEN ? ELSE ? END))",
+                   "AND delivered_at<=?-CASE WHEN kind IN ('download','update') THEN ? ELSE ? END))",
                    (now, worker_id, now, now, DOWNLOAD_REPORT_SECONDS, REPORT_SECONDS))
 
     def _authenticated(self, db, worker_id, token, now):
