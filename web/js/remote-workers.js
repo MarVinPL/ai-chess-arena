@@ -562,6 +562,8 @@
   const RELEASE_FEED_ENDPOINT = '/api/android-worker/release-candidates/v1';
   const feedChannels = {latest: 'Latest', 'pre-release': 'Pre-release'};
 
+  const TEST_APP_CODE_BASE = 2000000;
+
   // Informational only (#375): compares the reported versionCode with the newest
   // verified publication of the Worker's own channel. Never authorises installs.
   function deriveReleaseStatus(version, feed, nowSeconds = Date.now() / 1000) {
@@ -581,6 +583,10 @@
     if (version.evidence_kind !== 'package_manager' || !Number.isSafeInteger(code) || code <= 0) {
       return unknown('Nieznany: brak kodu wersji z Package Managera');
     }
+    // Test app builds number from 2000001 (scripts/qwen4_test_receiver.py).
+    if (code > TEST_APP_CODE_BASE) {
+      return unknown(`Aplikacja testowa (kod ${code}), nie porównywana z wydaniami`);
+    }
     let newest = null;
     for (const candidate of feed.candidates) {
       if (candidate?.channel !== channel || !Number.isSafeInteger(candidate.version_code)) continue;
@@ -593,6 +599,24 @@
       return {state: version.stale ? 'stale' : 'current', text: `Aktualna, najnowsze w kanale: ${release}.${stale}`};
     }
     return {state: version.stale ? 'stale' : 'outdated', text: `Dostępna nowsza wersja: ${release}.${stale}`};
+  }
+
+  // Buttons exist only after worker-credential-admin.js confirmed an ADMIN session.
+  function buildAdminActions(workerId) {
+    const actions = typeof window !== 'undefined' ? window.ArenaWorkerActions : null;
+    const list = actions ? actions.list() : [];
+    if (!list.length) return null;
+    const box = document.createElement('div');
+    box.className = 'worker-card-actions';
+    for (const {key, label} of list) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'secondary';
+      button.textContent = label;
+      button.addEventListener('click', () => actions.open(key, workerId));
+      box.append(button);
+    }
+    return box;
   }
 
   function workerCard(worker, version, updateOperations = null, releaseFeed = null) {
@@ -661,6 +685,8 @@
 
     const recentJobs = buildRecentJobs(worker);
     card.append(header, kpis, smokeTest, details, recentJobs, buildUpdateHistory(updateOperations));
+    const adminActions = buildAdminActions(worker.worker_id);
+    if (adminActions) card.append(adminActions);
     return card;
   }
 

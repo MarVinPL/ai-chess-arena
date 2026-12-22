@@ -257,7 +257,8 @@ def _dispatch_post_v2(self, path, authority, *, DB, lock, state, do_step, run_lo
                  [('Set-Cookie', arena_auth.v2_session_cookie(credentials.token))])
         return
     if path == '/api/auth/logout':
-        if not authority.logout(cookie, csrf, origin):
+        # Same Origin: always drop the browser's cookie, even for a dead session.
+        if not authority.logout(cookie, origin) and not authority.same_origin(origin):
             _send_v2(self, _DENY_403, 403)
             return
         _send_v2(self, {'ok': True}, 200, [('Set-Cookie', arena_auth.v2_expired_cookie())])

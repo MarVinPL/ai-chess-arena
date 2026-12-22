@@ -1282,6 +1282,9 @@ fn release_clock() -> Result<u64, String> {
 #[cfg(target_os = "android")]
 async fn check_android_worker_release(channel: WorkerReleaseChannel) -> Result<ReleaseInfo, String> {
     use android_update_identity::{WORKER_PACKAGE_ID, WORKER_SIGNING_CERT_SHA256};
+    if android_update_identity::TEST_APP {
+        return Err("Aplikacja testowa aktualizuje się z indeksu testowego".into());
+    }
     let id = android_update_coordinator::random_nonce()?;
     release_selection()?.begin(id.clone());
     let installed = android_update_package_manager::inspect_installed_worker_identity()?;

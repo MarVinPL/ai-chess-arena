@@ -282,11 +282,13 @@ def test_login_framing_and_uniform_denial(http):
     assert b"Set-Cookie" not in bytes(str(wrong[2]), "ascii") and "Set-Cookie" not in wrong[2]
 
 
-def test_logout_revokes_only_with_csrf(http):
-    cookie, csrf, _ = login(http, "arena")
-    assert call(http, "/api/auth/logout", "POST", {}, cookie=cookie)[0] == 403
-    status, _, headers = call(http, "/api/auth/logout", "POST", {}, cookie=cookie, csrf=csrf)
-    assert status == 200 and "Max-Age=0" in headers["Set-Cookie"]
+def test_logout_needs_origin_but_not_csrf(http):
+    cookie, _, _ = login(http, "arena")
+    assert call(http, "/api/auth/logout", "POST", {}, cookie=cookie, origin="https://evil.example")[0] == 403
+    assert call(http, "/api/state", cookie=cookie)[0] == 200
+    for _ in range(2):  # a browser holding a dead session still gets its cookie dropped
+        status, _, headers = call(http, "/api/auth/logout", "POST", {}, cookie=cookie)
+        assert status == 200 and "Max-Age=0" in headers["Set-Cookie"]
     assert call(http, "/api/state", cookie=cookie)[0] == 401
 
 
