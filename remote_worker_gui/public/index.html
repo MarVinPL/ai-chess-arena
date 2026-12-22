@@ -372,7 +372,7 @@ void refreshEngines();
 <p class="muted">Uzgodnienie nie włącza udostępniania. W razie zmiany powiązania poprzednia zgoda na serwerze może pozostać niepotwierdzona.</p>
 <p id="telemetrySharingStatus" class="muted" role="status" aria-live="polite">Udostępnianie wyłączone lokalnie; stan Areny nieznany.</p>
 </div>
-</section></section></div><section class="panel updates-panel" id="worker-tab-updates" data-worker-tab="updates" style="margin-top:16px" aria-labelledby="updateTitle"><h2 id="updateTitle">Aktualizacje aplikacji</h2><div id="testAppUpdate" hidden><h3>Aktualizacja aplikacji testowej</h3><p class="muted">Ta aplikacja testowa aktualizuje się tutaj. Opcje poniżej dotyczą oficjalnego Workera.</p><p class="muted" id="testAppUpdateState" role="status" aria-live="polite">Sprawdzanie…</p><p id="testAppUpdateNotes" hidden></p><progress id="testAppUpdateProgress" max="100" value="0" aria-label="Pobieranie aktualizacji" hidden></progress><div class="buttons"><button id="testAppUpdateCheck" type="button" class="secondary" data-icon="↻">Sprawdź aktualizację</button><button id="testAppUpdateInstall" type="button" hidden>Pobierz i zainstaluj</button></div></div><label for="updateChannel">Kanał aktualizacji</label><select id="updateChannel" aria-describedby="updateChannelHelp"><option value="latest">Latest — stabilne</option><option value="pre-release">Pre-release — testowe</option></select><p class="muted" id="updateChannelHelp">Kanał określa, które wydania zobaczysz. Sam wybór nie pobiera ani nie instaluje APK.</p><p class="muted" id="updateStatus" role="status">Sprawdź dostępne wydanie. Po pobraniu i weryfikacji APK możesz osobno rozpocząć instalację.</p><div id="windowsUpdater" hidden><button type="button" id="checkWindowsUpdate">Sprawdź aktualizację Windows</button> <button type="button" id="installWindowsUpdate" hidden>Zainstaluj aktualizację</button><p class="muted" id="windowsUpdateStatus" role="status">Aktualizator Windows przyjmuje wyłącznie wydania podpisane kluczem minisign projektu. Instalacja startuje dopiero po Twoim kliknięciu.</p></div>
+</section></section></div><section class="panel updates-panel" id="worker-tab-updates" data-worker-tab="updates" style="margin-top:16px" aria-labelledby="updateTitle"><h2 id="updateTitle">Aktualizacje aplikacji</h2><div id="testAppUpdate" hidden><h3>Aktualizacja aplikacji testowej</h3><p class="muted">Ta aplikacja testowa aktualizuje się tutaj. Opcje poniżej dotyczą oficjalnego Workera.</p><p class="muted" id="testAppUpdateState" role="status" aria-live="polite">Sprawdzanie…</p><p id="testAppUpdateNotes" hidden></p><progress id="testAppUpdateProgress" max="100" value="0" aria-label="Pobieranie aktualizacji" hidden></progress><div class="buttons"><button id="testAppUpdateCheck" type="button" class="secondary" data-icon="↻">Sprawdź aktualizację</button><button id="testAppUpdateInstall" type="button" hidden>Pobierz i zainstaluj</button></div></div><label for="updateChannel">Kanał aktualizacji</label><select id="updateChannel" aria-describedby="updateChannelHelp"><option value="latest">Latest — stabilne</option><option value="pre-release">Pre-release — testowe</option></select><p class="muted" id="updateChannelHelp">Kanał określa, które wydania zobaczysz. Sam wybór nie pobiera ani nie instaluje APK.</p><p class="muted" id="updateStatus" role="status">Sprawdź dostępne wydanie. Po pobraniu i weryfikacji APK możesz osobno rozpocząć instalację.</p><div id="windowsUpdater" hidden><label for="windowsAutoUpdate">Automatyczne aktualizacje Windows</label><select id="windowsAutoUpdate" aria-describedby="windowsAutoUpdateHelp"><option value="notify">Powiadom o nowej wersji</option><option value="auto">Instaluj sama</option><option value="off">Wyłączone</option></select><p class="muted" id="windowsAutoUpdateHelp">Sprawdzanie przy starcie i co 6 godzin w wybranym kanale (Latest albo Pre-release, czyli Nord). „Instaluj sama” pobiera, sprawdza podpis i instaluje bez pytania; aplikacja zamknie się wtedy na kilka sekund.</p><button type="button" id="checkWindowsUpdate">Sprawdź aktualizację Windows</button> <button type="button" id="installWindowsUpdate" hidden>Zainstaluj aktualizację</button><p class="muted" id="windowsUpdateStatus" role="status">Aktualizator Windows przyjmuje wyłącznie wydania podpisane kluczem minisign projektu.</p></div>
 <dl id="updateCandidateDetails" hidden aria-label="Szczegóły sprawdzonego wydania">
  <dt>Wydanie</dt><dd id="updateCandidateTag"></dd>
  <dt>versionCode</dt><dd id="updateCandidateCode"></dd>
@@ -2288,53 +2288,80 @@ document.getElementById('previewJob').addEventListener('click',async()=>{
  }finally{if(connectionIsCurrent(snapshot)&&verifiedJobPreviewConnection===connection)button.disabled=false;}
 });
 
-// Issue #724: check signed Windows updates; install only after an explicit click.
+// Issue #724: check signed Windows updates; install after a click or in "install automatically" mode.
 (()=>{
  const button=document.getElementById('checkWindowsUpdate');
  const installButton=document.getElementById('installWindowsUpdate');
  const status=document.getElementById('windowsUpdateStatus');
- if(!button||!installButton||!status)return;
+ const modeSelect=document.getElementById('windowsAutoUpdate');
+ if(!button||!installButton||!status||!modeSelect)return;
  // Show the Windows block only in the Windows app (WebView2 reports "Windows NT").
  // Android/Linux/macOS keep it hidden; the native commands are no-ops there anyway.
  const block=document.getElementById('windowsUpdater');
  const onWindows=/Windows NT/.test(String(navigator.userAgent||''))&&!/Android/i.test(String(navigator.userAgent||''));
  if(block)block.hidden=!onWindows;
  if(!onWindows)return;
+ const modeKey='arena-worker-windows-auto-update-v1';
+ const modes=['notify','auto','off'];
+ const AUTO_CHECK_MS=6*60*60*1000;
+ const readMode=()=>{try{const v=localStorage.getItem(modeKey);return modes.includes(v)?v:'notify';}catch(_){return 'notify';}};
+ modeSelect.value=readMode();
+ modeSelect.addEventListener('change',()=>{
+  const v=modes.includes(modeSelect.value)?modeSelect.value:'notify';
+  try{localStorage.setItem(modeKey,v);}catch(_){}
+  if(v!=='off')void runCheck(true);
+ });
+ // Shared channel select: "latest" = official, "pre-release" = Nord test builds.
+ const channel=()=>document.getElementById('updateChannel')?.value==='pre-release'?'pre-release':'latest';
  let busy=false;
  let offeredVersion=null;
- const hideInstall=()=>{offeredVersion=null;installButton.hidden=true;};
- button.addEventListener('click',async()=>{
+ let offeredChannel=null;
+ const hideInstall=()=>{offeredVersion=null;offeredChannel=null;installButton.hidden=true;};
+ async function install(version,chosenChannel,automatic){
   const invoke=window.__TAURI__?.core?.invoke;
-  if(!invoke){status.textContent='Sprawdzanie wymaga aplikacji Tauri.';return;}
+  if(!invoke||busy||!version)return;
+  busy=true;button.disabled=true;installButton.disabled=true;
+  status.textContent=(automatic?'Automatyczna aktualizacja: ':'')+'pobieranie i weryfikacja podpisu wersji '+version+'… Po weryfikacji aplikacja się zamknie i uruchomi instalator.';
+  try{
+   await invoke('install_windows_update',{version,channel:chosenChannel});
+  }catch(error){
+   status.textContent=typeof error==='string'?error:'Nie udało się zainstalować aktualizacji Windows.';
+   hideInstall();
+  }finally{busy=false;button.disabled=false;installButton.disabled=false;}
+ }
+ async function runCheck(automatic){
+  const invoke=window.__TAURI__?.core?.invoke;
+  if(!invoke){if(!automatic)status.textContent='Sprawdzanie wymaga aplikacji Tauri.';return;}
   if(busy)return;
+  const mode=readMode();
+  if(automatic&&mode==='off')return;
+  const chosenChannel=channel();
   busy=true;button.disabled=true;hideInstall();
   status.textContent='Sprawdzanie podpisanych aktualizacji Windows…';
+  let autoInstall=null;
   try{
-   const info=await invoke('check_windows_update');
+   const info=await invoke('check_windows_update',{channel:chosenChannel});
    if(info?.updater!=='configured'){
     status.textContent='Aktualizator Windows nie jest skonfigurowany (brak klucza publicznego minisign albo inny system).';
    }else if(info.update_available===true&&typeof info.version==='string'){
     status.textContent='Dostępna wersja '+info.version+(info.notes?': '+info.notes:'.')+' Instalacja zamknie aplikację, a instalator uruchomi ją ponownie.';
-    if(info.install_enabled===true){offeredVersion=info.version;installButton.textContent='Zainstaluj wersję '+info.version;installButton.hidden=false;}
+    if(info.install_enabled===true){
+     offeredVersion=info.version;offeredChannel=chosenChannel;
+     installButton.textContent='Zainstaluj wersję '+info.version;installButton.hidden=false;
+     if(automatic&&mode==='auto')autoInstall=info.version;
+    }
    }else{
     status.textContent='Brak nowszej podpisanej wersji Windows.';
    }
   }catch(error){
    status.textContent=typeof error==='string'?error:'Nie udało się sprawdzić aktualizacji Windows.';
   }finally{busy=false;button.disabled=false;}
- });
- installButton.addEventListener('click',async()=>{
-  const invoke=window.__TAURI__?.core?.invoke;
-  if(!invoke||busy||!offeredVersion)return;
-  busy=true;button.disabled=true;installButton.disabled=true;
-  status.textContent='Pobieranie i weryfikacja podpisu wersji '+offeredVersion+'… Po weryfikacji aplikacja się zamknie i uruchomi instalator.';
-  try{
-   await invoke('install_windows_update',{version:offeredVersion});
-  }catch(error){
-   status.textContent=typeof error==='string'?error:'Nie udało się zainstalować aktualizacji Windows.';
-   hideInstall();
-  }finally{busy=false;button.disabled=false;installButton.disabled=false;}
- });
+  if(autoInstall)await install(autoInstall,chosenChannel,true);
+ }
+ button.addEventListener('click',()=>{void runCheck(false);});
+ installButton.addEventListener('click',()=>{void install(offeredVersion,offeredChannel,false);});
+ setTimeout(()=>{void runCheck(true);},15000);
+ setInterval(()=>{void runCheck(true);},AUTO_CHECK_MS);
 })();
 autoCheckConnection();
 // Issue #887: updates of the Qwen4 test app from its own index. The page only

@@ -6,7 +6,8 @@
 //!
 //! * the updater is enabled only with a syntactically valid minisign public
 //!   key and exactly the reviewed endpoint (no key = updater OFF);
-//! * only stable `X.Y.Z` versions newer than the installed one;
+//! * only versions newer than the installed one: stable `X.Y.Z` on the Latest
+//!   channel, also `X.Y.Z-test.N` on the Nord (test) channel;
 //! * only the Windows x86_64 NSIS asset of the matching
 //!   `worker-windows-vX.Y.Z` GitHub Release of this repository;
 //! * bounded release notes and a well-formed minisign signature.
@@ -19,9 +20,85 @@
 
 use base64::Engine as _;
 
-/// The only update manifest location the Worker accepts (stage 2 publishes it).
+/// Manifest of the official channel (Latest); also the one endpoint in tauri.conf.json.
 pub(crate) const UPDATE_ENDPOINT: &str =
     "https://github.com/MarVinPL/ai-chess-arena/releases/download/worker-windows-stable/latest.json";
+/// Manifest of the test channel (Nord). Same key, same release asset rules.
+pub(crate) const NORD_ENDPOINT: &str =
+    "https://github.com/MarVinPL/ai-chess-arena/releases/download/worker-windows-nord/latest.json";
+
+/// Update channel chosen in the GUI. Only these two reviewed feeds exist.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum UpdateChannel {
+    /// Official stable releases `X.Y.Z` only.
+    Latest,
+    /// Test releases `X.Y.Z-test.N` and stable releases.
+    Nord,
+}
+
+impl UpdateChannel {
+    /// GUI values: the shared channel select uses `latest` and `pre-release`.
+    pub(crate) fn from_gui(raw: &str) -> Option<Self> {
+        match raw {
+            "latest" => Some(Self::Latest),
+            "pre-release" | "nord" => Some(Self::Nord),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn endpoint(self) -> &'static str {
+        match self {
+            Self::Latest => UPDATE_ENDPOINT,
+            Self::Nord => NORD_ENDPOINT,
+        }
+    }
+}
+
+/// `X.Y.Z` or `X.Y.Z-test.N`. A stable release sorts above its own test builds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct WorkerVersion {
+    core: [u64; 3],
+    test: Option<u64>,
+}
+
+impl WorkerVersion {
+    pub(crate) fn parse(raw: &str) -> Option<Self> {
+        let (core, test) = match raw.split_once("-test.") {
+            None => (raw, None),
+            Some((core, number)) => (core, Some(number)),
+        };
+        let core = stable_version(core)?;
+        let test = match test {
+            None => None,
+            Some(n) if !n.is_empty() && n.len() <= 9 && n.bytes().all(|c| c.is_ascii_digit())
+                && !n.starts_with('0') => Some(n.parse().ok()?),
+            Some(_) => return None,
+        };
+        Some(Self { core, test })
+    }
+
+    pub(crate) fn is_test(&self) -> bool {
+        self.test.is_some()
+    }
+}
+
+impl PartialOrd for WorkerVersion {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for WorkerVersion {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        // None (stable) > Some(test) for the same core version.
+        self.core.cmp(&other.core).then_with(|| match (self.test, other.test) {
+            (None, None) => std::cmp::Ordering::Equal,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (Some(a), Some(b)) => a.cmp(&b),
+        })
+    }
+}
 const RELEASE_PATH_PREFIX: &str = "/MarVinPL/ai-chess-arena/releases/download/worker-windows-v";
 const MAX_PUBKEY_B64_LEN: usize = 1024;
 const MAX_SIGNATURE_B64_LEN: usize = 4096;
@@ -123,9 +200,12 @@ pub(crate) fn accept_candidate(
     download_url: &str,
     signature_b64: &str,
     notes: Option<&str>,
+    channel: UpdateChannel,
 ) -> Option<WindowsUpdateCandidate> {
-    let installed = stable_version(installed_version)?;
-    let candidate = stable_version(candidate_version)?;
+    let installed = WorkerVersion::parse(installed_version)?;
+    let candidate = WorkerVersion::parse(candidate_version)?;
+    // Latest never offers a test build; Nord offers both. Never a downgrade.
+    if channel == UpdateChannel::Latest && candidate.is_test() { return None; }
     if candidate <= installed { return None; }
     if !matches!(target, "windows-x86_64" | "windows-x86_64-nsis") { return None; }
     if !allowed_download_url(download_url, candidate_version) { return None; }
@@ -150,7 +230,7 @@ pub(crate) fn install_matches_consent(
     candidate: Option<&WindowsUpdateCandidate>,
     consented_version: &str,
 ) -> bool {
-    stable_version(consented_version).is_some()
+    WorkerVersion::parse(consented_version).is_some()
         && candidate.is_some_and(|row| row.version == consented_version)
 }
 
@@ -227,23 +307,23 @@ mod tests {
 
     #[test]
     fn accepts_only_newer_stable_official_nsis_asset() {
-        let ok = accept_candidate("0.1.5", "0.1.6", "windows-x86_64", &url("0.1.6"), TEST_SIGNATURE_B64.trim(), Some("Poprawki"));
+        let ok = accept_candidate("0.1.5", "0.1.6", "windows-x86_64", &url("0.1.6"), TEST_SIGNATURE_B64.trim(), Some("Poprawki"), UpdateChannel::Latest);
         assert_eq!(ok, Some(WindowsUpdateCandidate { version: "0.1.6".into(), notes: Some("Poprawki".into()) }));
-        assert!(accept_candidate("0.1.5", "0.1.6", "windows-x86_64-nsis", &url("0.1.6"), TEST_SIGNATURE_B64.trim(), None).is_some());
+        assert!(accept_candidate("0.1.5", "0.1.6", "windows-x86_64-nsis", &url("0.1.6"), TEST_SIGNATURE_B64.trim(), None, UpdateChannel::Latest).is_some());
         // Downgrade, same version, pre-release.
-        assert!(accept_candidate("0.1.5", "0.1.4", "windows-x86_64", &url("0.1.4"), TEST_SIGNATURE_B64.trim(), None).is_none());
-        assert!(accept_candidate("0.1.5", "0.1.5", "windows-x86_64", &url("0.1.5"), TEST_SIGNATURE_B64.trim(), None).is_none());
-        assert!(accept_candidate("0.1.5", "0.1.6-rc.1", "windows-x86_64", &url("0.1.6-rc.1"), TEST_SIGNATURE_B64.trim(), None).is_none());
+        assert!(accept_candidate("0.1.5", "0.1.4", "windows-x86_64", &url("0.1.4"), TEST_SIGNATURE_B64.trim(), None, UpdateChannel::Latest).is_none());
+        assert!(accept_candidate("0.1.5", "0.1.5", "windows-x86_64", &url("0.1.5"), TEST_SIGNATURE_B64.trim(), None, UpdateChannel::Latest).is_none());
+        assert!(accept_candidate("0.1.5", "0.1.6-rc.1", "windows-x86_64", &url("0.1.6-rc.1"), TEST_SIGNATURE_B64.trim(), None, UpdateChannel::Latest).is_none());
         // Other platforms.
-        assert!(accept_candidate("0.1.5", "0.1.6", "linux-x86_64", &url("0.1.6"), TEST_SIGNATURE_B64.trim(), None).is_none());
-        assert!(accept_candidate("0.1.5", "0.1.6", "windows-aarch64", &url("0.1.6"), TEST_SIGNATURE_B64.trim(), None).is_none());
+        assert!(accept_candidate("0.1.5", "0.1.6", "linux-x86_64", &url("0.1.6"), TEST_SIGNATURE_B64.trim(), None, UpdateChannel::Latest).is_none());
+        assert!(accept_candidate("0.1.5", "0.1.6", "windows-aarch64", &url("0.1.6"), TEST_SIGNATURE_B64.trim(), None, UpdateChannel::Latest).is_none());
         // Missing or malformed signature.
-        assert!(accept_candidate("0.1.5", "0.1.6", "windows-x86_64", &url("0.1.6"), "", None).is_none());
-        assert!(accept_candidate("0.1.5", "0.1.6", "windows-x86_64", &url("0.1.6"), TEST_PUBKEY_B64.trim(), None).is_none());
+        assert!(accept_candidate("0.1.5", "0.1.6", "windows-x86_64", &url("0.1.6"), "", None, UpdateChannel::Latest).is_none());
+        assert!(accept_candidate("0.1.5", "0.1.6", "windows-x86_64", &url("0.1.6"), TEST_PUBKEY_B64.trim(), None, UpdateChannel::Latest).is_none());
         // Notes with control characters or too long.
-        assert!(accept_candidate("0.1.5", "0.1.6", "windows-x86_64", &url("0.1.6"), TEST_SIGNATURE_B64.trim(), Some("a\u{1b}[2J")).is_none());
+        assert!(accept_candidate("0.1.5", "0.1.6", "windows-x86_64", &url("0.1.6"), TEST_SIGNATURE_B64.trim(), Some("a\u{1b}[2J"), UpdateChannel::Latest).is_none());
         let long = "x".repeat(MAX_NOTES_CHARS + 1);
-        assert!(accept_candidate("0.1.5", "0.1.6", "windows-x86_64", &url("0.1.6"), TEST_SIGNATURE_B64.trim(), Some(&long)).is_none());
+        assert!(accept_candidate("0.1.5", "0.1.6", "windows-x86_64", &url("0.1.6"), TEST_SIGNATURE_B64.trim(), Some(&long), UpdateChannel::Latest).is_none());
     }
 
     #[test]
@@ -286,5 +366,41 @@ mod tests {
             assert!(!install_matches_consent(Some(&offered), other), "{other}");
         }
         assert!(!install_matches_consent(None, "0.1.8"));
+    }
+
+    #[test]
+    fn test_versions_parse_and_sort_below_their_stable_release() {
+        let v = |raw| WorkerVersion::parse(raw).unwrap();
+        assert!(v("0.1.17-test.3") > v("0.1.16"));
+        assert!(v("0.1.17") > v("0.1.17-test.99"));
+        assert!(v("0.1.17-test.10") > v("0.1.17-test.9"));
+        assert!(v("0.1.17-test.1").is_test() && !v("0.1.17").is_test());
+        for bad in ["0.1.17-test.", "0.1.17-test.01", "0.1.17-test.x", "0.1.17-rc.1", "0.1.17-test.1.2", "0.1.17-TEST.1", "v0.1.17-test.1"] {
+            assert_eq!(WorkerVersion::parse(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn channels_map_to_reviewed_feeds_and_gate_test_builds() {
+        assert_eq!(UpdateChannel::from_gui("latest"), Some(UpdateChannel::Latest));
+        assert_eq!(UpdateChannel::from_gui("pre-release"), Some(UpdateChannel::Nord));
+        assert_eq!(UpdateChannel::from_gui("nord"), Some(UpdateChannel::Nord));
+        assert_eq!(UpdateChannel::from_gui("https://evil.example/latest.json"), None);
+        assert_eq!(UpdateChannel::Latest.endpoint(), UPDATE_ENDPOINT);
+        assert!(UpdateChannel::Nord.endpoint().ends_with("/worker-windows-nord/latest.json"));
+        let sig = TEST_SIGNATURE_B64.trim();
+        let t = "0.1.17-test.3";
+        // Latest never offers a test build; Nord does.
+        assert!(accept_candidate("0.1.16", t, "windows-x86_64", &url(t), sig, None, UpdateChannel::Latest).is_none());
+        assert_eq!(accept_candidate("0.1.16", t, "windows-x86_64", &url(t), sig, None, UpdateChannel::Nord).map(|c| c.version), Some(t.to_owned()));
+        // From a test build: the stable release of the same version is newer on both channels.
+        assert!(accept_candidate(t, "0.1.17", "windows-x86_64", &url("0.1.17"), sig, None, UpdateChannel::Latest).is_some());
+        assert!(accept_candidate(t, "0.1.17", "windows-x86_64", &url("0.1.17"), sig, None, UpdateChannel::Nord).is_some());
+        // No downgrade from a test build to an older stable or test build.
+        assert!(accept_candidate(t, "0.1.16", "windows-x86_64", &url("0.1.16"), sig, None, UpdateChannel::Latest).is_none());
+        assert!(accept_candidate(t, "0.1.17-test.2", "windows-x86_64", &url("0.1.17-test.2"), sig, None, UpdateChannel::Nord).is_none());
+        // The asset must belong to the same test release.
+        assert!(accept_candidate("0.1.16", t, "windows-x86_64", &url("0.1.17"), sig, None, UpdateChannel::Nord).is_none());
+        assert!(install_matches_consent(Some(&WindowsUpdateCandidate { version: t.into(), notes: None }), t));
     }
 }
