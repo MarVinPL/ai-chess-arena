@@ -50,9 +50,24 @@ AGP_FILES = {
     ),
     "buildSrc/build.gradle.kts": (
         "7a081b09cebdc9bb945ad54c835cb426947108bde1060028839a3224e0f9c7c5",
-        "d6d4ba85b3e3311e70a39387e8ecf08a05dfb08c68f3ef7da9b28a05d8f03cab",
+        "eaba8314d1f6f11ef2f164828365a35572e3a61bce0fed834126aad12ff9a9e1",
     ),
 }
+# Kotlin has no JVM 27 target yet. Compile our build logic for Java 17 with both
+# compilers instead of letting them fall back to different versions.
+BUILD_SRC = "buildSrc/build.gradle.kts"
+BUILD_SRC_TARGET = b"""
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+    }
+}
+"""
 SOURCE_HASHES = {
     PROPERTIES: "8840ff0cbb53d8dfbc996cc2c724459bd6100b3c85e87fc44e6691b2043cb06a",
     "gradle/wrapper/gradle-wrapper.jar": "497c8c2a7e5031f6aa847f88104aa80a93532ec32ee17bdb8d1d2f67a194a9c7",
@@ -240,6 +255,8 @@ def prepare(worker, pin, directory):
         new = f"com.android.tools.build:gradle:{AGP}".encode()
         require(previous.count(old) == 1, "ambiguous AGP declaration")
         target[name] = previous.replace(old, new, 1)
+        if name == BUILD_SRC:
+            target[name] += BUILD_SRC_TARGET
     require({name: digest(data) for name, data in target.items()} == expected,
             "transformation differs from qualified output")
     target[APP_GRADLE] = files[APP_GRADLE][0].replace(APP_SDK_OLD, APP_SDK_NEW, 1)

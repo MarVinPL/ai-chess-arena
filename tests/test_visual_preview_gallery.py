@@ -55,8 +55,14 @@ class GalleryTests(unittest.TestCase):
         path=self.archives/f"{row['artifact_id']}.zip"
         with zipfile.ZipFile(path,"w",compression=zipfile.ZIP_DEFLATED) as z:
             for n,b in data.items():z.writestr(n,b)
-            if extra:z.writestr(*extra)
+            # zipfile warns when it writes a duplicate name itself. Add a placeholder of
+            # the same length and rename it in the finished archive.
+            duplicate=extra and extra[0] in data
+            if extra:z.writestr("~"*len(extra[0]) if duplicate else extra[0],extra[1])
         raw=path.read_bytes()
+        if duplicate:
+            self.assertEqual(raw.count(b"~"*len(extra[0])),2)
+            raw=raw.replace(b"~"*len(extra[0]),extra[0].encode());path.write_bytes(raw)
         row.update(archive_sha256=digest(raw),archive_size=len(raw))
 
     def inventory(self, rows, **kw):
