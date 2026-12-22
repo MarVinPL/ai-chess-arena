@@ -172,7 +172,12 @@ mod android {
     async fn stage(app: &tauri::AppHandle, release: &TestRelease) -> Result<PathBuf, String> {
         let dir = app.path().app_cache_dir().map_err(|_| "Brak prywatnego katalogu aktualizacji")?.join("test-app-updates");
         let target = dir.join(&release.apk.name);
-        if verified(&target, release) { return Ok(target); }
+        if verified(&target, release) {
+            // The page waits for this to know the file is here, also when nothing is downloaded.
+            let _ = app.emit("test-app-update-progress",
+                serde_json::json!({"received": release.apk.size, "total": release.apk.size}));
+            return Ok(target);
+        }
         // Older or interrupted downloads; the app is the only writer here.
         if dir.exists() { std::fs::remove_dir_all(&dir).map_err(|_| "Nie można wyczyścić starych pobrań")?; }
         std::fs::create_dir_all(&dir).map_err(|_| "Nie można przygotować katalogu APK")?;

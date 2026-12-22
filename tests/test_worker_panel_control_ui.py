@@ -23,7 +23,8 @@ function app(){
   document:{hidden:false,getElementById:node,addEventListener(){}},
   localStorage:{getItem:k=>store[k]??null,setItem:(k,v)=>{store[k]=v;},removeItem:k=>{delete store[k];}},
   models:[],metered:false,downloadError:null,pushes:[],pushReady:true,pushError:null,Date,phoneWorkerEnabled:false,phonePaired:true,phoneModelBusy:false,localModelProbeInFlight:false,
-  comparisonStarted:false,checkingConnection:false,
+  comparisonStarted:false,checkingConnection:false,phoneWorkerRunning:false,testUpdateBusy:false,testUpdateDownloaded:null,
+  testUpdateEl:()=>({textContent:'Brak połączenia z indeksem'}),
   connectionSnapshot:()=>({server:node('server').value,workerId:node('workerId').value}),
   connectionIsCurrent:s=>s.workerId===node('workerId').value,
   activatePhoneJobPolling:()=>(c.phoneWorkerEnabled=true),stopNewPhoneJobs:()=>{c.phoneWorkerEnabled=false;}};
@@ -91,6 +92,21 @@ function app(){
  assert.deepEqual(Object.keys(c.models[1][1]),['commandId']); // the page never names a file
  assert.equal(c.calls.filter(x=>x[0]==='report_panel_command').at(-1)[1].detail,'Arena odmówiła');
  assert.equal(c.phoneModelBusy,false);
+// App update (test app): done once the APK is here, although installing never returns.
+ c=app();await c.settle();await c.toggle(true);
+ let found,installs=0,outcome=()=>new Promise(()=>{});
+ c.testUpdateCheck=async()=>found;
+ c.testUpdateInstall=()=>{installs++;return outcome();};
+ found={supported:false};await c.command('update');
+ found=undefined;await c.command('update');
+ found={supported:true,newer:null};await c.command('update');
+ found={supported:true,newer:{version_code:2}};
+ c.phoneWorkerEnabled=true;await c.command('update');c.phoneWorkerEnabled=false;
+ assert.equal(installs,0);
+ outcome=async()=>'Zezwól tej aplikacji na instalowanie';await c.command('update');
+ outcome=()=>new Promise(()=>{setImmediate(()=>c.testUpdateDownloaded());});await c.command('update');
+ assert.deepEqual(c.reasons(),['unsupported','failed','up_to_date','busy','failed',null]);
+ assert.equal(c.calls.filter(x=>x[0]==='report_panel_command')[4][1].detail,'Zezwól tej aplikacji na instalowanie');
 })().catch(e=>{console.error(e);process.exit(1);});
 '''
 

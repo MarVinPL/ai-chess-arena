@@ -5,8 +5,8 @@
   'use strict';
   if (typeof window === 'undefined' || typeof fetch !== 'function' || !window.ArenaWorkerActions) return;
   var READ = { credentials: 'same-origin', cache: 'no-store' };
-  var KINDS = { connect: 'Sprawdź połączenie', start: 'Start', stop: 'Stop po ruchu' };
-  var NAMES = { connect: KINDS.connect, start: KINDS.start, stop: KINDS.stop, download: 'Pobierz model', remove: 'Usuń model' };
+  var KINDS = { connect: 'Sprawdź połączenie', start: 'Start', stop: 'Stop po ruchu', update: 'Aktualizuj aplikację' };
+  var NAMES = { connect: KINDS.connect, start: KINDS.start, stop: KINDS.stop, download: 'Pobierz model', remove: 'Usuń model', update: KINDS.update };
   var STATES = {
     queued: 'Czeka, aż telefon odbierze', delivered: 'Telefon odebrał, wykonuje', done: 'Wykonane',
     refused: 'Telefon odmówił', expired: 'Wygasło bez odpowiedzi', replaced: 'Zastąpione przez Stop'
@@ -18,6 +18,7 @@
     unsupported: 'ta aplikacja nie umie wykonać polecenia',
     failed: 'polecenie się nie udało',
     no_wifi: 'telefon nie jest na Wi-Fi',
+    up_to_date: 'telefon ma już najnowszą wersję',
     switched_off: 'sterowanie z panelu wyłączono na telefonie'
   };
   var ERRORS = {
@@ -43,7 +44,8 @@
   }
   function clock(seconds) { return new Date(seconds * 1000).toLocaleTimeString('pl-PL'); }
   function describe(item) {
-    var text = clock(item.created_at) + ' · ' + (NAMES[item.kind] || 'Polecenie') + (item.actor === 'claude' ? ' (Claude)' : '') + ': ' + (STATES[item.state] || 'Stan nieznany');
+    var text = clock(item.created_at) + ' · ' + (NAMES[item.kind] || 'Polecenie') + (item.actor === 'claude' ? ' (Claude)' : '') + ': ' + (item.kind === 'update' && item.state === 'done' ? 'Pobrane, potwierdź instalację na telefonie'
+      : STATES[item.state] || 'Stan nieznany');
     return item.reason ? text + ' (' + (REASONS[item.reason] || 'powód nieznany') + (item.detail ? ': ' + item.detail : '') + ')'
       : item.state === 'queued' && item.push ? text + (item.push === 'sent' ? ' (powiadomienie wysłane)' : ' (powiadomienie nie wyszło)') : text;
   }
@@ -123,7 +125,7 @@
       phone.textContent = !entry.allowed ? ERRORS.not_allowed
         : entry.listening ? 'Telefon słucha poleceń.'
           : 'Aplikacja nie jest teraz na ekranie telefonu (ostatnio ' + clock(entry.seen_at) + '). '
-            + (entry.push ? 'Na Start i Sprawdź połączenie dostanie powiadomienie, którego trzeba dotknąć w ciągu 10 minut.' : 'Polecenie poczeka do 10 minut.');
+            + (entry.push ? 'Na każde polecenie poza Stop dostanie powiadomienie, którego trzeba dotknąć w ciągu 10 minut.' : 'Polecenie poczeka do 10 minut.');
       entry.commands.forEach(function (item) { history.appendChild(el('li', { text: describe(item) })); });
     }
     function load() {
