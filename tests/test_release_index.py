@@ -66,9 +66,16 @@ def test_refusal_leaves_no_file(tmp_path, monkeypatch):
     def fail(*_args, **_kwargs):
         raise m.registry.RegistryError("offline")
     monkeypatch.setattr(m.registry.GitHub, "api", fail)
-    out = tmp_path / "index.json"
-    assert m.main(["--out", str(out)]) == 1
-    assert not out.exists()
+    out, candidates = tmp_path / "index.json", tmp_path / "android-candidates.json"
+    assert m.main(["--out", str(out), "--candidates-out", str(candidates)]) == 1
+    assert not out.exists() and not candidates.exists()
+
+
+def test_candidate_file_holds_exactly_what_the_arena_accepts():
+    assert json.loads(m.build_candidates([], NOW)) == {
+        "schema_version": 1, "generated_at": "2026-12-21T21:00:00Z", "candidates": []}
+    with pytest.raises(m.registry.RegistryError):
+        m.build_candidates([android(1011, "0.1.10")[0]], NOW)  # not a complete record
 
 
 def test_index_tag_is_not_android_release_history():

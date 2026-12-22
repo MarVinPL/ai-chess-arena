@@ -708,17 +708,32 @@ Pierwszy udany przebieg próbny: 20.12.2026, run 50645607514 na `main` 3c00054 (
 
 ## Indeksy wydań Workera (#856, #878)
 
-Każda aplikacja ma jeden własny indeks:
+Każda aplikacja ma jeden własny indeks. Serwer Areny czyta dodatkowo pełną listę kandydatów Androida (#917):
 
 | Aplikacja | Indeks | Kto go zapisuje |
 | --- | --- | --- |
 | Worker Android | `index.json` w wydaniu `worker-index` | `worker-release-index.yml` |
+| Feed Androida w Arenie | `android-candidates.json` w wydaniu `worker-index` | `worker-release-index.yml` |
 | Worker Windows | `latest.json` w wydaniu `worker-windows-stable` | `worker-windows-update-signing.yml` |
 | Worker Qwen4 test | `index.json` na VPS pod losowym adresem | `scripts/qwen4_test_receiver.py` (następna sekcja) |
 
 `worker-release-index.yml` składa indeks Androida z oboma kanałami (`latest`, `prerelease`; `null` znaczy brak wydania). Robi to `scripts/release_index.py` na podstawie sprawdzonego rejestru wydań (`tools/android_release_registry.py`). Każdy wpis ma wersję, adres pliku, rozmiar, SHA-256, dane podpisu i opis. Niezgodność danych przerywa generowanie i zostawia poprzedni plik.
 
-Workflow działa tylko z `main`: po udanym wydaniu Androida, raz dziennie (żeby zniknęły wydania skasowane ręcznie) oraz ręcznie, gdzie domyślnie tylko pokazuje plik (`publish=false`). Nie ma sekretów podpisu. Plik trafia do wydania `worker-index` (pre-release, nigdy Latest). Indeks tylko wskazuje pliki: aplikacja nadal sama sprawdza swój pakiet, klucz podpisu, wersję i SHA-256. Na razie żadna aplikacja nie czyta indeksu Androida, a feed Androida działa bez zmian.
+Workflow działa tylko z `main`: po udanym wydaniu Androida, raz dziennie (żeby zniknęły wydania skasowane ręcznie) oraz ręcznie, gdzie domyślnie tylko pokazuje plik (`publish=false`). Nie ma sekretów podpisu. Plik trafia do wydania `worker-index` (pre-release, nigdy Latest). Indeks tylko wskazuje pliki: aplikacja nadal sama sprawdza swój pakiet, klucz podpisu, wersję i SHA-256.
+
+Ten sam przebieg zapisuje `android-candidates.json`: komplet rekordów z `release_candidates`, po sprawdzeniu ochrony tagów rejestru (oba rulesety). Feed Areny (`android_release_feed.py`) pobiera go jak zwykły plik, więc nie zużywa limitu API GitHuba (60 zapytań na godzinę bez tokenu, a jedno odświeżenie potrzebowało ok. 52). Każdy rekord sprawdza ponownie. Gdy GitHub nie odpowiada lub plik jest zły, czyta kopię `/var/www/arena-releases/android-candidates.json`. Bez obu plików odpowiada `unknown`. Format odpowiedzi dla aplikacji się nie zmienił. Skasowane ręcznie wydanie znika z listy po najbliższym przebiegu workflow.
+
+**Kolejność przy wdrożeniu:** po scaleniu uruchomić `worker-release-index.yml` z `publish=true`, a serwer wdrożyć dopiero, gdy `android-candidates.json` jest w wydaniu `worker-index`.
+
+## Zapasowe kopie wydań na VPS (#917)
+
+`scripts/worker_release_mirror.py` co 15 minut (`deploy/systemd/worker-release-mirror.timer`) kopiuje najnowsze wydania Androida i Windowsa do `/var/www/arena-releases/<tag>/`. Czyta tylko `android-candidates.json` i `latest.json`, bez API i bez sekretów. Każdy plik trafia na miejsce dopiero po sprawdzeniu rozmiaru (Android) i SHA-256, a kopia listy na końcu. Błąd jednej aplikacji nie zatrzymuje drugiej i niczego jej nie usuwa.
+
+Zostają 3 najnowsze wydania każdej aplikacji oraz najnowsze w każdym kanale; starsze kopie skrypt usuwa. Inne katalogi pomija. Poniżej ok. 2,2 GB wolnego miejsca nie pobiera niczego.
+
+Caddy podaje pliki pod `https://apk.148-113-182-137.sslip.io/releases/<tag>/<plik>`. Worker Android używa tego adresu tylko po nieudanym pobraniu z GitHuba (rozdział Workery Android). Worker Windows nie ma jeszcze zapasowego adresu.
+
+Instalacja na VPS (ręczna, za zgodą właściciela): użytkownik systemowy `worker-mirror` bez powłoki jako właściciel `/var/www/arena-releases`, skrypt w `/usr/local/lib/worker-release-mirror/` (właściciel root), oba pliki jednostek w `/etc/systemd/system/`, potem `systemctl enable --now worker-release-mirror.timer`. Po zmianie skryptu w repo kopię na VPS trzeba podmienić. Wycofanie: `systemctl disable --now worker-release-mirror.timer`; kopie zostają.
 
 ## Testowe APK Qwen4 z osobnym indeksem (#856, #876)
 

@@ -110,15 +110,19 @@ reuses verified results for up to 30 minutes and retries a failed refresh
 after a five-minute cooldown. The native client must check freshness and
 validate the chosen record before using it.
 
-The endpoint is opt-in via `ARENA_ANDROID_RELEASE_FEED_ENABLED=1`. Operators
-set `ANDROID_RELEASE_RULESET_ID` and
-`ANDROID_RELEASE_CREATION_RULESET_ID` to the reviewed active rulesets.
+Since #917 the Arena does not validate the registry through the GitHub API
+itself. `worker-release-index.yml` does that in Actions and publishes the
+records as `android-candidates.json` in the `worker-index` release. The Arena
+downloads that file, checks every record again and falls back to the copy in
+`/var/www/arena-releases/` when GitHub fails. `verified_at` is the time of
+that check. A deleted or changed release is therefore noticed by the next
+workflow run (after a release, daily or by hand), not by the Arena's refresh.
+
+The endpoint is opt-in via `ARENA_ANDROID_RELEASE_FEED_ENABLED=1`. The
+workflow passes the ids of both reviewed active rulesets to the validation.
 Before activation, check both rulesets with the existing administrative
 registry verification. GitHub's public ruleset view omits bypass actors.
-The feed uses a read-only GitHub request path. If needed for the request
-budget, `ARENA_ANDROID_RELEASE_FEED_GITHUB_TOKEN` accepts a server-side
-read-only credential scoped to the public repository. Keep the token out
-of APK configuration, client headers and the endpoint response.
+The Arena server needs no ruleset ids and no GitHub token for the feed.
 
 ## #462 — native Android consumer
 
@@ -241,7 +245,9 @@ intent, abandonment and recovery calls) use `tools/android_release_registry.py`;
 the remote write path uses `android_release_registry_remote.py`,
 `android_release_registry_service.py` and `android_release_registry_app.py`.
 The local administrative App path handles bootstrap and reuse clearance.
-The Arena feed calls `release_candidates` in `android_release_feed.py`;
+`android_release_feed.py` calls `release_candidates` when
+`scripts/release_index.py` builds the published candidate file, and the Arena
+feed reads that file;
 Visual Preview maps V1 using `source_from_release`, and the Android native
 selector consumes the V1 feed. No deployment, service inspection, credential
 read or operational inventory/attestation is implied by this source list.
