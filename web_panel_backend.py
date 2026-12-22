@@ -11,6 +11,7 @@ import worker_credential_admin
 import worker_update_window_admin
 import worker_label_admin
 import worker_preparation_admin
+import worker_idle_recovery_admin
 from web_panel_read_api import dispatch_panel_read
 from web_panel_write_api import dispatch_panel_write
 
@@ -256,7 +257,8 @@ def _dispatch_post_v2(self, path, authority, *, DB, lock, state, do_step, run_lo
                  [('Set-Cookie', arena_auth.v2_session_cookie(credentials.token))])
         return
     if path == '/api/auth/logout':
-        if not authority.logout(cookie, csrf, origin):
+        # Same Origin: always drop the browser's cookie, even for a dead session.
+        if not authority.logout(cookie, origin) and not authority.same_origin(origin):
             _send_v2(self, _DENY_403, 403)
             return
         _send_v2(self, {'ok': True}, 200, [('Set-Cookie', arena_auth.v2_expired_cookie())])
@@ -295,6 +297,9 @@ def _dispatch_post_v2(self, path, authority, *, DB, lock, state, do_step, run_lo
         return
     if path == worker_preparation_admin.RELEASE_PATH:
         worker_preparation_admin.handle_release(self, DB, principal.username)
+        return
+    if path == worker_idle_recovery_admin.CONFIRM_IDLE_PATH:
+        worker_idle_recovery_admin.handle_confirm_idle(self, DB, principal.username)
         return
     dispatch_panel_write(
         self, path, principal.username, DB=DB, lock=lock, state=state, do_step=do_step,

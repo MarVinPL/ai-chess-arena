@@ -478,6 +478,18 @@ def tournament_entry_status(tournament_id, db=None):
    isinstance(item.get('size_bytes'),int) and item['size_bytes']>0 and
    (pinned_hf if is_hf_source else direct_https or pinned_hf)
   )
+  # #869: the nord pack is a multi-file set pinned by its canonical manifest
+  # digest, not one GGUF. It runs only on phones, never downloaded by the VPS.
+  nord_pack=metadata.get('engine')=='nord'
+  if nord_pack:
+   import nord_pack_manifest
+   manifest_ready=bool(
+    item.get('version_id') and item.get('sha256')==nord_pack_manifest.MANIFEST_SHA256 and
+    metadata.get('pack_manifest_sha256')==nord_pack_manifest.MANIFEST_SHA256 and
+    item.get('filename')==nord_pack_manifest.SOURCE_PATH and
+    item.get('size_bytes')==nord_pack_manifest.TOTAL_BYTES and
+    revision==nord_pack_manifest.REVISION and
+    metadata.get('repo_id')==nord_pack_manifest.REPO_ID)
   license_verified=item.get('license_verified')==1
   local_file_available=False
   if item.get('filename') and item.get('managed_copy')==1 and item.get('status')=='downloaded':
@@ -518,7 +530,7 @@ def tournament_entry_status(tournament_id, db=None):
    'repo_id':metadata.get('repo_id') or metadata.get('repo'),'revision':revision,'license':item.get('license'),
    'license_verified':license_verified,'local_file_available':local_file_available,
    'local_file_required_before_start':False,
-   'download_on_demand':not excluded and manifest_ready and license_verified and not local_file_available,
+   'download_on_demand':not excluded and not nord_pack and manifest_ready and license_verified and not local_file_available,
    'draft_manifest_ready':draft_manifest_ready,
    'draft_file_available':draft_file_available,
    'draft_download_on_demand':not excluded and draft_manifest_ready and license_verified and bool(item.get('draft_filename')) and not draft_file_available,

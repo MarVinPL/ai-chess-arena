@@ -1,0 +1,22 @@
+# Issue #917: fallback copies of Worker releases. Installed by hand, see
+# docs/book/src/ci-cd.md. The script is a copy of scripts/worker_release_mirror.py.
+[Unit]
+Description=Copy the newest Worker releases from GitHub
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=worker-mirror
+ExecStart=/usr/bin/python3 -I /usr/local/lib/worker-release-mirror/worker_release_mirror.py
+TimeoutStartSec=15min
+UMask=0022
+NoNewPrivileges=true
+CapabilityBoundingSet=
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/www/arena-releases
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+MemoryMax=256M

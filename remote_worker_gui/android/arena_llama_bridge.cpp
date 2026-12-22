@@ -15,6 +15,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -24,6 +25,19 @@ std::mutex engine_mutex;
 llama_model * loaded_model = nullptr;
 FILE * loaded_file = nullptr; // Own the duplicate until model destruction.
 bool backend_initialized = false;
+// The CPU backend is a separate library per instruction set. Load the best one
+// for this phone, only from the app-private directory that holds this bridge.
+bool load_cpu_backend() {
+    if (ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU) != nullptr) return true;
+    static const char anchor = 0;
+    Dl_info self{};
+    if (dladdr(&anchor, &self) == 0 || self.dli_fname == nullptr) return false;
+    const std::string path(self.dli_fname);
+    const auto slash = path.rfind('/');
+    if (path.front() != '/' || slash == std::string::npos) return false;
+    ggml_backend_load_all_from_path(path.substr(0, slash).c_str());
+    return ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU) != nullptr;
+}
 // STOP may be raised while generation holds engine_mutex. It remains sticky
 // until the old model is destroyed; a new invocation must not clear it.
 std::atomic<bool> stop_requested{false};
@@ -85,6 +99,10 @@ static int open_model(const char * path, FILE * file) noexcept {
     if (file != nullptr && fseeko(file, 0, SEEK_SET) != 0) return -1;
     observe_phase(RuntimePhase::Loading);
     if (!backend_initialized) {
+        if (!load_cpu_backend()) {
+            observe_phase(RuntimePhase::NoModel);
+            return -5;
+        }
         llama_backend_init();
         backend_initialized = true;
     }
@@ -306,8 +324,30 @@ static int generate_greedy(
     const auto tokenize_ns = ns(Clock::now() - tokenize_start);
     tokens.resize(static_cast<size_t>(n));
     if (stop_requested.load(std::memory_order_acquire)) return -11;
+    llama_batch_ext * batch = llama_batch_ext_init(ctx);
+    if (batch == nullptr) return -6;
+    struct BatchCleanup {
+        llama_batch_ext * ptr;
+        ~BatchCleanup() { llama_batch_ext_free(ptr); }
+    } batch_cleanup{batch};
+    llama_pos next_pos = 0;
+    // One sequence, consecutive positions, logits only for the last token.
+    // Positions advance only after a successful decode.
+    const auto decode = [&](const llama_token * ids, int count) {
+        llama_batch_ext_clear(batch);
+        int32_t last = -1;
+        for (int i = 0; i < count; i++) {
+            last = llama_batch_ext_add_token(batch, 0, ids[i]);
+            const llama_pos pos = next_pos + i;
+            if (last < 0 || !llama_batch_ext_set_pos(batch, last, &pos)) return -1;
+        }
+        if (!llama_batch_ext_set_output_logits(batch, last, true)) return -1;
+        const int32_t status = llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch);
+        if (status == 0) next_pos += count;
+        return static_cast<int>(status);
+    };
     const auto prompt_start = std::chrono::steady_clock::now();
-    if (llama_decode(ctx, llama_batch_get_one(tokens.data(), n)) != 0) return -6;
+    if (decode(tokens.data(), n) != 0) return -6;
     const auto prompt_end = std::chrono::steady_clock::now();
     if (stop_requested.load(std::memory_order_acquire)) return -11;
 
@@ -322,7 +362,7 @@ static int generate_greedy(
     uint64_t decoded = 0, generated = 0, decode_ns = 0, sampling_ns = 0;
     const auto decode_one = [&](llama_token next) {
         const auto start = Clock::now();
-        const int status = llama_decode(ctx, llama_batch_get_one(&next, 1));
+        const int status = decode(&next, 1);
         decode_ns += ns(Clock::now() - start);
         if (status == 0) ++decoded;
         return status;

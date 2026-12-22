@@ -16,9 +16,9 @@ Repozytorium zawiera aplikację Worker opartą na Tauri i Rust oraz moduły GUI.
 
 | Manifest | Wersja w kodzie |
 | --- | --- |
-| package.json | 0.1.10 |
-| Cargo.toml | 0.1.10 |
-| tauri.conf.json | 0.1.10 |
+| package.json | 0.1.14 |
+| Cargo.toml | 0.1.14 |
+| tauri.conf.json | 0.1.14 |
 
 <!-- END generated: worker-manifest-versions -->
 
@@ -180,6 +180,8 @@ Wszystkie ikony Workera pokazują logo skoczka Areny, tę samą grafikę co favi
 
 APK Workera zawiera opcjonalny silnik nord dla modelu Qwen4-35B-A3B (#841). Jest domyślnie wyłączony: dopiero włączenie nord w sekcji „Silniki” (#864) pokazuje pobieranie pakietu (ok. 24 GB, tylko Wi-Fi) i lokalny test 5 ruchów. Silnik nie gra jeszcze w turniejach Areny; Worker nadal liczy ruchy przez llama.cpp. Szczegóły: [workery-android.md](workery-android.md).
 
+Oficjalny Worker Android pobiera aktualizację z GitHuba, a gdy to się nie uda, z kopii na serwerze Areny (#917).
+
 Osobna aplikacja „Worker Qwen4 test” ma własne aktualizacje, czytane z jej własnego indeksu (#887). Oficjalny Worker z nich nie korzysta. Szczegóły są w rozdziale Workery Android.
 
 ## Wybór silnika w Workerze Android (#864)
@@ -189,3 +191,7 @@ Sekcja „Silniki” w zakładce Limity pokazuje silniki wbudowane w APK: `llama
 ## Zapis przerwanej partii po aktualizacji (#308, nieaktywny)
 
 Telefon, któremu aktualizacja przerwała partię, będzie mógł pobrać swój zapis z Areny i sprawdzić go bajt po bajcie. Mechanizm jest wyłączony w kodzie po obu stronach, a samo pobranie niczego nie wznawia; odtworzenie partii to #309. Szczegóły: [odzyskiwanie](workery-recovery.md#pobranie-zapisu-po-aktualizacji-308-nieaktywne) i [Android](workery-android.md#odbiór-zapisu-przerwanej-partii-308-nieaktywny).
+
+## Odzyskiwanie stanu idle po czystym restarcie serwera (#899)
+
+Czysty restart usługi `ai-chess-arena.service` nie wymaga już ręcznego odblokowywania wcześniej bezczynnych telefonów po SSH: przy pierwszym uwierzytelnionym zgłoszeniu `ready` albo naciśnięciu „Pobierz” (`prepare_gguf`) koordynator zużywa jednorazowy bilet czystego restartu (`worker_clean_restart_recovery`, ważny 24 h) i przywraca `idle_confirmed`. W razie awarii lub niepewnego stanu nadal obowiązuje fail-closed `unknown` z awaryjną akcją Admina w `/remote-workers`.

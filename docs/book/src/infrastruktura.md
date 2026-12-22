@@ -24,6 +24,8 @@ Przygotowanie zależności Python (#609) rozdziela świeże środowiska runtime 
 
 Źródła i testy: [deploy/systemd/README.md](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/deploy/systemd/README.md), [deploy/caddy/README.md](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/deploy/caddy/README.md), [tests/test_systemd_unit.py](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/tests/test_systemd_unit.py), [tests/test_sqlite_systemd_write_path.py](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/tests/test_sqlite_systemd_write_path.py), [tests/test_caddy_module.py](https://github.com/MarVinPL/ai-chess-arena/blob/8a43e20ea3bd1220bfbed67b271b21a0c82d8ce6/tests/test_caddy_module.py).
 
+Kopie wydań Workera w `/var/www/arena-releases` utrzymuje timer `worker-release-mirror.timer` (#917): osobny użytkownik `worker-mirror`, zapis tylko w tym katalogu, bez sekretów. Instalacja, zasada usuwania i wycofanie są w rozdziale CI/CD („Zapasowe kopie wydań na VPS”). Samo scalenie plików jednostek niczego na serwerze nie włącza.
+
 ## Izolowane środowisko testów WWW
 
 Wspólny manifest i lockfile w `deploy/playwright-tools` przypinają Playwright 1.66.1 i axe-core 4.14.1 (MPL-2.0, bez dodatkowych zależności wykonawczych). Instalacja używa `npm ci --ignore-scripts` bez pobierania przeglądarki. GitHub-hosted CI wykorzystuje istniejący Chrome z obrazu Ubuntu 24.04 oraz Xvfb do natywnego zoomu. Testy korzystają z syntetycznych fixture i izolowanego backendu loopback; nie korzystają z produkcji. Konfiguracja działającego środowiska VPS nie jest zmieniana przez ten workflow.

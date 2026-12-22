@@ -44,6 +44,37 @@ pub(crate) struct Limits {
     pub(crate) require_charging: Preference<bool>,
 }
 
+impl Limits {
+    /// A limit nobody has set (unknown) behaves as the safe default, field by
+    /// field (#910, #923): reserves become 0, so the 10 GiB disk and 512 MiB RAM
+    /// floors still apply, and optional limits stay off. Explicit values and
+    /// explicit "not configured" are left exactly as saved.
+    fn or_defaults(self) -> Self {
+        fn reserve(value: Preference<u64>) -> Preference<u64> {
+            match value {
+                Preference::Unknown => Preference::Configured(0),
+                chosen => chosen,
+            }
+        }
+        fn optional<T>(value: Preference<T>) -> Preference<T> {
+            match value {
+                Preference::Unknown => Preference::NotConfigured,
+                chosen => chosen,
+            }
+        }
+        Self {
+            ram_reserve_bytes: reserve(self.ram_reserve_bytes),
+            disk_reserve_bytes: reserve(self.disk_reserve_bytes),
+            max_execution_ram_bytes: optional(self.max_execution_ram_bytes),
+            max_context_size: optional(self.max_context_size),
+            max_threads: optional(self.max_threads),
+            min_battery_percent: optional(self.min_battery_percent),
+            max_thermal_status: optional(self.max_thermal_status),
+            require_charging: optional(self.require_charging),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DesiredPreferences {
@@ -382,7 +413,7 @@ impl Store {
         Ok(ExecutionPreferences {
             revision: record.preferences_revision,
             generation: self.generation.load(std::sync::atomic::Ordering::SeqCst),
-            limits: record.desired.limits,
+            limits: record.desired.limits.or_defaults(),
         })
     }
     fn verify_execution(
@@ -400,7 +431,7 @@ impl Store {
         if durable {
             let current = read_clean(path)?.ok_or(UNAVAILABLE)?;
             if current.preferences_revision != snapshot.revision
-                || current.desired.limits != snapshot.limits
+                || current.desired.limits.or_defaults() != snapshot.limits
             {
                 return Err(CONFLICT.into());
             }
@@ -618,6 +649,24 @@ mod tests {
         assert!(!view.background_supported);
         assert_eq!(view.enforcement, "not_verified");
         assert!(absent(&path).unwrap());
+    }
+
+    #[test]
+    fn every_unset_limit_gets_its_own_default() {
+        let filled = Limits::default().or_defaults();
+        assert_eq!(filled.ram_reserve_bytes, Preference::Configured(0));
+        assert_eq!(filled.disk_reserve_bytes, Preference::Configured(0));
+        assert_eq!(filled.require_charging, Preference::NotConfigured);
+        let partly = Limits {
+            max_threads: Preference::Configured(4),
+            disk_reserve_bytes: Preference::NotConfigured,
+            ..Limits::default()
+        }
+        .or_defaults();
+        assert_eq!(partly.max_threads, Preference::Configured(4));
+        assert_eq!(partly.disk_reserve_bytes, Preference::NotConfigured);
+        assert_eq!(partly.ram_reserve_bytes, Preference::Configured(0));
+        assert_eq!(partly.max_context_size, Preference::NotConfigured);
     }
 
     #[test]

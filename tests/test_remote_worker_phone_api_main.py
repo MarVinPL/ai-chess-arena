@@ -382,7 +382,7 @@ def test_preparation_routes_contract(gateway, monkeypatch):
     assert post("resource-models", credentials("invalid-token-" + "0"*40))[0] == 401
     code, body = post("resource-models", auth)
     assert code == 200 and body["state"] == "models" and isinstance(body["models"], list)
-    assert body["max_size_bytes"] == 3 * 1024**3
+    assert body["max_size_bytes"] == 16 * 1024**3
     assert post("resource-request", {**auth, "model_id": 1})[0] == 400
     assert post("resource-request", {**auth, "model_id": "1", "version_id": 1})[0] == 409
     assert post("resource-complete", {**auth, "reservation_id": "a"*64, "outcome": "prepared",

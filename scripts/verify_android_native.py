@@ -19,7 +19,10 @@ libbinder_ndk.so libc.so libcamera2ndk.so libdl.so libicu.so libjnigraphics.so
 liblog.so libm.so libmediandk.so libnativehelper.so libnativewindow.so
 libneuralnetworks.so libstdc++.so libsync.so libvulkan.so libz.so""".split())
 WORKER = frozenset("lib" + n + ".so" for n in
-                   ("llama", "ggml", "ggml-base", "ggml-cpu",
+                   ("llama", "ggml", "ggml-base",
+                    # One CPU backend per instruction set; the bridge picks one at runtime.
+                    "ggml-cpu-android_armv8.0_1", "ggml-cpu-android_armv8.2_1",
+                    "ggml-cpu-android_armv8.2_2", "ggml-cpu-android_armv8.6_1",
                     "arena_llama_bridge", "arena_worker_lib"))
 # PIE executables packaged as jniLibs so Android extracts them to
 # nativeLibraryDir (the only app location they may run from).

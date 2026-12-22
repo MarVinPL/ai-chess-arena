@@ -177,3 +177,41 @@ def test_cli_writes_to_the_database_the_server_uses(tmp_path, monkeypatch):
     with sqlite3.connect(target) as connection:
         assert connection.execute('SELECT runtime FROM model_versions WHERE sha256=?',
                                   (nord.MANIFEST_SHA256,)).fetchone() == ('nord',)
+
+
+def test_tournament_entry_status_accepts_the_registered_nord_pack(league_db):
+    """#869: the multi-file pack is a pinned manifest, never a VPS download."""
+    _, connection = league_db
+    created = register(connection)
+    connection.execute('BEGIN')
+    tid = connection.execute(
+        "INSERT INTO tournaments(name,format,created_at,rules_version,qualification_percent) "
+        "VALUES('t','PURE_AI','2026-12-22T00:00:00Z','2',80)").lastrowid
+    connection.execute('INSERT INTO tournament_entries(tournament_id,model_id,version_id) VALUES(?,?,?)',
+                       (tid, created['model_id'], created['version_id']))
+    connection.execute('COMMIT')
+    (entry,) = league.tournament_entry_status(tid, db=connection)
+    assert entry['blockers'] == [] and entry['manifest_ready'] is True
+    assert entry['download_on_demand'] is False
+    connection.execute("UPDATE model_versions SET size_bytes=size_bytes+1 WHERE id=?", (created['version_id'],))
+    (entry,) = league.tournament_entry_status(tid, db=connection)
+    assert entry['blockers'] == ['niekompletny lub nieprzypięty manifest']
+
+
+def test_registered_nord_pack_passes_tournament_admission(league_db):
+    """#869: preflight's allowlist check must not ask the pack for a GGUF URL."""
+    _, connection = league_db
+    created = register(connection)
+    entry = {e['model_id']: e for e in model_allowlist.load_allowlist(connection)['models']}[created['model_id']]
+    assert entry['block_reason'] is None and entry['exact_artifact_pin'] is True
+    assert model_allowlist.tournament_admission_blockers(
+        entry, model_id=created['model_id'], version_id=created['version_id'],
+        repo_id=nord.REPO_ID, revision=nord.REVISION, license_name='apache-2.0',
+        license_verified=True, tournament_format='PURE_AI') == []
+
+
+def test_passkey_check_is_skipped_for_nord_players():
+    """#869: the Passkey check needs the VPS runtime, where nord never runs."""
+    source = (ROOT / 'server.py').read_text()
+    body = source.split('def ensure_player_test(player, pairing):', 1)[1].split('known_rows', 1)[0]
+    assert "player.get('engine_id') == 'nord'" in body and 'tested_players.add(player_id)' in body

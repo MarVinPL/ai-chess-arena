@@ -29,6 +29,12 @@ git -C "$STAGING/source" -c advice.detachedHead=false checkout -q --detach "$LLA
 test -s "$STAGING/source/LICENSE"
 test -f "$STAGING/source/CMakeLists.txt"
 
+# One CPU library per instruction set. The bridge loads the best one the phone
+# supports at runtime, so older ARMv8.0 phones keep working and newer ones use
+# dotprod, fp16 and i8mm. SVE and SME variants are left out on purpose.
+CPU_VARIANTS=(android_armv8.0_1 android_armv8.2_1 android_armv8.2_2 android_armv8.6_1)
+CPU_LIBS=("${CPU_VARIANTS[@]/#/ggml-cpu-}")
+
 cmake -S "$STAGING/source" -B "$STAGING/build" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_MAKE_PROGRAM="$(command -v ninja)" \
   -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
@@ -39,13 +45,14 @@ cmake -S "$STAGING/source" -B "$STAGING/build" -G Ninja \
   -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=OFF \
   -DLLAMA_BUILD_COMMON=OFF -DLLAMA_OPENSSL=OFF \
   -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF \
+  -DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON \
   -DGGML_VULKAN=OFF -DGGML_CUDA=OFF
-cmake --build "$STAGING/build" --parallel 2 --target llama
+cmake --build "$STAGING/build" --parallel 2 --target llama "${CPU_LIBS[@]}"
 
 # CMake upstream builds libllama + ggml dynamic dependencies.
 LIB_DIR="$APP/src/main/jniLibs/arm64-v8a"
 mkdir -p "$LIB_DIR"
-for lib in llama ggml ggml-base ggml-cpu; do
+for lib in llama ggml ggml-base "${CPU_LIBS[@]}"; do
   so="$(find "$STAGING/build" -name "lib${lib}.so" -print -quit)"
   test -n "$so" && test -s "$so" || {
     echo "Missing required upstream library: lib${lib}.so" >&2
@@ -59,7 +66,7 @@ CXX="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android31-clan
 test -x "$CXX"
 # Identity of exact native inputs, not an attestation of remote execution.
 BRIDGE_INPUT_SHA=$( { sha256sum android/arena_llama_bridge.cpp android/build_embedded_llama.sh | cut -d' ' -f1
-    for lib in llama ggml ggml-base ggml-cpu; do sha256sum "$LIB_DIR/lib${lib}.so" | cut -d' ' -f1; done
+    for lib in llama ggml ggml-base "${CPU_LIBS[@]}"; do sha256sum "$LIB_DIR/lib${lib}.so" | cut -d' ' -f1; done
 } | sha256sum | cut -d' ' -f1)
 BUILD_ID="$LLAMA_COMMIT:$BRIDGE_INPUT_SHA"
 "$CXX" -std=c++17 -O2 -fPIC -shared -fvisibility=hidden \
@@ -67,13 +74,13 @@ BUILD_ID="$LLAMA_COMMIT:$BRIDGE_INPUT_SHA"
   -I"$STAGING/source/include" \
   -I"$STAGING/source/ggml/include" \
   android/arena_llama_bridge.cpp \
-  "$(realpath "$LIB_DIR/libllama.so")" "$(realpath "$LIB_DIR/libggml-base.so")" -Wl,-rpath,'$ORIGIN' \
+  "$(realpath "$LIB_DIR/libllama.so")" "$(realpath "$LIB_DIR/libggml.so")" "$(realpath "$LIB_DIR/libggml-base.so")" -Wl,-rpath,'$ORIGIN' \
   -o "$LIB_DIR/libarena_llama_bridge.so"
 
 NM="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
 READELF="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
 "$NM" -D --defined-only "$LIB_DIR/libllama.so" > "$STAGING/llama-symbols.txt"
-for sym in llama_backend_init llama_model_load_from_file llama_model_load_from_file_ptr llama_init_from_model llama_decode llama_sampler_init_greedy llama_n_ctx llama_n_batch llama_n_ubatch llama_n_threads llama_n_threads_batch; do
+for sym in llama_backend_init llama_model_load_from_file llama_model_load_from_file_ptr llama_init_from_model llama_process llama_batch_ext_init llama_batch_ext_add_token llama_batch_ext_set_pos llama_batch_ext_set_output_logits llama_sampler_init_greedy llama_n_ctx llama_n_batch llama_n_ubatch llama_n_threads llama_n_threads_batch; do
   # Read the complete symbols file; with pipefail, grep -q on a live nm/awk
   # pipe could SIGPIPE the producer and incorrectly report a missing symbol.
   awk -v expected="$sym" '$NF == expected { found=1 } END { exit !found }' \

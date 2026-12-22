@@ -168,3 +168,7 @@ Poprawka w `league.next_draft_match` i `league.draft_champion` nie zmienia schem
 ## Transport zapisu przerwanej partii (#308)
 
 `remote_worker_resume_transport.py` korzysta z istniejącego magazynu `worker_update_resume` i nie tworzy drugiej kopii zapisu. Własna tabela `worker_resume_authorizations` przechowuje najwyżej jedną rezerwację na Workera. Jest osobna, a nie dopisana kolumnami do `worker_update_resume`, dlatego starsza wersja serwera po rollbacku działa bez zmian i po prostu jej nie czyta. `worker_backend.py` waliduje żądanie i wysyła surowe bajty, a natywny `android_resume_checkpoint.rs` je sprawdza. Odtworzenie silnika, Resume ACK i aktywacja dzierżawy pozostają w #309.
+
+## Odzyskiwanie stanu idle po czystym restarcie i adapter `worker_idle_recovery_admin.py` (#899)
+
+Po czystym zatrzymaniu serwera HTTP (`SIGTERM`/`SIGINT`) `server.py` wywołuje `WorkerJobRegistry(DB).mark_clean_shutdown()`, utrwalając w `worker_clean_restart_recovery` jednorazowe bilety dla czysto bezczynnych workerów przed kolejnym startem i `recover_after_restart()`. Konsumpcję biletu realizuje wspólna funkcja `consume_clean_restart_recovery()` w `remote_worker_jobs.py`, używana przez `remote_worker_inference_delivery.py` i `remote_worker_resource_reservations.py`. Ręczny fallback dla Admina obsługuje moduł `worker_idle_recovery_admin.py` podpięty do bramki V2 w `web_panel_backend.py` i `arena_route_policy.py`.

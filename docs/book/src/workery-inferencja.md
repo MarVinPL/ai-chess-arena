@@ -40,11 +40,17 @@ Natywny executor w istniejącym ownerze, ładowanie modelu i ręczny benchmark k
 
 Decyzja właściciela z 21.12.2026: zamiast pełnego dowodu granicy pamięci (F3B NO-GO) Worker Android uruchamia tylko małe modele i sprawdza wolną RAM tuż przed załadowaniem. `android_resource_gate::check_memory` dopuszcza Load/Inference/Benchmark, gdy:
 
-- plik GGUF ma najwyżej 3 GiB (`MAX_SMALL_MODEL_BYTES`), inaczej błąd `model_too_large`;
+- plik GGUF ma najwyżej 16 GiB (`MAX_SMALL_MODEL_BYTES` = limit pamięci modeli telefonu, #905; wcześniej 3 GiB), inaczej błąd `model_too_large`; o tym, czy model się zmieści, decyduje wolna RAM poniżej;
 - szacunek = rozmiar pliku + 512 MiB + 1/8 rozmiaru (kontekst 2048, KV, bufory) mieści się w `max_execution_ram_bytes`, jeśli operator go ustawił;
 - `ActivityManager.MemoryInfo` podaje `availMem` co najmniej szacunek + rezerwa RAM operatora (minimum 512 MiB) i `lowMemory=false`; za mało RAM daje `insufficient_memory`, brak odczytu `memory_unknown`.
 
 Błąd kończy zadanie przed otwarciem modelu. Po udanym `arena_llama_model_open` ta sama sesja nie liczy modelu ponownie (mmap). To sprawdzenie przed startem, nie twardy limit pamięci ani MemoryEstimate. Od decyzji z 21.12.2026 `NATIVE_DISPATCH_ENABLED` jest włączone (wykonanie w procesie aplikacji); `SUPERVISOR_HANDOFF_ENABLED` i ręczny benchmark pozostają wyłączone.
+
+### Warianty CPU llama.cpp na Androidzie
+
+APK zawiera cztery biblioteki CPU zbudowane z tego samego przypiętego commitu llama.cpp: `android_armv8.0_1` (bazowa), `android_armv8.2_1` (dotprod), `android_armv8.2_2` (dotprod i fp16) oraz `android_armv8.6_1` (dodatkowo i8mm). Przed pierwszym otwarciem modelu most wybiera najlepszą, którą obsługuje procesor telefonu. Szuka ich wyłącznie w prywatnym katalogu bibliotek aplikacji, w którym leży sam most. Gdy żadna się nie załaduje, `arena_llama_model_open` zwraca `-5` i zadanie kończy się błędem, bez próby liczenia.
+
+Warianty SVE i SME nie są budowane. Na procesorach z dotprod llama.cpp przepakowuje część wag do zwykłej pamięci RAM zamiast czytać je z pliku przez mmap. Powyższy szacunek przed startem i tak zakłada cały rozmiar pliku z zapasem, więc jego progi się nie zmieniają. Przyspieszenie zależy od modelu i telefonu; nie jest tu deklarowane bez pomiaru.
 
 ## Źródła i ograniczenia estymatora pamięci (#295, etap B)
 
@@ -104,3 +110,7 @@ Po audycie #503 (llama-cpp-2 NO-GO, własny most C ABI zostaje) jedyne miejsce �
 ## Admission V3 przydziału oraz finalizacja J2 (#638)
 
 W istniejącym `BEGIN IMMEDIATE` koordynator sprawdza bramki przydziału i dokładną decyzję `PURE_AI`, zapisując kanoniczny dowód wraz z zadaniem i lease. Poll i odczyt źródła modelu porównują dowód z autorytetem; legacy bez dowodu nie pozwala na ponowne wydanie zadania. `finalize_arena_result` ponownie waliduje przydział, wynik i checkpoint, zachowuje fencing v4, a następnie atomowo zapisuje checkpoint i historię J2 oraz rozlicza aktywny przydział i wynik. Powtórzenie nie odtwarza ruchu; konflikt istniejącego ID dziennika blokuje ponowne użycie. Nie jest to zgoda na rzeczywistą inferencję ani migrację.
+
+## Powrót do gotowości po czystym restarcie koordynatora (#899)
+
+W `WorkerInferenceDelivery.register_local_ready` dla wiersza `('unknown', NULL, NULL)` po sprawdzeniu biletu po aktualizacji (`worker_idle_update_recovery`) sprawdzany jest dodatkowo jednorazowy bilet czystego restartu (`consume_clean_restart_recovery`). Brak ważnego biletu lub dowolny konflikt nadal zwraca `blocked`.

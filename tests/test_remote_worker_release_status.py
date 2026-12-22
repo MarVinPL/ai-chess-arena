@@ -56,6 +56,9 @@ for (const [version, f] of [
 s = status(report({app_version: '0.1.8', evidence_kind: 'declared', installed_version_code: null}));
 assert.equal(s.state, 'unknown');
 assert.equal(s.text, 'Nieznany: wersja zgłoszona przez aplikację, bez kodu APK do porównania');
+s = status(report({installed_version_code: 2000009}));
+assert.equal(s.state, 'unknown');
+assert.equal(s.text, 'Aplikacja testowa (kod 2000009), nie porównywana z wydaniami');
 console.log('RELEASE_STATUS_OK');
 """
 

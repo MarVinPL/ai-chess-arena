@@ -34,6 +34,8 @@ mod android_update_install_evidence;
 #[cfg(target_os = "android")]
 mod android_update_package_manager;
 #[cfg(target_os = "android")]
+mod android_install_permission;
+#[cfg(target_os = "android")]
 mod android_update_package_installer;
 mod android_update_coordinator;
 #[cfg(any(target_os = "android", test))]
@@ -307,14 +309,17 @@ async fn initialize_update_journals(server: String, worker_id: String) -> Result
     }
     #[cfg(target_os = "android")]
     {
-        if !credential_journal::needs_initialization()? {
+        // #901: name the step that failed; most local checks share one message.
+        if !credential_journal::needs_initialization().map_err(|e| format!("Krok 1/3 (stan dziennika w telefonie): {e}"))? {
             return Ok("already_initialized");
         }
         if android_local_llama::generation_active() {
             return Err("Zatrzymaj lokalne obliczenia przed inicjalizacją dzienników.".into());
         }
-        let baseline = credential_journal::JournalBaseline::inspect()?;
-        android_update_coordinator::reconcile_journal_initialization(&server, &worker_id, &baseline).await?;
+        let baseline = credential_journal::JournalBaseline::inspect()
+            .map_err(|e| format!("Krok 2/3 (stan instalatora Androida): {e}"))?;
+        android_update_coordinator::reconcile_journal_initialization(&server, &worker_id, &baseline).await
+            .map_err(|e| format!("Krok 3/3 (uzgodnienie z Areną): {e}"))?;
         Ok("initialized")
     }
 }
@@ -862,6 +867,14 @@ fn engine_comparison_reset(contender: String) -> Result<(), String> {
     { let _ = contender; Err("Android required".into()) }
 }
 
+#[tauri::command]
+fn open_install_permission() -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    { android_install_permission::open_install_permission() }
+    #[cfg(not(target_os = "android"))]
+    { Err("Android required".into()) }
+}
+
 // Issue #887: updates of the separate Qwen4 test app. The page names only the
 // version it showed; address, size, SHA-256 and signer stay native.
 #[tauri::command]
@@ -894,7 +907,19 @@ async fn test_app_update_install(app: tauri::AppHandle, version_code: u64) -> Re
 #[tauri::command]
 async fn list_phone_models(server: String, worker_id: String) -> Result<serde_json::Value, String> {
     #[cfg(target_os = "android")]
-    { android_update_coordinator::list_preparation_models(&server, &worker_id).await }
+    {
+        let mut list = android_update_coordinator::list_preparation_models(&server, &worker_id).await?;
+        // #905: every model is listed; the person sees whether it fits now.
+        let available = android_resource_snapshot::system_memory().ok().and_then(|m| m.available_bytes);
+        if let Some(models) = list["models"].as_array_mut() {
+            for model in models {
+                let need = model["size_bytes"].as_u64().and_then(android_resource_gate::listing_ram_need);
+                model["ram_needed_bytes"] = serde_json::json!(need);
+                model["ram_available_bytes"] = serde_json::json!(available);
+            }
+        }
+        Ok(list)
+    }
     #[cfg(not(target_os = "android"))]
     { let _ = (server, worker_id); Err("Android required".into()) }
 }
@@ -1370,6 +1395,9 @@ fn release_clock() -> Result<u64, String> {
 #[cfg(target_os = "android")]
 async fn check_android_worker_release(channel: WorkerReleaseChannel) -> Result<ReleaseInfo, String> {
     use android_update_identity::{WORKER_PACKAGE_ID, WORKER_SIGNING_CERT_SHA256};
+    if android_update_identity::TEST_APP {
+        return Err("Aplikacja testowa aktualizuje się z indeksu testowego".into());
+    }
     let id = android_update_coordinator::random_nonce()?;
     release_selection()?.begin(id.clone());
     let installed = android_update_package_manager::inspect_installed_worker_identity()?;
@@ -1551,7 +1579,7 @@ async fn download_worker_apk(
         let (server, worker_id) = (server.as_deref(), worker_id.as_deref());
         report(server, worker_id, &op, Phase::DownloadStarted);
         if let Err(error) = android_update_download::stage_candidate(
-            &app, candidate.apk(), &candidate.release_operation_id,
+            &app, candidate.apk(), &candidate.mirror_url(), &candidate.release_operation_id,
         ).await {
             report(server, worker_id, &op, Phase::Failed(FailReason::DownloadError));
             return Err(error);
@@ -2601,7 +2629,7 @@ pub fn run() {
             let _ = app;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![check_windows_update, install_windows_update, worker_version, worker_status, inspect_phone_model_storage, inspect_embedded_llama_engine, prepare_reserved_phone_gguf, list_phone_models, download_phone_model, nord_experiment_status, list_worker_engines, set_worker_engine_enabled, nord_experiment_download, nord_experiment_cancel, nord_experiment_notifications, nord_experiment_remove, nord_experiment_test, engine_comparison_status, engine_comparison_start, engine_comparison_pause, engine_comparison_results, engine_comparison_reset, test_app_update_check, test_app_update_install, benchmark_reserved_phone_gguf, inspect_phone_quic_protocol, inspect_phone_local_model, inspect_android_hardware_profile, read_local_resource_preferences, initialize_local_resource_preferences, save_local_resource_preferences, set_local_resource_monitoring, inspect_android_resource_snapshot, set_telemetry_sharing, sync_worker_telemetry, reconcile_telemetry_consent, pause_worker_telemetry, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, report_worker_version, preview_worker_job, check_worker_release, read_worker_release_notes, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, execute_phone_inference_once, phone_inference_supported, reconcile_idle_phone_after_update, #[cfg(target_os = "android")] inspect_worker_credential_diagnostic])
+        .invoke_handler(tauri::generate_handler![check_windows_update, install_windows_update, worker_version, worker_status, inspect_phone_model_storage, inspect_embedded_llama_engine, prepare_reserved_phone_gguf, list_phone_models, download_phone_model, nord_experiment_status, list_worker_engines, set_worker_engine_enabled, nord_experiment_download, nord_experiment_cancel, nord_experiment_notifications, nord_experiment_remove, nord_experiment_test, engine_comparison_status, engine_comparison_start, engine_comparison_pause, engine_comparison_results, engine_comparison_reset, test_app_update_check, test_app_update_install, benchmark_reserved_phone_gguf, inspect_phone_quic_protocol, inspect_phone_local_model, inspect_android_hardware_profile, read_local_resource_preferences, initialize_local_resource_preferences, save_local_resource_preferences, set_local_resource_monitoring, inspect_android_resource_snapshot, set_telemetry_sharing, sync_worker_telemetry, reconcile_telemetry_consent, pause_worker_telemetry, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, report_worker_version, preview_worker_job, check_worker_release, read_worker_release_notes, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, open_install_permission, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, execute_phone_inference_once, phone_inference_supported, reconcile_idle_phone_after_update, #[cfg(target_os = "android")] inspect_worker_credential_diagnostic])
         .run(tauri::generate_context!())
         .expect("failed to run remote worker GUI");
 }

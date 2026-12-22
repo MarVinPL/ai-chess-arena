@@ -32,7 +32,7 @@
  }
 }
 
-:root{font-family:var(--font-body);background:var(--bg);color:var(--tx)}*{box-sizing:border-box}body{margin:0;padding:24px}.shell{max-width:920px;margin:auto}.eyebrow{color:var(--ac-fg);letter-spacing:.12em;font-size:12px;font-weight:700}.top{display:flex;align-items:center;justify-content:space-between;gap:15px;flex-wrap:wrap}h1{font-size:29px;margin:8px 0}p{color:var(--mu)}.pill{background:var(--s3);border:1px solid var(--ln-2);border-radius:99px;padding:8px 14px;font-size:13px}.grid{display:grid;grid-template-columns:1.2fr 1fr;gap:16px;margin-top:20px}.panel{background:var(--s2);border:1px solid var(--ln);border-radius:18px;padding:22px}h2{font-size:17px;margin:0 0 18px}.muted{color:var(--mu);font-size:13px}label{display:block;margin:14px 0 6px;font-size:13px}input[type=text],input[type=password]{width:100%;background:var(--s1);border:1px solid var(--ln-2);border-radius:9px;color:var(--tx);padding:12px;font:inherit}input[type=range]{width:100%;accent-color:var(--ac)}button{border:0;border-radius:10px;padding:12px 17px;min-height:44px;background:var(--ac);color:var(--acx);font-weight:700;cursor:pointer}button:disabled{opacity:.45;cursor:not-allowed}.worker-board{width:min(100%,380px);aspect-ratio:1;display:grid;grid-template-columns:repeat(8,minmax(0,1fr));border:2px solid #77869b;border-radius:7px;overflow:hidden;margin:12px auto}.worker-square{display:flex;align-items:center;justify-content:center;font-size:clamp(19px,5vw,38px);line-height:1;font-family:"DejaVu Sans",system-ui,sans-serif}.worker-square.light{background:#e8dfce;color:#182335}.worker-square.dark{background:#8195aa;color:#182335}.worker-square.last{box-shadow:inset 0 0 0 4px #fbbf24}.worker-square:empty::after{content:""}.secondary{background:var(--s3);color:var(--tx);border:1px solid var(--ln-2)}.buttons{display:flex;gap:9px;flex-wrap:wrap;margin-top:20px}.metric{display:flex;justify-content:space-between;border-bottom:1px solid var(--ln);padding:12px 0}.metric:last-child{border:0}.notice{margin-top:18px;border-left:3px solid var(--ac);padding:12px 16px;background:var(--s2);color:var(--tx-2);font-size:13px}.status{font-weight:700;color:var(--am-fg)}@media(max-width:680px){.grid{grid-template-columns:1fr}body{padding:14px}}
+:root{font-family:var(--font-body);background:var(--bg);color:var(--tx)}*{box-sizing:border-box}body{margin:0;padding:24px}.shell{max-width:920px;margin:auto}.eyebrow{color:var(--ac-fg);letter-spacing:.12em;font-size:12px;font-weight:700}.top{display:flex;align-items:center;justify-content:space-between;gap:15px;flex-wrap:wrap}h1{font-size:29px;margin:8px 0}p{color:var(--mu)}.pill{background:var(--s3);border:1px solid var(--ln-2);border-radius:99px;padding:8px 14px;font-size:13px}.grid{display:grid;grid-template-columns:1.2fr 1fr;gap:16px;margin-top:20px}.panel{background:var(--s2);border:1px solid var(--ln);border-radius:18px;padding:22px}h2{font-size:17px;margin:0 0 18px}.muted{color:var(--mu);font-size:13px}#phoneModelList{list-style:none;padding:0}#phoneModelList li{display:flex;flex-direction:column;gap:6px;border:1px solid var(--ln);border-radius:12px;background:var(--s1);padding:12px;margin-top:10px;overflow-wrap:anywhere}#phoneModelList .model-warning{color:var(--am-fg);font-size:13px}#phoneModelList button{align-self:flex-end}label{display:block;margin:14px 0 6px;font-size:13px}input[type=text],input[type=password]{width:100%;background:var(--s1);border:1px solid var(--ln-2);border-radius:9px;color:var(--tx);padding:12px;font:inherit}input[type=range]{width:100%;accent-color:var(--ac)}button{border:0;border-radius:10px;padding:12px 17px;min-height:44px;background:var(--ac);color:var(--acx);font-weight:700;cursor:pointer}button:disabled{opacity:.45;cursor:not-allowed}.worker-board{width:min(100%,380px);aspect-ratio:1;display:grid;grid-template-columns:repeat(8,minmax(0,1fr));border:2px solid #77869b;border-radius:7px;overflow:hidden;margin:12px auto}.worker-square{display:flex;align-items:center;justify-content:center;font-size:clamp(19px,5vw,38px);line-height:1;font-family:"DejaVu Sans",system-ui,sans-serif}.worker-square.light{background:#e8dfce;color:#182335}.worker-square.dark{background:#8195aa;color:#182335}.worker-square.last{box-shadow:inset 0 0 0 4px #fbbf24}.worker-square:empty::after{content:""}.secondary{background:var(--s3);color:var(--tx);border:1px solid var(--ln-2)}.buttons{display:flex;gap:9px;flex-wrap:wrap;margin-top:20px}.metric{display:flex;justify-content:space-between;border-bottom:1px solid var(--ln);padding:12px 0}.metric:last-child{border:0}.notice{margin-top:18px;border-left:3px solid var(--ac);padding:12px 16px;background:var(--s2);color:var(--tx-2);font-size:13px}.status{font-weight:700;color:var(--am-fg)}@media(max-width:680px){.grid{grid-template-columns:1fr}body{padding:14px}}
 select{width:100%;padding:12px;background:var(--s1);color:var(--tx);border:1px solid var(--ln-2);border-radius:9px}.release-action{display:inline-block;padding:12px;color:var(--ac-fg)}.release-action[hidden]{display:none}
 .connection-feedback{flex:0 0 100%;display:flex;align-items:flex-start;gap:8px;font-size:13px;color:var(--mu);overflow-wrap:anywhere}.connection-feedback[data-state="ok"]{color:var(--ok)}.connection-feedback[data-state="checking"]{color:var(--am-fg)}.connection-feedback[data-state="error"],.connection-feedback[data-state="missing"],.connection-feedback[data-state="rejected"]{color:var(--dn-fg)}#connectionFeedbackIcon{flex:none;font-weight:700}
 button[data-icon]::before{content:attr(data-icon);display:inline-block;margin-inline-end:.5em}button:focus-visible{outline:2px solid var(--am-fg);outline-offset:3px}#nativeDiagnostics{margin-top:18px;border-top:1px solid var(--ln-2);padding-top:12px}#nativeDiagnostics .metric{gap:12px;flex-wrap:wrap}#nativeDiagnostics strong{overflow-wrap:anywhere}
@@ -169,7 +169,7 @@ input[type=range]{accent-color:var(--ac);min-height:44px}
 <div class="buttons"><button id="checkNativeDiagnostics" type="button" class="secondary" data-icon="⚙">Sprawdź silnik i pamięć</button><button id="checkQuicProtocol" type="button" class="secondary" data-icon="⇄">Sprawdź QUIC / HTTP3</button></div>
 <p class="muted" id="nativeDiagnosticFeedback" role="status" aria-live="polite">Obecność bibliotek i plików nie potwierdza gotowości do obliczeń.</p>
 <p class="muted">Próba sieciowa HEAD nie pobiera modeli. HTTPS jest poprawnym wynikiem negocjacji.</p>
-<div id="phoneModelDownload"><h3>Model na telefon</h3><p class="muted">Lista modeli dopuszczonych przez Arenę (do 3 GiB). Pobieranie zużywa dane, lepiej przez Wi-Fi i przy ładowaniu.</p><div class="buttons"><button id="listPhoneModels" type="button" class="secondary" data-icon="↻">Pokaż modele do pobrania</button></div><ul id="phoneModelList" class="phone-model-list"></ul><p class="muted" id="phoneModelStatus" role="status" aria-live="polite">Lista wymaga połączenia z Areną i zapisanego tokenu.</p></div>
+<div id="phoneModelDownload"><h3>Model na telefon</h3><p class="muted">Lista modeli dopuszczonych przez Arenę. Pobieranie zużywa dane, lepiej przez Wi-Fi i przy ładowaniu.</p><div class="buttons"><button id="listPhoneModels" type="button" class="secondary" data-icon="↻">Pokaż modele do pobrania</button></div><ul id="phoneModelList" class="phone-model-list"></ul><p class="muted" id="phoneModelStatus" role="status" aria-live="polite">Lista wymaga połączenia z Areną i zapisanego tokenu.</p></div>
 <script>
 // Issues #841/#861: optional Qwen4/nord engine; hidden until the person turns it on in "Silniki".
 let nordPoll=null;
@@ -381,7 +381,7 @@ void refreshEngines();
  <button id="checkUpdate" type="button" class="secondary">Sprawdź aktualizacje</button>
  <button id="readUpdateNotes" type="button" class="secondary" hidden>Sprawdź opis wydania</button>
  <button id="downloadWorkerApk" type="button" class="secondary" hidden disabled>Pobierz APK</button>
- <button id="installWorkerApk" type="button" hidden disabled>Zainstaluj aktualizację</button>
+ <button id="installWorkerApk" type="button" hidden disabled>Zainstaluj aktualizację</button><button id="openInstallPermission" type="button" class="secondary" hidden>Zezwól na instalowanie</button>
 </div>
 <p class="muted" id="updateReleaseNotes" role="status" hidden style="white-space:pre-wrap;overflow-wrap:anywhere"></p>
 <fieldset id="updateConfirmation" hidden>
@@ -398,7 +398,7 @@ void refreshEngines();
  <a id="updateNow" class="release-action" rel="noopener noreferrer" target="_blank" aria-describedby="updateManualHelp" hidden>Otwórz wydanie na GitHub</a>
 </details>
 <button id="resumeWorkerGame" type="button" disabled title="Wznowienie wymaga lokalnego silnika obliczeń na tym telefonie">Wznów</button><p class="muted" id="resumeWorkerStatus" role="status" aria-live="polite">Sprawdzanie możliwości wznowienia…</p><progress id="apkDownloadProgress" max="100" value="0" hidden aria-label="Postęp pobierania APK"></progress><p class="muted" id="apkDownloadStatus" role="status">Instalacja APK pozostaje wyłączona do czasu weryfikacji certyfikatu i stanu zadań.</p><button id="checkUpdateSafety" type="button" class="secondary">Sprawdź stan zadań</button><p class="muted" id="updateSafetyStatus" role="status">Instalacja aktualizacji jest wyłączona.</p><button id="checkCoordinatorStop" type="button" class="secondary">Sprawdź polecenie STOP z Areny</button><p class="muted" id="coordinatorStopStatus" role="status" aria-live="polite">Odczyt poleceń nie wstrzymuje obliczeń ani nie zezwala na instalację.</p><p class="muted" id="updateRecoveryStatus" role="status" aria-live="polite">Sprawdzanie lokalnej rezerwacji aktualizacji…</p><button id="initializeUpdateJournals" type="button" class="secondary" hidden>Uzgodnij dzienniki aktualizacji</button><p id="journalInitializationStatus" class="muted" role="status" aria-live="polite"></p><button id="inspectUpdateHold" type="button" class="secondary" hidden disabled>Sprawdź rezerwację na serwerze</button><p class="muted" id="updateHoldRemoteStatus" role="status" aria-live="polite"></p><button id="inspectAndroidSessions" type="button" class="secondary" hidden disabled>Sprawdź sesje instalatora Android</button><p class="muted" id="androidSessionsStatus" role="status" aria-live="polite"></p></section>
-<aside class="notice" role="status"><span id="backendStatus">Sprawdzanie lokalnego backendu…</span> <span id="credentialDiagnosticPanel" hidden><button type="button" class="secondary" id="inspectCredentialDiagnostic" aria-describedby="credentialDiagnosticResult">Pokaż ostatni wynik diagnostyki</button> <button type="button" class="secondary" id="clearCredentialDiagnostic">Wyczyść wynik</button> <span id="credentialDiagnosticResult" role="status" aria-live="polite"></span></span> Token można zapisać i usunąć lokalnie. Weryfikacja tokenu przez VPS jest dostępna po kliknięciu „Sprawdź połączenie HTTPS”. Obliczenia nie są jeszcze podłączone, a przyciski sterowania pozostają nieaktywne.</aside><nav class="worker-tabs" id="workerTabs" aria-label="Sekcje Workera"><a href="#worker-tab-connect" data-tab-link="connect"><span class="tab-icon" aria-hidden="true" data-glyph="⇄"></span>Połącz</a><a href="#worker-tab-job" data-tab-link="job"><span class="tab-icon" aria-hidden="true" data-glyph="♟"></span>Zadanie</a><a href="#worker-tab-limits" data-tab-link="limits"><span class="tab-icon" aria-hidden="true" data-glyph="⚙"></span>Limity</a><a href="#worker-tab-updates" data-tab-link="updates"><span class="tab-icon" aria-hidden="true" data-glyph="↻"></span>Aktualizacje</a></nav></main><script>
+<aside class="notice" role="status"><span id="backendStatus">Sprawdzanie lokalnego backendu…</span> <span id="credentialDiagnosticPanel" hidden><button type="button" class="secondary" id="inspectCredentialDiagnostic" aria-describedby="credentialDiagnosticResult">Pokaż ostatni wynik diagnostyki</button> <button type="button" class="secondary" id="clearCredentialDiagnostic">Wyczyść wynik</button> <span id="credentialDiagnosticResult" role="status" aria-live="polite"></span></span> Token można zapisać i usunąć lokalnie. Weryfikacja tokenu przez VPS jest dostępna po kliknięciu „Sprawdź połączenie HTTPS”.</aside><nav class="worker-tabs" id="workerTabs" aria-label="Sekcje Workera"><a href="#worker-tab-connect" data-tab-link="connect"><span class="tab-icon" aria-hidden="true" data-glyph="⇄"></span>Połącz</a><a href="#worker-tab-job" data-tab-link="job"><span class="tab-icon" aria-hidden="true" data-glyph="♟"></span>Zadanie</a><a href="#worker-tab-limits" data-tab-link="limits"><span class="tab-icon" aria-hidden="true" data-glyph="⚙"></span>Limity</a><a href="#worker-tab-updates" data-tab-link="updates"><span class="tab-icon" aria-hidden="true" data-glyph="↻"></span>Aktualizacje</a></nav></main><script>
 'use strict';
 // Persist the actual registered Worker ID (including user-chosen IDs like
 // android_marvin_01), not only auto-generated names. Android WebView
@@ -723,12 +723,24 @@ async function listPhoneModels(){
   const models=Array.isArray(result?.models)?result.models:[];
   for(const model of models){
    const item=document.createElement('li');
-   const label=document.createElement('span');
-   label.textContent=(model.name||model.file)+' · '+model.file+' · '+formatModelSize(model.size_bytes)+' · '+model.license;
+   const title=document.createElement('strong');
+   title.textContent=String(model.name||model.file).split(' [')[0].split('/').pop();
+   const details=document.createElement('span');details.className='muted';
+   details.textContent=model.file+' · '+formatModelSize(model.size_bytes)+' · '+model.license;
+   item.append(title,details);
+   // #905: all models are listed; warn when this one does not fit in free RAM now.
+   if(Number.isFinite(model.ram_needed_bytes)){
+    details.textContent+=' · potrzebuje ok. '+formatModelSize(model.ram_needed_bytes)+' RAM';
+    if(Number.isFinite(model.ram_available_bytes)&&model.ram_available_bytes<model.ram_needed_bytes){
+     const warning=document.createElement('span');warning.className='model-warning';
+     warning.textContent='⚠ Teraz się nie zmieści (wolne '+formatModelSize(model.ram_available_bytes)+'). Zamknij inne aplikacje albo wybierz mniejszy model.';
+     item.append(warning);
+    }
+   }
    const button=document.createElement('button');
    button.type='button';button.className='secondary';button.textContent='Pobierz';
    button.addEventListener('click',()=>{void downloadPhoneModel(model,button);});
-   item.append(label,' ',button);list.append(item);
+   item.append(button);list.append(item);
   }
   status.textContent=models.length?'Wybierz model i dotknij „Pobierz”.':'Arena nie ma teraz modeli dopuszczonych dla telefonu.';
  }catch(error){
@@ -1365,10 +1377,12 @@ function buildPreferenceEditor(){
  }
  return {
   render(limits,reset){
+   // An unset limit already runs on its default (#910, #923).
    for(const c of controls){
     const value=limits?.[c.key];
-    c.saved.textContent='Zapisane: '+(value?.state==='configured'?String(value.value):value?.state==='not_configured'?'świadomie nieskonfigurowane':'nieznane')+'. Zastosowane: niezweryfikowane.';
-    if(reset){c.state.value=value?.state||'unknown';c.input.value=value?.state==='configured'?String(value.value):'';c.toggle();}
+    const unset=(value?.state||'unknown')==='unknown';
+    c.saved.textContent=unset?'Nie zapisano — działa wartość domyślna. Zastosowane: niezweryfikowane.':'Zapisane: '+(value?.state==='configured'?String(value.value):value?.state==='not_configured'?'świadomie nieskonfigurowane':'nieznane')+'. Zastosowane: niezweryfikowane.';
+    if(reset){const shown=unset?(c.key.endsWith('_reserve_bytes')?{state:'configured',value:0}:{state:'not_configured'}):value;c.state.value=shown?.state||'unknown';c.input.value=shown?.state==='configured'?String(shown.value):'';c.toggle();}
    }
   },
   read(){
@@ -1496,6 +1510,7 @@ async function setupLocalResourceMonitoring(invoke){
 
 void setupAndroidHardwarePanel();
 
+let httpsConnectionConfirmed=false;
 async function checkLocalBackend(){
   const message=document.getElementById('backendStatus');
   const invoke=window.__TAURI__?.core?.invoke;
@@ -1506,7 +1521,7 @@ async function checkLocalBackend(){
   try {
     const result=await invoke('worker_status');
     if(typeof result?.connected!=='boolean'||typeof result?.running!=='boolean') throw Error('Nieprawidłowy status');
-    document.getElementById('status').textContent=result.connected?'● Połączony':'● Niepołączony';
+    document.getElementById('status').textContent=(result.connected||httpsConnectionConfirmed)?'● Połączony':'● Niepołączony';
     document.getElementById('connectionStatus').textContent=result.connected?'Połączony':'Nieaktywne';
     message.textContent=String(result.message||'Lokalny backend działa.');
   }catch(_error){
@@ -1710,6 +1725,13 @@ const apkProgress=document.getElementById('apkDownloadProgress');
 const apkStatus=document.getElementById('apkDownloadStatus');
 const downloadApkButton=document.getElementById('downloadWorkerApk');
 const installApkButton=document.getElementById('installWorkerApk');
+// #923: shown only when the verified APK waits for Android's permission.
+const installPermissionButton=document.getElementById('openInstallPermission');
+installPermissionButton?.addEventListener('click',()=>{
+ window.__TAURI__?.core?.invoke('open_install_permission')
+  .then(()=>{apkStatus.textContent='Włącz zgodę, wróć do aplikacji i pobierz aktualizację jeszcze raz.';})
+  .catch(()=>{apkStatus.textContent='Nie udało się otworzyć ustawień. Włącz „Instaluj nieznane aplikacje” w ustawieniach telefonu.';});
+});
 // The app emits progress from the native transfer; JS supplies no URL, hash,
 // filename or destination and can never authorize APK installation.
 if(window.__TAURI__?.event?.listen){
@@ -1732,6 +1754,7 @@ async function downloadSelectedWorkerApk(selectionId,revision){
  const invoke=window.__TAURI__?.core?.invoke;
  if(!invoke){apkStatus.textContent='Pobieranie wymaga aplikacji Android.';return;}
  installApkButton.hidden=true;installApkButton.disabled=true;
+ if(installPermissionButton)installPermissionButton.hidden=true;
  downloadRevision=revision;downloadingWorkerApk=true;downloadApkButton.disabled=true;apkProgress.hidden=false;apkProgress.value=0;
  apkStatus.textContent='Pobieranie i weryfikacja SHA-256 APK…';
  let downloaded=false;
@@ -1747,6 +1770,7 @@ async function downloadSelectedWorkerApk(selectionId,revision){
   if(selectionId===currentUpdateSelection && identity?.verified===true && identity.installer_permission===true){
    installApkButton.hidden=false;installApkButton.disabled=false;
   }
+  if(installPermissionButton)installPermissionButton.hidden=!(identity?.verified===true && identity.installer_permission===false);
   apkStatus.textContent=identity?.verified===true
    ?(identity.installer_permission===true
      ?'APK: certyfikat, pakiet i versionCode zgodne. Możesz rozpocząć procedurę instalacji. Wymaga rezerwacji koordynatora i potwierdzenia w Androidzie.'
@@ -1754,7 +1778,7 @@ async function downloadSelectedWorkerApk(selectionId,revision){
    :'APK odrzucony: certyfikat, pakiet lub wersja nie spełniają warunków. Instalacja wyłączona.';
  }catch(_){
   if(revision!==updateChannelRevision)return;
-  installApkButton.hidden=true;installApkButton.disabled=true;
+  installApkButton.hidden=true;installApkButton.disabled=true;if(installPermissionButton)installPermissionButton.hidden=true;
   apkProgress.hidden=true;
   apkStatus.textContent=downloaded?'Weryfikacja pobranego APK nie powiodła się. Sprawdź wydanie ponownie.':
    'Pobieranie APK nie powiodło się. Możesz spróbować ponownie.';
@@ -2012,9 +2036,10 @@ initializeUpdateJournals.addEventListener('click',async()=>{
   journalInitializationStatus.textContent=state==='already_initialized'
    ?'Dzienniki są już zainicjalizowane.':'Dzienniki są gotowe. Stan przydziałów nadal potwierdza Arena.';
   await refreshUpdateRecoveryStatus();
- }catch(_error){
+ }catch(error){
   if(connectionIsCurrent(target)){
-   journalInitializationStatus.textContent='Nie potwierdzono inicjalizacji. Sprawdź token, stan instalatora i zgodę administratora Areny.';
+   // #869: show the native reason (closed Polish messages, never secrets).
+   journalInitializationStatus.textContent='Nie potwierdzono inicjalizacji: '+String(error)+'. Sprawdź token, stan instalatora i zgodę administratora Areny.';
   }
  }finally{initializeUpdateJournals.disabled=false;}
 });
@@ -2064,6 +2089,8 @@ let verifiedJobPreviewConnection=null;
 let checkingConnection=false;
 function setConnectionFeedback(state,message){
  const icons={idle:'ⓘ',checking:'◷',ok:'✓',missing:'!',rejected:'×',error:'!'};
+ // #903: the header pill follows the last HTTPS check, not only the local backend.
+ if(state!=='checking'){httpsConnectionConfirmed=state==='ok';document.getElementById('status').textContent=httpsConnectionConfirmed?'● Połączony':'● Niepołączony';}
  document.getElementById('connectionFeedback').dataset.state=state;
  document.getElementById('connectionFeedbackIcon').textContent=icons[state];
  document.getElementById('connectionFeedbackText').textContent=message;
@@ -2220,6 +2247,18 @@ document.getElementById('pair').addEventListener('click',async()=>{
   button.disabled=false;
  }
 });
+// #916: on app start, run the HTTPS check once when everything it needs is already filled in.
+async function autoCheckConnection(){
+ const invoke=window.__TAURI__?.core?.invoke;
+ const server=document.getElementById('server').value.trim();
+ const workerId=document.getElementById('workerId').value.trim();
+ if(!invoke||!server.startsWith('https://')||!/^[A-Za-z0-9_-]{8,96}$/.test(workerId))return;
+ const revision=connectionRevision;
+ try{if(await invoke('worker_token_state')!=='saved')return;}catch(_error){return;}
+ // The user already typed something or pressed the button: leave it to them.
+ if(checkingConnection||revision!==connectionRevision||server!==document.getElementById('server').value.trim()||workerId!==document.getElementById('workerId').value.trim())return;
+ document.getElementById('pair').click();
+}
 document.getElementById('previewJob').addEventListener('click',async()=>{
  const button=document.getElementById('previewJob');
  const status=document.getElementById('jobFeedback');
@@ -2293,6 +2332,7 @@ document.getElementById('previewJob').addEventListener('click',async()=>{
   }finally{busy=false;button.disabled=false;installButton.disabled=false;}
  });
 })();
+autoCheckConnection();
 // Issue #887: updates of the Qwen4 test app from its own index. The page only
 // repeats the version it was given; native code checks everything else.
 let testUpdate=null,testUpdateBusy=false;

@@ -1,3 +1,66 @@
+// Per-Worker Admin actions, opened from the Worker's own card in one dialog, so
+// nobody has to copy an identifier into a form at the top of the page.
+(function () {
+  'use strict';
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  var actions = {};
+  var dialog = null;
+  var current = null;
+  function reset(action) {
+    action.block.querySelectorAll('[role="status"], [data-result]').forEach(function (node) { node.textContent = ''; });
+    action.block.querySelectorAll('input').forEach(function (input) { input.value = ''; input.removeAttribute('value'); });
+    if (action.reset) action.reset();
+  }
+  function close() {
+    if (current) reset(current);
+    current = null;
+    if (dialog) dialog.close();
+  }
+  window.ArenaWorkerActions = {
+    order: ['label', 'window', 'idle', 'release', 'rotate', 'hide'],
+    register: function (key, label, block, idInputs, onReset) {
+      actions[key] = { label: label, block: block, ids: idInputs, reset: onReset };
+      // Cards are drawn before the role is known: draw them again with the buttons.
+      var refresh = document.getElementById('refresh-workers');
+      if (refresh) window.setTimeout(function () { refresh.click(); }, 300);
+    },
+    list: function () {
+      return this.order.filter(function (key) { return actions[key]; })
+        .map(function (key) { return { key: key, label: actions[key].label }; });
+    },
+    close: close,
+    open: function (key, workerId) {
+      var action = actions[key];
+      if (!action) return;
+      if (!dialog) {
+        dialog = document.createElement('dialog');
+        dialog.className = 'worker-action-dialog';
+        dialog.addEventListener('close', function () { if (current) reset(current); current = null; });
+        document.body.appendChild(dialog);
+      }
+      if (current) reset(current);
+      current = action;
+      reset(action);
+      var who = document.createElement('p');
+      who.className = 'worker-action-target';
+      who.textContent = 'Worker: ' + workerId;
+      var done = document.createElement('button');
+      done.type = 'button';
+      done.className = 'secondary worker-action-close';
+      done.textContent = '✕';
+      done.setAttribute('aria-label', 'Zamknij');
+      done.addEventListener('click', close);
+      action.ids.forEach(function (input) {
+        input.value = workerId;
+        input.parentNode.hidden = true;
+      });
+      dialog.textContent = '';
+      dialog.append(done, who, action.block);
+      dialog.showModal();
+    }
+  };
+})();
+
 // Admin card: add a Worker and issue its token once (#691). Hidden unless the session role is ADMIN.
 // The token is shown a single time, kept only in the DOM and never written to storage or the URL.
 (function () {
@@ -43,6 +106,7 @@
     });
   }
   function buildRename() {
+    var block = el('div');
     var heading = el('h3', { text: 'Zmień nazwę wyświetlaną workera' });
     var idInput = el('input', { id: 'worker-label-id', autocomplete: 'off', spellcheck: 'false', maxlength: '96', required: 'required', list: 'worker-label-ids' });
     var ids = el('datalist', { id: 'worker-label-ids' });
@@ -52,7 +116,7 @@
     var rename = el('form', { id: 'worker-label-form', 'class': 'worker-admin-form' }, [
       field('worker-label-id', 'Identyfikator workera', idInput), ids,
       field('worker-label-name', 'Nowa nazwa (puste usuwa nazwę)', nameInput), save]);
-    section.appendChild(heading); section.appendChild(rename); section.appendChild(note);
+    block.appendChild(heading); block.appendChild(rename); block.appendChild(note);
     fetch('/api/remote-workers/registry', { credentials: 'same-origin', cache: 'no-store' })
       .then(function (response) { return response.ok ? response.json() : { workers: [] }; })
       .then(function (data) {
@@ -65,6 +129,7 @@
       save.disabled = true;
       saveLabel(id, nameInput.value.trim(), note).then(function () { save.disabled = false; });
     });
+    window.ArenaWorkerActions.register('label', 'Zmień nazwę', block, [idInput]);
   }
   function operationId() {
     var bytes = new Uint8Array(16);
@@ -152,52 +217,68 @@
     });
   }
 
+  function setHidden(id, hidden, note, done) {
+    fetch('/api/admin/worker-labels/hide', {
+      method: 'POST', credentials: 'same-origin', cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ worker_id: id, hidden: hidden })
+    }).then(function (response) {
+      return response.json().catch(function () { return {}; }).then(function (body) { return response.ok && body.ok; });
+    }, function () { return false; }).then(function (ok) {
+      note.textContent = ok ? (hidden ? 'Ukryto ' + id + '.' : 'Pokazano ' + id + ' ponownie.') : 'Nie udało się zmienić widoczności workera.';
+      if (ok) { var refresh = document.getElementById('refresh-workers'); if (refresh) refresh.click(); }
+      done(ok);
+    });
+  }
   function buildHide() {
-    var heading = el('h3', { text: 'Ukryj workera na liście' });
-    var hint = el('p', { text: 'Ukrycie tylko usuwa workera z listy (nic nie kasuje, token i działanie zostają). Możesz go w każdej chwili pokazać ponownie.' });
-    var idInput = el('input', { id: 'worker-hide-id', autocomplete: 'off', spellcheck: 'false', maxlength: '96', required: 'required', list: 'worker-hide-ids' });
-    var ids = el('datalist', { id: 'worker-hide-ids' });
-    var hideButton = el('button', { type: 'submit', 'class': 'secondary', text: 'Ukryj' });
-    var showButton = el('button', { type: 'button', 'class': 'secondary', id: 'worker-show-button', text: 'Pokaż ponownie' });
-    var note = el('p', { id: 'worker-hide-status', role: 'status', 'aria-live': 'polite' });
-    var hiddenList = el('p', { id: 'worker-hidden-list' });
-    var form = el('form', { id: 'worker-hide-form', 'class': 'worker-admin-form' }, [
-      field('worker-hide-id', 'Identyfikator workera', idInput), ids, hideButton, showButton]);
-    section.appendChild(heading); section.appendChild(hint); section.appendChild(form);
-    section.appendChild(note); section.appendChild(hiddenList);
+    var heading = el('h3', { text: 'Ukryte workery' });
+    var list = el('ul', { id: 'worker-hidden-list' });
+    var listNote = el('p', { id: 'worker-hidden-status', role: 'status', 'aria-live': 'polite' });
+    var wrapper = el('div', { id: 'worker-hidden' }, [heading, list, listNote]);
+    wrapper.hidden = true;
+    section.appendChild(wrapper);
     function load() {
       fetch('/api/remote-workers/registry', { credentials: 'same-origin', cache: 'no-store' })
-        .then(function (response) { return response.ok ? response.json() : { workers: [] }; })
+        .then(function (response) { return response.ok ? response.json() : {}; })
         .then(function (data) {
-          ids.textContent = '';
-          (data.workers || []).concat((data.hidden_workers || []).map(function (id) { return { worker_id: id }; }))
-            .forEach(function (worker) { ids.appendChild(el('option', { value: worker.worker_id })); });
-          hiddenList.textContent = (data.hidden_workers || []).length
-            ? 'Ukryte: ' + data.hidden_workers.join(', ') : '';
-        }, function () { /* the id can still be typed */ });
+          var hidden = data.hidden_workers || [];
+          list.textContent = '';
+          hidden.forEach(function (id) {
+            var show = el('button', { type: 'button', 'class': 'secondary', text: 'Pokaż ponownie' });
+            show.addEventListener('click', function () {
+              show.disabled = true;
+              setHidden(id, false, listNote, function (ok) { show.disabled = false; if (ok) load(); });
+            });
+            list.appendChild(el('li', {}, [el('span', { text: id + ' ' }), show]));
+          });
+          wrapper.hidden = !hidden.length;
+        }, function () { /* the list stays as it was */ });
     }
-    function send(hidden) {
+    var block = el('div');
+    var idInput = el('input', { id: 'worker-hide-id', autocomplete: 'off', spellcheck: 'false', maxlength: '96', required: 'required' });
+    var hideButton = el('button', { type: 'submit', 'class': 'secondary', text: 'Ukryj' });
+    var note = el('p', { id: 'worker-hide-status', role: 'status', 'aria-live': 'polite' });
+    var form = el('form', { id: 'worker-hide-form', 'class': 'worker-admin-form' }, [
+      field('worker-hide-id', 'Identyfikator workera', idInput), hideButton]);
+    block.appendChild(el('h3', { text: 'Ukryj workera na liście' }));
+    block.appendChild(el('p', { text: 'Ukrycie tylko usuwa workera z listy (nic nie kasuje, token i działanie zostają). Możesz go w każdej chwili pokazać ponownie.' }));
+    block.appendChild(form); block.appendChild(note);
+    form.addEventListener('submit', function (event) {
+      event.preventDefault();
       var id = idInput.value.trim();
       if (!WORKER.test(id)) { note.textContent = REASONS.invalid; return; }
-      hideButton.disabled = true; showButton.disabled = true;
-      fetch('/api/admin/worker-labels/hide', {
-        method: 'POST', credentials: 'same-origin', cache: 'no-store',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ worker_id: id, hidden: hidden })
-      }).then(function (response) {
-        return response.json().catch(function () { return {}; }).then(function (body) { return response.ok && body.ok; });
-      }, function () { return false; }).then(function (ok) {
-        note.textContent = ok ? (hidden ? 'Ukryto ' + id + '.' : 'Pokazano ' + id + ' ponownie.') : 'Nie udało się zmienić widoczności (sprawdź identyfikator).';
-        if (ok) { idInput.value = ''; var refresh = document.getElementById('refresh-workers'); if (refresh) refresh.click(); load(); }
-        hideButton.disabled = false; showButton.disabled = false;
+      hideButton.disabled = true;
+      setHidden(id, true, note, function (ok) {
+        hideButton.disabled = false;
+        if (ok) { load(); window.ArenaWorkerActions.close(); }
       });
-    }
-    form.addEventListener('submit', function (event) { event.preventDefault(); send(true); });
-    showButton.addEventListener('click', function () { send(false); });
+    });
+    window.ArenaWorkerActions.register('hide', 'Ukryj', block, [idInput]);
     load();
   }
 
   function buildPreparationRelease() {
+    var block = el('div');
     var heading = el('h3', { text: 'Zwolnij rezerwację pobierania modelu' });
     var hint = el('p', { text: 'Tylko gdy telefon zaczął pobierać model GGUF i nie zgłosił końca (np. stracił sieć), a rezerwacja już wygasła. Telefon musi potem ponownie zgłosić gotowość.' });
     var idInput = el('input', { id: 'worker-prep-release-id', autocomplete: 'off', spellcheck: 'false', maxlength: '96', required: 'required' });
@@ -213,7 +294,7 @@
       conflict: 'Worker ma inny otwarty stan (zadanie, aktualizację). Nic nie zmieniono.',
       invalid: REASONS.invalid
     };
-    section.appendChild(heading); section.appendChild(hint); section.appendChild(form); section.appendChild(note);
+    block.appendChild(heading); block.appendChild(hint); block.appendChild(form); block.appendChild(note);
     form.addEventListener('submit', function (event) {
       event.preventDefault();
       var id = idInput.value.trim();
@@ -232,9 +313,49 @@
         submit.disabled = false;
       });
     });
+    window.ArenaWorkerActions.register('release', 'Zwolnij rezerwację', block, [idInput, confirmId]);
+  }
+
+  function buildConfirmIdle() {
+    var block = el('div');
+    var heading = el('h3', { text: 'Potwierdź bezczynność workera po restarcie' });
+    var hint = el('p', { text: 'Awaryjna akcja Admina, gdy worker utknął w stanie unknown po awarii lub nieplanowanym restarcie (czyste restarty odzyskują stan automatycznie). Potwierdź tylko, gdy telefon nie liczy starego zadania.' });
+    var idInput = el('input', { id: 'worker-confirm-idle-id', autocomplete: 'off', spellcheck: 'false', maxlength: '96', required: 'required' });
+    var confirmId = el('input', { id: 'worker-confirm-idle-confirm', autocomplete: 'off', spellcheck: 'false', maxlength: '96', required: 'required' });
+    var submit = el('button', { type: 'submit', 'class': 'secondary', text: 'Potwierdź bezczynność' });
+    var note = el('p', { id: 'worker-confirm-idle-status', role: 'status', 'aria-live': 'polite' });
+    var form = el('form', { id: 'worker-confirm-idle-form', 'class': 'worker-admin-form' }, [
+      field('worker-confirm-idle-id', 'Identyfikator workera', idInput),
+      field('worker-confirm-idle-confirm', 'Powtórz identyfikator', confirmId), submit]);
+    var MESSAGES = {
+      not_eligible: 'Ten worker nie jest w stanie unknown bez aktywnego zadania.',
+      conflict: 'Worker ma aktywną rezerwację, blokadę lub niezastosowany wynik. Nic nie zmieniono.',
+      invalid: REASONS.invalid
+    };
+    block.appendChild(heading); block.appendChild(hint); block.appendChild(form); block.appendChild(note);
+    form.addEventListener('submit', function (event) {
+      event.preventDefault();
+      var id = idInput.value.trim();
+      if (!WORKER.test(id) || confirmId.value.trim() !== id) { note.textContent = REASONS.invalid; return; }
+      submit.disabled = true; note.textContent = 'Wysyłam…';
+      fetch('/api/admin/worker-recovery/confirm-idle', {
+        method: 'POST', credentials: 'same-origin', cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ worker_id: id, confirm_worker_id: id })
+      }).then(function (response) {
+        return response.json().catch(function () { return {}; }).then(function (body) { return { ok: response.ok && body.ok, body: body }; });
+      }, function () { return { ok: false, body: {} }; }).then(function (reply) {
+        note.textContent = reply.ok ? 'Potwierdzono bezczynność workera ' + id + ' (idle_confirmed).'
+          : (MESSAGES[reply.body && reply.body.reason_code] || 'Nie udało się potwierdzić bezczynności.');
+        if (reply.ok) { form.reset(); var refresh = document.getElementById('refresh-workers'); if (refresh) refresh.click(); }
+        submit.disabled = false;
+      });
+    });
+    window.ArenaWorkerActions.register('idle', 'Potwierdź bezczynność', block, [idInput, confirmId]);
   }
 
   function buildRotate() {
+    var block = el('div');
     var heading = el('h3', { text: 'Wygeneruj nowy token dla istniejącego workera' });
     var hint = el('p', { text: 'Identyfikator zostaje ten sam. Poprzedni token przestaje działać od razu, a nowy wklejasz w aplikacji Worker. Token zobaczysz tylko raz.' });
     var idInput = el('input', { id: 'worker-rotate-id', autocomplete: 'off', spellcheck: 'false', maxlength: '96', required: 'required', list: 'worker-rotate-ids' });
@@ -248,14 +369,14 @@
     var password = el('input', { id: 'worker-rotate-password', type: 'password', autocomplete: 'current-password', required: 'required', maxlength: '1024' });
     var submit = el('button', { type: 'submit', text: 'Wygeneruj nowy token' });
     var status = el('p', { id: 'worker-rotate-status', role: 'status', 'aria-live': 'polite' });
-    var result = el('div', { id: 'worker-rotate-result' });
+    var result = el('div', { id: 'worker-rotate-result', 'data-result': '' });
     var form = el('form', { id: 'worker-rotate-form', 'class': 'worker-admin-form' }, [
       field('worker-rotate-id', 'Identyfikator workera', idInput), ids,
       field('worker-rotate-confirm', 'Powtórz identyfikator', confirmId),
       field('worker-rotate-ttl', 'Ważność nowego tokenu', ttl),
       field('worker-rotate-password', 'Twoje hasło (potwierdzenie)', password), submit]);
-    section.appendChild(heading); section.appendChild(hint); section.appendChild(form);
-    section.appendChild(status); section.appendChild(result);
+    block.appendChild(heading); block.appendChild(hint); block.appendChild(form);
+    block.appendChild(status); block.appendChild(result);
     fetch('/api/remote-workers/registry', { credentials: 'same-origin', cache: 'no-store' })
       .then(function (response) { return response.ok ? response.json() : { workers: [] }; })
       .then(function (data) {
@@ -307,12 +428,13 @@
       }, function () { password.value = ''; status.textContent = 'Brak połączenia z serwerem.'; })
         .then(function () { submit.disabled = false; });
     });
+    window.ArenaWorkerActions.register('rotate', 'Nowy token', block, [idInput, confirmId]);
   }
 
   fetch('/api/auth/status', { credentials: 'same-origin', cache: 'no-store' })
     .then(function (response) { return response.ok ? response.json() : {}; })
     .then(function (data) {
-      if (data && data.authenticated && data.role === 'ADMIN') { section.hidden = false; build(); buildRename(); buildHide(); buildRotate(); buildPreparationRelease(); }
+      if (data && data.authenticated && data.role === 'ADMIN') { section.hidden = false; build(); buildRename(); buildHide(); buildRotate(); buildPreparationRelease(); buildConfirmIdle(); }
     }, function () { /* card stays hidden */ });
 })();
 
@@ -344,7 +466,8 @@
     return el('div', { 'class': 'worker-admin-field' }, [el('label', { 'for': id, text: label }), input]);
   }
   function build() {
-    var heading = el('h2', { id: 'worker-window-heading', text: 'Zezwól na aktualizację teraz' });
+    var block = el('div');
+    var heading = el('h3', { id: 'worker-window-heading', text: 'Zezwól na aktualizację teraz' });
     var hint = el('p', { text: 'Arena potwierdzi przez 30 sekund, że telefon jest bezczynny. W tym czasie w aplikacji Worker dotknij „Zainstaluj aktualizację”. Telefon nadal sprawdza podpis APK, a Android poprosi o zgodę.' });
     var workerId = el('input', { id: 'worker-window-id', name: 'worker_id', autocomplete: 'off', maxlength: '96', minlength: '8', required: 'required', pattern: '[A-Za-z0-9_\\-]{8,96}', spellcheck: 'false' });
     var confirmId = el('input', { id: 'worker-window-confirm', name: 'confirm_worker_id', autocomplete: 'off', maxlength: '96', required: 'required', spellcheck: 'false' });
@@ -357,8 +480,7 @@
       field('worker-window-password', 'Twoje hasło (potwierdzenie)', password),
       submit
     ]);
-    section.setAttribute('aria-labelledby', 'worker-window-heading');
-    section.appendChild(heading); section.appendChild(hint); section.appendChild(form); section.appendChild(status);
+    block.appendChild(heading); block.appendChild(hint); block.appendChild(form); block.appendChild(status);
     var timer = null;
     function countdown(expiresAt) {
       if (timer) clearInterval(timer);
@@ -390,10 +512,12 @@
       }, function () { password.value = ''; status.textContent = 'Brak połączenia z serwerem.'; })
         .then(function () { submit.disabled = false; });
     });
+    window.ArenaWorkerActions.register('window', 'Zezwól na aktualizację', block, [workerId, confirmId],
+      function () { if (timer) { clearInterval(timer); timer = null; } });
   }
   fetch('/api/auth/status', { credentials: 'same-origin', cache: 'no-store' })
     .then(function (response) { return response.ok ? response.json() : {}; })
     .then(function (data) {
-      if (data && data.authenticated && data.role === 'ADMIN') { section.hidden = false; build(); }
+      if (data && data.authenticated && data.role === 'ADMIN') { build(); }
     }, function () { /* card stays hidden */ });
 })();

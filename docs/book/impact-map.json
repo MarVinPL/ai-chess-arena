@@ -336,6 +336,7 @@
         "worker_update_window_admin.py",
         "worker_label_admin.py",
         "worker_preparation_admin.py",
+        "worker_idle_recovery_admin.py",
         "worker_labels.py",
         "arena_graph_panel.py",
         "web_panel_assets.py",

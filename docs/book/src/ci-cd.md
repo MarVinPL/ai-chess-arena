@@ -502,7 +502,7 @@ Kopia pochodzi z niezmienionego archiwum Cargo; tylko build.gradle.kts bibliotek
 
 C5.3D.1 kwalifikuje NativeToolchainMigrationV1: NDK r30 30.0.16248370, CMake 4.5.1 i Ninja 1.13.2, wszystkie najnowsze stable w sprawdzonych oficjalnych rejestrach. Archiwa Linux x64 (łącznie 805 777 263 B) odczytano do końca bez instalacji lub wykonywania: NDK 738633529 B zgodny z SHA-1 Google 5107f898313790e449e87eee2183d9a20602dee9 i obserwowanym SHA-256 753611f410d002cfcd3f3dc2ef49aad532089d3180b436c060a90bf0fcb64df2; CMake 67009694 B SHA-256 83b71181fb62b4fe8f26067a9321448572e7a43bd04ff6c7f54a24c33698f16d; Ninja 134040 B SHA-256 5749cbc4e668273514150a80e387a957f933c6ed3f5f11e03fb30955e2bbead6. Ostatnie dwie sumy zgodne z oficjalnymi digestami wydania. Nie uruchomiono bootstrapu. Przyszłe, osobno autoryzowane hosted Linux x64 buildy sprawdzają rozmiar i SHA-256 wszystkich archiwów przed rozpakowaniem; NDK także SHA-1. Instalacja odmawia nadpisania istniejącego katalogu i wymaga zapasu 6 GB ponad rezerwę dokładnie 10000000000 B przed pobraniem, następnie zachowania rezerwy. Wykonawcze potwierdzenie rozpakowania i wykrycia ręcznie przypiętego NDK przez AGP pozostaje HOLD.
 
-Aktualizacja 20.12.2026: CMake 4.5.2 (oficjalne archiwum Kitware linux-x86_64, 66999551 B, SHA-256 0a00a79ae6bf9f829d9b88a9b1a770db7a5d6fc188cc18cdec698916ec9c257a) zastępuje 4.5.1, a llama.cpp przechodzi z b1b770d90d94cad9e9ea5b993bdbc383a522fb28 (b12359) na 055a5ff6dc75d2d1bd8b98ea808ee3dac367a904 (b13527). NDK, Ninja, API 31, ABI i JNI bez zmian. Most kompiluje się z nowymi nagłówkami (llama_decode i llama_batch_get_one są oznaczone jako przestarzałe, ale nadal eksportowane). Historyczny rejestr static_staging_pins.json pozostaje bez zmian. Test na fizycznym telefonie jest wymagany przed kolejnym wydaniem APK.
+Aktualizacja 20.12.2026: CMake 4.5.2 (oficjalne archiwum Kitware linux-x86_64, 66999551 B, SHA-256 0a00a79ae6bf9f829d9b88a9b1a770db7a5d6fc188cc18cdec698916ec9c257a) zastępuje 4.5.1, a llama.cpp przechodzi z b1b770d90d94cad9e9ea5b993bdbc383a522fb28 (b12359) na 055a5ff6dc75d2d1bd8b98ea808ee3dac367a904 (b13527). NDK, Ninja, API 31, ABI i JNI bez zmian. Most kompiluje się z nowymi nagłówkami (początkowo używał przestarzałych llama_decode i llama_batch_get_one; od 22.12.2026 korzysta z llama_batch_ext i llama_process, więc kompiluje się bez ostrzeżeń). Historyczny rejestr static_staging_pins.json pozostaje bez zmian. Test na fizycznym telefonie jest wymagany przed kolejnym wydaniem APK.
 
 Pięć ścieżek natywnych (APK, trzy Gradle warmup/restore/local proof, trusted build) wybiera wspólny NDK_HOME i ANDROID_NDK_HOME, jawny ndkVersion w :app i izolowanym :tauri-android, zweryfikowany PATH CMake/Ninja i Clang r574158c. App minSdk nie zmienia się; cargo-mobile2 nadal wybiera API linkera Rust według minSdk, a llama.cpp i Supervisor zachowują jawne API31/ARM64 i istniejące źródła JNI. CMake dostaje dokładny Ninja; zachowano C++17, STL, backend CPU i limit równoległości 2. Zmieniona receptura build_embedded_llama.sh ma nowy RECIPE_SHA w android_memory_estimate.rs, bez zmiany przypiętego commitu upstream lub polityki pamięci. Wykonawcza kwalifikacja nowej tożsamości bibliotek i estymacji pozostaje obowiązkowa; nie jest to dowód dla #295. Preflight wymaga dokładnego toolchainu zamiast pierwszego katalogu NDK i stosuje dziesiętną rezerwę.
 
@@ -690,17 +690,32 @@ Pierwszy udany przebieg próbny: 20.12.2026, run 50645607514 na `main` 3c00054 (
 
 ## Indeksy wydań Workera (#856, #878)
 
-Każda aplikacja ma jeden własny indeks:
+Każda aplikacja ma jeden własny indeks. Serwer Areny czyta dodatkowo pełną listę kandydatów Androida (#917):
 
 | Aplikacja | Indeks | Kto go zapisuje |
 | --- | --- | --- |
 | Worker Android | `index.json` w wydaniu `worker-index` | `worker-release-index.yml` |
+| Feed Androida w Arenie | `android-candidates.json` w wydaniu `worker-index` | `worker-release-index.yml` |
 | Worker Windows | `latest.json` w wydaniu `worker-windows-stable` | `worker-windows-update-signing.yml` |
 | Worker Qwen4 test | `index.json` na VPS pod losowym adresem | `scripts/qwen4_test_receiver.py` (następna sekcja) |
 
 `worker-release-index.yml` składa indeks Androida z oboma kanałami (`latest`, `prerelease`; `null` znaczy brak wydania). Robi to `scripts/release_index.py` na podstawie sprawdzonego rejestru wydań (`tools/android_release_registry.py`). Każdy wpis ma wersję, adres pliku, rozmiar, SHA-256, dane podpisu i opis. Niezgodność danych przerywa generowanie i zostawia poprzedni plik.
 
-Workflow działa tylko z `main`: po udanym wydaniu Androida, raz dziennie (żeby zniknęły wydania skasowane ręcznie) oraz ręcznie, gdzie domyślnie tylko pokazuje plik (`publish=false`). Nie ma sekretów podpisu. Plik trafia do wydania `worker-index` (pre-release, nigdy Latest). Indeks tylko wskazuje pliki: aplikacja nadal sama sprawdza swój pakiet, klucz podpisu, wersję i SHA-256. Na razie żadna aplikacja nie czyta indeksu Androida, a feed Androida działa bez zmian.
+Workflow działa tylko z `main`: po udanym wydaniu Androida, raz dziennie (żeby zniknęły wydania skasowane ręcznie) oraz ręcznie, gdzie domyślnie tylko pokazuje plik (`publish=false`). Nie ma sekretów podpisu. Plik trafia do wydania `worker-index` (pre-release, nigdy Latest). Indeks tylko wskazuje pliki: aplikacja nadal sama sprawdza swój pakiet, klucz podpisu, wersję i SHA-256.
+
+Ten sam przebieg zapisuje `android-candidates.json`: komplet rekordów z `release_candidates`, po sprawdzeniu ochrony tagów rejestru (oba rulesety). Feed Areny (`android_release_feed.py`) pobiera go jak zwykły plik, więc nie zużywa limitu API GitHuba (60 zapytań na godzinę bez tokenu, a jedno odświeżenie potrzebowało ok. 52). Każdy rekord sprawdza ponownie. Gdy GitHub nie odpowiada lub plik jest zły, czyta kopię `/var/www/arena-releases/android-candidates.json`. Bez obu plików odpowiada `unknown`. Format odpowiedzi dla aplikacji się nie zmienił. Skasowane ręcznie wydanie znika z listy po najbliższym przebiegu workflow.
+
+**Kolejność przy wdrożeniu:** po scaleniu uruchomić `worker-release-index.yml` z `publish=true`, a serwer wdrożyć dopiero, gdy `android-candidates.json` jest w wydaniu `worker-index`.
+
+## Zapasowe kopie wydań na VPS (#917)
+
+`scripts/worker_release_mirror.py` co 15 minut (`deploy/systemd/worker-release-mirror.timer`) kopiuje najnowsze wydania Androida i Windowsa do `/var/www/arena-releases/<tag>/`. Czyta tylko `android-candidates.json` i `latest.json`, bez API i bez sekretów. Każdy plik trafia na miejsce dopiero po sprawdzeniu rozmiaru (Android) i SHA-256, a kopia listy na końcu. Błąd jednej aplikacji nie zatrzymuje drugiej i niczego jej nie usuwa.
+
+Zostają 3 najnowsze wydania każdej aplikacji oraz najnowsze w każdym kanale; starsze kopie skrypt usuwa. Inne katalogi pomija. Poniżej ok. 2,2 GB wolnego miejsca nie pobiera niczego.
+
+Caddy podaje pliki pod `https://apk.148-113-182-137.sslip.io/releases/<tag>/<plik>`. Worker Android używa tego adresu tylko po nieudanym pobraniu z GitHuba (rozdział Workery Android). Worker Windows nie ma jeszcze zapasowego adresu.
+
+Instalacja na VPS (ręczna, za zgodą właściciela): użytkownik systemowy `worker-mirror` bez powłoki jako właściciel `/var/www/arena-releases`, skrypt w `/usr/local/lib/worker-release-mirror/` (właściciel root), oba pliki jednostek w `/etc/systemd/system/`, potem `systemctl enable --now worker-release-mirror.timer`. Po zmianie skryptu w repo kopię na VPS trzeba podmienić. Wycofanie: `systemctl disable --now worker-release-mirror.timer`; kopie zostają.
 
 ## Testowe APK Qwen4 z osobnym indeksem (#856, #876)
 

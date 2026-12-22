@@ -11,12 +11,27 @@
 //! Fail closed for missing/ambiguous signers and key rotation until the
 //! Android platform implementation can validate rotation independently.
 
-pub(crate) const WORKER_PACKAGE_ID: &str = "pl.marvin.aichessarena.worker";
+/// The separate test app (#913), built by worker-qwen4-test-apk.yml with
+/// `ARENA_TEST_APP_UPDATES=1`. It has its own package and key, so its journals
+/// accept exactly that identity. Official builds never set the flag.
+pub(crate) const TEST_APP: bool = match option_env!("ARENA_TEST_APP_UPDATES") {
+    Some(value) => matches!(value.as_bytes(), b"1"),
+    None => false,
+};
+
+pub(crate) const WORKER_PACKAGE_ID: &str = if TEST_APP {
+    "pl.marvin.aichessarena.worker.nord"
+} else {
+    "pl.marvin.aichessarena.worker"
+};
 // Fingerprint of the existing main-branch Android signing key, not a new key.
 // CI verifies this same fingerprint against WORKER_ANDROID_DEBUG_KEYSTORE_B64.
 // NEVER use this pinned value as a replacement for OS PackageManager validation.
-pub(crate) const WORKER_SIGNING_CERT_SHA256: &str =
-    "3f0449ec3a2399ec669cce2dcbd6aa7262671345dfb983c33e2cadf4d1b0da12";
+pub(crate) const WORKER_SIGNING_CERT_SHA256: &str = if TEST_APP {
+    "2bb4991bf7a7ed699c849224c52ec84fad39baa61b0e69157e3e44adfa658e37"
+} else {
+    "3f0449ec3a2399ec669cce2dcbd6aa7262671345dfb983c33e2cadf4d1b0da12"
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PlatformApkIdentity {

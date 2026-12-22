@@ -241,8 +241,9 @@ class WorkerResourceReservations:
 # independent cleanup observation, and never consumes or fakes
 # worker_resource_cleanup_evidence. reconcile() above stays unchanged.
 #
-# Size cap equals the Android RAM gate MAX_SMALL_MODEL_BYTES (#821).
-NATIVE_PREPARATION_MAX_BYTES = 3 * 1024**3
+# Size cap equals the phone model cache limit MAX_MODEL_BYTES (#905); whether
+# a model fits is decided by the phone's free-RAM check before each start.
+NATIVE_PREPARATION_MAX_BYTES = 16 * 1024**3
 NATIVE_PREPARATION_TTL_SECONDS = 900
 NATIVE_PREPARATION_LIST_LIMIT = 20
 WORKER_REPORT_OUTCOMES = ('prepared', 'failed', 'admin_released')
@@ -348,6 +349,10 @@ class WorkerPreparationRequests:
                 db.execute("UPDATE worker_job_safety SET updated_at=? WHERE worker_id=? "
                            "AND state='idle_confirmed' AND job_id IS NULL AND deadline IS NULL",
                            (now, worker_id))
+            elif row == ('unknown', None, None):
+                from remote_worker_jobs import consume_clean_restart_recovery
+                if not consume_clean_restart_recovery(db, worker_id, now):
+                    raise ValueError('Worker not confirmed idle')
             else:
                 raise ValueError('Worker not confirmed idle')
         WorkerHeartbeatStore(self.path, clock=self.clock).record(worker_id, machine_token)

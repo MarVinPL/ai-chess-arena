@@ -1,10 +1,16 @@
-"""Bounded public projection of the official Android release registry."""
+"""Bounded public projection of the official Android release registry.
+
+GitHub Actions validates the registry and publishes the candidates as one file
+(worker-release-index.yml, #917). The Arena reads that file with an ordinary
+download, not with dozens of GitHub API calls, and keeps working from the copy
+on this server when GitHub does not answer.
+"""
 import json
-import os
-import re
 import threading
 import time
 from http.client import HTTPException
+from pathlib import Path
+from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from tools import android_release_registry as registry
@@ -13,71 +19,26 @@ from tools import android_release_registry as registry
 ROUTE = "/api/android-worker/release-candidates/v1"
 FRESH_SECONDS = 1800
 RETRY_SECONDS = 300
-MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 MAX_FEED_BYTES = 256 * 1024
-MAX_PAGES = 5
 REFRESH_SECONDS = 20
 
-_API_BASE = f"https://api.github.com/repos/{registry.REPOSITORY}/"
-_NEXT_LINK = re.compile(r'<[^>]+>;\s*rel="next"')
+PUBLISHED_URL = (f"https://github.com/{registry.REPOSITORY}/releases/download/"
+                 "worker-index/android-candidates.json")
+# Written by scripts/worker_release_mirror.py on the Arena server.
+MIRROR_FILE = Path("/var/www/arena-releases/android-candidates.json")
+_ASSET_HOSTS = {"release-assets.githubusercontent.com", "objects.githubusercontent.com"}
 
 
-class _NoRedirect(HTTPRedirectHandler):
+class _AssetRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
+        target = urlsplit(newurl)
+        if target.scheme != "https" or target.netloc not in _ASSET_HOSTS:
+            return None
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-class _GitHubRead:
-    """One bounded batch of GETs to the pinned repository."""
-
-    def __init__(self):
-        self.open = build_opener(_NoRedirect()).open
-        self.deadline = time.monotonic() + REFRESH_SECONDS
-        self.headers = {"Accept": "application/vnd.github+json",
-                        "User-Agent": "ai-chess-arena-release-candidates"}
-        token = os.environ.get("ARENA_ANDROID_RELEASE_FEED_GITHUB_TOKEN")
-        if token:
-            self.headers["Authorization"] = f"Bearer {token}"
-
-    def _time_left(self):
-        remaining = self.deadline - time.monotonic()
-        registry.require(remaining > 0, "release registry refresh timed out")
-        return remaining
-
-    def _get(self, route):
-        request = Request(_API_BASE + route, headers=self.headers)
-        with self.open(request, timeout=min(5, self._time_left())) as response:
-            payload = bytearray()
-            while True:
-                self._time_left()
-                chunk = response.read1(min(65536, MAX_RESPONSE_BYTES + 1 - len(payload)))
-                if not chunk:
-                    break
-                payload.extend(chunk)
-                registry.require(len(payload) <= MAX_RESPONSE_BYTES, "oversized GitHub response")
-            return registry.strict_json(payload.decode("utf-8")), response.headers.get("Link", "")
-
-    def __call__(self, route, *, pages=False):
-        result, links = self._get(route)
-        if not pages:
-            return result
-        entries = []
-        separator = "&" if "?" in route else "?"
-        for page in range(2, MAX_PAGES + 2):
-            registry.require(isinstance(result, list), "invalid GitHub page")
-            entries.extend(result)
-            if not _NEXT_LINK.search(links):
-                return entries
-            registry.require(page <= MAX_PAGES, "incomplete GitHub listing")
-            # Construct the next GET locally. Never follow a Link URL.
-            result, links = self._get(f"{route}{separator}page={page}")
-        raise registry.RegistryError("incomplete GitHub listing")
-
-
-def _load_candidates():
-    api = _GitHubRead()
-    immutable_id = os.environ.get("ANDROID_RELEASE_RULESET_ID", "")
-    creation_id = os.environ.get("ANDROID_RELEASE_CREATION_RULESET_ID", "")
+def verified_candidates(api, immutable_id, creation_id):
+    """Full registry validation; needs an API budget, so it runs in Actions."""
     registry.require(immutable_id != creation_id, "missing registry rulesets")
     registry.verify_protection(api, immutable_id, writing=False, exact=True)
     creation = registry.read_registry_ruleset(api, creation_id, "ANDROID_RELEASE_CREATION_RULESET_ID")
@@ -88,6 +49,40 @@ def _load_candidates():
             {"actor_id": registry.REGISTRY_APP_ID, "actor_type": "Integration", "bypass_mode": "always"},
         ], "unexpected registry ruleset bypass actors")
     return registry.release_candidates(api)
+
+
+def parse_candidates(payload):
+    """Validate the published file; the app checks every record again."""
+    registry.require(len(payload) <= MAX_FEED_BYTES, "oversized release candidate file")
+    data = registry.strict_json(payload.decode("utf-8"))
+    registry.require(isinstance(data, dict) and data.keys() == {"schema_version", "generated_at", "candidates"}
+                     and data["schema_version"] == 1 and isinstance(data["candidates"], list),
+                     "invalid release candidate file")
+    rows = [registry.validate_release_metadata(row) for row in data["candidates"]]
+    codes = [row["version_code"] for row in rows]
+    registry.require(codes == sorted(set(codes)), "release candidates are not in versionCode order")
+    return rows
+
+
+def _download():
+    deadline = time.monotonic() + REFRESH_SECONDS
+    request = Request(PUBLISHED_URL, headers={"User-Agent": "ai-chess-arena-release-candidates"})
+    with build_opener(_AssetRedirect()).open(request, timeout=5) as response:
+        payload = bytearray()
+        while len(payload) <= MAX_FEED_BYTES:
+            registry.require(time.monotonic() < deadline, "release candidate download timed out")
+            chunk = response.read1(65536)
+            if not chunk:
+                break
+            payload.extend(chunk)
+    return bytes(payload)
+
+
+def _load_candidates():
+    try:
+        return parse_candidates(_download())
+    except (OSError, ValueError, HTTPException, registry.RegistryError):
+        return parse_candidates(MIRROR_FILE.read_bytes())
 
 
 def unknown_snapshot():
