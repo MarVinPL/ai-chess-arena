@@ -16,9 +16,9 @@ Repozytorium zawiera aplikację Worker opartą na Tauri i Rust oraz moduły GUI.
 
 | Manifest | Wersja w kodzie |
 | --- | --- |
-| package.json | 0.1.15 |
-| Cargo.toml | 0.1.15 |
-| tauri.conf.json | 0.1.15 |
+| package.json | 0.1.16 |
+| Cargo.toml | 0.1.16 |
+| tauri.conf.json | 0.1.16 |
 
 <!-- END generated: worker-manifest-versions -->
 
