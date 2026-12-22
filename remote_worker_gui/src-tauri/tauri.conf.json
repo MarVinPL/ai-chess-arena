@@ -35,7 +35,8 @@
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXkgRkY0MDY1OEUwQkMwMTM1NApSV1JVRThBTGptVkEvLzhuNndia0RNMzE3WHlKNExUUEhiQlltTVU2ampqLzFTSUlTTzNUbk5EYgo=",
       "endpoints": [
-        "https://github.com/MarVinPL/ai-chess-arena/releases/download/worker-windows-stable/latest.json"
+        "https://github.com/MarVinPL/ai-chess-arena/releases/download/worker-windows-stable/latest.json",
+        "https://arena.148-113-182-137.sslip.io/aktualizacje/windows.json"
       ],
       "requireSignedVersion": true,
       "windows": {

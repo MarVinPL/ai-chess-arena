@@ -224,3 +224,10 @@ Trasa w `web_panel_backend.py` / `worker_idle_recovery_admin.py` (rola `ADMIN` w
 - `POST /api/remote-workers/push-register` (`+ package_name`, `push_token` albo `null`): z `null` zwraca `config` (identyfikatory klienta Firebase dla tej aplikacji), z tokenem telefonu zapisuje go (`registered`). Bez zgody na telefonie 409, a gdy powiadomienia nie są skonfigurowane, `disabled`.
 
 Pole `push` w `GET /api/remote-workers/commands` mówi, czy telefon może dostać powiadomienie, a przy poleceniu: `sent`, `failed` albo `null`. Token telefonu nie jest zwracany.
+
+## Strona zapasowa wydań Workera (#949)
+
+- `GET /aktualizacje`: publiczna strona HTML bez skryptów, zawsze 200; brak kopii jest opisany na stronie.
+- `GET /aktualizacje/windows.json`: publiczny manifest aktualizatora Windows z adresem kopii na serwerze Areny; 503, gdy nie ma poprawnej kopii.
+
+Obie trasy tylko czytają pliki z dysku i nie łączą się z GitHubem.

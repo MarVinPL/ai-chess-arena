@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 GUI = ROOT / "remote_worker_gui"
 TAURI = GUI / "src-tauri"
 ENDPOINT = "https://github.com/MarVinPL/ai-chess-arena/releases/download/worker-windows-stable/latest.json"
+FALLBACK = "https://arena.148-113-182-137.sslip.io/aktualizacje/windows.json"
 
 
 def _lib() -> str:
@@ -28,7 +29,7 @@ def test_updater_config_is_reviewed_and_pinned_to_owner_public_key():
     raw = base64.b64decode(decoded[1], validate=True)
     assert len(raw) == 42 and raw[:2] == b"Ed"
     assert raw[2:10][::-1].hex().upper() == OWNER_PUBKEY_ID
-    assert updater["endpoints"] == [ENDPOINT]
+    assert updater["endpoints"] == [ENDPOINT, FALLBACK]
     assert updater["requireSignedVersion"] is True
     for risky in ("dangerousInsecureTransportProtocol", "dangerousAcceptInvalidCerts",
                   "dangerousAcceptInvalidHostnames", "allowDowngrades"):
@@ -39,6 +40,7 @@ def test_updater_config_is_reviewed_and_pinned_to_owner_public_key():
 def test_policy_endpoint_matches_config():
     policy = (TAURI / "src" / "desktop_update_policy.rs").read_text(encoding="utf-8")
     assert f'"{ENDPOINT}"' in policy.replace("\n    ", "")
+    assert f'"{FALLBACK}"' in policy
 
 
 def test_plugin_is_pinned_desktop_only_and_locked():
