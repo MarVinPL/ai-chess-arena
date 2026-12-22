@@ -17,9 +17,9 @@
     if (dialog) dialog.close();
   }
   window.ArenaWorkerActions = {
-    order: ['label', 'window', 'idle', 'release', 'rotate', 'hide'],
-    register: function (key, label, block, idInputs, onReset) {
-      actions[key] = { label: label, block: block, ids: idInputs, reset: onReset };
+    order: ['command', 'label', 'window', 'idle', 'release', 'rotate', 'hide'],
+    register: function (key, label, block, idInputs, onReset, onOpen) {
+      actions[key] = { label: label, block: block, ids: idInputs, reset: onReset, opened: onOpen };
       // Cards are drawn before the role is known: draw them again with the buttons.
       var refresh = document.getElementById('refresh-workers');
       if (refresh) window.setTimeout(function () { refresh.click(); }, 300);
@@ -57,6 +57,7 @@
       dialog.textContent = '';
       dialog.append(done, who, action.block);
       dialog.showModal();
+      if (action.opened) action.opened(workerId);
     }
   };
 })();

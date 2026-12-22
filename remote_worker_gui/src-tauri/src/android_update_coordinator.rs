@@ -127,7 +127,7 @@ pub(crate) fn verify_release_reply(
 /// Never follow cross-origin/HTTP redirects with the machine credential.
 #[allow(dead_code)]
 pub(crate) fn coordinator_endpoint(base: &str, action: &str) -> Result<reqwest::Url, String> {
-    if !matches!(action, "update-reserve" | "update-release" | "update-hold-status" | "update-pause-poll" | "update-resume-status" | "board-view" | "job-poll" | "job-result" | "ready" | "model-source" | "resource-poll" | "resource-validate" | "resource-models" | "resource-request" | "resource-complete" | "native-stop-handoff" | "native-stop-handoff-status" | "native-stop-proof-poll" | "native-stop-report" | "native-stop-recovery" | "journal-init-acquire" | "journal-init-complete" | "update-event" | "resume-authorize" | "resume-checkpoint") {
+    if !matches!(action, "update-reserve" | "update-release" | "update-hold-status" | "update-pause-poll" | "update-resume-status" | "board-view" | "job-poll" | "job-result" | "ready" | "model-source" | "resource-poll" | "resource-validate" | "resource-models" | "resource-request" | "resource-complete" | "native-stop-handoff" | "native-stop-handoff-status" | "native-stop-proof-poll" | "native-stop-report" | "native-stop-recovery" | "journal-init-acquire" | "journal-init-complete" | "update-event" | "resume-authorize" | "resume-checkpoint" | "command-poll" | "command-result" | "push-register") {
         return Err("Nieznana operacja koordynatora".into());
     }
     let url = crate::credential_vault::coordinator_url(base)?;
@@ -2320,7 +2320,8 @@ async fn post_preparation(
     base: &str, worker_id: &str, action: &str, extra: serde_json::Map<String, Value>, limit: usize,
 ) -> Result<(Value, String), String> {
     if !valid_worker_id(worker_id)
-        || !matches!(action, "resource-models" | "resource-request" | "resource-complete") {
+        || !matches!(action, "resource-models" | "resource-request" | "resource-complete"
+            | "command-poll" | "command-result" | "push-register") {
         return Err("Invalid preparation request".into());
     }
     let _credential_use = crate::credential_use_permit()?;
@@ -2357,6 +2358,138 @@ fn preparation_envelope_ok(body: &Value, worker_id: &str, nonce: &str) -> bool {
         && body["source"].as_str() == Some("coordinator")
         && body["worker_id"].as_str() == Some(worker_id)
         && body["nonce"].as_str() == Some(nonce)
+}
+
+/// Exactly one known command, or none; anything else is refused.
+#[cfg(any(target_os = "android", test))]
+fn sanitize_panel_command(body: &Value) -> Result<Value, String> {
+    match body["state"].as_str() {
+        Some("none" | "disabled") => Ok(serde_json::json!({"state": "none"})),
+        Some("command") => {
+            let id = body["command_id"].as_str().filter(|id| valid_command_id(id));
+            let kind = body["kind"].as_str()
+                .filter(|kind| matches!(*kind, "connect" | "start" | "stop" | "download" | "remove"));
+            let unknown = || "Nieznane polecenie z panelu".to_string();
+            let (Some(id), Some(kind)) = (id, kind) else { return Err(unknown()) };
+            let mut command = serde_json::json!({"state": "command", "command_id": id, "kind": kind});
+            // A model command names a model only by admitted ids or by a cached digest.
+            if kind == "download" {
+                for field in ["model_id", "version_id"] {
+                    command[field] = body[field].as_u64().filter(|value| *value > 0).ok_or_else(unknown)?.into();
+                }
+            } else if kind == "remove" {
+                command["sha256"] = body["sha256"].as_str()
+                    .filter(|digest| crate::android_model_cache::valid_digest(digest)).ok_or_else(unknown)?.into();
+            }
+            Ok(command)
+        }
+        _ => Err("Nieprawidłowa odpowiedź Areny".into()),
+    }
+}
+
+#[cfg(any(target_os = "android", test))]
+fn valid_command_id(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+#[cfg(target_os = "android")]
+pub(crate) async fn poll_panel_command(
+    base: &str, worker_id: &str, allowed: bool, cached: Vec<String>,
+) -> Result<Value, String> {
+    let mut extra = serde_json::Map::new();
+    extra.insert("allowed".into(), serde_json::json!(allowed));
+    extra.insert("cached".into(), serde_json::json!(cached));
+    let (body, _) = post_preparation(base, worker_id, "command-poll", extra, 2048).await?;
+    let command = sanitize_panel_command(&body)?;
+    crate::android_panel_models::remember(&command);
+    Ok(command)
+}
+
+/// `None` means done; otherwise a refusal from the Arena's closed list.
+#[cfg(target_os = "android")]
+pub(crate) async fn report_panel_command(
+    base: &str, worker_id: &str, command_id: &str, reason: Option<String>, detail: Option<String>,
+) -> Result<(), String> {
+    if !valid_command_id(command_id) {
+        return Err("Nieprawidłowe polecenie".into());
+    }
+    let mut extra = serde_json::Map::new();
+    extra.insert("command_id".into(), serde_json::json!(command_id));
+    extra.insert("outcome".into(), serde_json::json!(if reason.is_some() { "refused" } else { "done" }));
+    // The Arena accepts one printable line of at most 200 characters, only with a refusal.
+    if let Some(detail) = detail.filter(|_| reason.is_some()) {
+        let line: String = detail.chars().filter(|c| !c.is_control()).take(200).collect();
+        if !line.is_empty() {
+            extra.insert("detail".into(), serde_json::json!(line));
+        }
+    }
+    extra.insert("reason".into(), serde_json::json!(reason));
+    post_preparation(base, worker_id, "command-result", extra, 2048).await.map(|_| ())
+}
+
+/// project_id, app_id, api_key, sender_id; `None` when the Arena sends no notifications.
+#[cfg(any(target_os = "android", test))]
+fn sanitize_push_config(body: &Value) -> Result<Option<[String; 4]>, String> {
+    match body["state"].as_str() {
+        Some("disabled") => Ok(None),
+        Some("config") => {
+            let field = |name: &str| body[name].as_str()
+                .filter(|v| (1..=200).contains(&v.len())
+                    && v.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'-' | b'_')))
+                .map(str::to_owned).ok_or("Nieprawidłowa konfiguracja powiadomień");
+            Ok(Some([field("project_id")?, field("app_id")?, field("api_key")?, field("sender_id")?]))
+        }
+        _ => Err("Nieprawidłowa odpowiedź Areny".into()),
+    }
+}
+
+/// Returns whether the Arena can now wake this phone with a notification.
+#[cfg(target_os = "android")]
+pub(crate) async fn register_panel_push(base: &str, worker_id: &str, ask: bool) -> Result<bool, String> {
+    let package = crate::android_push::package_name()?;
+    let request = |token: Option<String>| {
+        let mut extra = serde_json::Map::new();
+        extra.insert("package_name".into(), serde_json::json!(package));
+        extra.insert("push_token".into(), serde_json::json!(token));
+        extra
+    };
+    let (body, _) = post_preparation(base, worker_id, "push-register", request(None), 2048).await?;
+    let Some(config) = sanitize_push_config(&body)? else { return Ok(false) };
+    if ask { crate::android_push::request_notifications()?; }
+    let token = tauri::async_runtime::spawn_blocking(move || crate::android_push::token(&config))
+        .await.map_err(|_| "Nie udało się włączyć powiadomień")??;
+    let (body, _) = post_preparation(base, worker_id, "push-register", request(Some(token)), 2048).await?;
+    Ok(body["state"].as_str() == Some("registered"))
+}
+
+#[cfg(test)]
+#[test]
+fn push_config_is_checked_before_use() {
+    let good = serde_json::json!({"state": "config", "project_id": "arena-1", "app_id": "1:2:android:3",
+        "api_key": "key_x-1", "sender_id": "2"});
+    assert_eq!(sanitize_push_config(&good).unwrap().unwrap()[1], "1:2:android:3");
+    assert!(sanitize_push_config(&serde_json::json!({"state": "disabled"})).unwrap().is_none());
+    for (key, value) in [("api_key", serde_json::json!("a b")), ("app_id", serde_json::json!("")),
+                         ("sender_id", serde_json::json!(5)), ("state", serde_json::json!("other"))] {
+        let mut bad = good.clone();
+        bad[key] = value;
+        assert!(sanitize_push_config(&bad).is_err());
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn panel_commands_are_a_closed_list() {
+    let id = "a".repeat(32);
+    let ok = serde_json::json!({"state": "command", "command_id": id, "kind": "start", "token": "x"});
+    assert_eq!(sanitize_panel_command(&ok).unwrap(),
+        serde_json::json!({"state": "command", "command_id": id, "kind": "start"}));
+    assert_eq!(sanitize_panel_command(&serde_json::json!({"state": "disabled"})).unwrap()["state"], "none");
+    for bad in [serde_json::json!({"state": "command", "command_id": id, "kind": "delete"}),
+                serde_json::json!({"state": "command", "command_id": "../x", "kind": "stop"}),
+                serde_json::json!({})] {
+        assert!(sanitize_panel_command(&bad).is_err());
+    }
 }
 
 /// Only fields the WebView may show; never the token or reservation id.
@@ -2487,5 +2620,14 @@ fn assigned_model_source_requires_exact_admission_identity() {
             bad["model"][field] = value;
             assert!(verify(&bad).is_err());
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn panel_command_endpoints_are_reachable() {
+    for action in ["command-poll", "command-result", "push-register"] {
+        let url = coordinator_endpoint("https://arena.example", action).unwrap();
+        assert_eq!(url.path(), format!("/api/remote-workers/{action}"));
     }
 }

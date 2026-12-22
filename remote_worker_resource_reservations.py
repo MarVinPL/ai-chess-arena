@@ -290,6 +290,31 @@ def _native_preparation_artifact(db, model_id, version_id):
     return artifact
 
 
+def admitted_native_models(db):
+    """Admitted GGUF files a phone may download (also the panel's catalog)."""
+    if not table_exists(db, 'model_admission_decisions') or not table_exists(db, 'model_versions'):
+        return []
+    rows = db.execute(
+        "SELECT v.model_id, v.id, m.name FROM model_versions v "
+        "JOIN league_models m ON m.id=v.model_id "
+        "JOIN model_admission_decisions d ON d.model_id=v.model_id "
+        "WHERE m.active=1 AND m.format='PURE_AI' AND d.status='admitted' "
+        "ORDER BY v.model_id, v.id").fetchall()
+    models = []
+    for model_id, version_id, name in rows:
+        try:
+            artifact = _native_preparation_artifact(db, model_id, version_id)
+        except ValueError:
+            continue
+        models.append({'model_id': model_id, 'version_id': version_id,
+                       'name': str(name)[:120], 'source_path': artifact['source_path'],
+                       'sha256': artifact['sha256'], 'size_bytes': artifact['size_bytes'],
+                       'license': artifact['license'][:60]})
+        if len(models) == NATIVE_PREPARATION_LIST_LIMIT:
+            break
+    return models
+
+
 class WorkerPreparationRequests:
     """Worker-token routes resource-models / resource-request / resource-complete
     and the Admin release of an expired, unreported reservation."""
@@ -311,27 +336,7 @@ class WorkerPreparationRequests:
             db.execute('BEGIN')
             now = self.clock()
             self._authenticated(db, worker_id, machine_token, now)
-            if not table_exists(db, 'model_admission_decisions') or not table_exists(db, 'model_versions'):
-                return {'state': 'models', 'models': []}
-            rows = db.execute(
-                "SELECT v.model_id, v.id, m.name FROM model_versions v "
-                "JOIN league_models m ON m.id=v.model_id "
-                "JOIN model_admission_decisions d ON d.model_id=v.model_id "
-                "WHERE m.active=1 AND m.format='PURE_AI' AND d.status='admitted' "
-                "ORDER BY v.model_id, v.id").fetchall()
-            models = []
-            for model_id, version_id, name in rows:
-                try:
-                    artifact = _native_preparation_artifact(db, model_id, version_id)
-                except ValueError:
-                    continue
-                models.append({'model_id': model_id, 'version_id': version_id,
-                               'name': str(name)[:120], 'source_path': artifact['source_path'],
-                               'sha256': artifact['sha256'], 'size_bytes': artifact['size_bytes'],
-                               'license': artifact['license'][:60]})
-                if len(models) == NATIVE_PREPARATION_LIST_LIMIT:
-                    break
-            return {'state': 'models', 'models': models,
+            return {'state': 'models', 'models': admitted_native_models(db),
                     'max_size_bytes': NATIVE_PREPARATION_MAX_BYTES}
 
     def request(self, worker_id, model_id, version_id, *, machine_token):
