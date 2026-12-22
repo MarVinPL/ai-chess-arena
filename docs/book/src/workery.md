@@ -195,3 +195,7 @@ Telefon, któremu aktualizacja przerwała partię, będzie mógł pobrać swój 
 ## Odzyskiwanie stanu idle po czystym restarcie serwera (#899)
 
 Czysty restart usługi `ai-chess-arena.service` nie wymaga już ręcznego odblokowywania wcześniej bezczynnych telefonów po SSH: przy pierwszym uwierzytelnionym zgłoszeniu `ready` albo naciśnięciu „Pobierz” (`prepare_gguf`) koordynator zużywa jednorazowy bilet czystego restartu (`worker_clean_restart_recovery`, ważny 24 h) i przywraca `idle_confirmed`. W razie awarii lub niepewnego stanu nadal obowiązuje fail-closed `unknown` z awaryjną akcją Admina w `/remote-workers`.
+
+## Kanały aktualizacji Workera Windows
+
+Od #724 Worker Windows korzysta z tej samej listy „Kanał aktualizacji” co Android (Latest albo Pre-release/Nord) i może sam sprawdzać oraz, po włączeniu trybu „Instaluj sama”, instalować podpisane wydania. Domyślnie tylko powiadamia. Szczegóły: [Windows Worker](workery-windows.md#kanały-i-automatyczne-aktualizacje-windows-724).

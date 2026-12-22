@@ -187,3 +187,7 @@ Zarówno ścieżka zgłoszenia gotowości (`WorkerInferenceDelivery.register_loc
 ## Przycisk „Otwórz stronę zapasową” (#949)
 
 Zakładka „Aktualizacje” pokazuje ten przycisk po nieudanym sprawdzeniu, pobraniu lub instalacji aktualizacji i chowa go, gdy źródło znów działa. Komenda `open_update_page` otwiera w przeglądarce systemowej stały adres `/aktualizacje` na serwerze Areny. Gdy przeglądarki nie da się otworzyć, aplikacja pokazuje adres do przepisania.
+
+## Kanały i wersje testowe Windows
+
+`desktop_update_policy.rs` zna tylko dwa kanały (`UpdateChannel`) z wpisanymi na stałe adresami; interfejs przekazuje nazwę kanału, nigdy URL. `WorkerVersion` przyjmuje `X.Y.Z` i `X.Y.Z-test.N`; kanał Latest odrzuca wersje testowe, żaden kanał nie cofa wersji. Raport wersji do Areny wysyła pełny zapis wewnętrzny (np. `0.1.17-test.16`), więc panel pokazuje, kto jest na której wersji; aplikacja wyświetla go jako `0.1.16.2000016`.

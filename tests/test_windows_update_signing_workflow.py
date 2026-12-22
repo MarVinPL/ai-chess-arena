@@ -45,7 +45,9 @@ def test_secrets_only_in_protected_signing_job_without_cache_or_publish():
     # The sign job never stores a git credential: it fetches anonymously (no checkout).
     assert "actions/checkout" not in sign_text and "github.token" not in sign_text
     # Inline JSON loses its quotes in PowerShell; the override goes through a file.
-    assert "'{\"bundle\":{\"createUpdaterArtifacts\":true}}' | Set-Content -Path $updaterConfig" in sign_text
+    assert "$override | ConvertTo-Json -Compress | Set-Content -Path $updaterConfig" in sign_text
+    assert "@{ version = $env:BUILD_VERSION; bundle = @{ createUpdaterArtifacts = $true } }" in sign_text
+    assert "if ($env:CHANNEL -eq 'nord') { $env:ARENA_WORKER_BUILD_VERSION = $env:BUILD_VERSION }" in sign_text
     assert "--config $updaterConfig" in sign_text and "--config '{" not in sign_text
 
 
@@ -57,7 +59,7 @@ def test_manifest_job_verifies_before_publishing_artifact():
     assert manifest.index("sha256sum -c --strict") < verify < upload
     assert "--setup \"$setup\" --sig \"$setup.sig\"" in manifest
     assert 'AI.Chess.Arena.Worker_${version}_x64-setup.exe' in manifest
-    assert data["jobs"]["manifest"]["needs"] == "sign"
+    assert data["jobs"]["manifest"]["needs"] == ["guard", "sign"]
 
 
 def test_toolchain_setup_matches_ci_windows_job():
@@ -96,7 +98,20 @@ def test_publish_is_opt_in_after_verification_and_never_latest():
     assert 'echo "Release $tag already exists"; exit 1' in run
     # Never mark a Windows release as Latest: Android 0.1.5 discovers APKs via Latest.
     assert run.count("gh release create") == 2 and run.count("--latest=false") == 2
+    # Nord builds are prereleases and only move the Nord feed; official ones move both.
+    assert "kind=(--prerelease)" in run
+    assert "feeds=(worker-windows-nord); else feeds=(worker-windows-stable worker-windows-nord)" in run
     assert 'tag="worker-windows-v${version}"' in run
-    assert "gh release upload worker-windows-stable verified/latest.json --clobber" in run
-    for forbidden in ("gh release delete", "git push", "--latest=true", "--prerelease"):
+    assert 'gh release upload "$feed" verified/latest.json --clobber' in run
+    for forbidden in ("gh release delete", "git push", "--latest=true"):
         assert forbidden not in run
+
+
+def test_channel_input_defaults_to_official_and_is_never_interpolated_into_scripts():
+    text, data, triggers = _load()
+    channel = triggers["workflow_dispatch"]["inputs"]["channel"]
+    assert channel["options"] == ["latest", "nord"] and channel["default"] == "latest"
+    assert data["jobs"]["guard"]["outputs"]["version"] == "${{ steps.config.outputs.version }}"
+    for job in data["jobs"].values():
+        for step in job["steps"]:
+            assert "inputs." not in step.get("run", "") and "outputs.version" not in step.get("run", "")

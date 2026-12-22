@@ -21,6 +21,12 @@ on:
         required: false
         type: boolean
         default: false
+      channel:
+        description: latest = official release; nord = test build of the next version
+        required: false
+        type: choice
+        options: [latest, nord]
+        default: latest
 
 permissions:
   contents: read
@@ -32,6 +38,8 @@ concurrency:
 jobs:
   guard:
     runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.config.outputs.version }}
     steps:
       - name: Require exact main commit
         env:
@@ -46,7 +54,15 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: Require reviewed public key in tauri.conf.json (fails until the owner adds it)
-        run: python3 -I scripts/windows_updater_manifest.py check-config --conf remote_worker_gui/src-tauri/tauri.conf.json
+        id: config
+        env:
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          set -euo pipefail
+          line=$(python3 -I scripts/windows_updater_manifest.py check-config \
+            --conf remote_worker_gui/src-tauri/tauri.conf.json --channel "$CHANNEL" --run-number "$GITHUB_RUN_NUMBER")
+          echo "$line"
+          echo "version=${line##*version=}" >> "$GITHUB_OUTPUT"
 
   sign:
     needs: guard
@@ -161,6 +177,8 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          BUILD_VERSION: ${{ needs.guard.outputs.version }}
+          CHANNEL: ${{ inputs.channel }}
         run: |
           if (!$env:TAURI_SIGNING_PRIVATE_KEY) { throw 'Missing TAURI_SIGNING_PRIVATE_KEY in environment windows-update-signing' }
           npm ci
@@ -168,10 +186,13 @@ jobs:
           # PowerShell strips inner quotes from native-command arguments, so pass the
           # updater-artifacts override as a JSON file instead of an inline string.
           $updaterConfig = Join-Path $env:RUNNER_TEMP 'tauri-updater-artifacts.json'
-          '{"bundle":{"createUpdaterArtifacts":true}}' | Set-Content -Path $updaterConfig -Encoding ascii -NoNewline
+          $override = @{ version = $env:BUILD_VERSION; bundle = @{ createUpdaterArtifacts = $true } }
+          $override | ConvertTo-Json -Compress | Set-Content -Path $updaterConfig -Encoding ascii -NoNewline
+          # Test builds report their own version from the app too (Cargo keeps X.Y.Z).
+          if ($env:CHANNEL -eq 'nord') { $env:ARENA_WORKER_BUILD_VERSION = $env:BUILD_VERSION }
           .\node_modules\.bin\tauri.cmd build --bundles nsis --config $updaterConfig -- --bin ai-chess-arena-worker
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $version = $env:BUILD_VERSION
           $name = "AI Chess Arena Worker_${version}_x64-setup.exe"
           $dir = 'src-tauri/target/release/bundle/nsis'
           $exes = @(Get-ChildItem $dir -File -Filter '*.exe')
@@ -191,7 +212,7 @@ jobs:
           if-no-files-found: error
 
   manifest:
-    needs: sign
+    needs: [guard, sign]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -212,16 +233,17 @@ jobs:
       - name: Verify minisign signature against committed public key and write latest.json
         env:
           NOTES: ${{ inputs.notes }}
+          CHANNEL: ${{ inputs.channel }}
+          version: ${{ needs.guard.outputs.version }}
         run: |
           set -euo pipefail
           tr -d '\r' < signed/SHA256SUMS > "$RUNNER_TEMP/SHA256SUMS.windows"
           (cd signed && sha256sum -c --strict "$RUNNER_TEMP/SHA256SUMS.windows")
           rm signed/SHA256SUMS
-          version=$(python3 -c "import json;print(json.load(open('remote_worker_gui/src-tauri/tauri.conf.json'))['version'])")
           setup="signed/AI Chess Arena Worker_${version}_x64-setup.exe"
           "$RUNNER_TEMP/arena-python-venv/bin/python" -I scripts/windows_updater_manifest.py verify-and-build \
             --conf remote_worker_gui/src-tauri/tauri.conf.json --setup "$setup" --sig "$setup.sig" \
-            --notes "$NOTES" --out signed/latest.json
+            --notes "$NOTES" --channel "$CHANNEL" --version "$version" --out signed/latest.json
           cp "$setup" "signed/AI.Chess.Arena.Worker_${version}_x64-setup.exe"
           rm "$setup" "$setup.sig"
           (cd signed && sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS" && mv "$RUNNER_TEMP/SHA256SUMS" SHA256SUMS && cat SHA256SUMS)
@@ -250,22 +272,33 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           NOTES: ${{ inputs.notes }}
+          CHANNEL: ${{ inputs.channel }}
         run: |
           set -euo pipefail
           (cd verified && sha256sum -c --strict SHA256SUMS)
           version=$(python3 -I -c "import json;print(json.load(open('verified/latest.json'))['version'])")
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'bad version in latest.json'; exit 1; }
+          if [[ "$CHANNEL" == nord ]]; then
+            [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-test\.[0-9]+$ ]] || { echo 'bad test version in latest.json'; exit 1; }
+            kind=(--prerelease)
+          else
+            [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'bad version in latest.json'; exit 1; }
+            kind=()
+          fi
           setup="verified/AI.Chess.Arena.Worker_${version}_x64-setup.exe"
           test -f "$setup"
           tag="worker-windows-v${version}"
           if gh release view "$tag" >/dev/null 2>&1; then echo "Release $tag already exists"; exit 1; fi
           # Never Latest: the Android Worker 0.1.5 discovers APKs via the Latest release.
           gh release create "$tag" "$setup" verified/SHA256SUMS --target "$GITHUB_SHA" \
-            --title "AI Chess Arena Worker Windows ${version}" --notes "$NOTES" --latest=false
-          if ! gh release view worker-windows-stable >/dev/null 2>&1; then
-            gh release create worker-windows-stable --target "$GITHUB_SHA" --latest=false \
-              --title 'Worker Windows: kanał aktualizacji' \
-              --notes 'Manifest aktualizatora Windows (latest.json). Instalator jest w wydaniu worker-windows-vX.Y.Z.'
-          fi
-          gh release upload worker-windows-stable verified/latest.json --clobber
-          echo "PUBLISHED $tag and worker-windows-stable/latest.json"
+            --title "AI Chess Arena Worker Windows ${version}" --notes "$NOTES" --latest=false "${kind[@]}"
+          # An official release also goes to Nord, so test installs move on to it.
+          if [[ "$CHANNEL" == nord ]]; then feeds=(worker-windows-nord); else feeds=(worker-windows-stable worker-windows-nord); fi
+          for feed in "${feeds[@]}"; do
+            if ! gh release view "$feed" >/dev/null 2>&1; then
+              gh release create "$feed" --target "$GITHUB_SHA" --latest=false \
+                --title "Worker Windows: kanał aktualizacji ($feed)" \
+                --notes 'Manifest aktualizatora Windows (latest.json). Instalator jest w wydaniu worker-windows-vX.Y.Z.'
+            fi
+            gh release upload "$feed" verified/latest.json --clobber
+          done
+          echo "PUBLISHED $tag and ${feeds[*]}"
