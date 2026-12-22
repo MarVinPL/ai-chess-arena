@@ -1834,9 +1834,10 @@ initializeUpdateJournals.addEventListener('click',async()=>{
   journalInitializationStatus.textContent=state==='already_initialized'
    ?'Dzienniki są już zainicjalizowane.':'Dzienniki są gotowe. Stan przydziałów nadal potwierdza Arena.';
   await refreshUpdateRecoveryStatus();
- }catch(_error){
+ }catch(error){
   if(connectionIsCurrent(target)){
-   journalInitializationStatus.textContent='Nie potwierdzono inicjalizacji. Sprawdź token, stan instalatora i zgodę administratora Areny.';
+   // #869: show the native reason (closed Polish messages, never secrets).
+   journalInitializationStatus.textContent='Nie potwierdzono inicjalizacji: '+String(error)+'. Sprawdź token, stan instalatora i zgodę administratora Areny.';
   }
  }finally{initializeUpdateJournals.disabled=false;}
 });
