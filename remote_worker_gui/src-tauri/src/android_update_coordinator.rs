@@ -525,13 +525,17 @@ pub(crate) async fn reconcile_journal_initialization(
     coordinator_endpoint(base, "journal-init-acquire")?;
     if !valid_worker_id(worker_id) { return Err("Nieprawidłowy identyfikator Workera".into()); }
     let (token, nonce, committed) =
-        crate::credential_journal::prepare_reconciliation(base, worker_id, expectation)?;
+        crate::credential_journal::prepare_reconciliation(base, worker_id, expectation)
+            .map_err(|e| format!("przygotowanie w telefonie: {e}"))?;
     if !committed {
-        let authorization = request_journal_init(base, worker_id, &token, nonce, true, Some(expectation.version())).await?;
-        crate::credential_journal::initialize_authorized_pair(base, worker_id, &authorization, expectation)?;
+        let authorization = request_journal_init(base, worker_id, &token, nonce, true, Some(expectation.version())).await
+            .map_err(|e| format!("zgoda serwera: {e}"))?;
+        crate::credential_journal::initialize_authorized_pair(base, worker_id, &authorization, expectation)
+            .map_err(|e| format!("zapis w telefonie: {e}"))?;
     }
-    complete_journal_init(base, worker_id).await?;
+    complete_journal_init(base, worker_id).await.map_err(|e| format!("potwierdzenie serwera: {e}"))?;
     crate::credential_journal::finish_reconciliation(base, worker_id, &token)
+        .map_err(|e| format!("zakończenie w telefonie: {e}"))
 }
 
 /// Authenticated, atomic coordinator reservation. A future installer must
