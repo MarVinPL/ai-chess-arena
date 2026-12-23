@@ -428,9 +428,10 @@ function renderLiveWorkerResources(workers){
    ?value.toLocaleString('pl-PL',{maximumFractionDigits:2})+unit:'brak danych';
  const memory=value=>Number.isFinite(value)?measurement(value/1048576,' MiB'):'brak danych';
  const values=workers===null?[]:workers.filter(worker=>worker.telemetry_ref?.enabled).map(worker=>{
-   const identity=[worker.worker_id,'Obecność (heartbeat): '+(presenceLabels[worker.presence]??presenceLabels.unknown)];
+   const identity=[worker.worker_id,'Obecność: '+(presenceLabels[worker.presence]??presenceLabels.unknown)];
+   if(worker.assignment)identity.push('ma przydzielone zadanie');
    const resource=worker.telemetry_ref.resources;
-   if(!resource)return [...identity,'Brak próbki'].join(' · ');
+   if(!resource)return [...identity,'Brak próbki z ostatnich 24 godzin. W aplikacji Worker sprawdź „Pokazuj bieżące zasoby na tym urządzeniu” i stan udostępniania telemetrii'].join(' · ');
    const data=resource.payload||{};
    const swapUsed=Number.isFinite(data.swap_total_bytes)&&Number.isFinite(data.swap_free_bytes)
      ?data.swap_total_bytes-data.swap_free_bytes:null;

@@ -16,9 +16,9 @@
     active_job: 'Zadanie w toku',
     credential_revoked: 'Poświadczenia cofnięte',
     credential_expired: 'Poświadczenia wygasłe',
-    heartbeat_stale: 'Sygnał heartbeat nieświeży',
+    heartbeat_stale: 'Sygnał Workera nieświeży',
     heartbeat_offline: 'Worker offline',
-    heartbeat_missing: 'Brak sygnału heartbeat',
+    heartbeat_missing: 'Brak sygnału Workera',
     not_idle: 'Brak potwierdzonej bezczynności',
     journal_init_fenced: 'Blokada inicjalizacji dziennika',
     unapplied_result: 'Niezastosowany wynik zadania',
@@ -664,8 +664,8 @@
         : 'Niegotowy do przydziału');
     const fields = [
       ['Gotowość (szczegóły)', reasonSummary],
-      ['Obecność (heartbeat)', presence[worker.presence] ?? 'Brak danych'],
-      ['Ostatni sygnał', formatTime(worker.heartbeat_at)],
+      ['Obecność', presence[worker.presence] ?? 'Brak danych'],
+      ['Ostatni sygnał', formatTime(worker.last_signal_at ?? worker.heartbeat_at)],
       ['Poświadczenia', credentials[worker.credential_status] ?? 'Brak danych'],
       ['Stan koordynatora', safety[worker.durable_state] ?? 'Nieznany'],
       ['Aktywny przydział', worker.assignment?.job_id ?? 'Brak potwierdzonego przydziału'],

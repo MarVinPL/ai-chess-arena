@@ -76,7 +76,7 @@ Handlery IPC nadzorcy (`runtime_supervisor_handlers.py`, `runtime_supervisor_ipc
 
 ## Rozszerzenie `/api/remote-workers/registry` (#649)
 
-Endpoint `/api/remote-workers/registry` w `web_panel_read_api.py` wywołuje `registry_snapshot(DB, include_details=True)`, zachowując wszystkie dotychczasowe pola każdego Workera i dodając wstecznie kompatybilne pola: `loaded_model`, `readiness` (`eligible`, `status`, `reasons`), `active_job`, `recent_jobs` oraz `tokens_per_second`. Wszystkie wartości mają charakter wyłącznie obserwacyjny i nie uczestniczą w autoryzacji ani przydziale zadań.
+Endpoint `/api/remote-workers/registry` w `web_panel_read_api.py` wywołuje `registry_snapshot(DB, include_details=True)`, zachowując wszystkie dotychczasowe pola każdego Workera i dodając wstecznie kompatybilne pola: `loaded_model`, `readiness` (`eligible`, `status`, `reasons`), `active_job`, `recent_jobs` oraz `tokens_per_second`. Pole `last_signal_at` to czas najnowszego uwierzytelnionego kontaktu (heartbeat, `ready` lub `command-poll`); z niego wynika `presence`, a `heartbeat_at` pozostaje czasem samego heartbeat. Wszystkie wartości mają charakter wyłącznie obserwacyjny i nie uczestniczą w autoryzacji ani przydziale zadań.
 
 ## Tabela krzyżowa Head-to-Head i eksport PGN z metadanymi AI (#648)
 
@@ -216,7 +216,7 @@ Trasa w `web_panel_backend.py` / `worker_idle_recovery_admin.py` (rola `ADMIN` w
 
 ## Polecenia z panelu do telefonu (sterowanie Workerem)
 
-- `POST /api/admin/worker-commands/send` (rola `ADMIN`, dokładny `Origin` i CSRF, pola `worker_id`, `kind` = `connect`|`start`|`stop`|`download`|`remove`|`update`|`compare`|`compare_pause`|`nord_download`|`nord_remove`; `download` wymaga `model_id` i `version_id`, `remove` wymaga `sha256`): zapisuje jedno polecenie. Odmowy: `400 invalid`, `409 unsupported` (telefon nigdy nie zgłosił obsługi), `409 not_allowed` (brak zgody na telefonie), `409 pending`, `409 model` (model niedopuszczony), `503 disabled` (brak `ARENA_WORKER_REMOTE_COMMANDS=1`), `503 unavailable`.
+- `POST /api/admin/worker-commands/send` (rola `ADMIN`, dokładny `Origin` i CSRF, pola `worker_id`, `kind` = `connect`|`start`|`stop`|`download`|`remove`|`update`|`compare`|`compare_pause`|`nord_download`|`nord_remove`|`monitoring_on`|`monitoring_off`; `download` wymaga `model_id` i `version_id`, `remove` wymaga `sha256`): zapisuje jedno polecenie. Odmowy: `400 invalid`, `409 unsupported` (telefon nigdy nie zgłosił obsługi), `409 not_allowed` (brak zgody na telefonie), `409 pending`, `409 model` (model niedopuszczony), `503 disabled` (brak `ARENA_WORKER_REMOTE_COMMANDS=1`), `503 unavailable`.
 - `POST /api/admin/worker-commands/agent` (rola `ADMIN`, `Origin` i CSRF, pola `worker_id`, `allowed`): włącza albo wyłącza polecenia od Claude'a dla jednej aplikacji.
 - `GET /api/remote-workers/commands` (rola `OPERATOR`): zgoda, przełącznik Claude'a (`agent`), SHA-256 modeli na telefonie (`models`, `null` dla starszej aplikacji), lista modeli do pobrania (`catalog`), ostatni kontakt i do 5 ostatnich poleceń każdego telefonu.
 - `POST /api/remote-workers/command-poll` (`worker_id`, `token`, `nonce`, `allowed`, opcjonalnie `cached` = do 16 SHA-256 modeli w pamięci aplikacji i `comparison` = `{"runs": [...], "live": [...]|null}` z najwyżej 6 wierszami `[nazwa, ukończone, wszystkie, legalne, dobre, błędy, średnia_strata_cp, strata_losowa_cp, mediana_s]` albo `[nazwa]` przy uszkodzonym zapisie): telefon zgłasza stan zgody i odbiera najwyżej jedno polecenie, jeden raz.

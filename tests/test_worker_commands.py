@@ -159,8 +159,8 @@ def test_compare_pause_takes_back_a_waiting_comparison_only(env):
         commands.send(W, "compare_pause", actor="arena")
 
 
-@pytest.mark.parametrize("kind", ["nord_download", "nord_remove"])
-def test_pack_command_carries_no_identity(env, kind):
+@pytest.mark.parametrize("kind", ["nord_download", "nord_remove", "monitoring_on", "monitoring_off"])
+def test_plain_command_carries_no_identity(env, kind):
     commands, _, token, _, _ = env
     commands.poll(W, True, machine_token=token)
     with pytest.raises(ValueError):

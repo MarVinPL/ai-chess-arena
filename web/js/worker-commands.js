@@ -5,14 +5,14 @@
   'use strict';
   if (typeof window === 'undefined' || typeof fetch !== 'function' || !window.ArenaWorkerActions) return;
   var READ = { credentials: 'same-origin', cache: 'no-store' };
-  var KINDS = { connect: 'Sprawdź połączenie', start: 'Start', stop: 'Stop po ruchu', update: 'Aktualizuj aplikację', compare: 'Porównaj', compare_pause: 'Wstrzymaj porównanie', nord_download: 'Pobierz Qwen4 (24 GB)', nord_remove: 'Usuń Qwen4' };
-  var NAMES = { connect: KINDS.connect, start: KINDS.start, stop: KINDS.stop, download: 'Pobierz model', remove: 'Usuń model', update: KINDS.update, compare: KINDS.compare, compare_pause: KINDS.compare_pause, nord_download: 'Pobierz Qwen4', nord_remove: KINDS.nord_remove };
+  var KINDS = { connect: 'Sprawdź połączenie', start: 'Start', stop: 'Stop po ruchu', update: 'Aktualizuj aplikację', compare: 'Porównaj', compare_pause: 'Wstrzymaj porównanie', nord_download: 'Pobierz Qwen4 (24 GB)', nord_remove: 'Usuń Qwen4', monitoring_on: 'Włącz pomiary', monitoring_off: 'Wyłącz pomiary' };
+  var NAMES = { connect: KINDS.connect, start: KINDS.start, stop: KINDS.stop, download: 'Pobierz model', remove: 'Usuń model', update: KINDS.update, compare: KINDS.compare, compare_pause: KINDS.compare_pause, nord_download: 'Pobierz Qwen4', nord_remove: KINDS.nord_remove, monitoring_on: KINDS.monitoring_on, monitoring_off: KINDS.monitoring_off };
   var STATES = {
     queued: 'Czeka, aż telefon odbierze', delivered: 'Telefon odebrał, wykonuje', done: 'Wykonane',
     refused: 'Telefon odmówił', expired: 'Wygasło bez odpowiedzi', replaced: 'Zastąpione nowszym poleceniem'
   };
   var REASONS = {
-    stopped_on_phone: 'na telefonie kliknięto Stop, więc Start trzeba tam nacisnąć ręcznie',
+    stopped_on_phone: 'na telefonie kliknięto Stop albo wyłączono zgodę; po Stopie wyślij Start jeszcze raz',
     not_connected: 'telefon nie ma sprawdzonego połączenia z Areną',
     busy: 'telefon jest zajęty (pobieranie, porównanie silników)',
     unsupported: 'ta aplikacja nie umie wykonać polecenia',
@@ -30,6 +30,8 @@
     invalid: 'Nieprawidłowe polecenie.',
     unavailable: 'Serwer chwilowo nie może zapisać polecenia.'
   };
+  // The verified Qwen4 pack in a phone's list of downloaded models (android_nord_pack.rs).
+  var NORD_PACK = '73a5284f34e6f3babcb0217f98207ec32ed93526c421a05b30faeeadb5cb20ef';
   var worker = null;
   var timer = null;
 
@@ -46,6 +48,7 @@
   function describe(item) {
     var text = clock(item.created_at) + ' · ' + (NAMES[item.kind] || 'Polecenie') + (item.actor === 'claude' ? ' (Claude)' : '') + ': ' + (item.kind === 'update' && item.state === 'done' ? 'Pobrane, instaluje się na telefonie (czasem trzeba potwierdzić)'
       : item.kind === 'nord_download' && item.state === 'done' ? 'Pobieranie ruszyło (postęp widać na telefonie)'
+      : item.kind === 'monitoring_on' && item.state === 'done' ? 'Pomiary włączone (Arena dostaje je tylko przy włączonym udostępnianiu na telefonie)'
       : STATES[item.state] || 'Stan nieznany');
     return item.reason ? text + ' (' + (REASONS[item.reason] || 'powód nieznany') + (item.detail ? ': ' + item.detail : '') + ')'
       : item.state === 'queued' && item.push ? text + (item.push === 'sent' ? ' (powiadomienie wysłane)' : ' (powiadomienie nie wyszło)') : text;
@@ -111,6 +114,10 @@
         return;
       }
       var known = {};
+      known[NORD_PACK] = true;
+      if (entry.models.indexOf(NORD_PACK) >= 0) {
+        models.appendChild(el('li', { text: 'Qwen4-35B (nord) · ok. 24 GB · na telefonie' }));
+      }
       function row(text, label, kind, extra) {
         var button = el('button', { type: 'button', 'class': 'secondary', text: label });
         button.disabled = !entry.allowed;
@@ -151,7 +158,7 @@
       enable(entry.allowed);
       phone.textContent = !entry.allowed ? ERRORS.not_allowed
         : entry.listening ? 'Telefon słucha poleceń.'
-          : 'Aplikacja nie jest teraz na ekranie telefonu (ostatnio ' + clock(entry.seen_at) + '). '
+          : 'Telefon teraz nie odbiera poleceń (ostatnio ' + clock(entry.seen_at) + '). '
             + (entry.push ? 'Na każde polecenie poza Stop dostanie powiadomienie, którego trzeba dotknąć w ciągu 10 minut.' : 'Polecenie poczeka do 10 minut.');
       entry.commands.forEach(function (item) { history.appendChild(el('li', { text: describe(item) })); });
     }

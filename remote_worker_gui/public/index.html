@@ -120,17 +120,9 @@ input[type=range]{accent-color:var(--ac);min-height:44px}
 #comparisonContenders p,#comparisonPairs p{margin:6px 0}
 #comparisonBrowse select{width:100%;min-height:44px}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}}
-</style></head><body><main class="shell"><header class="top"><div class="brand"><svg class="brand-mark" aria-hidden="true" focusable="false" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#3fd0bd"/><path fill="#06201d" d="M17 55h31v-6h-3c0-10-1-18-5-25-2-5-1-10 2-14-6 0-11 2-14 6l-3-5-2 7c-4 3-7 8-8 14-1 3 1 5 4 5 3 0 4-2 7-3 2-1 5-1 6-3 1 4-3 8-6 12-3 4-5 7-5 9h-4z"/><circle cx="25" cy="22" r="1.8" fill="#3fd0bd"/></svg><div><div class="eyebrow">AI CHESS ARENA · REMOTE WORKER</div><h1>Worker Areny</h1><p>Ty decydujesz, kiedy i ile zasobów udostępniasz.</p></div></div><div class="top-pills"><span class="pill" id="version">Wersja: sprawdzanie…</span><span class="pill" id="status">● Niepołączony</span></div></header><div class="grid"><section class="panel" id="worker-tab-connect" data-worker-tab="connect"><h2>Połącz z Areną</h2><label for="server" class="step-label">Adres serwera HTTPS</label><input id="server" type="text" value="https://arena.148-113-182-137.sslip.io" placeholder="https://arena.148-113-182-137.sslip.io" autocomplete="off"><label for="workerId">Identyfikator Workera</label><input id="workerId" type="text" placeholder="np. moj_worker_01" autocomplete="off"><label for="deviceLabel">Nazwa urządzenia (opcjonalnie)</label><div class="token-row"><input id="deviceLabel" type="text" maxlength="40" placeholder="np. telefon_marcina" autocomplete="off"><button id="applyDeviceLabel" type="button" class="secondary">Użyj w identyfikatorze</button></div><label for="code" class="step-label">Token dostępu</label><p class="muted" id="tokenSavedNote" role="status" hidden>Token zapisany w tym urządzeniu.</p><button id="changeToken" type="button" class="secondary" hidden>Zmień token</button><div class="token-row" id="tokenEntryRow"><input id="code" type="password" placeholder="Token wygenerowany w panelu Areny" autocomplete="off"><button id="toggleTokenVisibility" type="button" class="secondary" aria-controls="code" aria-pressed="false">Pokaż</button></div><label id="rememberTokenLabel"><input id="rememberToken" type="checkbox" checked> Zapamiętaj token bezpiecznie na tym urządzeniu</label><div class="buttons step-actions"><button id="saveToken" type="button">Zapisz token</button><button id="pair" type="button" aria-describedby="connectionFeedback">Sprawdź połączenie HTTPS</button><div id="connectionFeedback" class="connection-feedback" role="status" aria-live="polite" aria-atomic="true" data-state="idle"><span id="connectionFeedbackIcon" aria-hidden="true">ⓘ</span><span id="connectionFeedbackText">Nie sprawdzono jeszcze połączenia.</span></div><button id="previewJob" type="button" class="secondary" disabled>Sprawdź przydzielone zadanie</button><button class="secondary" id="forgetToken" type="button">Usuń zapisany token</button></div><p class="muted" id="jobFeedback" role="status" aria-live="polite">Podgląd zadania wymaga zaakceptowanego tokenu. Nie uruchamia obliczeń.</p><p class="muted">Token musi zostać wcześniej wygenerowany przez administratora Areny.</p></section><section class="panel" id="worker-tab-limits" data-worker-tab="limits"><h2>Limity zasobów</h2><div id="legacyResourceControls"><p class="muted">Ustawienia poglądowe — nie potwierdzają egzekwowania limitów.</p><label for="cpu">CPU: <strong id="cpuValue">50%</strong></label><input id="cpu" type="range" min="10" max="90" step="10" value="50"><label for="ram">RAM: <strong id="ramValue">2048 MB</strong></label><input id="ram" type="range" min="512" max="8192" step="512" value="2048"><label for="gpu">GPU: <strong id="gpuValue">Wyłączone</strong></label><input id="gpu" type="checkbox"></div>
-<section id="nativePreferencesPanel" aria-labelledby="nativePreferencesTitle" hidden>
-<h3 id="nativePreferencesTitle">Preferencje operatora Android</h3>
-<p class="muted" id="preferencesHelp">Zapis lokalny, także offline. Przygotowanie sprawdza wymagane limity dysku i energii; zastosowanie limitów wykonania pozostaje niezweryfikowane (#295). Nieznane to nie to samo co świadomie nieskonfigurowane. Zero bajtów maksymalnej pamięci wyklucza dodatnie zapotrzebowanie.</p>
-<p id="preferencesStatus" role="status" aria-live="polite" class="muted">Odczyt preferencji…</p>
-<p id="preferencesApplied" class="muted">Zastosowane limity: niezweryfikowane.</p>
-<p id="preferencesRevision" class="muted">Rewizja: nieznana.</p>
-<fieldset id="preferencesFields" disabled aria-describedby="preferencesHelp"><legend>Żądane limity</legend><div id="preferenceInputs"></div></fieldset>
-<div class="buttons"><button id="savePreferences" type="button" disabled>Zapisz limity</button><button id="reloadPreferences" type="button" class="secondary">Odczytaj zapisane preferencje</button></div>
-<p class="muted">Raportowanie w tle: wyłączone (nieobsługiwane). Zapis limitów nie włącza udostępniania Arenie ani nie rozpoczyna obliczeń.</p>
-</section><section id="workerEngines" aria-labelledby="workerEnginesTitle" hidden>
+</style></head><body><main class="shell"><header class="top"><div class="brand"><svg class="brand-mark" aria-hidden="true" focusable="false" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#3fd0bd"/><path fill="#06201d" d="M17 55h31v-6h-3c0-10-1-18-5-25-2-5-1-10 2-14-6 0-11 2-14 6l-3-5-2 7c-4 3-7 8-8 14-1 3 1 5 4 5 3 0 4-2 7-3 2-1 5-1 6-3 1 4-3 8-6 12-3 4-5 7-5 9h-4z"/><circle cx="25" cy="22" r="1.8" fill="#3fd0bd"/></svg><div><div class="eyebrow">AI CHESS ARENA · REMOTE WORKER</div><h1>Worker Areny</h1><p>Ty decydujesz, kiedy i ile zasobów udostępniasz.</p></div></div><div class="top-pills"><span class="pill" id="version">Wersja: sprawdzanie…</span><span class="pill" id="status">● Niepołączony</span></div></header><div class="grid"><section class="panel" id="worker-tab-connect" data-worker-tab="connect"><h2>Połącz z Areną</h2><label for="server" class="step-label">Adres serwera HTTPS</label><input id="server" type="text" value="https://arena.148-113-182-137.sslip.io" placeholder="https://arena.148-113-182-137.sslip.io" autocomplete="off"><label for="workerId">Identyfikator Workera</label><input id="workerId" type="text" placeholder="np. moj_worker_01" autocomplete="off"><label for="deviceLabel">Nazwa urządzenia (opcjonalnie)</label><div class="token-row"><input id="deviceLabel" type="text" maxlength="40" placeholder="np. telefon_marcina" autocomplete="off"><button id="applyDeviceLabel" type="button" class="secondary">Użyj w identyfikatorze</button></div><label for="code" class="step-label">Token dostępu</label><p class="muted" id="tokenSavedNote" role="status" hidden>Token zapisany w tym urządzeniu.</p><button id="changeToken" type="button" class="secondary" hidden>Zmień token</button><div class="token-row" id="tokenEntryRow"><input id="code" type="password" placeholder="Token wygenerowany w panelu Areny" autocomplete="off"><button id="toggleTokenVisibility" type="button" class="secondary" aria-controls="code" aria-pressed="false">Pokaż</button></div><label id="rememberTokenLabel"><input id="rememberToken" type="checkbox" checked> Zapamiętaj token bezpiecznie na tym urządzeniu</label><div class="buttons step-actions"><button id="saveToken" type="button">Zapisz token</button><button id="pair" type="button" aria-describedby="connectionFeedback">Sprawdź połączenie HTTPS</button><div id="connectionFeedback" class="connection-feedback" role="status" aria-live="polite" aria-atomic="true" data-state="idle"><span id="connectionFeedbackIcon" aria-hidden="true">ⓘ</span><span id="connectionFeedbackText">Nie sprawdzono jeszcze połączenia.</span></div><button id="previewJob" type="button" class="secondary" disabled>Sprawdź przydzielone zadanie</button><button class="secondary" id="forgetToken" type="button">Usuń zapisany token</button></div><p class="muted" id="jobFeedback" role="status" aria-live="polite">Podgląd zadania wymaga zaakceptowanego tokenu. Nie uruchamia obliczeń.</p><p class="muted">Token musi zostać wcześniej wygenerowany przez administratora Areny.</p></section><section class="panel" id="worker-tab-limits" data-worker-tab="limits"><h2>Praca i limity</h2>
+<div class="buttons"><button id="start" disabled>Start</button><button id="stop" class="secondary" disabled>Stop po ruchu</button></div><p id="localInferenceStatus" class="muted" role="status" aria-live="polite">Aby liczyć na telefonie, pobierz model, połącz się z Areną i naciśnij Start.</p><div id="panelControl" hidden><label><input id="allowPanelControl" type="checkbox" aria-describedby="panelControlHelp"> Pozwól sterować z panelu</label><p id="panelControlHelp" class="muted">Administrator Areny może wtedy sprawdzić połączenie, włączyć i zatrzymać odbieranie zadań oraz pobierać (tylko po Wi-Fi) i usuwać modele. Może też pozwolić na to Claude’owi. Limity telefonu nadal obowiązują. Po kliknięciu Stop na telefonie tylko Start na telefonie wznowi pracę.</p><p id="panelControlStatus" class="muted" role="status" aria-live="polite">Sterowanie z panelu wyłączone.</p><div id="backgroundWork" hidden><label><input type="checkbox" id="allowBackground"> Działaj w tle</label><p class="muted" id="backgroundStatus">Polecenia z panelu także w tle, ze stałym powiadomieniem. Aktualizację potwierdzasz na telefonie. Zużywa więcej baterii. Zezwól na wyświetlanie nad innymi aplikacjami, a na HyperOS włącz też Autostart i usuń ograniczenia baterii.</p><button type="button" class="secondary" id="openAutostart">Otwórz ustawienia Autostartu</button></div></div>
+<section id="workerEngines" aria-labelledby="workerEnginesTitle" hidden>
 <h3 id="workerEnginesTitle">Silniki</h3>
 <p class="muted">Silnik liczy ruchy na modelu. Naraz działa tylko jeden. Wyłączenie silnika nie usuwa pobranych modeli.</p>
 <ul id="workerEngineList" class="engine-list"></ul>
@@ -147,8 +139,19 @@ input[type=range]{accent-color:var(--ac);min-height:44px}
 <div id="comparisonMoveBoard" class="worker-board comparison-board" role="img" aria-label="Rozegrana pozycja"></div><p id="comparisonMoveText" aria-live="polite"></p>
 <div class="buttons"><button id="comparisonPrev" type="button" class="secondary">Poprzednia</button><button id="comparisonNext" type="button" class="secondary">Następna</button></div></div></div>
 </section>
-</section><div class="buttons"><button id="start" disabled>Start</button><button id="stop" class="secondary" disabled>Stop po ruchu</button></div><div id="nativeDiagnostics" hidden>
-<h3>Diagnostyka natywna Android</h3>
+</section>
+<div id="phoneModelDownload" hidden><h3>Model na telefon</h3><p class="muted">Lista modeli dopuszczonych przez Arenę. Pobieranie zużywa dane, lepiej przez Wi-Fi i przy ładowaniu.</p><p id="phoneModelsOnPhone" class="muted" hidden></p><div class="buttons"><button id="listPhoneModels" type="button" class="secondary" data-icon="↻">Pokaż modele do pobrania</button><button id="pickModelFolder" type="button" class="secondary">Wybierz wspólny folder</button></div><p class="muted" id="modelFolderState">Wspólny folder dla obu aplikacji: wybierz Pobrane/AiChessArena. Nowe modele trafią tam.</p><ul id="phoneModelList" class="phone-model-list"></ul><p class="muted" id="phoneModelStatus" role="status" aria-live="polite">Lista wymaga połączenia z Areną i zapisanego tokenu.</p></div>
+<div id="legacyResourceControls"><p class="muted">Ustawienia poglądowe — nie potwierdzają egzekwowania limitów.</p><label for="cpu">CPU: <strong id="cpuValue">50%</strong></label><input id="cpu" type="range" min="10" max="90" step="10" value="50"><label for="ram">RAM: <strong id="ramValue">2048 MB</strong></label><input id="ram" type="range" min="512" max="8192" step="512" value="2048"><label for="gpu">GPU: <strong id="gpuValue">Wyłączone</strong></label><input id="gpu" type="checkbox"></div>
+<section id="nativePreferencesPanel" aria-labelledby="nativePreferencesTitle" hidden>
+<h3 id="nativePreferencesTitle">Limity telefonu</h3>
+<p class="muted" id="preferencesHelp">Zapis lokalny, także offline. Przygotowanie sprawdza wymagane limity dysku i energii; zastosowanie limitów wykonania pozostaje niezweryfikowane (#295). Nieznane to nie to samo co świadomie nieskonfigurowane. Rozmiary podajesz w GB, np. 1,5. Zero w maksymalnej pamięci wyklucza dodatnie zapotrzebowanie.</p>
+<p id="preferencesStatus" role="status" aria-live="polite" class="muted">Odczyt preferencji…</p>
+<p id="preferencesApplied" class="muted">Zastosowane limity: niezweryfikowane.</p>
+<p id="preferencesRevision" class="muted">Rewizja: nieznana.</p>
+<fieldset id="preferencesFields" disabled aria-describedby="preferencesHelp"><legend>Żądane limity</legend><div id="preferenceInputs"></div></fieldset>
+<div class="buttons"><button id="savePreferences" type="button" disabled>Zapisz limity</button><button id="reloadPreferences" type="button" class="secondary">Odczytaj zapisane preferencje</button></div>
+<p class="muted">Raportowanie w tle: wyłączone (nieobsługiwane). Zapis limitów nie włącza udostępniania Arenie ani nie rozpoczyna obliczeń.</p>
+</section><details id="nativeDiagnostics" hidden><summary>Diagnostyka telefonu</summary>
 <p class="muted">Tylko odczyt, nie uruchamia obliczeń.</p>
 <div class="metric"><span>Biblioteki llama.cpp</span><strong id="embeddedEngineStatus">Nie sprawdzono</strong></div>
 <div class="metric"><span>Stan wykonawcy lokalnego</span><strong id="nativeRuntimeStatus">Nie sprawdzono</strong></div>
@@ -174,7 +177,6 @@ input[type=range]{accent-color:var(--ac);min-height:44px}
 <div class="buttons"><button id="checkNativeDiagnostics" type="button" class="secondary" data-icon="⚙">Sprawdź silnik i pamięć</button><button id="checkQuicProtocol" type="button" class="secondary" data-icon="⇄">Sprawdź QUIC / HTTP3</button></div>
 <p class="muted" id="nativeDiagnosticFeedback" role="status" aria-live="polite">Obecność bibliotek i plików nie potwierdza gotowości do obliczeń.</p>
 <p class="muted">Próba sieciowa HEAD nie pobiera modeli. HTTPS jest poprawnym wynikiem negocjacji.</p>
-<div id="phoneModelDownload"><h3>Model na telefon</h3><p class="muted">Lista modeli dopuszczonych przez Arenę. Pobieranie zużywa dane, lepiej przez Wi-Fi i przy ładowaniu.</p><div class="buttons"><button id="listPhoneModels" type="button" class="secondary" data-icon="↻">Pokaż modele do pobrania</button><button id="pickModelFolder" type="button" class="secondary">Wybierz wspólny folder</button></div><p class="muted" id="modelFolderState">Wspólny folder dla obu aplikacji: wybierz Pobrane/AiChessArena. Nowe modele trafią tam.</p><ul id="phoneModelList" class="phone-model-list"></ul><p class="muted" id="phoneModelStatus" role="status" aria-live="polite">Lista wymaga połączenia z Areną i zapisanego tokenu.</p></div>
 <script>
 // Issues #841/#861: optional Qwen4/nord engine; hidden until the person turns it on in "Silniki".
 let nordPoll=null;
@@ -298,7 +300,7 @@ async function nordRun(command,doneText){
  nordStartPoll();nordLastError='';
  try{const r=await invoke(command);await nordRefresh();if(doneText)state.textContent=doneText+' '+state.textContent;return r;}
  catch(error){nordLastError=String(error||'nieznany');await nordRefresh();return null;}
- finally{nordStopPoll();void nordRefresh();void refreshEngines();}
+ finally{nordStopPoll();void nordRefresh();void refreshEngines();if(typeof showDownloadedModels==='function')void showDownloadedModels();}
 }
 document.getElementById('nordDownload').addEventListener('click',()=>{void nordRun('nord_experiment_download','Gotowe.');});
 document.getElementById('nordNotify').addEventListener('click',()=>{const invoke=window.__TAURI__?.core?.invoke;if(typeof invoke==='function')void invoke('nord_experiment_notifications').catch(e=>{nordLastError=String(e);});});
@@ -358,12 +360,12 @@ document.getElementById('workerEngineList').addEventListener('change',async even
 });
 void refreshEngines();
 </script>
-</div><p id="localInferenceStatus" class="muted" role="status" aria-live="polite">Aby liczyć na telefonie, pobierz model, połącz się z Areną i naciśnij Start.</p><div id="panelControl" hidden><label><input id="allowPanelControl" type="checkbox" aria-describedby="panelControlHelp"> Pozwól sterować z panelu</label><p id="panelControlHelp" class="muted">Administrator Areny może wtedy sprawdzić połączenie, włączyć i zatrzymać odbieranie zadań oraz pobierać (tylko po Wi-Fi) i usuwać modele. Może też pozwolić na to Claude’owi. Limity telefonu nadal obowiązują. Po kliknięciu Stop na telefonie tylko Start na telefonie wznowi pracę.</p><p id="panelControlStatus" class="muted" role="status" aria-live="polite">Sterowanie z panelu wyłączone.</p><div id="backgroundWork" hidden><label><input type="checkbox" id="allowBackground"> Działaj w tle</label><p class="muted" id="backgroundStatus">Polecenia z panelu także w tle, ze stałym powiadomieniem. Aktualizację potwierdzasz na telefonie. Zużywa więcej baterii. Zezwól na wyświetlanie nad innymi aplikacjami, a na HyperOS włącz też Autostart i usuń ograniczenia baterii.</p><button type="button" class="secondary" id="openAutostart">Otwórz ustawienia Autostartu</button></div></div></section><section class="panel job-panel" id="worker-tab-job" data-worker-tab="job"><h2>Aktualne zadanie</h2><div class="metric">Model podglądu: <strong id="jobModel" style="word-break:break-all">Brak</strong></div><div class="metric">FEN: <strong id="jobPosition" style="word-break:break-all">—</strong></div><div class="metric">ID: <strong id="jobMove">—</strong></div><div class="metric"><span class="muted">Model SHA-256</span><strong id="myAssignedModel">Brak</strong></div><div class="metric"><span class="muted">Zadanie</span><strong id="myAssignedGame">—</strong></div><div class="metric"><span class="muted">Wykonywanie</span><strong id="myAssignedStatus">Brak przydziału</strong></div><div id="myWorkerBoardSection" hidden><p class="muted" id="myWorkerBoardTitle"></p><div id="myWorkerBoard" class="worker-board" role="img" aria-label="Szachownica partii wykonywanej przez ten telefon"></div><p class="muted" id="myWorkerBoardProgress" role="status"></p></div><p class="muted" id="myWorkerBoardEmpty">Brak aktywnej partii przypisanej do tego telefonu.</p></section><section class="panel" id="worker-tab-limits-device" data-worker-tab="limits"><h2>Stan urządzenia</h2><div class="metric"><span class="muted">Połączenie</span><span class="status" id="connectionStatus">Niepołączony</span></div><div class="metric"><span class="muted">Wykonywanie obliczeń</span><strong id="computeStatus">Zatrzymane</strong></div>
+</details></section><section class="panel job-panel" id="worker-tab-job" data-worker-tab="job"><h2>Aktualne zadanie</h2><div class="metric">Model podglądu: <strong id="jobModel" style="word-break:break-all">Brak</strong></div><div class="metric">FEN: <strong id="jobPosition" style="word-break:break-all">—</strong></div><div class="metric">ID: <strong id="jobMove">—</strong></div><div class="metric"><span class="muted">Model SHA-256</span><strong id="myAssignedModel">Brak</strong></div><div class="metric"><span class="muted">Zadanie</span><strong id="myAssignedGame">—</strong></div><div class="metric"><span class="muted">Wykonywanie</span><strong id="myAssignedStatus">Brak przydziału</strong></div><div id="myWorkerBoardSection" hidden><p class="muted" id="myWorkerBoardTitle"></p><div id="myWorkerBoard" class="worker-board" role="img" aria-label="Szachownica partii wykonywanej przez ten telefon"></div><p class="muted" id="myWorkerBoardProgress" role="status"></p></div><p class="muted" id="myWorkerBoardEmpty">Brak aktywnej partii przypisanej do tego telefonu.</p></section><section class="panel" id="worker-tab-limits-device" data-worker-tab="limits"><h2>Stan urządzenia</h2><div class="metric"><span class="muted">Połączenie</span><span class="status" id="connectionStatus">Niepołączony</span></div><div class="metric"><span class="muted">Wykonywanie obliczeń</span><strong id="computeStatus">Zatrzymane</strong></div>
 <section id="androidHardwarePanel" aria-labelledby="androidHardwareTitle" hidden>
 <h3 id="androidHardwareTitle">Sprzęt Androida</h3>
 <button id="readHardwareProfile" type="button" class="secondary">Odczytaj profil sprzętowy</button>
 <p id="hardwareProfileStatus" class="muted" role="status"></p><dl id="hardwareProfileValues" hidden></dl>
-<label><input id="localResourceMonitoring" type="checkbox" disabled aria-describedby="localResourceStatus"> Pokazuj bieżące zasoby na tym urządzeniu</label>
+<label><input id="localResourceMonitoring" type="checkbox" disabled aria-describedby="localResourceStatus"> Pokazuj bieżące zasoby na tym urządzeniu (domyślnie włączone)</label>
 <p id="localResourceStatus" class="muted" role="status">Pomiary lokalne wyłączone.</p>
 <dl id="resourceSnapshotValues" hidden></dl>
 <div id="telemetrySharingPanel" role="group" aria-labelledby="telemetrySharingTitle">
@@ -503,7 +505,7 @@ let phoneSupported=false;
 async function showNativeDiagnostics(){
  const invoke=window.__TAURI__?.core?.invoke;
  if(document.hidden||typeof invoke!=='function')return;
- try{if(await invoke('phone_inference_supported')===true)document.getElementById('nativeDiagnostics').hidden=false;}catch(_){}
+ try{if(await invoke('phone_inference_supported')===true){document.getElementById('phoneModelDownload').hidden=false;document.getElementById('nativeDiagnostics').hidden=false;}}catch(_){}
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)void showNativeDiagnostics();});
 void showNativeDiagnostics();
@@ -698,7 +700,7 @@ function showPhoneModelProgress(model,button){
  bar.style.width='100%';bar.style.height='12px';bar.style.accentColor='#3b82f6';
  bar.max=model.size_bytes;bar.value=0;bar.setAttribute('aria-label','Postęp pobierania '+model.file);
  box.append(text,bar);button.closest('li').append(box);
- delete nordFileSamples.phoneModel;
+ delete nordFileSamples.phoneModel;delete nordFileSamples.phoneModelSha;
  phoneModelProgress={size:model.size_bytes,box,text,bar};
 }
 function hidePhoneModelProgress(){phoneModelProgress?.box.remove();phoneModelProgress=null;}
@@ -707,6 +709,13 @@ if(window.__TAURI__?.event?.listen){
   const p=phoneModelProgress,done=Number(event.payload?.received),total=Number(event.payload?.total);
   if(!p||total!==p.size||!Number.isSafeInteger(done)||done<0||done>total)return;
   const complete=done===total;
+  // #967: the same event carries the SHA-256 check once the bytes are here.
+  if(event.payload?.verify){
+   p.bar.value=done;p.bar.style.accentColor='#f59e0b';
+   p.text.textContent='Sprawdzam SHA-256: '+(Math.floor(done*1000/total)/10).toFixed(1)+'%'
+    +(complete?'':nordRateEta('phoneModelSha',done,total));
+   return;
+  }
   p.bar.value=done;if(complete)p.bar.style.accentColor='#f59e0b';
   p.text.textContent=nordSize(done,total)+' / '+nordSize(total,total)+' ('+(Math.floor(done*1000/total)/10).toFixed(1)+'%)'
    +(complete?' — pobrany, sprawdzam SHA-256…':nordRateEta('phoneModel',done,total));
@@ -724,10 +733,12 @@ async function listPhoneModels(){
   if(!connectionIsCurrent(snapshot))return;
   list.textContent='';
   const models=Array.isArray(result?.models)?result.models:[];
+  const downloaded=typeof showDownloadedModels==='function'?await showDownloadedModels(models):[];
+  if(!connectionIsCurrent(snapshot))return;
   for(const model of models){
    const item=document.createElement('li');
    const title=document.createElement('strong');
-   title.textContent=String(model.name||model.file).split(' [')[0].split('/').pop();
+   title.textContent=phoneModelName(model)+(downloaded.includes(model.sha256)?' · na telefonie':'');
    const details=document.createElement('span');details.className='muted';
    details.textContent=model.file+' · '+formatModelSize(model.size_bytes)+' · '+model.license;
    item.append(title,details);
@@ -750,6 +761,24 @@ async function listPhoneModels(){
   if(connectionIsCurrent(snapshot))status.textContent='Nie udało się pobrać listy: '+String(error||'nieznany błąd');
  }
 }
+// The downloaded models by name, shown without asking the Arena. Names are kept from the last list.
+async function showDownloadedModels(catalog=[]){
+ const invoke=window.__TAURI__?.core?.invoke;
+ const line=document.getElementById('phoneModelsOnPhone');
+ let here,names={};
+ try{here=await invoke('downloaded_phone_models');}catch(_){line.hidden=true;return [];}
+ try{names=JSON.parse(localStorage.getItem('arena-model-names'))||{};}catch(_){}
+ if(catalog.length){
+  for(const model of catalog)names[model.sha256]=phoneModelName(model);
+  try{localStorage.setItem('arena-model-names',JSON.stringify(names));}catch(_){}
+ }
+ const shown=here.gguf.map(sha=>names[sha]||'plik '+sha.slice(0,8)+'… (nazwę poda „lista modeli”)');
+ if(here.nord)shown.push('Qwen4-35B (nord)');
+ line.textContent='Pobrane na telefonie: '+(shown.length?shown.join(', '):'brak')+'.';
+ line.hidden=false;
+ return here.gguf;
+}
+function phoneModelName(model){return String(model.name||model.file).split(' [')[0].split('/').pop();}
 async function downloadPhoneModel(model,button){
  const invoke=window.__TAURI__?.core?.invoke;
  const status=document.getElementById('phoneModelStatus');
@@ -766,7 +795,7 @@ async function downloadPhoneModel(model,button){
  }catch(error){
   status.textContent='Pobieranie nieudane: '+String(error||'nieznany błąd');
  }finally{
-  phoneModelBusy=false;hidePhoneModelProgress();
+  phoneModelBusy=false;hidePhoneModelProgress();if(typeof showDownloadedModels==='function')void showDownloadedModels();
   document.querySelectorAll('#phoneModelList button').forEach(b=>{b.disabled=false;});
   if(button&&connectionIsCurrent(snapshot))button.focus();
  }
@@ -866,7 +895,8 @@ phoneStopButton.addEventListener('click',()=>{setStoppedOnPhone(true);stopNewPho
 setInterval(()=>{void processOnePhoneMove();},7000);
 
 // Commands from the panel: collected only on screen and only with the switch on.
-// A Stop pressed on the phone wins until Start is pressed on the phone.
+// A Stop pressed on the phone beats a Start that was already waiting. Once a later
+// poll finds nothing waiting, any new Start was sent after the Stop and applies.
 const allowPanelControl=document.getElementById('allowPanelControl');
 const panelControlStatus=document.getElementById('panelControlStatus');
 let panelCommandInFlight=false;
@@ -883,9 +913,9 @@ function setPanelControlFlag(name,on){
 function setStoppedOnPhone(on){setPanelControlFlag('stopped',on);}
 function renderPanelControl(){
  allowPanelControl.checked=panelControlFlag('allowed');
- panelControlStatus.textContent=allowPanelControl.checked?'Telefon słucha poleceń z panelu, gdy aplikacja jest na ekranie.'+(panelPush.key!==panelControlKey('allowed')?'':panelPush.ready?' Gdy jej nie ma, dostaniesz powiadomienie, jeśli Android na nie pozwala.':panelPush.error?' '+panelPush.error:''):'Sterowanie z panelu wyłączone.';
+ panelControlStatus.textContent=allowPanelControl.checked?window.arenaBackground===true?'Telefon słucha poleceń z panelu, także gdy aplikacja jest schowana.':'Telefon słucha poleceń z panelu, gdy aplikacja jest na ekranie. Włącz „Działaj w tle”, aby słuchał też po jej schowaniu.'+(panelPush.key!==panelControlKey('allowed')?'':panelPush.ready?' Gdy jej nie ma, dostaniesz powiadomienie, jeśli Android na nie pozwala.':panelPush.error?' '+panelPush.error:''):'Sterowanie z panelu wyłączone.';
 }
-// Test app: with "Działaj w tle" on, a hidden page keeps working. Native owns the switch.
+// With "Działaj w tle" on, a hidden page keeps working. Native owns the switch.
 async function setBackgroundMode(enable){
  const box=document.getElementById('allowBackground');
  try{
@@ -896,6 +926,31 @@ async function setBackgroundMode(enable){
   if(enable===true)document.getElementById('backgroundStatus').textContent=String(error?.message||error).slice(0,200);
  }
  box.checked=window.arenaBackground;
+ // While a command runs, the status line shows it.
+ if(!panelCommandInFlight)renderPanelControl();
+}
+// An update ends the process, and Android's installer window failed with background
+// work on. Switch both off for the install, remember them, and bring them back when
+// the app starts again or the install did not happen.
+const RESUME_KEY='arena-resume-after-update';
+async function pauseForUpdate(){
+ const saved={jobs:phoneWorkerEnabled,background:window.arenaBackground===true,at:Date.now()};
+ if(!saved.jobs&&!saved.background)return;
+ try{localStorage.setItem(RESUME_KEY,JSON.stringify(saved));}catch(_){return;}
+ if(saved.jobs)stopNewPhoneJobs();
+ if(saved.background){
+  try{await window.__TAURI__.core.invoke('suspend_background_for_update');window.arenaBackground=false;document.getElementById('allowBackground').checked=false;}catch(_){}
+ }
+}
+async function resumeAfterUpdate(){
+ let saved=null;
+ try{saved=JSON.parse(localStorage.getItem(RESUME_KEY));localStorage.removeItem(RESUME_KEY);}catch(_){}
+ // An old note would start a phone nobody expects to start.
+ if(!saved||!(Date.now()-saved.at<1800000))return;
+ if(saved.background&&panelControlFlag('allowed'))await setBackgroundMode(true);
+ if(!saved.jobs||panelControlFlag('stopped'))return;
+ if(!phonePaired&&!await checkConnectionFromPanel())return;
+ if(!panelControlFlag('stopped'))activatePhoneJobPolling();
 }
 document.getElementById('allowBackground').addEventListener('change',()=>{
  const on=document.getElementById('allowBackground').checked;
@@ -932,7 +987,7 @@ async function runModelCommand(kind,command){
   await invoke('download_phone_model',{server:snapshot.server,workerId:snapshot.workerId,modelId:command.model_id,versionId:command.version_id});
   return null;
  }catch(error){command.detail=String(error?.message||error).slice(0,200);return 'failed';}
- finally{phoneModelBusy=false;}
+ finally{phoneModelBusy=false;if(typeof showDownloadedModels==='function')void showDownloadedModels();}
 }
 // The Qwen4 pack (13 files, ~24 GB): the same commands as the two buttons on the
 // phone. A download takes long, so "done" means it has started.
@@ -959,7 +1014,7 @@ async function runPackCommand(kind,command){
 // The test app only. Installing ends the process, so "done" is reported as soon
 // as the APK is here; Android's window still asks the person to confirm.
 async function runUpdateCommand(command){
- if(phoneWorkerEnabled||phoneWorkerRunning||phoneModelBusy||comparisonStarted||testUpdateBusy)return 'busy';
+ if(phoneWorkerRunning||phoneModelBusy||comparisonStarted||testUpdateBusy)return 'busy';
  const check=await testUpdateCheck();
  if(!check){command.detail=testUpdateEl('State').textContent.slice(0,200);return 'failed';}
  if(!check.supported)return 'unsupported';
@@ -991,6 +1046,16 @@ async function runCompareCommand(command){
  if(!error)return null;
  command.detail=error.slice(0,200);return 'failed';
 }
+// Same saved switch as on the phone. A new preference revision would stop a move
+// that is being computed, so wait up to a minute for a gap between moves.
+async function runMonitoringCommand(on){
+ if(typeof window.arenaSetMonitoring!=='function')return 'unsupported';
+ for(let i=0;phoneWorkerRunning&&i<240;i++)await new Promise(resolve=>setTimeout(resolve,250));
+ if(phoneWorkerRunning)return 'busy';
+ // The switch may have changed while waiting.
+ if(!allowPanelControl.checked)return 'stopped_on_phone';
+ return await window.arenaSetMonitoring(on)?null:'failed';
+}
 async function runPanelCommand(kind,command){
  if(kind==='compare')return runCompareCommand(command);
  if(kind==='compare_pause'){if(comparisonStarted)await window.__TAURI__.core.invoke('engine_comparison_pause');return null;}
@@ -1003,6 +1068,7 @@ async function runPanelCommand(kind,command){
  if(kind==='download'||kind==='remove')return runModelCommand(kind,command);
  if(kind==='update')return runUpdateCommand(command);
  if(kind==='nord_download'||kind==='nord_remove')return runPackCommand(kind,command);
+ if(kind==='monitoring_on'||kind==='monitoring_off')return runMonitoringCommand(kind==='monitoring_on');
  if(kind!=='start')return 'unsupported';
  if(panelControlFlag('stopped'))return 'stopped_on_phone';
  if(phoneWorkerEnabled)return null;
@@ -1025,13 +1091,16 @@ async function pollPanelCommand(){
  if(!snapshot.server||!snapshot.workerId)return;
  panelCommandInFlight=true;
  try{
+  // Read before asking: a Stop pressed while the answer is on its way must stay.
+  const stopped=panelControlFlag('stopped');
   const result=await invoke('poll_panel_command',{server:snapshot.server,workerId:snapshot.workerId,allowed});
   panelControlAnnounced=allowed?key:null;
   if(allowed)void registerPanelPush(snapshot,key,panelPush.ask);
+  if(stopped&&allowed&&result?.state==='none'&&connectionIsCurrent(snapshot))setStoppedOnPhone(false);
   if(result?.state!=='command'||!connectionIsCurrent(snapshot))return;
   let reason='failed';
   try{reason=allowPanelControl.checked?await runPanelCommand(result.kind,result):'stopped_on_phone';}catch(_){reason='failed';}
-  const names={connect:'sprawdzenie połączenia',start:'Start',stop:'Stop',download:'pobranie modelu',remove:'usunięcie modelu',update:'aktualizacja aplikacji',compare:'porównanie silników',compare_pause:'wstrzymanie porównania',nord_download:'pobranie Qwen4',nord_remove:'usunięcie Qwen4'};
+  const names={connect:'sprawdzenie połączenia',start:'Start',stop:'Stop',download:'pobranie modelu',remove:'usunięcie modelu',update:'aktualizacja aplikacji',compare:'porównanie silników',compare_pause:'wstrzymanie porównania',nord_download:'pobranie Qwen4',nord_remove:'usunięcie Qwen4',monitoring_on:'włączenie pomiarów',monitoring_off:'wyłączenie pomiarów'};
   panelControlStatus.textContent='Polecenie z panelu: '+(names[result.kind]||'nieznane')+(reason?' — odmowa.':' — wykonane.');
   await invoke('report_panel_command',{server:snapshot.server,workerId:snapshot.workerId,commandId:result.command_id,reason,detail:result.detail??null});
  }catch(_){/* no network or an older Arena: the next poll tries again */}
@@ -1056,6 +1125,7 @@ void (async()=>{
  await setBackgroundMode(null);
  // The service does not survive an app restart or update: start it again.
  if(window.arenaBackground)await setBackgroundMode(panelControlFlag('allowed'));
+ await resumeAfterUpdate();
  void pollPanelCommand();
 })();
 
@@ -1555,15 +1625,27 @@ function setupTelemetrySharing(invoke){
 
 // One editor and one native revision; no fallback to legacy values on error.
 const preferenceDefinitions=[
- ['ram_reserve_bytes','Rezerwa RAM (bajty)',Number.MAX_SAFE_INTEGER,0],
- ['disk_reserve_bytes','Rezerwa dysku (bajty)',Number.MAX_SAFE_INTEGER,0],
- ['max_execution_ram_bytes','Maksymalna pamięć wykonania (bajty)',Number.MAX_SAFE_INTEGER,0],
+ ['ram_reserve_bytes','Rezerwa RAM (GB)',Number.MAX_SAFE_INTEGER,0],
+ ['disk_reserve_bytes','Rezerwa dysku (GB)',Number.MAX_SAFE_INTEGER,0],
+ ['max_execution_ram_bytes','Maksymalna pamięć wykonania (GB)',Number.MAX_SAFE_INTEGER,0],
  ['max_context_size','Maksymalny kontekst (tokeny)',2147483647,1],
  ['max_threads','Maksymalna liczba wątków',2147483647,1],
  ['min_battery_percent','Minimalna bateria (%)',100,0],
  ['max_thermal_status','Maksymalny stan termiczny (0–6)',6,0],
  ['require_charging','Wymagane ładowanie',null,null]
 ];
+// Sizes are stored in bytes and shown in GB (10^9); nine decimals keep every byte.
+function preferenceIsSize(key){return key.endsWith('_bytes');}
+function preferenceText(key,value){
+ if(!preferenceIsSize(key))return String(value);
+ const digits=String(value).padStart(10,'0'),fraction=digits.slice(-9).replace(/0+$/,'');
+ return digits.slice(0,-9)+(fraction?','+fraction:'');
+}
+function preferenceNumber(key,raw){
+ if(!preferenceIsSize(key))return /^(0|[1-9][0-9]*)$/.test(raw)?Number(raw):NaN;
+ const parts=/^(0|[1-9][0-9]*)(?:[.,]([0-9]{1,9}))?$/.exec(raw);
+ return parts?Number(parts[1]+(parts[2]||'').padEnd(9,'0')):NaN;
+}
 function validPreferenceValue(value,max,min){
  return max===null?typeof value==='boolean':Number.isSafeInteger(value)&&value>=min&&value<=max;
 }
@@ -1597,10 +1679,10 @@ function buildPreferenceEditor(){
    for(const [value,text] of [['','Wybierz'],['true','Tak'],['false','Nie']]){
     const option=document.createElement('option');option.value=value;option.textContent=text;input.append(option);
    }
-  }else{input.type='text';input.inputMode='numeric';input.autocomplete='off';input.maxLength=16;}
+  }else{input.type='text';input.inputMode=preferenceIsSize(key)?'decimal':'numeric';input.autocomplete='off';input.maxLength=17;}
   const saved=document.createElement('p');saved.className='muted';saved.id=prefix+'-saved';
   input.setAttribute('aria-describedby',saved.id);state.setAttribute('aria-describedby',saved.id);
-  function toggle(){input.disabled=state.value!=='configured';input.removeAttribute('aria-invalid');}
+  function toggle(){input.disabled=input.hidden=valueLabel.hidden=state.value!=='configured';input.removeAttribute('aria-invalid');}
   state.addEventListener('change',toggle);input.addEventListener('input',()=>input.removeAttribute('aria-invalid'));
   host.append(stateLabel,state,valueLabel,input,saved);
   controls.push({key,label,max,min,state,input,saved,toggle});
@@ -1611,8 +1693,8 @@ function buildPreferenceEditor(){
    for(const c of controls){
     const value=limits?.[c.key];
     const unset=(value?.state||'unknown')==='unknown';
-    c.saved.textContent=unset?'Nie zapisano — działa wartość domyślna. Zastosowane: niezweryfikowane.':'Zapisane: '+(value?.state==='configured'?String(value.value):value?.state==='not_configured'?'świadomie nieskonfigurowane':'nieznane')+'. Zastosowane: niezweryfikowane.';
-    if(reset){const shown=unset?(c.key.endsWith('_reserve_bytes')?{state:'configured',value:0}:{state:'not_configured'}):value;c.state.value=shown?.state||'unknown';c.input.value=shown?.state==='configured'?String(shown.value):'';c.toggle();}
+    c.saved.textContent=unset?'Nie zapisano — działa wartość domyślna.':'Zapisane: '+(value?.state==='configured'?preferenceText(c.key,value.value)+(preferenceIsSize(c.key)?' GB':''):value?.state==='not_configured'?'świadomie nieskonfigurowane':'nieznane')+'. Zastosowane: niezweryfikowane.';
+    if(reset){const shown=unset?(c.key.endsWith('_reserve_bytes')?{state:'configured',value:0}:{state:'not_configured'}):value;c.state.value=shown?.state||'unknown';c.input.value=shown?.state==='configured'?preferenceText(c.key,shown.value):'';c.toggle();}
    }
   },
   read(){
@@ -1621,7 +1703,7 @@ function buildPreferenceEditor(){
     const state=c.state.value;
     if(state!=='configured'){limits[c.key]={state};continue;}
     const raw=c.input.value;
-    const value=c.max===null?(raw==='true'?true:raw==='false'?false:null):/^(0|[1-9][0-9]*)$/.test(raw)?Number(raw):NaN;
+    const value=c.max===null?(raw==='true'?true:raw==='false'?false:null):preferenceNumber(c.key,raw);
     if(!validPreferenceValue(value,c.max,c.min)){
      c.input.setAttribute('aria-invalid','true');c.input.focus();throw Error('Nieprawidłowa wartość: '+c.label);
     }
@@ -1700,9 +1782,10 @@ async function setupLocalResourceMonitoring(invoke){
   try{
    if(!await apply(true))throw Error('monitoring disable unconfirmed');
    let view=await invoke('read_local_resource_preferences');
-   if(view?.state==='uninitialized'&&view.record===null){
+   // Native decides once whether a saved "off" is only the old default.
+   if((view?.state==='uninitialized'&&view.record===null)||view?.record?.desired?.local_monitoring===false){
     let legacy=null;
-    try{legacy=localStorage.getItem(localResourceKey)==='1'?'1':null;}catch(_){}
+    try{const stored=localStorage.getItem(localResourceKey);legacy=stored==='1'||stored==='0'?stored:null;}catch(_){}
     view=await invoke('initialize_local_resource_preferences',{legacyMonitoring:legacy});
    }
    record=await confirmed(view);showRecord();
@@ -1735,6 +1818,13 @@ async function setupLocalResourceMonitoring(invoke){
   void save({local_monitoring:localResourceMonitoring.checked,limits:record.desired.limits},false);
  });
  document.addEventListener('visibilitychange',()=>void apply());
+ // For the panel command; true only when the asked value is saved and read back.
+ window.arenaSetMonitoring=async on=>{
+  if(!record&&!busy)await load();
+  if(!record||busy)return false;
+  if(record.desired.local_monitoring!==on)await save({local_monitoring:on,limits:record.desired.limits},false);
+  return record?.desired.local_monitoring===on;
+ };
  await load();
 }
 
@@ -2052,13 +2142,16 @@ async function installSelectedWorkerApk(selectionId){
  releaseChannel.disabled=true;
  document.getElementById('checkUpdate').disabled=true;
  apkStatus.textContent='Weryfikowanie APK i rezerwowanie instalacji…';
+ let submitted=false;
+ if(typeof pauseForUpdate==='function'&&!phoneWorkerRunning)await pauseForUpdate();
  try{
   const result=await invoke('install_downloaded_worker_apk',{
    selectionId,
    server:document.getElementById('server').value.trim(),
    workerId:document.getElementById('workerId').value.trim()
   });
-  apkStatus.textContent=result==='submitted'
+  submitted=result==='submitted';
+  apkStatus.textContent=submitted
    ?'Przekazano APK do instalatora Android. Potwierdź aktualizację w systemie. Po uruchomieniu nowej wersji nastąpi sprawdzenie.'
    :'Niepotwierdzony stan instalatora Android.';
   await refreshUpdateRecoveryStatus();
@@ -2068,6 +2161,8 @@ async function installSelectedWorkerApk(selectionId){
   await refreshUpdateRecoveryStatus();
  }finally{
   installingWorkerApk=false;
+  // Submitted and still running 3 minutes later means Android did not install.
+  if(typeof resumeAfterUpdate==='function'){if(submitted)setTimeout(()=>{void resumeAfterUpdate();},180000);else await resumeAfterUpdate();}
   releaseChannel.disabled=false;
   document.getElementById('checkUpdate').disabled=false;
   hideReleaseLink();
@@ -2089,6 +2184,7 @@ async function reconcileInstalledApkAtStartup(){
   if(state==='installed_confirmed'){
    apkStatus.textContent='Android potwierdził nową wersję. Odbieranie nowych zadań można wznowić po kontroli Areny; przerwany checkpoint wymaga osobnego uzgodnienia.';
   }else if(state==='installation_cancelled'){
+   if(typeof resumeAfterUpdate==='function')await resumeAfterUpdate();
    apkStatus.textContent='Android potwierdził nieudaną lub anulowaną instalację. Oryginalna aplikacja działa; koordynator uzgodnił zwolnienie blokady.';
   }else if(state==='not_confirmed'){
    apkStatus.textContent='Instalacja nie jest potwierdzona: wynik Androida lub uruchomiona wersja Workera nie pozwala zakończyć aktualizacji.';
@@ -2660,9 +2756,10 @@ async function testUpdateInstall(){
  if(typeof invoke!=='function'||testUpdateBusy||!testUpdate)return;
  const state=testUpdateEl('State'),progress=testUpdateEl('Progress');
  // Installing ends the process, also between two moves of an Arena game.
- if(phoneWorkerEnabled||phoneWorkerRunning){state.textContent='Najpierw zatrzymaj odbieranie zadań Areny.';return state.textContent;}
+ if(phoneWorkerRunning){state.textContent='Najpierw zatrzymaj odbieranie zadań Areny.';return state.textContent;}
  testUpdateLock(true);progress.value=0;progress.hidden=false;
  state.textContent='Pobieram '+testUpdate.version+'. Nie zamykaj aplikacji. Model zostaje na telefonie.';
+ if(typeof pauseForUpdate==='function')await pauseForUpdate();
  try{state.textContent=await invoke('test_app_update_install',{versionCode:testUpdate.version_code});}
  catch(error){
   state.textContent=String(error);
@@ -2670,7 +2767,8 @@ async function testUpdateInstall(){
   if(!/^(Zezwól|Instalacja anulowana|Teraz trwa|Inna lokalna operacja|Najpierw przerwij)/.test(String(error)))updateSourceFailed('test',true);
   return state.textContent;
  }
- finally{progress.hidden=true;testUpdateLock(false);}
+ // Still here: nothing was installed.
+ finally{progress.hidden=true;testUpdateLock(false);if(typeof resumeAfterUpdate==='function')await resumeAfterUpdate();}
 }
 if(window.__TAURI__?.event?.listen){
  void window.__TAURI__.event.listen('test-app-update-progress',event=>{
@@ -2743,4 +2841,7 @@ document.getElementById('listPhoneModels').addEventListener('click',()=>modelFol
   set(false);
 }());
 
+// The downloaded models are listed on start and on each return to the app.
+void showDownloadedModels();
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)void showDownloadedModels();});
 </script></body></html>
