@@ -1059,6 +1059,18 @@ async fn download_phone_model(app: tauri::AppHandle, server: String, worker_id: 
         let reservation = hold.id().to_owned();
         // Issue #926: display-only progress for the page; bytes and hashes are checked natively.
         let mut throttle = android_model_download::ProgressThrottle::default();
+        // Issue #967: SHA-256 percent on the page and in an Android notification.
+        let verify_app = app.clone();
+        let mut verify_throttle = android_model_download::ProgressThrottle::default();
+        let verify_scope = android_model_cache::VerifyProgressScope::enter(move |checked, total| {
+            use tauri::Emitter;
+            if total == 0 || !verify_throttle.due(std::time::Instant::now(), checked, total) { return; }
+            let _ = verify_app.emit("phone-model-download-progress",
+                serde_json::json!({"received": checked, "total": total, "verify": true}));
+            let permille = (checked.min(total) as u128 * 1000 / total as u128) as i32;
+            android_model_quic::notify_model(
+                &format!("Sprawdzam SHA-256: {}%", permille / 10), permille, true);
+        });
         let progress = move |received: u64, total: u64| {
             use tauri::Emitter;
             if throttle.due(std::time::Instant::now(), received, total) {
@@ -1075,6 +1087,11 @@ async fn download_phone_model(app: tauri::AppHandle, server: String, worker_id: 
             let size = android_model_cache::cached_size(path.parent().ok_or("Nieprawidłowy katalog GGUF")?, &digest)?;
             Ok::<_, String>((digest, size, memory_estimate))
         }.await;
+        drop(verify_scope);
+        match &outcome {
+            Ok(_) => android_model_quic::notify_model("Model gotowy (SHA-256 zgodny).", -1, false),
+            Err(error) => android_model_quic::notify_model(&format!("Pobieranie nieudane: {error}"), -1, false),
+        }
         match outcome {
             Ok((digest, size, memory_estimate)) => {
                 android_update_coordinator::complete_preparation(&server, &worker_id, &reservation, Some((&digest, size))).await?;
