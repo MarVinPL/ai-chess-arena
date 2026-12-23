@@ -361,6 +361,10 @@ Ten aktualizator nie rezerwuje przerwy w Arenie i nie zapisuje historii aktualiz
 
 Kompilacja kontrolna i zaufane wydanie budują wariant `release`: Rust z optymalizacją, bez `debuggable`, bez zgody na nieszyfrowany HTTP w WebView i z usuniętymi symbolami debugowania. `android/configure_release_build.py` po `tauri android init` ustawia podpis jednorazowym kluczem debug runnera, a zaufane wydanie w odizolowanym jobie zastępuje go dotychczasowym kluczem Workera. Certyfikat i identyfikator pakietu się nie zmieniają, więc aktualizacja instaluje się na poprzednią wersję.
 
+Do 0.1.18 włącznie biblioteki natywne w wydaniach nadal miały dane debugowania. Szablon Tauri wpisuje `keepDebugSymbols` w bloku `debug`, ale `packaging` działa tam dla całego modułu, więc ustawienie obejmowało też `release`. `configure_release_build.py` czyści teraz tę listę i Android Gradle usuwa `.symtab` oraz `.debug_*` (#380). Symbole dynamiczne, których używają `dlsym` i JNI, zostają. Ceną są uboższe nazwy funkcji w natywnych raportach awarii.
+
+`scripts/report_apk_size.py <apk> [--baseline <starszy apk>]` pokazuje, z czego składa się APK: silniki, aplikacja, DEX, zasoby i narzut ZIP, przed i po rozpakowaniu. Sumy zgadzają się co do bajtu z rozmiarem pliku. CI dopisuje ten raport do podsumowania joba `apk` i odrzuca APK, w którym biblioteka natywna ma dane debugowania. Limitu rozmiaru nie ma. Pomiar wydania 0.1.18: 35,09 MB, w tym llama.cpp 21,90 MB, aplikacja Rust 6,00 MB, DEX 5,27 MB, zasoby 1,51 MB, nord 0,17 MB; biblioteki po rozpakowaniu zajmują 104,8 MB. Uruchomienie APK z usuniętymi symbolami na telefonie: NOT VERIFIED.
+
 R8 pozostaje wyłączony, bo Rust wywołuje klasy Workera po nazwie przez JNI. `android/verify_apk_release_variant.py` odrzuca APK z `debuggable` lub `usesCleartextTraffic`, a joby atestacji i podpisu ponownie odrzucają APK z `debuggable`. Skrypty kontroli ikon i backupu czytają ścieżki z tabeli zasobów, bo wariant release je skraca. Warmup Gradle i lokalne skrypty pomiarowe nadal budują wariant debug i nie publikują APK.
 
 
