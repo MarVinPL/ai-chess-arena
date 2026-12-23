@@ -445,90 +445,16 @@ object WorkerQuicTransport {
         }
     }
 
-    /**
-     * Test app only: can the app make its own folder in the public Downloads and
-     * write and read a file there without any permission? The file is left in place
-     * so it can be seen in the phone's file manager.
-     */
-    @JvmStatic
-    fun probeDownloadsFolder(context: Context): String = try {
-        val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "AiChessArena")
-        check(dir.isDirectory || dir.mkdirs()) { "nie można utworzyć folderu" }
-        val file = File.createTempFile("test-", ".txt", dir)
-        val text = "test ${context.packageName}"
-        file.writeText(text)
-        check(file.readText() == text) { "odczytana treść się różni" }
-        val names = dir.list()?.sorted().orEmpty()
-        val more = if (names.size > 30) "\n… i ${names.size - 30} więcej" else ""
-        "Udało się: Pobrane/AiChessArena/${file.name}.\nApka widzi w tym folderze plików: ${names.size}\n" +
-            names.take(30).joinToString("\n") { "• $it" } + more
-    } catch (e: Exception) {
-        "Nie udało się: ${e.javaClass.simpleName} (${e.message})"
-    }
-
-    /** Test app only: opens the system folder picker at Download/AiChessArena. */
+    /** Opens the system folder picker at Download/AiChessArena. */
     @JvmStatic
     fun pickProbeFolder(context: Context): String = try {
         context.startActivity(
             android.content.Intent(context, WorkerFolderProbeActivity::class.java)
                 .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
         )
-        "Wybierz folder w oknie systemu, a potem kliknij „2. Test ścieżki”."
+        "Wybierz folder w oknie systemu."
     } catch (e: Exception) {
         "Nie udało się otworzyć wyboru folderu: ${e.javaClass.simpleName} (${e.message})"
-    }
-
-    /**
-     * Test app only: can a file of another app in the picked folder be opened by
-     * a path? Tries the document handle, /proc/self/fd and the ordinary path.
-     */
-    @JvmStatic
-    fun testProbeFolderPath(context: Context): String = try {
-        val resolver = context.contentResolver
-        val tree = resolver.persistedUriPermissions.filter { it.isReadPermission }
-            .maxByOrNull { it.persistedTime }?.uri
-        checkNotNull(tree) { "najpierw „1. Wybierz folder”" }
-        val treeId = DocumentsContract.getTreeDocumentId(tree)
-        val files = mutableListOf<Pair<String, String>>()
-        resolver.query(
-            DocumentsContract.buildChildDocumentsUriUsingTree(tree, treeId),
-            arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-                DocumentsContract.Document.COLUMN_MIME_TYPE),
-            null, null, null
-        )?.use { cursor ->
-            while (cursor.moveToNext()) {
-                if (cursor.getString(2) != DocumentsContract.Document.MIME_TYPE_DIR) {
-                    files += cursor.getString(0) to cursor.getString(1)
-                }
-            }
-        }
-        // Our own test files open by path anyway, so only a foreign one says something.
-        val foreign = files.firstOrNull { !it.second.startsWith("test-") }
-        val head = "Folder: $treeId, plików: ${files.size}"
-        if (foreign == null) {
-            "$head\nSkopiuj do folderu dowolny PDF i kliknij jeszcze raz."
-        } else {
-            val (id, name) = foreign
-            resolver.openFileDescriptor(DocumentsContract.buildDocumentUriUsingTree(tree, id), "r").use { handle ->
-                checkNotNull(handle) { "brak uchwytu" }
-                fun probe(open: () -> java.io.FileInputStream): String = try {
-                    open().use { input ->
-                        check(input.read(ByteArray(16)) > 0) { "pusty plik" }
-                        input.channel.map(java.nio.channels.FileChannel.MapMode.READ_ONLY, 0, 1).get(0)
-                        "DZIAŁA"
-                    }
-                } catch (e: Exception) {
-                    "nie działa (${e.message})"
-                }
-                val direct = File(Environment.getExternalStorageDirectory(), treeId.substringAfter(':') + "/" + name)
-                head + "\nPlik: $name" +
-                    "\n• przez uchwyt: " + probe { java.io.FileInputStream(handle.fileDescriptor) } +
-                    "\n• przez /proc/self/fd: " + probe { java.io.FileInputStream("/proc/self/fd/${handle.fd}") } +
-                    "\n• zwykłą ścieżką: " + probe { java.io.FileInputStream(direct) }
-            }
-        }
-    } catch (e: Exception) {
-        "Nie udało się: ${e.javaClass.simpleName} (${e.message})"
     }
 
     private fun manager(context: Context): DownloadManager =
