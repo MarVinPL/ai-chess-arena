@@ -151,7 +151,7 @@
       enable(entry.allowed);
       phone.textContent = !entry.allowed ? ERRORS.not_allowed
         : entry.listening ? 'Telefon słucha poleceń.'
-          : 'Aplikacja nie jest teraz na ekranie telefonu (ostatnio ' + clock(entry.seen_at) + '). '
+          : 'Telefon teraz nie odbiera poleceń (ostatnio ' + clock(entry.seen_at) + '). '
             + (entry.push ? 'Na każde polecenie poza Stop dostanie powiadomienie, którego trzeba dotknąć w ciągu 10 minut.' : 'Polecenie poczeka do 10 minut.');
       entry.commands.forEach(function (item) { history.appendChild(el('li', { text: describe(item) })); });
     }
