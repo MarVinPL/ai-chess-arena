@@ -302,6 +302,26 @@ fn sync_dir(path: &Path) -> Result<(), String> {
         .and_then(|dir| dir.sync_all())
         .map_err(|_| UNAVAILABLE.into())
 }
+fn default_marker(path: &Path) -> std::path::PathBuf {
+    path.with_extension("monitoring-default-on")
+}
+/// True exactly once per installation. The marker is durable before the record
+/// changes, so a crash can only leave monitoring off, never undo a later "off".
+fn claim_monitoring_default(path: &Path) -> Result<bool, String> {
+    let marker = default_marker(path);
+    if !absent(&marker)? {
+        return Ok(false);
+    }
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(marker)
+        .and_then(|file| file.sync_all())
+        .map_err(unavailable)?;
+    sync_dir(path)?;
+    Ok(true)
+}
 fn commit(
     path: &Path,
     record: &LocalResourcePreferences,
@@ -462,13 +482,22 @@ impl Store {
         if *guard {
             return Err(UNAVAILABLE.into());
         }
-        if let Some(record) = read_clean(path)? {
-            // Already migrated: never reapply stale WebView state.
-            return Ok(PreferencesView::new(Some(record)));
-        }
-        let desired = DesiredPreferences {
-            local_monitoring: legacy_monitoring == Some("1"),
-            limits: Limits::default(),
+        let current = read_clean(path)?;
+        let first_default = claim_monitoring_default(path)?;
+        let desired = match current {
+            // Saved by a version whose default was "off": turn it on once.
+            Some(record) if first_default && !record.desired.local_monitoring => {
+                DesiredPreferences {
+                    local_monitoring: true,
+                    limits: record.desired.limits,
+                }
+            }
+            // Never override a later choice or reapply stale WebView state.
+            Some(record) => return Ok(PreferencesView::new(Some(record))),
+            None => DesiredPreferences {
+                local_monitoring: legacy_monitoring != Some("0"),
+                limits: Limits::default(),
+            },
         };
         let record = LocalResourcePreferences::new(desired)?;
         self.invalidate_execution()?;
@@ -670,7 +699,7 @@ mod tests {
     }
 
     #[test]
-    fn migration_only_exact_legacy_one_and_never_reapplies() {
+    fn first_start_enables_monitoring_unless_legacy_zero_and_never_reapplies() {
         for legacy in [None, Some("0"), Some("true"), Some(" 1"), Some("1")] {
             let dir = Dir::new();
             let path = dir.path();
@@ -679,7 +708,7 @@ mod tests {
                 .unwrap()
                 .record
                 .unwrap();
-            assert_eq!(record.desired.local_monitoring, legacy == Some("1"));
+            assert_eq!(record.desired.local_monitoring, legacy != Some("0"));
             assert_eq!(record.desired.limits, Limits::default());
             assert!(!record.background_enabled);
             assert!(record.legacy_monitoring_migration_complete);
@@ -693,6 +722,65 @@ mod tests {
             assert!(absent(&path.with_extension("next")).unwrap());
             assert!(absent(&path.with_extension("intent")).unwrap());
         }
+    }
+
+    // A record as saved by an app version whose default was "off".
+    fn older_record(path: &Path, local_monitoring: bool) -> LocalResourcePreferences {
+        let mut desired = example();
+        desired.local_monitoring = local_monitoring;
+        let record = LocalResourcePreferences::new(desired).unwrap();
+        commit(path, &record, |_| Ok(())).unwrap();
+        record
+    }
+    fn save_off(store: &Store, path: &Path, from: &LocalResourcePreferences) {
+        let mut desired = from.desired.clone();
+        desired.local_monitoring = false;
+        store
+            .save(
+                path,
+                &from.preferences_revision,
+                &document(&desired),
+                |_| Ok(()),
+            )
+            .unwrap();
+    }
+    fn reopened_monitoring(path: &Path) -> bool {
+        init(&Store::new(), path).desired.local_monitoring
+    }
+
+    #[test]
+    fn older_saved_off_is_enabled_once_and_keeps_limits() {
+        let dir = Dir::new();
+        let path = dir.path();
+        let old = older_record(&path, false);
+        let store = Store::new();
+        let record = init(&store, &path);
+        assert!(record.desired.local_monitoring);
+        assert_eq!(record.desired.limits, old.desired.limits);
+        assert_ne!(record.preferences_revision, old.preferences_revision);
+        save_off(&store, &path, &record);
+        assert!(!reopened_monitoring(&path));
+    }
+
+    #[test]
+    fn older_saved_on_is_unchanged_and_later_off_is_respected() {
+        let dir = Dir::new();
+        let path = dir.path();
+        let old = older_record(&path, true);
+        let store = Store::new();
+        assert_eq!(init(&store, &path), old);
+        save_off(&store, &path, &old);
+        assert!(!reopened_monitoring(&path));
+    }
+
+    #[test]
+    fn off_chosen_after_first_start_is_respected() {
+        let dir = Dir::new();
+        let path = dir.path();
+        let store = Store::new();
+        let record = init(&store, &path);
+        save_off(&store, &path, &record);
+        assert!(!reopened_monitoring(&path));
     }
 
     #[test]
@@ -1044,7 +1132,9 @@ mod tests {
         let dir = Dir::new();
         let path = dir.path();
         let store = Store::new();
-        let initial = init(&store, &path);
+        let first = init(&store, &path);
+        save_off(&store, &path, &first);
+        let initial = store.read(&path).unwrap().record.unwrap();
         let enabled = std::cell::Cell::new(false);
         let arm = || {
             enabled.set(true);
