@@ -144,7 +144,7 @@ input[type=range]{accent-color:var(--ac);min-height:44px}
 <div id="comparisonMoveBoard" class="worker-board comparison-board" role="img" aria-label="Rozegrana pozycja"></div><p id="comparisonMoveText" aria-live="polite"></p>
 <div class="buttons"><button id="comparisonPrev" type="button" class="secondary">Poprzednia</button><button id="comparisonNext" type="button" class="secondary">Następna</button></div></div></div>
 </section>
-</section><div class="buttons"><button id="start" disabled>Start lokalnie</button><button id="pause" class="secondary" disabled>Pauza po ruchu</button><button id="stop" class="secondary" disabled>Stop po ruchu</button></div><div id="localModelDiagnostics" hidden><div class="buttons"><button id="checkLocalModel" type="button" class="secondary">Sprawdź model lokalny</button></div><p id="localModelStatus" class="muted" role="status" aria-live="polite">Model niesprawdzony.</p><p class="muted">Alias SHA-256 nie potwierdza integralności pliku GGUF.</p></div><div id="nativeDiagnostics" hidden>
+</section><div class="buttons"><button id="start" disabled>Start lokalnie</button><button id="pause" class="secondary" disabled>Pauza po ruchu</button><button id="stop" class="secondary" disabled>Stop po ruchu</button></div><div id="nativeDiagnostics" hidden>
 <h3>Diagnostyka natywna Android</h3>
 <p class="muted">Tylko odczyt. Wbudowana inferencja v4 pozostaje nieaktywna.</p>
 <div class="metric"><span>Biblioteki llama.cpp</span><strong id="embeddedEngineStatus">Nie sprawdzono</strong></div>
@@ -355,7 +355,7 @@ document.getElementById('workerEngineList').addEventListener('change',async even
 });
 void refreshEngines();
 </script>
-</div><p id="localInferenceStatus" class="muted" role="status" aria-live="polite">Aby liczyć na telefonie, uruchom lokalny llama.cpp na porcie 8088, a następnie sprawdź połączenie z Areną.</p><div id="panelControl" hidden><label><input id="allowPanelControl" type="checkbox" aria-describedby="panelControlHelp"> Pozwól sterować z panelu</label><p id="panelControlHelp" class="muted">Administrator Areny może wtedy sprawdzić połączenie, włączyć i zatrzymać odbieranie zadań oraz pobierać (tylko po Wi-Fi) i usuwać modele. Może też pozwolić na to Claude’owi. Limity telefonu nadal obowiązują. Po kliknięciu Stop na telefonie tylko Start na telefonie wznowi pracę.</p><p id="panelControlStatus" class="muted" role="status" aria-live="polite">Sterowanie z panelu wyłączone.</p><div id="backgroundWork" hidden><label><input type="checkbox" id="allowBackground"> Działaj w tle</label><p class="muted" id="backgroundStatus">Polecenia z panelu także w tle, ze stałym powiadomieniem. Aktualizację potwierdzasz na telefonie. Zużywa więcej baterii. Zezwól na wyświetlanie nad innymi aplikacjami, a na HyperOS włącz też Autostart i usuń ograniczenia baterii.</p><button type="button" class="secondary" id="openAutostart">Otwórz ustawienia Autostartu</button></div></div></section><section class="panel job-panel" id="worker-tab-job" data-worker-tab="job"><h2>Aktualne zadanie</h2><div class="metric">Model podglądu: <strong id="jobModel" style="word-break:break-all">Brak</strong></div><div class="metric">FEN: <strong id="jobPosition" style="word-break:break-all">—</strong></div><div class="metric">ID: <strong id="jobMove">—</strong></div><div class="metric"><span class="muted">Model SHA-256</span><strong id="myAssignedModel">Brak</strong></div><div class="metric"><span class="muted">Zadanie</span><strong id="myAssignedGame">—</strong></div><div class="metric"><span class="muted">Wykonywanie</span><strong id="myAssignedStatus">Brak przydziału</strong></div><div id="myWorkerBoardSection" hidden><p class="muted" id="myWorkerBoardTitle"></p><div id="myWorkerBoard" class="worker-board" role="img" aria-label="Szachownica partii wykonywanej przez ten telefon"></div><p class="muted" id="myWorkerBoardProgress" role="status"></p></div><p class="muted" id="myWorkerBoardEmpty">Brak aktywnej partii przypisanej do tego telefonu.</p></section><section class="panel" id="worker-tab-limits-device" data-worker-tab="limits"><h2>Stan urządzenia</h2><div class="metric"><span class="muted">Połączenie</span><span class="status" id="connectionStatus">Nieaktywne</span></div><div class="metric"><span class="muted">Wykonywanie obliczeń</span><strong>Wyłączone</strong></div><div class="metric"><span class="muted">Wykorzystanie zasobów</span><strong>Brak pomiaru</strong></div>
+</div><p id="localInferenceStatus" class="muted" role="status" aria-live="polite">Aby liczyć na telefonie, pobierz model, a następnie sprawdź połączenie z Areną.</p><div id="panelControl" hidden><label><input id="allowPanelControl" type="checkbox" aria-describedby="panelControlHelp"> Pozwól sterować z panelu</label><p id="panelControlHelp" class="muted">Administrator Areny może wtedy sprawdzić połączenie, włączyć i zatrzymać odbieranie zadań oraz pobierać (tylko po Wi-Fi) i usuwać modele. Może też pozwolić na to Claude’owi. Limity telefonu nadal obowiązują. Po kliknięciu Stop na telefonie tylko Start na telefonie wznowi pracę.</p><p id="panelControlStatus" class="muted" role="status" aria-live="polite">Sterowanie z panelu wyłączone.</p><div id="backgroundWork" hidden><label><input type="checkbox" id="allowBackground"> Działaj w tle</label><p class="muted" id="backgroundStatus">Polecenia z panelu także w tle, ze stałym powiadomieniem. Aktualizację potwierdzasz na telefonie. Zużywa więcej baterii. Zezwól na wyświetlanie nad innymi aplikacjami, a na HyperOS włącz też Autostart i usuń ograniczenia baterii.</p><button type="button" class="secondary" id="openAutostart">Otwórz ustawienia Autostartu</button></div></div></section><section class="panel job-panel" id="worker-tab-job" data-worker-tab="job"><h2>Aktualne zadanie</h2><div class="metric">Model podglądu: <strong id="jobModel" style="word-break:break-all">Brak</strong></div><div class="metric">FEN: <strong id="jobPosition" style="word-break:break-all">—</strong></div><div class="metric">ID: <strong id="jobMove">—</strong></div><div class="metric"><span class="muted">Model SHA-256</span><strong id="myAssignedModel">Brak</strong></div><div class="metric"><span class="muted">Zadanie</span><strong id="myAssignedGame">—</strong></div><div class="metric"><span class="muted">Wykonywanie</span><strong id="myAssignedStatus">Brak przydziału</strong></div><div id="myWorkerBoardSection" hidden><p class="muted" id="myWorkerBoardTitle"></p><div id="myWorkerBoard" class="worker-board" role="img" aria-label="Szachownica partii wykonywanej przez ten telefon"></div><p class="muted" id="myWorkerBoardProgress" role="status"></p></div><p class="muted" id="myWorkerBoardEmpty">Brak aktywnej partii przypisanej do tego telefonu.</p></section><section class="panel" id="worker-tab-limits-device" data-worker-tab="limits"><h2>Stan urządzenia</h2><div class="metric"><span class="muted">Połączenie</span><span class="status" id="connectionStatus">Nieaktywne</span></div><div class="metric"><span class="muted">Wykonywanie obliczeń</span><strong>Wyłączone</strong></div><div class="metric"><span class="muted">Wykorzystanie zasobów</span><strong>Brak pomiaru</strong></div>
 <section id="androidHardwarePanel" aria-labelledby="androidHardwareTitle" hidden>
 <h3 id="androidHardwareTitle">Sprzęt Androida</h3>
 <button id="readHardwareProfile" type="button" class="secondary">Odczytaj profil sprzętowy</button>
@@ -496,39 +496,13 @@ let phoneWorkerEnabled=false;
 let phoneWorkerRunning=false;
 let phonePaired=false;
 let phoneSupported=false;
-let localModelProbeInFlight=false;
-let localModelLastCheck=0;
-async function checkPhoneLocalModel(force=false){
+async function showNativeDiagnostics(){
  const invoke=window.__TAURI__?.core?.invoke;
- if(localModelProbeInFlight||phoneWorkerRunning||phoneWorkerEnabled||document.hidden||typeof invoke!=='function')return;
- if(!force&&Date.now()-localModelLastCheck<30000)return;
- localModelProbeInFlight=true;
- const status=document.getElementById('localModelStatus');
- const button=document.getElementById('checkLocalModel');
- try{
-  if(await invoke('phone_inference_supported')!==true)return;
-  document.getElementById('localModelDiagnostics').hidden=false;
-  document.getElementById('nativeDiagnostics').hidden=false;
-  if(document.hidden||phoneWorkerRunning||phoneWorkerEnabled)return;
-  localModelLastCheck=Date.now();
-  button.disabled=true;
-  status.textContent='Sprawdzanie modelu na 127.0.0.1:8088…';
-  const result=await invoke('inspect_phone_local_model');
-  if(result?.state==='available'&&typeof result.alias==='string'&&/^[0-9a-f]{64}$/.test(result.alias)){
-   status.textContent='Model dostępny lokalnie · alias '+result.alias.slice(0,12)+'… (niezweryfikowany hash GGUF).';
-  }else if(result?.state==='incompatible'){
-   status.textContent='Model niezgodny: wymagany jeden poprawny alias SHA-256.';
-  }else if(result?.state==='busy'){
-   status.textContent='Silnik zajęty — sprawdź ponownie po zakończeniu zadania.';
-  }else{
-   status.textContent='Model niedostępny. Sprawdź lokalny llama.cpp na porcie 8088.';
-  }
- }catch(_){status.textContent='Nie można sprawdzić lokalnego modelu.';}
- finally{localModelProbeInFlight=false;button.disabled=false;}
+ if(document.hidden||typeof invoke!=='function')return;
+ try{if(await invoke('phone_inference_supported')===true)document.getElementById('nativeDiagnostics').hidden=false;}catch(_){}
 }
-document.getElementById('checkLocalModel').addEventListener('click',()=>{void checkPhoneLocalModel(true);});
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)void checkPhoneLocalModel();});
-void checkPhoneLocalModel();
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)void showNativeDiagnostics();});
+void showNativeDiagnostics();
 const diagnosticText=(id,text)=>{document.getElementById(id).textContent=text;};
 function gib(bytes){return Number.isSafeInteger(bytes)&&bytes>=0?(bytes/1073741824).toFixed(2)+' GiB':'Nieznane';}
 const runtimePhases={no_model:'Brak załadowanego modelu',loading:'Ładowanie modelu',
@@ -822,7 +796,7 @@ async function keepScreenForJobs(){
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)void keepScreenForJobs();});
 async function processOnePhoneMove(){
  const invoke=window.__TAURI__?.core?.invoke;
- if(!phonePaired||!phoneWorkerEnabled||phoneWorkerRunning||document.hidden&&window.arenaBackground!==true||localModelProbeInFlight||typeof invoke!=='function')return;
+ if(!phonePaired||!phoneWorkerEnabled||phoneWorkerRunning||document.hidden&&window.arenaBackground!==true||typeof invoke!=='function')return;
  phoneWorkerRunning=true;
  const snapshot=connectionSnapshot();
  try{
@@ -943,7 +917,7 @@ async function checkConnectionFromPanel(){
 // Model commands name only admitted ids (download) or a cached digest (remove).
 async function runModelCommand(kind,command){
  const invoke=window.__TAURI__.core.invoke;
- if(phoneWorkerEnabled||phoneModelBusy||localModelProbeInFlight||comparisonStarted)return 'busy';
+ if(phoneWorkerEnabled||phoneModelBusy||comparisonStarted)return 'busy';
  const snapshot=connectionSnapshot();
  phoneModelBusy=true;
  try{
@@ -958,7 +932,7 @@ async function runModelCommand(kind,command){
 // The test app only. Installing ends the process, so "done" is reported as soon
 // as the APK is here; Android's window still asks the person to confirm.
 async function runUpdateCommand(command){
- if(phoneWorkerEnabled||phoneWorkerRunning||phoneModelBusy||localModelProbeInFlight||comparisonStarted||testUpdateBusy)return 'busy';
+ if(phoneWorkerEnabled||phoneWorkerRunning||phoneModelBusy||comparisonStarted||testUpdateBusy)return 'busy';
  const check=await testUpdateCheck();
  if(!check){command.detail=testUpdateEl('State').textContent.slice(0,200);return 'failed';}
  if(!check.supported)return 'unsupported';
@@ -973,7 +947,7 @@ async function runUpdateCommand(command){
 // so "done" means it has started; a quick failure is reported instead.
 async function runCompareCommand(command){
  if(comparisonStarted)return null;
- if(phoneWorkerEnabled||phoneWorkerRunning||phoneModelBusy||localModelProbeInFlight||testUpdateBusy)return 'busy';
+ if(phoneWorkerEnabled||phoneWorkerRunning||phoneModelBusy||testUpdateBusy)return 'busy';
  if(panelControlFlag('compare-paused'))return 'stopped_on_phone';
  const invoke=window.__TAURI__.core.invoke;
  const status=await invoke('engine_comparison_status');
@@ -1004,7 +978,7 @@ async function runPanelCommand(kind,command){
  if(kind!=='start')return 'unsupported';
  if(panelControlFlag('stopped'))return 'stopped_on_phone';
  if(phoneWorkerEnabled)return null;
- if(phoneModelBusy||localModelProbeInFlight||comparisonStarted)return 'busy';
+ if(phoneModelBusy||comparisonStarted)return 'busy';
  if(!phonePaired&&!await checkConnectionFromPanel())return 'not_connected';
  // The switch or a local Stop may have changed while the connection was checked.
  if(!allowPanelControl.checked||panelControlFlag('stopped'))return 'stopped_on_phone';
