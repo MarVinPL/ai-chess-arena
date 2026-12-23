@@ -235,3 +235,7 @@ Gdy aplikacji nie ma na ekranie, a powiadomienia są skonfigurowane, przy czekaj
 ## Strona `/aktualizacje` (#949)
 
 Strona zapasowa do pobrania Workera, gdy aplikacja nie może sama znaleźć nowej wersji. Działa bez logowania. Część „Worker Nord test” z linkiem widzi tylko zalogowany administrator, a inni widzą prośbę o zalogowanie.
+
+## Start turnieju czekający na telefony (#983)
+
+Gdy start blokuje wyłącznie brak gotowego telefonu, „Uruchom turniej” i „Wznów turniej” pytają, czy czekać do 20 minut. Po zgodzie diagnostyka turnieju pokazuje godzinę końca czekania i przycisk „Anuluj czekanie”. Turniej rusza sam, gdy telefony zgłoszą gotowość. Przy innych blokadach panel jak dotąd pokazuje ich powody. Przed każdą partią etap „Oczekiwanie na gotowe telefony” oznacza, że serwer czeka na aplikację na telefonie.
