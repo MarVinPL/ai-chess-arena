@@ -1,4 +1,6 @@
 """#830 variant A: "Pobierz" in the Android Worker (static contract checks)."""
+import hashlib
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -123,3 +125,13 @@ void run(model,button);const bar=item.find('progress');
 for(const [a,b] of [[5,100],[-1,200000000],[200000001,200000000],[NaN,200000000]])send(a,b);
 assert.equal(bar.value,0);
 """)
+
+
+def test_downloaded_models_are_listed_in_app_and_panel():
+    assert 'id="phoneModelsOnPhone"' in HTML and "invoke('downloaded_phone_models')" in HTML
+    assert "downloaded_phone_models, list_phone_models," in LIB
+    nord = (ROOT / "src-tauri" / "src" / "android_nord_pack.rs").read_text()
+    panel = (ROOT.parent / "web" / "js" / "worker-commands.js").read_text()
+    revision = re.search(r'PACK_HF_REVISION: &str = "([0-9a-f]{40})"', (ROOT / "src-tauri" / "src" / "android_nord_engine.rs").read_text())[1]
+    digest = hashlib.sha256(f"arena-nord-pack:{revision}".encode()).hexdigest()
+    assert digest in nord and f"NORD_PACK = '{digest}'" in panel
