@@ -29,6 +29,7 @@ import remote_worker_version_reports
 import runtime_executor
 import tournament_eta
 import tournament_notifications
+import tournament_start_requests
 import tournament_statistics
 from remote_worker_registry import registry_snapshot
 import worker_command_admin
@@ -927,7 +928,9 @@ def dispatch_panel_read(self, path, raw_path, user, *, DB, lock, state, get_live
             if not exists:
                 self.send_json({'error': 'Nie znaleziono turnieju'}, 404)
             else:
-                self.send_json(tournament_preflight(tournament_id))
+                self.send_json({
+                    **tournament_preflight(tournament_id),
+                    'start_waits_until': tournament_start_requests.waiting_until(league.DB, tournament_id)})
         except (ValueError, IndexError):
             self.send_json({'error': 'Nieprawidłowy identyfikator turnieju'}, 422)
     elif path == '/api/tournaments':
