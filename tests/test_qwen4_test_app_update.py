@@ -63,13 +63,16 @@ const invoke=(name,args)=>{calls.push([name,args&&{...args}]);
  if(name==='test_app_update_check')return answer instanceof Error?Promise.reject(answer.message):Promise.resolve(answer);
  return new Promise((ok,no)=>{finish={ok,no};});};
 const listen=async(name,f)=>{assert.equal(name,'test-app-update-progress');progress=f;};
-let arena=false,backup={};
-const run=async()=>{ids.clear();calls=[];vm.runInContext('{const phoneWorkerEnabled='+arena+',phoneWorkerRunning=false;'+script+'}',vm.createContext({updateSourceFailed:(source,failed)=>{backup[source]=failed;},window:{__TAURI__:{core:{invoke},event:{listen}}},document:{getElementById:get}}));await tick();};
+let arena=false,backup={},official=0;
+const run=async()=>{ids.clear();calls=[];official=0;vm.runInContext('{const phoneWorkerEnabled='+arena+',phoneWorkerRunning=false;'+script+'}',vm.createContext({startupUpdateCheck:()=>{official++;},updateSourceFailed:(source,failed)=>{backup[source]=failed;},window:{__TAURI__:{core:{invoke},event:{listen}}},document:{getElementById:get}}));await tick();};
 (async()=>{
  answer={supported:false};await run();assert.equal(el('').hidden,true);
+ assert.equal(get('officialUpdate').hidden,false);assert.equal(official,1);
  answer={supported:true,installed:2000002,newer:null};await run();
  assert.equal(el('').hidden,false);assert.equal(el('Install').hidden,true);assert.match(el('State').textContent,/najnowszą/);assert.equal(backup.test,false);
+ assert.equal(get('officialUpdate').hidden,true);assert.equal(official,0);
  answer=new Error('Brak połączenia');await run();
+ assert.equal(get('officialUpdate').hidden,true);assert.equal(official,0);
  assert.equal(el('').hidden,false);assert.match(el('State').textContent,/Brak połączenia/);assert.equal(backup.test,true);assert.equal(el('Check').disabled,false);
  answer={supported:true,installed:2000002,newer:{version:'0.1.10-test.3',version_code:2000003,size:77000000,notes:'<b>x</b>'}};await run();
  assert.equal(el('Install').hidden,false);assert.equal(el('Notes').textContent,'<b>x</b>');
@@ -86,3 +89,21 @@ const run=async()=>{ids.clear();calls=[];vm.runInContext('{const phoneWorkerEnab
  el('Install').listeners.click();finish.no('Nie udało się pobrać APK');await tick();assert.equal(backup.test,true);
 })().catch(e=>{console.error(e);process.exit(1);});
 """, str(PAGE)], check=True)
+
+
+def test_updates_tab_shows_one_updater_and_folds_service_buttons():
+    html = PAGE.read_text(encoding="utf-8")
+    tab = html[html.index('id="worker-tab-updates"'):]
+    tab = tab[:tab.index("</section>")]
+    official = tab[tab.index('<div id="officialUpdate" hidden>'):tab.index('id="resumeWorkerGame"')]
+    for name in ("updateChannel", "autoUpdateCheck", "checkUpdate", "downloadWorkerApk", "installWorkerApk", "apkDownloadStatus"):
+        assert f'id="{name}"' in official
+    # The backup page and "Wznów" serve both apps.
+    assert 'id="updateBackup"' not in official
+    advanced = tab[tab.index('<details id="updateAdvanced">'):]
+    for name in ("checkUpdateSafety", "checkCoordinatorStop", "updateRecoveryStatus", "initializeUpdateJournals",
+                 "inspectUpdateHold", "inspectAndroidSessions"):
+        assert f'id="{name}"' in advanced
+    # A blocked token change must not hide its reason.
+    recovery = html[html.index("async function refreshUpdateRecoveryStatus("):html.index("let coordinatorStopCheckInFlight")]
+    assert recovery.count("getElementById('updateAdvanced').open=true") == 2

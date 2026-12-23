@@ -372,7 +372,7 @@ void refreshEngines();
 <p class="muted">Uzgodnienie nie włącza udostępniania. W razie zmiany powiązania poprzednia zgoda na serwerze może pozostać niepotwierdzona.</p>
 <p id="telemetrySharingStatus" class="muted" role="status" aria-live="polite">Udostępnianie wyłączone lokalnie; stan Areny nieznany.</p>
 </div>
-</section></section></div><section class="panel" id="worker-tab-compare" data-worker-tab="compare" style="margin-top:16px" aria-labelledby="compareTabTitle" hidden><h2 id="compareTabTitle">Porównanie silników</h2></section><section class="panel updates-panel" id="worker-tab-updates" data-worker-tab="updates" style="margin-top:16px" aria-labelledby="updateTitle"><h2 id="updateTitle">Aktualizacje aplikacji</h2><div id="testAppUpdate" hidden><h3>Aktualizacja aplikacji testowej</h3><p class="muted">Ta aplikacja testowa aktualizuje się tutaj. Opcje poniżej dotyczą oficjalnego Workera.</p><p class="muted" id="testAppUpdateState" role="status" aria-live="polite">Sprawdzanie…</p><p id="testAppUpdateNotes" hidden></p><progress id="testAppUpdateProgress" max="100" value="0" aria-label="Pobieranie aktualizacji" hidden></progress><div class="buttons"><button id="testAppUpdateCheck" type="button" class="secondary" data-icon="↻">Sprawdź aktualizację</button><button id="testAppUpdateInstall" type="button" hidden>Pobierz i zainstaluj</button></div></div><div id="updateBackup" class="notice" role="status" hidden><p>Możesz pobrać nową wersję ze strony zapasowej Areny. Zainstaluj ją na obecnej aplikacji, bez odinstalowywania.</p><button id="openUpdateBackup" type="button" class="secondary">Otwórz stronę zapasową</button><p class="muted" id="updateBackupState"></p></div><label for="updateChannel">Kanał aktualizacji</label><select id="updateChannel" aria-describedby="updateChannelHelp"><option value="latest">Latest — stabilne</option><option value="pre-release">Pre-release — testowe</option></select><p class="muted" id="updateChannelHelp">Kanał określa, które wydania zobaczysz. Sam wybór nie pobiera ani nie instaluje APK.</p><p class="muted" id="updateStatus" role="status">Sprawdź dostępne wydanie. Po pobraniu i weryfikacji APK możesz osobno rozpocząć instalację.</p><div id="windowsUpdater" hidden><label for="windowsAutoUpdate">Automatyczne aktualizacje Windows</label><select id="windowsAutoUpdate" aria-describedby="windowsAutoUpdateHelp"><option value="notify">Powiadom o nowej wersji</option><option value="auto">Instaluj sama</option><option value="off">Wyłączone</option></select><p class="muted" id="windowsAutoUpdateHelp">Sprawdzanie przy starcie i co 6 godzin w wybranym kanale (Latest albo Pre-release, czyli Nord). „Instaluj sama” pobiera, sprawdza podpis i instaluje bez pytania; aplikacja zamknie się wtedy na kilka sekund.</p><button type="button" id="checkWindowsUpdate">Sprawdź aktualizację Windows</button> <button type="button" id="installWindowsUpdate" hidden>Zainstaluj aktualizację</button><p class="muted" id="windowsUpdateStatus" role="status">Aktualizator Windows przyjmuje wyłącznie wydania podpisane kluczem minisign projektu.</p></div>
+</section></section></div><section class="panel" id="worker-tab-compare" data-worker-tab="compare" style="margin-top:16px" aria-labelledby="compareTabTitle" hidden><h2 id="compareTabTitle">Porównanie silników</h2></section><section class="panel updates-panel" id="worker-tab-updates" data-worker-tab="updates" style="margin-top:16px" aria-labelledby="updateTitle"><h2 id="updateTitle">Aktualizacje aplikacji</h2><div id="testAppUpdate" hidden><h3>Aktualizacja aplikacji testowej</h3><p class="muted" id="testAppUpdateState" role="status" aria-live="polite">Sprawdzanie…</p><p id="testAppUpdateNotes" hidden></p><progress id="testAppUpdateProgress" max="100" value="0" aria-label="Pobieranie aktualizacji" hidden></progress><div class="buttons"><button id="testAppUpdateCheck" type="button" class="secondary" data-icon="↻">Sprawdź aktualizację</button><button id="testAppUpdateInstall" type="button" hidden>Pobierz i zainstaluj</button></div></div><div id="updateBackup" class="notice" role="status" hidden><p>Możesz pobrać nową wersję ze strony zapasowej Areny. Zainstaluj ją na obecnej aplikacji, bez odinstalowywania.</p><button id="openUpdateBackup" type="button" class="secondary">Otwórz stronę zapasową</button><p class="muted" id="updateBackupState"></p></div><div id="officialUpdate" hidden><label for="updateChannel">Kanał aktualizacji</label><select id="updateChannel" aria-describedby="updateChannelHelp"><option value="latest">Latest — stabilne</option><option value="pre-release">Pre-release — testowe</option></select><p class="muted" id="updateChannelHelp">Kanał określa, które wydania zobaczysz. Sam wybór nie pobiera ani nie instaluje APK.</p><p class="muted" id="updateStatus" role="status">Sprawdź dostępne wydanie. Po pobraniu i weryfikacji APK możesz osobno rozpocząć instalację.</p><div id="windowsUpdater" hidden><label for="windowsAutoUpdate">Automatyczne aktualizacje Windows</label><select id="windowsAutoUpdate" aria-describedby="windowsAutoUpdateHelp"><option value="notify">Powiadom o nowej wersji</option><option value="auto">Instaluj sama</option><option value="off">Wyłączone</option></select><p class="muted" id="windowsAutoUpdateHelp">Sprawdzanie przy starcie i co 6 godzin w wybranym kanale (Latest albo Pre-release, czyli Nord). „Instaluj sama” pobiera, sprawdza podpis i instaluje bez pytania; aplikacja zamknie się wtedy na kilka sekund.</p><button type="button" id="checkWindowsUpdate">Sprawdź aktualizację Windows</button> <button type="button" id="installWindowsUpdate" hidden>Zainstaluj aktualizację</button><p class="muted" id="windowsUpdateStatus" role="status">Aktualizator Windows przyjmuje wyłącznie wydania podpisane kluczem minisign projektu.</p></div>
 <dl id="updateCandidateDetails" hidden aria-label="Szczegóły sprawdzonego wydania">
  <dt>Wydanie</dt><dd id="updateCandidateTag"></dd>
  <dt>versionCode</dt><dd id="updateCandidateCode"></dd>
@@ -399,7 +399,8 @@ void refreshEngines();
  <p class="muted" id="updateManualHelp">Otwórz oficjalne wydanie w przeglądarce, jeśli aktualizacja w aplikacji jest niedostępna.</p>
  <a id="updateNow" class="release-action" rel="noopener noreferrer" target="_blank" aria-describedby="updateManualHelp" hidden>Otwórz wydanie na GitHub</a>
 </details>
-<button id="resumeWorkerGame" type="button" disabled title="Wznowienie wymaga lokalnego silnika obliczeń na tym telefonie">Wznów</button><p class="muted" id="resumeWorkerStatus" role="status" aria-live="polite">Sprawdzanie możliwości wznowienia…</p><progress id="apkDownloadProgress" max="100" value="0" hidden aria-label="Postęp pobierania APK"></progress><p class="muted" id="apkDownloadStatus" role="status">Instalacja APK pozostaje wyłączona do czasu weryfikacji certyfikatu i stanu zadań.</p><button id="checkUpdateSafety" type="button" class="secondary">Sprawdź stan zadań</button><p class="muted" id="updateSafetyStatus" role="status">Instalacja aktualizacji jest wyłączona.</p><button id="checkCoordinatorStop" type="button" class="secondary">Sprawdź polecenie STOP z Areny</button><p class="muted" id="coordinatorStopStatus" role="status" aria-live="polite">Odczyt poleceń nie wstrzymuje obliczeń ani nie zezwala na instalację.</p><p class="muted" id="updateRecoveryStatus" role="status" aria-live="polite">Sprawdzanie lokalnej rezerwacji aktualizacji…</p><button id="initializeUpdateJournals" type="button" class="secondary" hidden>Uzgodnij dzienniki aktualizacji</button><p id="journalInitializationStatus" class="muted" role="status" aria-live="polite"></p><button id="inspectUpdateHold" type="button" class="secondary" hidden disabled>Sprawdź rezerwację na serwerze</button><p class="muted" id="updateHoldRemoteStatus" role="status" aria-live="polite"></p><button id="inspectAndroidSessions" type="button" class="secondary" hidden disabled>Sprawdź sesje instalatora Android</button><p class="muted" id="androidSessionsStatus" role="status" aria-live="polite"></p></section>
+<progress id="apkDownloadProgress" max="100" value="0" hidden aria-label="Postęp pobierania APK"></progress><p class="muted" id="apkDownloadStatus" role="status">Instalacja APK pozostaje wyłączona do czasu weryfikacji certyfikatu i stanu zadań.</p></div>
+<button id="resumeWorkerGame" type="button" disabled style="margin-top:12px" title="Wznowienie wymaga lokalnego silnika obliczeń na tym telefonie">Wznów</button><p class="muted" id="resumeWorkerStatus" role="status" aria-live="polite">Sprawdzanie możliwości wznowienia…</p><details id="updateAdvanced"><summary>Zaawansowane</summary><p class="muted">Przyciski do szukania przyczyny, gdy aktualizacja albo zmiana tokenu jest zablokowana.</p><button id="checkUpdateSafety" type="button" class="secondary">Sprawdź stan zadań</button><p class="muted" id="updateSafetyStatus" role="status">Nie sprawdzono.</p><button id="checkCoordinatorStop" type="button" class="secondary">Sprawdź polecenie STOP z Areny</button><p class="muted" id="coordinatorStopStatus" role="status" aria-live="polite">Odczyt poleceń nie wstrzymuje obliczeń ani nie zezwala na instalację.</p><p class="muted" id="updateRecoveryStatus" role="status" aria-live="polite">Sprawdzanie lokalnej rezerwacji aktualizacji…</p><button id="initializeUpdateJournals" type="button" class="secondary" hidden>Uzgodnij dzienniki aktualizacji</button><p id="journalInitializationStatus" class="muted" role="status" aria-live="polite"></p><button id="inspectUpdateHold" type="button" class="secondary" hidden disabled>Sprawdź rezerwację na serwerze</button><p class="muted" id="updateHoldRemoteStatus" role="status" aria-live="polite"></p><button id="inspectAndroidSessions" type="button" class="secondary" hidden disabled>Sprawdź sesje instalatora Android</button><p class="muted" id="androidSessionsStatus" role="status" aria-live="polite"></p></details></section>
 <aside class="notice" role="status"><span id="backendStatus">Sprawdzanie lokalnego backendu…</span> <span id="credentialDiagnosticPanel" hidden><button type="button" class="secondary" id="inspectCredentialDiagnostic" aria-describedby="credentialDiagnosticResult">Pokaż ostatni wynik diagnostyki</button> <button type="button" class="secondary" id="clearCredentialDiagnostic">Wyczyść wynik</button> <span id="credentialDiagnosticResult" role="status" aria-live="polite"></span></span> Token można zapisać i usunąć lokalnie. Weryfikacja tokenu przez VPS jest dostępna po kliknięciu „Sprawdź połączenie HTTPS”.</aside><nav class="worker-tabs" id="workerTabs" aria-label="Sekcje Workera"><a href="#worker-tab-connect" data-tab-link="connect"><span class="tab-icon" aria-hidden="true" data-glyph="⇄"></span>Połącz</a><a href="#worker-tab-job" data-tab-link="job"><span class="tab-icon" aria-hidden="true" data-glyph="♟"></span>Zadanie</a><a href="#worker-tab-limits" data-tab-link="limits"><span class="tab-icon" aria-hidden="true" data-glyph="⚙"></span>Limity</a><a href="#worker-tab-compare" data-tab-link="compare" id="compareTabLink" hidden><span class="tab-icon" aria-hidden="true" data-glyph="⚖"></span>Porównaj</a><a href="#worker-tab-updates" data-tab-link="updates"><span class="tab-icon" aria-hidden="true" data-glyph="↻"></span>Aktualizacje</a></nav></main><script>
 'use strict';
 // Persist the actual registered Worker ID (including user-chosen IDs like
@@ -2068,7 +2069,7 @@ async function reconcileInstalledApkAtStartup(){
   }
  }catch(error){
   apkStatus.textContent=String(error)===updateJournalsUninitialized
-   ?'Dzienniki aktualizacji nie są jeszcze uzgodnione z Areną. Poproś administratora o „Zezwól na aktualizację teraz” w panelu Areny, a potem w ciągu 30 s naciśnij „Uzgodnij dzienniki aktualizacji” poniżej.'
+   ?'Dzienniki aktualizacji nie są jeszcze uzgodnione z Areną. Poproś administratora o „Zezwól na aktualizację teraz” w panelu Areny, a potem w ciągu 30 s naciśnij „Uzgodnij dzienniki aktualizacji” w części „Zaawansowane” poniżej.'
    :'Nie udało się uzgodnić instalacji po uruchomieniu: '+String(error);
  }finally{
   // Only check resume readiness after the update hold has been reconciled.
@@ -2165,15 +2166,17 @@ document.getElementById('checkUpdateSafety').addEventListener('click',async()=>{
    server:document.getElementById('server').value.trim(),
    workerId:document.getElementById('workerId').value.trim()
   });
-  label.textContent=state==='idle_confirmed'?'Koordynator potwierdza brak aktywnych zadań. Instalacja nadal wyłączona.':
+  label.textContent=state==='idle_confirmed'?'Arena potwierdza brak aktywnych zadań.':
    state==='running'?'Worker wykonuje zadanie — aktualizacja wstrzymana.':
    'Stan zadań niepotwierdzony — aktualizacja wstrzymana.';
  }catch(error){label.textContent='Nie udało się potwierdzić stanu zadań — aktualizacja wstrzymana.'+workerErrorDetail(error);}
  finally{button.disabled=false;}
 });
 // Startup-only check; no polling while inference is running. No network
-// request occurs when the user has disabled the preference.
-if(updateToggle.checked && window.__TAURI__?.core?.invoke){
+// request occurs when the user has disabled the preference. The test app has its
+// own index, so it never runs this check (see showUpdateSource).
+function startupUpdateCheck(){
+ if(!updateToggle.checked||!window.__TAURI__?.core?.invoke)return;
  try{
   const now=Date.now(), lastKey=updateLastKey+'-'+releaseChannel.value;
   const last=Number(localStorage.getItem(lastKey)||0);
@@ -2198,6 +2201,7 @@ async function refreshUpdateRecoveryStatus(){
   sessions.hidden=result?.pending!==true;
   sessions.disabled=result?.pending!==true;
   document.getElementById('forgetToken').disabled=result?.blocked!==false;
+  if(result?.blocked!==false)document.getElementById('updateAdvanced').open=true;
   if(result?.blocked!==false){
    // Native registration may store a first credential without clearing journal state.
    const android=await invoke('phone_inference_supported');
@@ -2205,6 +2209,7 @@ async function refreshUpdateRecoveryStatus(){
   }
  }catch(_){
   label.textContent='Nie można sprawdzić rezerwacji. Zmiana tokenu zablokowana.';
+  document.getElementById('updateAdvanced').open=true;
   document.getElementById('saveToken').disabled=true;
   document.getElementById('forgetToken').disabled=true;
  }
@@ -2229,7 +2234,7 @@ document.getElementById('checkCoordinatorStop').addEventListener('click',async()
     workerId:document.getElementById('workerId').value.trim()
   });
   label.textContent=state==='none'
-   ?'Brak polecenia STOP. Instalacja nadal wyłączona.'
+   ?'Brak polecenia STOP.'
    :state==='stop_checkpoint'
    ?'Arena żąda zatrzymania i checkpointu. To tylko odczyt: STOP wykonuje trwające zadanie, nie ten przycisk.'
    :state==='await_reconciliation'
@@ -2280,7 +2285,7 @@ document.getElementById('inspectUpdateHold').addEventListener('click',async()=>{
  try{
   const state=await invoke('inspect_update_hold');
   label.textContent=state==='active'
-   ?'Rezerwacja jest aktywna. Przydziały zablokowane; instalacja nadal wyłączona.'
+   ?'Rezerwacja jest aktywna: Arena nie przydziela zadań do końca aktualizacji.'
    :state==='expired'
    ?'Rezerwacja wygasła, ale nadal blokuje przydziały. Wymagane uzgodnienie instalatora.'
    :state==='absent'
@@ -2651,7 +2656,12 @@ if(window.__TAURI__?.event?.listen){
 }
 testUpdateEl('Check').addEventListener('click',()=>{void testUpdateCheck();});
 testUpdateEl('Install').addEventListener('click',()=>{void testUpdateInstall();});
-void testUpdateCheck();
+// Shows one updater only: the test app's own, or the official one.
+void testUpdateCheck().then(()=>{
+ const official=testUpdateEl('').hidden;
+ document.getElementById('officialUpdate').hidden=!official;
+ if(official)startupUpdateCheck();
+});
 let modelFolderAsked=false;
 async function modelFolder(pick){
  modelFolderAsked=true;
