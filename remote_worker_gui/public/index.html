@@ -365,7 +365,7 @@ void refreshEngines();
 <h3 id="androidHardwareTitle">Sprzęt Androida</h3>
 <button id="readHardwareProfile" type="button" class="secondary">Odczytaj profil sprzętowy</button>
 <p id="hardwareProfileStatus" class="muted" role="status"></p><dl id="hardwareProfileValues" hidden></dl>
-<label><input id="localResourceMonitoring" type="checkbox" disabled aria-describedby="localResourceStatus"> Pokazuj bieżące zasoby na tym urządzeniu</label>
+<label><input id="localResourceMonitoring" type="checkbox" disabled aria-describedby="localResourceStatus"> Pokazuj bieżące zasoby na tym urządzeniu (domyślnie włączone)</label>
 <p id="localResourceStatus" class="muted" role="status">Pomiary lokalne wyłączone.</p>
 <dl id="resourceSnapshotValues" hidden></dl>
 <div id="telemetrySharingPanel" role="group" aria-labelledby="telemetrySharingTitle">
@@ -1714,9 +1714,10 @@ async function setupLocalResourceMonitoring(invoke){
   try{
    if(!await apply(true))throw Error('monitoring disable unconfirmed');
    let view=await invoke('read_local_resource_preferences');
-   if(view?.state==='uninitialized'&&view.record===null){
+   // Native decides once whether a saved "off" is only the old default.
+   if((view?.state==='uninitialized'&&view.record===null)||view?.record?.desired?.local_monitoring===false){
     let legacy=null;
-    try{legacy=localStorage.getItem(localResourceKey)==='1'?'1':null;}catch(_){}
+    try{const stored=localStorage.getItem(localResourceKey);legacy=stored==='1'||stored==='0'?stored:null;}catch(_){}
     view=await invoke('initialize_local_resource_preferences',{legacyMonitoring:legacy});
    }
    record=await confirmed(view);showRecord();
