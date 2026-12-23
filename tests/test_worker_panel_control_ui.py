@@ -117,6 +117,24 @@ function app(){
  ready=[{engine:'nord',contender:'n'}];saved=[];startError='Telefon zajęty';await c.command('compare');
  assert.deepEqual(c.reasons(),[null,null,null,null,'stopped_on_phone','busy','failed','failed','failed']);
  assert.equal(c.calls.filter(x=>x[0]==='report_panel_command').at(-1)[1].detail,'Telefon zajęty');
+// The Qwen4 pack: same checks as the phone's buttons; a long download counts as started.
+ c=app();await c.settle();await c.toggle(true);
+ let pack={enabled:false},ran=[],fail='';
+ c.nordLastError='';
+ c.nordRun=async name=>{ran.push(name);c.nordLastError=fail;};
+ const invoke=c.window.__TAURI__.core.invoke;
+ c.window.__TAURI__.core.invoke=async(name,args)=>name==='nord_experiment_status'?pack:invoke(name,args);
+ await c.command('nord_download');await c.command('nord_remove');
+ pack={enabled:true,busy:true};await c.command('nord_download');await c.command('nord_remove');
+ pack={enabled:true,complete:true};await c.command('nord_download');
+ pack={enabled:true};c.metered=true;await c.command('nord_download');c.metered=false;
+ c.phoneModelBusy=true;await c.command('nord_remove');c.phoneModelBusy=false;
+ assert.deepEqual(ran,[]);
+ await c.command('nord_download');await c.command('nord_remove');
+ fail='Za mało miejsca';await c.command('nord_download');
+ assert.deepEqual(ran,['nord_experiment_download','nord_experiment_remove','nord_experiment_download']);
+ assert.deepEqual(c.reasons(),['failed','failed','busy','busy',null,'no_wifi','busy',null,null,'failed']);
+ assert.equal(c.calls.filter(x=>x[0]==='report_panel_command').at(-1)[1].detail,'Za mało miejsca');
 // App update (test app): done once the APK is here, although installing never returns.
  c=app();await c.settle();await c.toggle(true);
  let found,installs=0,outcome=()=>new Promise(()=>{});

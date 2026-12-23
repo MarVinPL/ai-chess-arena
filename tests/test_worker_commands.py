@@ -156,3 +156,13 @@ def test_compare_pause_takes_back_a_waiting_comparison_only(env):
     commands.poll(W, True, machine_token=token)
     with pytest.raises(rwc.CommandRefused, match="pending"):
         commands.send(W, "compare_pause", actor="arena")
+
+
+@pytest.mark.parametrize("kind", ["nord_download", "nord_remove"])
+def test_pack_command_carries_no_identity(env, kind):
+    commands, _, token, _, _ = env
+    commands.poll(W, True, machine_token=token)
+    with pytest.raises(ValueError):
+        commands.send(W, kind, actor="arena", sha256="0" * 64)
+    commands.send(W, kind, actor="arena")
+    assert commands.poll(W, True, machine_token=token)["kind"] == kind

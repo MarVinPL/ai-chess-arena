@@ -956,6 +956,28 @@ async function runModelCommand(kind,command){
  }catch(error){command.detail=String(error?.message||error).slice(0,200);return 'failed';}
  finally{phoneModelBusy=false;}
 }
+// The Qwen4 pack (13 files, ~24 GB): the same commands as the two buttons on the
+// phone. A download takes long, so "done" means it has started.
+async function runPackCommand(kind,command){
+ if(phoneWorkerEnabled||phoneWorkerRunning||phoneModelBusy||localModelProbeInFlight||comparisonStarted||testUpdateBusy)return 'busy';
+ const invoke=window.__TAURI__.core.invoke;
+ const pack=await invoke('nord_experiment_status');
+ if(!pack.enabled){command.detail='Na telefonie włącz silnik Qwen4 (nord) w sekcji „Silniki”';return 'failed';}
+ if(kind==='nord_remove'){
+  if(pack.busy)return 'busy';
+  await nordRun('nord_experiment_remove','Usunięto.');
+ }else{
+  if(pack.complete)return null;
+  if(pack.busy)return 'busy';
+  if(await invoke('network_is_metered'))return 'no_wifi';
+  // The switch may have changed while the phone was asked.
+  if(!allowPanelControl.checked)return 'stopped_on_phone';
+  const run=nordRun('nord_experiment_download','Gotowe.');
+  await Promise.race([run,new Promise(resolve=>setTimeout(resolve,8000))]);
+ }
+ if(!nordLastError)return null;
+ command.detail=nordLastError.slice(0,200);return 'failed';
+}
 // The test app only. Installing ends the process, so "done" is reported as soon
 // as the APK is here; Android's window still asks the person to confirm.
 async function runUpdateCommand(command){
@@ -1002,6 +1024,7 @@ async function runPanelCommand(kind,command){
  }
  if(kind==='download'||kind==='remove')return runModelCommand(kind,command);
  if(kind==='update')return runUpdateCommand(command);
+ if(kind==='nord_download'||kind==='nord_remove')return runPackCommand(kind,command);
  if(kind!=='start')return 'unsupported';
  if(panelControlFlag('stopped'))return 'stopped_on_phone';
  if(phoneWorkerEnabled)return null;
@@ -1030,7 +1053,7 @@ async function pollPanelCommand(){
   if(result?.state!=='command'||!connectionIsCurrent(snapshot))return;
   let reason='failed';
   try{reason=allowPanelControl.checked?await runPanelCommand(result.kind,result):'stopped_on_phone';}catch(_){reason='failed';}
-  const names={connect:'sprawdzenie połączenia',start:'Start',stop:'Stop',download:'pobranie modelu',remove:'usunięcie modelu',update:'aktualizacja aplikacji',compare:'porównanie silników',compare_pause:'wstrzymanie porównania'};
+  const names={connect:'sprawdzenie połączenia',start:'Start',stop:'Stop',download:'pobranie modelu',remove:'usunięcie modelu',update:'aktualizacja aplikacji',compare:'porównanie silników',compare_pause:'wstrzymanie porównania',nord_download:'pobranie Qwen4',nord_remove:'usunięcie Qwen4'};
   panelControlStatus.textContent='Polecenie z panelu: '+(names[result.kind]||'nieznane')+(reason?' — odmowa.':' — wykonane.');
   await invoke('report_panel_command',{server:snapshot.server,workerId:snapshot.workerId,commandId:result.command_id,reason,detail:result.detail??null});
  }catch(_){/* no network or an older Arena: the next poll tries again */}

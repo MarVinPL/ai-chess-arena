@@ -5,8 +5,8 @@
   'use strict';
   if (typeof window === 'undefined' || typeof fetch !== 'function' || !window.ArenaWorkerActions) return;
   var READ = { credentials: 'same-origin', cache: 'no-store' };
-  var KINDS = { connect: 'Sprawdź połączenie', start: 'Start', stop: 'Stop po ruchu', update: 'Aktualizuj aplikację', compare: 'Porównaj', compare_pause: 'Wstrzymaj porównanie' };
-  var NAMES = { connect: KINDS.connect, start: KINDS.start, stop: KINDS.stop, download: 'Pobierz model', remove: 'Usuń model', update: KINDS.update, compare: KINDS.compare, compare_pause: KINDS.compare_pause };
+  var KINDS = { connect: 'Sprawdź połączenie', start: 'Start', stop: 'Stop po ruchu', update: 'Aktualizuj aplikację', compare: 'Porównaj', compare_pause: 'Wstrzymaj porównanie', nord_download: 'Pobierz Qwen4 (24 GB)', nord_remove: 'Usuń Qwen4' };
+  var NAMES = { connect: KINDS.connect, start: KINDS.start, stop: KINDS.stop, download: 'Pobierz model', remove: 'Usuń model', update: KINDS.update, compare: KINDS.compare, compare_pause: KINDS.compare_pause, nord_download: 'Pobierz Qwen4', nord_remove: KINDS.nord_remove };
   var STATES = {
     queued: 'Czeka, aż telefon odbierze', delivered: 'Telefon odebrał, wykonuje', done: 'Wykonane',
     refused: 'Telefon odmówił', expired: 'Wygasło bez odpowiedzi', replaced: 'Zastąpione nowszym poleceniem'
@@ -45,6 +45,7 @@
   function clock(seconds) { return new Date(seconds * 1000).toLocaleTimeString('pl-PL'); }
   function describe(item) {
     var text = clock(item.created_at) + ' · ' + (NAMES[item.kind] || 'Polecenie') + (item.actor === 'claude' ? ' (Claude)' : '') + ': ' + (item.kind === 'update' && item.state === 'done' ? 'Pobrane, instaluje się na telefonie (czasem trzeba potwierdzić)'
+      : item.kind === 'nord_download' && item.state === 'done' ? 'Pobieranie ruszyło (postęp widać na telefonie)'
       : STATES[item.state] || 'Stan nieznany');
     return item.reason ? text + ' (' + (REASONS[item.reason] || 'powód nieznany') + (item.detail ? ': ' + item.detail : '') + ')'
       : item.state === 'queued' && item.push ? text + (item.push === 'sent' ? ' (powiadomienie wysłane)' : ' (powiadomienie nie wyszło)') : text;
@@ -57,7 +58,10 @@
     var buttons = Object.keys(KINDS).map(function (kind) {
       var button = el('button', { type: 'button', 'data-command': kind, text: KINDS[kind] });
       if (kind !== 'start') button.className = 'secondary';
-      button.addEventListener('click', function () { send(kind); });
+      button.addEventListener('click', function () {
+        if (kind === 'nord_remove' && !window.confirm('Usunąć z telefonu cały pakiet Qwen4 (ok. 24 GB)? Ponowne pobranie trwa długo.')) return;
+        send(kind);
+      });
       return button;
     });
     var models = el('ul', { id: 'worker-command-models', 'class': 'worker-command-history' });
