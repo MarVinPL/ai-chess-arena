@@ -19,8 +19,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 
 /**
- * Test app only (copied by build_nord_engine.sh when ARENA_TEST_APP_UPDATES=1):
- * the person's "Działaj w tle" switch. While on, a foreground service with a
+ * Both apps (copied by inject_background.py): the person's "Działaj w tle" switch. While on, a foreground service with a
  * visible notification keeps the process alive, so the page keeps collecting
  * panel commands. Updates always ask in Android's own window.
  */
@@ -38,7 +37,8 @@ object WorkerBackground {
     @JvmStatic
     fun setEnabled(context: Context, on: Boolean): Boolean {
         val was = isEnabled(context)
-        context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit().putBoolean("enabled", on).commit()
+        context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit()
+            .putBoolean("enabled", on).remove("resume").commit()
         val service = Intent(context, WorkerBackgroundService::class.java)
         if (on) {
             WorkerPush.requestNotifications(context)
@@ -50,6 +50,22 @@ object WorkerBackground {
         }
         return on
     }
+
+    /**
+     * Switches the service off while an update installs (Android's installer window failed with it on)
+     * and remembers that the new version should reopen; the page switches it on again.
+     */
+    @JvmStatic
+    fun suspendForUpdate(context: Context): Boolean {
+        if (!isEnabled(context)) return false
+        context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit()
+            .putBoolean("enabled", false).putBoolean("resume", true).commit()
+        context.stopService(Intent(context, WorkerBackgroundService::class.java))
+        return true
+    }
+
+    fun reopenAfterUpdate(context: Context): Boolean =
+        isEnabled(context) || context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).getBoolean("resume", false)
 
     /** HyperOS/MIUI "Autostart" list; no app can switch it, only show it. Elsewhere the app's own page. */
     @JvmStatic
@@ -154,7 +170,7 @@ class WorkerBackgroundService : Service() {
 
 class WorkerUpdatedReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED && WorkerBackground.isEnabled(context)) {
+        if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED && WorkerBackground.reopenAfterUpdate(context)) {
             WorkerBackground.reopen(context)
         }
     }
