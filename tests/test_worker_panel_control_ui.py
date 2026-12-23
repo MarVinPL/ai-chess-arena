@@ -31,7 +31,7 @@ function app(){
  c.window={__TAURI__:{core:{invoke:async(name,args)=>{
   if(name==='phone_inference_supported')return true;
   if(name==='network_is_metered')return c.metered;
-  if(name==='background_mode'){if(c.background===null)throw 'Tylko w aplikacji testowej';if(args.enable!==null)c.background=args.enable;return c.background;}
+  if(name==='background_mode'){if(c.background===null)throw 'Android required';if(args.enable!==null)c.background=args.enable;return c.background;}
   if(name==='remove_phone_model'){c.models.push(['remove',args]);return true;}
   if(name==='download_phone_model'){c.models.push(['download',args]);if(c.downloadError)throw c.downloadError;return {};}
   if(name==='register_panel_push'){c.pushes.push(args);if(c.pushError)throw c.pushError;return c.pushReady;}
@@ -150,7 +150,7 @@ function app(){
  outcome=()=>new Promise(()=>{setImmediate(()=>c.testUpdateDownloaded());});await c.command('update');
  assert.deepEqual(c.reasons(),['unsupported','failed','up_to_date','busy','failed',null]);
  assert.equal(c.calls.filter(x=>x[0]==='report_panel_command')[4][1].detail,'Zezwól tej aplikacji na instalowanie');
-// Background work (test app): a hidden page collects commands only with both switches on.
+// Background work: a hidden page collects commands only with both switches on.
  c=app();c.background=false;await c.settle();
  assert.equal(c.node('backgroundWork').hidden,false);
  const work=async on=>{c.node('allowBackground').checked=on;c.node('allowBackground').on.change();await c.settle();};
@@ -161,7 +161,7 @@ function app(){
  c.background=false;c.calls.length=0;await c.command('stop');   // switched off in the notification
  assert.deepEqual(c.calls,[]);assert.equal(c.node('allowBackground').checked,false);
  c.document.hidden=false;await work(true);await c.toggle(false);assert.equal(c.background,false);
- c=app();await c.settle();assert.equal(c.node('backgroundWork').hidden,true); // official app: no switch
+ c=app();await c.settle();assert.equal(c.node('backgroundWork').hidden,true); // no background support (desktop): no switch
 })().catch(e=>{console.error(e);process.exit(1);});
 '''
 

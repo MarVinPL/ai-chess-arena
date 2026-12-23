@@ -905,12 +905,11 @@ async fn test_app_update_check() -> Result<serde_json::Value, String> {
     { Ok(serde_json::json!({"supported": false})) }
 }
 
-// The test app's "Działaj w tle" switch; `None` only reads it.
+// The "Działaj w tle" switch (both apps); `None` only reads it.
 #[tauri::command]
 async fn background_mode(enable: Option<bool>) -> Result<bool, String> {
     #[cfg(target_os = "android")]
     {
-        if !android_test_update::enabled() { return Err("Tylko w aplikacji testowej".into()); }
         android_background::mode(enable)
     }
     #[cfg(not(target_os = "android"))]
@@ -921,7 +920,6 @@ async fn background_mode(enable: Option<bool>) -> Result<bool, String> {
 async fn open_autostart_settings() -> Result<(), String> {
     #[cfg(target_os = "android")]
     {
-        if !android_test_update::enabled() { return Err("Tylko w aplikacji testowej".into()); }
         android_background::open_autostart()
     }
     #[cfg(not(target_os = "android"))]

@@ -885,7 +885,7 @@ function renderPanelControl(){
  allowPanelControl.checked=panelControlFlag('allowed');
  panelControlStatus.textContent=allowPanelControl.checked?'Telefon słucha poleceń z panelu, gdy aplikacja jest na ekranie.'+(panelPush.key!==panelControlKey('allowed')?'':panelPush.ready?' Gdy jej nie ma, dostaniesz powiadomienie, jeśli Android na nie pozwala.':panelPush.error?' '+panelPush.error:''):'Sterowanie z panelu wyłączone.';
 }
-// Test app: with "Działaj w tle" on, a hidden page keeps working. Native owns the switch.
+// With "Działaj w tle" on, a hidden page keeps working. Native owns the switch.
 async function setBackgroundMode(enable){
  const box=document.getElementById('allowBackground');
  try{

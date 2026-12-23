@@ -1,4 +1,4 @@
-//! Test app only: JNI bridge to WorkerBackground.kt, the "Działaj w tle" switch.
+//! JNI bridge to WorkerBackground.kt, the "Działaj w tle" switch.
 #![cfg(target_os = "android")]
 
 use crate::android_nord_dm::with_app_class;

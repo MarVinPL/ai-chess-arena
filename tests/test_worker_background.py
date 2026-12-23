@@ -1,4 +1,4 @@
-"""Background work ships only in the test app, behind the person's own switch."""
+"""Background work ships in both apps, behind the person's own switch."""
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
@@ -24,10 +24,11 @@ def test_manifest_gets_service_receiver_and_permissions_once(tmp_path):
     assert receiver.get(NS + "exported") == "false"
 
 
-def test_only_the_test_app_build_adds_it_and_update_always_asks():
+def test_every_android_build_adds_it_and_update_always_asks():
     script = (ANDROID / "build_nord_engine.sh").read_text()
+    # After the test-only block, so the official app gets it too.
     condition = script.index('if [[ "${ARENA_TEST_APP_UPDATES:-}" == 1 ]]; then')
-    assert condition < script.index("inject_background.py") < script.index("\nfi\n", condition)
+    assert script.index("\nfi\n", condition) < script.index("inject_background.py")
     assert "WorkerBackground" not in (ANDROID / "inject_package_installer.py").read_text()
     update = (ANDROID / "WorkerTestUpdate.kt").read_text()
     # HyperOS showed no install window when the app asked to skip it.
