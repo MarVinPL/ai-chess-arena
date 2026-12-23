@@ -5,8 +5,8 @@
   'use strict';
   if (typeof window === 'undefined' || typeof fetch !== 'function' || !window.ArenaWorkerActions) return;
   var READ = { credentials: 'same-origin', cache: 'no-store' };
-  var KINDS = { connect: 'Sprawdź połączenie', start: 'Start', stop: 'Stop po ruchu', update: 'Aktualizuj aplikację', compare: 'Porównaj', compare_pause: 'Wstrzymaj porównanie', nord_download: 'Pobierz Qwen4 (24 GB)', nord_remove: 'Usuń Qwen4' };
-  var NAMES = { connect: KINDS.connect, start: KINDS.start, stop: KINDS.stop, download: 'Pobierz model', remove: 'Usuń model', update: KINDS.update, compare: KINDS.compare, compare_pause: KINDS.compare_pause, nord_download: 'Pobierz Qwen4', nord_remove: KINDS.nord_remove };
+  var KINDS = { connect: 'Sprawdź połączenie', start: 'Start', stop: 'Stop po ruchu', update: 'Aktualizuj aplikację', compare: 'Porównaj', compare_pause: 'Wstrzymaj porównanie', nord_download: 'Pobierz Qwen4 (24 GB)', nord_remove: 'Usuń Qwen4', monitoring_on: 'Włącz pomiary', monitoring_off: 'Wyłącz pomiary' };
+  var NAMES = { connect: KINDS.connect, start: KINDS.start, stop: KINDS.stop, download: 'Pobierz model', remove: 'Usuń model', update: KINDS.update, compare: KINDS.compare, compare_pause: KINDS.compare_pause, nord_download: 'Pobierz Qwen4', nord_remove: KINDS.nord_remove, monitoring_on: KINDS.monitoring_on, monitoring_off: KINDS.monitoring_off };
   var STATES = {
     queued: 'Czeka, aż telefon odbierze', delivered: 'Telefon odebrał, wykonuje', done: 'Wykonane',
     refused: 'Telefon odmówił', expired: 'Wygasło bez odpowiedzi', replaced: 'Zastąpione nowszym poleceniem'
@@ -48,6 +48,7 @@
   function describe(item) {
     var text = clock(item.created_at) + ' · ' + (NAMES[item.kind] || 'Polecenie') + (item.actor === 'claude' ? ' (Claude)' : '') + ': ' + (item.kind === 'update' && item.state === 'done' ? 'Pobrane, instaluje się na telefonie (czasem trzeba potwierdzić)'
       : item.kind === 'nord_download' && item.state === 'done' ? 'Pobieranie ruszyło (postęp widać na telefonie)'
+      : item.kind === 'monitoring_on' && item.state === 'done' ? 'Pomiary włączone (Arena dostaje je tylko przy włączonym udostępnianiu na telefonie)'
       : STATES[item.state] || 'Stan nieznany');
     return item.reason ? text + ' (' + (REASONS[item.reason] || 'powód nieznany') + (item.detail ? ': ' + item.detail : '') + ')'
       : item.state === 'queued' && item.push ? text + (item.push === 'sent' ? ' (powiadomienie wysłane)' : ' (powiadomienie nie wyszło)') : text;

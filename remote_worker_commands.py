@@ -21,7 +21,7 @@ import time
 from remote_worker_tokens import WorkerTokenStore
 
 KINDS = ('connect', 'start', 'stop', 'download', 'remove', 'update', 'compare', 'compare_pause',
-         'nord_download', 'nord_remove')
+         'nord_download', 'nord_remove', 'monitoring_on', 'monitoring_off')
 # These need an app that reports its cached models (stage B).
 MODEL_KINDS = ('download', 'remove')
 REASONS = ('stopped_on_phone', 'not_connected', 'busy', 'unsupported', 'failed', 'no_wifi', 'up_to_date')
@@ -44,7 +44,7 @@ _DIGEST = re.compile(r'[0-9a-f]{64}\Z')
 _COMMANDS = '''CREATE TABLE IF NOT EXISTS worker_remote_commands (
     seq INTEGER PRIMARY KEY AUTOINCREMENT, command_id TEXT NOT NULL UNIQUE,
     worker_id TEXT NOT NULL,
-    kind TEXT NOT NULL CHECK(kind IN ('connect','start','stop','download','remove','update','compare','compare_pause','nord_download','nord_remove')),
+    kind TEXT NOT NULL CHECK(kind IN ('connect','start','stop','download','remove','update','compare','compare_pause','nord_download','nord_remove','monitoring_on','monitoring_off')),
     state TEXT NOT NULL CHECK(state IN ('queued','delivered','done','refused','expired','replaced')),
     reason TEXT, actor TEXT NOT NULL, created_at REAL NOT NULL, expires_at REAL NOT NULL,
     delivered_at REAL, finished_at REAL,
@@ -118,7 +118,7 @@ class WorkerCommands:
         def outdated():
             row = db.execute("SELECT sql FROM sqlite_master WHERE type='table' "
                              "AND name='worker_remote_commands'").fetchone()
-            return row is not None and "'nord_remove'" not in row[0]
+            return row is not None and "'monitoring_off'" not in row[0]
         if not outdated():
             return
         db.execute('BEGIN IMMEDIATE')

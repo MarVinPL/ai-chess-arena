@@ -365,7 +365,7 @@ void refreshEngines();
 <h3 id="androidHardwareTitle">Sprzęt Androida</h3>
 <button id="readHardwareProfile" type="button" class="secondary">Odczytaj profil sprzętowy</button>
 <p id="hardwareProfileStatus" class="muted" role="status"></p><dl id="hardwareProfileValues" hidden></dl>
-<label><input id="localResourceMonitoring" type="checkbox" disabled aria-describedby="localResourceStatus"> Pokazuj bieżące zasoby na tym urządzeniu</label>
+<label><input id="localResourceMonitoring" type="checkbox" disabled aria-describedby="localResourceStatus"> Pokazuj bieżące zasoby na tym urządzeniu (domyślnie włączone)</label>
 <p id="localResourceStatus" class="muted" role="status">Pomiary lokalne wyłączone.</p>
 <dl id="resourceSnapshotValues" hidden></dl>
 <div id="telemetrySharingPanel" role="group" aria-labelledby="telemetrySharingTitle">
@@ -1046,6 +1046,16 @@ async function runCompareCommand(command){
  if(!error)return null;
  command.detail=error.slice(0,200);return 'failed';
 }
+// Same saved switch as on the phone. A new preference revision would stop a move
+// that is being computed, so wait up to a minute for a gap between moves.
+async function runMonitoringCommand(on){
+ if(typeof window.arenaSetMonitoring!=='function')return 'unsupported';
+ for(let i=0;phoneWorkerRunning&&i<240;i++)await new Promise(resolve=>setTimeout(resolve,250));
+ if(phoneWorkerRunning)return 'busy';
+ // The switch may have changed while waiting.
+ if(!allowPanelControl.checked)return 'stopped_on_phone';
+ return await window.arenaSetMonitoring(on)?null:'failed';
+}
 async function runPanelCommand(kind,command){
  if(kind==='compare')return runCompareCommand(command);
  if(kind==='compare_pause'){if(comparisonStarted)await window.__TAURI__.core.invoke('engine_comparison_pause');return null;}
@@ -1058,6 +1068,7 @@ async function runPanelCommand(kind,command){
  if(kind==='download'||kind==='remove')return runModelCommand(kind,command);
  if(kind==='update')return runUpdateCommand(command);
  if(kind==='nord_download'||kind==='nord_remove')return runPackCommand(kind,command);
+ if(kind==='monitoring_on'||kind==='monitoring_off')return runMonitoringCommand(kind==='monitoring_on');
  if(kind!=='start')return 'unsupported';
  if(panelControlFlag('stopped'))return 'stopped_on_phone';
  if(phoneWorkerEnabled)return null;
@@ -1089,7 +1100,7 @@ async function pollPanelCommand(){
   if(result?.state!=='command'||!connectionIsCurrent(snapshot))return;
   let reason='failed';
   try{reason=allowPanelControl.checked?await runPanelCommand(result.kind,result):'stopped_on_phone';}catch(_){reason='failed';}
-  const names={connect:'sprawdzenie połączenia',start:'Start',stop:'Stop',download:'pobranie modelu',remove:'usunięcie modelu',update:'aktualizacja aplikacji',compare:'porównanie silników',compare_pause:'wstrzymanie porównania',nord_download:'pobranie Qwen4',nord_remove:'usunięcie Qwen4'};
+  const names={connect:'sprawdzenie połączenia',start:'Start',stop:'Stop',download:'pobranie modelu',remove:'usunięcie modelu',update:'aktualizacja aplikacji',compare:'porównanie silników',compare_pause:'wstrzymanie porównania',nord_download:'pobranie Qwen4',nord_remove:'usunięcie Qwen4',monitoring_on:'włączenie pomiarów',monitoring_off:'wyłączenie pomiarów'};
   panelControlStatus.textContent='Polecenie z panelu: '+(names[result.kind]||'nieznane')+(reason?' — odmowa.':' — wykonane.');
   await invoke('report_panel_command',{server:snapshot.server,workerId:snapshot.workerId,commandId:result.command_id,reason,detail:result.detail??null});
  }catch(_){/* no network or an older Arena: the next poll tries again */}
@@ -1771,9 +1782,10 @@ async function setupLocalResourceMonitoring(invoke){
   try{
    if(!await apply(true))throw Error('monitoring disable unconfirmed');
    let view=await invoke('read_local_resource_preferences');
-   if(view?.state==='uninitialized'&&view.record===null){
+   // Native decides once whether a saved "off" is only the old default.
+   if((view?.state==='uninitialized'&&view.record===null)||view?.record?.desired?.local_monitoring===false){
     let legacy=null;
-    try{legacy=localStorage.getItem(localResourceKey)==='1'?'1':null;}catch(_){}
+    try{const stored=localStorage.getItem(localResourceKey);legacy=stored==='1'||stored==='0'?stored:null;}catch(_){}
     view=await invoke('initialize_local_resource_preferences',{legacyMonitoring:legacy});
    }
    record=await confirmed(view);showRecord();
@@ -1806,6 +1818,13 @@ async function setupLocalResourceMonitoring(invoke){
   void save({local_monitoring:localResourceMonitoring.checked,limits:record.desired.limits},false);
  });
  document.addEventListener('visibilitychange',()=>void apply());
+ // For the panel command; true only when the asked value is saved and read back.
+ window.arenaSetMonitoring=async on=>{
+  if(!record&&!busy)await load();
+  if(!record||busy)return false;
+  if(record.desired.local_monitoring!==on)await save({local_monitoring:on,limits:record.desired.limits},false);
+  return record?.desired.local_monitoring===on;
+ };
  await load();
 }
 

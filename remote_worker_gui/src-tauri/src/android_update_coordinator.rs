@@ -2369,7 +2369,8 @@ fn sanitize_panel_command(body: &Value) -> Result<Value, String> {
             let id = body["command_id"].as_str().filter(|id| valid_command_id(id));
             let kind = body["kind"].as_str()
                 .filter(|kind| matches!(*kind, "connect" | "start" | "stop" | "download" | "remove" | "update"
-                    | "compare" | "compare_pause" | "nord_download" | "nord_remove"));
+                    | "compare" | "compare_pause" | "nord_download" | "nord_remove"
+                    | "monitoring_on" | "monitoring_off"));
             let unknown = || "Nieznane polecenie z panelu".to_string();
             let (Some(id), Some(kind)) = (id, kind) else { return Err(unknown()) };
             let mut command = serde_json::json!({"state": "command", "command_id": id, "kind": kind});
@@ -2514,6 +2515,11 @@ fn panel_commands_are_a_closed_list() {
     let ok = serde_json::json!({"state": "command", "command_id": id, "kind": "start", "token": "x"});
     assert_eq!(sanitize_panel_command(&ok).unwrap(),
         serde_json::json!({"state": "command", "command_id": id, "kind": "start"}));
+    for kind in ["monitoring_on", "monitoring_off"] {
+        let body = serde_json::json!({"state": "command", "command_id": id, "kind": kind, "limits": 1});
+        assert_eq!(sanitize_panel_command(&body).unwrap(),
+            serde_json::json!({"state": "command", "command_id": id, "kind": kind}));
+    }
     assert_eq!(sanitize_panel_command(&serde_json::json!({"state": "disabled"})).unwrap()["state"], "none");
     for bad in [serde_json::json!({"state": "command", "command_id": id, "kind": "delete"}),
                 serde_json::json!({"state": "command", "command_id": "../x", "kind": "stop"}),
