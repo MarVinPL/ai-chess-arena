@@ -60,6 +60,9 @@ function app(){
  await c.command('start');assert.equal(c.phoneWorkerEnabled,false);
  vm.runInContext('setStoppedOnPhone(false)',c);
  c.phoneModelBusy=true;await c.command('start');c.phoneModelBusy=false;
+ {const d=app();await d.settle();await d.toggle(true);vm.runInContext('setStoppedOnPhone(true)',d);
+  await vm.runInContext('pollPanelCommand()',d);await d.command('start');
+  assert.equal(d.phoneWorkerEnabled,true);assert.deepEqual(d.reasons(),[null]);} // nothing waiting: a newer Start applies
  await c.command('erase');
  c.phonePaired=false;await c.command('start');
  assert.deepEqual(c.reasons(),[null,null,'stopped_on_phone','busy','unsupported','not_connected']);

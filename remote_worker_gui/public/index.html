@@ -868,7 +868,8 @@ phoneStopButton.addEventListener('click',()=>{setStoppedOnPhone(true);stopNewPho
 setInterval(()=>{void processOnePhoneMove();},7000);
 
 // Commands from the panel: collected only on screen and only with the switch on.
-// A Stop pressed on the phone wins until Start is pressed on the phone.
+// A Stop pressed on the phone beats a Start that was already waiting. Once a later
+// poll finds nothing waiting, any new Start was sent after the Stop and applies.
 const allowPanelControl=document.getElementById('allowPanelControl');
 const panelControlStatus=document.getElementById('panelControlStatus');
 let panelCommandInFlight=false;
@@ -1027,9 +1028,12 @@ async function pollPanelCommand(){
  if(!snapshot.server||!snapshot.workerId)return;
  panelCommandInFlight=true;
  try{
+  // Read before asking: a Stop pressed while the answer is on its way must stay.
+  const stopped=panelControlFlag('stopped');
   const result=await invoke('poll_panel_command',{server:snapshot.server,workerId:snapshot.workerId,allowed});
   panelControlAnnounced=allowed?key:null;
   if(allowed)void registerPanelPush(snapshot,key,panelPush.ask);
+  if(stopped&&allowed&&result?.state==='none'&&connectionIsCurrent(snapshot))setStoppedOnPhone(false);
   if(result?.state!=='command'||!connectionIsCurrent(snapshot))return;
   let reason='failed';
   try{reason=allowPanelControl.checked?await runPanelCommand(result.kind,result):'stopped_on_phone';}catch(_){reason='failed';}
