@@ -39,7 +39,9 @@ const workerPage = path.resolve(__dirname, '../../remote_worker_gui/public/index
           const view=record=>({state:record?'saved':'uninitialized',record,background_supported:false,enforcement:'not_verified'});
           if(!sessionStorage.getItem('fixture-seeded')){
             if(innerWidth===320){sessionStorage.setItem('fixture-fail-init','1');}
-            localStorage.setItem(legacyKey,'1');sessionStorage.setItem('fixture-seeded','1');
+            // 320: fresh start with the legacy key; others: older saved "off".
+            if(innerWidth===320)localStorage.setItem(legacyKey,'1');else write({local_monitoring:false,limits:unknown()});
+            sessionStorage.setItem('fixture-seeded','1');
           }
           window.prefCalls=[];window.preferenceFault=sessionStorage.getItem('fixture-fail-init')==='1'?'init':null;window.injectConflict=()=>write({...load().desired,local_monitoring:false});
           window.nativeRecord=load;
@@ -99,7 +101,10 @@ const workerPage = path.resolve(__dirname, '../../remote_worker_gui/public/index
             if (command === 'initialize_local_resource_preferences') {
               window.prefCalls.push(['init',args.legacyMonitoring]);
               if(window.preferenceFault==='init')throw Error('failed durable write');
-              return view(load()||write({local_monitoring:args.legacyMonitoring==='1',limits:unknown()}));
+              // Native turns an older saved "off" on once; a later choice stays.
+              const migrated=sessionStorage.getItem('fixture-default-on')==='1';sessionStorage.setItem('fixture-default-on','1');
+              if(load()&&!migrated&&!load().desired.local_monitoring)return view(write({...load().desired,local_monitoring:true}));
+              return view(load()||write({local_monitoring:args.legacyMonitoring!=='0',limits:unknown()}));
             }
             if (command === 'save_local_resource_preferences') {
               window.prefCalls.push(['save',args.expectedRevision]);
@@ -198,7 +203,8 @@ const workerPage = path.resolve(__dirname, '../../remote_worker_gui/public/index
         await readings.waitFor();
         assert.equal(await consent.isChecked(), true);
         assert.equal(await page.evaluate(()=>localStorage.getItem('arena-worker-local-resource-monitoring-v1')),null);
-        assert.deepEqual(await page.evaluate(()=>window.prefCalls.slice(-3)),[['read','1'],['init','1'],['read','1']]);
+        assert.deepEqual(await page.evaluate(()=>window.prefCalls.slice(-3)),
+          width===320?[['read','1'],['init','1'],['read','1']]:[['read',null],['init',null],['read',null]]);
         assert.equal(await page.locator('#legacyResourceControls').isVisible(),false);
         const prefs=page.locator('#nativePreferencesPanel');
         await prefs.waitFor();
@@ -349,6 +355,20 @@ const workerPage = path.resolve(__dirname, '../../remote_worker_gui/public/index
         await readings.waitFor();
         await consent.uncheck();
         await readings.waitFor({state:'hidden'});
+        await page.waitForFunction(()=>!window.resourceEnabled && !document.querySelector('#localResourceMonitoring').disabled);
+        // A panel command uses the same saved switch; an unchanged value is not saved again.
+        assert.equal(await page.evaluate(()=>window.arenaSetMonitoring(true)),true);
+        assert.equal(await consent.isChecked(),true);
+        await readings.waitFor();
+        const saves=()=>page.evaluate(()=>window.prefCalls.filter(x=>x[0]==='save').length);
+        const saved=await saves();
+        assert.equal(await page.evaluate(()=>window.arenaSetMonitoring(true)),true);
+        assert.equal(await saves(),saved);
+        await page.evaluate(()=>window.preferenceFault='save');
+        assert.equal(await page.evaluate(()=>window.arenaSetMonitoring(false)),false);
+        await page.evaluate(()=>window.preferenceFault=null);
+        assert.equal(await page.evaluate(()=>window.arenaSetMonitoring(false)),true); // reads the record again first
+        assert.equal(await consent.isChecked(),false);
         await page.waitForFunction(()=>!window.resourceEnabled && !document.querySelector('#localResourceMonitoring').disabled);
         // #398 R1: distinguish local sampling OFF from revoking sharing.
         const monitoringHelp = panel.locator('#localMonitoringHelp');
