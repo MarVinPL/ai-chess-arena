@@ -194,7 +194,7 @@ Telefon, któremu aktualizacja przerwała partię, będzie mógł pobrać swój 
 
 ## Odzyskiwanie stanu idle po czystym restarcie serwera (#899)
 
-Czysty restart usługi `ai-chess-arena.service` nie wymaga już ręcznego odblokowywania wcześniej bezczynnych telefonów po SSH: przy pierwszym uwierzytelnionym zgłoszeniu `ready` albo naciśnięciu „Pobierz” (`prepare_gguf`) koordynator zużywa jednorazowy bilet czystego restartu (`worker_clean_restart_recovery`, ważny 24 h) i przywraca `idle_confirmed`. W razie awarii lub niepewnego stanu nadal obowiązuje fail-closed `unknown` z awaryjną akcją Admina w `/remote-workers`.
+Czysty restart usługi `ai-chess-arena.service` nie wymaga już ręcznego odblokowywania wcześniej bezczynnych telefonów po SSH: przy pierwszym uwierzytelnionym zgłoszeniu `ready` albo naciśnięciu „Pobierz” (`prepare_gguf`) koordynator zużywa jednorazowy bilet czystego restartu (`worker_clean_restart_recovery`, ważny 24 h) i przywraca `idle_confirmed`. W razie awarii lub niepewnego stanu nadal obowiązuje fail-closed `unknown` z awaryjną akcją Admina w `/remote-workers`. Wyjątkiem jest samo pobranie modelu: aplikacja może je wykonać po jednorazowym potwierdzeniu, że nic lokalnie nie trwa (#853), ale stan `unknown` pozostaje.
 
 ## Kanały aktualizacji Workera Windows
 
