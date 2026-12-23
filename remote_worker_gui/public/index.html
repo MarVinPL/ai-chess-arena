@@ -140,7 +140,7 @@ input[type=range]{accent-color:var(--ac);min-height:44px}
 <div class="buttons"><button id="comparisonPrev" type="button" class="secondary">Poprzednia</button><button id="comparisonNext" type="button" class="secondary">Następna</button></div></div></div>
 </section>
 </section>
-<div id="phoneModelDownload" hidden><h3>Model na telefon</h3><p class="muted">Lista modeli dopuszczonych przez Arenę. Pobieranie zużywa dane, lepiej przez Wi-Fi i przy ładowaniu.</p><div class="buttons"><button id="listPhoneModels" type="button" class="secondary" data-icon="↻">Pokaż modele do pobrania</button><button id="pickModelFolder" type="button" class="secondary">Wybierz wspólny folder</button></div><p class="muted" id="modelFolderState">Wspólny folder dla obu aplikacji: wybierz Pobrane/AiChessArena. Nowe modele trafią tam.</p><ul id="phoneModelList" class="phone-model-list"></ul><p class="muted" id="phoneModelStatus" role="status" aria-live="polite">Lista wymaga połączenia z Areną i zapisanego tokenu.</p></div>
+<div id="phoneModelDownload" hidden><h3>Model na telefon</h3><p class="muted">Lista modeli dopuszczonych przez Arenę. Pobieranie zużywa dane, lepiej przez Wi-Fi i przy ładowaniu.</p><p id="phoneModelsOnPhone" class="muted" hidden></p><div class="buttons"><button id="listPhoneModels" type="button" class="secondary" data-icon="↻">Pokaż modele do pobrania</button><button id="pickModelFolder" type="button" class="secondary">Wybierz wspólny folder</button></div><p class="muted" id="modelFolderState">Wspólny folder dla obu aplikacji: wybierz Pobrane/AiChessArena. Nowe modele trafią tam.</p><ul id="phoneModelList" class="phone-model-list"></ul><p class="muted" id="phoneModelStatus" role="status" aria-live="polite">Lista wymaga połączenia z Areną i zapisanego tokenu.</p></div>
 <div id="legacyResourceControls"><p class="muted">Ustawienia poglądowe — nie potwierdzają egzekwowania limitów.</p><label for="cpu">CPU: <strong id="cpuValue">50%</strong></label><input id="cpu" type="range" min="10" max="90" step="10" value="50"><label for="ram">RAM: <strong id="ramValue">2048 MB</strong></label><input id="ram" type="range" min="512" max="8192" step="512" value="2048"><label for="gpu">GPU: <strong id="gpuValue">Wyłączone</strong></label><input id="gpu" type="checkbox"></div>
 <section id="nativePreferencesPanel" aria-labelledby="nativePreferencesTitle" hidden>
 <h3 id="nativePreferencesTitle">Limity telefonu</h3>
@@ -300,7 +300,7 @@ async function nordRun(command,doneText){
  nordStartPoll();nordLastError='';
  try{const r=await invoke(command);await nordRefresh();if(doneText)state.textContent=doneText+' '+state.textContent;return r;}
  catch(error){nordLastError=String(error||'nieznany');await nordRefresh();return null;}
- finally{nordStopPoll();void nordRefresh();void refreshEngines();}
+ finally{nordStopPoll();void nordRefresh();void refreshEngines();if(typeof showDownloadedModels==='function')void showDownloadedModels();}
 }
 document.getElementById('nordDownload').addEventListener('click',()=>{void nordRun('nord_experiment_download','Gotowe.');});
 document.getElementById('nordNotify').addEventListener('click',()=>{const invoke=window.__TAURI__?.core?.invoke;if(typeof invoke==='function')void invoke('nord_experiment_notifications').catch(e=>{nordLastError=String(e);});});
@@ -733,10 +733,12 @@ async function listPhoneModels(){
   if(!connectionIsCurrent(snapshot))return;
   list.textContent='';
   const models=Array.isArray(result?.models)?result.models:[];
+  const downloaded=typeof showDownloadedModels==='function'?await showDownloadedModels(models):[];
+  if(!connectionIsCurrent(snapshot))return;
   for(const model of models){
    const item=document.createElement('li');
    const title=document.createElement('strong');
-   title.textContent=String(model.name||model.file).split(' [')[0].split('/').pop();
+   title.textContent=phoneModelName(model)+(downloaded.includes(model.sha256)?' · na telefonie':'');
    const details=document.createElement('span');details.className='muted';
    details.textContent=model.file+' · '+formatModelSize(model.size_bytes)+' · '+model.license;
    item.append(title,details);
@@ -759,6 +761,24 @@ async function listPhoneModels(){
   if(connectionIsCurrent(snapshot))status.textContent='Nie udało się pobrać listy: '+String(error||'nieznany błąd');
  }
 }
+// The downloaded models by name, shown without asking the Arena. Names are kept from the last list.
+async function showDownloadedModels(catalog=[]){
+ const invoke=window.__TAURI__?.core?.invoke;
+ const line=document.getElementById('phoneModelsOnPhone');
+ let here,names={};
+ try{here=await invoke('downloaded_phone_models');}catch(_){line.hidden=true;return [];}
+ try{names=JSON.parse(localStorage.getItem('arena-model-names'))||{};}catch(_){}
+ if(catalog.length){
+  for(const model of catalog)names[model.sha256]=phoneModelName(model);
+  try{localStorage.setItem('arena-model-names',JSON.stringify(names));}catch(_){}
+ }
+ const shown=here.gguf.map(sha=>names[sha]||'plik '+sha.slice(0,8)+'… (nazwę poda „lista modeli”)');
+ if(here.nord)shown.push('Qwen4-35B (nord)');
+ line.textContent='Pobrane na telefonie: '+(shown.length?shown.join(', '):'brak')+'.';
+ line.hidden=false;
+ return here.gguf;
+}
+function phoneModelName(model){return String(model.name||model.file).split(' [')[0].split('/').pop();}
 async function downloadPhoneModel(model,button){
  const invoke=window.__TAURI__?.core?.invoke;
  const status=document.getElementById('phoneModelStatus');
@@ -775,7 +795,7 @@ async function downloadPhoneModel(model,button){
  }catch(error){
   status.textContent='Pobieranie nieudane: '+String(error||'nieznany błąd');
  }finally{
-  phoneModelBusy=false;hidePhoneModelProgress();
+  phoneModelBusy=false;hidePhoneModelProgress();if(typeof showDownloadedModels==='function')void showDownloadedModels();
   document.querySelectorAll('#phoneModelList button').forEach(b=>{b.disabled=false;});
   if(button&&connectionIsCurrent(snapshot))button.focus();
  }
@@ -875,7 +895,8 @@ phoneStopButton.addEventListener('click',()=>{setStoppedOnPhone(true);stopNewPho
 setInterval(()=>{void processOnePhoneMove();},7000);
 
 // Commands from the panel: collected only on screen and only with the switch on.
-// A Stop pressed on the phone wins until Start is pressed on the phone.
+// A Stop pressed on the phone beats a Start that was already waiting. Once a later
+// poll finds nothing waiting, any new Start was sent after the Stop and applies.
 const allowPanelControl=document.getElementById('allowPanelControl');
 const panelControlStatus=document.getElementById('panelControlStatus');
 let panelCommandInFlight=false;
@@ -941,7 +962,7 @@ async function runModelCommand(kind,command){
   await invoke('download_phone_model',{server:snapshot.server,workerId:snapshot.workerId,modelId:command.model_id,versionId:command.version_id});
   return null;
  }catch(error){command.detail=String(error?.message||error).slice(0,200);return 'failed';}
- finally{phoneModelBusy=false;}
+ finally{phoneModelBusy=false;if(typeof showDownloadedModels==='function')void showDownloadedModels();}
 }
 // The Qwen4 pack (13 files, ~24 GB): the same commands as the two buttons on the
 // phone. A download takes long, so "done" means it has started.
@@ -1045,9 +1066,12 @@ async function pollPanelCommand(){
  if(!snapshot.server||!snapshot.workerId)return;
  panelCommandInFlight=true;
  try{
+  // Read before asking: a Stop pressed while the answer is on its way must stay.
+  const stopped=panelControlFlag('stopped');
   const result=await invoke('poll_panel_command',{server:snapshot.server,workerId:snapshot.workerId,allowed});
   panelControlAnnounced=allowed?key:null;
   if(allowed)void registerPanelPush(snapshot,key,panelPush.ask);
+  if(stopped&&allowed&&result?.state==='none'&&connectionIsCurrent(snapshot))setStoppedOnPhone(false);
   if(result?.state!=='command'||!connectionIsCurrent(snapshot))return;
   let reason='failed';
   try{reason=allowPanelControl.checked?await runPanelCommand(result.kind,result):'stopped_on_phone';}catch(_){reason='failed';}
@@ -2783,4 +2807,7 @@ document.getElementById('listPhoneModels').addEventListener('click',()=>modelFol
   set(false);
 }());
 
+// The downloaded models are listed on start and on each return to the app.
+void showDownloadedModels();
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)void showDownloadedModels();});
 </script></body></html>
