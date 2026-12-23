@@ -79,6 +79,10 @@ Istniejąca ścieżka release wymaga niezmienionego PendingHold/PendingInstall, 
 
 Nowy zapis PendingInstall wiąże cały dokładny hold wraz z zamiarem sesji również dla idle. Historyczny format bez nowych pól pozostaje identyczny. Zapis cancel_before_commit powstaje wyłącznie z trwałego nowego zamiaru i potwierdzonego braku zwykłego PendingInstall; nie autoryzuje zapisu APK ani commit. Po anulowaniu lub braku sesji i zgodnym niezmienionym stanie bazowym, istniejący update-release oraz durable release intent rozliczają tę samą rezerwację. Nie dodano magazynu, trasy HTTP ani zmiany CredentialVault.
 
+## Rezerwacja, której serwer nigdy nie przyjął (#464)
+
+Aplikacja zapisuje token rezerwacji, zanim wyśle prośbę do Areny. Gdy Arena odmówi albo prośba nie dotrze, telefon ma zapis bez odpowiednika na serwerze. Uwierzytelnione `update-release` z takim tokenem kończy się powodzeniem, jeśli Worker nie ma żadnej innej rezerwacji: serwer trwale wycofuje token (spóźniona prośba dostanie odmowę) i nie zmienia stanu Workera. Rezerwacja założona innym tokenem nadal daje odmowę. Telefon wywołuje zwolnienie dopiero po sprawdzeniu, że Android nie ma otwartej sesji instalacji.
+
 ## Dowody na potrzeby rekomendacji (#400)
 
 Odczyt telemetrii dla polityki rekomendacji v2 wiąże pomiary bieżącej epoki zgody z aktualnym poświadczeniem i Worker ID, w tej samej transakcji odczytowej co pozostałe dowody koordynatora. Wygaśnięcie poświadczenia ogranicza ważność rekomendacji. Zgoda na pomiary nie jest dowodem gotowości ani zezwoleniem na przydział. Warstwa rekomendacji nie zastępuje walidacji `check_assignment` i nie tworzy rezerwacji; pozostałe dostępne dowody koordynatora są odczytywane w adapterze #400.
