@@ -173,6 +173,10 @@ Poprawka w `league.next_draft_match` i `league.draft_champion` nie zmienia schem
 
 Po czystym zatrzymaniu serwera HTTP (`SIGTERM`/`SIGINT`) `server.py` wywołuje `WorkerJobRegistry(DB).mark_clean_shutdown()`, utrwalając w `worker_clean_restart_recovery` jednorazowe bilety dla czysto bezczynnych workerów przed kolejnym startem i `recover_after_restart()`. Konsumpcję biletu realizuje wspólna funkcja `consume_clean_restart_recovery()` w `remote_worker_jobs.py`, używana przez `remote_worker_inference_delivery.py` i `remote_worker_resource_reservations.py`. Ręczny fallback dla Admina obsługuje moduł `worker_idle_recovery_admin.py` podpięty do bramki V2 w `web_panel_backend.py` i `arena_route_policy.py`.
 
+## Widok zadania telefonu (`remote_worker_execution_view.py`, #359)
+
+Wątek turnieju zapamiętuje w pamięci procesu, które zadanie wydał (turniej, para, Worker, `job_id`), a trasa `job-poll` — kiedy uwierzytelniony telefon je pobrał. Każdy odczyt `/api/live` buduje etap z istniejących tabel przydziału, lease, wyniku, dziennika wyników i STOP w jednym połączeniu `query_only`. Moduł nie dodaje tabel ani drugiego magazynu, nie przydziela zadań, nie potwierdza STOP i nie zwalnia lease. Braki i sprzeczności dają `UNKNOWN`. Pobranie zadania nie jest dowodem rozpoczęcia inferencji.
+
 ## Polecenia z panelu (`remote_worker_commands.py`)
 
 Arena nie łączy się z telefonem. `worker_command_admin.py` zapisuje polecenie w `worker_remote_commands`, a telefon odbiera je własnym odpytywaniem. `worker_remote_control` przechowuje zgodę zgłoszoną przez telefon i czas ostatniego kontaktu. Na Workera przypada najwyżej jedno otwarte polecenie (częściowy indeks unikalny), a Stop zastępuje wcześniejsze. `worker_agent_access` przechowuje przełącznik Claude'a, a `worker_phone_models` listę modeli zgłoszoną przez telefon. Claude wysyła polecenia skryptem `scripts/claude_worker_command.py` uruchamianym na serwerze Areny, zawsze jako `claude`. Raport z pobierania może przyjść do 30 minut po odebraniu polecenia. Moduł nie zmienia `worker_job_safety`, rezerwacji, przydziałów ani zapisów partii.
