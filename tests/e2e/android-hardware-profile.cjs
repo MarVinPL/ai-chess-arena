@@ -142,7 +142,6 @@ const workerPage = path.resolve(__dirname, '../../remote_worker_gui/public/index
               return null;
             }
             if (command === 'worker_status') return { connected: false, running: false };
-            if (command === 'inspect_phone_local_model') return { status: 'unavailable' };
             if (command === 'set_local_resource_monitoring') {
               if(args.enabled && (!load()?.desired.local_monitoring||args.expectedRevision!==load()?.preferences_revision))throw Error('stale permit');
               window.resourceEnabled = args.enabled;

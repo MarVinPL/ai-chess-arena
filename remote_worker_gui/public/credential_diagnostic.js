@@ -56,7 +56,7 @@ let invalidateCredentialDiagnosticView = () => {};
     document.getElementById(id).addEventListener('input', invalidate, true);
     document.getElementById(id).addEventListener('change', invalidate, true);
   }
-  for (const id of ['saveToken', 'forgetToken', 'disconnect', 'pair']) {
+  for (const id of ['saveToken', 'forgetToken', 'pair']) {
     document.getElementById(id).addEventListener('click', invalidate, true);
   }
   document.addEventListener('visibilitychange', () => { if (document.hidden) invalidate(); });

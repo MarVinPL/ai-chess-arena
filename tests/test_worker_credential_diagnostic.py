@@ -142,7 +142,7 @@ async function render(raw, reject=false) {
   assert.equal(await render('PRIVATE_CANARY',true),unknown);
   const fallback=setup(false); await fallback.click();assert.equal(fallback.result(),unknown);assert.equal(fallback.calls.length,0);
   const desktop=setup(true,false);assert.equal(desktop.get('credentialDiagnosticPanel').hidden,true);assert.equal(desktop.calls.length,0);assert.equal(desktop.get('inspectCredentialDiagnostic').events.click,undefined);
-  for(const mode of ['input','worker','code','save','forget','disconnect','pair','clear','visibility','pagehide',
+  for(const mode of ['input','worker','code','save','forget','pair','clear','visibility','pagehide',
                       'credential-revision','target-revision','programmatic-target']){
     for(const reject of [false,true]){
       const t=setup();const work=t.click();
@@ -152,7 +152,6 @@ async function render(raw, reject=false) {
         case 'code':t.get('code').events.input();break;
         case 'save':t.get('saveToken').events.click();break;
         case 'forget':t.get('forgetToken').events.click();break;
-        case 'disconnect':t.get('disconnect').events.click();break;
         case 'pair':t.get('pair').events.click();break;
         case 'clear':t.get('clearCredentialDiagnostic').events.click();break;
         case 'visibility':t.document.hidden=true;t.docEvents.visibilitychange();t.document.hidden=false;break;
@@ -167,7 +166,7 @@ async function render(raw, reject=false) {
   }
   const t=setup();let work=t.click();t.pending[0].resolve(good);await work;
   assert.ok(t.result().startsWith(historical));t.get('saveToken').events.click();assert.equal(t.result(),'');
-  console.log('12 legal payloads, malformed/secret/unsupported cases and 26 stale response cases passed');
+  console.log('12 legal payloads, malformed/secret/unsupported cases and 24 stale response cases passed');
 })().catch(error=>{console.error(error);process.exitCode=1;});
 """
     subprocess.run(["node", "-e", script, str(JS)], check=True, timeout=15)
