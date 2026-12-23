@@ -149,15 +149,18 @@ impl ReleaseCandidate {
 
         let channel = self.channel()?;
         let version = &self.version_name;
+        // The APK name must follow the same family as the tag (#981).
+        let (prefix, _) = crate::android_update_asset::split_android_tag(&self.release_tag)
+            .ok_or("Niezgodna tożsamość wydania Workera")?;
         let (tag, asset) = match channel {
             WorkerReleaseChannel::Latest if self.source_sha == self.workflow_sha => (
-                format!("worker-v{version}"),
-                format!("ai-chess-arena-worker-v{version}-arm64.apk"),
+                format!("{prefix}{version}"),
+                format!("ai-chess-arena-{prefix}{version}-arm64.apk"),
             ),
             WorkerReleaseChannel::PreRelease => (
-                format!("worker-v{version}-test.{}", self.sequence),
+                format!("{prefix}{version}-test.{}", self.sequence),
                 format!(
-                    "ai-chess-arena-worker-v{version}-test{}-arm64.apk",
+                    "ai-chess-arena-{prefix}{version}-test{}-arm64.apk",
                     self.sequence
                 ),
             ),
@@ -367,6 +370,49 @@ mod tests {
             assert!(!is_upgrade(pre, code));
         }
         assert!(is_upgrade(latest, 1005));
+    }
+
+    fn renamed(code: u64, channel: &str, sequence: u32) -> Value {
+        let mut row = row(code, channel, sequence);
+        for key in ["release_tag", "asset_name"] {
+            row[key] = json!(row[key].as_str().unwrap().replace("worker-v", "worker-android-v"));
+        }
+        row["release_operation_id"] =
+            json!(serde_json::from_value::<ReleaseCandidate>(row.clone())
+                .unwrap()
+                .operation_id());
+        row
+    }
+
+    #[test]
+    fn old_and_new_tag_names_work_in_one_list() {
+        let feed: CandidateFeed = serde_json::from_value(envelope(vec![
+            row(1006, "Latest", 1),
+            renamed(1007, "Pre-release", 2),
+            renamed(1008, "Latest", 1),
+        ]))
+        .unwrap();
+        for (channel, tag) in [
+            (WorkerReleaseChannel::PreRelease, "worker-android-v0.1.5-test.2"),
+            (WorkerReleaseChannel::Latest, "worker-android-v0.1.5"),
+        ] {
+            assert_eq!(feed.select(channel, 2001).unwrap().unwrap().release_tag, tag);
+        }
+        // A new tag with an old file name, and the reverse, are rejected.
+        for (key, value) in [
+            ("asset_name", "ai-chess-arena-worker-v0.1.5-arm64.apk"),
+            ("release_tag", "worker-v0.1.5"),
+            ("release_tag", "worker-windows-v0.1.5"),
+        ] {
+            let mut mixed = renamed(1008, "Latest", 1);
+            mixed[key] = json!(value);
+            mixed["release_operation_id"] =
+                json!(serde_json::from_value::<ReleaseCandidate>(mixed.clone())
+                    .unwrap()
+                    .operation_id());
+            let feed: CandidateFeed = serde_json::from_value(envelope(vec![mixed])).unwrap();
+            assert!(feed.select(WorkerReleaseChannel::Latest, 2001).is_err(), "{value}");
+        }
     }
 
     #[test]
