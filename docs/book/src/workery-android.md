@@ -276,8 +276,6 @@ Na Androidzie w diagnostyce natywnej jest blok „Model na telefon”. „Pokaż
 
 Od #926 przy pobieranym modelu widać pasek: pobrane i pełny rozmiar, procent, szybkość i szacowany czas, a po pobraniu informację o sprawdzaniu SHA-256. Postęp zgłaszają obie ścieżki transferu: `WorkerQuicTransport.kt` (Android 14+) przez JNI `nativeTransferProgress` oraz reqwest na starszych systemach. Rust wysyła go do ekranu zdarzeniem `phone-model-download-progress` najwyżej co pół sekundy. Zdarzenie służy tylko do wyświetlania i nie wpływa na rezerwację, bramkę miejsca ani weryfikację pliku. Pobieranie nadal wymaga otwartej aplikacji (#854). Test na telefonie: NOT VERIFIED.
 
-Od #967 po pobraniu ten sam pasek pokazuje procent sprawdzania SHA-256 i pozostały czas, także dla wspólnego folderu (plik bywa sprawdzany więcej niż raz, wtedy procent liczy od nowa). Android pokazuje jedno ciche powiadomienie podczas sprawdzania, a na koniec „Model gotowy” albo błąd, więc wynik widać też z innej aplikacji. Aplikacja prosi o zgodę na powiadomienia przy pierwszym „Pobierz”; bez zgody pobieranie działa tak samo. Test na telefonie: NOT VERIFIED.
-
 ## Raport wersji (#375, #822)
 
 Moduł raportu wersji nazywa się teraz `worker_version_report.rs` (wcześniej `android_version_report.rs`) i działa też na desktopie. Na Androidzie zachowanie bez zmian: kod wersji z Package Managera, `evidence_kind: package_manager`, protokół telefonu 3. Raport idzie po każdym udanym „Sprawdź połączenie”, także gdy telefon nie obsługuje inferencji.

@@ -1,14 +1,7 @@
 package pl.marvin.aichessarena.worker
 
-import android.Manifest
-import android.app.Activity
 import android.app.ActivityManager
 import android.app.DownloadManager
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
-import android.content.pm.PackageManager
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Uri
@@ -51,55 +44,6 @@ object WorkerQuicTransport {
     // Display only. Registered by Rust together with the lease check.
     @JvmStatic
     private external fun nativeTransferProgress(received: Long, total: Long)
-
-    // Issue #967: bytes hashed so far, for the progress bar only.
-    @JvmStatic
-    private external fun nativeVerifyProgress(checked: Long, total: Long)
-
-    private const val MODEL_CHANNEL = "worker_model_check"
-    private const val MODEL_NOTIFICATION_ID = 4967
-
-    private fun mayNotify(context: Context): Boolean = Build.VERSION.SDK_INT < 33 ||
-        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
-            PackageManager.PERMISSION_GRANTED
-
-    /** The person just pressed „Pobierz”: the moment to ask for notifications. */
-    private fun askForNotifications(context: Context) {
-        if (mayNotify(context)) return
-        (context as? Activity)?.let { activity ->
-            activity.runOnUiThread {
-                activity.requestPermissions(
-                    arrayOf(Manifest.permission.POST_NOTIFICATIONS), MODEL_NOTIFICATION_ID)
-            }
-        }
-    }
-
-    /**
-     * Issue #967: one quiet notification while the downloaded model is checked
-     * and with the result. Without the permission it does nothing.
-     */
-    @JvmStatic
-    fun notifyModel(context: Context, text: String, permille: Int, ongoing: Boolean) {
-        if (!mayNotify(context)) return
-        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        manager.createNotificationChannel(NotificationChannel(
-            MODEL_CHANNEL, "Pobieranie modeli", NotificationManager.IMPORTANCE_LOW))
-        val builder = Notification.Builder(context, MODEL_CHANNEL)
-            .setSmallIcon(if (ongoing) android.R.drawable.stat_sys_download
-                else android.R.drawable.stat_sys_download_done)
-            .setContentTitle("Worker: model")
-            .setContentText(text)
-            .setStyle(Notification.BigTextStyle().bigText(text))
-            .setOnlyAlertOnce(true)
-            .setOngoing(ongoing)
-            .setAutoCancel(!ongoing)
-        if (permille >= 0) builder.setProgress(1000, permille.coerceIn(0, 1000), false)
-        context.packageManager.getLaunchIntentForPackage(context.packageName)?.let { intent ->
-            builder.setContentIntent(PendingIntent.getActivity(context, 0, intent,
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
-        }
-        manager.notify(MODEL_NOTIFICATION_ID, builder.build())
-    }
 
     private fun requirePreparation(force: Boolean = false) {
         check(nativePreparationAllowed(force)) { "GGUF preparation lease revoked" }
@@ -301,7 +245,6 @@ object WorkerQuicTransport {
                 received = Math.addExact(received, count.toLong())
                 check(received <= expectedBytes) { "GGUF exceeds approved size" }
                 sha.update(bytes, 0, count)
-                nativeVerifyProgress(received, expectedBytes)
             }
         }
         val actual = sha.digest().joinToString("") { "%02x".format(it) }
@@ -427,7 +370,6 @@ object WorkerQuicTransport {
         require(expectedBytes in 4..MAX_BYTES && reserveBytes >= 0)
         approvedUri(sourceUrl)
         requirePreparation(true)
-        askForNotifications(context)
         check(busy.compareAndSet(false, true)) { "GGUF transfer already active" }
         var partial: File? = null
         try {
@@ -469,7 +411,6 @@ object WorkerQuicTransport {
                         check(received <= expectedBytes) { "GGUF exceeds approved size" }
                         stream.write(bytes, 0, count)
                         sha.update(bytes, 0, count)
-                        nativeVerifyProgress(received, expectedBytes)
                     }
                     stream.fd.sync()
                 }

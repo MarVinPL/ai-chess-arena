@@ -48,29 +48,6 @@ unsafe extern "system" fn native_transfer_progress(
     });
 }
 
-unsafe extern "system" fn native_verify_progress(
-    _env: EnvUnowned<'_>, _class: JClass<'_>,
-    checked: jni::sys::jlong, total: jni::sys::jlong,
-) {
-    let _ = std::panic::catch_unwind(|| {
-        let (Ok(checked), Ok(total)) = (u64::try_from(checked), u64::try_from(total)) else { return };
-        crate::android_model_cache::report_verify(checked, total);
-    });
-}
-
-/// Issue #967: one notification about the model being checked. `permille` < 0
-/// means no bar; `ongoing` = still running. Best effort, never an error.
-pub(crate) fn notify_model(text: &str, permille: i32, ongoing: bool) {
-    let _ = with_transport_class(|env, context, class| {
-        let text = env.new_string(text).map_err(|_| "Błąd tekstu powiadomienia")?;
-        env.call_static_method(class, jni::jni_str!("notifyModel"),
-            jni::jni_sig!("(Landroid/content/Context;Ljava/lang/String;IZ)V"),
-            &[JValue::Object(context), JValue::Object(&text), JValue::Int(permille), JValue::Bool(ongoing)])
-            .map_err(|_| "Brak powiadomienia")?;
-        Ok(())
-    });
-}
-
 struct ProgressScope;
 impl ProgressScope {
     fn enter(progress: impl FnMut(u64, u64) + Send + 'static) -> Self {
@@ -199,7 +176,7 @@ fn download_verified_gguf_via_http3(
         if class.is_null() { return Err("Brak mostu QUIC".into()); }
         let class = unsafe { JClass::from_raw(env, class.into_raw()) };
         // SAFETY: native_preparation_allowed matches the static `(Z)Z` signature
-        // and both progress callbacks match their static `(JJ)V` signatures.
+        // and native_transfer_progress matches the static `(JJ)V` signature.
         unsafe {
             env.register_native_methods(&class, &[NativeMethod::from_raw_parts(
                 jni::jni_str!("nativePreparationAllowed"), jni::jni_str!("(Z)Z"),
@@ -207,9 +184,6 @@ fn download_verified_gguf_via_http3(
             ), NativeMethod::from_raw_parts(
                 jni::jni_str!("nativeTransferProgress"), jni::jni_str!("(JJ)V"),
                 native_transfer_progress as *mut std::ffi::c_void,
-            ), NativeMethod::from_raw_parts(
-                jni::jni_str!("nativeVerifyProgress"), jni::jni_str!("(JJ)V"),
-                native_verify_progress as *mut std::ffi::c_void,
             )])
         }.map_err(|_| "Nie można zarejestrować kontroli dzierżawy")?;
         let result = env.call_static_method(
