@@ -46,7 +46,7 @@ object WorkerQuicTransport {
     private external fun nativeTransferProgress(received: Long, total: Long)
 
     private fun requirePreparation(force: Boolean = false) {
-        check(nativePreparationAllowed(force)) { "GGUF preparation lease revoked" }
+        check(nativePreparationAllowed(force)) { "Arena cofnęła rezerwację pobierania" }
     }
 
     private val hex = Regex("^[0-9a-f]{64}$")
@@ -229,11 +229,11 @@ object WorkerQuicTransport {
             ownDownloadUnfinished(context, downloadTitle(sha256, true))) {
             id = fetchInBackground(context, sourceUrl, sha256, expectedBytes, reserveBytes, true).second
         }
-        val document = checkNotNull(sharedDocument(context, sha256)) { "GGUF missing from the shared folder" }
+        val document = checkNotNull(sharedDocument(context, sha256)) { "Brak pliku modelu we wspólnym folderze" }
         val sha = MessageDigest.getInstance("SHA-256")
         var received = 0L
         val header = ByteArray(4)
-        checkNotNull(context.contentResolver.openInputStream(document)) { "GGUF unreadable" }.use { input ->
+        checkNotNull(context.contentResolver.openInputStream(document)) { "Nie można odczytać pliku modelu" }.use { input ->
             val bytes = ByteArray(1024 * 1024)
             while (true) {
                 val count = input.read(bytes)
@@ -243,7 +243,7 @@ object WorkerQuicTransport {
                     header[(received + i).toInt()] = bytes[i]
                 }
                 received = Math.addExact(received, count.toLong())
-                check(received <= expectedBytes) { "GGUF exceeds approved size" }
+                check(received <= expectedBytes) { "Plik modelu jest większy niż zatwierdzony" }
                 sha.update(bytes, 0, count)
             }
         }
@@ -252,8 +252,8 @@ object WorkerQuicTransport {
             !header.contentEquals(byteArrayOf(71, 71, 85, 70))) {
             // Only our own download is removed; a file of the other app is left alone.
             if (id >= 0) manager(context).remove(id)
-            error(if (id < 0 && received < expectedBytes) "GGUF in the shared folder is incomplete"
-                else "GGUF integrity check failed")
+            error(if (id < 0 && received < expectedBytes) "Plik modelu we wspólnym folderze jest niepełny"
+                else "Suma SHA-256 modelu się nie zgadza")
         }
         requirePreparation(true)
         // The DownloadManager entry stays: removing it would delete the file.
@@ -274,11 +274,11 @@ object WorkerQuicTransport {
         expectedBytes: Long, reserveBytes: Long, shared: Boolean
     ): Pair<File, Long> {
         val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-        val external = context.getExternalFilesDir(null) ?: error("No external app storage")
+        val external = context.getExternalFilesDir(null) ?: error("Brak pamięci na pliki aplikacji")
         val dir = if (shared) File(
             Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), SHARED_FOLDER
         ) else File(external, INCOMING)
-        check(dir.isDirectory || dir.mkdir()) { "GGUF incoming dir unavailable" }
+        check(dir.isDirectory || dir.mkdir()) { "Nie można utworzyć folderu pobierania" }
         val staged = File(dir, "$sha256.gguf")
         val title = downloadTitle(sha256, shared)
 
@@ -296,7 +296,7 @@ object WorkerQuicTransport {
         }
         if (id < 0) {
             val network = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-            check(!network.isActiveNetworkMetered) { "Connect to Wi-Fi to download a model" }
+            check(!network.isActiveNetworkMetered) { "Połącz się z Wi-Fi, aby pobrać model" }
             check(!staged.exists() || staged.delete()) { "GGUF stale download cleanup unverified" }
             // Private mode: the system copy and the private copy exist for a moment.
             check(external.usableSpace >=
@@ -327,18 +327,18 @@ object WorkerQuicTransport {
                     soFar = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
                 }
             }
-            check(status != -1) { "GGUF download canceled" }
+            check(status != -1) { "Pobieranie modelu anulowane" }
             if (status == DownloadManager.STATUS_FAILED) {
                 manager.remove(id)
-                error("GGUF download failed, code $reason")
+                error("Pobieranie modelu nieudane, kod $reason")
             }
             if (soFar > expectedBytes) {
                 manager.remove(id)
-                error("GGUF exceeds approved size")
+                error("Plik modelu jest większy niż zatwierdzony")
             }
             nativeTransferProgress(soFar.coerceAtLeast(0L), expectedBytes)
             if (status == DownloadManager.STATUS_SUCCESSFUL) return Pair(staged, id)
-            check(System.nanoTime() < deadline) { "GGUF transfer timed out" }
+            check(System.nanoTime() < deadline) { "Pobieranie modelu trwało za długo" }
             Thread.sleep(1000)
         }
     }
@@ -350,7 +350,7 @@ object WorkerQuicTransport {
         while (true) {
             ActivityManager.getMyMemoryState(state)
             if (state.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND) return
-            check(System.nanoTime() < deadline) { "GGUF publication timed out" }
+            check(System.nanoTime() < deadline) { "Zapis modelu trwał za długo" }
             Thread.sleep(1000)
         }
     }
@@ -370,7 +370,7 @@ object WorkerQuicTransport {
         require(expectedBytes in 4..MAX_BYTES && reserveBytes >= 0)
         approvedUri(sourceUrl)
         requirePreparation(true)
-        check(busy.compareAndSet(false, true)) { "GGUF transfer already active" }
+        check(busy.compareAndSet(false, true)) { "Inne pobieranie modelu już trwa" }
         var partial: File? = null
         try {
             val root = File(context.filesDir, "worker-gguf-models")
@@ -408,7 +408,7 @@ object WorkerQuicTransport {
                             header[(received + i).toInt()] = bytes[i]
                         }
                         received = Math.addExact(received, count.toLong())
-                        check(received <= expectedBytes) { "GGUF exceeds approved size" }
+                        check(received <= expectedBytes) { "Plik modelu jest większy niż zatwierdzony" }
                         stream.write(bytes, 0, count)
                         sha.update(bytes, 0, count)
                     }
@@ -420,7 +420,7 @@ object WorkerQuicTransport {
                 !header.contentEquals(byteArrayOf(71, 71, 85, 70))) {
                 // A bad download must not be picked up again.
                 manager(context).remove(id)
-                error("GGUF integrity check failed")
+                error("Suma SHA-256 modelu się nie zgadza")
             }
             check(root.usableSpace >= reserveBytes) { "insufficient_storage" }
             check(!java.nio.file.Files.exists(complete.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) { "GGUF target already exists" }
