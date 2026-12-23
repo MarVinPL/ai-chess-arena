@@ -267,13 +267,61 @@ int arena_llama_runtime_observation_v1(uint64_t * out, int len) noexcept {
 }
 
 
+// Upper bound for one chess position; UCI moves have 4 or 5 characters.
+constexpr size_t max_legal_moves = 256;
+
+// Split the caller's space-separated move list. Empty result means invalid.
+static std::vector<std::string> split_legal_moves(const char * list, int length) {
+    std::vector<std::string> moves;
+    if (list == nullptr || length < 4 || length > static_cast<int>(max_legal_moves * 6)) return moves;
+    std::string move;
+    for (int i = 0; i <= length; i++) {
+        if (i < length && list[i] != ' ') { move += list[i]; continue; }
+        if (move.size() < 4 || move.size() > 5 || moves.size() == max_legal_moves) return {};
+        moves.push_back(move);
+        move.clear();
+    }
+    return moves;
+}
+
+// The most probable token that continues at least one legal move, or -1.
+// The same rule as the GBNF grammar on the Arena server: the model still
+// chooses, but only among moves that exist in this position.
+static llama_token best_legal_token(
+    const llama_vocab * vocab, const float * logits,
+    const std::vector<std::string> & legal, const std::string & written
+) {
+    std::vector<std::string> rests;
+    for (const auto & move : legal) {
+        if (move.size() > written.size() && move.compare(0, written.size(), written) == 0)
+            rests.push_back(move.substr(written.size()));
+    }
+    llama_token best = -1;
+    const int32_t count = llama_vocab_n_tokens(vocab);
+    for (llama_token id = 0; id < count; id++) {
+        if (best >= 0 && !(logits[id] > logits[best])) continue;
+        char piece[8];
+        // A piece longer than any move is reported as a negative length.
+        const int bytes = llama_token_to_piece(vocab, id, piece, static_cast<int>(sizeof(piece)), 0, false);
+        if (bytes < 1 || bytes > 5) continue;
+        for (const auto & rest : rests) {
+            if (rest.compare(0, static_cast<size_t>(bytes), piece, static_cast<size_t>(bytes)) == 0) {
+                best = id;
+                break;
+            }
+        }
+    }
+    return best;
+}
+
 // Bounded CPU-only experimental text generation. This routine is internal:
 // neither the JS webview nor the remote-worker dispatch can call it yet.
 // Returns negative on model/ABI/tokenization/decode errors; output buffer is
 // always NUL-terminated on success. Caller validates exact UCI + legal list.
 static int generate_greedy(
     const char * prompt, int prompt_len, int max_tokens,
-    char * output, int output_capacity, uint64_t * metrics = nullptr, bool benchmark = false
+    char * output, int output_capacity, uint64_t * metrics = nullptr, bool benchmark = false,
+    const std::vector<std::string> * legal = nullptr
 ) noexcept {
     if (prompt == nullptr || output == nullptr ||
         prompt_len < 1 || prompt_len > 8192 ||
@@ -370,7 +418,14 @@ static int generate_greedy(
     for (int step = 0; step < max_tokens; step++) {
         if (stop_requested.load(std::memory_order_acquire)) return -11;
         const auto sampling_start = Clock::now();
-        llama_token next = llama_sampler_sample(sampler, ctx, -1);
+        llama_token next = -1;
+        if (legal == nullptr) {
+            next = llama_sampler_sample(sampler, ctx, -1);
+        } else {
+            const float * logits = llama_get_logits_ith(ctx, -1);
+            if (logits != nullptr) next = best_legal_token(vocab, logits, *legal, output);
+            if (next < 0) return -12;
+        }
         sampling_ns += ns(Clock::now() - sampling_start);
         ++generated; // Includes sampled EOG; decoded counts successful evals only.
         if (llama_vocab_is_eog(vocab, next)) break;
@@ -393,10 +448,13 @@ static int generate_greedy(
         }
         output[used] = '\0';
         if (newline) break;
+        // A complete legal move ends the answer; nothing more to decode.
+        if (legal != nullptr && std::find(legal->begin(), legal->end(), output) != legal->end()) break;
         if (stop_requested.load(std::memory_order_acquire)) return -11;
         if (decode_one(next) != 0) return -10;
     }
     if (stop_requested.load(std::memory_order_acquire)) return -11;
+    if (legal != nullptr && std::find(legal->begin(), legal->end(), output) == legal->end()) return -12;
     if (metrics != nullptr) {
         metrics[0] = static_cast<uint64_t>(n);
         metrics[1] = decoded;
@@ -439,6 +497,17 @@ int arena_llama_generate_measured_v1(const char * prompt, int prompt_len, int ma
     if (metrics == nullptr || metrics_len != 9) return -1;
     std::fill_n(metrics, 9, uint64_t{0});
     return generate_greedy(prompt, prompt_len, max_tokens, output, output_capacity, metrics);
+}
+// One chess move: the answer is always one of the space-separated legal moves.
+extern "C" __attribute__((visibility("default")))
+int arena_llama_generate_legal_v1(const char * prompt, int prompt_len, int max_tokens,
+    const char * legal_moves, int legal_len,
+    char * output, int output_capacity, uint64_t * metrics, int metrics_len) noexcept {
+    if (metrics == nullptr || metrics_len != 9) return -1;
+    std::fill_n(metrics, 9, uint64_t{0});
+    const auto legal = split_legal_moves(legal_moves, legal_len);
+    if (legal.empty()) return -1;
+    return generate_greedy(prompt, prompt_len, max_tokens, output, output_capacity, metrics, false, &legal);
 }
 extern "C" __attribute__((visibility("default")))
 int arena_llama_benchmark_v1(uint64_t * metrics, int metrics_len) noexcept {

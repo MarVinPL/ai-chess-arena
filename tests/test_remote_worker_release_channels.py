@@ -28,7 +28,7 @@ def test_native_channel_filter_and_only_verified_worker_links():
     assert '"latest" => Ok(Self::Latest)' in RUST
     assert '"pre-release" => Ok(Self::PreRelease)' in RUST
     assert 'Some(channel.is_prerelease())' in RUST
-    assert 'tag.strip_prefix("worker-v")' in RUST
+    assert "android_update_asset::split_android_tag(tag)" in RUST
     assert 'worker_release_version(tag, channel)' in RUST
     assert 'worker-v0.1.0-test.1' in RUST
     assert 'url.path() == expected_path' in RUST
