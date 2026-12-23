@@ -21,6 +21,15 @@ pub(crate) fn mode(enable: Option<bool>) -> Result<bool, String> {
     })
 }
 
+/// Returns whether the switch was on.
+pub(crate) fn suspend_for_update() -> Result<bool, String> {
+    with_app_class(CLASS, MISSING, FAILED, |env, context, class| {
+        Ok(env.call_static_method(class, jni::jni_str!("suspendForUpdate"),
+            jni::jni_sig!("(Landroid/content/Context;)Z"), &[JValue::Object(context)])
+            .map_err(|_| FAILED)?.z()?)
+    })
+}
+
 pub(crate) fn open_autostart() -> Result<(), String> {
     with_app_class(CLASS, MISSING, "Nie udało się otworzyć ustawień", |env, context, class| {
         env.call_static_method(class, jni::jni_str!("openAutostart"),
