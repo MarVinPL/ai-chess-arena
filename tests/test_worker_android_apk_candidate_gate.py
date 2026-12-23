@@ -136,7 +136,7 @@ def test_download_is_real_native_command_with_private_verified_staging():
     assert "apkDownloadProgress" in ui
     assert "worker-apk-download-progress" in ui
     assert "download_worker_apk" in ui
-    assert "Instalacja nadal wyłączona" in ui
+    assert "Instalacja nadal wyłączona" not in ui
     assert "install_update" not in source
     assert "PackageInstaller" not in source
 
@@ -191,7 +191,6 @@ def test_android_packagemanager_verifies_real_downloaded_apk_before_reporting_su
     assert 'GET_SIGNING_CERTIFICATES: i32 = 0x08000000' in bridge
     assert 'check_platform_apk_identity(&installed_identity, &candidate_identity)' in bridge
     assert "invoke('verify_downloaded_worker_apk',{selectionId,...updateHistoryTarget()})" in ui
-    assert "Instalacja nadal wyłączona" in ui
     assert "install_update" not in bridge
     assert "PackageInstaller" not in bridge
 
