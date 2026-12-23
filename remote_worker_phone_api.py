@@ -48,6 +48,7 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
             fields.discard("engine_id")
         elif path.endswith("/command-poll"):
             fields.discard("cached")
+            fields.discard("comparison")
         elif path.endswith("/command-result"):
             fields.discard("detail")
         if fields != (
@@ -196,7 +197,8 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
                 commands = WorkerCommands(db)
                 if path.endswith("/command-poll"):
                     response.update(commands.poll(worker_id, payload["allowed"], machine_token=token,
-                                                  cached=payload.get("cached")))
+                                                  cached=payload.get("cached"),
+                                                  comparison=payload.get("comparison")))
                 else:
                     response.update(commands.report(worker_id, payload["command_id"], payload["outcome"],
                                                     payload["reason"], machine_token=token,

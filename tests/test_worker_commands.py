@@ -1,5 +1,6 @@
 """Panel -> phone commands: closed list, consent on the phone, one-time delivery."""
 import json
+import sqlite3
 
 import pytest
 
@@ -156,3 +157,48 @@ def test_compare_pause_takes_back_a_waiting_comparison_only(env):
     commands.poll(W, True, machine_token=token)
     with pytest.raises(rwc.CommandRefused, match="pending"):
         commands.send(W, "compare_pause", actor="arena")
+
+
+def test_comparison_report_is_kept_until_the_switch_goes_off(env):
+    commands, clock, token, _, db = env
+    name = "llama-0123456789abcdef"
+    report = {"runs": [[name, 12, 200, 11, 4, 2, 87.5, 210.0, 3.2], ["nord-r13"]], "live": [name, 12]}
+    commands.poll(W, True, machine_token=token, comparison=report)
+    seen = rwc.read_commands(db, clock=clock)["workers"][0]["comparison"]
+    assert seen["runs"][0] == {"name": name, "done": 12, "total": 200, "accepted": 11, "good": 4,
+                               "blunders": 2, "mean_loss": 87.5, "random_loss": 210.0, "median_seconds": 3.2}
+    assert seen["runs"][1] == {"name": "nord-r13"}
+    assert seen["live"] == {"name": name, "done": 12} and seen["seen_at"] == clock.now
+    # A poll without the report (too large to send) keeps the last one.
+    commands.poll(W, True, machine_token=token)
+    assert rwc.read_commands(db, clock=clock)["workers"][0]["comparison"]["runs"]
+    commands.poll(W, False, machine_token=token)
+    assert rwc.read_commands(db, clock=clock)["workers"][0]["comparison"] is None
+
+
+@pytest.mark.parametrize("report", [
+    [], {}, {"runs": [], "live": None, "moves": []}, {"runs": [["a"]] * 7, "live": None},
+    {"runs": [["free text with spaces"]], "live": None},
+    {"runs": [["a", 1, 200, 1, 1, 0, "1", 1, 1]], "live": None},
+    {"runs": [["a", None, 200, 1, 1, 0, 1, 1, 1]], "live": None},
+    {"runs": [["a", 1, 200]], "live": None}, {"runs": [], "live": ["a", -1]},
+])
+def test_comparison_report_is_checked(env, report):
+    commands, _, token, _, _ = env
+    with pytest.raises(ValueError, match="comparison"):
+        commands.poll(W, True, machine_token=token, comparison=report)
+
+
+def test_comparison_results_carry_the_model_name_from_the_catalog(env, monkeypatch):
+    commands, clock, token, _, db = env
+    import remote_worker_resource_reservations as reservations
+    sha = "0123456789abcdef" * 4
+    monkeypatch.setattr(reservations, "admitted_native_models", lambda _db: [
+        {"model_id": 1, "version_id": 1, "name": "org/SmolLM2-135M-GGUF [x.gguf]", "sha256": sha, "size_bytes": 1}])
+    with sqlite3.connect(db) as connection:
+        connection.execute("CREATE TABLE IF NOT EXISTS league_models (id INTEGER)")
+    commands.poll(W, True, machine_token=token, comparison={
+        "runs": [["llama-" + sha[:16], 1, 200, 1, 0, 0, 5, 9, 1], ["llama-ffffffffffffffff"], ["nord-r13"]],
+        "live": None})
+    runs = rwc.read_commands(db, clock=clock)["workers"][0]["comparison"]["runs"]
+    assert [run.get("model") for run in runs] == ["SmolLM2-135M-GGUF", None, None]

@@ -2423,6 +2423,8 @@ document.getElementById('saveToken').addEventListener('click',async()=>{
     await refreshTokenState();
   }catch(error){
     tokenMessage.textContent=typeof error==='string'?error:'Nie udało się zapisać tokenu.';
+    // The bottom status line is off screen on a phone, so say it next to the button too.
+    setConnectionFeedback('error',tokenMessage.textContent);
   }finally{
     invalidateCredentialDiagnosticPresentation();
     controls.forEach((control,index)=>{control.disabled=disabled[index];});
