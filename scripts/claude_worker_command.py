@@ -8,6 +8,7 @@ bypass it, so host access itself stays the real boundary.
 
   claude_worker_command.py --db PATH status
   claude_worker_command.py --db PATH send WORKER_ID connect|start|stop|update|compare|compare_pause|nord_download|nord_remove
+  claude_worker_command.py --db PATH send WORKER_ID monitoring_on|monitoring_off
   claude_worker_command.py --db PATH send WORKER_ID download --model-id N --version-id N
   claude_worker_command.py --db PATH send WORKER_ID remove --sha256 HEX
 """

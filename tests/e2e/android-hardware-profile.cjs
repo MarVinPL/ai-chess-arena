@@ -356,6 +356,20 @@ const workerPage = path.resolve(__dirname, '../../remote_worker_gui/public/index
         await consent.uncheck();
         await readings.waitFor({state:'hidden'});
         await page.waitForFunction(()=>!window.resourceEnabled && !document.querySelector('#localResourceMonitoring').disabled);
+        // A panel command uses the same saved switch; an unchanged value is not saved again.
+        assert.equal(await page.evaluate(()=>window.arenaSetMonitoring(true)),true);
+        assert.equal(await consent.isChecked(),true);
+        await readings.waitFor();
+        const saves=()=>page.evaluate(()=>window.prefCalls.filter(x=>x[0]==='save').length);
+        const saved=await saves();
+        assert.equal(await page.evaluate(()=>window.arenaSetMonitoring(true)),true);
+        assert.equal(await saves(),saved);
+        await page.evaluate(()=>window.preferenceFault='save');
+        assert.equal(await page.evaluate(()=>window.arenaSetMonitoring(false)),false);
+        await page.evaluate(()=>window.preferenceFault=null);
+        assert.equal(await page.evaluate(()=>window.arenaSetMonitoring(false)),true); // reads the record again first
+        assert.equal(await consent.isChecked(),false);
+        await page.waitForFunction(()=>!window.resourceEnabled && !document.querySelector('#localResourceMonitoring').disabled);
         // #398 R1: distinguish local sampling OFF from revoking sharing.
         const monitoringHelp = panel.locator('#localMonitoringHelp');
         const sharingHelp = panel.locator('#telemetrySharingHelp');

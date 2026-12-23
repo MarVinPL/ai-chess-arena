@@ -135,6 +135,19 @@ function app(){
  assert.deepEqual(ran,['nord_experiment_download','nord_experiment_remove','nord_experiment_download']);
  assert.deepEqual(c.reasons(),['failed','failed','busy','busy',null,'no_wifi','busy',null,null,'failed']);
  assert.equal(c.calls.filter(x=>x[0]==='report_panel_command').at(-1)[1].detail,'Za mało miejsca');
+// Local measurements: saved like the phone's own switch, never in the middle of a move.
+ c=app();await c.settle();await c.toggle(true);
+ await c.command('monitoring_on');                    // no resource panel in this app
+ const saves=[];let saved_=true;
+ c.window.arenaSetMonitoring=async on=>{saves.push(on);return saved_;};
+ await c.command('monitoring_on');await c.command('monitoring_off');
+ saved_=false;await c.command('monitoring_on');
+ c.phoneWorkerRunning=true;await c.command('monitoring_on');
+ assert.deepEqual(saves,[true,false,true]);
+ let waits=0;c.setTimeout=fn=>{if(++waits===3)c.phoneWorkerRunning=false;fn();};saved_=true;
+ await c.command('monitoring_on');                    // waits for the move to end
+ assert.deepEqual(saves,[true,false,true,true]);
+ assert.deepEqual(c.reasons(),['unsupported',null,null,'failed','busy',null]);
 // App update (test app): done once the APK is here, although installing never returns.
  c=app();await c.settle();await c.toggle(true);
  let found,installs=0,outcome=()=>new Promise(()=>{});
