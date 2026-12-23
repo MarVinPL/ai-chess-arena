@@ -170,22 +170,9 @@ fn parse_model_alias(body: &[u8]) -> Result<String, &'static str> {
     Ok(alias.to_owned())
 }
 
-#[cfg(any(target_os = "android", test))]
+#[cfg(test)]
 fn acquire_diagnostic() -> Option<LocalOperationPermit> {
     acquire_local_operation().ok()
-}
-
-#[cfg(target_os = "android")]
-pub(crate) async fn diagnostic_model_status() -> Value {
-    // Share the native generation permit, so concurrent IPC cannot start a
-    // diagnostic during inference. Never acquire a server lease or send ready.
-    let Some(_permit) = acquire_diagnostic() else {
-        return json!({"state": "busy"});
-    };
-    match inspect_model_alias().await {
-        Ok(alias) => json!({"state": "available", "alias": alias}),
-        Err((_, state)) => json!({"state": state}),
-    }
 }
 
 pub(crate) fn parse_exact_uci_answer(content: &str) -> Result<String, String> {

@@ -33,7 +33,7 @@ function setup({native=true,persist=true}={}){
  get('updateChannel').value='pre-release';
  get('backendStatus').textContent='Unrelated token status';
  const context=vm.createContext({document:{getElementById:get},window:native?{__TAURI__:{core:{invoke:(name,args)=>{calls.push(name);payloads.push(args);return new Promise((resolve,reject)=>pending.push({resolve,reject}));}}}}:{},renderWorkerArenaBoard(){},refreshPhoneButtons(){},persistWorkerIdentity:()=>persist,phoneInferenceStatus:get('localInferenceStatus')});
- vm.runInContext('let connectionRevision=0,resumeReadinessState=null,phonePaired=false,phoneSupported=false,phoneWorkerEnabled=false;'+source,context);
+ vm.runInContext('let resumeChecks=0;function refreshWorkerResumeReadiness(){resumeChecks++;}let connectionRevision=0,resumeReadinessState=null,phonePaired=false,phoneSupported=false,phoneWorkerEnabled=false;'+source,context);
  return {get,pending,calls,payloads,run:s=>vm.runInContext(s,context),click:()=>get('pair').events.click(),state:()=>get('connectionFeedback').dataset.state};
 }
 const tick=()=>new Promise(r=>setImmediate(r));
@@ -48,6 +48,7 @@ function check(t,state){assert.equal(t.state(),state);assert.ok(t.get('connectio
  }
  t=setup();work=t.click();await resolve(t,'saved');await resolve(t,false);await work;check(t,'rejected');assert.equal(t.run('phonePaired'),false);
  t=setup();work=t.click();await resolve(t,'saved');await resolve(t,true);await resolve(t,true);await work;check(t,'ok');assert.equal(t.run('phonePaired'),true);assert.equal(t.get('previewJob').disabled,false);
+ assert.equal(t.get('connectionStatus').textContent,'Połączony');assert.match(t.get('localInferenceStatus').textContent,/^Połączono z Areną/);assert.equal(t.run('resumeChecks'),1);
  assert.equal(t.calls.at(-1),'report_worker_version');
  assert.deepEqual(JSON.parse(JSON.stringify(t.payloads.at(-1))),{server:'https://old.example',workerId:'worker_old_01',channel:'pre-release'});
  await reject(t,'report unavailable');check(t,'ok');assert.match(t.get('connectionFeedbackText').textContent,/Raport wersji nie został potwierdzony/);
@@ -79,7 +80,7 @@ assert.ok(start>=0&&end>start&&html.includes('\nautoCheckConnection();\n'));
 async function run({token='saved',server='https://arena.example',workerId='android_test_01',native=true,edit=false}={}){
  const fields={server:{value:server},workerId:{value:workerId},pair:{clicks:0,click(){this.clicks++;}}};
  const context=vm.createContext({document:{getElementById:id=>fields[id]},window:native?{__TAURI__:{core:{invoke:async()=>{if(edit)fields.server.value='https://other.example';if(token==='error')throw new Error('x');return token;}}}}:{}});
- vm.runInContext('let connectionRevision=0,checkingConnection=false;'+html.slice(start,end),context);
+ vm.runInContext('let resumeChecks=0;function refreshWorkerResumeReadiness(){resumeChecks++;}let connectionRevision=0,checkingConnection=false;'+html.slice(start,end),context);
  await context.autoCheckConnection();
  return fields.pair.clicks;
 }

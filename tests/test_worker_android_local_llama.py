@@ -48,8 +48,8 @@ def test_phone_start_pause_stop_are_honest_and_foreground_only():
     assert "phoneWorkerEnabled=false" in UI
     assert "Nowe zadania wstrzymane." in UI or "Nowe zadania na telefonie zostały wstrzymane." in UI
     assert "Lokalna inferencja zatrzymana:" in UI
-    assert "Start lokalnie" in UI
-    assert "Pauza po ruchu" in UI
+    assert '<button id="start" disabled>Start</button>' in UI
+    assert "Stop po ruchu" in UI
 
 
 def test_local_model_probe_and_ready_auth_are_required_before_dispatch():
@@ -109,11 +109,8 @@ def test_android_diagnostic_is_bounded_and_read_only():
     assert 'response.chunk().await' in probe
     assert 'chunk.len() > LIMIT - body.len()' in probe
     assert 'response.bytes()' not in probe
-    section = LIB.split('async fn inspect_phone_local_model()', 1)[1].split(
-        '// The desktop app connects outbound only', 1)[0]
-    assert 'diagnostic_model_status().await' in section
-    assert 'announce_phone_ready' not in section
-    assert 'inspect_phone_local_model,' in LIB
+    assert 'inspect_phone_local_model' not in LIB
+    assert 'inspect_phone_local_model' not in UI
     assert 'LOCAL_OPERATION_ACTIVE' in LOCAL
     assert 'diagnostic_and_generation_exclude_each_other_without_false_running' in LOCAL
 

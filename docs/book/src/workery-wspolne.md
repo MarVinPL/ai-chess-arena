@@ -146,7 +146,7 @@ Ciąg dalszy #754, wyłącznie wygląd. „Połącz” pokazuje numerowane kroki
 
 Obok technicznego identyfikatora Worker ma opcjonalną nazwę wyświetlaną (do 40 znaków). Ustawia ją Admin w panelu albo sam Worker własnym tokenem przez `POST /internal/remote-worker/label`; token pozostaje jedynym uwierzytelnieniem, nazwa niczego nie autoryzuje. Aplikacja Worker nie wysyła jej jeszcze automatycznie.
 
-## Identyfikator komputera z nazwy urządzenia (#691)
+## Identyfikator Workera z nazwy urządzenia (#691)
 
 Przy pierwszym uruchomieniu aplikacja generuje identyfikator `android_` + 32 znaki hex. Jeśli WebView udostępnia model urządzenia (`navigator.userAgentData.getHighEntropyValues(['model'])`, minimum 2 znaki alfanumeryczne), ten świeżo wygenerowany identyfikator jest raz zastępowany nazwą w rodzaju `android_pixel8_1a2b3c4d`. Nie dotyczy to identyfikatora zapisanego wcześniej ani edytowanego ręcznie; pole pozostaje edytowalne, a ten sam identyfikator trzeba wkleić w panelu Admina przy tworzeniu tokenu.
 
@@ -191,3 +191,11 @@ Zakładka „Aktualizacje” pokazuje ten przycisk po nieudanym sprawdzeniu, pob
 ## Kanały i wersje testowe Windows
 
 `desktop_update_policy.rs` zna tylko dwa kanały (`UpdateChannel`) z wpisanymi na stałe adresami; interfejs przekazuje nazwę kanału, nigdy URL. `WorkerVersion` przyjmuje `X.Y.Z` i `X.Y.Z-test.N`; kanał Latest odrzuca wersje testowe, żaden kanał nie cofa wersji. Raport wersji do Areny wysyła pełny zapis wewnętrzny (np. `0.1.17-test.16`), więc panel pokazuje, kto jest na której wersji; aplikacja wyświetla go jako `0.1.16.2000016`.
+
+## Stan i sterowanie w aplikacji (#971)
+
+- „Stan urządzenia” pokazuje wynik ostatniego sprawdzenia HTTPS i to, czy telefon odbiera lub liczy zadania.
+- Odbieraniem zadań sterują dwa przyciski: „Start” i „Stop po ruchu”. Dawna „Pauza po ruchu” robiła to samo co Stop, a „Odłącz” nie miało działania, więc obu już nie ma.
+- „Wznów” na zakładce „Aktualizacje” sprawdza stan w Arenie po każdym udanym połączeniu.
+- Aplikacja nie szuka już serwera llama.cpp na porcie 8088. Silniki są w APK, a ich stan pokazuje sekcja „Silniki”.
+- Błędy pobierania modeli z Androida są po polsku.
