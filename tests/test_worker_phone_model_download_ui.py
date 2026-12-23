@@ -152,3 +152,18 @@ def test_downloaded_models_are_listed_in_app_and_panel():
     revision = re.search(r'PACK_HF_REVISION: &str = "([0-9a-f]{40})"', (ROOT / "src-tauri" / "src" / "android_nord_engine.rs").read_text())[1]
     digest = hashlib.sha256(f"arena-nord-pack:{revision}".encode()).hexdigest()
     assert digest in nord and f"NORD_PACK = '{digest}'" in panel
+
+
+def test_sha256_check_reports_percent_and_notifies():
+    """#967: the check after the download is visible on the page and outside the app."""
+    quic = (ROOT / "src-tauri" / "src" / "android_model_quic.rs").read_text()
+    kotlin = (ROOT / "android" / "WorkerQuicTransport.kt").read_text()
+    body = LIB[LIB.index("async fn download_phone_model"):]
+    body = body[:body.index("\n}\n")]
+    assert "VerifyProgressScope::enter" in body and '"verify": true' in body
+    assert body.index("drop(verify_scope)") < body.index("Model gotowy")
+    assert "Pobieranie nieudane: {error}" in body
+    # Both Kotlin hashing passes (shared folder and private cache) report.
+    assert kotlin.count("nativeVerifyProgress(received, expectedBytes)") == 2
+    assert 'jni::jni_str!("nativeVerifyProgress"), jni::jni_str!("(JJ)V")' in quic
+    assert "fun notifyModel(context: Context, text: String, permille: Int, ongoing: Boolean)" in kotlin
