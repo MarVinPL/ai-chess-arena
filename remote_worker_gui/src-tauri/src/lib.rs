@@ -1098,7 +1098,8 @@ async fn download_phone_model(app: tauri::AppHandle, server: String, worker_id: 
             use tauri::Emitter;
             if throttle.due(std::time::Instant::now(), received, total) {
                 let _ = app.emit("phone-model-download-progress",
-                    serde_json::json!({"received": received, "total": total}));
+                    serde_json::json!({"received": received, "total": total,
+                        "waiting": android_model_quic::transfer_waiting()}));
             }
         };
         let outcome = async {
