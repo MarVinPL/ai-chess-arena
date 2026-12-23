@@ -84,7 +84,7 @@ class WorkerDesignTokenTests(unittest.TestCase):
         script = HTML[HTML.index("/* #755: show or hide the token"):]
         script = script[:script.index("</script>")]
         self.assertIn("field.type=show?'text':'password'", script)
-        self.assertIn("['saveToken','forgetToken','disconnect']", script)
+        self.assertIn("['saveToken','forgetToken']", script)
         self.assertNotRegex(script, r"\.value|localStorage|sessionStorage|invoke\(|fetch\(|innerHTML")
 
     def test_update_gates_and_stop_controls_keep_their_markup(self):

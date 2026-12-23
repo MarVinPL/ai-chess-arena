@@ -439,7 +439,7 @@ def test_authenticated_stop_poll_is_wired_to_tauri_but_cannot_ack_or_install():
     assert 'coordinator_endpoint(base, "update-pause-poll")?' in coordinator
     assert 'verify_pause_poll_reply(&body, worker_id, &nonce)' in coordinator
     assert "invoke('poll_worker_update_pause'" in ui
-    assert 'STOP nie został wykonany.' in ui
+    assert 'STOP wykonuje trwające zadanie, nie ten przycisk.' in ui
     assert 'Brak STOP/ACK; instalacja zablokowana.' in ui
     assert 'may_install_update(VerifiedTaskState::Unknown, false, false)' in rust
     assert 'install_worker_apk' not in rust

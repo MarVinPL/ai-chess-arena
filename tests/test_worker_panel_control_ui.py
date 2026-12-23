@@ -22,7 +22,7 @@ function app(){
  const c={calls,inbox,node,store,setTimeout:fn=>{fn();},setInterval(){},
   document:{hidden:false,getElementById:node,addEventListener(){}},
   localStorage:{getItem:k=>store[k]??null,setItem:(k,v)=>{store[k]=v;},removeItem:k=>{delete store[k];}},
-  background:null,models:[],metered:false,downloadError:null,pushes:[],pushReady:true,pushError:null,Date,phoneWorkerEnabled:false,phonePaired:true,phoneModelBusy:false,localModelProbeInFlight:false,
+  background:null,models:[],metered:false,downloadError:null,pushes:[],pushReady:true,pushError:null,Date,phoneWorkerEnabled:false,phonePaired:true,phoneModelBusy:false,
   comparisonStarted:false,checkingConnection:false,phoneWorkerRunning:false,testUpdateBusy:false,testUpdateDownloaded:null,
   testUpdateEl:()=>({textContent:'Brak połączenia z indeksem'}),
   connectionSnapshot:()=>({server:node('server').value,workerId:node('workerId').value}),
@@ -175,7 +175,7 @@ def test_consent_and_local_stop_behaviour():
 
 def test_local_stop_and_start_are_remembered():
     html = HTML.read_text()
-    assert html.count("setStoppedOnPhone(true);stopNewPhoneJobs();") == 2
+    assert html.count("setStoppedOnPhone(true);stopNewPhoneJobs();") == 1
     assert "setStoppedOnPhone(false);activatePhoneJobPolling();" in html
 
 
