@@ -698,7 +698,7 @@ function showPhoneModelProgress(model,button){
  bar.style.width='100%';bar.style.height='12px';bar.style.accentColor='#3b82f6';
  bar.max=model.size_bytes;bar.value=0;bar.setAttribute('aria-label','Postęp pobierania '+model.file);
  box.append(text,bar);button.closest('li').append(box);
- delete nordFileSamples.phoneModel;
+ delete nordFileSamples.phoneModel;delete nordFileSamples.phoneModelSha;
  phoneModelProgress={size:model.size_bytes,box,text,bar};
 }
 function hidePhoneModelProgress(){phoneModelProgress?.box.remove();phoneModelProgress=null;}
@@ -707,6 +707,13 @@ if(window.__TAURI__?.event?.listen){
   const p=phoneModelProgress,done=Number(event.payload?.received),total=Number(event.payload?.total);
   if(!p||total!==p.size||!Number.isSafeInteger(done)||done<0||done>total)return;
   const complete=done===total;
+  // #967: the same event carries the SHA-256 check once the bytes are here.
+  if(event.payload?.verify){
+   p.bar.value=done;p.bar.style.accentColor='#f59e0b';
+   p.text.textContent='Sprawdzam SHA-256: '+(Math.floor(done*1000/total)/10).toFixed(1)+'%'
+    +(complete?'':nordRateEta('phoneModelSha',done,total));
+   return;
+  }
   p.bar.value=done;if(complete)p.bar.style.accentColor='#f59e0b';
   p.text.textContent=nordSize(done,total)+' / '+nordSize(total,total)+' ('+(Math.floor(done*1000/total)/10).toFixed(1)+'%)'
    +(complete?' — pobrany, sprawdzam SHA-256…':nordRateEta('phoneModel',done,total));
