@@ -635,6 +635,29 @@ fn finish_release_intent(
     Ok(Some(outcome))
 }
 
+// Storing a token again (nothing saved) must not be blocked by a journal pair
+// that holds no hold and no install record; replacing a saved token is already
+// allowed with that pair.
+fn registration_slots_clear(
+    root: &Path, hold_dir: &Path, install_dir: &Path, hold: &impl Store, install: &impl Store,
+) -> Result<(), String> {
+    if read_intent(root)?.is_some() || release_in_progress(root)? {
+        return Err(ERROR.into());
+    }
+    let paired = pair_id(root)?.is_some();
+    for (path, store) in [(hold_dir, hold as &dyn Store), (install_dir, install as &dyn Store)] {
+        match fs::symlink_metadata(path) {
+            Err(err) if !paired && err.kind() == std::io::ErrorKind::NotFound => (),
+            Ok(_) if state(path)? == (if paired { State::Empty } else { State::Uninitialized }) => (),
+            _ => return Err(ERROR.into()),
+        }
+        if store.read()?.is_some() {
+            return Err(ERROR.into());
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 fn checked_delete(dir: &Path, store: &impl Store, raw: &str) -> Result<(), String> {
     if checked_read(dir, store)?.as_deref() != Some(raw) {
@@ -686,22 +709,14 @@ mod android {
     pub(crate) fn check_registration_storage() -> Result<(), String> {
         let guard = GATE.lock().map_err(|_| ERROR)?;
         let root = crate::android_worker_token_store::journal_root()?;
-        if *guard || read_intent(&root)?.is_some() || pair_id(&root)?.is_some() {
+        if *guard {
             return Err(ERROR.into());
         }
         stop_registration_clear(&slot_path(&root, Slot::NativeStop), &NativeStop)?;
-        for slot in [Slot::PendingHold, Slot::PendingInstall] {
-            let path = slot_path(&root, slot);
-            match fs::symlink_metadata(&path) {
-                Err(err) if err.kind() == std::io::ErrorKind::NotFound => (),
-                Ok(_) if state(&path)? == State::Uninitialized => (),
-                _ => return Err(ERROR.into()),
-            }
-            if Native(slot).read()?.is_some() {
-                return Err(ERROR.into());
-            }
-        }
-        Ok(())
+        registration_slots_clear(
+            &root, &slot_path(&root, Slot::PendingHold), &slot_path(&root, Slot::PendingInstall),
+            &Native(Slot::PendingHold), &Native(Slot::PendingInstall),
+        )
     }
 
     pub(crate) fn check_credential_rotation() -> Result<(), String> {
@@ -1581,6 +1596,24 @@ pub(crate) mod tests {
         fs::DirBuilder::new().mode(0o700).create(&hold).unwrap();
         fs::DirBuilder::new().mode(0o700).create(&install).unwrap();
         (hold, install)
+    }
+
+    #[test]
+    fn new_token_can_be_registered_after_delete_when_journals_are_empty() {
+        let root = Temp::new();
+        let (hold, install) = empty_paths(&root);
+        let (hs, is) = (Fake::default(), Fake::default());
+        let clear = |hs: &Fake, is: &Fake| registration_slots_clear(&root.0, &hold, &install, hs, is);
+        clear(&hs, &is).unwrap();
+        initialize_pair(&root.0, &hold, &install, &hs, &is, IDENTITY, PROVEN).unwrap();
+        // A committed pair with two empty slots holds nothing a new token could orphan.
+        clear(&hs, &is).unwrap();
+        checked_insert(&hold, &hs, "held").unwrap();
+        assert!(clear(&hs, &is).is_err());
+        checked_delete(&hold, &hs, "held").unwrap();
+        clear(&hs, &is).unwrap();
+        write_pair_record(&root.0.join(PAIR_INTENT), &format!("{IDENTITY}{}", "a".repeat(64))).unwrap();
+        assert!(clear(&hs, &is).is_err());
     }
 
     #[test]
