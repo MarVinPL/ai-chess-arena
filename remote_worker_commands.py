@@ -339,6 +339,12 @@ def read_commands(path, *, clock=time.time):
         comparisons = ({row[0]: {**json.loads(row[1]), 'seen_at': row[2]} for row in db.execute(
             'SELECT worker_id,report,seen_at FROM worker_phone_comparisons')}
             if 'worker_phone_comparisons' in tables else {})
+        for report in comparisons.values():
+            for run in report['runs']:  # the phone sends only the start of a model's digest
+                digest = run['name'][6:] if run['name'].startswith('llama-') else ''
+                names = [model['name'] for model in catalog if digest and model['sha256'].startswith(digest)]
+                if names:
+                    run['model'] = names[0].split(' [')[0].split('/')[-1]
         workers = {}
         for worker_id, allowed, seen_at, push in db.execute(
                 'SELECT worker_id,allowed,seen_at,EXISTS(SELECT 1 FROM worker_push_tokens t '

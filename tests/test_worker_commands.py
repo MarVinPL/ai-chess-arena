@@ -1,5 +1,6 @@
 """Panel -> phone commands: closed list, consent on the phone, one-time delivery."""
 import json
+import sqlite3
 
 import pytest
 
@@ -186,3 +187,18 @@ def test_comparison_report_is_checked(env, report):
     commands, _, token, _, _ = env
     with pytest.raises(ValueError, match="comparison"):
         commands.poll(W, True, machine_token=token, comparison=report)
+
+
+def test_comparison_results_carry_the_model_name_from_the_catalog(env, monkeypatch):
+    commands, clock, token, _, db = env
+    import remote_worker_resource_reservations as reservations
+    sha = "0123456789abcdef" * 4
+    monkeypatch.setattr(reservations, "admitted_native_models", lambda _db: [
+        {"model_id": 1, "version_id": 1, "name": "org/SmolLM2-135M-GGUF [x.gguf]", "sha256": sha, "size_bytes": 1}])
+    with sqlite3.connect(db) as connection:
+        connection.execute("CREATE TABLE IF NOT EXISTS league_models (id INTEGER)")
+    commands.poll(W, True, machine_token=token, comparison={
+        "runs": [["llama-" + sha[:16], 1, 200, 1, 0, 0, 5, 9, 1], ["llama-ffffffffffffffff"], ["nord-r13"]],
+        "live": None})
+    runs = rwc.read_commands(db, clock=clock)["workers"][0]["comparison"]["runs"]
+    assert [run.get("model") for run in runs] == ["SmolLM2-135M-GGUF", None, None]

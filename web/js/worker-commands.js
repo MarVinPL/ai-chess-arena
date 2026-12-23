@@ -52,7 +52,7 @@
 
   function describeRun(run, live) {
     var name = run.name === 'nord-r13' ? 'nord · Qwen4-35B'
-      : run.name.indexOf('llama-') === 0 ? 'llama.cpp · model ' + run.name.slice(6, 14) : run.name;
+      : run.name.indexOf('llama-') === 0 ? 'llama.cpp · ' + (run.model || 'model ' + run.name.slice(6, 14)) : run.name;
     if (run.done === undefined) return name + ': zapis wyników jest uszkodzony';
     function number(value, digits) { return value === null ? '—' : value.toFixed(digits).replace('.', ','); }
     function pawns(cp) { return number(cp === null ? null : cp / 100, 2); }
