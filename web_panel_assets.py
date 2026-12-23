@@ -66,6 +66,8 @@ def send_panel_asset(self, ROOT, url_path):
         '/assets/multi-board.js': ('web/js/multi-board.js', 'text/javascript; charset=utf-8'),
         '/assets/panel-alerts.css': ('web/css/panel-alerts.css', 'text/css; charset=utf-8'),
         '/assets/panel-alerts.js': ('web/js/panel-alerts.js', 'text/javascript; charset=utf-8'),
+        '/assets/panel-notify.js': ('web/js/panel-notify.js', 'text/javascript; charset=utf-8'),
+        '/assets/panel-notify-sw.js': ('web/js/panel-notify-sw.js', 'text/javascript; charset=utf-8'),
         '/assets/move-telemetry.css': ('web/css/move-telemetry.css', 'text/css; charset=utf-8'),
         '/assets/move-telemetry.js': ('web/js/move-telemetry.js', 'text/javascript; charset=utf-8'),
         '/assets/leaderboard-tools.css': ('web/css/leaderboard-tools.css', 'text/css; charset=utf-8'),

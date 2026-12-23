@@ -12,6 +12,7 @@
   <section class="panel" aria-labelledby="registry-heading">
     <header class="worker-section-header">
       <h2 id="registry-heading" data-icon="list">Zarejestrowane urządzenia</h2>
+      <button id="workers-notify" class="secondary" type="button" data-panel-notify data-icon="circle-alert" aria-pressed="false" hidden>Włącz powiadomienia</button>
       <button id="refresh-workers" class="secondary" type="button" data-icon="refresh-cw">Odśwież</button>
     </header>
     <p id="registry-state" role="status">Odczytuję rejestr…</p>
@@ -30,6 +31,7 @@
 <script src="/assets/panel-icons.js"></script>
 <script src="/assets/csrf-client.js"></script>
 <script src="/assets/remote-workers.js"></script>
+<script src="/assets/panel-notify.js"></script>
 <script src="/assets/worker-credential-admin.js"></script>
 <script src="/assets/worker-commands.js"></script>
 <script>

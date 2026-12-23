@@ -3,6 +3,10 @@
 (function () {
   'use strict';
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  // Reports a finished action (#915). Only the Worker id and a fixed text, never the token.
+  window.arenaWorkerActionDone = function (key, workerId, text) {
+    if (window.ArenaPanelNotify) window.ArenaPanelNotify.action(key, workerId, text);
+  };
   var actions = {};
   var dialog = null;
   var current = null;
@@ -128,7 +132,11 @@
       var id = idInput.value.trim();
       if (!WORKER.test(id)) { note.textContent = REASONS.invalid; return; }
       save.disabled = true;
-      saveLabel(id, nameInput.value.trim(), note).then(function () { save.disabled = false; });
+      var name = nameInput.value.trim();
+      saveLabel(id, name, note).then(function (ok) {
+        save.disabled = false;
+        if (ok) window.arenaWorkerActionDone('label', id, name ? 'Zmieniono nazwę Workera' : 'Usunięto nazwę Workera');
+      });
     });
     window.ArenaWorkerActions.register('label', 'Zmień nazwę', block, [idInput]);
   }
@@ -203,6 +211,7 @@
         if (reply.status === 201 && reply.body && typeof reply.body.token === 'string') {
           status.textContent = 'Utworzono workera ' + reply.body.worker_id + '.';
           showToken(reply.body.token, reply.body); pending = null;
+          window.arenaWorkerActionDone('create', reply.body.worker_id, 'Dodano Workera');
           if (labelInput.value.trim()) saveLabel(reply.body.worker_id, labelInput.value.trim(), status);
           form.reset();
         } else if (reply.status === 200 && reply.body && reply.body.committed) {
@@ -227,7 +236,10 @@
       return response.json().catch(function () { return {}; }).then(function (body) { return response.ok && body.ok; });
     }, function () { return false; }).then(function (ok) {
       note.textContent = ok ? (hidden ? 'Ukryto ' + id + '.' : 'Pokazano ' + id + ' ponownie.') : 'Nie udało się zmienić widoczności workera.';
-      if (ok) { var refresh = document.getElementById('refresh-workers'); if (refresh) refresh.click(); }
+      if (ok) {
+        var refresh = document.getElementById('refresh-workers'); if (refresh) refresh.click();
+        window.arenaWorkerActionDone('hide', id, hidden ? 'Ukryto Workera' : 'Pokazano Workera ponownie');
+      }
       done(ok);
     });
   }
@@ -310,7 +322,10 @@
       }, function () { return { ok: false, body: {} }; }).then(function (reply) {
         note.textContent = reply.ok ? 'Zwolniono rezerwację workera ' + id + '.'
           : (MESSAGES[reply.body && reply.body.reason_code] || 'Nie udało się zwolnić rezerwacji.');
-        if (reply.ok) { form.reset(); var refresh = document.getElementById('refresh-workers'); if (refresh) refresh.click(); }
+        if (reply.ok) {
+          form.reset(); var refresh = document.getElementById('refresh-workers'); if (refresh) refresh.click();
+          window.arenaWorkerActionDone('release', id, 'Zwolniono rezerwację');
+        }
         submit.disabled = false;
       });
     });
@@ -348,7 +363,10 @@
       }, function () { return { ok: false, body: {} }; }).then(function (reply) {
         note.textContent = reply.ok ? 'Potwierdzono bezczynność workera ' + id + ' (idle_confirmed).'
           : (MESSAGES[reply.body && reply.body.reason_code] || 'Nie udało się potwierdzić bezczynności.');
-        if (reply.ok) { form.reset(); var refresh = document.getElementById('refresh-workers'); if (refresh) refresh.click(); }
+        if (reply.ok) {
+          form.reset(); var refresh = document.getElementById('refresh-workers'); if (refresh) refresh.click();
+          window.arenaWorkerActionDone('idle', id, 'Potwierdzono bezczynność');
+        }
         submit.disabled = false;
       });
     });
@@ -417,6 +435,7 @@
           close.addEventListener('click', function () { output.value = ''; result.textContent = ''; status.textContent = 'Token usunięty z ekranu.'; });
           result.appendChild(el('p', { 'class': 'notice', text: 'Ważny do ' + new Date(reply.body.expires_at * 1000).toLocaleString('pl-PL') + '. Nie zobaczysz go ponownie.' }));
           result.appendChild(output); result.appendChild(copy); result.appendChild(close);
+          window.arenaWorkerActionDone('rotate', reply.body.worker_id, 'Wygenerowano nowy token');
           pending = null; form.reset();
         } else if (reply.status === 200 && reply.body && reply.body.committed) {
           status.textContent = 'Ta operacja została już wykonana, a token był pokazany wcześniej. Wygeneruj nowy.';
@@ -506,7 +525,9 @@
       }).then(function (reply) {
         password.value = '';
         if (reply.status === 200 && reply.body && reply.body.opened === true && typeof reply.body.window_seconds === 'number') {
-          countdown(Date.now() / 1000 + reply.body.window_seconds);
+          var expiresAt = Date.now() / 1000 + reply.body.window_seconds;
+          countdown(expiresAt);
+          if (window.ArenaPanelNotify) window.ArenaPanelNotify.countdown(id, expiresAt);
         } else {
           status.textContent = REASONS[reply.body && reply.body.reason_code] || 'Nie udało się zezwolić na aktualizację.';
         }
