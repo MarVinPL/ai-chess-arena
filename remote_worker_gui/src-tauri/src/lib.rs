@@ -1009,7 +1009,12 @@ async fn poll_panel_command(server: String, worker_id: String, allowed: bool) ->
     {
         let cached = android_model_quic::android_gguf_cache_root()
             .map(|root| android_model_cache::cached_digests(&root)).unwrap_or_default();
-        android_update_coordinator::poll_panel_command(&server, &worker_id, allowed, cached).await
+        // With the switch off nothing about the comparison leaves the phone.
+        let comparison = if allowed {
+            tauri::async_runtime::spawn_blocking(|| engine_comparison_dir().ok()
+                .map(|dir| android_engine_comparison::report(&dir))).await.ok().flatten()
+        } else { None };
+        android_update_coordinator::poll_panel_command(&server, &worker_id, allowed, cached, comparison).await
     }
     #[cfg(not(target_os = "android"))]
     { let _ = (server, worker_id, allowed); Err("Android required".into()) }
