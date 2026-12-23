@@ -47,7 +47,7 @@ const measure = () => {
 (async () => {
   const browser = await chromium.launch({
     executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || '/usr/bin/chromium',
-    headless: true, chromiumSandbox: true,
+    headless: true, chromiumSandbox: true, args: ['--enable-automation'],
   });
   try {
     await verifyBrowserSandbox(browser);
