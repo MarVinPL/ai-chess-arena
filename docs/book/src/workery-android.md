@@ -324,6 +324,21 @@ Każdy silnik dostaje instrukcję, której używa w zadaniach Areny, a odpowied�
 
 Kod jest w `android_engine_comparison.rs`. Porównanie uruchamia tylko użytkownik, a w jego trakcie telefon trzyma wspólne pozwolenie na lokalną operację, więc nie bierze zadań Areny. Nie ma tu tokenu, rezerwacji, dispatch ani wpływu na Elo. Wynik jest zapisywany po każdej pozycji w katalogu prywatnym `engine-comparison`. Pauza zatrzymuje silnik i nie zapisuje przerwanej pozycji, a ponowne uruchomienie zaczyna od niej. Dla llama.cpp obowiązują limity baterii, temperatury i pamięci ustawione przez użytkownika. Zmiana zestawu pozycji wymaga nowego identyfikatora, bo starsze odpowiedzi nie są z nim porównywalne.
 
+### Pomiar szybkości modelu (#395)
+
+Sekcja „Szybkość modelu” pod listą modeli mierzy pobrany model GGUF we wbudowanym llama.cpp. Pomiar uruchamia wyłącznie użytkownik przyciskiem „Zmierz szybkość”. To pomiar lokalny: nie używa tokenu, rezerwacji ani dispatch, nie wysyła wyników do Areny i nie wpływa na ranking, Elo, dopuszczenie modelu ani przewidywany czas turnieju.
+
+Jeden pomiar to cztery rundy. Runda składa się z dwóch zadań: stałego tekstu z 32 tokenami odpowiedzi (szybkość pisania) i jednego legalnego ruchu w stałej pozycji `middlegame-045` z instrukcją z zadań Areny (szybkość czytania i pełny czas ruchu). Wynik to mediany trzech powtórzeń. Pierwsza runda, tuż po załadowaniu, zostaje w szczegółach, ale nie wchodzi do mediany. Szybkość to rzeczywiste tokeny z licznika llama.cpp podzielone przez czas tej samej fazy. Czego nie udało się zmierzyć, jest zapisane jako `null`, a na ekranie jako „brak danych”.
+
+Granice pomiaru:
+
+- Całość trwa najwyżej 5 minut. „Zatrzymaj pomiar” i limit czasu zatrzymują silnik tą samą drogą co STOP, czekają na zakończenie wątku i zwolnienie modelu, a czas tego zatrzymania trafia do wyniku.
+- Pomiar odmawia startu, gdy telefon odbiera zadania, liczy ruch, pobiera model, porównuje silniki albo ma niedokończoną aktualizację. W trakcie trzyma wspólne pozwolenie na lokalną operację, więc nie bierze zadań Areny, a polecenia z panelu dostają odpowiedź „zajęty”.
+- Limity baterii, temperatury, ładowania i pamięci użytkownika są sprawdzane przed startem i przed każdym zadaniem.
+- Czas ładowania obejmuje sprawdzenie SHA-256 pliku. Szczyt pamięci to najwyższe `VmRSS` całej aplikacji odczytywane co 50 ms, więc jest oszacowaniem od dołu, a nie limitem.
+
+Kod jest w `android_speed_benchmark.rs`, a 10 ostatnich wyników w prywatnym pliku `speed-benchmark.json`. „Kopiuj wyniki” daje pełne dane w JSON. Zmiana zadań lub liczby rund wymaga nowego `scenario_version`, bo starsze wyniki nie są wtedy porównywalne. Osobna ścieżka benchmarku z rezerwacją koordynatora (`benchmark_reserved_phone_gguf`) pozostaje wyłączona flagą `MANUAL_NATIVE_BENCHMARK_ENABLED = false`. Działanie na fizycznym telefonie nie jest jeszcze potwierdzone.
+
 ### Wnioski z testu na telefonie do wersji produkcyjnej (21.12.2026)
 
 Test na Redmi Note 14 Pro+ (HyperOS 3, Android 16) wykazał problemy, które dotyczą też produkcyjnego pobierania modeli (#830) i każdej przyszłej funkcji Workera. Właściciel poprosił, aby uwzględnić je w produkcji.

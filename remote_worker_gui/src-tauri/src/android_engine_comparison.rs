@@ -55,7 +55,7 @@ impl Position {
         let sum: i32 = self.scores_cp.keys().filter_map(|uci| self.loss(uci)).sum();
         f64::from(sum) / self.scores_cp.len() as f64
     }
-    fn legal(&self) -> Vec<String> { self.scores_cp.keys().cloned().collect() }
+    pub(crate) fn legal(&self) -> Vec<String> { self.scores_cp.keys().cloned().collect() }
 }
 
 /// The set in the order it is played.
