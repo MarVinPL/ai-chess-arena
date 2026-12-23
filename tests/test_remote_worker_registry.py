@@ -18,7 +18,7 @@ def test_registry_works_before_optional_worker_tables_exist(tmp_path):
     worker, = registry_snapshot(path, clock=lambda: 1000)['workers']
     assert worker == {
         'worker_id': 'worker_no_jobs', 'credential_status': 'active',
-        'presence': 'unknown', 'heartbeat_at': None, 'durable_state': 'unknown',
+        'presence': 'unknown', 'last_signal_at': None, 'heartbeat_at': None, 'durable_state': 'unknown',
         'assignment': None, 'capability': None, 'telemetry_ref': None, 'version_ref': None,
     }
     with closing(sqlite3.connect(path)) as db:
@@ -102,3 +102,31 @@ def test_registry_reads_telemetry_consent_and_freshness_separately_from_presence
     disabled, = registry_snapshot(path, clock=lambda: now + 16)['workers']
     assert not disabled['telemetry_ref']['enabled']
     assert disabled['telemetry_ref']['resources'] is None
+
+
+def test_presence_uses_newest_phone_signal_not_only_heartbeat(tmp_path):
+    from remote_worker_commands import WorkerCommands
+
+    path = tmp_path / 'arena.sqlite3'
+    now = 10_000
+    tokens = WorkerTokenStore(path, clock=lambda: now - 7000)
+    playing, commanded, silent = 'android_playing_01', 'android_commands_01', 'android_silent_01'
+    issued = {worker: tokens.issue(worker) for worker in (playing, commanded, silent)}
+    for worker, token in issued.items():
+        WorkerHeartbeatStore(path, clock=lambda: now - 6900).record(worker, token)
+    delivery = WorkerInferenceDelivery(path, clock=lambda: now - 4)
+    assert delivery.register_local_ready(playing, 'a' * 64, 4, machine_token=issued[playing]) == 'ready'
+    WorkerCommands(path, clock=lambda: now - 60).poll(commanded, True, machine_token=issued[commanded])
+
+    workers = {row['worker_id']: row for row in
+               registry_snapshot(path, clock=lambda: now, include_details=True)['workers']}
+    assert [(workers[name]['presence'], workers[name]['last_signal_at']) for name in (
+        playing, commanded, silent)] == [
+        ('online', now - 4), ('stale', now - 60), ('offline', now - 6900)]
+    assert workers[playing]['heartbeat_at'] == now - 6900
+    assert workers[playing]['readiness']['status'] == 'ready'
+
+    # A clock jump makes the newest signals unusable, never "online".
+    past, = [row for row in registry_snapshot(path, clock=lambda: now - 6950)['workers']
+             if row['worker_id'] == playing]
+    assert (past['presence'], past['last_signal_at']) == ('unknown', None)
