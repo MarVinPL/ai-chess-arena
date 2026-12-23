@@ -155,7 +155,10 @@ function app(){
  assert.equal(c.node('backgroundWork').hidden,false);
  const work=async on=>{c.node('allowBackground').checked=on;c.node('allowBackground').on.change();await c.settle();};
  await work(true);assert.equal(c.background,false);assert.equal(c.node('allowBackground').checked,false); // panel control is off
- await c.toggle(true);await work(true);assert.equal(c.background,true);
+ await c.toggle(true);assert.match(c.node('panelControlStatus').textContent,/gdy aplikacja jest na ekranie/);
+ await work(true);assert.equal(c.background,true);
+ assert.match(c.node('panelControlStatus').textContent,/także gdy aplikacja jest schowana/); // the text follows the switch
+ await work(false);assert.match(c.node('panelControlStatus').textContent,/na ekranie/);await work(true);
  c.document.hidden=true;c.calls.length=0;await c.command('start');assert.equal(c.phoneWorkerEnabled,true);
  assert.deepEqual(c.reasons(),[null]);
  c.background=false;c.calls.length=0;await c.command('stop');   // switched off in the notification

@@ -883,7 +883,7 @@ function setPanelControlFlag(name,on){
 function setStoppedOnPhone(on){setPanelControlFlag('stopped',on);}
 function renderPanelControl(){
  allowPanelControl.checked=panelControlFlag('allowed');
- panelControlStatus.textContent=allowPanelControl.checked?'Telefon słucha poleceń z panelu, gdy aplikacja jest na ekranie.'+(panelPush.key!==panelControlKey('allowed')?'':panelPush.ready?' Gdy jej nie ma, dostaniesz powiadomienie, jeśli Android na nie pozwala.':panelPush.error?' '+panelPush.error:''):'Sterowanie z panelu wyłączone.';
+ panelControlStatus.textContent=allowPanelControl.checked?window.arenaBackground===true?'Telefon słucha poleceń z panelu, także gdy aplikacja jest schowana.':'Telefon słucha poleceń z panelu, gdy aplikacja jest na ekranie. Włącz „Działaj w tle”, aby słuchał też po jej schowaniu.'+(panelPush.key!==panelControlKey('allowed')?'':panelPush.ready?' Gdy jej nie ma, dostaniesz powiadomienie, jeśli Android na nie pozwala.':panelPush.error?' '+panelPush.error:''):'Sterowanie z panelu wyłączone.';
 }
 // With "Działaj w tle" on, a hidden page keeps working. Native owns the switch.
 async function setBackgroundMode(enable){
@@ -896,6 +896,8 @@ async function setBackgroundMode(enable){
   if(enable===true)document.getElementById('backgroundStatus').textContent=String(error?.message||error).slice(0,200);
  }
  box.checked=window.arenaBackground;
+ // While a command runs, the status line shows it.
+ if(!panelCommandInFlight)renderPanelControl();
 }
 document.getElementById('allowBackground').addEventListener('change',()=>{
  const on=document.getElementById('allowBackground').checked;
