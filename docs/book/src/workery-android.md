@@ -397,3 +397,23 @@ Gdy oficjalny Worker nie odczyta listy wydań albo nie pobierze APK, można pobr
 ## Wspólny folder modeli (#959)
 
 „Wybierz wspólny folder” (sekcja „Model na telefon”, obie aplikacje) zapamiętuje dostęp do `Download/AiChessArena`; inny folder nie jest przyjmowany. Po wyborze system pobiera `<sha256>.gguf` prosto do tego folderu, bez prywatnej kopii, a plik pobrany przez drugą aplikację jest tylko sprawdzany (rozmiar, SHA-256). llama.cpp ładuje taki plik z uchwytu (`arena_llama_model_open_fd`), bo Android nie pozwala otworzyć go ścieżką. Plik w tym folderze mogą zmienić inne aplikacje albo użytkownik, dlatego pełny SHA-256 jest liczony przed każdym załadowaniem. Usunięcie modelu z panelu usuwa go też ze wspólnego folderu, więc znika dla obu aplikacji. Bez wybranego folderu działa prywatny cache jak dotąd. Paczka Qwen4 (nord) nie korzysta z tego folderu.
+
+## Centrum powiadomień (#487)
+
+Przycisk „Powiadomienia” w nagłówku pokazuje historię z tego telefonu z ostatnich 30 dni i liczbę nowych wpisów. Listę można filtrować i oznaczyć jako przeczytaną, a każdą kategorię wyłączyć. Wyłączona kategoria znika z listy i licznika, ale jej historia zostaje.
+
+| Kategoria | Wpisy | Źródło |
+| --- | --- | --- |
+| Połączenie | utrata i powrót połączenia | wynik istniejącego odczytu przydziału co 8 s |
+| Zadania | zatrzymanie przyjmowania zadań po błędzie, odbiór raportu STOP przez Arenę | wynik lokalnego kroku zadania |
+| Modele | start pobierania, model sprawdzony (SHA-256), błąd | „Pobierz” i polecenie z panelu |
+| Aktualizacje | APK sprawdzone, zainstalowane, niezainstalowane, błąd | te same fazy co historia z #375 |
+
+- Centrum tylko opisuje to, co aplikacja już wie. Nie wysyła zapytań do Areny i nie wpływa na zadania, STOP/ACK, dzierżawy, checkpointy ani aktualizacje. Błąd zapisu nie zmienia wyniku operacji.
+- Zmiana połączenia musi trwać co najmniej 10 s w kolejnych odczytach. Pierwszy stan po starcie i dłuższa przerwa w odczytach nie tworzą wpisu.
+- Powtórzenie tego samego zdarzenia zwiększa licznik wpisu i znów oznacza go jako nowy. Powtórka potwierdzonego wyniku jest pomijana.
+- Wysłanie prośby o instalację nie jest wynikiem. „Zainstalowana” pojawia się dopiero po potwierdzeniu wersji przez Package Manager.
+- Zapis leży w prywatnym katalogu `noBackupFilesDir/worker-notifications-v1`, osobno dla każdej pary adres Areny i identyfikator Workera (najwyżej 8 par, 500 wpisów na parę). Zawiera zamknięte kody, czas i liczby, bez tokenów, adresów, pozycji i treści błędów.
+- Zapis przerwany w połowie zostawia poprzednią wersję. Uszkodzona historia jest zgłaszana jako niedostępna, a nie jako pusta. Usuwa ją tylko „Usuń historię”, które kasuje historię wszystkich par.
+
+Ruchy w partii nie tworzą wpisów. Pobieranie paczki Qwen4 (nord), aktualizacje aplikacji testowej i nowe powiadomienia systemowe Androida z podziałem na kategorie nie są jeszcze podłączone. Na telefonie: NOT VERIFIED.

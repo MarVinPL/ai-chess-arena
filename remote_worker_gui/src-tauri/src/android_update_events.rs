@@ -70,6 +70,21 @@ impl Phase {
     }
 }
 
+/// Issue #487: the few phases worth an entry in the local notification center.
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+fn notice(op: &UpdateOperation, phase: Phase) -> Option<crate::worker_notifications::Notice> {
+    use crate::worker_notifications::{Kind, Notice};
+    let kind = match phase {
+        Phase::Verified => Kind::UpdateVerified,
+        Phase::ConfirmedAfterRestart => Kind::UpdateInstalled,
+        Phase::Cancelled(_) => Kind::UpdateNotInstalled,
+        Phase::Failed(_) => Kind::UpdateFailed,
+        // Accepted requests and callbacks are not results.
+        Phase::DownloadStarted | Phase::Downloaded | Phase::AwaitingConsent | Phase::InstallSubmitted => return None,
+    };
+    Some(Notice { version_code: op.target_version_code, ..Notice::new(kind, &op.operation_id) })
+}
+
 /// Identity of one operation. `operation_id` is the opaque native release
 /// selection ID (later stored as the session intent correlation), never a
 /// value invented by JavaScript.
@@ -135,6 +150,7 @@ mod sender {
         server: String,
         worker_id: String,
         event: serde_json::Value,
+        notice: Option<crate::worker_notifications::Notice>,
     }
 
     // One sequential queue keeps phases in the order they happened: the
@@ -153,9 +169,13 @@ mod sender {
         })
     }
 
-    async fn deliver(report: Report) -> Result<(), String> {
+    async fn deliver(mut report: Report) -> Result<(), String> {
         let _credential_use = crate::credential_use_permit()?;
         let token = crate::token_entry()?.get_password(&report.server, &report.worker_id)?;
+        // Local entry, kept also when the Arena cannot be reached.
+        if let Some(notice) = report.notice.take() {
+            crate::worker_notifications::note(&report.server, &report.worker_id, notice);
+        }
         crate::android_update_coordinator::post_update_event(
             &report.server, &report.worker_id, &token, report.event,
         ).await
@@ -168,7 +188,8 @@ mod sender {
         let Ok(event_id) = crate::android_update_coordinator::random_nonce() else { return };
         let Ok(now_ms) = crate::android_update_coordinator::system_unix_ms() else { return };
         let Some(event) = event_body(op, phase, &event_id, now_ms / 1000) else { return };
-        let _ = queue().send(Report { server: server.to_owned(), worker_id: worker_id.to_owned(), event });
+        let _ = queue().send(Report { server: server.to_owned(), worker_id: worker_id.to_owned(), event,
+            notice: super::notice(op, phase) });
     }
 }
 
@@ -230,6 +251,23 @@ mod tests {
         assert_eq!(sig["reason_code"], "signature_mismatch");
         let cancelled = event_body(&op(), Phase::Cancelled(CancelReason::Unknown), &"c".repeat(32), 1).unwrap();
         assert_eq!((cancelled["outcome"].as_str(), cancelled["reason_code"].as_str()), (Some("cancelled"), Some("unknown")));
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn only_verified_or_final_phases_become_notifications() {
+        use crate::worker_notifications::Kind;
+        for (phase, kind) in [
+            (Phase::DownloadStarted, None), (Phase::Downloaded, None), (Phase::AwaitingConsent, None),
+            (Phase::InstallSubmitted, None), (Phase::Verified, Some(Kind::UpdateVerified)),
+            (Phase::ConfirmedAfterRestart, Some(Kind::UpdateInstalled)),
+            (Phase::Cancelled(CancelReason::Unknown), Some(Kind::UpdateNotInstalled)),
+            (Phase::Failed(FailReason::DownloadError), Some(Kind::UpdateFailed)),
+        ] {
+            let made = notice(&op(), phase);
+            assert_eq!(made.as_ref().map(|n| n.kind), kind);
+            assert!(made.is_none_or(|n| n.version_code == Some(1007)));
+        }
     }
 
     #[test]

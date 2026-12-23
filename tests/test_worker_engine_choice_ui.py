@@ -27,7 +27,7 @@ def test_nord_test_and_arena_jobs_share_one_permit():
 
 
 def test_disabled_llama_only_stops_new_readiness():
-    body = rust_body("async fn execute_phone_inference_once(")
+    body = rust_body("async fn execute_phone_inference_step(")
     gate = body.index("llama_enabled_in(")
     # STOP recovery and an already assigned job come first and are not gated.
     # #869: the first check picks nord readiness (llama.cpp off), the second
