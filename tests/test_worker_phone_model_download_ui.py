@@ -17,7 +17,24 @@ def test_ui_lists_and_downloads_without_token():
     assert "invoke('list_phone_models'" in script and "invoke('download_phone_model'" in script
     assert "token" not in script.lower()
     assert "if(phoneWorkerEnabled)" in script  # no download while taking jobs
-    assert 'id="phoneModelDownload"' in HTML[HTML.index('<div id="nativeDiagnostics" hidden>'):]
+    # Models sit next to Start and the engines, not inside the folded diagnostics.
+    order = [HTML.index(f'id="{name}"') for name in
+             ("worker-tab-limits", "start", "panelControl", "workerEngines", "phoneModelDownload",
+              "nativePreferencesPanel", "nativeDiagnostics")]
+    assert order == sorted(order)
+    assert '<div id="phoneModelDownload" hidden>' in HTML
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node required")
+def test_size_limits_are_typed_in_gb_and_keep_every_byte():
+    code = HTML[HTML.index("function preferenceIsSize("):HTML.index("function validPreferenceValue(")]
+    subprocess.run(["node", "-e", code + """
+const assert=require('node:assert/strict'),key='ram_reserve_bytes';
+for(const v of [0,1,999999999,1500000000,10737418240,Number.MAX_SAFE_INTEGER])assert.equal(preferenceNumber(key,preferenceText(key,v)),v);
+assert.equal(preferenceText(key,1500000000),'1,5');assert.equal(preferenceNumber(key,'1.5'),1500000000);
+for(const bad of ['','01','1,','-1','1,0000000001','1 GB'])assert.ok(Number.isNaN(preferenceNumber(key,bad)));
+assert.equal(preferenceNumber('max_threads','4'),4);assert.ok(Number.isNaN(preferenceNumber('max_threads','4,5')));
+"""], check=True)
 
 
 def test_commands_registered_and_report_outcome():
