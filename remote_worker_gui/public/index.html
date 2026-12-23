@@ -933,7 +933,7 @@ async function runModelCommand(kind,command){
 // The Qwen4 pack (13 files, ~24 GB): the same commands as the two buttons on the
 // phone. A download takes long, so "done" means it has started.
 async function runPackCommand(kind,command){
- if(phoneWorkerEnabled||phoneWorkerRunning||phoneModelBusy||localModelProbeInFlight||comparisonStarted||testUpdateBusy)return 'busy';
+ if(phoneWorkerEnabled||phoneWorkerRunning||phoneModelBusy||comparisonStarted||testUpdateBusy)return 'busy';
  const invoke=window.__TAURI__.core.invoke;
  const pack=await invoke('nord_experiment_status');
  if(!pack.enabled){command.detail='Na telefonie włącz silnik Qwen4 (nord) w sekcji „Silniki”';return 'failed';}
