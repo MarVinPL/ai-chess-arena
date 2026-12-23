@@ -203,6 +203,8 @@ Zakładka „Aktualizacje” pokazuje ten przycisk po nieudanym sprawdzeniu, pob
 - Gdy coś innego zajmuje aplikację, komunikat mówi co, np. „Teraz trwa: porównanie silników”. Taka odmowa nie pokazuje już strony zapasowej.
 - Treść nie wchodzi pod zegar, otwór aparatu i pasek nawigacji telefonu, także podczas przewijania.
 - Pasek pobierania aktualizacji zajmuje całą szerokość karty.
+- Nagłówek rozróżnia „Niepołączony”, „Połączony” i „Błąd połączenia”. Po połączeniu obok stoi stan zadania: „Bez zadania”, „Zadanie przydzielone”, „Zadanie w toku”, „Ruch czeka na Arenę”, „Zadanie wstrzymane” albo „Stan zadania nieznany”, gdy odczyt się nie udał (#512). To tylko odczyt, nie zmienia blokad ani STOP.
+- Układ działa od szerokości 320 dp i przy tekście powiększonym do 200%: nic nie wychodzi poza ekran, przyciski, pola wyboru i rozwijane nagłówki mają co najmniej 48 px, a dolny pasek zakładek w razie potrzeby zajmuje dwa rzędy i nie zasłania treści (#512). Pilnuje tego test `tests/e2e/worker-layout.cjs` w Chromium. Nie zastępuje próby na telefonie z TalkBackiem (#473).
 - „Sprawdź stan zadań”, „Sprawdź polecenie STOP z Areny”, „Uzgodnij dzienniki aktualizacji” oraz odczyty rezerwacji i sesji instalatora są pod „Zaawansowane”. Ta część otwiera się sama, gdy rezerwacja aktualizacji blokuje zmianę tokenu.
 - Aplikacja nie szuka już serwera llama.cpp na porcie 8088. Silniki są w APK, a ich stan pokazuje sekcja „Silniki”.
 - Błędy pobierania modeli z Androida są po polsku.
