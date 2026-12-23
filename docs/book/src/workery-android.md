@@ -381,3 +381,7 @@ Obok są przyciski „1. Wybierz folder” (systemowy wybór folderu otwarty na 
 ## Strona zapasowa po błędzie aktualizacji (#949)
 
 Gdy oficjalny Worker nie odczyta listy wydań albo nie pobierze APK, można pobrać plik ze strony `/aktualizacje` (rozdział CI/CD) i zainstalować go na obecnej aplikacji. W aplikacji testowej odpowiedź 404 z indeksu jest teraz błędem. Wcześniej wyglądała jak „Masz najnowszą wersję testową”. Lista wydań oficjalnego Workera pochodzi z tego samego serwera co strona, więc awaria całego serwera Areny wyłącza obie.
+
+## Wspólny folder modeli (#959)
+
+„Wybierz wspólny folder” (sekcja „Model na telefon”, obie aplikacje) zapamiętuje dostęp do `Download/AiChessArena`; inny folder nie jest przyjmowany. Po wyborze system pobiera `<sha256>.gguf` prosto do tego folderu, bez prywatnej kopii, a plik pobrany przez drugą aplikację jest tylko sprawdzany (rozmiar, SHA-256). llama.cpp ładuje taki plik z uchwytu (`arena_llama_model_open_fd`), bo Android nie pozwala otworzyć go ścieżką. Plik w tym folderze mogą zmienić inne aplikacje albo użytkownik, dlatego pełny SHA-256 jest liczony przed każdym załadowaniem. Usunięcie modelu z panelu usuwa go też ze wspólnego folderu, więc znika dla obu aplikacji. Bez wybranego folderu działa prywatny cache jak dotąd. Paczka Qwen4 (nord) nie korzysta z tego folderu.

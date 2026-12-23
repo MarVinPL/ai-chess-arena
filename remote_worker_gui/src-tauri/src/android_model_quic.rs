@@ -211,13 +211,12 @@ fn download_verified_gguf_via_http3(
         }
         Ok(protocol)
     })?;
-    let metadata = fs::symlink_metadata(&target)
-        .map_err(|_| "Android nie zapisał zatwierdzonego GGUF")?;
-    if !metadata.file_type().is_file() || metadata.len() != approved.size_bytes {
+    let (mut file, _) = crate::android_model_cache::open_cached(&root, &approved.sha256)
+        .map_err(|_| "Nie można odczytać GGUF po transferze")?
+        .ok_or("Android nie zapisał zatwierdzonego GGUF")?;
+    if !file.metadata().is_ok_and(|m| m.is_file() && m.len() == approved.size_bytes) {
         return Err("Nieprawidłowy plik GGUF po transferze Android".into());
     }
-    let mut file = File::open(&target)
-        .map_err(|_| "Nie można odczytać GGUF po transferze")?;
     if !verify_model(&mut file, approved.size_bytes, &approved.sha256)
         .map_err(|_| "Nie udało się przeliczyć SHA-256 GGUF")? {
         return Err("GGUF po transferze nie przeszedł weryfikacji Rust".into());
@@ -319,7 +318,9 @@ where
     let operation = match fs::symlink_metadata(&target) {
         Ok(meta) if meta.file_type().is_file() => Operation::Reuse,
         Ok(_) => return Err("Invalid cache target".into()),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Operation::Prepare,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            if open_shared_model(&approved.sha256).is_some() { Operation::Reuse } else { Operation::Prepare }
+        }
         Err(_) => return Err("Cache target unavailable".into()),
     };
     gate.verify(operation, true)?;
@@ -378,6 +379,70 @@ where
         if let Some(observation) = observation { observation.publish(_gate.cache_mutation()); }
         Ok((path, protocol, proof, memory_estimate))
     }).await.map_err(|_| "Preparation transport task failed".to_owned())?
+}
+
+fn with_transport_class<T>(
+    action: impl FnOnce(&mut Env<'_>, &JObject<'_>, &JClass<'_>) -> Result<T, String>,
+) -> Result<T, String> {
+    with_android_files(move |env, context, _| {
+        let loader = env.call_method(context, jni::jni_str!("getClassLoader"), jni::jni_sig!("()Ljava/lang/ClassLoader;"), &[])
+            .map_err(|_| "Brak classloadera")?.l().map_err(|_| "Brak classloadera")?;
+        let name = env.new_string("pl.marvin.aichessarena.worker.WorkerQuicTransport")
+            .map_err(|_| "Brak nazwy mostu")?;
+        let class = env.call_method(&loader, jni::jni_str!("loadClass"), jni::jni_sig!("(Ljava/lang/String;)Ljava/lang/Class;"),
+            &[JValue::Object(name.as_ref())])
+            .map_err(|_| "Brak mostu Android")?.l().map_err(|_| "Brak mostu Android")?;
+        if class.is_null() { return Err("Brak mostu Android".into()); }
+        let class = unsafe { JClass::from_raw(env, class.into_raw()) };
+        action(env, context, &class)
+    })
+}
+
+/// The GGUF of this digest from the shared folder, if the person picked it (#959).
+pub(crate) fn open_shared_model(digest: &str) -> Option<File> {
+    use std::os::fd::FromRawFd;
+    if !crate::android_model_cache::valid_digest(digest) { return None; }
+    let fd = with_transport_class(|env, context, class| {
+        let sha = env.new_string(digest).map_err(|_| "Błąd identyfikatora GGUF")?;
+        env.call_static_method(class, jni::jni_str!("openSharedModel"),
+            jni::jni_sig!("(Landroid/content/Context;Ljava/lang/String;)I"),
+            &[JValue::Object(context), JValue::Object(&sha)])
+            .map_err(|_| "Brak dostępu do wspólnego folderu")?
+            .i().map_err(|_| "Błędna odpowiedź Android".into())
+    }).ok()?;
+    // SAFETY: Kotlin detached this descriptor, so it now has exactly one owner.
+    (fd >= 0).then(|| unsafe { File::from_raw_fd(fd) })
+}
+
+pub(crate) fn shared_model_digests() -> Vec<String> {
+    with_transport_class(|env, context, class| {
+        let result = env.call_static_method(class, jni::jni_str!("sharedModelDigests"),
+            jni::jni_sig!("(Landroid/content/Context;)Ljava/lang/String;"), &[JValue::Object(context)])
+            .map_err(|_| "Brak dostępu do wspólnego folderu")?
+            .l().map_err(|_| "Błędna odpowiedź Android")?;
+        crate::jni_bridge::object_to_string(env, result).map_err(|_| "Błędna odpowiedź Android".into())
+    }).map(|text: String| text.lines().filter(|d| crate::android_model_cache::valid_digest(d))
+        .map(str::to_owned).collect()).unwrap_or_default()
+}
+
+pub(crate) fn remove_shared_model(digest: &str) -> Result<bool, String> {
+    with_transport_class(|env, context, class| {
+        let sha = env.new_string(digest).map_err(|_| "Błąd identyfikatora GGUF")?;
+        env.call_static_method(class, jni::jni_str!("removeSharedModel"),
+            jni::jni_sig!("(Landroid/content/Context;Ljava/lang/String;)Z"),
+            &[JValue::Object(context), JValue::Object(&sha)])
+            .map_err(|_| "Brak dostępu do wspólnego folderu")?
+            .z().map_err(|_| "Błędna odpowiedź Android".into())
+    })
+}
+
+pub(crate) fn shared_folder_ready() -> Result<bool, String> {
+    with_transport_class(|env, context, class| {
+        env.call_static_method(class, jni::jni_str!("sharedFolderReady"),
+            jni::jni_sig!("(Landroid/content/Context;)Z"), &[JValue::Object(context)])
+            .map_err(|_| "Brak dostępu do wspólnego folderu")?
+            .z().map_err(|_| "Błędna odpowiedź Android".into())
+    })
 }
 
 /// Test app only: write and read back one small file in the public Downloads.

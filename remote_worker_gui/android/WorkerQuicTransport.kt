@@ -144,6 +144,125 @@ object WorkerQuicTransport {
 
     private const val INCOMING = "gguf-incoming"
 
+    // Shared model folder (#959): one copy of each GGUF for the official and the
+    // test app. Android gives the other app's files only through the folder the
+    // person picked, so everything goes through that grant.
+    private const val SHARED_FOLDER = "AiChessArena"
+    private const val SHARED_TREE_ID = "primary:Download/$SHARED_FOLDER"
+    private val sharedName = Regex("^[0-9a-f]{64}\\.gguf$")
+
+    private fun sharedTree(context: Context): Uri? = context.contentResolver.persistedUriPermissions
+        .firstOrNull {
+            it.isReadPermission && it.isWritePermission &&
+                DocumentsContract.getTreeDocumentId(it.uri) == SHARED_TREE_ID
+        }?.uri
+
+    private fun sharedDocuments(context: Context, tree: Uri): Map<String, Uri> {
+        val found = mutableMapOf<String, Uri>()
+        context.contentResolver.query(
+            DocumentsContract.buildChildDocumentsUriUsingTree(tree, SHARED_TREE_ID),
+            arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+            null, null, null
+        )?.use { cursor ->
+            while (cursor.moveToNext()) {
+                val name = cursor.getString(1) ?: continue
+                if (sharedName.matches(name)) {
+                    found[name] = DocumentsContract.buildDocumentUriUsingTree(tree, cursor.getString(0))
+                }
+            }
+        }
+        return found
+    }
+
+    private fun sharedDocument(context: Context, sha256: String): Uri? =
+        sharedTree(context)?.let { sharedDocuments(context, it)["$sha256.gguf"] }
+
+    /** Read-only descriptor owned by the caller, or -1 when the folder has no such file. */
+    @JvmStatic
+    fun openSharedModel(context: Context, sha256: String): Int = try {
+        require(hex.matches(sha256))
+        sharedDocument(context, sha256)
+            ?.let { context.contentResolver.openFileDescriptor(it, "r")?.detachFd() } ?: -1
+    } catch (e: Exception) {
+        -1
+    }
+
+    @JvmStatic
+    fun sharedModelDigests(context: Context): String = try {
+        sharedTree(context)?.let { tree ->
+            sharedDocuments(context, tree).keys.joinToString("\n") { it.removeSuffix(".gguf") }
+        } ?: ""
+    } catch (e: Exception) {
+        ""
+    }
+
+    @JvmStatic
+    fun removeSharedModel(context: Context, sha256: String): Boolean = try {
+        require(hex.matches(sha256))
+        sharedDocument(context, sha256)
+            ?.let { DocumentsContract.deleteDocument(context.contentResolver, it) } ?: false
+    } catch (e: Exception) {
+        false
+    }
+
+    @JvmStatic
+    fun sharedFolderReady(context: Context): Boolean = sharedTree(context) != null
+
+    /** True while this app's own system download of the shared file is unfinished. */
+    private fun ownDownloadUnfinished(context: Context, title: String): Boolean =
+        manager(context).query(DownloadManager.Query().setFilterByStatus(
+            DownloadManager.STATUS_PENDING or DownloadManager.STATUS_RUNNING or DownloadManager.STATUS_PAUSED
+        )).use { c ->
+            var found = false
+            while (c != null && c.moveToNext()) {
+                if (c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TITLE)) == title) found = true
+            }
+            found
+        }
+
+    private fun downloadShared(
+        context: Context, sourceUrl: String, sha256: String,
+        expectedBytes: Long, reserveBytes: Long
+    ): String {
+        var id = -1L
+        if (sharedDocument(context, sha256) == null ||
+            ownDownloadUnfinished(context, downloadTitle(sha256, true))) {
+            id = fetchInBackground(context, sourceUrl, sha256, expectedBytes, reserveBytes, true).second
+        }
+        val document = checkNotNull(sharedDocument(context, sha256)) { "GGUF missing from the shared folder" }
+        val sha = MessageDigest.getInstance("SHA-256")
+        var received = 0L
+        val header = ByteArray(4)
+        checkNotNull(context.contentResolver.openInputStream(document)) { "GGUF unreadable" }.use { input ->
+            val bytes = ByteArray(1024 * 1024)
+            while (true) {
+                val count = input.read(bytes)
+                if (count < 0) break
+                for (i in 0 until count) {
+                    if (received + i >= header.size) break
+                    header[(received + i).toInt()] = bytes[i]
+                }
+                received = Math.addExact(received, count.toLong())
+                check(received <= expectedBytes) { "GGUF exceeds approved size" }
+                sha.update(bytes, 0, count)
+            }
+        }
+        val actual = sha.digest().joinToString("") { "%02x".format(it) }
+        if (received != expectedBytes || actual != sha256 ||
+            !header.contentEquals(byteArrayOf(71, 71, 85, 70))) {
+            // Only our own download is removed; a file of the other app is left alone.
+            if (id >= 0) manager(context).remove(id)
+            error(if (id < 0 && received < expectedBytes) "GGUF in the shared folder is incomplete"
+                else "GGUF integrity check failed")
+        }
+        requirePreparation(true)
+        // The DownloadManager entry stays: removing it would delete the file.
+        return "download-manager"
+    }
+
+    private fun downloadTitle(sha256: String, shared: Boolean) =
+        "Model ${sha256.take(12)}" + if (shared) " (shared)" else ""
+
     /**
      * Issue #854: the Android system DownloadManager keeps downloading while the app
      * is in the background and resumes after network drops. It can only write to the
@@ -152,14 +271,16 @@ object WorkerQuicTransport {
      */
     private fun fetchInBackground(
         context: Context, sourceUrl: String, sha256: String,
-        expectedBytes: Long, reserveBytes: Long
+        expectedBytes: Long, reserveBytes: Long, shared: Boolean
     ): Pair<File, Long> {
         val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
         val external = context.getExternalFilesDir(null) ?: error("No external app storage")
-        val dir = File(external, INCOMING)
+        val dir = if (shared) File(
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), SHARED_FOLDER
+        ) else File(external, INCOMING)
         check(dir.isDirectory || dir.mkdir()) { "GGUF incoming dir unavailable" }
         val staged = File(dir, "$sha256.gguf")
-        val title = "Model ${sha256.take(12)}"
+        val title = downloadTitle(sha256, shared)
 
         var id = -1L
         manager.query(DownloadManager.Query()).use { c ->
@@ -177,15 +298,21 @@ object WorkerQuicTransport {
             val network = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
             check(!network.isActiveNetworkMetered) { "Connect to Wi-Fi to download a model" }
             check(!staged.exists() || staged.delete()) { "GGUF stale download cleanup unverified" }
-            // One copy from DownloadManager and one private copy exist for a moment.
+            // Private mode: the system copy and the private copy exist for a moment.
             check(external.usableSpace >=
-                Math.addExact(Math.multiplyExact(expectedBytes, 2L), reserveBytes)) { "insufficient_storage" }
+                Math.addExact(Math.multiplyExact(expectedBytes, if (shared) 1L else 2L), reserveBytes)) {
+                "insufficient_storage"
+            }
             id = manager.enqueue(DownloadManager.Request(Uri.parse(sourceUrl))
                 .setTitle(title)
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
                 .setAllowedOverMetered(false)
                 .setAllowedOverRoaming(false)
-                .setDestinationInExternalFilesDir(context, null, "$INCOMING/$sha256.gguf"))
+                .apply {
+                    if (shared) setDestinationInExternalPublicDir(
+                        Environment.DIRECTORY_DOWNLOADS, "$SHARED_FOLDER/$sha256.gguf")
+                    else setDestinationInExternalFilesDir(context, null, "$INCOMING/$sha256.gguf")
+                })
         }
 
         val deadline = System.nanoTime() + TimeUnit.HOURS.toNanos(2)
@@ -250,6 +377,9 @@ object WorkerQuicTransport {
             check((root.isDirectory || root.mkdir()) && !java.nio.file.Files.isSymbolicLink(root.toPath()))
             val complete = File(root, "$sha256.gguf")
             check(!java.nio.file.Files.exists(complete.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) { "GGUF target exists; validate/reconcile through Rust" }
+            if (sharedTree(context) != null) {
+                return downloadShared(context, sourceUrl, sha256, expectedBytes, reserveBytes)
+            }
             val pending = File(root, "$sha256.gguf.partial")
             // Only this function writes the staging file, and `busy` excludes a second
             // transfer in the single app process: a leftover is from a killed process.
@@ -257,7 +387,7 @@ object WorkerQuicTransport {
                 check(pending.delete()) { "GGUF stale partial cleanup unverified" }
             }
 
-            val (staged, id) = fetchInBackground(context, sourceUrl, sha256, expectedBytes, reserveBytes)
+            val (staged, id) = fetchInBackground(context, sourceUrl, sha256, expectedBytes, reserveBytes, false)
 
             check(pending.createNewFile()) { "GGUF partial exists; require trusted reconciliation" }
             partial = pending
@@ -405,7 +535,7 @@ object WorkerQuicTransport {
         context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
 }
 
-/** Test app only: asks once for one folder and remembers the permission. */
+/** Asks once for one folder and remembers the permission. */
 class WorkerFolderProbeActivity : android.app.Activity() {
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
@@ -425,7 +555,9 @@ class WorkerFolderProbeActivity : android.app.Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         val tree = data?.data
         if (resultCode == RESULT_OK && tree != null) {
-            contentResolver.takePersistableUriPermission(tree, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            contentResolver.takePersistableUriPermission(tree,
+                android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
         }
         finish()
     }
