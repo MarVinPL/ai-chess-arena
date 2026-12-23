@@ -224,3 +224,13 @@ def test_shared_model_folder_is_verified_and_loaded_from_the_descriptor():
     assert "arena_llama_model_open_fd" in (src / "android_llama_runtime.rs").read_text()
     guard = (src / "android_model_runtime_guard.rs").read_text()
     assert guard.index("open_cached(root, digest)") < guard.index("verify_model_cancellable(&mut file")
+
+
+def test_prepared_model_size_is_not_read_from_the_private_path():
+    lib = (BASE / "remote_worker_gui/src-tauri/src/lib.rs").read_text()
+    # A model in the shared folder has no file at the private path (#959).
+    assert 'symlink_metadata(&path).map_err(|_| "Brak pliku GGUF")' not in lib
+    assert lib.count("android_model_cache::cached_size(") == 2
+    quic = (BASE / "remote_worker_gui/src-tauri/src/android_model_quic.rs").read_text()
+    body = quic.split("async fn download_with_controlled_fallback", 1)[1]
+    assert body.index('"cache".into()') < body.index("if sdk >= 34")

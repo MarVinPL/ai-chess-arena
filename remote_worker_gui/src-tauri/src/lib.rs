@@ -549,8 +549,8 @@ async fn inspect_embedded_llama_engine() -> Result<serde_json::Value, String> {
 fn record_native_ready(path: &std::path::Path) -> Result<(), String> {
     let digest = path.file_name().and_then(|n| n.to_str())
         .and_then(|n| n.strip_suffix(".gguf")).ok_or("Nieprawidłowa nazwa GGUF")?;
-    let size = std::fs::symlink_metadata(path).map_err(|_| "Brak pliku GGUF")?.len();
     let root = path.parent().ok_or("Nieprawidłowy katalog GGUF")?;
+    let size = android_model_cache::cached_size(root, digest)?;
     android_native_readiness::record_prepared(root, digest, size)
 }
 
@@ -1009,7 +1009,12 @@ async fn poll_panel_command(server: String, worker_id: String, allowed: bool) ->
     {
         let cached = android_model_quic::android_gguf_cache_root()
             .map(|root| android_model_cache::cached_digests(&root)).unwrap_or_default();
-        android_update_coordinator::poll_panel_command(&server, &worker_id, allowed, cached).await
+        // With the switch off nothing about the comparison leaves the phone.
+        let comparison = if allowed {
+            tauri::async_runtime::spawn_blocking(|| engine_comparison_dir().ok()
+                .map(|dir| android_engine_comparison::report(&dir))).await.ok().flatten()
+        } else { None };
+        android_update_coordinator::poll_panel_command(&server, &worker_id, allowed, cached, comparison).await
     }
     #[cfg(not(target_os = "android"))]
     { let _ = (server, worker_id, allowed); Err("Android required".into()) }
@@ -1103,7 +1108,7 @@ async fn download_phone_model(app: tauri::AppHandle, server: String, worker_id: 
             record_native_ready(&path)?;
             let digest = path.file_name().and_then(|n| n.to_str())
                 .and_then(|n| n.strip_suffix(".gguf")).ok_or("Nieprawidłowa nazwa GGUF")?.to_owned();
-            let size = std::fs::symlink_metadata(&path).map_err(|_| "Brak pliku GGUF")?.len();
+            let size = android_model_cache::cached_size(path.parent().ok_or("Nieprawidłowy katalog GGUF")?, &digest)?;
             Ok::<_, String>((digest, size, memory_estimate))
         }.await;
         match outcome {

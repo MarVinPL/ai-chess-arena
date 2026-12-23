@@ -83,6 +83,13 @@ pub(crate) fn open_cached(root: &Path, digest: &str) -> Result<Option<(File, boo
     Ok(None)
 }
 
+/// Size of a cached model, private or shared. The path alone says nothing for a
+/// shared file: the app cannot stat it.
+pub(crate) fn cached_size(root: &Path, digest: &str) -> Result<u64, String> {
+    let (file, _) = open_cached(root, digest)?.ok_or("Brak pliku GGUF")?;
+    Ok(file.metadata().map_err(|_| "Brak pliku GGUF")?.len())
+}
+
 /// Read-only inventory of content-addressed GGUF files inside the Worker
 /// private cache. Inventory sizes are NOT an integrity verification or proof
 /// that any model is safe to execute/evict; loader rehashes actual bytes.

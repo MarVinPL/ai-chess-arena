@@ -33,6 +33,9 @@ REPORT_SECONDS = 120
 DOWNLOAD_REPORT_SECONDS = 1800
 MAX_CACHED = 16
 MAX_DETAIL = 200
+MAX_RUNS = 6
+_RUN_NAME = re.compile(r'[a-z0-9.-]{1,22}\Z')
+_RUN_FIELDS = ('done', 'total', 'accepted', 'good', 'blunders', 'mean_loss', 'random_loss', 'median_seconds')
 LISTENING_SECONDS = 30
 HISTORY_LIMIT = 5
 _ID = re.compile(r'[0-9a-f]{32}\Z')
@@ -57,6 +60,33 @@ class CommandRefused(ValueError):
     """Closed reason vocabulary for the panel."""
 
 
+def _comparison(report):
+    """The phone's engine comparison (#890): short rows of numbers, never moves or text."""
+    def number(value, *, whole):
+        if value is None and not whole:
+            return True
+        return type(value) in ((int,) if whole else (int, float)) and 0 <= value <= 1_000_000
+
+    def name(value):
+        return isinstance(value, str) and _RUN_NAME.fullmatch(value) is not None
+
+    if not (isinstance(report, dict) and set(report) == {'runs', 'live'}
+            and isinstance(report['runs'], list) and len(report['runs']) <= MAX_RUNS):
+        raise ValueError('Invalid comparison report')
+    runs = []
+    for row in report['runs']:
+        if not (isinstance(row, list) and len(row) in (1, 1 + len(_RUN_FIELDS)) and name(row[0])
+                and all(number(value, whole=index < 5) for index, value in enumerate(row[1:]))):
+            raise ValueError('Invalid comparison report')
+        runs.append({'name': row[0], **dict(zip(_RUN_FIELDS, row[1:]))})
+    live = report['live']
+    if live is not None:
+        if not (isinstance(live, list) and len(live) == 2 and name(live[0]) and number(live[1], whole=True)):
+            raise ValueError('Invalid comparison report')
+        live = {'name': live[0], 'done': live[1]}
+    return {'runs': runs, 'live': live}
+
+
 class WorkerCommands:
     def __init__(self, path, *, clock=time.time):
         self.path = str(path)
@@ -74,6 +104,8 @@ class WorkerCommands:
                 actor TEXT NOT NULL, updated_at REAL NOT NULL)''')
             db.execute('''CREATE TABLE IF NOT EXISTS worker_phone_models (
                 worker_id TEXT PRIMARY KEY, models TEXT NOT NULL, seen_at REAL NOT NULL)''')
+            db.execute('''CREATE TABLE IF NOT EXISTS worker_phone_comparisons (
+                worker_id TEXT PRIMARY KEY, report TEXT NOT NULL, seen_at REAL NOT NULL)''')
             db.execute('''CREATE UNIQUE INDEX IF NOT EXISTS worker_remote_commands_open
                 ON worker_remote_commands(worker_id) WHERE state IN ('queued','delivered')''')
 
@@ -177,17 +209,21 @@ class WorkerCommands:
                        (command_id, worker_id, kind, actor, now, now + TTL_SECONDS, model_id, version_id, sha256))
         return {'command_id': command_id, 'kind': kind, 'state': 'queued', 'expires_at': now + TTL_SECONDS}
 
-    def poll(self, worker_id, allowed, *, machine_token, cached=None):
+    def poll(self, worker_id, allowed, *, machine_token, cached=None, comparison=None):
         """Record the phone's switch and hand over at most one command, once.
 
         ``cached`` lists the SHA-256 of the GGUF files on the phone; apps that
-        send it can also download and remove models.
+        send it can also download and remove models. ``comparison`` is the progress
+        of the engine comparison; a poll without it keeps the last one, because the
+        app leaves it out when the request would be too large.
         """
         if type(allowed) is not bool:
             raise ValueError('Invalid remote control flag')
         if cached is not None and not (isinstance(cached, list) and len(cached) <= MAX_CACHED and all(
                 isinstance(item, str) and _DIGEST.fullmatch(item) for item in cached)):
             raise ValueError('Invalid cached models')
+        if comparison is not None:
+            comparison = _comparison(comparison)
         with closing(self._db()) as db, db:
             db.execute('BEGIN IMMEDIATE')
             now = self.clock()
@@ -200,7 +236,12 @@ class WorkerCommands:
                            "WHERE worker_id=? AND state IN ('queued','delivered')", (now, worker_id))
                 db.execute('DELETE FROM worker_push_tokens WHERE worker_id=?', (worker_id,))
                 db.execute('DELETE FROM worker_phone_models WHERE worker_id=?', (worker_id,))
+                db.execute('DELETE FROM worker_phone_comparisons WHERE worker_id=?', (worker_id,))
                 return {'state': 'none'}
+            if comparison is not None:
+                db.execute('INSERT INTO worker_phone_comparisons VALUES (?,?,?) ON CONFLICT(worker_id) DO UPDATE '
+                           'SET report=excluded.report,seen_at=excluded.seen_at',
+                           (worker_id, json.dumps(comparison), now))
             if cached is None:
                 db.execute('DELETE FROM worker_phone_models WHERE worker_id=?', (worker_id,))
             else:
@@ -296,6 +337,15 @@ def read_commands(path, *, clock=time.time):
                   if 'worker_agent_access' in tables else set())
         phone_models = (dict(db.execute('SELECT worker_id,models FROM worker_phone_models'))
                         if 'worker_phone_models' in tables else {})
+        comparisons = ({row[0]: {**json.loads(row[1]), 'seen_at': row[2]} for row in db.execute(
+            'SELECT worker_id,report,seen_at FROM worker_phone_comparisons')}
+            if 'worker_phone_comparisons' in tables else {})
+        for report in comparisons.values():
+            for run in report['runs']:  # the phone sends only the start of a model's digest
+                digest = run['name'][6:] if run['name'].startswith('llama-') else ''
+                names = [model['name'] for model in catalog if digest and model['sha256'].startswith(digest)]
+                if names:
+                    run['model'] = names[0].split(' [')[0].split('/')[-1]
         workers = {}
         for worker_id, allowed, seen_at, push in db.execute(
                 'SELECT worker_id,allowed,seen_at,EXISTS(SELECT 1 FROM worker_push_tokens t '
@@ -304,6 +354,7 @@ def read_commands(path, *, clock=time.time):
                                   'push': allowed == 1 and push == 1,
                                   'listening': allowed == 1 and 0 <= now - seen_at <= LISTENING_SECONDS,
                                   'agent': worker_id in agents,
+                                  'comparison': comparisons.get(worker_id),
                                   'models': (json.loads(phone_models[worker_id])
                                              if worker_id in phone_models else None),
                                   'commands': []}
