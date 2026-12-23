@@ -694,11 +694,11 @@ def _queue_snapshot(c, tournament, fixtures, live):
     items = []
     for position, (row, source) in enumerate(rows, 1):
         fixture = fixtures_by_id[row['id']]
-        local = (live.get('tournament_id') == tournament_id and live.get('pairing_id') == row['id']
-                 and live.get('executor') == 'local' and live.get('game_state') == 'active')
+        playing = (live.get('tournament_id') == tournament_id and live.get('pairing_id') == row['id']
+                   and live.get('executor') in ('local', 'remote') and live.get('game_state') == 'active')
         items.append({
             'pairing_id': row['id'], 'position': position, 'stage': row['stage'],
-            'status': row['status'], 'source': source, 'executor': 'local' if local else None,
+            'status': row['status'], 'source': source, 'executor': live['executor'] if playing else None,
             'white_name': fixture['white_name'], 'black_name': fixture['black_name'],
             'white_model': model_status(fixture['white_model_id']),
             'black_model': model_status(fixture['black_model_id']),
