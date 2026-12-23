@@ -1418,7 +1418,7 @@ impl WorkerReleaseChannel {
 
 #[cfg(any(not(target_os = "android"), test))]
 fn worker_release_version(tag: &str, channel: WorkerReleaseChannel) -> Option<[u64; 3]> {
-    let version = tag.strip_prefix("worker-v")?;
+    let (_, version) = android_update_asset::split_android_tag(tag)?;
     if channel == WorkerReleaseChannel::Latest { return numeric_version(version); }
     let (base, suffix) = version.split_once('-')?;
     if suffix.is_empty() || suffix.len() > 64 || suffix.starts_with('.')
@@ -2567,6 +2567,9 @@ mod version_tests {
     }
     #[test]
     fn same_version_prerelease_does_not_authorize_install() {
+        assert_eq!(worker_release_version("worker-android-v1.2.3", WorkerReleaseChannel::Latest), Some([1,2,3]));
+        assert_eq!(worker_release_version("worker-android-v1.2.3-test.1", WorkerReleaseChannel::PreRelease), Some([1,2,3]));
+        assert!(worker_release_version("worker-windows-v1.2.3", WorkerReleaseChannel::Latest).is_none());
         let base = worker_release_version("worker-v0.1.0-test.1", WorkerReleaseChannel::PreRelease).unwrap();
         assert_eq!(base, numeric_version("0.1.0").unwrap());
         assert!(!(base > numeric_version("0.1.0").unwrap()));

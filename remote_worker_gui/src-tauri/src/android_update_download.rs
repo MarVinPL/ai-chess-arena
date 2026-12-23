@@ -56,7 +56,7 @@ pub(crate) const MIRROR_PREFIX: &str = "https://apk.148-113-182-137.sslip.io/rel
 fn official_mirror_url(url: &Url, name: &str) -> bool {
     let Some(path) = url.as_str().strip_prefix(MIRROR_PREFIX) else { return false };
     path.split_once('/').is_some_and(|(tag, file)| {
-        file == name && tag.starts_with("worker-v")
+        file == name && crate::android_update_asset::split_android_tag(tag).is_some()
             && tag.bytes().all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
     })
 }
@@ -239,7 +239,9 @@ mod tests {
         let ok = |raw: String| official_mirror_url(&Url::parse(&raw).unwrap(), name);
         assert!(ok(format!("{MIRROR_PREFIX}worker-v0.1.13/{name}")));
         assert!(ok(format!("{MIRROR_PREFIX}worker-v0.1.13-test.2/{name}")));
+        assert!(ok(format!("{MIRROR_PREFIX}worker-android-v0.1.13/{name}")));
         for raw in [
+            format!("{MIRROR_PREFIX}worker-windows-v0.1.13/{name}"),
             format!("{MIRROR_PREFIX}worker-v0.1.13/other.apk"),
             format!("{MIRROR_PREFIX}worker-v0.1.13/x/{name}"),
             format!("{MIRROR_PREFIX}worker-v0.1.13/{name}?a=1"),
