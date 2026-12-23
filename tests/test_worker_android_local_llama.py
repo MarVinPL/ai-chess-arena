@@ -115,6 +115,15 @@ def test_android_diagnostic_is_bounded_and_read_only():
     assert 'diagnostic_and_generation_exclude_each_other_without_false_running' in LOCAL
 
 
+def test_android_page_no_longer_probes_an_external_llama_server():
+    assert 'checkLocalModel' not in UI
+    assert "invoke('inspect_phone_local_model')" not in UI
+    assert '8088' not in UI
+    section = UI.split('async function showNativeDiagnostics(', 1)[1].split('}\nvoid ', 1)[0]
+    assert "invoke('phone_inference_supported')" in section
+    assert "getElementById('nativeDiagnostics').hidden=false" in section
+
+
 def test_native_stop_delivery_ends_the_dispatch_invocation():
     dispatch = LIB.split('async fn execute_phone_inference_once(', 1)[1].split(
         '/// Arena is the sole owner of the chessboard', 1

@@ -496,6 +496,13 @@ let phoneWorkerEnabled=false;
 let phoneWorkerRunning=false;
 let phonePaired=false;
 let phoneSupported=false;
+async function showNativeDiagnostics(){
+ const invoke=window.__TAURI__?.core?.invoke;
+ if(document.hidden||typeof invoke!=='function')return;
+ try{if(await invoke('phone_inference_supported')===true)document.getElementById('nativeDiagnostics').hidden=false;}catch(_){}
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)void showNativeDiagnostics();});
+void showNativeDiagnostics();
 const diagnosticText=(id,text)=>{document.getElementById(id).textContent=text;};
 function gib(bytes){return Number.isSafeInteger(bytes)&&bytes>=0?(bytes/1073741824).toFixed(2)+' GiB':'Nieznane';}
 const runtimePhases={no_model:'Brak załadowanego modelu',loading:'Ładowanie modelu',
@@ -1327,7 +1334,6 @@ async function setupAndroidHardwarePanel(){
  try{
   if(await invoke('phone_inference_supported')===true){
    document.getElementById('androidHardwarePanel').hidden=false;
-   document.getElementById('nativeDiagnostics').hidden=false;
    document.getElementById('legacyResourceControls').hidden=true;
    document.getElementById('nativePreferencesPanel').hidden=false;
    await setupLocalResourceMonitoring(invoke);
