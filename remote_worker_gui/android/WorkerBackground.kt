@@ -22,7 +22,7 @@ import androidx.core.content.ContextCompat
  * Test app only (copied by build_nord_engine.sh when ARENA_TEST_APP_UPDATES=1):
  * the person's "Działaj w tle" switch. While on, a foreground service with a
  * visible notification keeps the process alive, so the page keeps collecting
- * panel commands, and a newer test build may install without Android's window.
+ * panel commands. Updates always ask in Android's own window.
  */
 object WorkerBackground {
     private const val PREFERENCES = "worker_background_v1"

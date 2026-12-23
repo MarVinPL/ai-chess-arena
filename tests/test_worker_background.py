@@ -24,10 +24,12 @@ def test_manifest_gets_service_receiver_and_permissions_once(tmp_path):
     assert receiver.get(NS + "exported") == "false"
 
 
-def test_only_the_test_app_build_adds_it_and_silent_update_needs_the_switch():
+def test_only_the_test_app_build_adds_it_and_update_always_asks():
     script = (ANDROID / "build_nord_engine.sh").read_text()
     condition = script.index('if [[ "${ARENA_TEST_APP_UPDATES:-}" == 1 ]]; then')
     assert condition < script.index("inject_background.py") < script.index("\nfi\n", condition)
     assert "WorkerBackground" not in (ANDROID / "inject_package_installer.py").read_text()
     update = (ANDROID / "WorkerTestUpdate.kt").read_text()
-    assert update.index("WorkerBackground.isEnabled(context)") < update.index("USER_ACTION_NOT_REQUIRED")
+    # HyperOS showed no install window when the app asked to skip it.
+    assert "setRequireUserAction" not in update
+    assert "UPDATE_PACKAGES_WITHOUT_USER_ACTION" not in inject.PERMISSIONS
