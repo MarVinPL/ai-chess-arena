@@ -5,7 +5,7 @@
 //! preparation. Advertising compares a cheap filesystem stamp, so it is a
 //! routing hint, not byte verification: `load_verified_embedded_model`
 //! re-verifies the full SHA-256 before every native load.
-use crate::android_model_cache::{model_path, valid_digest};
+use crate::android_model_cache::valid_digest;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, Metadata};
 use std::io::{Read, Write};
@@ -54,8 +54,9 @@ fn record_path(root: &Path) -> Result<PathBuf, String> {
 }
 
 fn model_meta(root: &Path, digest: &str) -> Option<Metadata> {
-    let meta = fs::symlink_metadata(model_path(root, digest).ok()?).ok()?;
-    meta.file_type().is_file().then_some(meta)
+    let (file, _) = crate::android_model_cache::open_cached(root, digest).ok()??;
+    let meta = file.metadata().ok()?;
+    meta.is_file().then_some(meta)
 }
 
 /// Remember the model just prepared and verified (exact size and SHA-256).

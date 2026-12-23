@@ -273,6 +273,9 @@ pub(crate) fn load_verified_embedded_model(
     let open: OpenModel = unsafe {
         std::mem::transmute(lib.symbol(c"arena_llama_model_open")?)
     };
+    let open_fd: unsafe extern "C" fn(c_int) -> c_int = unsafe {
+        std::mem::transmute(lib.symbol(c"arena_llama_model_open_fd")?)
+    };
     let close: CloseModel = unsafe {
         std::mem::transmute(lib.symbol(c"arena_llama_model_close")?)
     };
@@ -289,7 +292,12 @@ pub(crate) fn load_verified_embedded_model(
     gate.storage(0)?;
     gate.verify(Operation::Load, true)?;
     if cancelled() { return Err("GGUF loading cancelled".into()); }
-    if unsafe { open(raw_path.as_ptr()) } != 0 {
+    let status = if verified.shared {
+        unsafe { open_fd(verified.file.as_raw_fd()) }
+    } else {
+        unsafe { open(raw_path.as_ptr()) }
+    };
+    if status != 0 {
         return Err("Wbudowany silnik nie załadował modelu GGUF".into());
     }
     gate.mark_model_loaded();

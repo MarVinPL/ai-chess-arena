@@ -551,13 +551,18 @@ impl PreparationCleanupEvidence {
         if hold.purpose != "prepare_gguf" { return Err("Wrong resource purpose".into()); }
         let approved = hold.approved_model()?;
         crate::android_model_download::verify_partial_absent(root, &approved.sha256)?;
-        let target = crate::android_model_cache::model_path(root, &approved.sha256)?;
-        if !std::fs::symlink_metadata(&target).map(|m| m.file_type().is_file()).unwrap_or(false) {
-            return Err("Published GGUF unavailable".into());
-        }
-        let mut file = std::fs::File::open(target).map_err(|_| "GGUF readback failed")?;
+        let (mut file, shared) = crate::android_model_cache::open_cached(root, &approved.sha256)?
+            .ok_or("Published GGUF unavailable")?;
         let before = file.metadata().map_err(|_| "GGUF readback metadata unavailable")?;
-        let observation = crate::android_cache_observation::verify_joined_readback(window.cache_mutation(), root, &approved, &mut file, &before)?;
+        // The cache observation describes the private cache only; a shared file
+        // is verified here directly.
+        let observation = if shared {
+            if !crate::android_model_cache::verify_model(&mut file, approved.size_bytes, &approved.sha256)
+                .map_err(|_| "GGUF readback failed")? { return Err("GGUF readback failed".into()); }
+            None
+        } else {
+            crate::android_cache_observation::verify_joined_readback(window.cache_mutation(), root, &approved, &mut file, &before)?
+        };
         let estimate = crate::android_memory_estimate::after_verified_readback(&mut file, &before, &approved);
         if estimate.readback_changed() { return Err("GGUF changed during readback".into()); }
         // Keep cleanup identity separate from the optional memory analysis.

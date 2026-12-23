@@ -8,7 +8,9 @@
 //! created outside this API. Real embedded engine must own the guard until
 //! its worker threads and mappings are fully destroyed. The coordinator must
 //! separately supply a valid exclusive DB maintenance reservation.
-use crate::android_model_cache::{model_path, verify_model_cancellable};
+use crate::android_model_cache::{open_cached, verify_model_cancellable};
+#[cfg(test)]
+use crate::android_model_cache::model_path;
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{Seek, SeekFrom};
@@ -27,6 +29,8 @@ pub(crate) struct ModelSession {
     digest: String,
     // File descriptor retained for the lifetime of the guarded engine.
     pub(crate) file: File,
+    // From the shared folder: it cannot be reopened through /proc/self/fd.
+    pub(crate) shared: bool,
 }
 impl Drop for ModelSession {
     fn drop(&mut self) {
@@ -81,19 +85,16 @@ fn open_verified_session_inner(
         return Err("Trwa wyłączna konserwacja GGUF".into());
     }
     crate::android_cache_observation::invalidate();
-    let target = model_path(root, digest)?;
-    let root_meta = fs::symlink_metadata(root)
-        .map_err(|_| "Brak prywatnego katalogu GGUF".to_owned())?;
-    if !root_meta.file_type().is_dir() {
+    // A private root may be absent or wrong only if no shared file exists.
+    if fs::symlink_metadata(root).is_ok_and(|meta| !meta.file_type().is_dir()) {
         return Err("Nieprawidłowy katalog GGUF".into());
     }
-    let metadata = fs::symlink_metadata(&target)
-        .map_err(|_| "Brak GGUF do uruchomienia".to_owned())?;
-    if !metadata.file_type().is_file() || metadata.len() != expected_size {
+    let (mut file, shared) = open_cached(root, digest)
+        .map_err(|_| "Model GGUF jest nieprawidłowy".to_owned())?
+        .ok_or_else(|| "Brak GGUF do uruchomienia".to_owned())?;
+    if !file.metadata().is_ok_and(|meta| meta.is_file() && meta.len() == expected_size) {
         return Err("Model GGUF jest nieprawidłowy".into());
     }
-    let mut file = File::open(target)
-        .map_err(|_| "Nie udało się otworzyć GGUF".to_owned())?;
     if !verify_model_cancellable(&mut file, expected_size, digest, &cancelled)
         .map_err(|_| "Nie udało się sprawdzić GGUF".to_owned())? {
         return Err("GGUF nie przeszedł weryfikacji integralności".into());
@@ -105,7 +106,7 @@ fn open_verified_session_inner(
     *count = count.checked_add(1)
         .ok_or("Przekroczono licznik sesji GGUF")?;
     drop(active);
-    Ok(ModelSession { digest: digest.into(), file })
+    Ok(ModelSession { digest: digest.into(), file, shared })
 }
 
 /// Exclusive process-local update window. Blocks new managed GGUF model

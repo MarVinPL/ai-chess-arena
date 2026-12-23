@@ -69,6 +69,27 @@ fn regular_file(path: &Path) -> Result<Option<fs::Metadata>, String> {
     }
 }
 
+/// The private cache file, else the same digest in the shared folder (#959;
+/// the flag is true then). A shared file can be changed by others, so callers
+/// verify it on the descriptor they keep using.
+pub(crate) fn open_cached(root: &Path, digest: &str) -> Result<Option<(File, bool)>, String> {
+    if regular_file(&model_path(root, digest)?)?.is_some() {
+        let file = File::open(model_path(root, digest)?).map_err(|_| "Nie udało się otworzyć GGUF")?;
+        return Ok(Some((file, false)));
+    }
+    #[cfg(target_os = "android")]
+    return Ok(crate::android_model_quic::open_shared_model(digest).map(|file| (file, true)));
+    #[cfg(not(target_os = "android"))]
+    Ok(None)
+}
+
+/// Size of a cached model, private or shared. The path alone says nothing for a
+/// shared file: the app cannot stat it.
+pub(crate) fn cached_size(root: &Path, digest: &str) -> Result<u64, String> {
+    let (file, _) = open_cached(root, digest)?.ok_or("Brak pliku GGUF")?;
+    Ok(file.metadata().map_err(|_| "Brak pliku GGUF")?.len())
+}
+
 /// Read-only inventory of content-addressed GGUF files inside the Worker
 /// private cache. Inventory sizes are NOT an integrity verification or proof
 /// that any model is safe to execute/evict; loader rehashes actual bytes.
@@ -119,13 +140,15 @@ pub(crate) fn inspect_model_cache(root: &Path) -> Result<ModelCacheInventory, St
 
 /// SHA-256 of the cached GGUF files, for the panel. Bounded like the Arena's list.
 pub(crate) fn cached_digests(root: &Path) -> Vec<String> {
-    let Ok(entries) = fs::read_dir(root) else { return Vec::new() };
-    let mut digests: Vec<String> = entries.flatten()
+    let mut digests: Vec<String> = fs::read_dir(root).into_iter().flatten().flatten()
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
         .filter_map(|entry| entry.file_name().to_str()?.strip_suffix(".gguf")
             .filter(|digest| valid_digest(digest)).map(str::to_owned))
         .collect();
+    #[cfg(target_os = "android")]
+    digests.extend(crate::android_model_quic::shared_model_digests());
     digests.sort();
+    digests.dedup();
     digests.truncate(16);
     digests
 }
@@ -308,7 +331,12 @@ pub(crate) fn retire_model(root: &Path, digest: &str,
         return Err("Nieprawidłowy katalog cache GGUF".into());
     }
     let target = model_path(root, digest)?;
-    if regular_file(&target)?.is_none() { return Ok(false); }
+    if regular_file(&target)?.is_none() {
+        #[cfg(target_os = "android")]
+        return crate::android_model_quic::remove_shared_model(digest);
+        #[cfg(not(target_os = "android"))]
+        return Ok(false);
+    }
     fs::remove_file(target).map_err(|_| "Nie można usunąć nieużywanego modelu")?;
     Ok(true)
 }

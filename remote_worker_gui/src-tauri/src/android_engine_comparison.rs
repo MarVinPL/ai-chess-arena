@@ -393,8 +393,9 @@ pub(crate) mod android {
         use crate::android_resource_gate::{platform::Gate, Operation};
         require_no_update()?;
         let root = crate::android_model_quic::android_gguf_cache_root()?;
-        let size = fs::metadata(crate::android_model_cache::model_path(&root, &digest)?)
-            .map_err(|_| "Brak pobranego modelu GGUF")?.len();
+        let size = crate::android_model_cache::open_cached(&root, &digest)?
+            .and_then(|(file, _)| file.metadata().ok())
+            .ok_or("Brak pobranego modelu GGUF")?.len();
         let contender = llama_contender(&digest);
         // One nord process may still be warm from an Arena game (about 5 GB RAM).
         crate::android_nord_executor::shutdown_session()?;
