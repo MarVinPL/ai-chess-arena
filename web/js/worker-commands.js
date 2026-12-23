@@ -12,7 +12,7 @@
     refused: 'Telefon odmówił', expired: 'Wygasło bez odpowiedzi', replaced: 'Zastąpione nowszym poleceniem'
   };
   var REASONS = {
-    stopped_on_phone: 'na telefonie kliknięto Stop, więc Start trzeba tam nacisnąć ręcznie',
+    stopped_on_phone: 'na telefonie kliknięto Stop albo wyłączono zgodę; po Stopie wyślij Start jeszcze raz',
     not_connected: 'telefon nie ma sprawdzonego połączenia z Areną',
     busy: 'telefon jest zajęty (pobieranie, porównanie silników)',
     unsupported: 'ta aplikacja nie umie wykonać polecenia',
