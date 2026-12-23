@@ -21,7 +21,7 @@ def test_manual_link_only_on_validated_new_worker_apk():
     assert "info.release_notes_url" in GUI
     assert "updateNow.href=url;" in GUI
     assert "updateFallback.hidden=false;" in GUI
-    assert "github\\.com\\/MarVinPL\\/ai-chess-arena\\/releases\\/tag\\/worker-v" in GUI
+    assert "github\\.com\\/MarVinPL\\/ai-chess-arena\\/releases\\/tag\\/worker-(?:android-)?v" in GUI
     assert 'url.host_str() == Some("github.com")' in RUST
     assert 'url.path() == expected_path' in RUST
 

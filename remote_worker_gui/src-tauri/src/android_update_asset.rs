@@ -46,13 +46,23 @@ fn exact_release_download_url(raw: &str, tag: &str, filename: &str) -> bool {
         )
 }
 
+/// Android release tag families: the current name and the clearer one planned
+/// in #981. `worker-windows-*` matches neither.
+const ANDROID_TAG_PREFIXES: [&str; 2] = ["worker-v", "worker-android-v"];
+
+/// Family prefix and version part of an Android release tag.
+pub(crate) fn split_android_tag(tag: &str) -> Option<(&'static str, &str)> {
+    ANDROID_TAG_PREFIXES.into_iter()
+        .find_map(|prefix| tag.strip_prefix(prefix).map(|version| (prefix, version)))
+}
+
 /// Fail closed: zero or multiple eligible ARM64 APKs are ambiguous.
 /// A validated candidate is NOT permission to install.
 pub(crate) fn select_apk_candidate(release: &Value, expected_tag: &str)
     -> Option<ApkCandidate> {
     // Stable Worker tags only: a malformed tag or prerelease can never
     // become an Android installer candidate, even if its URL looks official.
-    let version = expected_tag.strip_prefix("worker-v")?;
+    let (_, version) = split_android_tag(expected_tag)?;
     crate::numeric_version(version)?;
     if release.get("tag_name")?.as_str()? != expected_tag
         || release.get("draft")?.as_bool()?
@@ -144,6 +154,20 @@ mod tests {
                     "https://github.com/MarVinPL/ai-chess-arena/releases/download/worker-v1.2.3/ai-chess-arena-worker-aarch64.apk"
             }]
         })
+    }
+
+    #[test]
+    fn both_android_tag_families_are_recognized_and_windows_is_not() {
+        assert_eq!(split_android_tag("worker-v1.2.3"), Some(("worker-v", "1.2.3")));
+        assert_eq!(split_android_tag("worker-android-v1.2.3-test.4"),
+            Some(("worker-android-v", "1.2.3-test.4")));
+        for tag in ["worker-windows-v1.2.3", "worker-android-1.2.3", "worker-index", "android-v1.2.3"] {
+            assert_eq!(split_android_tag(tag), None, "{tag}");
+        }
+        let renamed = release().to_string().replace("worker-v1.2.3", "worker-android-v1.2.3");
+        let renamed: Value = serde_json::from_str(&renamed).unwrap();
+        assert!(select_apk_candidate(&renamed, "worker-android-v1.2.3").is_some());
+        assert!(select_apk_candidate(&renamed, "worker-v1.2.3").is_none());
     }
 
     #[test]

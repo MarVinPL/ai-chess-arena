@@ -257,6 +257,8 @@ C5.3E.2 przygotowuje W10 w izolowanym AppPlugin.kt: bezpośrednie publiczne API 
 
 Rejestr wydań Androida (`tools/android_release_registry.py`, [#815](https://github.com/MarVinPL/ai-chess-arena/issues/815)) uznaje za historię Androida tylko tagi i wydania `worker-v*`. Tagi Workera Windows (`worker-windows-*`) mają własną przestrzeń i nie blokują feedu `/api/android-worker/release-candidates/v1` ani zaufanego wydania APK; nieznany tag `worker-v*` nadal blokuje rejestr. Starsze wydania mogą być usunięte z GitHuba (tag zostaje): rejestr pomija skasowane wydanie, a kanał wraca do poprzedniego albo jest pusty (#856).
 
+Aplikacja rozumie dwie nazwy tagów wydań Androida: obecną `worker-vX.Y.Z` i planowaną `worker-android-vX.Y.Z` ([#981](https://github.com/MarVinPL/ai-chess-arena/issues/981)), także z `-test.N`. Nazwa pliku APK musi używać tego samego przedrostka co tag. Wersje do 0.1.17 odrzucają całą listę wydań, gdy zawiera nową nazwę, dlatego rejestr i workflow publikacji używają `worker-v` do czasu wydania APK z tą obsługą.
+
 Zaufane wydanie (`worker-android-trusted-release.yml`) od 20.12.2026 odczytuje skrót certyfikatu podpisanego APK tak samo, akceptując format Build Tools 37 (`V3.0 Signer:`) i dawny (`Signer #1`); oczekiwany certyfikat pozostaje ten sam.
 
 W kroku weryfikacji podpisu CI (`android-worker-apk.yml`, #652) wynik `apksigner verify --print-certs` jest zapisywany do zmiennej przed odczytem skrótu SHA-256 certyfikatu przez `awk`, co zapobiega błędom `SIGPIPE` pod `set -euo pipefail` bez zmiany zasad weryfikacji podpisu ani polityki compile-only.
