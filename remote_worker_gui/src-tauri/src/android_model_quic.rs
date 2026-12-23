@@ -243,6 +243,13 @@ where P: FnMut(u64, u64) + Send + 'static, L: FnMut(bool) -> Result<(), String> 
         env.get_static_field(jni::jni_str!("android/os/Build$VERSION"), jni::jni_str!("SDK_INT"), jni::jni_sig!("I"))
             .map_err(|_| "Brak wersji Android")?.i().map_err(|_| "Brak wersji Android".into())
     })?;
+    // Already in the private cache: nothing to transfer. The caller reads it back
+    // and verifies the full SHA-256 before reporting it prepared.
+    let cached = model_path(&android_gguf_cache_root()?, &approved.sha256)?;
+    if fs::symlink_metadata(&cached).is_ok_and(|meta| meta.file_type().is_file()) {
+        check_preparation_lease(true)?;
+        return Ok((cached, "cache".into()));
+    }
     if sdk >= 34 {
         let check: Arc<Mutex<PreparationCheck>> = Arc::new(Mutex::new(Box::new(move |force| {
             if crate::android_update_recovery::load_pending()?.is_some()
