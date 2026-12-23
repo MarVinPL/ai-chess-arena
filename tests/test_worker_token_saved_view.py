@@ -28,3 +28,8 @@ def test_hidden_attribute_beats_display_rules():
 
 def test_connection_check_updates_the_entry_view():
     assert "if(!ok||!document.getElementById('code').value)applyTokenEntryView(ok);" in HTML
+
+
+def test_save_error_is_shown_next_to_the_button():
+    save = HTML[HTML.index("getElementById('saveToken').addEventListener"):HTML.index("getElementById('forgetToken').addEventListener('click',async")]
+    assert "setConnectionFeedback('error',tokenMessage.textContent)" in save
