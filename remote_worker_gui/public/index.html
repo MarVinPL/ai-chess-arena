@@ -920,9 +920,9 @@ function setPanelControlFlag(name,on){
 function setStoppedOnPhone(on){setPanelControlFlag('stopped',on);}
 function renderPanelControl(){
  allowPanelControl.checked=panelControlFlag('allowed');
- panelControlStatus.textContent=allowPanelControl.checked?'Telefon słucha poleceń z panelu, gdy aplikacja jest na ekranie.'+(panelPush.key!==panelControlKey('allowed')?'':panelPush.ready?' Gdy jej nie ma, dostaniesz powiadomienie, jeśli Android na nie pozwala.':panelPush.error?' '+panelPush.error:''):'Sterowanie z panelu wyłączone.';
+ panelControlStatus.textContent=allowPanelControl.checked?window.arenaBackground===true?'Telefon słucha poleceń z panelu, także gdy aplikacja jest schowana.':'Telefon słucha poleceń z panelu, gdy aplikacja jest na ekranie. Włącz „Działaj w tle”, aby słuchał też po jej schowaniu.'+(panelPush.key!==panelControlKey('allowed')?'':panelPush.ready?' Gdy jej nie ma, dostaniesz powiadomienie, jeśli Android na nie pozwala.':panelPush.error?' '+panelPush.error:''):'Sterowanie z panelu wyłączone.';
 }
-// Test app: with "Działaj w tle" on, a hidden page keeps working. Native owns the switch.
+// With "Działaj w tle" on, a hidden page keeps working. Native owns the switch.
 async function setBackgroundMode(enable){
  const box=document.getElementById('allowBackground');
  try{
@@ -933,6 +933,31 @@ async function setBackgroundMode(enable){
   if(enable===true)document.getElementById('backgroundStatus').textContent=String(error?.message||error).slice(0,200);
  }
  box.checked=window.arenaBackground;
+ // While a command runs, the status line shows it.
+ if(!panelCommandInFlight)renderPanelControl();
+}
+// An update ends the process, and Android's installer window failed with background
+// work on. Switch both off for the install, remember them, and bring them back when
+// the app starts again or the install did not happen.
+const RESUME_KEY='arena-resume-after-update';
+async function pauseForUpdate(){
+ const saved={jobs:phoneWorkerEnabled,background:window.arenaBackground===true,at:Date.now()};
+ if(!saved.jobs&&!saved.background)return;
+ try{localStorage.setItem(RESUME_KEY,JSON.stringify(saved));}catch(_){return;}
+ if(saved.jobs)stopNewPhoneJobs();
+ if(saved.background){
+  try{await window.__TAURI__.core.invoke('suspend_background_for_update');window.arenaBackground=false;document.getElementById('allowBackground').checked=false;}catch(_){}
+ }
+}
+async function resumeAfterUpdate(){
+ let saved=null;
+ try{saved=JSON.parse(localStorage.getItem(RESUME_KEY));localStorage.removeItem(RESUME_KEY);}catch(_){}
+ // An old note would start a phone nobody expects to start.
+ if(!saved||!(Date.now()-saved.at<1800000))return;
+ if(saved.background&&panelControlFlag('allowed'))await setBackgroundMode(true);
+ if(!saved.jobs||panelControlFlag('stopped'))return;
+ if(!phonePaired&&!await checkConnectionFromPanel())return;
+ if(!panelControlFlag('stopped'))activatePhoneJobPolling();
 }
 document.getElementById('allowBackground').addEventListener('change',()=>{
  const on=document.getElementById('allowBackground').checked;
@@ -996,7 +1021,7 @@ async function runPackCommand(kind,command){
 // The test app only. Installing ends the process, so "done" is reported as soon
 // as the APK is here; Android's window still asks the person to confirm.
 async function runUpdateCommand(command){
- if(phoneWorkerEnabled||phoneWorkerRunning||phoneModelBusy||comparisonStarted||testUpdateBusy)return 'busy';
+ if(phoneWorkerRunning||phoneModelBusy||comparisonStarted||testUpdateBusy)return 'busy';
  const check=await testUpdateCheck();
  if(!check){command.detail=testUpdateEl('State').textContent.slice(0,200);return 'failed';}
  if(!check.supported)return 'unsupported';
@@ -1107,6 +1132,7 @@ void (async()=>{
  await setBackgroundMode(null);
  // The service does not survive an app restart or update: start it again.
  if(window.arenaBackground)await setBackgroundMode(panelControlFlag('allowed'));
+ await resumeAfterUpdate();
  void pollPanelCommand();
 })();
 
@@ -2201,13 +2227,16 @@ async function installSelectedWorkerApk(selectionId){
  releaseChannel.disabled=true;
  document.getElementById('checkUpdate').disabled=true;
  apkStatus.textContent='Weryfikowanie APK i rezerwowanie instalacji…';
+ let submitted=false;
+ if(typeof pauseForUpdate==='function'&&!phoneWorkerRunning)await pauseForUpdate();
  try{
   const result=await invoke('install_downloaded_worker_apk',{
    selectionId,
    server:document.getElementById('server').value.trim(),
    workerId:document.getElementById('workerId').value.trim()
   });
-  apkStatus.textContent=result==='submitted'
+  submitted=result==='submitted';
+  apkStatus.textContent=submitted
    ?'Przekazano APK do instalatora Android. Potwierdź aktualizację w systemie. Po uruchomieniu nowej wersji nastąpi sprawdzenie.'
    :'Niepotwierdzony stan instalatora Android.';
   await refreshUpdateRecoveryStatus();
@@ -2217,6 +2246,8 @@ async function installSelectedWorkerApk(selectionId){
   await refreshUpdateRecoveryStatus();
  }finally{
   installingWorkerApk=false;
+  // Submitted and still running 3 minutes later means Android did not install.
+  if(typeof resumeAfterUpdate==='function'){if(submitted)setTimeout(()=>{void resumeAfterUpdate();},180000);else await resumeAfterUpdate();}
   releaseChannel.disabled=false;
   document.getElementById('checkUpdate').disabled=false;
   hideReleaseLink();
@@ -2238,6 +2269,7 @@ async function reconcileInstalledApkAtStartup(){
   if(state==='installed_confirmed'){
    apkStatus.textContent='Android potwierdził nową wersję. Odbieranie nowych zadań można wznowić po kontroli Areny; przerwany checkpoint wymaga osobnego uzgodnienia.';
   }else if(state==='installation_cancelled'){
+   if(typeof resumeAfterUpdate==='function')await resumeAfterUpdate();
    apkStatus.textContent='Android potwierdził nieudaną lub anulowaną instalację. Oryginalna aplikacja działa; koordynator uzgodnił zwolnienie blokady.';
   }else if(state==='not_confirmed'){
    apkStatus.textContent='Instalacja nie jest potwierdzona: wynik Androida lub uruchomiona wersja Workera nie pozwala zakończyć aktualizacji.';
@@ -2809,9 +2841,10 @@ async function testUpdateInstall(){
  if(typeof invoke!=='function'||testUpdateBusy||!testUpdate)return;
  const state=testUpdateEl('State'),progress=testUpdateEl('Progress');
  // Installing ends the process, also between two moves of an Arena game.
- if(phoneWorkerEnabled||phoneWorkerRunning){state.textContent='Najpierw zatrzymaj odbieranie zadań Areny.';return state.textContent;}
+ if(phoneWorkerRunning){state.textContent='Najpierw zatrzymaj odbieranie zadań Areny.';return state.textContent;}
  testUpdateLock(true);progress.value=0;progress.hidden=false;
  state.textContent='Pobieram '+testUpdate.version+'. Nie zamykaj aplikacji. Model zostaje na telefonie.';
+ if(typeof pauseForUpdate==='function')await pauseForUpdate();
  try{state.textContent=await invoke('test_app_update_install',{versionCode:testUpdate.version_code});}
  catch(error){
   state.textContent=String(error);
@@ -2819,7 +2852,8 @@ async function testUpdateInstall(){
   if(!/^(Zezwól|Instalacja anulowana|Teraz trwa|Inna lokalna operacja|Najpierw przerwij)/.test(String(error)))updateSourceFailed('test',true);
   return state.textContent;
  }
- finally{progress.hidden=true;testUpdateLock(false);}
+ // Still here: nothing was installed.
+ finally{progress.hidden=true;testUpdateLock(false);if(typeof resumeAfterUpdate==='function')await resumeAfterUpdate();}
 }
 if(window.__TAURI__?.event?.listen){
  void window.__TAURI__.event.listen('test-app-update-progress',event=>{
