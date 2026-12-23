@@ -452,17 +452,8 @@ pub(crate) fn shared_folder_ready() -> Result<bool, String> {
     })
 }
 
-/// Test app only: write and read back one small file in the public Downloads.
-pub(crate) fn probe_downloads_folder() -> Result<String, String> {
-    call_folder_probe(jni::jni_str!("probeDownloadsFolder"))
-}
-
 pub(crate) fn pick_probe_folder() -> Result<String, String> {
     call_folder_probe(jni::jni_str!("pickProbeFolder"))
-}
-
-pub(crate) fn test_probe_folder_path() -> Result<String, String> {
-    call_folder_probe(jni::jni_str!("testProbeFolderPath"))
 }
 
 fn call_folder_probe(method: &'static jni::strings::JNIStr) -> Result<String, String> {
@@ -477,9 +468,9 @@ fn call_folder_probe(method: &'static jni::strings::JNIStr) -> Result<String, St
         if class.is_null() { return Err("Brak mostu".into()); }
         let result = env.call_static_method(unsafe { JClass::from_raw(env, class.into_raw()) }, method,
             jni::jni_sig!("(Landroid/content/Context;)Ljava/lang/String;"), &[JValue::Object(context)])
-            .map_err(|_| "Test folderu nie ruszył")?.l().map_err(|_| "Brak wyniku testu")?;
-        if result.is_null() { return Err("Brak wyniku testu".into()); }
-        Ok(crate::jni_bridge::object_to_string(env, result).map_err(|_| "Nieprawidłowy wynik testu")?)
+            .map_err(|_| "Wybór folderu nie ruszył")?.l().map_err(|_| "Brak odpowiedzi Android")?;
+        if result.is_null() { return Err("Brak odpowiedzi Android".into()); }
+        Ok(crate::jni_bridge::object_to_string(env, result).map_err(|_| "Błędna odpowiedź Android")?)
     })
 }
 

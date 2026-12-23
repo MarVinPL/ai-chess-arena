@@ -50,6 +50,18 @@
       : item.state === 'queued' && item.push ? text + (item.push === 'sent' ? ' (powiadomienie wysłane)' : ' (powiadomienie nie wyszło)') : text;
   }
 
+  function describeRun(run, live) {
+    var name = run.name === 'nord-r13' ? 'nord · Qwen4-35B'
+      : run.name.indexOf('llama-') === 0 ? 'llama.cpp · ' + (run.model || 'model ' + run.name.slice(6, 14)) : run.name;
+    if (run.done === undefined) return name + ': zapis wyników jest uszkodzony';
+    function number(value, digits) { return value === null ? '—' : value.toFixed(digits).replace('.', ','); }
+    function pawns(cp) { return number(cp === null ? null : cp / 100, 2); }
+    return name + ': ' + run.done + '/' + run.total + (live && live.name === run.name ? ' (trwa)' : '')
+      + ' · legalne ' + run.accepted + ' · dobre ' + run.good + ' · błędy ' + run.blunders
+      + ' · średnia strata ' + pawns(run.mean_loss) + ' pionka (losowy ruch ' + pawns(run.random_loss) + ')'
+      + ' · mediana ' + number(run.median_seconds, 1) + ' s';
+  }
+
   function build() {
     var phone = el('p', { id: 'worker-command-phone' });
     var status = el('p', { id: 'worker-command-status', role: 'status', 'aria-live': 'polite' });
@@ -61,6 +73,7 @@
       return button;
     });
     var models = el('ul', { id: 'worker-command-models', 'class': 'worker-command-history' });
+    var comparison = el('ul', { id: 'worker-command-comparison', 'class': 'worker-command-history' });
     var agent = el('input', { type: 'checkbox', id: 'worker-command-agent' });
     agent.addEventListener('change', function () {
       var asked = worker, on = agent.checked;
@@ -76,6 +89,7 @@
       el('h3', { text: 'Steruj aplikacją' }), phone,
       el('div', { 'class': 'worker-command-buttons' }, buttons),
       el('h4', { text: 'Modele na telefonie' }), models,
+      el('h4', { text: 'Porównanie silników' }), comparison,
       el('label', {}, [agent, el('span', { text: ' Pozwól Claude’owi wysyłać polecenia do tej aplikacji' })]),
       status, history
     ]);
@@ -112,11 +126,20 @@
       });
     }
 
+    function renderComparison(report) {
+      comparison.textContent = '';
+      var runs = report ? report.runs : [];
+      if (!runs.length) comparison.appendChild(el('li', { text: report ? 'Na telefonie nie ma jeszcze wyników.' : 'Telefon nie przysłał jeszcze wyników.' }));
+      runs.forEach(function (run) { comparison.appendChild(el('li', { text: describeRun(run, report.live) })); });
+      if (runs.length) comparison.appendChild(el('li', { text: 'Stan z ' + clock(report.seen_at) + '.' }));
+    }
+
     function enable(on) { buttons.forEach(function (button) { button.disabled = !on; }); }
     function render(data) {
       var entry = (data.workers || []).filter(function (item) { return item.worker_id === worker; })[0];
       history.textContent = '';
       renderModels(entry, data.catalog);
+      renderComparison(entry && entry.comparison);
       agent.checked = !!(entry && entry.agent);
       agent.disabled = !entry || !data.enabled;
       if (!data.enabled) { phone.textContent = ERRORS.disabled; enable(false); return; }
@@ -166,7 +189,7 @@
       });
     }
     window.ArenaWorkerActions.register('command', 'Steruj aplikacją', block, [],
-      function () { worker = null; window.clearTimeout(timer); history.textContent = ''; phone.textContent = ''; models.textContent = ''; shown = null; },
+      function () { worker = null; window.clearTimeout(timer); history.textContent = ''; phone.textContent = ''; models.textContent = ''; comparison.textContent = ''; shown = null; },
       function (workerId) { worker = workerId; enable(false); load(); });
   }
 
