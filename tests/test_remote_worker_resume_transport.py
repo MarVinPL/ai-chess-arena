@@ -76,6 +76,9 @@ class Paused:
     def sign(self, message):
         return self.signer.sign(message, ec.ECDSA(hashes.SHA256()))
 
+    def between(self, step):
+        """Hook after each durable step of stop(); failure tests inject restarts here."""
+
     def stop(self, *, instance="1" * 32, hold=HOLD, completed=None):
         """The genuine supervised STOP path; no test-only shortcut around the ACK."""
         self.lease = self.post("job-poll", self.who)[1]["job"]["lease_token"]
@@ -87,16 +90,20 @@ class Paused:
             done = {**started, "uci": completed}
             self.pause.record_supervised_completion(done, self.sign(observation_bytes("completed", done)))
         self.request_id = self.pause.request(WORKER, JOB)
+        self.between("requested")
         assert self.post("native-stop-report", {**self.who, "job_id": JOB, "request_id": self.request_id,
                                                 "lease_token": self.lease})[0] == 200
+        self.between("reported")
         if not completed:
             terminated = {**started, "request_id": self.request_id}
             self.pause.acknowledge_native_stop_from_arena(
                 terminated, self.sign(observation_bytes("terminated", terminated)))
+        self.between("acknowledged")
         self.sha, = self.sql("SELECT ack_checkpoint_sha256 FROM worker_update_pause_requests")[0]
         self.pause.finalize_supervised_update(
             WORKER, JOB, self.request_id, machine_token=self.token, origin=ORIGIN, lease_sha256=lease_sha,
             checkpoint_sha256=self.sha, release_operation_id="d" * 64, hold_token=hold)
+        self.between("finalized")
         self.pause.jobs.release_update_hold(WORKER, hold)
 
     def binding(self, **changes):
@@ -343,6 +350,7 @@ def http(paused, monkeypatch):
                 return reply.status, reply.headers, reply.read()
         except error.HTTPError as exc:
             return exc.code, exc.headers, exc.read()
+    send.port = api.server_port
     try:
         yield send
     finally:
