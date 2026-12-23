@@ -30,11 +30,12 @@ pub(crate) struct Limits {
     /// How long a failing server may be retried before the next source is used.
     pub(crate) retrying: Duration,
     /// How long the app watches; the system goes on downloading after that.
+    /// Below the page's 30 minutes for resuming Arena jobs paused for an update.
     pub(crate) watching: Duration,
 }
 #[cfg(target_os = "android")]
 pub(crate) const LIMITS: Limits = Limits {
-    poll: Duration::from_secs(1), retrying: Duration::from_secs(90), watching: Duration::from_secs(30 * 60),
+    poll: Duration::from_secs(1), retrying: Duration::from_secs(90), watching: Duration::from_secs(20 * 60),
 };
 
 #[derive(Debug, PartialEq, Eq)]
