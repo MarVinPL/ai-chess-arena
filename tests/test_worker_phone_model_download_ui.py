@@ -140,3 +140,18 @@ void run(model,button);const bar=item.find('progress');
 for(const [a,b] of [[5,100],[-1,200000000],[200000001,200000000],[NaN,200000000]])send(a,b);
 assert.equal(bar.value,0);
 """)
+
+
+def test_sha256_check_reports_percent_and_notifies():
+    """#967: the check after the download is visible on the page and outside the app."""
+    quic = (ROOT / "src-tauri" / "src" / "android_model_quic.rs").read_text()
+    kotlin = (ROOT / "android" / "WorkerQuicTransport.kt").read_text()
+    body = LIB[LIB.index("async fn download_phone_model"):]
+    body = body[:body.index("\n}\n")]
+    assert "VerifyProgressScope::enter" in body and '"verify": true' in body
+    assert body.index("drop(verify_scope)") < body.index("Model gotowy")
+    assert "Pobieranie nieudane: {error}" in body
+    # Both Kotlin hashing passes (shared folder and private cache) report.
+    assert kotlin.count("nativeVerifyProgress(received, expectedBytes)") == 2
+    assert 'jni::jni_str!("nativeVerifyProgress"), jni::jni_str!("(JJ)V")' in quic
+    assert "fun notifyModel(context: Context, text: String, permille: Int, ongoing: Boolean)" in kotlin
