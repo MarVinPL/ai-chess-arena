@@ -141,6 +141,8 @@ Tabela `worker_labels` (worker_id, label, updated_at, updated_by) przechowuje na
 
 Pobieranie modelu z telefonu (#830): klasa `WorkerPreparationRequests` w `remote_worker_resource_reservations.py` obsługuje trasy maszynowe `resource-models`, `resource-request` i `resource-complete` (przez `remote_worker_phone_api.py`) oraz zwolnienie Admina; adapter HTTP panelu to `worker_preparation_admin.py`. Tabela `worker_resource_worker_reports` powstaje przy pierwszym zwolnieniu i jest oddzielona od `worker_resource_cleanup_evidence`.
 
+Zgoda na pierwsze pobranie przy stanie `unknown` (#853): `WorkerPreparationProof` w `remote_worker_preparation_proof.py` rozszerza `WorkerPreparationRequests` o trasy `resource-challenge` i `resource-prove`. Tabela `worker_preparation_challenges` łączy zużyte wyzwanie z rezerwacją; czyta ją `proven_preparation` w `remote_worker_assignment.py`.
+
 Rotacja tokena Workera (#691): `WorkerTokenStore.rotate` podmienia skrót tokenu istniejącego `worker_id` w jednej transakcji `BEGIN IMMEDIATE` i zapisuje receipt w `worker_credential_rotations`; trasa `/api/admin/worker-credentials/rotate` jest w tym samym module Admina co tworzenie.
 
 Ukrywanie Workera (#691): `worker_labels.set_hidden` zapisuje id w tabeli `worker_hidden`, a trasa rejestru `/api/remote-workers/registry` odfiltrowuje takie id z listy `workers` i zwraca je w `hidden_workers`.

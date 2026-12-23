@@ -127,7 +127,7 @@ pub(crate) fn verify_release_reply(
 /// Never follow cross-origin/HTTP redirects with the machine credential.
 #[allow(dead_code)]
 pub(crate) fn coordinator_endpoint(base: &str, action: &str) -> Result<reqwest::Url, String> {
-    if !matches!(action, "update-reserve" | "update-release" | "update-hold-status" | "update-pause-poll" | "update-resume-status" | "board-view" | "job-poll" | "job-result" | "ready" | "model-source" | "resource-poll" | "resource-validate" | "resource-models" | "resource-request" | "resource-complete" | "native-stop-handoff" | "native-stop-handoff-status" | "native-stop-proof-poll" | "native-stop-report" | "native-stop-recovery" | "journal-init-acquire" | "journal-init-complete" | "update-event" | "resume-authorize" | "resume-checkpoint" | "command-poll" | "command-result" | "push-register") {
+    if !matches!(action, "update-reserve" | "update-release" | "update-hold-status" | "update-pause-poll" | "update-resume-status" | "board-view" | "job-poll" | "job-result" | "ready" | "model-source" | "resource-poll" | "resource-validate" | "resource-models" | "resource-request" | "resource-complete" | "resource-challenge" | "resource-prove" | "native-stop-handoff" | "native-stop-handoff-status" | "native-stop-proof-poll" | "native-stop-report" | "native-stop-recovery" | "journal-init-acquire" | "journal-init-complete" | "update-event" | "resume-authorize" | "resume-checkpoint" | "command-poll" | "command-result" | "push-register") {
         return Err("Nieznana operacja koordynatora".into());
     }
     let url = crate::credential_vault::coordinator_url(base)?;
@@ -2316,11 +2316,16 @@ pub(crate) async fn fetch_resource_reservation(
 /// #830: phone-initiated preparation. Native-only; the token never reaches JS.
 /// Returns the verified coordinator envelope and the nonce it must echo.
 #[cfg(target_os = "android")]
-async fn post_preparation(
+const PREPARATION_CONFLICT: &str =
+    "Arena odmówiła: Worker zajęty, model niedopuszczony albo rezerwacja nieaktualna";
+
+#[cfg(target_os = "android")]
+pub(crate) async fn post_preparation(
     base: &str, worker_id: &str, action: &str, extra: serde_json::Map<String, Value>, limit: usize,
 ) -> Result<(Value, String), String> {
     if !valid_worker_id(worker_id)
         || !matches!(action, "resource-models" | "resource-request" | "resource-complete"
+            | "resource-challenge" | "resource-prove"
             | "command-poll" | "command-result" | "push-register") {
         return Err("Invalid preparation request".into());
     }
@@ -2335,7 +2340,7 @@ async fn post_preparation(
     if !status.is_success() {
         return Err(match status.as_u16() {
             401 => "Arena nie przyjęła tokenu Workera".into(),
-            409 => "Arena odmówiła: Worker zajęty, model niedopuszczony albo rezerwacja nieaktualna".into(),
+            409 => PREPARATION_CONFLICT.into(),
             429 => "Za dużo prób, spróbuj za minutę".into(),
             503 => "API telefonu w Arenie jest wyłączone".into(),
             _ => "Arena odrzuciła żądanie".into(),
@@ -2572,7 +2577,12 @@ pub(crate) async fn request_preparation(
     let mut extra = serde_json::Map::new();
     extra.insert("model_id".into(), serde_json::json!(model_id));
     extra.insert("version_id".into(), serde_json::json!(version_id));
-    let (body, nonce) = post_preparation(base, worker_id, "resource-request", extra, 8192).await?;
+    let (body, nonce) = match post_preparation(base, worker_id, "resource-request", extra, 8192).await {
+        // #853: the Arena may only be missing proof that this phone is idle.
+        Err(refused) if refused == PREPARATION_CONFLICT => crate::android_preparation_proof::request_with_proof(
+            base, worker_id, model_id, version_id, refused).await?,
+        reply => reply?,
+    };
     let hold = ResourceReservation::parse(&body, worker_id, &nonce, system_unix_ms()?)?
         .ok_or("Arena nie utworzyła rezerwacji")?;
     if hold.purpose() != "prepare_gguf" {

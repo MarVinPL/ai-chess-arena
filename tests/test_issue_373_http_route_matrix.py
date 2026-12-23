@@ -25,6 +25,7 @@ import server
 from remote_worker_commands import WorkerCommands
 from remote_worker_inference_delivery import WorkerInferenceDelivery
 from remote_worker_job_registry import WorkerJobRegistry
+from remote_worker_preparation_proof import OBSERVATION
 from remote_worker_phone_api import ROUTES as PHONE_ROUTES
 from remote_worker_rate_policy import ROUTE_LIMITS, WorkerRatePolicy
 from remote_worker_stop_observer_api import ROUTE as OBSERVER
@@ -72,6 +73,9 @@ def extra_fields(route):
         "resource-request": lambda: {"model_id": 1, "version_id": 1},
         "resource-complete": lambda: {"reservation_id": "2" * 64, "outcome": "prepared", "sha256": SHA,
                                       "size_bytes": 4096},
+        "resource-challenge": lambda: {"model_id": 1, "version_id": 1, "origin": "https://arena.invalid"},
+        "resource-prove": lambda: {"model_id": 1, "version_id": 1, "origin": "https://arena.invalid",
+                                   "challenge_id": "9" * 64, "observation": dict(OBSERVATION)},
         "native-stop-handoff": lambda: {"job_id": JOB, "lease_token": LEASE},
         "native-stop-handoff-status": lambda: {"job_id": JOB, "lease_sha256": SHA},
         "native-stop-report": lambda: {"job_id": JOB, "request_id": "3" * 32, "lease_token": LEASE},
@@ -175,6 +179,10 @@ def arena(tmp_path, monkeypatch):
             with closing(sqlite3.connect(path)) as db:
                 payload["reservation_id"] = db.execute(
                     "SELECT reservation_id FROM worker_resource_reservations").fetchone()[0]
+        elif route in ("resource-challenge", "resource-prove"):
+            WorkerJobRegistry(path).invalidate(WORKER)
+            if route == "resource-prove":
+                payload["challenge_id"] = before("resource-challenge")["challenge_id"]
         elif route == "command-result":
             before("command-poll")
             WorkerCommands(path).send(WORKER, "start", actor="matrix")
@@ -215,6 +223,7 @@ ACCEPTED = {
     "native-stop-handoff": (409, False), "native-stop-handoff-status": (200, False),
     "native-stop-proof-poll": (200, False), "native-stop-recovery": (409, False),
     "native-stop-report": (409, False), "push-register": (200, True), "ready": (200, True), "resource-complete": (200, True),
+    "resource-challenge": (200, True), "resource-prove": (200, True),
     "resource-models": (200, False), "resource-poll": (200, False), "resource-request": (200, True),
     "resource-validate": (200, True), "resume-authorize": (409, False),
     "resume-checkpoint": (409, False), "telemetry-consent": (200, True), "telemetry-report": (200, True),
@@ -295,7 +304,8 @@ def test_revocation_before_authentication_has_no_effect(arena, route, monkeypatc
 # it. authenticate, board-view, update-pause-poll and update-safety are read-only
 # and answer for the moment of their single check.
 CHECKED_TWICE = ("command-poll", "command-result", "job", "job-poll", "job-result", "model-source", "push-register", "ready", "resource-complete",
-                 "resource-models", "resource-poll", "resource-request", "resource-validate",
+                 "resource-challenge", "resource-models", "resource-poll", "resource-prove", "resource-request",
+                 "resource-validate",
                  "resume-authorize", "resume-checkpoint", "telemetry-consent",
                  "telemetry-report", "update-hold-status", "update-release", "update-reserve",
                  "update-resume-status")

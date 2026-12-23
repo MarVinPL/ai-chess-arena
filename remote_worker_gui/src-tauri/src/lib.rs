@@ -66,6 +66,8 @@ mod android_model_lifecycle;
 mod android_memory_estimate;
 #[allow(dead_code)]
 mod android_runtime_observation;
+#[cfg(any(target_os = "android", test))]
+mod android_preparation_proof;
 #[allow(dead_code)]
 mod android_model_preflight;
 #[allow(dead_code)]
