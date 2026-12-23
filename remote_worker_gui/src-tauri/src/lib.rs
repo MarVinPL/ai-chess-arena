@@ -752,6 +752,7 @@ async fn nord_experiment_test() -> Result<serde_json::Value, String> {
         nord_require_enabled()?;
         // One engine at a time: the same permit guards llama.cpp jobs (#864).
         let operation = android_local_llama::acquire_local_operation()?;
+        operation.name("test Qwen4");
         let busy = android_nord_pack::acquire()?;
         // #869: one nord process at a time; the test starts its own.
         android_nord_executor::shutdown_session()?;
@@ -813,6 +814,7 @@ async fn engine_comparison_start(engine: String) -> Result<(), String> {
     {
         // One engine at a time: Arena jobs take the same permit (#864).
         let permit = android_local_llama::acquire_native_generation()?;
+        permit.name("porównanie silników");
         tauri::async_runtime::spawn_blocking(move || {
             use android_engine_comparison::android::{run_llama, run_nord};
             let (_, contender) = engine_comparison_contenders()?.into_iter().find(|(id, _)| *id == engine)
@@ -947,6 +949,7 @@ async fn test_app_update_install(app: tauri::AppHandle, version_code: u64) -> Re
         if !android_test_update::enabled() { return Err("Tylko w aplikacji testowej".into()); }
         // Installing ends the process: never during a test, a game or a model download.
         let _operation = android_local_llama::acquire_local_operation()?;
+        _operation.name("instalowanie aktualizacji");
         if android_nord_pack::busy() { return Err("Najpierw przerwij pobieranie lub test".into()); }
         android_test_update::install(&app, version_code).await
     }
@@ -1418,7 +1421,7 @@ impl WorkerReleaseChannel {
 
 #[cfg(any(not(target_os = "android"), test))]
 fn worker_release_version(tag: &str, channel: WorkerReleaseChannel) -> Option<[u64; 3]> {
-    let version = tag.strip_prefix("worker-v")?;
+    let (_, version) = android_update_asset::split_android_tag(tag)?;
     if channel == WorkerReleaseChannel::Latest { return numeric_version(version); }
     let (base, suffix) = version.split_once('-')?;
     if suffix.is_empty() || suffix.len() > 64 || suffix.starts_with('.')
@@ -2567,6 +2570,9 @@ mod version_tests {
     }
     #[test]
     fn same_version_prerelease_does_not_authorize_install() {
+        assert_eq!(worker_release_version("worker-android-v1.2.3", WorkerReleaseChannel::Latest), Some([1,2,3]));
+        assert_eq!(worker_release_version("worker-android-v1.2.3-test.1", WorkerReleaseChannel::PreRelease), Some([1,2,3]));
+        assert!(worker_release_version("worker-windows-v1.2.3", WorkerReleaseChannel::Latest).is_none());
         let base = worker_release_version("worker-v0.1.0-test.1", WorkerReleaseChannel::PreRelease).unwrap();
         assert_eq!(base, numeric_version("0.1.0").unwrap());
         assert!(!(base > numeric_version("0.1.0").unwrap()));

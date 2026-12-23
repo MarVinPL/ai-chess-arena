@@ -208,8 +208,86 @@ inline void llama_sampler_free(llama_sampler *) {}
 inline llama_token llama_sampler_sample(llama_sampler *, llama_context *, int) {return 0;}
 inline std::atomic<bool> benchmark_tokens{false};
 inline bool llama_vocab_is_eog(const llama_vocab *, llama_token) {return !benchmark_tokens.load();}
-inline int llama_token_to_piece(const llama_vocab *, llama_token, char *, int, int, bool) {return 0;}
+// Answers for the constrained route. The most probable text is never legal:
+// SmolLM2-135M copied a piece of the FEN here and stopped tournament #10.
+struct mock_piece { const char * text; float logit; };
+inline const mock_piece pieces[] = {
+    {"", 0.0f}, {"A7a5", 9.0f}, {" a7a5", 8.0f}, {"e", 1.0f}, {"a7", 5.0f}, {"a7a5 because", 7.0f},
+    {"a", 2.0f}, {"6", 3.0f}, {"5", 2.5f}, {"8", 2.0f}, {"q", 1.0f}, {"n", 1.5f}, {"\n", 6.0f},
+};
+constexpr int piece_count = sizeof(pieces) / sizeof(pieces[0]);
+inline int llama_token_to_piece(const llama_vocab *, llama_token token, char *out, int size, int, bool) {
+    const int length = static_cast<int>(std::strlen(pieces[token].text));
+    if (length > size) return -length;
+    std::memcpy(out, pieces[token].text, length);
+    return length;
+}
+inline int32_t llama_vocab_n_tokens(const llama_vocab *) {return piece_count;}
+inline float * llama_get_logits_ith(llama_context *, int32_t) {
+    static float logits[piece_count];
+    for (int i = 0; i < piece_count; ++i) logits[i] = pieces[i].logit;
+    return logits;
+}
 ''')
+
+def _build_bridge_program(tmp_path, source):
+    import shutil
+    import pytest
+
+    compiler = shutil.which("c++")
+    if not compiler:
+        pytest.skip("C++ compiler unavailable")
+    _write_native_bridge_mock_header(tmp_path)
+    program = tmp_path / "program.cpp"
+    program.write_text(source)
+    binary = tmp_path / "program"
+    bridge = ROOT / "remote_worker_gui/android/arena_llama_bridge.cpp"
+    subprocess.run([compiler, "-std=c++17", "-pthread", "-I", str(tmp_path), str(bridge),
+                    str(program), "-o", str(binary)], check=True, timeout=20)
+    return binary
+
+
+def test_bridge_chooses_only_among_legal_moves(tmp_path):
+    binary = _build_bridge_program(tmp_path, r'''
+#include <cassert>
+#include <cstdint>
+#include <string>
+#include "llama.h"
+extern "C" int arena_llama_begin_session() noexcept;
+extern "C" int arena_llama_model_open(const char *) noexcept;
+extern "C" void arena_llama_model_close() noexcept;
+extern "C" int arena_llama_generate_legal_v1(const char *, int, int, const char *, int, char *, int, uint64_t *, int) noexcept;
+
+static int run(const std::string & legal, std::string & move, int tokens = 16) {
+    char output[128] = {};
+    uint64_t metrics[9] = {};
+    const int n = arena_llama_generate_legal_v1("x", 1, tokens, legal.data(), static_cast<int>(legal.size()),
+                                                output, sizeof(output), metrics, 9);
+    move = output;
+    if (n > 0) assert(metrics[4] >= 1 && metrics[1] + 1 == metrics[4]);
+    else for (auto value : metrics) assert(value == 0);
+    return n;
+}
+int main() {
+    benchmark_tokens.store(true); // the mock's tokens are ordinary text, not end-of-answer
+    assert(arena_llama_begin_session() == 0);
+    assert(arena_llama_model_open("/synthetic") == 0);
+    std::string move;
+    // The most probable legal continuation wins: "a7", "a", then "6" over "5".
+    assert(run("a7a5 a7a6 e7e5", move) == 4 && move == "a7a6");
+    assert(run("a7a5", move) == 4 && move == "a7a5");
+    // Promotion needs its fifth character, chosen by the model as well.
+    assert(run("a7a8q a7a8n", move) == 5 && move == "a7a8n");
+    // No token can spell the move, too few tokens, or a malformed list: no answer.
+    assert(run("h2h4", move) < 0);
+    assert(run("a7a5", move, 1) < 0);
+    for (const char * bad : {"", "a7", "a7a5  a7a6", "a7a5 ", "a7a5qq"}) assert(run(bad, move) < 0);
+    assert(live_batches == 0);
+    arena_llama_model_close();
+}
+''')
+    subprocess.run([str(binary)], check=True, timeout=8)
+
 
 def test_bridge_phase_can_be_read_while_the_engine_mutex_is_held(tmp_path):
     import shutil

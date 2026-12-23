@@ -312,6 +312,7 @@ where
     use crate::android_model_lifecycle::PreparationReauthorization;
     use crate::android_update_coordinator::{fetch_resource_reservation, system_unix_ms};
     let _operation = crate::android_local_llama::acquire_local_operation()?;
+    _operation.name("pobieranie modelu");
     let mut preparation_revision = crate::android_runtime_observation::PreparationRevisionScope::begin(&_operation);
     let _credential = crate::credential_use_permit()?;
     let hold = fetch_resource_reservation(&base, &worker_id, None).await?

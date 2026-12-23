@@ -78,6 +78,16 @@ class WorkerDesignTokenTests(unittest.TestCase):
         self.assertNotRegex(script[:script.index("</script>")], r"innerHTML|eval\(|fetch\(|hidden")
 
 
+    def test_nothing_shows_under_the_clock_and_the_camera_hole(self):
+        self.assertIn("viewport-fit=cover", HTML)
+        self.assertIn("padding:calc(var(--pad) + env(safe-area-inset-top))", CSS)
+        self.assertIn("html{scroll-padding-top:calc(12px + env(safe-area-inset-top))}", CSS)
+        strip = re.search(r"body::before\{([^}]*)\}", CSS).group(1)
+        for rule in ("position:fixed", "top:0", "height:env(safe-area-inset-top)", "background:var(--bg)"):
+            self.assertIn(rule, strip)
+        # A later shorthand would drop the inset again.
+        self.assertNotRegex(CSS, r"body\{padding:\d")
+
     def test_token_visibility_toggle_only_switches_field_type(self):
         self.assertIn('id="code" type="password"', HTML)
         self.assertIn('<button id="toggleTokenVisibility" type="button" class="secondary" aria-controls="code" aria-pressed="false">Pokaż</button>', HTML)
