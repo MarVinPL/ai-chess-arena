@@ -211,12 +211,12 @@ const workerPage = path.resolve(__dirname, '../../remote_worker_gui/public/index
         assert.ok(await value.evaluate(node=>node===document.activeElement));
         const count=await page.evaluate(()=>window.prefCalls.filter(x=>x[0]==='save').length);
         await value.fill('3');
-        await prefs.getByLabel('Rezerwa RAM (bajty) — stan',{exact:true}).selectOption('configured');
-        await prefs.getByLabel('Rezerwa RAM (bajty) — wartość',{exact:true}).fill('0');
-        await prefs.getByLabel('Rezerwa dysku (bajty) — stan',{exact:true}).selectOption('configured');
-        await prefs.getByLabel('Rezerwa dysku (bajty) — wartość',{exact:true}).fill('9007199254740991');
-        await prefs.getByLabel('Maksymalna pamięć wykonania (bajty) — stan',{exact:true}).selectOption('configured');
-        await prefs.getByLabel('Maksymalna pamięć wykonania (bajty) — wartość',{exact:true}).fill('0');
+        await prefs.getByLabel('Rezerwa RAM (GB) — stan',{exact:true}).selectOption('configured');
+        await prefs.getByLabel('Rezerwa RAM (GB) — wartość',{exact:true}).fill('0');
+        await prefs.getByLabel('Rezerwa dysku (GB) — stan',{exact:true}).selectOption('configured');
+        await prefs.getByLabel('Rezerwa dysku (GB) — wartość',{exact:true}).fill('9007199,254740991');
+        await prefs.getByLabel('Maksymalna pamięć wykonania (GB) — stan',{exact:true}).selectOption('configured');
+        await prefs.getByLabel('Maksymalna pamięć wykonania (GB) — wartość',{exact:true}).fill('0');
         await prefs.getByLabel('Maksymalny kontekst (tokeny) — stan',{exact:true}).selectOption('not_configured');
         await prefs.getByLabel('Minimalna bateria (%) — stan',{exact:true}).selectOption('configured');
         await prefs.getByLabel('Minimalna bateria (%) — wartość',{exact:true}).fill('0');
@@ -245,6 +245,7 @@ const workerPage = path.resolve(__dirname, '../../remote_worker_gui/public/index
         assert.equal(await value.inputValue(),'3');
         assert.ok(await page.evaluate(()=>window.prefCalls.every(x=>x[0]!=='init')));
         await page.locator('#nativeDiagnostics').waitFor();
+        await page.locator('#nativeDiagnostics > summary').click();
         await page.locator('#checkNativeDiagnostics').click();
         await page.waitForFunction(()=>document.querySelector('#runtimeSnapshotValues').textContent.includes('2112'));
         assert.match(await page.locator('#runtimeLastOutcome').textContent(),/Anulowano.*cancelled/);
