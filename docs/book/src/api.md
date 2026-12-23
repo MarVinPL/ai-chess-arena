@@ -76,7 +76,7 @@ Handlery IPC nadzorcy (`runtime_supervisor_handlers.py`, `runtime_supervisor_ipc
 
 ## Rozszerzenie `/api/remote-workers/registry` (#649)
 
-Endpoint `/api/remote-workers/registry` w `web_panel_read_api.py` wywołuje `registry_snapshot(DB, include_details=True)`, zachowując wszystkie dotychczasowe pola każdego Workera i dodając wstecznie kompatybilne pola: `loaded_model`, `readiness` (`eligible`, `status`, `reasons`), `active_job`, `recent_jobs` oraz `tokens_per_second`. Wszystkie wartości mają charakter wyłącznie obserwacyjny i nie uczestniczą w autoryzacji ani przydziale zadań.
+Endpoint `/api/remote-workers/registry` w `web_panel_read_api.py` wywołuje `registry_snapshot(DB, include_details=True)`, zachowując wszystkie dotychczasowe pola każdego Workera i dodając wstecznie kompatybilne pola: `loaded_model`, `readiness` (`eligible`, `status`, `reasons`), `active_job`, `recent_jobs` oraz `tokens_per_second`. Pole `last_signal_at` to czas najnowszego uwierzytelnionego kontaktu (heartbeat, `ready` lub `command-poll`); z niego wynika `presence`, a `heartbeat_at` pozostaje czasem samego heartbeat. Wszystkie wartości mają charakter wyłącznie obserwacyjny i nie uczestniczą w autoryzacji ani przydziale zadań.
 
 ## Tabela krzyżowa Head-to-Head i eksport PGN z metadanymi AI (#648)
 

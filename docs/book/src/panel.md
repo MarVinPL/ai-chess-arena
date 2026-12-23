@@ -20,7 +20,7 @@ Osobny widok `remote_workers.html` pokazuje zarejestrowane urządzenia oraz hist
 
 ## Zasoby Workerów na żywo
 
-Panel odczytuje ostatnią próbkę Androida z rejestru wyłącznie dla Workerów z aktywną zgodą na telemetrię. Obecność z heartbeat i świeżość próbki mają osobne etykiety. Czas próbki pochodzi z raportu urządzenia. CPU urządzenia i CPU procesu mają osobne jednostki odniesienia. Pamięć procesu jest wyświetlana jako PSS, a wartości pamięci, SWAP i wolnego miejsca aplikacji są podawane w MiB. Brak pomiaru jest widoczny jako „brak danych”, a zgłoszone zero pozostaje zerem.
+Panel odczytuje ostatnią próbkę Androida z rejestru wyłącznie dla Workerów z aktywną zgodą na telemetrię. Obecność i świeżość próbki mają osobne etykiety. Obecność wynika z najnowszego uwierzytelnionego kontaktu telefonu: heartbeat, zgłoszenia gotowości (`ready`) albo odpytania o polecenia panelu (`last_signal_at`). Służy tylko do wyświetlania i nie wpływa na przydział zadań. Podczas długiego liczenia ruchu sygnał może być nieświeży; panel pokazuje wtedy, że Worker ma przydzielone zadanie. Brak próbki przy aktywnej zgodzie oznacza, że telefon nie przysłał pomiaru w ostatnich 24 godzinach, na przykład gdy pomiary lokalne w aplikacji są wyłączone. Czas próbki pochodzi z raportu urządzenia. CPU urządzenia i CPU procesu mają osobne jednostki odniesienia. Pamięć procesu jest wyświetlana jako PSS, a wartości pamięci, SWAP i wolnego miejsca aplikacji są podawane w MiB. Brak pomiaru jest widoczny jako „brak danych”, a zgłoszone zero pozostaje zerem.
 
 ## Izolowana prezentacja etapów zdalnej inferencji (#359)
 

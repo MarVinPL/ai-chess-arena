@@ -24,6 +24,15 @@ def _presence(observed_at, now):
     return 'offline'
 
 
+def _last_signal(now, *observations):
+    """Newest authenticated phone contact; unusable or future times are ignored.
+
+    Phones that play report through ready and command-poll, not the heartbeat.
+    """
+    return max((at for at in observations
+                if at is not None and math.isfinite(at) and at <= now), default=None)
+
+
 def _readiness(
     *,
     credential_status,
@@ -148,6 +157,10 @@ def registry_snapshot(path, *, clock=time.time, include_details=False):
                 'SELECT worker_id, model_sha256, checked_at FROM worker_inference_capabilities'
             )}
 
+        command_polls = {}
+        if 'worker_remote_control' in tables:
+            command_polls = dict(db.execute('SELECT worker_id, seen_at FROM worker_remote_control'))
+
         fenced_workers = set()
         unapplied_workers = set()
         update_hold_workers = set()
@@ -192,7 +205,10 @@ def registry_snapshot(path, *, clock=time.time, include_details=False):
             credential_status = 'revoked' if revoked_at is not None else (
                 'active' if expires_at > now else 'expired'
             )
-            presence = _presence(heartbeat, now)
+            last_signal = _last_signal(
+                now, heartbeat, capabilities.get(worker_id, (None, None))[1], command_polls.get(worker_id),
+            )
+            presence = _presence(last_signal, now)
             durable_state = 'unknown' if state == 'running' and not active_job else state
             capability = None
             if worker_id in capabilities:
@@ -208,6 +224,7 @@ def registry_snapshot(path, *, clock=time.time, include_details=False):
                 'worker_id': worker_id,
                 'credential_status': credential_status,
                 'presence': presence,
+                'last_signal_at': last_signal,
                 'heartbeat_at': heartbeat if heartbeat is not None and math.isfinite(heartbeat) else None,
                 'durable_state': durable_state,
                 'assignment': {'job_id': job_id} if active_job else None,
