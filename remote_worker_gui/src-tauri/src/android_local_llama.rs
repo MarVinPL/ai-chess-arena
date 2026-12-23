@@ -21,13 +21,29 @@ static GENERATION_ACTIVE: AtomicBool = AtomicBool::new(false);
 static NATIVE_CLEANUP_UNCERTAIN: AtomicBool = AtomicBool::new(false);
 #[cfg(any(target_os = "android", test))]
 static LOCAL_OPERATION_ACTIVE: AtomicBool = AtomicBool::new(false);
+// #979: what holds the permit, so that a refusal can say it.
+#[cfg(any(target_os = "android", test))]
+static LOCAL_OPERATION_NAME: std::sync::Mutex<Option<&'static str>> = std::sync::Mutex::new(None);
+
+#[cfg(any(target_os = "android", test))]
+fn set_operation_name(name: Option<&'static str>) {
+    *LOCAL_OPERATION_NAME.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = name;
+}
 
 #[cfg(any(target_os = "android", test))]
 pub(crate) struct LocalOperationPermit;
 
 #[cfg(any(target_os = "android", test))]
+impl LocalOperationPermit {
+    pub(crate) fn name(&self, name: &'static str) {
+        set_operation_name(Some(name));
+    }
+}
+
+#[cfg(any(target_os = "android", test))]
 impl Drop for LocalOperationPermit {
     fn drop(&mut self) {
+        set_operation_name(None);
         LOCAL_OPERATION_ACTIVE.store(false, Ordering::SeqCst);
     }
 }
@@ -44,7 +60,10 @@ pub(crate) fn acquire_local_operation() -> Result<LocalOperationPermit, String> 
 fn acquire_operation_inner() -> Result<LocalOperationPermit, String> {
     LOCAL_OPERATION_ACTIVE
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-        .map_err(|_| "Inna lokalna operacja Workera jest w toku".to_owned())?;
+        .map_err(|_| match *LOCAL_OPERATION_NAME.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) {
+            Some(name) => format!("Teraz trwa: {name}. Poczekaj na koniec albo to zatrzymaj i spróbuj ponownie"),
+            None => "Inna lokalna operacja Workera jest w toku".to_owned(),
+        })?;
     let permit = LocalOperationPermit;
     if NATIVE_CLEANUP_UNCERTAIN.load(Ordering::Acquire) {
         return Err("Niepotwierdzony cleanup silnika natywnego".into());
@@ -59,6 +78,10 @@ pub(crate) struct LocalGenerationPermit {
 
 #[cfg(any(target_os = "android", test))]
 impl LocalGenerationPermit {
+    pub(crate) fn name(&self, name: &'static str) {
+        self._operation.name(name);
+    }
+
     // When the controlled dispatcher selects v1-v3, preserve the legacy
     // generation diagnostic without releasing the common operation permit.
     pub(crate) fn mark_legacy_generation(&mut self) {
@@ -76,6 +99,7 @@ impl Drop for LocalGenerationPermit {
 #[cfg(any(target_os = "android", test))]
 pub(crate) fn acquire_generation() -> Result<LocalGenerationPermit, String> {
     let operation = acquire_local_operation()?;
+    operation.name("liczenie ruchu");
     GENERATION_ACTIVE.store(true, Ordering::SeqCst);
     Ok(LocalGenerationPermit { _operation: operation })
 }
@@ -92,7 +116,9 @@ pub(crate) fn acquire_supervisor_recovery() -> Result<LocalGenerationPermit, Str
 
 #[cfg(any(target_os = "android", test))]
 pub(crate) fn acquire_native_generation() -> Result<LocalGenerationPermit, String> {
-    Ok(LocalGenerationPermit { _operation: acquire_local_operation()? })
+    let permit = LocalGenerationPermit { _operation: acquire_local_operation()? };
+    permit.name("liczenie ruchu");
+    Ok(permit)
 }
 
 pub(crate) fn generation_active() -> bool {
@@ -312,7 +338,14 @@ mod tests {
         let operation = acquire_local_operation().unwrap();
         assert!(!generation_active());
         assert!(acquire_generation().is_err());
+        assert_eq!(acquire_local_operation().err().unwrap(), "Inna lokalna operacja Workera jest w toku");
+        operation.name("porównanie silników");
+        assert!(acquire_local_operation().err().unwrap().starts_with("Teraz trwa: porównanie silników."));
         drop(operation);
+        // The next holder never inherits the old name.
+        let unnamed = acquire_local_operation().unwrap();
+        assert_eq!(acquire_local_operation().err().unwrap(), "Inna lokalna operacja Workera jest w toku");
+        drop(unnamed);
         assert!(acquire_diagnostic().is_some());
         assert!(!generation_active());
         let native = super::acquire_native_generation().unwrap();

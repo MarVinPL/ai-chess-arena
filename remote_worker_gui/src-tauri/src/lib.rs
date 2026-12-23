@@ -752,6 +752,7 @@ async fn nord_experiment_test() -> Result<serde_json::Value, String> {
         nord_require_enabled()?;
         // One engine at a time: the same permit guards llama.cpp jobs (#864).
         let operation = android_local_llama::acquire_local_operation()?;
+        operation.name("test Qwen4");
         let busy = android_nord_pack::acquire()?;
         // #869: one nord process at a time; the test starts its own.
         android_nord_executor::shutdown_session()?;
@@ -813,6 +814,7 @@ async fn engine_comparison_start(engine: String) -> Result<(), String> {
     {
         // One engine at a time: Arena jobs take the same permit (#864).
         let permit = android_local_llama::acquire_native_generation()?;
+        permit.name("porównanie silników");
         tauri::async_runtime::spawn_blocking(move || {
             use android_engine_comparison::android::{run_llama, run_nord};
             let (_, contender) = engine_comparison_contenders()?.into_iter().find(|(id, _)| *id == engine)
@@ -947,6 +949,7 @@ async fn test_app_update_install(app: tauri::AppHandle, version_code: u64) -> Re
         if !android_test_update::enabled() { return Err("Tylko w aplikacji testowej".into()); }
         // Installing ends the process: never during a test, a game or a model download.
         let _operation = android_local_llama::acquire_local_operation()?;
+        _operation.name("instalowanie aktualizacji");
         if android_nord_pack::busy() { return Err("Najpierw przerwij pobieranie lub test".into()); }
         android_test_update::install(&app, version_code).await
     }
