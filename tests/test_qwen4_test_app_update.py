@@ -86,6 +86,10 @@ const run=async()=>{ids.clear();calls=[];official=0;vm.runInContext('{const phon
  finish.no('Instalacja anulowana');await tick();
  assert.equal(el('State').textContent,'Instalacja anulowana');assert.equal(el('Install').disabled,false);assert.equal(el('Progress').hidden,true);
  assert.equal(backup.test,false);
+ for(const busy of ['Teraz trwa: porównanie silników. Poczekaj','Inna lokalna operacja Workera jest w toku','Najpierw przerwij pobieranie lub test']){
+  el('Install').listeners.click();finish.no(busy);await tick();
+  assert.equal(el('State').textContent,busy);assert.equal(backup.test,false);
+ }
  el('Install').listeners.click();finish.no('Nie udało się pobrać APK');await tick();assert.equal(backup.test,true);
 })().catch(e=>{console.error(e);process.exit(1);});
 """, str(PAGE)], check=True)
