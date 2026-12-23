@@ -199,6 +199,7 @@ Zakładka „Aktualizacje” pokazuje ten przycisk po nieudanym sprawdzeniu, pob
 - „Wznów” na zakładce „Aktualizacje” sprawdza stan w Arenie po każdym udanym połączeniu.
 - Zakładka „Aktualizacje” pokazuje jeden aktualizator: aplikacja testowa tylko swój, oficjalna tylko kanały Latest i Pre-release. Aplikacja testowa nie sprawdza już wydań oficjalnych przy starcie.
 - Gdy coś innego zajmuje aplikację, komunikat mówi co, np. „Teraz trwa: porównanie silników”. Taka odmowa nie pokazuje już strony zapasowej.
+- Treść nie wchodzi pod zegar, otwór aparatu i pasek nawigacji telefonu, także podczas przewijania.
 - Pasek pobierania aktualizacji zajmuje całą szerokość karty.
 - „Sprawdź stan zadań”, „Sprawdź polecenie STOP z Areny”, „Uzgodnij dzienniki aktualizacji” oraz odczyty rezerwacji i sesji instalatora są pod „Zaawansowane”. Ta część otwiera się sama, gdy rezerwacja aktualizacji blokuje zmianę tokenu.
 - Aplikacja nie szuka już serwera llama.cpp na porcie 8088. Silniki są w APK, a ich stan pokazuje sekcja „Silniki”.
