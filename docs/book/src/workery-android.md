@@ -374,10 +374,6 @@ Po włączeniu zgody aplikacja pobiera z Areny identyfikatory Firebase, prosi An
 
 `inject_package_installer.py` dodaje `firebase-messaging` w stałej wersji, usługę `WorkerPushService` i wyłącza automatyczne tworzenie tokenu. Plik `google-services.json` nie jest częścią repozytorium ani APK. Powiadomienia wymagają usług Google Play. Na Xiaomi mogą wymagać włączenia autostartu i zdjęcia ograniczeń baterii.
 
-Tylko aplikacja testowa ma na samej górze, pod nagłówkiem, przycisk „Test folderu w Pobranych” (wynik widać pod nim, razem z listą nazw plików, które aplikacja widzi w folderze): tworzy `Download/AiChessArena/`, zapisuje i odczytuje tam mały plik bez żadnych uprawnień i zostawia go do obejrzenia.
-
-Obok są przyciski „1. Wybierz folder” (systemowy wybór folderu otwarty na `Download/AiChessArena`, zgoda zostaje zapamiętana) i „2. Test ścieżki”, który dla cudzego pliku sprawdza odczyt przez uchwyt, przez `/proc/self/fd` i zwykłą ścieżką.
-
 ## Strona zapasowa po błędzie aktualizacji (#949)
 
 Gdy oficjalny Worker nie odczyta listy wydań albo nie pobierze APK, można pobrać plik ze strony `/aktualizacje` (rozdział CI/CD) i zainstalować go na obecnej aplikacji. W aplikacji testowej odpowiedź 404 z indeksu jest teraz błędem. Wcześniej wyglądała jak „Masz najnowszą wersję testową”. Lista wydań oficjalnego Workera pochodzi z tego samego serwera co strona, więc awaria całego serwera Areny wyłącza obie.
