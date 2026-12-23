@@ -215,6 +215,31 @@ pub(crate) fn play(dir: &Path, contender: &str, mut ask: impl FnMut(&str, &[Stri
     Ok(())
 }
 
+// ------------------------------------------------------------------ report for the panel
+
+/// The Arena reads at most 2048 bytes of a poll, so only a few short rows go.
+const REPORT_RUNS: usize = 6;
+const REPORT_NAME: usize = 22;
+
+/// Progress and summary of every contender, without positions or moves. A row is
+/// [name, done, total, accepted, good, blunders, mean loss, random loss, median
+/// seconds]; a damaged file is just [name]. The running contender comes first.
+pub(crate) fn report(dir: &Path) -> serde_json::Value {
+    let short = |name: &str| name.chars().take(REPORT_NAME).collect::<String>();
+    let live = live();
+    let running = live.as_ref().and_then(|l| l["contender"].as_str()).map(str::to_owned);
+    let mut names = saved(dir);
+    names.sort_by_key(|name| Some(name) != running.as_ref());
+    let rounded = |v: &serde_json::Value| v.as_f64().map(|x| (x * 10.0).round() / 10.0);
+    let runs: Vec<_> = names.iter().take(REPORT_RUNS).map(|name| match results(dir, name) {
+        Ok(r) => serde_json::json!([short(name), r["done"], r["total"], r["accepted"], r["good"], r["blunders"],
+            rounded(&r["mean_loss"]), rounded(&r["random_loss"]), rounded(&r["median_seconds"])]),
+        Err(_) => serde_json::json!([short(name)]),
+    }).collect();
+    serde_json::json!({"runs": runs,
+        "live": live.map(|l| serde_json::json!([short(l["contender"].as_str().unwrap_or("")), l["done"]]))})
+}
+
 // ------------------------------------------------------------------ results
 
 fn mean(values: &[f64]) -> Option<f64> {
@@ -412,6 +437,23 @@ mod tests {
     }
     fn best(fen: &str) -> String {
         positions().unwrap().iter().find(|p| p.fen == fen).unwrap().best().0.to_string()
+    }
+
+    #[test]
+    fn report_is_short_and_carries_no_moves() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = temp("report");
+        let name = format!("llama-{}", "0123456789abcdef".repeat(4));
+        play(&dir.0, &name, |fen, _| Reply::Move(best(fen))).unwrap();
+        set_live(None); // normally cleared by the Run guard
+        fs::write(dir.0.join("nord-r13.json"), "not json").unwrap();
+        let report = report(&dir.0);
+        assert_eq!(report["live"], serde_json::Value::Null);
+        assert_eq!(report["runs"][0][0], "llama-0123456789abcdef");
+        assert_eq!(report["runs"][0][1], 200);
+        assert_eq!(report["runs"][0].as_array().unwrap().len(), 9);
+        assert_eq!(report["runs"][1], serde_json::json!(["nord-r13"]));
+        assert!(report.to_string().len() < 200);
     }
 
     #[test]
