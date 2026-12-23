@@ -64,7 +64,7 @@ const invoke=(name,args)=>{calls.push([name,args&&{...args}]);
  return new Promise((ok,no)=>{finish={ok,no};});};
 const listen=async(name,f)=>{assert.equal(name,'test-app-update-progress');progress=f;};
 let arena=false,backup={},official=0;
-const run=async()=>{ids.clear();calls=[];official=0;vm.runInContext('{const phoneWorkerEnabled='+arena+',phoneWorkerRunning=false;'+script+'}',vm.createContext({startupUpdateCheck:()=>{official++;},updateSourceFailed:(source,failed)=>{backup[source]=failed;},window:{__TAURI__:{core:{invoke},event:{listen}}},document:{getElementById:get}}));await tick();};
+const run=async()=>{ids.clear();calls=[];official=0;vm.runInContext('{const phoneWorkerEnabled='+arena+',phoneWorkerRunning=false;'+script+'}',vm.createContext({apkDownloadDetail:payload=>payload.waiting?', czekam na sieć.':', 5.0 MB/s',startupUpdateCheck:()=>{official++;},updateSourceFailed:(source,failed)=>{backup[source]=failed;},window:{__TAURI__:{core:{invoke},event:{listen}}},document:{getElementById:get}}));await tick();};
 (async()=>{
  answer={supported:false};await run();assert.equal(el('').hidden,true);
  assert.equal(get('officialUpdate').hidden,false);assert.equal(official,1);
@@ -82,6 +82,7 @@ const run=async()=>{ids.clear();calls=[];official=0;vm.runInContext('{const phon
  el('Install').listeners.click();el('Install').listeners.click();el('Check').listeners.click();
  assert.deepEqual(calls.slice(1),[['test_app_update_install',{versionCode:2000003}]]);
  progress({payload:{received:50,total:200}});assert.equal(el('Progress').value,25);
+ progress({payload:{received:50,total:200,waiting:true}});assert.match(el('State').textContent,/: 25%, czekam na sieć\.$/);
  progress({payload:{received:300,total:200}});assert.equal(el('Progress').value,25);
  finish.no('Instalacja anulowana');await tick();
  assert.equal(el('State').textContent,'Instalacja anulowana');assert.equal(el('Install').disabled,false);assert.equal(el('Progress').hidden,true);

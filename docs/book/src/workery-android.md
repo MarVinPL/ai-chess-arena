@@ -341,13 +341,24 @@ Oficjalny Worker Android pobiera APK najpierw z GitHuba. Gdy to się nie uda (b�
 
 Lista wydań pochodzi jak dotąd z feedu Areny. Od #917 feed nie zużywa limitu API GitHuba i działa z kopii na serwerze, gdy GitHub nie odpowiada (rozdział CI/CD). Ta część działa też w już zainstalowanych Workerach, a zapasowe pobieranie APK dopiero od wydania z tą zmianą.
 
+## Pobieranie aktualizacji APK w tle (#855)
+
+APK aktualizacji pobiera systemowy DownloadManager (`WorkerApkDownloads.kt`, `android_apk_system_download.rs`), w zwykłym Workerze i w aplikacji testowej. Pobieranie trwa po przejściu do innej aplikacji, a postęp widać w powiadomieniu systemu i w zakładce „Aktualizacje” (procent, szybkość, szacowany czas, „czekam na sieć”).
+
+- Kolejność źródeł: GitHub, kopia na serwerze Areny (#917), a na końcu dotychczasowe pobieranie w procesie aplikacji. Następne źródło wchodzi do gry po błędzie, złym rozmiarze lub SHA-256 albo po 90 s ponawiania bez postępu. Brak sieci to czekanie, nie błąd. Anulowanie w powiadomieniu kończy próbę.
+- DownloadManager sam podąża za przekierowaniami, więc źródło nie jest dowodem niczego. Rust kopiuje plik z katalogu zewnętrznego aplikacji (`apk-incoming`) do prywatnej pamięci podręcznej i dopiero na kopii sprawdza rozmiar i SHA-256. Certyfikat, pakiet i `versionCode` sprawdzane są jak dotąd. Instalator mógłby czytać z katalogu zewnętrznego, ale kopia chroni przed podmianą pliku po kontroli; na chwilę potrzeba dwa razy tyle miejsca.
+- Po zamknięciu aplikacji pobieranie trwa. Ponowne „Pobierz” dla tego samego wydania dołącza do niego albo używa gotowego pliku. Pobrania innych wydań są usuwane. Aplikacja śledzi jedno pobieranie najwyżej 30 minut.
+- Pobieranie nie rezerwuje przerwy w Arenie. Stan `idle_confirmed` jest sprawdzany dopiero przy „Zainstaluj”, więc długie pobieranie go nie zużywa.
+
+Aktualizację pobiera wersja już zainstalowana, więc zmiana działa od następnej aktualizacji po jej wydaniu. Test na telefonie: NOT VERIFIED.
+
 ## Aktualizacje aplikacji testowej Qwen4 (#887)
 
 Aplikacja „Worker Nord test” ma własny, prosty aktualizator (`android_test_update.rs`, `WorkerTestUpdate.kt`). Oficjalny Worker go nie używa: komendy sprawdzają `ARENA_TEST_APP_UPDATES=1`, a klasa Kotlin trafia tylko do buildu testowego.
 
 - Adres indeksu pochodzi z `assets/qwen4-test-index.json`, który dopisuje job podpisu. Bez tego pliku aktualizacje nie działają.
 - Po otwarciu i po naciśnięciu „Sprawdź aktualizację” aplikacja pokazuje nowszą kompilację z opisem zmian. Niczego nie pobiera bez naciśnięcia „Pobierz i zainstaluj”.
-- APK musi leżeć obok indeksu, bez przekierowań. Przed instalacją zgadzać się muszą rozmiar, SHA-256, pakiet, certyfikat testowy i dokładny, wyższy `versionCode`.
+- APK musi leżeć obok indeksu. Przed instalacją zgadzać się muszą rozmiar, SHA-256, pakiet, certyfikat testowy i dokładny, wyższy `versionCode`.
 - Przyciski są w zakładce „Aktualizacje”. Gdy telefon odbiera zadania Areny, trzeba je najpierw zatrzymać.
 - Instalacja wymaga wspólnego pozwolenia na lokalną operację i nie rusza podczas testu, partii ani pobierania modelu. Zgodę zawsze daje użytkownik w oknie Androida. Pakiet modelu zostaje.
 
