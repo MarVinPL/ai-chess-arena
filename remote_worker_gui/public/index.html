@@ -1912,7 +1912,7 @@ async function checkForWorkerUpdate(){
    status.textContent='Zainstalowana: '+info.current_version+'. Najnowsze stabilne wydanie: '+tag+'. Brak nowszej wersji.';
   }
   const url=info.release_notes_url;
-  if(typeof url==='string'&&/^https:\/\/github\.com\/MarVinPL\/ai-chess-arena\/releases\/tag\/worker-v[0-9A-Za-z.-]+$/.test(url) &&
+  if(typeof url==='string'&&/^https:\/\/github\.com\/MarVinPL\/ai-chess-arena\/releases\/tag\/worker-(?:android-)?v[0-9A-Za-z.-]+$/.test(url) &&
      url==='https://github.com/MarVinPL/ai-chess-arena/releases/tag/'+tag){
    if(info.update_available===true){
     updateNow.href=url;
