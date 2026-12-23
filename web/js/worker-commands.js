@@ -30,6 +30,8 @@
     invalid: 'Nieprawidłowe polecenie.',
     unavailable: 'Serwer chwilowo nie może zapisać polecenia.'
   };
+  // The verified Qwen4 pack in a phone's list of downloaded models (android_nord_pack.rs).
+  var NORD_PACK = '73a5284f34e6f3babcb0217f98207ec32ed93526c421a05b30faeeadb5cb20ef';
   var worker = null;
   var timer = null;
 
@@ -111,6 +113,10 @@
         return;
       }
       var known = {};
+      known[NORD_PACK] = true;
+      if (entry.models.indexOf(NORD_PACK) >= 0) {
+        models.appendChild(el('li', { text: 'Qwen4-35B (nord) · ok. 24 GB · na telefonie' }));
+      }
       function row(text, label, kind, extra) {
         var button = el('button', { type: 'button', 'class': 'secondary', text: label });
         button.disabled = !entry.allowed;
