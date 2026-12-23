@@ -231,3 +231,7 @@ Pole `push` w `GET /api/remote-workers/commands` mówi, czy telefon może dosta�
 - `GET /aktualizacje/windows.json`: publiczny manifest aktualizatora Windows z adresem kopii na serwerze Areny; 503, gdy nie ma poprawnej kopii.
 
 Obie trasy tylko czytają pliki z dysku i nie łączą się z GitHubem.
+
+## Stan magazynu modeli `GET /api/storage` (#891)
+
+Odczyt niczego nie tworzy na dysku. Brak katalogu modeli oznacza pusty magazyn, a wolne miejsce jest wtedy mierzone na najbliższym istniejącym katalogu nadrzędnym. Gdy katalogu nie da się odczytać, odpowiedź to `503` z polem `error`, bez ścieżek i szczegółów systemowych; przyczyna trafia do dziennika usługi.
