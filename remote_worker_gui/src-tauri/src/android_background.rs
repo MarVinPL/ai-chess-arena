@@ -21,6 +21,17 @@ pub(crate) fn mode(enable: Option<bool>) -> Result<bool, String> {
     })
 }
 
+/// Text of the running service's notification; returns whether the service runs.
+pub(crate) fn show_status(title: &str, text: &str) -> Result<bool, String> {
+    with_app_class(CLASS, MISSING, FAILED, |env, context, class| {
+        let (title, text) = (env.new_string(title)?, env.new_string(text)?);
+        Ok(env.call_static_method(class, jni::jni_str!("showStatus"),
+            jni::jni_sig!("(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)Z"),
+            &[JValue::Object(context), JValue::Object(title.as_ref()), JValue::Object(text.as_ref())])
+            .map_err(|_| FAILED)?.z()?)
+    })
+}
+
 /// Returns whether the switch was on.
 pub(crate) fn suspend_for_update() -> Result<bool, String> {
     with_app_class(CLASS, MISSING, FAILED, |env, context, class| {

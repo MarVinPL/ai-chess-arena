@@ -374,6 +374,14 @@ W obu aplikacjach (oficjalnej i testowej) jest też przełącznik „Działaj w 
 
 Na czas instalacji aktualizacji aplikacja sama wyłącza „Działaj w tle” i odbiór zadań (`suspend_background_for_update`), a po uruchomieniu nowej wersji albo nieudanej instalacji przywraca je, o ile od tego czasu nie minęło 30 minut i na telefonie nie naciśnięto Stop.
 
+## Co się teraz dzieje (#1022)
+
+Na górze zakładki „Zadanie” jest karta z jednym zdaniem o bieżącym stanie, na przykład „Pytania kontrolne: 2 z 3”, „Telefon liczy ruch”, „Myśli przeciwnik” albo „Arena czeka na telefony”, z numerem turnieju, partii i ruchu. Gdy telefon nie gra, karta podaje powód: brak połączenia, Stop, błąd, brak modelu, wyłączony silnik, aktualizacja albo stan, który administrator musi potwierdzić w panelu.
+
+Stan Areny pochodzi z pola `activity` odpowiedzi `board-view`, odczytywanej co 5 sekund, a w tle co około 15. Część natywna przepuszcza tylko kod stanu, liczby, stronę i nazwę modelu; treść zdań jest w aplikacji. Starszy serwer nie wysyła tego pola i karta pokazuje wtedy tylko to, co wie sam telefon. Karta niczego nie uruchamia ani nie zatrzymuje.
+
+Przy włączonym „Działaj w tle” ten sam stan jest w stałym powiadomieniu (`background_status`). Zmienia się ono tylko razem ze stanem, bez dźwięku, i znika razem z usługą.
+
 Podczas odbierania zadań aplikacja prosi system o niewygaszanie ekranu (`navigator.wakeLock`), bo po zgaszeniu przestaje liczyć.
 
 „Włącz pomiary” i „Wyłącz pomiary” zapisują ten sam przełącznik co „Pokazuj bieżące zasoby na tym urządzeniu”. Nowa rewizja preferencji przerwałaby liczony ruch, więc telefon czeka do minuty na przerwę między ruchami, a potem odmawia jako zajęty. Polecenie nie włącza udostępniania: próbki trafiają do Areny dopiero po zgodzie na telefonie, a powstają tylko, gdy aplikacja jest na ekranie. Aplikacja bez obsługi tego polecenia nie odpowie i wygaśnie ono w panelu.

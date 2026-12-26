@@ -101,6 +101,15 @@ input[type=text],input[type=password],select{min-height:48px}
 .job-panel .worker-board{border:6px solid var(--s3);border-radius:12px;box-shadow:0 0 0 1px var(--ln-2)}
 #myWorkerBoardProgress{padding:10px 12px;border-radius:10px;background:var(--ac-bg);color:var(--ac-fg);border:1px solid var(--ac-ln)}
 #myWorkerBoardProgress:empty{display:none}
+#workerNow{margin:0 0 14px;padding:14px 16px;border:1px solid var(--ln-2);border-left:4px solid var(--ln-2);border-radius:12px;background:var(--s1);overflow-wrap:anywhere}
+#workerNow[data-tone="active"]{border-left-color:var(--ac)}
+#workerNow[data-tone="attention"]{border-left-color:var(--am-fg)}
+#workerNow[data-tone="error"]{border-left-color:var(--dn-fg)}
+#workerNow h3,#workerNow p{margin:0}
+#workerNow h3{font-size:13px;color:var(--mu);font-weight:600}
+#workerNowTitle{font-size:20px;font-weight:700;color:var(--tx)}
+#workerNow p+p{margin-top:6px}
+#workerNow p:empty{display:none}
 #myWorkerBoardEmpty{padding:18px;border:1px dashed var(--ln-2);border-radius:12px;text-align:center}
 input[type=range]{accent-color:var(--ac);min-height:44px}
 #legacyResourceControls label,#preferenceInputs label{font-weight:600}
@@ -360,7 +369,7 @@ document.getElementById('workerEngineList').addEventListener('change',async even
 });
 void refreshEngines();
 </script>
-</details></section><section class="panel job-panel" id="worker-tab-job" data-worker-tab="job"><h2>Aktualne zadanie</h2><div class="metric">Model podglądu: <strong id="jobModel" style="word-break:break-all">Brak</strong></div><div class="metric">FEN: <strong id="jobPosition" style="word-break:break-all">—</strong></div><div class="metric">ID: <strong id="jobMove">—</strong></div><div class="metric"><span class="muted">Model SHA-256</span><strong id="myAssignedModel">Brak</strong></div><div class="metric"><span class="muted">Zadanie</span><strong id="myAssignedGame">—</strong></div><div class="metric"><span class="muted">Wykonywanie</span><strong id="myAssignedStatus">Brak przydziału</strong></div><div id="myWorkerBoardSection" hidden><p class="muted" id="myWorkerBoardTitle"></p><div id="myWorkerBoard" class="worker-board" role="img" aria-label="Szachownica partii wykonywanej przez ten telefon"></div><p class="muted" id="myWorkerBoardProgress" role="status"></p></div><p class="muted" id="myWorkerBoardEmpty">Brak aktywnej partii przypisanej do tego telefonu.</p></section><section class="panel" id="worker-tab-limits-device" data-worker-tab="limits"><h2>Stan urządzenia</h2><div class="metric"><span class="muted">Połączenie</span><span class="status" id="connectionStatus">Niepołączony</span></div><div class="metric"><span class="muted">Wykonywanie obliczeń</span><strong id="computeStatus">Zatrzymane</strong></div>
+</details></section><section class="panel job-panel" id="worker-tab-job" data-worker-tab="job"><h2>Aktualne zadanie</h2><section id="workerNow" data-tone="idle" aria-labelledby="workerNowHeading"><h3 id="workerNowHeading">Co się teraz dzieje</h3><p id="workerNowTitle" role="status">Brak połączenia z Areną</p><p id="workerNowDetail">Sprawdź połączenie w zakładce Połącz.</p><p class="muted" id="workerNowGame"></p></section><div class="metric">Model podglądu: <strong id="jobModel" style="word-break:break-all">Brak</strong></div><div class="metric">FEN: <strong id="jobPosition" style="word-break:break-all">—</strong></div><div class="metric">ID: <strong id="jobMove">—</strong></div><div class="metric"><span class="muted">Model SHA-256</span><strong id="myAssignedModel">Brak</strong></div><div class="metric"><span class="muted">Zadanie</span><strong id="myAssignedGame">—</strong></div><div class="metric"><span class="muted">Wykonywanie</span><strong id="myAssignedStatus">Brak przydziału</strong></div><div id="myWorkerBoardSection" hidden><p class="muted" id="myWorkerBoardTitle"></p><div id="myWorkerBoard" class="worker-board" role="img" aria-label="Szachownica partii wykonywanej przez ten telefon"></div><p class="muted" id="myWorkerBoardProgress" role="status"></p></div><p class="muted" id="myWorkerBoardEmpty">Brak aktywnej partii przypisanej do tego telefonu.</p></section><section class="panel" id="worker-tab-limits-device" data-worker-tab="limits"><h2>Stan urządzenia</h2><div class="metric"><span class="muted">Połączenie</span><span class="status" id="connectionStatus">Niepołączony</span></div><div class="metric"><span class="muted">Wykonywanie obliczeń</span><strong id="computeStatus">Zatrzymane</strong></div>
 <section id="androidHardwarePanel" aria-labelledby="androidHardwareTitle" hidden>
 <h3 id="androidHardwareTitle">Sprzęt Androida</h3>
 <button id="readHardwareProfile" type="button" class="secondary">Odczytaj profil sprzętowy</button>
@@ -807,7 +816,74 @@ document.getElementById('checkQuicProtocol').addEventListener('click',()=>{void 
 const phoneStartButton=document.getElementById('start');
 const phoneStopButton=document.getElementById('stop');
 const phoneInferenceStatus=document.getElementById('localInferenceStatus');
+// #1022: one plain answer to "what is happening now". The Arena sends a closed
+// code with numbers; the words live here. Nothing below starts or stops work.
+let phoneJobState='';
+let phoneJobError='';
+let arenaActivity={at:0,value:null,failed:false};
+function activityAge(seconds){return seconds<60?seconds+' s':seconds<3600?Math.floor(seconds/60)+' min':Math.floor(seconds/3600)+' h '+Math.floor(seconds%3600/60)+' min';}
+function describeWorkerNow(local,activity,failed,sinceAnswer=0){
+ const view=(tone,title,detail='',game='')=>({tone,title,detail,game});
+ if(!local.paired)return view('attention','Brak połączenia z Areną','Sprawdź połączenie w zakładce Połącz.');
+ const a=activity||{},tournament=a.tournament_id?'Turniej #'+a.tournament_id:'Turniej';
+ const where=[a.tournament_id?tournament:'',a.game&&a.games?'partia '+a.game+' z '+a.games:'',
+  a.move?'ruch '+a.move+(a.color?a.color==='white'?' (białe)':' (czarne)':''):'',a.model||''].filter(Boolean).join(' · ');
+ const lasts=Number.isFinite(a.elapsed_seconds)?'Trwa '+activityAge(a.elapsed_seconds+sinceAnswer)+'.':'';
+ const waited=['preparing','model_check','waiting_for_phones','my_move','opponent_move','game'].includes(a.state);
+ if(!local.enabled){
+  if(local.running)return view('active','Kończy bieżący ruch','Potem telefon przestanie odbierać zadania.',where);
+  if(local.job==='engine_disabled')return view('attention','Silnik jest wyłączony','Włącz go w sekcji Silniki, a potem naciśnij Start.',where);
+  const wanted=waited?' Arena czeka na ten telefon: '+tournament+' trwa.':'';
+  return local.error?view('error','Zatrzymany po błędzie',local.error+' Naciśnij Start, aby spróbować ponownie.'+wanted,where)
+   :view(waited?'attention':'idle','Zatrzymany','Naciśnij Start, aby odbierać zadania.'+wanted,where);
+ }
+ if(local.job==='no_native_model')return view('attention','Brak modelu w telefonie','Pobierz model, aby telefon mógł grać.',where);
+ if(failed)return view('attention','Stan Areny nieznany','Ostatnie pytanie o stan nie powiodło się. Aplikacja pyta dalej.');
+ if(a.state==='paused')return view('attention','Wstrzymany przez Arenę','Trwa aktualizacja, wznowienie lub porządkowanie modeli tego telefonu.');
+ if(a.state==='unconfirmed')return view('attention','Arena czeka na potwierdzenie','Arena nie wie, czy telefon skończył poprzednie zadanie. Administrator może to potwierdzić w panelu, na karcie „Zezwól na aktualizację teraz”.');
+ if(local.job==='expired')return view('attention','Czas na ruch minął','Arena musi uzgodnić stan partii. Telefon niczego teraz nie liczy.',where);
+ const refused=local.job==='blocked'?' Arena nie przyjęła jeszcze gotowości tego telefonu.':'';
+ switch(a.state){
+  case 'my_move':return local.job==='received_not_applied'||local.job==='already_received'||local.job==='awaiting_arena'
+   ?view('active','Arena zapisuje ruch','Telefon odesłał swój ruch.',where):view('active','Telefon liczy ruch',lasts,where);
+  case 'opponent_move':return view('active','Myśli przeciwnik','Ten telefon czeka na swój ruch. '+lasts,where);
+  case 'game':return view('active','Trwa partia','Arena przygotowuje następny ruch.'+refused,where);
+  case 'model_check':return view('active',a.question>0?'Pytania kontrolne: '+a.question+' z 3':'Pytanie kontrolne',
+   'Model odpowiada na serwerze Areny przed partią. Telefon czeka, nic nie musisz robić. '+lasts,where);
+  case 'preparing':return view('active','Arena przygotowuje partię',lasts+refused,where);
+  case 'waiting_for_phones':return view('attention','Arena czeka na telefony','Partia ruszy, gdy telefony obu modeli zgłoszą gotowość.'+(refused||(local.job==='ready'?' Ten telefon jest gotowy.':'')),where);
+  case 'finished':return view('idle','Turniej zakończony','Telefon czeka na następne zadanie.',where);
+  case 'stopped':return view('attention','Turniej wstrzymany','Można go wznowić w panelu Areny.',where);
+  case 'failed':return view('error','Turniej przerwany błędem','Przyczynę pokazuje panel Areny.',where);
+  case 'other_tournament':return view('idle','Czeka na zadanie','Trwa turniej, w którym nie gra model z tego telefonu.'+refused);
+  case 'idle':return view('idle','Czeka na zadanie','W Arenie nie trwa teraz żaden turniej.'+refused);
+  // An older Arena sends no state: only what the phone knows itself.
+  default:return local.running&&!local.job?view('active','Sprawdza zadania'):view('idle','Czeka na zadanie',refused.trim());
+ }
+}
+let workerNoticeShown='';
+function showWorkerNow(){
+ const box=document.getElementById('workerNow');
+ // A computer without on-device inference has no phone status to show.
+ box.hidden=phonePaired&&!phoneSupported;
+ if(box.hidden)return;
+ const now=describeWorkerNow({paired:phonePaired,enabled:phoneWorkerEnabled,running:phoneWorkerRunning,job:phoneJobState,error:phoneJobError},
+  arenaActivity.value,arenaActivity.failed,arenaActivity.at?Math.max(0,Math.floor((Date.now()-arenaActivity.at)/1000)):0);
+ box.dataset.tone=now.tone;
+ for(const [id,text] of [['workerNowTitle',now.title],['workerNowDetail',now.detail.trim()],['workerNowGame',now.game]]){
+  const node=document.getElementById(id);if(node.textContent!==text)node.textContent=text;
+ }
+ // The notification carries no running time, so it changes only with the state.
+ const notice=now.title+'\n'+(now.game||now.detail.trim());
+ if(window.arenaBackground!==true){workerNoticeShown='';return;}
+ if(notice===workerNoticeShown)return;
+ workerNoticeShown=notice;
+ const [title,text]=notice.split('\n');
+ Promise.resolve(window.__TAURI__?.core?.invoke('background_status',{title,text}))
+  .then(shown=>{if(shown!==true)workerNoticeShown='';},()=>{workerNoticeShown='';});
+}
 function showComputeStatus(){
+ showWorkerNow();
  document.getElementById('computeStatus').textContent=phoneWorkerRunning?(phoneWorkerEnabled?'Sprawdza lub liczy zadanie':'Kończy bieżące zadanie'):phoneWorkerEnabled?'Czeka na zadanie':'Zatrzymane';
 }
 function refreshPhoneButtons(){
@@ -841,6 +917,7 @@ async function processOnePhoneMove(){
    workerId:snapshot.workerId
   });
   if(!connectionIsCurrent(snapshot)||!phonePaired)return;
+  phoneJobState=String(result?.state||'');
   if(result?.state==='stop_report_delivered'){
    phoneWorkerEnabled=false;
    phoneInferenceStatus.textContent='Arena potwierdziła odbiór raportu STOP. Odbieranie kolejnych zadań jest wstrzymane.';
@@ -869,6 +946,7 @@ async function processOnePhoneMove(){
  }catch(error){
   if(!connectionIsCurrent(snapshot)||!phonePaired)return;
   phoneWorkerEnabled=false;
+  phoneJobError=String(error||'nieznany błąd').replace(/[.\s]+$/,'')+'.';
   phoneInferenceStatus.textContent='Lokalna inferencja zatrzymana: '+String(error||'nieznany błąd')+'.';
  }finally{
   phoneWorkerRunning=false;
@@ -877,7 +955,7 @@ async function processOnePhoneMove(){
 }
 function activatePhoneJobPolling(){
  if(!phoneSupported||!phonePaired)return false;
- phoneWorkerEnabled=true;
+ phoneWorkerEnabled=true;phoneJobState='';phoneJobError='';
  refreshPhoneButtons();
  phoneInferenceStatus.textContent='Telefon odbiera zadania Areny. Obliczenia będą wykonywane lokalnie.';
  void processOnePhoneMove();
@@ -885,7 +963,7 @@ function activatePhoneJobPolling(){
 }
 phoneStartButton.addEventListener('click',()=>{setStoppedOnPhone(false);activatePhoneJobPolling();});
 function stopNewPhoneJobs(){
- phoneWorkerEnabled=false;
+ phoneWorkerEnabled=false;phoneJobError='';
  phoneInferenceStatus.textContent=phoneWorkerRunning
   ?'Nowe zadania wstrzymane. Bieżące obliczenie zakończy się lub przekroczy limit czasu.'
   :'Nowe zadania na telefonie zostały wstrzymane.';
@@ -1224,7 +1302,9 @@ function renderWorkerArenaBoard(view){
 let workerBoardPollInFlight=false;
 async function refreshMyWorkerBoard(){
  const invoke=window.__TAURI__?.core?.invoke;
- if(!phonePaired||workerBoardPollInFlight||document.hidden||typeof invoke!=='function')return;
+ // Hidden, only the background notification needs it, and less often.
+ if(document.hidden&&(window.arenaBackground!==true||Date.now()-arenaActivity.at<14000))return;
+ if(!phonePaired||workerBoardPollInFlight||typeof invoke!=='function')return;
  workerBoardPollInFlight=true;
  const snapshot=connectionSnapshot();
  try{
@@ -1233,13 +1313,15 @@ async function refreshMyWorkerBoard(){
    workerId:snapshot.workerId
   });
   if(!connectionIsCurrent(snapshot)||!phonePaired)return;
+  arenaActivity={at:Date.now(),value:view?.activity||null,failed:false};
   renderWorkerArenaBoard(view);
  }catch(_){
   if(!connectionIsCurrent(snapshot)||!phonePaired)return;
+  arenaActivity={at:Date.now(),value:null,failed:true};
   renderWorkerArenaBoard(null);
   document.getElementById('myWorkerBoardEmpty').textContent=
    'Podgląd niedostępny — nie można potwierdzić partii tego Workera.';
- }finally{workerBoardPollInFlight=false;}
+ }finally{workerBoardPollInFlight=false;showWorkerNow();}
 }
 setInterval(()=>{void refreshMyWorkerBoard();},5000);
 document.addEventListener('visibilitychange',()=>{
@@ -2468,6 +2550,7 @@ function invalidateJobPreview(){
  renderWorkerArenaBoard(null);
  document.getElementById('resumeWorkerStatus').textContent='Wznowienie wymaga sprawdzonego połączenia z Areną.';
  phoneInferenceStatus.textContent='Brak potwierdzonego połączenia. Nowe zadania wstrzymane.';
+ phoneJobState='';phoneJobError='';arenaActivity={at:0,value:null,failed:false};
  phonePaired=false;phoneWorkerEnabled=false;refreshPhoneButtons();
  verifiedJobPreviewConnection=null;
  document.getElementById('previewJob').disabled=true;
