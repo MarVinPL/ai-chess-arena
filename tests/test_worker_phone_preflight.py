@@ -133,3 +133,37 @@ def test_pair_readiness_rechecks_protocol_after_classic_game():
     server._require_phone_pair_ready(delivery, white, black, "elimination")
     with pytest.raises(ValueError, match="wariant"):
         server._require_phone_pair_ready(delivery, white, black, "unknown")
+
+
+def test_next_game_waits_for_phones_until_ready_stopped_or_too_late(monkeypatch):
+    import threading
+    from tournament_start_requests import PhonesNotReady, TTL_SECONDS
+
+    outcomes, live, now = [], [], [0]
+
+    def check(*_):
+        if outcomes.pop(0) == "missing":
+            raise PhonesNotReady("Brak gotowego telefonu")
+
+    class Stop(threading.Event):
+        def wait(self, seconds):
+            now[0] += seconds
+            return self.is_set()
+
+    stop = Stop()
+    monkeypatch.setattr(server, "_require_phone_pair_ready", check)
+    monkeypatch.setattr(server, "tournament_stop_event", stop)
+    monkeypatch.setattr(server, "set_live", lambda stage, *_a, **_k: live.append(stage))
+
+    def wait():
+        return server._wait_for_phone_pair(None, {}, {}, "elimination", clock=lambda: now[0])
+
+    outcomes[:] = ["missing", "missing", "ready"]
+    assert wait() is True
+    assert live == ["waiting_for_phones"]
+    outcomes[:] = ["missing"] * 1000
+    with pytest.raises(PhonesNotReady):
+        wait()
+    assert now[0] >= TTL_SECONDS
+    stop.set()
+    assert wait() is False

@@ -354,3 +354,9 @@ Jednorazowy bilet w `worker_clean_restart_recovery` powstaje wyłącznie w ście
 `/aktualizacje` i `/aktualizacje/windows.json` są publiczne, bo wskazują tylko pliki, które i tak są publiczne. Strona nie ma skryptów, a CSP dopuszcza jedynie jej własny styl. Adres aplikacji testowej trafia do odpowiedzi tylko dla administratora (V2: rola ADMIN).
 
 Strona nie jest źródłem zaufania. Android odrzuci APK z innym podpisem niż zainstalowana aplikacja, a Worker Windows sprawdza podpis minisign instalatora wbudowanym kluczem, niezależnie od tego, który adres podał manifest. Przycisk w aplikacji otwiera jeden stały adres zapisany w kodzie; ekran nie przekazuje żadnego URL.
+
+## Granica startu turnieju z serwera (#983)
+
+- Skrypt `claude_tournament_command.py` nie używa hasła ani sesji panelu. Serwer odrzuca jego prośby, dopóki nie działa z `ARENA_HOST_TOURNAMENT_START=1` (domyślnie wyłączone). To reguła serwera: kto może zapisać bazę Areny, może ją obejść.
+- Prośba nie omija kontroli: licencje, dopuszczenie, skład i gotowość telefonów sprawdza zwykły start przy każdej próbie. Wygasa po 20 minutach, a restart serwera ją unieważnia.
+- Czekanie z panelu korzysta z istniejących tras i ról, bez nowej trasy HTTP.
