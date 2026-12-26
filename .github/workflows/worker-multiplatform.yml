@@ -39,6 +39,7 @@ on:
       - 'scripts/tauri_android_module.py'
       - 'scripts/native_android_toolchain.py'
       - 'scripts/verify_android_native.py'
+      - 'scripts/report_apk_size.py'
       - '.github/gradle-cache/gradle-wrapper.properties'
   pull_request:
     branches: [main]
@@ -74,6 +75,7 @@ on:
       - 'scripts/tauri_android_module.py'
       - 'scripts/native_android_toolchain.py'
       - 'scripts/verify_android_native.py'
+      - 'scripts/report_apk_size.py'
       - '.github/gradle-cache/gradle-wrapper.properties'
 
   workflow_dispatch:
@@ -172,6 +174,7 @@ jobs:
               - 'scripts/tauri_android_module.py'
               - 'scripts/native_android_toolchain.py'
               - 'scripts/verify_android_native.py'
+              - 'scripts/report_apk_size.py'
               - '.github/gradle-cache/gradle-wrapper.properties'
       - name: Select only changed platforms
         id: select

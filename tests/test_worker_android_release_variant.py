@@ -44,6 +44,9 @@ def test_release_build_type_is_signed_not_debuggable_and_unshrunk(tmp_path, monk
     assert 'signingConfig = signingConfigs.getByName("debug")' in release
     assert "isDebuggable = false" in release
     assert "enable = false" in release and "enable = true" not in release
+    # The generated debug block keeps symbols module-wide; release drops that list.
+    assert "jniLibs.keepDebugSymbols.clear()" in release
+    assert "keepDebugSymbols" not in patched.split('getByName("release") {', 1)[0]
     module.main()
     assert gradle.read_text() == patched
 
