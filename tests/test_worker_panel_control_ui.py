@@ -22,7 +22,7 @@ function app(){
  const c={calls,inbox,node,store,setTimeout:fn=>{fn();},setInterval(){},
   document:{hidden:false,getElementById:node,addEventListener(){}},
   localStorage:{getItem:k=>store[k]??null,setItem:(k,v)=>{store[k]=v;},removeItem:k=>{delete store[k];}},
-  background:null,models:[],metered:false,downloadError:null,pushes:[],pushReady:true,pushError:null,Date,phoneWorkerEnabled:false,phonePaired:true,phoneModelBusy:false,
+  background:null,models:[],metered:false,downloadError:null,pushes:[],pushReady:true,pushError:null,Date,phoneWorkerEnabled:false,phonePaired:true,phoneModelBusy:false,phoneModelError:'',showPhoneModelProgress(){},hidePhoneModelProgress(){},phoneModelReason:String,
   comparisonStarted:false,checkingConnection:false,phoneWorkerRunning:false,testUpdateBusy:false,testUpdateDownloaded:null,
   testUpdateEl:()=>({textContent:'Brak połączenia z indeksem'}),
   connectionSnapshot:()=>({server:node('server').value,workerId:node('workerId').value}),

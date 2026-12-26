@@ -152,12 +152,16 @@ def test_http3_requires_native_lease_throughout_transfer():
     assert 'jni::jni_str!("(Z)Z")' in rust
     assert "force: jni::sys::jboolean" in rust
     assert "check(nativePreparationAllowed(force))" in bridge
-    assert transfer.count("requirePreparation(true)") == 2
+    # The check after the transfer is just as strict, only its message differs.
+    after = bridge.split("private fun requirePreparationAfterTransfer()", 1)[1].split("private fun ", 1)[0]
+    assert "check(nativePreparationAllowed(true))" in after
+    assert transfer.count("requirePreparation(true)") == 1
+    assert transfer.count("requirePreparationAfterTransfer()") == 1
     assert transfer.index("requirePreparation(true)") < transfer.index("busy.compareAndSet")
     # Checked before and after the background transfer, never during it: the hold
     # must survive the app being in the background.
     assert "requirePreparation" not in bridge.split("private fun fetchInBackground(", 1)[1].split("fun downloadApproved(", 1)[0]
-    assert transfer.rsplit("requirePreparation(true)", 1)[1].lstrip().startswith("java.nio.file.Files.move(")
+    assert transfer.rsplit("requirePreparationAfterTransfer()", 1)[1].lstrip().startswith("java.nio.file.Files.move(")
     assert "register_native_methods" in rust
     assert 'let _gate = crate::android_model_runtime_guard::begin_exclusive_update()?' in rust
     assert "if sdk >= 34" in rust

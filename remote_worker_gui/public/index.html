@@ -694,20 +694,25 @@ function formatModelSize(bytes){return (bytes/1073741824>=1?(bytes/1073741824).t
 // #926: progress of the one running download, shown on the card of that model.
 // Display only: the native side checks size and SHA-256 on its own.
 let phoneModelProgress=null;
-function showPhoneModelProgress(model,button){
+// #854: the reason of the last failed download stays visible until the next attempt.
+let phoneModelError='';
+function phoneModelReason(error){return String(error||'nieznany błąd').replace('insufficient_storage','za mało miejsca na telefonie');}
+// `size` is null for a panel command: it names only ids, so the first event sets it.
+function showPhoneModelProgress(file,size,host){
  const box=document.createElement('div'),text=document.createElement('div'),bar=document.createElement('progress');
  text.textContent='Czekam na początek pobierania…';
  bar.style.width='100%';bar.style.height='12px';bar.style.accentColor='#3b82f6';
- bar.max=model.size_bytes;bar.value=0;bar.setAttribute('aria-label','Postęp pobierania '+model.file);
- box.append(text,bar);button.closest('li').append(box);
+ bar.max=size||1;bar.value=0;bar.setAttribute('aria-label','Postęp pobierania '+file);
+ box.append(text,bar);host.append(box);
  delete nordFileSamples.phoneModel;delete nordFileSamples.phoneModelSha;
- phoneModelProgress={size:model.size_bytes,box,text,bar};
+ phoneModelProgress={size,box,text,bar};
 }
 function hidePhoneModelProgress(){phoneModelProgress?.box.remove();phoneModelProgress=null;}
 if(window.__TAURI__?.event?.listen){
  void window.__TAURI__.event.listen('phone-model-download-progress',event=>{
   const p=phoneModelProgress,done=Number(event.payload?.received),total=Number(event.payload?.total);
-  if(!p||total!==p.size||!Number.isSafeInteger(done)||done<0||done>total)return;
+  if(!p||(p.size!==null&&total!==p.size)||!Number.isSafeInteger(total)||total<=0||!Number.isSafeInteger(done)||done<0||done>total)return;
+  if(p.size===null){p.size=total;p.bar.max=total;}
   const complete=done===total;
   // #967: the same event carries the SHA-256 check once the bytes are here.
   if(event.payload?.verify){
@@ -717,8 +722,11 @@ if(window.__TAURI__?.event?.listen){
    return;
   }
   p.bar.value=done;if(complete)p.bar.style.accentColor='#f59e0b';
+  // Android paused the transfer (no Wi-Fi, network error): say why instead of a stale speed.
+  const waiting=complete?0:Number(event.payload?.waiting)||0;
+  if(waiting)delete nordFileSamples.phoneModel;
   p.text.textContent=nordSize(done,total)+' / '+nordSize(total,total)+' ('+(Math.floor(done*1000/total)/10).toFixed(1)+'%)'
-   +(complete?' — pobrany, sprawdzam SHA-256…':nordRateEta('phoneModel',done,total));
+   +(complete?' — pobrany, sprawdzam SHA-256…':waiting?' — wstrzymane przez Androida: '+(NORD_REASONS[waiting]||'kod '+waiting):nordRateEta('phoneModel',done,total));
  }).catch(()=>{});
 }
 async function listPhoneModels(){
@@ -756,7 +764,7 @@ async function listPhoneModels(){
    button.addEventListener('click',()=>{void downloadPhoneModel(model,button);});
    item.append(button);list.append(item);
   }
-  status.textContent=models.length?'Wybierz model i dotknij „Pobierz”.':'Arena nie ma teraz modeli dopuszczonych dla telefonu.';
+  status.textContent=(models.length?'Wybierz model i dotknij „Pobierz”.':'Arena nie ma teraz modeli dopuszczonych dla telefonu.')+(phoneModelError?' Ostatni błąd pobierania: '+phoneModelError:'');
  }catch(error){
   if(connectionIsCurrent(snapshot))status.textContent='Nie udało się pobrać listy: '+String(error||'nieznany błąd');
  }
@@ -787,13 +795,14 @@ async function downloadPhoneModel(model,button){
  phoneModelBusy=true;
  document.querySelectorAll('#phoneModelList button').forEach(b=>{b.disabled=true;});
  const snapshot=connectionSnapshot();
- status.textContent='Pobieram '+model.file+' ('+formatModelSize(model.size_bytes)+'). Nie zamykaj aplikacji, rezerwacja trwa 15 minut.';
- showPhoneModelProgress(model,button);
+ status.textContent='Pobieram '+model.file+' ('+formatModelSize(model.size_bytes)+'). Od Androida 14 pobieranie działa też w tle, tylko przez Wi-Fi. Rezerwacja trwa 15 minut. Gdy minie, dotknij „Pobierz” jeszcze raz.';
+ phoneModelError='';showPhoneModelProgress(model.file,model.size_bytes,button.closest('li'));
  try{
   await invoke('download_phone_model',{server:snapshot.server,workerId:snapshot.workerId,modelId:model.model_id,versionId:model.version_id});
   status.textContent='Model pobrany i sprawdzony (SHA-256). Arena zwolniła rezerwację. Uruchom odbieranie zadań, aby zgłosić gotowość.';
  }catch(error){
-  status.textContent='Pobieranie nieudane: '+String(error||'nieznany błąd');
+  const reason=phoneModelReason(error);phoneModelError=model.file+': '+reason;
+  status.textContent='Pobieranie nieudane: '+reason;
  }finally{
   phoneModelBusy=false;hidePhoneModelProgress();if(typeof showDownloadedModels==='function')void showDownloadedModels();
   document.querySelectorAll('#phoneModelList button').forEach(b=>{b.disabled=false;});
@@ -983,11 +992,12 @@ async function runModelCommand(kind,command){
  try{
   if(kind==='remove'){await invoke('remove_phone_model',{commandId:command.command_id});return null;}
   if(await invoke('network_is_metered'))return 'no_wifi';
-  panelControlStatus.textContent='Polecenie z panelu: pobieram model. Nie zamykaj aplikacji.';
+  panelControlStatus.textContent='Polecenie z panelu: pobieram model.';
+  phoneModelError='';showPhoneModelProgress('modelu z panelu',null,panelControlStatus.parentElement);
   await invoke('download_phone_model',{server:snapshot.server,workerId:snapshot.workerId,modelId:command.model_id,versionId:command.version_id});
   return null;
- }catch(error){command.detail=String(error?.message||error).slice(0,200);return 'failed';}
- finally{phoneModelBusy=false;if(typeof showDownloadedModels==='function')void showDownloadedModels();}
+ }catch(error){command.detail=String(error?.message||error).slice(0,200);if(kind!=='remove')phoneModelError=phoneModelReason(error);return 'failed';}
+ finally{phoneModelBusy=false;hidePhoneModelProgress();if(typeof showDownloadedModels==='function')void showDownloadedModels();}
 }
 // The Qwen4 pack (13 files, ~24 GB): the same commands as the two buttons on the
 // phone. A download takes long, so "done" means it has started.

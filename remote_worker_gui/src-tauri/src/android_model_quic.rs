@@ -11,7 +11,7 @@ use crate::android_model_source::{validate_model_source, ApprovedGguf};
 use jni::objects::{JClass, JObject, JValue};
 use jni::{Env, EnvUnowned, NativeMethod};
 use std::sync::{Arc, Mutex};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::fs::{self, File};
 use std::path::PathBuf;
 
@@ -34,13 +34,18 @@ unsafe extern "system" fn native_preparation_allowed(
 
 type TransferProgress = Box<dyn FnMut(u64, u64) + Send>;
 static PROGRESS: Mutex<Option<TransferProgress>> = Mutex::new(None);
+/// Why Android paused the transfer (DownloadManager reason 1-4), 0 while it runs.
+static WAITING: AtomicI32 = AtomicI32::new(0);
+
+pub(crate) fn transfer_waiting() -> i32 { WAITING.load(Ordering::Relaxed) }
 
 /// Display only: never authorizes, delays or fails the transfer.
 unsafe extern "system" fn native_transfer_progress(
     _env: EnvUnowned<'_>, _class: JClass<'_>,
-    received: jni::sys::jlong, total: jni::sys::jlong,
+    received: jni::sys::jlong, total: jni::sys::jlong, waiting: jni::sys::jint,
 ) {
     let _ = std::panic::catch_unwind(|| {
+        WAITING.store(waiting, Ordering::Relaxed);
         let (Ok(received), Ok(total)) = (u64::try_from(received), u64::try_from(total)) else { return };
         if let Ok(mut slot) = PROGRESS.lock() {
             if let Some(report) = slot.as_mut() { report(received, total); }
@@ -77,11 +82,13 @@ impl ProgressScope {
         // A panic in an earlier callback must not hide progress for good.
         *PROGRESS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Box::new(progress));
         PROGRESS.clear_poison();
+        WAITING.store(0, Ordering::Relaxed);
         Self
     }
 }
 impl Drop for ProgressScope {
     fn drop(&mut self) {
+        WAITING.store(0, Ordering::Relaxed);
         *PROGRESS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
     }
 }
@@ -199,13 +206,13 @@ fn download_verified_gguf_via_http3(
         if class.is_null() { return Err("Brak mostu QUIC".into()); }
         let class = unsafe { JClass::from_raw(env, class.into_raw()) };
         // SAFETY: native_preparation_allowed matches the static `(Z)Z` signature
-        // and both progress callbacks match their static `(JJ)V` signatures.
+        // and the progress callbacks match their static `(JJI)V` and `(JJ)V` signatures.
         unsafe {
             env.register_native_methods(&class, &[NativeMethod::from_raw_parts(
                 jni::jni_str!("nativePreparationAllowed"), jni::jni_str!("(Z)Z"),
                 native_preparation_allowed as *mut std::ffi::c_void,
             ), NativeMethod::from_raw_parts(
-                jni::jni_str!("nativeTransferProgress"), jni::jni_str!("(JJ)V"),
+                jni::jni_str!("nativeTransferProgress"), jni::jni_str!("(JJI)V"),
                 native_transfer_progress as *mut std::ffi::c_void,
             ), NativeMethod::from_raw_parts(
                 jni::jni_str!("nativeVerifyProgress"), jni::jni_str!("(JJ)V"),
