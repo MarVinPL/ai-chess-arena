@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "android" / "WorkerInstallStatusReceiver.kt"
 VAULT_SOURCE = ROOT / "android" / "WorkerCredentialVault.kt"
 QUIC_SOURCE = ROOT / "android" / "WorkerQuicTransport.kt"
+APK_SOURCE = ROOT / "android" / "WorkerApkDownloads.kt"
 PUSH_SOURCE = ROOT / "android" / "WorkerPush.kt"
 GRADLE = ROOT / "src-tauri" / "gen" / "android" / "app" / "build.gradle.kts"
 FIREBASE = '    implementation("com.google.firebase:firebase-messaging:26.0.3")\n'
@@ -73,7 +74,7 @@ def add_push(root, app):
                       {A + "name": "com.google.firebase.MESSAGING_EVENT"})
 
 def install():
-    if not MANIFEST.is_file() or not SOURCE.is_file() or not VAULT_SOURCE.is_file() or not QUIC_SOURCE.is_file() or not PUSH_SOURCE.is_file() or not GRADLE.is_file():
+    if not MANIFEST.is_file() or not SOURCE.is_file() or not VAULT_SOURCE.is_file() or not QUIC_SOURCE.is_file() or not APK_SOURCE.is_file() or not PUSH_SOURCE.is_file() or not GRADLE.is_file():
         raise RuntimeError("Android Tauri init or installer source is missing")
     tree = ET.parse(MANIFEST)
     root = tree.getroot()
@@ -110,6 +111,7 @@ def install():
     shutil.copyfile(SOURCE, TARGET)
     shutil.copyfile(VAULT_SOURCE, VAULT_TARGET)
     shutil.copyfile(QUIC_SOURCE, VAULT_TARGET.parent / QUIC_SOURCE.name)
+    shutil.copyfile(APK_SOURCE, VAULT_TARGET.parent / APK_SOURCE.name)
     add_push(root, app)
     # The companion is a distinct package/UID. Copy only the client and peer
     # verifier into the Worker, never the observer signer or isolated service.

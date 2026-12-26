@@ -239,6 +239,8 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
         elif path.endswith("/board-view"):
             from remote_worker_board_view import worker_board_snapshot
             response.update(worker_board_snapshot(db, worker_id, live))
+            from remote_worker_activity import worker_activity
+            response["activity"] = worker_activity(db, worker_id, live)
         handler.send_json(response)
     except PermissionError:
         handler.send_json({"error": "Brak autoryzacji Workera"}, 401)

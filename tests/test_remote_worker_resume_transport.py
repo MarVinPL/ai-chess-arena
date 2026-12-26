@@ -47,7 +47,7 @@ class Boot:
 class Paused:
     """One v4 game stopped for an update, its hold already released."""
 
-    def __init__(self, path, token, post):
+    def __init__(self, path, token, post, completed=None):
         self.path, self.token = path, token
         who = auth(token)
         assert post("ready", {**who, "model_sha256": MODEL_SHA, "protocol_version": 4})[0] == 200
@@ -63,32 +63,41 @@ class Paused:
             "max_tokens": 32, "timeout_seconds": 600,
         }, stop_checkpoint=(SANDBOX_TOURNAMENT_ID, self.predecessor["pairing"]["id"], saved),
             admission=FIXTURE_SELECTOR)
-        self.lease = post("job-poll", who)[1]["job"]["lease_token"]
-        lease_sha = hashlib.sha256(self.lease.encode()).hexdigest()
         self.pause = WorkerUpdatePause(path)
-        # The genuine supervised STOP path; no test-only shortcut around the ACK.
-        signer = ec.generate_private_key(ec.SECP256R1())
-        self.pause.pin_native_stop_observer(WORKER, signer.public_key().public_bytes(
+        self.post, self.who = post, who
+        self.signer = ec.generate_private_key(ec.SECP256R1())
+        self.pause.pin_native_stop_observer(WORKER, self.signer.public_key().public_bytes(
             serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo))
-
-        def sign(event, evidence):
-            return signer.sign(observation_bytes(event, evidence), ec.ECDSA(hashes.SHA256()))
-
-        assert post("native-stop-handoff", {**who, "job_id": JOB, "lease_token": self.lease})[0] == 200
-        started = {"worker_id": WORKER, "job_id": JOB, "instance_id": "1" * 32, "lease_sha256": lease_sha}
-        self.pause.register_native_stop_execution(started, sign("started", started))
-        self.request_id = self.pause.request(WORKER, JOB)
-        assert post("native-stop-report", {**who, "job_id": JOB, "request_id": self.request_id,
-                                           "lease_token": self.lease})[0] == 200
-        terminated = {**started, "request_id": self.request_id}
-        self.sha = self.pause.acknowledge_native_stop_from_arena(terminated, sign("terminated", terminated))
-        self.pause.finalize_supervised_update(
-            WORKER, JOB, self.request_id, machine_token=token, origin=ORIGIN, lease_sha256=lease_sha,
-            checkpoint_sha256=self.sha, release_operation_id="d" * 64, hold_token=HOLD)
+        self.stop(completed=completed)
         self.raw = self.sql("SELECT checkpoint_json FROM worker_update_resume")[0][0].encode("utf-8")
-        self.pause.jobs.release_update_hold(WORKER, HOLD)
         self.boot = Boot()
         self.transport = ResumeCheckpointTransport(path, boot_clock=self.boot)
+
+    def sign(self, message):
+        return self.signer.sign(message, ec.ECDSA(hashes.SHA256()))
+
+    def stop(self, *, instance="1" * 32, hold=HOLD, completed=None):
+        """The genuine supervised STOP path; no test-only shortcut around the ACK."""
+        self.lease = self.post("job-poll", self.who)[1]["job"]["lease_token"]
+        lease_sha = hashlib.sha256(self.lease.encode()).hexdigest()
+        assert self.post("native-stop-handoff", {**self.who, "job_id": JOB, "lease_token": self.lease})[0] == 200
+        started = {"worker_id": WORKER, "job_id": JOB, "instance_id": instance, "lease_sha256": lease_sha}
+        self.pause.register_native_stop_execution(started, self.sign(observation_bytes("started", started)))
+        if completed:
+            done = {**started, "uci": completed}
+            self.pause.record_supervised_completion(done, self.sign(observation_bytes("completed", done)))
+        self.request_id = self.pause.request(WORKER, JOB)
+        assert self.post("native-stop-report", {**self.who, "job_id": JOB, "request_id": self.request_id,
+                                                "lease_token": self.lease})[0] == 200
+        if not completed:
+            terminated = {**started, "request_id": self.request_id}
+            self.pause.acknowledge_native_stop_from_arena(
+                terminated, self.sign(observation_bytes("terminated", terminated)))
+        self.sha, = self.sql("SELECT ack_checkpoint_sha256 FROM worker_update_pause_requests")[0]
+        self.pause.finalize_supervised_update(
+            WORKER, JOB, self.request_id, machine_token=self.token, origin=ORIGIN, lease_sha256=lease_sha,
+            checkpoint_sha256=self.sha, release_operation_id="d" * 64, hold_token=hold)
+        self.pause.jobs.release_update_hold(WORKER, hold)
 
     def binding(self, **changes):
         return ResumeBinding(**{

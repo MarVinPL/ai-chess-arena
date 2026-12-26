@@ -75,6 +75,15 @@ def test_copies_new_releases_once_and_keeps_three_plus_the_newest_per_channel(tm
     assert not [path for path in asked if path.endswith((".apk", ".exe"))]
 
 
+def test_renamed_android_tags_are_ordered_with_the_old_ones(tmp_path, github):
+    for tag in ("worker-v0.1.17", "worker-v0.1.18"):
+        (tmp_path / tag).mkdir()
+    publish(github[0], "worker-v0.1.19", "worker-android-v0.1.20")
+    assert run(tmp_path) == 0
+    assert names(tmp_path) == {"worker-v0.1.18", "worker-v0.1.19", "worker-android-v0.1.20",
+                               "worker-windows-v0.1.8", m.CANDIDATES, m.WINDOWS_MANIFEST}
+
+
 @pytest.mark.parametrize("change", [
     {"signed_apk_sha256": "0" * 64}, {"asset_size": 3}, {"asset_size": 99}, {"asset_size": None, "signed_apk_sha256": "x"},
     {"asset_name": "../evil.apk"}, {"release_tag": "../worker-v0.1.13"}, {"release_tag": "worker-windows-v0.1.9"}])
