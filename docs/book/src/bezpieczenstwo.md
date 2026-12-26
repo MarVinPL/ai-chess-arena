@@ -205,6 +205,10 @@ Zasoby `/assets/multi-board.css` i `/assets/multi-board.js` zostały dodane do d
 
 Zasoby `/assets/panel-alerts.css` i `/assets/panel-alerts.js` zostały dopisane do dokładnej, statycznej allowlisty w `web_panel_assets.py` (bez interpolacji ścieżek, z nagłówkami `Cache-Control: no-store` oraz `X-Content-Type-Options: nosniff`, wyłącznie za bramką sesji panelu WWW). Renderowanie treści powiadomień używa wyłącznie bezpiecznych węzłów DOM (`document.createElement`, `textContent`, `setAttribute`) bez `innerHTML`, a pasywny obserwator `window.fetch` operuje na `response.clone()` wyłącznie dla odczytów `GET` bez mutowania żądań i odpowiedzi.
 
+## Powiadomienia przeglądarki (#915)
+
+Service worker `/assets/panel-notify-sw.js` tylko pokazuje powiadomienia i otwiera panel po dotknięciu. Nie ma obsługi `fetch`, pamięci podręcznej ani push, więc nie widzi ruchu panelu i nie korzysta z zewnętrznej usługi. Treść powiadomień to nazwa akcji i identyfikator Workera albo tekst alertu operacyjnego, nigdy token ani hasło. Może być widoczna na ekranie blokady, dlatego powiadomienia włącza dopiero użytkownik.
+
 ## Granica bezpieczeństwa inspektora telemetrii per ruch (#658)
 
 Zasoby `/assets/move-telemetry.css` i `/assets/move-telemetry.js` są rejestrowane wyłącznie w statycznej allowliście `web_panel_assets.py` za bramką sesji przeglądarki (`Cache-Control: no-store`, `X-Content-Type-Options: nosniff`). Moduł kliencki `web/js/move-telemetry.js` buduje wszystkie węzły DOM przez `document.createElement` i wpisuje wartości wyłącznie przez `textContent` (bez `innerHTML`, `outerHTML` ani `insertAdjacentHTML`), eliminując ryzyko XSS przy wyświetlaniu nazw modeli, identyfikatorów workerów i komunikatów fallbacku/arbitra. Rozszerzenie `move_telemetry` w `web_panel_read_api.py` działa wyłącznie tylko-do-odczytu i nie otwiera nowych tras HTTP ani dostępu dla tokenów maszynowych.
@@ -327,6 +331,8 @@ Poświadczenie Workera jest sprawdzane ponownie w tej samej transakcji SQLite co
 Ważność 300 s mierzy `CLOCK_BOOTTIME` powiązany z identyfikatorem uruchomienia systemu, więc cofnięcie zegara jej nie wydłuża, a restart hosta ją kończy. Ponowienie nie odnawia czasu. Telefon dostaje tylko SHA-256 przyszłego tokenu fencingu; sam token i stara dzierżawa STOP nigdy nie są zwracane.
 
 Klient Android nie podąża za przekierowaniami, odrzuca zduplikowane lub nadmiarowe metadane (razem do 4096 B), kompresję, inny rozmiar i inny digest. Limit 4096 B jest sprawdzany po sparsowaniu nagłówków; w trakcie parsowania działają tylko wbudowane limity biblioteki HTTP.
+
+Resume ACK (#309, nieaktywny) wymaga dwóch niezależnych dowodów: tokenu Workera i podpisu przypiętego nadzorcy w osobnej domenie `arena-native-resume-observer-v1`. Sam token nie uruchamia zadania. Serwer nie zwraca ani nie loguje dzierżawy w odpowiedzi ACK, a powtórzenie nie tworzy drugiej generacji.
 
 ## Allowlista pakietu nord (#869)
 
