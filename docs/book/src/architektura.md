@@ -177,6 +177,12 @@ Po czystym zatrzymaniu serwera HTTP (`SIGTERM`/`SIGINT`) `server.py` wywołuje `
 
 Wątek turnieju zapamiętuje w pamięci procesu, które zadanie wydał (turniej, para, Worker, `job_id`), a trasa `job-poll` — kiedy uwierzytelniony telefon je pobrał. Każdy odczyt `/api/live` buduje etap z istniejących tabel przydziału, lease, wyniku, dziennika wyników i STOP w jednym połączeniu `query_only`. Moduł nie dodaje tabel ani drugiego magazynu, nie przydziela zadań, nie potwierdza STOP i nie zwalnia lease. Braki i sprzeczności dają `UNKNOWN`. Pobranie zadania nie jest dowodem rozpoczęcia inferencji.
 
+## Start czekający na telefony (`tournament_start_requests.py`)
+
+Zgłoszenie gotowości telefonu jest ważne 30 s, więc start może czekać. Gdy preflight blokuje wyłącznie brak gotowego telefonu (`only_phones_missing`), panel proponuje czekanie i wysyła `/api/tournaments/start` z `wait_for_phones: true`. Prośba trafia do tabeli `tournament_start_requests`, a wątek serwera co 5 s wywołuje zwykłe `start_tournament` z tymi samymi kontrolami, najdłużej przez 20 minut. Każda inna odmowa kończy prośbę. Jednocześnie czeka najwyżej jedna. „Anuluj czekanie” (`/api/tournaments/stop`) ją cofa, a restart serwera unieważnia. Tak samo długo serwer czeka na oba telefony przed każdą partią (etap `waiting_for_phones`), zamiast od razu kończyć turniej błędem. W trakcie partii brak telefonu nadal ją przerywa.
+
+Tą samą drogą turniej uruchamia skrypt na serwerze: `scripts/claude_tournament_command.py --db ŚCIEŻKA start ID` (oraz `cancel` i `status` z powodem odmowy). Serwer przyjmuje prośby skryptu tylko z `ARENA_HOST_TOURNAMENT_START=1`, domyślnie je odrzuca. Granicą jest dostęp do serwera i bazy.
+
 ## Polecenia z panelu (`remote_worker_commands.py`)
 
 Arena nie łączy się z telefonem. `worker_command_admin.py` zapisuje polecenie w `worker_remote_commands`, a telefon odbiera je własnym odpytywaniem. `worker_remote_control` przechowuje zgodę zgłoszoną przez telefon i czas ostatniego kontaktu. Na Workera przypada najwyżej jedno otwarte polecenie (częściowy indeks unikalny), a Stop zastępuje wcześniejsze. `worker_agent_access` przechowuje przełącznik Claude'a, a `worker_phone_models` listę modeli zgłoszoną przez telefon. Claude wysyła polecenia skryptem `scripts/claude_worker_command.py` uruchamianym na serwerze Areny, zawsze jako `claude`. Raport z pobierania może przyjść do 30 minut po odebraniu polecenia. Moduł nie zmienia `worker_job_safety`, rezerwacji, przydziałów ani zapisów partii.

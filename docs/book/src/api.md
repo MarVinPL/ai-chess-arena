@@ -235,3 +235,13 @@ Pole `push` w `GET /api/remote-workers/commands` mówi, czy telefon może dosta�
 - `GET /aktualizacje/windows.json`: publiczny manifest aktualizatora Windows z adresem kopii na serwerze Areny; 503, gdy nie ma poprawnej kopii.
 
 Obie trasy tylko czytają pliki z dysku i nie łączą się z GitHubem.
+
+## Start turnieju z czekaniem na telefony (#983)
+
+- `POST /api/tournaments/start` przyjmuje opcjonalne `wait_for_phones: true`. Gdy brakuje tylko gotowego telefonu, odpowiada `status: waiting_for_phones` i `expires_at` (sekundy uniksowe). Bez tego pola zwraca błąd 422 jak wcześniej.
+- `GET /api/tournaments/<id>/preflight` ma dodatkowo `only_phones_missing` oraz `start_waits_until` (sekundy uniksowe albo `null`).
+- `POST /api/tournaments/stop` bez działającego turnieju cofa czekający start i zwraca `status: wait_cancelled`, a gdy nic nie czekało, `not_running`.
+
+## Stan magazynu modeli `GET /api/storage` (#891)
+
+Odczyt niczego nie tworzy na dysku. Brak katalogu modeli oznacza pusty magazyn, a wolne miejsce jest wtedy mierzone na najbliższym istniejącym katalogu nadrzędnym. Gdy katalogu nie da się odczytać, odpowiedź to `503` z polem `error`, bez ścieżek i szczegółów systemowych; przyczyna trafia do dziennika usługi.

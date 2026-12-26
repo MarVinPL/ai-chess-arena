@@ -1,12 +1,13 @@
-import hashlib,json,re,shutil,sqlite3,time,math
+import hashlib,json,os,re,shutil,sqlite3,time,math
 from model_exclusions import is_excluded_model_identity
 from contextlib import nullcontext, closing
 from pathlib import Path
 import model_allowlist
 import tournament_checkpoint
+from runtime_process_config import resolve_managed_models_directory
 ROOT=Path(__file__).resolve().parent
 DB=ROOT/'arena.sqlite3'
-MODEL_DIR=ROOT/'managed-models'
+MODEL_DIR=resolve_managed_models_directory(root=ROOT)
 INITIAL_ELO=1200.0
 def connect():
  c=sqlite3.connect(DB,timeout=10); c.row_factory=sqlite3.Row; c.execute('PRAGMA foreign_keys=ON'); return c
@@ -928,7 +929,17 @@ def elo_ratings(format='PURE_AI',k=32.0):
   return [dict(name=p['name'],elo=round(ratings[p['id']]),elo_change=round(ratings[p['id']]-INITIAL_ELO),**stats[p['id']],win_rate=round(100*stats[p['id']]['score']/stats[p['id']]['games'],1) if stats[p['id']]['games'] else 0.0) for p in sorted(ps,key=lambda p:ratings[p['id']],reverse=True)]
 
 
+def read_model_directory(directory):
+ """List GGUF files and disk usage without creating the directory.
+
+ A missing directory is an empty store, measured on its nearest existing
+ parent. An unreadable directory raises OSError instead of looking empty.
+ """
+ try:
+  with os.scandir(directory) as entries: names=sorted(e.name for e in entries if e.name.endswith('.gguf') and e.is_file())
+ except FileNotFoundError:
+  return [],shutil.disk_usage(next(p for p in Path(directory).parents if p.is_dir()))
+ return [{'filename':name,'size_bytes':(Path(directory)/name).stat().st_size} for name in names],shutil.disk_usage(directory)
 def storage_status():
- MODEL_DIR.mkdir(mode=0o700,parents=True,exist_ok=True)
- u=shutil.disk_usage(MODEL_DIR); files=[{'filename':p.name,'size_bytes':p.stat().st_size,'managed_copy':True} for p in sorted(MODEL_DIR.glob('*.gguf')) if p.is_file()]
+ files,u=read_model_directory(MODEL_DIR); files=[dict(f,managed_copy=True) for f in files]
  return {'free_bytes':u.free,'total_bytes':u.total,'models':files,'managed_directory':str(MODEL_DIR),'policy':'Arena odczytuje i usuwa wyłącznie własne pliki z managed-models.'}
