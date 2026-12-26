@@ -79,6 +79,8 @@ def extra_fields(route):
         "journal-init-complete": lambda: {"pair_marker": "4" * 64, "origin": "https://arena.invalid"},
         "resume-authorize": lambda: RESUME,
         "resume-checkpoint": lambda: {**RESUME, "resume_generation_id": "8" * 64},
+        "resume-acknowledge": lambda: {**RESUME, "resume_generation_id": "8" * 64, "instance_id": "9" * 32,
+                                       "model_sha256": SHA, "signature": "ab" * 70},
         "update-reserve": lambda: {"hold_token": HOLD},
         "update-release": lambda: {"hold_token": HOLD},
         "update-hold-status": lambda: {"hold_token": HOLD},
@@ -205,7 +207,8 @@ def arena(tmp_path, monkeypatch):
 
 # route -> (status of a valid request, does it store anything). The 409 routes
 # need a bound v4 STOP checkpoint; their accepted path is covered by
-# test_remote_worker_phone_sandbox.py and test_remote_worker_resume_transport.py.
+# test_remote_worker_phone_sandbox.py, test_remote_worker_resume_transport.py and
+# test_remote_worker_resume_ack.py.
 # Here 409 proves that authentication passed.
 ACCEPTED = {
     "authenticate": (200, False), "board-view": (200, False),
@@ -217,6 +220,7 @@ ACCEPTED = {
     "native-stop-report": (409, False), "push-register": (200, True), "ready": (200, True), "resource-complete": (200, True),
     "resource-models": (200, False), "resource-poll": (200, False), "resource-request": (200, True),
     "resource-validate": (200, True), "resume-authorize": (409, False),
+    "resume-acknowledge": (409, False),
     "resume-checkpoint": (409, False), "telemetry-consent": (200, True), "telemetry-report": (200, True),
     "update-event": (200, True), "update-hold-status": (200, False),
     "update-journal-evidence": (200, False), "update-pause-poll": (200, False),
@@ -296,7 +300,7 @@ def test_revocation_before_authentication_has_no_effect(arena, route, monkeypatc
 # and answer for the moment of their single check.
 CHECKED_TWICE = ("command-poll", "command-result", "job", "job-poll", "job-result", "model-source", "push-register", "ready", "resource-complete",
                  "resource-models", "resource-poll", "resource-request", "resource-validate",
-                 "resume-authorize", "resume-checkpoint", "telemetry-consent",
+                 "resume-authorize", "resume-checkpoint", "resume-acknowledge", "telemetry-consent",
                  "telemetry-report", "update-hold-status", "update-release", "update-reserve",
                  "update-resume-status")
 

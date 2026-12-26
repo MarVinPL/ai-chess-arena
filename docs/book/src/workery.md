@@ -190,7 +190,7 @@ Sekcja „Silniki” w zakładce Limity pokazuje silniki wbudowane w APK: `llama
 
 ## Zapis przerwanej partii po aktualizacji (#308, nieaktywny)
 
-Telefon, któremu aktualizacja przerwała partię, będzie mógł pobrać swój zapis z Areny i sprawdzić go bajt po bajcie. Mechanizm jest wyłączony w kodzie po obu stronach, a samo pobranie niczego nie wznawia; odtworzenie partii to #309. Szczegóły: [odzyskiwanie](workery-recovery.md#pobranie-zapisu-po-aktualizacji-308-nieaktywne) i [Android](workery-android.md#odbiór-zapisu-przerwanej-partii-308-nieaktywny).
+Telefon, któremu aktualizacja przerwała partię, będzie mógł pobrać swój zapis z Areny i sprawdzić go bajt po bajcie. Mechanizm jest wyłączony w kodzie po obu stronach, a samo pobranie niczego nie wznawia. Serwer ma już wyłączoną obsługę wznowienia: zadanie rusza dalej najwyżej raz i dopiero po podpisanym dowodzie z telefonu. Odtworzenie partii w silniku telefonu jest jeszcze do zrobienia (#309). Szczegóły: [odzyskiwanie](workery-recovery.md#pobranie-zapisu-po-aktualizacji-308-nieaktywne) i [Android](workery-android.md#odbiór-zapisu-przerwanej-partii-308-nieaktywny).
 
 ## Odzyskiwanie stanu idle po czystym restarcie serwera (#899)
 
