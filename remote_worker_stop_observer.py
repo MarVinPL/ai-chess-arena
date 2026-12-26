@@ -7,6 +7,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
 _DOMAIN = b"arena-native-stop-observer-v1\x00"
+_RESUME_DOMAIN = b"arena-native-resume-observer-v1\x00"
 _IDENT = re.compile(r"[A-Za-z0-9_-]{8,96}\Z")
 _HEX_128 = re.compile(r"[a-f0-9]{32}\Z")
 _HEX_256 = re.compile(r"[a-f0-9]{64}\Z")
@@ -44,6 +45,22 @@ def observation_bytes(event, evidence):
         raise ValueError("Invalid STOP supervisor observation identity")
     return _DOMAIN + json.dumps(
         {**evidence, "event": event}, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+    ).encode("ascii")
+
+
+def resume_observation_bytes(evidence):
+    """#309: one isolated executor verified this GGUF and accepted this checkpoint.
+
+    A separate domain: no STOP lifecycle signature can stand in for it or back.
+    """
+    fields = {"worker_id": _IDENT, "job_id": _IDENT, "request_id": _HEX_128, "instance_id": _HEX_128,
+              "checkpoint_sha256": _HEX_256, "model_sha256": _HEX_256, "resume_generation_id": _HEX_256}
+    if not isinstance(evidence, dict) or set(evidence) != set(fields) or any(
+            not isinstance(evidence[name], str) or not pattern.fullmatch(evidence[name])
+            for name, pattern in fields.items()):
+        raise ValueError("Invalid resume observation")
+    return _RESUME_DOMAIN + json.dumps(
+        evidence, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
     ).encode("ascii")
 
 

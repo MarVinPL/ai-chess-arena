@@ -86,7 +86,19 @@ Awaria przed zapisem PendingInstall: tylko nowy trwały zamiar, aktualna generac
 
 ## Pobranie zapisu po aktualizacji (#308, nieaktywne)
 
-Rezerwacja jest możliwa dopiero po zwolnieniu blokady aktualizacji, gdy Worker ma stan `unknown` bez zadania, a pauza v4 ma potwierdzony STOP dla tego samego zapisu. Po utracie odpowiedzi, przerwanym transferze lub restarcie aplikacji telefon powtarza całą wymianę: w czasie 300 s dostaje tę samą generację, później nową, a poprzednia przestaje działać. Żaden odczyt, błąd ani wygaśnięcie nie usuwa zapisu i nie wznawia partii. `reconcile_resume` nadal odmawia dla zadań v4 do czasu Resume ACK z #309.
+Rezerwacja jest możliwa dopiero po zwolnieniu blokady aktualizacji, gdy Worker ma stan `unknown` bez zadania, a pauza v4 ma potwierdzony STOP dla tego samego zapisu. Po utracie odpowiedzi, przerwanym transferze lub restarcie aplikacji telefon powtarza całą wymianę: w czasie 300 s dostaje tę samą generację, później nową, a poprzednia przestaje działać. Żaden odczyt, błąd ani wygaśnięcie nie usuwa zapisu i nie wznawia partii. `reconcile_resume` nadal odmawia dla zadań v4; ich jedyną drogą jest Resume ACK poniżej.
+
+## Resume ACK i świeża dzierżawa (#309, nieaktywne)
+
+`ResumeAcknowledgement.acknowledge` wymaga jednocześnie aktualnego tokenu Workera, żywej rezerwacji z #308 i podpisu przypiętego nadzorcy. Podpis ma własną domenę, więc zdarzenie STOP go nie zastąpi. Wiąże Workera, zadanie, żądanie STOP, SHA-256 zapisu, SHA-256 GGUF, nową instancję wykonawcy i generację wznowienia. Pobranie zapisu ani obecność telefonu nie są dowodem.
+
+Jedna transakcja zapisuje potwierdzenie, wstawia zarezerwowany żeton jako nową dzierżawę tego samego zadania, ustawia `running` z nowym terminem oraz usuwa zapis, pauzę i rezerwację. Błąd w dowolnym kroku cofa całość. Admission modelu jest sprawdzane ponownie. Po utracie odpowiedzi telefon powtarza żądanie i dostaje to samo potwierdzenie, także po restarcie; jedno żądanie STOP dopuszcza najwyżej jedno wznowienie. Stara dzierżawa pozostaje martwa.
+
+Jeżeli model skończył ruch, ale STOP wyprzedził jego zastosowanie, Arena liczy ten ruch ponownie z zapisu. Niezastosowany wynik jest usuwany tylko wtedy, gdy zostaje jego kopia podpisana przez nadzorcę; bez niej wznowienie jest odrzucane.
+
+Brakuje jeszcze części na telefonie: odtworzenia partii w silniku i podpisu nadzorcy. Do tego czasu trasa jest wyłączona w kodzie.
+
+Regresja całego przebiegu (#310) jest w `tests/test_remote_worker_resume_lifecycle_failures.py`: utrata odpowiedzi i restart serwera po każdym kroku, zerwane pobieranie, ubity proces przed zatwierdzeniem potwierdzenia i po nim, anulowana instalacja, powtórzone stare potwierdzenie i obcy Worker. Restart serwera już po wznowieniu zostawia stan `unknown`: powtórzone potwierdzenie nie ożywia dzierżawy. Telefon i nadzorca są w tych testach symulowani.
 
 ## Automatyczne odzyskiwanie stanu idle po czystym restarcie i akcja Admina (#899)
 

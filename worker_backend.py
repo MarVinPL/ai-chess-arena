@@ -24,8 +24,8 @@ from remote_worker_stop_observer_api import ROUTE as STOP_OBSERVER_ROUTE, handle
 # separate decision after B3. No new route, runtime configuration or listener.
 INTERRUPTED_UPDATE_ENABLED = False
 
-# Issue #308: checkpoint transport is source-integrated only. It stays off until
-# the native restore and durable Resume ACK (#309) exist and are accepted.
+# Issues #308/#309: checkpoint transport and Resume ACK are source-integrated
+# only. They stay off until the phone can restore the game and sign the ACK.
 RESUME_CHECKPOINT_TRANSPORT_ENABLED = False
 
 
@@ -59,20 +59,26 @@ def _send_resume_checkpoint(self, body, binding, nonce, generation):
 
 
 def _handle_resume_transport(self, path, DB):
-    """Reserve or read a preserved checkpoint; never starts or resumes a job."""
+    """Reserve or read a preserved checkpoint, or commit its signed Resume ACK."""
     if (not RESUME_CHECKPOINT_TRANSPORT_ENABLED
             or os.environ.get('ARENA_PHONE_WORKER_API_ENABLED') != '1'):
         self.close_connection = True
         self.send_json({'error': 'Wznowienie partii nie jest jeszcze włączone'}, 503)
         return
+    from remote_worker_resume_ack import ResumeAcknowledgement
     from remote_worker_resume_transport import (
         ResumeBinding, ResumeCheckpointTransport, ResumeClockUnavailable)
     download = path == '/api/remote-workers/resume-checkpoint'
+    acknowledge = path == '/api/remote-workers/resume-acknowledge'
     try:
         payload = self._read_worker_request(path)
         required = {'worker_id', 'token', 'nonce', 'origin', 'job_id', 'request_id',
                     'checkpoint_sha256', 'credential_generation'}
-        if set(payload) != (required | {'resume_generation_id'} if download else required):
+        if download:
+            required |= {'resume_generation_id'}
+        elif acknowledge:
+            required |= {'resume_generation_id', 'instance_id', 'model_sha256', 'signature'}
+        if set(payload) != required:
             raise WorkerRequestError(400)
         if any(not isinstance(value, str) for value in payload.values()):
             raise WorkerRequestError(400)
@@ -82,7 +88,12 @@ def _handle_resume_transport(self, path, DB):
                 or not re.fullmatch(r'[0-9a-f]{32}', payload['request_id'])
                 or not re.fullmatch(r'[0-9a-f]{64}', payload['checkpoint_sha256'])
                 or not re.fullmatch(r'[0-9a-f]{32}', payload['credential_generation'])
-                or download and not re.fullmatch(r'[0-9a-f]{64}', payload['resume_generation_id'])):
+                or (download or acknowledge)
+                and not re.fullmatch(r'[0-9a-f]{64}', payload['resume_generation_id'])
+                or acknowledge and not (
+                    re.fullmatch(r'[0-9a-f]{32}', payload['instance_id'])
+                    and re.fullmatch(r'[0-9a-f]{64}', payload['model_sha256'])
+                    and re.fullmatch(r'(?:[0-9a-f]{2}){8,72}', payload['signature']))):
             raise WorkerRequestError(400)
         origin = _configured_origin(payload['origin'])
         if not remote_worker_tokens.WorkerTokenStore(DB).authenticate(worker_id, token):
@@ -90,8 +101,13 @@ def _handle_resume_transport(self, path, DB):
         self._admit_worker_identity(path, worker_id)
         binding = ResumeBinding(worker_id, payload['job_id'], payload['request_id'],
                                 payload['checkpoint_sha256'], origin, payload['credential_generation'])
-        transport = ResumeCheckpointTransport(DB)
-        if download:
+        transport = (ResumeAcknowledgement if acknowledge else ResumeCheckpointTransport)(DB)
+        if acknowledge:
+            result = transport.acknowledge(
+                binding, payload['resume_generation_id'], instance_id=payload['instance_id'],
+                model_sha256=payload['model_sha256'], signature=bytes.fromhex(payload['signature']),
+                machine_token=token)
+        elif download:
             generation = payload['resume_generation_id']
             body = transport.read_checkpoint(binding, generation, machine_token=token)
         else:
@@ -452,7 +468,8 @@ def dispatch_worker_post(self, path, DB, live_lock, live_status):
         except Exception:
             self.send_json({'error': 'Nie można potwierdzić wznowienia'}, 500)
         return True
-    if path in ('/api/remote-workers/resume-authorize', '/api/remote-workers/resume-checkpoint'):
+    if path in ('/api/remote-workers/resume-authorize', '/api/remote-workers/resume-checkpoint',
+                 '/api/remote-workers/resume-acknowledge'):
         _handle_resume_transport(self, path, DB)
         return True
     if path in ('/api/remote-workers/update-reserve', '/api/remote-workers/update-release',

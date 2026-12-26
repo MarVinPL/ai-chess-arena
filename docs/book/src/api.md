@@ -203,12 +203,13 @@ Allowlista statyczna `web_panel_assets.py` została rozszerzona o dwa jawnie wym
 
 ## Transport zapisu przerwanej partii (#308, nieaktywny)
 
-Dwie trasy maszynowe są wyłączone stałą `RESUME_CHECKPOINT_TRANSPORT_ENABLED=False` w kodzie i dodatkowo wymagają `ARENA_PHONE_WORKER_API_ENABLED=1`; bez obu odpowiadają 503 przed odczytem treści żądania.
+Trzy trasy maszynowe są wyłączone stałą `RESUME_CHECKPOINT_TRANSPORT_ENABLED=False` w kodzie i dodatkowo wymagają `ARENA_PHONE_WORKER_API_ENABLED=1`; bez obu odpowiadają 503 przed odczytem treści żądania.
 
 - `POST /api/remote-workers/resume-authorize` (12/min na Workera) rezerwuje nieaktywną generację wznowienia na 300 s. Zwraca jej publiczny identyfikator, pozostały czas i rozmiar zapisu, zawsze z `resume_available=false`.
 - `POST /api/remote-workers/resume-checkpoint` (6/min na Workera) wymaga dodatkowo `resume_generation_id` i zwraca oryginalne bajty UTF-8 jako `application/octet-stream`, bez JSON, kompresji i ponownej serializacji. Tożsamość, nonce, generacje, schemat i SHA-256 są w pojedynczych nagłówkach `X-Arena-*`.
+- `POST /api/remote-workers/resume-acknowledge` (12/min na Workera, #309) wymaga dodatkowo `resume_generation_id`, `instance_id`, `model_sha256` i `signature` (podpis nadzorcy, hex). Zwraca `state=resume_acknowledged`; powtórzenie tego samego żądania zwraca to samo potwierdzenie i niczego nie zapisuje. Odpowiedź nie zawiera dzierżawy: telefon odbiera zadanie zwykłym `job-poll`. Niezgodny podpis nadzorcy to 409.
 
-Oba żądania mają dokładny zestaw pól: `worker_id`, `token`, `nonce`, `origin`, `job_id`, `request_id`, `checkpoint_sha256`, `credential_generation`. Kody odmowy: 400 (format lub origin), 401 (poświadczenie), 409 (inna partia, zmieniony stan albo wygasła generacja), 429 (limit), 503 (wyłączone, brak bazy lub zegara). Odmowa nie zawiera tożsamości, nonce ani treści zapisu.
+Wspólny, dokładny zestaw pól: `worker_id`, `token`, `nonce`, `origin`, `job_id`, `request_id`, `checkpoint_sha256`, `credential_generation`. Kody odmowy: 400 (format lub origin), 401 (poświadczenie), 409 (inna partia, zmieniony stan albo wygasła generacja), 429 (limit), 503 (wyłączone, brak bazy lub zegara). Odmowa nie zawiera tożsamości, nonce ani treści zapisu.
 
 ## Potwierdzenie bezczynności workera po restarcie `POST /api/admin/worker-recovery/confirm-idle` (#899)
 
