@@ -90,6 +90,16 @@ W nagłówku karty stanu partii widoku na żywo (`#view-live`) dodano przełącz
 
 Nad obszarem widoków dodano kompaktowe centrum alertów operacyjnych `#panel-alerts` (`web/js/panel-alerts.js`, `web/css/panel-alerts.css`) z obszarem live `role="status"` i `aria-live="polite"`, licznikiem aktywnych alertów (`#panel-alerts-count`), rozwijaną listą powiadomień (`#panel-alerts-list`), przyciskiem wyciszenia/włączenia (`#panel-alerts-mute`, zapisywanym w `localStorage`), czyszczeniem listy (`#panel-alerts-clear`) oraz pojedynczym zamykaniem wpisów. Silnik po stronie klienta wykrywa: (1) przejście aktywnego Remote Workera do stanu `offline`/`disconnected` lub jego zniknięcie z rejestru, (2) serię co najmniej N (domyślnie 3, konfigurowalne) kolejnych zdarzeń timeout/nielegalnego ruchu/fallbacku bez duplikowania tej samej serii oraz (3) przejście obserwowanego turnieju do stanu `completed`/`finished` (z nazwą mistrza, gdy jest znana). Wszystkie dotychczasowe identyfikatory DOM, trasy nawigacji, kontrakty ładowania oraz tryb Kiosk pozostały bez zmian.
 
+## Powiadomienia przeglądarki (#915)
+
+Przycisk „Włącz powiadomienia” jest na pasku alertów operacyjnych i na stronie Workery (`web/js/panel-notify.js`). Domyślnie powiadomienia są wyłączone. Kliknięcie prosi przeglądarkę o zgodę, a wybór zapisuje się tylko w tej przeglądarce (`localStorage`). Przycisk znika, gdy przeglądarka nie obsługuje powiadomień (wymagają HTTPS i service workera), a przy odmowie pokazuje „Powiadomienia zablokowane w przeglądarce”.
+
+- **Akcje Admina na stronie Workery:** dodanie Workera, zmiana nazwy, ukrycie i ponowne pokazanie, nowy token, zwolnienie rezerwacji, potwierdzenie bezczynności i zgoda na aktualizację. Po sukcesie zawsze pojawia się krótki dymek w panelu, a przy włączonych powiadomieniach także powiadomienie. Treść to nazwa akcji i identyfikator Workera, bez tokenów i haseł.
+- **Zgoda na aktualizację:** jedno powiadomienie jest podmieniane co sekundę i odlicza czas, a na końcu pokazuje „Okno aktualizacji wygasło”. Dźwięk jest tylko przy pierwszym. W tle przeglądarka może spowolnić odliczanie, dlatego treść zawiera też godzinę końca. Usunięte powiadomienie nie wraca.
+- **Alerty operacyjne (#659):** rozłączenie Workera, seria błędów i koniec turnieju. „Wycisz alerty” wycisza też te powiadomienia. Przy włączonych powiadomieniach ukryta karta panelu odczytuje rejestr Workerów co 30 sekund.
+
+Powiadomienia działają, dopóki karta panelu jest otwarta. Po jej zamknięciu nic nie przychodzi, a telefon może uśpić kartę w tle.
+
 ## Inspektor telemetrii per ruch w widoku na żywo i powtórce (#658)
 
 W widoku na żywo (`#moves` w `#view-live`) oraz w podglądzie/powtórce zapisanej partii (`#game-export-preview` i `#tournament-game-previews` generowanych przez `renderGameExportPreview`) każdy ruch jest interaktywnym przyciskiem. Kliknięcie ruchu lub aktywacja klawiaturą (`Enter` / `Spacja`) otwiera albo aktualizuje zwięzły panel inspektora telemetrii (`.move-telemetry-inspector`) prezentujący numer półruchu, zapis SAN/UCI, stronę, nazwę modelu i workera, czas odpowiedzi (`ms`), liczbę nielegalnych prób / retry, prędkość inferencji (`tok/s`) oraz powód fallbacku (lub `brak`), z czytelnym symbolem zastępczym `—` dla brakujących pól w starszych rekordach. Panel można zamknąć przyciskiem „Zamknij” lub klawiszem `Escape` z przywróceniem fokusu na wybrany ruch, a cykliczne odświeżanie widoku na żywo zachowuje bieżącą selekcję.
@@ -235,3 +245,7 @@ Gdy aplikacji nie ma na ekranie, a powiadomienia są skonfigurowane, przy czekaj
 ## Strona `/aktualizacje` (#949)
 
 Strona zapasowa do pobrania Workera, gdy aplikacja nie może sama znaleźć nowej wersji. Działa bez logowania. Część „Worker Nord test” z linkiem widzi tylko zalogowany administrator, a inni widzą prośbę o zalogowanie.
+
+## Start turnieju czekający na telefony (#983)
+
+Gdy start blokuje wyłącznie brak gotowego telefonu, „Uruchom turniej” i „Wznów turniej” pytają, czy czekać do 20 minut. Po zgodzie diagnostyka turnieju pokazuje godzinę końca czekania i przycisk „Anuluj czekanie”. Turniej rusza sam, gdy telefony zgłoszą gotowość. Przy innych blokadach panel jak dotąd pokazuje ich powody. Przed każdą partią etap „Oczekiwanie na gotowe telefony” oznacza, że serwer czeka na aplikację na telefonie.

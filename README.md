@@ -39,7 +39,7 @@ The default backend listens on `127.0.0.1:8090`. Keep it bound to loopback; use 
 
 ## Model and data isolation
 
-- GGUF files are runtime assets and are **not stored in Git**. The Arena-owned directory is `managed-models/`.
+- GGUF files are runtime assets and are **not stored in Git**. The Arena-owned directory is `managed-models/` next to the database (override: `ARENA_MANAGED_MODELS_DIR`).
 - SQLite databases, logs, PID files, backups, virtual environments, and local configuration are excluded by `.gitignore`.
 - Live diagnostics are persisted as JSON Lines in `logs/model-responses.jsonl` (model outputs) and `logs/recent-events.jsonl` (status/event history). The `/api/live` response restores the latest entries after a backend restart; the logs are local runtime data, excluded from Git, and compacted when they exceed 1 MiB.
 - The shared `/home/debian/ai-agent/models` directory is outside the Arena's ownership boundary. Never scan, modify, delete, or use it as a fallback model directory.

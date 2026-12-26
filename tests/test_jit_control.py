@@ -7,6 +7,8 @@ import league
 import passkey_test
 import chess
 
+REAL_PREFLIGHT = server.tournament_preflight
+
 @pytest.fixture
 def arena(tmp_path, monkeypatch):
     monkeypatch.delenv("ARENA_PHONE_INFERENCE_ENABLED", raising=False)
@@ -93,3 +95,18 @@ def test_incomplete_control_answer_never_starts_game(arena,monkeypatch,result_st
         assert c.execute('select count(*) from passkey_test_answers where tournament_id=?',(tid,)).fetchone()[0]==0
         assert c.execute("select count(*) from tournament_pairings where tournament_id=? and status!='pending'",(tid,)).fetchone()[0]==0
     assert server.tournament_checkpoint.load(db,tid) is None
+
+
+def test_start_may_wait_only_when_a_ready_phone_is_all_that_is_missing(arena, monkeypatch):
+    db, tid, _ = arena
+    monkeypatch.setattr(server, 'tournament_preflight', REAL_PREFLIGHT)
+    monkeypatch.setenv('ARENA_PHONE_INFERENCE_ENABLED', '1')
+    assert server.tournament_preflight(tid)['only_phones_missing'] is True
+    with pytest.raises(server.TournamentPhonesNotReadyError):
+        server.start_tournament(tid)
+    with sqlite3.connect(db) as c:
+        c.execute('UPDATE model_versions SET license_verified=0 WHERE id=(SELECT MIN(id) FROM model_versions)')
+    assert server.tournament_preflight(tid)['only_phones_missing'] is False
+    with pytest.raises(server.TournamentPreflightError) as error:
+        server.start_tournament(tid)
+    assert not isinstance(error.value, server.TournamentPhonesNotReadyError)
