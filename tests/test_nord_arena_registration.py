@@ -214,4 +214,5 @@ def test_passkey_check_is_skipped_for_nord_players():
     """#869: the Passkey check needs the VPS runtime, where nord never runs."""
     source = (ROOT / 'server.py').read_text()
     body = source.split('def ensure_player_test(player, pairing):', 1)[1].split('known_rows', 1)[0]
-    assert "player.get('engine_id') == 'nord'" in body and 'tested_players.add(player_id)' in body
+    # The rule itself (nord and phone tournaments) is covered in test_passkey_test.py.
+    assert '_passkey_test_applies(player, phone_inference_enabled)' in body and 'tested_players.add(player_id)' in body

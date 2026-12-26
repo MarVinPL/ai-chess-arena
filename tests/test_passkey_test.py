@@ -2,6 +2,7 @@ import json
 import threading
 import unittest
 from unittest.mock import patch
+import pytest
 import passkey_test
 
 class FakeResponse:
@@ -114,5 +115,17 @@ class PasskeyTestTests(unittest.TestCase):
             result=passkey_test.ask_passkey_question(runtime, '/models/a.gguf', passkey_test.QUESTIONS[0], event)
         self.assertEqual(result['status'], 'stopped')
         opened.assert_not_called()
+
+
+@pytest.mark.parametrize('player,phones,expected', [
+    ({'engine_id': None}, False, True),
+    ({'engine_id': None}, True, False),
+    ({'engine_id': 'nord'}, False, False),
+    ({'engine_id': 'nord'}, True, False),
+])
+def test_passkey_check_is_skipped_when_phones_compute_the_moves(player, phones, expected):
+    import server
+    assert server._passkey_test_applies(player, phones) is expected
+
 
 if __name__ == '__main__': unittest.main()
