@@ -119,8 +119,27 @@ input[type=range]{accent-color:var(--ac);min-height:44px}
 #comparisonContenders li{padding:12px 14px;border:1px solid var(--ln);border-radius:12px;overflow-wrap:anywhere}
 #comparisonContenders p,#comparisonPairs p{margin:6px 0}
 #comparisonBrowse select{width:100%;min-height:44px}
+/* #487: notification center opened from the header; severity is also said in words. */
+#openNotifications{min-height:44px;font:inherit;font-weight:600;color:var(--tx);cursor:pointer}
+#notificationCount{display:inline-block;min-width:22px;margin-inline-start:6px;padding:1px 6px;border-radius:999px;background:var(--ac);color:var(--acx);font-weight:700;text-align:center}
+#notificationCenter{margin-top:16px}
+#notificationList{list-style:none;margin:12px 0;padding:0;display:grid;gap:8px}
+#notificationList li{padding:10px 12px;border:1px solid var(--ln);border-left:3px solid var(--ln-2);border-radius:10px;background:var(--s1);overflow-wrap:anywhere}
+#notificationList li[data-severity="warning"]{border-left-color:var(--am)}
+#notificationList li[data-severity="error"]{border-left-color:var(--dn)}
+#notificationList li[data-read="false"] strong::before{content:"Nowe: ";color:var(--ac-fg)}
+#notificationList p{margin:4px 0 0}
+#notificationList a{display:inline-flex;align-items:center;min-height:44px;color:var(--ac-fg)}
+#notificationCategories label{display:flex;align-items:center;gap:10px;min-height:44px;margin:0}
+#notificationCategories summary{min-height:44px;display:flex;align-items:center;cursor:pointer}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}}
-</style></head><body><main class="shell"><header class="top"><div class="brand"><svg class="brand-mark" aria-hidden="true" focusable="false" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#3fd0bd"/><path fill="#06201d" d="M17 55h31v-6h-3c0-10-1-18-5-25-2-5-1-10 2-14-6 0-11 2-14 6l-3-5-2 7c-4 3-7 8-8 14-1 3 1 5 4 5 3 0 4-2 7-3 2-1 5-1 6-3 1 4-3 8-6 12-3 4-5 7-5 9h-4z"/><circle cx="25" cy="22" r="1.8" fill="#3fd0bd"/></svg><div><div class="eyebrow">AI CHESS ARENA · REMOTE WORKER</div><h1>Worker Areny</h1><p>Ty decydujesz, kiedy i ile zasobów udostępniasz.</p></div></div><div class="top-pills"><span class="pill" id="version">Wersja: sprawdzanie…</span><span class="pill" id="status">● Niepołączony</span></div></header><div class="grid"><section class="panel" id="worker-tab-connect" data-worker-tab="connect"><h2>Połącz z Areną</h2><label for="server" class="step-label">Adres serwera HTTPS</label><input id="server" type="text" value="https://arena.148-113-182-137.sslip.io" placeholder="https://arena.148-113-182-137.sslip.io" autocomplete="off"><label for="workerId">Identyfikator Workera</label><input id="workerId" type="text" placeholder="np. moj_worker_01" autocomplete="off"><label for="deviceLabel">Nazwa urządzenia (opcjonalnie)</label><div class="token-row"><input id="deviceLabel" type="text" maxlength="40" placeholder="np. telefon_marcina" autocomplete="off"><button id="applyDeviceLabel" type="button" class="secondary">Użyj w identyfikatorze</button></div><label for="code" class="step-label">Token dostępu</label><p class="muted" id="tokenSavedNote" role="status" hidden>Token zapisany w tym urządzeniu.</p><button id="changeToken" type="button" class="secondary" hidden>Zmień token</button><div class="token-row" id="tokenEntryRow"><input id="code" type="password" placeholder="Token wygenerowany w panelu Areny" autocomplete="off"><button id="toggleTokenVisibility" type="button" class="secondary" aria-controls="code" aria-pressed="false">Pokaż</button></div><label id="rememberTokenLabel"><input id="rememberToken" type="checkbox" checked> Zapamiętaj token bezpiecznie na tym urządzeniu</label><div class="buttons step-actions"><button id="saveToken" type="button">Zapisz token</button><button id="pair" type="button" aria-describedby="connectionFeedback">Sprawdź połączenie HTTPS</button><div id="connectionFeedback" class="connection-feedback" role="status" aria-live="polite" aria-atomic="true" data-state="idle"><span id="connectionFeedbackIcon" aria-hidden="true">ⓘ</span><span id="connectionFeedbackText">Nie sprawdzono jeszcze połączenia.</span></div><button id="previewJob" type="button" class="secondary" disabled>Sprawdź przydzielone zadanie</button><button class="secondary" id="forgetToken" type="button">Usuń zapisany token</button></div><p class="muted" id="jobFeedback" role="status" aria-live="polite">Podgląd zadania wymaga zaakceptowanego tokenu. Nie uruchamia obliczeń.</p><p class="muted">Token musi zostać wcześniej wygenerowany przez administratora Areny.</p></section><section class="panel" id="worker-tab-limits" data-worker-tab="limits"><h2>Praca i limity</h2>
+</style></head><body><main class="shell"><header class="top"><div class="brand"><svg class="brand-mark" aria-hidden="true" focusable="false" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#3fd0bd"/><path fill="#06201d" d="M17 55h31v-6h-3c0-10-1-18-5-25-2-5-1-10 2-14-6 0-11 2-14 6l-3-5-2 7c-4 3-7 8-8 14-1 3 1 5 4 5 3 0 4-2 7-3 2-1 5-1 6-3 1 4-3 8-6 12-3 4-5 7-5 9h-4z"/><circle cx="25" cy="22" r="1.8" fill="#3fd0bd"/></svg><div><div class="eyebrow">AI CHESS ARENA · REMOTE WORKER</div><h1>Worker Areny</h1><p>Ty decydujesz, kiedy i ile zasobów udostępniasz.</p></div></div><div class="top-pills"><span class="pill" id="version">Wersja: sprawdzanie…</span><span class="pill" id="status">● Niepołączony</span><button type="button" class="pill" id="openNotifications" aria-expanded="false" aria-controls="notificationCenter" hidden>Powiadomienia<span id="notificationCount" hidden></span></button></div></header><section class="panel" id="notificationCenter" aria-labelledby="notificationTitle" hidden><h2 id="notificationTitle" tabindex="-1">Powiadomienia</h2>
+<p class="muted">Historia z tego telefonu, z ostatnich 30 dni. Nic nie wysyła i niczego nie uruchamia.</p>
+<label for="notificationFilter">Pokaż</label><select id="notificationFilter"><option value="">Wszystkie</option><option value="connection">Połączenie</option><option value="jobs">Zadania</option><option value="models">Modele</option><option value="updates">Aktualizacje</option></select>
+<p class="muted" id="notificationState" role="status" aria-live="polite"></p>
+<ul id="notificationList"></ul>
+<div class="buttons"><button type="button" class="secondary" id="notificationsRead" disabled>Oznacz jako przeczytane</button><button type="button" class="secondary" id="notificationsClear">Usuń historię</button></div>
+<details id="notificationCategories"><summary>Które powiadomienia pokazywać</summary><label><input type="checkbox" data-category="connection" checked> Połączenie</label><label><input type="checkbox" data-category="jobs" checked> Zadania</label><label><input type="checkbox" data-category="models" checked> Modele</label><label><input type="checkbox" data-category="updates" checked> Aktualizacje</label><p class="muted">Wyłączona kategoria znika z listy i licznika, ale jej historia zostaje.</p></details></section><div class="grid"><section class="panel" id="worker-tab-connect" data-worker-tab="connect"><h2>Połącz z Areną</h2><label for="server" class="step-label">Adres serwera HTTPS</label><input id="server" type="text" value="https://arena.148-113-182-137.sslip.io" placeholder="https://arena.148-113-182-137.sslip.io" autocomplete="off"><label for="workerId">Identyfikator Workera</label><input id="workerId" type="text" placeholder="np. moj_worker_01" autocomplete="off"><label for="deviceLabel">Nazwa urządzenia (opcjonalnie)</label><div class="token-row"><input id="deviceLabel" type="text" maxlength="40" placeholder="np. telefon_marcina" autocomplete="off"><button id="applyDeviceLabel" type="button" class="secondary">Użyj w identyfikatorze</button></div><label for="code" class="step-label">Token dostępu</label><p class="muted" id="tokenSavedNote" role="status" hidden>Token zapisany w tym urządzeniu.</p><button id="changeToken" type="button" class="secondary" hidden>Zmień token</button><div class="token-row" id="tokenEntryRow"><input id="code" type="password" placeholder="Token wygenerowany w panelu Areny" autocomplete="off"><button id="toggleTokenVisibility" type="button" class="secondary" aria-controls="code" aria-pressed="false">Pokaż</button></div><label id="rememberTokenLabel"><input id="rememberToken" type="checkbox" checked> Zapamiętaj token bezpiecznie na tym urządzeniu</label><div class="buttons step-actions"><button id="saveToken" type="button">Zapisz token</button><button id="pair" type="button" aria-describedby="connectionFeedback">Sprawdź połączenie HTTPS</button><div id="connectionFeedback" class="connection-feedback" role="status" aria-live="polite" aria-atomic="true" data-state="idle"><span id="connectionFeedbackIcon" aria-hidden="true">ⓘ</span><span id="connectionFeedbackText">Nie sprawdzono jeszcze połączenia.</span></div><button id="previewJob" type="button" class="secondary" disabled>Sprawdź przydzielone zadanie</button><button class="secondary" id="forgetToken" type="button">Usuń zapisany token</button></div><p class="muted" id="jobFeedback" role="status" aria-live="polite">Podgląd zadania wymaga zaakceptowanego tokenu. Nie uruchamia obliczeń.</p><p class="muted">Token musi zostać wcześniej wygenerowany przez administratora Areny.</p></section><section class="panel" id="worker-tab-limits" data-worker-tab="limits"><h2>Praca i limity</h2>
 <div class="buttons"><button id="start" disabled>Start</button><button id="stop" class="secondary" disabled>Stop po ruchu</button></div><p id="localInferenceStatus" class="muted" role="status" aria-live="polite">Aby liczyć na telefonie, pobierz model, połącz się z Areną i naciśnij Start.</p><div id="panelControl" hidden><label><input id="allowPanelControl" type="checkbox" aria-describedby="panelControlHelp"> Pozwól sterować z panelu</label><p id="panelControlHelp" class="muted">Administrator Areny może wtedy sprawdzić połączenie, włączyć i zatrzymać odbieranie zadań oraz pobierać (tylko po Wi-Fi) i usuwać modele. Może też pozwolić na to Claude’owi. Limity telefonu nadal obowiązują. Po kliknięciu Stop na telefonie tylko Start na telefonie wznowi pracę.</p><p id="panelControlStatus" class="muted" role="status" aria-live="polite">Sterowanie z panelu wyłączone.</p><div id="backgroundWork" hidden><label><input type="checkbox" id="allowBackground"> Działaj w tle</label><p class="muted" id="backgroundStatus">Polecenia z panelu także w tle, ze stałym powiadomieniem. Aktualizację potwierdzasz na telefonie. Zużywa więcej baterii. Zezwól na wyświetlanie nad innymi aplikacjami, a na HyperOS włącz też Autostart i usuń ograniczenia baterii.</p><button type="button" class="secondary" id="openAutostart">Otwórz ustawienia Autostartu</button></div></div>
 <section id="workerEngines" aria-labelledby="workerEnginesTitle" hidden>
 <h3 id="workerEnginesTitle">Silniki</h3>
@@ -2800,6 +2819,95 @@ async function modelFolder(pick){
 document.getElementById('pickModelFolder').addEventListener('click',()=>modelFolder(true));
 document.addEventListener?.('visibilitychange',()=>{if(!document.hidden&&modelFolderAsked)modelFolder(false);});
 document.getElementById('listPhoneModels').addEventListener('click',()=>modelFolder(false));
+</script><script>
+// Issue #487: local notification center. The history is kept natively; this page
+// only shows closed codes as text and never asks the Arena for anything.
+const notificationTexts={
+ connection_lost:['Brak połączenia z Areną','Arena nie odpowiadała albo odmawiała dostępu przez co najmniej 10 sekund.'],
+ connection_recovered:['Połączenie z Areną wróciło',''],
+ jobs_stopped_by_error:['Telefon przestał przyjmować zadania','Zatrzymał go błąd. Przyczyna jest w sekcji „Praca i limity”, a pracę wznawia Start.'],
+ stop_acknowledged:['Arena odebrała raport STOP','Zadania są wstrzymane.'],
+ model_transfer_started:['Pobieranie modelu rozpoczęte',''],
+ model_verified:['Model pobrany i sprawdzony','Suma SHA-256 jest zgodna.'],
+ model_failed:['Nie udało się przygotować modelu','Spróbuj pobrać go ponownie.'],
+ update_verified:['Aktualizacja pobrana i sprawdzona','Instalację potwierdzasz osobno.'],
+ update_installed:['Aktualizacja zainstalowana','Android potwierdził nową wersję.'],
+ update_not_installed:['Aktualizacja nie została zainstalowana','Została poprzednia wersja.'],
+ update_failed:['Aktualizacja nie powiodła się','Pobieranie albo sprawdzenie pliku zakończyło się błędem.']
+};
+const notificationPlaces={connection:['#worker-tab-connect','Połącz'],jobs:['#worker-tab-limits','Praca i limity'],models:['#worker-tab-limits','Praca i limity'],updates:['#worker-tab-updates','Aktualizacje']};
+const notificationSeverity={warning:'Ostrzeżenie',error:'Błąd'};
+let notifications=null,notificationsRequest=0,notificationsClearArmed=false;
+const notificationEl=id=>document.getElementById(id);
+function notificationShown(){
+ const filter=notificationEl('notificationFilter').value;
+ return (notifications?.entries||[]).filter(e=>Object.hasOwn(notificationTexts,e.kind)&&notifications.muted?.[e.category]!==true&&(!filter||e.category===filter));
+}
+function renderNotifications(){
+ const all=(notifications?.entries||[]).filter(e=>Object.hasOwn(notificationTexts,e.kind)&&notifications.muted?.[e.category]!==true);
+ const unread=all.filter(e=>!e.read).length,count=notificationEl('notificationCount'),shown=notificationShown();
+ count.hidden=!unread;count.textContent=unread>99?'99+':String(unread);
+ notificationEl('openNotifications').setAttribute('aria-label',unread?'Powiadomienia, nowe: '+unread:'Powiadomienia');
+ notificationEl('notificationList').replaceChildren(...shown.map(e=>{
+  const li=document.createElement('li'),title=document.createElement('strong'),line=document.createElement('p'),link=document.createElement('a');
+  const [name,help]=notificationTexts[e.kind];
+  li.dataset.severity=e.severity;li.dataset.read=String(e.read===true);
+  title.textContent=(notificationSeverity[e.severity]?notificationSeverity[e.severity]+'. ':'')+name+(e.count>1?' ('+e.count+' razy)':'');
+  line.className='muted';
+  line.textContent=[new Date(e.at_ms).toLocaleString('pl-PL',{dateStyle:'medium',timeStyle:'short'}),
+   Number.isSafeInteger(e.bytes)?(e.bytes/1e6).toFixed(0)+' MB':'',Number.isSafeInteger(e.version_code)?'versionCode '+e.version_code:'',help].filter(Boolean).join(' · ');
+  const [href,place]=notificationPlaces[e.category];link.href=href;link.textContent='Przejdź: '+place;
+  li.append(title,line,link);return li;
+ }));
+ notificationEl('notificationsRead').disabled=!shown.some(e=>!e.read);
+ for(const box of document.querySelectorAll('#notificationCategories input'))if(notifications)box.checked=notifications.muted?.[box.dataset.category]!==true;
+ if(notifications)notificationEl('notificationState').textContent=shown.length?(notifications.truncated?'Lista jest pełna, więc najstarsze wpisy zostały usunięte.':''):'Brak powiadomień.';
+}
+async function refreshNotifications(){
+ const invoke=window.__TAURI__?.core?.invoke;if(typeof invoke!=='function')return;
+ const request=++notificationsRequest,snapshot=connectionSnapshot(),bell=notificationEl('openNotifications');
+ let result=null,failed='';
+ if(!snapshot.workerId)failed='Podaj identyfikator Workera, aby zobaczyć jego powiadomienia.';
+ else try{result=await invoke('worker_notifications',{server:snapshot.server,workerId:snapshot.workerId});}catch(error){failed=String(error);}
+ // An answer for another Worker or an older question is dropped.
+ if(request!==notificationsRequest||!connectionIsCurrent(snapshot))return;
+ if(result&&result.state!=='ok'){bell.hidden=true;return;}
+ if(result||snapshot.workerId)bell.hidden=false;
+ notifications=result;renderNotifications();
+ if(failed)notificationEl('notificationState').textContent=failed;
+}
+async function changeNotifications(command,args){
+ const invoke=window.__TAURI__?.core?.invoke,snapshot=connectionSnapshot();if(typeof invoke!=='function')return;
+ let failed='';
+ try{await invoke(command,{server:snapshot.server,workerId:snapshot.workerId,...args});}catch(error){failed=String(error);}
+ await refreshNotifications();
+ if(failed)notificationEl('notificationState').textContent=failed;
+}
+notificationEl('openNotifications').addEventListener('click',()=>{
+ const center=notificationEl('notificationCenter'),open=center.hidden;
+ center.hidden=!open;notificationEl('openNotifications').setAttribute('aria-expanded',String(open));
+ if(open){notificationEl('notificationTitle').focus();void refreshNotifications();}
+});
+notificationEl('notificationFilter').addEventListener('change',renderNotifications);
+// Exactly the entries on screen; a newer one stays new.
+notificationEl('notificationsRead').addEventListener('click',()=>notifications&&changeNotifications('mark_worker_notifications_read',{revision:notifications.revision,ids:notificationShown().filter(e=>!e.read).map(e=>e.id)}));
+notificationEl('notificationCategories').addEventListener('change',event=>{
+ const box=event.target,category=box.dataset.category;if(!category)return;
+ if(!notifications){box.checked=true;return;}
+ return changeNotifications('mute_worker_notifications',{revision:notifications.revision,category,muted:!box.checked});
+});
+function armNotificationsClear(on){notificationsClearArmed=on;notificationEl('notificationsClear').textContent=on?'Naciśnij ponownie, aby usunąć':'Usuń historię';}
+notificationEl('notificationsClear').addEventListener('click',()=>{
+ if(!notificationsClearArmed){armNotificationsClear(true);return;}
+ armNotificationsClear(false);return changeNotifications('clear_worker_notifications',{});
+});
+notificationEl('notificationsClear').addEventListener('blur',()=>armNotificationsClear(false));
+for(const field of ['server','workerId'])notificationEl(field).addEventListener('change',()=>void refreshNotifications());
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)void refreshNotifications();});
+void window.__TAURI__?.event?.listen?.('worker-notifications-changed',()=>void refreshNotifications());
+// The saved Worker ID is restored by a later script.
+window.addEventListener?.('load',()=>void refreshNotifications());
+void refreshNotifications();
 </script><script src="credential_diagnostic.js"></script><script>
 /* #754: bottom tab bar on narrow screens. It scrolls to a section and marks
    the section in view; every section stays visible, so native flows that
