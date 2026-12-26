@@ -184,3 +184,12 @@ Tą samą drogą turniej uruchamia skrypt na serwerze: `scripts/claude_tournamen
 Arena nie łączy się z telefonem. `worker_command_admin.py` zapisuje polecenie w `worker_remote_commands`, a telefon odbiera je własnym odpytywaniem. `worker_remote_control` przechowuje zgodę zgłoszoną przez telefon i czas ostatniego kontaktu. Na Workera przypada najwyżej jedno otwarte polecenie (częściowy indeks unikalny), a Stop zastępuje wcześniejsze. `worker_agent_access` przechowuje przełącznik Claude'a, a `worker_phone_models` listę modeli zgłoszoną przez telefon. Claude wysyła polecenia skryptem `scripts/claude_worker_command.py` uruchamianym na serwerze Areny, zawsze jako `claude`. Raport z pobierania może przyjść do 30 minut po odebraniu polecenia. Moduł nie zmienia `worker_job_safety`, rezerwacji, przydziałów ani zapisów partii.
 
 `worker_push.py` wysyła przez Firebase Cloud Messaging (HTTP v1) powiadomienie, że polecenie czeka. Dzieje się to w osobnym wątku po zapisaniu polecenia, bez ponawiania. Powiadomienie niczego nie wykonuje: po dotknięciu otwiera się aplikacja, która odbiera polecenie zwykłym odpytaniem. Błąd Firebase nie wpływa na polecenie. Token telefonu jest w `worker_push_tokens`.
+
+## Turniej rusza dalej po restarcie serwera (`tournament_auto_resume.py`)
+
+Przy starcie `db_init` zapamiętuje w tabeli `tournament_auto_resume` turniej, który działał i ma checkpoint, zanim zmieni jego stan na `stopped`. Wątek startów wstawia wtedy prośbę z aktorem `restart`, ważną godzinę, i co 5 s wywołuje zwykłe `start_tournament`. Partia rusza od ostatniego zapisanego ruchu, a przerwany ruch jest liczony od nowa. Kolejny restart w czasie czekania ponawia prośbę i nie liczy się jako próba.
+
+- „Zatrzymaj” i „Anuluj czekanie” wyłączają automatyczne wznowienie, także gdy restart nastąpi przed końcem zatrzymywania. Włącza je dopiero następny start.
+- Ten sam checkpoint dostaje najwyżej 3 automatyczne starty. Nowy zapisany ruch zeruje licznik. Po trzeciej próbie, po godzinie czekania albo przy innej odmowie status na żywo podaje powód.
+- Turniej bez checkpointu nie jest wznawiany (`failed`, `resume_blocked`).
+- Gdy brakuje telefonu, serwer co najwyżej co 2 minuty wysyła zwykłe polecenie `start` telefonom, które w ostatniej dobie zgłaszały model z tego turnieju. Pomija te, których ostatnim poleceniem z panelu był Stop, oraz te bez zgody na sterowanie. Wymaga `ARENA_WORKER_REMOTE_COMMANDS=1`.

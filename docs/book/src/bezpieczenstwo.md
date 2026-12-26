@@ -358,5 +358,6 @@ Strona nie jest źródłem zaufania. Android odrzuci APK z innym podpisem niż z
 ## Granica startu turnieju z serwera (#983)
 
 - Skrypt `claude_tournament_command.py` nie używa hasła ani sesji panelu. Serwer odrzuca jego prośby, dopóki nie działa z `ARENA_HOST_TOURNAMENT_START=1` (domyślnie wyłączone). To reguła serwera: kto może zapisać bazę Areny, może ją obejść.
-- Prośba nie omija kontroli: licencje, dopuszczenie, skład i gotowość telefonów sprawdza zwykły start przy każdej próbie. Wygasa po 20 minutach, a restart serwera ją unieważnia.
+- Prośba nie omija kontroli: licencje, dopuszczenie, skład i gotowość telefonów sprawdza zwykły start przy każdej próbie. Wygasa po 20 minutach, a restart serwera ją unieważnia (wyjątek niżej).
 - Czekanie z panelu korzysta z istniejących tras i ról, bez nowej trasy HTTP.
+- Wyjątek po restarcie (#1020): serwer sam tworzy prośbę tylko dla turnieju, który przerwał restart i którego nikt nie zatrzymał. Przechodzi ona te same kontrole. Polecenie `start` do telefonu z aktorem `restart` nadal wymaga zgody włączonej na telefonie. Może uruchomić odbiór zadań także na telefonie zatrzymanym w aplikacji, bo serwer nie zna tego Stopu.

@@ -116,3 +116,7 @@ Odczyt respektuje priorytet checkpointu, następnie pierwszą oczekującą parę
 ## Niezmienniki harmonogramu, drabinki pucharowej i eksportu PGN (#836)
 
 `league.next_draft_match` uruchamia rundę wstępną play-in (`round_no = 0`) wyłącznie wtedy, gdy liczba zakwalifikowanych `n` nie jest potęgą dwójki (`n < size`); dla dokładnych potęg dwójki (`n == size`, np. 2, 4, 8) pierwsza runda startuje bezpośrednio jako `round_no = 1` w kolejności `_seed_order(size)`, co usuwa błąd `KeyError` po finale dla `n = 2` oraz zbędną rundę `round_no = 0`. `league.draft_champion` traktuje `round_no = 0` wyłącznie jako rundę wstępną i zwraca `None`, dopóki nie zakończy się pojedynczy finał w rundzie `round_no >= 1`. Deterministyczny zestaw `tests/test_tournament_schedule_invariants.py` weryfikuje niezmienniki harmonogramu ligowego (`N = 2..9`, równowaga kolorów, brak samogry, determinizm i rozszerzenia składu), drabinki pucharowej (`n = 2..10`, rozstawienie, obsługa bye i propagacja zwycięzców) oraz rundę eksportu PGN z metadanymi AI (`chess.pgn.read_game`, zachowanie ruchów UCI, nagłówków i bezpieczne escapowanie nawiasów klamrowych).
+
+## Wznowienie po restarcie serwera (#1020)
+
+Turniej z checkpointem, który działał w chwili restartu, rusza sam od ostatniego zapisanego ruchu. Harmonogram, kolory i wyniki pozostają bez zmian. Zatrzymany ręcznie czeka na „Wznów”. Szczegóły: rozdział o architekturze.

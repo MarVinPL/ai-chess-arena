@@ -91,3 +91,12 @@ Rezerwacja jest możliwa dopiero po zwolnieniu blokady aktualizacji, gdy Worker 
 ## Automatyczne odzyskiwanie stanu idle po czystym restarcie i akcja Admina (#899)
 
 Podczas czystego zamknięcia serwera (`SIGTERM`/`SIGINT` w `server.py`, po zatrzymaniu serwera HTTP) `WorkerJobRegistry.mark_clean_shutdown()` zapisuje w tabeli `worker_clean_restart_recovery` jednorazowy bilet (ważny 24 h) wyłącznie dla workerów, które w momencie zamknięcia miały `worker_job_safety = ('idle_confirmed', NULL, NULL)` i żadnego otwartego stanu w tabelach konfliktów (`worker_inference_assignments`, `worker_result_journal` w stanie `pending_application`, blokad aktualizacji, rezerwacji zasobów, holdów konserwacji i fence'ów dziennika). Przy starcie `recover_after_restart()` nadal bezwarunkowo przestawia wszystkie wiersze na `unknown` (fail-closed). Po ponownym uwierzytelnionym zgłoszeniu telefonu (`register_local_ready` lub rezerwacja pobierania `prepare_gguf`) funkcja `consume_clean_restart_recovery()` w transakcji `BEGIN IMMEDIATE` weryfikuje ważność biletu i brak konfliktów, przywraca `idle_confirmed` oraz usuwa jednorazowy bilet. W razie awarii (`SIGKILL`, brak czystego zamknięcia), aktywnego zadania lub konfliktu bilet nie istnieje i stan pozostaje `unknown`; dla takich przypadków Admin ma awaryjną akcję `POST /api/admin/worker-recovery/confirm-idle`.
+
+## Telefon przerwany w trakcie ruchu przez restart serwera (#1020)
+
+Bilet czystego restartu dostaje tylko bezczynny Worker. Dla pozostałych `recover_after_restart` zapisuje w tabeli `worker_restart_recovery`, do kiedy telefon mógł jeszcze liczyć: termin dzierżawy przerwanego ruchu, a dla telefonu bezczynnego w chwili awarii serwera 600 s od startu. Telefon jest zwalniany w dwóch krokach:
+
+1. Po tym terminie telefon sam odpytuje o zadanie (`job-poll`) z ważnym tokenem. W jednej transakcji stary przydział i ewentualny niezastosowany wynik są usuwane, więc spóźniona odpowiedź zostaje odrzucona.
+2. Powstaje jednorazowy bilet jak przy czystym restarcie, a następne `ready` zmienia stan na `idle_confirmed`. Aplikacja wysyła `ready` tylko wtedy, gdy nic nie liczy.
+
+Sam upływ czasu nie zwalnia telefonu. Blokada lub pauza aktualizacji, oczekujące wznowienie, konserwacja, rezerwacja zasobów i przekazanie do nadzorcy STOP nadal go zatrzymują. Każda inna zmiana stanu Workera, w tym cofnięcie tokenu, unieważnia zapis. Checkpoint i ruchy pozostają nietknięte. Czysty restart nie kasuje już biletu Workera, który od poprzedniego restartu się nie zgłosił.

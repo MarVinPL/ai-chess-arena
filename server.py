@@ -22,6 +22,7 @@ import engine_runner
 import runtime_factory
 import adjudication
 import passkey_test
+import tournament_auto_resume
 import tournament_checkpoint
 import tournament_notifications
 import tournament_start_requests
@@ -482,6 +483,7 @@ def db_init():
         tournament_cols = {row[1] for row in c.execute('PRAGMA table_info(tournaments)')}
         if 'resume_blocked' not in tournament_cols:
             c.execute('ALTER TABLE tournaments ADD COLUMN resume_blocked INTEGER NOT NULL DEFAULT 0')
+        tournament_auto_resume.capture(c)
         c.execute("UPDATE tournaments SET status='stopped',resume_blocked=0 WHERE status='running' AND id IN (SELECT tournament_id FROM tournament_checkpoints)")
         c.execute("UPDATE tournaments SET status='failed',resume_blocked=1 WHERE status='running' AND id NOT IN (SELECT tournament_id FROM tournament_checkpoints)")
         passkey_cols={r[1] for r in c.execute('PRAGMA table_info(passkey_test_answers)')}
@@ -1673,6 +1675,7 @@ def start_tournament(tournament_id):
         # snapshot is immutable across stops, resumes, and process restarts.
         if row['parent_tournament_id'] is None:
             league.initialize_late_admission_quota(tournament_id)
+        tournament_auto_resume.manual_start(DB, tournament_id)
         tournament_stop_event.clear()
         tournament_error = ''
         tournament_thread = threading.Thread(target=tournament_loop, args=(tournament_id,), daemon=True)
@@ -2066,7 +2069,8 @@ if __name__ == '__main__':
                 hf_candidate_runtime.start_background_planner()
             threading.Thread(
                 target=tournament_start_requests.serve,
-                args=(DB, shutdown_requested, start_tournament),
+                args=(DB, shutdown_requested, start_tournament,
+                      tournament_auto_resume.TournamentAutoResume(DB, live=set_live)),
                 daemon=True, name='tournament-start-requests',
             ).start()
             LOG_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)

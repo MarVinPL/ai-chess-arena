@@ -65,6 +65,8 @@ def test_server_startup_invalidates_jobs_before_listener(tmp_path):
         'hf_candidate_queue': SimpleNamespace(start_background_workers=lambda: started.append('queue')),
         'hf_candidate_runtime': SimpleNamespace(start_background_planner=lambda: started.append('planner')),
         'tournament_start_requests': SimpleNamespace(serve=lambda *args: None),
+        'tournament_auto_resume': SimpleNamespace(TournamentAutoResume=lambda *args, **kw: None),
+        'set_live': None,
         'start_tournament': lambda *args: None,
         '_prune_jsonl': lambda *args: None,
         'LIVE_EVENTS_LOG': tmp_path / 'events', 'LIVE_EVENT_RETENTION_SECONDS': 100,

@@ -59,7 +59,7 @@ class TournamentStartRequests:
                    "WHERE state='queued' AND expires_at<=?", (now, now))
         return now
 
-    def send(self, tournament_id, *, actor):
+    def send(self, tournament_id, *, actor, ttl=TTL_SECONDS):
         """Queue one start; at most one request waits at a time."""
         if type(tournament_id) is not int or tournament_id < 1 \
                 or not isinstance(actor, str) or not 1 <= len(actor) <= 120:
@@ -77,8 +77,8 @@ class TournamentStartRequests:
             request_id = secrets.token_hex(16)
             db.execute('INSERT INTO tournament_start_requests '
                        "(request_id,tournament_id,actor,state,created_at,expires_at) VALUES (?,?,?,'queued',?,?)",
-                       (request_id, tournament_id, actor, now, now + TTL_SECONDS))
-        return {'request_id': request_id, 'status': 'waiting_for_phones', 'expires_at': now + TTL_SECONDS}
+                       (request_id, tournament_id, actor, now, now + ttl))
+        return {'request_id': request_id, 'status': 'waiting_for_phones', 'expires_at': now + ttl}
 
     def close_open(self, state, reason=None):
         """Withdraw the waiting request, if any."""
@@ -94,6 +94,15 @@ class TournamentStartRequests:
             self._expire(db)
             return [dict(row) for row in db.execute(
                 'SELECT * FROM tournament_start_requests ORDER BY seq DESC LIMIT ?', (HISTORY_LIMIT,))]
+
+    def waiting(self):
+        """The request that waits now, or None."""
+        with closing(self._db()) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            self._expire(db)
+            row = db.execute("SELECT tournament_id,actor FROM tournament_start_requests "
+                             "WHERE state='queued'").fetchone()
+        return dict(row) if row else None
 
     def process(self, start, *, allow_agent=False):
         """Server side: one attempt at the waiting request."""
@@ -133,12 +142,12 @@ def waiting_until(path, tournament_id, *, clock=time.time):
     return row[0] if row else None
 
 
-def serve(path, stopping, start):
-    """Server thread. A request from before a restart never starts anything."""
+def serve(path, stopping, start, resume):
+    """Server thread. After a restart only the interrupted tournament may start (#1020)."""
     requests = TournamentStartRequests(path)
-    requests.close_open('cancelled', 'server_restart')
+    resume.queue_after_boot(requests)
     while not stopping.wait(POLL_SECONDS):
         try:
-            requests.process(start, allow_agent=enabled())
+            resume.process(requests, start, allow_agent=enabled())
         except Exception as error:  # e.g. a locked database; the next round tries again
             print(f'Tournament start request failed: {type(error).__name__}: {error}', flush=True)

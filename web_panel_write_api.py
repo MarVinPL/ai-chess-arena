@@ -18,6 +18,7 @@ import model_review_submissions
 import model_store
 import remote_worker_smoke_test
 import runtime_executor
+import tournament_auto_resume
 import tournament_notifications
 import tournament_start_requests
 from model_exclusions import is_excluded_model_identity
@@ -305,6 +306,8 @@ def dispatch_panel_write(self, path, user, *, DB=None, lock, state, do_step, run
                 else:
                     waited = tournament_start_requests.TournamentStartRequests(league.DB).close_open('cancelled')
                     result = {'status': 'wait_cancelled' if waited else 'not_running'}
+                # A restart must not undo this Stop, even before the runner has ended.
+                tournament_auto_resume.user_stop(league.DB)
             elif path == '/api/models/download':
                 if payload.get('confirm_download') is not True:
                     raise ValueError('Wymagane jawne potwierdzenie pobrania')

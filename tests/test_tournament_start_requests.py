@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+import tournament_auto_resume
 import tournament_start_requests as tsr
 
 
@@ -88,7 +89,7 @@ def test_restart_cancels_what_waited(env):
     tsr.TournamentStartRequests(path).send(10, actor='panel')
     stopping = threading.Event()
     stopping.set()
-    tsr.serve(path, stopping, pytest.fail)
+    tsr.serve(path, stopping, pytest.fail, tournament_auto_resume.TournamentAutoResume(path))
     assert (requests.history()[0]['state'], requests.history()[0]['reason']) == ('cancelled', 'server_restart')
 
 

@@ -21,6 +21,7 @@ from remote_worker_tokens import WorkerTokenStore
 from remote_worker_protocol import (
     DEFAULT_ENGINE, ENGINES, FENCED_VERSIONS, validate_job, validate_result,
 )
+import remote_worker_restart_recovery
 from remote_worker_result_journal import WorkerResultJournal, encode_assignment_admission_history
 
 MAX_JOB_BYTES = 16_384
@@ -313,14 +314,21 @@ class WorkerInferenceDelivery:
             return self.poll_assigned_job_in_snapshot(db, worker_id, self.clock())
 
     def poll_authenticated_assignment(self, worker_id, *, machine_token):
-        """Authenticate and read the assignment in one SQLite snapshot."""
+        """Authenticate and read the assignment in one SQLite snapshot.
+
+        The first poll after the lease of a move cut off by a server restart
+        has run out also voids that move (#1020).
+        """
         self.jobs._id(worker_id)
         with closing(self.jobs._db()) as db, db:
-            db.execute("BEGIN")
+            due = remote_worker_restart_recovery.is_due(db, worker_id, self.clock())
+            db.execute("BEGIN IMMEDIATE" if due else "BEGIN")
             if not table_exists(db, 'worker_tokens') or not WorkerTokenStore.authenticate_in_snapshot(
                 db, worker_id, machine_token, clock=self.clock,
             ):
                 raise PermissionError("Invalid worker credentials")
+            if due:
+                remote_worker_restart_recovery.void_interrupted_move(db, worker_id, self.clock())
             return self.poll_assigned_job_in_snapshot(db, worker_id, self.clock())
 
     @staticmethod
