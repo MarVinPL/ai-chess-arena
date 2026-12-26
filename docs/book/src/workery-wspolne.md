@@ -198,6 +198,7 @@ Zakładka „Aktualizacje” pokazuje ten przycisk po nieudanym sprawdzeniu, pob
 - Odbieraniem zadań sterują dwa przyciski: „Start” i „Stop po ruchu”. Dawna „Pauza po ruchu” robiła to samo co Stop, a „Odłącz” nie miało działania, więc obu już nie ma.
 - „Wznów” na zakładce „Aktualizacje” sprawdza stan w Arenie po każdym udanym połączeniu.
 - Zakładka „Limity” zaczyna się od „Start”, sterowania z panelu, silników i modeli. Niżej są limity telefonu, a odczyty techniczne są zwinięte w „Diagnostyka telefonu”.
+- „Zadanie” przy blokadzie nowych zadań podaje możliwe powody: trwa ruch, aktualizacja albo uzgodnienie. Arena zwraca ten stan także podczas zwykłego liczenia ruchu.
 - Rezerwy i pamięć wpisujesz w GB (10⁹ bajtów), np. 1,5. Zapis pozostaje w bajtach, bez zaokrągleń. Pole wartości widać dopiero po wybraniu „Skonfigurowany”.
 - Zakładka „Aktualizacje” pokazuje jeden aktualizator: aplikacja testowa tylko swój, oficjalna tylko kanały Latest i Pre-release. Aplikacja testowa nie sprawdza już wydań oficjalnych przy starcie.
 - Gdy coś innego zajmuje aplikację, komunikat mówi co, np. „Teraz trwa: porównanie silników”. Taka odmowa nie pokazuje już strony zapasowej.

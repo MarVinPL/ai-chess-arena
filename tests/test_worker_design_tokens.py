@@ -88,6 +88,11 @@ class WorkerDesignTokenTests(unittest.TestCase):
         # A later shorthand would drop the inset again.
         self.assertNotRegex(CSS, r"body\{padding:\d")
 
+    def test_screen_texts_have_no_internal_leftovers(self):
+        for stale in ("(#295)", "Raportowanie w tle: wyłączone (nieobsługiwane)", "tokenu przez VPS",
+                      "Zablokowane na czas aktualizacji lub uzgodnienia"):
+            self.assertNotIn(stale, HTML)
+
     def test_token_visibility_toggle_only_switches_field_type(self):
         self.assertIn('id="code" type="password"', HTML)
         self.assertIn('<button id="toggleTokenVisibility" type="button" class="secondary" aria-controls="code" aria-pressed="false">Pokaż</button>', HTML)
