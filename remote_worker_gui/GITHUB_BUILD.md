@@ -12,8 +12,8 @@
 
 Use [worker-android-trusted-release.yml](../.github/workflows/worker-android-trusted-release.yml), manually dispatched on main. This is separate from the source-change CI workflow. Inputs: pr_number, source_sha (exact 40-character commit), version, version_code, channel (Latest or Pre-release), test_number.
 
-- Pre-release requires the exact HEAD of an open same-repository PR targeting main, with successful Python push/PR checks and Android PR build on that SHA. Tag: worker-vX.Y.Z-test.N.
-- Latest requires the exact merge commit of a merged PR, equal to the workflow's main SHA, with successful manually dispatched Python tests and the signed Android main build on that SHA. Tag: worker-vX.Y.Z.
+- Pre-release requires the exact HEAD of an open same-repository PR targeting main, with successful Python push/PR checks and Android PR build on that SHA. Tag: worker-android-vX.Y.Z-test.N (worker-vX.Y.Z-test.N before 0.1.20).
+- Latest requires the exact merge commit of a merged PR, equal to the workflow's main SHA, with successful manually dispatched Python tests and the signed Android main build on that SHA. Tag: worker-android-vX.Y.Z (worker-vX.Y.Z before 0.1.20).
 - Build runs without original signing secrets; the separate sign job uses the protected android-signing environment and checks the package, ARM64 ABI, versionCode and original certificate. Publication is a separate job using the verified artifact; existing releases/tags must not be overwritten. APK, SHA256SUMS and PROVENANCE.txt are published together.
 - Never commit the keystore or expose signing secrets. Do not instruct users to uninstall an existing Worker merely to bypass a signature mismatch. A successful CI build, signed release, installation, physical test and production deployment are separate events.
 
