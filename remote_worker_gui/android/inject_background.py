@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Test app only: background service, its permissions and self-update without a tap.
+"""Both apps: the background service of "Działaj w tle" and its permissions.
 
 Runs after inject_package_installer.py on the generated Android project, and
-only from build_nord_engine.sh when ARENA_TEST_APP_UPDATES=1.
+from build_nord_engine.sh.
 """
 from pathlib import Path
 import shutil

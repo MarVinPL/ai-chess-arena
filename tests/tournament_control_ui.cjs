@@ -9,6 +9,7 @@ class El {
  appendChild(x){this.append(x);return x;}
  setAttribute(){}
  contains(x){return this===x||this.children.some(c=>c.contains(x));}
+
  querySelectorAll(selector){const match=e=>selector==='.tournament-card'?e.className==='tournament-card':false;return this.children.flatMap(c=>[...(match(c)?[c]:[]),...c.querySelectorAll(selector)]);}
 }
 const host=new El('div'),message=new El('div');
@@ -16,13 +17,13 @@ const doc={activeElement:null,createElement:t=>new El(t),createTextNode:t=>{cons
 const find=(root,fn)=>fn(root)?root:root.children.map(x=>find(x,fn)).find(Boolean);
 const button=text=>find(host,x=>x.tag==='button'&&x.textContent===text);
 const status=()=>find(host,x=>x.className==='tournament-status').textContent;
-let rows=[],posts=0,accept=true,failRead=false,release=null;
+let rows=[],posts=0,accept=true,failRead=false,release=null,readiness={ready:true},startReply='starting',lastBody='';
 const context=vm.createContext({AbortSignal,document:doc,$:id=>id==='tournament-list'?host:message,
  confirm:()=>accept,refreshLive:async()=>{},loadTournamentView:async()=>{},
  fetch:async(url,options={})=>{
   if(url==='/api/state')return {ok:true,json:async()=>({tournament_running:false})};
-  if(url.endsWith('/preflight'))return {ok:true,json:async()=>({ready:true})};
-  if(options.method==='POST'){posts++;return {ok:!failRead,status:500,json:async()=>failRead?{error:'test error'}:{status:url.endsWith('/stop')?'stop_requested':'starting'}};}
+  if(url.endsWith('/preflight'))return {ok:true,json:async()=>readiness};
+  if(options.method==='POST'){posts++;lastBody=options.body||'';return {ok:!failRead,status:500,json:async()=>failRead?{error:'test error'}:{status:url.endsWith('/stop')?'stop_requested':startReply}};}
   if(release)return new Promise(resolve=>{release=()=>resolve({ok:true,json:async()=>[{id:7,status:'stopped'}]});});
   return {ok:!failRead,status:503,json:async()=>rows};
  }});
@@ -50,5 +51,16 @@ async function update(state){rows=[{id:7,name:'Test',status:state}];await run('s
  await button('Wznów turniej').onclick();
  run('tournamentControl.pending.started=Date.now()-31000');
  await update('stopped');assert(button('Wznów turniej'));assert.match(message.textContent,/Runner nie działa/);
+ // Only a phone is missing: ask, then leave a waiting start and release the button.
+ await update('planned');run('clearTournamentControl()');await update('planned');
+ readiness={ready:false,only_phones_missing:true,start_waits_until:null};startReply='waiting_for_phones';
+ let before=posts;await button('Uruchom turniej').onclick();
+ assert.equal(posts,before+1);assert.deepEqual(JSON.parse(lastBody),{tournament_id:7,wait_for_phones:true});
+ assert.equal(status(),'Zaplanowany');assert(!button('Uruchom turniej').disabled);
+ // Already waiting, declined, or blocked by something else: nothing is sent.
+ before=posts;readiness.start_waits_until=1;await button('Uruchom turniej').onclick();
+ readiness.start_waits_until=null;accept=false;await button('Uruchom turniej').onclick();
+ accept=true;readiness.only_phones_missing=false;await button('Uruchom turniej').onclick();
+ assert.equal(posts,before);
  console.log('START/STOP/RESUME, delayed status, duplicate click, cancellation, HTTP errors, focus: PASS');
 })().catch(e=>{console.error(e);process.exitCode=1;});
