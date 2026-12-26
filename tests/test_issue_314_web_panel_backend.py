@@ -288,6 +288,9 @@ def test_local_game_controls_keep_authoritative_state_and_lock(http, monkeypatch
 
 def test_tournament_control_uses_current_coordinator_state(http, monkeypatch):
     # Synthetic callbacks only; no real tournament or inference is started.
+    import league
+    monkeypatch.setattr(league, "DB", server.DB)
+    server.db_init()
     starts = []
     monkeypatch.setattr(server, "start_tournament",
                         lambda tid: starts.append(tid) or {"status": "started"})
@@ -311,6 +314,26 @@ def test_tournament_control_uses_current_coordinator_state(http, monkeypatch):
     assert status == 201 and json.loads(body) == {
         "status": "stop_requested", "checkpoint_required": True}
     assert event.is_set()
+
+
+def test_stop_survives_a_restart_before_the_runner_has_ended(http, monkeypatch):
+    import sqlite3
+    import league
+
+    monkeypatch.setattr(league, "DB", server.DB)
+    server.db_init()
+    with sqlite3.connect(league.DB) as db:
+        tid = db.execute("INSERT INTO tournaments(name,format,status,created_at) "
+                         "VALUES ('Phones','PURE_AI','running','2026-12-23T00:00:00Z')").lastrowid
+    server.tournament_checkpoint.save(league.DB, tid, {"tournament_id": tid, "schema_version": 1})
+    monkeypatch.setattr(server, "tournament_stop_event", threading.Event())
+    monkeypatch.setattr(server, "tournament_thread",
+                        type("Active", (), {"is_alive": lambda self: True})())
+    assert http("POST", "/api/tournaments/stop", session=True)[0] == 201
+    server.db_init()  # the restart
+    with sqlite3.connect(league.DB) as db:
+        assert db.execute("SELECT status FROM tournaments WHERE id=?", (tid,)).fetchone() == ("stopped",)
+        assert db.execute("SELECT pending FROM tournament_auto_resume").fetchall() == [(0,)]
 
 
 def test_start_waits_for_phones_only_when_asked(http, monkeypatch):

@@ -85,7 +85,15 @@ def test_incomplete_control_answer_never_starts_game(arena,monkeypatch,result_st
             calls.append('game')
             raise AssertionError('Incomplete control test must not start game')
     monkeypatch.setattr(server.engine_runner,'SequentialChessRunner',Runner)
+    with sqlite3.connect(db) as c:
+        c.execute("update tournaments set status='running' where id=?", (tid,))
+    server.tournament_auto_resume.user_stop(db)
+    with sqlite3.connect(db) as c:
+        c.execute("update tournaments set status='stopped' where id=?", (tid,))
     server.start_tournament(tid)
+    # Starting again by hand lifts the earlier Stop for the next server restart (#1020).
+    with sqlite3.connect(db) as c:
+        assert c.execute('select count(*) from tournament_auto_resume').fetchone()[0] == 0
     server.tournament_thread.join(5)
     assert not server.tournament_thread.is_alive()
     assert calls==['test']
