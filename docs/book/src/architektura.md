@@ -173,6 +173,10 @@ Poprawka w `league.next_draft_match` i `league.draft_champion` nie zmienia schem
 
 Po czystym zatrzymaniu serwera HTTP (`SIGTERM`/`SIGINT`) `server.py` wywołuje `WorkerJobRegistry(DB).mark_clean_shutdown()`, utrwalając w `worker_clean_restart_recovery` jednorazowe bilety dla czysto bezczynnych workerów przed kolejnym startem i `recover_after_restart()`. Konsumpcję biletu realizuje wspólna funkcja `consume_clean_restart_recovery()` w `remote_worker_jobs.py`, używana przez `remote_worker_inference_delivery.py` i `remote_worker_resource_reservations.py`. Ręczny fallback dla Admina obsługuje moduł `worker_idle_recovery_admin.py` podpięty do bramki V2 w `web_panel_backend.py` i `arena_route_policy.py`.
 
+## Widok zadania telefonu (`remote_worker_execution_view.py`, #359)
+
+Wątek turnieju zapamiętuje w pamięci procesu, które zadanie wydał (turniej, para, Worker, `job_id`), a trasa `job-poll` — kiedy uwierzytelniony telefon je pobrał. Każdy odczyt `/api/live` buduje etap z istniejących tabel przydziału, lease, wyniku, dziennika wyników i STOP w jednym połączeniu `query_only`. Moduł nie dodaje tabel ani drugiego magazynu, nie przydziela zadań, nie potwierdza STOP i nie zwalnia lease. Braki i sprzeczności dają `UNKNOWN`. Pobranie zadania nie jest dowodem rozpoczęcia inferencji.
+
 ## Start czekający na telefony (`tournament_start_requests.py`)
 
 Zgłoszenie gotowości telefonu jest ważne 30 s, więc start może czekać. Gdy preflight blokuje wyłącznie brak gotowego telefonu (`only_phones_missing`), panel proponuje czekanie i wysyła `/api/tournaments/start` z `wait_for_phones: true`. Prośba trafia do tabeli `tournament_start_requests`, a wątek serwera co 5 s wywołuje zwykłe `start_tournament` z tymi samymi kontrolami, najdłużej przez 20 minut. Każda inna odmowa kończy prośbę. Jednocześnie czeka najwyżej jedna. „Anuluj czekanie” (`/api/tournaments/stop`) ją cofa, a restart serwera unieważnia. Tak samo długo serwer czeka na oba telefony przed każdą partią (etap `waiting_for_phones`), zamiast od razu kończyć turniej błędem. W trakcie partii brak telefonu nadal ją przerywa.
