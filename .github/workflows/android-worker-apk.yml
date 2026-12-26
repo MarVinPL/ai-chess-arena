@@ -406,6 +406,12 @@ jobs:
           sha256sum --check "$checksum"
           printf 'compile-only: verified versionName=%s\n' "$version"
           cat "$checksum"
+      - name: Report APK size and require stripped native libraries
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I ../scripts/report_apk_size.py --require-stripped --summary "$GITHUB_STEP_SUMMARY" \
+            src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
       - name: Measure locked Android Cargo dependencies after verified build
         working-directory: .
         run: python3 -m scripts.worker_cargo_inputs
