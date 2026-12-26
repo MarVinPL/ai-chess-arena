@@ -100,6 +100,10 @@ Allowlista statyczna `web_panel_assets.py` została rozszerzona o dwa jawnie wym
 
 Allowlista statyczna `web_panel_assets.py` została rozszerzona o dwa jawnie wymienione zasoby: `GET /assets/panel-alerts.css` (`text/css; charset=utf-8`) oraz `GET /assets/panel-alerts.js` (`text/javascript; charset=utf-8`), serwowane wyłącznie za bramką sesji panelu z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`. Moduł alertów działa pasywnie po stronie klienta na bazie istniejących odczytów `/api/live`, `/api/remote-workers/registry` i `/api/tournaments`, bez nowych tras HTTP i bez zmian w kontraktach API.
 
+## Zasoby statyczne powiadomień przeglądarki (#915)
+
+Allowlista obejmuje `GET /assets/panel-notify.js` i `GET /assets/panel-notify-sw.js` (service worker o zasięgu `/assets/`), oba za bramką sesji. Nie ma nowych tras API. Przy włączonych powiadomieniach ukryta karta panelu odczytuje istniejące `GET /api/remote-workers/registry` co 30 sekund.
+
 ## Telemetria per ruch w `/api/live` i `/api/games/<id>` oraz zasoby statyczne (#658)
 
 - `GET /api/live` i `GET /api/games/<id>` zachowują w 100% dotychczasowy kontrakt pól i opcjonalnie dołączają znormalizowaną, tylko-do-odczytu listę `move_telemetry` (per półruch: `ply`, `san`, `uci`, `color`, `model`, `worker`, `seconds`, `response_ms`, `illegal_attempts`, `total_attempts`, `tokens_per_second`, `fallback_reason`, `arbiter_intervention`, `model_proposed_uci`). Dla historycznych rekordów bez pełnego `inference_metadata_json` lista bezpiecznie uzupełnia zapis SAN z PGN oraz czasy z `move_times_json` (jeśli kolumna istnieje), pozostawiając brakujące pola jako `null`.
