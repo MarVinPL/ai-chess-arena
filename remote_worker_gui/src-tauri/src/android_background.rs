@@ -1,4 +1,4 @@
-//! Test app only: JNI bridge to WorkerBackground.kt, the "Działaj w tle" switch.
+//! JNI bridge to WorkerBackground.kt, the "Działaj w tle" switch.
 #![cfg(target_os = "android")]
 
 use crate::android_nord_dm::with_app_class;
@@ -18,6 +18,15 @@ pub(crate) fn mode(enable: Option<bool>) -> Result<bool, String> {
             None => env.call_static_method(class, jni::jni_str!("isEnabled"),
                 jni::jni_sig!("(Landroid/content/Context;)Z"), &[JValue::Object(context)])?.z()?,
         })
+    })
+}
+
+/// Returns whether the switch was on.
+pub(crate) fn suspend_for_update() -> Result<bool, String> {
+    with_app_class(CLASS, MISSING, FAILED, |env, context, class| {
+        Ok(env.call_static_method(class, jni::jni_str!("suspendForUpdate"),
+            jni::jni_sig!("(Landroid/content/Context;)Z"), &[JValue::Object(context)])
+            .map_err(|_| FAILED)?.z()?)
     })
 }
 

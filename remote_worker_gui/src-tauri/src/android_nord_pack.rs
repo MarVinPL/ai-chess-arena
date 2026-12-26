@@ -31,6 +31,13 @@ pub(crate) fn test_build() -> bool {
 /// the optional engine on (#861). Off by default; removed with the app's data.
 const ENABLED_MARKER: &str = "nord-engine-enabled";
 
+/// Stands for the whole verified pack in the list of downloaded models sent to
+/// the panel: SHA-256 of "arena-nord-pack:" and `PACK_HF_REVISION`. It is not a
+/// GGUF file, so the panel shows it by name; web/js/worker-commands.js has the
+/// same value.
+pub(crate) const PANEL_DIGEST: &str =
+    "73a5284f34e6f3babcb0217f98207ec32ed93526c421a05b30faeeadb5cb20ef";
+
 pub(crate) fn enabled_in(settings_dir: &Path) -> bool {
     test_build() || fs::symlink_metadata(settings_dir.join(ENABLED_MARKER)).map(|m| m.is_file()).unwrap_or(false)
 }

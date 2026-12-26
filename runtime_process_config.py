@@ -66,6 +66,30 @@ def resolve_log_directory(
     return path
 
 
+def resolve_managed_models_directory(
+    environ: Mapping[str, str] | None = None,
+    *,
+    root: Path,
+) -> Path:
+    """Resolve the Arena-owned GGUF directory without creating it.
+
+    By default it sits next to the real database file. A release directory may
+    be read-only and only link to the database, so the link is followed.
+    """
+    env = os.environ if environ is None else environ
+    raw = env.get("ARENA_MANAGED_MODELS_DIR")
+    if raw is None:
+        database, _, _ = resolve_process_settings(env, root=root)
+        return database.resolve().parent / "managed-models"
+    raw = raw.strip()
+    if not raw or "\x00" in raw:
+        raise RuntimeProcessConfigError("ARENA_MANAGED_MODELS_DIR must be a non-empty path.")
+    path = Path(raw).expanduser()
+    if not path.is_absolute() or ".." in path.parts:
+        raise RuntimeProcessConfigError("ARENA_MANAGED_MODELS_DIR must be an absolute canonical path.")
+    return path
+
+
 def background_jobs_enabled(environ: Mapping[str, str] | None = None) -> bool:
     """Return whether optional catalog/planner background loops should start."""
     env = os.environ if environ is None else environ

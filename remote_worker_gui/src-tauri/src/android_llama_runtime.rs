@@ -19,7 +19,7 @@ use std::os::raw::{c_char, c_int};
 type OpenModel = unsafe extern "C" fn(*const c_char) -> c_int;
 type CloseModel = unsafe extern "C" fn();
 type IsModelOpen = unsafe extern "C" fn() -> c_int;
-type GenerateGreedy = unsafe extern "C" fn(*const c_char, c_int, c_int, *mut c_char, c_int, *mut u64, c_int) -> c_int;
+type GenerateLegal = unsafe extern "C" fn(*const c_char, c_int, c_int, *const c_char, c_int, *mut c_char, c_int, *mut u64, c_int) -> c_int;
 
 const BRIDGE_LIBRARY: &str = "libarena_llama_bridge.so";
 /// The bridge produced no answer at all, as opposed to an answer that is not a legal move.
@@ -35,7 +35,7 @@ fn bridge_library_path() -> Result<std::path::PathBuf, String> {
 pub(crate) struct EmbeddedLlamaModel {
     close: CloseModel,
     is_open: IsModelOpen,
-    generate: GenerateGreedy,
+    generate: GenerateLegal,
     _lib: NativeLibrary,
     _verified_file: ModelSession,
     _not_send: PhantomData<*mut ()>,
@@ -71,11 +71,16 @@ FEN: {fen}\nLegal UCI moves: {}\nUCI:",
         }
         let input = CString::new(prompt)
             .map_err(|_| "Nieprawidłowy prompt")?;
+        // The bridge lets the model choose only among these moves.
+        let allowed = CString::new(legal_moves.join(" "))
+            .map_err(|_| "Nieprawidłowa lista ruchów")?;
         let mut output = [0u8; 128];
         let mut raw = [0u64; 9];
         let written = unsafe {
             (self.generate)(input.as_ptr(), input.as_bytes().len() as c_int,
-                            max_tokens.min(16) as c_int, output.as_mut_ptr().cast(), output.len() as c_int, raw.as_mut_ptr(), raw.len() as c_int)
+                            max_tokens.min(16) as c_int,
+                            allowed.as_ptr(), allowed.as_bytes().len() as c_int,
+                            output.as_mut_ptr().cast(), output.len() as c_int, raw.as_mut_ptr(), raw.len() as c_int)
         };
         if written < 0 || written as usize >= output.len() {
             return Err(GENERATION_FAILED.into());
@@ -282,8 +287,8 @@ pub(crate) fn load_verified_embedded_model(
     let is_open: IsModelOpen = unsafe {
         std::mem::transmute(lib.symbol(c"arena_llama_model_is_open")?)
     };
-    let generate: GenerateGreedy = unsafe {
-        std::mem::transmute(lib.symbol(c"arena_llama_generate_measured_v1")?)
+    let generate: GenerateLegal = unsafe {
+        std::mem::transmute(lib.symbol(c"arena_llama_generate_legal_v1")?)
     };
     // Require a virgin, single-owner model before starting a new one.
     if unsafe { is_open() } != 0 {
