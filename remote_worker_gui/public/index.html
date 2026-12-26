@@ -2082,13 +2082,19 @@ if(window.__TAURI__?.event?.listen){
   const n=Number(event.payload?.received),total=Number(event.payload?.total);
   if(!downloadingWorkerApk||downloadRevision!==updateChannelRevision||!Number.isSafeInteger(n)||!Number.isSafeInteger(total)||total<=0||n<0||n>total)return;
   apkProgress.value=Math.round(n/total*100);
-  apkStatus.textContent=`Pobieranie APK: ${apkProgress.value}%`;
+  apkStatus.textContent=n===total?'APK pobrany. Sprawdzanie SHA-256…':`Pobieranie APK: ${apkProgress.value}%`+apkDownloadDetail(event.payload,n,total);
  }).catch(()=>{if(downloadingWorkerApk&&downloadRevision===updateChannelRevision)apkStatus.textContent='Nie można odczytać postępu pobierania.';});
 }
 downloadApkButton.addEventListener('click',()=>{
  confirmUpdateAction(downloadApkButton,'Potwierdź pobranie',
   'Worker pobierze i sprawdzi APK wybranego wydania.',downloadSelectedWorkerApk);
 });
+// Issue #855: Android downloads the APK, so leaving the app does not stop it.
+function apkDownloadDetail(payload,received,total){
+ return payload.waiting===true?', czekam na sieć.':nordRateEta('worker-apk',received,total)+'. Możesz przejść do innej aplikacji.';
+}
+// Neither a cancelled nor a still running download means a broken source.
+function apkDownloadOpen(error){return /^Pobieranie (anulowane|trwa dalej)/.test(String(error));}
 function updateHistoryTarget(){
  const server=document.getElementById('server').value.trim(), workerId=document.getElementById('workerId').value.trim();
  return server&&workerId?{server,workerId}:{};
@@ -2119,13 +2125,13 @@ async function downloadSelectedWorkerApk(selectionId,revision){
      ?'APK: certyfikat, pakiet i versionCode zgodne. Możesz rozpocząć procedurę instalacji. Wymaga rezerwacji koordynatora i potwierdzenia w Androidzie.'
      :'APK: certyfikat, pakiet i versionCode zgodne, ale Android nie udzielił aplikacji uprawnienia do żądania instalacji APK. Instalacja wyłączona.')
    :'APK odrzucony: certyfikat, pakiet lub wersja nie spełniają warunków. Instalacja wyłączona.';
- }catch(_){
+ }catch(error){
   if(revision!==updateChannelRevision)return;
   installApkButton.hidden=true;installApkButton.disabled=true;if(installPermissionButton)installPermissionButton.hidden=true;
   apkProgress.hidden=true;
   apkStatus.textContent=downloaded?'Weryfikacja pobranego APK nie powiodła się. Sprawdź wydanie ponownie.':
-   'Pobieranie APK nie powiodło się. Możesz spróbować ponownie.';
-  updateSourceFailed('official-download',true);
+   apkDownloadOpen(error)?String(error)+'.':'Pobieranie APK nie powiodło się. Możesz spróbować ponownie.'+workerErrorDetail(error);
+  if(downloaded||!apkDownloadOpen(error))updateSourceFailed('official-download',true);
  }finally{downloadRevision=null;downloadingWorkerApk=false;downloadApkButton.disabled=downloadApkButton.hidden||!currentUpdateSelection;}
 }
 // The native command rechecks coordinator state, SHA-256 and signer
@@ -2758,13 +2764,13 @@ async function testUpdateInstall(){
  // Installing ends the process, also between two moves of an Arena game.
  if(phoneWorkerRunning){state.textContent='Najpierw zatrzymaj odbieranie zadań Areny.';return state.textContent;}
  testUpdateLock(true);progress.value=0;progress.hidden=false;
- state.textContent='Pobieram '+testUpdate.version+'. Nie zamykaj aplikacji. Model zostaje na telefonie.';
+ state.textContent='Pobieram '+testUpdate.version+'. Możesz przejść do innej aplikacji. Model zostaje na telefonie.';
  if(typeof pauseForUpdate==='function')await pauseForUpdate();
  try{state.textContent=await invoke('test_app_update_install',{versionCode:testUpdate.version_code});}
  catch(error){
   state.textContent=String(error);
   // A missing permission, the person's own "no" or a busy app is not a broken source.
-  if(!/^(Zezwól|Instalacja anulowana|Teraz trwa|Inna lokalna operacja|Najpierw przerwij)/.test(String(error)))updateSourceFailed('test',true);
+  if(!/^(Zezwól|Instalacja anulowana|Teraz trwa|Pobieranie anulowane|Pobieranie trwa dalej|Inna lokalna operacja|Najpierw przerwij)/.test(String(error)))updateSourceFailed('test',true);
   return state.textContent;
  }
  // Still here: nothing was installed.
@@ -2776,6 +2782,7 @@ if(window.__TAURI__?.event?.listen){
   if(!testUpdateBusy||!(total>0)||!(done>=0)||done>total)return;
   testUpdateEl('Progress').value=Math.floor(done/total*100);
   if(done===total){testUpdateEl('State').textContent='Pobrano. Sprawdzam plik, a potem potwierdź instalację w oknie Androida.';testUpdateDownloaded?.();}
+  else testUpdateEl('State').textContent='Pobieram '+testUpdate.version+': '+Math.floor(done/total*100)+'%'+apkDownloadDetail(event.payload,done,total);
  }).catch(()=>{});
 }
 testUpdateEl('Check').addEventListener('click',()=>{void testUpdateCheck();});

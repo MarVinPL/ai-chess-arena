@@ -1018,3 +1018,13 @@ Przed createSession istniejący zaszyfrowany PendingHold przechowuje wersjonowan
 Awaria przed zapisem PendingInstall: tylko nowy trwały zamiar, aktualna generacja, niezmieniony podpisany stary pakiet/czas instalacji/callback i dokładna obserwacja OS pozwalają zapisać osobny rodzaj PendingInstall cancel_before_commit (ID sesji lub -1, gdy jej nie ma). Przed abandon zapis jest trwały; można anulować tylko jedną własną niezatwierdzoną sesję z dokładnym URN, nigdy zatwierdzoną, obcą lub niejednoznaczną. Po restarcie ten sam zapis pozwala rozliczyć brak sesji wraz z niezmienionym baseline i idempotentnym release. Sam brak sesji, upływ TTL, brak odpowiedzi, historyczny hold bez zamiaru lub niepewny zapis nie są podstawą release. Zwykły PendingInstall nadal wymaga terminalnych dowodów B3.1A; także awaria po jego zapisie bez callbacku pozostaje fail-closed. Brak automatycznego retry instalacji i brak zmian checkpointu, lease, #308/#309.
 
 API Android: https://developer.android.com/reference/android/content/pm/PackageInstaller.SessionParams#setReferrerUri(android.net.Uri) oraz https://developer.android.com/reference/android/content/pm/PackageInstaller.SessionInfo#getReferrerUri(). Metadane służą wyłącznie do korelacji; nie zastępują dowodu właściciela, trwałej tożsamości operacji ani podpisu. Nie są wysyłane do koordynatora.
+
+## 2026-12-23 — pobieranie APK przez DownloadManager (#855)
+
+Na Androidzie pierwszym sposobem pobrania jest systemowy DownloadManager.
+Adres nadal pochodzi wyłącznie z wybranego natywnie wydania i przechodzi te
+same kontrole (`checked_sources`), ale listy dozwolonych przekierowań system
+nie egzekwuje. Zaufanie opiera się więc na rozmiarze i SHA-256 z wydania,
+sprawdzanych na prywatnej kopii pliku, oraz na certyfikacie, pakiecie i
+`versionCode` przed instalacją. Lista przekierowań obowiązuje dalej w zapasowym
+pobieraniu w procesie aplikacji. Test na telefonie: NOT VERIFIED.

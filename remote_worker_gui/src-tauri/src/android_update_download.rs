@@ -76,24 +76,19 @@ fn download_client() -> Result<Client, String> {
         .map_err(|_| "Nie udało się utworzyć klienta pobierania".to_owned())
 }
 
-/// GitHub first, then the copy on the Arena server (#917).
-/// A plain callback keeps the transfer testable without an Android context.
-pub(crate) async fn download_apk_to_private_dir<F: FnMut(u64, u64)>(
-    client: &Client,
-    candidate: &ApkCandidate,
-    mirror: &str,
-    target: &Path,
-    progress: F,
-) -> Result<(), String> {
+/// Only the official GitHub asset and its exact copy on the Arena server (#917).
+fn checked_sources(candidate: &ApkCandidate, mirror: &str) -> Result<(Url, Url), String> {
     let url = Url::parse(&candidate.download_url)
         .map_err(|_| "Nieprawidłowy adres APK")?;
     let mirror = Url::parse(mirror).map_err(|_| "Nieprawidłowy adres APK")?;
     if !official_asset_api_url(&url) || !official_mirror_url(&mirror, &candidate.name) {
         return Err("Nieoficjalny adres APK".into());
     }
-    receive_with_fallback(client, url, mirror, candidate, target, progress).await
+    Ok((url, mirror))
 }
 
+/// GitHub first, then the mirror.
+/// A plain callback keeps the transfer testable without an Android context.
 async fn receive_with_fallback<F: FnMut(u64, u64)>(
     client: &Client, url: Url, mirror: Url, candidate: &ApkCandidate, target: &Path, mut progress: F,
 ) -> Result<(), String> {
@@ -145,22 +140,46 @@ pub(crate) async fn receive_apk<F: FnMut(u64, u64)>(
         if received != candidate.size {
             return Err("Pobrany APK jest niekompletny".into());
         }
-        file.flush().map_err(|_| "Błąd zapisu APK")?;
-        file.sync_all().map_err(|_| "Błąd zapisu APK")?;
-        drop(file);
-        let mut staged = fs::File::open(&temporary)
-            .map_err(|_| "Nie można ponownie odczytać APK")?;
-        if !verify_apk_stream(&mut staged, candidate)
-            .map_err(|_| "Błąd weryfikacji SHA-256")? {
-            return Err("Nieprawidłowa suma SHA-256 APK".into());
-        }
-        drop(staged);
-        if target.exists() {
-            return Err("W prywatnym katalogu jest już ten plik aktualizacji".into());
-        }
-        fs::rename(&temporary, target).map_err(|_| "Nie można zachować APK")?;
-        Ok(())
+        publish_verified(file, &temporary, candidate, target)
     }.await;
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result
+}
+
+/// Re-reads the written file and gives it its final name only when it matches.
+fn publish_verified(mut file: fs::File, temporary: &Path, candidate: &ApkCandidate, target: &Path) -> Result<(), String> {
+    file.flush().map_err(|_| "Błąd zapisu APK")?;
+    file.sync_all().map_err(|_| "Błąd zapisu APK")?;
+    drop(file);
+    let mut staged = fs::File::open(temporary)
+        .map_err(|_| "Nie można ponownie odczytać APK")?;
+    if !verify_apk_stream(&mut staged, candidate)
+        .map_err(|_| "Błąd weryfikacji SHA-256")? {
+        return Err("Nieprawidłowa suma SHA-256 APK".into());
+    }
+    drop(staged);
+    if target.exists() {
+        return Err("W prywatnym katalogu jest już ten plik aktualizacji".into());
+    }
+    fs::rename(temporary, target).map_err(|_| "Nie można zachować APK")?;
+    Ok(())
+}
+
+/// Private verified copy of an APK that Android downloaded to external storage (#855).
+/// The copy is what gets verified: the external file could still change.
+pub(crate) fn stage_local_apk(source: &Path, candidate: &ApkCandidate, target: &Path) -> Result<(), String> {
+    use std::io::Read;
+    let input = fs::File::open(source).map_err(|_| "Nie można odczytać pobranego APK")?;
+    let temporary = target.with_extension("apk.partial");
+    let mut file = OpenOptions::new().write(true).create_new(true)
+        .open(&temporary).map_err(|_| "Nie można utworzyć prywatnego pliku APK")?;
+    let result = match std::io::copy(&mut input.take(candidate.size + 1), &mut file) {
+        Ok(copied) if copied == candidate.size => publish_verified(file, &temporary, candidate, target),
+        Ok(_) => Err("Rozmiar pobranego APK nie zgadza się z wydaniem".into()),
+        Err(_) => Err("Błąd zapisu APK".into()),
+    };
     if result.is_err() {
         let _ = fs::remove_file(&temporary);
     }
@@ -209,11 +228,30 @@ pub(crate) async fn stage_candidate(
     if partial.exists() {
         fs::remove_file(&partial).map_err(|_| "Nie można wyczyścić przerwanego pobierania")?;
     }
-    let client = download_client()?;
-    download_apk_to_private_dir(&client, &candidate, mirror, &target, |received, total| {
-        let _ = app.emit("worker-apk-download-progress",
-            serde_json::json!({"received":received, "total":total}));
-    }).await?;
+    let (url, mirror_url) = checked_sources(&candidate, mirror)?;
+    #[cfg(target_os = "android")]
+    let system = {
+        use crate::android_apk_system_download::{fetch, AndroidApkDownloads, Halt, LIMITS};
+        match fetch(&AndroidApkDownloads, &[url.as_str(), mirror_url.as_str()], operation_id, &candidate, &target, &LIMITS,
+            |received, waiting| {
+                let _ = app.emit("worker-apk-download-progress",
+                    serde_json::json!({"received":received, "total":candidate.size, "waiting":waiting}));
+            }).await {
+            Ok(()) => None,
+            Err(Halt::Stop(reason)) => return Err(reason),
+            Err(Halt::Source(reason)) => Some(reason),
+        }
+    };
+    #[cfg(not(target_os = "android"))]
+    let system = Some("Pobieranie systemowe działa tylko na Androidzie".to_owned());
+    // Updating must not depend on DownloadManager: the app's own transfer stays as the last resort.
+    if let Some(system) = system {
+        let client = download_client()?;
+        receive_with_fallback(&client, url, mirror_url, &candidate, &target, |received, total| {
+            let _ = app.emit("worker-apk-download-progress",
+                serde_json::json!({"received":received, "total":total}));
+        }).await.map_err(|own| format!("{system}. Pobieranie w aplikacji: {own}"))?;
+    }
     let _ = app.emit("worker-apk-download-progress",
         serde_json::json!({"received":candidate.size,"total":candidate.size,"verified":true}));
     Ok(())
