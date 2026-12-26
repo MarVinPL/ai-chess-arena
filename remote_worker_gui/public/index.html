@@ -2550,8 +2550,8 @@ function invalidateJobPreview(){
  renderWorkerArenaBoard(null);
  document.getElementById('resumeWorkerStatus').textContent='Wznowienie wymaga sprawdzonego połączenia z Areną.';
  phoneInferenceStatus.textContent='Brak potwierdzonego połączenia. Nowe zadania wstrzymane.';
- phonePaired=false;phoneWorkerEnabled=false;phoneJobState='';phoneJobError='';
- arenaActivity={at:0,value:null,failed:false};refreshPhoneButtons();
+ phoneJobState='';phoneJobError='';arenaActivity={at:0,value:null,failed:false};
+ phonePaired=false;phoneWorkerEnabled=false;refreshPhoneButtons();
  verifiedJobPreviewConnection=null;
  document.getElementById('previewJob').disabled=true;
  document.getElementById('jobFeedback').textContent='Najpierw sprawdź połączenie HTTPS.';
