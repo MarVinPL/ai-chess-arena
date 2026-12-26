@@ -914,6 +914,16 @@ def live_moves_snapshot(move):
     return previous[-200:]
 
 
+def _passkey_test_applies(player, phone_inference_enabled):
+    """The Passkey check runs on the VPS runtime, so it only fits models that play there.
+
+    With phone inference every move is computed on a phone; asking the same model
+    on the VPS CPU first can hold a game back for an hour. The nord pack never runs
+    on the VPS. Phone moves are still validated per job.
+    """
+    return not phone_inference_enabled and player.get('engine_id') != 'nord'
+
+
 def _registry_display_name_for_runtime_model(model_label, names_by_filename):
     """Translate runtime file labels to the canonical registry display name."""
     if not model_label:
@@ -1317,9 +1327,7 @@ def tournament_loop(tournament_id):
                 return False
             if player_id in tested_players:
                 return True
-            if player.get('engine_id') == 'nord':
-                # #869: the Passkey check runs on the VPS runtime, where the
-                # nord pack never runs. Its moves are still validated per job.
+            if not _passkey_test_applies(player, phone_inference_enabled):
                 tested_players.add(player_id)
                 return True
             with sqlite3.connect(DB) as db:
