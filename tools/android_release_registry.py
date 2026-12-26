@@ -39,7 +39,10 @@ RUN_NUMBER = r"[1-9][0-9]{0,19}"
 SIGN_INTENT_KEY = rf"sign-intent-({RUN_NUMBER})-({NUMBER})"
 SIGNED_ARTIFACT = "worker-release-original-key-verified"
 # Android release tags; ``worker-windows-*`` belongs to the Windows updater.
-ANDROID_TAG_PREFIX = "worker-v"
+# Older versions keep the short name for ever: their tags are in the registry.
+# Worker 0.1.18 is the first app that accepts the new name (#981).
+ANDROID_TAG_PREFIXES = ("worker-v", "worker-android-v")
+FIRST_RENAMED_VERSION = (0, 1, 20)
 SIGNING_STEP = "Re-sign APK using original debug cert in isolated trusted job"
 VERSION = r"(?:0|[1-9][0-9]{0,2})(?:\.(?:0|[1-9][0-9]{0,2})){2}"
 
@@ -132,18 +135,24 @@ def verify_registry_rulesets(api, immutable_id, creation_id):
     ], "creation ruleset must grant bypass only to the registry GitHub App")
 
 
+def tag_prefix(version):
+    renamed = tuple(map(int, version.split("."))) >= FIRST_RENAMED_VERSION
+    return ANDROID_TAG_PREFIXES[renamed]
+
+
+def release_tag(version, channel, sequence):
+    require(re.fullmatch(VERSION, version), "invalid application version")
+    require(re.fullmatch(r"[1-9][0-9]{0,5}", sequence), "invalid test number")
+    require(channel in ("Latest", "Pre-release"), "invalid release channel")
+    suffix = f"-test.{sequence}" if channel == "Pre-release" else ""
+    return f"{tag_prefix(version)}{version}{suffix}"
+
+
 def release_identity(pr, source, workflow, version, channel, sequence):
     require(re.fullmatch(NUMBER, pr), "invalid source PR")
     require(re.fullmatch(SHA, source) and re.fullmatch(SHA, workflow), "invalid SHA")
-    require(re.fullmatch(VERSION, version), "invalid application version")
-    require(re.fullmatch(r"[1-9][0-9]{0,5}", sequence), "invalid test number")
-    if channel == "Pre-release":
-        tag = f"worker-v{version}-test.{sequence}"
-    elif channel == "Latest":
-        require(source == workflow, "Latest requires the workflow's main commit")
-        tag = f"worker-v{version}"
-    else:
-        raise RegistryError("invalid release channel")
+    tag = release_tag(version, channel, sequence)
+    require(channel != "Latest" or source == workflow, "Latest requires the workflow's main commit")
     return {"pr": pr, "source_sha": source, "workflow_sha": workflow, "version": version,
             "channel": channel, "sequence": sequence, "release_tag": tag}
 
@@ -154,7 +163,7 @@ def code_ok(code):
 
 def apk_name(request):
     suffix = f"-test{request['sequence']}" if request["channel"] == "Pre-release" else ""
-    return f"ai-chess-arena-worker-v{request['version']}{suffix}-arm64.apk"
+    return f"ai-chess-arena-{tag_prefix(request['version'])}{request['version']}{suffix}-arm64.apk"
 
 
 def expected_names(request):
@@ -509,17 +518,18 @@ def record_stage(api, request, code, stage, *, fingerprint, unsigned_sha256, bui
 
 
 def is_android_worker_tag(tag):
-    """Android Worker tags are ``worker-v<version>[-test.N]``.
+    """Android Worker tags are ``worker-v`` or ``worker-android-v<version>[-test.N]``.
 
     Other Worker platforms publish in their own namespace (for example the
     Windows updater uses ``worker-windows-*``) and are not Android history.
     """
-    return isinstance(tag, str) and tag.startswith(ANDROID_TAG_PREFIX)
+    return isinstance(tag, str) and tag.startswith(ANDROID_TAG_PREFIXES)
 
 
 def check_release_history(api, records, *, prepared_tag=None, release_list=None):
     allowed = set(HISTORICAL_CODES) | {entry["release_tag"] for entry in records.values()}
-    refs = api(f"git/matching-refs/tags/{ANDROID_TAG_PREFIX}", pages=True)
+    refs = [ref for prefix in ANDROID_TAG_PREFIXES
+            for ref in api(f"git/matching-refs/tags/{prefix}", pages=True)]
     tags = {ref["ref"].removeprefix("refs/tags/") for ref in refs}
     require(all(is_android_worker_tag(tag) for tag in tags), "unexpected Worker tag listing")
     if release_list is None:
@@ -1557,14 +1567,15 @@ def validate_release_metadata(row):
             "duplicate release asset IDs")
     version = row["version_name"]
     require(isinstance(row["release_tag"], str) and isinstance(row["asset_name"], str), "invalid asset identity")
+    prefix = tag_prefix(version)
     if row["channel"] == "Pre-release":
-        match = re.fullmatch(r"worker-v" + re.escape(version) + r"-test\.([1-9][0-9]{0,5})", row["release_tag"])
+        match = re.fullmatch(re.escape(prefix + version) + r"-test\.([1-9][0-9]{0,5})", row["release_tag"])
         require(match is not None, "invalid pre-release tag")
-        expected = f"ai-chess-arena-worker-v{version}-test{match[1]}-arm64.apk"
+        expected = f"ai-chess-arena-{prefix}{version}-test{match[1]}-arm64.apk"
     else:
-        require(row["channel"] == "Latest" and row["release_tag"] == f"worker-v{version}"
+        require(row["channel"] == "Latest" and row["release_tag"] == f"{prefix}{version}"
                 and row["source_sha"] == row["workflow_sha"], "invalid latest identity")
-        expected = f"ai-chess-arena-worker-v{version}-arm64.apk"
+        expected = f"ai-chess-arena-{prefix}{version}-arm64.apk"
     require(row["asset_name"] == expected, "invalid APK asset name")
     request = release_identity(str(row["source_pr"]), row["source_sha"], row["workflow_sha"],
                                version, row["channel"], str(row["sequence"]))
@@ -1792,7 +1803,7 @@ def authorize_signing(api, request, code, unsigned_sha256, build_fingerprint, ru
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("operation", choices=[
-        "initialize", "reserve", "verify", "verify-rulesets", "configure", "claim-publication", "reconcile-publication", "attest", "verify-attestation", "record-signed", "abandon", "clear-abandoned-code", "recovery-status", "verify-recovered-signed", "verify-recovered-draft", "claim-recovered-publication", "metadata", "verify-ci", "inspect-manual-lifecycle",
+        "initialize", "reserve", "verify", "verify-rulesets", "configure", "claim-publication", "reconcile-publication", "attest", "verify-attestation", "record-signed", "abandon", "clear-abandoned-code", "recovery-status", "verify-recovered-signed", "verify-recovered-draft", "claim-recovered-publication", "metadata", "verify-ci", "inspect-manual-lifecycle", "release-names",
     ])
     writers = cli.add_mutually_exclusive_group()
     writers.add_argument("--app-writes", action="store_true",
@@ -1835,6 +1846,12 @@ def main():
         if args.operation == "configure":
             require(args.config is not None, "--config is required")
             configure(args.config, args.code)
+            return
+        if args.operation == "release-names":
+            # One source of the tag and APK name for the trusted workflow; no network.
+            version, channel, sequence = (os.environ[k] for k in ("APP_VERSION", "RELEASE_CHANNEL", "TEST_NUMBER"))
+            print(release_tag(version, channel, sequence),
+                  apk_name({"version": version, "channel": channel, "sequence": sequence}))
             return
         repository = os.environ["GITHUB_REPOSITORY"]
         require(args.ci_source_kind is None or args.operation == "verify-ci", "CI source kind is read-only")

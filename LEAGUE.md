@@ -67,7 +67,7 @@ Wariant turniejowy ustalony dla AI Chess Arena:
 
 ## Magazyn w panelu/API — etap 2 (2026-11-13)
 - Podłączono `model_store.py` do `server.py`: `POST /api/models/download`, `POST /api/models/cleanup`.
-- `GET /api/models` ujawnia identyfikator wersji i flagę `managed_copy`; `GET /api/storage` pokazuje osobny katalog i wolne miejsce.
+- `GET /api/models` ujawnia identyfikator wersji i flagę `managed_copy`; `GET /api/storage` pokazuje osobny katalog i wolne miejsce, niczego nie tworząc.
 - Panel ma formularz pobierania z URL HTTPS, rozmiarem, SHA-256, ID wersji i potwierdzeniem licencji; pokazuje kopie areny i pozwala usunąć wyłącznie takie kopie po potwierdzeniu.
 - API wymaga jawnego pola potwierdzenia pobrania/usunięcia. Samo UI potwierdzenie nie zastępuje weryfikacji licencji w bazie.
 - Testy całego projektu: 24/24; składnia JS i Python poprawna.

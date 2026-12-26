@@ -180,6 +180,8 @@ W aplikacji testowej Qwen4 zakładka „Aktualizacje” pokazuje dodatkowo przyc
 
 `remote_worker_rate_policy.py` i `worker_backend.py` mają dwie nowe trasy: `resume-authorize` i `resume-checkpoint`. Są wyłączone w kodzie. Pobranie zapisu jest tylko odczytem: Worker pozostaje w stanie `unknown`, pauza i zapis zostają, a nowe zadania są nadal blokowane.
 
+Trzecia trasa, `resume-acknowledge` (#309), też jest wyłączona. Dopiero ona, po podpisie nadzorcy, zmienia stan na `running` z nową dzierżawą.
+
 ## Wspólna konsumpcja biletu czystego restartu (#899)
 
 Zarówno ścieżka zgłoszenia gotowości (`WorkerInferenceDelivery.register_local_ready`), jak i ścieżka rezerwacji pobierania modelu (`WorkerPreparationRequests.request`) wywołują `consume_clean_restart_recovery()` dla stanu `('unknown', NULL, NULL)`, dzięki czemu po planowym restarcie serwera bezczynny Worker od razu odzyskuje `idle_confirmed` przy pierwszym uwierzytelnionym żądaniu.
