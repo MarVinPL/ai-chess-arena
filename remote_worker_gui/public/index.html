@@ -745,6 +745,17 @@ if(window.__TAURI__?.event?.listen){
    +(complete?' — pobrany, sprawdzam SHA-256…':waiting?' — wstrzymane przez Androida: '+(NORD_REASONS[waiting]||'kod '+waiting):nordRateEta('phoneModel',done,total));
  }).catch(()=>{});
 }
+let phoneModelRows=[];
+// A model that is already here has nothing to download. The one used for tasks needs no button;
+// another one can be chosen, which only checks its file again and makes it the used one.
+function markDownloadedModels(downloaded,active){
+ for(const {model,title,button} of phoneModelRows){
+  const here=downloaded.includes(model.sha256),used=here&&model.sha256===active;
+  title.textContent=phoneModelName(model)+(used?' · na telefonie, używany':here?' · na telefonie':'');
+  button.textContent=here?'Użyj tego modelu':'Pobierz';
+  button.hidden=used;
+ }
+}
 async function listPhoneModels(){
  const invoke=window.__TAURI__?.core?.invoke;
  const status=document.getElementById('phoneModelStatus');
@@ -757,12 +768,10 @@ async function listPhoneModels(){
   if(!connectionIsCurrent(snapshot))return;
   list.textContent='';
   const models=Array.isArray(result?.models)?result.models:[];
-  const downloaded=typeof showDownloadedModels==='function'?await showDownloadedModels(models):[];
-  if(!connectionIsCurrent(snapshot))return;
+  phoneModelRows=[];
   for(const model of models){
    const item=document.createElement('li');
    const title=document.createElement('strong');
-   title.textContent=phoneModelName(model)+(downloaded.includes(model.sha256)?' · na telefonie':'');
    const details=document.createElement('span');details.className='muted';
    details.textContent=model.file+' · '+formatModelSize(model.size_bytes)+' · '+model.license;
    item.append(title,details);
@@ -776,11 +785,14 @@ async function listPhoneModels(){
     }
    }
    const button=document.createElement('button');
-   button.type='button';button.className='secondary';button.textContent='Pobierz';
+   button.type='button';button.className='secondary';
    button.addEventListener('click',()=>{void downloadPhoneModel(model,button);});
-   item.append(button);list.append(item);
+   item.append(button);list.append(item);phoneModelRows.push({model,title,button});
   }
-  status.textContent=(models.length?'Wybierz model i dotknij „Pobierz”.':'Arena nie ma teraz modeli dopuszczonych dla telefonu.')+(phoneModelError?' Ostatni błąd pobierania: '+phoneModelError:'');
+  markDownloadedModels([],null);
+  if(typeof showDownloadedModels==='function')await showDownloadedModels(models);
+  if(!connectionIsCurrent(snapshot))return;
+  status.textContent=(models.length?'Dotknij „Pobierz” przy modelu, którego nie ma jeszcze na telefonie.':'Arena nie ma teraz modeli dopuszczonych dla telefonu.')+(phoneModelError?' Ostatni błąd pobierania: '+phoneModelError:'');
  }catch(error){
   if(connectionIsCurrent(snapshot))status.textContent='Nie udało się pobrać listy: '+String(error||'nieznany błąd');
  }
@@ -790,7 +802,8 @@ async function showDownloadedModels(catalog=[]){
  const invoke=window.__TAURI__?.core?.invoke;
  const line=document.getElementById('phoneModelsOnPhone');
  let here,names={};
- try{here=await invoke('downloaded_phone_models');}catch(_){line.hidden=true;return [];}
+ try{here=await invoke('downloaded_phone_models');}catch(_){line.hidden=true;return;}
+ markDownloadedModels(here.gguf,here.active);
  try{names=JSON.parse(localStorage.getItem('arena-model-names'))||{};}catch(_){}
  if(catalog.length){
   for(const model of catalog)names[model.sha256]=phoneModelName(model);
@@ -800,7 +813,6 @@ async function showDownloadedModels(catalog=[]){
  if(here.nord)shown.push('Qwen4-35B (nord)');
  line.textContent='Pobrane na telefonie: '+(shown.length?shown.join(', '):'brak')+'.';
  line.hidden=false;
- return here.gguf;
 }
 function phoneModelName(model){return String(model.name||model.file).split(' [')[0].split('/').pop();}
 async function downloadPhoneModel(model,button){
@@ -810,15 +822,15 @@ async function downloadPhoneModel(model,button){
  if(phoneWorkerEnabled){status.textContent='Najpierw zatrzymaj odbieranie zadań.';return;}
  phoneModelBusy=true;
  document.querySelectorAll('#phoneModelList button').forEach(b=>{b.disabled=true;});
- const snapshot=connectionSnapshot();
- status.textContent='Pobieram '+model.file+' ('+formatModelSize(model.size_bytes)+'). Od Androida 14 pobieranie działa też w tle, tylko przez Wi-Fi. Rezerwacja trwa 15 minut. Gdy minie, dotknij „Pobierz” jeszcze raz.';
+ const snapshot=connectionSnapshot(),here=button.textContent!=='Pobierz';
+ status.textContent=here?'Sprawdzam '+model.file+', który jest już na telefonie.':'Pobieram '+model.file+' ('+formatModelSize(model.size_bytes)+'). Od Androida 14 pobieranie działa też w tle, tylko przez Wi-Fi. Rezerwacja trwa 15 minut. Gdy minie, dotknij „Pobierz” jeszcze raz.';
  phoneModelError='';showPhoneModelProgress(model.file,model.size_bytes,button.closest('li'));
  try{
   await invoke('download_phone_model',{server:snapshot.server,workerId:snapshot.workerId,modelId:model.model_id,versionId:model.version_id});
-  status.textContent='Model pobrany i sprawdzony (SHA-256). Arena zwolniła rezerwację. Uruchom odbieranie zadań, aby zgłosić gotowość.';
+  status.textContent=(here?'Model sprawdzony (SHA-256) i wybrany.':'Model pobrany i sprawdzony (SHA-256).')+' Arena zwolniła rezerwację. Uruchom odbieranie zadań, aby zgłosić gotowość.';
  }catch(error){
   const reason=phoneModelReason(error);phoneModelError=model.file+': '+reason;
-  status.textContent='Pobieranie nieudane: '+reason;
+  status.textContent=(here?'Nie udało się użyć modelu: ':'Pobieranie nieudane: ')+reason;
  }finally{
   phoneModelBusy=false;hidePhoneModelProgress();if(typeof refreshSpeed==='function')void refreshSpeed();if(typeof showDownloadedModels==='function')void showDownloadedModels();
   document.querySelectorAll('#phoneModelList button').forEach(b=>{b.disabled=false;});
