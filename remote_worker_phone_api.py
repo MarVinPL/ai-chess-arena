@@ -29,6 +29,8 @@ ROUTES = frozenset({
     "/api/remote-workers/resource-models",
     "/api/remote-workers/resource-request",
     "/api/remote-workers/resource-complete",
+    "/api/remote-workers/resource-challenge",
+    "/api/remote-workers/resource-prove",
     "/api/remote-workers/command-poll",
     "/api/remote-workers/command-result",
     "/api/remote-workers/push-register",
@@ -58,6 +60,10 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
             if path.endswith("/resource-validate") else
             {"worker_id", "token", "nonce", "model_id", "version_id"}
             if path.endswith("/resource-request") else
+            {"worker_id", "token", "nonce", "origin", "model_id", "version_id"}
+            if path.endswith("/resource-challenge") else
+            {"worker_id", "token", "nonce", "origin", "model_id", "version_id", "challenge_id", "observation"}
+            if path.endswith("/resource-prove") else
             {"worker_id", "token", "nonce", "reservation_id", "outcome", "sha256", "size_bytes"}
             if path.endswith("/resource-complete") else
             {"worker_id", "token", "nonce", "allowed"}
@@ -188,6 +194,19 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
                     worker_id, payload["reservation_id"], payload["outcome"],
                     payload["sha256"], payload["size_bytes"], machine_token=token,
                 ))
+        elif path.endswith(("/resource-challenge", "/resource-prove")):
+            # #853: first download when the coordinator does not know the Worker is idle.
+            import time
+            from remote_worker_preparation_proof import WorkerPreparationProof
+            from worker_backend import _configured_origin
+            proof = WorkerPreparationProof(db, clock=time.time)
+            model = (payload["model_id"], payload["version_id"])
+            bound = dict(origin=_configured_origin(payload["origin"]), machine_token=token)
+            if path.endswith("/resource-challenge"):
+                response.update(proof.challenge(worker_id, *model, **bound))
+            else:
+                response.update(proof.prove(worker_id, payload["challenge_id"], *model,
+                                            payload["observation"], **bound))
         elif path.endswith(("/command-poll", "/command-result")):
             from worker_command_admin import enabled
             if not enabled():
@@ -242,10 +261,13 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
         handler.send_json(response)
     except PermissionError:
         handler.send_json({"error": "Brak autoryzacji Workera"}, 401)
+    except WorkerRequestError as exc:
+        handler.send_json({"error": "Nieprawidłowe żądanie Workera"}, exc.status)
     except (ValueError, TypeError, json.JSONDecodeError):
         # A stale/invalid result is a conflict; no lease or checkpoint changed.
         code = 409 if path.endswith(("/job-result", "/native-stop-report", "/model-source", "/resource-poll", "/resource-validate",
                                         "/resource-models", "/resource-request", "/resource-complete",
+                                        "/resource-challenge", "/resource-prove",
                                         "/command-result", "/push-register")) else 400
         handler.send_json({"error": "Niedozwolony lub nieaktualny stan Workera"}, code)
     except Exception:

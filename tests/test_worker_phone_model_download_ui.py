@@ -49,7 +49,8 @@ def test_commands_registered_and_report_outcome():
 
 
 def test_preparation_routes_are_allowlisted():
-    for route in ("resource-models", "resource-request", "resource-complete"):
+    for route in ("resource-models", "resource-request", "resource-complete",
+                  "resource-challenge", "resource-prove"):
         assert f'"{route}"' in COORD
 
 
