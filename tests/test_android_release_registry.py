@@ -774,6 +774,40 @@ def test_release_candidates_reject_incomplete_publications(claimed_release, faul
         registry.release_candidates(api)
 
 
+def test_tag_name_depends_only_on_the_version(monkeypatch, capsys):
+    # Old reservations must keep their tag, so the rule cannot use dates or flags (#981).
+    for version, prefix in (("0.1.4", "worker-v"), ("0.1.19", "worker-v"), ("0.1.20", "worker-android-v"),
+                            ("0.1.100", "worker-android-v"), ("0.2.0", "worker-android-v")):
+        latest = registry.release_identity("1", WORKFLOW, WORKFLOW, version, "Latest", "1")
+        test = registry.release_identity("1", "b" * 40, WORKFLOW, version, "Pre-release", "7")
+        assert latest["release_tag"] == f"{prefix}{version}"
+        assert registry.apk_name(latest) == f"ai-chess-arena-{prefix}{version}-arm64.apk"
+        assert test["release_tag"] == f"{prefix}{version}-test.7"
+        assert registry.apk_name(test) == f"ai-chess-arena-{prefix}{version}-test7-arm64.apk"
+        for request in (latest, test):
+            for key, name in (("APP_VERSION", "version"), ("RELEASE_CHANNEL", "channel"), ("TEST_NUMBER", "sequence")):
+                monkeypatch.setenv(key, request[name])
+            monkeypatch.setattr("sys.argv", ["registry", "release-names"])
+            registry.main()
+            assert capsys.readouterr().out.split() == [request["release_tag"], registry.apk_name(request)]
+
+
+def test_old_and_renamed_releases_share_one_registry(tmp_path):
+    api = initialized()
+    for index, version in enumerate(("0.1.19", "0.1.20")):
+        operation = registry.release_identity("511", WORKFLOW, WORKFLOW, version, "Latest", "1")
+        code = prepare_claimed_release(api, operation, tmp_path, release_id=81 + index)
+        registry.reconcile_publication(api, operation, code)
+    rows = registry.release_candidates(api)
+    assert [row["release_tag"] for row in rows] == ["worker-v0.1.19", "worker-android-v0.1.20"]
+    assert [registry.validate_release_metadata(row) for row in rows] == rows
+    with pytest.raises(registry.RegistryError):
+        registry.validate_release_metadata(rows[1] | {"release_tag": "worker-v0.1.20"})
+    api.worker_tags.append("worker-android-v9.9.9")
+    with pytest.raises(registry.RegistryError, match="unaccounted"):
+        registry.release_candidates(api)
+
+
 def test_windows_worker_tags_are_not_android_history(claimed_release):
     # Windows updater publishes worker-windows-* tags; they must not poison
     # the Android registry (feed, metadata and the next APK release).

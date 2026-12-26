@@ -152,3 +152,7 @@ Aktualizacja decyzji właściciela (11.12.2026, #581 / #584): docelowa rezerwa s
 ## Profil testowy dev po korekcie #508 C6.1R
 
 Profil dev otrzymuje PyYAML 6.0.4 (łącznie 16 przypięć z narzędziami build). Hash-lock uwzględnia wyłącznie oficjalne niewycofane wheel tego wydania. Nie dopuszcza źródłowej kompilacji PyYAML ani dodatkowej instalacji poza istniejącym bootstrapem. Profile runtime i registry zachowują dotychczasowe po 9 przypięć; nie otrzymują PyYAML. Zmiana dotyczy testów kontraktów CI w świeżym środowisku dev, nie działających usług ani globalnego Pythona. Dotychczasowy wymóg osobnej zgody na wdrożenie i ciężki build pozostaje.
+
+## Katalog modeli poza katalogiem wydania (#891)
+
+Usługa panelu ma katalogi wydań tylko do odczytu (`ProtectHome=read-only`), a zapis dopuszcza w katalogu danych. Dlatego `managed-models` leży obok rzeczywistego pliku bazy danych, a nowe wydanie nie potrzebuje dowiązania do tego katalogu. Przed pierwszym wdrożeniem tej zmiany sprawdź, czy pliki GGUF są w `managed-models` obok bazy; jeśli leżą gdzie indziej, ustaw `ARENA_MANAGED_MODELS_DIR`.
