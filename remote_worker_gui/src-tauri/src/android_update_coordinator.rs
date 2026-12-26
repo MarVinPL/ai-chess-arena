@@ -1455,6 +1455,32 @@ pub(crate) async fn fetch_my_approved_gguf(
     Ok(approved)
 }
 
+/// #1022: what the Arena is doing right now for this Worker. Display only:
+/// a closed-form code, small numbers and a model name; anything else is dropped.
+/// Null = an older Arena or an unusable answer; the page then shows local state.
+fn worker_activity(body: &Value) -> Value {
+    let Some(activity) = body.get("activity").and_then(Value::as_object) else { return Value::Null };
+    let Some(state) = activity.get("state").and_then(Value::as_str).filter(|state|
+        (1..=32).contains(&state.len()) && state.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'))
+        else { return Value::Null };
+    let mut view = serde_json::Map::new();
+    view.insert("state".into(), state.into());
+    for key in ["tournament_id", "game", "games", "move", "question", "elapsed_seconds"] {
+        if let Some(number) = activity.get(key).and_then(Value::as_u64).filter(|n| *n < 1_000_000_000) {
+            view.insert(key.into(), number.into());
+        }
+    }
+    if let Some(color) = activity.get("color").and_then(Value::as_str)
+        .filter(|color| matches!(*color, "white" | "black")) {
+        view.insert("color".into(), color.into());
+    }
+    if let Some(model) = activity.get("model").and_then(Value::as_str) {
+        let model: String = model.chars().filter(|c| !c.is_control()).take(96).collect();
+        view.insert("model".into(), model.into());
+    }
+    Value::Object(view)
+}
+
 /// The Arena owns chess state. Return the FEN only when the authenticated
 /// coordinator explicitly binds it to THIS worker's active job. A general
 /// /api/live snapshot is deliberately not accepted.
@@ -1489,7 +1515,8 @@ pub(crate) async fn fetch_worker_board_view(
             if body.get("fen").is_some() || body.get("job_id").is_some() {
                 return Err("Nieaktywny podgląd zawiera cudzą partię".into());
             }
-            Ok(serde_json::json!({"active": false, "state": "inactive"}))
+            Ok(serde_json::json!({"active": false, "state": "inactive",
+                "activity": worker_activity(&body)}))
         }
         Some(true) => {
             let fen = body.get("fen").and_then(Value::as_str)
@@ -1515,6 +1542,7 @@ pub(crate) async fn fetch_worker_board_view(
                 "white": str_field("white"), "black": str_field("black"),
                 "model": str_field("model"), "stage": str_field("stage"),
                 "last_move_uci": last,
+                "activity": worker_activity(&body),
             }))
         }
         _ => Err("Nieprawidłowy status partii Workera".into()),
@@ -1674,6 +1702,22 @@ mod tests {
     use super::*;
     use serde_json::json;
     const NONCE: &str = "00112233445566778899aabbccddeeff";
+    #[test]
+    fn worker_activity_keeps_only_the_known_display_fields() {
+        assert_eq!(worker_activity(&json!({"active": false})), Value::Null);
+        for state in [json!(""), json!("My move"), json!("a".repeat(33)), json!(7)] {
+            assert_eq!(worker_activity(&json!({"activity": {"state": state}})), Value::Null);
+        }
+        assert_eq!(worker_activity(&json!({"activity": {
+            "state": "opponent_move", "tournament_id": 10, "game": 1, "games": 2, "move": 14,
+            "color": "black", "model": "Llama\n3.2", "elapsed_seconds": -1, "question": "2",
+            "fen": "x", "job_id": "y", "worker_id": "z"
+        }})), json!({"state": "opponent_move", "tournament_id": 10, "game": 1, "games": 2,
+            "move": 14, "color": "black", "model": "Llama3.2"}));
+        assert_eq!(worker_activity(&json!({"activity": {"state": "idle", "color": "red"}})),
+            json!({"state": "idle"}));
+    }
+
     #[test]
     #[cfg(unix)]
     fn supervised_stop_proof_matches_worker_nonce_instruction_and_lease() {

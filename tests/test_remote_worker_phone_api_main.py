@@ -104,7 +104,7 @@ def test_v2_job_ready_result_http_roundtrip_without_lease_completion(gateway, mo
     assert code == 200 and data["instruction"] == {"action": "none"}
     assert data["install_allowed"] is False
     code, data = post("board-view", auth)
-    assert code == 200 and data["active"] is False
+    assert code == 200 and data["active"] is False and data["activity"] == {"state": "idle"}
 
     # Trusted in-process coordinator method, never an HTTP Worker endpoint.
     delivery = WorkerInferenceDelivery(path)

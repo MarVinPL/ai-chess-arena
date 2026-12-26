@@ -241,3 +241,9 @@ Obie trasy tylko czytają pliki z dysku i nie łączą się z GitHubem.
 ## Stan magazynu modeli `GET /api/storage` (#891)
 
 Odczyt niczego nie tworzy na dysku. Brak katalogu modeli oznacza pusty magazyn, a wolne miejsce jest wtedy mierzone na najbliższym istniejącym katalogu nadrzędnym. Gdy katalogu nie da się odczytać, odpowiedź to `503` z polem `error`, bez ścieżek i szczegółów systemowych; przyczyna trafia do dziennika usługi.
+
+## Bieżący stan dla Workera (#1022)
+
+Odpowiedź `POST /api/remote-workers/board-view` (token maszyny, nonce, limit 120/min) ma dodatkowe pole `activity`. Zawiera zamknięty kod `state` i, gdy są znane, `tournament_id`, `game`, `games`, `move`, `color`, `model`, `question` i `elapsed_seconds`. Kody: `idle`, `other_tournament`, `preparing`, `model_check`, `waiting_for_phones`, `my_move`, `opponent_move`, `game`, `finished`, `stopped`, `failed`, `paused`, `unconfirmed`.
+
+Buduje je `remote_worker_activity.py`, tylko z odczytu. Pole nigdy nie zawiera pozycji, zadania, dzierżawy ani identyfikatora innego Workera. Szczegóły turnieju dostaje tylko Worker, którego ostatnio zgłoszony model w nim gra; pozostałe widzą `other_tournament`.
