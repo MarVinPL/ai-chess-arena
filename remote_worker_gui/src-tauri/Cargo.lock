@@ -30,7 +30,7 @@ dependencies = [
 
 [[package]]
 name = "ai-chess-arena-worker"
-version = "0.1.17"
+version = "0.1.19"
 dependencies = [
  "base64 0.23.1",
  "getrandom 0.4.4",

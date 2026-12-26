@@ -1,4 +1,6 @@
 """#830 variant A: "Pobierz" in the Android Worker (static contract checks)."""
+import hashlib
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -17,7 +19,24 @@ def test_ui_lists_and_downloads_without_token():
     assert "invoke('list_phone_models'" in script and "invoke('download_phone_model'" in script
     assert "token" not in script.lower()
     assert "if(phoneWorkerEnabled)" in script  # no download while taking jobs
-    assert 'id="phoneModelDownload"' in HTML[HTML.index('<div id="nativeDiagnostics" hidden>'):]
+    # Models sit next to Start and the engines, not inside the folded diagnostics.
+    order = [HTML.index(f'id="{name}"') for name in
+             ("worker-tab-limits", "start", "panelControl", "workerEngines", "phoneModelDownload",
+              "nativePreferencesPanel", "nativeDiagnostics")]
+    assert order == sorted(order)
+    assert '<div id="phoneModelDownload" hidden>' in HTML
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node required")
+def test_size_limits_are_typed_in_gb_and_keep_every_byte():
+    code = HTML[HTML.index("function preferenceIsSize("):HTML.index("function validPreferenceValue(")]
+    subprocess.run(["node", "-e", code + """
+const assert=require('node:assert/strict'),key='ram_reserve_bytes';
+for(const v of [0,1,999999999,1500000000,10737418240,Number.MAX_SAFE_INTEGER])assert.equal(preferenceNumber(key,preferenceText(key,v)),v);
+assert.equal(preferenceText(key,1500000000),'1,5');assert.equal(preferenceNumber(key,'1.5'),1500000000);
+for(const bad of ['','01','1,','-1','1,0000000001','1 GB'])assert.ok(Number.isNaN(preferenceNumber(key,bad)));
+assert.equal(preferenceNumber('max_threads','4'),4);assert.ok(Number.isNaN(preferenceNumber('max_threads','4,5')));
+"""], check=True)
 
 
 def test_commands_registered_and_report_outcome():
@@ -123,3 +142,28 @@ void run(model,button);const bar=item.find('progress');
 for(const [a,b] of [[5,100],[-1,200000000],[200000001,200000000],[NaN,200000000]])send(a,b);
 assert.equal(bar.value,0);
 """)
+
+
+def test_downloaded_models_are_listed_in_app_and_panel():
+    assert 'id="phoneModelsOnPhone"' in HTML and "invoke('downloaded_phone_models')" in HTML
+    assert "downloaded_phone_models, list_phone_models," in LIB
+    nord = (ROOT / "src-tauri" / "src" / "android_nord_pack.rs").read_text()
+    panel = (ROOT.parent / "web" / "js" / "worker-commands.js").read_text()
+    revision = re.search(r'PACK_HF_REVISION: &str = "([0-9a-f]{40})"', (ROOT / "src-tauri" / "src" / "android_nord_engine.rs").read_text())[1]
+    digest = hashlib.sha256(f"arena-nord-pack:{revision}".encode()).hexdigest()
+    assert digest in nord and f"NORD_PACK = '{digest}'" in panel
+
+
+def test_sha256_check_reports_percent_and_notifies():
+    """#967: the check after the download is visible on the page and outside the app."""
+    quic = (ROOT / "src-tauri" / "src" / "android_model_quic.rs").read_text()
+    kotlin = (ROOT / "android" / "WorkerQuicTransport.kt").read_text()
+    body = LIB[LIB.index("async fn download_phone_model"):]
+    body = body[:body.index("\n}\n")]
+    assert "VerifyProgressScope::enter" in body and '"verify": true' in body
+    assert body.index("drop(verify_scope)") < body.index("Model gotowy")
+    assert "Pobieranie nieudane: {error}" in body
+    # Both Kotlin hashing passes (shared folder and private cache) report.
+    assert kotlin.count("nativeVerifyProgress(received, expectedBytes)") == 2
+    assert 'jni::jni_str!("nativeVerifyProgress"), jni::jni_str!("(JJ)V")' in quic
+    assert "fun notifyModel(context: Context, text: String, permille: Int, ongoing: Boolean)" in kotlin

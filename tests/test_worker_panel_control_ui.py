@@ -31,7 +31,7 @@ function app(){
  c.window={__TAURI__:{core:{invoke:async(name,args)=>{
   if(name==='phone_inference_supported')return true;
   if(name==='network_is_metered')return c.metered;
-  if(name==='background_mode'){if(c.background===null)throw 'Tylko w aplikacji testowej';if(args.enable!==null)c.background=args.enable;return c.background;}
+  if(name==='background_mode'){if(c.background===null)throw 'Android required';if(args.enable!==null)c.background=args.enable;return c.background;}
   if(name==='remove_phone_model'){c.models.push(['remove',args]);return true;}
   if(name==='download_phone_model'){c.models.push(['download',args]);if(c.downloadError)throw c.downloadError;return {};}
   if(name==='register_panel_push'){c.pushes.push(args);if(c.pushError)throw c.pushError;return c.pushReady;}
@@ -60,6 +60,9 @@ function app(){
  await c.command('start');assert.equal(c.phoneWorkerEnabled,false);
  vm.runInContext('setStoppedOnPhone(false)',c);
  c.phoneModelBusy=true;await c.command('start');c.phoneModelBusy=false;
+ {const d=app();await d.settle();await d.toggle(true);vm.runInContext('setStoppedOnPhone(true)',d);
+  await vm.runInContext('pollPanelCommand()',d);await d.command('start');
+  assert.equal(d.phoneWorkerEnabled,true);assert.deepEqual(d.reasons(),[null]);} // nothing waiting: a newer Start applies
  await c.command('erase');
  c.phonePaired=false;await c.command('start');
  assert.deepEqual(c.reasons(),[null,null,'stopped_on_phone','busy','unsupported','not_connected']);
@@ -135,6 +138,19 @@ function app(){
  assert.deepEqual(ran,['nord_experiment_download','nord_experiment_remove','nord_experiment_download']);
  assert.deepEqual(c.reasons(),['failed','failed','busy','busy',null,'no_wifi','busy',null,null,'failed']);
  assert.equal(c.calls.filter(x=>x[0]==='report_panel_command').at(-1)[1].detail,'Za mało miejsca');
+// Local measurements: saved like the phone's own switch, never in the middle of a move.
+ c=app();await c.settle();await c.toggle(true);
+ await c.command('monitoring_on');                    // no resource panel in this app
+ const saves=[];let saved_=true;
+ c.window.arenaSetMonitoring=async on=>{saves.push(on);return saved_;};
+ await c.command('monitoring_on');await c.command('monitoring_off');
+ saved_=false;await c.command('monitoring_on');
+ c.phoneWorkerRunning=true;await c.command('monitoring_on');
+ assert.deepEqual(saves,[true,false,true]);
+ let waits=0;c.setTimeout=fn=>{if(++waits===3)c.phoneWorkerRunning=false;fn();};saved_=true;
+ await c.command('monitoring_on');                    // waits for the move to end
+ assert.deepEqual(saves,[true,false,true,true]);
+ assert.deepEqual(c.reasons(),['unsupported',null,null,'failed','busy',null]);
 // App update (test app): done once the APK is here, although installing never returns.
  c=app();await c.settle();await c.toggle(true);
  let found,installs=0,outcome=()=>new Promise(()=>{});
@@ -150,18 +166,21 @@ function app(){
  outcome=()=>new Promise(()=>{setImmediate(()=>c.testUpdateDownloaded());});await c.command('update');
  assert.deepEqual(c.reasons(),['unsupported','failed','up_to_date','busy','failed',null]);
  assert.equal(c.calls.filter(x=>x[0]==='report_panel_command')[4][1].detail,'Zezwól tej aplikacji na instalowanie');
-// Background work (test app): a hidden page collects commands only with both switches on.
+// Background work: a hidden page collects commands only with both switches on.
  c=app();c.background=false;await c.settle();
  assert.equal(c.node('backgroundWork').hidden,false);
  const work=async on=>{c.node('allowBackground').checked=on;c.node('allowBackground').on.change();await c.settle();};
  await work(true);assert.equal(c.background,false);assert.equal(c.node('allowBackground').checked,false); // panel control is off
- await c.toggle(true);await work(true);assert.equal(c.background,true);
+ await c.toggle(true);assert.match(c.node('panelControlStatus').textContent,/gdy aplikacja jest na ekranie/);
+ await work(true);assert.equal(c.background,true);
+ assert.match(c.node('panelControlStatus').textContent,/także gdy aplikacja jest schowana/); // the text follows the switch
+ await work(false);assert.match(c.node('panelControlStatus').textContent,/na ekranie/);await work(true);
  c.document.hidden=true;c.calls.length=0;await c.command('start');assert.equal(c.phoneWorkerEnabled,true);
  assert.deepEqual(c.reasons(),[null]);
  c.background=false;c.calls.length=0;await c.command('stop');   // switched off in the notification
  assert.deepEqual(c.calls,[]);assert.equal(c.node('allowBackground').checked,false);
  c.document.hidden=false;await work(true);await c.toggle(false);assert.equal(c.background,false);
- c=app();await c.settle();assert.equal(c.node('backgroundWork').hidden,true); // official app: no switch
+ c=app();await c.settle();assert.equal(c.node('backgroundWork').hidden,true); // no background support (desktop): no switch
 })().catch(e=>{console.error(e);process.exit(1);});
 '''
 

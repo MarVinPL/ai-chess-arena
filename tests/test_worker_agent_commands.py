@@ -105,17 +105,18 @@ def test_update_waits_like_a_download_and_may_find_nothing_new(env):
 
 
 @pytest.mark.parametrize("kinds,extra", [
-    (",'download','remove','update','compare','compare_pause','nord_download','nord_remove'",
+    (",'download','remove','update','compare','compare_pause','nord_download','nord_remove','monitoring_on','monitoring_off'",
      ",\n    model_id INTEGER, version_id INTEGER, sha256 TEXT, detail TEXT"),
-    (",'update','compare','compare_pause','nord_download','nord_remove'", ""),
-    (",'compare','compare_pause','nord_download','nord_remove'", ""),
-    (",'nord_download','nord_remove'", ""),
-], ids=["stage-one", "with-model-commands", "with-update", "with-compare"])
+    (",'update','compare','compare_pause','nord_download','nord_remove','monitoring_on','monitoring_off'", ""),
+    (",'compare','compare_pause','nord_download','nord_remove','monitoring_on','monitoring_off'", ""),
+    (",'nord_download','nord_remove','monitoring_on','monitoring_off'", ""),
+    (",'monitoring_on','monitoring_off'", ""),
+], ids=["stage-one", "with-model-commands", "with-update", "with-compare", "with-pack"])
 def test_older_table_is_rebuilt_with_its_history(tmp_path, kinds, extra):
     db = tmp_path / "old.sqlite3"
     with closing(sqlite3.connect(db)) as con, con:
         old = rwc._COMMANDS.replace(kinds, "").replace(extra, "")
-        assert "'nord_remove'" not in old
+        assert "'monitoring_off'" not in old
         con.execute(old)
         con.execute("INSERT INTO worker_remote_commands (command_id,worker_id,kind,state,actor,created_at,expires_at)"
                     " VALUES ('a',?,'start','done','arena',1,2)", (W,))
@@ -125,7 +126,7 @@ def test_older_table_is_rebuilt_with_its_history(tmp_path, kinds, extra):
         assert con.execute("SELECT command_id,kind,sha256 FROM worker_remote_commands").fetchall() == [
             ("a", "start", None)]
         con.execute("INSERT INTO worker_remote_commands (command_id,worker_id,kind,state,actor,created_at,expires_at)"
-                    " VALUES ('b',?,'update','done','arena',1,2)", (W,))
+                    " VALUES ('b',?,'monitoring_on','done','arena',1,2)", (W,))
         sql = "SELECT name FROM sqlite_master WHERE name LIKE 'worker_remote_commands%'"
         assert sorted(r[0] for r in con.execute(sql)) == ["worker_remote_commands", "worker_remote_commands_open"]
 

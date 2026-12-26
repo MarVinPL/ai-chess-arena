@@ -33,6 +33,33 @@ pub(crate) fn verify_model<R: Read>(input: &mut R, size: u64, digest: &str)
     verify_model_cancellable(input, size, digest, || false)
 }
 
+type VerifyReport = Box<dyn FnMut(u64, u64) + Send>;
+static VERIFY_REPORT: std::sync::Mutex<Option<VerifyReport>> = std::sync::Mutex::new(None);
+
+/// Issue #967: display-only progress of SHA-256 checks while one explicit
+/// download runs. It never decides anything about the model.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) struct VerifyProgressScope;
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+impl VerifyProgressScope {
+    pub(crate) fn enter(report: impl FnMut(u64, u64) + Send + 'static) -> Self {
+        *VERIFY_REPORT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Box::new(report));
+        VERIFY_REPORT.clear_poison();
+        Self
+    }
+}
+impl Drop for VerifyProgressScope {
+    fn drop(&mut self) {
+        *VERIFY_REPORT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    }
+}
+
+pub(crate) fn report_verify(checked: u64, total: u64) {
+    if let Ok(mut slot) = VERIFY_REPORT.lock() {
+        if let Some(report) = slot.as_mut() { report(checked, total); }
+    }
+}
+
 pub(crate) fn verify_model_cancellable<R: Read>(
     input: &mut R, size: u64, digest: &str, cancelled: impl Fn() -> bool,
 ) -> io::Result<bool> {
@@ -54,6 +81,8 @@ pub(crate) fn verify_model_cancellable<R: Read>(
         prefix[prefix_read..prefix_read+take].copy_from_slice(&buf[..take]);
         prefix_read += take;
         hash.update(&buf[..n]);
+        // At most once per MiB: the hook is for a progress bar only.
+        if count % (1024 * 1024) < n as u64 || count == size { report_verify(count, size); }
     }
     if cancelled() { return Err(io::Error::new(io::ErrorKind::Interrupted, "GGUF verification cancelled")); }
     Ok(count == size && prefix == *b"GGUF" &&
