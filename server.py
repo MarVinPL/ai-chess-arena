@@ -24,6 +24,7 @@ import adjudication
 import passkey_test
 import tournament_checkpoint
 import tournament_notifications
+import tournament_start_requests
 
 import tournament_statistics
 import tournament_eta
@@ -285,7 +286,7 @@ def set_live(stage, message, **fields):
             fields.pop('download_received_bytes', None)
             fields.pop('download_total_bytes', None)
         # Pair reservation and checkpoint creation are not active inference.
-        if stage in ('game_prepare', 'game_resume_prepare', 'game_ready'):
+        if stage in ('waiting_for_phones', 'game_prepare', 'game_resume_prepare', 'game_ready'):
             fields['game_state'] = 'preparing'
         elif stage in ('game_running', 'game_resumed'):
             fields['game_state'] = 'active'
@@ -884,7 +885,26 @@ def _require_phone_pair_ready(delivery, white, black, variant):
         except ValueError as exc:
             raise RuntimeError(f"Silnik {player['name']} nie jest dostępny na telefonach") from exc
         if delivery.find_ready_worker(player.get('model_sha256'), protocol, **_engine_kwargs(engine)) is None:
-            raise RuntimeError(f"Brak gotowego telefonu dla {player['name']} z protokołem v{protocol} ({engine})")
+            raise tournament_start_requests.PhonesNotReady(
+                f"Brak gotowego telefonu dla {player['name']} z protokołem v{protocol} ({engine})")
+
+
+def _wait_for_phone_pair(delivery, white, black, variant, *, clock=time.monotonic):
+    """Give the phones of the next game time to report ready. False = stop requested."""
+    deadline = clock() + tournament_start_requests.TTL_SECONDS
+    announced = False
+    while True:
+        try:
+            _require_phone_pair_ready(delivery, white, black, variant)
+            return True
+        except tournament_start_requests.PhonesNotReady as exc:
+            if clock() >= deadline:
+                raise
+            if not announced:
+                set_live('waiting_for_phones', str(exc) + '. Partia zacznie się, gdy telefon zgłosi gotowość.')
+                announced = True
+        if tournament_stop_event.wait(tournament_start_requests.POLL_SECONDS):
+            return False
 
 
 def live_moves_snapshot(move):
@@ -946,6 +966,10 @@ class TournamentPreflightError(RuntimeError):
     """Tournament cannot start until every entrant is independently ready."""
 
 
+class TournamentPhonesNotReadyError(TournamentPreflightError, tournament_start_requests.PhonesNotReady):
+    """Everything is in order except that a phone is not ready right now."""
+
+
 def tournament_preflight(tournament_id):
     """Check metadata, license decision, and runtime; local weights are lazy-cached."""
     with league.connect() as connection:
@@ -984,8 +1008,10 @@ def tournament_preflight(tournament_id):
         # Requiring /health here would deadlock the lazy-start lifecycle.
         runtime_available = llm_runtime_available()
     blocked = []
+    only_phones = True
     for entry in entries:
         reasons = list(entry['blockers'])
+        phone_not_ready = False
         if phone_mode:
             try:
                 model = _version_record(entry['version_id'])
@@ -1001,6 +1027,7 @@ def tournament_preflight(tournament_id):
             except (KeyError, TypeError, ValueError, RuntimeError, OSError, sqlite3.Error):
                 reasons.append(protocol_error or f'brak gotowego telefonu z wymaganym lokalnym modelem i protokołem v{required_protocol}')
                 runtime_available = False
+                phone_not_ready = protocol_error is None
         if allowlist_error is not None:
             reasons.append('nie można zweryfikować allowlisty: ' + allowlist_error)
         else:
@@ -1028,11 +1055,12 @@ def tournament_preflight(tournament_id):
         entry['blockers'] = reasons
         entry['ready_to_start'] = not reasons
         if reasons:
+            only_phones = only_phones and phone_not_ready and len(reasons) == 1
             blocked.append({'model_id': entry['model_id'], 'name': entry['name'],
                             'reasons': reasons})
     return {'tournament_id': tournament_id, 'ready': not blocked,
             'runtime_available': runtime_available, 'entrants': entries,
-            'blocked': blocked}
+            'blocked': blocked, 'only_phones_missing': bool(blocked) and only_phones}
 
 
 def _preflight_error_message(preflight):
@@ -1389,7 +1417,8 @@ def tournament_loop(tournament_id):
             runtime_context['execution_phase'] = 'game'
             variant = checkpoint.get('variant', 'standard') if checkpoint else 'elimination'
             if phone_move_provider is not None:
-                _require_phone_pair_ready(phone_move_provider.delivery, white, black, variant)
+                if not _wait_for_phone_pair(phone_move_provider.delivery, white, black, variant):
+                    break
             if checkpoint:
                 _validate_tournament_checkpoint(tournament_id, checkpoint, pairing, white, black)
                 resume_moves = checkpoint.get('moves') or []
@@ -1637,7 +1666,9 @@ def start_tournament(tournament_id):
         with model_store.MODEL_LIFECYCLE_LOCK:
             preflight = tournament_preflight(tournament_id)
         if not preflight['ready']:
-            raise TournamentPreflightError(_preflight_error_message(preflight))
+            failure = (TournamentPhonesNotReadyError if preflight.get('only_phones_missing')
+                       else TournamentPreflightError)
+            raise failure(_preflight_error_message(preflight))
         # Freeze the original roster only after all start checks passed. The
         # snapshot is immutable across stops, resumes, and process restarts.
         if row['parent_tournament_id'] is None:
@@ -2033,6 +2064,11 @@ if __name__ == '__main__':
                 threading.Thread(target=_hf_download_planner_loop, daemon=True, name='hf-download-planner').start()
                 hf_candidate_queue.start_background_workers()
                 hf_candidate_runtime.start_background_planner()
+            threading.Thread(
+                target=tournament_start_requests.serve,
+                args=(DB, shutdown_requested, start_tournament),
+                daemon=True, name='tournament-start-requests',
+            ).start()
             LOG_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
             _prune_jsonl(LIVE_EVENTS_LOG, LIVE_EVENT_RETENTION_SECONDS, 500)
             _prune_jsonl(MODEL_RESPONSES_LOG, MODEL_RESPONSE_RETENTION_SECONDS, 200)
