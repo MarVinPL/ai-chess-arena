@@ -90,6 +90,21 @@ object WorkerBackground {
     fun reopenAfterUpdate(context: Context): Boolean =
         isEnabled(context) || context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).getBoolean("resume", false)
 
+    /**
+     * #1039: in Doze only an app exempt from battery optimization surely keeps its network and its
+     * processor lock. Android asks the person; HyperOS has one more limit of its own in its settings.
+     */
+    @JvmStatic
+    fun batteryUnrestricted(context: Context, ask: Boolean): Boolean {
+        val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+        if (power.isIgnoringBatteryOptimizations(context.packageName)) return true
+        if (ask) {
+            context.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+        return false
+    }
+
     /** HyperOS/MIUI "Autostart" list; no app can switch it, only show it. Elsewhere the app's own page. */
     @JvmStatic
     fun openAutostart(context: Context) {

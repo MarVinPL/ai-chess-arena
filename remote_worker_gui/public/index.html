@@ -156,7 +156,7 @@ summary{min-height:48px;padding:12px 0;cursor:pointer}
 <ul id="notificationList"></ul>
 <div class="buttons"><button type="button" class="secondary" id="notificationsRead" disabled>Oznacz jako przeczytane</button><button type="button" class="secondary" id="notificationsClear">Usuń historię</button></div>
 <details id="notificationCategories"><summary>Które powiadomienia pokazywać</summary><label><input type="checkbox" data-category="connection" checked> Połączenie</label><label><input type="checkbox" data-category="jobs" checked> Zadania</label><label><input type="checkbox" data-category="models" checked> Modele</label><label><input type="checkbox" data-category="updates" checked> Aktualizacje</label><p class="muted">Wyłączona kategoria znika z listy i licznika, ale jej historia zostaje.</p></details></section><div class="grid"><section class="panel" id="worker-tab-connect" data-worker-tab="connect"><h2>Połącz z Areną</h2><label for="server" class="step-label">Adres serwera HTTPS</label><input id="server" type="text" value="https://arena.148-113-182-137.sslip.io" placeholder="https://arena.148-113-182-137.sslip.io" autocomplete="off"><label for="workerId">Identyfikator Workera</label><input id="workerId" type="text" placeholder="np. moj_worker_01" autocomplete="off"><label for="deviceLabel">Nazwa urządzenia (opcjonalnie)</label><div class="token-row"><input id="deviceLabel" type="text" maxlength="40" placeholder="np. telefon_marcina" autocomplete="off"><button id="applyDeviceLabel" type="button" class="secondary">Użyj w identyfikatorze</button></div><label for="code" class="step-label">Token dostępu</label><p class="muted" id="tokenSavedNote" role="status" hidden>Token zapisany w tym urządzeniu.</p><button id="changeToken" type="button" class="secondary" hidden>Zmień token</button><div class="token-row" id="tokenEntryRow"><input id="code" type="password" placeholder="Token wygenerowany w panelu Areny" autocomplete="off"><button id="toggleTokenVisibility" type="button" class="secondary" aria-controls="code" aria-pressed="false">Pokaż</button></div><label id="rememberTokenLabel"><input id="rememberToken" type="checkbox" checked> Zapamiętaj token bezpiecznie na tym urządzeniu</label><div class="buttons step-actions"><button id="saveToken" type="button">Zapisz token</button><button id="pair" type="button" aria-describedby="connectionFeedback">Sprawdź połączenie HTTPS</button><div id="connectionFeedback" class="connection-feedback" role="status" aria-live="polite" aria-atomic="true" data-state="idle"><span id="connectionFeedbackIcon" aria-hidden="true">ⓘ</span><span id="connectionFeedbackText">Nie sprawdzono jeszcze połączenia.</span></div><button id="previewJob" type="button" class="secondary" disabled>Sprawdź przydzielone zadanie</button><button class="secondary" id="forgetToken" type="button">Usuń zapisany token</button></div><p class="muted" id="jobFeedback" role="status" aria-live="polite">Podgląd zadania wymaga zaakceptowanego tokenu. Nie uruchamia obliczeń.</p><p class="muted">Token musi zostać wcześniej wygenerowany przez administratora Areny.</p></section><section class="panel" id="worker-tab-limits" data-worker-tab="limits"><h2>Praca i limity</h2>
-<div class="buttons"><button id="start" disabled>Start</button><button id="stop" class="secondary" disabled>Stop po ruchu</button></div><p id="localInferenceStatus" class="muted" role="status" aria-live="polite">Aby liczyć na telefonie, pobierz model, połącz się z Areną i naciśnij Start.</p><div id="panelControl" hidden><label><input id="allowPanelControl" type="checkbox" aria-describedby="panelControlHelp"> Pozwól sterować z panelu</label><p id="panelControlHelp" class="muted">Administrator Areny może wtedy sprawdzić połączenie, włączyć i zatrzymać odbieranie zadań oraz pobierać (tylko po Wi-Fi) i usuwać modele. Może też pozwolić na to Claude’owi. Limity telefonu nadal obowiązują. Po kliknięciu Stop na telefonie tylko Start na telefonie wznowi pracę.</p><p id="panelControlStatus" class="muted" role="status" aria-live="polite">Sterowanie z panelu wyłączone.</p><div id="backgroundWork" hidden><label><input type="checkbox" id="allowBackground"> Działaj w tle</label><p class="muted" id="backgroundStatus">Polecenia z panelu także w tle, ze stałym powiadomieniem. Aktualizację potwierdzasz na telefonie. Zużywa więcej baterii. Zezwól na wyświetlanie nad innymi aplikacjami, a na HyperOS włącz też Autostart i usuń ograniczenia baterii.</p><button type="button" class="secondary" id="openAutostart">Otwórz ustawienia Autostartu</button></div></div>
+<div class="buttons"><button id="start" disabled>Start</button><button id="stop" class="secondary" disabled>Stop po ruchu</button></div><p id="localInferenceStatus" class="muted" role="status" aria-live="polite">Aby liczyć na telefonie, pobierz model, połącz się z Areną i naciśnij Start.</p><div id="panelControl" hidden><label><input id="allowPanelControl" type="checkbox" aria-describedby="panelControlHelp"> Pozwól sterować z panelu</label><p id="panelControlHelp" class="muted">Administrator Areny może wtedy sprawdzić połączenie, włączyć i zatrzymać odbieranie zadań oraz pobierać (tylko po Wi-Fi) i usuwać modele. Może też pozwolić na to Claude’owi. Limity telefonu nadal obowiązują. Po kliknięciu Stop na telefonie tylko Start na telefonie wznowi pracę.</p><p id="panelControlStatus" class="muted" role="status" aria-live="polite">Sterowanie z panelu wyłączone.</p><div id="backgroundWork" hidden><label><input type="checkbox" id="allowBackground"> Działaj w tle</label><p class="muted" id="backgroundStatus">Polecenia z panelu także w tle, ze stałym powiadomieniem. Aktualizację potwierdzasz na telefonie. Zużywa więcej baterii. Zezwól na wyświetlanie nad innymi aplikacjami, a na HyperOS włącz też Autostart i usuń ograniczenia baterii.</p><p class="muted" id="batteryStatus" role="status" aria-live="polite" hidden></p><div class="buttons"><button type="button" class="secondary" id="askBattery" hidden>Wyłącz optymalizację baterii</button><button type="button" class="secondary" id="openAutostart">Otwórz ustawienia Autostartu</button></div></div></div>
 <section id="workerEngines" aria-labelledby="workerEnginesTitle" hidden>
 <h3 id="workerEnginesTitle">Silniki</h3>
 <p class="muted">Silnik liczy ruchy na modelu. Naraz działa tylko jeden. Wyłączenie silnika nie usuwa pobranych modeli.</p>
@@ -891,6 +891,8 @@ function describeWorkerNow(local,activity,failed,sinceAnswer=0){
   return local.error?view('error','Zatrzymany po błędzie',local.error+' Naciśnij Start, aby spróbować ponownie.'+wanted,where)
    :view(waited?'attention':'idle','Zatrzymany','Naciśnij Start, aby odbierać zadania.'+wanted,where);
  }
+ // Needs no tap: the next check follows in a few seconds.
+ if(local.job==='arena_unreachable')return view('attention','Brak łączności z Areną','Telefon próbuje dalej sam. Nic nie musisz robić.');
  if(local.job==='no_native_model')return view('attention','Brak modelu w telefonie','Pobierz model, aby telefon mógł grać.',where);
  if(failed)return view('attention','Stan Areny nieznany','Ostatnie pytanie o stan nie powiodło się. Aplikacja pyta dalej.');
  if(a.state==='paused')return view('attention','Wstrzymany przez Arenę','Trwa aktualizacja, wznowienie lub porządkowanie modeli tego telefonu.');
@@ -948,7 +950,7 @@ function refreshPhoneButtons(){
  const resume=document.getElementById('resumeWorkerGame');
  if(resume)resume.disabled=phoneWorkerEnabled||resumeReadinessState!=='no_checkpoint';
 }
-// The app works only on screen, so the screen stays on while jobs are accepted.
+// Without "Działaj w tle" the app works only on screen, so the screen stays on while jobs are accepted.
 let jobScreenLock=null;
 async function keepScreenForJobs(){
  if(!phoneWorkerEnabled){const held=jobScreenLock;jobScreenLock=null;try{await held?.release();}catch(_){}return;}
@@ -992,6 +994,10 @@ async function processOnePhoneMove(){
    phoneInferenceStatus.textContent='Silnik llama.cpp jest wyłączony, więc telefon nie przyjmuje zadań. Włącz go w sekcji Silniki.';
   }else if(result?.state==='no_native_model'){
    phoneInferenceStatus.textContent='Brak pobranego i sprawdzonego modelu GGUF w pamięci telefonu. Pobierz model, aby zgłosić gotowość.';
+  }else if(result?.state==='arena_unreachable'){
+   phoneInferenceStatus.textContent='Brak łączności z Areną. Telefon spróbuje ponownie sam.';
+  }else if(result?.state==='assignment_lost'){
+   phoneInferenceStatus.textContent='Ten ruch nie jest już ważny, więc nie został przyjęty. Telefon czeka na następne zadanie.';
   }else if(result?.state==='expired'||result?.state==='blocked'){
    phoneInferenceStatus.textContent='Arena wstrzymała zadanie lub wygasła dzierżawa. Obliczenia nie są uruchamiane.';
   }else{
@@ -1011,7 +1017,7 @@ function activatePhoneJobPolling(){
  if(!phoneSupported||!phonePaired)return false;
  phoneWorkerEnabled=true;phoneJobState='';phoneJobError='';
  refreshPhoneButtons();
- phoneInferenceStatus.textContent='Telefon odbiera zadania Areny. Obliczenia będą wykonywane lokalnie.';
+ phoneInferenceStatus.textContent='Telefon odbiera zadania Areny. Obliczenia będą wykonywane lokalnie.'+(window.arenaBackground===true?'':' Po zgaszeniu ekranu przestanie liczyć, chyba że włączysz „Działaj w tle”.');
  void processOnePhoneMove();
  return true;
 }
@@ -1058,9 +1064,21 @@ async function setBackgroundMode(enable){
   if(enable===true)document.getElementById('backgroundStatus').textContent=String(error?.message||error).slice(0,200);
  }
  box.checked=window.arenaBackground;
+ void showBattery();
  // While a command runs, the status line shows it.
  if(!panelCommandInFlight)renderPanelControl();
 }
+// #1039: with the screen off Android may cut the network of an app under battery optimization.
+async function showBattery(ask=false){
+ const text=document.getElementById('batteryStatus'),button=document.getElementById('askBattery');
+ let free=null;
+ if(window.arenaBackground===true)try{free=await window.__TAURI__.core.invoke('background_battery',{ask});}
+ catch(error){if(ask){text.hidden=false;text.textContent=String(error?.message||error).slice(0,200);return;}}
+ text.hidden=free===null;button.hidden=free!==false;
+ text.textContent=free?'Optymalizacja baterii jest wyłączona dla tej aplikacji.':'Android może wstrzymać pracę po zgaszeniu ekranu. Wyłącz optymalizację baterii.';
+}
+document.getElementById('askBattery').addEventListener('click',()=>{void showBattery(true);});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)void showBattery();});
 // An update ends the process, and Android's installer window failed with background
 // work on. Switch both off for the install, remember them, and bring them back when
 // the app starts again or the install did not happen.
