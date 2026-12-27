@@ -442,7 +442,7 @@ mod android {
         tauri::async_runtime::spawn_blocking(move || {
             let _credential = credential;
             let deadline = Instant::now() + Duration::from_secs(job.timeout_seconds);
-            let read_pause = || {
+            let read_pause_once = || {
                 let poll_deadline = deadline.min(Instant::now() + Duration::from_secs(5));
                 runtime.block_on(async {
                     tokio::time::timeout_at(poll_deadline.into(), pause_with_assignment_check(
@@ -455,6 +455,9 @@ mod android {
                         .map_err(|_| "Przekroczono czas odczytu polecenia STOP".to_owned())?
                 })
             };
+            // #1039: a lost connection does not throw the move away.
+            let read_pause = || crate::arena_link::patient(
+                deadline, &cancelled, Duration::from_secs(2), &read_pause_once);
             if !matches!(read_pause()?, StopInstruction::None) || cancelled.load(Ordering::Acquire)
                 || Instant::now() >= deadline
             {

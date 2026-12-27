@@ -41,6 +41,14 @@ pub(crate) fn suspend_for_update() -> Result<bool, String> {
     })
 }
 
+/// Returns whether Android already leaves the app alone in Doze; `ask` opens its question if not.
+pub(crate) fn battery_unrestricted(ask: bool) -> Result<bool, String> {
+    with_app_class(CLASS, MISSING, "Nie udało się otworzyć ustawień baterii", |env, context, class| {
+        Ok(env.call_static_method(class, jni::jni_str!("batteryUnrestricted"),
+            jni::jni_sig!("(Landroid/content/Context;Z)Z"), &[JValue::Object(context), JValue::Bool(ask)])?.z()?)
+    })
+}
+
 pub(crate) fn open_autostart() -> Result<(), String> {
     with_app_class(CLASS, MISSING, "Nie udało się otworzyć ustawień", |env, context, class| {
         env.call_static_method(class, jni::jni_str!("openAutostart"),
