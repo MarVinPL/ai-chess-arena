@@ -2348,6 +2348,13 @@ async function downloadSelectedWorkerApk(selectionId,revision){
   if(revision!==updateChannelRevision)return;
   installApkButton.hidden=true;installApkButton.disabled=true;if(installPermissionButton)installPermissionButton.hidden=true;
   apkProgress.hidden=true;
+  if(/^Poprzednia aktualizacja/.test(String(error))){
+   // Not a broken source. Settle the earlier attempt instead of starting another.
+   if(await reconcileInstalledApkAtStartup()==='not_confirmed')
+    apkStatus.textContent='Poprzednia aktualizacja czeka na Twoje potwierdzenie w oknie Androida. Potwierdź ją albo anuluj, zanim pobierzesz kolejną.';
+   await refreshUpdateRecoveryStatus();
+   return;
+  }
   apkStatus.textContent=downloaded?'Weryfikacja pobranego APK nie powiodła się. Sprawdź wydanie ponownie.':
    apkDownloadOpen(error)?String(error)+'.':'Pobieranie APK nie powiodło się. Możesz spróbować ponownie.'+workerErrorDetail(error);
   if(downloaded||!apkDownloadOpen(error))updateSourceFailed('official-download',true);
@@ -2404,8 +2411,9 @@ function workerErrorDetail(error){
 async function reconcileInstalledApkAtStartup(){
  const invoke=window.__TAURI__?.core?.invoke;
  if(!invoke)return;
+ let state=null;
  try{
-  const state=await invoke('reconcile_installed_worker_update');
+  state=await invoke('reconcile_installed_worker_update');
   if(state==='installed_confirmed'){
    apkStatus.textContent='Android potwierdził nową wersję. Odbieranie nowych zadań można wznowić po kontroli Areny; przerwany checkpoint wymaga osobnego uzgodnienia.';
   }else if(state==='installation_cancelled'){
@@ -2422,6 +2430,7 @@ async function reconcileInstalledApkAtStartup(){
   // Only check resume readiness after the update hold has been reconciled.
   await refreshWorkerResumeReadiness();
  }
+ return state;
 }
 void reconcileInstalledApkAtStartup();
 // This is a verified one-tap restart of LOCAL job polling after an idle APK

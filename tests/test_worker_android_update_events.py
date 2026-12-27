@@ -57,7 +57,9 @@ def test_update_flow_reports_each_phase_after_it_happened():
     assert install.index("Phase::AwaitingConsent") < install.index("Phase::InstallSubmitted")
     reconcile = LIB.split("async fn reconcile_installed_worker_update(", 1)[1].split("\n}\n", 1)[0]
     assert reconcile.index("record_install_release(") < reconcile.index("Phase::ConfirmedAfterRestart")
-    assert "InstallOutcome::Installed => Phase::ConfirmedAfterRestart" in reconcile
+    # Success is reported only for the exact target version, not for a newer one.
+    success = reconcile.index("InstallOutcome::Installed if latest.identity().long_version_code == target")
+    assert success < reconcile.index("Phase::ConfirmedAfterRestart") < reconcile.index("_ => Phase::Cancelled(")
     assert "operation_id: intent.correlation.clone()" in reconcile
 
 

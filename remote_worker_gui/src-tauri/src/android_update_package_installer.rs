@@ -370,6 +370,33 @@ pub(crate) fn commit_staged_session(session_id: i32) -> Result<(), String> {
 }
 
 
+/// Drop the leftover session of an update whose target version already runs.
+/// Android keeps such a session when the same APK was installed another way;
+/// confirming it later would only reinstall. Only the exact own session.
+pub(crate) fn abandon_superseded_session(session_id: i32, target_version_code: u64) -> Result<(), String> {
+    use jni::objects::JValue;
+    if session_id < 0
+        || crate::android_update_package_manager::inspect_installed_worker_identity()?
+            .long_version_code < target_version_code
+        || observe_own_session_details()?.1 != Some(session_id)
+    { return Err("Brak dowodu do zamknięcia zbędnej sesji".into()); }
+    crate::jni_bridge::with_context(|env, context| {
+    let pm = env.call_method(context, jni::jni_str!("getPackageManager"), jni::jni_sig!("()Landroid/content/pm/PackageManager;"), &[])
+        .map_err(jni_error)?.l().map_err(jni_error)?;
+    let installer = env.call_method(&pm, jni::jni_str!("getPackageInstaller"), jni::jni_sig!("()Landroid/content/pm/PackageInstaller;"), &[])
+        .map_err(jni_error)?.l().map_err(jni_error)?;
+    let session = env.call_method(&installer, jni::jni_str!("openSession"), jni::jni_sig!("(I)Landroid/content/pm/PackageInstaller$Session;"),
+        &[JValue::Int(session_id)]).map_err(jni_error)?.l().map_err(jni_error)?;
+    if session.is_null() { return Err("Nie można otworzyć zbędnej sesji".into()); }
+    let result = env.call_method(&session, jni::jni_str!("abandon"), jni::jni_sig!("()V"), &[])
+        .map(|_| ()).map_err(jni_error);
+    if env.exception_check() { env.exception_clear(); }
+    let _ = env.call_method(&session, jni::jni_str!("close"), jni::jni_sig!("()V"), &[]);
+    if env.exception_check() { env.exception_clear(); }
+    result.map_err(crate::jni_bridge::JniFail::from)
+    }).map_err(|e| e.0)
+}
+
 /// Read a callback from the app-private Android preferences, strictly bound
 /// to the journaled session ID. No callback alone proves installation.
 #[allow(dead_code)]

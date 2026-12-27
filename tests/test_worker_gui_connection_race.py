@@ -251,6 +251,19 @@ const tick=()=>new Promise(r=>setImmediate(r));
  assert.equal(blocked.get('installWorkerApk').hidden,true);
  assert.equal(blocked.get('apkDownloadProgress').hidden,true);
  assert.match(blocked.get('apkDownloadStatus').textContent,/Pobieranie APK nie powiodło się/);
+ // An unfinished earlier update is settled instead of starting a second one.
+ for(const [settled,text] of [['not_confirmed',/Potwierdź ją albo anuluj/],['installed_confirmed',/^settled$/]]){
+  const second=setup();second.run('var settled='+JSON.stringify(settled)+
+   ";reconcileInstalledApkAtStartup=async()=>{document.getElementById('apkDownloadStatus').textContent='settled';return settled;}");
+  second.run("currentUpdateSelection='second-id'");
+  const again=second.get('downloadWorkerApk');again.hidden=false;again.disabled=false;again.events.click();
+  const refused=second.get('confirmUpdateStep').events.click();
+  second.pending[0].reject('Poprzednia aktualizacja czeka na dokończenie');await refused;
+  assert.match(second.get('apkDownloadStatus').textContent,text);
+  assert.equal(second.get('installWorkerApk').hidden,true);
+  assert.equal(second.get('updateBackup').hidden,true);
+  assert.equal(second.pending.length,1);
+ }
 })().catch(e=>{console.error(e);process.exitCode=1});
 """
     subprocess.run(["node", "-e", script, str(UI)], check=True, timeout=15)

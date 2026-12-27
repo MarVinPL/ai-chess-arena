@@ -104,7 +104,7 @@ pub(crate) fn installed_update_matches_journal(
     previous_version_code > 0
         && target_version_code > previous_version_code
         && installed.package_name == WORKER_PACKAGE_ID
-        && installed.long_version_code == target_version_code
+        && installed.long_version_code >= target_version_code
         && installed.platform_signing_verified
         && installed.current_signer_count == 1
         && installed.certificate_sha256 == WORKER_SIGNING_CERT_SHA256
@@ -128,7 +128,7 @@ mod tests {
     fn confirms_update_from_android_installed_version_and_original_signer() {
         assert!(installed_update_matches_journal(&record(1001), 1000, 1001));
         assert!(!installed_update_matches_journal(&record(1000), 1000, 1001));
-        assert!(!installed_update_matches_journal(&record(1002), 1000, 1001));
+        assert!(installed_update_matches_journal(&record(1002), 1000, 1001));
         assert!(!installed_update_matches_journal(&record(1001), 1001, 1001));
         let mut unsigned = record(1001);
         unsigned.platform_signing_verified = false;
