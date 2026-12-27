@@ -2468,10 +2468,11 @@ pub(crate) async fn poll_panel_command(
     Ok(command)
 }
 
-/// `None` means done; otherwise a refusal from the Arena's closed list.
+/// `None` means done; otherwise a refusal from the Arena's closed list. `install`
+/// asks the Arena to confirm that this phone is idle for the ordered update.
 #[cfg(target_os = "android")]
 pub(crate) async fn report_panel_command(
-    base: &str, worker_id: &str, command_id: &str, reason: Option<String>, detail: Option<String>,
+    base: &str, worker_id: &str, command_id: &str, reason: Option<String>, detail: Option<String>, install: bool,
 ) -> Result<(), String> {
     if !valid_command_id(command_id) {
         return Err("Nieprawidłowe polecenie".into());
@@ -2486,8 +2487,14 @@ pub(crate) async fn report_panel_command(
             extra.insert("detail".into(), serde_json::json!(line));
         }
     }
+    let install = install && reason.is_none();
+    if install { extra.insert("install".into(), serde_json::json!(true)); }
     extra.insert("reason".into(), serde_json::json!(reason));
-    post_preparation(base, worker_id, "command-result", extra, 2048).await.map(|_| ())
+    let (body, _) = post_preparation(base, worker_id, "command-result", extra, 2048).await?;
+    if install && body["state"].as_str() != Some("recorded") {
+        return Err("Arena nie zgodziła się na instalację, powód jest w panelu".into());
+    }
+    Ok(())
 }
 
 /// project_id, app_id, api_key, sender_id; `None` when the Arena sends no notifications.
