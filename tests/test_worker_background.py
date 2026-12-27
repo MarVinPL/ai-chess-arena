@@ -73,3 +73,54 @@ const activatePhoneJobPolling=()=>{phoneWorkerEnabled=true;};
 })().catch(e=>{console.error(e);process.exit(1);});
 """
     subprocess.run(["node", "-e", harness], check=True)
+
+
+def test_lost_connection_keeps_taking_jobs_and_real_errors_stop():
+    """#1039: a phone that slept or lost its network needs no tap to go on."""
+    if not shutil.which("node"):
+        pytest.skip("node is not installed")
+    html = (ROOT / "remote_worker_gui" / "public" / "index.html").read_text()
+    script = html[html.index("async function processOnePhoneMove(){"):html.index("function activatePhoneJobPolling(){")]
+    harness = """
+const assert=require('node:assert/strict');
+let phonePaired=true,phoneWorkerEnabled=true,phoneWorkerRunning=false,phoneJobState='',phoneJobError='',answer;
+const phoneInferenceStatus={},showComputeStatus=()=>{},refreshPhoneButtons=()=>{};
+const connectionSnapshot=()=>({server:'s',workerId:'w'}),connectionIsCurrent=()=>true;
+global.document={hidden:true};
+let asked=0;
+global.window={arenaBackground:true,__TAURI__:{core:{invoke:async()=>{asked++;if(answer instanceof Error)throw answer.message;return {state:answer};}}}};
+""" + script + """
+(async()=>{
+ for(answer of ['arena_unreachable','assignment_lost','expired','arena_unreachable']){
+  await processOnePhoneMove();
+  assert.equal(phoneWorkerEnabled,true,answer);assert.equal(phoneJobState,answer);
+ }
+ assert.equal(asked,4);
+ answer=new Error('insufficient_memory');await processOnePhoneMove();
+ assert.equal(phoneWorkerEnabled,false);assert.match(phoneJobError,/insufficient_memory/);
+ await processOnePhoneMove();assert.equal(asked,5);
+})().catch(e=>{console.error(e);process.exit(1);});
+"""
+    subprocess.run(["node", "-e", harness], check=True)
+
+
+def test_battery_limits_are_shown_only_with_background_work_on():
+    if not shutil.which("node"):
+        pytest.skip("node is not installed")
+    html = (ROOT / "remote_worker_gui" / "public" / "index.html").read_text()
+    script = html[html.index("async function showBattery("):html.index("document.getElementById('askBattery').addEventListener")]
+    harness = """
+const assert=require('node:assert/strict');
+const nodes={batteryStatus:{},askBattery:{}},calls=[];let free=false;
+global.document={getElementById:id=>nodes[id]};
+global.window={arenaBackground:false,__TAURI__:{core:{invoke:async(n,a)=>{calls.push([n,a.ask]);return free;}}}};
+""" + script + """
+(async()=>{
+ await showBattery();assert.equal(calls.length,0);assert.ok(nodes.batteryStatus.hidden&&nodes.askBattery.hidden);
+ window.arenaBackground=true;await showBattery();
+ assert.deepEqual(calls,[['background_battery',false]]);assert.equal(nodes.askBattery.hidden,false);
+ free=true;await showBattery(true);assert.deepEqual(calls[1],['background_battery',true]);
+ assert.equal(nodes.askBattery.hidden,true);assert.match(nodes.batteryStatus.textContent,/wyłączona/);
+})().catch(e=>{console.error(e);process.exit(1);});
+"""
+    subprocess.run(["node", "-e", harness], check=True)
