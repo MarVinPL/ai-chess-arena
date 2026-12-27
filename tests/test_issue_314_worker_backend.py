@@ -21,7 +21,7 @@ EXPECTED = {"/api/remote-workers/" + suffix for suffix in (
     "update-pause-poll", "native-stop-handoff", "native-stop-handoff-status",
     "native-stop-proof-poll", "native-stop-report", "native-stop-recovery",
     "board-view", "model-source", "resource-poll", "resource-validate",
-    "resource-models", "resource-request", "resource-complete",
+    "resource-models", "resource-request", "resource-complete", "resource-challenge", "resource-prove",
     "journal-init-acquire", "journal-init-complete", "update-journal-evidence",
     "update-safety", "update-resume-status", "update-reserve", "update-release",
     "update-hold-status", "telemetry-consent", "telemetry-report", "update-event",
@@ -49,7 +49,7 @@ def test_exact_route_inventory_matches_authoritative_rate_policy():
         else:
             assert comparator.id == "STOP_OBSERVER_ROUTE"
             routes.append(OBSERVER)
-    assert len(routes) == len(set(routes)) == 37
+    assert len(routes) == len(set(routes)) == 39
     assert set(routes) == EXPECTED
     assert {route.rsplit("/", 1)[1] for route in routes} == set(ROUTE_LIMITS)
 

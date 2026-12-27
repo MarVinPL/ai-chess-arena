@@ -374,8 +374,10 @@ class WorkerPreparationRequests:
                            "AND state='idle_confirmed' AND job_id IS NULL AND deadline IS NULL",
                            (now, worker_id))
             elif row == ('unknown', None, None):
+                from remote_worker_assignment import proven_preparation
                 from remote_worker_jobs import consume_clean_restart_recovery
-                if not consume_clean_restart_recovery(db, worker_id, now):
+                # An interrupted #853 download resumes its own hold, still UNKNOWN.
+                if not (resume and proven_preparation(db, worker_id)) and not consume_clean_restart_recovery(db, worker_id, now):
                     raise ValueError('Worker not confirmed idle')
             else:
                 raise ValueError('Worker not confirmed idle')
