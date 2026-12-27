@@ -195,6 +195,12 @@ Arena nie łączy się z telefonem. `worker_command_admin.py` zapisuje polecenie
 
 `worker_push.py` wysyła przez Firebase Cloud Messaging (HTTP v1) powiadomienie, że polecenie czeka. Dzieje się to w osobnym wątku po zapisaniu polecenia, bez ponawiania. Powiadomienie niczego nie wykonuje: po dotknięciu otwiera się aplikacja, która odbiera polecenie zwykłym odpytaniem. Błąd Firebase nie wpływa na polecenie. Token telefonu jest w `worker_push_tokens`.
 
+## Modele na telefonach (`worker_model_sync.py`)
+
+Plik GGUF na telefonie jest nieużywany, gdy nie należy do turnieju w stanie `planned`, `running`, `stopped` albo `failed`, nie jest modelem, który telefon ostatnio zgłosił jako gotowy, i nie jest paczką Qwen4. Panel pokazuje dla takich plików „Usuń nieużywane”.
+
+Z `ARENA_WORKER_MODEL_SYNC=1` (domyślnie wyłączone, wymaga też `ARENA_WORKER_REMOTE_COMMANDS=1`) turniej czekający na telefon sam go przygotowuje: `stop`, `download` (dla pliku obecnego na telefonie tylko sprawdza go i wybiera) i `start`, każde po potwierdzeniu poprzedniego, z aktorem `sync`. Gdy telefon zgłosi brak miejsca, najpierw znika największy nieużywany plik. Jeden model dostaje jeden telefon. Po trzech pobraniach tego samego modelu w godzinę serwer przestaje próbować. Telefon liczący ruch albo zatrzymany z panelu przez człowieka jest pomijany, a zgoda „Pozwól sterować z panelu”, warunek Wi-Fi i blokada usuwania wczytanego modelu działają po stronie telefonu bez zmian. Kontrola przed startem i oczekiwanie przed partią wywołują ten sam krok.
+
 ## Turniej rusza dalej po restarcie serwera (`tournament_auto_resume.py`)
 
 Przy starcie `db_init` zapamiętuje w tabeli `tournament_auto_resume` turniej, który działał i ma checkpoint, zanim zmieni jego stan na `stopped`. Wątek startów wstawia wtedy prośbę z aktorem `restart`, ważną godzinę, i co 5 s wywołuje zwykłe `start_tournament`. Partia rusza od ostatniego zapisanego ruchu, a przerwany ruch jest liczony od nowa. Kolejny restart w czasie czekania ponawia prośbę i nie liczy się jako próba.

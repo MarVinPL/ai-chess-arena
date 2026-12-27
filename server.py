@@ -26,6 +26,7 @@ import tournament_auto_resume
 import tournament_checkpoint
 import tournament_notifications
 import tournament_start_requests
+import worker_model_sync
 
 import tournament_statistics
 import tournament_eta
@@ -912,6 +913,14 @@ PHONE_LOST_MESSAGE = ('Turniej wstrzymany: telefon nie dokończył ruchu mimo po
                       'Zapisane ruchy zostają. Sprawdź telefon i naciśnij Wznów.')
 
 
+def _prepare_phone_models(digests):
+    """#1043: fetch or select the models a waiting tournament needs (off by default)."""
+    try:
+        worker_model_sync.prepare(DB, digests)
+    except Exception as error:  # e.g. a locked database; the next call tries again
+        print(f'Phone model preparation failed: {type(error).__name__}: {error}', flush=True)
+
+
 class _PhoneWaker:
     """#1040: panel command Start for a silent phone while the tournament runs."""
     SILENT_SECONDS = 120
@@ -929,6 +938,7 @@ class _PhoneWaker:
             self.wake([player])
 
     def wake(self, players):
+        _prepare_phone_models([player.get('model_sha256') for player in players])
         try:
             tournament_auto_resume.wake_phones(
                 DB, self.tournament_id, models=[player.get('model_sha256') for player in players])
@@ -1748,6 +1758,10 @@ def start_tournament(tournament_id):
         with model_store.MODEL_LIFECYCLE_LOCK:
             preflight = tournament_preflight(tournament_id)
         if not preflight['ready']:
+            if preflight.get('only_phones_missing') and worker_model_sync.enabled():
+                blocked = {entry['model_id'] for entry in preflight['blocked']}
+                _prepare_phone_models([entry.get('sha256') for entry in preflight['entrants']
+                                       if entry['model_id'] in blocked][:2])
             failure = (TournamentPhonesNotReadyError if preflight.get('only_phones_missing')
                        else TournamentPreflightError)
             raise failure(_preflight_error_message(preflight))
