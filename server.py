@@ -908,7 +908,35 @@ def _require_phone_pair_ready(delivery, white, black, variant):
                 f"Brak gotowego telefonu dla {player['name']} z protokołem v{protocol} ({engine})")
 
 
-def _wait_for_phone_pair(delivery, white, black, variant, *, clock=time.monotonic):
+PHONE_LOST_MESSAGE = ('Turniej wstrzymany: telefon nie dokończył ruchu mimo ponawiania. '
+                      'Zapisane ruchy zostają. Sprawdź telefon i naciśnij Wznów.')
+
+
+class _PhoneWaker:
+    """#1040: panel command Start for a silent phone while the tournament runs."""
+    SILENT_SECONDS = 120
+
+    def __init__(self, tournament_id, *, clock=time.monotonic):
+        self.tournament_id = tournament_id
+        self.clock = clock
+        self.job = None
+
+    def assigned(self, job_id, player):
+        """Called repeatedly while a phone holds this job and has not answered."""
+        if self.job is None or self.job[0] != job_id:
+            self.job = (job_id, self.clock())
+        elif self.clock() - self.job[1] >= self.SILENT_SECONDS:
+            self.wake([player])
+
+    def wake(self, players):
+        try:
+            tournament_auto_resume.wake_phones(
+                DB, self.tournament_id, models=[player.get('model_sha256') for player in players])
+        except Exception as error:  # e.g. a locked database; the next call tries again
+            print(f'Phone wake-up failed: {type(error).__name__}: {error}', flush=True)
+
+
+def _wait_for_phone_pair(delivery, white, black, variant, *, clock=time.monotonic, on_wait=lambda: None):
     """Give the phones of the next game time to report ready. False = stop requested."""
     deadline = clock() + tournament_start_requests.TTL_SECONDS
     announced = False
@@ -922,6 +950,7 @@ def _wait_for_phone_pair(delivery, white, black, variant, *, clock=time.monotoni
             if not announced:
                 set_live('waiting_for_phones', str(exc) + '. Partia zacznie się, gdy telefon zgłosi gotowość.')
                 announced = True
+        on_wait()
         if tournament_stop_event.wait(tournament_start_requests.POLL_SECONDS):
             return False
 
@@ -1403,13 +1432,15 @@ def tournament_loop(tournament_id):
         remote_worker_execution_view.current.begin_tournament(
             tournament_id, remote=phone_inference_enabled)
         if phone_inference_enabled:
-            from remote_worker_phone_move_provider import ArenaPhonePoolProvider
+            from remote_worker_phone_move_provider import ArenaPhonePoolProvider, PhoneMoveUnavailable
+            phone_waker = _PhoneWaker(tournament_id)
 
             def report_phone_assignment(worker_id, job_id, fen, player):
                 # Arena controls the FEN and worker association: this event
                 # powers the Android read-only board, NOT local phone state.
                 # The provider repeats this call while it waits: one job is
                 # one journal event, repeats only refresh the live timestamp.
+                phone_waker.assigned(job_id, player)
                 if (not remote_worker_execution_view.current.note_assignment(
                         pairing['id'], worker_id, job_id) and refresh_live(job_id)):
                     return
@@ -1421,8 +1452,18 @@ def tournament_loop(tournament_id):
                     pairing_id=pairing['id'],
                 )
 
+            def report_phone_missing(player):
+                # The game keeps its checkpoint and goes on when a phone is ready.
+                if get_live().get('stage') != 'waiting_for_phones':
+                    set_live('waiting_for_phones',
+                             f"Brak gotowego telefonu dla {player.get('name')}. Zapisane ruchy zostają, "
+                             'partia ruszy dalej, gdy telefon zgłosi gotowość.',
+                             model=player.get('name'), pairing_id=pairing['id'])
+                phone_waker.wake([player])
+
             phone_move_provider = ArenaPhonePoolProvider(
                 DB, on_assignment=report_phone_assignment,
+                wait_seconds=tournament_auto_resume.WAIT_SECONDS, on_waiting=report_phone_missing,
             )
         game_runner = select_game_runner(
             'local',
@@ -1430,6 +1471,7 @@ def tournament_loop(tournament_id):
                 tournament_runtime, move_provider=phone_move_provider,
             ),
         )
+        phone_lost = False
         while True:
             if tournament_stop_event.is_set():
                 break
@@ -1451,7 +1493,8 @@ def tournament_loop(tournament_id):
             runtime_context['execution_phase'] = 'game'
             variant = checkpoint.get('variant', 'standard') if checkpoint else 'elimination'
             if phone_move_provider is not None:
-                if not _wait_for_phone_pair(phone_move_provider.delivery, white, black, variant):
+                if not _wait_for_phone_pair(phone_move_provider.delivery, white, black, variant,
+                                            on_wait=lambda: phone_waker.wake([white, black])):
                     break
             if checkpoint:
                 _validate_tournament_checkpoint(tournament_id, checkpoint, pairing, white, black)
@@ -1524,6 +1567,11 @@ def tournament_loop(tournament_id):
                     if tournament_stop_event.is_set() or 'Turniej zatrzymany przez operatora' in str(exc):
                         result = {'status': 'stopped', 'fen': exc.fen,
                                   'moves': exc.move_records, 'move_times': exc.move_times}
+                    elif phone_move_provider is not None and isinstance(exc.__cause__, PhoneMoveUnavailable):
+                        # #1040: a missing phone is not a chess result. Keep the moves.
+                        phone_lost = True
+                        tournament_error = str(exc)
+                        result = {'status': 'stopped'}
                     else:
                         failed_player = players.get(exc.model_id)
                         if failed_player and exc.budget_observations:
@@ -1617,9 +1665,9 @@ def tournament_loop(tournament_id):
             raise RuntimeError('Nie potwierdzono zatrzymania silnika: ' + str(cancel_errors[0]))
         with league.connect() as c:
             unfinished = c.execute("SELECT COUNT(*) FROM tournament_pairings WHERE tournament_id=? AND status IN ('pending','running')", (tournament_id,)).fetchone()[0]
-            status = 'completed' if unfinished == 0 else ('stopped' if tournament_stop_event.is_set() else 'failed')
+            status = 'completed' if unfinished == 0 else ('stopped' if phone_lost or tournament_stop_event.is_set() else 'failed')
             c.execute('UPDATE tournaments SET status=? WHERE id=?', (status, tournament_id))
-        set_live('completed' if status == 'completed' else status, 'Turniej zakończony' if status == 'completed' else ('Turniej wstrzymany; możliwe wznowienie' if status == 'stopped' else 'Turniej zakończony błędem'), tournament_id=tournament_id)
+        set_live('completed' if status == 'completed' else status, 'Turniej zakończony' if status == 'completed' else (PHONE_LOST_MESSAGE if status == 'stopped' and phone_lost else 'Turniej wstrzymany; możliwe wznowienie' if status == 'stopped' else 'Turniej zakończony błędem'), tournament_id=tournament_id)
         if status == 'completed':
             try:
                 admission_result = league.finalize_late_admission_batch(tournament_id)
