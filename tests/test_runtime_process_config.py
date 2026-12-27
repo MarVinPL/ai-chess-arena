@@ -4,7 +4,7 @@ import pytest
 
 from runtime_process_config import (
     RuntimeProcessConfigError, background_jobs_enabled, resolve_log_directory,
-    resolve_process_settings,
+    resolve_managed_models_directory, resolve_process_settings,
 )
 
 
@@ -128,3 +128,51 @@ def test_api_process_starts_serves_and_shuts_down_with_isolated_parameters(tmp_p
             process.wait(timeout=5)
         if process.stdout:
             process.stdout.close()
+
+
+def test_managed_models_default_to_application_directory(tmp_path):
+    assert resolve_managed_models_directory({}, root=tmp_path) == tmp_path / "managed-models"
+
+
+def test_managed_models_follow_configured_or_linked_database(tmp_path):
+    data = tmp_path / "data"
+    release = tmp_path / "release"
+    data.mkdir()
+    release.mkdir()
+    (data / "arena.sqlite3").touch()
+    (release / "arena.sqlite3").symlink_to(data / "arena.sqlite3")
+    expected = data / "managed-models"
+    assert resolve_managed_models_directory({}, root=release) == expected
+    assert resolve_managed_models_directory(
+        {"ARENA_DATABASE_PATH": str(data / "arena.sqlite3")}, root=release) == expected
+    assert not expected.exists()
+
+
+def test_managed_models_directory_can_be_set_explicitly(tmp_path):
+    explicit = tmp_path / "gguf"
+    assert resolve_managed_models_directory(
+        {"ARENA_MANAGED_MODELS_DIR": str(explicit)}, root=tmp_path) == explicit
+
+
+@pytest.mark.parametrize("value", ["", "relative", "/tmp/../models"])
+def test_managed_models_directory_rejects_unsafe_paths(value, tmp_path):
+    with pytest.raises(RuntimeProcessConfigError, match="ARENA_MANAGED_MODELS_DIR"):
+        resolve_managed_models_directory({"ARENA_MANAGED_MODELS_DIR": value}, root=tmp_path)
+
+
+def test_all_model_store_users_share_the_configured_directory(tmp_path):
+    import os
+    import subprocess
+    import sys
+
+    script = (
+        "import server; from pathlib import Path; "
+        f"expected=Path({str(tmp_path / 'managed-models')!r}); "
+        "assert server.MODEL_DIR == expected; "
+        "assert server.league.MODEL_DIR == expected; "
+        "assert server.model_store.MANAGED_DIR == expected; "
+        "assert not expected.exists()"
+    )
+    env = dict(os.environ, PYTHONPATH=".", ARENA_DATABASE_PATH=str(tmp_path / "arena.sqlite3"))
+    env.pop("ARENA_MANAGED_MODELS_DIR", None)
+    subprocess.run([sys.executable, "-c", script], check=True, env=env)

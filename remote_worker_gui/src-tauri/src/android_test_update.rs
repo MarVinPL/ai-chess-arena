@@ -181,10 +181,21 @@ mod android {
         if dir.exists() { std::fs::remove_dir_all(&dir).map_err(|_| "Nie można wyczyścić starych pobrań")?; }
         std::fs::create_dir_all(&dir).map_err(|_| "Nie można przygotować katalogu APK")?;
         let url = Url::parse(&release.apk.download_url).map_err(|_| "Nieprawidłowy adres APK")?;
-        crate::android_update_download::receive_apk(&client(Duration::from_secs(900))?, url, |_| false,
-            &release.apk, &target, |received, total| {
-                let _ = app.emit("test-app-update-progress", serde_json::json!({"received": received, "total": total}));
-            }).await?;
+        // #855: Android downloads in the background; the app's own transfer is the last resort.
+        use crate::android_apk_system_download::{fetch, AndroidApkDownloads, Halt, LIMITS};
+        let system = fetch(&AndroidApkDownloads, &[url.as_str()], &release.apk.expected_sha256, &release.apk, &target,
+            &LIMITS, |received, waiting| {
+                let _ = app.emit("test-app-update-progress",
+                    serde_json::json!({"received": received, "total": release.apk.size, "waiting": waiting}));
+            }).await;
+        match system {
+            Ok(()) => return Ok(target),
+            Err(Halt::Stop(reason)) => return Err(reason),
+            Err(Halt::Source(reason)) => crate::android_update_download::receive_apk(
+                &client(Duration::from_secs(900))?, url, |_| false, &release.apk, &target, |received, total| {
+                    let _ = app.emit("test-app-update-progress", serde_json::json!({"received": received, "total": total}));
+                }).await.map_err(|own| format!("{reason}. Pobieranie w aplikacji: {own}"))?,
+        }
         Ok(target)
     }
 

@@ -40,10 +40,10 @@ integer IDs; consumers must not round them through floating point.
 | sequence | integer 1..999999, reserved sequence (also retained for Latest) |
 | version_name | canonical X.Y.Z; each component 0..999, no leading zeros |
 | channel | Latest or Pre-release |
-| release_tag | worker-vX.Y.Z (Latest) or worker-vX.Y.Z-test.N (Pre-release), N 1..999999 |
+| release_tag | worker-android-vX.Y.Z (Latest) or worker-android-vX.Y.Z-test.N (Pre-release), N 1..999999; versions before 0.1.20 use worker-v |
 | release_id | positive integer, GitHub Release ID |
 | asset_id | positive integer, published APK asset ID |
-| asset_name | ai-chess-arena-worker-vX.Y.Z-arm64.apk or ai-chess-arena-worker-vX.Y.Z-testN-arm64.apk |
+| asset_name | ai-chess-arena-worker-android-vX.Y.Z-arm64.apk or ai-chess-arena-worker-android-vX.Y.Z-testN-arm64.apk; versions before 0.1.20 use worker-v |
 | asset_size | positive integer bytes, less than 209715200 |
 | signed_apk_sha256 | 64 hex, exact published APK |
 | unsigned_apk_sha256 | 64 hex, APK before original-key signing |

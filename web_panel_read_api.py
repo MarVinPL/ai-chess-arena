@@ -29,6 +29,7 @@ import remote_worker_version_reports
 import runtime_executor
 import tournament_eta
 import tournament_notifications
+import tournament_start_requests
 import tournament_statistics
 from remote_worker_registry import registry_snapshot
 import worker_command_admin
@@ -857,15 +858,16 @@ def dispatch_panel_read(self, path, raw_path, user, *, DB, lock, state, get_live
     elif path == '/api/league/engine':
         self.send_json(league.elo_ratings('AI_ENGINE'))
     elif path == '/api/storage':
-        status = league.storage_status()
         managed = model_store.MANAGED_DIR
-        managed.mkdir(mode=0o700, parents=True, exist_ok=True)
+        try:
+            status = league.storage_status()
+            status['managed_models'], usage = league.read_model_directory(managed)
+        except OSError as exc:
+            print(f'Model store read failed: {exc}', flush=True)
+            self.send_json({'error': 'Magazyn modeli jest niedostępny.'}, 503)
+            return
         status['managed_directory'] = str(managed)
-        status['managed_models'] = [
-            {'filename': p.name, 'size_bytes': p.stat().st_size}
-            for p in sorted(managed.glob('*.gguf')) if p.is_file()
-        ]
-        status['managed_free_bytes'] = __import__('shutil').disk_usage(managed).free
+        status['managed_free_bytes'] = usage.free
         self.send_json(status)
     elif re.fullmatch(r'/api/tournaments/[1-9][0-9]{0,17}/bundle', path):
         tournament_id = int(path.split('/')[3])
@@ -927,7 +929,9 @@ def dispatch_panel_read(self, path, raw_path, user, *, DB, lock, state, get_live
             if not exists:
                 self.send_json({'error': 'Nie znaleziono turnieju'}, 404)
             else:
-                self.send_json(tournament_preflight(tournament_id))
+                self.send_json({
+                    **tournament_preflight(tournament_id),
+                    'start_waits_until': tournament_start_requests.waiting_until(league.DB, tournament_id)})
         except (ValueError, IndexError):
             self.send_json({'error': 'Nieprawidłowy identyfikator turnieju'}, 422)
     elif path == '/api/tournaments':
