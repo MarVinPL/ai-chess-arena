@@ -23,6 +23,10 @@ class PhoneMoveUnavailable(RuntimeError):
     """An assigned phone move could not be safely completed."""
 
 
+class PhoneMoveLost(PhoneMoveUnavailable):
+    """This job will bring no move; the same position may be given to a phone again."""
+
+
 NORD_DISPATCH_ENV = "ARENA_NORD_DISPATCH_ENABLED"
 
 
@@ -125,7 +129,7 @@ class ArenaPhoneMoveProvider:
                 },
             )
         except ValueError as exc:
-            raise PhoneMoveUnavailable("Phone not ready for this Arena model") from exc
+            raise PhoneMoveLost("Phone not ready for this Arena model") from exc
 
         if self.on_assignment is not None:
             # Owner-provided callback publishes Arena state. It must not
@@ -139,11 +143,11 @@ class ArenaPhoneMoveProvider:
                 # reconciliation; never mark a stopped job idle.
                 raise PhoneMoveUnavailable("Arena paused the remote inference")
             if self.clock() - started >= self.timeout_seconds:
-                raise PhoneMoveUnavailable("Remote inference expired")
+                raise PhoneMoveLost("Remote inference expired")
             try:
                 uci = self.delivery.read_arena_result(self.worker_id, job_id)
             except ValueError as exc:
-                raise PhoneMoveUnavailable("Remote result lease invalid") from exc
+                raise PhoneMoveLost("Remote result lease invalid") from exc
             if uci is not None:
                 # Do not release the phone here. The Arena runner must first
                 # build the move record, then atomically commit its checkpoint
@@ -182,10 +186,19 @@ class ArenaPhonePoolProvider:
     """Pick a ready phone per model and never fall back after remote dispatch.
 
     Explicit opt-in only. Arena remains the one tournament checkpoint writer.
+
+    With ``wait_seconds`` a missing phone or a lost move does not end the game
+    (#1040): the provider waits that long for a ready phone, calling ``on_waiting``
+    every 10 seconds, and gives one position out at most ``MAX_ATTEMPTS`` times.
     """
 
+    MAX_ATTEMPTS = 3
+
     def __init__(self, database, *, on_assignment=None, clock=time.time,
-                 sleep=time.sleep, timeout_seconds=600):
+                 sleep=time.sleep, timeout_seconds=600,
+                 wait_seconds=0, on_waiting=None):
+        self.wait_seconds = wait_seconds
+        self.on_waiting = on_waiting
         self.database = database
         self.delivery = WorkerInferenceDelivery(database, clock=clock)
         self.on_assignment = on_assignment
@@ -215,6 +228,37 @@ class ArenaPhonePoolProvider:
             protocol, engine = required_readiness(engine, variant)
         except ValueError as exc:
             raise PhoneMoveUnavailable("Player engine is not available for phones") from exc
+        attempts = 0
+        while True:
+            worker_id, native_v4 = self._wait_for_phone(player, sha256, engine, protocol, stop_event)
+            try:
+                return self._assign(worker_id, native_v4, engine, board, player, stop_event, kwargs)
+            except PhoneMoveLost:
+                attempts += 1
+                if not self.wait_seconds or attempts >= self.MAX_ATTEMPTS:
+                    raise
+
+    def _wait_for_phone(self, player, sha256, engine, protocol, stop_event):
+        deadline = None
+        while True:
+            worker_id, native_v4 = self._find_phone(sha256, engine, protocol)
+            if worker_id is not None:
+                return worker_id, native_v4
+            if deadline is None:
+                next_notice = self.clock()
+                deadline = next_notice + self.wait_seconds
+            if self.clock() >= deadline:
+                raise PhoneMoveUnavailable(
+                    "No ready phone with the required model; remote execution stays blocked"
+                )
+            if stop_event is not None and stop_event.is_set():
+                raise PhoneMoveUnavailable("Arena stopped waiting for a phone")
+            if self.on_waiting is not None and self.clock() >= next_notice:
+                self.on_waiting(player)
+                next_notice = self.clock() + 10
+            self.sleep(1)
+
+    def _find_phone(self, sha256, engine, protocol):
         try:
             if engine == "nord":
                 # #869: only a phone that announced v5 + nord; no fallback.
@@ -229,10 +273,9 @@ class ArenaPhonePoolProvider:
                     worker_id = self.delivery.find_ready_worker(sha256, protocol)
         except ValueError as exc:
             raise PhoneMoveUnavailable("Player model has no verified SHA-256") from exc
-        if worker_id is None:
-            raise PhoneMoveUnavailable(
-                "No ready phone with the required model; remote execution stays blocked"
-            )
+        return worker_id, native_v4
+
+    def _assign(self, worker_id, native_v4, engine, board, player, stop_event, kwargs):
         provider = ArenaPhoneMoveProvider(
             self.database, worker_id, clock=self.clock, sleep=self.sleep,
             timeout_seconds=self.timeout_seconds,

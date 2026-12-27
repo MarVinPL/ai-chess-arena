@@ -1089,12 +1089,12 @@ pub(crate) async fn announce_phone_ready(
     }
     let response = update_http_client()?.post(endpoint)
         .json(&body)
-        .send().await.map_err(|_| "Arena jest niedostępna podczas zgłoszenia gotowości")?;
+        .send().await.map_err(|_| crate::arena_link::UNREACHABLE)?;
     if !response.status().is_success() {
-        return Err("Arena odmówiła przyjęcia gotowości lokalnego Workera".into());
+        return Err(crate::arena_link::refusal(response.status(), "Arena odmówiła przyjęcia gotowości lokalnego Workera"));
     }
     let value: Value = crate::bounded_json_response(response, 4096).await
-        .map_err(|_| "Nieprawidłowe potwierdzenie gotowości".to_owned())?;
+        .map_err(|e| crate::arena_link::body_error(e, "Nieprawidłowe potwierdzenie gotowości"))?;
     if value.get("authenticated").and_then(Value::as_bool) != Some(true)
         || value.get("source").and_then(Value::as_str) != Some("coordinator")
         || value.get("worker_id").and_then(Value::as_str) != Some(worker_id)
@@ -1186,12 +1186,12 @@ pub(crate) async fn submit_bound_inference_move(
             "worker_id": worker_id, "token": machine_token, "nonce": nonce,
             "result": inference_result_payload(job_id, uci, lease)?,
         }))
-        .send().await.map_err(|_| "Nie udało się przesłać wyniku do Areny")?;
+        .send().await.map_err(|_| crate::arena_link::UNREACHABLE)?;
     if !response.status().is_success() {
-        return Err("Arena odrzuciła nielegalny lub nieaktualny ruch".into());
+        return Err(crate::arena_link::refusal(response.status(), "Arena odrzuciła nielegalny lub nieaktualny ruch"));
     }
     let body: Value = crate::bounded_json_response(response, 4096).await
-        .map_err(|_| "Nieprawidłowe potwierdzenie wyniku".to_owned())?;
+        .map_err(|e| crate::arena_link::body_error(e, "Nieprawidłowe potwierdzenie wyniku"))?;
     if body.get("authenticated").and_then(Value::as_bool) != Some(true)
         || body.get("source").and_then(Value::as_str) != Some("coordinator")
         || body.get("worker_id").and_then(Value::as_str) != Some(worker_id)
@@ -1288,12 +1288,12 @@ pub(crate) async fn fetch_native_inference_job(
         .json(&serde_json::json!({
             "worker_id": worker_id, "token": machine_token, "nonce": nonce,
         }))
-        .send().await.map_err(|_| "Brak połączenia z kolejką Areny")?;
+        .send().await.map_err(|_| crate::arena_link::UNREACHABLE)?;
     if !response.status().is_success() {
-        return Err("Arena odmówiła odczytu zadania".into());
+        return Err(crate::arena_link::refusal(response.status(), "Arena odmówiła odczytu zadania"));
     }
     let body: Value = crate::bounded_json_response(response, 32 * 1024).await
-        .map_err(|_| "Nieprawidłowa odpowiedź zadania".to_owned())?;
+        .map_err(|e| crate::arena_link::body_error(e, "Nieprawidłowa odpowiedź zadania"))?;
     if body.get("authenticated").and_then(Value::as_bool) != Some(true)
         || body.get("source").and_then(Value::as_str) != Some("coordinator")
         || body.get("worker_id").and_then(Value::as_str) != Some(worker_id)
@@ -1440,12 +1440,12 @@ pub(crate) async fn fetch_my_approved_gguf(
         .json(&serde_json::json!({
             "worker_id": worker_id, "token": machine_token, "nonce": nonce
         }))
-        .send().await.map_err(|_| "Brak połączenia z rejestrem Areny")?;
+        .send().await.map_err(|_| crate::arena_link::UNREACHABLE)?;
     if !response.status().is_success() {
-        return Err("Arena odmówiła udostępnienia metadanych modelu".into());
+        return Err(crate::arena_link::refusal(response.status(), "Arena odmówiła udostępnienia metadanych modelu"));
     }
     let body: Value = crate::bounded_json_response(response, 4096).await
-        .map_err(|_| "Nieprawidłowa odpowiedź rejestru GGUF".to_owned())?;
+        .map_err(|e| crate::arena_link::body_error(e, "Nieprawidłowa odpowiedź rejestru GGUF"))?;
     let approved = verify_assigned_model_source_reply(
         &body, worker_id, &nonce, assigned_digest)?;
     let current = fetch_native_inference_job(base, worker_id, machine_token).await?;
@@ -1603,12 +1603,12 @@ pub(crate) async fn poll_pause_instruction(
         .json(&serde_json::json!({
             "worker_id": worker_id, "token": machine_token, "nonce": nonce
         }))
-        .send().await.map_err(|_| "Nie można pobrać polecenia pauzy")?;
+        .send().await.map_err(|_| crate::arena_link::UNREACHABLE)?;
     if !reply.status().is_success() {
-        return Err("Koordynator nie potwierdził polecenia pauzy".into());
+        return Err(crate::arena_link::refusal(reply.status(), "Koordynator nie potwierdził polecenia pauzy"));
     }
     let body: Value = crate::bounded_json_response(reply, 4096).await
-        .map_err(|_| "Nieprawidłowa odpowiedź koordynatora".to_string())?;
+        .map_err(|e| crate::arena_link::body_error(e, "Nieprawidłowa odpowiedź koordynatora"))?;
     verify_pause_poll_reply(&body, worker_id, &nonce)
 }
 

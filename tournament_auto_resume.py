@@ -8,7 +8,8 @@ a normal waiting request (``tournament_start_requests``) that goes through
 One checkpoint gets at most three automatic starts; a new saved move resets the
 count. While phones are missing, those that recently played this tournament's
 models get the ordinary panel command ``start``: the app stops taking jobs after
-a network error and would otherwise wait for a tap.
+a network error and would otherwise wait for a tap. The running tournament sends
+the same command when the phone to move stays silent (#1040).
 """
 from contextlib import closing
 import sqlite3
@@ -56,6 +57,44 @@ def manual_start(path, tournament_id):
     with closing(sqlite3.connect(path, timeout=10)) as db, db:
         db.execute(_SCHEMA)
         db.execute('DELETE FROM tournament_auto_resume WHERE tournament_id=?', (tournament_id,))
+
+
+def wake_phones(path, tournament_id, *, models=None, clock=time.time):
+    """Send the panel command ``start`` to the silent phones of this tournament.
+
+    ``models`` (SHA-256) limits it to the phones that play these models. An app that
+    is already taking jobs ignores the command, so a computing phone is not disturbed.
+    """
+    import worker_command_admin
+    if not worker_command_admin.enabled():
+        return
+    from remote_worker_commands import CommandRefused, WorkerCommands
+    from worker_push import notify_in_background
+    commands = WorkerCommands(path, clock=clock)
+    now = clock()
+    with closing(sqlite3.connect(path, timeout=10)) as db:
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                      "AND name='worker_inference_capabilities'").fetchone() is None:
+            return
+        workers = [row[0] for row in db.execute(
+            '''SELECT DISTINCT c.worker_id,c.model_sha256 FROM worker_inference_capabilities c
+            JOIN model_versions v ON v.sha256=c.model_sha256
+            JOIN tournament_entries e ON e.version_id=v.id
+            WHERE e.tournament_id=? AND c.checked_at>? AND c.checked_at<?''',
+            (tournament_id, now - RECENT_SECONDS, now - READY_SECONDS)) if models is None or row[1] in models]
+        last = {worker_id: db.execute(
+            "SELECT kind,created_at FROM worker_remote_commands WHERE worker_id=? "
+            "AND kind IN ('start','stop') ORDER BY seq DESC LIMIT 1", (worker_id,)).fetchone()
+            for worker_id in workers}
+    for worker_id in workers:
+        kind, at = last[worker_id] or (None, 0)
+        if kind == 'stop' or now - at < WAKE_SECONDS:
+            continue  # stopped from the panel, or asked a moment ago
+        try:
+            command = commands.send(worker_id, 'start', actor=ACTOR)
+        except CommandRefused:
+            continue  # panel control is off on the phone, or another command waits
+        notify_in_background(commands, command['command_id'])
 
 
 class TournamentAutoResume:
@@ -133,37 +172,5 @@ class TournamentAutoResume:
         elif state == 'queued':
             self._show('waiting_for_phones', 'Serwer został uruchomiony ponownie. Turniej ruszy sam od '
                        'ostatniego zapisanego ruchu, gdy telefony zgłoszą gotowość.', tournament_id)
-            self._wake_phones(tournament_id)
+            wake_phones(self.path, tournament_id, clock=self.clock)
         return state
-
-    def _wake_phones(self, tournament_id):
-        import worker_command_admin
-        if not worker_command_admin.enabled():
-            return
-        from remote_worker_commands import CommandRefused, WorkerCommands
-        from worker_push import notify_in_background
-        commands = WorkerCommands(self.path, clock=self.clock)
-        now = self.clock()
-        with closing(self._db()) as db:
-            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
-                          "AND name='worker_inference_capabilities'").fetchone() is None:
-                return
-            workers = [row[0] for row in db.execute(
-                '''SELECT DISTINCT c.worker_id FROM worker_inference_capabilities c
-                JOIN model_versions v ON v.sha256=c.model_sha256
-                JOIN tournament_entries e ON e.version_id=v.id
-                WHERE e.tournament_id=? AND c.checked_at>? AND c.checked_at<?''',
-                (tournament_id, now - RECENT_SECONDS, now - READY_SECONDS))]
-            last = {worker_id: db.execute(
-                "SELECT kind,created_at FROM worker_remote_commands WHERE worker_id=? "
-                "AND kind IN ('start','stop') ORDER BY seq DESC LIMIT 1", (worker_id,)).fetchone()
-                for worker_id in workers}
-        for worker_id in workers:
-            kind, at = last[worker_id] or (None, 0)
-            if kind == 'stop' or now - at < WAKE_SECONDS:
-                continue  # stopped from the panel, or asked a moment ago
-            try:
-                command = commands.send(worker_id, 'start', actor=ACTOR)
-            except CommandRefused:
-                continue  # panel control is off on the phone, or another command waits
-            notify_in_background(commands, command['command_id'])

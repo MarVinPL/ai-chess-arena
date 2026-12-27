@@ -140,6 +140,8 @@ const game={tournament_id:10,game:1,games:2,move:14,color:'black',model:'Llama 3
  assert.match(say({state:'unconfirmed'},{job:'blocked'})[1],/Zezwól na aktualizację teraz/);
  assert.equal(say({state:'my_move'},{job:'no_native_model'})[0],'Brak modelu w telefonie');
  assert.equal(say(null,{},true)[0],'Stan Areny nieznany');
+ // #1039: a lost connection is not "stopped"; the phone goes on by itself.
+ assert.deepEqual(say({...game,state:'my_move'},{job:'arena_unreachable'}).slice(0,2),['Brak łączności z Areną','Telefon próbuje dalej sam. Nic nie musisz robić.']);
  // A stopped phone says so first, with the reason and what waits for it.
  let stopped=say({...game,state:'opponent_move'},{enabled:false,running:false,error:'Brak sieci.'});
  assert.equal(stopped[0],'Zatrzymany po błędzie');assert.match(stopped[1],/^Brak sieci\\. Naciśnij Start.*Turniej #10 trwa\\.$/);

@@ -120,3 +120,7 @@ Bilet czystego restartu dostaje tylko bezczynny Worker. Dla pozostałych `recove
 2. Powstaje jednorazowy bilet jak przy czystym restarcie, a następne `ready` zmienia stan na `idle_confirmed`. Aplikacja wysyła `ready` tylko wtedy, gdy nic nie liczy.
 
 Sam upływ czasu nie zwalnia telefonu. Blokada lub pauza aktualizacji, oczekujące wznowienie, konserwacja, rezerwacja zasobów i przekazanie do nadzorcy STOP nadal go zatrzymują. Każda inna zmiana stanu Workera, w tym cofnięcie tokenu, unieważnia zapis. Checkpoint i ruchy pozostają nietknięte. Czysty restart nie kasuje już biletu Workera, który od poprzedniego restartu się nie zgłosił.
+
+## Ruch, który nie przyszedł na czas (#1040)
+
+Bez restartu serwera telefon, którego dzierżawa `running` wygasła, jest zwalniany w tych samych dwóch krokach i z tymi samymi blokadami. Pierwszy uwierzytelniony `job-poll` po terminie usuwa przydział i nieodebrany wynik, ustawia `unknown` i tworzy jednorazowy bilet. Następne `ready` przywraca `idle_confirmed`. Do tego czasu przydział zostaje. Dotyczy to też zadania porzuconego po zatrzymaniu turnieju, więc nie trzeba czyścić bazy ręcznie.

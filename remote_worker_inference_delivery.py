@@ -301,8 +301,8 @@ class WorkerInferenceDelivery:
     def poll_authenticated_assignment(self, worker_id, *, machine_token):
         """Authenticate and read the assignment in one SQLite snapshot.
 
-        The first poll after the lease of a move cut off by a server restart
-        has run out also voids that move (#1020).
+        The first poll after the lease of a move has run out also voids that
+        move, with (#1020) or without (#1040) a server restart in between.
         """
         self.jobs._id(worker_id)
         with closing(self.jobs._db()) as db, db:

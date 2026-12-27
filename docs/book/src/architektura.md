@@ -185,7 +185,7 @@ Wątek turnieju zapamiętuje w pamięci procesu, które zadanie wydał (turniej,
 
 ## Start czekający na telefony (`tournament_start_requests.py`)
 
-Zgłoszenie gotowości telefonu jest ważne 30 s, więc start może czekać. Gdy preflight blokuje wyłącznie brak gotowego telefonu (`only_phones_missing`), panel proponuje czekanie i wysyła `/api/tournaments/start` z `wait_for_phones: true`. Prośba trafia do tabeli `tournament_start_requests`, a wątek serwera co 5 s wywołuje zwykłe `start_tournament` z tymi samymi kontrolami, najdłużej przez 20 minut. Każda inna odmowa kończy prośbę. Jednocześnie czeka najwyżej jedna. „Anuluj czekanie” (`/api/tournaments/stop`) ją cofa, a restart serwera unieważnia. Tak samo długo serwer czeka na oba telefony przed każdą partią (etap `waiting_for_phones`), zamiast od razu kończyć turniej błędem. W trakcie partii brak telefonu nadal ją przerywa.
+Zgłoszenie gotowości telefonu jest ważne 30 s, więc start może czekać. Gdy preflight blokuje wyłącznie brak gotowego telefonu (`only_phones_missing`), panel proponuje czekanie i wysyła `/api/tournaments/start` z `wait_for_phones: true`. Prośba trafia do tabeli `tournament_start_requests`, a wątek serwera co 5 s wywołuje zwykłe `start_tournament` z tymi samymi kontrolami, najdłużej przez 20 minut. Każda inna odmowa kończy prośbę. Jednocześnie czeka najwyżej jedna. „Anuluj czekanie” (`/api/tournaments/stop`) ją cofa, a restart serwera unieważnia. Tak samo długo serwer czeka na oba telefony przed każdą partią (etap `waiting_for_phones`), zamiast od razu kończyć turniej błędem. Brak telefonu w trakcie partii opisuje rozdział „Telefon milknie w trakcie partii”.
 
 Tą samą drogą turniej uruchamia skrypt na serwerze: `scripts/claude_tournament_command.py --db ŚCIEŻKA start ID` (oraz `cancel` i `status` z powodem odmowy). Serwer przyjmuje prośby skryptu tylko z `ARENA_HOST_TOURNAMENT_START=1`, domyślnie je odrzuca. Granicą jest dostęp do serwera i bazy.
 
@@ -203,3 +203,14 @@ Przy starcie `db_init` zapamiętuje w tabeli `tournament_auto_resume` turniej, k
 - Ten sam checkpoint dostaje najwyżej 3 automatyczne starty. Nowy zapisany ruch zeruje licznik. Po trzeciej próbie, po godzinie czekania albo przy innej odmowie status na żywo podaje powód.
 - Turniej bez checkpointu nie jest wznawiany (`failed`, `resume_blocked`).
 - Gdy brakuje telefonu, serwer co najwyżej co 2 minuty wysyła zwykłe polecenie `start` telefonom, które w ostatniej dobie zgłaszały model z tego turnieju. Pomija te, których ostatnim poleceniem z panelu był Stop, oraz te bez zgody na sterowanie. Wymaga `ARENA_WORKER_REMOTE_COMMANDS=1`.
+
+## Telefon milknie w trakcie partii (#1040)
+
+Brak ruchu z telefonu nie jest wynikiem szachowym, więc nie kasuje partii. `ArenaPhonePoolProvider` działa w turnieju tak:
+
+- Gdy żaden telefon z modelem na ruchu nie jest gotowy, partia czeka do godziny (etap `waiting_for_phones`). Checkpoint pozostaje bez zmian.
+- Gdy ruch nie przyjdzie w 10 minut, ta sama pozycja jest wydawana ponownie jako nowe zadanie, najwyżej 3 razy na ruch. Telefon jest najpierw zwalniany (rozdział o odzyskiwaniu Workerów).
+- Gdy to nie pomoże, turniej przechodzi w `stopped`, bez wpisu w `games` i bez rozstrzygania partii. „Wznów” rusza od ostatniego zapisanego ruchu.
+- Serwer wysyła `start` telefonom z modelem na ruchu: od razu, gdy partia czeka na telefon, a gdy telefon ma zadanie, po 2 minutach bez odpowiedzi. Obowiązują te same ograniczenia co po restarcie. Aplikacja, która już odbiera zadania, ignoruje to polecenie. Przed kolejną partią dostają je telefony obu graczy.
+
+Błąd silnika na serwerze nadal kończy partię jak dotąd.

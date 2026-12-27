@@ -124,3 +124,5 @@ Odczyt respektuje priorytet checkpointu, następnie pierwszą oczekującą parę
 ## Wznowienie po restarcie serwera (#1020)
 
 Turniej z checkpointem, który działał w chwili restartu, rusza sam od ostatniego zapisanego ruchu. Harmonogram, kolory i wyniki pozostają bez zmian. Zatrzymany ręcznie czeka na „Wznów”. Szczegóły: rozdział o architekturze.
+
+Telefon, który milknie w trakcie partii (#1040), nie kończy jej wynikiem `failed`. Partia czeka na niego, a po wyczerpaniu prób turniej jest wstrzymany z zachowanymi ruchami.
