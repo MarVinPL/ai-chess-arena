@@ -19,6 +19,7 @@ import model_store
 import remote_worker_smoke_test
 import runtime_executor
 import tournament_notifications
+import tournament_start_requests
 from model_exclusions import is_excluded_model_identity
 
 
@@ -278,7 +279,14 @@ def dispatch_panel_write(self, path, user, *, DB=None, lock, state, do_step, run
             elif path == '/api/models/register':
                 result = league.register_model(payload.get('name',''),payload.get('filename'),payload.get('source',''),payload.get('license',''),payload.get('metadata'),payload.get('format','PURE_AI'),bool(payload.get('license_verified',False)))
             elif path == '/api/tournaments/start':
-                result = start_tournament(int(payload.get('tournament_id', 0)))
+                tournament_id = int(payload.get('tournament_id', 0))
+                try:
+                    result = start_tournament(tournament_id)
+                except tournament_start_requests.PhonesNotReady:
+                    if payload.get('wait_for_phones') is not True:
+                        raise
+                    result = tournament_start_requests.TournamentStartRequests(league.DB).send(
+                        tournament_id, actor='panel')
             elif path == '/api/tournaments/admissions':
                 if get_tournament_thread() and get_tournament_thread().is_alive():
                     raise RuntimeError('Najpierw bezpiecznie zatrzymaj aktywny turniej')
@@ -295,7 +303,8 @@ def dispatch_panel_write(self, path, user, *, DB=None, lock, state, do_step, run
                     get_tournament_stop_event().set()
                     result = {'status': 'stop_requested', 'checkpoint_required': True}
                 else:
-                    result = {'status': 'not_running'}
+                    waited = tournament_start_requests.TournamentStartRequests(league.DB).close_open('cancelled')
+                    result = {'status': 'wait_cancelled' if waited else 'not_running'}
             elif path == '/api/models/download':
                 if payload.get('confirm_download') is not True:
                     raise ValueError('Wymagane jawne potwierdzenie pobrania')

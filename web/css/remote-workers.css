@@ -468,3 +468,4 @@
 .worker-action-target { font-family: var(--font-mono, monospace); font-size: .85rem; overflow-wrap: anywhere; }
 .worker-admin-field[hidden] { display: none; }
 #worker-hide-status:empty, #worker-hidden-status:empty { display: none; }
+.panel-toast { inset: auto 1rem calc(1rem + env(safe-area-inset-bottom)) 1rem; width: fit-content; max-width: min(30rem, calc(100vw - 2rem)); margin: 0 auto; box-sizing: border-box; padding: .75rem 1rem; border: 1px solid var(--ac-ln); border-radius: 12px; background: var(--s3); color: var(--tx); overflow-wrap: anywhere; pointer-events: none; }

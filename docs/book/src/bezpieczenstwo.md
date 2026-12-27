@@ -205,6 +205,10 @@ Zasoby `/assets/multi-board.css` i `/assets/multi-board.js` zostały dodane do d
 
 Zasoby `/assets/panel-alerts.css` i `/assets/panel-alerts.js` zostały dopisane do dokładnej, statycznej allowlisty w `web_panel_assets.py` (bez interpolacji ścieżek, z nagłówkami `Cache-Control: no-store` oraz `X-Content-Type-Options: nosniff`, wyłącznie za bramką sesji panelu WWW). Renderowanie treści powiadomień używa wyłącznie bezpiecznych węzłów DOM (`document.createElement`, `textContent`, `setAttribute`) bez `innerHTML`, a pasywny obserwator `window.fetch` operuje na `response.clone()` wyłącznie dla odczytów `GET` bez mutowania żądań i odpowiedzi.
 
+## Powiadomienia przeglądarki (#915)
+
+Service worker `/assets/panel-notify-sw.js` tylko pokazuje powiadomienia i otwiera panel po dotknięciu. Nie ma obsługi `fetch`, pamięci podręcznej ani push, więc nie widzi ruchu panelu i nie korzysta z zewnętrznej usługi. Treść powiadomień to nazwa akcji i identyfikator Workera albo tekst alertu operacyjnego, nigdy token ani hasło. Może być widoczna na ekranie blokady, dlatego powiadomienia włącza dopiero użytkownik.
+
 ## Granica bezpieczeństwa inspektora telemetrii per ruch (#658)
 
 Zasoby `/assets/move-telemetry.css` i `/assets/move-telemetry.js` są rejestrowane wyłącznie w statycznej allowliście `web_panel_assets.py` za bramką sesji przeglądarki (`Cache-Control: no-store`, `X-Content-Type-Options: nosniff`). Moduł kliencki `web/js/move-telemetry.js` buduje wszystkie węzły DOM przez `document.createElement` i wpisuje wartości wyłącznie przez `textContent` (bez `innerHTML`, `outerHTML` ani `insertAdjacentHTML`), eliminując ryzyko XSS przy wyświetlaniu nazw modeli, identyfikatorów workerów i komunikatów fallbacku/arbitra. Rozszerzenie `move_telemetry` w `web_panel_read_api.py` działa wyłącznie tylko-do-odczytu i nie otwiera nowych tras HTTP ani dostępu dla tokenów maszynowych.
@@ -304,6 +308,8 @@ Ukrywanie Workera (`/api/admin/worker-labels/hide`) jest kosmetyczne i odwracaln
 
 Pobieranie modelu z telefonu (#830, wariant A, decyzja Marcina 21.12.2026) to **świadome odstępstwo od S06**: rezerwację `prepare_gguf` zwalnia raport telefonu podpisany jego tokenem (`resource-complete`), a nie niezależny obserwator cleanup. Raport jest zapisywany osobno w `worker_resource_worker_reports` i nigdy nie trafia do `worker_resource_cleanup_evidence`; `reconcile()` dalej wymaga niezależnej obserwacji. Zwolnienie to jedna transakcja `BEGIN IMMEDIATE`: dokładny `reservation_id`, cel, skrót tokenu, brak konfliktu (`reconciliation_conflict`, #639), compare-and-delete rezerwacji i usunięcie starego wpisu `worker_inference_capabilities`, więc telefon musi ponownie zgłosić gotowość. Wadliwy telefon może zgłosić koniec za wcześnie; skutkiem jest odrzucenie zadania przez lokalną wyłączność operacji albo jego wygaśnięcie, nie zmiana checkpointu. Wygasła rezerwacja bez raportu wymaga ręcznego zwolnienia przez Admina; samo wygaśnięcie niczego nie zwalnia.
 
+Pierwsze pobranie przy stanie `unknown` (#853) wymaga jednorazowej zgody w `worker_preparation_challenges`. Wyzwanie wiąże Workera, rewizję poświadczenia (zmienia się przy rotacji i restarcie serwera), origin, dokładny artefakt z admission i niezmieniony wiersz `worker_job_safety`; jest ważne 60 s i liczy się tylko najnowsze. Deklaracja telefonu nie zastępuje kontroli Areny: w jednej transakcji `BEGIN IMMEDIATE` sprawdzane są token, wszystkie tabele konfliktów, niezastosowane wyniki, zadania bez zapisanego wyniku i niezakończone przekazania STOP. Błąd nie zużywa zgody i nie zostawia rezerwacji. Stan Workera pozostaje `unknown`, więc zgoda nie daje prawa do inferencji, gotowości v4 ani aktualizacji. Rezerwacja w stanie `unknown` przechodzi ponowną autoryzację tylko wtedy, gdy powstała ze zużytego wyzwania. Aplikacja z przejętym tokenem może skłamać o stanie telefonu; skutkiem jest najwyżej rezerwacja pobrania dopuszczonego pliku.
+
 ## Publiczna ikona karty przeglądarki (#809)
 
 Jedynymi nowymi zasobami dostępnymi bez sesji są trzy stałe pliki ikony: `/favicon.svg`, `/favicon.ico`, `/apple-touch-icon.png`. Obsługuje je dokładna allowlista przed bramką sesji (ta sama zasada co strona logowania); nie zawierają danych Areny ani skryptów, a SVG jest serwowany z `Content-Security-Policy: default-src 'none'` i `nosniff`. Test `tests/test_panel_favicon.py` pilnuje, że sąsiednie ścieżki (`/assets/*`, `/favicon.png`, `/web/icons/...`) nadal zwracają `401`.
@@ -327,6 +333,8 @@ Poświadczenie Workera jest sprawdzane ponownie w tej samej transakcji SQLite co
 Ważność 300 s mierzy `CLOCK_BOOTTIME` powiązany z identyfikatorem uruchomienia systemu, więc cofnięcie zegara jej nie wydłuża, a restart hosta ją kończy. Ponowienie nie odnawia czasu. Telefon dostaje tylko SHA-256 przyszłego tokenu fencingu; sam token i stara dzierżawa STOP nigdy nie są zwracane.
 
 Klient Android nie podąża za przekierowaniami, odrzuca zduplikowane lub nadmiarowe metadane (razem do 4096 B), kompresję, inny rozmiar i inny digest. Limit 4096 B jest sprawdzany po sparsowaniu nagłówków; w trakcie parsowania działają tylko wbudowane limity biblioteki HTTP.
+
+Resume ACK (#309, nieaktywny) wymaga dwóch niezależnych dowodów: tokenu Workera i podpisu przypiętego nadzorcy w osobnej domenie `arena-native-resume-observer-v1`. Sam token nie uruchamia zadania. Serwer nie zwraca ani nie loguje dzierżawy w odpowiedzi ACK, a powtórzenie nie tworzy drugiej generacji.
 
 ## Allowlista pakietu nord (#869)
 
@@ -354,3 +362,9 @@ Jednorazowy bilet w `worker_clean_restart_recovery` powstaje wyłącznie w ście
 `/aktualizacje` i `/aktualizacje/windows.json` są publiczne, bo wskazują tylko pliki, które i tak są publiczne. Strona nie ma skryptów, a CSP dopuszcza jedynie jej własny styl. Adres aplikacji testowej trafia do odpowiedzi tylko dla administratora (V2: rola ADMIN).
 
 Strona nie jest źródłem zaufania. Android odrzuci APK z innym podpisem niż zainstalowana aplikacja, a Worker Windows sprawdza podpis minisign instalatora wbudowanym kluczem, niezależnie od tego, który adres podał manifest. Przycisk w aplikacji otwiera jeden stały adres zapisany w kodzie; ekran nie przekazuje żadnego URL.
+
+## Granica startu turnieju z serwera (#983)
+
+- Skrypt `claude_tournament_command.py` nie używa hasła ani sesji panelu. Serwer odrzuca jego prośby, dopóki nie działa z `ARENA_HOST_TOURNAMENT_START=1` (domyślnie wyłączone). To reguła serwera: kto może zapisać bazę Areny, może ją obejść.
+- Prośba nie omija kontroli: licencje, dopuszczenie, skład i gotowość telefonów sprawdza zwykły start przy każdej próbie. Wygasa po 20 minutach, a restart serwera ją unieważnia.
+- Czekanie z panelu korzysta z istniejących tras i ról, bez nowej trasy HTTP.

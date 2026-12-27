@@ -311,3 +311,31 @@ def test_tournament_control_uses_current_coordinator_state(http, monkeypatch):
     assert status == 201 and json.loads(body) == {
         "status": "stop_requested", "checkpoint_required": True}
     assert event.is_set()
+
+
+def test_start_waits_for_phones_only_when_asked(http, monkeypatch):
+    import sqlite3
+    import league
+    import tournament_start_requests
+
+    monkeypatch.setattr(league, "DB", server.DB)
+    server.db_init()
+    with sqlite3.connect(league.DB) as db:
+        tid = db.execute("INSERT INTO tournaments(name,format,status,created_at) "
+                         "VALUES ('Phones','PURE_AI','planned','2026-12-23T00:00:00Z')").lastrowid
+
+    def start(_):
+        raise server.TournamentPhonesNotReadyError("brak gotowego telefonu")
+
+    monkeypatch.setattr(server, "start_tournament", start)
+    monkeypatch.setattr(server, "tournament_thread", None)
+    assert http("POST", "/api/tournaments/start", session=True, payload={"tournament_id": tid})[0] == 422
+    assert tournament_start_requests.waiting_until(league.DB, tid) is None
+    status, body, _ = http("POST", "/api/tournaments/start", session=True,
+                           payload={"tournament_id": tid, "wait_for_phones": True})
+    assert status == 201 and json.loads(body)["status"] == "waiting_for_phones"
+    status, body, _ = http("GET", f"/api/tournaments/{tid}/preflight", session=True)
+    assert status == 200 and json.loads(body)["start_waits_until"]
+    status, body, _ = http("POST", "/api/tournaments/stop", session=True)
+    assert json.loads(body) == {"status": "wait_cancelled"}
+    assert tournament_start_requests.waiting_until(league.DB, tid) is None

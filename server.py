@@ -24,6 +24,7 @@ import adjudication
 import passkey_test
 import tournament_checkpoint
 import tournament_notifications
+import tournament_start_requests
 
 import tournament_statistics
 import tournament_eta
@@ -50,6 +51,7 @@ from remote_worker_rate_policy import WorkerRatePolicy
 from worker_backend import dispatch_worker_post
 from web_panel_backend import dispatch_panel_get, dispatch_panel_post
 from web_panel_assets import send_html_file, send_panel_asset, send_public_icon
+import remote_worker_execution_view
 import remote_worker_jobs
 import remote_worker_update_events
 import remote_worker_version_reports
@@ -285,7 +287,7 @@ def set_live(stage, message, **fields):
             fields.pop('download_received_bytes', None)
             fields.pop('download_total_bytes', None)
         # Pair reservation and checkpoint creation are not active inference.
-        if stage in ('game_prepare', 'game_resume_prepare', 'game_ready'):
+        if stage in ('waiting_for_phones', 'game_prepare', 'game_resume_prepare', 'game_ready'):
             fields['game_state'] = 'preparing'
         elif stage in ('game_running', 'game_resumed'):
             fields['game_state'] = 'active'
@@ -317,6 +319,15 @@ def set_live(stage, message, **fields):
         except OSError as exc:
             # Logging is best-effort and must never abort a running tournament.
             live_status['log_write_error'] = str(exc)
+
+
+def refresh_live(job_id):
+    """Confirm that the live event still describes this job, without a new event."""
+    with live_lock:
+        if live_status.get('stage') != 'generating' or live_status.get('job_id') != job_id:
+            return False
+        live_status['updated_at'] = time.time()
+        return True
 
 
 _LOCAL_RESOURCE_INTERVAL = 5.0
@@ -422,6 +433,13 @@ def get_live():
         snapshot.setdefault('game_state', 'none')
         snapshot['executor'] = 'local' if snapshot.get('execution_phase') in ('model_test', 'game') and snapshot.get('stage') not in ('stopped', 'completed', 'error', 'failed', 'blocked') else None
         snapshot['remote_worker_status'] = 'unavailable'
+    # #359: phone games are not played by the VPS; stages come from durable state.
+    if (snapshot['executor'] == 'local' and snapshot.get('execution_phase') == 'game'
+            and remote_worker_execution_view.current.is_remote(snapshot.get('tournament_id'))):
+        snapshot['executor'] = 'remote'
+    snapshot['remote_execution'] = remote_worker_execution_view.current.snapshot(DB, snapshot)
+    if snapshot['remote_execution'] is not None:
+        snapshot['remote_worker_status'] = 'observed'
     snapshot['local_resources'] = _local_execution_resources()
     return snapshot
 
@@ -884,7 +902,26 @@ def _require_phone_pair_ready(delivery, white, black, variant):
         except ValueError as exc:
             raise RuntimeError(f"Silnik {player['name']} nie jest dostępny na telefonach") from exc
         if delivery.find_ready_worker(player.get('model_sha256'), protocol, **_engine_kwargs(engine)) is None:
-            raise RuntimeError(f"Brak gotowego telefonu dla {player['name']} z protokołem v{protocol} ({engine})")
+            raise tournament_start_requests.PhonesNotReady(
+                f"Brak gotowego telefonu dla {player['name']} z protokołem v{protocol} ({engine})")
+
+
+def _wait_for_phone_pair(delivery, white, black, variant, *, clock=time.monotonic):
+    """Give the phones of the next game time to report ready. False = stop requested."""
+    deadline = clock() + tournament_start_requests.TTL_SECONDS
+    announced = False
+    while True:
+        try:
+            _require_phone_pair_ready(delivery, white, black, variant)
+            return True
+        except tournament_start_requests.PhonesNotReady as exc:
+            if clock() >= deadline:
+                raise
+            if not announced:
+                set_live('waiting_for_phones', str(exc) + '. Partia zacznie się, gdy telefon zgłosi gotowość.')
+                announced = True
+        if tournament_stop_event.wait(tournament_start_requests.POLL_SECONDS):
+            return False
 
 
 def live_moves_snapshot(move):
@@ -892,6 +929,16 @@ def live_moves_snapshot(move):
         previous = list(live_status.get('moves') or [])
     previous.append(dict(move))
     return previous[-200:]
+
+
+def _passkey_test_applies(player, phone_inference_enabled):
+    """The Passkey check runs on the VPS runtime, so it only fits models that play there.
+
+    With phone inference every move is computed on a phone; asking the same model
+    on the VPS CPU first can hold a game back for an hour. The nord pack never runs
+    on the VPS. Phone moves are still validated per job.
+    """
+    return not phone_inference_enabled and player.get('engine_id') != 'nord'
 
 
 def _registry_display_name_for_runtime_model(model_label, names_by_filename):
@@ -946,6 +993,10 @@ class TournamentPreflightError(RuntimeError):
     """Tournament cannot start until every entrant is independently ready."""
 
 
+class TournamentPhonesNotReadyError(TournamentPreflightError, tournament_start_requests.PhonesNotReady):
+    """Everything is in order except that a phone is not ready right now."""
+
+
 def tournament_preflight(tournament_id):
     """Check metadata, license decision, and runtime; local weights are lazy-cached."""
     with league.connect() as connection:
@@ -984,8 +1035,10 @@ def tournament_preflight(tournament_id):
         # Requiring /health here would deadlock the lazy-start lifecycle.
         runtime_available = llm_runtime_available()
     blocked = []
+    only_phones = True
     for entry in entries:
         reasons = list(entry['blockers'])
+        phone_not_ready = False
         if phone_mode:
             try:
                 model = _version_record(entry['version_id'])
@@ -1001,6 +1054,7 @@ def tournament_preflight(tournament_id):
             except (KeyError, TypeError, ValueError, RuntimeError, OSError, sqlite3.Error):
                 reasons.append(protocol_error or f'brak gotowego telefonu z wymaganym lokalnym modelem i protokołem v{required_protocol}')
                 runtime_available = False
+                phone_not_ready = protocol_error is None
         if allowlist_error is not None:
             reasons.append('nie można zweryfikować allowlisty: ' + allowlist_error)
         else:
@@ -1028,11 +1082,12 @@ def tournament_preflight(tournament_id):
         entry['blockers'] = reasons
         entry['ready_to_start'] = not reasons
         if reasons:
+            only_phones = only_phones and phone_not_ready and len(reasons) == 1
             blocked.append({'model_id': entry['model_id'], 'name': entry['name'],
                             'reasons': reasons})
     return {'tournament_id': tournament_id, 'ready': not blocked,
             'runtime_available': runtime_available, 'entrants': entries,
-            'blocked': blocked}
+            'blocked': blocked, 'only_phones_missing': bool(blocked) and only_phones}
 
 
 def _preflight_error_message(preflight):
@@ -1289,9 +1344,7 @@ def tournament_loop(tournament_id):
                 return False
             if player_id in tested_players:
                 return True
-            if player.get('engine_id') == 'nord':
-                # #869: the Passkey check runs on the VPS runtime, where the
-                # nord pack never runs. Its moves are still validated per job.
+            if not _passkey_test_applies(player, phone_inference_enabled):
                 tested_players.add(player_id)
                 return True
             with sqlite3.connect(DB) as db:
@@ -1345,14 +1398,21 @@ def tournament_loop(tournament_id):
         # one sequential runner and sole checkpoint ownership; no remote fallback.
         from remote_worker_runner_selection import select_game_runner
         phone_move_provider = None
+        remote_worker_execution_view.current.begin_tournament(
+            tournament_id, remote=phone_inference_enabled)
         if phone_inference_enabled:
             from remote_worker_phone_move_provider import ArenaPhonePoolProvider
 
             def report_phone_assignment(worker_id, job_id, fen, player):
                 # Arena controls the FEN and worker association: this event
                 # powers the Android read-only board, NOT local phone state.
+                # The provider repeats this call while it waits: one job is
+                # one journal event, repeats only refresh the live timestamp.
+                if (not remote_worker_execution_view.current.note_assignment(
+                        pairing['id'], worker_id, job_id) and refresh_live(job_id)):
+                    return
                 set_live(
-                    'generating', 'Model oblicza ruch na telefonie',
+                    'generating', 'Zadanie przydzielone telefonowi',
                     worker_id=worker_id, job_id=job_id, fen=fen,
                     model=player.get('name'), white=runtime_context.get('white'),
                     black=runtime_context.get('black'),
@@ -1389,7 +1449,8 @@ def tournament_loop(tournament_id):
             runtime_context['execution_phase'] = 'game'
             variant = checkpoint.get('variant', 'standard') if checkpoint else 'elimination'
             if phone_move_provider is not None:
-                _require_phone_pair_ready(phone_move_provider.delivery, white, black, variant)
+                if not _wait_for_phone_pair(phone_move_provider.delivery, white, black, variant):
+                    break
             if checkpoint:
                 _validate_tournament_checkpoint(tournament_id, checkpoint, pairing, white, black)
                 resume_moves = checkpoint.get('moves') or []
@@ -1637,7 +1698,9 @@ def start_tournament(tournament_id):
         with model_store.MODEL_LIFECYCLE_LOCK:
             preflight = tournament_preflight(tournament_id)
         if not preflight['ready']:
-            raise TournamentPreflightError(_preflight_error_message(preflight))
+            failure = (TournamentPhonesNotReadyError if preflight.get('only_phones_missing')
+                       else TournamentPreflightError)
+            raise failure(_preflight_error_message(preflight))
         # Freeze the original roster only after all start checks passed. The
         # snapshot is immutable across stops, resumes, and process restarts.
         if row['parent_tournament_id'] is None:
@@ -2033,6 +2096,11 @@ if __name__ == '__main__':
                 threading.Thread(target=_hf_download_planner_loop, daemon=True, name='hf-download-planner').start()
                 hf_candidate_queue.start_background_workers()
                 hf_candidate_runtime.start_background_planner()
+            threading.Thread(
+                target=tournament_start_requests.serve,
+                args=(DB, shutdown_requested, start_tournament),
+                daemon=True, name='tournament-start-requests',
+            ).start()
             LOG_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
             _prune_jsonl(LIVE_EVENTS_LOG, LIVE_EVENT_RETENTION_SECONDS, 500)
             _prune_jsonl(MODEL_RESPONSES_LOG, MODEL_RESPONSE_RETENTION_SECONDS, 200)

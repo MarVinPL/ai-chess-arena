@@ -22,6 +22,21 @@ Osobny widok `remote_workers.html` pokazuje zarejestrowane urządzenia oraz hist
 
 Panel odczytuje ostatnią próbkę Androida z rejestru wyłącznie dla Workerów z aktywną zgodą na telemetrię. Obecność i świeżość próbki mają osobne etykiety. Obecność wynika z najnowszego uwierzytelnionego kontaktu telefonu: heartbeat, zgłoszenia gotowości (`ready`) albo odpytania o polecenia panelu (`last_signal_at`). Służy tylko do wyświetlania i nie wpływa na przydział zadań. Podczas długiego liczenia ruchu sygnał może być nieświeży; panel pokazuje wtedy, że Worker ma przydzielone zadanie. Brak próbki przy aktywnej zgodzie oznacza, że telefon nie przysłał pomiaru w ostatnich 24 godzinach, na przykład gdy pomiary lokalne w aplikacji są wyłączone. Czas próbki pochodzi z raportu urządzenia. CPU urządzenia i CPU procesu mają osobne jednostki odniesienia. Pamięć procesu jest wyświetlana jako PSS, a wartości pamięci, SWAP i wolnego miejsca aplikacji są podawane w MiB. Brak pomiaru jest widoczny jako „brak danych”, a zgłoszone zero pozostaje zerem.
 
+## Etapy ruchu liczonego na telefonie (#359)
+
+Gdy partię gra telefon, karta postępu podaje wykonawcę „telefon (Worker)” zamiast lokalnego VPS i pokazuje etap odczytany z trwałego stanu zadania:
+
+| Etap | Co jest potwierdzone |
+|---|---|
+| Zadanie przydzielone — telefon jeszcze go nie odebrał | Arena zapisała przydział i lease |
+| Telefon odebrał zadanie — czekam na wynik | uwierzytelniony telefon pobrał dokładnie to zadanie |
+| Wynik odebrany — zapis niepotwierdzony | serwer przyjął ruch, checkpoint jeszcze nie powstał |
+| Ruch zapisany (półruch N) | checkpoint i zwolnienie lease zapisane w jednej transakcji |
+| Minął czas na odpowiedź telefonu | lease wygasł, zadanie wymaga rozliczenia |
+| Etap nieznany | brak dowodu albo dowody są niespójne |
+
+Telefon nie zgłasza rozpoczęcia obliczeń, więc panel nigdy nie twierdzi, że model już liczy. Osobno widać żądanie STOP, jego potwierdzenie i wstrzymanie zadania oraz czas ostatniego sygnału telefonu. Jeśli turniej się zatrzyma, a zadanie zostanie nierozliczone, karta mówi o tym wprost. Etap dotyczy tylko bieżącego turnieju i pary; zadanie z innej partii nie jest pokazywane. Widok jest wyłącznie odczytem. Po restarcie serwera kontekst zadania znika i wraca z następnym przydziałem. Powtarzane co 10 s potwierdzenie tego samego zadania odświeża czas, ale nie dopisuje kolejnych wpisów do dziennika zdarzeń.
+
 ## Izolowana prezentacja etapów zdalnej inferencji (#359)
 
 Rozszerzenie dwóch istniejących kart postępu (#350) rozdziela etap wykonania, tożsamość zadania, lifecycle STOP/ACK/receipt/resume oraz świeżość obserwacji. Kontrakt jest obecnie sprawdzany na danych syntetycznych, nie na działającym zdalnym wykonawcy. `interpretRemoteExecutionProgress()` i jawny trzeci argument `renderExecutionProgress()` służą izolowanym testom. Zwykłe `refreshLive()` i odczyt `/api/live` nie przekazują tego argumentu; pola symulacji w odpowiedzi nie włączają prezentacji testowej.
@@ -89,6 +104,16 @@ W nagłówku karty stanu partii widoku na żywo (`#view-live`) dodano przełącz
 ## Alerty operacyjne panelu (#659)
 
 Nad obszarem widoków dodano kompaktowe centrum alertów operacyjnych `#panel-alerts` (`web/js/panel-alerts.js`, `web/css/panel-alerts.css`) z obszarem live `role="status"` i `aria-live="polite"`, licznikiem aktywnych alertów (`#panel-alerts-count`), rozwijaną listą powiadomień (`#panel-alerts-list`), przyciskiem wyciszenia/włączenia (`#panel-alerts-mute`, zapisywanym w `localStorage`), czyszczeniem listy (`#panel-alerts-clear`) oraz pojedynczym zamykaniem wpisów. Silnik po stronie klienta wykrywa: (1) przejście aktywnego Remote Workera do stanu `offline`/`disconnected` lub jego zniknięcie z rejestru, (2) serię co najmniej N (domyślnie 3, konfigurowalne) kolejnych zdarzeń timeout/nielegalnego ruchu/fallbacku bez duplikowania tej samej serii oraz (3) przejście obserwowanego turnieju do stanu `completed`/`finished` (z nazwą mistrza, gdy jest znana). Wszystkie dotychczasowe identyfikatory DOM, trasy nawigacji, kontrakty ładowania oraz tryb Kiosk pozostały bez zmian.
+
+## Powiadomienia przeglądarki (#915)
+
+Przycisk „Włącz powiadomienia” jest na pasku alertów operacyjnych i na stronie Workery (`web/js/panel-notify.js`). Domyślnie powiadomienia są wyłączone. Kliknięcie prosi przeglądarkę o zgodę, a wybór zapisuje się tylko w tej przeglądarce (`localStorage`). Przycisk znika, gdy przeglądarka nie obsługuje powiadomień (wymagają HTTPS i service workera), a przy odmowie pokazuje „Powiadomienia zablokowane w przeglądarce”.
+
+- **Akcje Admina na stronie Workery:** dodanie Workera, zmiana nazwy, ukrycie i ponowne pokazanie, nowy token, zwolnienie rezerwacji, potwierdzenie bezczynności i zgoda na aktualizację. Po sukcesie zawsze pojawia się krótki dymek w panelu, a przy włączonych powiadomieniach także powiadomienie. Treść to nazwa akcji i identyfikator Workera, bez tokenów i haseł.
+- **Zgoda na aktualizację:** jedno powiadomienie jest podmieniane co sekundę i odlicza czas, a na końcu pokazuje „Okno aktualizacji wygasło”. Dźwięk jest tylko przy pierwszym. W tle przeglądarka może spowolnić odliczanie, dlatego treść zawiera też godzinę końca. Usunięte powiadomienie nie wraca.
+- **Alerty operacyjne (#659):** rozłączenie Workera, seria błędów i koniec turnieju. „Wycisz alerty” wycisza też te powiadomienia. Przy włączonych powiadomieniach ukryta karta panelu odczytuje rejestr Workerów co 30 sekund.
+
+Powiadomienia działają, dopóki karta panelu jest otwarta. Po jej zamknięciu nic nie przychodzi, a telefon może uśpić kartę w tle.
 
 ## Inspektor telemetrii per ruch w widoku na żywo i powtórce (#658)
 
@@ -235,3 +260,7 @@ Gdy aplikacji nie ma na ekranie, a powiadomienia są skonfigurowane, przy czekaj
 ## Strona `/aktualizacje` (#949)
 
 Strona zapasowa do pobrania Workera, gdy aplikacja nie może sama znaleźć nowej wersji. Działa bez logowania. Część „Worker Nord test” z linkiem widzi tylko zalogowany administrator, a inni widzą prośbę o zalogowanie.
+
+## Start turnieju czekający na telefony (#983)
+
+Gdy start blokuje wyłącznie brak gotowego telefonu, „Uruchom turniej” i „Wznów turniej” pytają, czy czekać do 20 minut. Po zgodzie diagnostyka turnieju pokazuje godzinę końca czekania i przycisk „Anuluj czekanie”. Turniej rusza sam, gdy telefony zgłoszą gotowość. Przy innych blokadach panel jak dotąd pokazuje ich powody. Przed każdą partią etap „Oczekiwanie na gotowe telefony” oznacza, że serwer czeka na aplikację na telefonie.
