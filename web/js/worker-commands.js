@@ -46,7 +46,7 @@
   }
   function clock(seconds) { return new Date(seconds * 1000).toLocaleTimeString('pl-PL'); }
   function describe(item) {
-    var text = clock(item.created_at) + ' · ' + (NAMES[item.kind] || 'Polecenie') + (item.actor === 'claude' ? ' (Claude)' : '') + ': ' + (item.kind === 'update' && item.state === 'done' ? 'Pobrane, instaluje się na telefonie (czasem trzeba potwierdzić)'
+    var text = clock(item.created_at) + ' · ' + (NAMES[item.kind] || 'Polecenie') + (item.actor === 'claude' ? ' (Claude)' : item.actor === 'sync' ? ' (automat)' : '') + ': ' + (item.kind === 'update' && item.state === 'done' ? 'Pobrane, instaluje się na telefonie (czasem trzeba potwierdzić)'
       : item.kind === 'nord_download' && item.state === 'done' ? 'Pobieranie ruszyło (postęp widać na telefonie)'
       : item.kind === 'monitoring_on' && item.state === 'done' ? 'Pomiary włączone (Arena dostaje je tylko przy włączonym udostępnianiu na telefonie)'
       : STATES[item.state] || 'Stan nieznany');
@@ -101,11 +101,12 @@
       status, history
     ]);
     var shown = null;
+    var cleanup = null;
 
     function size(bytes) { return (bytes / 1048576).toFixed(0) + ' MB'; }
     // Rebuilt only on change, so a poll never swaps a button under the finger.
     function renderModels(entry, catalog) {
-      var state = JSON.stringify([entry && entry.allowed, entry && entry.models, catalog]);
+      var state = JSON.stringify([entry && entry.allowed, entry && entry.models, entry && entry.unused, catalog]);
       if (state === shown) return;
       shown = state;
       models.textContent = '';
@@ -135,6 +136,37 @@
       entry.models.filter(function (sha) { return !known[sha]; }).forEach(function (sha) {
         row('Plik spoza listy (' + sha.slice(0, 8) + '…)', 'Usuń', 'remove', { sha256: sha });
       });
+      var unused = entry.unused || [];
+      if (!unused.length) return;
+      var all = el('button', { type: 'button', 'class': 'secondary', text: 'Usuń nieużywane (' + unused.length + ')' });
+      all.disabled = !entry.allowed;
+      all.addEventListener('click', function () {
+        if (!window.confirm('Usunąć z telefonu ' + unused.length + ' plik(i), których nie ma żaden otwarty turniej? '
+          + 'Ponowne pobranie wymaga Wi-Fi.')) return;
+        cleanup = { worker: worker, left: unused.slice(), sent: null };
+        removeNext(entry);
+      });
+      models.appendChild(el('li', {}, [all]));
+    }
+
+    // One removal at a time: the next one only after the phone reported the last.
+    function removeNext(entry) {
+      if (!cleanup || cleanup.worker !== worker || !entry) return;
+      var last = (entry.commands || [])[0];
+      if (cleanup.sent) {
+        if (!last || last.command_id !== cleanup.sent) return;
+        if (last.state === 'queued' || last.state === 'delivered') return;
+        if (last.state !== 'done') { cleanup = null; status.textContent = 'Przerwano usuwanie. Powód jest w historii niżej.'; return; }
+        cleanup.sent = null;
+      }
+      var digest = cleanup.left.shift();
+      if (!digest) { cleanup = null; status.textContent = 'Usunięto nieużywane modele.'; return; }
+      var current = cleanup;
+      current.sent = 'waiting';
+      send('remove', { sha256: digest }, function (body) {
+        if (cleanup !== current) return;
+        if (body) current.sent = body.command_id; else cleanup = null;
+      });
     }
 
     function renderComparison(report) {
@@ -150,6 +182,7 @@
       var entry = (data.workers || []).filter(function (item) { return item.worker_id === worker; })[0];
       history.textContent = '';
       renderModels(entry, data.catalog);
+      removeNext(entry);
       renderComparison(entry && entry.comparison);
       agent.checked = !!(entry && entry.agent);
       agent.disabled = !entry || !data.enabled;
@@ -186,7 +219,7 @@
         return response.json().catch(function () { return {}; }).then(function (body) { return { ok: response.ok && body.ok, body: body }; });
       }, function () { return { ok: false, body: {} }; });
     }
-    function send(kind, extra) {
+    function send(kind, extra, sent) {
       var asked = worker;
       var payload = { worker_id: asked, kind: kind };
       Object.keys(extra || {}).forEach(function (key) { payload[key] = extra[key]; });
@@ -196,6 +229,7 @@
         if (worker !== asked) return;
         status.textContent = reply.ok ? 'Wysłano: ' + NAMES[kind] + '.'
           : (ERRORS[reply.body && reply.body.reason_code] || 'Nie udało się wysłać polecenia.');
+        if (sent) sent(reply.ok ? reply.body : null);
         load();
       });
     }

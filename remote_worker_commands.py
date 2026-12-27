@@ -346,6 +346,7 @@ def read_commands(path, *, clock=time.time):
                 names = [model['name'] for model in catalog if digest and model['sha256'].startswith(digest)]
                 if names:
                     run['model'] = names[0].split(' [')[0].split('/')[-1]
+        import worker_model_sync
         workers = {}
         for worker_id, allowed, seen_at, push in db.execute(
                 'SELECT worker_id,allowed,seen_at,EXISTS(SELECT 1 FROM worker_push_tokens t '
@@ -357,6 +358,8 @@ def read_commands(path, *, clock=time.time):
                                   'comparison': comparisons.get(worker_id),
                                   'models': (json.loads(phone_models[worker_id])
                                              if worker_id in phone_models else None),
+                                  'unused': worker_model_sync.unused(
+                                      db, worker_id, json.loads(phone_models.get(worker_id, '[]'))),
                                   'commands': []}
             for row in db.execute(
                     f"SELECT {','.join(fields)} FROM worker_remote_commands "

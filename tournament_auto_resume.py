@@ -84,7 +84,7 @@ def wake_phones(path, tournament_id, *, models=None, clock=time.time):
             (tournament_id, now - RECENT_SECONDS, now - READY_SECONDS)) if models is None or row[1] in models]
         last = {worker_id: db.execute(
             "SELECT kind,created_at FROM worker_remote_commands WHERE worker_id=? "
-            "AND kind IN ('start','stop') ORDER BY seq DESC LIMIT 1", (worker_id,)).fetchone()
+            "AND kind IN ('start','stop') AND actor<>'sync' ORDER BY seq DESC LIMIT 1", (worker_id,)).fetchone()
             for worker_id in workers}
     for worker_id in workers:
         kind, at = last[worker_id] or (None, 0)
