@@ -13,6 +13,7 @@ const assets = {
   '/assets/panel-icons.js': ['web/js/panel-icons.js', 'text/javascript'],
   '/assets/csrf-client.js': ['web/js/csrf-client.js', 'text/javascript'],
   '/assets/remote-workers.js': ['web/js/remote-workers.js', 'text/javascript'],
+  '/assets/panel-notify.js': ['web/js/panel-notify.js', 'text/javascript'],
   '/assets/worker-credential-admin.js': ['web/js/worker-credential-admin.js', 'text/javascript'],
   '/assets/worker-commands.js': ['web/js/worker-commands.js', 'text/javascript'],
 };
