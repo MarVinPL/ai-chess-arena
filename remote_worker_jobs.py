@@ -12,6 +12,7 @@ import secrets
 import sqlite3
 import time
 
+import remote_worker_restart_recovery
 from remote_worker_tokens import WorkerTokenStore
 
 _ID = re.compile(r'[A-Za-z0-9_-]{8,96}\Z')
@@ -47,6 +48,7 @@ def _any_outstanding_state(db, worker_id):
 
 def clear_clean_restart_recovery(db, worker_id):
     from remote_worker_assignment import table_exists
+    remote_worker_restart_recovery.clear(db, worker_id)
     if table_exists(db, 'worker_clean_restart_recovery'):
         db.execute('DELETE FROM worker_clean_restart_recovery WHERE worker_id=?', (worker_id,))
 
@@ -185,6 +187,7 @@ class DurableWorkerJobs:
                 worker_id TEXT PRIMARY KEY,
                 marked_at REAL NOT NULL
             )''')
+            remote_worker_restart_recovery.ensure_schema(db)
 
     @staticmethod
     def _guard_journal_init_writes(db, table, *, predicate='1'):
@@ -511,6 +514,13 @@ class DurableWorkerJobs:
 
         An expired reservation stays blocked; an authenticated release holding
         the original token can still recover it after expiry.
+
+        Android journals the token before asking for the reservation, so a
+        refused or undelivered request leaves the phone with a token that never
+        reserved anything. An authenticated release then retires that token
+        durably (reserve and pause finalization both refuse a retired token, so
+        a late request cannot revive it) without touching the Worker state. A
+        reservation held under another token still refuses.
         """
         self._id(worker_id)
         if not isinstance(token, str) or not re.fullmatch(r'[0-9a-f]{64}', token):
@@ -531,6 +541,13 @@ class DurableWorkerJobs:
                     if row and secrets.compare_digest(row[0], token):
                         raise ValueError('Reused update reservation capability')
                     return hold_sha256, existing[0]
+                if row is None:
+                    released_at = int(self.clock() * 1000)
+                    db.execute(
+                        'INSERT INTO worker_update_release_receipts VALUES (?,?,?)',
+                        (worker_id, hold_sha256, released_at),
+                    )
+                    return hold_sha256, released_at
             if not row or not secrets.compare_digest(row[0], token):
                 raise ValueError('Wrong update reservation')
             worker = db.execute(
@@ -935,7 +952,9 @@ class DurableWorkerJobs:
         with closing(self._db()) as db, db:
             db.execute('BEGIN IMMEDIATE')
             now = self.clock()
-            db.execute('DELETE FROM worker_clean_restart_recovery')
+            # A Worker that has not come back since the last restart keeps its ticket.
+            db.execute("DELETE FROM worker_clean_restart_recovery WHERE worker_id NOT IN "
+                       "(SELECT worker_id FROM worker_job_safety WHERE state='unknown')")
             rows = db.execute(
                 "SELECT worker_id FROM worker_job_safety "
                 "WHERE state='idle_confirmed' AND job_id IS NULL AND deadline IS NULL"
@@ -956,11 +975,15 @@ class DurableWorkerJobs:
 
         Call before accepting new worker traffic. A fresh coordinator must
         explicitly reconcile jobs before any worker can be declared idle.
+        Interrupted moves are remembered first (#1020), so the phone can be
+        freed once its lease has run out and it reports again.
         """
         with closing(self._db()) as db, db:
             db.execute('BEGIN IMMEDIATE')
+            now = self.clock()
+            remote_worker_restart_recovery.remember_interrupted(db, now)
             db.execute("""UPDATE worker_job_safety SET state='unknown',
-                job_id=NULL, deadline=NULL, updated_at=?""", (self.clock(),))
+                job_id=NULL, deadline=NULL, updated_at=?""", (now,))
 
     def invalidate(self, worker_id):
         """Coordinator restart/revocation/uncertain state: never infer idle."""

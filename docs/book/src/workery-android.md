@@ -296,6 +296,12 @@ Moduł raportu wersji nazywa się teraz `worker_version_report.rs` (wcześniej `
 
 Wariant A (decyzja Marcina 21.12.2026): pobieranie uruchamia osoba przy telefonie. Serwer udostępnia trzy trasy Workera: `resource-models` (lista dopuszczonych modeli `PURE_AI`, jeden plik GGUF, do 16 GiB od #905; lista w aplikacji pokazuje przy każdym modelu szacowaną potrzebną RAM i ostrzeżenie „teraz się nie zmieści”, gdy wolna RAM Androida jest mniejsza; plik nadal pochodzi wprost z huggingface.co, a rezerwacja trwa 900 s), `resource-request` (rezerwacja `prepare_gguf` na 900 s z tokenem telefonu) i `resource-complete` (raport `prepared` albo `failed`). Po raporcie `prepared` telefon zgłasza gotowość natywną (protokół 4, #829) i może dostać zadanie v4 (#828). Gdy telefon nie zgłosi końca, Admin zwalnia wygasłą rezerwację kartą w panelu. Przycisk „Pobierz” i automatyczny raport w aplikacji Worker to osobny PR; do tego czasu trasy nie są używane przez wydane APK. Szczegóły tras: [API](api.md). Lista „Pobierz” pokazuje każdy model jako osobną kartę z krótką nazwą, szczegółami, ostrzeżeniem o RAM i przyciskiem (#909).
 
+### Pierwsze pobranie przy nieznanym stanie telefonu (#853)
+
+Po awarii serwera Arena nie wie, czy telefon jest bezczynny, i zwykłe „Pobierz” kończyło się odmową 409. Aplikacja po takiej odmowie prosi teraz o jednorazowe wyzwanie (`resource-challenge`) i odpowiada na nie (`resource-prove`) z modułu `android_preparation_proof.rs`. Przez cały czas trzyma wspólne pozwolenie na lokalną operację i sprawdza, że nie ma niepewnego zakończenia silnika, przekazania do nadzorcy, nierozliczonego STOP, rezerwacji aktualizacji ani trwającej instalacji. Gdy coś z tego występuje albo dziennika nie da się odczytać, pobieranie się nie zaczyna. Dalszy transfer, kontrola SHA-256 i raport są bez zmian.
+
+Po takim pobraniu Arena nadal ma stan `unknown`: telefon ma plik, ale zadania dostanie dopiero po potwierdzeniu bezczynności przez Admina albo inną istniejącą drogą. Starsze APK i starszy serwer działają jak dotąd (odmowa 409). Test na telefonie: NOT VERIFIED.
+
 ## Opcjonalny silnik nord dla Qwen4-35B-A3B (#841, #861)
 
 Moduł `android_nord_engine.rs` to adapter opcjonalnego modelu `off-grid-ai/qwen4-35b-a3b-phone`, czyli wieloplikowego pakietu r13 (ok. 23,9 GB w profilu tekstowym). Model działa na własnym silniku nord autorów, a nie na llama.cpp. Adapter uruchamia nord jako prywatny proces potomny w trybie `--serve`: komunikacja idzie przez stdin/stdout, bez HTTP/LAN, roota i shella. Argumenty są stałe i wskazują wyłącznie pliki przypiętego pakietu. Tokenizer Qwen4 (BPE, tylko ASCII) jest czytany z `vocab-qwen4.gguf`. Ruch jest przyjmowany tylko z listy legalnych ruchów Areny; normalizowane są wyłącznie `Nf3g5` → `f3g5` i znaki `+`/`#`. STOP wysyła `X`, a zakończenie zabija grupę procesów i robi reap.
@@ -437,3 +443,23 @@ Gdy oficjalny Worker nie odczyta listy wydań albo nie pobierze APK, można pobr
 ## Wspólny folder modeli (#959)
 
 „Wybierz wspólny folder” (sekcja „Model na telefon”, obie aplikacje) zapamiętuje dostęp do `Download/AiChessArena`; inny folder nie jest przyjmowany. Po wyborze system pobiera `<sha256>.gguf` prosto do tego folderu, bez prywatnej kopii, a plik pobrany przez drugą aplikację jest tylko sprawdzany (rozmiar, SHA-256). llama.cpp ładuje taki plik z uchwytu (`arena_llama_model_open_fd`), bo Android nie pozwala otworzyć go ścieżką. Plik w tym folderze mogą zmienić inne aplikacje albo użytkownik, dlatego pełny SHA-256 jest liczony przed każdym załadowaniem. Usunięcie modelu z panelu usuwa go też ze wspólnego folderu, więc znika dla obu aplikacji. Bez wybranego folderu działa prywatny cache jak dotąd. Paczka Qwen4 (nord) nie korzysta z tego folderu.
+
+## Centrum powiadomień (#487)
+
+Przycisk „Powiadomienia” w nagłówku pokazuje historię z tego telefonu z ostatnich 30 dni i liczbę nowych wpisów. Listę można filtrować i oznaczyć jako przeczytaną, a każdą kategorię wyłączyć. Wyłączona kategoria znika z listy i licznika, ale jej historia zostaje.
+
+| Kategoria | Wpisy | Źródło |
+| --- | --- | --- |
+| Połączenie | utrata i powrót połączenia | wynik istniejącego odczytu przydziału co 8 s |
+| Zadania | zatrzymanie przyjmowania zadań po błędzie, odbiór raportu STOP przez Arenę | wynik lokalnego kroku zadania |
+| Modele | start pobierania, model sprawdzony (SHA-256), błąd | „Pobierz” i polecenie z panelu |
+| Aktualizacje | APK sprawdzone, zainstalowane, niezainstalowane, błąd | te same fazy co historia z #375 |
+
+- Centrum tylko opisuje to, co aplikacja już wie. Nie wysyła zapytań do Areny i nie wpływa na zadania, STOP/ACK, dzierżawy, checkpointy ani aktualizacje. Błąd zapisu nie zmienia wyniku operacji.
+- Zmiana połączenia musi trwać co najmniej 10 s w kolejnych odczytach. Pierwszy stan po starcie i dłuższa przerwa w odczytach nie tworzą wpisu.
+- Powtórzenie tego samego zdarzenia zwiększa licznik wpisu i znów oznacza go jako nowy. Powtórka potwierdzonego wyniku jest pomijana.
+- Wysłanie prośby o instalację nie jest wynikiem. „Zainstalowana” pojawia się dopiero po potwierdzeniu wersji przez Package Manager.
+- Zapis leży w prywatnym katalogu `noBackupFilesDir/worker-notifications-v1`, osobno dla każdej pary adres Areny i identyfikator Workera (najwyżej 8 par, 500 wpisów na parę). Zawiera zamknięte kody, czas i liczby, bez tokenów, adresów, pozycji i treści błędów.
+- Zapis przerwany w połowie zostawia poprzednią wersję. Uszkodzona historia jest zgłaszana jako niedostępna, a nie jako pusta. Usuwa ją tylko „Usuń historię”, które kasuje historię wszystkich par.
+
+Ruchy w partii nie tworzą wpisów. Pobieranie paczki Qwen4 (nord), aktualizacje aplikacji testowej i nowe powiadomienia systemowe Androida z podziałem na kategorie nie są jeszcze podłączone. Na telefonie: NOT VERIFIED.

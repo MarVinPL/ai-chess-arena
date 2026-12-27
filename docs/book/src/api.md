@@ -62,6 +62,8 @@ Istniejący POST `/api/remote-workers/update-resume-status` przyjmuje worker_id,
 
 Istniejące POST update-resume-status i update-reserve zachowują dotychczasowe formaty i limity. Ścisłe warianty mode=interrupted-offer (odczyt dokładnego STOP/ACK), interrupted-reserve (finalizacja B1) i interrupted-check (wyłącznie istniejące potwierdzenie, nigdy nowa rezerwacja) korzystają z tych samych uwierzytelnienia, nonce, parsera i rate policy. Origin musi odpowiadać kanonicznemu, skonfigurowanemu ARENA_AUTH_ORIGIN; Host i forwarding nie są dowodem. Odpowiedź nie zwraca tokenu hold ani bajtów checkpointu, install_allowed=false i resume_available=false. Ścieżka pozostaje wyłączona w kodzie; wymaga też istniejących bramek Worker API i STOP observer. Brak nowych tras lub listenera.
 
+`update-release` z tokenem, który nie odpowiada żadnej rezerwacji Workera, trwale go wycofuje i zwraca zwykłe potwierdzenie (#464). Gdy Worker ma rezerwację z innym tokenem, odpowiedź to nadal 409. Szczegóły: [workery-wspolne.md](workery-wspolne.md).
+
 ## Rekomendacje Workerów — kontrakt wewnętrzny (#400)
 
 Rekomendacje nie mają odrębnej trasy HTTP. Polityka v2 przyjmuje dowody wybranej już pary i bieżącej konfiguracji, zgody oraz poświadczenia z tego samego odczytu. Zwraca stan, przyczyny, ranking, czas oceny i górną granicę ważności. Ten wynik nie przyznaje prawa do zadania. Adapter migawki jest wewnętrzny; integracja konsumentów WWW pozostaje oddzielna (#353/#359).
@@ -108,6 +110,10 @@ Allowlista obejmuje `GET /assets/panel-notify.js` i `GET /assets/panel-notify-sw
 
 - `GET /api/live` i `GET /api/games/<id>` zachowują w 100% dotychczasowy kontrakt pól i opcjonalnie dołączają znormalizowaną, tylko-do-odczytu listę `move_telemetry` (per półruch: `ply`, `san`, `uci`, `color`, `model`, `worker`, `seconds`, `response_ms`, `illegal_attempts`, `total_attempts`, `tokens_per_second`, `fallback_reason`, `arbiter_intervention`, `model_proposed_uci`). Dla historycznych rekordów bez pełnego `inference_metadata_json` lista bezpiecznie uzupełnia zapis SAN z PGN oraz czasy z `move_times_json` (jeśli kolumna istnieje), pozostawiając brakujące pola jako `null`.
 - Allowlista statyczna `web_panel_assets.py` została rozszerzona o jawnie wymienione zasoby `GET /assets/move-telemetry.css` (`text/css; charset=utf-8`) i `GET /assets/move-telemetry.js` (`text/javascript; charset=utf-8`), serwowane wyłącznie za bramką sesji panelu z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`. Zamrożony inwentarz tras HTTP i API pozostaje bez zmian.
+
+## Zadanie telefonu w `/api/live` (#359)
+
+`GET /api/live` dołącza pole `remote_execution`: `null` albo widok zadania, na które czeka bieżąca para. Pola: `tournament_id`, `pairing_id`, `worker_id`, `job_id`, `state` (`ASSIGNED`, `DELIVERED`, `RESULT_RECEIVED`, `CHECKPOINT_COMMITTED`, `EXPIRED`, `UNKNOWN`), `stop_state` (`null`, `STOP_REQUESTED`, `STOP_ACKNOWLEDGED`, `PAUSED`), `arena_waiting`, `presence`, `committed_ply` oraz czasy `assigned_at`, `delivered_at`, `result_at`, `committed_at`, `deadline_at`, `last_signal_at`, `observed_at` (sekundy Unix lub `null`). Odpowiedź nie zawiera lease ani tokenu. `executor` ma wartość `remote`, gdy partię gra telefon, a `remote_worker_status` wartość `observed`, gdy widok zadania istnieje. `dispatch_queue` turnieju przekazuje ten sam `executor` dla aktywnej pary. Trasa, uprawnienia i protokół Workera bez zmian.
 
 ## Wewnętrzny kontrakt admission przydziału (#638)
 
@@ -168,6 +174,8 @@ Trasy maszynowe telefonu dla pobierania modelu (#830, wariant A; token Workera +
 - `POST /api/remote-workers/resource-models` (`worker_id`, `token`, `nonce`): lista do 20 modeli z aktualnym admission (#460), zakres `PURE_AI`, jeden plik GGUF bez draftu, rozmiar ≤ 16 GiB, czyli limit pamięci modeli telefonu (`max_size_bytes`, #905); czy model zmieści się w RAM, sprawdza telefon. Pola: `model_id`, `version_id`, `name`, `source_path`, `sha256`, `size_bytes`, `license`.
 - `POST /api/remote-workers/resource-request` (`+ model_id`, `version_id`, liczby całkowite): telefon prosi o rezerwację `prepare_gguf` na 900 s. Wymaga stanu `idle_confirmed` bez zadania (lub pierwszej rejestracji) i braku innych blokad; zapytanie odświeża obecność jak `ready`/heartbeat, a istniejące `reserve(...)` ponownie sprawdza token, blokady i admission. Odpowiedź jak `resource-poll` (`state=resource_reserved`).
 - `POST /api/remote-workers/resource-complete` (`+ reservation_id`, `outcome` = `prepared`|`failed`, `sha256`, `size_bytes`; przy `failed` oba `null`): ten sam token co przy rezerwacji; przy `prepared` skrót i rozmiar muszą równać się artefaktowi rezerwacji. Zwraca `state=released`. Konflikt lub niezgodność: 409.
+- `POST /api/remote-workers/resource-challenge` (`+ origin`, `model_id`, `version_id`; #853): jednorazowe wyzwanie ważne 60 s dla telefonu w stanie `unknown` bez zadania. Zwraca `state=preparation_challenge`, `challenge_id`, `ttl_seconds`. `origin` musi równać się `ARENA_AUTH_ORIGIN` (inaczej 400). Każda blokada, nierozliczona praca albo inny stan niż `unknown`: 409.
+- `POST /api/remote-workers/resource-prove` (`+ origin`, `model_id`, `version_id`, `challenge_id`, `observation`; #853): odpowiedź telefonu. `observation` to dokładnie `schema_version=1` oraz `local_operation_exclusive`, `native_cleanup_certain`, `supervisor_clear`, `stop_outbox_empty`, `update_hold_absent`, `install_journal_absent`, wszystkie `true`. Arena ponownie sprawdza swoje dane i w tej samej transakcji zużywa wyzwanie oraz tworzy rezerwację `prepare_gguf` na 900 s. Odpowiedź jak `resource-poll`; odmowa: 409 bez zużycia wyzwania.
 
 ### Rotacja tokena Workera (#691)
 
@@ -241,7 +249,7 @@ Obie trasy tylko czytają pliki z dysku i nie łączą się z GitHubem.
 
 - `POST /api/tournaments/start` przyjmuje opcjonalne `wait_for_phones: true`. Gdy brakuje tylko gotowego telefonu, odpowiada `status: waiting_for_phones` i `expires_at` (sekundy uniksowe). Bez tego pola zwraca błąd 422 jak wcześniej.
 - `GET /api/tournaments/<id>/preflight` ma dodatkowo `only_phones_missing` oraz `start_waits_until` (sekundy uniksowe albo `null`).
-- `POST /api/tournaments/stop` bez działającego turnieju cofa czekający start i zwraca `status: wait_cancelled`, a gdy nic nie czekało, `not_running`.
+- `POST /api/tournaments/stop` bez działającego turnieju cofa czekający start i zwraca `status: wait_cancelled`, a gdy nic nie czekało, `not_running`. Każde wywołanie wyłącza też automatyczne wznowienie po restarcie serwera (#1020); włącza je następny start.
 
 ## Stan magazynu modeli `GET /api/storage` (#891)
 

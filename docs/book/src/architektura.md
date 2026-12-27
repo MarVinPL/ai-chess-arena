@@ -145,6 +145,8 @@ Tabela `worker_labels` (worker_id, label, updated_at, updated_by) przechowuje na
 
 Pobieranie modelu z telefonu (#830): klasa `WorkerPreparationRequests` w `remote_worker_resource_reservations.py` obsługuje trasy maszynowe `resource-models`, `resource-request` i `resource-complete` (przez `remote_worker_phone_api.py`) oraz zwolnienie Admina; adapter HTTP panelu to `worker_preparation_admin.py`. Tabela `worker_resource_worker_reports` powstaje przy pierwszym zwolnieniu i jest oddzielona od `worker_resource_cleanup_evidence`.
 
+Zgoda na pierwsze pobranie przy stanie `unknown` (#853): `WorkerPreparationProof` w `remote_worker_preparation_proof.py` rozszerza `WorkerPreparationRequests` o trasy `resource-challenge` i `resource-prove`. Tabela `worker_preparation_challenges` łączy zużyte wyzwanie z rezerwacją; czyta ją `proven_preparation` w `remote_worker_assignment.py`.
+
 Rotacja tokena Workera (#691): `WorkerTokenStore.rotate` podmienia skrót tokenu istniejącego `worker_id` w jednej transakcji `BEGIN IMMEDIATE` i zapisuje receipt w `worker_credential_rotations`; trasa `/api/admin/worker-credentials/rotate` jest w tym samym module Admina co tworzenie.
 
 Ukrywanie Workera (#691): `worker_labels.set_hidden` zapisuje id w tabeli `worker_hidden`, a trasa rejestru `/api/remote-workers/registry` odfiltrowuje takie id z listy `workers` i zwraca je w `hidden_workers`.
@@ -177,6 +179,10 @@ Poprawka w `league.next_draft_match` i `league.draft_champion` nie zmienia schem
 
 Po czystym zatrzymaniu serwera HTTP (`SIGTERM`/`SIGINT`) `server.py` wywołuje `WorkerJobRegistry(DB).mark_clean_shutdown()`, utrwalając w `worker_clean_restart_recovery` jednorazowe bilety dla czysto bezczynnych workerów przed kolejnym startem i `recover_after_restart()`. Konsumpcję biletu realizuje wspólna funkcja `consume_clean_restart_recovery()` w `remote_worker_jobs.py`, używana przez `remote_worker_inference_delivery.py` i `remote_worker_resource_reservations.py`. Ręczny fallback dla Admina obsługuje moduł `worker_idle_recovery_admin.py` podpięty do bramki V2 w `web_panel_backend.py` i `arena_route_policy.py`.
 
+## Widok zadania telefonu (`remote_worker_execution_view.py`, #359)
+
+Wątek turnieju zapamiętuje w pamięci procesu, które zadanie wydał (turniej, para, Worker, `job_id`), a trasa `job-poll` — kiedy uwierzytelniony telefon je pobrał. Każdy odczyt `/api/live` buduje etap z istniejących tabel przydziału, lease, wyniku, dziennika wyników i STOP w jednym połączeniu `query_only`. Moduł nie dodaje tabel ani drugiego magazynu, nie przydziela zadań, nie potwierdza STOP i nie zwalnia lease. Braki i sprzeczności dają `UNKNOWN`. Pobranie zadania nie jest dowodem rozpoczęcia inferencji.
+
 ## Start czekający na telefony (`tournament_start_requests.py`)
 
 Zgłoszenie gotowości telefonu jest ważne 30 s, więc start może czekać. Gdy preflight blokuje wyłącznie brak gotowego telefonu (`only_phones_missing`), panel proponuje czekanie i wysyła `/api/tournaments/start` z `wait_for_phones: true`. Prośba trafia do tabeli `tournament_start_requests`, a wątek serwera co 5 s wywołuje zwykłe `start_tournament` z tymi samymi kontrolami, najdłużej przez 20 minut. Każda inna odmowa kończy prośbę. Jednocześnie czeka najwyżej jedna. „Anuluj czekanie” (`/api/tournaments/stop`) ją cofa, a restart serwera unieważnia. Tak samo długo serwer czeka na oba telefony przed każdą partią (etap `waiting_for_phones`), zamiast od razu kończyć turniej błędem. W trakcie partii brak telefonu nadal ją przerywa.
@@ -188,3 +194,12 @@ Tą samą drogą turniej uruchamia skrypt na serwerze: `scripts/claude_tournamen
 Arena nie łączy się z telefonem. `worker_command_admin.py` zapisuje polecenie w `worker_remote_commands`, a telefon odbiera je własnym odpytywaniem. `worker_remote_control` przechowuje zgodę zgłoszoną przez telefon i czas ostatniego kontaktu. Na Workera przypada najwyżej jedno otwarte polecenie (częściowy indeks unikalny), a Stop zastępuje wcześniejsze. `worker_agent_access` przechowuje przełącznik Claude'a, a `worker_phone_models` listę modeli zgłoszoną przez telefon. Claude wysyła polecenia skryptem `scripts/claude_worker_command.py` uruchamianym na serwerze Areny, zawsze jako `claude`. Raport z pobierania może przyjść do 30 minut po odebraniu polecenia. Moduł nie zmienia `worker_job_safety`, rezerwacji, przydziałów ani zapisów partii.
 
 `worker_push.py` wysyła przez Firebase Cloud Messaging (HTTP v1) powiadomienie, że polecenie czeka. Dzieje się to w osobnym wątku po zapisaniu polecenia, bez ponawiania. Powiadomienie niczego nie wykonuje: po dotknięciu otwiera się aplikacja, która odbiera polecenie zwykłym odpytaniem. Błąd Firebase nie wpływa na polecenie. Token telefonu jest w `worker_push_tokens`.
+
+## Turniej rusza dalej po restarcie serwera (`tournament_auto_resume.py`)
+
+Przy starcie `db_init` zapamiętuje w tabeli `tournament_auto_resume` turniej, który działał i ma checkpoint, zanim zmieni jego stan na `stopped`. Wątek startów wstawia wtedy prośbę z aktorem `restart`, ważną godzinę, i co 5 s wywołuje zwykłe `start_tournament`. Partia rusza od ostatniego zapisanego ruchu, a przerwany ruch jest liczony od nowa. Kolejny restart w czasie czekania ponawia prośbę i nie liczy się jako próba.
+
+- „Zatrzymaj” i „Anuluj czekanie” wyłączają automatyczne wznowienie, także gdy restart nastąpi przed końcem zatrzymywania. Włącza je dopiero następny start.
+- Ten sam checkpoint dostaje najwyżej 3 automatyczne starty. Nowy zapisany ruch zeruje licznik. Po trzeciej próbie, po godzinie czekania albo przy innej odmowie status na żywo podaje powód.
+- Turniej bez checkpointu nie jest wznawiany (`failed`, `resume_blocked`).
+- Gdy brakuje telefonu, serwer co najwyżej co 2 minuty wysyła zwykłe polecenie `start` telefonom, które w ostatniej dobie zgłaszały model z tego turnieju. Pomija te, których ostatnim poleceniem z panelu był Stop, oraz te bez zgody na sterowanie. Wymaga `ARENA_WORKER_REMOTE_COMMANDS=1`.

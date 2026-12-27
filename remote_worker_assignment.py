@@ -52,6 +52,15 @@ def check_assignment_blockers(db, worker_id, *, for_readiness=False, resource_ow
         raise ValueError('Worker has unapplied result')
 
 
+def proven_preparation(db, worker_id):
+    """#853: this Worker's current hold came from a consumed one-time challenge."""
+    return table_exists(db, 'worker_preparation_challenges') and db.execute(
+        """SELECT 1 FROM worker_resource_reservations r JOIN worker_preparation_challenges c
+        ON c.reservation_id=r.reservation_id AND c.worker_id=r.worker_id
+        WHERE r.worker_id=? AND r.purpose='prepare_gguf'""", (worker_id,),
+    ).fetchone() is not None
+
+
 def check_assignment(db, worker_id, now, *, phone_job=None, offline=False, heartbeat_max_age=30, resource_owner=False):
     """Check the exact SQLite snapshot the caller will write under BEGIN IMMEDIATE."""
     check_assignment_blockers(db, worker_id, resource_owner=resource_owner)
@@ -63,7 +72,9 @@ def check_assignment(db, worker_id, now, *, phone_job=None, offline=False, heart
         if idle is not None and idle != ('idle_confirmed', None, None):
             raise ValueError('Worker not confirmed idle: unresolved job state')
         return False
-    if idle != ('idle_confirmed', None, None):
+    # Such a hold passes only its own checks; the Worker itself stays UNKNOWN.
+    proven = resource_owner and idle == ('unknown', None, None) and proven_preparation(db, worker_id)
+    if idle != ('idle_confirmed', None, None) and not proven:
         raise ValueError('Worker must first be confirmed idle: unresolved job state')
     if not credential or credential[2] is not None or not credential[1] > now:
         raise ValueError('Worker credential not current')

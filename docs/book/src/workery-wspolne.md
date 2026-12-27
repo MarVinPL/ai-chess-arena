@@ -79,6 +79,10 @@ Istniejąca ścieżka release wymaga niezmienionego PendingHold/PendingInstall, 
 
 Nowy zapis PendingInstall wiąże cały dokładny hold wraz z zamiarem sesji również dla idle. Historyczny format bez nowych pól pozostaje identyczny. Zapis cancel_before_commit powstaje wyłącznie z trwałego nowego zamiaru i potwierdzonego braku zwykłego PendingInstall; nie autoryzuje zapisu APK ani commit. Po anulowaniu lub braku sesji i zgodnym niezmienionym stanie bazowym, istniejący update-release oraz durable release intent rozliczają tę samą rezerwację. Nie dodano magazynu, trasy HTTP ani zmiany CredentialVault.
 
+## Rezerwacja, której serwer nigdy nie przyjął (#464)
+
+Aplikacja zapisuje token rezerwacji, zanim wyśle prośbę do Areny. Gdy Arena odmówi albo prośba nie dotrze, telefon ma zapis bez odpowiednika na serwerze. Uwierzytelnione `update-release` z takim tokenem kończy się powodzeniem, jeśli Worker nie ma żadnej innej rezerwacji: serwer trwale wycofuje token (spóźniona prośba dostanie odmowę) i nie zmienia stanu Workera. Rezerwacja założona innym tokenem nadal daje odmowę. Telefon wywołuje zwolnienie dopiero po sprawdzeniu, że Android nie ma otwartej sesji instalacji.
+
 ## Dowody na potrzeby rekomendacji (#400)
 
 Odczyt telemetrii dla polityki rekomendacji v2 wiąże pomiary bieżącej epoki zgody z aktualnym poświadczeniem i Worker ID, w tej samej transakcji odczytowej co pozostałe dowody koordynatora. Wygaśnięcie poświadczenia ogranicza ważność rekomendacji. Zgoda na pomiary nie jest dowodem gotowości ani zezwoleniem na przydział. Warstwa rekomendacji nie zastępuje walidacji `check_assignment` i nie tworzy rezerwacji; pozostałe dostępne dowody koordynatora są odczytywane w adapterze #400.
@@ -200,11 +204,14 @@ Zakładka „Aktualizacje” pokazuje ten przycisk po nieudanym sprawdzeniu, pob
 - Odbieraniem zadań sterują dwa przyciski: „Start” i „Stop po ruchu”. Dawna „Pauza po ruchu” robiła to samo co Stop, a „Odłącz” nie miało działania, więc obu już nie ma.
 - „Wznów” na zakładce „Aktualizacje” sprawdza stan w Arenie po każdym udanym połączeniu.
 - Zakładka „Limity” zaczyna się od „Start”, sterowania z panelu, silników i modeli. Niżej są limity telefonu, a odczyty techniczne są zwinięte w „Diagnostyka telefonu”.
+- „Zadanie” przy blokadzie nowych zadań podaje możliwe powody: trwa ruch, aktualizacja albo uzgodnienie. Arena zwraca ten stan także podczas zwykłego liczenia ruchu.
 - Rezerwy i pamięć wpisujesz w GB (10⁹ bajtów), np. 1,5. Zapis pozostaje w bajtach, bez zaokrągleń. Pole wartości widać dopiero po wybraniu „Skonfigurowany”.
 - Zakładka „Aktualizacje” pokazuje jeden aktualizator: aplikacja testowa tylko swój, oficjalna tylko kanały Latest i Pre-release. Aplikacja testowa nie sprawdza już wydań oficjalnych przy starcie.
 - Gdy coś innego zajmuje aplikację, komunikat mówi co, np. „Teraz trwa: porównanie silników”. Taka odmowa nie pokazuje już strony zapasowej.
 - Treść nie wchodzi pod zegar, otwór aparatu i pasek nawigacji telefonu, także podczas przewijania.
 - Pasek pobierania aktualizacji zajmuje całą szerokość karty.
+- Nagłówek rozróżnia „Niepołączony”, „Połączony” i „Błąd połączenia”. Po połączeniu obok stoi stan zadania: „Bez zadania”, „Zadanie przydzielone”, „Zadanie w toku”, „Ruch czeka na Arenę”, „Zadanie wstrzymane” albo „Stan zadania nieznany”, gdy odczyt się nie udał (#512). To tylko odczyt, nie zmienia blokad ani STOP.
+- Układ działa od szerokości 320 dp i przy tekście powiększonym do 200%: nic nie wychodzi poza ekran, przyciski, pola wyboru i rozwijane nagłówki mają co najmniej 48 px, a dolny pasek zakładek w razie potrzeby zajmuje dwa rzędy i nie zasłania treści (#512). Pilnuje tego test `tests/e2e/worker-layout.cjs` w Chromium. Nie zastępuje próby na telefonie z TalkBackiem (#473).
 - „Sprawdź stan zadań”, „Sprawdź polecenie STOP z Areny”, „Uzgodnij dzienniki aktualizacji” oraz odczyty rezerwacji i sesji instalatora są pod „Zaawansowane”. Ta część otwiera się sama, gdy rezerwacja aktualizacji blokuje zmianę tokenu.
 - Aplikacja nie szuka już serwera llama.cpp na porcie 8088. Silniki są w APK, a ich stan pokazuje sekcja „Silniki”.
 - Błędy pobierania modeli z Androida są po polsku.

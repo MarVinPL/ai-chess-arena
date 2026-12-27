@@ -22,6 +22,7 @@ import engine_runner
 import runtime_factory
 import adjudication
 import passkey_test
+import tournament_auto_resume
 import tournament_checkpoint
 import tournament_notifications
 import tournament_start_requests
@@ -51,6 +52,7 @@ from remote_worker_rate_policy import WorkerRatePolicy
 from worker_backend import dispatch_worker_post
 from web_panel_backend import dispatch_panel_get, dispatch_panel_post
 from web_panel_assets import send_html_file, send_panel_asset, send_public_icon
+import remote_worker_execution_view
 import remote_worker_jobs
 import remote_worker_update_events
 import remote_worker_version_reports
@@ -320,6 +322,15 @@ def set_live(stage, message, **fields):
             live_status['log_write_error'] = str(exc)
 
 
+def refresh_live(job_id):
+    """Confirm that the live event still describes this job, without a new event."""
+    with live_lock:
+        if live_status.get('stage') != 'generating' or live_status.get('job_id') != job_id:
+            return False
+        live_status['updated_at'] = time.time()
+        return True
+
+
 _LOCAL_RESOURCE_INTERVAL = 5.0
 _local_resource_lock = threading.Lock()
 _local_resource_measurement = None
@@ -423,6 +434,13 @@ def get_live():
         snapshot.setdefault('game_state', 'none')
         snapshot['executor'] = 'local' if snapshot.get('execution_phase') in ('model_test', 'game') and snapshot.get('stage') not in ('stopped', 'completed', 'error', 'failed', 'blocked') else None
         snapshot['remote_worker_status'] = 'unavailable'
+    # #359: phone games are not played by the VPS; stages come from durable state.
+    if (snapshot['executor'] == 'local' and snapshot.get('execution_phase') == 'game'
+            and remote_worker_execution_view.current.is_remote(snapshot.get('tournament_id'))):
+        snapshot['executor'] = 'remote'
+    snapshot['remote_execution'] = remote_worker_execution_view.current.snapshot(DB, snapshot)
+    if snapshot['remote_execution'] is not None:
+        snapshot['remote_worker_status'] = 'observed'
     snapshot['local_resources'] = _local_execution_resources()
     return snapshot
 
@@ -482,6 +500,7 @@ def db_init():
         tournament_cols = {row[1] for row in c.execute('PRAGMA table_info(tournaments)')}
         if 'resume_blocked' not in tournament_cols:
             c.execute('ALTER TABLE tournaments ADD COLUMN resume_blocked INTEGER NOT NULL DEFAULT 0')
+        tournament_auto_resume.capture(c)
         c.execute("UPDATE tournaments SET status='stopped',resume_blocked=0 WHERE status='running' AND id IN (SELECT tournament_id FROM tournament_checkpoints)")
         c.execute("UPDATE tournaments SET status='failed',resume_blocked=1 WHERE status='running' AND id NOT IN (SELECT tournament_id FROM tournament_checkpoints)")
         passkey_cols={r[1] for r in c.execute('PRAGMA table_info(passkey_test_answers)')}
@@ -1381,14 +1400,21 @@ def tournament_loop(tournament_id):
         # one sequential runner and sole checkpoint ownership; no remote fallback.
         from remote_worker_runner_selection import select_game_runner
         phone_move_provider = None
+        remote_worker_execution_view.current.begin_tournament(
+            tournament_id, remote=phone_inference_enabled)
         if phone_inference_enabled:
             from remote_worker_phone_move_provider import ArenaPhonePoolProvider
 
             def report_phone_assignment(worker_id, job_id, fen, player):
                 # Arena controls the FEN and worker association: this event
                 # powers the Android read-only board, NOT local phone state.
+                # The provider repeats this call while it waits: one job is
+                # one journal event, repeats only refresh the live timestamp.
+                if (not remote_worker_execution_view.current.note_assignment(
+                        pairing['id'], worker_id, job_id) and refresh_live(job_id)):
+                    return
                 set_live(
-                    'generating', 'Model oblicza ruch na telefonie',
+                    'generating', 'Zadanie przydzielone telefonowi',
                     worker_id=worker_id, job_id=job_id, fen=fen,
                     model=player.get('name'), white=runtime_context.get('white'),
                     black=runtime_context.get('black'),
@@ -1681,6 +1707,7 @@ def start_tournament(tournament_id):
         # snapshot is immutable across stops, resumes, and process restarts.
         if row['parent_tournament_id'] is None:
             league.initialize_late_admission_quota(tournament_id)
+        tournament_auto_resume.manual_start(DB, tournament_id)
         tournament_stop_event.clear()
         tournament_error = ''
         tournament_thread = threading.Thread(target=tournament_loop, args=(tournament_id,), daemon=True)
@@ -2074,7 +2101,8 @@ if __name__ == '__main__':
                 hf_candidate_runtime.start_background_planner()
             threading.Thread(
                 target=tournament_start_requests.serve,
-                args=(DB, shutdown_requested, start_tournament),
+                args=(DB, shutdown_requested, start_tournament,
+                      tournament_auto_resume.TournamentAutoResume(DB, live=set_live)),
                 daemon=True, name='tournament-start-requests',
             ).start()
             LOG_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
