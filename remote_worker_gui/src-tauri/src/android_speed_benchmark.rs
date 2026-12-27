@@ -250,8 +250,6 @@ pub(crate) mod android {
         let size = crate::android_model_cache::open_cached(&root, &digest)?
             .and_then(|(file, _)| file.metadata().ok())
             .ok_or("Brak pobranego modelu GGUF")?.len();
-        // One nord process may still be warm from an Arena game (about 5 GB RAM).
-        crate::android_nord_executor::shutdown_session()?;
         let live = LiveScope::begin();
         let started = live.0;
         let before = safety_energy()?;

@@ -667,10 +667,6 @@ fn set_worker_engine_enabled(id: String, enabled: bool) -> Result<(), String> {
             if !nord_engine_packaged() { return Err("Ta wersja aplikacji nie zawiera silnika nord".into()); }
             if !nord_cpu_supported() { return Err("Procesor tego telefonu nie obsługuje silnika nord".into()); }
         }
-        if engine == Engine::Nord && !enabled {
-            // #869: release the warm Arena engine (about 5 GB RAM).
-            android_nord_executor::shutdown_session()?;
-        }
         set_enabled(&idle, engine, enabled, &engine_settings_dir()?, &nord_settings_dir()?)
     }
     #[cfg(not(target_os = "android"))]
@@ -748,9 +744,8 @@ async fn nord_experiment_remove() -> Result<(), String> {
         nord_require_enabled()?;
         let root = nord_pack_root()?;
         if android_nord_pack::busy() { return Err("Najpierw przerwij pobieranie lub test".into()); }
-        // #869: never delete files a running or warm Arena engine still uses.
+        // #869: never delete files a running Arena engine still uses.
         let _idle = android_local_llama::acquire_local_operation()?;
-        android_nord_executor::shutdown_session()?;
         android_nord_pack::cancel_system(&root, &android_nord_dm::AndroidDownloads);
         android_nord_pack::remove_all(&root)
     }
@@ -767,8 +762,6 @@ async fn nord_experiment_test() -> Result<serde_json::Value, String> {
         let operation = android_local_llama::acquire_local_operation()?;
         operation.name("test Qwen4");
         let busy = android_nord_pack::acquire()?;
-        // #869: one nord process at a time; the test starts its own.
-        android_nord_executor::shutdown_session()?;
         let root = nord_pack_root()?;
         let engine = android_nord_engine::engine_path(&android_embedded_llama::native_library_dir()?);
         tauri::async_runtime::spawn_blocking(move || {
