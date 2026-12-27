@@ -268,3 +268,5 @@ Buduje je `remote_worker_activity.py`, tylko z odczytu. Pole nigdy nie zawiera p
 - `GET /podglad/plik/<nazwa>`: skrypt, styl i bierki ze stałej listy.
 
 Zły kod, nieznany turniej i wyłączony podgląd dają to samo 404. Limit 1200 zapytań na minutę dla linku daje 429, a niedostępna baza 503. Baza jest czytana najwyżej raz na 2 sekundy dla turnieju, tylko do odczytu.
+
+`GET /api/live` (#1049): `game_state` wraca z `preparing` do `active` przy kolejnym zadaniu lub ruchu, gdy partia czekała na telefon.

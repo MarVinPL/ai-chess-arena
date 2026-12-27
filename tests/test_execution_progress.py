@@ -86,6 +86,16 @@ class GameLifecycleTests(unittest.TestCase):
                 server.set_live(stage, stage)
                 self.assertEqual(server.live_status['game_state'], expected, stage)
 
+    def test_game_is_active_again_after_a_wait_for_a_phone(self):
+        for stage in ('generating', 'move_played'):
+            with patch.object(server, 'live_status', {'stage':'idle','events':[]}), patch.object(server, '_append_jsonl'):
+                server.set_live('game_prepare', 'x', execution_phase='game')
+                server.set_live('game_running', 'x')
+                server.set_live('waiting_for_phones', 'x')
+                self.assertEqual(server.live_status['game_state'], 'preparing')
+                server.set_live(stage, 'x')
+                self.assertEqual(server.live_status['game_state'], 'active', stage)
+
     def test_executor_and_resources_are_explicit(self):
         with patch.object(server, 'live_status', {'stage':'generating','execution_phase':'game','events':[{}]}), patch.object(server, '_local_execution_resources', return_value={'cpu_load_1m':1.5}):
             state = server.get_live()
