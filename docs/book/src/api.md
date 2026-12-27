@@ -62,6 +62,8 @@ Istniejący POST `/api/remote-workers/update-resume-status` przyjmuje worker_id,
 
 Istniejące POST update-resume-status i update-reserve zachowują dotychczasowe formaty i limity. Ścisłe warianty mode=interrupted-offer (odczyt dokładnego STOP/ACK), interrupted-reserve (finalizacja B1) i interrupted-check (wyłącznie istniejące potwierdzenie, nigdy nowa rezerwacja) korzystają z tych samych uwierzytelnienia, nonce, parsera i rate policy. Origin musi odpowiadać kanonicznemu, skonfigurowanemu ARENA_AUTH_ORIGIN; Host i forwarding nie są dowodem. Odpowiedź nie zwraca tokenu hold ani bajtów checkpointu, install_allowed=false i resume_available=false. Ścieżka pozostaje wyłączona w kodzie; wymaga też istniejących bramek Worker API i STOP observer. Brak nowych tras lub listenera.
 
+`update-release` z tokenem, który nie odpowiada żadnej rezerwacji Workera, trwale go wycofuje i zwraca zwykłe potwierdzenie (#464). Gdy Worker ma rezerwację z innym tokenem, odpowiedź to nadal 409. Szczegóły: [workery-wspolne.md](workery-wspolne.md).
+
 ## Rekomendacje Workerów — kontrakt wewnętrzny (#400)
 
 Rekomendacje nie mają odrębnej trasy HTTP. Polityka v2 przyjmuje dowody wybranej już pary i bieżącej konfiguracji, zgody oraz poświadczenia z tego samego odczytu. Zwraca stan, przyczyny, ranking, czas oceny i górną granicę ważności. Ten wynik nie przyznaje prawa do zadania. Adapter migawki jest wewnętrzny; integracja konsumentów WWW pozostaje oddzielna (#353/#359).
@@ -246,3 +248,9 @@ Obie trasy tylko czytają pliki z dysku i nie łączą się z GitHubem.
 ## Stan magazynu modeli `GET /api/storage` (#891)
 
 Odczyt niczego nie tworzy na dysku. Brak katalogu modeli oznacza pusty magazyn, a wolne miejsce jest wtedy mierzone na najbliższym istniejącym katalogu nadrzędnym. Gdy katalogu nie da się odczytać, odpowiedź to `503` z polem `error`, bez ścieżek i szczegółów systemowych; przyczyna trafia do dziennika usługi.
+
+## Bieżący stan dla Workera (#1022)
+
+Odpowiedź `POST /api/remote-workers/board-view` (token maszyny, nonce, limit 120/min) ma dodatkowe pole `activity`. Zawiera zamknięty kod `state` i, gdy są znane, `tournament_id`, `game`, `games`, `move`, `color`, `model`, `question` i `elapsed_seconds`. Kody: `idle`, `other_tournament`, `preparing`, `model_check`, `waiting_for_phones`, `my_move`, `opponent_move`, `game`, `finished`, `stopped`, `failed`, `paused`, `unconfirmed`.
+
+Buduje je `remote_worker_activity.py`, tylko z odczytu. Pole nigdy nie zawiera pozycji, zadania, dzierżawy ani identyfikatora innego Workera. Szczegóły turnieju dostaje tylko Worker, którego ostatnio zgłoszony model w nim gra; pozostałe widzą `other_tournament`.

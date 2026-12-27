@@ -115,11 +115,11 @@ def test_download_is_real_native_command_with_private_verified_staging():
     assert "release_selection()?.require(&selection_id)?" in download
     assert "fetch_worker_releases" not in download
     assert '#[cfg(target_os = "android")]' in command
-    assert "async fn download_apk_to_private_dir" in source
+    assert "checked_sources(&candidate, mirror)?" in source
     assert "app.path().app_cache_dir()" in source
     assert "OpenOptions::new().write(true).create_new(true)" in source
     assert "verify_apk_stream(&mut staged, candidate)" in source
-    assert 'fs::rename(&temporary, target)' in source
+    assert 'fs::rename(temporary, target)' in source
     assert "if result.is_err()" in source
     assert "fs::remove_file(&temporary)" in source
     assert "if received > candidate.size" in source
