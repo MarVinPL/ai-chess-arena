@@ -361,6 +361,9 @@ pub(crate) async fn set_sharing(
     }
     if !enabled {
         let Some(mut state) = saved else {
+            // Without a journal this marker is the only record of the choice,
+            // and it keeps the default from turning sharing on.
+            journal::request_stop(&path)?;
             return Ok(status("off_local", None));
         };
         state.stop_local();
@@ -384,11 +387,22 @@ pub(crate) async fn set_sharing(
         }
         return revoke(&path, &mut state, &conn).await;
     }
+    enable(&path, saved, &server, &worker_id, control).await
+}
+
+/// Caller holds OPERATION and has read CONTROL before taking it.
+async fn enable(
+    path: &std::path::Path,
+    saved: Option<State>,
+    server: &str,
+    worker_id: &str,
+    control: u64,
+) -> Result<SharingStatus, String> {
     if BLOCKED.load(Ordering::Acquire) || !visible() || CONTROL.generation() != control {
         return Ok(status("uncertain", saved.as_ref()));
     }
     let _permit = crate::credential_use_permit()?;
-    let conn = Connection::new(&server, &worker_id)?;
+    let conn = Connection::new(server, worker_id)?;
     let mut state = saved.unwrap_or_else(|| State::new(conn.binding.clone()));
     if state.binding != conn.binding {
         if state.mode != Mode::Off {
@@ -402,8 +416,8 @@ pub(crate) async fn set_sharing(
         if state.can_report(&conn.binding, session()?) && active(control) {
             return Ok(observed_status(&state));
         }
-        if state.mode == Mode::On && CONTROL.fresh() && !journal::stop_requested(&path) {
-            return resume(&path, &mut state, &conn, control).await;
+        if state.mode == Mode::On && CONTROL.fresh() && !journal::stop_requested(path) {
+            return resume(path, &mut state, &conn, control).await;
         }
         return Ok(status("uncertain", Some(&state)));
     }
@@ -414,17 +428,17 @@ pub(crate) async fn set_sharing(
     };
     if observed.enabled {
         state.uncertain();
-        persist(&path, &state)?;
+        persist(path, &state)?;
         return Ok(status("uncertain", Some(&state)));
     }
     // An older stop request no longer applies. A stop arriving now has already
     // changed CONTROL, so the check below still sees it.
-    journal::clear_stop(&path)?;
+    journal::clear_stop(path)?;
     if !allowed() {
         return Ok(status("off_local", Some(&state)));
     }
     state.begin_enable(session()?, observed.consent_epoch.clone());
-    persist(&path, &state)?; // durable session marker BEFORE the enable request
+    persist(path, &state)?; // durable session marker BEFORE the enable request
     match conn
         .consent(
             json!({"action":"enable","expected_epoch":observed.consent_epoch}),
@@ -438,26 +452,26 @@ pub(crate) async fn set_sharing(
                 .is_err()
             {
                 state.uncertain();
-                persist(&path, &state)?;
+                persist(path, &state)?;
                 return Ok(status("uncertain", Some(&state)));
             }
             // Commit ON before unblocking the first report, and if opt-out
             // won during the request preserve its now-known epoch for revoke.
             if !allowed() {
                 state.stop_local();
-                persist(&path, &state)?;
+                persist(path, &state)?;
                 return Ok(observed_status(&state));
             }
-            persist(&path, &state)?;
+            persist(path, &state)?;
             if !CONTROL.enable(control) {
                 state.stop_local();
-                persist(&path, &state)?;
+                persist(path, &state)?;
             }
             Ok(observed_status(&state))
         }
         _ => {
             state.uncertain();
-            persist(&path, &state)?;
+            persist(path, &state)?;
             Ok(status("uncertain", Some(&state)))
         }
     }
@@ -519,6 +533,13 @@ pub(crate) async fn reconcile(server: String, worker_id: String) -> Result<Shari
     revoke(&path, &mut state, &conn).await
 }
 
+fn current_binding(server: &str, worker_id: &str) -> Option<Binding> {
+    let _permit = crate::credential_use_permit().ok()?;
+    Connection::new(server, worker_id)
+        .ok()
+        .map(|conn| conn.binding)
+}
+
 pub(crate) async fn sync(
     server: String,
     worker_id: String,
@@ -533,6 +554,12 @@ pub(crate) async fn sync(
     };
     let path = state_file()?;
     let Some(mut state) = load(&path)? else {
+        // Read before the check, so a stop arriving now is never overtaken.
+        let control = CONTROL.generation();
+        // On by default once this phone has a credential for the Arena.
+        if journal::undecided(&path) && current_binding(&server, &worker_id).is_some() {
+            return enable(&path, None, &server, &worker_id, control).await;
+        }
         return Ok(if journal::has_quarantine(&path) {
             SharingStatus {
                 state: "uncertain",
@@ -546,14 +573,8 @@ pub(crate) async fn sync(
         return Ok(status("uncertain", Some(&state)));
     }
     if state.mode == Mode::Off {
-        let same_binding = crate::credential_use_permit()
-            .ok()
-            .and_then(|_permit| {
-                Connection::new(&server, &worker_id)
-                    .ok()
-                    .map(|conn| conn.binding == state.binding)
-            })
-            .unwrap_or(false);
+        let same_binding =
+            current_binding(&server, &worker_id).is_some_and(|binding| binding == state.binding);
         return Ok(if same_binding {
             observed_status(&state)
         } else {

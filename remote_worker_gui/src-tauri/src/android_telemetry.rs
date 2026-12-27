@@ -415,6 +415,11 @@ mod journal {
             Err(_) => Err(STATE_ERROR.into()),
         }
     }
+    /// Sharing is on by default only where nobody has decided yet: no journal,
+    /// no archived journal and no stop request.
+    pub(super) fn undecided(path: &Path) -> bool {
+        matches!(read(path), Ok(None)) && !has_quarantine(path) && !stop_requested(path)
+    }
     fn sync_directory(path: &Path) -> Result<(), String> {
         File::open(path.parent().ok_or(STATE_ERROR)?)
             .and_then(|dir| dir.sync_all())
@@ -945,6 +950,26 @@ mod tests {
             assert_eq!(journal::read(&path).unwrap(), Some(enabled()));
             journal::clear_stop(&path).unwrap();
             assert!(!journal::stop_requested(&path));
+        }
+        #[test]
+        fn default_on_never_overrides_a_decision() {
+            let dir = Directory::new();
+            let path = dir.0.join("journal.json");
+            assert!(journal::undecided(&path));
+            // Turned off before sharing ever started: there is no journal yet.
+            journal::request_stop(&path).unwrap();
+            assert!(!journal::undecided(&path));
+            journal::clear_stop(&path).unwrap();
+            assert!(journal::undecided(&path));
+            let mut state = enabled();
+            state.stop_local();
+            state.confirm_off(Some("e".repeat(32)));
+            journal::write(&path, &state, |_| Ok(())).unwrap();
+            assert!(!journal::undecided(&path));
+            fs::write(&path, b"invalid").unwrap();
+            assert!(!journal::undecided(&path));
+            journal::quarantine(&path).unwrap();
+            assert!(!journal::undecided(&path));
         }
         #[test]
         fn every_write_failure_blocks_restart_even_when_old_on_survives() {

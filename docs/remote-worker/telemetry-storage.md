@@ -57,7 +57,10 @@ na telemetrię nie jest zgodą na inferencję ani stanem gotowości.
 
 ## Klient Android — zgoda i trwały outbox
 
-Raportowanie jest domyślnie wyłączone. Natywny dziennik w app-private
+Raportowanie jest domyślnie włączone (#1037): aplikacja sama prosi Arenę
+o zgodę, gdy ma poświadczenie i nie ma dziennika, archiwum dziennika ani
+pliku `worker-telemetry-v1.stop`. Każda wcześniejsza decyzja użytkownika
+ma pierwszeństwo. Natywny dziennik w app-private
 no-backup przechowuje jedną oczekującą próbkę (bez tokenu), jej epokę,
 sekwencję i tożsamość oraz generację istniejącego CredentialVault.
 Przed pierwszym raportem trwale zapisuje intencję włączenia i marker
