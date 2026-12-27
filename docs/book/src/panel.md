@@ -22,6 +22,21 @@ Osobny widok `remote_workers.html` pokazuje zarejestrowane urządzenia oraz hist
 
 Panel odczytuje ostatnią próbkę Androida z rejestru wyłącznie dla Workerów z aktywną zgodą na telemetrię. Obecność i świeżość próbki mają osobne etykiety. Obecność wynika z najnowszego uwierzytelnionego kontaktu telefonu: heartbeat, zgłoszenia gotowości (`ready`) albo odpytania o polecenia panelu (`last_signal_at`). Służy tylko do wyświetlania i nie wpływa na przydział zadań. Podczas długiego liczenia ruchu sygnał może być nieświeży; panel pokazuje wtedy, że Worker ma przydzielone zadanie. Brak próbki przy aktywnej zgodzie oznacza, że telefon nie przysłał pomiaru w ostatnich 24 godzinach, na przykład gdy pomiary lokalne w aplikacji są wyłączone. Czas próbki pochodzi z raportu urządzenia. CPU urządzenia i CPU procesu mają osobne jednostki odniesienia. Pamięć procesu jest wyświetlana jako PSS, a wartości pamięci, SWAP i wolnego miejsca aplikacji są podawane w MiB. Brak pomiaru jest widoczny jako „brak danych”, a zgłoszone zero pozostaje zerem.
 
+## Etapy ruchu liczonego na telefonie (#359)
+
+Gdy partię gra telefon, karta postępu podaje wykonawcę „telefon (Worker)” zamiast lokalnego VPS i pokazuje etap odczytany z trwałego stanu zadania:
+
+| Etap | Co jest potwierdzone |
+|---|---|
+| Zadanie przydzielone — telefon jeszcze go nie odebrał | Arena zapisała przydział i lease |
+| Telefon odebrał zadanie — czekam na wynik | uwierzytelniony telefon pobrał dokładnie to zadanie |
+| Wynik odebrany — zapis niepotwierdzony | serwer przyjął ruch, checkpoint jeszcze nie powstał |
+| Ruch zapisany (półruch N) | checkpoint i zwolnienie lease zapisane w jednej transakcji |
+| Minął czas na odpowiedź telefonu | lease wygasł, zadanie wymaga rozliczenia |
+| Etap nieznany | brak dowodu albo dowody są niespójne |
+
+Telefon nie zgłasza rozpoczęcia obliczeń, więc panel nigdy nie twierdzi, że model już liczy. Osobno widać żądanie STOP, jego potwierdzenie i wstrzymanie zadania oraz czas ostatniego sygnału telefonu. Jeśli turniej się zatrzyma, a zadanie zostanie nierozliczone, karta mówi o tym wprost. Etap dotyczy tylko bieżącego turnieju i pary; zadanie z innej partii nie jest pokazywane. Widok jest wyłącznie odczytem. Po restarcie serwera kontekst zadania znika i wraca z następnym przydziałem. Powtarzane co 10 s potwierdzenie tego samego zadania odświeża czas, ale nie dopisuje kolejnych wpisów do dziennika zdarzeń.
+
 ## Izolowana prezentacja etapów zdalnej inferencji (#359)
 
 Rozszerzenie dwóch istniejących kart postępu (#350) rozdziela etap wykonania, tożsamość zadania, lifecycle STOP/ACK/receipt/resume oraz świeżość obserwacji. Kontrakt jest obecnie sprawdzany na danych syntetycznych, nie na działającym zdalnym wykonawcy. `interpretRemoteExecutionProgress()` i jawny trzeci argument `renderExecutionProgress()` służą izolowanym testom. Zwykłe `refreshLive()` i odczyt `/api/live` nie przekazują tego argumentu; pola symulacji w odpowiedzi nie włączają prezentacji testowej.

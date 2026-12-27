@@ -157,9 +157,15 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
     try:
         if path.endswith("/job-poll"):
             from remote_worker_inference_delivery import WorkerInferenceDelivery
-            response.update(WorkerInferenceDelivery(db).poll_authenticated_assignment(
+            assignment = WorkerInferenceDelivery(db).poll_authenticated_assignment(
                 worker_id, machine_token=token,
-            ))
+            )
+            if assignment["state"] == "assigned":
+                # #359: display evidence only; it does not touch the lease.
+                import remote_worker_execution_view
+                remote_worker_execution_view.current.note_delivery(
+                    worker_id, assignment["job"]["job_id"])
+            response.update(assignment)
         elif path.endswith(("/resource-poll", "/resource-validate")):
             import time
             from remote_worker_resource_reservations import WorkerResourceReservations
