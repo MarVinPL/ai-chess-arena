@@ -323,6 +323,40 @@ function interpretRemoteExecutionProgress(expected, sample, previous, options={}
  return qualified;
 }
 
+// #359 E: labels for the server's read-only view of the current phone job.
+// An assignment or a fetched job is never described as running inference.
+function describeRemoteExecution(remote){
+ if(!remote||typeof remote.worker_id!=='string')return null;
+ const labels={
+   ASSIGNED:'Zadanie przydzielone — telefon jeszcze go nie odebrał',
+   DELIVERED:'Telefon odebrał zadanie — czekam na wynik',
+   RESULT_RECEIVED:'Wynik odebrany — zapis niepotwierdzony',
+   CHECKPOINT_COMMITTED:'Ruch zapisany',
+   EXPIRED:'Minął czas na odpowiedź telefonu'
+ };
+ const stops={
+   STOP_REQUESTED:'STOP zażądany — zatrzymanie niepotwierdzone',
+   STOP_ACKNOWLEDGED:'STOP potwierdzony przez telefon',PAUSED:'Zadanie wstrzymane'
+ };
+ const clock=value=>typeof value==='number'&&Number.isFinite(value)?new Date(value*1000).toLocaleTimeString('pl-PL'):null;
+ const pending=['ASSIGNED','DELIVERED','RESULT_RECEIVED','EXPIRED'].includes(remote.state);
+ let label=labels[remote.state]||'Etap nieznany';
+ if(pending&&!remote.arena_waiting)label='Arena już nie czeka na ruch, a zadanie nie jest rozliczone';
+ if(remote.state==='CHECKPOINT_COMMITTED'&&Number.isSafeInteger(remote.committed_ply))label+=' (półruch '+remote.committed_ply+')';
+ const context=['Worker: '+remote.worker_id];
+ if(stops[remote.stop_state])context.push(stops[remote.stop_state]);
+ if(pending){
+   const signal=clock(remote.last_signal_at);
+   context.push(!signal?'Brak sygnału z telefonu':remote.presence==='online'?'Telefon online':'Ostatni sygnał telefonu: '+signal);
+ }
+ const timing=[];
+ for(const [name,value] of [['Przydzielono',remote.assigned_at],['Odebrano przez telefon',remote.delivered_at],
+   ['Wynik',remote.result_at],['Zapisano',remote.committed_at],['Limit czasu',pending?remote.deadline_at:null]]){
+   const at=clock(value);if(at)timing.push(name+': '+at);
+ }
+ return {label,context,timing};
+}
+
 function renderExecutionProgress(s, now=Date.now()/1000, isolatedFixture){
  // #359 C3: explicit in-memory fixture input only. refreshLive never supplies it.
  // Do not infer this input from response properties or browser persistence.
@@ -391,7 +425,10 @@ function renderExecutionProgress(s, now=Date.now()/1000, isolatedFixture){
  if(s.game_state==='preparing')parts.push('Partia w przygotowaniu');
  if(s.game_state==='active')parts.push('Partia aktywna');
  if(s.game_state==='paused')parts.push('Wstrzymano');
+ const remote=describeRemoteExecution(s.remote_execution);
  if(s.executor==='local')parts.push('Wykonawca: lokalny VPS');
+ if(s.executor==='remote')parts.push('Wykonawca: telefon (Worker)');
+ if(remote)parts.push(...remote.context);
  if(s.remote_worker_status==='unavailable')parts.push('Zdalny Worker: brak danych');
  if(s.question_no!=null&&s.execution_phase==='model_test'&&!terminal)parts.push(s.question_no===0?'Kontrola losowa':'Pytanie '+s.question_no);
  if(['target','draft'].includes(s.asset_kind)&&!terminal)parts.push(s.asset_kind==='draft'?'Model draft':'Model główny');
@@ -400,13 +437,18 @@ function renderExecutionProgress(s, now=Date.now()/1000, isolatedFixture){
  const downloading=stage==='model_downloading'&&numeric(total)&&total>0&&numeric(received)&&received>=0&&received<=total;
  for(const card of document.querySelectorAll('.execution-progress')){
    const set=(selector,value)=>{const node=card.querySelector(selector);if(node.textContent!==value)node.textContent=value;};
-   const title=(labels[stage]||'Etap: '+stage)+(s.message&&s.message!==labels[stage]?' · '+s.message:'');
+   // While the Arena waits for a phone, the durable stage replaces the message
+   // written when the job was handed out.
+   const message=remote&&stage==='generating'?remote.label:s.message;
+   const title=(labels[stage]||'Etap: '+stage)+(message&&message!==labels[stage]?' · '+message:'')+
+     (remote&&stage!=='generating'?' · Telefon: '+remote.label:'');
    set('[data-execution-stage]',title);
    set('[data-execution-context]',parts.join(' · ')||'Brak danych o wykonawcy');
    set('[data-execution-resources]',renderLocalExecutionResources(s.local_resources||{},now));
    const timing=[];
    if(!terminal&&numeric(s.stage_started_at))timing.push('Czas etapu: '+Math.max(0,Math.floor(now-s.stage_started_at))+' s');
    if(numeric(s.updated_at))timing.push('Ostatnia aktualizacja: '+new Date(s.updated_at*1000).toLocaleTimeString('pl-PL'));
+   if(remote)timing.push(...remote.timing);
    set('[data-execution-time]',timing.join(' · ')||'Brak danych czasowych');
    const progress=card.querySelector('[data-execution-download]');
    const bytes=card.querySelector('[data-execution-bytes]');
@@ -936,7 +978,7 @@ function renderTournamentQueue(queue){
  const lines=queue?.pairings.map(pair=>{
    const phase=pair.stage==='draft'?'Puchar':'Liga';
    const state=pair.source==='checkpoint'?'Zapisany checkpoint':'Zaplanowana';
-   const executor=pair.executor==='local'?'lokalny VPS':'brak potwierdzonego wykonawcy';
+   const executor=pair.executor==='local'?'lokalny VPS':pair.executor==='remote'?'telefon (Worker)':'brak potwierdzonego wykonawcy';
    const model=(name,info)=>{
      if(!info)return name+' (brak danych o modelu)';
      const cache=info.cache==='available'?'plik lokalny':info.download_on_demand?'plik na żądanie':'brak pliku lokalnego';
