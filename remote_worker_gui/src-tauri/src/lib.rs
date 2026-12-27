@@ -1065,7 +1065,10 @@ async fn downloaded_phone_models() -> Result<serde_json::Value, String> {
         let mut digests = downloaded_digests();
         let nord = digests.first().is_some_and(|d| d == android_nord_pack::PANEL_DIGEST);
         if nord { digests.remove(0); }
-        Ok(serde_json::json!({"gguf": digests, "nord": nord}))
+        // The one model used for tasks; the page offers no button for it.
+        let active = android_model_quic::android_gguf_cache_root().ok()
+            .and_then(|root| android_native_readiness::current(&root));
+        Ok(serde_json::json!({"gguf": digests, "nord": nord, "active": active}))
     }
     #[cfg(not(target_os = "android"))]
     { Err("Android required".into()) }

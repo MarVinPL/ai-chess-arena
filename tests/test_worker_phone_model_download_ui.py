@@ -82,9 +82,9 @@ function cut(from,to){const a=html.indexOf(from),b=html.indexOf(to,a);assert.ok(
 class El{constructor(tag){this.tag=tag;this.children=[];this.style={};this.textContent='';this.parent=null;}
  append(...xs){for(const x of xs){x.parent=this;this.children.push(x);}}
  remove(){if(this.parent)this.parent.children=this.parent.children.filter(x=>x!==this);this.parent=null;}
- focus(){} setAttribute(k,v){this[k]=v;}
+ focus(){} addEventListener(){} setAttribute(k,v){this[k]=v;}
  find(tag){for(const c of this.children){const d=c.find(tag);if(d)return d;if(c.tag===tag)return c;}return null;}}
-const status=new El('p'),item=new El('li'),button=new El('button');item.append(button);
+const status=new El('p'),item=new El('li'),button=new El('button');item.append(button);button.textContent='Pobierz';
 button.closest=()=>item;
 const document={getElementById:()=>status,querySelectorAll:()=>[button],createElement:t=>new El(t)};
 let onProgress=null,finish=null;
@@ -101,7 +101,8 @@ const flush=()=>new Promise(r=>setImmediate(r));
 eval(cut('function nordGb','// android.app.DownloadManager')+cut('const NORD_REASONS','const NORD_STATES').replace('const ','var ')+cut('function nordSize','function nordFileEta')
  +cut('let phoneModelBusy','async function listPhoneModels')+cut('async function downloadPhoneModel',"document.getElementById('listPhoneModels')")
  +cut('async function listPhoneModels','// The downloaded models by name')+cut('async function runModelCommand','// The Qwen4 pack')
- +'\n;globalThis.run=downloadPhoneModel;globalThis.list=listPhoneModels;globalThis.command=runModelCommand;');
+ +cut('async function showDownloadedModels','function phoneModelName').replace('async function showDownloadedModels','async function realShowDownloaded')+cut('function phoneModelName','async function downloadPhoneModel')
+ +'\n;globalThis.showReal=realShowDownloaded;globalThis.run=downloadPhoneModel;globalThis.list=listPhoneModels;globalThis.command=runModelCommand;');
 const {run,list,command}=globalThis;
 """
     done = subprocess.run([node, "-e", prelude + "(async()=>{" + body + "})().catch(e=>{console.error(e);process.exit(1);});",
@@ -172,6 +173,28 @@ p=run(model,button);finish.res({});await p;
 p=list();finish.res({models:[]});await p;
 assert.doesNotMatch(status.textContent,/Ostatni błąd/);
 """)
+
+
+def test_downloaded_model_has_no_download_button():
+    _run_page_script(r"""
+globalThis.formatModelSize=String;globalThis.localStorage={getItem:()=>null,setItem(){}};
+const m=(sha,file)=>({sha256:sha,file,size_bytes:200000000,license:'mit',model_id:1,version_id:2});
+const models=[m('a','used.gguf'),m('b','other.gguf'),m('c','missing.gguf')];
+let here={gguf:['a','b'],active:'a'};
+const rows=()=>status.children.map(li=>[li.find('strong').textContent,li.find('button').hidden?null:li.find('button').textContent]);
+let p=list();finish.res({models});await p;assert.doesNotMatch(status.textContent,/Nie udało/);
+assert.deepEqual(rows().map(r=>r[1]),['Pobierz','Pobierz','Pobierz']);  // nothing known about the phone
+const refresh=async()=>{const q=showReal();finish.res(here);await q;};
+await refresh();
+assert.deepEqual(rows(),[['used.gguf · na telefonie, używany',null],['other.gguf · na telefonie','Użyj tego modelu'],['missing.gguf','Pobierz']]);
+here={gguf:['b','c'],active:'c'};await refresh();  // removed, and a new one downloaded
+assert.deepEqual(rows().map(r=>r[1]),['Pobierz','Użyj tego modelu',null]);
+button.textContent='Użyj tego modelu';p=run(model,button);
+assert.match(status.textContent,/^Sprawdzam SmolLM2\.gguf/);
+finish.res({});await p;assert.match(status.textContent,/wybrany/);
+""")
+    body = LIB[LIB.index("async fn downloaded_phone_models"):]
+    assert '"active": active' in body[:body.index("\n}\n")]
 
 
 def test_panel_command_shows_the_same_progress():
