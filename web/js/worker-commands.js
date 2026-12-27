@@ -46,7 +46,7 @@
   }
   function clock(seconds) { return new Date(seconds * 1000).toLocaleTimeString('pl-PL'); }
   function describe(item) {
-    var text = clock(item.created_at) + ' · ' + (NAMES[item.kind] || 'Polecenie') + (item.actor === 'claude' ? ' (Claude)' : '') + ': ' + (item.kind === 'update' && item.state === 'done' ? 'Pobrane, instaluje się na telefonie (czasem trzeba potwierdzić)'
+    var text = clock(item.created_at) + ' · ' + (NAMES[item.kind] || 'Polecenie') + (item.actor === 'claude' ? ' (Claude)' : '') + ': ' + (item.kind === 'update' && item.state === 'done' ? 'Pobrane, potwierdź instalację na telefonie (okno Androida albo powiadomienie)'
       : item.kind === 'nord_download' && item.state === 'done' ? 'Pobieranie ruszyło (postęp widać na telefonie)'
       : item.kind === 'monitoring_on' && item.state === 'done' ? 'Pomiary włączone (Arena dostaje je tylko przy włączonym udostępnianiu na telefonie)'
       : STATES[item.state] || 'Stan nieznany');

@@ -359,6 +359,8 @@ class WorkerPreparationRequests:
             self._authenticated(db, worker_id, machine_token, now)
             artifact = _native_preparation_artifact(db, model_id, version_id)
             resume = self._own_preparation(db, worker_id, machine_token, artifact, now)
+            from remote_worker_jobs import consume_idle_update_recovery
+            consume_idle_update_recovery(db, worker_id, now)
             # Only its owner may pass its own hold; every other blocker still applies.
             check_assignment_blockers(db, worker_id, resource_owner=resume)
             if not resume:

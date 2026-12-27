@@ -201,3 +201,45 @@ def test_reconcile_still_requires_independent_observer(env):
     rid = requests.request(W, 1, 2, machine_token=token)['reservation_id']
     with pytest.raises(ValueError):
         WorkerResourceReservations(path, clock=requests.clock).reconcile(W, rid)
+
+
+def _updated_phone(path, now, token):
+    """An idle phone that just finished an app update and lost its local model stamp."""
+    jobs = DurableWorkerJobs(path, clock=lambda: now[0])
+    jobs.attest_idle_for_update(W, operator_confirmed=True)
+    jobs.reserve_update(W, hold_token='d' * 64, machine_token=token)
+    jobs.release_update_hold(W, 'd' * 64)
+    assert rows(path, 'SELECT count(*) FROM worker_idle_update_recovery') == [(1,)]
+    return jobs
+
+
+@pytest.mark.parametrize('attested', [False, True])
+def test_model_can_be_verified_right_after_an_app_update(env, attested):
+    path, now, token, requests = env
+    jobs = _updated_phone(path, now, token)
+    if attested:  # "Zezwól na aktualizację teraz" pressed in between
+        jobs.attest_idle_for_update(W, operator_confirmed=True)
+    rid = requests.request(W, 1, 2, machine_token=token)['reservation_id']
+    requests.complete(W, rid, 'prepared', 'a' * 64, 1234, machine_token=token)
+    assert rows(path, 'SELECT count(*) FROM worker_idle_update_recovery') == [(0,)]
+    assert WorkerInferenceDelivery(path, clock=requests.clock).register_local_ready(
+        W, 'a' * 64, 4, machine_token=token) == 'ready'
+
+
+def test_old_update_receipt_proves_nothing(env):
+    path, now, token, requests = env
+    _updated_phone(path, now, token)
+    now[0] += 86401
+    with pytest.raises(ValueError):
+        requests.request(W, 1, 2, machine_token=token)
+    assert rows(path, 'SELECT state FROM worker_job_safety') == [('unknown',)]
+
+
+def test_receipt_never_hides_a_real_job(env):
+    path, now, token, requests = env
+    _updated_phone(path, now, token)
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("UPDATE worker_job_safety SET state='running',job_id='job_12345678',deadline=500")
+    with pytest.raises(ValueError):
+        requests.request(W, 1, 2, machine_token=token)
+    assert rows(path, 'SELECT count(*) FROM worker_idle_update_recovery') == [(1,)]
