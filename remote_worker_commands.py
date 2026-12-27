@@ -262,12 +262,21 @@ class WorkerCommands:
                 command.update(sha256=row[4])
             return command
 
-    def report(self, worker_id, command_id, outcome, reason, *, machine_token, detail=None):
-        """The phone reports a delivered command; a repeated equal report is fine."""
+    def report(self, worker_id, command_id, outcome, reason, *, machine_token, detail=None, install=False):
+        """The phone reports a delivered command; a repeated equal report is fine.
+
+        ``install`` marks a verified official APK that the phone wants to install
+        now. The ordered update then stands for the Admin's "Zezwól na aktualizację
+        teraz": the same check either confirms the idle phone for 30 seconds or
+        records the command as refused. It never reserves or authorizes the install,
+        needs the same server switch, and a command from Claude cannot open it.
+        """
         if (not isinstance(command_id, str) or not _ID.fullmatch(command_id)
                 or not ((outcome == 'done' and reason is None) or (outcome == 'refused' and reason in REASONS))
                 or not (detail is None or (outcome == 'refused' and isinstance(detail, str)
                                            and 1 <= len(detail) <= MAX_DETAIL))):
+            raise ValueError('Invalid command report')
+        if type(install) is not bool or (install and outcome != 'done'):
             raise ValueError('Invalid command report')
         if detail is not None:  # one plain line; an odd space must not lose the report
             detail = ''.join(c if c.isprintable() else ' ' for c in detail)
@@ -275,14 +284,32 @@ class WorkerCommands:
             db.execute('BEGIN IMMEDIATE')
             now = self.clock()
             self._authenticated(db, worker_id, machine_token, now)
-            row = db.execute('SELECT state,reason FROM worker_remote_commands WHERE command_id=? AND worker_id=?',
+            row = db.execute('SELECT state,reason,kind,actor FROM worker_remote_commands WHERE command_id=? AND worker_id=?',
                              (command_id, worker_id)).fetchone()
-            if row == (outcome, reason):
+            if install and (row is None or row[2] != 'update' or row[0] != 'delivered'):
+                raise ValueError('No update is being installed')
+            if row is not None and row[:2] == (outcome, reason):
                 return {'state': 'recorded'}
             if row is None or row[0] != 'delivered':
                 raise ValueError('Command is not awaiting a report')
             db.execute('UPDATE worker_remote_commands SET state=?,reason=?,finished_at=?,detail=? '
                        'WHERE command_id=?', (outcome, reason, now, detail, command_id))
+        if install:
+            from remote_worker_jobs import DurableWorkerJobs
+            from worker_update_window_admin import enabled
+            refusal = ('Okno aktualizacji jest wyłączone na serwerze' if not enabled() else
+                       'Aktualizację oficjalnej aplikacji zleca tylko Admin w panelu' if row[3] == AGENT else None)
+            try:
+                if refusal is None:
+                    DurableWorkerJobs(self.path, clock=self.clock).attest_idle_for_update(
+                        worker_id, operator_confirmed=True)
+            except ValueError:
+                refusal = 'Arena ma nierozliczone zadanie tego telefonu'
+            if refusal is not None:
+                with closing(self._db()) as db, db:
+                    db.execute("UPDATE worker_remote_commands SET state='refused',reason='failed',detail=? "
+                               'WHERE command_id=?', (refusal, command_id))
+                return {'state': 'not_idle'}
         return {'state': 'recorded'}
 
     def register_push(self, worker_id, push_token, *, machine_token):

@@ -82,6 +82,29 @@ def consume_clean_restart_recovery(db, worker_id, now):
     return True
 
 
+def consume_idle_update_recovery(db, worker_id, now):
+    """Use up the one-time receipt of a finished, idle app update.
+
+    An authenticated readiness and an authenticated model request are the same
+    presence signal, so either may restore idle. The phone needs the request
+    first when the update lost its local model record. A row that is already
+    idle only drops the leftover receipt. Other outstanding state is the
+    caller's check. Runs inside the caller's BEGIN IMMEDIATE transaction.
+    """
+    receipt = db.execute(
+        'SELECT released_at FROM worker_idle_update_recovery WHERE worker_id=?', (worker_id,)).fetchone()
+    if not receipt:
+        return False
+    idle = db.execute("SELECT 1 FROM worker_job_safety WHERE worker_id=? AND state='idle_confirmed' "
+                      'AND job_id IS NULL AND deadline IS NULL', (worker_id,)).fetchone()
+    if not idle and not (0 <= now - receipt[0] <= 86400 and db.execute(
+            "UPDATE worker_job_safety SET state='idle_confirmed',updated_at=? WHERE worker_id=? "
+            "AND state='unknown' AND job_id IS NULL AND deadline IS NULL", (now, worker_id)).rowcount == 1):
+        return False
+    db.execute('DELETE FROM worker_idle_update_recovery WHERE worker_id=?', (worker_id,))
+    return True
+
+
 def reconciliation_conflict(db, worker_id, *, own):
     """Return the first conflicting table for worker_id, or None.
 
@@ -429,6 +452,8 @@ class DurableWorkerJobs:
             db.execute('''INSERT INTO worker_job_safety VALUES (?,NULL,'idle_confirmed',NULL,?)
                 ON CONFLICT(worker_id) DO UPDATE SET job_id=NULL,state='idle_confirmed',
                 deadline=NULL,updated_at=excluded.updated_at''', (worker_id, now))
+            # The confirmed idle replaces the receipt of an earlier update.
+            consume_idle_update_recovery(db, worker_id, now)
         return now
 
     def reserve_update(self, worker_id, *, ttl_seconds=300, hold_token=None, machine_token=None):

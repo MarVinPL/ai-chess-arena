@@ -1100,11 +1100,11 @@ async fn poll_panel_command(server: String, worker_id: String, allowed: bool) ->
 
 #[tauri::command]
 async fn report_panel_command(server: String, worker_id: String, command_id: String, reason: Option<String>,
-    detail: Option<String>) -> Result<(), String> {
+    detail: Option<String>, install: Option<bool>) -> Result<(), String> {
     #[cfg(target_os = "android")]
-    { android_update_coordinator::report_panel_command(&server, &worker_id, &command_id, reason, detail).await }
+    { android_update_coordinator::report_panel_command(&server, &worker_id, &command_id, reason, detail, install == Some(true)).await }
     #[cfg(not(target_os = "android"))]
-    { let _ = (server, worker_id, command_id, reason, detail); Err("Android required".into()) }
+    { let _ = (server, worker_id, command_id, reason, detail, install); Err("Android required".into()) }
 }
 
 // A download ordered from the panel starts only on an unmetered network.

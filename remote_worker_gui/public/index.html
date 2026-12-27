@@ -1162,19 +1162,37 @@ async function runPackCommand(kind,command){
  if(!nordLastError)return null;
  command.detail=nordLastError.slice(0,200);return 'failed';
 }
-// The test app only. Installing ends the process, so "done" is reported as soon
-// as the APK is here; Android's window still asks the person to confirm.
+// Installing ends the process, so "done" is reported as soon as the APK is here;
+// Android's window (or its notification) still asks the person to confirm.
 async function runUpdateCommand(command){
  if(phoneWorkerRunning||phoneModelBusy||comparisonStarted||testUpdateBusy)return 'busy';
  const check=await testUpdateCheck();
  if(!check){command.detail=testUpdateEl('State').textContent.slice(0,200);return 'failed';}
- if(!check.supported)return 'unsupported';
+ if(!check.supported)return runOfficialUpdateCommand(command);
  if(!check.newer)return 'up_to_date';
  const downloaded=new Promise(resolve=>{testUpdateDownloaded=()=>resolve(undefined);});
  const error=await Promise.race([testUpdateInstall(),downloaded]);
  testUpdateDownloaded=null;
  if(!error)return null;
  command.detail=error.slice(0,200);return 'failed';
+}
+// The official app: the same check, download, verification and install as its
+// buttons. The install waits until the Arena confirms that this phone is idle.
+async function runOfficialUpdateCommand(command){
+ if(checkingUpdate||downloadingWorkerApk||installingWorkerApk)return 'busy';
+ const info=await checkForWorkerUpdate();
+ if(!info){command.detail=document.getElementById('updateStatus').textContent.slice(0,200);return 'failed';}
+ const selection=currentUpdateSelection;
+ if(!selection)return 'up_to_date';
+ await downloadSelectedWorkerApk(selection,updateChannelRevision);
+ if(currentUpdateSelection!==selection||installApkButton.hidden){
+  command.detail=apkStatus.textContent.slice(0,200);return 'failed';
+ }
+ // A move may have started during the download.
+ if(phoneWorkerRunning)return 'busy';
+ if(!allowPanelControl.checked)return 'stopped_on_phone';
+ command.install=()=>installSelectedWorkerApk(selection);
+ return null;
 }
 // The first ready engine that still has positions to answer. The run takes long,
 // so "done" means it has started; a quick failure is reported instead.
@@ -1253,7 +1271,10 @@ async function pollPanelCommand(){
   try{reason=allowPanelControl.checked?await runPanelCommand(result.kind,result):'stopped_on_phone';}catch(_){reason='failed';}
   const names={connect:'sprawdzenie połączenia',start:'Start',stop:'Stop',download:'pobranie modelu',remove:'usunięcie modelu',update:'aktualizacja aplikacji',compare:'porównanie silników',compare_pause:'wstrzymanie porównania',nord_download:'pobranie Qwen4',nord_remove:'usunięcie Qwen4',monitoring_on:'włączenie pomiarów',monitoring_off:'wyłączenie pomiarów'};
   panelControlStatus.textContent='Polecenie z panelu: '+(names[result.kind]||'nieznane')+(reason?' — odmowa.':' — wykonane.');
-  await invoke('report_panel_command',{server:snapshot.server,workerId:snapshot.workerId,commandId:result.command_id,reason,detail:result.detail??null});
+  const install=reason===null&&typeof result.install==='function';
+  try{await invoke('report_panel_command',{server:snapshot.server,workerId:snapshot.workerId,commandId:result.command_id,reason,detail:result.detail??null,install});}
+  catch(error){if(install)panelControlStatus.textContent='Aktualizacja z panelu wstrzymana: '+String(error);return;}
+  if(install)await result.install();
  }catch(_){/* no network or an older Arena: the next poll tries again */}
  finally{panelCommandInFlight=false;}
 }
@@ -2249,6 +2270,7 @@ async function checkForWorkerUpdate(){
   }
   readUpdateNotes.hidden=!currentUpdateSelection;
   try{localStorage.setItem(updateLastKey+'-'+channel,String(Date.now()));}catch(_){}
+  return info;
  }catch(error){
   if(revision===updateChannelRevision&&channel===releaseChannel.value){
    status.textContent='Nie udało się sprawdzić wydań w kanale '+(channel==='latest'?'Latest':'Pre-release')+'. Spróbuj później.'+workerErrorDetail(error);
