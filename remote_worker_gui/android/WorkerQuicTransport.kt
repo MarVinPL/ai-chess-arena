@@ -49,8 +49,9 @@ object WorkerQuicTransport {
     private external fun nativePreparationAllowed(force: Boolean): Boolean
 
     // Display only. Registered by Rust together with the lease check.
+    // `waiting` is the DownloadManager pause reason (1-4), 0 while bytes flow.
     @JvmStatic
-    private external fun nativeTransferProgress(received: Long, total: Long)
+    private external fun nativeTransferProgress(received: Long, total: Long, waiting: Int)
 
     // Issue #967: bytes hashed so far, for the progress bar only.
     @JvmStatic
@@ -312,9 +313,30 @@ object WorkerQuicTransport {
             error(if (id < 0 && received < expectedBytes) "Plik modelu we wspólnym folderze jest niepełny"
                 else "Suma SHA-256 modelu się nie zgadza")
         }
-        requirePreparation(true)
+        requirePreparationAfterTransfer()
         // The DownloadManager entry stays: removing it would delete the file.
         return "download-manager"
+    }
+
+    /** DownloadManager COLUMN_REASON of a failed download: an HTTP code or ERROR_*. */
+    private fun failureText(reason: Int): String = when (reason) {
+        in 400..599 -> "serwer modeli odpowiedział HTTP $reason"
+        DownloadManager.ERROR_FILE_ERROR -> "błąd zapisu pliku"
+        DownloadManager.ERROR_UNHANDLED_HTTP_CODE -> "nieobsłużona odpowiedź serwera modeli"
+        DownloadManager.ERROR_HTTP_DATA_ERROR -> "błąd sieci w trakcie pobierania"
+        DownloadManager.ERROR_TOO_MANY_REDIRECTS -> "za dużo przekierowań"
+        DownloadManager.ERROR_INSUFFICIENT_SPACE -> "za mało miejsca na telefonie"
+        DownloadManager.ERROR_DEVICE_NOT_FOUND -> "brak pamięci na pliki aplikacji"
+        DownloadManager.ERROR_CANNOT_RESUME -> "serwer nie pozwala wznowić pobierania"
+        DownloadManager.ERROR_FILE_ALREADY_EXISTS -> "plik już istnieje"
+        else -> "nieznany błąd Androida"
+    }
+
+    /** The bytes are here, but the Arena's approval may have ended during a long transfer. */
+    private fun requirePreparationAfterTransfer() {
+        check(nativePreparationAllowed(true)) {
+            "Zgoda Areny wygasła lub została cofnięta. Pobrany plik został, dotknij „Pobierz” jeszcze raz"
+        }
     }
 
     private fun downloadTitle(sha256: String, shared: Boolean) =
@@ -387,13 +409,14 @@ object WorkerQuicTransport {
             check(status != -1) { "Pobieranie modelu anulowane" }
             if (status == DownloadManager.STATUS_FAILED) {
                 manager.remove(id)
-                error("Pobieranie modelu nieudane, kod $reason")
+                error("${failureText(reason)}, kod $reason")
             }
             if (soFar > expectedBytes) {
                 manager.remove(id)
                 error("Plik modelu jest większy niż zatwierdzony")
             }
-            nativeTransferProgress(soFar.coerceAtLeast(0L), expectedBytes)
+            nativeTransferProgress(soFar.coerceAtLeast(0L), expectedBytes,
+                if (status == DownloadManager.STATUS_PAUSED) reason else 0)
             if (status == DownloadManager.STATUS_SUCCESSFUL) return Pair(staged, id)
             check(System.nanoTime() < deadline) { "Pobieranie modelu trwało za długo" }
             Thread.sleep(1000)
@@ -486,7 +509,7 @@ object WorkerQuicTransport {
             awaitForeground()
             // If the Arena's approval ran out meanwhile, the downloaded file stays and the
             // next attempt only verifies it.
-            requirePreparation(true)
+            requirePreparationAfterTransfer()
             java.nio.file.Files.move(pending.toPath(), complete.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
             manager(context).remove(id)
             return "download-manager"
