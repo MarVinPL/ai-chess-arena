@@ -50,7 +50,8 @@ struct State {
     binding: Binding,
     mode: Mode,
     // Persisted before enable and retained throughout ON. Only the process
-    // that wrote this random session ID may transmit; restart never adopts it.
+    // that wrote this random session ID may transmit. A new process replaces it
+    // only after the Arena confirms that this exact consent epoch is active.
     session: Option<String>,
     epoch: Option<String>,
     last_sequence: u64,
@@ -195,6 +196,23 @@ impl State {
         self.resource_delivered = None;
         self.pending = None;
         Ok(())
+    }
+    /// Continue a confirmed consent in a new process. The Arena must still hold
+    /// the epoch which the user enabled; anything else needs a user action.
+    fn resume(&mut self, session: &str, observed: &ConsentReply) -> bool {
+        if self.mode != Mode::On {
+            return false;
+        }
+        if !observed.enabled {
+            self.confirm_off(observed.consent_epoch.clone());
+            return false;
+        }
+        if observed.consent_epoch != self.epoch {
+            self.uncertain();
+            return false;
+        }
+        self.session = Some(session.into());
+        true
     }
     fn stop_local(&mut self) {
         self.pending = None;
@@ -373,6 +391,41 @@ mod journal {
             .map_err(|_| STATE_ERROR.into())
     }
 
+    /// Durable opt-out request, written before waiting for any operation in
+    /// flight, so killing the app at that moment cannot bring sharing back.
+    pub(super) fn request_stop(path: &Path) -> Result<(), String> {
+        OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .open(path.with_extension("stop"))
+            .map_err(|_| STATE_ERROR)?;
+        sync_directory(path)
+    }
+    /// Any doubt counts as a request to stop.
+    pub(super) fn stop_requested(path: &Path) -> bool {
+        !matches!(fs::symlink_metadata(path.with_extension("stop")),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+    }
+    pub(super) fn clear_stop(path: &Path) -> Result<(), String> {
+        match fs::remove_file(path.with_extension("stop")) {
+            Ok(()) => sync_directory(path),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(_) => Err(STATE_ERROR.into()),
+        }
+    }
+    /// Sharing is on by default only where nobody has decided yet: no journal,
+    /// no archived journal and no stop request.
+    pub(super) fn undecided(path: &Path) -> bool {
+        matches!(read(path), Ok(None)) && !has_quarantine(path) && !stop_requested(path)
+    }
+    fn sync_directory(path: &Path) -> Result<(), String> {
+        File::open(path.parent().ok_or(STATE_ERROR)?)
+            .and_then(|dir| dir.sync_all())
+            .map_err(|_| STATE_ERROR.into())
+    }
+
     pub(super) fn write(
         path: &Path,
         state: &State,
@@ -501,6 +554,10 @@ impl Control {
             }
         }
     }
+    /// Nothing in this process has enabled or stopped sharing yet.
+    fn fresh(&self) -> bool {
+        self.generation() == 1
+    }
     fn unchanged(&self, generation: u64) -> bool {
         self.generation() == generation
     }
@@ -564,6 +621,67 @@ mod tests {
         changed = binding();
         changed.worker_id = "android_test_02".into();
         assert!(!recovered.can_report(&changed, &"b".repeat(32)));
+    }
+    fn observed(enabled: bool, epoch: Option<String>) -> ConsentReply {
+        ConsentReply {
+            schema_version: 1,
+            worker_id: binding().worker_id,
+            nonce: "a".repeat(32),
+            enabled,
+            consent_epoch: epoch,
+        }
+    }
+    #[test]
+    fn restart_resumes_only_the_consent_still_active_in_the_arena() {
+        let next = "d".repeat(32);
+        let mut state = enabled();
+        state
+            .begin_report(Stream::Resources, "e".repeat(32), 20, json!({}))
+            .unwrap();
+        let pending = state.pending.clone();
+        assert!(!state.can_report(&binding(), &next));
+        assert!(state.resume(&next, &observed(true, state.epoch.clone())));
+        assert!(state.can_report(&binding(), &next));
+        // The unconfirmed report keeps its identity, so the Arena deduplicates it.
+        assert_eq!(state.pending, pending);
+        assert_eq!(state.last_sequence, 1);
+
+        let mut state = enabled();
+        assert!(!state.resume(&next, &observed(false, Some("f".repeat(32)))));
+        assert_eq!(state.mode, Mode::Off);
+        assert!(state.validate().is_ok());
+
+        let mut state = enabled();
+        assert!(!state.resume(&next, &observed(true, Some("f".repeat(32)))));
+        assert_eq!(state.mode, Mode::Uncertain);
+        assert!(state.validate().is_ok());
+    }
+    #[test]
+    fn restart_never_resumes_withdrawn_or_unconfirmed_consent() {
+        let next = "d".repeat(32);
+        let mut revoked = enabled();
+        revoked.stop_local();
+        let mut enabling = State::new(binding());
+        enabling.begin_enable(&"b".repeat(32), Some("c".repeat(32)));
+        let mut uncertain = enabled();
+        uncertain.uncertain();
+        for mut state in [State::new(binding()), revoked, enabling, uncertain] {
+            let before = state.clone();
+            assert!(!state.resume(&next, &observed(true, Some("c".repeat(32)))));
+            assert_eq!(state, before);
+        }
+    }
+    #[test]
+    fn only_an_untouched_process_may_resume() {
+        let c = Control::new();
+        assert!(c.fresh());
+        assert!(c.enable(c.generation()));
+        assert!(!c.fresh());
+        assert!(c.stop());
+        assert!(!c.fresh());
+        let c = Control::new();
+        assert!(c.stop());
+        assert!(!c.fresh());
     }
     #[test]
     fn enable_intent_lost_ack_and_same_epoch_never_authorize() {
@@ -818,6 +936,40 @@ mod tests {
             assert!(!String::from_utf8(fs::read(&path).unwrap())
                 .unwrap()
                 .contains("\"token\""));
+        }
+        #[test]
+        fn stop_request_survives_restart_until_cleared() {
+            let dir = Directory::new();
+            let path = dir.0.join("journal.json");
+            journal::write(&path, &enabled(), |_| Ok(())).unwrap();
+            assert!(!journal::stop_requested(&path));
+            journal::clear_stop(&path).unwrap();
+            journal::request_stop(&path).unwrap();
+            journal::request_stop(&path).unwrap();
+            assert!(journal::stop_requested(&path));
+            assert_eq!(journal::read(&path).unwrap(), Some(enabled()));
+            journal::clear_stop(&path).unwrap();
+            assert!(!journal::stop_requested(&path));
+        }
+        #[test]
+        fn default_on_never_overrides_a_decision() {
+            let dir = Directory::new();
+            let path = dir.0.join("journal.json");
+            assert!(journal::undecided(&path));
+            // Turned off before sharing ever started: there is no journal yet.
+            journal::request_stop(&path).unwrap();
+            assert!(!journal::undecided(&path));
+            journal::clear_stop(&path).unwrap();
+            assert!(journal::undecided(&path));
+            let mut state = enabled();
+            state.stop_local();
+            state.confirm_off(Some("e".repeat(32)));
+            journal::write(&path, &state, |_| Ok(())).unwrap();
+            assert!(!journal::undecided(&path));
+            fs::write(&path, b"invalid").unwrap();
+            assert!(!journal::undecided(&path));
+            journal::quarantine(&path).unwrap();
+            assert!(!journal::undecided(&path));
         }
         #[test]
         fn every_write_failure_blocks_restart_even_when_old_on_survives() {
