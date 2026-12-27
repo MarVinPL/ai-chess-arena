@@ -334,7 +334,7 @@ APP_SHA = ("414f1a3ee3a3115fba827ebb7a05deb30f8a1558e5f4393d1063d7abaccc2df0",
 LIB_MIGRATED_SHA = "b8e1ffde54eeecbc6d22f662c6948f36d82ea31ca9fa55068aa6cea2f0f91e49"
 RUST_NORMALIZED_SHA = "11f4c937fcedfc2bdee528694a4c5c1ea27ec28c98a4015a6fdc419a142dd39f"
 NATIVE_PACKAGING = b"    packaging {\n        jniLibs.useLegacyPackaging = true\n    }\n"
-# android/configure_release_build.py: throwaway signature, no debuggable, no R8.
+# android/configure_release_build.py: throwaway signature, no debuggable, no R8, stripped libraries.
 RELEASE_TYPE = (
     b'        getByName("release") {\n'
     b'            optimization {\n               enable = true\n            }\n')
@@ -342,7 +342,8 @@ RELEASE_TYPE_SET = (
     b'        getByName("release") {\n'
     b'            signingConfig = signingConfigs.getByName("debug")\n'
     b'            isDebuggable = false\n'
-    b'            optimization {\n               enable = false\n            }\n')
+    b'            optimization {\n               enable = false\n            }\n'
+    b'            packaging {\n                jniLibs.keepDebugSymbols.clear()\n            }\n')
 # android/inject_package_installer.py: the one pinned Firebase dependency (#934).
 FIREBASE = b'    implementation("com.google.firebase:firebase-messaging:26.0.3")\n'
 PROBE = b"\n// fingerprint-change-test\n"

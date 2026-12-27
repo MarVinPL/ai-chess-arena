@@ -13,8 +13,9 @@ from remote_worker_phone_api import ROUTES
 from remote_worker_rate_policy import ROUTE_LIMITS, WorkerRatePolicy
 from remote_worker_stop_observer_api import ROUTE as OBSERVER
 
-# Issue #308: off in code, so both answer 503 before parsing anything.
-RESUME_OFF = {"/api/remote-workers/resume-authorize", "/api/remote-workers/resume-checkpoint"}
+# Issues #308/#309: off in code, so they answer 503 before parsing anything.
+RESUME_OFF = {"/api/remote-workers/resume-authorize", "/api/remote-workers/resume-checkpoint",
+              "/api/remote-workers/resume-acknowledge"}
 EXPECTED = {"/api/remote-workers/" + suffix for suffix in (
     "authenticate", "version-report", "job", "job-poll", "ready", "job-result",
     "update-pause-poll", "native-stop-handoff", "native-stop-handoff-status",
@@ -24,7 +25,7 @@ EXPECTED = {"/api/remote-workers/" + suffix for suffix in (
     "journal-init-acquire", "journal-init-complete", "update-journal-evidence",
     "update-safety", "update-resume-status", "update-reserve", "update-release",
     "update-hold-status", "telemetry-consent", "telemetry-report", "update-event",
-    "resume-authorize", "resume-checkpoint", "command-poll", "command-result", "push-register",
+    "resume-authorize", "resume-checkpoint", "resume-acknowledge", "command-poll", "command-result", "push-register",
 )} | {OBSERVER}
 
 
@@ -48,7 +49,7 @@ def test_exact_route_inventory_matches_authoritative_rate_policy():
         else:
             assert comparator.id == "STOP_OBSERVER_ROUTE"
             routes.append(OBSERVER)
-    assert len(routes) == len(set(routes)) == 36
+    assert len(routes) == len(set(routes)) == 37
     assert set(routes) == EXPECTED
     assert {route.rsplit("/", 1)[1] for route in routes} == set(ROUTE_LIMITS)
 

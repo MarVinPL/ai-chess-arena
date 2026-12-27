@@ -11,8 +11,7 @@ import league
 import model_allowlist
 from model_exclusions import is_excluded_model_identity
 
-ROOT = Path(__file__).resolve().parent
-MANAGED_DIR = ROOT / 'managed-models'
+MANAGED_DIR = league.MODEL_DIR
 MIN_FREE_MARGIN = 512 * 1024 * 1024
 CHUNK = 1024 * 1024
 # Serializes model downloads and destructive cleanup against tournament model use.
