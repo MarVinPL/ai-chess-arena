@@ -766,3 +766,9 @@ Aktualizacja akcji 20.12.2026: actions/setup-node 7.2.0 (8fccf151e3ba8038c300f83
 ## Wydania testowe Windows (Nord)
 
 `worker-windows-update-signing.yml` ma wejście `channel` (`latest` domyślnie albo `nord`). Job `guard` wylicza wersję (`scripts/windows_updater_manifest.py check-config --channel ... --run-number ...`) i przekazuje ją dalej przez `env`. Dla Nord job `sign` nadpisuje wersję w konfiguracji Tauri i ustawia `ARENA_WORKER_BUILD_VERSION`, a `publish` tworzy wydanie z `--prerelease --latest=false` i podmienia tylko `worker-windows-nord/latest.json`. Wydanie oficjalne podmienia oba manifesty. Zgoda właściciela i environment `windows-update-signing` obowiązują jak dotąd.
+
+## Link do publicznego podglądu (#1047)
+
+Jednorazowo, za zgodą właściciela: jako użytkownik usługi utwórz klucz przez `scripts/public_view_link.py --key-file PLIK --create-key`, ustaw `ARENA_PUBLIC_VIEW_KEY_FILE=PLIK` w usłudze i uruchom ją ponownie. Zachowaj tę zmienną w następnych wdrożeniach.
+
+Link do turnieju wypisuje `scripts/public_view_link.py --key-file PLIK --origin https://ADRES_ARENY NUMER`. Unieważnienie wszystkich linków: usuń plik i utwórz nowy klucz, bez restartu. Wyłączenie podglądu: usuń plik.

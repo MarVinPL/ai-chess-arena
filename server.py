@@ -59,6 +59,7 @@ import remote_worker_update_events
 import remote_worker_version_reports
 import android_release_feed
 import worker_release_page
+import public_game_view
 
 def _route_path(request_target):
     """Return the URL path without its query string for HTTP route matching."""
@@ -2030,6 +2031,8 @@ class Handler(BaseHTTPRequestHandler):
         if send_public_icon(self, ROOT, path):
             return
         if worker_release_page.send(self, path):
+            return
+        if public_game_view.send(self, ROOT, path, DB):
             return
         dispatch_panel_get(
             self, path, raw_path, DB=DB, lock=lock, state=state, get_live=get_live,

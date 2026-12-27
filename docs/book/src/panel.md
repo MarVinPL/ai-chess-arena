@@ -268,3 +268,9 @@ Gdy start blokuje wyłącznie brak gotowego telefonu, „Uruchom turniej” i �
 Turniej przerwany restartem serwera rusza sam, gdy telefony zgłoszą gotowość (#1020). Do godziny widać etap „Oczekiwanie na gotowe telefony”, a „Anuluj czekanie” w diagnostyce turnieju to przerywa. Turnieju zatrzymanego przyciskiem serwer nie wznawia. Telefon musi mieć włączone „Pozwól sterować z panelu”, inaczej może wymagać naciśnięcia Start w aplikacji.
 
 Ten sam etap widać, gdy telefon zamilknie w trakcie partii (#1040). Partia czeka na niego do godziny i zachowuje ruchy. Jeśli to nie pomoże, turniej jest wstrzymany z komunikatem o telefonie i można nacisnąć „Wznów”.
+
+## Podgląd na żywo pod linkiem (#1047)
+
+Pod tajnym linkiem `/podglad/<turniej>-<kod>` każdy może bez logowania oglądać trwający turniej: szachownicę, ruchy, nazwy modeli i wyniki zakończonych partii. Strona odświeża się sama i nie ma żadnego sterowania.
+
+Gdy turniej nie trwa, ten sam link pokazuje „Teraz nie trwa żadna partia” i same wyniki. Otwarta strona sama wraca do szachownicy, gdy turniej ruszy. Link tworzy się na serwerze (rozdział CI/CD), panel nie ma do tego przycisku.

@@ -370,3 +370,11 @@ Strona nie jest źródłem zaufania. Android odrzuci APK z innym podpisem niż z
 - Prośba nie omija kontroli: licencje, dopuszczenie, skład i gotowość telefonów sprawdza zwykły start przy każdej próbie. Wygasa po 20 minutach, a restart serwera ją unieważnia (wyjątek niżej).
 - Czekanie z panelu korzysta z istniejących tras i ról, bez nowej trasy HTTP.
 - Wyjątek po restarcie (#1020): serwer sam tworzy prośbę tylko dla turnieju, który przerwał restart i którego nikt nie zatrzymał. Przechodzi ona te same kontrole. Polecenie `start` do telefonu z aktorem `restart` nadal wymaga zgody włączonej na telefonie. Może uruchomić odbiór zadań także na telefonie zatrzymanym w aplikacji, bo serwer nie zna tego Stopu. To samo dotyczy polecenia wysyłanego w trakcie partii milczącemu telefonowi (#1040). Stop z panelu nadal je blokuje.
+
+## Publiczny podgląd pod linkiem (#1047)
+
+- Podgląd jest wyłączony, dopóki serwer nie ma `ARENA_PUBLIC_VIEW_KEY_FILE` z kluczem o długości co najmniej 32 bajtów. Link jest uprawnieniem: kto go ma, ten widzi turniej. Nie wygasa sam, ale szachownicę i ruchy podaje tylko w trakcie turnieju.
+- Kod to HMAC-SHA256 numeru turnieju skrócony do 128 bitów, porównywany w stałym czasie. Nie pozwala przejść do innego turnieju. Wymiana pliku klucza unieważnia wszystkie linki naraz.
+- Odpowiedź jest składana pole po polu. Nie zawiera identyfikatorów Workerów i zadań, odpowiedzi modeli, czasów, przyczyn awarii ani danych kont. Nazwa turnieju i nazwy modeli są widoczne.
+- Strona nie wysyła ciasteczek ani adresu odsyłającego, prosi wyszukiwarki o pominięcie, a CSP dopuszcza tylko własne pliki. Reszta panelu nadal wymaga sesji.
+- Limit zapytań liczą tylko poprawne linki, więc osoba bez linku nie zużyje go widzom.

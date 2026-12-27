@@ -59,6 +59,7 @@
     {
       "paths": [
         "server.py",
+        "public_game_view.py",
         "remote_worker_*.py",
         "runtime_*ipc.py",
         "runtime_*client.py",
@@ -76,6 +77,7 @@
         "remote_workers.html",
         "graph.html",
         "web/**",
+        "public_game_view.py",
         "server.py"
       ],
       "chapters": [
@@ -97,6 +99,7 @@
     },
     {
       "paths": [
+        "public_game_view.py",
         "arena_auth.py",
         "arena_auth_v2_install.py",
         "remote_worker_*token*.py",

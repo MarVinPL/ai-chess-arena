@@ -260,3 +260,11 @@ Odczyt niczego nie tworzy na dysku. Brak katalogu modeli oznacza pusty magazyn, 
 Odpowiedź `POST /api/remote-workers/board-view` (token maszyny, nonce, limit 120/min) ma dodatkowe pole `activity`. Zawiera zamknięty kod `state` i, gdy są znane, `tournament_id`, `game`, `games`, `move`, `color`, `model`, `question` i `elapsed_seconds`. Kody: `idle`, `other_tournament`, `preparing`, `model_check`, `waiting_for_phones`, `my_move`, `opponent_move`, `game`, `finished`, `stopped`, `failed`, `paused`, `unconfirmed`.
 
 Buduje je `remote_worker_activity.py`, tylko z odczytu. Pole nigdy nie zawiera pozycji, zadania, dzierżawy ani identyfikatora innego Workera. Szczegóły turnieju dostaje tylko Worker, którego ostatnio zgłoszony model w nim gra; pozostałe widzą `other_tournament`.
+
+## Publiczny podgląd turnieju (#1047)
+
+- `GET /podglad/<id>-<kod>`: strona HTML bez logowania. `<kod>` to 32 znaki szesnastkowe HMAC numeru turnieju.
+- `GET /podglad/<id>-<kod>/stan.json`: `tournament` (`name`, `status`, `games_planned`, `games_finished`), `game` i najwyżej 50 ostatnich `results`. `game` ma `number`, `finished`, `result`, `white`, `black`, `fen` i `moves` (`uci`, `san`), a gdy turniej nie ma stanu `running`, jest `null`.
+- `GET /podglad/plik/<nazwa>`: skrypt, styl i bierki ze stałej listy.
+
+Zły kod, nieznany turniej i wyłączony podgląd dają to samo 404. Limit 1200 zapytań na minutę dla linku daje 429, a niedostępna baza 503. Baza jest czytana najwyżej raz na 2 sekundy dla turnieju, tylko do odczytu.
