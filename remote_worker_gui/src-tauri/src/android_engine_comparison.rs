@@ -358,7 +358,6 @@ pub(crate) mod android {
         let _busy = crate::android_nord_pack::acquire()?;
         require_no_update()?;
         if !crate::android_nord_pack::is_complete(&pack) { return Err("Model Qwen4 nie jest jeszcze pobrany i sprawdzony".into()); }
-        crate::android_nord_executor::shutdown_session()?;
         crate::android_nord_pack::set_operation("Porównanie silników");
         let _run = Run::begin(dir, NORD)?;
         let kill: Arc<Mutex<Option<KillHandle>>> = Arc::new(Mutex::new(None));
@@ -397,8 +396,6 @@ pub(crate) mod android {
             .and_then(|(file, _)| file.metadata().ok())
             .ok_or("Brak pobranego modelu GGUF")?.len();
         let contender = llama_contender(&digest);
-        // One nord process may still be warm from an Arena game (about 5 GB RAM).
-        crate::android_nord_executor::shutdown_session()?;
         let _run = Run::begin(dir, &contender)?;
         let control = EngineControl::begin(&permit)?;
         let dir = dir.to_path_buf();
