@@ -61,10 +61,12 @@ def test_both_transports_report_progress_to_the_page():
     assert '"phone-model-download-progress"' in body
     assert "ProgressThrottle" in body and "|_, _| {}" not in body
     # Android 14+ downloads in Kotlin, so progress has to cross JNI.
-    assert "private external fun nativeTransferProgress(received: Long, total: Long)" in kotlin
+    assert "private external fun nativeTransferProgress(received: Long, total: Long, waiting: Int)" in kotlin
     transfer = kotlin.split("fun downloadApproved(", 1)[1]
-    assert "nativeTransferProgress(soFar.coerceAtLeast(0L), expectedBytes)" in kotlin
-    assert 'jni::jni_str!("nativeTransferProgress"), jni::jni_str!("(JJ)V")' in quic
+    assert "nativeTransferProgress(soFar.coerceAtLeast(0L), expectedBytes," in kotlin
+    assert "if (status == DownloadManager.STATUS_PAUSED) reason else 0" in kotlin
+    assert 'jni::jni_str!("nativeTransferProgress"), jni::jni_str!("(JJI)V")' in quic
+    assert "waiting: jni::sys::jint" in quic and "android_model_quic::transfer_waiting()" in body
     assert "ProgressScope::enter(progress)" in quic
 
 
@@ -88,15 +90,18 @@ let onProgress=null,finish=null;
 const window={__TAURI__:{core:{invoke:()=>new Promise((res,rej)=>{finish={res,rej};})},
  event:{listen:async(name,fn)=>{assert.equal(name,'phone-model-download-progress');onProgress=fn;}}}};
 let now=1000;const Date={now:()=>now};
-let phoneWorkerEnabled=false;
+let phoneWorkerEnabled=false,comparisonStarted=false;
+const panelControlStatus=new El('p'),panelBox=new El('section');panelBox.append(panelControlStatus);
+Object.defineProperty(panelControlStatus,'parentElement',{value:panelBox});
 const connectionSnapshot=()=>({server:'s',workerId:'w'}),connectionIsCurrent=()=>true;
 const model={file:'SmolLM2.gguf',size_bytes:200000000,model_id:1,version_id:2};
-const send=(received,total)=>onProgress({payload:{received,total}});
+const send=(received,total,waiting=0)=>onProgress({payload:{received,total,waiting}});
 const flush=()=>new Promise(r=>setImmediate(r));
-eval(cut('function nordGb','// android.app.DownloadManager')+cut('function nordSize','function nordFileEta')
+eval(cut('function nordGb','// android.app.DownloadManager')+cut('const NORD_REASONS','const NORD_STATES').replace('const ','var ')+cut('function nordSize','function nordFileEta')
  +cut('let phoneModelBusy','async function listPhoneModels')+cut('async function downloadPhoneModel',"document.getElementById('listPhoneModels')")
- +'\n;globalThis.run=downloadPhoneModel;');
-const run=globalThis.run;
+ +cut('async function listPhoneModels','// The downloaded models by name')+cut('async function runModelCommand','// The Qwen4 pack')
+ +'\n;globalThis.run=downloadPhoneModel;globalThis.list=listPhoneModels;globalThis.command=runModelCommand;');
+const {run,list,command}=globalThis;
 """
     done = subprocess.run([node, "-e", prelude + "(async()=>{" + body + "})().catch(e=>{console.error(e);process.exit(1);});",
                            str(ROOT / "public" / "index.html")], capture_output=True, text=True, timeout=30)
@@ -142,6 +147,50 @@ void run(model,button);const bar=item.find('progress');
 for(const [a,b] of [[5,100],[-1,200000000],[200000001,200000000],[NaN,200000000]])send(a,b);
 assert.equal(bar.value,0);
 """)
+
+
+def test_paused_download_says_why_and_speed_restarts_after_it():
+    _run_page_script(r"""
+void run(model,button);
+send(50000000,200000000);now+=10000;send(100000000,200000000,3);
+const text=()=>item.find('div').textContent;
+assert.match(text(),/50\.0%.*wstrzymane przez Androida: czeka na Wi-Fi/);
+assert.doesNotMatch(text(),/MB\/s/);
+now+=600000;send(100000000,200000000);assert.match(text(),/liczę czas/);
+now+=10000;send(150000000,200000000);assert.match(text(),/5\.0 MB\/s/);
+""")
+
+
+def test_last_error_survives_a_list_refresh_until_the_next_attempt():
+    _run_page_script(r"""
+let p=run(model,button);finish.rej('insufficient_storage');await p;
+assert.match(status.textContent,/Pobieranie nieudane: za mało miejsca na telefonie/);
+p=list();finish.res({models:[]});await p;
+assert.match(status.textContent,/Ostatni błąd pobierania: SmolLM2\.gguf: za mało miejsca/);
+p=run(model,button);finish.res({});await p;
+p=list();finish.res({models:[]});await p;
+assert.doesNotMatch(status.textContent,/Ostatni błąd/);
+""")
+
+
+def test_panel_command_shows_the_same_progress():
+    _run_page_script(r"""
+const p=command('download',{model_id:1,version_id:2});
+finish.res(false);await flush();
+const bar=panelBox.find('progress');assert.ok(bar);
+send(50000000,200000000);
+assert.equal(bar.max,200000000);assert.equal(bar.value,50000000);
+send(5,100);assert.equal(bar.value,50000000);
+finish.res({});assert.equal(await p,null);
+assert.equal(panelBox.find('progress'),null);
+""")
+
+
+def test_kotlin_errors_name_the_cause_and_the_kept_file():
+    kotlin = (ROOT / "android" / "WorkerQuicTransport.kt").read_text()
+    assert 'error("${failureText(reason)}, kod $reason")' in kotlin
+    # Both paths (shared folder, private cache) keep the bytes when the approval ran out.
+    assert kotlin.count("        requirePreparationAfterTransfer()\n") == 2
 
 
 def test_downloaded_models_are_listed_in_app_and_panel():
