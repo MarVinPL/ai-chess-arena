@@ -36,6 +36,20 @@ impl InstallEvidence {
     pub(crate) fn identity(&self) -> &PlatformApkIdentity { &self.identity }
     pub(crate) fn history(&self) -> InstallHistory { self.history }
     pub(crate) fn outcome(&self) -> Outcome { self.outcome }
+    /// The running, correctly signed Worker is already the target version or a
+    /// newer one, so this update is over no matter who installed it, whether
+    /// Android delivered the callback or a stale session is still listed.
+    /// `evaluate` has already verified the package and its signer.
+    pub(crate) fn target_reached(&self, previous: u64, target: u64) -> bool {
+        reached(self.identity.long_version_code, previous, target)
+    }
+    /// The one own session Android still lists, committed or not.
+    pub(crate) fn visible_session(&self) -> Option<i32> {
+        match self.session {
+            Session::Uncommitted(id) | Session::Active(id) => Some(id),
+            Session::NoneVisible | Session::Ambiguous => None,
+        }
+    }
     pub(crate) fn accepts_attested_baseline(&self, version: u64) -> bool {
         self.baseline_rejection(version).is_none()
     }
@@ -98,6 +112,10 @@ impl InstallEvidence {
 
 }
 
+fn reached(installed: u64, previous: u64, target: u64) -> bool {
+    previous > 0 && target > previous && installed >= target
+}
+
 fn evaluate(identity: PlatformApkIdentity, times: (i64, i64), session: Session,
             callback: Option<(i32, i32)>, expected: Option<ExpectedInstall>)
             -> Result<InstallEvidence, String> {
@@ -112,6 +130,10 @@ fn evaluate(identity: PlatformApkIdentity, times: (i64, i64), session: Session,
         _ => InstallHistory::Unknown,
     };
     let outcome = match (session, callback, expected) {
+        // Android may never deliver STATUS_SUCCESS to an app that replaced
+        // itself; the installed version is the authoritative result.
+        (_, _, Some(e)) if e.session_id >= 0
+            && reached(identity.long_version_code, e.previous, e.target) => Outcome::InstalledCandidate,
         (Session::NoneVisible, None, None) => Outcome::NoTerminalEvidence,
         (Session::Active(id) | Session::Uncommitted(id), cb, Some(e)) if id >= 0 && id == e.session_id
             && e.previous > 0 && e.target > e.previous
@@ -120,7 +142,6 @@ fn evaluate(identity: PlatformApkIdentity, times: (i64, i64), session: Session,
         (Session::NoneVisible, Some((id, status)), Some(e))
             if id >= 0 && id == e.session_id && e.previous > 0 && e.target > e.previous => {
                 match status {
-                    0 if identity.long_version_code == e.target => Outcome::InstalledCandidate,
                     1..=8 if identity.long_version_code == e.previous => Outcome::FailedCandidate,
                     _ => Outcome::Uncertain,
                 }
@@ -215,17 +236,35 @@ mod tests {
         }
     }
     #[test]
-    fn missing_session_or_callback_never_confirms_update() {
+    fn missing_session_or_callback_never_confirms_update_on_the_old_version() {
         for (s,c) in [(Session::NoneVisible,None), (Session::Ambiguous,Some((7,0))),
             (Session::Active(7),Some((7,0))), (Session::NoneVisible,Some((8,0))),
             (Session::NoneVisible,Some((7,-1))), (Session::NoneVisible,Some((7,99)))] {
-            assert_eq!(evaluate(identity(11),(1,2),s,c,Some(E)).unwrap().outcome(), Outcome::Uncertain);
+            let e = evaluate(identity(10),(1,2),s,c,Some(E)).unwrap();
+            assert_eq!(e.outcome(), Outcome::Uncertain);
+            assert!(!e.target_reached(E.previous, E.target));
         }
+    }
+    #[test]
+    fn installed_target_or_newer_version_ends_the_update_without_a_callback() {
+        for version in [11, 12] {
+            for session in [Session::NoneVisible, Session::Active(7), Session::Uncommitted(7), Session::Ambiguous] {
+                for callback in [None, Some((7,-1)), Some((7,0)), Some((7,4)), Some((8,0))] {
+                    let e = evaluate(identity(version),(1,2),session,callback,Some(E)).unwrap();
+                    assert_eq!(e.outcome(), Outcome::InstalledCandidate, "{version} {session:?} {callback:?}");
+                }
+            }
+        }
+        // The record written before the session has no journaled ID to match.
+        let e = evaluate(identity(11),(1,3),Session::Uncommitted(9),None,None).unwrap();
+        assert!(e.target_reached(10, 11) && !e.target_reached(11, 12));
+        assert!(!e.target_reached(0, 11) && !e.target_reached(11, 11));
+        assert_eq!(e.visible_session(), Some(9));
     }
     #[test]
     fn terminal_requires_matching_callback_and_version() {
         for (v,status,outcome) in [(11,0,Outcome::InstalledCandidate),(10,0,Outcome::Uncertain),
-            (12,0,Outcome::Uncertain),(10,4,Outcome::FailedCandidate),(11,4,Outcome::Uncertain)] {
+            (10,4,Outcome::FailedCandidate),(9,4,Outcome::Uncertain)] {
             assert_eq!(evaluate(identity(v),(1,2),Session::NoneVisible,Some((7,status)),Some(E))
                 .unwrap().outcome(),outcome);
         }

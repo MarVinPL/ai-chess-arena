@@ -1839,6 +1839,12 @@ async fn download_worker_apk(
     #[cfg(target_os = "android")]
     {
         use android_update_events::{report, FailReason, Phase};
+        // A second attempt cannot be installed before the first one is settled.
+        // An unreadable journal still only blocks the installation itself.
+        if matches!(android_update_recovery::load_pending(), Ok(Some(_)))
+            || matches!(android_update_install_journal::load(), Ok(Some(_))) {
+            return Err("Poprzednia aktualizacja czeka na dokończenie".into());
+        }
         let (candidate, _) = refresh_pinned_candidate(&selection_id).await?;
         let op = update_event_operation(&selection_id, &candidate, None);
         let (server, worker_id) = (server.as_deref(), worker_id.as_deref());
@@ -2571,25 +2577,37 @@ async fn reconcile_installed_worker_update() -> Result<&'static str, String> {
                 // Never adopt/commit a historical or unidentified session.
                 let Some(intent) = &pending.session_intent else { return Ok("not_confirmed"); };
                 let evidence = android_update_install_evidence::collect_for_intent(intent)?;
-                let PrecommitAction::RecordCancellation(id) = evidence.precommit_action(intent, None)
-                    else { return Ok("not_confirmed"); };
+                // The target version may also have been installed another way,
+                // e.g. by hand. Then this unfinished attempt is simply over.
+                let id = if evidence.target_reached(intent.previous_version_code, intent.target_version_code) {
+                    evidence.visible_session().unwrap_or(-1)
+                } else {
+                    let PrecommitAction::RecordCancellation(id) = evidence.precommit_action(intent, None)
+                        else { return Ok("not_confirmed"); };
+                    id
+                };
                 let journal = PendingInstall::for_intent(&pending, id, Some(RecoveryKind::CancelBeforeCommit))?;
                 android_update_install_journal::save(&journal)?;
                 journal
             }
         };
         android_update_install_journal::verify_hold_binding(&journal, &pending)?;
+        let (previous, target) = (journal.previous_version_code, journal.target_version_code);
         let (outcome, evidence) = if journal.cancellation_only() {
             let intent = pending.session_intent.as_ref().ok_or("Brak zamiaru anulowania sesji")?;
             let evidence = android_update_install_evidence::collect_for_intent(intent)?;
-            if evidence.precommit_action(intent, Some(journal.session_id)) == PrecommitAction::Abandon(journal.session_id) {
-                android_update_package_installer::abandon_precommit_session(&pending, &journal)?;
+            if evidence.target_reached(previous, target) {
+                (InstallOutcome::Installed, evidence)
+            } else {
+                if evidence.precommit_action(intent, Some(journal.session_id)) == PrecommitAction::Abandon(journal.session_id) {
+                    android_update_package_installer::abandon_precommit_session(&pending, &journal)?;
+                }
+                let evidence = android_update_install_evidence::collect_for_intent(intent)?;
+                if evidence.precommit_action(intent, Some(journal.session_id)) != PrecommitAction::Release {
+                    return Ok("not_confirmed");
+                }
+                (InstallOutcome::Cancelled, evidence)
             }
-            let evidence = android_update_install_evidence::collect_for_intent(intent)?;
-            if evidence.precommit_action(intent, Some(journal.session_id)) != PrecommitAction::Release {
-                return Ok("not_confirmed");
-            }
-            (InstallOutcome::Cancelled, evidence)
         } else {
             // Preserve B3.1A for every ordinary (including legacy) journal.
             let evidence = android_update_install_evidence::collect(Some(&journal))?;
@@ -2612,7 +2630,14 @@ async fn reconcile_installed_worker_update() -> Result<&'static str, String> {
                 pending.session_intent.as_ref().ok_or("Brak zamiaru sesji")?,
             )?
         } else { android_update_install_evidence::collect(Some(&journal))? };
-        if latest != evidence { return Ok("not_confirmed"); }
+        // Once the target version runs, a late callback or a vanished session
+        // changes nothing: the version alone settles the update.
+        if latest.target_reached(previous, target) {
+            if latest.visible_session() == Some(journal.session_id) {
+                // Best effort: a leftover session must not keep the Worker blocked.
+                let _ = android_update_package_installer::abandon_superseded_session(journal.session_id, target);
+            }
+        } else if latest != evidence { return Ok("not_confirmed"); }
         let receipt = android_update_coordinator::release_update(
             &pending.server, &pending.worker_id, &machine_token,
         ).await?;
@@ -2629,7 +2654,9 @@ async fn reconcile_installed_worker_update() -> Result<&'static str, String> {
                 channel: None,
             };
             let phase = match outcome {
-                InstallOutcome::Installed => Phase::ConfirmedAfterRestart,
+                // A still newer version did not come from this operation.
+                InstallOutcome::Installed if latest.identity().long_version_code == target =>
+                    Phase::ConfirmedAfterRestart,
                 _ => Phase::Cancelled(CancelReason::Unknown),
             };
             android_update_events::report(Some(&pending.server), Some(&pending.worker_id), &op, phase);

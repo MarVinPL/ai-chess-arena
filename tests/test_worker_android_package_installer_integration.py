@@ -104,3 +104,18 @@ def test_recovery_only_abandons_after_exact_cancellation_record():
         assert abandon.index(gate) < abandon.index('"abandon"')
     assert abandon.count('"abandon"') == 1
     assert '"commit"' not in abandon and '"createSession"' not in abandon
+
+
+def test_running_target_version_settles_the_update_and_blocks_a_second_attempt():
+    recovery = LIB.split("async fn reconcile_installed_worker_update()", 1)[1].split(
+        "// Fail closed: a missing coordinator confirmation", 1)[0]
+    # Every path (no journal, cancellation record, ordinary journal) accepts the
+    # installed version; the token is still released by Arena, never locally.
+    assert recovery.count(".target_reached(") == 3
+    assert recovery.index("latest.target_reached(previous, target)") < recovery.index("release_update(")
+    abandon = INSTALLER.split("pub(crate) fn abandon_superseded_session(", 1)[1].split("\n}\n", 1)[0]
+    assert abandon.index("long_version_code < target_version_code") < abandon.index('"abandon"')
+    assert abandon.index("!= Some(session_id)") < abandon.index('"abandon"')
+    download = LIB.split("async fn download_worker_apk(", 1)[1].split("\n}\n", 1)[0]
+    refusal = download.index("Poprzednia aktualizacja czeka na dokończenie")
+    assert download.index("load_pending()") < refusal < download.index("stage_candidate(")
