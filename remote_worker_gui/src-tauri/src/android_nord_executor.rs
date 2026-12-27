@@ -114,7 +114,7 @@ pub(crate) async fn run(
                 return Err("Wykonanie anulowane".into());
             }
             let left = deadline.saturating_duration_since(Instant::now());
-            let answer = session.engine.propose_uci(&session.tok, &fen, &legal, left);
+            let answer = session.engine.propose_arena_uci(&session.tok, &fen, &legal, left);
             // Free the RAM before the move is sent: the Arena asks the other
             // model for its move right after. A failed reap shows in quiesced().
             let _ = session.engine.shutdown();

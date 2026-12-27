@@ -544,6 +544,38 @@ impl NordEngine {
         let text = String::from_utf8(tok.decode(&out)).map_err(|_| "Niewłaściwy kod UTF-8 modelu".to_string())?;
         Ok((normalize_answer(&text, legal_moves)?, stats))
     }
+
+    /// Arena move (#1035): nord has no legal-move constraint and, at temperature
+    /// 0, repeats a bad answer for the same position, which would stop the game
+    /// for good. Ask twice more with a note; then play a move from Arena's list.
+    /// That substitute is not nord's own choice and the Arena does not mark it
+    /// (Marcin's decision for the test tournament). Engine errors and timeouts
+    /// still fail.
+    pub(crate) fn propose_arena_uci(&mut self, tok: &Tokenizer, fen: &str, legal_moves: &[String], timeout: Duration)
+        -> Result<(String, ReplyStats), String> {
+        let started = Instant::now();
+        let prompt = chess_prompt(fen, legal_moves)?;
+        let notes = ["",
+            "\nYour previous answer was not in the list. Copy one move from the list exactly.",
+            "\nOutput only four or five characters: one move copied from the list."];
+        let mut last = ReplyStats::default();
+        for note in notes {
+            let ids = tok.chat_prompt(&format!("{prompt}{note}"))?;
+            let (out, stats) = self.generate(&ids, 12, timeout.saturating_sub(started.elapsed()))?;
+            if let Ok(uci) = normalize_answer(&String::from_utf8_lossy(&tok.decode(&out)), legal_moves) {
+                return Ok((uci, stats));
+            }
+            last = stats;
+        }
+        Ok((substitute_move(fen, legal_moves), last))
+    }
+}
+
+/// Stable per position, but spread over the list: always taking the first move
+/// would shuffle the same piece until a draw by repetition.
+fn substitute_move(fen: &str, legal_moves: &[String]) -> String {
+    let hash = fen.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
+    legal_moves[(hash % legal_moves.len() as u64) as usize].clone()
 }
 
 impl Drop for NordEngine {
@@ -707,6 +739,10 @@ while read -r cmd rest; do echo "P 1 0 0.1"; echo "T 9 0 2"; echo "D 3 0.2 1 0 0
         assert_eq!(ok.0, "e2e4");
         assert!(e.propose_uci(&t, fen, &["d2d4".to_string()], Duration::from_secs(5)).is_err());
         assert!(e.propose_uci(&t, "bad fen", &["e2e4".to_string()], Duration::from_secs(5)).is_err());
+        // The Arena path keeps the game going: the only legal move replaces "e2e4".
+        let legal = ["d2d4".to_string()];
+        assert_eq!(e.propose_arena_uci(&t, fen, &legal, Duration::from_secs(5)).unwrap().0, "d2d4");
+        assert!(e.propose_arena_uci(&t, "bad fen", &legal, Duration::from_secs(5)).is_err());
         e.shutdown().unwrap();
         std::fs::remove_dir_all(dir).unwrap();
     }
