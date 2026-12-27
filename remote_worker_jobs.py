@@ -511,6 +511,13 @@ class DurableWorkerJobs:
 
         An expired reservation stays blocked; an authenticated release holding
         the original token can still recover it after expiry.
+
+        Android journals the token before asking for the reservation, so a
+        refused or undelivered request leaves the phone with a token that never
+        reserved anything. An authenticated release then retires that token
+        durably (reserve and pause finalization both refuse a retired token, so
+        a late request cannot revive it) without touching the Worker state. A
+        reservation held under another token still refuses.
         """
         self._id(worker_id)
         if not isinstance(token, str) or not re.fullmatch(r'[0-9a-f]{64}', token):
@@ -531,6 +538,13 @@ class DurableWorkerJobs:
                     if row and secrets.compare_digest(row[0], token):
                         raise ValueError('Reused update reservation capability')
                     return hold_sha256, existing[0]
+                if row is None:
+                    released_at = int(self.clock() * 1000)
+                    db.execute(
+                        'INSERT INTO worker_update_release_receipts VALUES (?,?,?)',
+                        (worker_id, hold_sha256, released_at),
+                    )
+                    return hold_sha256, released_at
             if not row or not secrets.compare_digest(row[0], token):
                 raise ValueError('Wrong update reservation')
             worker = db.execute(
