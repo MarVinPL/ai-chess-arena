@@ -300,17 +300,58 @@ async fn revoke(
     }
 }
 
+/// Persist a local stop. The marker goes away only once the journal itself
+/// records the stop; if it cannot, keep ON out of reach of the next process.
+fn persist_stop(path: &std::path::Path, state: &State) -> Result<(), String> {
+    if let Err(error) = persist(path, state) {
+        let _ = journal::quarantine(path);
+        return Err(error);
+    }
+    journal::clear_stop(path)
+}
+
+/// After an app restart: continue the consent given earlier, if the Arena still
+/// holds the same epoch for the same credential. Caller holds OPERATION.
+async fn resume(
+    path: &std::path::Path,
+    state: &mut State,
+    conn: &Connection,
+    control: u64,
+) -> Result<SharingStatus, String> {
+    let allowed = || CONTROL.unchanged(control) && !BLOCKED.load(Ordering::Acquire);
+    let observed = match conn.consent(json!({"action":"read"}), allowed).await {
+        Ok(v) => v,
+        // Nothing decided; the next cycle asks again.
+        Err(_) => return Ok(status("paused", Some(state))),
+    };
+    if !allowed() {
+        return Ok(status("paused", Some(state)));
+    }
+    let resumed = state.resume(session()?, &observed);
+    persist(path, state)?;
+    // Losing this race means the user has just stopped sharing.
+    if resumed && !CONTROL.enable(control) {
+        return Ok(status("paused", Some(state)));
+    }
+    Ok(observed_status(state))
+}
+
 pub(crate) async fn set_sharing(
     server: String,
     worker_id: String,
     enabled: bool,
 ) -> Result<SharingStatus, String> {
+    let path = state_file();
     if !enabled {
         pause();
+        // Best effort: the journal written below is the regular record.
+        if let Ok(path) = &path {
+            let _ = journal::request_stop(path);
+        }
     }
     let control = CONTROL.generation();
     let _operation = OPERATION.lock().await;
-    let path = state_file()?;
+    let path = path?;
     let saved = load(&path)?;
     if saved.is_none() && journal::has_quarantine(&path) {
         return Ok(SharingStatus {
@@ -323,7 +364,7 @@ pub(crate) async fn set_sharing(
             return Ok(status("off_local", None));
         };
         state.stop_local();
-        persist(&path, &state)?;
+        persist_stop(&path, &state)?;
         if state.mode != Mode::RevokePending {
             return Ok(observed_status(&state));
         }
@@ -361,6 +402,9 @@ pub(crate) async fn set_sharing(
         if state.can_report(&conn.binding, session()?) && active(control) {
             return Ok(observed_status(&state));
         }
+        if state.mode == Mode::On && CONTROL.fresh() && !journal::stop_requested(&path) {
+            return resume(&path, &mut state, &conn, control).await;
+        }
         return Ok(status("uncertain", Some(&state)));
     }
     let allowed = || CONTROL.generation() == control && !BLOCKED.load(Ordering::Acquire);
@@ -373,6 +417,9 @@ pub(crate) async fn set_sharing(
         persist(&path, &state)?;
         return Ok(status("uncertain", Some(&state)));
     }
+    // An older stop request no longer applies. A stop arriving now has already
+    // changed CONTROL, so the check below still sees it.
+    journal::clear_stop(&path)?;
     if !allowed() {
         return Ok(status("off_local", Some(&state)));
     }
@@ -420,12 +467,13 @@ pub(crate) async fn set_sharing(
 /// while remaining OFF. Never called by automatic polling.
 pub(crate) async fn reconcile(server: String, worker_id: String) -> Result<SharingStatus, String> {
     pause();
+    let path = state_file()?;
+    let _ = journal::request_stop(&path);
     let control = CONTROL.generation();
     let _operation = OPERATION.lock().await;
     if !visible() || !CONTROL.unchanged(control) {
         return Ok(status("uncertain", None));
     }
-    let path = state_file()?;
     let (saved, quarantined) = match journal::read(&path) {
         Ok(value) => (value, false),
         Err(_) => {
@@ -436,7 +484,7 @@ pub(crate) async fn reconcile(server: String, worker_id: String) -> Result<Shari
     // Local OFF first, even if credentials are unavailable.
     if let Some(mut state) = saved.clone() {
         state.stop_local();
-        persist(&path, &state)?;
+        persist_stop(&path, &state)?;
     }
     let _permit = crate::credential_use_permit()?;
     let conn = Connection::new(&server, &worker_id)?;
@@ -512,12 +560,19 @@ pub(crate) async fn sync(
             status("off_local", Some(&state))
         });
     }
+    if state.mode == Mode::On && journal::stop_requested(&path) {
+        // The app was closed before it recorded the user's stop. Finish it.
+        pause();
+        state.stop_local();
+        persist_stop(&path, &state)?;
+    }
     let control = CONTROL.generation();
+    let resumable = state.mode == Mode::On && CONTROL.fresh();
     let reporting = active(control)
         && SESSION
             .get()
             .is_some_and(|id| state.can_report(&state.binding, id));
-    if state.mode != Mode::RevokePending && !reporting {
+    if state.mode != Mode::RevokePending && !reporting && !resumable {
         return Ok(status("uncertain", Some(&state)));
     }
     if !visible() {
@@ -530,7 +585,10 @@ pub(crate) async fn sync(
     let conn = match Connection::new(&server, &worker_id) {
         Ok(c) => c,
         Err(_) => {
-            pause();
+            // Right after a start the connection may not be ready yet.
+            if !resumable {
+                pause();
+            }
             return Ok(status("binding_changed", Some(&state)));
         }
     };
@@ -540,6 +598,9 @@ pub(crate) async fn sync(
     }
     if state.mode == Mode::RevokePending {
         return revoke(&path, &mut state, &conn).await;
+    }
+    if resumable {
+        return resume(&path, &mut state, &conn, control).await;
     }
     if !state.can_report(&conn.binding, session()?) || !active(control) {
         return Ok(status("uncertain", Some(&state)));

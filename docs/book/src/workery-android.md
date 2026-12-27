@@ -38,7 +38,7 @@ Wskazanie diagnostyczne jest unieważniane również po zakończeniu istniejące
 
 ## Udostępnianie telemetrii (#396)
 
-Pomiary lokalne i transmisja do Areny mają odrębne kontrolki. Włączenie raportowania wymaga jawnego działania, potwierdzonej epoki i trwałego zapisu sesji. Raporty tylko na pierwszym planie, bez dodatkowego kolektora. Wyłączenie zatrzymuje lokalne próby przed uzgodnieniem z serwerem; status rozróżnia stan lokalny, potwierdzenie Areny i niepewność. Po restarcie procesu lub zmianie powiązania należy jawnie uzgodnić stan i ponownie wyrazić zgodę. Nie resetować danych aplikacji w celu obejścia niepewnego dziennika. [Telemetria](workery-telemetria.md#transport-i-zgoda-396) nie zastępuje STOP, ACK ani rezerwacji aktualizatora.
+Pomiary lokalne i transmisja do Areny mają odrębne kontrolki. Włączenie raportowania wymaga jawnego działania, potwierdzonej epoki i trwałego zapisu sesji. Raporty tylko na pierwszym planie, bez dodatkowego kolektora. Wyłączenie zatrzymuje lokalne próby przed uzgodnieniem z serwerem; status rozróżnia stan lokalny, potwierdzenie Areny i niepewność. Po restarcie aplikacji raportowanie wraca samo, jeśli Arena potwierdzi tę samą, nadal aktywną zgodę dla tego samego powiązania. Wyłączenie obowiązuje także po restarcie, nawet gdy aplikację zamknięto w trakcie. Po zmianie powiązania należy jawnie uzgodnić stan i ponownie wyrazić zgodę. Nie resetować danych aplikacji w celu obejścia niepewnego dziennika. [Telemetria](workery-telemetria.md#transport-i-zgoda-396) nie zastępuje STOP, ACK ani rezerwacji aktualizatora.
 
 ## Pasywny odczyt runtime (#394, etap 1)
 
