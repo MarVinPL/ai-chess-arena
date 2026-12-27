@@ -80,6 +80,10 @@ Logika i style równoległego widoku 2–4 szachownic zostały wydzielone do czy
 
 Klientowy silnik detekcji przejść i centrum alertów operacyjnych zostały wydzielone do niezależnych zasobów `web/js/panel-alerts.js` (eksportującego `createAlertMonitor`, funkcje pomocnicze oraz `window.ArenaPanelAlerts`) i `web/css/panel-alerts.css`, zarejestrowanych w ścisłej allowliście `web_panel_assets.py`. Moduł pasywnie obserwuje odpowiedzi JSON `GET` dla `/api/live`, `/api/remote-workers/registry` oraz `/api/tournaments` przez `response.clone()`, wykrywając rozłączenia Remote Workerów, serie błędów (timeout/nielegalny ruch/fallback) oraz zakończenie obserwowanego turnieju bez modyfikacji backendu ani strumienia danych `arena.js`.
 
+## Powiadomienia przeglądarki (#915)
+
+`web/js/panel-notify.js` (`window.ArenaPanelNotify`) pokazuje dymki i powiadomienia. Korzystają z niego `worker-credential-admin.js` po udanej akcji oraz `panel-alerts.js` przez `onAlert`, wywoływane tylko dla niewyciszonych alertów. Powiadomienia idą przez service worker, bo Chrome na Androidzie nie pozwala na `new Notification()` ze strony.
+
 ## Moduł inspektora telemetrii per ruch (#658)
 
 Inspektor telemetrii ruchów został wydzielony do samowystarczalnego modułu `web/js/move-telemetry.js` (eksponującego interfejs `window.ArenaMoveTelemetry`) oraz arkusza `web/css/move-telemetry.css`, ładowanych w `index.html` przed `arena.js`. Moduł pasywnie obserwuje odpowiedzi tylko-do-odczytu `/api/live` i `/api/state` (przez `response.clone()`, bez modyfikacji odpowiedzi) oraz po zdarzeniu `DOMContentLoaded` podpina się do `window.renderGameExportPreview` dla podglądu i powtórki partii. Po stronie serwera funkcja `_build_move_telemetry` w `web_panel_read_api.py` normalizuje istniejące metadane ruchów bez modyfikowania stanu bazy ani ścieżek zapisu rozgrywki.
@@ -169,11 +173,17 @@ Poprawka w `league.next_draft_match` i `league.draft_champion` nie zmienia schem
 
 ## Transport zapisu przerwanej partii (#308)
 
-`remote_worker_resume_transport.py` korzysta z istniejącego magazynu `worker_update_resume` i nie tworzy drugiej kopii zapisu. Własna tabela `worker_resume_authorizations` przechowuje najwyżej jedną rezerwację na Workera. Jest osobna, a nie dopisana kolumnami do `worker_update_resume`, dlatego starsza wersja serwera po rollbacku działa bez zmian i po prostu jej nie czyta. `worker_backend.py` waliduje żądanie i wysyła surowe bajty, a natywny `android_resume_checkpoint.rs` je sprawdza. Odtworzenie silnika, Resume ACK i aktywacja dzierżawy pozostają w #309.
+`remote_worker_resume_transport.py` korzysta z istniejącego magazynu `worker_update_resume` i nie tworzy drugiej kopii zapisu. Własna tabela `worker_resume_authorizations` przechowuje najwyżej jedną rezerwację na Workera. Jest osobna, a nie dopisana kolumnami do `worker_update_resume`, dlatego starsza wersja serwera po rollbacku działa bez zmian i po prostu jej nie czyta. `worker_backend.py` waliduje żądanie i wysyła surowe bajty, a natywny `android_resume_checkpoint.rs` je sprawdza. Resume ACK i aktywację dzierżawy zapisuje `remote_worker_resume_ack.py` (#309, tabela `worker_resume_receipts`); odtworzenie silnika na telefonie pozostaje w #309.
 
 ## Odzyskiwanie stanu idle po czystym restarcie i adapter `worker_idle_recovery_admin.py` (#899)
 
 Po czystym zatrzymaniu serwera HTTP (`SIGTERM`/`SIGINT`) `server.py` wywołuje `WorkerJobRegistry(DB).mark_clean_shutdown()`, utrwalając w `worker_clean_restart_recovery` jednorazowe bilety dla czysto bezczynnych workerów przed kolejnym startem i `recover_after_restart()`. Konsumpcję biletu realizuje wspólna funkcja `consume_clean_restart_recovery()` w `remote_worker_jobs.py`, używana przez `remote_worker_inference_delivery.py` i `remote_worker_resource_reservations.py`. Ręczny fallback dla Admina obsługuje moduł `worker_idle_recovery_admin.py` podpięty do bramki V2 w `web_panel_backend.py` i `arena_route_policy.py`.
+
+## Start czekający na telefony (`tournament_start_requests.py`)
+
+Zgłoszenie gotowości telefonu jest ważne 30 s, więc start może czekać. Gdy preflight blokuje wyłącznie brak gotowego telefonu (`only_phones_missing`), panel proponuje czekanie i wysyła `/api/tournaments/start` z `wait_for_phones: true`. Prośba trafia do tabeli `tournament_start_requests`, a wątek serwera co 5 s wywołuje zwykłe `start_tournament` z tymi samymi kontrolami, najdłużej przez 20 minut. Każda inna odmowa kończy prośbę. Jednocześnie czeka najwyżej jedna. „Anuluj czekanie” (`/api/tournaments/stop`) ją cofa, a restart serwera unieważnia. Tak samo długo serwer czeka na oba telefony przed każdą partią (etap `waiting_for_phones`), zamiast od razu kończyć turniej błędem. W trakcie partii brak telefonu nadal ją przerywa.
+
+Tą samą drogą turniej uruchamia skrypt na serwerze: `scripts/claude_tournament_command.py --db ŚCIEŻKA start ID` (oraz `cancel` i `status` z powodem odmowy). Serwer przyjmuje prośby skryptu tylko z `ARENA_HOST_TOURNAMENT_START=1`, domyślnie je odrzuca. Granicą jest dostęp do serwera i bazy.
 
 ## Polecenia z panelu (`remote_worker_commands.py`)
 

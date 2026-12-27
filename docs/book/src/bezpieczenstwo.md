@@ -205,6 +205,10 @@ Zasoby `/assets/multi-board.css` i `/assets/multi-board.js` zostały dodane do d
 
 Zasoby `/assets/panel-alerts.css` i `/assets/panel-alerts.js` zostały dopisane do dokładnej, statycznej allowlisty w `web_panel_assets.py` (bez interpolacji ścieżek, z nagłówkami `Cache-Control: no-store` oraz `X-Content-Type-Options: nosniff`, wyłącznie za bramką sesji panelu WWW). Renderowanie treści powiadomień używa wyłącznie bezpiecznych węzłów DOM (`document.createElement`, `textContent`, `setAttribute`) bez `innerHTML`, a pasywny obserwator `window.fetch` operuje na `response.clone()` wyłącznie dla odczytów `GET` bez mutowania żądań i odpowiedzi.
 
+## Powiadomienia przeglądarki (#915)
+
+Service worker `/assets/panel-notify-sw.js` tylko pokazuje powiadomienia i otwiera panel po dotknięciu. Nie ma obsługi `fetch`, pamięci podręcznej ani push, więc nie widzi ruchu panelu i nie korzysta z zewnętrznej usługi. Treść powiadomień to nazwa akcji i identyfikator Workera albo tekst alertu operacyjnego, nigdy token ani hasło. Może być widoczna na ekranie blokady, dlatego powiadomienia włącza dopiero użytkownik.
+
 ## Granica bezpieczeństwa inspektora telemetrii per ruch (#658)
 
 Zasoby `/assets/move-telemetry.css` i `/assets/move-telemetry.js` są rejestrowane wyłącznie w statycznej allowliście `web_panel_assets.py` za bramką sesji przeglądarki (`Cache-Control: no-store`, `X-Content-Type-Options: nosniff`). Moduł kliencki `web/js/move-telemetry.js` buduje wszystkie węzły DOM przez `document.createElement` i wpisuje wartości wyłącznie przez `textContent` (bez `innerHTML`, `outerHTML` ani `insertAdjacentHTML`), eliminując ryzyko XSS przy wyświetlaniu nazw modeli, identyfikatorów workerów i komunikatów fallbacku/arbitra. Rozszerzenie `move_telemetry` w `web_panel_read_api.py` działa wyłącznie tylko-do-odczytu i nie otwiera nowych tras HTTP ani dostępu dla tokenów maszynowych.
@@ -330,6 +334,8 @@ Ważność 300 s mierzy `CLOCK_BOOTTIME` powiązany z identyfikatorem uruchomien
 
 Klient Android nie podąża za przekierowaniami, odrzuca zduplikowane lub nadmiarowe metadane (razem do 4096 B), kompresję, inny rozmiar i inny digest. Limit 4096 B jest sprawdzany po sparsowaniu nagłówków; w trakcie parsowania działają tylko wbudowane limity biblioteki HTTP.
 
+Resume ACK (#309, nieaktywny) wymaga dwóch niezależnych dowodów: tokenu Workera i podpisu przypiętego nadzorcy w osobnej domenie `arena-native-resume-observer-v1`. Sam token nie uruchamia zadania. Serwer nie zwraca ani nie loguje dzierżawy w odpowiedzi ACK, a powtórzenie nie tworzy drugiej generacji.
+
 ## Allowlista pakietu nord (#869)
 
 W `model_allowlist.py` pakiet `nord` (wieloplikowy zestaw bez pojedynczego pliku GGUF) jest zwolniony z wymagania pojedynczego przypiętego adresu `download_url` wyłącznie wtedy, gdy `meta.engine == 'nord'` oraz jego dokładny pin artefaktu (`exact`) został wcześniej zweryfikowany względem wkompilowanego manifestu `nord_pack_manifest.py` (repozytorium, rewizja, rozmiar i SHA-256 kanonicznego manifestu). Pozostałe kontrole allowlisty (zatwierdzona decyzja, zgodność repozytorium, licencja, wykluczenia) oraz walidacja każdego ruchu po stronie Areny pozostają bez zmian; w `server.py` pomijany jest jedynie lokalny test Passkey na runtime VPS, na którym `nord` nie działa.
@@ -356,3 +362,9 @@ Jednorazowy bilet w `worker_clean_restart_recovery` powstaje wyłącznie w ście
 `/aktualizacje` i `/aktualizacje/windows.json` są publiczne, bo wskazują tylko pliki, które i tak są publiczne. Strona nie ma skryptów, a CSP dopuszcza jedynie jej własny styl. Adres aplikacji testowej trafia do odpowiedzi tylko dla administratora (V2: rola ADMIN).
 
 Strona nie jest źródłem zaufania. Android odrzuci APK z innym podpisem niż zainstalowana aplikacja, a Worker Windows sprawdza podpis minisign instalatora wbudowanym kluczem, niezależnie od tego, który adres podał manifest. Przycisk w aplikacji otwiera jeden stały adres zapisany w kodzie; ekran nie przekazuje żadnego URL.
+
+## Granica startu turnieju z serwera (#983)
+
+- Skrypt `claude_tournament_command.py` nie używa hasła ani sesji panelu. Serwer odrzuca jego prośby, dopóki nie działa z `ARENA_HOST_TOURNAMENT_START=1` (domyślnie wyłączone). To reguła serwera: kto może zapisać bazę Areny, może ją obejść.
+- Prośba nie omija kontroli: licencje, dopuszczenie, skład i gotowość telefonów sprawdza zwykły start przy każdej próbie. Wygasa po 20 minutach, a restart serwera ją unieważnia.
+- Czekanie z panelu korzysta z istniejących tras i ról, bez nowej trasy HTTP.

@@ -6,6 +6,7 @@
   const DEFAULT_ERROR_STREAK_THRESHOLD = 3;
   const DEFAULT_MAX_ALERTS = 50;
   const MAX_TRACKED_EVENT_KEYS = 500;
+  const BACKGROUND_WORKERS_MS = 30000;
 
   const ACTIVE_WORKER_STATES = new Set([
     'online', 'busy', 'idle', 'ready', 'active', 'connected', 'running'
@@ -252,6 +253,7 @@
       ? maxAlertsRaw
       : DEFAULT_MAX_ALERTS;
     const onChange = typeof options.onChange === 'function' ? options.onChange : null;
+    const onAlert = typeof options.onAlert === 'function' ? options.onAlert : null;
 
     let muted = Boolean(options.muted);
     let nextAlertSeq = 1;
@@ -303,6 +305,13 @@
       alerts.unshift(alert);
       if (alerts.length > maxAlerts) {
         alerts = alerts.slice(0, maxAlerts);
+      }
+      if (onAlert) {
+        try {
+          onAlert(alert);
+        } catch (_err) {
+          // Listener errors must never disrupt monitoring.
+        }
       }
       return alert;
     }
@@ -896,6 +905,7 @@
     monitor = createAlertMonitor({
       ...options,
       muted: initialMuted,
+      onAlert: alert => { if (win && win.ArenaPanelNotify) void win.ArenaPanelNotify.alert(alert); },
       onChange: event => {
         if (event.reason === 'mute') {
           try {
@@ -958,6 +968,16 @@
     }
 
     const uninstallFetch = installFetchObserver(win, monitor);
+
+    // arena.js reads the Workers only in the visible live view. With notifications on (#915),
+    // a hidden tab must still notice a lost Worker; the observer above ingests the answer.
+    if (win && typeof win.setInterval === 'function') {
+      win.setInterval(() => {
+        const notify = win.ArenaPanelNotify;
+        if (!doc.hidden || monitor.isMuted() || !notify || !notify.isEnabled()) return;
+        win.fetch('/api/remote-workers/registry', { credentials: 'same-origin', cache: 'no-store' }).catch(() => {});
+      }, BACKGROUND_WORKERS_MS);
+    }
     render('init');
 
     return Object.freeze({

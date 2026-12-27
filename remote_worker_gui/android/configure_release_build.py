@@ -8,6 +8,10 @@ generated app module and fail closed when its structure changes.
   that signature with the original Worker key in its isolated signing job.
 * R8 stays off: Rust finds Worker classes and methods by name through JNI, and
   shrinking them needs its own keep rules and device test.
+* Native libraries are stripped. Tauri's debug block fills keepDebugSymbols, but
+  `packaging` there is the module-wide setting, so the release variant used to
+  carry about 80 MB of debug data (#380). Only .symtab and .debug_* go away;
+  dlopen/dlsym and JNI use the dynamic symbols, which strip keeps.
 """
 from pathlib import Path
 
@@ -21,6 +25,7 @@ PATCHED = (
     '            signingConfig = signingConfigs.getByName("debug")\n'
     '            isDebuggable = false\n'
     '            optimization {\n               enable = false\n            }\n'
+    '            packaging {\n                jniLibs.keepDebugSymbols.clear()\n            }\n'
 )
 
 

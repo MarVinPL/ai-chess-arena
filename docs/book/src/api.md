@@ -62,6 +62,8 @@ Istniejący POST `/api/remote-workers/update-resume-status` przyjmuje worker_id,
 
 Istniejące POST update-resume-status i update-reserve zachowują dotychczasowe formaty i limity. Ścisłe warianty mode=interrupted-offer (odczyt dokładnego STOP/ACK), interrupted-reserve (finalizacja B1) i interrupted-check (wyłącznie istniejące potwierdzenie, nigdy nowa rezerwacja) korzystają z tych samych uwierzytelnienia, nonce, parsera i rate policy. Origin musi odpowiadać kanonicznemu, skonfigurowanemu ARENA_AUTH_ORIGIN; Host i forwarding nie są dowodem. Odpowiedź nie zwraca tokenu hold ani bajtów checkpointu, install_allowed=false i resume_available=false. Ścieżka pozostaje wyłączona w kodzie; wymaga też istniejących bramek Worker API i STOP observer. Brak nowych tras lub listenera.
 
+`update-release` z tokenem, który nie odpowiada żadnej rezerwacji Workera, trwale go wycofuje i zwraca zwykłe potwierdzenie (#464). Gdy Worker ma rezerwację z innym tokenem, odpowiedź to nadal 409. Szczegóły: [workery-wspolne.md](workery-wspolne.md).
+
 ## Rekomendacje Workerów — kontrakt wewnętrzny (#400)
 
 Rekomendacje nie mają odrębnej trasy HTTP. Polityka v2 przyjmuje dowody wybranej już pary i bieżącej konfiguracji, zgody oraz poświadczenia z tego samego odczytu. Zwraca stan, przyczyny, ranking, czas oceny i górną granicę ważności. Ten wynik nie przyznaje prawa do zadania. Adapter migawki jest wewnętrzny; integracja konsumentów WWW pozostaje oddzielna (#353/#359).
@@ -99,6 +101,10 @@ Allowlista statyczna `web_panel_assets.py` została rozszerzona o dwa jawnie wym
 ## Zasoby statyczne alertów operacyjnych panelu (#659)
 
 Allowlista statyczna `web_panel_assets.py` została rozszerzona o dwa jawnie wymienione zasoby: `GET /assets/panel-alerts.css` (`text/css; charset=utf-8`) oraz `GET /assets/panel-alerts.js` (`text/javascript; charset=utf-8`), serwowane wyłącznie za bramką sesji panelu z nagłówkami `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`. Moduł alertów działa pasywnie po stronie klienta na bazie istniejących odczytów `/api/live`, `/api/remote-workers/registry` i `/api/tournaments`, bez nowych tras HTTP i bez zmian w kontraktach API.
+
+## Zasoby statyczne powiadomień przeglądarki (#915)
+
+Allowlista obejmuje `GET /assets/panel-notify.js` i `GET /assets/panel-notify-sw.js` (service worker o zasięgu `/assets/`), oba za bramką sesji. Nie ma nowych tras API. Przy włączonych powiadomieniach ukryta karta panelu odczytuje istniejące `GET /api/remote-workers/registry` co 30 sekund.
 
 ## Telemetria per ruch w `/api/live` i `/api/games/<id>` oraz zasoby statyczne (#658)
 
@@ -205,12 +211,13 @@ Allowlista statyczna `web_panel_assets.py` została rozszerzona o dwa jawnie wym
 
 ## Transport zapisu przerwanej partii (#308, nieaktywny)
 
-Dwie trasy maszynowe są wyłączone stałą `RESUME_CHECKPOINT_TRANSPORT_ENABLED=False` w kodzie i dodatkowo wymagają `ARENA_PHONE_WORKER_API_ENABLED=1`; bez obu odpowiadają 503 przed odczytem treści żądania.
+Trzy trasy maszynowe są wyłączone stałą `RESUME_CHECKPOINT_TRANSPORT_ENABLED=False` w kodzie i dodatkowo wymagają `ARENA_PHONE_WORKER_API_ENABLED=1`; bez obu odpowiadają 503 przed odczytem treści żądania.
 
 - `POST /api/remote-workers/resume-authorize` (12/min na Workera) rezerwuje nieaktywną generację wznowienia na 300 s. Zwraca jej publiczny identyfikator, pozostały czas i rozmiar zapisu, zawsze z `resume_available=false`.
 - `POST /api/remote-workers/resume-checkpoint` (6/min na Workera) wymaga dodatkowo `resume_generation_id` i zwraca oryginalne bajty UTF-8 jako `application/octet-stream`, bez JSON, kompresji i ponownej serializacji. Tożsamość, nonce, generacje, schemat i SHA-256 są w pojedynczych nagłówkach `X-Arena-*`.
+- `POST /api/remote-workers/resume-acknowledge` (12/min na Workera, #309) wymaga dodatkowo `resume_generation_id`, `instance_id`, `model_sha256` i `signature` (podpis nadzorcy, hex). Zwraca `state=resume_acknowledged`; powtórzenie tego samego żądania zwraca to samo potwierdzenie i niczego nie zapisuje. Odpowiedź nie zawiera dzierżawy: telefon odbiera zadanie zwykłym `job-poll`. Niezgodny podpis nadzorcy to 409.
 
-Oba żądania mają dokładny zestaw pól: `worker_id`, `token`, `nonce`, `origin`, `job_id`, `request_id`, `checkpoint_sha256`, `credential_generation`. Kody odmowy: 400 (format lub origin), 401 (poświadczenie), 409 (inna partia, zmieniony stan albo wygasła generacja), 429 (limit), 503 (wyłączone, brak bazy lub zegara). Odmowa nie zawiera tożsamości, nonce ani treści zapisu.
+Wspólny, dokładny zestaw pól: `worker_id`, `token`, `nonce`, `origin`, `job_id`, `request_id`, `checkpoint_sha256`, `credential_generation`. Kody odmowy: 400 (format lub origin), 401 (poświadczenie), 409 (inna partia, zmieniony stan albo wygasła generacja), 429 (limit), 503 (wyłączone, brak bazy lub zegara). Odmowa nie zawiera tożsamości, nonce ani treści zapisu.
 
 ## Potwierdzenie bezczynności workera po restarcie `POST /api/admin/worker-recovery/confirm-idle` (#899)
 
@@ -233,3 +240,19 @@ Pole `push` w `GET /api/remote-workers/commands` mówi, czy telefon może dosta�
 - `GET /aktualizacje/windows.json`: publiczny manifest aktualizatora Windows z adresem kopii na serwerze Areny; 503, gdy nie ma poprawnej kopii.
 
 Obie trasy tylko czytają pliki z dysku i nie łączą się z GitHubem.
+
+## Start turnieju z czekaniem na telefony (#983)
+
+- `POST /api/tournaments/start` przyjmuje opcjonalne `wait_for_phones: true`. Gdy brakuje tylko gotowego telefonu, odpowiada `status: waiting_for_phones` i `expires_at` (sekundy uniksowe). Bez tego pola zwraca błąd 422 jak wcześniej.
+- `GET /api/tournaments/<id>/preflight` ma dodatkowo `only_phones_missing` oraz `start_waits_until` (sekundy uniksowe albo `null`).
+- `POST /api/tournaments/stop` bez działającego turnieju cofa czekający start i zwraca `status: wait_cancelled`, a gdy nic nie czekało, `not_running`.
+
+## Stan magazynu modeli `GET /api/storage` (#891)
+
+Odczyt niczego nie tworzy na dysku. Brak katalogu modeli oznacza pusty magazyn, a wolne miejsce jest wtedy mierzone na najbliższym istniejącym katalogu nadrzędnym. Gdy katalogu nie da się odczytać, odpowiedź to `503` z polem `error`, bez ścieżek i szczegółów systemowych; przyczyna trafia do dziennika usługi.
+
+## Bieżący stan dla Workera (#1022)
+
+Odpowiedź `POST /api/remote-workers/board-view` (token maszyny, nonce, limit 120/min) ma dodatkowe pole `activity`. Zawiera zamknięty kod `state` i, gdy są znane, `tournament_id`, `game`, `games`, `move`, `color`, `model`, `question` i `elapsed_seconds`. Kody: `idle`, `other_tournament`, `preparing`, `model_check`, `waiting_for_phones`, `my_move`, `opponent_move`, `game`, `finished`, `stopped`, `failed`, `paused`, `unconfirmed`.
+
+Buduje je `remote_worker_activity.py`, tylko z odczytu. Pole nigdy nie zawiera pozycji, zadania, dzierżawy ani identyfikatora innego Workera. Szczegóły turnieju dostaje tylko Worker, którego ostatnio zgłoszony model w nim gra; pozostałe widzą `other_tournament`.

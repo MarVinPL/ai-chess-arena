@@ -50,11 +50,11 @@ def listener(http):
 def test_matrix_listener_counts():
     assert len(GET_PATTERNS) == 48
     assert len(POST_PATTERNS) == 37
-    assert len(EXPECTED) == 38
+    assert len(EXPECTED) == 39
     assert len(LOOPBACK) == 4
     assert len(SANDBOX_POST) == 23
     assert SANDBOX_POST < EXPECTED
-    assert 47 + 37 + 37 + 1 + 4 + 23 + 1 == 150
+    assert 47 + 37 + 38 + 1 + 4 + 23 + 1 == 151
 
 
 def test_loopback_four_routes_and_no_panel_or_machine_routes(tmp_path):
