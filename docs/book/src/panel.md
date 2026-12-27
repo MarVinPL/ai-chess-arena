@@ -269,6 +269,10 @@ Turniej przerwany restartem serwera rusza sam, gdy telefony zgłoszą gotowość
 
 Ten sam etap widać, gdy telefon zamilknie w trakcie partii (#1040). Partia czeka na niego do godziny i zachowuje ruchy. Jeśli to nie pomoże, turniej jest wstrzymany z komunikatem o telefonie i można nacisnąć „Wznów”.
 
+## Czyj jest ruch (#1049)
+
+W widoku partii zawodnik, na którego ruch czeka Arena, ma podświetloną nazwę i dopisek „teraz ruch”. Gdy partia czeka na gotowy telefon, dopisek brzmi „czeka na telefon”. „Model wykonujący ruch” pokazuje tego samego zawodnika. Stronę wskazuje bieżąca pozycja, więc oznaczenie zmienia się od razu po ruchu.
+
 ## Podgląd na żywo pod linkiem (#1047)
 
 Pod tajnym linkiem `/podglad/<turniej>-<kod>` każdy może bez logowania oglądać trwający turniej: szachownicę, ruchy, nazwy modeli i wyniki zakończonych partii. Strona odświeża się sama i nie ma żadnego sterowania.

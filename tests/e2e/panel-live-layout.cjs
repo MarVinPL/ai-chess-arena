@@ -18,7 +18,10 @@ const pair = {pairing_id:9,white:longName,black:'Model B',model:longName,fen,mov
 const states = [
   [{stage:'idle',moves:[],events:[]}, 'Brak aktywnej partii','—'],
   [{...pair,stage:'game_prepare',game_state:'preparing'},'Przygotowywana para:','—'],
-  [{...pair,stage:'game_running',game_state:'active'},'Aktywna para:',longName],
+  [{...pair,stage:'game_running',game_state:'active'},'Aktywna para:',longName,'white','teraz ruch'],
+  // Right after a move s.model is still the player who made it; the FEN already names the other one.
+  [{...pair,stage:'move_played',game_state:'active',fen:fen.replace(' w ',' b ')},'Aktywna para:','Model B','black','teraz ruch'],
+  [{...pair,stage:'waiting_for_phones',game_state:'preparing'},'Przygotowywana para:',longName,'white','czeka na telefon'],
   [{...pair,stage:'game_finished',game_state:'finished'},'Ostatnia para:','—'],
   [null,'Stan pary nieznany','—'],
   [{stage:'idle',moves:[],events:[]},'Brak aktywnej partii','—']
@@ -387,11 +390,13 @@ async function verifyRemoteContract(browser,width,height,acceptance=false){
         const headingIcon=page.locator('#live-match-summary-title svg[data-arena-icon="activity"]');
         await headingIcon.waitFor({state:'attached'});
         assert.equal(await headingIcon.getAttribute('aria-hidden'),'true');
-        for(const [data,expected,model] of states){
+        for(const [data,expected,model,turn,note] of states){
           current=data;
           await page.waitForFunction(([expected,model])=>document.querySelector('#active-players').textContent.startsWith(expected)&&document.querySelector('#generating-model').textContent===model,[expected,model]);
           if(data===null)assert.match(await page.locator('#live-stage').textContent(),/Błąd odczytu statusu/);
           else await page.waitForFunction(stage=>document.querySelector('#live-stage').textContent.endsWith(' · '+stage),data.stage);
+          const marked=await page.locator('.player-badge--turn, .player-badge:has(.player-badge__turn)').evaluateAll(nodes=>nodes.map(n=>[n.id,n.querySelector('.player-badge__turn').textContent]));
+          assert.deepEqual(marked,turn?[[turn,note]]:[]);
           if(data?.pairing_id){
             assert.equal(await page.locator('#board .sq').count(),64);
             assert.ok((await page.locator('#white').textContent()).includes(longName));

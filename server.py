@@ -292,7 +292,10 @@ def set_live(stage, message, **fields):
         # Pair reservation and checkpoint creation are not active inference.
         if stage in ('waiting_for_phones', 'game_prepare', 'game_resume_prepare', 'game_ready'):
             fields['game_state'] = 'preparing'
-        elif stage in ('game_running', 'game_resumed'):
+        elif stage in ('game_running', 'game_resumed', 'move_played') or (
+                stage == 'generating'
+                and fields.get('execution_phase', live_status.get('execution_phase')) == 'game'):
+            # Also ends 'preparing' after a wait for a phone in the middle of a game.
             fields['game_state'] = 'active'
         elif stage in ('game_finished', 'game_adjudicated'):
             fields['game_state'] = 'finished'

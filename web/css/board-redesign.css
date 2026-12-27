@@ -88,6 +88,8 @@
 .metric strong,#view-live .moves,#view-live .piece-count{font-family:var(--font-mono);font-variant-numeric:tabular-nums}
 #view-live .metric{border:1px solid var(--ln)}
 #view-live .player-summary .player-badge{font-family:var(--font-display);font-weight:600}
+#view-live .player-summary .player-badge--turn{display:grid;grid-template-columns:9px minmax(0,1fr);align-content:center;border-color:var(--ac);background:var(--ac-bg);color:var(--ac-fg);box-shadow:0 0 0 1px var(--ac)}
+#view-live .player-badge__turn{grid-column:2;color:var(--ac);font-weight:700}
 #view-live .board-topline .board-kicker{color:var(--ac-fg)}
 #view-live .controls button.stop:not(:disabled):hover{background:var(--dn);color:var(--acx)}
 @media(max-width:480px){
