@@ -72,6 +72,8 @@ Awaria przed zapisem PendingInstall: tylko nowy trwały zamiar, aktualna generac
 
 Android nie zawsze dostarcza aplikacji wynik „sukces”, gdy ta aplikacja podmienia samą siebie, a tę samą wersję można też zainstalować ręcznie. Dlatego uruchomiona wersja Workera równa docelowej lub nowsza, z właściwym pakietem i podpisem odczytanym z PackageManager, kończy aktualizację niezależnie od callbacku i widocznych sesji. Dotyczy to zwykłego PendingInstall, zapisu `cancel_before_commit` oraz samego PendingHold z zamiarem sesji. Pozostałą własną sesję o dokładnym ID z dziennika Worker próbuje porzucić. Rezerwację nadal zwalnia uwierzytelnione `update-release`, a stan Workera na serwerze po zwolnieniu to `unknown`. Gdy działa starsza wersja niż docelowa, wszystkie wcześniejsze warunki pozostają bez zmian.
 
+Po rozliczeniu aktualizacji bezczynnego telefonu Arena trzyma jednorazowy znacznik `worker_idle_update_recovery`, który blokuje przydziały i rezerwacje. Zużywa go zgłoszenie gotowości albo uwierzytelniona prośba o model („Użyj tego modelu”, „Pobierz”), bo po aktualizacji telefon może nie mieć lokalnego zapisu sprawdzonego modelu i bez tej prośby nie zgłosi gotowości. Znacznik działa 24 godziny i tylko dla stanu `unknown` bez zadania. „Zezwól na aktualizację teraz” też go usuwa, bo potwierdza bezczynność.
+
 Dopóki poprzednia aktualizacja nie jest rozliczona, Worker nie pobiera kolejnego APK. Próba pobrania ponawia rozliczenie, a jeśli Android nadal czeka na decyzję, aplikacja prosi o potwierdzenie albo anulowanie.
 
 ## Ograniczony postęp STOP/recovery i zachowanie nieudanych unieważnień (#584)

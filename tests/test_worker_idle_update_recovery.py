@@ -109,3 +109,13 @@ def test_android_idle_resume_never_executes_inference_before_recovery():
     assert "infer_local_uci(" not in method
     assert "submit_my_inference_move(" not in method
     assert "invoke('reconcile_idle_phone_after_update'" in ui
+
+
+def test_receipt_left_after_an_attestation_never_blocks_jobs(tmp_path):
+    path, delivery, token = prepared(tmp_path)
+    delivery.jobs.reserve_update(WORKER, hold_token=TOKEN)
+    delivery.jobs.release_update_hold(WORKER, TOKEN)
+    with sqlite3.connect(path) as db:  # as left by servers before #1035
+        db.execute("UPDATE worker_job_safety SET state='idle_confirmed' WHERE worker_id=?", (WORKER,))
+    assert delivery.register_local_ready(WORKER, MODEL, machine_token=token) == "ready"
+    assert status(path) == (("idle_confirmed", None, None), None)
