@@ -2,9 +2,10 @@
 //!
 //! Same coordinator contract as the v4 native path: exact assignment, STOP
 //! polling with the lease digest, durable STOP report, fenced result. The
-//! engine process stays loaded between moves of a game (loading takes about
-//! 25 s); any STOP, error or timeout kills and reaps it, which is the
-//! quiescence proof before a STOP report is written.
+//! engine is loaded for one move (about 25 s) and reaped before the move is
+//! sent: it holds about 5 GB of RAM, which the opponent model on the same
+//! phone needs. Reaping after a STOP, error or timeout is also the quiescence
+//! proof before a STOP report is written.
 use crate::android_native_executor::{exact_v5_nord_job, pause_with_assignment_check, stop_for_lease, Outcome};
 use crate::android_native_stop_outbox::StopOutbox;
 use crate::android_nord_engine::{EngineSettings, KillHandle, NordEngine, Tokenizer};
@@ -17,16 +18,6 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 struct Session { engine: NordEngine, tok: Tokenizer }
-
-/// The warm engine, owned by at most one job at a time (the generation permit
-/// already serializes jobs; the mutex only guards the slot).
-static SESSION: Mutex<Option<Session>> = Mutex::new(None);
-
-/// Kill and reap a warm engine, e.g. when the engine is turned off.
-pub(crate) fn shutdown_session() -> Result<(), String> {
-    let session = SESSION.lock().map_err(|_| "Stan silnika nord niedostępny".to_string())?.take();
-    match session { Some(s) => s.engine.shutdown(), None => Ok(()) }
-}
 
 #[derive(serde::Deserialize)]
 struct Job {
@@ -45,13 +36,8 @@ impl Drop for CancelWaiter {
     fn drop(&mut self) { self.0.store(true, Ordering::Release); }
 }
 
-/// Load the engine if no warm session is left from the previous move.
-fn take_or_start(engine: &PathBuf, pack: &PathBuf, deadline: Instant,
+fn start_session(engine: &PathBuf, pack: &PathBuf, deadline: Instant,
                  kill: &Mutex<Option<KillHandle>>, cancelled: &AtomicBool) -> Result<Session, String> {
-    if let Some(session) = SESSION.lock().map_err(|_| "Stan silnika nord niedostępny".to_string())?.take() {
-        *kill.lock().map_err(|_| "Stan silnika nord niedostępny")? = Some(session.engine.kill_handle());
-        return Ok(session);
-    }
     let tok = Tokenizer::from_gguf(&pack.join("vocab-qwen4.gguf"))?;
     let left = deadline.saturating_duration_since(Instant::now());
     let engine = NordEngine::start(engine, pack, &EngineSettings::default(), left)?;
@@ -100,7 +86,8 @@ pub(crate) async fn run(
         let _credential = credential;
         let deadline = Instant::now() + Duration::from_secs(job.timeout_seconds);
         let read_pause = || {
-            let poll_deadline = deadline.min(Instant::now() + Duration::from_secs(5));
+            // A loading engine saturates the phone; 5 s was once too short.
+            let poll_deadline = deadline.min(Instant::now() + Duration::from_secs(15));
             runtime.block_on(async {
                 tokio::time::timeout_at(poll_deadline.into(), pause_with_assignment_check(
                     || coordinator::poll_pause_instruction(&base, &worker_id, &token),
@@ -121,28 +108,17 @@ pub(crate) async fn run(
         let (engine_path, pack_root) = (engine_path.clone(), pack_root.clone());
         let (fen, legal) = (job.fen.clone(), job.legal_moves.clone());
         let owner = thread::Builder::new().name("arena-nord".into()).spawn(move || -> Result<String, String> {
-            let mut session = take_or_start(&engine_path, &pack_root, deadline, &owner_kill, &owner_stop)?;
+            let mut session = start_session(&engine_path, &pack_root, deadline, &owner_kill, &owner_stop)?;
             if owner_stop.load(Ordering::Acquire) || owner_cancel.load(Ordering::Acquire) {
                 let _ = session.engine.shutdown();
                 return Err("Wykonanie anulowane".into());
             }
             let left = deadline.saturating_duration_since(Instant::now());
-            match session.engine.propose_uci(&session.tok, &fen, &legal, left) {
-                Ok((uci, _stats)) => {
-                    // Warm for the next move unless a STOP arrived meanwhile.
-                    if owner_stop.load(Ordering::Acquire) {
-                        let _ = session.engine.shutdown();
-                    } else if let Ok(mut slot) = SESSION.lock() {
-                        *slot = Some(session);
-                    }
-                    Ok(uci)
-                }
-                Err(error) => {
-                    // State after an error or kill is not trusted: reap now.
-                    let _ = session.engine.shutdown();
-                    Err(error)
-                }
-            }
+            let answer = session.engine.propose_uci(&session.tok, &fen, &legal, left);
+            // Free the RAM before the move is sent: the Arena asks the other
+            // model for its move right after. A failed reap shows in quiesced().
+            let _ = session.engine.shutdown();
+            answer.map(|(uci, _stats)| uci)
         }).map_err(|_| "Nie można uruchomić wątku silnika nord")?;
         let signal = || -> Result<(), String> {
             stop.store(true, Ordering::Release);
@@ -153,7 +129,6 @@ pub(crate) async fn run(
         };
         // Reaped, or never started: no engine process can still write.
         let quiesced = || -> Result<(), String> {
-            let _ = shutdown_session();
             match kill.lock().map_err(|_| "Stan silnika nord niedostępny")?.as_ref() {
                 Some(handle) if !handle.reaped() => Err("Niepotwierdzone zatrzymanie silnika nord".into()),
                 _ => Ok(()),
