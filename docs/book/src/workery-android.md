@@ -255,9 +255,9 @@ C5.3E.1 usuwa źródłowo historyczne obejście brakujących reguł ProGuard i k
 
 C5.3E.2 przygotowuje W10 w izolowanym AppPlugin.kt: bezpośrednie publiczne API OnBackPressedDispatcher, bez zmiany historii WebView, listenerów i sekwencji wyłączenie/delegacja/aktualizacja. Wyjątki zachowują dotychczasową semantykę. Wry ma osobny legacy callback poza zakresem; rzeczywisty graf AndroidX i zachowanie Back pozostają do odbioru.
 
-Rejestr wydań Androida (`tools/android_release_registry.py`, [#815](https://github.com/MarVinPL/ai-chess-arena/issues/815)) uznaje za historię Androida tylko tagi i wydania `worker-v*`. Tagi Workera Windows (`worker-windows-*`) mają własną przestrzeń i nie blokują feedu `/api/android-worker/release-candidates/v1` ani zaufanego wydania APK; nieznany tag `worker-v*` nadal blokuje rejestr. Starsze wydania mogą być usunięte z GitHuba (tag zostaje): rejestr pomija skasowane wydanie, a kanał wraca do poprzedniego albo jest pusty (#856).
+Rejestr wydań Androida (`tools/android_release_registry.py`, [#815](https://github.com/MarVinPL/ai-chess-arena/issues/815)) uznaje za historię Androida tylko tagi i wydania `worker-v*` i `worker-android-v*`. Tagi Workera Windows (`worker-windows-*`) mają własną przestrzeń i nie blokują feedu `/api/android-worker/release-candidates/v1` ani zaufanego wydania APK; nieznany tag z tych dwóch rodzin nadal blokuje rejestr. Starsze wydania mogą być usunięte z GitHuba (tag zostaje): rejestr pomija skasowane wydanie, a kanał wraca do poprzedniego albo jest pusty (#856).
 
-Aplikacja rozumie dwie nazwy tagów wydań Androida: obecną `worker-vX.Y.Z` i planowaną `worker-android-vX.Y.Z` ([#981](https://github.com/MarVinPL/ai-chess-arena/issues/981)), także z `-test.N`. Nazwa pliku APK musi używać tego samego przedrostka co tag. Wersje do 0.1.17 odrzucają całą listę wydań, gdy zawiera nową nazwę, dlatego rejestr i workflow publikacji używają `worker-v` do czasu wydania APK z tą obsługą.
+Wydania Androida od 0.1.20 mają tag `worker-android-vX.Y.Z`, wcześniejsze na stałe `worker-vX.Y.Z` ([#981](https://github.com/MarVinPL/ai-chess-arena/issues/981)), także z `-test.N`. Nazwa pliku APK używa tego samego przedrostka co tag. Granicę wersji trzyma jedno miejsce: `FIRST_RENAMED_VERSION` w `tools/android_release_registry.py`; workflow publikacji pobiera obie nazwy poleceniem `release-names`. Aplikacja rozumie nową nazwę od 0.1.18. Wersje do 0.1.17 odrzucają całą listę wydań, gdy zawiera nową nazwę, więc trzeba w nich raz zainstalować nowszy APK ręcznie.
 
 Zaufane wydanie (`worker-android-trusted-release.yml`) od 20.12.2026 odczytuje skrót certyfikatu podpisanego APK tak samo, akceptując format Build Tools 37 (`V3.0 Signer:`) i dawny (`Signer #1`); oczekiwany certyfikat pozostaje ten sam.
 
@@ -324,6 +324,21 @@ Każdy silnik dostaje instrukcję, której używa w zadaniach Areny, a odpowied�
 
 Kod jest w `android_engine_comparison.rs`. Porównanie uruchamia tylko użytkownik, a w jego trakcie telefon trzyma wspólne pozwolenie na lokalną operację, więc nie bierze zadań Areny. Nie ma tu tokenu, rezerwacji, dispatch ani wpływu na Elo. Wynik jest zapisywany po każdej pozycji w katalogu prywatnym `engine-comparison`. Pauza zatrzymuje silnik i nie zapisuje przerwanej pozycji, a ponowne uruchomienie zaczyna od niej. Dla llama.cpp obowiązują limity baterii, temperatury i pamięci ustawione przez użytkownika. Zmiana zestawu pozycji wymaga nowego identyfikatora, bo starsze odpowiedzi nie są z nim porównywalne.
 
+### Pomiar szybkości modelu (#395)
+
+Sekcja „Szybkość modelu” pod listą modeli mierzy pobrany model GGUF we wbudowanym llama.cpp. Pomiar uruchamia wyłącznie użytkownik przyciskiem „Zmierz szybkość”. To pomiar lokalny: nie używa tokenu, rezerwacji ani dispatch, nie wysyła wyników do Areny i nie wpływa na ranking, Elo, dopuszczenie modelu ani przewidywany czas turnieju.
+
+Jeden pomiar to cztery rundy. Runda składa się z dwóch zadań: stałego tekstu z 32 tokenami odpowiedzi (szybkość pisania) i jednego legalnego ruchu w stałej pozycji `middlegame-045` z instrukcją z zadań Areny (szybkość czytania i pełny czas ruchu). Wynik to mediany trzech powtórzeń. Pierwsza runda, tuż po załadowaniu, zostaje w szczegółach, ale nie wchodzi do mediany. Szybkość to rzeczywiste tokeny z licznika llama.cpp podzielone przez czas tej samej fazy. Czego nie udało się zmierzyć, jest zapisane jako `null`, a na ekranie jako „brak danych”.
+
+Granice pomiaru:
+
+- Całość trwa najwyżej 5 minut. „Zatrzymaj pomiar” i limit czasu zatrzymują silnik tą samą drogą co STOP, czekają na zakończenie wątku i zwolnienie modelu, a czas tego zatrzymania trafia do wyniku.
+- Pomiar odmawia startu, gdy telefon odbiera zadania, liczy ruch, pobiera model, porównuje silniki albo ma niedokończoną aktualizację. W trakcie trzyma wspólne pozwolenie na lokalną operację, więc nie bierze zadań Areny, a polecenia z panelu dostają odpowiedź „zajęty”.
+- Limity baterii, temperatury, ładowania i pamięci użytkownika są sprawdzane przed startem i przed każdym zadaniem.
+- Czas ładowania obejmuje sprawdzenie SHA-256 pliku. Szczyt pamięci to najwyższe `VmRSS` całej aplikacji odczytywane co 50 ms, więc jest oszacowaniem od dołu, a nie limitem.
+
+Kod jest w `android_speed_benchmark.rs`, a 10 ostatnich wyników w prywatnym pliku `speed-benchmark.json`. „Kopiuj wyniki” daje pełne dane w JSON. Zmiana zadań lub liczby rund wymaga nowego `scenario_version`, bo starsze wyniki nie są wtedy porównywalne. Osobna ścieżka benchmarku z rezerwacją koordynatora (`benchmark_reserved_phone_gguf`) pozostaje wyłączona flagą `MANUAL_NATIVE_BENCHMARK_ENABLED = false`. Działanie na fizycznym telefonie nie jest jeszcze potwierdzone.
+
 ### Wnioski z testu na telefonie do wersji produkcyjnej (21.12.2026)
 
 Test na Redmi Note 14 Pro+ (HyperOS 3, Android 16) wykazał problemy, które dotyczą też produkcyjnego pobierania modeli (#830) i każdej przyszłej funkcji Workera. Właściciel poprosił, aby uwzględnić je w produkcji.
@@ -341,13 +356,24 @@ Oficjalny Worker Android pobiera APK najpierw z GitHuba. Gdy to się nie uda (b�
 
 Lista wydań pochodzi jak dotąd z feedu Areny. Od #917 feed nie zużywa limitu API GitHuba i działa z kopii na serwerze, gdy GitHub nie odpowiada (rozdział CI/CD). Ta część działa też w już zainstalowanych Workerach, a zapasowe pobieranie APK dopiero od wydania z tą zmianą.
 
+## Pobieranie aktualizacji APK w tle (#855)
+
+APK aktualizacji pobiera systemowy DownloadManager (`WorkerApkDownloads.kt`, `android_apk_system_download.rs`), w zwykłym Workerze i w aplikacji testowej. Pobieranie trwa po przejściu do innej aplikacji, a postęp widać w powiadomieniu systemu i w zakładce „Aktualizacje” (procent, szybkość, szacowany czas, „czekam na sieć”).
+
+- Kolejność źródeł: GitHub, kopia na serwerze Areny (#917), a na końcu dotychczasowe pobieranie w procesie aplikacji. Następne źródło wchodzi do gry po błędzie, złym rozmiarze lub SHA-256 albo po 90 s ponawiania bez postępu. Brak sieci to czekanie, nie błąd. Anulowanie w powiadomieniu kończy próbę.
+- DownloadManager sam podąża za przekierowaniami, więc źródło nie jest dowodem niczego. Rust kopiuje plik z katalogu zewnętrznego aplikacji (`apk-incoming`) do prywatnej pamięci podręcznej i dopiero na kopii sprawdza rozmiar i SHA-256. Certyfikat, pakiet i `versionCode` sprawdzane są jak dotąd. Instalator mógłby czytać z katalogu zewnętrznego, ale kopia chroni przed podmianą pliku po kontroli; na chwilę potrzeba dwa razy tyle miejsca.
+- Po zamknięciu aplikacji pobieranie trwa. Ponowne „Pobierz” dla tego samego wydania dołącza do niego albo używa gotowego pliku. Pobrania innych wydań są usuwane. Aplikacja śledzi jedno pobieranie najwyżej 20 minut, czyli krócej niż 30 minut ważności zapisu, który przywraca odbieranie zadań po aktualizacji.
+- Pobieranie nie rezerwuje przerwy w Arenie. Stan `idle_confirmed` jest sprawdzany dopiero przy „Zainstaluj”, więc długie pobieranie go nie zużywa.
+
+Aktualizację pobiera wersja już zainstalowana, więc zmiana działa od następnej aktualizacji po jej wydaniu. Test na telefonie: NOT VERIFIED.
+
 ## Aktualizacje aplikacji testowej Qwen4 (#887)
 
 Aplikacja „Worker Nord test” ma własny, prosty aktualizator (`android_test_update.rs`, `WorkerTestUpdate.kt`). Oficjalny Worker go nie używa: komendy sprawdzają `ARENA_TEST_APP_UPDATES=1`, a klasa Kotlin trafia tylko do buildu testowego.
 
 - Adres indeksu pochodzi z `assets/qwen4-test-index.json`, który dopisuje job podpisu. Bez tego pliku aktualizacje nie działają.
 - Po otwarciu i po naciśnięciu „Sprawdź aktualizację” aplikacja pokazuje nowszą kompilację z opisem zmian. Niczego nie pobiera bez naciśnięcia „Pobierz i zainstaluj”.
-- APK musi leżeć obok indeksu, bez przekierowań. Przed instalacją zgadzać się muszą rozmiar, SHA-256, pakiet, certyfikat testowy i dokładny, wyższy `versionCode`.
+- APK musi leżeć obok indeksu. Przed instalacją zgadzać się muszą rozmiar, SHA-256, pakiet, certyfikat testowy i dokładny, wyższy `versionCode`.
 - Przyciski są w zakładce „Aktualizacje”. Gdy telefon odbiera zadania Areny, trzeba je najpierw zatrzymać.
 - Instalacja wymaga wspólnego pozwolenia na lokalną operację i nie rusza podczas testu, partii ani pobierania modelu. Zgodę zawsze daje użytkownik w oknie Androida. Pakiet modelu zostaje.
 
@@ -361,6 +387,10 @@ Ten aktualizator nie rezerwuje przerwy w Arenie i nie zapisuje historii aktualiz
 
 Kompilacja kontrolna i zaufane wydanie budują wariant `release`: Rust z optymalizacją, bez `debuggable`, bez zgody na nieszyfrowany HTTP w WebView i z usuniętymi symbolami debugowania. `android/configure_release_build.py` po `tauri android init` ustawia podpis jednorazowym kluczem debug runnera, a zaufane wydanie w odizolowanym jobie zastępuje go dotychczasowym kluczem Workera. Certyfikat i identyfikator pakietu się nie zmieniają, więc aktualizacja instaluje się na poprzednią wersję.
 
+Do 0.1.18 włącznie biblioteki natywne w wydaniach nadal miały dane debugowania. Szablon Tauri wpisuje `keepDebugSymbols` w bloku `debug`, ale `packaging` działa tam dla całego modułu, więc ustawienie obejmowało też `release`. `configure_release_build.py` czyści teraz tę listę i Android Gradle usuwa `.symtab` oraz `.debug_*` (#380). Symbole dynamiczne, których używają `dlsym` i JNI, zostają. Ceną są uboższe nazwy funkcji w natywnych raportach awarii.
+
+`scripts/report_apk_size.py <apk> [--baseline <starszy apk>]` pokazuje, z czego składa się APK: silniki, aplikacja, DEX, zasoby i narzut ZIP, przed i po rozpakowaniu. Sumy zgadzają się co do bajtu z rozmiarem pliku. CI dopisuje ten raport do podsumowania joba `apk` i odrzuca APK, w którym biblioteka natywna ma dane debugowania. Limitu rozmiaru nie ma. Pomiar wydania 0.1.18: 35,09 MB, w tym llama.cpp 21,90 MB, aplikacja Rust 6,00 MB, DEX 5,27 MB, zasoby 1,51 MB, nord 0,17 MB; biblioteki po rozpakowaniu zajmują 104,8 MB. Uruchomienie APK z usuniętymi symbolami na telefonie: NOT VERIFIED.
+
 R8 pozostaje wyłączony, bo Rust wywołuje klasy Workera po nazwie przez JNI. `android/verify_apk_release_variant.py` odrzuca APK z `debuggable` lub `usesCleartextTraffic`, a joby atestacji i podpisu ponownie odrzucają APK z `debuggable`. Skrypty kontroli ikon i backupu czytają ścieżki z tabeli zasobów, bo wariant release je skraca. Warmup Gradle i lokalne skrypty pomiarowe nadal budują wariant debug i nie publikują APK.
 
 
@@ -373,6 +403,14 @@ Przełącznik „Pozwól sterować z panelu” jest pod statusem lokalnej infere
 W obu aplikacjach (oficjalnej i testowej) jest też przełącznik „Działaj w tle” (domyślnie wyłączony, działa tylko razem z „Pozwól sterować z panelu”). Włącza usługę pierwszoplanową ze stałym powiadomieniem i przyciskiem „Wyłącz” oraz blokadę uśpienia procesora, więc schowana aplikacja dalej odbiera polecenia i liczy ruchy. Aktualizację zawsze potwierdza się w oknie Androida; gdy aplikacja jest schowana, przychodzi też powiadomienie. Prośba o instalację bez okna została usunięta, bo na telefonie z HyperOS przy włączonym przełączniku okno się nie pojawiało i instalacja kończyła się anulowaniem (przyczyna niepotwierdzona). Aplikacja deklaruje w tym celu uprawnienia `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_SPECIAL_USE`, `WAKE_LOCK` i `SYSTEM_ALERT_WINDOW`. Przy włączaniu przełącznika otwiera się ekran „Wyświetlanie nad innymi aplikacjami”. Z tą zgodą Worker po aktualizacji sam się otwiera i wraca do pracy, bez niej trzeba dotknąć powiadomienia. Po usunięciu z ostatnich aplikacji trzeba go otworzyć samemu. Zachowanie na HyperOS nie jest jeszcze sprawdzone. Aplikacja odmawia, gdy odbiera zadania (przy pobieraniu i usuwaniu), gdy pobiera model, porównuje silniki, nie ma połączenia albo gdy na telefonie naciśnięto Stop lub Pauzę.
 
 Na czas instalacji aktualizacji aplikacja sama wyłącza „Działaj w tle” i odbiór zadań (`suspend_background_for_update`), a po uruchomieniu nowej wersji albo nieudanej instalacji przywraca je, o ile od tego czasu nie minęło 30 minut i na telefonie nie naciśnięto Stop.
+
+## Co się teraz dzieje (#1022)
+
+Na górze zakładki „Zadanie” jest karta z jednym zdaniem o bieżącym stanie, na przykład „Pytania kontrolne: 2 z 3”, „Telefon liczy ruch”, „Myśli przeciwnik” albo „Arena czeka na telefony”, z numerem turnieju, partii i ruchu. Gdy telefon nie gra, karta podaje powód: brak połączenia, Stop, błąd, brak modelu, wyłączony silnik, aktualizacja albo stan, który administrator musi potwierdzić w panelu.
+
+Stan Areny pochodzi z pola `activity` odpowiedzi `board-view`, odczytywanej co 5 sekund, a w tle co około 15. Część natywna przepuszcza tylko kod stanu, liczby, stronę i nazwę modelu; treść zdań jest w aplikacji. Starszy serwer nie wysyła tego pola i karta pokazuje wtedy tylko to, co wie sam telefon. Karta niczego nie uruchamia ani nie zatrzymuje.
+
+Przy włączonym „Działaj w tle” ten sam stan jest w stałym powiadomieniu (`background_status`). Zmienia się ono tylko razem ze stanem, bez dźwięku, i znika razem z usługą.
 
 Podczas odbierania zadań aplikacja prosi system o niewygaszanie ekranu (`navigator.wakeLock`), bo po zgaszeniu przestaje liczyć.
 

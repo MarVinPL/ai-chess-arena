@@ -172,13 +172,15 @@ Zakładka „Aktualizacje” ([#815](https://github.com/MarVinPL/ai-chess-arena/
 
 Zakładka „Limity” ma sekcję „Silniki” z przełącznikami silników wbudowanych w aplikację. Lista pochodzi z części natywnej (`list_worker_engines`), a przy pustej liście sekcja jest ukryta, więc wersje desktopowe jej nie pokazują. Odmowa zmiany, na przykład podczas zadania, przywraca przełącznik i pokazuje powód. Blok pobierania i testu Qwen4 jest teraz w tej sekcji zamiast w diagnostyce. Szczegóły: [workery-android.md](workery-android.md).
 
-Na Androidzie komenda `download_worker_apk` przekazuje do pobierania także adres kopii APK na serwerze Areny, używany po błędzie GitHuba (#917).
+Na Androidzie komenda `download_worker_apk` przekazuje do pobierania także adres kopii APK na serwerze Areny, używany po błędzie GitHuba (#917). Zdarzenie postępu ma pole `waiting`, gdy Android czeka na sieć; zakładka pokazuje też szybkość i szacowany czas (#855, [workery-android.md](workery-android.md)).
 
 W aplikacji testowej Qwen4 zakładka „Aktualizacje” pokazuje dodatkowo przyciski „Sprawdź aktualizację” i „Pobierz i zainstaluj” (`test_app_update_check`, `test_app_update_install`, #887). Komunikat o nowej wersji podaje numer kompilacji do pobrania i numer kompilacji zainstalowanej. W zwykłym Workerze ta część jest ukryta, a komendy odmawiają działania.
 
 ## Dostarczenie zapisu przerwanej partii (#308)
 
 `remote_worker_rate_policy.py` i `worker_backend.py` mają dwie nowe trasy: `resume-authorize` i `resume-checkpoint`. Są wyłączone w kodzie. Pobranie zapisu jest tylko odczytem: Worker pozostaje w stanie `unknown`, pauza i zapis zostają, a nowe zadania są nadal blokowane.
+
+Trzecia trasa, `resume-acknowledge` (#309), też jest wyłączona. Dopiero ona, po podpisie nadzorcy, zmienia stan na `running` z nową dzierżawą.
 
 ## Wspólna konsumpcja biletu czystego restartu (#899)
 

@@ -12,7 +12,9 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
@@ -64,6 +66,27 @@ object WorkerBackground {
         return true
     }
 
+    /**
+     * #1022: what the Worker is doing now, in the service's own notification. Runs on the main
+     * thread like the service callbacks, so a late text cannot bring back a stopped notification.
+     */
+    @JvmStatic
+    fun showStatus(context: Context, title: String, text: String): Boolean {
+        if (!WorkerPush.handledInBackground) return false
+        val app = context.applicationContext
+        Handler(Looper.getMainLooper()).post {
+            if (WorkerPush.handledInBackground) runCatching {
+                (app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+                    .notify(NOTIFICATION_ID, notification(app, title, text, stopIntent(app)))
+            }
+        }
+        return true
+    }
+
+    internal fun stopIntent(context: Context): PendingIntent = PendingIntent.getService(context, 1,
+        Intent(context, WorkerBackgroundService::class.java).setAction(WorkerBackgroundService.ACTION_STOP),
+        PendingIntent.FLAG_IMMUTABLE)
+
     fun reopenAfterUpdate(context: Context): Boolean =
         isEnabled(context) || context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).getBoolean("resume", false)
 
@@ -95,6 +118,8 @@ object WorkerBackground {
             .setSmallIcon(android.R.drawable.stat_notify_sync)
             .setContentTitle(title)
             .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setOnlyAlertOnce(true)
         context.packageManager.getLaunchIntentForPackage(context.packageName)?.let {
             builder.setContentIntent(PendingIntent.getActivity(context, NOTIFICATION_ID, it,
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
@@ -127,10 +152,8 @@ class WorkerBackgroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val stop = PendingIntent.getService(this, 1,
-            Intent(this, WorkerBackgroundService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
         val shown = WorkerBackground.notification(this, "Worker pracuje w tle",
-            "Odbiera polecenia z panelu Areny.", stop)
+            "Odbiera polecenia z panelu Areny.", WorkerBackground.stopIntent(this))
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(WorkerBackground.NOTIFICATION_ID, shown, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {
@@ -164,7 +187,7 @@ class WorkerBackgroundService : Service() {
     }
 
     companion object {
-        private const val ACTION_STOP = "pl.marvin.aichessarena.worker.BACKGROUND_STOP"
+        internal const val ACTION_STOP = "pl.marvin.aichessarena.worker.BACKGROUND_STOP"
     }
 }
 
