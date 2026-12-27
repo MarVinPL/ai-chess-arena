@@ -57,18 +57,28 @@ na telemetrię nie jest zgodą na inferencję ani stanem gotowości.
 
 ## Klient Android — zgoda i trwały outbox
 
-Raportowanie jest domyślnie wyłączone. Natywny dziennik w app-private
+Raportowanie jest domyślnie włączone (#1037): aplikacja sama prosi Arenę
+o zgodę, gdy ma poświadczenie i nie ma dziennika, archiwum dziennika ani
+pliku `worker-telemetry-v1.stop`. Każda wcześniejsza decyzja użytkownika
+ma pierwszeństwo. Natywny dziennik w app-private
 no-backup przechowuje jedną oczekującą próbkę (bez tokenu), jej epokę,
 sekwencję i tożsamość oraz generację istniejącego CredentialVault.
 Przed pierwszym raportem trwale zapisuje intencję włączenia i marker
 sesji procesu. Każdy zapis wymaga atomowego replace, fsync pliku i
 katalogu oraz zgodnego odczytu. Niepewny zapis blokuje dalsze wysyłki.
-Po restarcie nie przejmuje się dawnej sesji ani nie przywraca zgody.
+Po restarcie nowy proces pyta Arenę o stan zgody. Wznawia raportowanie
+tylko z trwałego stanu ON, gdy powiązanie jest to samo, a Arena nadal
+ma aktywną dokładnie tę samą epokę; oczekujący raport zachowuje
+tożsamość. OFF na serwerze daje OFF lokalnie, inna epoka stan niepewny.
+Brak łączności niczego nie zmienia i jest ponawiany w następnym cyklu.
 Jawne uzgodnienie wyłącza aktualną zgodę przez CAS, a świeże włączenie
 tworzy nową epokę. Nieznany/uszkodzony dziennik można przy jawnej
 rekoncyliacji zachować w ograniczonym prywatnym archiwum; nie odtwarza
 to zgody. Drugie uszkodzenie przy zajętym archiwum wymaga interwencji.
 
+Wyłączenie najpierw zapisuje pusty plik `worker-telemetry-v1.stop`, więc
+zamknięcie aplikacji w tej chwili nie przywróci zgody: następny proces
+dokończy odwołanie. Plik znika po zapisaniu stanu w dzienniku.
 Wyłączenie lokalne natychmiast blokuje nowe próby, a trwałe
 revoke_pending zachowuje znaną epokę do potwierdzenia przez Arenę.
 Odczyt może potwierdzić stan OFF po utraconym ACK; inna aktywna
