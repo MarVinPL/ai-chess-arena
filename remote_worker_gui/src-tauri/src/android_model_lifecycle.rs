@@ -581,16 +581,16 @@ impl PreparationCleanupEvidence {
 /// Generated includes sampled EOG; decoded counts successful single-token evaluations.
 #[derive(Clone, Debug, serde::Serialize)]
 pub(crate) struct NativeMeasurements {
-    schema_version: u32,
-    prompt_tokens: u64,
-    decoded_tokens: u64,
-    prompt_ns: u64,
-    decode_ns: u64,
-    generated_tokens: u64,
-    sampling_ns: u64,
-    context_init_ns: u64,
-    tokenize_ns: u64,
-    generation_total_ns: u64,
+    pub(crate) schema_version: u32,
+    pub(crate) prompt_tokens: u64,
+    pub(crate) decoded_tokens: u64,
+    pub(crate) prompt_ns: u64,
+    pub(crate) decode_ns: u64,
+    pub(crate) generated_tokens: u64,
+    pub(crate) sampling_ns: u64,
+    pub(crate) context_init_ns: u64,
+    pub(crate) tokenize_ns: u64,
+    pub(crate) generation_total_ns: u64,
 }
 impl NativeMeasurements {
     pub(crate) fn from_native(raw: [u64; 9], max_tokens: u64) -> Result<Self, String> {

@@ -80,6 +80,10 @@ Logika i style równoległego widoku 2–4 szachownic zostały wydzielone do czy
 
 Klientowy silnik detekcji przejść i centrum alertów operacyjnych zostały wydzielone do niezależnych zasobów `web/js/panel-alerts.js` (eksportującego `createAlertMonitor`, funkcje pomocnicze oraz `window.ArenaPanelAlerts`) i `web/css/panel-alerts.css`, zarejestrowanych w ścisłej allowliście `web_panel_assets.py`. Moduł pasywnie obserwuje odpowiedzi JSON `GET` dla `/api/live`, `/api/remote-workers/registry` oraz `/api/tournaments` przez `response.clone()`, wykrywając rozłączenia Remote Workerów, serie błędów (timeout/nielegalny ruch/fallback) oraz zakończenie obserwowanego turnieju bez modyfikacji backendu ani strumienia danych `arena.js`.
 
+## Powiadomienia przeglądarki (#915)
+
+`web/js/panel-notify.js` (`window.ArenaPanelNotify`) pokazuje dymki i powiadomienia. Korzystają z niego `worker-credential-admin.js` po udanej akcji oraz `panel-alerts.js` przez `onAlert`, wywoływane tylko dla niewyciszonych alertów. Powiadomienia idą przez service worker, bo Chrome na Androidzie nie pozwala na `new Notification()` ze strony.
+
 ## Moduł inspektora telemetrii per ruch (#658)
 
 Inspektor telemetrii ruchów został wydzielony do samowystarczalnego modułu `web/js/move-telemetry.js` (eksponującego interfejs `window.ArenaMoveTelemetry`) oraz arkusza `web/css/move-telemetry.css`, ładowanych w `index.html` przed `arena.js`. Moduł pasywnie obserwuje odpowiedzi tylko-do-odczytu `/api/live` i `/api/state` (przez `response.clone()`, bez modyfikacji odpowiedzi) oraz po zdarzeniu `DOMContentLoaded` podpina się do `window.renderGameExportPreview` dla podglądu i powtórki partii. Po stronie serwera funkcja `_build_move_telemetry` w `web_panel_read_api.py` normalizuje istniejące metadane ruchów bez modyfikowania stanu bazy ani ścieżek zapisu rozgrywki.
@@ -167,7 +171,7 @@ Poprawka w `league.next_draft_match` i `league.draft_champion` nie zmienia schem
 
 ## Transport zapisu przerwanej partii (#308)
 
-`remote_worker_resume_transport.py` korzysta z istniejącego magazynu `worker_update_resume` i nie tworzy drugiej kopii zapisu. Własna tabela `worker_resume_authorizations` przechowuje najwyżej jedną rezerwację na Workera. Jest osobna, a nie dopisana kolumnami do `worker_update_resume`, dlatego starsza wersja serwera po rollbacku działa bez zmian i po prostu jej nie czyta. `worker_backend.py` waliduje żądanie i wysyła surowe bajty, a natywny `android_resume_checkpoint.rs` je sprawdza. Odtworzenie silnika, Resume ACK i aktywacja dzierżawy pozostają w #309.
+`remote_worker_resume_transport.py` korzysta z istniejącego magazynu `worker_update_resume` i nie tworzy drugiej kopii zapisu. Własna tabela `worker_resume_authorizations` przechowuje najwyżej jedną rezerwację na Workera. Jest osobna, a nie dopisana kolumnami do `worker_update_resume`, dlatego starsza wersja serwera po rollbacku działa bez zmian i po prostu jej nie czyta. `worker_backend.py` waliduje żądanie i wysyła surowe bajty, a natywny `android_resume_checkpoint.rs` je sprawdza. Resume ACK i aktywację dzierżawy zapisuje `remote_worker_resume_ack.py` (#309, tabela `worker_resume_receipts`); odtworzenie silnika na telefonie pozostaje w #309.
 
 ## Odzyskiwanie stanu idle po czystym restarcie i adapter `worker_idle_recovery_admin.py` (#899)
 

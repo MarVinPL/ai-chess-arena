@@ -278,7 +278,7 @@ Na Androidzie w diagnostyce natywnej jest blok „Model na telefon”. „Pokaż
 
 Nad przyciskami aplikacja pokazuje „Pobrane na telefonie” (komenda `downloaded_phone_models`: skróty GGUF z cache i informacja, czy paczka Qwen4 nord jest kompletna). Działa bez pytania Areny; nazwy pochodzą z ostatniej listy modeli, a nieznany plik jest pokazany początkiem SHA-256. Telefon wysyła panelowi w polu `cached` także stały skrót oznaczający kompletną paczkę nord (`android_nord_pack::PANEL_DIGEST`, ta sama wartość jest w `web/js/worker-commands.js`), więc „Modele na telefonie” w panelu pokazują ją po nazwie.
 
-Od #926 przy pobieranym modelu widać pasek: pobrane i pełny rozmiar, procent, szybkość i szacowany czas, a po pobraniu informację o sprawdzaniu SHA-256. Postęp zgłaszają obie ścieżki transferu: `WorkerQuicTransport.kt` (Android 14+) przez JNI `nativeTransferProgress` oraz reqwest na starszych systemach. Rust wysyła go do ekranu zdarzeniem `phone-model-download-progress` najwyżej co pół sekundy. Zdarzenie służy tylko do wyświetlania i nie wpływa na rezerwację, bramkę miejsca ani weryfikację pliku. Pobieranie nadal wymaga otwartej aplikacji (#854). Test na telefonie: NOT VERIFIED.
+Od #926 przy pobieranym modelu widać pasek: pobrane i pełny rozmiar, procent, szybkość i szacowany czas, a po pobraniu informację o sprawdzaniu SHA-256. Postęp zgłaszają obie ścieżki transferu: `WorkerQuicTransport.kt` (Android 14+) przez JNI `nativeTransferProgress` oraz reqwest na starszych systemach. Rust wysyła go do ekranu zdarzeniem `phone-model-download-progress` najwyżej co pół sekundy. Zdarzenie służy tylko do wyświetlania i nie wpływa na rezerwację, bramkę miejsca ani weryfikację pliku. Gdy Android wstrzyma pobieranie, zamiast szybkości widać powód, na przykład „czeka na Wi-Fi”. Ten sam pasek pojawia się przy pobieraniu zleconym z panelu. Powód ostatniego nieudanego pobierania zostaje na ekranie także po odświeżeniu listy, do następnej próby. Jeśli zgoda Areny wygaśnie w trakcie długiego transferu, komunikat mówi, że plik został i wystarczy ponownie dotknąć „Pobierz” (#854). Test na telefonie: NOT VERIFIED.
 
 Od #967 po pobraniu ten sam pasek pokazuje procent sprawdzania SHA-256 i pozostały czas, także dla wspólnego folderu (plik bywa sprawdzany więcej niż raz, wtedy procent liczy od nowa). Android pokazuje jedno ciche powiadomienie podczas sprawdzania, a na koniec „Model gotowy” albo błąd, więc wynik widać też z innej aplikacji. Aplikacja prosi o zgodę na powiadomienia przy pierwszym „Pobierz”; bez zgody pobieranie działa tak samo. Test na telefonie: NOT VERIFIED.
 
@@ -324,11 +324,26 @@ Każdy silnik dostaje instrukcję, której używa w zadaniach Areny, a odpowied�
 
 Kod jest w `android_engine_comparison.rs`. Porównanie uruchamia tylko użytkownik, a w jego trakcie telefon trzyma wspólne pozwolenie na lokalną operację, więc nie bierze zadań Areny. Nie ma tu tokenu, rezerwacji, dispatch ani wpływu na Elo. Wynik jest zapisywany po każdej pozycji w katalogu prywatnym `engine-comparison`. Pauza zatrzymuje silnik i nie zapisuje przerwanej pozycji, a ponowne uruchomienie zaczyna od niej. Dla llama.cpp obowiązują limity baterii, temperatury i pamięci ustawione przez użytkownika. Zmiana zestawu pozycji wymaga nowego identyfikatora, bo starsze odpowiedzi nie są z nim porównywalne.
 
+### Pomiar szybkości modelu (#395)
+
+Sekcja „Szybkość modelu” pod listą modeli mierzy pobrany model GGUF we wbudowanym llama.cpp. Pomiar uruchamia wyłącznie użytkownik przyciskiem „Zmierz szybkość”. To pomiar lokalny: nie używa tokenu, rezerwacji ani dispatch, nie wysyła wyników do Areny i nie wpływa na ranking, Elo, dopuszczenie modelu ani przewidywany czas turnieju.
+
+Jeden pomiar to cztery rundy. Runda składa się z dwóch zadań: stałego tekstu z 32 tokenami odpowiedzi (szybkość pisania) i jednego legalnego ruchu w stałej pozycji `middlegame-045` z instrukcją z zadań Areny (szybkość czytania i pełny czas ruchu). Wynik to mediany trzech powtórzeń. Pierwsza runda, tuż po załadowaniu, zostaje w szczegółach, ale nie wchodzi do mediany. Szybkość to rzeczywiste tokeny z licznika llama.cpp podzielone przez czas tej samej fazy. Czego nie udało się zmierzyć, jest zapisane jako `null`, a na ekranie jako „brak danych”.
+
+Granice pomiaru:
+
+- Całość trwa najwyżej 5 minut. „Zatrzymaj pomiar” i limit czasu zatrzymują silnik tą samą drogą co STOP, czekają na zakończenie wątku i zwolnienie modelu, a czas tego zatrzymania trafia do wyniku.
+- Pomiar odmawia startu, gdy telefon odbiera zadania, liczy ruch, pobiera model, porównuje silniki albo ma niedokończoną aktualizację. W trakcie trzyma wspólne pozwolenie na lokalną operację, więc nie bierze zadań Areny, a polecenia z panelu dostają odpowiedź „zajęty”.
+- Limity baterii, temperatury, ładowania i pamięci użytkownika są sprawdzane przed startem i przed każdym zadaniem.
+- Czas ładowania obejmuje sprawdzenie SHA-256 pliku. Szczyt pamięci to najwyższe `VmRSS` całej aplikacji odczytywane co 50 ms, więc jest oszacowaniem od dołu, a nie limitem.
+
+Kod jest w `android_speed_benchmark.rs`, a 10 ostatnich wyników w prywatnym pliku `speed-benchmark.json`. „Kopiuj wyniki” daje pełne dane w JSON. Zmiana zadań lub liczby rund wymaga nowego `scenario_version`, bo starsze wyniki nie są wtedy porównywalne. Osobna ścieżka benchmarku z rezerwacją koordynatora (`benchmark_reserved_phone_gguf`) pozostaje wyłączona flagą `MANUAL_NATIVE_BENCHMARK_ENABLED = false`. Działanie na fizycznym telefonie nie jest jeszcze potwierdzone.
+
 ### Wnioski z testu na telefonie do wersji produkcyjnej (21.12.2026)
 
 Test na Redmi Note 14 Pro+ (HyperOS 3, Android 16) wykazał problemy, które dotyczą też produkcyjnego pobierania modeli (#830) i każdej przyszłej funkcji Workera. Właściciel poprosił, aby uwzględnić je w produkcji.
 
-- **Duże pobieranie musi iść przez system.** HyperOS odcina sieć aplikacji w tle. Pobieranie z procesu aplikacji (reqwest, a także HttpEngine z `WorkerQuicTransport.kt`) kończy się wtedy błędem `Software caused connection abort (os error 103)` zaraz po przełączeniu aplikacji. Systemowy DownloadManager pobiera dalej w tle, sam wznawia transfer i pokazuje postęp w powiadomieniu. Na Wi-Fi właściciela osiągnął 25–33 MB/s przy kilku plikach naraz. Produkcyjne „Pobierz” (#830) trzeba przenieść na DownloadManager albo na usługę pierwszoplanową (foreground service). Do tego czasu rezerwacja 900 s i pobieranie w aplikacji zrywają się, gdy użytkownik zmieni aplikację.
+- **Duże pobieranie musi iść przez system.** HyperOS odcina sieć aplikacji w tle. Pobieranie z procesu aplikacji (reqwest, a także HttpEngine z `WorkerQuicTransport.kt`) kończy się wtedy błędem `Software caused connection abort (os error 103)` zaraz po przełączeniu aplikacji. Systemowy DownloadManager pobiera dalej w tle, sam wznawia transfer i pokazuje postęp w powiadomieniu. Na Wi-Fi właściciela osiągnął 25–33 MB/s przy kilku plikach naraz. Produkcyjne „Pobierz” (#830) korzysta z DownloadManagera na Androidzie 14 i nowszym (#854). Na starszych systemach pobiera sama aplikacja i trzeba ją zostawić otwartą.
 - **DownloadManager rezerwuje od razu pełny rozmiar pliku.** Wolne miejsce spada od razu o cały rozmiar, a rozmiar pliku częściowego nie odpowiada postępowi. Postęp trzeba czytać z `COLUMN_BYTES_DOWNLOADED_SO_FAR`, a bramka miejsca musi liczyć rezerwację systemu. DownloadManager zapisuje tylko w katalogu zewnętrznym aplikacji, a nie w `filesDir`. Przeniesienie pliku do `filesDir` nie jest zwykłym `rename` (inne montowanie) i wymaga drugiej kopii, czyli podwójnego miejsca.
 - **Hugging Face przekierowuje na zmienne hosty CDN.** Stała lista hostów w `android_model_download::allowed_redirect` (`cdn-lfs.hf.co`, `cas-bridge.xethub.hf.co`, …) może przestać pasować. Eksperyment dopuszcza `huggingface.co` oraz `*.hf.co` i `*.huggingface.co` wyłącznie przez HTTPS. Błąd pobierania musi pokazywać przyczynę (host, kod HTTP, błąd sieci) i nie może znikać przy kolejnym odświeżeniu stanu. Od 12.2026 produkcyjne pobieranie GGUF (Rust i `WorkerQuicTransport.kt`) dopuszcza przez HTTPS `huggingface.co` i `*.hf.co`, bo Hugging Face przeniósł pliki na `us.aws.cdn.hf.co`; o przyjęciu pliku nadal decydują rozmiar i SHA-256. Plik `.partial` po zabitym procesie jest usuwany przy następnej próbie, a komunikat błędu podaje wyjątek Androida. APK musi mieć uprawnienie `ACCESS_NETWORK_STATE`: bez niego wątek `CronetInit` HttpEngine zamyka całą aplikację przy starcie pobierania (log z telefonu 22.12). Podczas pobierania telefon wysyła tylko `resource-validate`; serwer traktuje to uwierzytelnione sprawdzenie jako heartbeat, inaczej po 30 s cofał dzierżawę. Od #854 na Androidzie 14+ sam transfer robi systemowy DownloadManager (tylko Wi-Fi, działa w tle, ma powiadomienie). Plik trafia najpierw do `gguf-incoming` w zewnętrznym katalogu aplikacji, potem jest kopiowany do prywatnego cache ze sprawdzeniem rozmiaru, nagłówka i SHA-256, więc na chwilę potrzeba dwa razy tyle miejsca. Zgoda Areny jest sprawdzana przed i po transferze, już z aplikacją na wierzchu. Jeśli rezerwacja (900 s) wygaśnie w trakcie, plik zostaje i kolejne „Pobierz” tylko go sprawdza. Gdy system ubije apkę w trakcie, ponowne „Pobierz” z tym samym tokenem wznawia jej własną, ważną rezerwację tego pliku; wygasłą serwer zamyka jako nieudaną i tworzy nową. Cudzych rezerwacji ani innych blokad to nie rusza.
 - **CSP Tauri blokuje style dodane w trakcie działania.** Tauri dodaje nonce do CSP, więc `style-src 'unsafe-inline'` nie obejmuje elementu style utworzonego z JS. Na urządzeniu taki styl po prostu nie działa, choć w zwykłej przeglądarce działa. Dynamiczne zmiany wyglądu trzeba robić przez `element.style` albo przez klasy zdefiniowane w statycznym CSS.
@@ -341,13 +356,24 @@ Oficjalny Worker Android pobiera APK najpierw z GitHuba. Gdy to się nie uda (b�
 
 Lista wydań pochodzi jak dotąd z feedu Areny. Od #917 feed nie zużywa limitu API GitHuba i działa z kopii na serwerze, gdy GitHub nie odpowiada (rozdział CI/CD). Ta część działa też w już zainstalowanych Workerach, a zapasowe pobieranie APK dopiero od wydania z tą zmianą.
 
+## Pobieranie aktualizacji APK w tle (#855)
+
+APK aktualizacji pobiera systemowy DownloadManager (`WorkerApkDownloads.kt`, `android_apk_system_download.rs`), w zwykłym Workerze i w aplikacji testowej. Pobieranie trwa po przejściu do innej aplikacji, a postęp widać w powiadomieniu systemu i w zakładce „Aktualizacje” (procent, szybkość, szacowany czas, „czekam na sieć”).
+
+- Kolejność źródeł: GitHub, kopia na serwerze Areny (#917), a na końcu dotychczasowe pobieranie w procesie aplikacji. Następne źródło wchodzi do gry po błędzie, złym rozmiarze lub SHA-256 albo po 90 s ponawiania bez postępu. Brak sieci to czekanie, nie błąd. Anulowanie w powiadomieniu kończy próbę.
+- DownloadManager sam podąża za przekierowaniami, więc źródło nie jest dowodem niczego. Rust kopiuje plik z katalogu zewnętrznego aplikacji (`apk-incoming`) do prywatnej pamięci podręcznej i dopiero na kopii sprawdza rozmiar i SHA-256. Certyfikat, pakiet i `versionCode` sprawdzane są jak dotąd. Instalator mógłby czytać z katalogu zewnętrznego, ale kopia chroni przed podmianą pliku po kontroli; na chwilę potrzeba dwa razy tyle miejsca.
+- Po zamknięciu aplikacji pobieranie trwa. Ponowne „Pobierz” dla tego samego wydania dołącza do niego albo używa gotowego pliku. Pobrania innych wydań są usuwane. Aplikacja śledzi jedno pobieranie najwyżej 20 minut, czyli krócej niż 30 minut ważności zapisu, który przywraca odbieranie zadań po aktualizacji.
+- Pobieranie nie rezerwuje przerwy w Arenie. Stan `idle_confirmed` jest sprawdzany dopiero przy „Zainstaluj”, więc długie pobieranie go nie zużywa.
+
+Aktualizację pobiera wersja już zainstalowana, więc zmiana działa od następnej aktualizacji po jej wydaniu. Test na telefonie: NOT VERIFIED.
+
 ## Aktualizacje aplikacji testowej Qwen4 (#887)
 
 Aplikacja „Worker Nord test” ma własny, prosty aktualizator (`android_test_update.rs`, `WorkerTestUpdate.kt`). Oficjalny Worker go nie używa: komendy sprawdzają `ARENA_TEST_APP_UPDATES=1`, a klasa Kotlin trafia tylko do buildu testowego.
 
 - Adres indeksu pochodzi z `assets/qwen4-test-index.json`, który dopisuje job podpisu. Bez tego pliku aktualizacje nie działają.
 - Po otwarciu i po naciśnięciu „Sprawdź aktualizację” aplikacja pokazuje nowszą kompilację z opisem zmian. Niczego nie pobiera bez naciśnięcia „Pobierz i zainstaluj”.
-- APK musi leżeć obok indeksu, bez przekierowań. Przed instalacją zgadzać się muszą rozmiar, SHA-256, pakiet, certyfikat testowy i dokładny, wyższy `versionCode`.
+- APK musi leżeć obok indeksu. Przed instalacją zgadzać się muszą rozmiar, SHA-256, pakiet, certyfikat testowy i dokładny, wyższy `versionCode`.
 - Przyciski są w zakładce „Aktualizacje”. Gdy telefon odbiera zadania Areny, trzeba je najpierw zatrzymać.
 - Instalacja wymaga wspólnego pozwolenia na lokalną operację i nie rusza podczas testu, partii ani pobierania modelu. Zgodę zawsze daje użytkownik w oknie Androida. Pakiet modelu zostaje.
 
@@ -361,6 +387,10 @@ Ten aktualizator nie rezerwuje przerwy w Arenie i nie zapisuje historii aktualiz
 
 Kompilacja kontrolna i zaufane wydanie budują wariant `release`: Rust z optymalizacją, bez `debuggable`, bez zgody na nieszyfrowany HTTP w WebView i z usuniętymi symbolami debugowania. `android/configure_release_build.py` po `tauri android init` ustawia podpis jednorazowym kluczem debug runnera, a zaufane wydanie w odizolowanym jobie zastępuje go dotychczasowym kluczem Workera. Certyfikat i identyfikator pakietu się nie zmieniają, więc aktualizacja instaluje się na poprzednią wersję.
 
+Do 0.1.18 włącznie biblioteki natywne w wydaniach nadal miały dane debugowania. Szablon Tauri wpisuje `keepDebugSymbols` w bloku `debug`, ale `packaging` działa tam dla całego modułu, więc ustawienie obejmowało też `release`. `configure_release_build.py` czyści teraz tę listę i Android Gradle usuwa `.symtab` oraz `.debug_*` (#380). Symbole dynamiczne, których używają `dlsym` i JNI, zostają. Ceną są uboższe nazwy funkcji w natywnych raportach awarii.
+
+`scripts/report_apk_size.py <apk> [--baseline <starszy apk>]` pokazuje, z czego składa się APK: silniki, aplikacja, DEX, zasoby i narzut ZIP, przed i po rozpakowaniu. Sumy zgadzają się co do bajtu z rozmiarem pliku. CI dopisuje ten raport do podsumowania joba `apk` i odrzuca APK, w którym biblioteka natywna ma dane debugowania. Limitu rozmiaru nie ma. Pomiar wydania 0.1.18: 35,09 MB, w tym llama.cpp 21,90 MB, aplikacja Rust 6,00 MB, DEX 5,27 MB, zasoby 1,51 MB, nord 0,17 MB; biblioteki po rozpakowaniu zajmują 104,8 MB. Uruchomienie APK z usuniętymi symbolami na telefonie: NOT VERIFIED.
+
 R8 pozostaje wyłączony, bo Rust wywołuje klasy Workera po nazwie przez JNI. `android/verify_apk_release_variant.py` odrzuca APK z `debuggable` lub `usesCleartextTraffic`, a joby atestacji i podpisu ponownie odrzucają APK z `debuggable`. Skrypty kontroli ikon i backupu czytają ścieżki z tabeli zasobów, bo wariant release je skraca. Warmup Gradle i lokalne skrypty pomiarowe nadal budują wariant debug i nie publikują APK.
 
 
@@ -373,6 +403,14 @@ Przełącznik „Pozwól sterować z panelu” jest pod statusem lokalnej infere
 W obu aplikacjach (oficjalnej i testowej) jest też przełącznik „Działaj w tle” (domyślnie wyłączony, działa tylko razem z „Pozwól sterować z panelu”). Włącza usługę pierwszoplanową ze stałym powiadomieniem i przyciskiem „Wyłącz” oraz blokadę uśpienia procesora, więc schowana aplikacja dalej odbiera polecenia i liczy ruchy. Aktualizację zawsze potwierdza się w oknie Androida; gdy aplikacja jest schowana, przychodzi też powiadomienie. Prośba o instalację bez okna została usunięta, bo na telefonie z HyperOS przy włączonym przełączniku okno się nie pojawiało i instalacja kończyła się anulowaniem (przyczyna niepotwierdzona). Aplikacja deklaruje w tym celu uprawnienia `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_SPECIAL_USE`, `WAKE_LOCK` i `SYSTEM_ALERT_WINDOW`. Przy włączaniu przełącznika otwiera się ekran „Wyświetlanie nad innymi aplikacjami”. Z tą zgodą Worker po aktualizacji sam się otwiera i wraca do pracy, bez niej trzeba dotknąć powiadomienia. Po usunięciu z ostatnich aplikacji trzeba go otworzyć samemu. Zachowanie na HyperOS nie jest jeszcze sprawdzone. Aplikacja odmawia, gdy odbiera zadania (przy pobieraniu i usuwaniu), gdy pobiera model, porównuje silniki, nie ma połączenia albo gdy na telefonie naciśnięto Stop lub Pauzę.
 
 Na czas instalacji aktualizacji aplikacja sama wyłącza „Działaj w tle” i odbiór zadań (`suspend_background_for_update`), a po uruchomieniu nowej wersji albo nieudanej instalacji przywraca je, o ile od tego czasu nie minęło 30 minut i na telefonie nie naciśnięto Stop.
+
+## Co się teraz dzieje (#1022)
+
+Na górze zakładki „Zadanie” jest karta z jednym zdaniem o bieżącym stanie, na przykład „Pytania kontrolne: 2 z 3”, „Telefon liczy ruch”, „Myśli przeciwnik” albo „Arena czeka na telefony”, z numerem turnieju, partii i ruchu. Gdy telefon nie gra, karta podaje powód: brak połączenia, Stop, błąd, brak modelu, wyłączony silnik, aktualizacja albo stan, który administrator musi potwierdzić w panelu.
+
+Stan Areny pochodzi z pola `activity` odpowiedzi `board-view`, odczytywanej co 5 sekund, a w tle co około 15. Część natywna przepuszcza tylko kod stanu, liczby, stronę i nazwę modelu; treść zdań jest w aplikacji. Starszy serwer nie wysyła tego pola i karta pokazuje wtedy tylko to, co wie sam telefon. Karta niczego nie uruchamia ani nie zatrzymuje.
+
+Przy włączonym „Działaj w tle” ten sam stan jest w stałym powiadomieniu (`background_status`). Zmienia się ono tylko razem ze stanem, bez dźwięku, i znika razem z usługą.
 
 Podczas odbierania zadań aplikacja prosi system o niewygaszanie ekranu (`navigator.wakeLock`), bo po zgaszeniu przestaje liczyć.
 
@@ -397,3 +435,23 @@ Gdy oficjalny Worker nie odczyta listy wydań albo nie pobierze APK, można pobr
 ## Wspólny folder modeli (#959)
 
 „Wybierz wspólny folder” (sekcja „Model na telefon”, obie aplikacje) zapamiętuje dostęp do `Download/AiChessArena`; inny folder nie jest przyjmowany. Po wyborze system pobiera `<sha256>.gguf` prosto do tego folderu, bez prywatnej kopii, a plik pobrany przez drugą aplikację jest tylko sprawdzany (rozmiar, SHA-256). llama.cpp ładuje taki plik z uchwytu (`arena_llama_model_open_fd`), bo Android nie pozwala otworzyć go ścieżką. Plik w tym folderze mogą zmienić inne aplikacje albo użytkownik, dlatego pełny SHA-256 jest liczony przed każdym załadowaniem. Usunięcie modelu z panelu usuwa go też ze wspólnego folderu, więc znika dla obu aplikacji. Bez wybranego folderu działa prywatny cache jak dotąd. Paczka Qwen4 (nord) nie korzysta z tego folderu.
+
+## Centrum powiadomień (#487)
+
+Przycisk „Powiadomienia” w nagłówku pokazuje historię z tego telefonu z ostatnich 30 dni i liczbę nowych wpisów. Listę można filtrować i oznaczyć jako przeczytaną, a każdą kategorię wyłączyć. Wyłączona kategoria znika z listy i licznika, ale jej historia zostaje.
+
+| Kategoria | Wpisy | Źródło |
+| --- | --- | --- |
+| Połączenie | utrata i powrót połączenia | wynik istniejącego odczytu przydziału co 8 s |
+| Zadania | zatrzymanie przyjmowania zadań po błędzie, odbiór raportu STOP przez Arenę | wynik lokalnego kroku zadania |
+| Modele | start pobierania, model sprawdzony (SHA-256), błąd | „Pobierz” i polecenie z panelu |
+| Aktualizacje | APK sprawdzone, zainstalowane, niezainstalowane, błąd | te same fazy co historia z #375 |
+
+- Centrum tylko opisuje to, co aplikacja już wie. Nie wysyła zapytań do Areny i nie wpływa na zadania, STOP/ACK, dzierżawy, checkpointy ani aktualizacje. Błąd zapisu nie zmienia wyniku operacji.
+- Zmiana połączenia musi trwać co najmniej 10 s w kolejnych odczytach. Pierwszy stan po starcie i dłuższa przerwa w odczytach nie tworzą wpisu.
+- Powtórzenie tego samego zdarzenia zwiększa licznik wpisu i znów oznacza go jako nowy. Powtórka potwierdzonego wyniku jest pomijana.
+- Wysłanie prośby o instalację nie jest wynikiem. „Zainstalowana” pojawia się dopiero po potwierdzeniu wersji przez Package Manager.
+- Zapis leży w prywatnym katalogu `noBackupFilesDir/worker-notifications-v1`, osobno dla każdej pary adres Areny i identyfikator Workera (najwyżej 8 par, 500 wpisów na parę). Zawiera zamknięte kody, czas i liczby, bez tokenów, adresów, pozycji i treści błędów.
+- Zapis przerwany w połowie zostawia poprzednią wersję. Uszkodzona historia jest zgłaszana jako niedostępna, a nie jako pusta. Usuwa ją tylko „Usuń historię”, które kasuje historię wszystkich par.
+
+Ruchy w partii nie tworzą wpisów. Pobieranie paczki Qwen4 (nord), aktualizacje aplikacji testowej i nowe powiadomienia systemowe Androida z podziałem na kategorie nie są jeszcze podłączone. Na telefonie: NOT VERIFIED.
