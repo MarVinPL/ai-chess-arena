@@ -60,6 +60,81 @@ def test_command_is_delivered_once_and_reported(env):
     assert (latest(env)["state"], latest(env)["reason"]) == ("refused", "stopped_on_phone")
 
 
+def _ordered(env, kind="update"):
+    commands, _, token, _, _ = env
+    commands.poll(W, True, machine_token=token)
+    command_id = commands.send(W, kind, actor="arena")["command_id"]
+    commands.poll(W, True, machine_token=token)
+    return command_id
+
+
+def _safety(env):
+    from remote_worker_jobs import DurableWorkerJobs
+    return DurableWorkerJobs(env[4], clock=env[1]).update_safety_snapshot(W)
+
+
+@pytest.fixture
+def window(monkeypatch):
+    monkeypatch.setenv("ARENA_WORKER_UPDATE_WINDOW_ADMIN", "1")
+
+
+def test_ordered_update_confirms_an_idle_phone_for_the_install(env, window):
+    commands, clock, token, _, _ = env
+    command_id = _ordered(env)
+    assert _safety(env)[0] == "unknown"
+    assert commands.report(W, command_id, "done", None, machine_token=token, install=True) == {"state": "recorded"}
+    assert _safety(env)[0] == "idle_confirmed"
+    clock.now += 31  # the usual short window, nothing longer
+    assert _safety(env)[0] == "unknown"
+    with pytest.raises(ValueError):  # one order opens one window
+        commands.report(W, command_id, "done", None, machine_token=token, install=True)
+    assert _safety(env)[0] == "unknown"
+
+
+def test_ordered_update_never_clears_a_running_job(env, window):
+    from remote_worker_jobs import DurableWorkerJobs
+    commands, clock, token, _, db = env
+    DurableWorkerJobs(db, clock=clock)
+    with sqlite3.connect(db) as raw:
+        raw.execute("INSERT INTO worker_job_safety VALUES (?,'job_1','running',?,?)", (W, clock.now + 60, clock.now))
+    command_id = _ordered(env)
+    assert commands.report(W, command_id, "done", None, machine_token=token, install=True) == {"state": "not_idle"}
+    assert (latest(env)["state"], latest(env)["reason"]) == ("refused", "failed")
+    assert "nierozliczone" in latest(env)["detail"]
+    assert _safety(env)[0] == "running"
+
+
+def test_window_needs_the_server_switch(env, monkeypatch):
+    monkeypatch.delenv("ARENA_WORKER_UPDATE_WINDOW_ADMIN", raising=False)
+    assert env[0].report(W, _ordered(env), "done", None, machine_token=env[2], install=True) == {"state": "not_idle"}
+    assert _safety(env)[0] == "unknown"
+
+
+def test_claude_cannot_open_the_install_window(env, window):
+    commands, _, token, _, _ = env
+    commands.poll(W, True, machine_token=token)
+    commands.set_agent(W, True, actor="arena")
+    command_id = commands.send(W, "update", actor=rwc.AGENT)["command_id"]
+    commands.poll(W, True, machine_token=token)
+    assert commands.report(W, command_id, "done", None, machine_token=token, install=True) == {"state": "not_idle"}
+    assert "Admin" in latest(env)["detail"]
+    assert _safety(env)[0] == "unknown"
+
+
+@pytest.mark.parametrize("kind,outcome,reason,install", [
+    ("start", "done", None, True), ("update", "refused", "busy", True), ("update", "done", None, 1)])
+def test_install_window_belongs_only_to_a_finished_update(env, window, kind, outcome, reason, install):
+    command_id = _ordered(env, kind)
+    with pytest.raises(ValueError):
+        env[0].report(W, command_id, outcome, reason, machine_token=env[2], install=install)
+    assert _safety(env)[0] == "unknown"
+
+
+def test_plain_update_report_opens_no_window(env, window):  # the test app and older apps
+    env[0].report(W, _ordered(env), "done", None, machine_token=env[2])
+    assert _safety(env)[0] == "unknown"
+
+
 def test_old_command_is_never_delivered(env):
     commands, clock, token, _, _ = env
     commands.poll(W, True, machine_token=token)

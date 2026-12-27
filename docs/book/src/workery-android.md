@@ -428,6 +428,12 @@ Podczas odbierania zadań aplikacja prosi system o niewygaszanie ekranu (`naviga
 
 Gdy telefon pozwala na sterowanie, z każdym zapytaniem o polecenie wysyła też krótki stan porównania silników: dla najwyżej 6 zestawów liczbę odpowiedzi, ruchów legalnych, dobrych i błędów, średnią stratę oraz medianę czasu, a dla trwającego liczbę ukończonych pozycji. Nie wysyła pozycji ani ruchów. Panel pokazuje to w „Porównanie silników”, a Claude widzi to w `status` skryptu `scripts/claude_worker_command.py`. Wyłączenie sterowania usuwa zapisany stan z Areny. Telefon pominąłby stan, gdyby zapytanie miało przekroczyć limit 2048 bajtów. Nowa aplikacja wymaga nowego serwera, więc serwer wdraża się najpierw.
 
+### Aktualizacja oficjalnej aplikacji z panelu
+
+Polecenie „Aktualizuj aplikację” działa też w oficjalnym Workerze (nie w 0.1.22 i starszych). Telefon sprawdza wybrany kanał wydań, pobiera APK i weryfikuje SHA-256, certyfikat oraz versionCode tak samo jak po dotknięciu przycisków. Potem zgłasza gotowość do instalacji (`install: true`), a Arena w zamian za polecenie Admina potwierdza bezczynność telefonu na 30 sekund. To ta sama kontrola co „Zezwól na aktualizację teraz”: przy zadaniu, rezerwacji lub innym nierozliczonym stanie Arena odmawia, panel pokazuje powód, a instalacja nie rusza. Tak samo kończy się polecenie wysłane przez Claude’a oraz wyłączone `ARENA_WORKER_UPDATE_WINDOW_ADMIN`. Rezerwacja koordynatora i kontrole instalatora pozostają bez zmian.
+
+Instalację zawsze potwierdza człowiek. Gdy aplikacji nie ma na ekranie, a „Działaj w tle” jest włączone, powinno przyjść powiadomienie „Aktualizacja czeka na potwierdzenie”. Bez pracy w tle najpierw przychodzi „Polecenie z panelu Areny”, którego dotknięcie otwiera aplikację i zaczyna pobieranie. Nowa aplikacja wymaga nowego serwera, więc serwer wdraża się najpierw. Przebieg na telefonie: NIEZWERYFIKOWANY.
+
 ### Powiadomienie o poleceniu
 
 Po włączeniu zgody aplikacja pobiera z Areny identyfikatory Firebase, prosi Androida o zgodę na powiadomienia i rejestruje token (`register_panel_push`, `android_push.rs`, `WorkerPush.kt`). Gdy aplikacji nie ma na ekranie, Start i „Sprawdź połączenie” pokazują powiadomienie „Polecenie z panelu Areny”. Trzeba go dotknąć w ciągu 10 minut. Aplikacja nie uruchamia się sama. Stop nie wysyła powiadomienia, bo poza ekranem aplikacja nie bierze nowych zadań.

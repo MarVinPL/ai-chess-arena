@@ -53,6 +53,7 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
             fields.discard("comparison")
         elif path.endswith("/command-result"):
             fields.discard("detail")
+            fields.discard("install")
         if fields != (
             {"worker_id", "token", "nonce", "model_sha256"}
             if path.endswith("/ready") else
@@ -227,7 +228,8 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
                 else:
                     response.update(commands.report(worker_id, payload["command_id"], payload["outcome"],
                                                     payload["reason"], machine_token=token,
-                                                    detail=payload.get("detail")))
+                                                    detail=payload.get("detail"),
+                                                    install=payload.get("install", False)))
         elif path.endswith("/push-register"):
             from worker_command_admin import enabled
             from worker_push import client_config

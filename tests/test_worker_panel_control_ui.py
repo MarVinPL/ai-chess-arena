@@ -156,7 +156,6 @@ function app(){
  let found,installs=0,outcome=()=>new Promise(()=>{});
  c.testUpdateCheck=async()=>found;
  c.testUpdateInstall=()=>{installs++;return outcome();};
- found={supported:false};await c.command('update');
  found=undefined;await c.command('update');
  found={supported:true,newer:null};await c.command('update');
  found={supported:true,newer:{version_code:2}};
@@ -164,8 +163,36 @@ function app(){
  assert.equal(installs,0);
  outcome=async()=>'Zezwól tej aplikacji na instalowanie';await c.command('update');
  outcome=()=>new Promise(()=>{setImmediate(()=>c.testUpdateDownloaded());});await c.command('update');
- assert.deepEqual(c.reasons(),['unsupported','failed','up_to_date','busy','failed',null]);
- assert.equal(c.calls.filter(x=>x[0]==='report_panel_command')[4][1].detail,'Zezwól tej aplikacji na instalowanie');
+ assert.deepEqual(c.reasons(),['failed','up_to_date','busy','failed',null]);
+ assert.equal(c.calls.filter(x=>x[0]==='report_panel_command')[3][1].detail,'Zezwól tej aplikacji na instalowanie');
+// App update (official app): its own check and download, then install only after the Arena's yes.
+ c=app();await c.settle();await c.toggle(true);
+ const steps=[];let info={},selected='s1',ready_=true;
+ Object.assign(c,{checkingUpdate:false,downloadingWorkerApk:false,installingWorkerApk:false,currentUpdateSelection:null,
+  updateChannelRevision:3,installApkButton:{hidden:true},apkStatus:{textContent:'APK odrzucony'},
+  testUpdateCheck:async()=>({supported:false}),
+  checkForWorkerUpdate:async()=>{steps.push('check');c.currentUpdateSelection=info?selected:null;return info;},
+  downloadSelectedWorkerApk:async(id,revision)=>{steps.push(['download',id,revision]);c.installApkButton.hidden=!ready_;},
+  installSelectedWorkerApk:async id=>{steps.push(['install',id,c.reasons().length]);}});
+ await c.command('update');
+ assert.deepEqual(steps,['check',['download','s1',3],['install','s1',1]]); // the report goes first
+ assert.equal(c.calls.at(-1)[1].install,true);
+ steps.length=0;
+ const send=c.window.__TAURI__.core.invoke;
+ c.window.__TAURI__.core.invoke=async(name,args)=>{const r=await send(name,args);if(name==='report_panel_command')throw 'Arena ma nierozliczone zadanie';return r;};
+ await c.command('update');
+ assert.equal(steps.some(x=>x[0]==='install'),false);
+ assert.match(c.node('panelControlStatus').textContent,/wstrzymana: Arena ma/);
+ c.window.__TAURI__.core.invoke=send;
+ ready_=false;await c.command('update');ready_=true;
+ selected=null;await c.command('update');selected='s1';
+ info=null;c.node('updateStatus').textContent='Nie udało się sprawdzić';await c.command('update');info={};
+ c.downloadingWorkerApk=true;await c.command('update');c.downloadingWorkerApk=false;
+ const load=c.downloadSelectedWorkerApk;
+ c.downloadSelectedWorkerApk=async(...a)=>{await load(...a);c.phoneWorkerRunning=true;};await c.command('update');c.phoneWorkerRunning=false;
+ c.downloadSelectedWorkerApk=async(...a)=>{await load(...a);c.node('allowPanelControl').checked=false;};await c.command('update');
+ assert.deepEqual(c.reasons().slice(2),['failed','up_to_date','failed','busy','busy','stopped_on_phone']);
+ assert.equal(steps.some(x=>x[0]==='install'),false);
 // Background work: a hidden page collects commands only with both switches on.
  c=app();c.background=false;await c.settle();
  assert.equal(c.node('backgroundWork').hidden,false);
