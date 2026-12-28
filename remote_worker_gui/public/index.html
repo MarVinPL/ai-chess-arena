@@ -1484,7 +1484,7 @@ void refreshMyWorkerBoard();
 // Issue #395: manual speed measurement of the downloaded model. The native side
 // keeps the numbers; the page only starts, stops and shows them.
 let speed={model:null,live:null,runs:[],error:null},speedStarted=false,speedMessage='',speedClearing=false,speedBusy=false,speedLock=null;
-const speedOutcomes={stopped:'zatrzymany',timed_out:'przerwany po 5 minutach',failed:'przerwany błędem'};
+const speedOutcomes={stopped:'zatrzymany',timed_out:'przerwany limitem czasu',failed:'przerwany błędem'};
 function speedNumber(value,digits=1){return Number.isFinite(value)?value.toFixed(digits).replace('.',','):'brak danych';}
 function speedLines(run){
  const r=run.summary,lines=[r.repeats?'Czas jednego ruchu: '+speedNumber(r.move_duration_ms/1000)+' s (mediana z '+r.repeats+' powtórzeń).':'Za mało powtórzeń, aby podać wynik.'];
