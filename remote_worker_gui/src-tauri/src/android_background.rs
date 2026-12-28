@@ -21,6 +21,13 @@ pub(crate) fn mode(enable: Option<bool>) -> Result<bool, String> {
     })
 }
 
+/// Whether the service runs now; false once the app was swiped away.
+pub(crate) fn running() -> Result<bool, String> {
+    with_app_class(CLASS, MISSING, FAILED, |env, _context, class| {
+        Ok(env.call_static_method(class, jni::jni_str!("isRunning"), jni::jni_sig!("()Z"), &[])?.z()?)
+    })
+}
+
 /// Text of the running service's notification; returns whether the service runs.
 pub(crate) fn show_status(title: &str, text: &str) -> Result<bool, String> {
     with_app_class(CLASS, MISSING, FAILED, |env, context, class| {
