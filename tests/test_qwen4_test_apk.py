@@ -4,6 +4,7 @@ import datetime as dt
 import hashlib
 import io
 import json
+import re
 import sys
 import zipfile
 from pathlib import Path
@@ -134,12 +135,25 @@ def test_recolor_page_turns_every_accent_orange(tmp_path):
     page.write_text(source, encoding="utf-8")
     m.recolor_page(page)
     themed = page.read_text(encoding="utf-8")
-    for old, new in m.PAGE_COLORS:
+    for old, new in (*m.PAGE_COLORS, m.PAGE_FILL):
         assert old not in themed and themed.count(new) == 1
     assert themed.count(f'fill="{m.ICON_ACCENT}"') == source.count(f'fill="{m.OFFICIAL_ACCENT}"') > 0
     assert m.OFFICIAL_ACCENT not in themed
     with pytest.raises(m.TestApkError):
         m.recolor_page(page)
+
+
+def test_filled_areas_have_the_icon_color_in_each_app(tmp_path):
+    source = PAGE.read_text(encoding="utf-8")
+    page = tmp_path / "index.html"
+    page.write_text(source, encoding="utf-8")
+    m.recolor_page(page)
+    themed = page.read_text(encoding="utf-8")
+    official, test = m.PAGE_FILL
+    assert source.count(official) == 1 and official not in themed
+    assert themed.count(test) == 1 and test not in source
+    for fill in m.PAGE_FILL:
+        assert contrast(*re.findall(r"#[0-9a-f]{6}", fill)) >= 4.5
 
 
 def test_orange_theme_stays_readable_in_both_modes():
