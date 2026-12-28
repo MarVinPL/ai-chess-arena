@@ -257,7 +257,7 @@ pub(crate) mod android {
     use std::sync::Arc;
 
     pub(crate) fn run(permit: LocalGenerationPermit, store: &Path, digest: String) -> Result<(), String> {
-        let counts: &[u32] = if crate::android_nord_pack::test_build() {
+        let counts: &[u32] = if crate::android_update_identity::TEST_APP {
             &TEST_APP_THREADS
         } else {
             &[ARENA_THREADS]
