@@ -2419,7 +2419,7 @@ fn sanitize_panel_command(body: &Value) -> Result<Value, String> {
             let kind = body["kind"].as_str()
                 .filter(|kind| matches!(*kind, "connect" | "start" | "stop" | "download" | "remove" | "update"
                     | "compare" | "compare_pause" | "nord_download" | "nord_remove"
-                    | "monitoring_on" | "monitoring_off"));
+                    | "monitoring_on" | "monitoring_off" | "speed" | "speed_stop"));
             let unknown = || "Nieznane polecenie z panelu".to_string();
             let (Some(id), Some(kind)) = (id, kind) else { return Err(unknown()) };
             let mut command = serde_json::json!({"state": "command", "command_id": id, "kind": kind});
@@ -2441,13 +2441,15 @@ fn sanitize_panel_command(body: &Value) -> Result<Value, String> {
 /// The comparison report is left out rather than let the poll outgrow the
 /// Arena's 2048-byte limit: the worker id, token and nonce need the rest.
 #[cfg(any(target_os = "android", test))]
-fn panel_poll_fields(allowed: bool, cached: Vec<String>, comparison: Option<Value>) -> serde_json::Map<String, Value> {
+fn panel_poll_fields(allowed: bool, cached: Vec<String>, comparison: Option<Value>, speed: Option<Value>) -> serde_json::Map<String, Value> {
     let mut extra = serde_json::Map::new();
     extra.insert("allowed".into(), serde_json::json!(allowed));
     extra.insert("cached".into(), serde_json::json!(cached));
-    if let Some(report) = comparison {
+    // The speed report is small and goes first; a long comparison is left out instead.
+    for (name, report) in [("speed", speed), ("comparison", comparison)] {
+        let Some(report) = report else { continue };
         let used = Value::Object(extra.clone()).to_string().len() + report.to_string().len();
-        if used <= 1800 { extra.insert("comparison".into(), report); }
+        if used <= 1800 { extra.insert(name.into(), report); }
     }
     extra
 }
@@ -2460,8 +2462,9 @@ fn valid_command_id(id: &str) -> bool {
 #[cfg(target_os = "android")]
 pub(crate) async fn poll_panel_command(
     base: &str, worker_id: &str, allowed: bool, cached: Vec<String>, comparison: Option<Value>,
+    speed: Option<Value>,
 ) -> Result<Value, String> {
-    let extra = panel_poll_fields(allowed, cached, comparison);
+    let extra = panel_poll_fields(allowed, cached, comparison, speed);
     let (body, _) = post_preparation(base, worker_id, "command-poll", extra, 2048).await?;
     let command = sanitize_panel_command(&body)?;
     crate::android_panel_models::remember(&command);
@@ -2556,12 +2559,12 @@ fn comparison_report_never_pushes_the_poll_over_the_limit() {
     // Six full rows and a full model cache still fit; worker id (96), token (43),
     // nonce and keys add under 240 bytes to the Arena's 2048.
     for models in 0..=16 {
-        let fields = panel_poll_fields(true, digests(models), Some(report.clone()));
+        let fields = panel_poll_fields(true, digests(models), Some(report.clone()), None);
         assert!(fields.contains_key("comparison"));
         assert!(Value::Object(fields).to_string().len() <= 1800);
     }
     let huge = serde_json::json!({"live": null, "runs": vec!["a".repeat(100); 20]});
-    assert!(!panel_poll_fields(true, digests(16), Some(huge)).contains_key("comparison"));
+    assert!(!panel_poll_fields(true, digests(16), Some(huge), None).contains_key("comparison"));
 }
 
 #[cfg(test)]

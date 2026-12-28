@@ -234,7 +234,8 @@ def test_compare_pause_takes_back_a_waiting_comparison_only(env):
         commands.send(W, "compare_pause", actor="arena")
 
 
-@pytest.mark.parametrize("kind", ["nord_download", "nord_remove", "monitoring_on", "monitoring_off"])
+@pytest.mark.parametrize("kind", ["nord_download", "nord_remove", "monitoring_on", "monitoring_off",
+                                  "speed", "speed_stop"])
 def test_plain_command_carries_no_identity(env, kind):
     commands, _, token, _, _ = env
     commands.poll(W, True, machine_token=token)
@@ -242,6 +243,40 @@ def test_plain_command_carries_no_identity(env, kind):
         commands.send(W, kind, actor="arena", sha256="0" * 64)
     commands.send(W, kind, actor="arena")
     assert commands.poll(W, True, machine_token=token)["kind"] == kind
+
+
+def test_speed_stop_takes_back_a_waiting_measurement(env):
+    commands, _, token, _, _ = env
+    commands.poll(W, True, machine_token=token)
+    commands.send(W, "speed", actor="arena")
+    commands.send(W, "speed_stop", actor="arena")
+    assert commands.poll(W, True, machine_token=token)["kind"] == "speed_stop"
+
+
+def test_speed_report_is_shown_until_the_switch_goes_off(env):
+    commands, clock, token, _, db = env
+    run = ["abababab", 1_800_000_000, "completed", 3, 6789.0, 41.3, 9.5, None]
+    commands.poll(W, True, machine_token=token, speed={"live": 1, "run": run})
+    seen = rwc.read_commands(db, clock=clock)["workers"][0]["speed"]
+    assert seen["live"] == 1 and seen["seen_at"] == clock.now
+    assert (seen["run"]["move_ms"], seen["run"]["decode_tps"], seen["run"]["load_ms"]) == (6789.0, 9.5, None)
+    commands.poll(W, True, machine_token=token)  # an older app keeps the last report
+    assert rwc.read_commands(db, clock=clock)["workers"][0]["speed"]["run"]["repeats"] == 3
+    commands.poll(W, False, machine_token=token)
+    assert rwc.read_commands(db, clock=clock)["workers"][0]["speed"] is None
+
+
+@pytest.mark.parametrize("report", [
+    [], {}, {"live": None}, {"live": -1, "run": None}, {"live": "1", "run": None},
+    {"live": None, "run": ["abababab"]},
+    {"live": None, "run": ["free text", 1, "completed", 1, 1, 1, 1, 1]},
+    {"live": None, "run": ["abababab", 1, "other", 1, 1, 1, 1, 1]},
+    {"live": None, "run": ["abababab", 1, "completed", 1, "1", 1, 1, 1]},
+])
+def test_speed_report_is_checked(env, report):
+    commands, _, token, _, _ = env
+    with pytest.raises(ValueError, match="speed"):
+        commands.poll(W, True, machine_token=token, speed=report)
 
 
 def test_comparison_report_is_kept_until_the_switch_goes_off(env):

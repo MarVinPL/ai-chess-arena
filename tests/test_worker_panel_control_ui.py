@@ -151,6 +151,21 @@ function app(){
  await c.command('monitoring_on');                    // waits for the move to end
  assert.deepEqual(saves,[true,false,true,true]);
  assert.deepEqual(c.reasons(),['unsupported',null,null,'failed','busy',null]);
+// Speed measurement: only visible and idle; "done" once it has started.
+ c=app();await c.settle();await c.toggle(true);
+ let outcome_=null,started=0;const native=[];
+ Object.assign(c,{speedStarted:false,runSpeed:()=>{started++;return outcome_?Promise.resolve(outcome_):new Promise(()=>{});}});
+ const call_=c.window.__TAURI__.core.invoke;
+ c.window.__TAURI__.core.invoke=async(name,args)=>{if(name==='speed_benchmark_stop')native.push(name);return call_(name,args);};
+ c.setTimeout=fn=>fn();
+ await c.command('speed_stop');                       // nothing to stop
+ await c.command('speed');
+ c.phoneWorkerEnabled=true;await c.command('speed');c.phoneWorkerEnabled=false;
+ c.speedStarted=true;await c.command('speed');await c.command('speed_stop');c.speedStarted=false;
+ outcome_='Brak pobranego modelu GGUF';c.setTimeout=()=>{};await c.command('speed');
+ assert.equal(started,2);assert.deepEqual(native,['speed_benchmark_stop']);
+ assert.deepEqual(c.reasons(),[null,null,'busy',null,null,'failed']);
+ assert.equal(c.calls.filter(x=>x[0]==='report_panel_command').at(-1)[1].detail,'Brak pobranego modelu GGUF');
 // App update (test app): done once the APK is here, although installing never returns.
  c=app();await c.settle();await c.toggle(true);
  let found,installs=0,outcome=()=>new Promise(()=>{});

@@ -1,7 +1,8 @@
 //! Issue #395: how fast the downloaded GGUF model runs on this phone.
 //!
-//! Started only by the person. Purely local: no token, reservation, dispatch,
-//! ranking, tournament ETA or report to the Arena. One run is bounded by time
+//! Started only by the person, on the phone or with a panel command. No token,
+//! reservation, dispatch, ranking or tournament ETA. Only while panel control is
+//! allowed, the command poll carries [`report`]. One run is bounded by time
 //! and by a fixed number of rounds, and holds the same permit as an Arena move,
 //! so the two never overlap.
 //!
@@ -174,6 +175,18 @@ pub(crate) fn live() -> Option<serde_json::Value> {
     value["seconds"] = live.since.elapsed().as_secs().into();
     value["stopping"] = STOP.load(Ordering::Acquire).into();
     Some(value)
+}
+
+/// What the panel shows: the round in progress and the newest run as
+/// [model, seconds, outcome, repeats, move ms, prompt tok/s, decode tok/s, load ms].
+/// A damaged file reads as no run.
+pub(crate) fn report(store: &Path) -> serde_json::Value {
+    let rounded = |v: Option<f64>| v.map(|x| (x * 10.0).round() / 10.0);
+    let run = load(store).ok().and_then(|runs| runs.into_iter().next()).map(|r| serde_json::json!([
+        r.model_sha256.chars().take(8).collect::<String>(), r.observed_at_ms / 1000, r.outcome, r.summary.repeats,
+        rounded(r.summary.move_duration_ms), rounded(r.summary.prompt_tokens_per_second),
+        rounded(r.summary.decode_tokens_per_second), rounded(r.load_duration_ms)]));
+    serde_json::json!({"live": live().map(|l| l["done"].clone()), "run": run})
 }
 
 /// Clears the live view when a run ends in any way.
@@ -405,6 +418,10 @@ mod tests {
         let runs = load(&path).unwrap();
         assert_eq!((runs.len(), runs[0].measurement_id.as_str()), (MAX_RUNS, "11"));
         assert_eq!(runs[0].samples, samples);
+        let sent = report(&path);
+        assert_eq!((sent["run"][0].as_str(), sent["run"][2].as_str()), (Some("aaaaaaaa"), Some("completed")));
+        assert_eq!(sent["run"].as_array().unwrap().len(), 8);
+        assert!(sent.to_string().len() < 200);
         assert!(fs::metadata(&path).unwrap().len() < MAX_STORE_BYTES / 4);
         fs::write(&path, "{").unwrap();
         assert!(load(&path).unwrap_err().contains("uszkodzony"));

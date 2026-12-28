@@ -5,8 +5,8 @@
   'use strict';
   if (typeof window === 'undefined' || typeof fetch !== 'function' || !window.ArenaWorkerActions) return;
   var READ = { credentials: 'same-origin', cache: 'no-store' };
-  var KINDS = { connect: 'Sprawdź połączenie', start: 'Start', stop: 'Stop po ruchu', update: 'Aktualizuj aplikację', compare: 'Porównaj', compare_pause: 'Wstrzymaj porównanie', nord_download: 'Pobierz Qwen4 (24 GB)', nord_remove: 'Usuń Qwen4', monitoring_on: 'Włącz pomiary', monitoring_off: 'Wyłącz pomiary' };
-  var NAMES = { connect: KINDS.connect, start: KINDS.start, stop: KINDS.stop, download: 'Pobierz model', remove: 'Usuń model', update: KINDS.update, compare: KINDS.compare, compare_pause: KINDS.compare_pause, nord_download: 'Pobierz Qwen4', nord_remove: KINDS.nord_remove, monitoring_on: KINDS.monitoring_on, monitoring_off: KINDS.monitoring_off };
+  var KINDS = { connect: 'Sprawdź połączenie', start: 'Start', stop: 'Stop po ruchu', update: 'Aktualizuj aplikację', compare: 'Porównaj', compare_pause: 'Wstrzymaj porównanie', nord_download: 'Pobierz Qwen4 (24 GB)', nord_remove: 'Usuń Qwen4', monitoring_on: 'Włącz pomiary', monitoring_off: 'Wyłącz pomiary', speed: 'Zmierz szybkość', speed_stop: 'Zatrzymaj pomiar' };
+  var NAMES = { connect: KINDS.connect, start: KINDS.start, stop: KINDS.stop, download: 'Pobierz model', remove: 'Usuń model', update: KINDS.update, compare: KINDS.compare, compare_pause: KINDS.compare_pause, nord_download: 'Pobierz Qwen4', nord_remove: KINDS.nord_remove, monitoring_on: KINDS.monitoring_on, monitoring_off: KINDS.monitoring_off, speed: KINDS.speed, speed_stop: KINDS.speed_stop };
   var STATES = {
     queued: 'Czeka, aż telefon odbierze', delivered: 'Telefon odebrał, wykonuje', done: 'Wykonane',
     refused: 'Telefon odmówił', expired: 'Wygasło bez odpowiedzi', replaced: 'Zastąpione nowszym poleceniem'
@@ -49,6 +49,7 @@
     var text = clock(item.created_at) + ' · ' + (NAMES[item.kind] || 'Polecenie') + (item.actor === 'claude' ? ' (Claude)' : item.actor === 'sync' ? ' (automat)' : '') + ': ' + (item.kind === 'update' && item.state === 'done' ? 'Pobrane, potwierdź instalację na telefonie (okno Androida albo powiadomienie)'
       : item.kind === 'nord_download' && item.state === 'done' ? 'Pobieranie ruszyło (postęp widać na telefonie)'
       : item.kind === 'monitoring_on' && item.state === 'done' ? 'Pomiary włączone (Arena dostaje je tylko przy włączonym udostępnianiu na telefonie)'
+      : item.kind === 'speed' && item.state === 'done' ? 'Pomiar ruszył, wynik pojawi się w „Szybkość modelu”'
       : STATES[item.state] || 'Stan nieznany');
     return item.reason ? text + ' (' + (REASONS[item.reason] || 'powód nieznany') + (item.detail ? ': ' + item.detail : '') + ')'
       : item.state === 'queued' && item.push ? text + (item.push === 'sent' ? ' (powiadomienie wysłane)' : ' (powiadomienie nie wyszło)') : text;
@@ -66,6 +67,20 @@
       + ' · mediana ' + number(run.median_seconds, 1) + ' s';
   }
 
+  function speedLines(report) {
+    if (!report) return ['Telefon nie przysłał jeszcze wyniku.'];
+    function number(value, scale) { return value === null ? '—' : (value / scale).toFixed(1).replace('.', ','); }
+    var lines = report.live === null ? [] : ['Pomiar trwa (stan z ' + clock(report.seen_at) + ').'];
+    var run = report.run;
+    if (!run) return lines.length ? lines : ['Na telefonie nie ma jeszcze wyniku.'];
+    var outcome = { stopped: ' · pomiar zatrzymany', timed_out: ' · przerwany po 5 minutach', failed: ' · przerwany błędem' }[run.outcome] || '';
+    lines.push((run.model || 'Model ' + run.model_sha) + ' · ' + new Date(run.observed * 1000).toLocaleString('pl-PL') + outcome);
+    lines.push(run.repeats ? 'Czas ruchu ' + number(run.move_ms, 1000) + ' s · czytanie pozycji ' + number(run.prompt_tps, 1)
+      + ' tok./s · pisanie ' + number(run.decode_tps, 1) + ' tok./s · ładowanie ' + number(run.load_ms, 1000) + ' s'
+      : 'Za mało powtórzeń, aby podać wynik.');
+    return lines;
+  }
+
   function build() {
     var phone = el('p', { id: 'worker-command-phone' });
     var status = el('p', { id: 'worker-command-status', role: 'status', 'aria-live': 'polite' });
@@ -81,6 +96,7 @@
     });
     var models = el('ul', { id: 'worker-command-models', 'class': 'worker-command-history' });
     var comparison = el('ul', { id: 'worker-command-comparison', 'class': 'worker-command-history' });
+    var speed = el('ul', { id: 'worker-command-speed', 'class': 'worker-command-history' });
     var agent = el('input', { type: 'checkbox', id: 'worker-command-agent' });
     agent.addEventListener('change', function () {
       var asked = worker, on = agent.checked;
@@ -96,6 +112,7 @@
       el('h3', { text: 'Steruj aplikacją' }), phone,
       el('div', { 'class': 'worker-command-buttons' }, buttons),
       el('h4', { text: 'Modele na telefonie' }), models,
+      el('h4', { text: 'Szybkość modelu' }), speed,
       el('h4', { text: 'Porównanie silników' }), comparison,
       el('label', {}, [agent, el('span', { text: ' Pozwól Claude’owi wysyłać polecenia do tej aplikacji' })]),
       status, history
@@ -177,6 +194,11 @@
       if (runs.length) comparison.appendChild(el('li', { text: 'Stan z ' + clock(report.seen_at) + '.' }));
     }
 
+    function renderSpeed(report) {
+      speed.textContent = '';
+      speedLines(report).forEach(function (line) { speed.appendChild(el('li', { text: line })); });
+    }
+
     function enable(on) { buttons.forEach(function (button) { button.disabled = !on; }); }
     function render(data) {
       var entry = (data.workers || []).filter(function (item) { return item.worker_id === worker; })[0];
@@ -184,6 +206,7 @@
       renderModels(entry, data.catalog);
       removeNext(entry);
       renderComparison(entry && entry.comparison);
+      renderSpeed(entry && entry.speed);
       agent.checked = !!(entry && entry.agent);
       agent.disabled = !entry || !data.enabled;
       if (!data.enabled) { phone.textContent = ERRORS.disabled; enable(false); return; }
@@ -234,7 +257,7 @@
       });
     }
     window.ArenaWorkerActions.register('command', 'Steruj aplikacją', block, [],
-      function () { worker = null; window.clearTimeout(timer); history.textContent = ''; phone.textContent = ''; models.textContent = ''; comparison.textContent = ''; shown = null; },
+      function () { worker = null; window.clearTimeout(timer); history.textContent = ''; phone.textContent = ''; models.textContent = ''; comparison.textContent = ''; speed.textContent = ''; shown = null; },
       function (workerId) { worker = workerId; enable(false); load(); });
   }
 
