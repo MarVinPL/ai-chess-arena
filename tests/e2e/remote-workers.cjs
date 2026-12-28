@@ -30,9 +30,10 @@ const workers = [
     capability: {reported_model_sha256: '12345678'.repeat(8), fresh: true},
     telemetry_ref: {enabled: true, profile: {payload: {declared: {manufacturer: 'Arenaphone', model: 'test'}}},
       resources: {fresh: true, observed_at_ms: (now - 2) * 1000, received_at_ms: now * 1000,
-        payload: {battery_percent: 0, charging: false, system_cpu_busy_percent: null}}}},
+        payload: {battery_percent: 0, charging: false, system_cpu_busy_percent: null,
+          battery_temperature_c: 36.5, thermal_status: 0}}}},
     {worker_id: 'worker_stale', presence: 'stale', credential_status: 'revoked',
-    telemetry_ref: {enabled: true, resources: {fresh: false, payload: {battery_percent: 12}}}},
+    telemetry_ref: {enabled: true, resources: {fresh: false, payload: {battery_percent: 12, battery_temperature_c: null, thermal_status: 2}}}},
     {worker_id: 'worker_offline', presence: 'offline', credential_status: 'expired',
     telemetry_ref: {enabled: false}},
   {worker_id: 'worker_without_tasks', presence: 'unknown', credential_status: 'active'},
@@ -104,7 +105,8 @@ async function run() {
         assert(await page.getByText('Dostępna nowsza wersja: 0.1.9 (kod 1010).', {exact: true}).isVisible());
         assert.equal(await page.locator('[data-release-status="outdated"]').count(), 1);
         assert.equal(await page.locator('[data-release-status="unknown"]').count(), 3);
-        for (const label of ['Online', 'Sygnał nieświeży', 'Offline', 'Brak sygnału', 'Cofnięte', 'job_12345678', 'Bieżąca próbka', 'Ostatnia próbka jest nieświeża', 'Brak aktywnej zgody', '0%', 'Arenaphone test']) {
+        for (const label of ['Online', 'Sygnał nieświeży', 'Offline', 'Brak sygnału', 'Cofnięte', 'job_12345678', 'Bieżąca próbka', 'Ostatnia próbka jest nieświeża', 'Brak aktywnej zgody', '0%', 'Arenaphone test',
+          '36,5 °C (bateria) · Norma (0)', 'Umiarkowane (2)']) {
           assert(await page.getByText(label, {exact: true}).isVisible());
         }
         const refresh = page.getByRole('button', {name: 'Odśwież'});

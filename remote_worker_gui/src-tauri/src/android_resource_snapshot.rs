@@ -19,6 +19,16 @@ pub(crate) struct ResourceSnapshot {
     battery_percent: Option<u8>,
     charging: Option<bool>,
     thermal_status: Option<u8>,
+    battery_temperature_c: Option<f64>,
+}
+
+/// Android reports tenths of a degree Celsius. The range is the one which the
+/// Arena accepts, so a broken sensor gives no reading instead of a refused report.
+#[cfg(any(target_os = "android", test))]
+fn battery_celsius(tenths: i32) -> Option<f64> {
+    (-400..=1_200)
+        .contains(&tenths)
+        .then(|| f64::from(tenths) / 10.0)
 }
 
 #[cfg(any(target_os = "android", test))]
@@ -212,6 +222,34 @@ mod platform {
         super::SafetyEnergy { battery_percent, charging, thermal_status }
     }
 
+    /// The last battery broadcast, which Android keeps; a null receiver only
+    /// reads it and registers nothing.
+    fn battery_temperature(env: &mut Env<'_>, context: &jni::objects::JObject<'_>) -> Option<f64> {
+        optional(env, |env| {
+            let action = env.new_string("android.intent.action.BATTERY_CHANGED")?;
+            let filter = env.new_object(jni::jni_str!("android/content/IntentFilter"), jni::jni_sig!("(Ljava/lang/String;)V"),
+                &[JValue::Object(action.as_ref())],
+            )?;
+            let intent = env
+                .call_method(context, jni::jni_str!("registerReceiver"),
+                    jni::jni_sig!("(Landroid/content/BroadcastReceiver;Landroid/content/IntentFilter;)Landroid/content/Intent;"),
+                    &[JValue::Object(&jni::objects::JObject::null()), JValue::Object(&filter)],
+                )?
+                .l()?;
+            if intent.is_null() {
+                return Ok(None);
+            }
+            let extra = env.new_string("temperature")?;
+            let tenths = env
+                .call_method(&intent, jni::jni_str!("getIntExtra"), jni::jni_sig!("(Ljava/lang/String;I)I"),
+                    &[JValue::Object(extra.as_ref()), JValue::Int(i32::MIN)],
+                )?
+                .i()?;
+            Ok(super::battery_celsius(tenths))
+        })
+        .flatten()
+    }
+
     pub(super) fn system_memory() -> Result<super::SystemMemory, String> {
         // Explicit operation boundary only; no telemetry state is touched.
         with_android_context(|env, context| {
@@ -351,6 +389,7 @@ mod platform {
                 battery_percent,
                 charging,
                 thermal_status,
+                battery_temperature_c: battery_temperature(env, context),
             };
             state.last = Some(TimedSample {
                 started: tick,
@@ -414,6 +453,18 @@ mod tests {
         assert_eq!(system_busy([10; 8], [1; 8]), None);
         assert_eq!(system_busy([0; 8], [0, 0, 0, 1, 1, 0, 0, 0]), Some(0.0));
         assert_eq!(system_busy([0; 8], [1, 0, 0, 1, 0, 0, 0, 0]), Some(50.0));
+    }
+
+    #[test]
+    fn battery_temperature_converts_tenths_and_rejects_impossible_readings() {
+        assert_eq!(battery_celsius(365), Some(36.5));
+        assert_eq!(battery_celsius(0), Some(0.0));
+        assert_eq!(battery_celsius(-40), Some(-4.0));
+        assert_eq!(battery_celsius(1_200), Some(120.0));
+        assert_eq!(battery_celsius(1_201), None);
+        assert_eq!(battery_celsius(-401), None);
+        // The value we pass as "missing extra".
+        assert_eq!(battery_celsius(i32::MIN), None);
     }
 
     #[test]

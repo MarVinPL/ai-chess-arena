@@ -506,6 +506,7 @@ function renderLiveWorkerResources(workers){
      'SWAP użyty / łącznie: '+memory(swapUsed)+' / '+memory(data.swap_total_bytes),
      'Pamięć aplikacji (wolne miejsce): '+memory(data.app_storage_available_bytes),
      'Bateria: '+measurement(data.battery_percent,'%'),
+     'Temperatura baterii: '+measurement(data.battery_temperature_c,' °C'),
      'Czas próbki: '+observed,
    ].join(' · ');
  });

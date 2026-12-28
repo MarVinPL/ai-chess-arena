@@ -1832,6 +1832,8 @@ function renderResourceSnapshot(snapshot){
    ['SWAP dostępny',size(snapshot.swap_free_bytes)],
    ['SWAP całkowity',size(snapshot.swap_total_bytes)],
    ['Bateria',number(snapshot.battery_percent,'%')],
+   ['Temperatura baterii',Number.isFinite(snapshot.battery_temperature_c)?
+     snapshot.battery_temperature_c.toLocaleString('pl-PL',{maximumFractionDigits:1})+' °C':'Brak danych'],
    ['Ładowanie',snapshot.charging===true?'Tak':snapshot.charging===false?'Nie':'Brak danych'],
    ['Termika',thermal[snapshot.thermal_status]||'Brak danych'],
  ];
