@@ -91,3 +91,11 @@ const run=extra=>({outcome:'completed',model_sha256:'ab'.repeat(32),observed_at_
  assert.equal(get('speedResults').hidden,false);assert.equal(get('speedBenchmark').hidden,false);
 })().catch(e=>{console.error(e);process.exit(1);});
 """, str(PAGE)], check=True, timeout=30)
+
+
+def test_screen_stays_on_for_the_run():
+    lib = (Path(__file__).resolve().parents[1] / "remote_worker_gui/src-tauri/src/lib.rs").read_text(encoding="utf-8")
+    start = lib[lib.index("async fn speed_benchmark_start"):lib.index("fn speed_benchmark_stop")]
+    on, run, off = (start.index(part) for part in
+                    ("keep_screen_on(&window, true)", "android::run", "keep_screen_on(&window, false)"))
+    assert on < run < off < start.index("result?")
