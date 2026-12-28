@@ -69,6 +69,34 @@ def test_android_alerts_are_fixed_texts_with_separate_switches():
     assert "ALERTS_SOURCE.name" in (ROOT / "android" / "inject_package_installer.py").read_text()
 
 
+def test_an_unfinished_update_keeps_reminding_until_installed_or_switched_off():
+    """#1060: closing Android's window or swiping the notification away must not lose the update."""
+    android = ROOT / "android"
+    kotlin = (android / "WorkerUpdateReminder.kt").read_text()
+    receiver = (android / "WorkerInstallStatusReceiver.kt").read_text()
+    alerts = (android / "WorkerAlerts.kt").read_text()
+    show = kotlin[kotlin.index("fun show("):kotlin.index("fun hide(")]
+    # Installed, on screen, switched off or refused by Android: nothing is shown.
+    assert show.index("return finish(context)") < show.index("WorkerAlerts.onScreen") \
+        < show.index("!WorkerAlerts.updatesEnabled(context)") < show.index("manager.notify(")
+    assert ".setDeleteIntent(" in show and "setAutoCancel" not in show
+    assert receiver.index("ACTION_DISMISSED) return WorkerUpdateReminder.show(context, false)") \
+        < receiver.index("WorkerUpdateReminder.onStatus(context, session, status, confirmation)")
+    stopped = alerts[alerts.index("onActivityStopped"):alerts.index("onActivityCreated")]
+    assert stopped.index("onScreen = false") < stopped.index("WorkerUpdateReminder.show(")
+    replaced = (android / "WorkerBackground.kt").read_text().split("class WorkerUpdatedReceiver", 1)[1]
+    assert replaced.index("WorkerUpdateReminder.finish(context)") < replaced.index("WorkerBackground.reopen(")
+    # It only opens windows; installing and the journals stay with the updater.
+    for forbidden in ("createSession", ".commit(pending", "abandonSession", "worker_update_journals"):
+        assert forbidden not in kotlin
+    number = re.search(r"NOTIFICATION_ID = (93\d\d)", kotlin)[1]
+    for other in ("WorkerPush.kt", "WorkerBackground.kt", "WorkerAlerts.kt"):
+        assert number not in (android / other).read_text()
+    injector = (android / "inject_package_installer.py").read_text()
+    assert "REMINDER_SOURCE.name" in injector
+    assert 'A + "name": opener, A + "exported": "false"' in injector
+
+
 def test_the_test_app_tells_about_a_checked_update_before_installing():
     source = (SRC / "android_test_update.rs").read_text()
     assert source.index("APK ma inną wersję niż indeks") < source.index("android_alerts::show(") \
@@ -93,6 +121,7 @@ let state={state:'ok',revision:3,truncated:false,muted:{connection:false,jobs:fa
 let worker='worker_01',broken='',hold=null,changed;
 const calls=[];
 const alertBoxes=['jobs','connection','updates'].map(c=>{const e=new El();e.dataset.alert=c;e.checked=true;return e;});
+const opened=[];
 let alerts={state:'ok',allowed:true,on:{jobs:true,connection:true,updates:true}},alertCalls=[],alertError='';
 get('androidAlerts').hidden=true;
 const invoke=async(name,args)=>{
@@ -105,10 +134,10 @@ const invoke=async(name,args)=>{
  state.revision++;
  if(name==='mute_worker_notifications')state.muted[args.category]=args.muted;
  else for(const e of state.entries)if(args.ids.includes(e.id))e.read=true;};
-const context=vm.createContext({phoneSupported:false,console,
+const context=vm.createContext({phoneSupported:false,reconcileInstalledApkAtStartup:async()=>{opened.push('reconcile');},console,
  connectionSnapshot:()=>({server:'https://arena.test',workerId:worker}),connectionIsCurrent:s=>s.workerId===worker,
  window:{__TAURI__:{core:{invoke},event:{listen:(n,f)=>{assert.equal(n,'worker-notifications-changed');changed=f;}}}},
- document:{hidden:false,getElementById:get,createElement:()=>new El(),querySelectorAll:s=>s.startsWith('#androidAlerts')?alertBoxes:boxes,addEventListener(){}}});
+ document:{hidden:false,getElementById:get,createElement:()=>new El(),querySelector:s=>({click(){opened.push(s);}}),querySelectorAll:s=>s.startsWith('#androidAlerts')?alertBoxes:boxes,addEventListener(){}}});
 const tick=()=>new Promise(r=>setImmediate(r));
 const texts=()=>get('notificationList').children.map(li=>li.children[0].textContent);
 (async()=>{
@@ -146,6 +175,9 @@ const texts=()=>get('notificationList').children.map(li=>li.children[0].textCont
  assert.match(get('androidAlertsState').textContent,/Android blokuje/);
  await get('androidAlertsAllow').listeners.click();assert.deepEqual(alertCalls.at(-1),{ask:true});
  await get('androidAlertsSettings').listeners.click();assert.equal(alertCalls.at(-1),'open_worker_alert_settings');
+ // #1060: a tap on the unfinished update leads to its section once, also when another question overtakes this one.
+ alerts.open_updates=true;const first=context.refreshAlerts();alerts.open_updates=false;await context.refreshAlerts();await first;
+ assert.deepEqual(opened,['[data-tab-link="updates"]','reconcile']);
  alertError='Android nie zmienił ustawień powiadomień';alertBoxes[1].checked=true;
  await get('androidAlerts').listeners.change({target:alertBoxes[1]});
  assert.equal(alertBoxes[1].checked,false);assert.equal(get('androidAlertsState').textContent,alertError);

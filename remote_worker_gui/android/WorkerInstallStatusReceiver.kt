@@ -15,6 +15,7 @@ import android.os.Build
  */
 class WorkerInstallStatusReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == WorkerUpdateReminder.ACTION_DISMISSED) return WorkerUpdateReminder.show(context, false)
         if (intent.action != ACTION_INSTALL_STATUS) return
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, STATUS_UNKNOWN)
         val session = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
@@ -24,9 +25,10 @@ class WorkerInstallStatusReceiver : BroadcastReceiver() {
             .putInt("installer_status", status)
             .commit()
 
+        var confirmation: Intent? = null
         if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
             @Suppress("DEPRECATION")
-            val confirmation = if (Build.VERSION.SDK_INT >= 33) {
+            confirmation = if (Build.VERSION.SDK_INT >= 33) {
                 intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
             } else {
                 intent.getParcelableExtra(Intent.EXTRA_INTENT)
@@ -34,9 +36,9 @@ class WorkerInstallStatusReceiver : BroadcastReceiver() {
             if (confirmation != null) {
                 confirmation.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 context.startActivity(confirmation)
-                WorkerPush.offerInstallConfirmation(context, confirmation)
             }
         }
+        WorkerUpdateReminder.onStatus(context, session, status, confirmation)
     }
 
     companion object {

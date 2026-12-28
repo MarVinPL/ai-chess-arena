@@ -30,7 +30,8 @@ object WorkerAlerts {
             "Pobrana i sprawdzona. Dotknij, aby otworzyć Workera."),
     }
 
-    @Volatile private var onScreen = false
+    @Volatile internal var onScreen = false
+        private set
     private var watching = false
 
     private fun manager(context: Context) =
@@ -41,11 +42,14 @@ object WorkerAlerts {
     private fun enabled(context: Context, alert: Alert) =
         context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).getBoolean(alert.key, true)
 
-    /** "allowed,connection,jobs,updates" as 0 or 1. Called by the page, so it also starts watching the screen. */
+    internal fun updatesEnabled(context: Context) = enabled(context, Alert.UPDATES)
+
+    /** "allowed,connection,jobs,updates,openUpdates" as 0 or 1; the last one is said only once. Called by the page, so it also starts watching the screen. */
     @JvmStatic
     fun state(context: Context): String {
         watchScreen(context)
-        return (listOf(manager(context).areNotificationsEnabled()) + Alert.values().map { enabled(context, it) })
+        return (listOf(manager(context).areNotificationsEnabled()) + Alert.values().map { enabled(context, it) } +
+            WorkerUpdateReminder.takeUpdatesTab(context))
             .joinToString(",") { if (it) "1" else "0" }
     }
 
@@ -54,6 +58,7 @@ object WorkerAlerts {
         val alert = find(key)
         check(context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit().putBoolean(key, on).commit())
         if (!on) manager(context).cancel(alert.id)
+        if (!on && alert == Alert.UPDATES) WorkerUpdateReminder.hide(context)
     }
 
     /** Returns whether the notification was handed to Android. */
@@ -94,7 +99,10 @@ object WorkerAlerts {
         context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
-    private fun clearAll(context: Context) = Alert.values().forEach { manager(context).cancel(it.id) }
+    private fun clearAll(context: Context) {
+        Alert.values().forEach { manager(context).cancel(it.id) }
+        WorkerUpdateReminder.hide(context)
+    }
 
     @Synchronized
     private fun watchScreen(context: Context) {
@@ -111,7 +119,10 @@ object WorkerAlerts {
                 onScreen = true
                 clearAll(activity)
             }
-            override fun onActivityStopped(activity: Activity) { onScreen = false }
+            override fun onActivityStopped(activity: Activity) {
+                onScreen = false
+                WorkerUpdateReminder.show(activity.applicationContext, false)
+            }
             override fun onActivityCreated(activity: Activity, state: Bundle?) {}
             override fun onActivityStarted(activity: Activity) {}
             override fun onActivityPaused(activity: Activity) {}
