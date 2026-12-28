@@ -442,7 +442,7 @@ Test z 28.12.2026 (HyperOS, oba Workery 0.1.23, „Działaj w tle” włączone)
 - Po obudzeniu strona dostaje powód zatrzymania albo informację o Starcie z panelu.
 - Bez „Działaj w tle”, po „Wyłącz” w powiadomieniu i po usunięciu z ostatnich aplikacji zastępstwo nie pracuje.
 
-Na telefonie: NOT VERIFIED. Do sprawdzenia także na baterii (Doze) oraz czas ruchu: w teście ruch przy zgaszonym ekranie trwał 157 s zamiast ok. 72 s.
+Test na telefonie z 28.12.2026 (HyperOS, testowy Worker 0.1.25-test.48, bez przydzielonego zadania): przez 10 minut przy zgaszonym ekranie telefon zgłaszał się co ok. 8 sekund, z jedną przerwą do 29 sekund przy przejęciu. Po usunięciu z ostatnich aplikacji przestał się zgłaszać i pokazał powiadomienie „Worker został zamknięty”. NOT VERIFIED: nowy ruch w partii wzięty przy zgaszonym ekranie, praca na baterii (Doze) i czas ruchu (wcześniej 157 s zamiast ok. 72 s).
 
 „Włącz pomiary” i „Wyłącz pomiary” zapisują ten sam przełącznik co „Pokazuj bieżące zasoby na tym urządzeniu”. Nowa rewizja preferencji przerwałaby liczony ruch, więc telefon czeka do minuty na przerwę między ruchami, a potem odmawia jako zajęty. Polecenie nie włącza udostępniania: próbki trafiają do Areny dopiero po zgodzie na telefonie, a powstają tylko, gdy aplikacja jest na ekranie. Aplikacja bez obsługi tego polecenia nie odpowie i wygaśnie ono w panelu.
 
