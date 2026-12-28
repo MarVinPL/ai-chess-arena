@@ -29,6 +29,7 @@ OFFICIAL_PACKAGE = "pl.marvin.aichessarena.worker"
 LABEL = "Worker Nord test"
 OFFICIAL_ACCENT = "#3fd0bd"
 ICON_ACCENT = "#ff9f43"  # Issue #928: tell the two apps apart on the home screen.
+ICON_TEXT = "#2a1400"  # Text on the icon color.
 # Issue #939: the accent of the app itself, dark theme first, then light.
 PAGE_COLORS = (
     ("--ac:#3fd0bd;--acx:#06201d;--ac-fg:#a9efe5;--ac-bg:#11312f;--ac-ln:#24524d;--ac-strong:#3b8f86;",
@@ -36,6 +37,8 @@ PAGE_COLORS = (
     ("--ac:#0a776c;--acx:#ffffff;--ac-fg:#065c54;--ac-bg:#e2f4f1;--ac-ln:#a9d9d2;--ac-strong:#3f978d;",
      "--ac:#a24f00;--acx:#ffffff;--ac-fg:#874200;--ac-bg:#fdeee0;--ac-ln:#eec39a;--ac-strong:#c27a36;"),
 )
+# Issue #1066: filled areas have the color of the icon in both modes.
+PAGE_FILL = (f"--fill:{OFFICIAL_ACCENT};--fill-tx:#06201d;", f"--fill:{ICON_ACCENT};--fill-tx:{ICON_TEXT};")
 INDEX_ASSET = "assets/qwen4-test-index.json"
 KEY_ALIAS = "androiddebugkey"
 BUNDLE_KEYS = {"keystore_b64", "store_password", "ssh_key", "ssh_known_hosts", "ssh_target", "index_url"}
@@ -75,7 +78,7 @@ def recolor(icon: Path) -> None:
 def recolor_page(page: Path) -> None:
     """Give the app's own screen in this checkout the test app's color, logo included."""
     text = page.read_text(encoding="utf-8")
-    for official, test in PAGE_COLORS:
+    for official, test in (*PAGE_COLORS, PAGE_FILL):
         require(text.count(official) == 1, "unexpected page colors")
         text = text.replace(official, test)
     require(f'fill="{OFFICIAL_ACCENT}"' in text, "unexpected page logo")
