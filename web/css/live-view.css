@@ -9,6 +9,8 @@ h1{font-size:1.5rem;line-height:1.25;margin:2px 0 4px;overflow-wrap:anywhere}
 h2{font-size:1rem;margin:0 0 8px}
 .kicker{margin:0;color:var(--mu);font-size:.85rem}
 #status{margin:0 0 16px;color:var(--mu);min-height:1.5em}
+#score{margin:-6px 0 16px;font-size:1.15rem;font-weight:700;white-space:pre-line;overflow-wrap:anywhere}
+#score::first-line{color:var(--mu);font-size:.85rem;font-weight:400}
 #status.live{color:var(--ac);font-weight:600}
 .layout{display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
 @media(min-width:800px){.layout{grid-template-columns:minmax(0,3fr) minmax(0,2fr);align-items:start}}
@@ -33,5 +35,5 @@ h2{font-size:1rem;margin:0 0 8px}
 #moves .current{background:var(--ac-bg);color:var(--ac);font-weight:700}
 #no-moves{margin:0;color:var(--mu)}
 #results{margin:0;padding:0;list-style:none}
-#results li{overflow-wrap:anywhere;padding:6px 0}
+#results li{display:flex;flex-direction:column;overflow-wrap:anywhere;padding:8px 0}
 #results li+li{border-top:1px solid var(--ln)}

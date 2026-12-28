@@ -771,4 +771,4 @@ Aktualizacja akcji 20.12.2026: actions/setup-node 7.2.0 (8fccf151e3ba8038c300f83
 
 Jednorazowo, za zgodą właściciela: jako użytkownik usługi utwórz klucz przez `scripts/public_view_link.py --key-file PLIK --create-key`, ustaw `ARENA_PUBLIC_VIEW_KEY_FILE=PLIK` w usłudze i uruchom ją ponownie. Zachowaj tę zmienną w następnych wdrożeniach.
 
-Link do turnieju wypisuje `scripts/public_view_link.py --key-file PLIK --origin https://ADRES_ARENY NUMER`. Unieważnienie wszystkich linków: usuń plik i utwórz nowy klucz, bez restartu. Wyłączenie podglądu: usuń plik.
+Link do turnieju wypisuje `scripts/public_view_link.py --key-file PLIK --origin https://ADRES_ARENY NUMER`, a stały link do najnowszego turnieju to samo polecenie z `--latest` zamiast numeru. Unieważnienie wszystkich linków: usuń plik i utwórz nowy klucz, bez restartu. Wyłączenie podglądu: usuń plik.
