@@ -423,11 +423,15 @@ object WorkerQuicTransport {
         }
     }
 
-    /** The system may cut the app's own connections in the background (seen on HyperOS). */
+    /**
+     * The system may cut the app's own connections in the background (seen on HyperOS).
+     * With the "Działaj w tle" service they go on, so nothing waits for the screen.
+     */
     private fun awaitForeground() {
         val state = ActivityManager.RunningAppProcessInfo()
         val deadline = System.nanoTime() + TimeUnit.HOURS.toNanos(2)
         while (true) {
+            if (WorkerBackground.isRunning()) return
             ActivityManager.getMyMemoryState(state)
             if (state.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND) return
             check(System.nanoTime() < deadline) { "Zapis modelu trwał za długo" }

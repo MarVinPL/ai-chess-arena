@@ -1092,11 +1092,11 @@ async fn downloaded_phone_models() -> Result<serde_json::Value, String> {
 
 // Panel commands: the token stays native, the WebView sees only a closed kind.
 #[tauri::command]
-async fn poll_panel_command(server: String, worker_id: String, allowed: bool) -> Result<serde_json::Value, String> {
+async fn poll_panel_command(app: tauri::AppHandle, server: String, worker_id: String, allowed: bool) -> Result<serde_json::Value, String> {
     #[cfg(target_os = "android")]
-    { android_screen_off::page_poll(server, worker_id, allowed).await }
+    { android_screen_off::page_poll(app, server, worker_id, allowed).await }
     #[cfg(not(target_os = "android"))]
-    { let _ = (server, worker_id, allowed); Err("Android required".into()) }
+    { let _ = (app, server, worker_id, allowed); Err("Android required".into()) }
 }
 
 #[cfg(target_os = "android")]
@@ -1187,6 +1187,10 @@ async fn download_phone_model(app: tauri::AppHandle, server: String, worker_id: 
     -> Result<serde_json::Value, String> {
     #[cfg(target_os = "android")]
     {
+        // The page and the stand-in for it (#1039) must not share one reservation:
+        // the refused one would report the other's download as failed.
+        static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _one = ONE.try_lock().map_err(|_| "Pobieranie modelu już trwa")?;
         let hold = android_update_coordinator::request_preparation(&server, &worker_id, model_id, version_id).await?;
         let reservation = hold.id().to_owned();
         // Issue #487: display-only entries of the local notification center.
