@@ -93,3 +93,7 @@ Epoka i próbka są odczytywane od nowa razem z kolejką, admission i bramką go
 ## Zmiana tożsamości receptury a dowody zasobów (#508)
 
 Aktualizacja RECIPE_SHA w android_memory_estimate.rs identyfikuje nową recepturę toolchainu, nie nowy pomiar zasobów. Zachowane częściowe payloady i nominalne wielkości nie dowodzą rezydencji modelu ani całkowitej alokacji. Nie zmieniono schematu telemetrii, transportu, źródła próbek, opt-in ani reguł powiązania dowodu z konkretną sesją. Pełny koszt dodatkowego szczytu RAM oraz resource_sample_id pozostają niepotwierdzone; nie wolno przenosić wyników poprzedniego binarnego runtime na kandydata z nowym NDK. Inwentaryzacja dysku hosted CI jest odrębnym dowodem zasobów budowania, nie telemetrią Workera ani zgodą na inferencję.
+
+## Dziennik uśpienia (#1083)
+
+Przy włączonym „Działaj w tle” i udostępnianiu telemetrii Android wysyła także dziennik uśpienia. W odróżnieniu od próbek zasobów powstaje on także przy zgaszonym ekranie. Ma osobną trasę, tabelę i 30 dni przechowywania; opis jest w rozdziale [Worker Android](workery-android.md).
