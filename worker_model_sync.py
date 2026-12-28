@@ -69,9 +69,10 @@ def unused(db, worker_id, cached):
     return [digest for digest in cached if digest not in keep]
 
 
-def prepare(path, digests, *, clock=time.time, notify=None):
+def prepare(path, digests, *, keep=(), clock=time.time, notify=None):
     """One step towards a ready phone for each model in ``digests``.
 
+    A phone that chose a model in ``keep`` (the opponent's) is not given another one.
     Called again and again while a tournament waits. Returns the ids of the
     commands it queued.
     """
@@ -84,7 +85,7 @@ def prepare(path, digests, *, clock=time.time, notify=None):
     commands = WorkerCommands(path, clock=clock)
     now = clock()
     with closing(sqlite3.connect(path, timeout=10)) as db:
-        planned = _plan(db, list(dict.fromkeys(d for d in digests if d)), now)
+        planned = _plan(db, list(dict.fromkeys(d for d in digests if d)), now, keep)
     sent = []
     for worker_id, kind, extra in planned:
         try:
@@ -96,7 +97,7 @@ def prepare(path, digests, *, clock=time.time, notify=None):
     return sent
 
 
-def _plan(db, digests, now):
+def _plan(db, digests, now, keep=()):
     """Read only: [(worker_id, kind, command arguments)]."""
     from remote_worker_resource_reservations import admitted_native_models
     catalog = {model['sha256']: model for model in admitted_native_models(db)}
@@ -121,7 +122,7 @@ def _plan(db, digests, now):
         free = [w for w in phones if w not in assigned]
         working = [w for w in free if _last_download(db, w, now) == (model['model_id'], model['version_id'])]
         holders = [w for w in free if chosen.get(w, (None,))[0] == digest]
-        spare = [w for w in free if chosen.get(w, (None,))[0] not in digests]
+        spare = [w for w in free if chosen.get(w, (None,))[0] not in {*digests, *keep}]
         cached = [w for w in spare if digest in phones[w]]
         for worker_id in (working or holders or cached or spare)[:1]:
             assigned[worker_id] = digest

@@ -898,29 +898,27 @@ def _engine_kwargs(engine):
     return {} if engine == 'llama.cpp' else {'engine_id': engine}
 
 
-def _require_phone_pair_ready(delivery, white, black, variant):
-    """Recheck the selected pair before reserving a new checkpoint."""
-    from remote_worker_phone_move_provider import required_readiness
-    if variant not in ('standard', 'elimination'):
-        raise ValueError('Nieznany wariant partii')
-    for player in (white, black):
-        try:
-            protocol, engine = required_readiness(player.get('engine_id', 'llama.cpp'), variant)
-        except ValueError as exc:
-            raise RuntimeError(f"Silnik {player['name']} nie jest dostępny na telefonach") from exc
-        if delivery.find_ready_worker(player.get('model_sha256'), protocol, **_engine_kwargs(engine)) is None:
-            raise tournament_start_requests.PhonesNotReady(
-                f"Brak gotowego telefonu dla {player['name']} z protokołem v{protocol} ({engine})")
+def _next_phone_pair(tournament_id):
+    """(model to move, its opponent) of the next game; None when no pair is known yet."""
+    try:
+        pairing, checkpoint = _select_tournament_pairing(tournament_id, False)
+    except (RuntimeError, ValueError):
+        return None  # the start itself reports a damaged checkpoint
+    if pairing is None:
+        return None
+    pair = pairing['white_model_id'], pairing['black_model_id']
+    black_to_move = checkpoint is not None and str(checkpoint.get('fen')).split(' ')[1:2] == ['b']
+    return pair[::-1] if black_to_move else pair
 
 
-PHONE_LOST_MESSAGE = ('Turniej wstrzymany: telefon nie dokończył ruchu mimo ponawiania. '
+PHONE_LOST_MESSAGE = ('Turniej wstrzymany: telefon z modelem na ruchu nie zgłosił się albo nie dokończył ruchu. '
                       'Zapisane ruchy zostają. Sprawdź telefon i naciśnij Wznów.')
 
 
-def _prepare_phone_models(digests):
+def _prepare_phone_models(digests, keep=()):
     """#1043: fetch or select the models a waiting tournament needs (off by default)."""
     try:
-        worker_model_sync.prepare(DB, digests)
+        worker_model_sync.prepare(DB, digests, keep=keep)
     except Exception as error:  # e.g. a locked database; the next call tries again
         print(f'Phone model preparation failed: {type(error).__name__}: {error}', flush=True)
 
@@ -933,6 +931,7 @@ class _PhoneWaker:
         self.tournament_id = tournament_id
         self.clock = clock
         self.job = None
+        self.pair = ()  # SHA-256 of both models of the current game
 
     def assigned(self, job_id, player):
         """Called repeatedly while a phone holds this job and has not answered."""
@@ -942,31 +941,12 @@ class _PhoneWaker:
             self.wake([player])
 
     def wake(self, players):
-        _prepare_phone_models([player.get('model_sha256') for player in players])
+        _prepare_phone_models([player.get('model_sha256') for player in players], keep=self.pair)
         try:
             tournament_auto_resume.wake_phones(
                 DB, self.tournament_id, models=[player.get('model_sha256') for player in players])
         except Exception as error:  # e.g. a locked database; the next call tries again
             print(f'Phone wake-up failed: {type(error).__name__}: {error}', flush=True)
-
-
-def _wait_for_phone_pair(delivery, white, black, variant, *, clock=time.monotonic, on_wait=lambda: None):
-    """Give the phones of the next game time to report ready. False = stop requested."""
-    deadline = clock() + tournament_start_requests.TTL_SECONDS
-    announced = False
-    while True:
-        try:
-            _require_phone_pair_ready(delivery, white, black, variant)
-            return True
-        except tournament_start_requests.PhonesNotReady as exc:
-            if clock() >= deadline:
-                raise
-            if not announced:
-                set_live('waiting_for_phones', str(exc) + '. Partia zacznie się, gdy telefon zgłosi gotowość.')
-                announced = True
-        on_wait()
-        if tournament_stop_event.wait(tournament_start_requests.POLL_SECONDS):
-            return False
 
 
 def live_moves_snapshot(move):
@@ -1058,9 +1038,11 @@ def tournament_preflight(tournament_id):
                                          (tournament_id,)).fetchone()
     tournament_format = tournament['format'] if tournament else ''
     # The VPS needs Llamafile only for local model execution. Explicitly
-    # selected phone mode requires a freshly ready on-device model for every
-    # entrant instead. No silent fallback to the VPS runner.
+    # selected phone mode requires a freshly ready on-device model for the side
+    # to move instead; the other phones are needed only at their own moves.
+    # No silent fallback to the VPS runner.
     phone_mode = os.environ.get('ARENA_PHONE_INFERENCE_ENABLED') == '1'
+    phone_pair = None
     if phone_mode:
         from remote_worker_inference_delivery import WorkerInferenceDelivery
         phone_delivery = WorkerInferenceDelivery(DB)
@@ -1075,6 +1057,7 @@ def tournament_preflight(tournament_id):
         except (ValueError, OSError, sqlite3.Error) as exc:
             protocol_error = 'Nie można ustalić wariantu partii: ' + str(exc)
         runtime_available = protocol_error is None
+        phone_pair = _next_phone_pair(tournament_id) if protocol_error is None else None
     else:
         # The local runner starts Llamafile only after preflight succeeds.
         # Requiring /health here would deadlock the lazy-start lifecycle.
@@ -1094,7 +1077,9 @@ def tournament_preflight(tournament_id):
                 protocol, engine = required_readiness(
                     player_engine(model.get('runtime')),
                     'elimination' if required_protocol == 3 else 'standard')
-                if phone_delivery.find_ready_worker(sha, protocol, **_engine_kwargs(engine)) is None:
+                entry['phone_ready'] = phone_delivery.find_ready_worker(
+                    sha, protocol, **_engine_kwargs(engine)) is not None
+                if not entry['phone_ready'] and (phone_pair is None or entry['model_id'] == phone_pair[0]):
                     raise ValueError('no ready matching phone')
             except (KeyError, TypeError, ValueError, RuntimeError, OSError, sqlite3.Error):
                 reasons.append(protocol_error or f'brak gotowego telefonu z wymaganym lokalnym modelem i protokołem v{required_protocol}')
@@ -1132,7 +1117,8 @@ def tournament_preflight(tournament_id):
                             'reasons': reasons})
     return {'tournament_id': tournament_id, 'ready': not blocked,
             'runtime_available': runtime_available, 'entrants': entries,
-            'blocked': blocked, 'only_phones_missing': bool(blocked) and only_phones}
+            'blocked': blocked, 'only_phones_missing': bool(blocked) and only_phones,
+            'phone_pair': phone_pair}
 
 
 def _preflight_error_message(preflight):
@@ -1507,9 +1493,8 @@ def tournament_loop(tournament_id):
             runtime_context['execution_phase'] = 'game'
             variant = checkpoint.get('variant', 'standard') if checkpoint else 'elimination'
             if phone_move_provider is not None:
-                if not _wait_for_phone_pair(phone_move_provider.delivery, white, black, variant,
-                                            on_wait=lambda: phone_waker.wake([white, black])):
-                    break
+                # No wait here: the provider waits for the phone of the side to move only.
+                phone_waker.pair = (white.get('model_sha256'), black.get('model_sha256'))
             if checkpoint:
                 _validate_tournament_checkpoint(tournament_id, checkpoint, pairing, white, black)
                 resume_moves = checkpoint.get('moves') or []
@@ -1763,9 +1748,10 @@ def start_tournament(tournament_id):
             preflight = tournament_preflight(tournament_id)
         if not preflight['ready']:
             if preflight.get('only_phones_missing') and worker_model_sync.enabled():
-                blocked = {entry['model_id'] for entry in preflight['blocked']}
+                # The opponent's model is fetched in the same wait, though only the side to move is required.
+                wanted = preflight.get('phone_pair') or [entry['model_id'] for entry in preflight['blocked']][:2]
                 _prepare_phone_models([entry.get('sha256') for entry in preflight['entrants']
-                                       if entry['model_id'] in blocked][:2])
+                                       if entry['model_id'] in wanted])
             failure = (TournamentPhonesNotReadyError if preflight.get('only_phones_missing')
                        else TournamentPreflightError)
             raise failure(_preflight_error_message(preflight))

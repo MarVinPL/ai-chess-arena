@@ -204,7 +204,6 @@ def game(tmp_path, monkeypatch):
     monkeypatch.setattr(server.runtime_factory, 'create_runtime', lambda *_a, **_k: LocalRuntime())
     monkeypatch.setattr(server.passkey_test, 'questions_for_tournament', lambda *_a, **_k: [])
     monkeypatch.setattr(server, 'cleanup_unneeded_models', lambda *_a, **_k: [])
-    monkeypatch.setattr(server, '_wait_for_phone_pair', lambda *_a, **_k: True)
 
     class Phones:
         delivery = None
@@ -293,3 +292,21 @@ def test_game_waits_an_hour_and_says_so_once(game, monkeypatch):
     assert game.options['wait_seconds'] == 3600
     assert shown.count('waiting_for_phones') == 1
     assert woken == [(game.tid, ['a' * 64])] * 3
+
+
+def test_game_starts_without_the_opponents_phone_and_waits_only_at_its_move(game, monkeypatch):
+    """No phone is looked for before the side to move asks for one."""
+    asked = []
+    game.answers = ['e2e4']
+    original = game.__call__
+
+    def ask(self, board, player, stop_event, kwargs):
+        asked.append(player['name'])
+        return original(self, board, player, stop_event, kwargs)
+
+    monkeypatch.setattr(game, '__call__', ask)
+    server.tournament_loop(game.tid)
+    assert asked == ['Alpha', 'Beta']
+    assert rows(game) == ('stopped', 0, ['running'])
+    assert saved_moves(game) == ['e2e4']
+    assert server._next_phone_pair(game.tid)[0] == 2  # Beta is to move after Wznów

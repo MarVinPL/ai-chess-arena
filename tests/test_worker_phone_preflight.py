@@ -5,7 +5,8 @@ import server
 import remote_worker_inference_delivery
 
 
-def preflight_stubs(monkeypatch, ready_sha, *, checkpoint=None, version=3):
+def preflight_stubs(monkeypatch, ready_sha, *, checkpoint=None, version=3, pair=None):
+    monkeypatch.setattr(server, "_next_phone_pair", lambda _: pair)
     monkeypatch.setattr(server.tournament_checkpoint, "load", lambda *_: checkpoint)
     entries = [
         {
@@ -87,6 +88,52 @@ def test_phone_preflight_blocks_one_missing_phone_and_no_local_fallback(monkeypa
     assert "brak gotowego telefonu" in result["blocked"][0]["reasons"][0]
 
 
+def test_only_the_phone_of_the_side_to_move_blocks_the_start(monkeypatch):
+    preflight_stubs(monkeypatch, {"a" * 64}, pair=(1, 2))
+    monkeypatch.setenv("ARENA_PHONE_INFERENCE_ENABLED", "1")
+    result = server.tournament_preflight(99)
+    assert result["ready"] is True and result["runtime_available"] is True
+    assert [entry["phone_ready"] for entry in result["entrants"]] == [True, False]
+
+    monkeypatch.setattr(server, "_next_phone_pair", lambda _: (2, 1))
+    result = server.tournament_preflight(99)
+    assert result["ready"] is False and result["only_phones_missing"] is True
+    assert [row["model_id"] for row in result["blocked"]] == [2]
+
+
+def test_engine_switched_off_on_the_server_blocks_the_opponent_too(monkeypatch):
+    preflight_stubs(monkeypatch, {"a" * 64}, pair=(1, 2))
+    monkeypatch.setenv("ARENA_PHONE_INFERENCE_ENABLED", "1")
+    monkeypatch.delenv("ARENA_NORD_DISPATCH_ENABLED", raising=False)
+    monkeypatch.setattr(server, "_version_record", lambda version_id: (
+        {"sha256": "a" * 64} if version_id == 11 else {"sha256": "b" * 64, "runtime": "nord"}))
+    result = server.tournament_preflight(99)
+    assert [row["model_id"] for row in result["blocked"]] == [2]
+
+
+@pytest.mark.parametrize("fen,pair", [
+    (None, (1, 2)),
+    ("8/8/8/8/8/8/8/K1k5 w - - 0 1", (1, 2)),
+    ("8/8/8/8/8/8/8/K1k5 b - - 0 1", (2, 1)),
+])
+def test_side_to_move_comes_from_the_saved_position(monkeypatch, fen, pair):
+    pairing = {"white_model_id": 1, "black_model_id": 2}
+    monkeypatch.setattr(server, "_select_tournament_pairing",
+                        lambda *_: (pairing, {"fen": fen} if fen else None))
+    assert server._next_phone_pair(99) == pair
+
+
+def test_unknown_pair_keeps_every_phone_required(monkeypatch):
+    monkeypatch.setattr(server, "_select_tournament_pairing", lambda *_: (None, None))
+    assert server._next_phone_pair(99) is None
+
+    def damaged(*_):
+        raise RuntimeError("Wznowienie zablokowane")
+
+    monkeypatch.setattr(server, "_select_tournament_pairing", damaged)
+    assert server._next_phone_pair(99) is None
+
+
 def test_default_local_preflight_still_requires_vps_runtime(monkeypatch):
     preflight_stubs(monkeypatch, set())
     monkeypatch.delenv("ARENA_PHONE_INFERENCE_ENABLED", raising=False)
@@ -116,54 +163,3 @@ def test_phone_preflight_requires_protocol_for_current_variant(monkeypatch, chec
     if not ready:
         assert len(result["blocked"]) == 2
         assert all("protokołem v3" in row["reasons"][0] or "wariantu partii" in row["reasons"][0] for row in result["blocked"])
-
-
-def test_pair_readiness_rechecks_protocol_after_classic_game():
-    class Delivery:
-        version = 2
-        def find_ready_worker(self, sha, protocol):
-            return "android_test_worker" if self.version >= protocol else None
-    delivery = Delivery()
-    white = {"name": "White", "model_sha256": "a" * 64}
-    black = {"name": "Black", "model_sha256": "b" * 64}
-    server._require_phone_pair_ready(delivery, white, black, "standard")
-    with pytest.raises(RuntimeError, match="protokołem v3"):
-        server._require_phone_pair_ready(delivery, white, black, "elimination")
-    delivery.version = 3
-    server._require_phone_pair_ready(delivery, white, black, "elimination")
-    with pytest.raises(ValueError, match="wariant"):
-        server._require_phone_pair_ready(delivery, white, black, "unknown")
-
-
-def test_next_game_waits_for_phones_until_ready_stopped_or_too_late(monkeypatch):
-    import threading
-    from tournament_start_requests import PhonesNotReady, TTL_SECONDS
-
-    outcomes, live, now = [], [], [0]
-
-    def check(*_):
-        if outcomes.pop(0) == "missing":
-            raise PhonesNotReady("Brak gotowego telefonu")
-
-    class Stop(threading.Event):
-        def wait(self, seconds):
-            now[0] += seconds
-            return self.is_set()
-
-    stop = Stop()
-    monkeypatch.setattr(server, "_require_phone_pair_ready", check)
-    monkeypatch.setattr(server, "tournament_stop_event", stop)
-    monkeypatch.setattr(server, "set_live", lambda stage, *_a, **_k: live.append(stage))
-
-    def wait():
-        return server._wait_for_phone_pair(None, {}, {}, "elimination", clock=lambda: now[0])
-
-    outcomes[:] = ["missing", "missing", "ready"]
-    assert wait() is True
-    assert live == ["waiting_for_phones"]
-    outcomes[:] = ["missing"] * 1000
-    with pytest.raises(PhonesNotReady):
-        wait()
-    assert now[0] >= TTL_SECONDS
-    stop.set()
-    assert wait() is False

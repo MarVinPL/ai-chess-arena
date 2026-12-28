@@ -248,7 +248,7 @@ Obie trasy tylko czytają pliki z dysku i nie łączą się z GitHubem.
 ## Start turnieju z czekaniem na telefony (#983)
 
 - `POST /api/tournaments/start` przyjmuje opcjonalne `wait_for_phones: true`. Gdy brakuje tylko gotowego telefonu, odpowiada `status: waiting_for_phones` i `expires_at` (sekundy uniksowe). Bez tego pola zwraca błąd 422 jak wcześniej.
-- `GET /api/tournaments/<id>/preflight` ma dodatkowo `only_phones_missing` oraz `start_waits_until` (sekundy uniksowe albo `null`).
+- `GET /api/tournaments/<id>/preflight` ma dodatkowo `only_phones_missing` oraz `start_waits_until` (sekundy uniksowe albo `null`). W trybie telefonów `phone_pair` to `[model na ruchu, przeciwnik]` albo `null`, a każdy zawodnik ma `phone_ready`. Brak telefonu przeciwnika nie blokuje startu.
 - `POST /api/tournaments/stop` bez działającego turnieju cofa czekający start i zwraca `status: wait_cancelled`, a gdy nic nie czekało, `not_running`. Każde wywołanie wyłącza też automatyczne wznowienie po restarcie serwera (#1020); włącza je następny start.
 
 ## Stan magazynu modeli `GET /api/storage` (#891)

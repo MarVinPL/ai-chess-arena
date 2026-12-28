@@ -103,6 +103,15 @@ def test_two_models_go_to_two_phones_and_one_is_preferred_where_cached(env):
     assert kinds == {W: 2, OTHER: 1}
 
 
+def test_the_opponents_phone_is_not_given_the_model_to_move(env):
+    env.poll(W, [A, B])
+    env.sql('INSERT INTO worker_inference_capabilities VALUES (?,?,?)', W, B, env.clock.now - 60)
+    assert sync.prepare(env.path, [A], keep=(A, B), clock=env.clock, notify=lambda *args: None) == []
+    env.poll(OTHER, [])
+    assert len(sync.prepare(env.path, [A], keep=(A, B), clock=env.clock, notify=lambda *args: None)) == 1
+    assert env.poll(OTHER, [])['kind'] == 'stop'
+
+
 def test_no_space_removes_the_largest_unused_file_then_retries(env):
     env.poll(W, [OLD])
     env.step()
