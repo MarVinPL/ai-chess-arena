@@ -12,7 +12,32 @@
  const resultText=result=>result?result+' ('+RESULT[result]+')':'nierozstrzygnięta';
  function setText(node,text){if(node.textContent!==text)node.textContent=text;}
 
- function drawBoard(fen,last){
+ const SVG='http://www.w3.org/2000/svg';
+ function svg(tag,attributes,...children){
+  const node=document.createElementNS(SVG,tag);
+  for(const name in attributes)node.setAttribute(name,attributes[name]);
+  node.append(...children);
+  return node;
+ }
+
+ // The last move of each side, as on the logged-in panel's board (#1085). The newest is drawn on top.
+ function drawArrows(moves){
+  const overlay=svg('svg',{class:'arrows',viewBox:'0 0 800 800','aria-hidden':'true'}),frames=[],arrows=[];
+  const centre=square=>[(square.charCodeAt(0)-97)*100+50,(8-square[1])*100+50];
+  for(let i=Math.max(0,moves.length-2);i<moves.length;i++){
+   const side=i%2?'black':'white',from=centre(moves[i].uci.slice(0,2)),to=centre(moves[i].uci.slice(2,4));
+   const dx=to[0]-from[0],dy=to[1]-from[1],length=Math.hypot(dx,dy)||1;
+   for(const [x,y] of [from,to])frames.push(svg('rect',{class:side,x:x-47,y:y-47,width:94,height:94,rx:7}));
+   overlay.append(svg('marker',{id:'head-'+side,markerWidth:7,markerHeight:7,refX:5,refY:3,orient:'auto'},
+    svg('path',{class:'head '+side,d:'M0,0 L6,3 L0,6 Z'})));
+   arrows.push(svg('path',{class:'arrow '+side,'marker-end':'url(#head-'+side+')',
+    d:'M'+from.join(' ')+' L'+(to[0]-dx/length*17)+' '+(to[1]-dy/length*17)}));
+  }
+  overlay.append(...frames,...arrows);
+  return overlay;
+ }
+
+ function drawBoard(fen,moves){
   const board=$('board');
   board.replaceChildren();
   const pieces=[];
@@ -21,7 +46,6 @@
    for(const mark of row.replace(/[1-8]/g,n=>'.'.repeat(+n))){
     const square='abcdefgh'[c]+(8-r),cell=document.createElement('div');
     cell.className='sq '+((r+c)%2?'dark':'light');
-    if(last&&(last.slice(0,2)===square||last.slice(2,4)===square))cell.classList.add('last');
     if(c===0)cell.dataset.rank=8-r;
     if(r===7)cell.dataset.file='abcdefgh'[c];
     if(mark!=='.'){
@@ -35,6 +59,7 @@
     c++;
    }
   });
+  if(fen)board.append(drawArrows(moves));
   board.setAttribute('aria-label',fen?'Szachownica: '+pieces.join(', '):'Pozycja niedostępna');
  }
 
@@ -54,6 +79,20 @@
   list.hidden=!moves.length;
   $('no-moves').hidden=moves.length>0;
   list.scrollTop=list.scrollHeight;
+ }
+
+ // Says who made the moves shown by the arrows, the newest first.
+ function drawLastMoves(moves,game){
+  const host=$('last-moves'),rows=[];
+  for(let i=moves.length-1;i>=Math.max(0,moves.length-2);i--){
+   const white=i%2===0,item=document.createElement('li'),move=document.createElement('strong');
+   item.className=white?'white':'black';
+   move.textContent=moves[i].san;
+   item.append((i===moves.length-1?'Ostatni ruch: ':'Poprzedni ruch: '),move,' · '+((white?game.white:game.black)||'—')+' ('+(white?'białe':'czarne')+')');
+   rows.push(item);
+  }
+  host.replaceChildren(...rows);
+  host.hidden=!rows.length;
  }
 
  function drawPlayer(id,label,name,turn){
@@ -89,9 +128,10 @@
   drawn=key;
   $('game').hidden=$('moves-box').hidden=!game;
   const moves=game?game.moves:[],side=playing&&game.fen?game.fen.split(' ')[1]:'';
-  drawBoard(game&&game.fen,moves.length?moves[moves.length-1].uci:null);
+  drawBoard(game&&game.fen,moves);
   drawPlayer('white','białe',game&&game.white,side==='w');
   drawPlayer('black','czarne',game&&game.black,side==='b');
+  drawLastMoves(moves,game);
   drawMoves(moves);
   $('results-box').hidden=!data.results.length;
   $('results').replaceChildren(...data.results.map(row=>{
