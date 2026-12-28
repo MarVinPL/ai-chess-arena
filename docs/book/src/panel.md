@@ -263,9 +263,9 @@ Strona zapasowa do pobrania Workera, gdy aplikacja nie może sama znaleźć nowe
 
 ## Start turnieju czekający na telefony (#983)
 
-Gdy start blokuje wyłącznie brak gotowego telefonu, „Uruchom turniej” i „Wznów turniej” pytają, czy czekać do 20 minut. Po zgodzie diagnostyka turnieju pokazuje godzinę końca czekania i przycisk „Anuluj czekanie”. Turniej rusza sam, gdy telefony zgłoszą gotowość. Przy innych blokadach panel jak dotąd pokazuje ich powody. Przed każdą partią etap „Oczekiwanie na gotowe telefony” oznacza, że serwer czeka na aplikację na telefonie.
+Gdy start blokuje wyłącznie brak gotowego telefonu, „Uruchom turniej” i „Wznów turniej” pytają, czy czekać do 20 minut. Po zgodzie diagnostyka turnieju pokazuje godzinę końca czekania i przycisk „Anuluj czekanie”. Turniej rusza sam, gdy gotowość zgłosi telefon z modelem na ruchu. Drugi Worker może być wtedy uśpiony lub zamknięty, bo jest potrzebny dopiero przy swoim ruchu. Przy innych blokadach panel jak dotąd pokazuje ich powody. Etap „Oczekiwanie na gotowe telefony” oznacza, że serwer czeka na aplikację na telefonie, który ma teraz ruch.
 
-Turniej przerwany restartem serwera rusza sam, gdy telefony zgłoszą gotowość (#1020). Do godziny widać etap „Oczekiwanie na gotowe telefony”, a „Anuluj czekanie” w diagnostyce turnieju to przerywa. Turnieju zatrzymanego przyciskiem serwer nie wznawia. Telefon musi mieć włączone „Pozwól sterować z panelu”, inaczej może wymagać naciśnięcia Start w aplikacji.
+Turniej przerwany restartem serwera rusza sam, gdy telefon z modelem na ruchu zgłosi gotowość (#1020). Do godziny widać etap „Oczekiwanie na gotowe telefony”, a „Anuluj czekanie” w diagnostyce turnieju to przerywa. Turnieju zatrzymanego przyciskiem serwer nie wznawia. Telefon musi mieć włączone „Pozwól sterować z panelu”, inaczej może wymagać naciśnięcia Start w aplikacji.
 
 Ten sam etap widać, gdy telefon zamilknie w trakcie partii (#1040). Partia czeka na niego do godziny i zachowuje ruchy. Jeśli to nie pomoże, turniej jest wstrzymany z komunikatem o telefonie i można nacisnąć „Wznów”.
 

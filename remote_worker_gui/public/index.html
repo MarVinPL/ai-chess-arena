@@ -907,7 +907,7 @@ function describeWorkerNow(local,activity,failed,sinceAnswer=0){
   case 'model_check':return view('active',a.question>0?'Pytania kontrolne: '+a.question+' z 3':'Pytanie kontrolne',
    'Model odpowiada na serwerze Areny przed partią. Telefon czeka, nic nie musisz robić. '+lasts,where);
   case 'preparing':return view('active','Arena przygotowuje partię',lasts+refused,where);
-  case 'waiting_for_phones':return view('attention','Arena czeka na telefony','Partia ruszy, gdy telefony obu modeli zgłoszą gotowość.'+(refused||(local.job==='ready'?' Ten telefon jest gotowy.':'')),where);
+  case 'waiting_for_phones':return view('attention','Arena czeka na telefony','Partia ruszy dalej, gdy telefon z modelem na ruchu zgłosi gotowość.'+(refused||(local.job==='ready'?' Ten telefon jest gotowy.':'')),where);
   case 'finished':return view('idle','Turniej zakończony','Telefon czeka na następne zadanie.',where);
   case 'stopped':return view('attention','Turniej wstrzymany','Można go wznowić w panelu Areny.',where);
   case 'failed':return view('error','Turniej przerwany błędem','Przyczynę pokazuje panel Areny.',where);

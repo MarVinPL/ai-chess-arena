@@ -171,6 +171,6 @@ class TournamentAutoResume:
             self._refused(tournament_id, requests.history()[0]['reason'])
         elif state == 'queued':
             self._show('waiting_for_phones', 'Serwer został uruchomiony ponownie. Turniej ruszy sam od '
-                       'ostatniego zapisanego ruchu, gdy telefony zgłoszą gotowość.', tournament_id)
+                       'ostatniego zapisanego ruchu, gdy telefon z modelem na ruchu zgłosi gotowość.', tournament_id)
             wake_phones(self.path, tournament_id, clock=self.clock)
         return state
