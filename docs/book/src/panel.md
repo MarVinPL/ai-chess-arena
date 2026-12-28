@@ -275,7 +275,7 @@ W widoku partii zawodnik, na którego ruch czeka Arena, ma podświetloną nazwę
 
 ## Podgląd na żywo pod linkiem (#1047)
 
-Pod tajnym linkiem `/podglad/<turniej>-<kod>` każdy może bez logowania oglądać trwający turniej: szachownicę, ruchy, nazwy modeli i wyniki zakończonych partii. Strzałki i ramki na szachownicy pokazują ostatni ruch białych (turkusowe) i czarnych (pomarańczowe), tak jak w panelu (#1085). Strona odświeża się sama i nie ma żadnego sterowania. Nagłówek zaczyna się od numeru turnieju (ten sam co w linku), np. „Turniej #10”. Pod nim jest wynik turnieju, po jednej linijce na model. Nazwy modeli są skrócone (np. „Llama 3.2 3B”), chyba że dwa różne modele wyglądałyby wtedy tak samo. Każda zakończona partia ma osobne linijki na białe, czarne, wynik i liczbę półruchów.
+Pod tajnym linkiem `/podglad/<turniej>-<kod>` każdy może bez logowania oglądać trwający turniej: szachownicę, ruchy, nazwy modeli i wyniki zakończonych partii. Strzałki i ramki na szachownicy pokazują ostatni ruch białych (turkusowe) i czarnych (pomarańczowe), tak jak w panelu (#1085). Pod szachownicą jest podpis tych dwóch ruchów: zapis, model i kolor bierek. Strona odświeża się sama i nie ma żadnego sterowania. Nagłówek zaczyna się od numeru turnieju (ten sam co w linku), np. „Turniej #10”. Pod nim jest wynik turnieju, po jednej linijce na model. Nazwy modeli są skrócone (np. „Llama 3.2 3B”), chyba że dwa różne modele wyglądałyby wtedy tak samo. Każda zakończona partia ma osobne linijki na białe, czarne, wynik i liczbę półruchów.
 
 Stały link `/podglad/najnowszy-<kod>` (#1070) zawsze pokazuje trwający turniej, a gdy żaden nie trwa, najnowszy. Kto go ma, widzi też wszystkie następne turnieje.
 

@@ -231,6 +231,7 @@ PAGE = """<!doctype html>
 <p class="player" id="black"></p>
 <div id="board" class="board" role="img" aria-label="Szachownica"></div>
 <p class="player" id="white"></p>
+<ul id="last-moves" aria-label="Ostatnie ruchy" hidden></ul>
 </section>
 <div class="side">
 <section id="moves-box" aria-labelledby="moves-title" hidden><h2 id="moves-title">Ruchy</h2>

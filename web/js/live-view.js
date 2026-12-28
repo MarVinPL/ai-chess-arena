@@ -81,6 +81,20 @@
   list.scrollTop=list.scrollHeight;
  }
 
+ // Says who made the moves shown by the arrows, the newest first.
+ function drawLastMoves(moves,game){
+  const host=$('last-moves'),rows=[];
+  for(let i=moves.length-1;i>=Math.max(0,moves.length-2);i--){
+   const white=i%2===0,item=document.createElement('li'),move=document.createElement('strong');
+   item.className=white?'white':'black';
+   move.textContent=moves[i].san;
+   item.append((i===moves.length-1?'Ostatni ruch: ':'Poprzedni ruch: '),move,' · '+((white?game.white:game.black)||'—')+' ('+(white?'białe':'czarne')+')');
+   rows.push(item);
+  }
+  host.replaceChildren(...rows);
+  host.hidden=!rows.length;
+ }
+
  function drawPlayer(id,label,name,turn){
   const host=$(id);
   host.replaceChildren();
@@ -117,6 +131,7 @@
   drawBoard(game&&game.fen,moves);
   drawPlayer('white','białe',game&&game.white,side==='w');
   drawPlayer('black','czarne',game&&game.black,side==='b');
+  drawLastMoves(moves,game);
   drawMoves(moves);
   $('results-box').hidden=!data.results.length;
   $('results').replaceChildren(...data.results.map(row=>{

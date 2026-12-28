@@ -33,6 +33,11 @@ h2{font-size:1rem;margin:0 0 8px}
 .player{margin:8px 0;padding:8px 12px;border-radius:8px;border:1px solid var(--ln);color:var(--mu);overflow-wrap:anywhere}
 .player strong{color:var(--tx)}
 .player.turn{border-color:var(--ac);background:var(--ac-bg)}
+#last-moves{margin:8px 0;padding:0;list-style:none;color:var(--mu)}
+#last-moves li{margin:4px 0;padding:2px 0 2px 10px;border-left:5px solid;overflow-wrap:anywhere}
+#last-moves .white{border-color:var(--white-move)}
+#last-moves .black{border-color:var(--black-move)}
+#last-moves strong{color:var(--tx)}
 .side{display:grid;gap:16px}
 .side section{background:var(--s1);border:1px solid var(--ln);border-radius:12px;padding:14px 16px}
 #moves{margin:0;padding-left:2.6em;max-height:320px;overflow:auto;font-variant-numeric:tabular-nums}
