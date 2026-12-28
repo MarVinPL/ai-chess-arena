@@ -275,6 +275,6 @@ W widoku partii zawodnik, na którego ruch czeka Arena, ma podświetloną nazwę
 
 ## Podgląd na żywo pod linkiem (#1047)
 
-Pod tajnym linkiem `/podglad/<turniej>-<kod>` każdy może bez logowania oglądać trwający turniej: szachownicę, ruchy, nazwy modeli i wyniki zakończonych partii. Strona odświeża się sama i nie ma żadnego sterowania.
+Pod tajnym linkiem `/podglad/<turniej>-<kod>` każdy może bez logowania oglądać trwający turniej: szachownicę, ruchy, nazwy modeli i wyniki zakończonych partii. Strona odświeża się sama i nie ma żadnego sterowania. Nagłówek zaczyna się od numeru turnieju (ten sam co w linku), np. „Turniej #10”.
 
 Gdy turniej nie trwa, ten sam link pokazuje „Teraz nie trwa żadna partia” i same wyniki. Otwarta strona sama wraca do szachownicy, gdy turniej ruszy. Link tworzy się na serwerze (rozdział CI/CD), panel nie ma do tego przycisku.
