@@ -483,7 +483,7 @@ pub(crate) mod platform {
             self.model_bytes = Some(bytes);
             Ok(())
         }
-        /// The person's thread limit, for the speed test's thread variants.
+        /// The person's thread limit, for counts above 2.
         pub(crate) fn allows_threads(&self, threads: u32) -> bool {
             match self.preferences.limits.max_threads {
                 Preference::Configured(max) => threads <= max,
@@ -625,8 +625,8 @@ mod tests {
         let bridge = include_str!("../../android/arena_llama_bridge.cpp");
         for text in [
             "params.n_ctx = 2048;",
-            "params.n_threads = 2;",
-            "params.n_threads_batch = 2;",
+            "params.n_threads = 4;",
+            "params.n_threads_batch = 4;",
             "params.n_gpu_layers = 0;",
         ] {
             assert!(bridge.contains(text), "{text}");

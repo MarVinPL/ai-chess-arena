@@ -25,10 +25,9 @@ const POSITION_ID: &str = "middlegame-045";
 /// The first round follows loading, the others are the repeats that are summarised.
 pub(crate) const ROUNDS: usize = 4;
 pub(crate) const TIME_LIMIT: Duration = Duration::from_secs(300);
-/// Threads of an Arena move (the bridge default).
-const ARENA_THREADS: u32 = 2;
-/// The test app measures one run per count, to choose the Arena setting.
-const TEST_APP_THREADS: [u32; 3] = [ARENA_THREADS, 4, 6];
+/// One run per thread count; the Arena's count is last, so the panel, which
+/// shows the newest run, shows it.
+const THREAD_VARIANTS: [u32; 3] = [2, 6, 4];
 const DECODE_TOKENS: u64 = 32;
 const MOVE_TOKENS: u64 = 16;
 const MAX_RUNS: usize = 10;
@@ -257,13 +256,8 @@ pub(crate) mod android {
     use std::sync::Arc;
 
     pub(crate) fn run(permit: LocalGenerationPermit, store: &Path, digest: String) -> Result<(), String> {
-        let counts: &[u32] = if crate::android_update_identity::TEST_APP {
-            &TEST_APP_THREADS
-        } else {
-            &[ARENA_THREADS]
-        };
         // A stop, a timeout or a refusal ends the whole series.
-        for &threads in counts {
+        for threads in THREAD_VARIANTS {
             run_once(&permit, store, digest.clone(), threads)?;
         }
         Ok(())
@@ -295,12 +289,12 @@ pub(crate) mod android {
                 gate.plan_model(size)?;
                 gate.verify(Operation::Benchmark, true)?;
                 // Above the person's thread limit: this count is left out.
-                if threads != ARENA_THREADS && !gate.allows_threads(threads) { return Ok(()); }
+                if threads > 2 && !gate.allows_threads(threads) { return Ok(()); }
                 let load_started = Instant::now();
                 let model = load_verified_embedded_model(&digest, size, || interruption(started).is_some(), &mut gate)?;
                 observations.loaded(load_started);
                 let model = ObservedOwner::new(model, observations.clone());
-                if threads != ARENA_THREADS { model.set_speed_test_threads(threads)?; }
+                model.set_threads(threads)?;
                 let position = position()?;
                 let legal = position.legal();
                 measure(started, &samples, |workload| {
