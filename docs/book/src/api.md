@@ -264,8 +264,9 @@ Buduje je `remote_worker_activity.py`, tylko z odczytu. Pole nigdy nie zawiera p
 ## Publiczny podgląd turnieju (#1047)
 
 - `GET /podglad/<id>-<kod>`: strona HTML bez logowania. `<kod>` to 32 znaki szesnastkowe HMAC numeru turnieju.
-- `GET /podglad/<id>-<kod>/stan.json`: `tournament` (`name`, `status`, `games_planned`, `games_finished`), `game` i najwyżej 50 ostatnich `results`. `game` ma `number`, `finished`, `result`, `white`, `black`, `fen` i `moves` (`uci`, `san`), a gdy turniej nie ma stanu `running`, jest `null`.
+- `GET /podglad/<id>-<kod>/stan.json`: `tournament` (`number`, `name`, `status`, `games_planned`, `games_finished`), `score` (`name`, `points` ze wszystkich zakończonych partii), `game` i najwyżej 50 ostatnich `results`. `game` ma `number`, `finished`, `result`, `white`, `black`, `fen` i `moves` (`uci`, `san`), a gdy turniej nie ma stanu `running`, jest `null`.
 - `GET /podglad/plik/<nazwa>`: skrypt, styl i bierki ze stałej listy.
+- `GET /podglad/najnowszy-<kod>` i `…/stan.json`: to samo dla trwającego, a w razie braku najnowszego turnieju (#1070). `<kod>` to osobny HMAC, niezależny od kodów pojedynczych turniejów.
 
 Zły kod, nieznany turniej i wyłączony podgląd dają to samo 404. Limit 1200 zapytań na minutę dla linku daje 429, a niedostępna baza 503. Baza jest czytana najwyżej raz na 2 sekundy dla turnieju, tylko do odczytu.
 
