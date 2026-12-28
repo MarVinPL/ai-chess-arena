@@ -91,9 +91,17 @@ pub(crate) struct SafetyEnergy {
     pub(crate) thermal_status: Option<u8>,
 }
 
+/// #1039: with the screen off the app is not in the foreground, so a move may
+/// also be computed while the "Działaj w tle" service runs. Everything else
+/// still needs the app on the screen.
+#[cfg(any(target_os = "android", test))]
+fn may_read_energy(foreground: bool, background_work: bool, service_runs: impl FnOnce() -> bool) -> bool {
+    foreground || (background_work && service_runs())
+}
+
 #[cfg(target_os = "android")]
-pub(crate) fn safety_energy() -> Result<SafetyEnergy, String> {
-    platform::safety_energy()
+pub(crate) fn safety_energy(background_work: bool) -> Result<SafetyEnergy, String> {
+    platform::safety_energy(background_work)
 }
 
 /// System RAM as Android reports it right now (#295 practical pre-start check).
@@ -299,12 +307,14 @@ mod platform {
         })
     }
 
-    pub(super) fn safety_energy() -> Result<super::SafetyEnergy, String> {
+    pub(super) fn safety_energy(background_work: bool) -> Result<super::SafetyEnergy, String> {
         // Explicit operation boundary only. No telemetry opt-in, cache or
         // periodic sampler state is changed by this read.
-        with_android_context(|env, context| {
-            Ok((in_foreground(env) == Some(true)).then(|| read_energy(env, context)))
-        })?.ok_or_else(|| "Local resource operation requires foreground".into())
+        if !super::may_read_energy(foreground_now()?, background_work,
+            || crate::android_background::running() == Ok(true)) {
+            return Err("Local resource operation requires foreground".into());
+        }
+        with_android_context(|env, context| Ok(read_energy(env, context)))
     }
 
     pub(super) fn sample(
@@ -474,6 +484,14 @@ pub(crate) fn foreground_now() -> Result<bool, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_move_is_computed_with_the_screen_off_only_while_the_service_runs() {
+        assert!(may_read_energy(true, false, || panic!("not asked on the screen")));
+        assert!(may_read_energy(false, true, || true));
+        assert!(!may_read_energy(false, true, || false));
+        assert!(!may_read_energy(false, false, || true));
+    }
 
     #[test]
     fn counter_reset_and_idle_are_not_confused() {
