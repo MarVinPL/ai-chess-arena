@@ -583,7 +583,7 @@ const RETRY_DELAYS_MS: [u64; 3] = [0, 250, 1000];
 #[cfg(target_os = "android")]
 mod platform;
 #[cfg(target_os = "android")]
-pub(crate) use platform::{pause, reconcile, set_sharing, sync};
+pub(crate) use platform::{consented, pause, reconcile, set_sharing, sync};
 
 #[cfg(test)]
 mod tests {

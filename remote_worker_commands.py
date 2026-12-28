@@ -18,6 +18,7 @@ import secrets
 import sqlite3
 import time
 
+import remote_worker_sleep_diary
 from remote_worker_tokens import WorkerTokenStore
 
 KINDS = ('connect', 'start', 'stop', 'download', 'remove', 'update', 'compare', 'compare_pause',
@@ -130,6 +131,7 @@ class WorkerCommands:
                 worker_id TEXT PRIMARY KEY, report TEXT NOT NULL, seen_at REAL NOT NULL)''')
             db.execute('''CREATE TABLE IF NOT EXISTS worker_phone_speed (
                 worker_id TEXT PRIMARY KEY, report TEXT NOT NULL, seen_at REAL NOT NULL)''')
+            remote_worker_sleep_diary.ensure(db)
             db.execute('''CREATE UNIQUE INDEX IF NOT EXISTS worker_remote_commands_open
                 ON worker_remote_commands(worker_id) WHERE state IN ('queued','delivered')''')
 
@@ -259,6 +261,8 @@ class WorkerCommands:
             db.execute('BEGIN IMMEDIATE')
             now = self.clock()
             self._authenticated(db, worker_id, machine_token, now)
+            if allowed:
+                remote_worker_sleep_diary.note_contact(db, worker_id, now)
             db.execute('INSERT INTO worker_remote_control VALUES (?,?,?) ON CONFLICT(worker_id) DO UPDATE '
                        'SET allowed=excluded.allowed,seen_at=excluded.seen_at', (worker_id, int(allowed), now))
             self._expire(db, worker_id, now)

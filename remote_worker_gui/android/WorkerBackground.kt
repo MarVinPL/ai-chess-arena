@@ -189,6 +189,7 @@ class WorkerBackgroundService : Service() {
             wake = (getSystemService(Context.POWER_SERVICE) as PowerManager)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "arena:worker-background").apply { acquire() }
         }
+        WorkerSleepDiary.start(this)
         // A restarted process has no app page, so there is nothing to keep alive.
         return START_NOT_STICKY
     }
@@ -205,6 +206,7 @@ class WorkerBackgroundService : Service() {
 
     override fun onDestroy() {
         WorkerPush.handledInBackground = false
+        WorkerSleepDiary.stop(this)
         wake?.let { if (it.isHeld) it.release() }
         wake = null
         super.onDestroy()

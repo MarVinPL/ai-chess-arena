@@ -93,6 +93,15 @@ fn observed_status(state: &State) -> SharingStatus {
     status(name, Some(state))
 }
 
+/// Whether the person shares measurements with this Arena; only reads the journal.
+/// Any doubt, also a stop still being written, means no.
+pub(crate) fn consented(server: &str, worker_id: &str) -> bool {
+    let (Ok(path), Ok(base)) = (state_file(), coordinator_url(server)) else { return false };
+    !journal::stop_requested(&path) && matches!(journal::read(&path), Ok(Some(state))
+        if state.mode == Mode::On && state.binding.worker_id == worker_id
+            && state.binding.origin == base.origin().ascii_serialization())
+}
+
 async fn read_reply<T: DeserializeOwned>(mut response: reqwest::Response) -> Result<T, Failure> {
     if response.content_length().is_some_and(|len| len > 2048) {
         return Err(Failure::Invalid);

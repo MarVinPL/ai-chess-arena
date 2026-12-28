@@ -295,6 +295,8 @@ class WorkerTelemetryStore:
             if purge:
                 for table in ('worker_telemetry_profiles','worker_telemetry_samples','worker_telemetry_aggregates'):
                     db.execute(f'DELETE FROM {table} WHERE worker_id=?', (worker_id,))
+                from remote_worker_sleep_diary import purge as purge_sleep_diary
+                purge_sleep_diary(db, worker_id)
             return {'enabled': enabled, 'consent_epoch': epoch}
 
     def _aggregate(self, db, worker_id, epoch, received_at, fields):

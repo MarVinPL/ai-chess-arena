@@ -68,6 +68,9 @@ def extra_fields(route):
         "command-poll": lambda: {"allowed": True},
         "command-result": lambda: {"command_id": "6" * 32, "outcome": "done", "reason": None},
         "push-register": lambda: {"package_name": "pl.example.worker", "push_token": "p" * 40},
+        "sleep-diary": lambda: {"entries": [{
+            "at": now * 1000, "kind": "doze_on", "doze": True, "light": False, "screen": False, "power": False,
+            "exempt": True, "saver": False, "battery": 50}]},
         "job-result": lambda: {"result": {"version": 1, "job_id": JOB, "uci": "e2e4"}},
         "resource-validate": lambda: {"reservation_id": "2" * 64, "purpose": "prepare_gguf"},
         "resource-request": lambda: {"model_id": 1, "version_id": 1},
@@ -191,6 +194,8 @@ def arena(tmp_path, monkeypatch):
             payload["command_id"] = before("command-poll")["command_id"]
         elif route == "push-register":
             before("command-poll")
+        elif route == "sleep-diary":
+            before("telemetry-consent")
         elif route == "telemetry-report":
             payload["consent_epoch"] = before("telemetry-consent")["consent_epoch"]
         elif route == "journal-init-complete":
@@ -230,7 +235,7 @@ ACCEPTED = {
     "resource-models": (200, False), "resource-poll": (200, False), "resource-request": (200, True),
     "resource-validate": (200, True), "resume-authorize": (409, False),
     "resume-acknowledge": (409, False),
-    "resume-checkpoint": (409, False), "telemetry-consent": (200, True), "telemetry-report": (200, True),
+    "resume-checkpoint": (409, False), "sleep-diary": (200, True), "telemetry-consent": (200, True), "telemetry-report": (200, True),
     "update-event": (200, True), "update-hold-status": (200, False),
     "update-journal-evidence": (200, False), "update-pause-poll": (200, False),
     "update-release": (200, True), "update-reserve": (200, True), "update-resume-status": (200, False),
@@ -309,7 +314,7 @@ def test_revocation_before_authentication_has_no_effect(arena, route, monkeypatc
 # and answer for the moment of their single check.
 CHECKED_TWICE = ("command-poll", "command-result", "job", "job-poll", "job-result", "model-source", "push-register", "ready", "resource-complete",
                  "resource-challenge", "resource-models", "resource-poll", "resource-prove", "resource-request",
-                 "resource-validate",
+                 "resource-validate", "sleep-diary",
                  "resume-authorize", "resume-checkpoint", "resume-acknowledge", "telemetry-consent",
                  "telemetry-report", "update-hold-status", "update-release", "update-reserve",
                  "update-resume-status")
