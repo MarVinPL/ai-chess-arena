@@ -30,7 +30,7 @@ const root=path.resolve(__dirname,'../..');
         process_pss_bytes:2097152,swap_total_bytes:0,swap_free_bytes:0,app_storage_available_bytes:3145728,
        }}}},
       {worker_id:'android_stale',presence:'offline',telemetry_ref:{enabled:true,resources:{
-       fresh:false,payload:{battery_percent:0,battery_temperature_c:-4,swap_total_bytes:1048576}}}},
+       fresh:false,payload:{battery_percent:0,battery_temperature_c:-4,thermal_headroom:1.25,swap_total_bytes:1048576}}}},
       {worker_id:'android_missing',presence:'online',telemetry_ref:{enabled:true,resources:null}},
       {worker_id:'android_off',telemetry_ref:{enabled:false}},
      ]};
@@ -65,7 +65,7 @@ const root=path.resolve(__dirname,'../..');
     assert.match(freshSample,/Pamięć aplikacji \(wolne miejsce\): 3 MiB.*Czas próbki: \d/);
     const staleSample=await workerResources.getByText('android_stale',{exact:false}).textContent();
     assert.match(staleSample,/offline.*Nieświeża próbka.*CPU urządzenia: brak danych/);
-    assert.match(staleSample,/SWAP użyty \/ łącznie: brak danych \/ 1 MiB.*Bateria: 0% · Temperatura baterii: -4 °C.*Czas próbki: brak danych/);
+    assert.match(staleSample,/SWAP użyty \/ łącznie: brak danych \/ 1 MiB.*Bateria: 0% · Temperatura baterii: -4 °C · Nagrzanie \(100% = próg ograniczania\): 125%.*Czas próbki: brak danych/);
     assert.match(await workerResources.getByText('android_missing',{exact:false}).textContent(),/online.*Brak próbki/);
     assert.doesNotMatch(await workerResources.textContent(), /android_off/);
 

@@ -83,7 +83,7 @@ Obsługa sesji i Origin znajduje się w `web_panel_backend.py`, odczyty i ekspor
 
 ## Karty live telemetrii i gotowości Workerów (#649)
 
-Widok `/remote-workers` (`remote_workers.html`, `web/js/remote-workers.js`, `web/css/remote-workers.css`) wyświetla pasek podsumowania (`#worker-summary`) oraz kafelki telemetrii na żywo dla każdego Workera: załadowany model, `tok/s` (lub `—` przy braku pomiaru), CPU, RAM, baterię, temperaturę baterii w °C razem ze stanem termicznym (starsza aplikacja wysyła tylko stan termiczny), odznakę i szczegóły gotowości (`Gotowy` / `Zajęty` / `Niegotowy` z listą przyczyn), aktywny przydział oraz historię ostatnich zadań. Zachowano wszystkie dotychczasowe identyfikatory DOM, etykiety tekstowe oraz kolejność fokusu klawiatury.
+Widok `/remote-workers` (`remote_workers.html`, `web/js/remote-workers.js`, `web/css/remote-workers.css`) wyświetla pasek podsumowania (`#worker-summary`) oraz kafelki telemetrii na żywo dla każdego Workera: załadowany model, `tok/s` (lub `—` przy braku pomiaru), CPU, RAM, baterię, temperaturę baterii w °C i nagrzanie (procent progu ograniczania wydajności) razem ze stanem termicznym (starsza aplikacja wysyła tylko stan termiczny), odznakę i szczegóły gotowości (`Gotowy` / `Zajęty` / `Niegotowy` z listą przyczyn), aktywny przydział oraz historię ostatnich zadań. Zachowano wszystkie dotychczasowe identyfikatory DOM, etykiety tekstowe oraz kolejność fokusu klawiatury.
 
 ## Tabela krzyżowa H2H oraz podgląd PGN i Lichess (#648)
 

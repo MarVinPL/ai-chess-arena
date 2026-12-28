@@ -156,7 +156,7 @@ const workerPage = path.resolve(__dirname, '../../remote_worker_gui/public/index
               if (!window.resourceEnabled) throw Error('No opt-in');
               window.resourceReads++;
               return { schema_version: 1, sample_id: 'fixture-' + window.resourceReads,
-                observed_at_ms: Date.now(), active:false, battery_percent: 0, battery_temperature_c: 36.5, charging: false, app_storage_available_bytes: 0 };
+                observed_at_ms: Date.now(), active:false, battery_percent: 0, battery_temperature_c: 36.5, thermal_headroom: 0.7, charging: false, app_storage_available_bytes: 0 };
             }
             if (command === 'inspect_android_hardware_profile') {
               const attempt = ++window.profileReads;
@@ -245,6 +245,7 @@ const workerPage = path.resolve(__dirname, '../../remote_worker_gui/public/index
         assert.match(await readings.textContent(), /CPU urządzeniaBrak danych/);
         assert.match(await readings.textContent(), /Bateria0%/);
         assert.match(await readings.textContent(), /Temperatura baterii36,5 °C/);
+        assert.match(await readings.textContent(), /Nagrzanie \(100% = próg ograniczania\)70%/);
         assert.match(await readings.textContent(), /ŁadowanieNie/);
         await page.reload();
         await readings.waitFor();

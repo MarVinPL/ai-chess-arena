@@ -29,8 +29,9 @@ RESOURCE_LIMITS = {
     'thermal_status': 6,
 }
 PERCENT_FIELDS = {'system_cpu_busy_percent', 'process_cpu_percent_of_one_core'}
-# Battery sensor range accepted from a phone, the same as in the Android app.
-BATTERY_TEMPERATURE_C = (-40, 120)
+# Ranges accepted from a phone, the same as in the Android app. Headroom 1.0 is
+# Android's severe throttling threshold and may be exceeded.
+THERMAL_READINGS = {'battery_temperature_c': (-40, 120), 'thermal_headroom': (0, 10)}
 PROFILE_DECLARED = {
     'manufacturer', 'model', 'soc_manufacturer', 'soc_model', 'android_release',
     'android_api', 'supported_abis', 'vulkan_advertised',
@@ -90,15 +91,15 @@ def resource_sample_is_fresh(sample, now_ms):
 
 
 def _resource_values(payload):
-    _exact_subset(payload, RESOURCE_LIMITS.keys() | {'charging', 'active', 'battery_temperature_c'})
+    _exact_subset(payload, RESOURCE_LIMITS.keys() | THERMAL_READINGS.keys() | {'charging', 'active'})
     values = {}
     for field, value in payload.items():
         if value is None:
             values[field] = None
         elif field in ('charging', 'active'):
             values[field] = _flag(value)
-        elif field == 'battery_temperature_c':
-            low, high = BATTERY_TEMPERATURE_C
+        elif field in THERMAL_READINGS:
+            low, high = THERMAL_READINGS[field]
             if type(value) not in (int, float) or not low <= value <= high:
                 raise ValueError('Invalid telemetry temperature')
             values[field] = float(value)

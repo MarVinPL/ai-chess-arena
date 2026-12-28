@@ -20,6 +20,16 @@ pub(crate) struct ResourceSnapshot {
     charging: Option<bool>,
     thermal_status: Option<u8>,
     battery_temperature_c: Option<f64>,
+    thermal_headroom: Option<f64>,
+}
+
+/// Android's thermal headroom: 0.0 is cool, 1.0 the severe throttling
+/// threshold, above it the phone is overheated. NaN means not supported.
+#[cfg(any(target_os = "android", test))]
+fn thermal_headroom_value(raw: f32) -> Option<f64> {
+    (0.0..=10.0)
+        .contains(&raw)
+        .then(|| (f64::from(raw) * 1_000.0).round() / 1_000.0)
 }
 
 /// Android reports tenths of a degree Celsius. The range is the one which the
@@ -222,6 +232,23 @@ mod platform {
         super::SafetyEnergy { battery_percent, charging, thermal_status }
     }
 
+    /// Current value, no forecast. Android returns NaN when asked more often
+    /// than about every 10 s; the sample cache already spaces the reads by 15 s.
+    /// Before Android 11 the method does not exist and the reading is absent.
+    fn thermal_headroom(env: &mut Env<'_>, context: &jni::objects::JObject<'_>) -> Option<f64> {
+        optional(env, |env| {
+            let service = system_service(env, context, "power")?;
+            if service.is_null() {
+                return Ok(None);
+            }
+            let raw = env
+                .call_method(service, jni::jni_str!("getThermalHeadroom"), jni::jni_sig!("(I)F"), &[JValue::Int(0)])?
+                .f()?;
+            Ok(super::thermal_headroom_value(raw))
+        })
+        .flatten()
+    }
+
     /// The last battery broadcast, which Android keeps; a null receiver only
     /// reads it and registers nothing.
     fn battery_temperature(env: &mut Env<'_>, context: &jni::objects::JObject<'_>) -> Option<f64> {
@@ -390,6 +417,7 @@ mod platform {
                 charging,
                 thermal_status,
                 battery_temperature_c: battery_temperature(env, context),
+                thermal_headroom: thermal_headroom(env, context),
             };
             state.last = Some(TimedSample {
                 started: tick,
@@ -465,6 +493,17 @@ mod tests {
         assert_eq!(battery_celsius(-401), None);
         // The value we pass as "missing extra".
         assert_eq!(battery_celsius(i32::MIN), None);
+    }
+
+    #[test]
+    fn thermal_headroom_keeps_overheating_and_rejects_unsupported_readings() {
+        assert_eq!(thermal_headroom_value(0.0), Some(0.0));
+        assert_eq!(thermal_headroom_value(0.7), Some(0.7));
+        assert_eq!(thermal_headroom_value(1.25), Some(1.25));
+        assert_eq!(thermal_headroom_value(f32::NAN), None);
+        assert_eq!(thermal_headroom_value(f32::INFINITY), None);
+        assert_eq!(thermal_headroom_value(-0.1), None);
+        assert_eq!(thermal_headroom_value(10.1), None);
     }
 
     #[test]
