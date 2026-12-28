@@ -334,9 +334,11 @@ Kod jest w `android_engine_comparison.rs`. Porównanie uruchamia tylko użytkown
 
 ### Pomiar szybkości modelu (#395)
 
-Sekcja „Szybkość modelu” pod listą modeli mierzy pobrany model GGUF we wbudowanym llama.cpp. Pomiar uruchamia wyłącznie użytkownik przyciskiem „Zmierz szybkość”. To pomiar lokalny: nie używa tokenu, rezerwacji ani dispatch, nie wysyła wyników do Areny i nie wpływa na ranking, Elo, dopuszczenie modelu ani przewidywany czas turnieju.
+Sekcja „Szybkość modelu” pod listą modeli mierzy pobrany model GGUF we wbudowanym llama.cpp. Pomiar uruchamia użytkownik przyciskiem „Zmierz szybkość” albo Admin poleceniem z panelu (#1051). Nie używa tokenu, rezerwacji ani dispatch i nie wpływa na ranking, Elo, dopuszczenie modelu ani przewidywany czas turnieju.
 
 Jeden pomiar to cztery rundy. Runda składa się z dwóch zadań: stałego tekstu z 32 tokenami odpowiedzi (szybkość pisania) i jednego legalnego ruchu w stałej pozycji `middlegame-045` z instrukcją z zadań Areny (szybkość czytania i pełny czas ruchu). Wynik to mediany trzech powtórzeń. Pierwsza runda, tuż po załadowaniu, zostaje w szczegółach, ale nie wchodzi do mediany. Szybkość to rzeczywiste tokeny z licznika llama.cpp podzielone przez czas tej samej fazy. Czego nie udało się zmierzyć, jest zapisane jako `null`, a na ekranie jako „brak danych”.
+
+Z panelu („Steruj aplikacją”) działają „Zmierz szybkość” i „Zatrzymaj pomiar”, tylko przy włączonym „Pozwól sterować z panelu”. Aplikacja musi być na ekranie telefonu, bo Android pozwala na pomiar tylko wtedy. Telefon, który gra albo jest zajęty, odpowiada „zajęty”. „Wykonane” oznacza, że pomiar ruszył. Ostatni wynik (bez szczegółowych próbek) i numer trwającej rundy telefon dosyła wtedy w odpytaniu o polecenia, a panel pokazuje je w „Szybkość modelu”. Przy wyłączonym sterowaniu nic o pomiarach nie opuszcza telefonu.
 
 Granice pomiaru:
 

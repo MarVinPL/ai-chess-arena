@@ -51,6 +51,7 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
         elif path.endswith("/command-poll"):
             fields.discard("cached")
             fields.discard("comparison")
+            fields.discard("speed")
         elif path.endswith("/command-result"):
             fields.discard("detail")
             fields.discard("install")
@@ -224,7 +225,8 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
                 if path.endswith("/command-poll"):
                     response.update(commands.poll(worker_id, payload["allowed"], machine_token=token,
                                                   cached=payload.get("cached"),
-                                                  comparison=payload.get("comparison")))
+                                                  comparison=payload.get("comparison"),
+                                                  speed=payload.get("speed")))
                 else:
                     response.update(commands.report(worker_id, payload["command_id"], payload["outcome"],
                                                     payload["reason"], machine_token=token,

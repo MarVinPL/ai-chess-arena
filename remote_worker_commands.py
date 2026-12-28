@@ -21,7 +21,8 @@ import time
 from remote_worker_tokens import WorkerTokenStore
 
 KINDS = ('connect', 'start', 'stop', 'download', 'remove', 'update', 'compare', 'compare_pause',
-         'nord_download', 'nord_remove', 'monitoring_on', 'monitoring_off')
+         'nord_download', 'nord_remove', 'monitoring_on', 'monitoring_off',
+         'speed', 'speed_stop')
 # These need an app that reports its cached models (stage B).
 MODEL_KINDS = ('download', 'remove')
 REASONS = ('stopped_on_phone', 'not_connected', 'busy', 'unsupported', 'failed', 'no_wifi', 'up_to_date')
@@ -39,12 +40,13 @@ _RUN_FIELDS = ('done', 'total', 'accepted', 'good', 'blunders', 'mean_loss', 'ra
 LISTENING_SECONDS = 30
 HISTORY_LIMIT = 5
 _ID = re.compile(r'[0-9a-f]{32}\Z')
+_SPEED_OUTCOMES = ('completed', 'stopped', 'timed_out', 'failed')
 _PUSH_TOKEN = re.compile(r'[A-Za-z0-9_:.-]{20,1024}\Z')
 _DIGEST = re.compile(r'[0-9a-f]{64}\Z')
 _COMMANDS = '''CREATE TABLE IF NOT EXISTS worker_remote_commands (
     seq INTEGER PRIMARY KEY AUTOINCREMENT, command_id TEXT NOT NULL UNIQUE,
     worker_id TEXT NOT NULL,
-    kind TEXT NOT NULL CHECK(kind IN ('connect','start','stop','download','remove','update','compare','compare_pause','nord_download','nord_remove','monitoring_on','monitoring_off')),
+    kind TEXT NOT NULL CHECK(kind IN ('connect','start','stop','download','remove','update','compare','compare_pause','nord_download','nord_remove','monitoring_on','monitoring_off','speed','speed_stop')),
     state TEXT NOT NULL CHECK(state IN ('queued','delivered','done','refused','expired','replaced')),
     reason TEXT, actor TEXT NOT NULL, created_at REAL NOT NULL, expires_at REAL NOT NULL,
     delivered_at REAL, finished_at REAL,
@@ -87,6 +89,26 @@ def _comparison(report):
     return {'runs': runs, 'live': live}
 
 
+def _speed(report):
+    """The phone's speed measurement (#395): the round in progress and the newest run, numbers only."""
+    def number(value):
+        return value is None or (type(value) in (int, float) and 0 <= value <= 10_000_000_000)
+
+    if not (isinstance(report, dict) and set(report) == {'live', 'run'}):
+        raise ValueError('Invalid speed report')
+    live, run = report['live'], report['run']
+    if not (live is None or (type(live) is int and 0 <= live <= 100)):
+        raise ValueError('Invalid speed report')
+    if run is not None:
+        if not (isinstance(run, list) and len(run) == 8
+                and isinstance(run[0], str) and re.fullmatch(r'[0-9a-f]{8}', run[0])
+                and run[2] in _SPEED_OUTCOMES and all(number(run[i]) for i in (1, 3, 4, 5, 6, 7))):
+            raise ValueError('Invalid speed report')
+        run = dict(zip(('model_sha', 'observed', 'outcome', 'repeats', 'move_ms', 'prompt_tps',
+                        'decode_tps', 'load_ms'), run))
+    return {'live': live, 'run': run}
+
+
 class WorkerCommands:
     def __init__(self, path, *, clock=time.time):
         self.path = str(path)
@@ -106,6 +128,8 @@ class WorkerCommands:
                 worker_id TEXT PRIMARY KEY, models TEXT NOT NULL, seen_at REAL NOT NULL)''')
             db.execute('''CREATE TABLE IF NOT EXISTS worker_phone_comparisons (
                 worker_id TEXT PRIMARY KEY, report TEXT NOT NULL, seen_at REAL NOT NULL)''')
+            db.execute('''CREATE TABLE IF NOT EXISTS worker_phone_speed (
+                worker_id TEXT PRIMARY KEY, report TEXT NOT NULL, seen_at REAL NOT NULL)''')
             db.execute('''CREATE UNIQUE INDEX IF NOT EXISTS worker_remote_commands_open
                 ON worker_remote_commands(worker_id) WHERE state IN ('queued','delivered')''')
 
@@ -118,7 +142,7 @@ class WorkerCommands:
         def outdated():
             row = db.execute("SELECT sql FROM sqlite_master WHERE type='table' "
                              "AND name='worker_remote_commands'").fetchone()
-            return row is not None and "'monitoring_off'" not in row[0]
+            return row is not None and "'speed_stop'" not in row[0]
         if not outdated():
             return
         db.execute('BEGIN IMMEDIATE')
@@ -200,6 +224,10 @@ class WorkerCommands:
                     "UPDATE worker_remote_commands SET state='replaced',finished_at=? WHERE worker_id=? "
                     "AND kind='compare' AND state IN ('queued','delivered')", (now, worker_id)).rowcount:
                 pass  # a comparison that was still waiting is simply taken back
+            elif kind == 'speed_stop' and db.execute(
+                    "UPDATE worker_remote_commands SET state='replaced',finished_at=? WHERE worker_id=? "
+                    "AND kind='speed' AND state IN ('queued','delivered')", (now, worker_id)).rowcount:
+                pass  # the same for a speed measurement that was not reported yet
             elif db.execute("SELECT 1 FROM worker_remote_commands WHERE worker_id=? "
                             "AND state IN ('queued','delivered')", (worker_id,)).fetchone():
                 raise CommandRefused('pending')
@@ -209,13 +237,14 @@ class WorkerCommands:
                        (command_id, worker_id, kind, actor, now, now + TTL_SECONDS, model_id, version_id, sha256))
         return {'command_id': command_id, 'kind': kind, 'state': 'queued', 'expires_at': now + TTL_SECONDS}
 
-    def poll(self, worker_id, allowed, *, machine_token, cached=None, comparison=None):
+    def poll(self, worker_id, allowed, *, machine_token, cached=None, comparison=None, speed=None):
         """Record the phone's switch and hand over at most one command, once.
 
         ``cached`` lists the SHA-256 of the GGUF files on the phone; apps that
         send it can also download and remove models. ``comparison`` is the progress
         of the engine comparison; a poll without it keeps the last one, because the
-        app leaves it out when the request would be too large.
+        app leaves it out when the request would be too large. ``speed`` is the speed
+        measurement and is kept the same way.
         """
         if type(allowed) is not bool:
             raise ValueError('Invalid remote control flag')
@@ -224,6 +253,8 @@ class WorkerCommands:
             raise ValueError('Invalid cached models')
         if comparison is not None:
             comparison = _comparison(comparison)
+        if speed is not None:
+            speed = _speed(speed)
         with closing(self._db()) as db, db:
             db.execute('BEGIN IMMEDIATE')
             now = self.clock()
@@ -237,11 +268,16 @@ class WorkerCommands:
                 db.execute('DELETE FROM worker_push_tokens WHERE worker_id=?', (worker_id,))
                 db.execute('DELETE FROM worker_phone_models WHERE worker_id=?', (worker_id,))
                 db.execute('DELETE FROM worker_phone_comparisons WHERE worker_id=?', (worker_id,))
+                db.execute('DELETE FROM worker_phone_speed WHERE worker_id=?', (worker_id,))
                 return {'state': 'none'}
             if comparison is not None:
                 db.execute('INSERT INTO worker_phone_comparisons VALUES (?,?,?) ON CONFLICT(worker_id) DO UPDATE '
                            'SET report=excluded.report,seen_at=excluded.seen_at',
                            (worker_id, json.dumps(comparison), now))
+            if speed is not None:
+                db.execute('INSERT INTO worker_phone_speed VALUES (?,?,?) ON CONFLICT(worker_id) DO UPDATE '
+                           'SET report=excluded.report,seen_at=excluded.seen_at',
+                           (worker_id, json.dumps(speed), now))
             if cached is None:
                 db.execute('DELETE FROM worker_phone_models WHERE worker_id=?', (worker_id,))
             else:
@@ -373,6 +409,15 @@ def read_commands(path, *, clock=time.time):
                 names = [model['name'] for model in catalog if digest and model['sha256'].startswith(digest)]
                 if names:
                     run['model'] = names[0].split(' [')[0].split('/')[-1]
+        speeds = ({row[0]: {**json.loads(row[1]), 'seen_at': row[2]} for row in db.execute(
+            'SELECT worker_id,report,seen_at FROM worker_phone_speed')}
+            if 'worker_phone_speed' in tables else {})
+        for report in speeds.values():
+            run = report['run']
+            if run:
+                names = [model['name'] for model in catalog if model['sha256'].startswith(run['model_sha'])]
+                if names:
+                    run['model'] = names[0].split(' [')[0].split('/')[-1]
         import worker_model_sync
         workers = {}
         for worker_id, allowed, seen_at, push in db.execute(
@@ -383,6 +428,7 @@ def read_commands(path, *, clock=time.time):
                                   'listening': allowed == 1 and 0 <= now - seen_at <= LISTENING_SECONDS,
                                   'agent': worker_id in agents,
                                   'comparison': comparisons.get(worker_id),
+                                  'speed': speeds.get(worker_id),
                                   'models': (json.loads(phone_models[worker_id])
                                              if worker_id in phone_models else None),
                                   'unused': worker_model_sync.unused(

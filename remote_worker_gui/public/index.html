@@ -1225,7 +1225,20 @@ async function runMonitoringCommand(on){
  if(!allowPanelControl.checked)return 'stopped_on_phone';
  return await window.arenaSetMonitoring(on)?null:'failed';
 }
+// Like a comparison, "done" means the measurement has started; a quick failure is
+// reported instead. Android allows it only while the app is on the screen.
+async function runSpeedCommand(command){
+ if(speedStarted)return null;
+ if(phoneWorkerEnabled||phoneWorkerRunning||phoneModelBusy||comparisonStarted||testUpdateBusy)return 'busy';
+ if(document.hidden){command.detail='Aplikacja Workera musi być na ekranie telefonu';return 'failed';}
+ const run=runSpeed();
+ const error=await Promise.race([run,new Promise(resolve=>setTimeout(()=>resolve(null),3000))]);
+ if(!error)return null;
+ command.detail=error.slice(0,200);return 'failed';
+}
 async function runPanelCommand(kind,command){
+ if(kind==='speed')return runSpeedCommand(command);
+ if(kind==='speed_stop'){if(speedStarted)await window.__TAURI__.core.invoke('speed_benchmark_stop');return null;}
  if(kind==='compare')return runCompareCommand(command);
  if(kind==='compare_pause'){if(comparisonStarted)await window.__TAURI__.core.invoke('engine_comparison_pause');return null;}
  if(kind==='stop'){stopNewPhoneJobs();return null;}
@@ -1269,7 +1282,7 @@ async function pollPanelCommand(){
   if(result?.state!=='command'||!connectionIsCurrent(snapshot))return;
   let reason='failed';
   try{reason=allowPanelControl.checked?await runPanelCommand(result.kind,result):'stopped_on_phone';}catch(_){reason='failed';}
-  const names={connect:'sprawdzenie połączenia',start:'Start',stop:'Stop',download:'pobranie modelu',remove:'usunięcie modelu',update:'aktualizacja aplikacji',compare:'porównanie silników',compare_pause:'wstrzymanie porównania',nord_download:'pobranie Qwen4',nord_remove:'usunięcie Qwen4',monitoring_on:'włączenie pomiarów',monitoring_off:'wyłączenie pomiarów'};
+  const names={connect:'sprawdzenie połączenia',start:'Start',stop:'Stop',download:'pobranie modelu',remove:'usunięcie modelu',update:'aktualizacja aplikacji',compare:'porównanie silników',compare_pause:'wstrzymanie porównania',nord_download:'pobranie Qwen4',nord_remove:'usunięcie Qwen4',monitoring_on:'włączenie pomiarów',monitoring_off:'wyłączenie pomiarów',speed:'pomiar szybkości',speed_stop:'zatrzymanie pomiaru'};
   panelControlStatus.textContent='Polecenie z panelu: '+(names[result.kind]||'nieznane')+(reason?' — odmowa.':' — wykonane.');
   const install=reason===null&&typeof result.install==='function';
   try{await invoke('report_panel_command',{server:snapshot.server,workerId:snapshot.workerId,commandId:result.command_id,reason,detail:result.detail??null,install});}
@@ -1471,19 +1484,24 @@ async function refreshSpeed(){
  catch(error){speedMessage='Nie można odczytać pomiarów: '+String(error||'nieznany błąd');renderSpeed();}
  finally{speedBusy=false;}
 }
+async function runSpeed(){
+ const invoke=window.__TAURI__.core.invoke;
+ // The same flag as for a download, so that panel commands get "busy".
+ speedStarted=phoneModelBusy=true;speedMessage='';renderSpeed();
+ let failure=null;
+ try{speedLock=await navigator.wakeLock?.request('screen');}catch(error){speedLock=null;}
+ try{await invoke('speed_benchmark_start');speedMessage='Pomiar gotowy.';}
+ catch(error){failure=String(error||'nieznany błąd');speedMessage=failure+'.';}
+ speedStarted=phoneModelBusy=false;void speedLock?.release?.().catch(()=>{});speedLock=null;
+ speedBusy=false;await refreshSpeed();
+ return failure;
+}
 document.getElementById('speedStart').addEventListener('click',async()=>{
- const invoke=window.__TAURI__?.core?.invoke;
- if(speedStarted||typeof invoke!=='function')return;
+ if(speedStarted||typeof window.__TAURI__?.core?.invoke!=='function')return;
  speedClearing=false;
  if(phoneWorkerEnabled||phoneWorkerRunning){speedMessage='Najpierw zatrzymaj odbieranie zadań i poczekaj na koniec ruchu.';renderSpeed();return;}
  if(phoneModelBusy||comparisonStarted){speedMessage='Poczekaj na koniec pobierania modelu lub porównania silników.';renderSpeed();return;}
- // The same flag as for a download, so that panel commands get "busy".
- speedStarted=phoneModelBusy=true;speedMessage='';renderSpeed();
- try{speedLock=await navigator.wakeLock?.request('screen');}catch(error){speedLock=null;}
- try{await invoke('speed_benchmark_start');speedMessage='Pomiar gotowy.';}
- catch(error){speedMessage=String(error||'nieznany błąd')+'.';}
- speedStarted=phoneModelBusy=false;void speedLock?.release?.().catch(()=>{});speedLock=null;
- speedBusy=false;await refreshSpeed();
+ await runSpeed();
 });
 document.getElementById('speedStop').addEventListener('click',async()=>{
  document.getElementById('speedStop').disabled=true;

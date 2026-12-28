@@ -1092,7 +1092,11 @@ async fn poll_panel_command(server: String, worker_id: String, allowed: bool) ->
             tauri::async_runtime::spawn_blocking(|| engine_comparison_dir().ok()
                 .map(|dir| android_engine_comparison::report(&dir))).await.ok().flatten()
         } else { None };
-        android_update_coordinator::poll_panel_command(&server, &worker_id, allowed, cached, comparison).await
+        let speed = if allowed {
+            tauri::async_runtime::spawn_blocking(|| speed_benchmark_file().ok()
+                .map(|file| android_speed_benchmark::report(&file))).await.ok().flatten()
+        } else { None };
+        android_update_coordinator::poll_panel_command(&server, &worker_id, allowed, cached, comparison, speed).await
     }
     #[cfg(not(target_os = "android"))]
     { let _ = (server, worker_id, allowed); Err("Android required".into()) }
