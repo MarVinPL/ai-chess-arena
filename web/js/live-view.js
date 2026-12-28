@@ -4,6 +4,7 @@
  const $=id=>document.getElementById(id);
  const POLL_MS=3000,RETRY_MS=15000;
  const NAMES={k:'król',q:'hetman',r:'wieża',b:'goniec',n:'skoczek',p:'pionek'};
+ const START={q:1,r:2,b:2,n:2,p:8,k:1},VALUES={q:9,r:5,b:3,n:3,p:1};
  const IDLE='Teraz nie trwa żadna partia',WAITS='. Strona sama pokaże następną.';
  const STATUS={planned:IDLE+': turniej jeszcze się nie zaczął'+WAITS,stopped:IDLE+': turniej jest wstrzymany'+WAITS,failed:IDLE+': turniej przerwał błąd'+WAITS,completed:IDLE+': turniej się zakończył.'};
  const RESULT={'1-0':'wygrały białe','0-1':'wygrały czarne','1/2-1/2':'remis'};
@@ -95,13 +96,65 @@
   host.hidden=!rows.length;
  }
 
- function drawPlayer(id,label,name,turn){
-  const host=$(id);
-  host.replaceChildren();
-  const strong=document.createElement('strong');
+ // What each side still has and what it captured (#1087). Promotions come from the moves,
+ // so a new queen does not hide a captured one and the promoted pawn does not count as captured.
+ function material(fen,moves){
+  if(!fen)return null;
+  const side=white=>{
+   const left={},started={...START};
+   for(const kind in START)left[kind]=0;
+   for(const mark of fen.split(' ')[0]){
+    const kind=mark.toLowerCase();
+    if(kind in left&&(mark!==kind)===white)left[kind]++;
+   }
+   moves.forEach((move,i)=>{
+    if(move.uci.length===5&&(i%2===0)===white){started.p--;started[move.uci[4]]++;}
+   });
+   const lost=[];
+   let points=0;
+   for(const kind in START){
+    points+=left[kind]*(VALUES[kind]||0);
+    for(let n=started[kind]-left[kind];n>0;n--)lost.push(kind);
+   }
+   return {pawns:left.p,pieces:Object.values(left).reduce((sum,n)=>sum+n,0)-left.p,lost,points};
+  };
+  return {white:side(true),black:side(false)};
+ }
+ function count(n,one,few,many){
+  return n+' '+(n===1?one:n%10>1&&n%10<5&&(n<10||n>20)?few:many);
+ }
+
+ function drawPlayer(id,name,turn,both){
+  const host=$(id),white=id==='white',strong=document.createElement('strong');
   strong.textContent=name||'—';
-  host.append(strong,' · '+label+(turn?' · teraz ruch':''));
+  host.replaceChildren(strong,' · '+(white?'białe':'czarne')+(turn?' · teraz ruch':''));
   host.classList.toggle('turn',turn);
+  if(!both)return;
+  const own=both[id],rival=both[white?'black':'white'],line=document.createElement('span'),left=document.createElement('span'),took=document.createElement('span');
+  line.className='material';
+  left.textContent='Zostało: '+count(own.pieces,'figura','figury','figur')+' i '+count(own.pawns,'pionek','pionki','pionków');
+  took.append('Zbił: ');
+  if(rival.lost.length){
+   const icons=document.createElement('span');
+   icons.className='captured';
+   icons.setAttribute('role','img');
+   icons.setAttribute('aria-label',rival.lost.map(kind=>NAMES[kind]).join(', '));
+   for(const kind of rival.lost){
+    const img=document.createElement('img');
+    img.src='/podglad/plik/'+(white?'b':'w')+kind.toUpperCase()+'.svg';
+    img.alt='';
+    icons.append(img);
+   }
+   took.append(icons);
+  }else took.append('nic');
+  if(own.points>rival.points){
+   const lead=document.createElement('strong');
+   lead.textContent=' +'+(own.points-rival.points);
+   lead.title='Przewaga materiału w punktach';
+   took.append(lead);
+  }
+  line.append(left,took);
+  host.append(line);
  }
 
  function drawScore(score,status){
@@ -129,8 +182,9 @@
   $('game').hidden=$('moves-box').hidden=!game;
   const moves=game?game.moves:[],side=playing&&game.fen?game.fen.split(' ')[1]:'';
   drawBoard(game&&game.fen,moves);
-  drawPlayer('white','białe',game&&game.white,side==='w');
-  drawPlayer('black','czarne',game&&game.black,side==='b');
+  const both=game&&material(game.fen,moves);
+  drawPlayer('white',game&&game.white,side==='w',both);
+  drawPlayer('black',game&&game.black,side==='b',both);
   drawLastMoves(moves,game);
   drawMoves(moves);
   $('results-box').hidden=!data.results.length;
