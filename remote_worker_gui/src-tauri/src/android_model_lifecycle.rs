@@ -688,7 +688,7 @@ impl MeasurementSession {
             decision_id: self.model.decision_id, sha256: self.model.sha256.clone(),
             workload, runtime: RuntimeParameters {
                 backend: "llama.cpp-cpu", context_tokens: 2048, batch_tokens: 1024,
-                micro_batch_tokens: 1024, threads: 2, batch_threads: 2, gpu_layers: 0,
+                micro_batch_tokens: 1024, threads: 4, batch_threads: 4, gpu_layers: 0,
                 sampling: "greedy", max_tokens,
             }, runtime_source: "configured_defaults", native_observation: None,
             measurements, lifecycle: LifecycleMeasurements::default(), resources: None,

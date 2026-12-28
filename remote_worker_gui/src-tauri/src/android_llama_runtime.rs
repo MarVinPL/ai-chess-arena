@@ -95,6 +95,15 @@ FEN: {fen}\nLegal UCI moves: {}\nUCI:",
         Ok((proposed, metrics))
     }
 
+    /// The bridge forgets it when the model closes.
+    pub(crate) fn set_threads(&self, threads: u32) -> Result<(), String> {
+        let set: unsafe extern "C" fn(c_int) -> c_int = unsafe {
+            std::mem::transmute(self._lib.symbol(c"arena_llama_threads_v1")?)
+        };
+        if unsafe { set(threads as c_int) } != 0 { return Err("Nieprawidłowa liczba wątków".into()); }
+        Ok(())
+    }
+
     pub(crate) fn benchmark(&self) -> Result<crate::android_model_lifecycle::NativeMeasurements, String> {
         if !self.is_open() { return Err("Benchmark model not open".into()); }
         let measure: unsafe extern "C" fn(*mut u64, c_int) -> c_int = unsafe {
@@ -243,6 +252,10 @@ pub(crate) fn observed_runtime_phase() -> Result<&'static str, String> {
     }
 }
 
+/// Measured on the phone with the speed test: 4 threads took 2.3 s per move,
+/// 6 took 2.4 s and 2 took 4.1 s.
+pub(crate) const ARENA_THREADS: u32 = 4;
+
 /// Synchronous/possibly expensive: never call from Android UI thread.
 /// Caller must retain this object for the *entire* inference lifetime.
 #[allow(dead_code)]
@@ -306,10 +319,15 @@ pub(crate) fn load_verified_embedded_model(
         return Err("Wbudowany silnik nie załadował modelu GGUF".into());
     }
     gate.mark_model_loaded();
-    Ok(EmbeddedLlamaModel {
+    let model = EmbeddedLlamaModel {
         close, is_open, generate, _lib: lib, _verified_file: verified,
         _not_send: PhantomData,
-    })
+    };
+    // The bridge defaults to ARENA_THREADS; a lower limit of the person means 2.
+    if !gate.allows_threads(ARENA_THREADS) {
+        model.set_threads(2)?;
+    }
+    Ok(model)
 }
 
 // Manual resource operation only. No inference dispatch, receipt or hold release.

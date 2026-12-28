@@ -9,7 +9,7 @@ use std::fs::{File, Metadata};
 use std::io::{BufReader, Read, Seek, SeekFrom};
 
 pub(crate) const PIN: &str = "055a5ff6dc75d2d1bd8b98ea808ee3dac367a904";
-const BRIDGE_SHA: &str = "dadaa43a3c0aad12eb2695e41aa4453c94146a5cb60f90ac749be1b2d5864c1e";
+const BRIDGE_SHA: &str = "3c8a98612215aa33138acc7d5c956aaf179ebed750a618c3ac692afd39bee559";
 const RECIPE_SHA: &str = "4caa8a95d2515ff49109f9d043c9322c8ec508b82c644eed6b2efd6288659135";
 const BRIDGE: &[u8] = include_bytes!("../../android/arena_llama_bridge.cpp");
 const RECIPE: &[u8] = include_bytes!("../../android/build_embedded_llama.sh");
@@ -80,8 +80,8 @@ impl RequestedPolicy {
             context_tokens: 2048,
             batch_tokens: 1024,
             micro_batch_tokens: 1024,
-            threads: 2,
-            batch_threads: 2,
+            threads: 4,
+            batch_threads: 4,
             sequences: 1,
             kv_unified: false,
             key_type: "f16",
@@ -1029,7 +1029,7 @@ pub(crate) mod tests {
                 p.batch_threads,
                 p.sequences
             ),
-            (1024, 1024, 2, 2, 1)
+            (1024, 1024, 4, 4, 1)
         );
         assert_eq!(
             (p.key_type, p.value_type, p.load_mode, p.lazy_mode),
