@@ -47,12 +47,14 @@ pub(crate) struct Limits {
 impl Limits {
     /// A limit nobody has set (unknown) behaves as the safe default, field by
     /// field (#910, #923): reserves become 0, so the 10 GiB disk and 512 MiB RAM
-    /// floors still apply, and optional limits stay off. Explicit values and
-    /// explicit "not configured" are left exactly as saved.
+    /// floors still apply, and optional limits stay off. A reserve saved as
+    /// "not configured" gets the same default: it means no extra operator
+    /// reserve, and it must not block preparing a model. Other explicit values
+    /// are left exactly as saved.
     fn or_defaults(self) -> Self {
         fn reserve(value: Preference<u64>) -> Preference<u64> {
             match value {
-                Preference::Unknown => Preference::Configured(0),
+                Preference::Unknown | Preference::NotConfigured => Preference::Configured(0),
                 chosen => chosen,
             }
         }
@@ -693,7 +695,7 @@ mod tests {
         }
         .or_defaults();
         assert_eq!(partly.max_threads, Preference::Configured(4));
-        assert_eq!(partly.disk_reserve_bytes, Preference::NotConfigured);
+        assert_eq!(partly.disk_reserve_bytes, Preference::Configured(0));
         assert_eq!(partly.ram_reserve_bytes, Preference::Configured(0));
         assert_eq!(partly.max_context_size, Preference::NotConfigured);
     }
