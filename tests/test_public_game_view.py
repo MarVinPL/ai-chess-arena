@@ -87,7 +87,9 @@ def test_running_game_is_public_and_holds_only_listed_fields(db, get):
     status, headers, text = get(LINK + "/stan.json")
     assert status == 200 and headers["Cache-Control"] == "no-store" and "SECRET" not in text
     assert json.loads(text) == {
-        "tournament": {"name": "Test telefonów", "status": "running", "games_planned": 2, "games_finished": 1},
+        "tournament": {"number": 10, "name": "Test telefonów", "status": "running", "games_planned": 2,
+                       "games_finished": 1},
+        "score": [{"name": "Qwen4", "points": 1}, {"name": "Llama", "points": 0}],
         "game": {"number": 2, "finished": False, "result": None, "white": "Llama", "black": "Qwen4", "fen": AFTER_E4,
                  "moves": [{"uci": "e2e4", "san": "e4"}]},
         "results": [{"number": 1, "white": "Qwen4", "black": "Llama", "result": "1-0", "moves": 1}]}
@@ -186,3 +188,37 @@ def test_script_creates_a_private_key_once_and_prints_a_working_link(db, get, tm
     assert link.startswith("https://arena.example/podglad/10-")
     monkeypatch.setenv(view.KEY_ENV, str(key))
     assert get(link.removeprefix("https://arena.example"))[0] == 200 and get(LINK)[0] == 404
+
+
+@pytest.mark.parametrize("raw,short", [
+    ("unsloth/Llama-3.2-3B-Instruct-GGUF [Llama-3.2-3B-Instruct-UD-IQ3_XXS.gguf]", "Llama 3.2 3B"),
+    ("SmolLM2-135M-Instruct-Q4_K_M", "SmolLM2 135M"),
+    ("Qwen4-35B-A3B (nord)", "Qwen4 35B A3B (nord)"),
+])
+def test_model_names_are_short(raw, short):
+    assert view._short(raw) == short
+
+
+def test_two_quantizations_of_one_model_keep_their_full_names():
+    names = ["Llama-3B-Q4_K_M", "Llama-3B-Q8_0", "Qwen4"]
+    assert view._labels(names) == {name: name for name in names}
+
+
+def test_permanent_link_shows_the_running_or_else_the_newest_tournament(db, get):
+    latest = view.link_path(KEY, view.LATEST)
+    assert latest.startswith("/podglad/najnowszy-") and get(latest)[0] == 200
+    set_status(db, "completed")
+    assert json.loads(get(latest + "/stan.json")[2])["tournament"]["number"] == 11
+    set_status(db, "running")
+    with sqlite3.connect(db) as c:
+        c.execute("UPDATE tournaments SET status='completed' WHERE id=11")
+    assert json.loads(get(latest + "/stan.json")[2])["tournament"]["number"] == 10
+    # Neither code opens the other kind of link.
+    assert get(f"/podglad/najnowszy-{LINK.rsplit('-', 1)[1]}")[0] == 404
+    assert get(f"/podglad/10-{latest.rsplit('-', 1)[1]}")[0] == 404
+
+
+def test_script_prints_the_permanent_link(db, tmp_path):
+    out = subprocess.run([sys.executable, str(ROOT / "scripts/public_view_link.py"), "--key-file",
+                          str(tmp_path / "view.key"), "--latest"], capture_output=True, text=True, timeout=30)
+    assert out.stdout.strip() == view.link_path(KEY, view.LATEST)
