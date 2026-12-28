@@ -95,6 +95,15 @@ FEN: {fen}\nLegal UCI moves: {}\nUCI:",
         Ok((proposed, metrics))
     }
 
+    /// Speed test only; the bridge forgets it when the model closes.
+    pub(crate) fn set_speed_test_threads(&self, threads: u32) -> Result<(), String> {
+        let set: unsafe extern "C" fn(c_int) -> c_int = unsafe {
+            std::mem::transmute(self._lib.symbol(c"arena_llama_speed_test_threads_v1")?)
+        };
+        if unsafe { set(threads as c_int) } != 0 { return Err("Nieprawidłowa liczba wątków".into()); }
+        Ok(())
+    }
+
     pub(crate) fn benchmark(&self) -> Result<crate::android_model_lifecycle::NativeMeasurements, String> {
         if !self.is_open() { return Err("Benchmark model not open".into()); }
         let measure: unsafe extern "C" fn(*mut u64, c_int) -> c_int = unsafe {

@@ -347,7 +347,7 @@ Granice pomiaru:
 - Limity baterii, temperatury, ładowania i pamięci użytkownika są sprawdzane przed startem i przed każdym zadaniem.
 - Czas ładowania obejmuje sprawdzenie SHA-256 pliku. Szczyt pamięci to najwyższe `VmRSS` całej aplikacji odczytywane co 50 ms, więc jest oszacowaniem od dołu, a nie limitem.
 
-Kod jest w `android_speed_benchmark.rs`, a 10 ostatnich wyników w prywatnym pliku `speed-benchmark.json`. „Kopiuj wyniki” daje pełne dane w JSON. Zmiana zadań lub liczby rund wymaga nowego `scenario_version`, bo starsze wyniki nie są wtedy porównywalne. Osobna ścieżka benchmarku z rezerwacją koordynatora (`benchmark_reserved_phone_gguf`) pozostaje wyłączona flagą `MANUAL_NATIVE_BENCHMARK_ENABLED = false`. Działanie na fizycznym telefonie nie jest jeszcze potwierdzone.
+Kod jest w `android_speed_benchmark.rs`, a 10 ostatnich wyników w prywatnym pliku `speed-benchmark.json`. „Kopiuj wyniki” daje pełne dane w JSON. Zmiana zadań lub liczby rund wymaga nowego `scenario_version`, bo starsze wyniki nie są wtedy porównywalne. Testowa aplikacja (pomarańczowa) robi po jednym przebiegu na 2, 4 i 6 wątków, żeby było z czego wybrać ustawienie dla Areny; wątki widać w `runtime.effective_context`, a panel pokazuje ostatni przebieg. Ruchy w Arenie i zwykła aplikacja zostają przy 2 wątkach, a limit wątków użytkownika pomija wyższe warianty. Osobna ścieżka benchmarku z rezerwacją koordynatora (`benchmark_reserved_phone_gguf`) pozostaje wyłączona flagą `MANUAL_NATIVE_BENCHMARK_ENABLED = false`. Działanie na fizycznym telefonie nie jest jeszcze potwierdzone.
 
 ### Wnioski z testu na telefonie do wersji produkcyjnej (21.12.2026)
 

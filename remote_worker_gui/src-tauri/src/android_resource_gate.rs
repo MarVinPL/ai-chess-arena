@@ -483,6 +483,14 @@ pub(crate) mod platform {
             self.model_bytes = Some(bytes);
             Ok(())
         }
+        /// The person's thread limit, for the speed test's thread variants.
+        pub(crate) fn allows_threads(&self, threads: u32) -> bool {
+            match self.preferences.limits.max_threads {
+                Preference::Configured(max) => threads <= max,
+                Preference::NotConfigured => true,
+                Preference::Unknown => false,
+            }
+        }
         /// The bridge opened the planned model; stop re-counting it.
         pub(crate) fn mark_model_loaded(&mut self) {
             self.model_loaded = self.model_bytes.is_some();
