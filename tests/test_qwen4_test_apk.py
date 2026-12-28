@@ -135,7 +135,7 @@ def test_recolor_page_turns_every_accent_orange(tmp_path):
     page.write_text(source, encoding="utf-8")
     m.recolor_page(page)
     themed = page.read_text(encoding="utf-8")
-    for old, new in m.PAGE_COLORS:
+    for old, new in (*m.PAGE_COLORS, m.PAGE_FILL):
         assert old not in themed and themed.count(new) == 1
     assert themed.count(f'fill="{m.ICON_ACCENT}"') == source.count(f'fill="{m.OFFICIAL_ACCENT}"') > 0
     assert m.OFFICIAL_ACCENT not in themed
@@ -143,19 +143,17 @@ def test_recolor_page_turns_every_accent_orange(tmp_path):
         m.recolor_page(page)
 
 
-def test_test_app_gets_extra_accents_and_the_official_page_does_not(tmp_path):
+def test_filled_areas_have_the_icon_color_in_each_app(tmp_path):
     source = PAGE.read_text(encoding="utf-8")
     page = tmp_path / "index.html"
     page.write_text(source, encoding="utf-8")
     m.recolor_page(page)
     themed = page.read_text(encoding="utf-8")
-    assert m.PAGE_ACCENTS not in source
-    # Last in the sheet, so equally specific rules of the page do not win.
-    assert themed.count(m.PAGE_ACCENTS + "</style>") == 1
-    # Only known tokens, apart from the icon color and the text on it.
-    assert set(re.findall(r"#[0-9a-f]{3,8}\b", m.PAGE_ACCENTS)) == {m.ICON_ACCENT, m.ICON_TEXT}
-    assert contrast(m.ICON_ACCENT, m.ICON_TEXT) >= 4.5
-    assert set(re.findall(r"var\((--[\w-]+)\)", m.PAGE_ACCENTS)) <= set(re.findall(r"(--[\w-]+):", themed))
+    official, test = m.PAGE_FILL
+    assert source.count(official) == 1 and official not in themed
+    assert themed.count(test) == 1 and test not in source
+    for fill in m.PAGE_FILL:
+        assert contrast(*re.findall(r"#[0-9a-f]{6}", fill)) >= 4.5
 
 
 def test_orange_theme_stays_readable_in_both_modes():
