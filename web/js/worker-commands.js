@@ -71,9 +71,10 @@
     if (!report) return ['Telefon nie przysłał jeszcze wyniku.'];
     function number(value, scale) { return value === null ? '—' : (value / scale).toFixed(1).replace('.', ','); }
     var lines = report.live === null ? [] : ['Pomiar trwa (stan z ' + clock(report.seen_at) + ').'];
+    if (report.error) lines.push('Ostatni pomiar się nie udał: ' + report.error);
     var run = report.run;
     if (!run) return lines.length ? lines : ['Na telefonie nie ma jeszcze wyniku.'];
-    var outcome = { stopped: ' · pomiar zatrzymany', timed_out: ' · przerwany po 5 minutach', failed: ' · przerwany błędem' }[run.outcome] || '';
+    var outcome = { stopped: ' · pomiar zatrzymany', timed_out: ' · przerwany limitem czasu', failed: ' · przerwany błędem' }[run.outcome] || '';
     lines.push((run.model || 'Model ' + run.model_sha) + ' · ' + new Date(run.observed * 1000).toLocaleString('pl-PL') + outcome);
     lines.push(run.repeats ? 'Czas ruchu ' + number(run.move_ms, 1000) + ' s · czytanie pozycji ' + number(run.prompt_tps, 1)
       + ' tok./s · pisanie ' + number(run.decode_tps, 1) + ' tok./s · ładowanie ' + number(run.load_ms, 1000) + ' s'

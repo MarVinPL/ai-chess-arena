@@ -91,11 +91,14 @@ def _comparison(report):
 
 
 def _speed(report):
-    """The phone's speed measurement (#395): the round in progress and the newest run, numbers only."""
+    """The phone's speed measurement (#395): the round in progress and the newest run.
+
+    ``error`` is there only when the last measurement failed: one plain line from the app.
+    """
     def number(value):
         return value is None or (type(value) in (int, float) and 0 <= value <= 10_000_000_000)
 
-    if not (isinstance(report, dict) and set(report) == {'live', 'run'}):
+    if not (isinstance(report, dict) and set(report) - {'error'} == {'live', 'run'}):
         raise ValueError('Invalid speed report')
     live, run = report['live'], report['run']
     if not (live is None or (type(live) is int and 0 <= live <= 100)):
@@ -107,7 +110,13 @@ def _speed(report):
             raise ValueError('Invalid speed report')
         run = dict(zip(('model_sha', 'observed', 'outcome', 'repeats', 'move_ms', 'prompt_tps',
                         'decode_tps', 'load_ms'), run))
-    return {'live': live, 'run': run}
+    result = {'live': live, 'run': run}
+    if 'error' in report:
+        error = report['error']
+        if not (isinstance(error, str) and 1 <= len(error) <= MAX_DETAIL):
+            raise ValueError('Invalid speed report')
+        result['error'] = ''.join(c if c.isprintable() else ' ' for c in error)
+    return result
 
 
 class WorkerCommands:

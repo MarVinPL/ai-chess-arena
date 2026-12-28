@@ -19,12 +19,15 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// Change it whenever the workloads or the rounds change: older runs do not compare.
-pub(crate) const SCENARIO: &str = "speed-v1";
+pub(crate) const SCENARIO: &str = "speed-v2";
 /// Position of the #890 set used for the legal move workload.
 const POSITION_ID: &str = "middlegame-045";
 /// The first round follows loading, the others are the repeats that are summarised.
+/// A slow model gets fewer repeats, see [`TARGET_TIME`].
 pub(crate) const ROUNDS: usize = 4;
-pub(crate) const TIME_LIMIT: Duration = Duration::from_secs(300);
+/// After the first repeat a new round starts only if it should end within this time.
+const TARGET_TIME: Duration = Duration::from_secs(300);
+pub(crate) const TIME_LIMIT: Duration = Duration::from_secs(600);
 /// One run per thread count; the Arena's count is last, so the panel, which
 /// shows the newest run, shows it.
 const THREAD_VARIANTS: [u32; 3] = [2, 6, 4];
@@ -33,10 +36,13 @@ const MOVE_TOKENS: u64 = 16;
 const MAX_RUNS: usize = 10;
 const MAX_STORE_BYTES: u64 = 256 * 1024;
 pub(crate) const STOPPED: &str = "Pomiar zatrzymany";
-pub(crate) const TIMED_OUT: &str = "Pomiar przekroczył limit 5 minut";
+pub(crate) const TIMED_OUT: &str = "Pomiar przekroczył limit 10 minut";
 
 static STOP: AtomicBool = AtomicBool::new(false);
 static LIVE: Mutex<Option<Live>> = Mutex::new(None);
+/// Why the last series ended early, for the panel; forgotten with the process.
+static LAST_ERROR: Mutex<Option<String>> = Mutex::new(None);
+const MAX_ERROR_CHARS: usize = 120;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -182,14 +188,23 @@ pub(crate) fn live() -> Option<serde_json::Value> {
 
 /// What the panel shows: the round in progress and the newest run as
 /// [model, seconds, outcome, repeats, move ms, prompt tok/s, decode tok/s, load ms].
-/// A damaged file reads as no run.
+/// A damaged file reads as no run. `error` is there only when the last series failed.
 pub(crate) fn report(store: &Path) -> serde_json::Value {
     let rounded = |v: Option<f64>| v.map(|x| (x * 10.0).round() / 10.0);
     let run = load(store).ok().and_then(|runs| runs.into_iter().next()).map(|r| serde_json::json!([
         r.model_sha256.chars().take(8).collect::<String>(), r.observed_at_ms / 1000, r.outcome, r.summary.repeats,
         rounded(r.summary.move_duration_ms), rounded(r.summary.prompt_tokens_per_second),
         rounded(r.summary.decode_tokens_per_second), rounded(r.load_duration_ms)]));
-    serde_json::json!({"live": live().map(|l| l["done"].clone()), "run": run})
+    let mut report = serde_json::json!({"live": live().map(|l| l["done"].clone()), "run": run});
+    if let Some(error) = LAST_ERROR.lock().ok().and_then(|e| e.clone()) { report["error"] = error.into(); }
+    report
+}
+
+/// A stop asked for by the person is not an error.
+fn remember(result: &Result<(), String>) {
+    let error = result.as_ref().err().filter(|why| *why != STOPPED)
+        .map(|why| why.chars().take(MAX_ERROR_CHARS).collect());
+    if let Ok(mut slot) = LAST_ERROR.lock() { *slot = error; }
 }
 
 /// Clears the live view when a run ends in any way.
@@ -219,6 +234,7 @@ fn interruption(started: Instant) -> Option<(&'static str, Outcome)> {
 fn measure(started: Instant, samples: &Mutex<Vec<Sample>>,
     mut ask: impl FnMut(Workload) -> Result<NativeMeasurements, String>) -> Result<(), String> {
     for round in 0..ROUNDS {
+        let round_started = Instant::now();
         show("measuring", round, started);
         for (workload, max_tokens) in [(Workload::Decode, DECODE_TOKENS), (Workload::LegalMove, MOVE_TOKENS)] {
             if let Some((why, _)) = interruption(started) { return Err(why.into()); }
@@ -227,6 +243,8 @@ fn measure(started: Instant, samples: &Mutex<Vec<Sample>>,
             let sample = Sample::new(workload, round, max_tokens, &measured?);
             samples.lock().map_err(|_| "Stan pomiaru niedostępny")?.push(sample);
         }
+        // A slow model: fewer repeats instead of a run cut off by the time limit.
+        if round > 0 && started.elapsed() + round_started.elapsed() > TARGET_TIME { break; }
     }
     show("closing", ROUNDS, started);
     Ok(())
@@ -256,11 +274,12 @@ pub(crate) mod android {
     use std::sync::Arc;
 
     pub(crate) fn run(permit: LocalGenerationPermit, store: &Path, digest: String) -> Result<(), String> {
+        remember(&Ok(()));
         // A stop, a timeout or a refusal ends the whole series.
-        for threads in THREAD_VARIANTS {
-            run_once(&permit, store, digest.clone(), threads)?;
-        }
-        Ok(())
+        let result = THREAD_VARIANTS.into_iter()
+            .try_for_each(|threads| run_once(&permit, store, digest.clone(), threads));
+        remember(&result);
+        result
     }
 
     fn run_once(permit: &LocalGenerationPermit, store: &Path, digest: String, threads: u32) -> Result<(), String> {
@@ -416,6 +435,12 @@ mod tests {
             let late = measure(old, &Mutex::new(Vec::new()), |_| panic!("no time left"));
             assert_eq!(late.unwrap_err(), TIMED_OUT);
         }
+        // Past the target time one repeat is enough.
+        if let Some(slow) = Instant::now().checked_sub(TARGET_TIME) {
+            let samples = Mutex::new(Vec::new());
+            measure(slow, &samples, |_| Ok(native(11, 31, 1, 1))).unwrap();
+            assert_eq!(summarise(&samples.into_inner().unwrap()).repeats, 1);
+        }
         let failed = measure(Instant::now(), &Mutex::new(Vec::new()), |_| Err("za gorąco".into()));
         assert_eq!(failed.unwrap_err(), "za gorąco");
     }
@@ -443,6 +468,19 @@ mod tests {
         clear(&path).unwrap();
         clear(&path).unwrap();
         assert!(load(&path).unwrap().is_empty());
+    }
+
+    #[test]
+    fn report_carries_the_reason_until_the_next_run_and_no_stop() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let none = Path::new("/nonexistent/arena-speed.json");
+        remember(&Err("ż".repeat(MAX_ERROR_CHARS + 5)));
+        assert_eq!(report(none)["error"].as_str().unwrap().chars().count(), MAX_ERROR_CHARS);
+        remember(&Err(STOPPED.into()));
+        assert!(report(none).get("error").is_none());
+        remember(&Err(TIMED_OUT.into()));
+        remember(&Ok(()));
+        assert!(report(none).get("error").is_none());
     }
 
     #[test]
