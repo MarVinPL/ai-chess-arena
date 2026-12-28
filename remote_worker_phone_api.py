@@ -34,6 +34,7 @@ ROUTES = frozenset({
     "/api/remote-workers/command-poll",
     "/api/remote-workers/command-result",
     "/api/remote-workers/push-register",
+    "/api/remote-workers/sleep-diary",
 })
 
 
@@ -74,6 +75,8 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
             if path.endswith("/command-result") else
             {"worker_id", "token", "nonce", "package_name", "push_token"}
             if path.endswith("/push-register") else
+            {"worker_id", "token", "nonce", "entries"}
+            if path.endswith("/sleep-diary") else
             {"worker_id", "token", "nonce", "result"}
             if path.endswith("/job-result") else
             {"worker_id", "token", "nonce", "job_id", "lease_token"}
@@ -246,6 +249,9 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
             else:
                 from remote_worker_commands import WorkerCommands
                 response.update(WorkerCommands(db).register_push(worker_id, payload["push_token"], machine_token=token))
+        elif path.endswith("/sleep-diary"):
+            from remote_worker_sleep_diary import WorkerSleepDiary
+            response.update(WorkerSleepDiary(db).record(worker_id, payload["entries"], machine_token=token))
         elif path.endswith("/model-source"):
             from remote_worker_model_registry import worker_assignment_source
             approved = worker_assignment_source(db, worker_id, token)

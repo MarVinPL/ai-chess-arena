@@ -110,6 +110,10 @@ mod android_background;
 #[cfg(any(target_os = "android", test))]
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod android_screen_off;
+// Issue #1083: what Android did while the phone was silent, for a later diagnosis.
+#[cfg(any(target_os = "android", test))]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod android_sleep_diary;
 // Issue #869: v5 Arena jobs on the nord engine.
 #[cfg(target_os = "android")]
 mod android_nord_executor;
@@ -1107,7 +1111,9 @@ pub(crate) async fn ask_panel_command(server: &str, worker_id: &str, allowed: bo
         tauri::async_runtime::spawn_blocking(|| speed_benchmark_file().ok()
             .map(|file| android_speed_benchmark::report(&file))).await.ok().flatten()
     } else { None };
-    android_update_coordinator::poll_panel_command(server, worker_id, allowed, cached, comparison, speed).await
+    let answer = android_update_coordinator::poll_panel_command(server, worker_id, allowed, cached, comparison, speed).await;
+    android_sleep_diary::polled(server, worker_id, allowed, answer.is_ok()).await;
+    answer
 }
 
 #[tauri::command]
@@ -2272,6 +2278,8 @@ async fn execute_phone_inference_once(
 pub(crate) async fn run_phone_step(
     server: String, worker_id: String,
 ) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "android")]
+    let clocks = android_sleep_diary::Clocks::now();
     let outcome = execute_phone_inference_step(server.clone(), worker_id.clone()).await
         .or_else(|error| match arena_link::retry_state(&error) {
             Some(state) => Ok(serde_json::json!({"state": state})),
@@ -2279,6 +2287,8 @@ pub(crate) async fn run_phone_step(
         });
     // Issue #487: display-only, after the outcome is already decided.
     worker_notifications::job_step(&server, &worker_id, &outcome);
+    #[cfg(target_os = "android")]
+    android_sleep_diary::step(clocks, outcome.is_ok()).await;
     outcome
 }
 
