@@ -208,8 +208,8 @@ class WorkerBackgroundService : Service() {
 
 class WorkerUpdatedReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED && WorkerBackground.reopenAfterUpdate(context)) {
-            WorkerBackground.reopen(context)
-        }
+        if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        WorkerUpdateReminder.finish(context)
+        if (WorkerBackground.reopenAfterUpdate(context)) WorkerBackground.reopen(context)
     }
 }

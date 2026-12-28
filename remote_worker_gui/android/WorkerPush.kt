@@ -38,7 +38,6 @@ object WorkerPush {
     @Volatile private var onScreen = false
     /** Set while the background service runs: the page collects commands by itself. */
     @Volatile var handledInBackground = false
-    private const val CONFIRM_ID = 9343
     private var watching = false
 
     @JvmStatic
@@ -106,27 +105,6 @@ object WorkerPush {
             .setAutoCancel(true)
             .setTimeoutAfter(COMMAND_LIFETIME_MS)
             .setContentIntent(PendingIntent.getActivity(context, NOTIFICATION_ID, open,
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
-            .build())
-    }
-
-    /** Android blocks opening its install window from the background: offer it as a notification. */
-    fun offerInstallConfirmation(context: Context, confirmation: Intent) {
-        if (!watching || onScreen || !canNotify(context)) return
-        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= 26) {
-            manager.createNotificationChannel(
-                NotificationChannel(CHANNEL, "Polecenia z panelu Areny", NotificationManager.IMPORTANCE_HIGH))
-        }
-        // This one opens the installer, so it replaces "Aktualizacja jest gotowa".
-        WorkerAlerts.clear(context, "updates")
-        manager.notify(CONFIRM_ID, NotificationCompat.Builder(context, CHANNEL)
-            .setSmallIcon(android.R.drawable.stat_sys_download_done)
-            .setContentTitle("Aktualizacja czeka na potwierdzenie")
-            .setContentText("Dotknij, aby zainstalować nową wersję.")
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setAutoCancel(true)
-            .setContentIntent(PendingIntent.getActivity(context, CONFIRM_ID, confirmation,
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
             .build())
     }

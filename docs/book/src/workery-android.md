@@ -442,7 +442,7 @@ Gdy telefon pozwala na sterowanie, z każdym zapytaniem o polecenie wysyła też
 
 Polecenie „Aktualizuj aplikację” działa też w oficjalnym Workerze (nie w 0.1.22 i starszych). Telefon sprawdza wybrany kanał wydań, pobiera APK i weryfikuje SHA-256, certyfikat oraz versionCode tak samo jak po dotknięciu przycisków. Potem zgłasza gotowość do instalacji (`install: true`), a Arena w zamian za polecenie Admina potwierdza bezczynność telefonu na 30 sekund. To ta sama kontrola co „Zezwól na aktualizację teraz”: przy zadaniu, rezerwacji lub innym nierozliczonym stanie Arena odmawia, panel pokazuje powód, a instalacja nie rusza. Tak samo kończy się polecenie wysłane przez Claude’a oraz wyłączone `ARENA_WORKER_UPDATE_WINDOW_ADMIN`. Rezerwacja koordynatora i kontrole instalatora pozostają bez zmian.
 
-Instalację zawsze potwierdza człowiek. Gdy aplikacji nie ma na ekranie, a „Działaj w tle” jest włączone, powinno przyjść powiadomienie „Aktualizacja czeka na potwierdzenie”. Bez pracy w tle najpierw przychodzi „Polecenie z panelu Areny”, którego dotknięcie otwiera aplikację i zaczyna pobieranie. Nowa aplikacja wymaga nowego serwera, więc serwer wdraża się najpierw. Przebieg na telefonie: NIEZWERYFIKOWANY.
+Instalację zawsze potwierdza człowiek. Gdy aplikacji nie ma na ekranie, a „Działaj w tle” jest włączone, powinno przyjść powiadomienie „Aktualizacja czeka na potwierdzenie” (zob. „Niedokończona aktualizacja”). Bez pracy w tle najpierw przychodzi „Polecenie z panelu Areny”, którego dotknięcie otwiera aplikację i zaczyna pobieranie. Nowa aplikacja wymaga nowego serwera, więc serwer wdraża się najpierw. Przebieg na telefonie: NIEZWERYFIKOWANY.
 
 ### Powiadomienie o poleceniu
 
@@ -493,7 +493,23 @@ Gdy aplikacji nie ma na ekranie, Android powiadamia o trzech sprawach. Każda ma
 - Treść jest stała: bez tokenów, adresów, pozycji i treści błędu. Dotknięcie otwiera aplikację, a otwarcie aplikacji usuwa te powiadomienia.
 - Nie ma nowych zapytań do Areny ani nowych uprawnień. W tle brak połączenia wykrywa tylko odbieranie zadań („Działaj w tle” i Start).
 - Po zgaszeniu ekranu odczyty mogą stanąć (#1039). Wtedy powiadomienie o połączeniu przychodzi dopiero po włączeniu ekranu i 3 minutach nieudanych odczytów.
-- Gdy Android czeka na zgodę na instalację, powiadomienie z oknem instalacji zastępuje „Aktualizacja jest gotowa”.
+- Gdy Android czeka na zgodę na instalację, „Aktualizacja jest gotowa” zastępuje przypomnienie opisane niżej.
 - Wyłączenie kategorii na liście w aplikacji nie wyłącza powiadomień Androida i odwrotnie.
+
+Na telefonie: NOT VERIFIED.
+
+### Niedokończona aktualizacja
+
+Gdy APK trafiło do Androida, ale nie zostało zainstalowane, telefon przypomina o tym w obu aplikacjach (#1060).
+
+| Co się stało | Powiadomienie | Dotknięcie |
+| --- | --- | --- |
+| okno instalacji zamknięte bez decyzji | Aktualizacja czeka na potwierdzenie | otwiera to samo okno Androida |
+| „Anuluj” albo nieudana instalacja | Aktualizacja nie została zainstalowana | otwiera aplikację w „Aktualizacjach”, gdzie zaczyna się nową próbę |
+
+- Odrzucone powiadomienie wraca od razu, bez dźwięku. Znika po instalacji, na czas pokazania aplikacji na ekranie i po wyłączeniu przełącznika „Aktualizacja gotowa lub niedokończona”.
+- APK, którego Android nie może zainstalować na tej aplikacji (inny podpis lub niezgodność z telefonem), nie tworzy przypomnienia.
+- Po restarcie telefonu przypomnienie wraca dopiero po otwarciu i opuszczeniu aplikacji.
+- Przypomnienie tylko otwiera okna. Nie instaluje i nie zmienia rezerwacji ani dzienników aktualizacji.
 
 Na telefonie: NOT VERIFIED.
