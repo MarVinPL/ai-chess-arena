@@ -25,6 +25,9 @@ const POSITION_ID: &str = "middlegame-045";
 /// The first round follows loading, the others are the repeats that are summarised.
 pub(crate) const ROUNDS: usize = 4;
 pub(crate) const TIME_LIMIT: Duration = Duration::from_secs(300);
+/// One run per thread count; the Arena's count is last, so the panel, which
+/// shows the newest run, shows it.
+const THREAD_VARIANTS: [u32; 3] = [2, 6, 4];
 const DECODE_TOKENS: u64 = 32;
 const MOVE_TOKENS: u64 = 16;
 const MAX_RUNS: usize = 10;
@@ -253,6 +256,14 @@ pub(crate) mod android {
     use std::sync::Arc;
 
     pub(crate) fn run(permit: LocalGenerationPermit, store: &Path, digest: String) -> Result<(), String> {
+        // A stop, a timeout or a refusal ends the whole series.
+        for threads in THREAD_VARIANTS {
+            run_once(&permit, store, digest.clone(), threads)?;
+        }
+        Ok(())
+    }
+
+    fn run_once(permit: &LocalGenerationPermit, store: &Path, digest: String, threads: u32) -> Result<(), String> {
         // A damaged store is refused before minutes of measuring, not after.
         super::load(store)?;
         if crate::android_update_recovery::load_pending()?.is_some()
@@ -269,7 +280,7 @@ pub(crate) mod android {
         let samples: Arc<Mutex<Vec<Sample>>> = Arc::default();
         let runtime: Arc<Mutex<Option<serde_json::Value>>> = Arc::default();
         let observations = OwnerObservations::default();
-        let control = EngineControl::begin(&permit)?;
+        let control = EngineControl::begin(permit)?;
         let owner = {
             let (digest, samples, runtime, observations) =
                 (digest.clone(), samples.clone(), runtime.clone(), observations.clone());
@@ -277,10 +288,13 @@ pub(crate) mod android {
                 let mut gate = Gate::new()?;
                 gate.plan_model(size)?;
                 gate.verify(Operation::Benchmark, true)?;
+                // Above the person's thread limit: this count is left out.
+                if threads > 2 && !gate.allows_threads(threads) { return Ok(()); }
                 let load_started = Instant::now();
                 let model = load_verified_embedded_model(&digest, size, || interruption(started).is_some(), &mut gate)?;
                 observations.loaded(load_started);
                 let model = ObservedOwner::new(model, observations.clone());
+                model.set_threads(threads)?;
                 let position = position()?;
                 let legal = position.legal();
                 measure(started, &samples, |workload| {
