@@ -10,7 +10,7 @@ import sys
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "android" / "WorkerBackground.kt"
+SOURCES = tuple(ROOT / "android" / name for name in ("WorkerBackground.kt", "WorkerSleepDiary.kt"))
 A = "{http://schemas.android.com/apk/res/android}"
 ET.register_namespace("android", "http://schemas.android.com/apk/res/android")
 PACKAGE = "pl.marvin.aichessarena.worker"
@@ -46,7 +46,8 @@ def add_background(manifest: Path) -> None:
 def main() -> int:
     main_dir = Path("src-tauri/gen/android/app/src/main")
     add_background(main_dir / "AndroidManifest.xml")
-    shutil.copyfile(SOURCE, main_dir / "java" / "pl" / "marvin" / "aichessarena" / "worker" / SOURCE.name)
+    for source in SOURCES:
+        shutil.copyfile(source, main_dir / "java" / "pl" / "marvin" / "aichessarena" / "worker" / source.name)
     return 0
 
 

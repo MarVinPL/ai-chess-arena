@@ -473,6 +473,19 @@ Stop naciśnięty na telefonie odrzuca Start z panelu, który już czekał. Gdy 
 
 `inject_package_installer.py` dodaje `firebase-messaging` w stałej wersji, usługę `WorkerPushService` i wyłącza automatyczne tworzenie tokenu. Plik `google-services.json` nie jest częścią repozytorium ani APK. Powiadomienia wymagają usług Google Play. Na Xiaomi mogą wymagać włączenia autostartu i zdjęcia ograniczeń baterii.
 
+### Dziennik uśpienia (#1083)
+
+Służy do sprawdzenia po fakcie, czy głębokie uśpienie Androida (Doze) zatrzymuje Workera. Zbiera się sam przy włączonym „Działaj w tle” i nie zmienia sposobu gry.
+
+- `WorkerSleepDiary.kt` zapisuje wejście i wyjście z Doze (głębokiego i lekkiego), włączenie ekranu i ładowania, a przy każdym wpisie także baterię, oszczędzanie energii i zwolnienie z optymalizacji baterii. Plik w pamięci aplikacji ma najwyżej 1200 wierszy.
+- `android_sleep_diary.rs` dodaje potwierdzenie kontaktu co 5 minut, każdy krok zadania od 5 s i każdą przerwę w kontakcie od 45 s. Porównuje dwa zegary systemu i liczy nieudane próby, więc odróżnia uśpiony procesor, brak sieci i zamrożoną aplikację.
+- Wiersze trafiają do Areny po udanym pytaniu o polecenia, najwyżej 8 naraz, tylko przy włączonym udostępnianiu telemetrii. Bez tej zgody dziennik jest kasowany na telefonie. Gdy Arena go nie przyjmie (na przykład starszy serwer), aplikacja próbuje ponownie po 10 minutach.
+- Arena niezależnie zapisuje każdą przerwę od 45 s w pytaniach o polecenia, także starszych aplikacji. Wpisy obu źródeł znikają po 30 dniach.
+
+Raport, na hoście Areny, tylko odczyt: `python3 scripts/sleep_report.py --db <baza> --hours 24`. Rozstrzyga tylko wtedy, gdy telefon wszedł w głębokie Doze: ekran zgaszony, bez ładowania, telefon nieruszany.
+
+NOT VERIFIED: zapis i raport na telefonie.
+
 ## Strona zapasowa po błędzie aktualizacji (#949)
 
 Gdy oficjalny Worker nie odczyta listy wydań albo nie pobierze APK, można pobrać plik ze strony `/aktualizacje` (rozdział CI/CD) i zainstalować go na obecnej aplikacji. W aplikacji testowej odpowiedź 404 z indeksu jest teraz błędem. Wcześniej wyglądała jak „Masz najnowszą wersję testową”. Lista wydań oficjalnego Workera pochodzi z tego samego serwera co strona, więc awaria całego serwera Areny wyłącza obie.

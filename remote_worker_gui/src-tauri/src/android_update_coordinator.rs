@@ -127,7 +127,7 @@ pub(crate) fn verify_release_reply(
 /// Never follow cross-origin/HTTP redirects with the machine credential.
 #[allow(dead_code)]
 pub(crate) fn coordinator_endpoint(base: &str, action: &str) -> Result<reqwest::Url, String> {
-    if !matches!(action, "update-reserve" | "update-release" | "update-hold-status" | "update-pause-poll" | "update-resume-status" | "board-view" | "job-poll" | "job-result" | "ready" | "model-source" | "resource-poll" | "resource-validate" | "resource-models" | "resource-request" | "resource-complete" | "resource-challenge" | "resource-prove" | "native-stop-handoff" | "native-stop-handoff-status" | "native-stop-proof-poll" | "native-stop-report" | "native-stop-recovery" | "journal-init-acquire" | "journal-init-complete" | "update-event" | "resume-authorize" | "resume-checkpoint" | "command-poll" | "command-result" | "push-register") {
+    if !matches!(action, "update-reserve" | "update-release" | "update-hold-status" | "update-pause-poll" | "update-resume-status" | "board-view" | "job-poll" | "job-result" | "ready" | "model-source" | "resource-poll" | "resource-validate" | "resource-models" | "resource-request" | "resource-complete" | "resource-challenge" | "resource-prove" | "native-stop-handoff" | "native-stop-handoff-status" | "native-stop-proof-poll" | "native-stop-report" | "native-stop-recovery" | "journal-init-acquire" | "journal-init-complete" | "update-event" | "resume-authorize" | "resume-checkpoint" | "command-poll" | "command-result" | "push-register" | "sleep-diary") {
         return Err("Nieznana operacja koordynatora".into());
     }
     let url = crate::credential_vault::coordinator_url(base)?;
@@ -2370,7 +2370,7 @@ pub(crate) async fn post_preparation(
     if !valid_worker_id(worker_id)
         || !matches!(action, "resource-models" | "resource-request" | "resource-complete"
             | "resource-challenge" | "resource-prove"
-            | "command-poll" | "command-result" | "push-register") {
+            | "command-poll" | "command-result" | "push-register" | "sleep-diary") {
         return Err("Invalid preparation request".into());
     }
     let _credential_use = crate::credential_use_permit()?;
@@ -2469,6 +2469,18 @@ pub(crate) async fn poll_panel_command(
     let command = sanitize_panel_command(&body)?;
     crate::android_panel_models::remember(&command);
     Ok(command)
+}
+
+/// Rows of the sleep diary (#1083); Ok once the Arena keeps them or wants none.
+#[cfg(target_os = "android")]
+pub(crate) async fn send_sleep_diary(base: &str, worker_id: &str, entries: Value) -> Result<(), String> {
+    let mut extra = serde_json::Map::new();
+    extra.insert("entries".into(), entries);
+    let (body, _) = post_preparation(base, worker_id, "sleep-diary", extra, 2048).await?;
+    match body["state"].as_str() {
+        Some("recorded" | "disabled") => Ok(()),
+        _ => Err("Nieprawidłowa odpowiedź Areny".into()),
+    }
 }
 
 /// `None` means done; otherwise a refusal from the Arena's closed list. `install`
@@ -2726,7 +2738,7 @@ fn assigned_model_source_requires_exact_admission_identity() {
 #[cfg(test)]
 #[test]
 fn panel_command_endpoints_are_reachable() {
-    for action in ["command-poll", "command-result", "push-register"] {
+    for action in ["command-poll", "command-result", "push-register", "sleep-diary"] {
         let url = coordinator_endpoint("https://arena.example", action).unwrap();
         assert_eq!(url.path(), format!("/api/remote-workers/{action}"));
     }
