@@ -215,6 +215,8 @@ mod android {
         if !allowed { return Err("Zezwól tej aplikacji na instalowanie, wróć tutaj i naciśnij jeszcze raz".into()); }
         let apk = stage(app, &release).await?;
         if version_code(Some(&apk))? != chosen { return Err("APK ma inną wersję niż indeks".into()); }
+        // Issue #487: this app has no event history of updates; a failure changes nothing.
+        let _ = crate::android_alerts::show(crate::worker_notifications::Category::Updates);
         let path = apk.to_str().ok_or("Nieprawidłowa ścieżka APK")?.to_owned();
         // Installing ends the process; leave a panel command time to report first.
         tokio::time::sleep(Duration::from_secs(5)).await;

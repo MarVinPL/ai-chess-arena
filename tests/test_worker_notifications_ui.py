@@ -52,6 +52,29 @@ def test_entries_are_made_after_the_outcome_is_known():
     assert model.index("drop(verify_scope)") < model.index("Kind::ModelVerified")
 
 
+def test_android_alerts_are_fixed_texts_with_separate_switches():
+    kotlin = (ROOT / "android" / "WorkerAlerts.kt").read_text()
+    bridge = (SRC / "android_alerts.rs").read_text()
+    keys = set(re.findall(r'^        [A-Z]+\("(\w+)", \d+,', kotlin, re.M))
+    assert keys == {"connection", "jobs", "updates"}
+    assert keys == set(re.findall(r'data-alert="(\w+)"', HTML)) == set(re.findall(r'Ok\("(\w+)"\)', bridge))
+    # Only a key crosses the bridge, so no error text, address or token can be shown.
+    assert "fun show(context: Context, key: String): Boolean" in kotlin
+    show = kotlin[kotlin.index("fun show("):]
+    assert show.index("if (onScreen") < show.index("manager.notify(")
+    ids = re.findall(r'", (93\d\d), "', kotlin)
+    assert len(set(ids)) == 3
+    for other in ("WorkerPush.kt", "WorkerBackground.kt"):
+        assert not set(ids) & set(re.findall(r"\b93\d\d\b", (ROOT / "android" / other).read_text()))
+    assert "ALERTS_SOURCE.name" in (ROOT / "android" / "inject_package_installer.py").read_text()
+
+
+def test_the_test_app_tells_about_a_checked_update_before_installing():
+    source = (SRC / "android_test_update.rs").read_text()
+    assert source.index("APK ma inną wersję niż indeks") < source.index("android_alerts::show(") \
+        < source.index('jni_str!("install")')
+
+
 def test_page_counts_filters_mutes_and_clears():
     subprocess.run(["node", "-e", r"""
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
@@ -69,7 +92,13 @@ let state={state:'ok',revision:3,truncated:false,muted:{connection:false,jobs:fa
  entry('3','update_installed','updates','info',{read:true,version_code:1020}),entry('4','evil','jobs','error')]};
 let worker='worker_01',broken='',hold=null,changed;
 const calls=[];
-const invoke=async(name,args)=>{calls.push([name,args]);
+const alertBoxes=['jobs','connection','updates'].map(c=>{const e=new El();e.dataset.alert=c;e.checked=true;return e;});
+let alerts={state:'ok',allowed:true,on:{jobs:true,connection:true,updates:true}},alertCalls=[],alertError='';
+get('androidAlerts').hidden=true;
+const invoke=async(name,args)=>{
+ if(name==='worker_alerts'){alertCalls.push({...args});if(alertError&&Object.keys(args).length)throw alertError;if(args.category)alerts.on[args.category]=args.on;return structuredClone(alerts);}
+ if(name==='open_worker_alert_settings'){alertCalls.push(name);return;}
+ calls.push([name,args]);
  if(name==='worker_notifications'){if(hold)await hold;if(broken)throw broken;return structuredClone(state);}
  if(name==='clear_worker_notifications'){broken='';state.entries=[];state.revision=0;return;}
  if(args.revision!==state.revision)throw 'Lista powiadomień zmieniła się, odczytaj ją ponownie';
@@ -79,7 +108,7 @@ const invoke=async(name,args)=>{calls.push([name,args]);
 const context=vm.createContext({phoneSupported:false,console,
  connectionSnapshot:()=>({server:'https://arena.test',workerId:worker}),connectionIsCurrent:s=>s.workerId===worker,
  window:{__TAURI__:{core:{invoke},event:{listen:(n,f)=>{assert.equal(n,'worker-notifications-changed');changed=f;}}}},
- document:{hidden:false,getElementById:get,createElement:()=>new El(),querySelectorAll:()=>boxes,addEventListener(){}}});
+ document:{hidden:false,getElementById:get,createElement:()=>new El(),querySelectorAll:s=>s.startsWith('#androidAlerts')?alertBoxes:boxes,addEventListener(){}}});
 const tick=()=>new Promise(r=>setImmediate(r));
 const texts=()=>get('notificationList').children.map(li=>li.children[0].textContent);
 (async()=>{
@@ -108,6 +137,18 @@ const texts=()=>get('notificationList').children.map(li=>li.children[0].textCont
  get('notificationsClear').listeners.blur();get('notificationsClear').listeners.click();assert.equal(calls.length,before);
  await get('notificationsClear').listeners.click();assert.equal(calls[before][0],'clear_worker_notifications');
  assert.equal(get('notificationState').textContent,'Brak powiadomień.');
+ // Android notifications: separate switches, a refusal is explained, an error keeps the real state.
+ assert.equal(get('androidAlerts').hidden,false);assert.equal(get('androidAlertsAllow').hidden,true);
+ alertBoxes[1].checked=false;await get('androidAlerts').listeners.change({target:alertBoxes[1]});
+ assert.deepEqual(alertCalls.at(-1),{category:'connection',on:false,ask:false});
+ assert.deepEqual(alertBoxes.map(b=>b.checked),[true,false,true]);assert.equal(boxes[1].checked,true);
+ alerts.allowed=false;await context.refreshAlerts();assert.equal(get('androidAlertsAllow').hidden,false);
+ assert.match(get('androidAlertsState').textContent,/Android blokuje/);
+ await get('androidAlertsAllow').listeners.click();assert.deepEqual(alertCalls.at(-1),{ask:true});
+ await get('androidAlertsSettings').listeners.click();assert.equal(alertCalls.at(-1),'open_worker_alert_settings');
+ alertError='Android nie zmienił ustawień powiadomień';alertBoxes[1].checked=true;
+ await get('androidAlerts').listeners.change({target:alertBoxes[1]});
+ assert.equal(alertBoxes[1].checked,false);assert.equal(get('androidAlertsState').textContent,alertError);
  state={state:'unsupported'};await context.refreshNotifications();assert.equal(get('openNotifications').hidden,true);
 })().catch(e=>{console.error(e);process.exit(1);});
 """, str(PAGE), START], check=True, timeout=30)

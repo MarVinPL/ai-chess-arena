@@ -15,6 +15,7 @@ VAULT_SOURCE = ROOT / "android" / "WorkerCredentialVault.kt"
 QUIC_SOURCE = ROOT / "android" / "WorkerQuicTransport.kt"
 APK_SOURCE = ROOT / "android" / "WorkerApkDownloads.kt"
 PUSH_SOURCE = ROOT / "android" / "WorkerPush.kt"
+ALERTS_SOURCE = ROOT / "android" / "WorkerAlerts.kt"
 GRADLE = ROOT / "src-tauri" / "gen" / "android" / "app" / "build.gradle.kts"
 FIREBASE = '    implementation("com.google.firebase:firebase-messaging:26.0.3")\n'
 ANDROID = ROOT / "src-tauri" / "gen" / "android" / "app" / "src" / "main"
@@ -60,6 +61,7 @@ def add_push(root, app):
             raise RuntimeError("Generated Android dependencies layout changed")
         GRADLE.write_text(content.replace("\ndependencies {\n", "\ndependencies {\n" + FIREBASE, 1), encoding="utf-8")
     shutil.copyfile(PUSH_SOURCE, TARGET.parent / PUSH_SOURCE.name)
+    shutil.copyfile(ALERTS_SOURCE, TARGET.parent / ALERTS_SOURCE.name)
     permission = "android.permission.POST_NOTIFICATIONS"
     if not any(p.get(A + "name") == permission for p in root.findall("uses-permission")):
         root.insert(0, ET.Element("uses-permission", {A + "name": permission}))
@@ -74,7 +76,7 @@ def add_push(root, app):
                       {A + "name": "com.google.firebase.MESSAGING_EVENT"})
 
 def install():
-    if not MANIFEST.is_file() or not SOURCE.is_file() or not VAULT_SOURCE.is_file() or not QUIC_SOURCE.is_file() or not APK_SOURCE.is_file() or not PUSH_SOURCE.is_file() or not GRADLE.is_file():
+    if not MANIFEST.is_file() or not SOURCE.is_file() or not VAULT_SOURCE.is_file() or not QUIC_SOURCE.is_file() or not APK_SOURCE.is_file() or not PUSH_SOURCE.is_file() or not ALERTS_SOURCE.is_file() or not GRADLE.is_file():
         raise RuntimeError("Android Tauri init or installer source is missing")
     tree = ET.parse(MANIFEST)
     root = tree.getroot()

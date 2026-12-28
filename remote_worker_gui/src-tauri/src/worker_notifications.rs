@@ -362,13 +362,41 @@ impl ConnectionWatch {
     }
 }
 
+/// An outage long enough to pick the phone up for. Polls may come only once a
+/// minute while the app is hidden; a longer silence (the app slept) proves
+/// nothing, so the count starts again.
+#[derive(Debug, Default)]
+pub(crate) struct OutageWatch { since: Option<u64>, last_ms: u64, told: bool }
+
+const OUTAGE_MS: u64 = 3 * 60 * 1000;
+
+impl OutageWatch {
+    /// `Some(true)`: Android should be told; asked again until `told()`, so an
+    /// outage that began on screen is still reported after the app is left.
+    /// `Some(false)`: the connection is back and the notification is stale.
+    pub(crate) fn observe(&mut self, ok: bool, now: u64) -> Option<bool> {
+        let gap = now.checked_sub(self.last_ms).is_none_or(|d| d > 150_000);
+        self.last_ms = now;
+        if ok {
+            self.since = None;
+            return std::mem::take(&mut self.told).then_some(false);
+        }
+        if gap { self.since = None; }
+        let since = *self.since.get_or_insert(now);
+        (now - since >= OUTAGE_MS && !self.told).then_some(true)
+    }
+
+    pub(crate) fn told(&mut self) { self.told = true; }
+}
+
 #[cfg(target_os = "android")]
 mod live {
     use super::*;
-    use std::sync::{mpsc, Mutex, OnceLock};
+    use std::sync::{atomic::{AtomicBool, Ordering}, mpsc, Mutex, OnceLock};
 
     static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
-    static WATCH: Mutex<Option<(String, ConnectionWatch)>> = Mutex::new(None);
+    static WATCH: Mutex<Option<(String, ConnectionWatch, OutageWatch)>> = Mutex::new(None);
+    static JOBS_ALERT: AtomicBool = AtomicBool::new(false);
 
     pub(crate) fn store() -> Result<Store, String> {
         Ok(Store::new(crate::android_worker_token_store::journal_root()?.join("worker-notifications-v1")))
@@ -390,9 +418,16 @@ mod live {
             std::thread::Builder::new().name("worker-notifications".into()).spawn(move || {
                 for (scope, notice) in rx {
                     let added = store().and_then(|s| s.add(&scope, &notice, now_ms()?));
-                    if let (Ok(true), Some(app)) = (added, APP.get()) {
+                    if added != Ok(true) { continue; }
+                    if let Some(app) = APP.get() {
                         use tauri::Emitter;
                         let _ = app.emit("worker-notifications-changed", ());
+                    }
+                    match notice.kind {
+                        Kind::JobsStoppedByError if crate::android_alerts::show(Category::Jobs) == Ok(true) =>
+                            JOBS_ALERT.store(true, Ordering::Release),
+                        Kind::UpdateVerified => { let _ = crate::android_alerts::show(Category::Updates); }
+                        _ => {}
                     }
                 }
             }).ok().map(|_| tx)
@@ -400,15 +435,29 @@ mod live {
         if let Some(queue) = queue { let _ = queue.try_send((scope, notice)); }
     }
 
+    /// Off the caller's thread; a failure is never reported to it.
+    fn alert_connection(lost: bool) {
+        tauri::async_runtime::spawn_blocking(move || {
+            if !lost { let _ = crate::android_alerts::clear(Category::Connection); return; }
+            if crate::android_alerts::show(Category::Connection) == Ok(true) {
+                if let Ok(mut watch) = WATCH.lock() {
+                    if let Some((_, _, outage)) = watch.as_mut() { outage.told(); }
+                }
+            }
+        });
+    }
+
     /// Result of one existing authenticated poll; no request of its own.
     pub(crate) fn connection(server: &str, worker_id: &str, ok: bool) {
         let (Ok(scope), Ok(now)) = (scope(server, worker_id), now_ms()) else { return };
         let Ok(mut watch) = WATCH.lock() else { return };
-        if watch.as_ref().is_none_or(|(known, _)| *known != scope) {
-            *watch = Some((scope, ConnectionWatch::default()));
+        if watch.as_ref().is_none_or(|(known, _, _)| *known != scope) {
+            *watch = Some((scope, ConnectionWatch::default(), OutageWatch::default()));
         }
-        let change = watch.as_mut().and_then(|(_, w)| w.observe(ok, now));
+        let Some((_, state, outage)) = watch.as_mut() else { return };
+        let (change, alert) = (state.observe(ok, now), outage.observe(ok, now));
         drop(watch);
+        if let Some(lost) = alert { alert_connection(lost); }
         if let Some(kind) = change { note(server, worker_id, Notice::new(kind, "connection")); }
     }
 
@@ -416,8 +465,16 @@ mod live {
     pub(crate) fn job_step(server: &str, worker_id: &str, outcome: &Result<serde_json::Value, String>) {
         // The credential of this identity must have been opened by the poll.
         let bound = scope(server, worker_id).ok()
-            .is_some_and(|s| WATCH.lock().is_ok_and(|w| w.as_ref().is_some_and(|(known, _)| *known == s)));
+            .is_some_and(|s| WATCH.lock().is_ok_and(|w| w.as_ref().is_some_and(|(known, _, _)| *known == s)));
         if !bound { return; }
+        // Behind a hidden page this step is the only poll left.
+        if let Ok(state) = outcome {
+            connection(server, worker_id, state["state"] != "arena_unreachable");
+            // Started again, for example from the panel.
+            if JOBS_ALERT.swap(false, Ordering::AcqRel) {
+                tauri::async_runtime::spawn_blocking(|| crate::android_alerts::clear(Category::Jobs));
+            }
+        }
         match outcome {
             Err(_) => note(server, worker_id, Notice::new(Kind::JobsStoppedByError, "jobs")),
             Ok(state) if state["state"] == "stop_report_delivered" => {
@@ -620,6 +677,30 @@ mod tests {
         assert_eq!(poll(&mut w, false, 8000), None);
         assert_eq!(poll(&mut w, false, 3_600_000), None);
         assert_eq!(poll(&mut w, true, 8000), None);
+    }
+
+    #[test]
+    fn a_long_outage_is_told_once_and_taken_back() {
+        let mut w = OutageWatch::default();
+        let mut at = 1_000_000;
+        let mut poll = |w: &mut OutageWatch, ok, step| { at += step; w.observe(ok, at) };
+        // A minute between polls of a hidden app is still one outage.
+        for _ in 0..3 { assert_eq!(poll(&mut w, false, 60_000), None); }
+        assert_eq!(poll(&mut w, false, 60_000), Some(true));
+        // Not shown because the app was on screen: asked again.
+        assert_eq!(poll(&mut w, false, 7000), Some(true));
+        w.told();
+        assert_eq!(poll(&mut w, false, 7000), None);
+        assert_eq!(poll(&mut w, true, 7000), Some(false));
+        assert_eq!(poll(&mut w, true, 7000), None);
+        // Failures around a sleep are not one outage; one success ends it.
+        assert_eq!(poll(&mut w, false, 7000), None);
+        assert_eq!(poll(&mut w, false, 3_600_000), None);
+        assert_eq!(poll(&mut w, false, 120_000), None);
+        assert_eq!(poll(&mut w, true, 7000), None);
+        assert_eq!(poll(&mut w, false, 120_000), None);
+        // A clock moved back starts the count again.
+        assert_eq!(w.observe(false, 5), None);
     }
 
     #[test]

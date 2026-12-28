@@ -118,6 +118,8 @@ object WorkerPush {
             manager.createNotificationChannel(
                 NotificationChannel(CHANNEL, "Polecenia z panelu Areny", NotificationManager.IMPORTANCE_HIGH))
         }
+        // This one opens the installer, so it replaces "Aktualizacja jest gotowa".
+        WorkerAlerts.clear(context, "updates")
         manager.notify(CONFIRM_ID, NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentTitle("Aktualizacja czeka na potwierdzenie")
