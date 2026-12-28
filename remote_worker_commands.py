@@ -305,7 +305,8 @@ class WorkerCommands:
         now. The ordered update then stands for the Admin's "Zezwól na aktualizację
         teraz": the same check either confirms the idle phone for 30 seconds or
         records the command as refused. It never reserves or authorizes the install,
-        needs the same server switch, and a command from Claude cannot open it.
+        needs the same server switch. Claude's order counts too: it exists only while
+        the Admin's per-Worker switch for Claude is on (switching it off refuses it).
         """
         if (not isinstance(command_id, str) or not _ID.fullmatch(command_id)
                 or not ((outcome == 'done' and reason is None) or (outcome == 'refused' and reason in REASONS))
@@ -320,7 +321,7 @@ class WorkerCommands:
             db.execute('BEGIN IMMEDIATE')
             now = self.clock()
             self._authenticated(db, worker_id, machine_token, now)
-            row = db.execute('SELECT state,reason,kind,actor FROM worker_remote_commands WHERE command_id=? AND worker_id=?',
+            row = db.execute('SELECT state,reason,kind FROM worker_remote_commands WHERE command_id=? AND worker_id=?',
                              (command_id, worker_id)).fetchone()
             if install and (row is None or row[2] != 'update' or row[0] != 'delivered'):
                 raise ValueError('No update is being installed')
@@ -333,8 +334,7 @@ class WorkerCommands:
         if install:
             from remote_worker_jobs import DurableWorkerJobs
             from worker_update_window_admin import enabled
-            refusal = ('Okno aktualizacji jest wyłączone na serwerze' if not enabled() else
-                       'Aktualizację oficjalnej aplikacji zleca tylko Admin w panelu' if row[3] == AGENT else None)
+            refusal = None if enabled() else 'Okno aktualizacji jest wyłączone na serwerze'
             try:
                 if refusal is None:
                     DurableWorkerJobs(self.path, clock=self.clock).attest_idle_for_update(
