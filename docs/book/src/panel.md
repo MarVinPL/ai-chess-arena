@@ -83,7 +83,7 @@ Obsługa sesji i Origin znajduje się w `web_panel_backend.py`, odczyty i ekspor
 
 ## Karty live telemetrii i gotowości Workerów (#649)
 
-Widok `/remote-workers` (`remote_workers.html`, `web/js/remote-workers.js`, `web/css/remote-workers.css`) wyświetla pasek podsumowania (`#worker-summary`) oraz kafelki telemetrii na żywo dla każdego Workera: załadowany model, `tok/s` (lub `—` przy braku pomiaru), CPU, RAM, baterię, stan termiczny/temperaturę, odznakę i szczegóły gotowości (`Gotowy` / `Zajęty` / `Niegotowy` z listą przyczyn), aktywny przydział oraz historię ostatnich zadań. Zachowano wszystkie dotychczasowe identyfikatory DOM, etykiety tekstowe oraz kolejność fokusu klawiatury.
+Widok `/remote-workers` (`remote_workers.html`, `web/js/remote-workers.js`, `web/css/remote-workers.css`) wyświetla pasek podsumowania (`#worker-summary`) oraz kafelki telemetrii na żywo dla każdego Workera: załadowany model, `tok/s` (lub `—` przy braku pomiaru), CPU, RAM, baterię, temperaturę baterii w °C i nagrzanie (procent progu ograniczania wydajności) razem ze stanem termicznym (starsza aplikacja wysyła tylko stan termiczny), odznakę i szczegóły gotowości (`Gotowy` / `Zajęty` / `Niegotowy` z listą przyczyn), aktywny przydział oraz historię ostatnich zadań. Zachowano wszystkie dotychczasowe identyfikatory DOM, etykiety tekstowe oraz kolejność fokusu klawiatury.
 
 ## Tabela krzyżowa H2H oraz podgląd PGN i Lichess (#648)
 
@@ -275,6 +275,8 @@ W widoku partii zawodnik, na którego ruch czeka Arena, ma podświetloną nazwę
 
 ## Podgląd na żywo pod linkiem (#1047)
 
-Pod tajnym linkiem `/podglad/<turniej>-<kod>` każdy może bez logowania oglądać trwający turniej: szachownicę, ruchy, nazwy modeli i wyniki zakończonych partii. Strona odświeża się sama i nie ma żadnego sterowania. Nagłówek zaczyna się od numeru turnieju (ten sam co w linku), np. „Turniej #10”.
+Pod tajnym linkiem `/podglad/<turniej>-<kod>` każdy może bez logowania oglądać trwający turniej: szachownicę, ruchy, nazwy modeli i wyniki zakończonych partii. Strona odświeża się sama i nie ma żadnego sterowania. Nagłówek zaczyna się od numeru turnieju (ten sam co w linku), np. „Turniej #10”. Pod nim jest wynik turnieju, po jednej linijce na model. Nazwy modeli są skrócone (np. „Llama 3.2 3B”), chyba że dwa różne modele wyglądałyby wtedy tak samo. Każda zakończona partia ma osobne linijki na białe, czarne, wynik i liczbę półruchów.
+
+Stały link `/podglad/najnowszy-<kod>` (#1070) zawsze pokazuje trwający turniej, a gdy żaden nie trwa, najnowszy. Kto go ma, widzi też wszystkie następne turnieje.
 
 Gdy turniej nie trwa, ten sam link pokazuje „Teraz nie trwa żadna partia” i same wyniki. Otwarta strona sama wraca do szachownicy, gdy turniej ruszy. Link tworzy się na serwerze (rozdział CI/CD), panel nie ma do tego przycisku.

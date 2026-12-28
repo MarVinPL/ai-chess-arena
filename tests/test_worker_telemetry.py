@@ -163,6 +163,38 @@ def test_profile_is_separate_and_report_only_accepts_public_fields(setup_store):
         store.record(resources(epoch, 2, now[0] + 301), token)
 
 
+def test_battery_temperature_is_stored_and_aggregated_in_celsius(setup_store):
+    store, _, token, now = setup_store
+    epoch = store.set_consent(WORKER, token, enabled=True)['consent_epoch']
+    # A phone left in the cold reports a valid reading below zero.
+    for sequence, value in enumerate((36.5, None, -4.0), 1):
+        store.record(replace(resources(epoch, sequence, now[0]),
+                             payload={'battery_temperature_c': value}), token)
+    assert store.snapshot(WORKER)['resources']['payload'] == {'battery_temperature_c': -4.0}
+    assert store.aggregate_history(WORKER)[0]['counters'] == {
+        'battery_temperature_c': {'count': 2, 'min': -4.0, 'max': 36.5, 'sum': 32.5}
+    }
+    for value in (True, '36', float('nan'), float('inf'), -40.1, 120.1):
+        with pytest.raises(ValueError, match='temperature'):
+            store.record(replace(resources(epoch, 4, now[0]),
+                                 payload={'battery_temperature_c': value}), token)
+
+
+def test_thermal_headroom_is_stored_above_the_throttling_threshold(setup_store):
+    store, _, token, now = setup_store
+    epoch = store.set_consent(WORKER, token, enabled=True)['consent_epoch']
+    # 1.0 is the threshold itself; Android reports more on an overheated phone.
+    for sequence, value in enumerate((0, 1.25), 1):
+        store.record(replace(resources(epoch, sequence, now[0]),
+                             payload={'thermal_headroom': value}), token)
+    assert store.snapshot(WORKER)['resources']['payload'] == {'thermal_headroom': 1.25}
+    assert store.aggregate_history(WORKER)[0]['counters']['thermal_headroom']['max'] == 1.25
+    for value in (True, '1', float('nan'), float('inf'), -0.1, 10.1):
+        with pytest.raises(ValueError):
+            store.record(replace(resources(epoch, 3, now[0]),
+                                 payload={'thermal_headroom': value}), token)
+
+
 def test_report_rolls_back_when_aggregate_write_fails(setup_store):
     store, _, token, now = setup_store
     epoch = store.set_consent(WORKER, token, enabled=True)['consent_epoch']

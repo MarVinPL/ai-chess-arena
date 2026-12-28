@@ -7,7 +7,6 @@
  const IDLE='Teraz nie trwa żadna partia',WAITS='. Strona sama pokaże następną.';
  const STATUS={planned:IDLE+': turniej jeszcze się nie zaczął'+WAITS,stopped:IDLE+': turniej jest wstrzymany'+WAITS,failed:IDLE+': turniej przerwał błąd'+WAITS,completed:IDLE+': turniej się zakończył.'};
  const RESULT={'1-0':'wygrały białe','0-1':'wygrały czarne','1/2-1/2':'remis'};
- const NUMBER=location.pathname.split('/')[2].split('-')[0];
  let drawn='';
 
  const resultText=result=>result?result+' ('+RESULT[result]+')':'nierozstrzygnięta';
@@ -66,17 +65,26 @@
   host.classList.toggle('turn',turn);
  }
 
+ function drawScore(score,status){
+  const host=$('score');
+  host.hidden=!score.length;
+  const points=row=>String(row.points).replace('.',',');
+  const lines=[status==='completed'?'Wynik turnieju':'Stan turnieju',...score.map(row=>row.name+': '+points(row))];
+  setText(host,lines.join('\n'));
+ }
+
  function render(data){
   const game=data.game,t=data.tournament;
-  setText($('title'),'Turniej #'+NUMBER+(t.name?': '+t.name:''));
-  document.title='Turniej #'+NUMBER+' · podgląd na żywo';
+  setText($('title'),'Turniej #'+t.number+(t.name?': '+t.name:''));
+  document.title='Turniej #'+t.number+' · podgląd na żywo';
+  drawScore(data.score,t.status);
   const playing=Boolean(game&&!game.finished);
   let status=STATUS[t.status]||'Zaraz zacznie się partia.';
   if(playing)status='Na żywo: partia '+game.number+' z '+Math.max(t.games_planned,game.number);
   else if(game)status='Partia '+game.number+' zakończona: '+resultText(game.result)+'. Czekam na następną.';
   setText($('status'),status);
   $('status').className=playing?'live':'';
-  const key=JSON.stringify([game,t.status,data.results]);
+  const key=JSON.stringify([t.number,game,t.status,data.results]);
   if(key===drawn)return;
   drawn=key;
   $('game').hidden=$('moves-box').hidden=!game;
@@ -88,7 +96,12 @@
   $('results-box').hidden=!data.results.length;
   $('results').replaceChildren(...data.results.map(row=>{
    const item=document.createElement('li');
-   item.textContent=row.number+'. '+row.white+' – '+row.black+': '+resultText(row.result)+', półruchy: '+row.moves;
+   for(const [text,tag] of [['Partia '+row.number,'strong'],['Białe: '+row.white,'span'],['Czarne: '+row.black,'span'],
+     ['Wynik: '+resultText(row.result),'span'],['Półruchy: '+row.moves,'span']]){
+    const line=document.createElement(tag);
+    line.textContent=text;
+    item.append(line);
+   }
    return item;
   }));
  }

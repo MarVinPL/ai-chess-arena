@@ -366,13 +366,17 @@
   }
 
   function formatThermal(samples) {
-    if (Number.isFinite(samples?.temperature_c)) {
-      return formatNumber(samples.temperature_c, ' °C');
+    const parts = [];
+    if (Number.isFinite(samples?.battery_temperature_c)) {
+      parts.push(formatNumber(samples.battery_temperature_c, ' °C (bateria)'));
+    }
+    if (Number.isFinite(samples?.thermal_headroom)) {
+      parts.push('nagrzanie ' + Math.round(samples.thermal_headroom * 100) + '%');
     }
     if (Number.isInteger(samples?.thermal_status) && samples.thermal_status in thermalLabels) {
-      return thermalLabels[samples.thermal_status];
+      parts.push(thermalLabels[samples.thermal_status]);
     }
-    return '—';
+    return parts.join(' · ') || '—';
   }
 
   function buildKpis(worker) {
