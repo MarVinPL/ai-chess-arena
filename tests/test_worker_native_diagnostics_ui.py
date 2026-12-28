@@ -638,7 +638,7 @@ def test_resource_revisions_are_local_history_and_never_admission():
     assert "if force && matches!(operation, Operation::Prepare | Operation::Reuse)" in gate
     assert "let energy = self.forced_energy.take()?" in gate
     assert "verify_execution(&self.preferences, false).ok()?" in gate
-    assert gate.count("crate::android_resource_snapshot::safety_energy()?") == 1
+    assert gate.count("crate::android_resource_snapshot::safety_energy(operation.plays())?") == 1
     entry = quic.split("pub(crate) async fn download_reserved_preparation", 1)[1].split("pub(crate) fn probe_protocol", 1)[0]
     assert entry.index("PreparationRevisionScope::begin(&_operation)") < entry.index("fetch_resource_reservation(")
     assert entry.index("authorization.check_reserved(") < entry.index("gate.checked_preparation(")

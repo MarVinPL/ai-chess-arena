@@ -276,7 +276,7 @@ pub(crate) mod android {
             .ok_or("Brak pobranego modelu GGUF")?.len();
         let live = LiveScope::begin();
         let started = live.0;
-        let before = safety_energy()?;
+        let before = safety_energy(false)?;
         let samples: Arc<Mutex<Vec<Sample>>> = Arc::default();
         let runtime: Arc<Mutex<Option<serde_json::Value>>> = Arc::default();
         let observations = OwnerObservations::default();
@@ -330,7 +330,7 @@ pub(crate) mod android {
         let ms = |ns: Option<u64>| ns.map(|ns| ns as f64 / 1e6);
         let times = observations.snapshot();
         // Hidden app: the reading is refused and stays unknown.
-        let after = safety_energy().ok();
+        let after = safety_energy(false).ok();
         let runtime = runtime.lock().map_err(|_| "Stan pomiaru niedostępny")?.take();
         append(store, Run {
             schema_version: 1, measurement_id: crate::android_update_coordinator::random_nonce()?,

@@ -17,6 +17,15 @@ pub(crate) enum Operation {
     Benchmark,
 }
 
+impl Operation {
+    /// #1039: only playing goes on with the screen off. Model downloads and
+    /// speed measurements still need the app on the screen.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub(crate) fn plays(self) -> bool {
+        matches!(self, Operation::Load | Operation::Inference)
+    }
+}
+
 fn configured<T: Copy>(p: &Preference<T>) -> Result<T, String> {
     match p {
         Preference::Configured(v) => Ok(*v),
@@ -524,7 +533,7 @@ pub(crate) mod platform {
                     .last_energy
                     .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(2))
             {
-                let energy = crate::android_resource_snapshot::safety_energy()?;
+                let energy = crate::android_resource_snapshot::safety_energy(operation.plays())?;
                 let sampled = CheckTime::capture();
                 check(&self.preferences.limits, operation, energy, self.memory(operation)?)?;
                 self.last_energy = Some(now);
@@ -608,6 +617,14 @@ pub(crate) fn synthetic_preparation(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_playing_goes_on_with_the_screen_off() {
+        assert!(Operation::Load.plays() && Operation::Inference.plays());
+        for operation in [Operation::Prepare, Operation::Reuse, Operation::Benchmark] {
+            assert!(!operation.plays());
+        }
+    }
     fn limits() -> Limits {
         Limits {
             ram_reserve_bytes: Preference::Configured(0),

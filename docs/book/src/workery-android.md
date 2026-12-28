@@ -442,7 +442,11 @@ Test z 28.12.2026 (HyperOS, oba Workery 0.1.23, „Działaj w tle” włączone)
 - Po obudzeniu strona dostaje powód zatrzymania albo informację o Starcie z panelu.
 - Bez „Działaj w tle”, po „Wyłącz” w powiadomieniu i po usunięciu z ostatnich aplikacji zastępstwo nie pracuje.
 
-Test na telefonie z 28.12.2026 (HyperOS, testowy Worker 0.1.25-test.48, bez przydzielonego zadania): przez 10 minut przy zgaszonym ekranie telefon zgłaszał się co ok. 8 sekund, z jedną przerwą do 29 sekund przy przejęciu. Po usunięciu z ostatnich aplikacji przestał się zgłaszać i pokazał powiadomienie „Worker został zamknięty”. NOT VERIFIED: nowy ruch w partii wzięty przy zgaszonym ekranie, praca na baterii (Doze) i czas ruchu (wcześniej 157 s zamiast ok. 72 s).
+Test na telefonie z 28.12.2026 (HyperOS, testowy Worker 0.1.25-test.48, bez przydzielonego zadania): przez 10 minut przy zgaszonym ekranie telefon zgłaszał się co ok. 8 sekund, z jedną przerwą do 29 sekund przy przejęciu. Po usunięciu z ostatnich aplikacji przestał się zgłaszać i pokazał powiadomienie „Worker został zamknięty”.
+
+Próba w partii z 28.12.2026 (oba Workery 0.1.27, na baterii): Worker z silnikiem nord dokończył ruch po zgaszeniu ekranu, a Worker z llama.cpp przerywał każde zadanie błędem „Local resource operation requires foreground”. Bramka zasobów czyta przed startem modelu i w trakcie ruchu baterię i temperaturę, a pozwalała na to tylko aplikacji widocznej na ekranie. Teraz ładowanie modelu i liczenie ruchu przechodzą także wtedy, gdy działa usługa „Działaj w tle”; limity baterii, temperatury, ładowania i RAM obowiązują bez zmian. Pobieranie modelu i pomiar szybkości nadal wymagają aplikacji na ekranie.
+
+NOT VERIFIED: ta poprawka na telefonie, nowy ruch w partii wzięty przy zgaszonym ekranie, praca na baterii w Doze i czas ruchu (wcześniej 157 s zamiast ok. 72 s).
 
 „Włącz pomiary” i „Wyłącz pomiary” zapisują ten sam przełącznik co „Pokazuj bieżące zasoby na tym urządzeniu”. Nowa rewizja preferencji przerwałaby liczony ruch, więc telefon czeka do minuty na przerwę między ruchami, a potem odmawia jako zajęty. Polecenie nie włącza udostępniania: próbki trafiają do Areny dopiero po zgodzie na telefonie, a powstają tylko, gdy aplikacja jest na ekranie. Aplikacja bez obsługi tego polecenia nie odpowie i wygaśnie ono w panelu.
 
