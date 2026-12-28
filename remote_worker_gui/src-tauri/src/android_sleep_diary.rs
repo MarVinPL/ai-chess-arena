@@ -80,7 +80,7 @@ pub(crate) fn last_at(batch: &Value) -> Option<i64> {
 #[cfg(target_os = "android")]
 mod live {
     use super::*;
-    use crate::android_nord_dm::{object_to_string, with_app_class};
+    use crate::{android_nord_dm::with_app_class, jni_bridge::object_to_string};
     use jni::objects::JValue;
     use std::sync::Mutex;
 
@@ -123,7 +123,7 @@ mod live {
             let batch = env.call_static_method(class, jni::jni_str!("pending"),
                 jni::jni_sig!("(Landroid/content/Context;I)Ljava/lang/String;"),
                 &[JValue::Object(context), JValue::Int(BATCH)])?.l()?;
-            object_to_string(env, batch)
+            Ok(object_to_string(env, batch)?)
         })?;
         serde_json::from_str(&text).map_err(|_| FAILED.into())
     }
