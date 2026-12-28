@@ -478,4 +478,22 @@ Przycisk „Powiadomienia” w nagłówku pokazuje historię z tego telefonu z o
 - Zapis leży w prywatnym katalogu `noBackupFilesDir/worker-notifications-v1`, osobno dla każdej pary adres Areny i identyfikator Workera (najwyżej 8 par, 500 wpisów na parę). Zawiera zamknięte kody, czas i liczby, bez tokenów, adresów, pozycji i treści błędów.
 - Zapis przerwany w połowie zostawia poprzednią wersję. Uszkodzona historia jest zgłaszana jako niedostępna, a nie jako pusta. Usuwa ją tylko „Usuń historię”, które kasuje historię wszystkich par.
 
-Ruchy w partii nie tworzą wpisów. Pobieranie paczki Qwen4 (nord), aktualizacje aplikacji testowej i nowe powiadomienia systemowe Androida z podziałem na kategorie nie są jeszcze podłączone. Na telefonie: NOT VERIFIED.
+Ruchy w partii nie tworzą wpisów. Pobieranie paczki Qwen4 (nord) i aktualizacje aplikacji testowej nie są jeszcze wpisywane do historii. Na telefonie: NOT VERIFIED.
+
+### Powiadomienia Androida
+
+Gdy aplikacji nie ma na ekranie, Android powiadamia o trzech sprawach. Każda ma własny przełącznik („Powiadomienia” → „Powiadomienia na telefonie”, domyślnie włączony) i własny kanał w ustawieniach Androida.
+
+| Powiadomienie | Kiedy |
+| --- | --- |
+| Telefon przestał przyjmować zadania | krok zadania zakończył się błędem, którego telefon sam nie ponawia |
+| Brak połączenia z Areną | kolejne odczyty zawodzą co najmniej 3 minuty; powrót połączenia usuwa powiadomienie |
+| Aktualizacja jest gotowa | APK pobrane, a podpis, pakiet i wersja sprawdzone; także w aplikacji testowej |
+
+- Treść jest stała: bez tokenów, adresów, pozycji i treści błędu. Dotknięcie otwiera aplikację, a otwarcie aplikacji usuwa te powiadomienia.
+- Nie ma nowych zapytań do Areny ani nowych uprawnień. W tle brak połączenia wykrywa tylko odbieranie zadań („Działaj w tle” i Start).
+- Po zgaszeniu ekranu odczyty mogą stanąć (#1039). Wtedy powiadomienie o połączeniu przychodzi dopiero po włączeniu ekranu i 3 minutach nieudanych odczytów.
+- Gdy Android czeka na zgodę na instalację, powiadomienie z oknem instalacji zastępuje „Aktualizacja jest gotowa”.
+- Wyłączenie kategorii na liście w aplikacji nie wyłącza powiadomień Androida i odwrotnie.
+
+Na telefonie: NOT VERIFIED.

@@ -66,7 +66,7 @@ const measure = () => {
         await page.goto('http://worker.test/');
         await page.evaluate(({ zoom, compare }) => {
           // Everything a phone can show at once; the native side reveals these.
-          for (const id of ['panelControl', 'backgroundWork', 'workerEngines', 'phoneModelDownload', 'nativePreferencesPanel', 'androidHardwarePanel', 'nativeDiagnostics', 'updateFallback'])
+          for (const id of ['panelControl', 'backgroundWork', 'workerEngines', 'phoneModelDownload', 'nativePreferencesPanel', 'androidHardwarePanel', 'nativeDiagnostics', 'updateFallback', 'notificationCenter', 'androidAlerts', 'androidAlertsAllow'])
             document.getElementById(id).hidden = false;
           for (const details of document.querySelectorAll('details')) details.open = true;
           if (compare) for (const id of ['compareTabLink', 'worker-tab-compare']) document.getElementById(id).hidden = false;
