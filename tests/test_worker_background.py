@@ -124,3 +124,44 @@ global.window={arenaBackground:false,__TAURI__:{core:{invoke:async(n,a)=>{calls.
 })().catch(e=>{console.error(e);process.exit(1);});
 """
     subprocess.run(["node", "-e", harness], check=True)
+
+
+def test_native_code_hears_every_end_of_taking_jobs():
+    """#1039: it goes on while the page sleeps, so a stop it missed would keep the phone playing."""
+    if not shutil.which("node"):
+        pytest.skip("node is not installed")
+    html = (ROOT / "remote_worker_gui" / "public" / "index.html").read_text()
+    script = html[html.index("let phoneJobsWereOn="):html.index("// Without \"Działaj w tle\" the app works only")]
+    harness = """
+const assert=require('node:assert/strict');
+const told=[];
+global.window={__TAURI__:{core:{invoke:async(name,args)=>{told.push([name,args.pressed]);}}}};
+global.document={getElementById:()=>null};
+let phoneWorkerEnabled=false,phoneSupported=true,phonePaired=true,resumeReadinessState=null;
+const showComputeStatus=()=>{},keepScreenForJobs=async()=>{},phoneStartButton={},phoneStopButton={};
+""" + script + """
+refreshPhoneButtons();refreshPhoneButtons();
+assert.deepEqual(told,[['stop_phone_jobs',false]]); // a new page begins stopped, said once
+phoneWorkerEnabled=true;refreshPhoneButtons();assert.equal(told.length,1);
+phoneWorkerEnabled=false;refreshPhoneButtons();refreshPhoneButtons();assert.equal(told.length,2);
+"""
+    subprocess.run(["node", "-e", harness], check=True)
+
+
+def test_stand_in_works_only_with_the_service_and_one_step_at_a_time():
+    native = (ROOT / "remote_worker_gui" / "src-tauri" / "src" / "android_screen_off.rs").read_text()
+    jobs = native[native.index("fn job_tick()"):native.index("fn panel_tick()")]
+    assert jobs.index("service_runs()") < jobs.index("STEP.try_lock()") < jobs.index("run_phone_step(")
+    panel = native[native.index("fn panel_tick()"):native.index("async fn report(")]
+    assert panel.index("service_runs()") < panel.index("ask_panel_command(")
+    page = native[native.index("async fn page_step("):native.index("fn page_stops(pressed")]
+    assert page.index("STEP.lock()") < page.index("page_step_refused(") < page.index("run_phone_step(")
+
+
+def test_closing_the_app_is_said_before_the_service_ends():
+    service = (ANDROID / "WorkerBackground.kt").read_text().split("class WorkerBackgroundService", 1)[1]
+    removed = service[service.index("fun onTaskRemoved("):service.index("fun onDestroy(")]
+    assert removed.index("handledInBackground = false") < removed.index("WorkerAlerts.showClosed(this)") \
+        < removed.index("stopSelf()")
+    # Switching the service off, also for an update, is no closing.
+    assert (ANDROID / "WorkerBackground.kt").read_text().count("showClosed(") == 1

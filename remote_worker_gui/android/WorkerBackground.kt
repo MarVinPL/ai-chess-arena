@@ -35,6 +35,10 @@ object WorkerBackground {
     fun isEnabled(context: Context): Boolean =
         context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).getBoolean("enabled", false)
 
+    /** #1039: only with the service running may native code work for a sleeping page. */
+    @JvmStatic
+    fun isRunning(): Boolean = WorkerPush.handledInBackground
+
     /** Stores the switch and starts or stops the service; call while the app is visible. */
     @JvmStatic
     fun setEnabled(context: Context, on: Boolean): Boolean {
@@ -189,8 +193,13 @@ class WorkerBackgroundService : Service() {
         return START_NOT_STICKY
     }
 
-    /** Swiped away from recent apps: the page is gone, so stop claiming to listen. */
+    /**
+     * Swiped away from recent apps: the page is gone, so stop claiming to listen and say so.
+     * Some systems (possibly HyperOS) kill the app without this call; then nothing can be shown.
+     */
     override fun onTaskRemoved(rootIntent: Intent?) {
+        WorkerPush.handledInBackground = false
+        runCatching { WorkerAlerts.showClosed(this) }
         stopSelf()
     }
 

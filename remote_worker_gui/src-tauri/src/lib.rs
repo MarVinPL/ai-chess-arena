@@ -106,6 +106,10 @@ mod android_push;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod android_test_update;
 mod android_background;
+// Issue #1039: takes jobs and panel commands while the page sleeps.
+#[cfg(any(target_os = "android", test))]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod android_screen_off;
 // Issue #869: v5 Arena jobs on the nord engine.
 #[cfg(target_os = "android")]
 mod android_nord_executor;
@@ -1086,21 +1090,24 @@ async fn downloaded_phone_models() -> Result<serde_json::Value, String> {
 #[tauri::command]
 async fn poll_panel_command(server: String, worker_id: String, allowed: bool) -> Result<serde_json::Value, String> {
     #[cfg(target_os = "android")]
-    {
-        let cached = downloaded_digests();
-        // With the switch off nothing about the comparison leaves the phone.
-        let comparison = if allowed {
-            tauri::async_runtime::spawn_blocking(|| engine_comparison_dir().ok()
-                .map(|dir| android_engine_comparison::report(&dir))).await.ok().flatten()
-        } else { None };
-        let speed = if allowed {
-            tauri::async_runtime::spawn_blocking(|| speed_benchmark_file().ok()
-                .map(|file| android_speed_benchmark::report(&file))).await.ok().flatten()
-        } else { None };
-        android_update_coordinator::poll_panel_command(&server, &worker_id, allowed, cached, comparison, speed).await
-    }
+    { android_screen_off::page_poll(server, worker_id, allowed).await }
     #[cfg(not(target_os = "android"))]
     { let _ = (server, worker_id, allowed); Err("Android required".into()) }
+}
+
+#[cfg(target_os = "android")]
+pub(crate) async fn ask_panel_command(server: &str, worker_id: &str, allowed: bool) -> Result<serde_json::Value, String> {
+    let cached = downloaded_digests();
+    // With the switch off nothing about the comparison leaves the phone.
+    let comparison = if allowed {
+        tauri::async_runtime::spawn_blocking(|| engine_comparison_dir().ok()
+            .map(|dir| android_engine_comparison::report(&dir))).await.ok().flatten()
+    } else { None };
+    let speed = if allowed {
+        tauri::async_runtime::spawn_blocking(|| speed_benchmark_file().ok()
+            .map(|file| android_speed_benchmark::report(&file))).await.ok().flatten()
+    } else { None };
+    android_update_coordinator::poll_panel_command(server, worker_id, allowed, cached, comparison, speed).await
 }
 
 #[tauri::command]
@@ -2253,19 +2260,35 @@ async fn check_phone_stop_gate(
 async fn execute_phone_inference_once(
     server: String, worker_id: String,
 ) -> Result<serde_json::Value, String> {
+    // #1039: one step at a time, shared with the stand-in for a sleeping page.
     #[cfg(target_os = "android")]
-    {
-        let outcome = execute_phone_inference_step(server.clone(), worker_id.clone()).await
-            .or_else(|error| match arena_link::retry_state(&error) {
-                Some(state) => Ok(serde_json::json!({"state": state})),
-                None => Err(error),
-            });
-        // Issue #487: display-only, after the outcome is already decided.
-        worker_notifications::job_step(&server, &worker_id, &outcome);
-        outcome
-    }
+    { android_screen_off::page_step(server, worker_id).await }
     #[cfg(not(target_os = "android"))]
     execute_phone_inference_step(server, worker_id).await
+}
+
+/// One job step and its place in the local history, for the page and its stand-in.
+#[cfg(target_os = "android")]
+pub(crate) async fn run_phone_step(
+    server: String, worker_id: String,
+) -> Result<serde_json::Value, String> {
+    let outcome = execute_phone_inference_step(server.clone(), worker_id.clone()).await
+        .or_else(|error| match arena_link::retry_state(&error) {
+            Some(state) => Ok(serde_json::json!({"state": state})),
+            None => Err(error),
+        });
+    // Issue #487: display-only, after the outcome is already decided.
+    worker_notifications::job_step(&server, &worker_id, &outcome);
+    outcome
+}
+
+/// #1039: the page no longer takes jobs; `pressed` = Stop on the phone.
+#[tauri::command]
+fn stop_phone_jobs(pressed: bool) {
+    #[cfg(target_os = "android")]
+    android_screen_off::page_stops(pressed);
+    #[cfg(not(target_os = "android"))]
+    let _ = pressed;
 }
 
 async fn execute_phone_inference_step(
@@ -3056,7 +3079,7 @@ pub fn run() {
             let _ = app;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![check_windows_update, install_windows_update, open_update_page, worker_version, worker_status, inspect_phone_model_storage, inspect_embedded_llama_engine, prepare_reserved_phone_gguf, downloaded_phone_models, list_phone_models, download_phone_model, nord_experiment_status, list_worker_engines, set_worker_engine_enabled, nord_experiment_download, nord_experiment_cancel, nord_experiment_notifications, nord_experiment_remove, nord_experiment_test, engine_comparison_status, engine_comparison_start, engine_comparison_pause, engine_comparison_results, engine_comparison_reset, speed_benchmark_status, speed_benchmark_start, speed_benchmark_stop, speed_benchmark_clear, test_app_update_check, test_app_update_install, background_mode, background_battery, background_status, suspend_background_for_update, open_autostart_settings, shared_model_folder, benchmark_reserved_phone_gguf, inspect_phone_quic_protocol, inspect_android_hardware_profile, read_local_resource_preferences, initialize_local_resource_preferences, save_local_resource_preferences, set_local_resource_monitoring, inspect_android_resource_snapshot, set_telemetry_sharing, sync_worker_telemetry, reconcile_telemetry_consent, pause_worker_telemetry, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, report_worker_version, preview_worker_job, poll_panel_command, report_panel_command, register_panel_push, network_is_metered, remove_phone_model, check_worker_release, read_worker_release_notes, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, open_install_permission, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, worker_notifications, mark_worker_notifications_read, mute_worker_notifications, clear_worker_notifications, worker_alerts, open_worker_alert_settings, execute_phone_inference_once, phone_inference_supported, reconcile_idle_phone_after_update, #[cfg(target_os = "android")] inspect_worker_credential_diagnostic])
+        .invoke_handler(tauri::generate_handler![check_windows_update, install_windows_update, open_update_page, worker_version, worker_status, inspect_phone_model_storage, inspect_embedded_llama_engine, prepare_reserved_phone_gguf, downloaded_phone_models, list_phone_models, download_phone_model, nord_experiment_status, list_worker_engines, set_worker_engine_enabled, nord_experiment_download, nord_experiment_cancel, nord_experiment_notifications, nord_experiment_remove, nord_experiment_test, engine_comparison_status, engine_comparison_start, engine_comparison_pause, engine_comparison_results, engine_comparison_reset, speed_benchmark_status, speed_benchmark_start, speed_benchmark_stop, speed_benchmark_clear, test_app_update_check, test_app_update_install, background_mode, background_battery, background_status, suspend_background_for_update, open_autostart_settings, shared_model_folder, benchmark_reserved_phone_gguf, inspect_phone_quic_protocol, inspect_android_hardware_profile, read_local_resource_preferences, initialize_local_resource_preferences, save_local_resource_preferences, set_local_resource_monitoring, inspect_android_resource_snapshot, set_telemetry_sharing, sync_worker_telemetry, reconcile_telemetry_consent, pause_worker_telemetry, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, report_worker_version, preview_worker_job, poll_panel_command, report_panel_command, register_panel_push, network_is_metered, remove_phone_model, check_worker_release, read_worker_release_notes, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, open_install_permission, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, worker_notifications, mark_worker_notifications_read, mute_worker_notifications, clear_worker_notifications, worker_alerts, open_worker_alert_settings, execute_phone_inference_once, stop_phone_jobs, phone_inference_supported, reconcile_idle_phone_after_update, #[cfg(target_os = "android")] inspect_worker_credential_diagnostic])
         .run(tauri::generate_context!())
         .expect("failed to run remote worker GUI");
 }

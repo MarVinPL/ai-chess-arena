@@ -422,7 +422,7 @@ Stan Areny pochodzi z pola `activity` odpowiedzi `board-view`, odczytywanej co 5
 
 Przy włączonym „Działaj w tle” ten sam stan jest w stałym powiadomieniu (`background_status`). Zmienia się ono tylko razem ze stanem, bez dźwięku, i znika razem z usługą.
 
-Podczas odbierania zadań aplikacja prosi system o niewygaszanie ekranu (`navigator.wakeLock`), bo bez „Działaj w tle” po zgaszeniu przestaje liczyć.
+Podczas odbierania zadań aplikacja prosi system o niewygaszanie ekranu (`navigator.wakeLock`), bo bez „Działaj w tle” po zgaszeniu przestaje liczyć. Z tym przełącznikiem pracę przejmuje wtedy część natywna (zob. „Praca przy zgaszonym ekranie”).
 
 ## Uśpiony telefon i brak sieci (#1039)
 
@@ -430,7 +430,19 @@ Brak łączności z Areną (sieć, HTTP 5xx podczas restartu, HTTP 429) i utraco
 
 Gdy sieć zniknie w trakcie liczenia, telefon liczy dalej i ponawia pytanie o STOP co 2 sekundy, najdłużej do końca czasu na ruch. Bez odpowiedzi Areny, że STOP nie ma, ruch nie jest wysyłany. Jeśli Arena w tym czasie unieważniła przydział, telefon porzuca ten ruch, a silnik nord jest zatrzymywany przed następnym zadaniem.
 
-Przy włączonym „Działaj w tle” aplikacja pokazuje, czy Android ma dla niej wyłączoną optymalizację baterii, i przyciskiem otwiera systemowe pytanie (uprawnienie `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`). Tylko z tym wyłączeniem Android gwarantuje w trybie Doze sieć i blokadę uśpienia procesora. HyperOS ma dodatkowe własne ograniczenie baterii w ustawieniach aplikacji. Zachowanie przy zgaszonym ekranie na telefonie: NOT VERIFIED.
+Przy włączonym „Działaj w tle” aplikacja pokazuje, czy Android ma dla niej wyłączoną optymalizację baterii, i przyciskiem otwiera systemowe pytanie (uprawnienie `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`). Tylko z tym wyłączeniem Android gwarantuje w trybie Doze sieć i blokadę uśpienia procesora. HyperOS ma dodatkowe własne ograniczenie baterii w ustawieniach aplikacji.
+
+### Praca przy zgaszonym ekranie
+
+Test z 28.12.2026 (HyperOS, oba Workery 0.1.23, „Działaj w tle” włączone): po zgaszeniu ekranu telefon dokończył i wysłał liczony ruch, ale nie wziął następnego zadania ani polecenia aż do włączenia ekranu. Zegary strony stanęły, a część natywna działała dalej. Dlatego od tej zmiany stronę zastępuje wtedy `android_screen_off.rs`:
+
+- Dopóki strona działa, tylko ona pyta o zadania i polecenia. Gdy milczy 20 sekund, a usługa „Działaj w tle” pracuje, co 7 sekund pyta część natywna. Krok zadania ma jedną blokadę, więc strona i zastępstwo nigdy nie liczą naraz.
+- Każde zatrzymanie na stronie jest zgłaszane części natywnej (`stop_phone_jobs`). Stop naciśnięty na telefonie wygrywa ze Startem, który już czekał w panelu.
+- Bez strony działają Start, Stop i „Sprawdź połączenie”. Inne polecenia czekają na jej obudzenie 90 sekund (pobranie modelu i aktualizacja 25 minut), a potem telefon odmawia z prośbą o otwarcie Workera.
+- Po obudzeniu strona dostaje powód zatrzymania albo informację o Starcie z panelu.
+- Bez „Działaj w tle”, po „Wyłącz” w powiadomieniu i po usunięciu z ostatnich aplikacji zastępstwo nie pracuje.
+
+Na telefonie: NOT VERIFIED. Do sprawdzenia także na baterii (Doze) oraz czas ruchu: w teście ruch przy zgaszonym ekranie trwał 157 s zamiast ok. 72 s.
 
 „Włącz pomiary” i „Wyłącz pomiary” zapisują ten sam przełącznik co „Pokazuj bieżące zasoby na tym urządzeniu”. Nowa rewizja preferencji przerwałaby liczony ruch, więc telefon czeka do minuty na przerwę między ruchami, a potem odmawia jako zajęty. Polecenie nie włącza udostępniania: próbki trafiają do Areny dopiero po zgodzie na telefonie, a powstają tylko, gdy aplikacja jest na ekranie. Aplikacja bez obsługi tego polecenia nie odpowie i wygaśnie ono w panelu.
 
@@ -482,17 +494,19 @@ Ruchy w partii nie tworzą wpisów. Pobieranie paczki Qwen4 (nord) i aktualizacj
 
 ### Powiadomienia Androida
 
-Gdy aplikacji nie ma na ekranie, Android powiadamia o trzech sprawach. Każda ma własny przełącznik („Powiadomienia” → „Powiadomienia na telefonie”, domyślnie włączony) i własny kanał w ustawieniach Androida.
+Gdy aplikacji nie ma na ekranie, Android powiadamia o sprawach z tabeli. Każda, poza zamknięciem, ma własny przełącznik („Powiadomienia” → „Powiadomienia na telefonie”, domyślnie włączony) i własny kanał w ustawieniach Androida.
 
 | Powiadomienie | Kiedy |
 | --- | --- |
 | Telefon przestał przyjmować zadania | krok zadania zakończył się błędem, którego telefon sam nie ponawia |
+| Worker został zamknięty | aplikację usunięto z ostatnich przy włączonym „Działaj w tle”; ma wspólny przełącznik z powiadomieniem wyżej |
 | Brak połączenia z Areną | kolejne odczyty zawodzą co najmniej 3 minuty; powrót połączenia usuwa powiadomienie |
 | Aktualizacja jest gotowa | APK pobrane, a podpis, pakiet i wersja sprawdzone; także w aplikacji testowej |
 
 - Treść jest stała: bez tokenów, adresów, pozycji i treści błędu. Dotknięcie otwiera aplikację, a otwarcie aplikacji usuwa te powiadomienia.
 - Nie ma nowych zapytań do Areny ani nowych uprawnień. W tle brak połączenia wykrywa tylko odbieranie zadań („Działaj w tle” i Start).
-- Po zgaszeniu ekranu odczyty mogą stanąć (#1039). Wtedy powiadomienie o połączeniu przychodzi dopiero po włączeniu ekranu i 3 minutach nieudanych odczytów.
+- Po zgaszeniu ekranu odczyty robi część natywna, tylko z „Działaj w tle” (#1039).
+- „Worker został zamknięty” zależy od sygnału Androida `onTaskRemoved`. System, który od razu zabija całą aplikację (możliwe na HyperOS), nie da go pokazać.
 - Gdy Android czeka na zgodę na instalację, „Aktualizacja jest gotowa” zastępuje przypomnienie opisane niżej.
 - Wyłączenie kategorii na liście w aplikacji nie wyłącza powiadomień Androida i odwrotnie.
 

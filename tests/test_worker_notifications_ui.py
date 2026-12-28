@@ -44,7 +44,7 @@ def test_the_center_neither_uses_the_network_nor_controls_the_worker():
 
 
 def test_entries_are_made_after_the_outcome_is_known():
-    step = rust_body("async fn execute_phone_inference_once(")
+    step = rust_body("async fn run_phone_step(")
     assert step.index("execute_phone_inference_step(") < step.index("worker_notifications::job_step(")
     poll = rust_body("async fn poll_my_inference_job(")
     assert poll.index("get_password(") < poll.index("worker_notifications::connection(")

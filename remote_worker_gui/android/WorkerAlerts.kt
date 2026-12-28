@@ -64,9 +64,18 @@ object WorkerAlerts {
     /** Returns whether the notification was handed to Android. */
     @JvmStatic
     fun show(context: Context, key: String): Boolean {
+        if (onScreen) return false
         val alert = find(key)
+        return post(context, alert, alert.title, alert.text)
+    }
+
+    /** #1039: a closed app takes no jobs, so this shares their switch and channel. */
+    fun showClosed(context: Context): Boolean = post(context, Alert.JOBS, "Worker został zamknięty",
+        "Nie odbiera zadań ani poleceń Areny. Dotknij, aby go otworzyć.")
+
+    private fun post(context: Context, alert: Alert, title: String, text: String): Boolean {
         val manager = manager(context)
-        if (onScreen || !enabled(context, alert) || !manager.areNotificationsEnabled()) return false
+        if (!enabled(context, alert) || !manager.areNotificationsEnabled()) return false
         val channel = "worker_alert_" + alert.key
         if (Build.VERSION.SDK_INT >= 26) {
             manager.createNotificationChannel(
@@ -76,8 +85,8 @@ object WorkerAlerts {
         manager.notify(alert.id, NotificationCompat.Builder(context, channel)
             .setSmallIcon(if (alert == Alert.UPDATES) android.R.drawable.stat_sys_download_done
                 else android.R.drawable.stat_notify_error)
-            .setContentTitle(alert.title)
-            .setContentText(alert.text)
+            .setContentTitle(title)
+            .setContentText(text)
             .setAutoCancel(true)
             .setContentIntent(PendingIntent.getActivity(context, alert.id, open,
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))

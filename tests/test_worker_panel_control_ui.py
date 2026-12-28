@@ -36,6 +36,7 @@ function app(){
   if(name==='download_phone_model'){c.models.push(['download',args]);if(c.downloadError)throw c.downloadError;return {};}
   if(name==='register_panel_push'){c.pushes.push(args);if(c.pushError)throw c.pushError;return c.pushReady;}
   calls.push([name,args]);
+  if(name==='poll_panel_command'&&c.started){if(c.duringPoll)c.duringPoll();return {state:'none',started:true};}
   if(name==='poll_panel_command'){const next=args.allowed&&inbox.length?inbox.shift():null;return next?{state:'command',command_id:'a'.repeat(32),...(typeof next==='string'?{kind:next}:next)}:{state:'none'};}
  }}}};
  vm.createContext(c);vm.runInContext(html.slice(a,b),c);
@@ -63,6 +64,11 @@ function app(){
  {const d=app();await d.settle();await d.toggle(true);vm.runInContext('setStoppedOnPhone(true)',d);
   await vm.runInContext('pollPanelCommand()',d);await d.command('start');
   assert.equal(d.phoneWorkerEnabled,true);assert.deepEqual(d.reasons(),[null]);} // nothing waiting: a newer Start applies
+ {const d=app();await d.settle();await d.toggle(true);d.started=true; // #1039: Start came while the page slept
+  d.duringPoll=()=>vm.runInContext('setStoppedOnPhone(true)',d);await vm.runInContext('pollPanelCommand()',d);
+  assert.equal(d.phoneWorkerEnabled,false);                          // Stop pressed meanwhile wins
+  d.duringPoll=null;await vm.runInContext('pollPanelCommand()',d);   // that Stop is older than this Start
+  assert.equal(d.phoneWorkerEnabled,true);assert.equal(vm.runInContext("panelControlFlag('stopped')",d),false);}
  await c.command('erase');
  c.phonePaired=false;await c.command('start');
  assert.deepEqual(c.reasons(),[null,null,'stopped_on_phone','busy','unsupported','not_connected']);
@@ -236,7 +242,7 @@ def test_consent_and_local_stop_behaviour():
 
 def test_local_stop_and_start_are_remembered():
     html = HTML.read_text()
-    assert html.count("setStoppedOnPhone(true);stopNewPhoneJobs();") == 1
+    assert html.count("setStoppedOnPhone(true);stopNewPhoneJobs();tellNativeJobsStopped(true);") == 1
     assert "setStoppedOnPhone(false);activatePhoneJobPolling();" in html
 
 
