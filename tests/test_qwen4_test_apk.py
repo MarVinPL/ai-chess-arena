@@ -4,6 +4,7 @@ import datetime as dt
 import hashlib
 import io
 import json
+import re
 import sys
 import zipfile
 from pathlib import Path
@@ -140,6 +141,21 @@ def test_recolor_page_turns_every_accent_orange(tmp_path):
     assert m.OFFICIAL_ACCENT not in themed
     with pytest.raises(m.TestApkError):
         m.recolor_page(page)
+
+
+def test_test_app_gets_extra_accents_and_the_official_page_does_not(tmp_path):
+    source = PAGE.read_text(encoding="utf-8")
+    page = tmp_path / "index.html"
+    page.write_text(source, encoding="utf-8")
+    m.recolor_page(page)
+    themed = page.read_text(encoding="utf-8")
+    assert m.PAGE_ACCENTS not in source
+    # Last in the sheet, so equally specific rules of the page do not win.
+    assert themed.count(m.PAGE_ACCENTS + "</style>") == 1
+    # Only known tokens, apart from the icon color and the text on it.
+    assert set(re.findall(r"#[0-9a-f]{3,8}\b", m.PAGE_ACCENTS)) == {m.ICON_ACCENT, m.ICON_TEXT}
+    assert contrast(m.ICON_ACCENT, m.ICON_TEXT) >= 4.5
+    assert set(re.findall(r"var\((--[\w-]+)\)", m.PAGE_ACCENTS)) <= set(re.findall(r"(--[\w-]+):", themed))
 
 
 def test_orange_theme_stays_readable_in_both_modes():

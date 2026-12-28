@@ -29,6 +29,7 @@ OFFICIAL_PACKAGE = "pl.marvin.aichessarena.worker"
 LABEL = "Worker Nord test"
 OFFICIAL_ACCENT = "#3fd0bd"
 ICON_ACCENT = "#ff9f43"  # Issue #928: tell the two apps apart on the home screen.
+ICON_TEXT = "#2a1400"  # Text on the icon color.
 # Issue #939: the accent of the app itself, dark theme first, then light.
 PAGE_COLORS = (
     ("--ac:#3fd0bd;--acx:#06201d;--ac-fg:#a9efe5;--ac-bg:#11312f;--ac-ln:#24524d;--ac-strong:#3b8f86;",
@@ -36,6 +37,28 @@ PAGE_COLORS = (
     ("--ac:#0a776c;--acx:#ffffff;--ac-fg:#065c54;--ac-bg:#e2f4f1;--ac-ln:#a9d9d2;--ac-strong:#3f978d;",
      "--ac:#a24f00;--acx:#ffffff;--ac-fg:#874200;--ac-bg:#fdeee0;--ac-ln:#eec39a;--ac-strong:#c27a36;"),
 )
+# Issue #1066: more orange in the test app only. Text and thin lines use the tokens above, so both modes stay
+# readable; filled areas have the color of the icon in both modes.
+# Warnings, errors and the chessboards keep their own colors.
+PAGE_ACCENTS = f"""/* Test app only: added by scripts/qwen4_test_apk.py. */
+:root{{--test:{ICON_ACCENT};--test-tx:{ICON_TEXT}}}
+button{{background:var(--test);color:var(--test-tx)}}
+body::before{{background:var(--ac-bg)}}
+.top{{padding:16px 18px;border:1px solid var(--ac-strong);border-top:4px solid var(--test);border-radius:18px;background:var(--ac-bg)}}
+.top p{{color:var(--tx-2)}}
+.top .pill:not([data-state="error"]):not([data-state="ok"]){{border-color:var(--ac-strong)}}
+.panel{{border-color:var(--ac-ln);border-top:3px solid var(--test)}}
+.panel h2{{padding-bottom:8px;border-bottom:2px solid var(--test)}}
+.panel h3,.panel h4{{color:var(--ac-fg)}}
+.metric{{border-bottom-color:var(--ac-ln)}}
+.secondary{{border-color:var(--ac-strong);color:var(--ac-fg)}}
+input[type=text],input[type=password],select{{border-color:var(--ac-strong)}}
+.step-label::before,.step-actions::before{{background:var(--test);border-color:var(--test);color:var(--test-tx)}}
+summary{{color:var(--ac-fg)}}
+progress{{accent-color:var(--ac)!important}}
+.worker-tabs{{border-top:2px solid var(--test)}}
+.worker-tabs a[aria-current="page"]{{background:var(--test);color:var(--test-tx)}}
+"""
 INDEX_ASSET = "assets/qwen4-test-index.json"
 KEY_ALIAS = "androiddebugkey"
 BUNDLE_KEYS = {"keystore_b64", "store_password", "ssh_key", "ssh_known_hosts", "ssh_target", "index_url"}
@@ -79,6 +102,8 @@ def recolor_page(page: Path) -> None:
         require(text.count(official) == 1, "unexpected page colors")
         text = text.replace(official, test)
     require(f'fill="{OFFICIAL_ACCENT}"' in text, "unexpected page logo")
+    require(text.count("</style>") == 1, "unexpected page styles")
+    text = text.replace("</style>", PAGE_ACCENTS + "</style>")
     page.write_text(text.replace(f'fill="{OFFICIAL_ACCENT}"', f'fill="{ICON_ACCENT}"'), encoding="utf-8")
 
 
