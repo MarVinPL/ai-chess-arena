@@ -7,6 +7,7 @@
  const IDLE='Teraz nie trwa żadna partia',WAITS='. Strona sama pokaże następną.';
  const STATUS={planned:IDLE+': turniej jeszcze się nie zaczął'+WAITS,stopped:IDLE+': turniej jest wstrzymany'+WAITS,failed:IDLE+': turniej przerwał błąd'+WAITS,completed:IDLE+': turniej się zakończył.'};
  const RESULT={'1-0':'wygrały białe','0-1':'wygrały czarne','1/2-1/2':'remis'};
+ const NUMBER=location.pathname.split('/')[2].split('-')[0];
  let drawn='';
 
  const resultText=result=>result?result+' ('+RESULT[result]+')':'nierozstrzygnięta';
@@ -67,7 +68,8 @@
 
  function render(data){
   const game=data.game,t=data.tournament;
-  setText($('title'),t.name||'Turniej');
+  setText($('title'),'Turniej #'+NUMBER+(t.name?': '+t.name:''));
+  document.title='Turniej #'+NUMBER+' · podgląd na żywo';
   const playing=Boolean(game&&!game.finished);
   let status=STATUS[t.status]||'Zaraz zacznie się partia.';
   if(playing)status='Na żywo: partia '+game.number+' z '+Math.max(t.games_planned,game.number);
