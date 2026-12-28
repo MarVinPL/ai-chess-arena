@@ -446,7 +446,12 @@ Test na telefonie z 28.12.2026 (HyperOS, testowy Worker 0.1.25-test.48, bez przy
 
 Próba w partii z 28.12.2026 (oba Workery 0.1.27, na baterii): Worker z silnikiem nord dokończył ruch po zgaszeniu ekranu, a Worker z llama.cpp przerywał każde zadanie błędem „Local resource operation requires foreground”. Bramka zasobów czyta przed startem modelu i w trakcie ruchu baterię i temperaturę, a pozwalała na to tylko aplikacji widocznej na ekranie. Teraz ładowanie modelu i liczenie ruchu przechodzą także wtedy, gdy działa usługa „Działaj w tle”; limity baterii, temperatury, ładowania i RAM obowiązują bez zmian. Pobieranie modelu i pomiar szybkości nadal wymagają aplikacji na ekranie.
 
-NOT VERIFIED: ta poprawka na telefonie, nowy ruch w partii wzięty przy zgaszonym ekranie, praca na baterii w Doze i czas ruchu (wcześniej 157 s zamiast ok. 72 s).
+Próba tej poprawki w partii z 28.12.2026 (HyperOS, oba Workery 0.1.28, ekran zgaszony):
+
+- Na ładowarce przez 18 minut każdy Worker wziął i zapisał po 8 nowych ruchów, bez przerw w kontakcie dłuższych niż 15 sekund. llama.cpp potrzebował 61–91 s na ruch, nord 53–81 s.
+- Na baterii przez 12 minut powstało 9 kolejnych ruchów, także bez przerw: llama.cpp 83–98 s, nord 56–63 s.
+
+NOT VERIFIED: praca w głębokim uśpieniu Androida (Doze), które przychodzi dopiero po dłuższym czasie w nieruszanym telefonie na baterii.
 
 „Włącz pomiary” i „Wyłącz pomiary” zapisują ten sam przełącznik co „Pokazuj bieżące zasoby na tym urządzeniu”. Nowa rewizja preferencji przerwałaby liczony ruch, więc telefon czeka do minuty na przerwę między ruchami, a potem odmawia jako zajęty. Polecenie nie włącza udostępniania: próbki trafiają do Areny dopiero po zgodzie na telefonie, a powstają tylko, gdy aplikacja jest na ekranie. Aplikacja bez obsługi tego polecenia nie odpowie i wygaśnie ono w panelu.
 
