@@ -41,6 +41,8 @@ bool load_cpu_backend() {
 // STOP may be raised while generation holds engine_mutex. It remains sticky
 // until the old model is destroyed; a new invocation must not clear it.
 std::atomic<bool> stop_requested{false};
+// Chosen by the app for the open model (Arena or speed test); 0 keeps the default. Cleared on model close.
+std::atomic<int> chosen_threads{0};
 std::atomic<bool> inference_active{false};
 enum class RuntimePhase : int { NoModel, Loading, Loaded, Generating, Unloading };
 std::atomic<RuntimePhase> runtime_phase{RuntimePhase::NoModel};
@@ -165,6 +167,7 @@ void arena_llama_model_close() noexcept {
     // Cancel first; mutex acquisition waits for in-flight generation to exit.
     stop_requested.store(true, std::memory_order_release);
     std::lock_guard<std::mutex> guard(engine_mutex);
+    chosen_threads.store(0, std::memory_order_release);
     if (loaded_model != nullptr) {
         observe_phase(RuntimePhase::Unloading);
         llama_model_free(loaded_model);
@@ -348,8 +351,12 @@ static int generate_greedy(
     params.n_ctx = 2048;
     params.n_batch = 1024;
     params.n_ubatch = 1024;
-    params.n_threads = 2;
-    params.n_threads_batch = 2;
+    params.n_threads = 4;
+    params.n_threads_batch = 4;
+    if (const int threads = chosen_threads.load(std::memory_order_acquire)) {
+        params.n_threads = threads;
+        params.n_threads_batch = threads;
+    }
     params.abort_callback = [](void *) {
         return stop_requested.load(std::memory_order_acquire);
     };
@@ -467,6 +474,13 @@ static int generate_greedy(
         metrics[8] = ns(Clock::now() - total_start);
     }
     return used;
+}
+
+extern "C" __attribute__((visibility("default")))
+int arena_llama_threads_v1(int threads) noexcept {
+    if (threads < 1 || threads > 8) return -1;
+    chosen_threads.store(threads, std::memory_order_release);
+    return 0;
 }
 
 // Keep the existing inference ABI unchanged.
