@@ -110,14 +110,28 @@ def test_window_needs_the_server_switch(env, monkeypatch):
     assert _safety(env)[0] == "unknown"
 
 
-def test_claude_cannot_open_the_install_window(env, window):
+def _claude_ordered(env):
     commands, _, token, _, _ = env
     commands.poll(W, True, machine_token=token)
     commands.set_agent(W, True, actor="arena")
     command_id = commands.send(W, "update", actor=rwc.AGENT)["command_id"]
     commands.poll(W, True, machine_token=token)
-    assert commands.report(W, command_id, "done", None, machine_token=token, install=True) == {"state": "not_idle"}
-    assert "Admin" in latest(env)["detail"]
+    return command_id
+
+
+def test_claude_order_opens_the_install_window(env, window):
+    commands, _, token, _, _ = env
+    command_id = _claude_ordered(env)
+    assert commands.report(W, command_id, "done", None, machine_token=token, install=True) == {"state": "recorded"}
+    assert _safety(env)[0] == "idle_confirmed"
+
+
+def test_switching_claude_off_takes_the_order_back(env, window):
+    commands, _, token, _, _ = env
+    command_id = _claude_ordered(env)
+    commands.set_agent(W, False, actor="arena")
+    with pytest.raises(ValueError):
+        commands.report(W, command_id, "done", None, machine_token=token, install=True)
     assert _safety(env)[0] == "unknown"
 
 
