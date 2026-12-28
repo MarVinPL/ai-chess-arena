@@ -280,12 +280,22 @@ def test_speed_report_is_shown_until_the_switch_goes_off(env):
     assert rwc.read_commands(db, clock=clock)["workers"][0]["speed"] is None
 
 
+def test_failed_speed_measurement_shows_its_reason_until_the_next_one(env):
+    commands, clock, token, _, db = env
+    commands.poll(W, True, machine_token=token, speed={"live": None, "run": None, "error": "Za mało\nbaterii"})
+    assert rwc.read_commands(db, clock=clock)["workers"][0]["speed"]["error"] == "Za mało baterii"
+    commands.poll(W, True, machine_token=token, speed={"live": 0, "run": None})
+    assert "error" not in rwc.read_commands(db, clock=clock)["workers"][0]["speed"]
+
+
 @pytest.mark.parametrize("report", [
     [], {}, {"live": None}, {"live": -1, "run": None}, {"live": "1", "run": None},
     {"live": None, "run": ["abababab"]},
     {"live": None, "run": ["free text", 1, "completed", 1, 1, 1, 1, 1]},
     {"live": None, "run": ["abababab", 1, "other", 1, 1, 1, 1, 1]},
     {"live": None, "run": ["abababab", 1, "completed", 1, "1", 1, 1, 1]},
+    {"live": None, "run": None, "error": None}, {"live": None, "run": None, "error": ""},
+    {"live": None, "run": None, "error": "x" * 201}, {"live": None, "run": None, "other": "x"},
 ])
 def test_speed_report_is_checked(env, report):
     commands, _, token, _, _ = env
