@@ -196,7 +196,7 @@ progress{accent-color:var(--ac)!important}
 </section>
 <div id="phoneModelDownload" hidden><h3>Model na telefon</h3><p class="muted">Lista modeli dopuszczonych przez Arenę. Pobieranie zużywa dane, lepiej przez Wi-Fi i przy ładowaniu.</p><p id="phoneModelsOnPhone" class="muted" hidden></p><div class="buttons"><button id="listPhoneModels" type="button" class="secondary" data-icon="↻">Pokaż modele do pobrania</button><button id="pickModelFolder" type="button" class="secondary">Wybierz wspólny folder</button></div><p class="muted" id="modelFolderState">Wspólny folder dla obu aplikacji: wybierz Pobrane/AiChessArena. Nowe modele trafią tam.</p><ul id="phoneModelList" class="phone-model-list"></ul><p class="muted" id="phoneModelStatus" role="status" aria-live="polite">Lista wymaga połączenia z Areną i zapisanego tokenu.</p></div>
 <section id="speedBenchmark" aria-labelledby="speedTitle" hidden><h3 id="speedTitle">Szybkość modelu</h3>
-<p class="muted">Mierzy na tym telefonie, jak szybko pobrany model czyta pozycję i liczy ruch w llama.cpp. Trwa najwyżej 5 minut i nie zmienia rankingu ani turniejów. Trzymaj aplikację na ekranie.</p>
+<p class="muted">Mierzy na tym telefonie, jak szybko pobrany model czyta pozycję i liczy ruch w llama.cpp. Przy wolnym modelu może trwać do 30 minut. Nie zmienia rankingu ani turniejów. Ekran nie zgaśnie sam; nie wychodź z aplikacji.</p>
 <div class="buttons"><button id="speedStart" type="button" class="secondary">Zmierz szybkość</button><button id="speedStop" type="button" class="secondary" hidden>Zatrzymaj pomiar</button></div>
 <p class="muted" id="speedStatus" role="status" aria-live="polite"></p>
 <div id="speedResults" hidden><h4>Wyniki</h4><ul id="speedRuns"></ul>

@@ -1750,8 +1750,9 @@ def start_tournament(tournament_id):
             if preflight.get('only_phones_missing') and worker_model_sync.enabled():
                 # The opponent's model is fetched in the same wait, though only the side to move is required.
                 wanted = preflight.get('phone_pair') or [entry['model_id'] for entry in preflight['blocked']][:2]
-                _prepare_phone_models([entry.get('sha256') for entry in preflight['entrants']
-                                       if entry['model_id'] in wanted])
+                # Preflight entries carry no SHA-256, so read it from the pinned version.
+                _prepare_phone_models([_version_record(entry['version_id'])['sha256']
+                                       for entry in preflight['entrants'] if entry['model_id'] in wanted])
             failure = (TournamentPhonesNotReadyError if preflight.get('only_phones_missing')
                        else TournamentPreflightError)
             raise failure(_preflight_error_message(preflight))

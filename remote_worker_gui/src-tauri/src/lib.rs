@@ -895,6 +895,18 @@ fn speed_benchmark_model() -> Result<Option<String>, String> {
     Ok(android_native_readiness::current(&android_model_quic::android_gguf_cache_root()?))
 }
 
+/// Android's own flag on the WebView: the screen does not turn off by itself while it is set.
+/// The page's Screen Wake Lock stays, but the phone's screen still went dark during a run.
+#[cfg(target_os = "android")]
+fn keep_screen_on(window: &tauri::WebviewWindow, on: bool) {
+    let _ = window.with_webview(move |webview| webview.jni_handle().exec(move |env, _, view| {
+        let value = [jni021::objects::JValue::Bool(on.into())];
+        if env.call_method(view, "setKeepScreenOn", "(Z)V", &value).is_err() {
+            let _ = env.exception_clear();
+        }
+    }));
+}
+
 #[tauri::command]
 async fn speed_benchmark_status() -> Result<serde_json::Value, String> {
     #[cfg(target_os = "android")]
@@ -914,18 +926,22 @@ async fn speed_benchmark_status() -> Result<serde_json::Value, String> {
 
 /// Bounded run started by the person; the permit refuses it while a move is computed.
 #[tauri::command]
-async fn speed_benchmark_start() -> Result<(), String> {
+async fn speed_benchmark_start(window: tauri::WebviewWindow) -> Result<(), String> {
     #[cfg(target_os = "android")]
     {
         let permit = android_local_llama::acquire_native_generation()?;
         permit.name("pomiar szybkości modelu");
-        tauri::async_runtime::spawn_blocking(move || {
+        // A screen that goes dark hides the app and ends the run.
+        keep_screen_on(&window, true);
+        let result = tauri::async_runtime::spawn_blocking(move || {
             let digest = speed_benchmark_model()?.ok_or("Włącz llama.cpp i pobierz model")?;
             android_speed_benchmark::android::run(permit, &speed_benchmark_file()?, digest)
-        }).await.map_err(|_| "Pomiar przerwany".to_string())?
+        }).await.map_err(|_| "Pomiar przerwany".to_string());
+        keep_screen_on(&window, false);
+        result?
     }
     #[cfg(not(target_os = "android"))]
-    { Err("Android required".into()) }
+    { let _ = window; Err("Android required".into()) }
 }
 
 #[tauri::command]

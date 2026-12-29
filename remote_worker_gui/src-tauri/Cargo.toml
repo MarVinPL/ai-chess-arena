@@ -1,6 +1,6 @@
 [package]
 name = "ai-chess-arena-worker"
-version = "0.1.29"
+version = "0.1.30"
 description = "AI Chess Arena voluntary remote worker GUI (prototype)"
 authors = ["AI Chess Arena contributors"]
 edition = "2021"
@@ -34,6 +34,8 @@ tokio = { version = "1", features = ["sync", "time"] }
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "=0.22.5"
 ndk-context = "=0.1.1"
+# The version wry hands to `WebviewWindow::with_webview` (keeps the screen on).
+jni021 = { package = "jni", version = "=0.21.1" }
 # reqwest 0.13 verifies TLS through rustls-platform-verifier, which panics on Android unless
 # its Java side is initialised (never done here). Android uses bundled webpki roots instead.
 webpki-root-certs = "1"
