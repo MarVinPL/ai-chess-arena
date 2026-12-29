@@ -303,6 +303,20 @@ def test_speed_report_is_checked(env, report):
         commands.poll(W, True, machine_token=token, speed=report)
 
 
+def test_llama_cpp_switch_is_shown_as_last_reported(env):
+    commands, clock, token, _, db = env
+    seen = lambda: rwc.read_commands(db, clock=clock)["workers"][0]["llama_enabled"]
+    for value in (False, True, None):  # None: an app that does not send it
+        commands.poll(W, True, machine_token=token, llama_enabled=value)
+        assert seen() is value
+    commands.poll(W, True, machine_token=token, llama_enabled=False)
+    commands.poll(W, False, machine_token=token, llama_enabled=False)
+    assert seen() is None
+    for bad in (0, "off", []):
+        with pytest.raises(ValueError, match="engine"):
+            commands.poll(W, True, machine_token=token, llama_enabled=bad)
+
+
 def test_comparison_report_is_kept_until_the_switch_goes_off(env):
     commands, clock, token, _, db = env
     name = "llama-0123456789abcdef"
@@ -346,3 +360,26 @@ def test_comparison_results_carry_the_model_name_from_the_catalog(env, monkeypat
         "live": None})
     runs = rwc.read_commands(db, clock=clock)["workers"][0]["comparison"]["runs"]
     assert [run.get("model") for run in runs] == ["SmolLM2-135M-GGUF", None, None]
+
+
+def test_phone_route_takes_the_llama_cpp_switch(tmp_path, monkeypatch):
+    import remote_worker_phone_api as api
+    db = tmp_path / "w.sqlite3"
+    token = WorkerTokenStore(db).issue(W)
+    monkeypatch.setenv(wca.ENV_SWITCH, "1")
+    sent = []
+
+    class Handler:
+        def send_json(self, body, status=200):
+            sent.append(status)
+
+    def post(**extra):
+        payload = {"worker_id": W, "token": token, "nonce": "a" * 32, "allowed": True, **extra}
+        assert api.handle_phone_request(Handler(), "/api/remote-workers/command-poll", db, None,
+                                        payload=payload, admit_identity=lambda *args: True)
+        return sent[-1]
+
+    assert post(llama_enabled=False) == 200
+    assert rwc.read_commands(db)["workers"][0]["llama_enabled"] is False
+    assert post(llama_enabled="no") != 200
+    assert post(engines=[]) == 400

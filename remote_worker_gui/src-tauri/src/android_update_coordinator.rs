@@ -2441,10 +2441,13 @@ fn sanitize_panel_command(body: &Value) -> Result<Value, String> {
 /// The comparison report is left out rather than let the poll outgrow the
 /// Arena's 2048-byte limit: the worker id, token and nonce need the rest.
 #[cfg(any(target_os = "android", test))]
-fn panel_poll_fields(allowed: bool, cached: Vec<String>, comparison: Option<Value>, speed: Option<Value>) -> serde_json::Map<String, Value> {
+fn panel_poll_fields(allowed: bool, cached: Vec<String>, comparison: Option<Value>, speed: Option<Value>,
+    llama_enabled: Option<bool>) -> serde_json::Map<String, Value> {
     let mut extra = serde_json::Map::new();
     extra.insert("allowed".into(), serde_json::json!(allowed));
     extra.insert("cached".into(), serde_json::json!(cached));
+    // #1112: with llama.cpp off the Arena prepares no GGUF on this phone.
+    if let Some(on) = llama_enabled { extra.insert("llama_enabled".into(), serde_json::json!(on)); }
     // The speed report is small and goes first; a long comparison is left out instead.
     for (name, report) in [("speed", speed), ("comparison", comparison)] {
         let Some(report) = report else { continue };
@@ -2462,9 +2465,9 @@ fn valid_command_id(id: &str) -> bool {
 #[cfg(target_os = "android")]
 pub(crate) async fn poll_panel_command(
     base: &str, worker_id: &str, allowed: bool, cached: Vec<String>, comparison: Option<Value>,
-    speed: Option<Value>,
+    speed: Option<Value>, llama_enabled: Option<bool>,
 ) -> Result<Value, String> {
-    let extra = panel_poll_fields(allowed, cached, comparison, speed);
+    let extra = panel_poll_fields(allowed, cached, comparison, speed, llama_enabled);
     let (body, _) = post_preparation(base, worker_id, "command-poll", extra, 2048).await?;
     let command = sanitize_panel_command(&body)?;
     crate::android_panel_models::remember(&command);
@@ -2571,12 +2574,14 @@ fn comparison_report_never_pushes_the_poll_over_the_limit() {
     // Six full rows and a full model cache still fit; worker id (96), token (43),
     // nonce and keys add under 240 bytes to the Arena's 2048.
     for models in 0..=16 {
-        let fields = panel_poll_fields(true, digests(models), Some(report.clone()), None);
+        let fields = panel_poll_fields(true, digests(models), Some(report.clone()), None, Some(false));
         assert!(fields.contains_key("comparison"));
+        assert_eq!(fields["llama_enabled"], false);
         assert!(Value::Object(fields).to_string().len() <= 1800);
     }
     let huge = serde_json::json!({"live": null, "runs": vec!["a".repeat(100); 20]});
-    assert!(!panel_poll_fields(true, digests(16), Some(huge), None).contains_key("comparison"));
+    assert!(!panel_poll_fields(true, digests(16), Some(huge), None, None).contains_key("comparison"));
+    assert!(!panel_poll_fields(true, digests(0), None, None, None).contains_key("llama_enabled"));
 }
 
 #[cfg(test)]
