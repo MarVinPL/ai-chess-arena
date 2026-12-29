@@ -462,14 +462,15 @@ object WorkerQuicTransport {
             check((root.isDirectory || root.mkdir()) && !java.nio.file.Files.isSymbolicLink(root.toPath()))
             val complete = File(root, "$sha256.gguf")
             check(!java.nio.file.Files.exists(complete.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) { "GGUF target exists; validate/reconcile through Rust" }
-            if (sharedTree(context) != null) {
-                return downloadShared(context, sourceUrl, sha256, expectedBytes, reserveBytes)
-            }
             val pending = File(root, "$sha256.gguf.partial")
             // Only this function writes the staging file, and `busy` excludes a second
             // transfer in the single app process: a leftover is from a killed process.
+            // The shared folder needs this too: Rust refuses the model while it exists.
             if (java.nio.file.Files.isRegularFile(pending.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
                 check(pending.delete()) { "GGUF stale partial cleanup unverified" }
+            }
+            if (sharedTree(context) != null) {
+                return downloadShared(context, sourceUrl, sha256, expectedBytes, reserveBytes)
             }
 
             val (staged, id) = fetchInBackground(context, sourceUrl, sha256, expectedBytes, reserveBytes, false)

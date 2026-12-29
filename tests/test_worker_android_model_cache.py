@@ -231,6 +231,14 @@ def test_model_download_follows_hugging_face_cdn_and_clears_killed_transfer():
     assert "env.exception_catch()" in quic
 
 
+def test_stale_private_partial_is_removed_before_the_shared_folder_branch():
+    # #984: Rust refuses the model while the leftover of a killed process exists.
+    bridge = (BASE / "remote_worker_gui/android/WorkerQuicTransport.kt").read_text()
+    transfer = bridge.split("fun downloadApproved(", 1)[1]
+    assert (transfer.index("busy.compareAndSet") < transfer.index("pending.delete()")
+            < transfer.index("return downloadShared("))
+
+
 def test_shared_model_folder_is_verified_and_loaded_from_the_descriptor():
     bridge = (BASE / "remote_worker_gui/android/WorkerQuicTransport.kt").read_text()
     shared = bridge.split("private fun downloadShared(", 1)[1].split("private fun downloadTitle(", 1)[0]
