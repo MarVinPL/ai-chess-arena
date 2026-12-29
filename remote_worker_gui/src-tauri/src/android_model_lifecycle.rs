@@ -111,7 +111,6 @@ pub(crate) fn plan_safe_cache_reclamation(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::android_model_cache::DEFAULT_FREE_RESERVE_BYTES;
     const NOW: u64 = 1_000_000;
     fn idle() -> CoordinatorLeaseEvidence {
         CoordinatorLeaseEvidence {
@@ -345,11 +344,11 @@ mod tests {
             CacheEntry {digest:"c".repeat(64),size_bytes:5*gib,last_used_ms:3,in_use:false,preserve:false},
         ];
         let plan = plan_safe_cache_reclamation(&idle(), NOW, 13*gib, 8*gib,
-            DEFAULT_FREE_RESERVE_BYTES, &entries).unwrap();
+            10*gib, &entries).unwrap();
         assert_eq!(plan.delete_digests, vec!["c".repeat(64)]);
         assert_eq!(plan.still_missing_bytes, 0);
         assert!(plan_safe_cache_reclamation(&active(), NOW, 13*gib, 8*gib,
-            DEFAULT_FREE_RESERVE_BYTES, &entries).is_err());
+            10*gib, &entries).is_err());
     }
 }
 

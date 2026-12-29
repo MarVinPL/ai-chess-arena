@@ -194,7 +194,9 @@ pub(crate) struct CacheEntry {
     pub(crate) preserve: bool,
 }
 
-pub(crate) const DEFAULT_FREE_RESERVE_BYTES: u64 = 10 * 1024 * 1024 * 1024;
+/// Default and lowest disk reserve: 1 GB, in the unit of the „Limity” form.
+/// An operator can only raise it.
+pub(crate) const DEFAULT_FREE_RESERVE_BYTES: u64 = 1_000_000_000;
 
 /// Android's File.getUsableSpace reports *usable* bytes on the same volume as
 /// this app's private files. Neither JavaScript nor the Arena can select a
@@ -431,13 +433,13 @@ mod tests {
         ];
         // Need 8 GiB GGUF + 10 GiB reserve, with 11 GiB free.
         let plan = plan_storage_reclamation(11*gib, 8*gib,
-            DEFAULT_FREE_RESERVE_BYTES, &entries).unwrap();
+            10*gib, &entries).unwrap();
         assert_eq!(plan.delete_digests,
             vec![entries[2].digest.clone(), entries[3].digest.clone()]);
         assert_eq!(plan.reclaimable_bytes, 8*gib);
         assert_eq!(plan.still_missing_bytes, 0);
         assert_eq!(plan_storage_reclamation(20*gib, 8*gib,
-            DEFAULT_FREE_RESERVE_BYTES, &entries).unwrap().delete_digests,
+            10*gib, &entries).unwrap().delete_digests,
             Vec::<String>::new());
     }
 
@@ -447,7 +449,7 @@ mod tests {
         let entries = [entry(1, 5, 1, true, false),
             entry(2, 4, 2, false, true), entry(3, 1, 3, false, false)];
         let plan = plan_storage_reclamation(1*gib, 8*gib,
-            DEFAULT_FREE_RESERVE_BYTES, &entries).unwrap();
+            10*gib, &entries).unwrap();
         assert_eq!(plan.delete_digests, vec![entries[2].digest.clone()]);
         assert_eq!(plan.still_missing_bytes, 16*gib);
     }
