@@ -124,3 +124,14 @@ Sam upływ czasu nie zwalnia telefonu. Blokada lub pauza aktualizacji, oczekują
 ## Ruch, który nie przyszedł na czas (#1040)
 
 Bez restartu serwera telefon, którego dzierżawa `running` wygasła, jest zwalniany w tych samych dwóch krokach i z tymi samymi blokadami. Pierwszy uwierzytelniony `job-poll` po terminie usuwa przydział i nieodebrany wynik, ustawia `unknown` i tworzy jednorazowy bilet. Następne `ready` przywraca `idle_confirmed`. Do tego czasu przydział zostaje. Dotyczy to też zadania porzuconego po zatrzymaniu turnieju, więc nie trzeba czyścić bazy ręcznie.
+
+## Aktualizacja aplikacji w trakcie partii (#309)
+
+Obecny Worker liczy ruch we własnym procesie, bez osobnej aplikacji nadzorcy. Partię prowadzi i zapisuje Arena, więc po podmianie aplikacji telefon nie musi niczego odtwarzać: następny przydział zawiera całą pozycję. Są dwa przypadki:
+
+1. **Aktualizacja przyciskiem.** Aplikacja kończy liczony ruch, nie bierze następnego i dopiero wtedy rezerwuje aktualizację. W tym czasie Arena nie daje temu telefonowi ruchu, tylko czeka na niego do godziny. Po rozliczeniu instalacji i zgłoszeniu gotowości telefon dostaje ruch. Instalacja nie zużywa żadnej z trzech prób tej pozycji.
+2. **Proces zabity w trakcie ruchu**, na przykład przez APK zainstalowany ręcznie. Do końca terminu nowy proces dostaje to samo zadanie. Po terminie obowiązuje „Ruch, który nie przyszedł na czas” powyżej.
+
+Obie ścieżki po stronie serwera sprawdza `tests/test_phone_move_retry.py`; test aktualizacji w trakcie partii na telefonie: NOT VERIFIED.
+
+Zapis przerwanego ruchu i Resume ACK (#308, #309) dotyczą wyłącznie pracy z osobną aplikacją nadzorcy STOP. Bez jej instalacji, przypiętego klucza i włączonych bramek Arena nie tworzy takiego zapisu.
