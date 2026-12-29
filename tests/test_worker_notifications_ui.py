@@ -52,6 +52,16 @@ def test_entries_are_made_after_the_outcome_is_known():
     assert model.index("drop(verify_scope)") < model.index("Kind::ModelVerified")
 
 
+def test_the_qwen4_pack_download_is_recorded_for_a_known_worker_only():
+    body = rust_body("async fn nord_experiment_download(")
+    # Refused before it began, or nothing left to download: no entry.
+    assert body.index("android_nord_pack::acquire()?") < body.index("android_nord_pack::is_complete(") \
+        < body.index("Kind::PackTransferStarted") < body.index("download_with_system(") \
+        < body.index("Kind::pack_outcome(&result)")
+    # The history belongs to an identity whose token is on this phone.
+    assert body.index("get_password(") < body.index("worker_notifications::note(")
+
+
 def test_android_alerts_are_fixed_texts_with_separate_switches():
     kotlin = (ROOT / "android" / "WorkerAlerts.kt").read_text()
     bridge = (SRC / "android_alerts.rs").read_text()

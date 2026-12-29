@@ -147,9 +147,9 @@ function app(){
  const later=c.runOpenCommand({});c.document.hidden=false;seen();c.document.hidden=true;assert.equal(await later,null);
 // The Qwen4 pack: same checks as the phone's buttons; a long download counts as started.
  c=app();await c.settle();await c.toggle(true);
- let pack={enabled:false},ran=[],fail='';
+ let pack={enabled:false},ran=[],packArgs=[],fail='';
  c.nordLastError='';
- c.nordRun=async name=>{ran.push(name);c.nordLastError=fail;};
+ c.nordRun=async(name,done,args)=>{ran.push(name);packArgs.push(args);c.nordLastError=fail;};
  const invoke=c.window.__TAURI__.core.invoke;
  c.window.__TAURI__.core.invoke=async(name,args)=>name==='nord_experiment_status'?pack:invoke(name,args);
  await c.command('nord_download');await c.command('nord_remove');
@@ -161,6 +161,8 @@ function app(){
  await c.command('nord_download');await c.command('nord_remove');
  fail='Za mało miejsca';await c.command('nord_download');
  assert.deepEqual(ran,['nord_experiment_download','nord_experiment_remove','nord_experiment_download']);
+ // #487: the download names the Worker whose notification history gets it.
+ assert.deepEqual(packArgs.map(a=>a&&a.workerId+' '+a.server),['phone-worker-01 https://arena.test',undefined,'phone-worker-01 https://arena.test']);
  assert.deepEqual(c.reasons(),['failed','failed','busy','busy',null,'no_wifi','busy',null,null,'failed']);
  assert.equal(c.calls.filter(x=>x[0]==='report_panel_command').at(-1)[1].detail,'Za mało miejsca');
 // Local measurements: saved like the phone's own switch, never in the middle of a move.

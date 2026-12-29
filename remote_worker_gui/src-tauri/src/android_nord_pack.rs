@@ -178,6 +178,8 @@ pub(crate) fn operation() -> Option<(String, u64)> {
     OPERATION.lock().ok().and_then(|g| g.as_ref().map(|(t, at)| (t.clone(), at.elapsed().as_secs())))
 }
 pub(crate) fn cancel() { CANCEL.store(true, Ordering::Release); }
+/// The error only says that the person pressed "Przerwij".
+pub(crate) fn interrupted(error: &str) -> bool { error.starts_with("Przerwano") }
 pub(crate) fn busy() -> bool { BUSY.load(Ordering::Acquire) }
 
 fn err_chain(e: reqwest::Error) -> String {

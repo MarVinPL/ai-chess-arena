@@ -45,6 +45,11 @@ pub(crate) enum Kind {
     /// Downloaded and SHA-256 verified; a full transfer alone is never this.
     ModelVerified,
     ModelFailed,
+    /// The Qwen4 (nord) pack: many files, straight from Hugging Face.
+    PackTransferStarted,
+    /// Every file of the pack is downloaded and SHA-256 verified.
+    PackVerified,
+    PackFailed,
     /// Downloaded APK with a verified signature, package and versionCode.
     UpdateVerified,
     /// Package Manager reports the target version after restart.
@@ -58,7 +63,8 @@ impl Kind {
         match self {
             Self::ConnectionLost | Self::ConnectionRecovered => Category::Connection,
             Self::JobsStoppedByError | Self::StopAcknowledged => Category::Jobs,
-            Self::ModelTransferStarted | Self::ModelVerified | Self::ModelFailed => Category::Models,
+            Self::ModelTransferStarted | Self::ModelVerified | Self::ModelFailed
+                | Self::PackTransferStarted | Self::PackVerified | Self::PackFailed => Category::Models,
             Self::UpdateVerified | Self::UpdateInstalled | Self::UpdateNotInstalled
                 | Self::UpdateFailed => Category::Updates,
         }
@@ -66,13 +72,22 @@ impl Kind {
     pub(crate) fn severity(self) -> Severity {
         match self {
             Self::ConnectionLost | Self::UpdateNotInstalled => Severity::Warning,
-            Self::JobsStoppedByError | Self::ModelFailed | Self::UpdateFailed => Severity::Error,
+            Self::JobsStoppedByError | Self::ModelFailed | Self::PackFailed
+                | Self::UpdateFailed => Severity::Error,
             _ => Severity::Info,
+        }
+    }
+    /// End of a Qwen4 pack download; "Przerwij" by the person is not an event.
+    pub(crate) fn pack_outcome(result: &Result<(), String>) -> Option<Self> {
+        match result {
+            Ok(()) => Some(Self::PackVerified),
+            Err(e) if crate::android_nord_pack::interrupted(e) => None,
+            Err(_) => Some(Self::PackFailed),
         }
     }
     /// A confirmed end of one operation: hearing it again is a replay, not news.
     fn settled(self) -> bool {
-        matches!(self, Self::StopAcknowledged | Self::ModelVerified | Self::UpdateVerified
+        matches!(self, Self::StopAcknowledged | Self::ModelVerified | Self::PackVerified | Self::UpdateVerified
             | Self::UpdateInstalled | Self::UpdateNotInstalled)
     }
 }
@@ -551,6 +566,20 @@ mod tests {
         assert!(s.add(&me, &installed, NOW + 3).unwrap());
         assert!(!s.add(&me, &installed, NOW + 4).unwrap());
         assert!(s.add(&me, &Notice::new(Kind::UpdateInstalled, "operation-2"), NOW + 5).unwrap());
+    }
+
+    #[test]
+    fn a_qwen4_pack_download_ends_as_checked_or_failed_but_a_pause_is_not_news() {
+        assert_eq!(Kind::pack_outcome(&Ok(())), Some(Kind::PackVerified));
+        assert_eq!(Kind::pack_outcome(&Err("Niezgodny SHA-256: a.gguf (usunięty, pobierz ponownie)".into())), Some(Kind::PackFailed));
+        // Both texts of "Przerwij": between files and in the middle of SHA-256.
+        assert_eq!(Kind::pack_outcome(&Err("Przerwano (pobrane pliki zostają)".into())), None);
+        assert_eq!(Kind::pack_outcome(&Err("Przerwano".into())), None);
+        for (kind, severity) in [(Kind::PackTransferStarted, Severity::Info),
+            (Kind::PackVerified, Severity::Info), (Kind::PackFailed, Severity::Error)] {
+            assert_eq!((kind.category(), kind.severity()), (Category::Models, severity));
+        }
+        assert!(Kind::PackVerified.settled() && !Kind::PackFailed.settled());
     }
 
     #[test]
