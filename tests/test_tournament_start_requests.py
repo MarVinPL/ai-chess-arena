@@ -130,3 +130,44 @@ def test_script_queues_and_reports(env):
     assert (again.returncode, json.loads(again.stdout)['reason']) == (1, 'pending')
     assert json.loads(run('status').stdout)[0]['actor'] == 'claude'
     assert json.loads(run('cancel').stdout) == {'ok': True}
+
+
+def test_script_stop_ends_the_running_tournament_within_one_round(env):
+    _, _, path = env
+    script = Path(tsr.__file__).parent / 'scripts' / 'claude_tournament_command.py'
+
+    def stop(tournament_id):
+        done = subprocess.run([sys.executable, str(script), '--db', str(path), 'stop', tournament_id],
+                              capture_output=True, text=True)
+        return done.returncode, json.loads(done.stdout)
+
+    def served():
+        """What the server thread does in one round."""
+        stops = []
+
+        class OneRound:
+            rounds = 0
+
+            def wait(self, _):
+                self.rounds += 1
+                return self.rounds > 1
+
+        tsr.serve(path, OneRound(), pytest.fail, tournament_auto_resume.TournamentAutoResume(path),
+                  stop=lambda: stops.append(True))
+        return stops
+
+    assert stop('10') == (1, {'ok': False, 'reason': 'status_planned'})
+    assert stop('99') == (1, {'ok': False, 'reason': 'unknown_tournament'})
+    with sqlite3.connect(path) as db:
+        db.execute("UPDATE tournaments SET status='running' WHERE id=10")
+    assert served() == []
+    assert stop('10') == (0, {'ok': True, 'status': 'stop_requested'})
+    assert served() == [True]
+    with sqlite3.connect(path) as db:
+        db.execute("UPDATE tournaments SET status='stopped' WHERE id=10")
+    assert served() == []
+    # A new start forgets the old Stop.
+    tournament_auto_resume.manual_start(path, 10)
+    with sqlite3.connect(path) as db:
+        db.execute("UPDATE tournaments SET status='running' WHERE id=10")
+    assert served() == []

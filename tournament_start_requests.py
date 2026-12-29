@@ -142,12 +142,17 @@ def waiting_until(path, tournament_id, *, clock=time.time):
     return row[0] if row else None
 
 
-def serve(path, stopping, start, resume):
-    """Server thread. After a restart only the interrupted tournament may start (#1020)."""
+def serve(path, stopping, start, resume, *, stop=lambda: None):
+    """Server thread. After a restart only the interrupted tournament may start (#1020).
+
+    ``stop`` does what the panel's Stop does; a script on the host can only leave the mark.
+    """
     requests = TournamentStartRequests(path)
     resume.queue_after_boot(requests)
     while not stopping.wait(POLL_SECONDS):
         try:
+            if resume.stop_wanted():
+                stop()
             resume.process(requests, start, allow_agent=enabled())
         except Exception as error:  # e.g. a locked database; the next round tries again
             print(f'Tournament start request failed: {type(error).__name__}: {error}', flush=True)

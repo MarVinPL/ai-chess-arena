@@ -189,6 +189,8 @@ Zgłoszenie gotowości telefonu jest ważne 30 s, więc start może czekać. Gdy
 
 Tą samą drogą turniej uruchamia skrypt na serwerze: `scripts/claude_tournament_command.py --db ŚCIEŻKA start ID` (oraz `cancel` i `status` z powodem odmowy). Serwer przyjmuje prośby skryptu tylko z `ARENA_HOST_TOURNAMENT_START=1`, domyślnie je odrzuca. Granicą jest dostęp do serwera i bazy.
 
+`stop ID` w tym samym skrypcie działa jak Stop w panelu, bez zmiennej środowiskowej. Skrypt zapisuje w bazie znak zatrzymania, a wątek serwera co 5 s go sprawdza i przerywa turniej, także gdy partia czeka na telefon (samo czekanie trwa do godziny). Zapisane ruchy zostają, a turniej nie wznawia się sam.
+
 ## Polecenia z panelu (`remote_worker_commands.py`)
 
 Arena nie łączy się z telefonem. `worker_command_admin.py` zapisuje polecenie w `worker_remote_commands`, a telefon odbiera je własnym odpytywaniem. `worker_remote_control` przechowuje zgodę zgłoszoną przez telefon i czas ostatniego kontaktu. Na Workera przypada najwyżej jedno otwarte polecenie (częściowy indeks unikalny), a Stop zastępuje wcześniejsze. `worker_agent_access` przechowuje przełącznik Claude'a, a `worker_phone_models` listę modeli zgłoszoną przez telefon. Claude wysyła polecenia skryptem `scripts/claude_worker_command.py` uruchamianym na serwerze Areny, zawsze jako `claude`. Raport z pobierania może przyjść do 30 minut po odebraniu polecenia. Moduł nie zmienia `worker_job_safety`, rezerwacji, przydziałów ani zapisów partii.
