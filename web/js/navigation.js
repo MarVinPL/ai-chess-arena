@@ -36,6 +36,9 @@
     const heading = document.createElement('h2');
     heading.textContent = title;
     heading.dataset.icon = ({"Turnieje i drabinka":"trophy","Rankingi Elo":"chart-bar","Rejestr i obsługa modeli":"database","Uprawnienia operacyjne":"lock","Pamięć i magazyn":"hard-drive"})[title] || "info";
+    // Hidden by navigation.css for roles below this one (#692).
+    const minimum = ({"Uprawnienia operacyjne":"OPERATOR","Pamięć i magazyn":"ADMIN"})[title];
+    if (minimum) section.dataset.minRole = minimum;
     section.append(heading, content);
     return section;
   };
@@ -87,8 +90,12 @@
   tablist.className = 'model-tabs';
   tablist.setAttribute('role', 'tablist');
   tablist.setAttribute('aria-label', 'Obsługa modeli');
+  function allowedTab(name) {
+    const minimum = modelButtons.get(name)?.dataset.minRole;
+    return !minimum || !window.arenaCan || window.arenaCan(minimum);
+  }
   function selectModelTab(name, focus = false) {
-    if (!modelPanels.has(name)) return;
+    if (!modelPanels.has(name) || !allowedTab(name)) return;
     for (const [key, pane] of modelPanels) {
       pane.hidden = key !== name;
       const button = modelButtons.get(key);
@@ -110,11 +117,12 @@
       button.type = 'button';
       button.textContent = label;
       button.dataset.icon = ({registry:"database",catalog:"search",audits:"clipboard-check",downloads:"download",cache:"hard-drive",history:"history"})[key];
+      if (key !== 'registry') button.dataset.minRole = key === 'audits' ? 'OPERATOR' : 'ADMIN';
       button.setAttribute('role', 'tab');
       button.setAttribute('aria-controls', pane.id);
       button.addEventListener('click', () => selectModelTab(key));
       button.addEventListener('keydown', event => {
-        const keys = modelTabs.map(([id]) => id);
+        const keys = modelTabs.map(([id]) => id).filter(allowedTab);
         const i = keys.indexOf(key);
         const next = {ArrowLeft: keys[(i + keys.length - 1) % keys.length],
           ArrowRight: keys[(i + 1) % keys.length], Home: keys[0], End: keys[keys.length - 1]}[event.key];

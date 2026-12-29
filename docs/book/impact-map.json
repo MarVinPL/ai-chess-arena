@@ -76,6 +76,7 @@
         "login.html",
         "remote_workers.html",
         "graph.html",
+        "users.html",
         "web/**",
         "public_game_view.py",
         "server.py"
@@ -102,6 +103,9 @@
         "public_game_view.py",
         "arena_auth.py",
         "arena_auth_v2_install.py",
+        "arena_route_policy.py",
+        "web_account_admin.py",
+        "web_role_projection.py",
         "remote_worker_*token*.py",
         "remote_worker_*auth*.py",
         "remote_worker_*validation*.py",

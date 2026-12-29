@@ -14,6 +14,10 @@
 .arena-rankings>*{min-width:0}
 #view-tournaments>.panel>div,#view-models>.panel>div{min-width:0}
 #view-tournaments .moves,#view-models .moves{overflow-wrap:anywhere}
+/* #692: controls above the signed-in role. No role on <html> (V1) hides nothing. */
+html[data-arena-role="VIEWER"] :is([data-min-role="OPERATOR"],[data-min-role="ADMIN"]),
+html[data-arena-role="OPERATOR"] [data-min-role="ADMIN"],
+html[data-arena-role]:not([data-arena-user="arena"]) [data-owner-only]{display:none!important}
 /* #750: on phones the main navigation is a bottom tab bar, like the Worker app. */
 @media(orientation:portrait),(max-width:760px){
  body:has(#arena-nav){padding-bottom:calc(84px + env(safe-area-inset-bottom))}
@@ -22,6 +26,7 @@
  .arena-navigation a{flex-direction:column;gap:2px;min-width:0;min-height:52px;padding:6px 0;border-radius:8px;font-size:10.5px;letter-spacing:-.01em;line-height:1.15;white-space:normal;text-align:center;overflow-wrap:anywhere;box-shadow:none}
  .arena-navigation a .arena-icon{margin:0;width:20px;height:20px}
  .arena-navigation a[aria-current="page"]{background:var(--ac-bg);color:var(--ac-fg);box-shadow:none}
+ html[data-arena-role="VIEWER"] .arena-navigation{grid-template-columns:repeat(5,minmax(0,1fr))}
  .top-actions{gap:6px}
  .top-actions button{padding:8px 10px;font-size:13px}
 }

@@ -174,9 +174,25 @@ Fonty Inter (tekst), Space Grotesk (nagłówki) i JetBrains Mono (liczby) są na
 
 Karta Admina „Dodaj workera i wygeneruj token” na stronie Workery używa tych samych tokenów: pola i lista ważności mają tło `--bg`, obramowanie `--ln-2` i zaokrąglenie jak kontrolki smoke testu FEN, etykiety `--tx-2`, a jednorazowo pokazany token stoi w bursztynowym polu (`--am-bg`, `--am-ln`, `--am-fg`, czcionka mono). Wynik z przyciskami „Kopiuj token” i „Gotowe” ma tę samą szerokość co formularz (28rem). Puste komunikaty stanu nie zajmują miejsca. Te same reguły obejmują kartę „Zezwól na aktualizację teraz” (pola `.worker-admin-field`; odliczanie `#worker-window-status` jako wyróżnienie z lewą krawędzią `--ac` na tle `--ac-bg`) i sekcję „Historia aktualizacji” na kartach Workerów: wiersze `.worker-update-row` wyglądają jak „Ostatnie zadania”, a lewa krawędź pokazuje stan z `data-state` (zainstalowano `--ok`, w toku `--ac`, nieudana `--dn`, anulowana `--am`, nieznany `--ln-2`). Style dla klas, których jeszcze nie ma w main, nic nie zmieniają. Zmiana tylko w `web/css/remote-workers.css`.
 
-## Klient CSRF dla RBAC V2 (#692, nieaktywny)
+## Konto, role i strona „Konta i role” (#692)
 
-`web/js/csrf-client.js` (ładowany przed pozostałymi skryptami na `index.html` i `remote_workers.html`) zapamiętuje w `sessionStorage` token CSRF zwrócony przy logowaniu V2 (`login.html`) i dodaje nagłówek `X-CSRF-Token` wyłącznie do mutacji (POST itp.) na ten sam origin; GET i obce originy go nie dostają, a po wylogowaniu token jest usuwany. Przy V1 serwer nie zwraca tokenu, więc moduł nic nie zmienia. Nowa karta przeglądarki nie dziedziczy `sessionStorage`, więc po włączeniu V2 trzeba zalogować się w niej ponownie.
+Przy włączonych rolach serwer wpisuje do `<html>` atrybuty `data-arena-role` i `data-arena-user`. Panel używa ich tylko do pokazania właściwych elementów; o dostępie zawsze decyduje serwer. Element z `data-min-role="OPERATOR"` lub `"ADMIN"` znika dla niższej roli, a z `data-owner-only` dla każdego poza kontem `arena` (reguły w `navigation.css`). Bez tych atrybutów, czyli przy jednym koncie V1, panel wygląda jak dotąd.
+
+| Rola | Co widzi |
+| --- | --- |
+| Obserwator | Partie, turnieje, rankingi, nazwy modeli. Bez sterowania, Workerów i narzędzi modeli. |
+| Operator | To samo oraz start i zatrzymanie turnieju, Workery, graf, zakładka „Audyty” i własne żądania uprawnień. |
+| Administrator | Wszystko, w tym konta. |
+
+Ustawienia mają sekcję „Konto i dostęp” z loginem i rolą. Admin przechodzi z niej na stronę `/users` (`users.html`, `web/js/web-accounts.js`): lista kont, dodanie konta, zmiana roli, nowe hasło, zakończenie sesji, wyłączenie i włączenie konta oraz 50 ostatnich zmian. Każda zmiana wymaga wpisania własnego hasła. Hasła są tylko w polach otwartego okna i znikają razem z nim.
+
+`csrf-client.js` nie wysyła odczytów, na które rola nie pozwala: odpowiada lokalnie 403, żeby odświeżanie ukrytych sekcji nie pytało serwera co sekundę. Listy są porównywane z `arena_route_policy.py` w `tests/test_web_accounts.py`. Pełną ścieżkę trzech ról w przeglądarce sprawdza `tests/e2e/web-accounts.cjs`.
+
+Odpowiedź 401 z tras `/api/admin/` nie przenosi już na stronę logowania, bo oznacza też źle wpisane hasło potwierdzające; formularz sam pokazuje komunikat.
+
+## Klient CSRF dla RBAC V2 (#692)
+
+`web/js/csrf-client.js` (ładowany przed pozostałymi skryptami na `index.html` i `remote_workers.html`) zapamiętuje w `localStorage` token CSRF zwrócony przy logowaniu V2 (`login.html`) i dodaje nagłówek `X-CSRF-Token` wyłącznie do mutacji (POST itp.) na ten sam origin; GET i obce originy go nie dostają, a po wylogowaniu token jest usuwany. Przy V1 serwer nie zwraca tokenu, więc moduł nic nie zmienia. Token jest wspólny dla wszystkich kart, tak jak cookie sesji (#907).
 
 ## Nagłówek, przełącznik motywu i dolny pasek nawigacji (#750)
 
