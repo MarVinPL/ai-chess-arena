@@ -21,7 +21,7 @@
     if (dialog) dialog.close();
   }
   window.ArenaWorkerActions = {
-    order: ['command', 'label', 'window', 'idle', 'release', 'rotate', 'hide'],
+    order: ['command', 'limits', 'label', 'window', 'idle', 'release', 'rotate', 'hide'],
     register: function (key, label, block, idInputs, onReset, onOpen) {
       actions[key] = { label: label, block: block, ids: idInputs, reset: onReset, opened: onOpen };
       // Cards are drawn before the role is known: draw them again with the buttons.

@@ -50,7 +50,7 @@ GET_PATTERNS = (
     '/api/remote-workers/registry',
     '/api/remote-workers/versions',
     '/api/remote-workers/update-history',
-    '/api/remote-workers/commands',
+    '/api/remote-workers/commands', '/api/remote-workers/limit-proposals',
     '/api/state',
     '/api/storage',
     '/api/tournament-events',
@@ -143,7 +143,7 @@ def test_frozen_inventory():
              | _route_patterns(web_panel_read_api, "dispatch_panel_read"))
     writes = (_route_patterns(web_panel_backend, "dispatch_panel_post")
               | _route_patterns(web_panel_write_api, "dispatch_panel_write"))
-    assert reads == set(GET_PATTERNS) and len(reads) == 48
+    assert reads == set(GET_PATTERNS) and len(reads) == 49
     assert writes == set(POST_PATTERNS) and len(writes) == 37
 
 
@@ -220,7 +220,7 @@ def test_all_panel_routes_require_their_original_authentication(http):
         "authenticated": True, "username": "arena"}
 
 
-def test_all_58_assets_exact_bytes_and_no_machine_access(http):
+def test_all_59_assets_exact_bytes_and_no_machine_access(http):
     assets = {
         "/assets/arena.css": "web/css/arena.css",
         "/assets/arena.js": "web/js/arena.js",
@@ -232,13 +232,14 @@ def test_all_58_assets_exact_bytes_and_no_machine_access(http):
         "/assets/remote-workers.js": "web/js/remote-workers.js",
         "/assets/worker-credential-admin.js": "web/js/worker-credential-admin.js",
         "/assets/worker-commands.js": "web/js/worker-commands.js",
+        "/assets/worker-limits.js": "web/js/worker-limits.js",
     }
     for style in ("cburnett", "merida", "shapes", "chessnut"):
         for color in "wb":
             for piece in "KQRBNP":
                 path = f"pieces/{style}/{color}{piece}.svg"
                 assets["/assets/" + path] = "web/" + path
-    assert len(assets) == 58
+    assert len(assets) == 59
     for url, path in assets.items():
         assert http("GET", url, machine=True)[0] == 401, url
         status, content, headers = http("GET", url, session=True)

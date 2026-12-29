@@ -343,6 +343,8 @@
         "worker_preparation_admin.py",
         "worker_idle_recovery_admin.py",
         "worker_command_admin.py",
+        "worker_limit_admin.py",
+        "worker_limit_proposals.py",
         "remote_worker_commands.py",
         "worker_push.py",
         "worker_labels.py",

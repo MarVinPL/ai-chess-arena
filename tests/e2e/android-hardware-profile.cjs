@@ -106,6 +106,8 @@ const workerPage = path.resolve(__dirname, '../../remote_worker_gui/public/index
               if(load()&&!migrated&&!load().desired.local_monitoring)return view(write({...load().desired,local_monitoring:true}));
               return view(load()||write({local_monitoring:args.legacyMonitoring!=='0',limits:unknown()}));
             }
+            if (command === 'poll_limit_proposal') return window.limitOffer||{state:'none'};
+            if (command === 'report_limit_proposal') {(window.limitReports||=[]).push([args.proposalId,args.applied]);window.limitOffer=null;return;}
             if (command === 'save_local_resource_preferences') {
               window.prefCalls.push(['save',args.expectedRevision]);
               if(load()?.preferences_revision!==args.expectedRevision)throw Error('conflict');
@@ -300,6 +302,20 @@ const workerPage = path.resolve(__dirname, '../../remote_worker_gui/public/index
           assert.ok(Math.abs(after.width*2-before.width)<=4);
           console.log('Android native 200% '+JSON.stringify({before,after}));
         }
+        // #912: limits suggested in the panel are shown as differences and saved only after "Zastosuj".
+        const savesBefore=await page.evaluate(()=>window.prefCalls.filter(x=>x[0]==='save').length);
+        await page.evaluate(()=>{
+          document.getElementById('server').value='https://arena.test';document.getElementById('workerId').value='phone-worker-01';
+          window.limitOffer={state:'proposal',proposal_id:'c'.repeat(32),limits:{max_threads:{state:'configured',value:4},
+            disk_reserve_bytes:{state:'not_configured'},max_context_size:{state:'not_configured'}}};
+          document.dispatchEvent(new Event('visibilitychange'));
+        });
+        const proposal=page.locator('#limitProposal');
+        await proposal.waitFor();
+        assert.ok(await page.locator('#limitProposalNotice').isVisible());
+        assert.deepEqual(await proposal.locator('li').allTextContents(),
+          ['Rezerwa dysku: teraz 9007199,254740991 GB → po zmianie domyślnie (3 GB)','Maksymalna liczba wątków: teraz 3 → po zmianie 4']);
+        assert.equal(await page.evaluate(()=>window.prefCalls.filter(x=>x[0]==='save').length),savesBefore);
         await page.addScriptTag({content:axeSource});
         const axe=await page.evaluate(async()=>{
           const r=await window.axe.run(document,{runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22a','wcag22aa']}});
@@ -309,6 +325,13 @@ const workerPage = path.resolve(__dirname, '../../remote_worker_gui/public/index
         assert.deepEqual(axe.violations,[]);
         assert.ok(axe.incomplete.every(v=>v.id==='color-contrast'&&v.targets.every(t=>t.includes('#connectionFeedbackIcon'))));
         assert.ok(await prefs.evaluate(node=>node.scrollWidth<=node.clientWidth+1));
+        await proposal.getByRole('button',{name:'Zastosuj'}).click();
+        await proposal.waitFor({state:'hidden'});
+        assert.deepEqual(await page.evaluate(()=>window.limitReports),[['c'.repeat(32),true]]);
+        assert.deepEqual(await page.evaluate(()=>{const l=window.nativeRecord().desired.limits;return [l.max_threads,l.disk_reserve_bytes,l.min_battery_percent];}),
+          [{state:'configured',value:4},{state:'not_configured'},{state:'configured',value:0}]);
+        assert.equal(await value.inputValue(),'4');
+        await readings.waitFor();
         assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
         await page.evaluate(()=>{
           renderResourceSnapshot({schema_version:1,sample_id:'expired-active',active:true,observed_at_ms:Date.now()-16000});

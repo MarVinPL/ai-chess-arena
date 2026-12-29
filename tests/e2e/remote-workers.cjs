@@ -16,6 +16,7 @@ const assets = {
   '/assets/panel-notify.js': ['web/js/panel-notify.js', 'text/javascript'],
   '/assets/worker-credential-admin.js': ['web/js/worker-credential-admin.js', 'text/javascript'],
   '/assets/worker-commands.js': ['web/js/worker-commands.js', 'text/javascript'],
+  '/assets/worker-limits.js': ['web/js/worker-limits.js', 'text/javascript'],
 };
 for (const family of ['inter', 'space-grotesk', 'jetbrains-mono']) {
   for (const subset of ['latin', 'latin-ext']) {
@@ -143,6 +144,8 @@ async function run() {
         let rotateBody = null;
         let hideBody = null;
         let releaseBody = null;
+        let limitsBody = null;
+        const proposals = [];
         await page.route('**/*', route => {
           const url = new URL(route.request().url());
           if (url.origin !== 'http://arena.test') return route.abort();
@@ -172,6 +175,17 @@ async function run() {
             releaseBody = JSON.parse(route.request().postData());
             return route.fulfill({status: 409, json: {error: 'not_expired', reason_code: 'not_expired'}});
           }
+          if (pathname === '/api/admin/worker-limits/propose') {
+            limitsBody = JSON.parse(route.request().postData());
+            proposals.splice(0, 1, {worker_id: limitsBody.worker_id, proposal_id: 'a'.repeat(32), state: 'pending',
+              actor: 'arena', created_at: now, delivered_at: null, finished_at: null, limits: limitsBody.limits});
+            return route.fulfill({json: {ok: true, worker_id: limitsBody.worker_id, state: 'pending'}});
+          }
+          if (pathname === '/api/admin/worker-limits/withdraw') {
+            Object.assign(proposals[0], {state: 'withdrawn', finished_at: now});
+            return route.fulfill({json: {ok: true, state: 'withdrawn'}});
+          }
+          if (pathname === '/api/remote-workers/limit-proposals') return route.fulfill({json: {observed_at: now, proposals}});
           if (pathname === '/api/admin/worker-labels/set') {
             labelBody = JSON.parse(route.request().postData());
             return route.fulfill({json: {ok: true, worker_id: labelBody.worker_id, label: labelBody.label}});
@@ -204,8 +218,13 @@ async function run() {
         const act = async name => {
           if (await dialog.isVisible()) await dialog.getByRole('button', {name: 'Zamknij'}).click();
           const menu = card.locator('details.worker-status-menu').first();
-          if (!await menu.evaluate(node => node.open)) await menu.locator('summary').click();
-          await card.getByRole('button', {name, exact: true}).click();
+          // A refresh of the list may redraw the card and close the menu between the two clicks.
+          for (let attempt = 1; !await dialog.isVisible(); attempt++) {
+            try {
+              if (!await menu.evaluate(node => node.open)) await menu.locator('summary').click({timeout: 2000});
+              await card.getByRole('button', {name, exact: true}).click({timeout: 2000});
+            } catch (error) { if (attempt === 5) throw error; }
+          }
         };
         await act('Zmień nazwę');
         assert.equal(await page.inputValue('#worker-label-id'), 'android_new_01');
@@ -222,6 +241,31 @@ async function run() {
         assert(!stored.includes('tok_xxxx'));
         await page.getByRole('button', {name: 'Gotowe, usuń token z ekranu'}).click();
         assert.equal(await page.locator('#worker-admin-token').count(), 0);
+        // #912: only the chosen limits are proposed; a wrong number is not sent.
+        await act('Limity');
+        await dialog.getByText('Nie wysłano jeszcze żadnej propozycji.').waitFor();
+        const send = dialog.getByRole('button', {name: 'Wyślij propozycję'});
+        await send.click();
+        await dialog.getByText('Wybierz co najmniej jeden limit do zmiany.').waitFor();
+        await dialog.getByLabel('Rezerwa dysku', {exact: true}).selectOption('Własna wartość');
+        await dialog.getByLabel('Rezerwa dysku, GB, wartość').fill('1.5.0');
+        await send.click();
+        await dialog.getByText('Nieprawidłowa wartość: Rezerwa dysku.').waitFor();
+        assert.equal(limitsBody, null);
+        await dialog.getByLabel('Rezerwa dysku, GB, wartość').fill('5,5');
+        await dialog.getByLabel('Minimalna bateria', {exact: true}).selectOption('Bez limitu');
+        await dialog.getByLabel('Wymagane ładowanie', {exact: true}).selectOption('Tak');
+        await send.click();
+        await dialog.getByText('czeka, aż telefon ją odbierze', {exact: false}).waitFor();
+        assert.deepEqual(limitsBody, {worker_id: 'android_new_01', limits: {
+          disk_reserve_bytes: {state: 'configured', value: 5500000000},
+          min_battery_percent: {state: 'not_configured'}, require_charging: {state: 'configured', value: true}}});
+        assert.deepEqual(await dialog.locator('#worker-limits-list li').allTextContents(),
+          ['Rezerwa dysku: 5,5 GB', 'Minimalna bateria: Bez limitu', 'Wymagane ładowanie: Tak']);
+        assert(await page.evaluate(() => { const d = document.querySelector('dialog.worker-action-dialog'); return d.scrollWidth <= d.clientWidth + 1; }));
+        await dialog.getByRole('button', {name: 'Wycofaj propozycję'}).click();
+        await dialog.getByText('Wycofane', {exact: false}).waitFor();
+        assert.equal(await dialog.getByRole('button', {name: 'Wycofaj propozycję'}).isVisible(), false);
         // #830: release an expired, unreported GGUF preparation hold.
         await act('Zwolnij rezerwację');
         await page.locator('#worker-prep-release-form').getByRole('button', {name: 'Zwolnij rezerwację'}).click();

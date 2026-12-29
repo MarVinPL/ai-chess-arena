@@ -414,6 +414,12 @@ W obu aplikacjach (oficjalnej i testowej) jest też przełącznik „Działaj w 
 
 Na czas instalacji aktualizacji aplikacja sama wyłącza „Działaj w tle” i odbiór zadań (`suspend_background_for_update`), a po uruchomieniu nowej wersji albo nieudanej instalacji przywraca je, o ile od tego czasu nie minęło 30 minut i na telefonie nie naciśnięto Stop.
 
+## Limity proponowane z panelu (#912)
+
+Gdy aplikacja jest na ekranie, co 30 sekund, po otwarciu i po powrocie do niej pyta Arenę swoim tokenem o propozycję limitów (`poll_limit_proposal`). Nie wymaga to „Pozwól sterować z panelu”, bo propozycja sama niczego nie zmienia. U góry aplikacji pojawia się wtedy odsyłacz, a w „Limity telefonu” lista różnic „teraz → po zmianie” z przyciskami „Zastosuj” i „Odrzuć”.
+
+Dopiero „Zastosuj” zapisuje limity, tą samą drogą co „Zapisz limity” (`save_local_resource_preferences`, z kontrolą rewizji), i tylko te z propozycji. Niezapisane wpisy w formularzu przepadają, bo formularz pokazuje potem stan zapisany. Część natywna i strona sprawdzają nazwy i zakresy tak samo jak przy ręcznym zapisie, a nieprawidłowej propozycji nie pokazują. Bez sieci zapis działa, a Arena dowiaduje się o nim później. Gdy limity są już takie jak w propozycji, aplikacja zgłasza je jako zastosowane bez zapisu. Ze starszym serwerem propozycje się nie pojawiają, reszta działa bez zmian. Na fizycznym telefonie tego jeszcze nie sprawdzono.
+
 ## Co się teraz dzieje (#1022)
 
 Na górze zakładki „Zadanie” jest karta z jednym zdaniem o bieżącym stanie, na przykład „Pytania kontrolne: 2 z 3”, „Telefon liczy ruch”, „Myśli przeciwnik” albo „Arena czeka na telefony”, z numerem turnieju, partii i ruchu. Gdy telefon nie gra, karta podaje powód: brak połączenia, Stop, błąd, brak modelu, wyłączony silnik, aktualizacja albo stan, który administrator musi potwierdzić w panelu.

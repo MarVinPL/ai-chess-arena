@@ -257,6 +257,10 @@ Akcja „Steruj aplikacją” na karcie Workera (`web/js/worker-commands.js`, ty
 
 Gdy aplikacji nie ma na ekranie, a powiadomienia są skonfigurowane, przy czekającym poleceniu widać „powiadomienie wysłane” albo „powiadomienie nie wyszło”. „Wysłane” oznacza przyjęcie przez Google, nie wyświetlenie na telefonie.
 
+## Limity telefonu z panelu (#912)
+
+Akcja „Limity” na karcie Workera (`web/js/worker-limits.js`, tylko Admin) wysyła propozycję limitów. Każdy limit ma „Bez zmian”, brak własnego limitu (dla rezerw wartość domyślna) albo własną wartość; rozmiary wpisuje się w GB, np. `1,5`. Panel wysyła tylko limity inne niż „Bez zmian”. Pokazuje ostatnią propozycję i jej stan: czeka na odebranie, odebrana i czeka na „Zastosuj”, zastosowana, odrzucona albo wycofana. Czekającą można wycofać. Panel nie zna limitów zapisanych na telefonie, więc różnice pokazuje dopiero [telefon](workery-android.md#limity-proponowane-z-panelu-912).
+
 ## Strona `/aktualizacje` (#949)
 
 Strona zapasowa do pobrania Workera, gdy aplikacja nie może sama znaleźć nowej wersji. Działa bez logowania. Część „Worker Nord test” z linkiem widzi tylko zalogowany administrator, a inni widzą prośbę o zalogowanie.

@@ -127,7 +127,7 @@ pub(crate) fn verify_release_reply(
 /// Never follow cross-origin/HTTP redirects with the machine credential.
 #[allow(dead_code)]
 pub(crate) fn coordinator_endpoint(base: &str, action: &str) -> Result<reqwest::Url, String> {
-    if !matches!(action, "update-reserve" | "update-release" | "update-hold-status" | "update-pause-poll" | "update-resume-status" | "board-view" | "job-poll" | "job-result" | "ready" | "model-source" | "resource-poll" | "resource-validate" | "resource-models" | "resource-request" | "resource-complete" | "resource-challenge" | "resource-prove" | "native-stop-handoff" | "native-stop-handoff-status" | "native-stop-proof-poll" | "native-stop-report" | "native-stop-recovery" | "journal-init-acquire" | "journal-init-complete" | "update-event" | "resume-authorize" | "resume-checkpoint" | "command-poll" | "command-result" | "push-register" | "sleep-diary") {
+    if !matches!(action, "update-reserve" | "update-release" | "update-hold-status" | "update-pause-poll" | "update-resume-status" | "board-view" | "job-poll" | "job-result" | "ready" | "model-source" | "resource-poll" | "resource-validate" | "resource-models" | "resource-request" | "resource-complete" | "resource-challenge" | "resource-prove" | "native-stop-handoff" | "native-stop-handoff-status" | "native-stop-proof-poll" | "native-stop-report" | "native-stop-recovery" | "journal-init-acquire" | "journal-init-complete" | "update-event" | "resume-authorize" | "resume-checkpoint" | "command-poll" | "command-result" | "push-register" | "sleep-diary" | "limit-poll" | "limit-result") {
         return Err("Nieznana operacja koordynatora".into());
     }
     let url = crate::credential_vault::coordinator_url(base)?;
@@ -2370,7 +2370,7 @@ pub(crate) async fn post_preparation(
     if !valid_worker_id(worker_id)
         || !matches!(action, "resource-models" | "resource-request" | "resource-complete"
             | "resource-challenge" | "resource-prove"
-            | "command-poll" | "command-result" | "push-register" | "sleep-diary") {
+            | "command-poll" | "command-result" | "push-register" | "sleep-diary" | "limit-poll" | "limit-result") {
         return Err("Invalid preparation request".into());
     }
     let _credential_use = crate::credential_use_permit()?;
@@ -2483,6 +2483,62 @@ pub(crate) async fn send_sleep_diary(base: &str, worker_id: &str, entries: Value
     match body["state"].as_str() {
         Some("recorded" | "disabled") => Ok(()),
         _ => Err("Nieprawidłowa odpowiedź Areny".into()),
+    }
+}
+
+/// #912: limits suggested in the panel, or none. Only the person at the phone applies them.
+#[cfg(any(target_os = "android", all(test, unix)))]
+fn sanitize_limit_proposal(body: &Value) -> Result<Value, String> {
+    match body["state"].as_str() {
+        Some("none") => Ok(serde_json::json!({"state": "none"})),
+        Some("proposal") => {
+            let id = body["proposal_id"].as_str().filter(|id| valid_command_id(id))
+                .ok_or("Nieprawidłowa propozycja limitów")?;
+            let limits = crate::android_resource_preferences::checked_proposal(&body["limits"])?;
+            Ok(serde_json::json!({"state": "proposal", "proposal_id": id, "limits": limits}))
+        }
+        _ => Err("Nieprawidłowa odpowiedź Areny".into()),
+    }
+}
+
+#[cfg(target_os = "android")]
+pub(crate) async fn poll_limit_proposal(base: &str, worker_id: &str) -> Result<Value, String> {
+    let (body, _) = post_preparation(base, worker_id, "limit-poll", Default::default(), 4096).await?;
+    sanitize_limit_proposal(&body)
+}
+
+#[cfg(target_os = "android")]
+pub(crate) async fn report_limit_proposal(
+    base: &str, worker_id: &str, proposal_id: &str, applied: bool,
+) -> Result<(), String> {
+    if !valid_command_id(proposal_id) {
+        return Err("Nieprawidłowa propozycja limitów".into());
+    }
+    let mut extra = serde_json::Map::new();
+    extra.insert("proposal_id".into(), serde_json::json!(proposal_id));
+    extra.insert("outcome".into(), serde_json::json!(if applied { "applied" } else { "rejected" }));
+    let (body, _) = post_preparation(base, worker_id, "limit-result", extra, 2048).await?;
+    match body["state"].as_str() {
+        Some("recorded") => Ok(()),
+        _ => Err("Nieprawidłowa odpowiedź Areny".into()),
+    }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn limit_proposal_reaches_the_page_only_when_valid() {
+    let id = "a".repeat(32);
+    let limits = serde_json::json!({"max_threads": {"state": "configured", "value": 4}});
+    let body = serde_json::json!({"state": "proposal", "proposal_id": id, "limits": limits, "token": "x"});
+    assert_eq!(sanitize_limit_proposal(&body).unwrap(),
+        serde_json::json!({"state": "proposal", "proposal_id": id, "limits": limits}));
+    assert_eq!(sanitize_limit_proposal(&serde_json::json!({"state": "none"})).unwrap()["state"], "none");
+    for (field, value) in [("proposal_id", serde_json::json!("../x")), ("limits", serde_json::json!({})),
+                           ("limits", serde_json::json!({"cpu": {"state": "not_configured"}})),
+                           ("state", serde_json::json!("apply"))] {
+        let mut bad = body.clone();
+        bad[field] = value;
+        assert!(sanitize_limit_proposal(&bad).is_err());
     }
 }
 
@@ -2743,7 +2799,7 @@ fn assigned_model_source_requires_exact_admission_identity() {
 #[cfg(test)]
 #[test]
 fn panel_command_endpoints_are_reachable() {
-    for action in ["command-poll", "command-result", "push-register", "sleep-diary"] {
+    for action in ["command-poll", "command-result", "push-register", "sleep-diary", "limit-poll", "limit-result"] {
         let url = coordinator_endpoint("https://arena.example", action).unwrap();
         assert_eq!(url.path(), format!("/api/remote-workers/{action}"));
     }

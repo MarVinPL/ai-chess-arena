@@ -107,8 +107,8 @@ def hide(http, cookie, csrf, payload):
     return call(http, HIDE, "POST", payload, cookie=cookie, csrf=csrf)
 
 
-def registry(db):
-    """Run the real registry read route against ``db`` with a minimal handler."""
+def registry(db, path="/api/remote-workers/registry"):
+    """Run a real panel read route against ``db`` with a minimal handler."""
     import threading
     import web_panel_read_api
 
@@ -120,7 +120,7 @@ def registry(db):
 
     handler = Handler()
     web_panel_read_api.dispatch_panel_read(
-        handler, "/api/remote-workers/registry", "/api/remote-workers/registry", "arena",
+        handler, path, path, "arena",
         DB=db, lock=threading.Lock(), state={}, get_live=lambda: {}, search_hf_models=None,
         _read_tournament_events=None, _event_journal=None, tournament_preflight=None)
     assert handler.sent[0] == 200
