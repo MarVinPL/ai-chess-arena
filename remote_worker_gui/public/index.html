@@ -1128,17 +1128,21 @@ function noteForResume(){
  try{localStorage.setItem(RESUME_KEY,JSON.stringify(saved));}catch(_){return false;}
  return true;
 }
+// Waits for whatever would make an update answer "busy"; false if it never ended.
+async function waitWhileBusy(busy){
+ for(let i=0;busy()&&i<4800;i++)await new Promise(resolve=>setTimeout(resolve,250));
+ return !busy();
+}
 // An update button does the preparing itself: no new moves, the comparison and the
-// speed test stopped, and the move being computed finished first (up to 5 minutes).
+// speed test stopped, then up to 20 minutes for the move being computed or a model
+// download to end. Neither of those two is thrown away.
 async function prepareForUpdate(){
  if(phoneWorkerEnabled&&noteForResume())stopNewPhoneJobs();
  try{
   if(comparisonStarted)await window.__TAURI__.core.invoke('engine_comparison_pause');
   if(speedStarted)await window.__TAURI__.core.invoke('speed_benchmark_stop');
  }catch(_){}
- const busy=()=>phoneWorkerRunning||comparisonStarted||speedStarted;
- for(let i=0;busy()&&i<1200;i++)await new Promise(resolve=>setTimeout(resolve,250));
- return !busy();
+ return waitWhileBusy(()=>phoneWorkerRunning||comparisonStarted||speedStarted||phoneModelBusy);
 }
 async function pauseForUpdate(){
  if(!noteForResume())return;
@@ -1220,8 +1224,7 @@ async function runPackCommand(kind,command){
 // Installing ends the process, so "done" is reported as soon as the APK is here;
 // Android's window (or its notification) still asks the person to confirm.
 async function runUpdateCommand(command){
- // A model download is left to finish; a speed test is stopped by the install.
- if(phoneModelBusy&&!speedStarted||testUpdateBusy)return 'busy';
+ if(!await waitWhileBusy(()=>testUpdateBusy))return 'busy';
  const check=await testUpdateCheck();
  if(!check){command.detail=testUpdateEl('State').textContent.slice(0,200);return 'failed';}
  if(!check.supported)return runOfficialUpdateCommand(command);
@@ -1235,7 +1238,7 @@ async function runUpdateCommand(command){
 // The official app: the same check, download, verification and install as its
 // buttons. The install waits until the Arena confirms that this phone is idle.
 async function runOfficialUpdateCommand(command){
- if(checkingUpdate||downloadingWorkerApk||installingWorkerApk)return 'busy';
+ if(!await waitWhileBusy(()=>checkingUpdate||downloadingWorkerApk||installingWorkerApk))return 'busy';
  const info=await checkForWorkerUpdate();
  if(!info){command.detail=document.getElementById('updateStatus').textContent.slice(0,200);return 'failed';}
  const selection=currentUpdateSelection;

@@ -85,7 +85,7 @@ const assert=require('node:assert/strict');
 const store={},calls=[];
 global.localStorage={setItem:(k,v)=>{store[k]=v;},getItem:k=>store[k]??null,removeItem:k=>{delete store[k];}};
 global.document={getElementById:()=>({checked:true})};
-let phoneWorkerEnabled=true,phoneWorkerRunning=true,comparisonStarted=true,speedStarted=true,phonePaired=true;
+let phoneWorkerEnabled=true,phoneWorkerRunning=true,comparisonStarted=true,speedStarted=true,phonePaired=true,phoneModelBusy=false;
 global.window={arenaBackground:false,__TAURI__:{core:{invoke:async n=>{calls.push(n);
  if(n==='engine_comparison_pause')comparisonStarted=false;if(n==='speed_benchmark_stop')speedStarted=false;}}}};
 const stopNewPhoneJobs=()=>{phoneWorkerEnabled=false;};
@@ -103,7 +103,10 @@ global.setTimeout=fn=>{if(++waits===moveEnds)phoneWorkerRunning=false;fn();};
  await resumeAfterUpdate();
  assert.equal(phoneWorkerEnabled,true);
  phoneWorkerRunning=true;moveEnds=-1;waits=0;
- assert.equal(await prepareForUpdate(),false);assert.equal(waits,1200);
+ assert.equal(await prepareForUpdate(),false);assert.equal(waits,4800);
+ phoneWorkerRunning=false;phoneModelBusy=true;waits=0;moveEnds=-1;
+ global.setTimeout=fn=>{if(++waits===5)phoneModelBusy=false;fn();};
+ assert.equal(await prepareForUpdate(),true);assert.equal(waits,5);   // a download is waited for
 })().catch(e=>{console.error(e);process.exit(1);});
 """
     subprocess.run(["node", "-e", harness], check=True)
