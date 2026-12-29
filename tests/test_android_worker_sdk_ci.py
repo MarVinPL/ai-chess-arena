@@ -2,6 +2,7 @@
 from pathlib import Path
 import subprocess
 import os
+import re
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -146,3 +147,11 @@ def test_trusted_release_reads_signer_digest_from_apksigner_37_output():
 def test_trusted_release_changes_rebuild_android_on_main():
     parent = (ROOT / ".github/workflows/worker-multiplatform.yml").read_text(encoding="utf-8")
     assert parent.count("- '.github/workflows/worker-android-trusted-release.yml'") == 3
+
+
+def test_installed_inputs_measure_the_cmdline_tools_that_ci_installs():
+    root = Path(__file__).resolve().parents[1]
+    script = (root / "scripts/worker_installed_inputs.py").read_text()
+    workflow = (root / ".github/workflows/android-worker-apk.yml").read_text()
+    version = re.search(r'sdk / "cmdline-tools/([0-9.]+)"', script)[1]
+    assert f"$ANDROID_HOME/cmdline-tools/{version}" in workflow
