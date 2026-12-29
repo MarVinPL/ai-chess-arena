@@ -5,8 +5,8 @@
   'use strict';
   if (typeof window === 'undefined' || typeof fetch !== 'function' || !window.ArenaWorkerActions) return;
   var READ = { credentials: 'same-origin', cache: 'no-store' };
-  var KINDS = { connect: 'Sprawdź połączenie', start: 'Start', stop: 'Stop po ruchu', update: 'Aktualizuj aplikację', compare: 'Porównaj', compare_pause: 'Wstrzymaj porównanie', nord_download: 'Pobierz Qwen4 (24 GB)', nord_remove: 'Usuń Qwen4', monitoring_on: 'Włącz pomiary', monitoring_off: 'Wyłącz pomiary', speed: 'Zmierz szybkość', speed_stop: 'Zatrzymaj pomiar' };
-  var NAMES = { connect: KINDS.connect, start: KINDS.start, stop: KINDS.stop, download: 'Pobierz model', remove: 'Usuń model', update: KINDS.update, compare: KINDS.compare, compare_pause: KINDS.compare_pause, compare_model: 'Porównaj model', nord_download: 'Pobierz Qwen4', nord_remove: KINDS.nord_remove, monitoring_on: KINDS.monitoring_on, monitoring_off: KINDS.monitoring_off, speed: KINDS.speed, speed_stop: KINDS.speed_stop };
+  var KINDS = { connect: 'Sprawdź połączenie', start: 'Start', stop: 'Stop po ruchu', update: 'Aktualizuj aplikację', compare: 'Porównaj', compare_pause: 'Wstrzymaj porównanie', nord_download: 'Pobierz Qwen4 (24 GB)', nord_remove: 'Usuń Qwen4', monitoring_on: 'Włącz pomiary', monitoring_off: 'Wyłącz pomiary', speed: 'Zmierz szybkość', speed_stop: 'Zatrzymaj pomiar', open: 'Otwórz aplikację' };
+  var NAMES = { connect: KINDS.connect, start: KINDS.start, stop: KINDS.stop, download: 'Pobierz model', remove: 'Usuń model', update: KINDS.update, compare: KINDS.compare, compare_pause: KINDS.compare_pause, compare_model: 'Porównaj model', nord_download: 'Pobierz Qwen4', nord_remove: KINDS.nord_remove, monitoring_on: KINDS.monitoring_on, monitoring_off: KINDS.monitoring_off, speed: KINDS.speed, speed_stop: KINDS.speed_stop, open: KINDS.open };
   var STATES = {
     queued: 'Czeka, aż telefon odbierze', delivered: 'Telefon odebrał, wykonuje', done: 'Wykonane',
     refused: 'Telefon odmówił', expired: 'Wygasło bez odpowiedzi', replaced: 'Zastąpione nowszym poleceniem'

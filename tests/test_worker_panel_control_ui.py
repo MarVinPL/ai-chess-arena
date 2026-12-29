@@ -137,6 +137,11 @@ function app(){
  assert.equal(c.reasons().at(-1),'busy');
  saved=[{contender:'llama-'+digest,done:200,total:200}];await c.command(pick);
  assert.equal(c.reasons().at(-1),'failed');assert.equal(named.length,1);
+// Open: done only when the app really is on screen (a background page may get the command).
+ c=app();await c.settle();await c.toggle(true);
+ await c.command('open');assert.equal(c.reasons().at(-1),null);
+ const hidden={};c.document.hidden=true;assert.equal(await c.runOpenCommand(hidden),'failed');
+ assert.match(hidden.detail,/nie otworzył/);
 // The Qwen4 pack: same checks as the phone's buttons; a long download counts as started.
  c=app();await c.settle();await c.toggle(true);
  let pack={enabled:false},ran=[],fail='';

@@ -1,7 +1,7 @@
 """Wake-up notification for a queued panel command, sent through Firebase.
 
 The notification carries no command, worker id or address: it only asks the
-person to open the app, which then collects the command from the Arena itself.
+person (or, for the command ``open``, the app itself) to open the app, which then collects the command from the Arena itself.
 Off unless both files are configured outside the repository:
 
 * ``ARENA_FCM_CLIENT_CONFIG_FILE``   google-services.json (client identifiers)
@@ -106,13 +106,13 @@ def _token_is_dead(error):
         return False
 
 
-def send(push_token, ttl_seconds):
+def send(push_token, ttl_seconds, open_app=False):
     """Returns 'sent', 'failed' or 'gone' (the phone token is no longer valid)."""
     try:
         account = _account()
         if account is None:
             return 'failed'
-        message = {'message': {'token': push_token, 'data': {'kind': 'panel_command'},
+        message = {'message': {'token': push_token, 'data': {'kind': 'panel_command', **({'open': '1'} if open_app else {})},
                                'android': {'priority': 'HIGH', 'ttl': f'{max(1, int(ttl_seconds))}s',
                                            'collapse_key': 'panel_command'}}}
         _open(urllib.request.Request(
@@ -132,7 +132,7 @@ def notify(commands, command_id):
     target = commands.push_target(command_id)
     if target is not None:
         push_token, ttl_seconds = target
-        commands.push_result(command_id, push_token, send(push_token, ttl_seconds))
+        commands.push_result(command_id, push_token, send(push_token, ttl_seconds, commands.push_opens(command_id)))
 
 
 def notify_in_background(commands, command_id):

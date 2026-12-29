@@ -7,6 +7,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
+import android.provider.Settings
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -88,6 +89,17 @@ object WorkerPush {
         return true
     }
 
+    /**
+     * The panel command "open": Android lets the app open itself from the background only with
+     * "display over other apps". Without it, or when this fails, the notification is shown.
+     */
+    fun openApp(context: Context): Boolean {
+        if (onScreen) return true
+        if (!Settings.canDrawOverlays(context)) return false
+        val open = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return false
+        return runCatching { context.startActivity(open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+    }
+
     fun show(context: Context) {
         // On screen the app collects the command by itself within seconds.
         if (onScreen || handledInBackground || !canNotify(context)) return
@@ -142,6 +154,9 @@ class WorkerPushService : FirebaseMessagingService() {
     }
 
     override fun onMessageReceived(message: RemoteMessage) {
-        if (message.data["kind"] == "panel_command") WorkerPush.show(this)
+        if (message.data["kind"] != "panel_command") return
+        if (message.data["open"] == "1") WorkerPush.openApp(this)
+        // HyperOS may drop the start without saying so; the notification stays until the app is on screen.
+        WorkerPush.show(this)
     }
 }
