@@ -4,6 +4,7 @@ import sqlite3
 
 import pytest
 
+import worker_push
 import remote_worker_commands as rwc
 import server
 import worker_command_admin as wca
@@ -400,3 +401,18 @@ def test_compare_model_names_a_cached_file(env):
     commands.send(W, "compare_model", actor="arena", sha256=digest)
     commands.send(W, "compare_pause", actor="arena")
     assert commands.poll(W, True, machine_token=token, cached=[digest])["kind"] == "compare_pause"
+
+
+def test_open_wakes_the_app_and_marks_the_push(env, monkeypatch):
+    commands, _, token, *_ = env
+    commands.poll(W, True, machine_token=token)
+    commands.register_push(W, "p" * 150, machine_token=token)
+    sent = []
+    monkeypatch.setattr(worker_push, "send", lambda token_, ttl, open_app=False: sent.append(open_app) or "sent")
+    for kind in ("connect", "open"):
+        command_id = commands.send(W, kind, actor="arena")["command_id"]
+        worker_push.notify(commands, command_id)
+        got = commands.poll(W, True, machine_token=token)
+        assert got["kind"] == kind
+        commands.report(W, command_id, "done", None, machine_token=token)
+    assert sent == [False, True]

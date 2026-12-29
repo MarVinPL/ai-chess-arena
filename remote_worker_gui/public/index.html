@@ -1323,7 +1323,15 @@ async function runSpeedCommand(command){
  if(!error)return null;
  command.detail=error.slice(0,200);return 'failed';
 }
+// The push opens the app natively; the page only reports whether it really got on screen.
+async function runOpenCommand(command){
+ for(let i=0;i<16&&document.hidden;i++)await new Promise(resolve=>setTimeout(resolve,500));
+ if(!document.hidden)return null;
+ command.detail='Android nie otworzył aplikacji. Zezwól na wyświetlanie nad innymi aplikacjami (na HyperOS także otwieranie okien w tle).';
+ return 'failed';
+}
 async function runPanelCommand(kind,command){
+ if(kind==='open')return runOpenCommand(command);
  if(kind==='speed')return runSpeedCommand(command);
  if(kind==='speed_stop'){if(speedStarted)await window.__TAURI__.core.invoke('speed_benchmark_stop');return null;}
  if(kind==='compare')return runCompareCommand(command);
@@ -1376,7 +1384,7 @@ async function pollPanelCommand(){
   if(result?.state!=='command'||!connectionIsCurrent(snapshot))return;
   let reason='failed';
   try{reason=allowPanelControl.checked?await runPanelCommand(result.kind,result):'stopped_on_phone';}catch(_){reason='failed';}
-  const names={connect:'sprawdzenie połączenia',start:'Start',stop:'Stop',download:'pobranie modelu',remove:'usunięcie modelu',update:'aktualizacja aplikacji',compare:'porównanie silników',compare_pause:'wstrzymanie porównania',compare_model:'porównanie modelu',nord_download:'pobranie Qwen4',nord_remove:'usunięcie Qwen4',monitoring_on:'włączenie pomiarów',monitoring_off:'wyłączenie pomiarów',speed:'pomiar szybkości',speed_stop:'zatrzymanie pomiaru'};
+  const names={connect:'sprawdzenie połączenia',start:'Start',stop:'Stop',download:'pobranie modelu',remove:'usunięcie modelu',update:'aktualizacja aplikacji',compare:'porównanie silników',compare_pause:'wstrzymanie porównania',compare_model:'porównanie modelu',nord_download:'pobranie Qwen4',nord_remove:'usunięcie Qwen4',monitoring_on:'włączenie pomiarów',monitoring_off:'wyłączenie pomiarów',speed:'pomiar szybkości',speed_stop:'zatrzymanie pomiaru',open:'otwarcie aplikacji'};
   panelControlStatus.textContent='Polecenie z panelu: '+(names[result.kind]||'nieznane')+(reason?' — odmowa.':' — wykonane.');
   const install=reason===null&&typeof result.install==='function';
   try{await invoke('report_panel_command',{server:snapshot.server,workerId:snapshot.workerId,commandId:result.command_id,reason,detail:result.detail??null,install});}

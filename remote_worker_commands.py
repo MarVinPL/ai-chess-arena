@@ -24,7 +24,7 @@ from remote_worker_tokens import WorkerTokenStore
 
 KINDS = ('connect', 'start', 'stop', 'download', 'remove', 'update', 'compare', 'compare_pause',
          'nord_download', 'nord_remove', 'monitoring_on', 'monitoring_off',
-         'speed', 'speed_stop', 'compare_model')
+         'speed', 'speed_stop', 'compare_model', 'open')
 # These need an app that reports its cached models (stage B).
 MODEL_KINDS = ('download', 'remove')
 # compare_model plays the engine comparison with one cached GGUF file (llama.cpp).
@@ -37,7 +37,7 @@ REPORT_SECONDS = 120
 # A model download or app update may take as long as a slow network needs, and any
 # command that needs the phone to itself first waits for its move or download to end.
 DOWNLOAD_REPORT_SECONDS = 1800
-_INSTANT_KINDS = ('connect', 'stop', 'compare_pause', 'speed_stop')
+_INSTANT_KINDS = ('connect', 'stop', 'compare_pause', 'speed_stop', 'open')
 MAX_CACHED = 16
 MAX_DETAIL = 200
 MAX_RUNS = 6
@@ -52,7 +52,7 @@ _DIGEST = re.compile(r'[0-9a-f]{64}\Z')
 _COMMANDS = '''CREATE TABLE IF NOT EXISTS worker_remote_commands (
     seq INTEGER PRIMARY KEY AUTOINCREMENT, command_id TEXT NOT NULL UNIQUE,
     worker_id TEXT NOT NULL,
-    kind TEXT NOT NULL CHECK(kind IN ('connect','start','stop','download','remove','update','compare','compare_pause','nord_download','nord_remove','monitoring_on','monitoring_off','speed','speed_stop','compare_model')),
+    kind TEXT NOT NULL CHECK(kind IN ('connect','start','stop','download','remove','update','compare','compare_pause','nord_download','nord_remove','monitoring_on','monitoring_off','speed','speed_stop','compare_model','open')),
     state TEXT NOT NULL CHECK(state IN ('queued','delivered','done','refused','expired','replaced')),
     reason TEXT, actor TEXT NOT NULL, created_at REAL NOT NULL, expires_at REAL NOT NULL,
     delivered_at REAL, finished_at REAL,
@@ -161,7 +161,7 @@ class WorkerCommands:
         def outdated():
             row = db.execute("SELECT sql FROM sqlite_master WHERE type='table' "
                              "AND name='worker_remote_commands'").fetchone()
-            return row is not None and "'compare_model'" not in row[0]
+            return row is not None and "'open'" not in row[0]
         if not outdated():
             return
         db.execute('BEGIN IMMEDIATE')
@@ -177,7 +177,7 @@ class WorkerCommands:
     def _expire(db, worker_id, now):
         db.execute("UPDATE worker_remote_commands SET state='expired',finished_at=? WHERE worker_id=? "
                    "AND ((state='queued' AND expires_at<=?) OR (state='delivered' "
-                   "AND delivered_at<=?-CASE WHEN kind IN ('connect','stop','compare_pause','speed_stop') THEN ? ELSE ? END))",
+                   "AND delivered_at<=?-CASE WHEN kind IN ('connect','stop','compare_pause','speed_stop','open') THEN ? ELSE ? END))",
                    (now, worker_id, now, now, REPORT_SECONDS, DOWNLOAD_REPORT_SECONDS))
 
     def _authenticated(self, db, worker_id, token, now):
@@ -408,6 +408,12 @@ class WorkerCommands:
                              "WHERE c.command_id=? AND c.state='queued' AND c.kind<>'stop'", (command_id,)).fetchone()
         left = row[1] - self.clock() if row else 0
         return (row[0], left) if left > 0 else None
+
+    def push_opens(self, command_id):
+        """Whether the wake-up of this command should also open the app."""
+        with closing(self._db()) as db:
+            row = db.execute('SELECT kind FROM worker_remote_commands WHERE command_id=?', (command_id,)).fetchone()
+        return row is not None and row[0] == 'open'
 
     def push_result(self, command_id, push_token, result):
         with closing(self._db()) as db, db:

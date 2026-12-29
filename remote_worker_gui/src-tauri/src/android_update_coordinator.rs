@@ -2419,7 +2419,7 @@ fn sanitize_panel_command(body: &Value) -> Result<Value, String> {
             let kind = body["kind"].as_str()
                 .filter(|kind| matches!(*kind, "connect" | "start" | "stop" | "download" | "remove" | "update"
                     | "compare" | "compare_pause" | "nord_download" | "nord_remove"
-                    | "monitoring_on" | "monitoring_off" | "speed" | "speed_stop" | "compare_model"));
+                    | "monitoring_on" | "monitoring_off" | "speed" | "speed_stop" | "compare_model" | "open"));
             let unknown = || "Nieznane polecenie z panelu".to_string();
             let (Some(id), Some(kind)) = (id, kind) else { return Err(unknown()) };
             let mut command = serde_json::json!({"state": "command", "command_id": id, "kind": kind});
