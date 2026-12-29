@@ -132,6 +132,55 @@ def test_stop_ends_the_wait_at_once(phone):  # noqa: F811
     assert turn.jobs == []
 
 
+# --- an app update during a game (#309) ---------------------------------------
+
+HOLD = 'c' * 64
+
+
+def test_move_due_during_an_app_update_waits_and_is_played_once(phone):  # noqa: F811
+    """The installer ends the app between two moves; the game goes on by itself."""
+    jobs = phone.delivery.jobs
+    jobs.reserve_update(PHONE, hold_token=HOLD, machine_token=phone.token)
+    start = phone.clock.now
+    given_while_installing = []
+
+    def script(turn):
+        if phone.clock.now - start < 200:
+            given_while_installing.extend(turn.jobs)
+            return  # installing: longer than one move may take (60 s)
+        if phone.clock.now - start < 201:
+            jobs.release_update_hold(PHONE, HOLD, machine_token=phone.token)
+            return
+        answer = phone.poll()
+        if answer['state'] == 'none':
+            assert phone.ready() == 'ready'
+        elif answer['state'] == 'assigned':
+            phone.submit(answer['job'])
+
+    turn = Turn(phone, script, wait_seconds=3600)
+    move, _ = turn.play()
+    assert move == chess.Move.from_uci('e2e4')
+    assert given_while_installing == []
+    # The installation used up none of the three attempts of this position.
+    assert len(set(turn.jobs)) == 1
+
+
+def test_app_killed_during_a_move_gets_the_same_move_again(phone):  # noqa: F811
+    """E.g. an APK installed by hand: no reservation, the process just dies."""
+    def script(turn):
+        if phone.clock.now - start < 40:
+            return  # the old process took the job and died; the new one starts
+        answer = phone.poll()
+        if answer['state'] == 'assigned':
+            phone.submit(answer['job'])
+
+    start = phone.clock.now
+    turn = Turn(phone, script, wait_seconds=3600)
+    move, _ = turn.play()
+    assert move == chess.Move.from_uci('e2e4')
+    assert len(set(turn.jobs)) == 1
+
+
 # --- Start for the silent phone -----------------------------------------------
 
 def test_only_the_phone_of_the_asked_model_is_woken(controlled):  # noqa: F811
