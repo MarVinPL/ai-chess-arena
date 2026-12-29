@@ -2158,6 +2158,7 @@ if __name__ == '__main__':
                 target=tournament_start_requests.serve,
                 args=(DB, shutdown_requested, start_tournament,
                       tournament_auto_resume.TournamentAutoResume(DB, live=set_live)),
+                kwargs={'stop': tournament_stop_event.set},
                 daemon=True, name='tournament-start-requests',
             ).start()
             LOG_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)

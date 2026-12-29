@@ -52,6 +52,17 @@ def user_stop(path):
         db.execute('UPDATE tournament_auto_resume SET pending=0')
 
 
+def stop_wanted(path):
+    """Read-only: somebody asked to stop the tournament that is still running."""
+    with closing(sqlite3.connect(path, timeout=10)) as db:
+        db.execute('PRAGMA query_only=ON')
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                      "AND name='tournament_auto_resume'").fetchone() is None:
+            return False
+        return db.execute("SELECT 1 FROM tournaments t JOIN tournament_auto_resume r ON r.tournament_id=t.id "
+                          "WHERE t.status='running' AND r.user_stopped=1").fetchone() is not None
+
+
 def manual_start(path, tournament_id):
     """Every start forgets the past; an automatic one then records its attempt."""
     with closing(sqlite3.connect(path, timeout=10)) as db, db:
@@ -112,6 +123,9 @@ class TournamentAutoResume:
             db.execute(_SCHEMA)
             return db.execute('SELECT tournament_id,checkpoint_sha256,attempts FROM tournament_auto_resume '
                               'WHERE pending=1 ORDER BY tournament_id DESC LIMIT 1').fetchone()
+
+    def stop_wanted(self):
+        return stop_wanted(self.path)
 
     def _give_up(self, tournament_id):
         with closing(self._db()) as db, db:
