@@ -72,22 +72,22 @@ mod tests {
     #[test]
     fn sufficient_space_still_requires_independent_preparation_lease() {
         let model = approved();
-        let free = model.size_bytes + 1_000_000_000;
+        let free = model.size_bytes + 3_000_000_000;
         assert_eq!(preflight_assigned_gguf(&model.sha256, &model, free,
             0, false, false, false).unwrap(),
             ModelPreflight::NeedsPreparationLease {
-                required_bytes: model.size_bytes + 1_000_000_000,
+                required_bytes: model.size_bytes + 3_000_000_000,
                 available_bytes: free,
             });
     }
     #[test]
     fn insufficient_free_bytes_never_trigger_eviction() {
         let model = approved();
-        let free = model.size_bytes + 999_999_999;
+        let free = model.size_bytes + 2_999_999_999;
         assert_eq!(preflight_assigned_gguf(&model.sha256, &model, free,
             0, false, false, false).unwrap(),
             ModelPreflight::InsufficientStorage {
-                required_bytes: model.size_bytes + 1_000_000_000,
+                required_bytes: model.size_bytes + 3_000_000_000,
                 available_bytes: free,
             });
     }
@@ -116,7 +116,7 @@ mod tests {
         assert_eq!(preflight_assigned_gguf(&model.sha256, &model, 0,
             0, false, false, false).unwrap(),
             ModelPreflight::InsufficientStorage {
-                required_bytes: model.size_bytes + 1_000_000_000,
+                required_bytes: model.size_bytes + 3_000_000_000,
                 available_bytes: 0,
             });
     }

@@ -652,7 +652,7 @@ mod tests {
     #[test]
     fn disk_floor_and_checked_addition() {
         let mut l = limits();
-        assert_eq!(DEFAULT_FREE_RESERVE_BYTES, 1_000_000_000);
+        assert_eq!(DEFAULT_FREE_RESERVE_BYTES, 3_000_000_000);
         assert_eq!(disk_reserve(&l).unwrap(), DEFAULT_FREE_RESERVE_BYTES);
         l.disk_reserve_bytes = Preference::Configured(DEFAULT_FREE_RESERVE_BYTES + 1);
         assert_eq!(disk_reserve(&l).unwrap(), DEFAULT_FREE_RESERVE_BYTES + 1);

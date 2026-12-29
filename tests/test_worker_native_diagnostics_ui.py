@@ -696,7 +696,7 @@ const ctx=vm.createContext({Date:Clock,document:{getElementById:get,createElemen
 vm.runInContext(html.slice(html.indexOf('const diagnosticText='),html.indexOf('const phoneStartButton=')),ctx);
 const render=s=>{ctx.fixture=s;vm.runInContext('renderRuntimeSnapshot(fixture)',ctx);};
 const rows=id=>Object.fromEntries((get(id).children||[]).reduce((a,v,i,arr)=>i%2?a:[...a,[v.textContent,arr[i+1].textContent]],[]));
-const rev='a'.repeat(32),reserve=1000000000;
+const rev='a'.repeat(32),reserve=3000000000;
 const artifact={model_id:1,version_id:2,decision_id:3,sha256:'b'.repeat(64),size_bytes:4096};
 const configured=value=>({state:'configured',value}),limit=(state,desired,observed)=>({state,desired,observed});
 const base={schema_version:1,scope:'app_process',observed_at_ms:now,

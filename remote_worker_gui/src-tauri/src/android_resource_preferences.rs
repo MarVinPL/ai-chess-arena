@@ -46,7 +46,7 @@ pub(crate) struct Limits {
 
 impl Limits {
     /// A limit nobody has set (unknown) behaves as the safe default, field by
-    /// field (#910, #923): the disk reserve becomes 1 GB, the RAM reserve 0 (the
+    /// field (#910, #923): the disk reserve becomes 3 GB, the RAM reserve 0 (the
     /// 512 MiB floor still applies), and optional limits stay off. A reserve
     /// saved as "not configured" gets the same default: it means no extra
     /// operator reserve, and it must not block preparing a model. Other explicit values
@@ -689,7 +689,7 @@ mod tests {
     fn every_unset_limit_gets_its_own_default() {
         let filled = Limits::default().or_defaults();
         assert_eq!(filled.ram_reserve_bytes, Preference::Configured(0));
-        assert_eq!(filled.disk_reserve_bytes, Preference::Configured(1_000_000_000));
+        assert_eq!(filled.disk_reserve_bytes, Preference::Configured(3_000_000_000));
         assert_eq!(filled.require_charging, Preference::NotConfigured);
         let partly = Limits {
             max_threads: Preference::Configured(4),
@@ -698,7 +698,7 @@ mod tests {
         }
         .or_defaults();
         assert_eq!(partly.max_threads, Preference::Configured(4));
-        assert_eq!(partly.disk_reserve_bytes, Preference::Configured(1_000_000_000));
+        assert_eq!(partly.disk_reserve_bytes, Preference::Configured(3_000_000_000));
         assert_eq!(partly.ram_reserve_bytes, Preference::Configured(0));
         assert_eq!(partly.max_context_size, Preference::NotConfigured);
     }

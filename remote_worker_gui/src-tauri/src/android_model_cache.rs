@@ -194,9 +194,9 @@ pub(crate) struct CacheEntry {
     pub(crate) preserve: bool,
 }
 
-/// Default and lowest disk reserve: 1 GB, in the unit of the „Limity” form.
+/// Default and lowest disk reserve: 3 GB, in the unit of the „Limity” form.
 /// An operator can only raise it.
-pub(crate) const DEFAULT_FREE_RESERVE_BYTES: u64 = 1_000_000_000;
+pub(crate) const DEFAULT_FREE_RESERVE_BYTES: u64 = 3_000_000_000;
 
 /// Android's File.getUsableSpace reports *usable* bytes on the same volume as
 /// this app's private files. Neither JavaScript nor the Arena can select a
