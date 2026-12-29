@@ -31,9 +31,11 @@ import tournament_eta
 import tournament_notifications
 import tournament_start_requests
 import tournament_statistics
+from arena_auth import WebRole
 from remote_worker_registry import registry_snapshot
 import worker_command_admin
 import worker_labels
+import web_role_projection
 
 
 def _existing_game_columns(conn, wanted):
@@ -531,8 +533,10 @@ def _build_tournament_export_bundle(conn, tournament_id):
 
 def dispatch_panel_read(self, path, raw_path, user, *, DB, lock, state, get_live,
                         search_hf_models, _read_tournament_events, _event_journal,
-                        tournament_preflight):
-    """Called only after the browser session gate."""
+                        tournament_preflight, role=None):
+    """Called only after the browser session gate. ``role`` is None under V1."""
+    # An Operator sees only their own requests and proposals, never other people's.
+    owner = user if role not in (None, WebRole.ADMIN) else None
     if path == '/api/remote-workers/metrics':
         try:
             self.send_json({'period': 'all', 'workers': remote_worker_metrics.WorkerMetrics(DB).summary()})
@@ -593,7 +597,7 @@ def dispatch_panel_read(self, path, raw_path, user, *, DB, lock, state, get_live
     if path == '/api/model-permissions':
         try:
             with league.connect() as c:
-                self.send_json(model_permissions.list_permissions(c))
+                self.send_json(model_permissions.list_permissions(c, owner=owner))
         except Exception as exc:
             self.send_json({'error': str(exc)}, 500)
     elif path.startswith('/api/models/search'):
@@ -606,7 +610,7 @@ def dispatch_panel_read(self, path, raw_path, user, *, DB, lock, state, get_live
     elif path == '/api/model-review-submissions':
         try:
             with league.connect() as c:
-                self.send_json(model_review_submissions.list_submissions(c))
+                self.send_json(model_review_submissions.list_submissions(c, owner=owner))
         except Exception as e:
             self.send_json({'error': str(e)}, 500)
     elif path == '/api/state':
@@ -682,7 +686,12 @@ def dispatch_panel_read(self, path, raw_path, user, *, DB, lock, state, get_live
             if row is None:
                 self.send_error(404, 'Nie znaleziono zapisanej partii')
             else:
-                enriched = tournament_statistics.enrich_pgn_with_metadata(row['pgn'], dict(row))
+                metadata = None
+                if role is WebRole.VIEWER:
+                    metadata = web_role_projection.viewer_move_metadata(
+                        tournament_statistics._decoded_moves(dict(row).get('inference_metadata_json')))
+                enriched = tournament_statistics.enrich_pgn_with_metadata(
+                    row['pgn'], dict(row), move_metadata=metadata)
                 body = enriched.encode('utf-8')
                 self.send_response(200)
                 self.send_header('Content-Type', 'application/x-chess-pgn; charset=utf-8')
@@ -731,6 +740,8 @@ def dispatch_panel_read(self, path, raw_path, user, *, DB, lock, state, get_live
                     white_model=payload.get('white_model'),
                     black_model=payload.get('black_model'),
                 )
+                if role is WebRole.VIEWER:
+                    move_metadata = web_role_projection.viewer_move_metadata(move_metadata)
                 payload['pgn_with_metadata'] = tournament_statistics.enrich_pgn_with_metadata(
                     payload.get('pgn'), payload, move_metadata=move_metadata if isinstance(move_metadata, list) else [])
                 payload['pgn_url'] = f"/api/games/{game_id}/pgn"

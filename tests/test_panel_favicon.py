@@ -17,7 +17,7 @@ import server
 import web_panel_assets
 
 ROOT = Path(__file__).resolve().parents[1]
-PAGES = ("index.html", "login.html", "graph.html", "remote_workers.html")
+PAGES = ("index.html", "login.html", "graph.html", "remote_workers.html", "users.html")
 LINKS = (
     '<link rel="icon" href="/favicon.ico" sizes="48x48">',
     '<link rel="icon" href="/favicon.svg" type="image/svg+xml">',

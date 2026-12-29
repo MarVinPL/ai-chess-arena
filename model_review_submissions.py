@@ -6,7 +6,7 @@ import time
 def _now():
     return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
 
-def submit(connection, payload, *, allowed_model_ids):
+def submit(connection, payload, *, allowed_model_ids, actor=None):
     model_id = int(payload.get('model_id', 0))
     if model_id not in set(allowed_model_ids):
         raise ValueError('Model nie jest aktywnym kandydatem w allowliście; wykluczone modele są niedostępne.')
@@ -66,7 +66,14 @@ def submit(connection, payload, *, allowed_model_ids):
     ensure_schema(connection)
     cur = connection.execute('INSERT INTO model_review_submissions(model_id,submitted_at,payload_json) VALUES(?,?,?)',
                               (model_id, now, json.dumps(fields, ensure_ascii=False, sort_keys=True)))
-    return {'submission_id': cur.lastrowid, 'model_id': model_id, 'submitted_at': now,
+    submission_id = cur.lastrowid
+    if actor is not None:
+        # Author of the proposal; older rows have none and stay unattributed.
+        _ensure_review_events(connection)
+        connection.execute('''INSERT INTO model_review_events
+            (submission_id,event,actor,occurred_at,new_status) VALUES(?,'submitted',?,?,'pending_review')''',
+            (submission_id, str(actor)[:128], now))
+    return {'submission_id': submission_id, 'model_id': model_id, 'submitted_at': now,
             'status': 'pending_review', 'proposal': fields,
             'note': 'Zapisano propozycję do audytu. Nie zmieniono allowlisty, licencji ani gotowości modelu.'}
 
@@ -86,7 +93,8 @@ def _ensure_review_events(connection):
     )''')
 
 
-def list_submissions(connection):
+def list_submissions(connection, *, owner=None):
+    """All proposals, or only those submitted by ``owner``."""
     ensure_schema(connection)
     _ensure_review_events(connection)
     connection.row_factory = __import__('sqlite3').Row
@@ -104,6 +112,9 @@ def list_submissions(connection):
         events = connection.execute('''SELECT event,actor,occurred_at,reason,previous_status,new_status
             FROM model_review_events WHERE submission_id=? ORDER BY id''', (item['id'],)).fetchall()
         item['history'] = [dict(event) for event in events]
+        if owner is not None and not any(
+                event['event'] == 'submitted' and event['actor'] == owner for event in item['history']):
+            continue
         result.append(item)
     return result
 

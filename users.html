@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Konta i role — AI Chess Arena</title><link rel="icon" href="/favicon.ico" sizes="48x48"><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<script src="/assets/theme.js"></script><link rel="stylesheet" href="/assets/theme-tokens.css"><link rel="stylesheet" href="/assets/arena.css">
+<link rel="stylesheet" href="/assets/remote-workers.css">
+</head>
+<body>
+<main class="worker-center">
+  <a class="worker-back" href="/#view-settings" data-icon="arrow-left">Panel Areny</a>
+  <h1 data-icon="users">Konta i role</h1>
+  <section class="panel" aria-labelledby="accounts-heading">
+    <header class="worker-section-header">
+      <h2 id="accounts-heading" data-icon="list">Konta w panelu</h2>
+      <div class="worker-command-buttons">
+        <button id="account-add" type="button" data-icon="plus" hidden>Dodaj konto</button>
+        <button id="accounts-refresh" class="secondary" type="button" data-icon="refresh-cw">Odśwież</button>
+      </div>
+    </header>
+    <p id="accounts-state" role="status" aria-live="polite">Odczytuję konta…</p>
+    <ul id="accounts-list" class="worker-grid" aria-label="Konta"></ul>
+  </section>
+  <section class="panel" aria-labelledby="roles-heading">
+    <h2 id="roles-heading" data-icon="info">Co może każda rola</h2>
+    <dl>
+      <dt><strong>Obserwator</strong></dt><dd>Ogląda partie, turnieje i rankingi. Niczego nie uruchamia i nie widzi Workerów.</dd>
+      <dt><strong>Operator</strong></dt><dd>To co Obserwator oraz start i zatrzymanie turniejów, podgląd Workerów i zgłaszanie propozycji.</dd>
+      <dt><strong>Administrator</strong></dt><dd>Pełny dostęp, także do kont. Dopuszczanie modeli zostaje przy koncie arena.</dd>
+    </dl>
+  </section>
+  <section class="panel" id="account-events-panel" aria-labelledby="account-events-heading" hidden>
+    <h2 id="account-events-heading" data-icon="history">Ostatnie zmiany</h2>
+    <ul id="account-events" class="worker-command-history"></ul>
+  </section>
+</main>
+<script src="/assets/panel-icons.js"></script>
+<script src="/assets/csrf-client.js"></script>
+<script src="/assets/web-accounts.js"></script>
+</body></html>

@@ -1,4 +1,4 @@
-"""Fixed role policy for the browser-facing Arena routes (RBAC V2, inactive).
+"""Fixed role policy for the browser-facing Arena routes (RBAC V2).
 
 Pure data and a pure function: no I/O, no server state, no import of the
 HTTP handlers. A route that is not listed here is DENIED (deny by default);
@@ -58,7 +58,7 @@ _exact('GET', ADMIN, '/api/storage', '/api/export/pgn', '/api/export/csv',
 _pattern('GET', ADMIN, rf'/api/tournaments/{_TID}/bundle')
 _pattern('GET', ADMIN, r'/api/passkey-tests/[A-Za-z0-9._/-]{1,200}')
 
-_exact('GET', ADMIN, '/api/admin/worker-credentials/operation')
+_exact('GET', ADMIN, '/api/admin/worker-credentials/operation', '/users', '/api/admin/users')
 
 # Read-only Workers/graph pages and their data are Operator-level, like /remote-workers.
 
@@ -67,6 +67,8 @@ _exact('POST', VIEWER, '/api/tournament-notifications/read')
 _exact('POST', OPERATOR, '/api/tournaments/start', '/api/tournaments/stop',
        '/api/tournaments/entries', '/api/step', '/api/run', '/api/stop',
        '/api/model-permissions/request', '/api/model-review-submissions')
+_exact('POST', ADMIN, '/api/admin/users/create', '/api/admin/users/role', '/api/admin/users/status',
+       '/api/admin/users/password', '/api/admin/users/revoke')
 _exact('POST', ADMIN, '/api/admin/worker-credentials/create', '/api/admin/worker-credentials/rotate', '/api/admin/worker-update-window/open', '/api/admin/worker-labels/set', '/api/admin/worker-labels/hide', '/api/admin/worker-preparation/release', '/api/admin/worker-recovery/confirm-idle', '/api/admin/worker-commands/send', '/api/admin/worker-commands/agent', '/api/remote-workers/smoke-test', '/api/reset', '/api/tournaments',
        '/api/tournaments/admissions', '/api/models/register', '/api/models/license-evidence',
        '/api/models/verify-license', '/api/models/download', '/api/models/cleanup',
@@ -79,6 +81,12 @@ _exact('POST', ADMIN, '/api/admin/worker-credentials/create', '/api/admin/worker
        '/api/hf-candidates/runtime-cancel', '/api/hf-candidates/runtime-enable',
        '/api/hf-candidates/runtime-batch-create', '/api/hf-candidates/runtime-batch-approve',
        '/api/hf-candidates/runtime-batch-revoke')
+
+# Decisions recorded under the fixed domain identity "arena" (model_admission.ACTOR
+# and the review queue). Another Admin must not sign them as the owner (B01).
+OWNER_ONLY = frozenset((
+    ('POST', '/api/model-admission/admit'), ('POST', '/api/model-admission/revoke'),
+    ('POST', '/api/model-review-submissions/action')))
 
 _METHODS = frozenset(('GET', 'POST'))
 

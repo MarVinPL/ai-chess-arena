@@ -159,7 +159,19 @@ Allowlista statyczna `web_panel_assets.py` została rozszerzona o dwa jawnie wym
 
 Endpoint w `web_panel_read_api.py` leży za bramką sesji przeglądarki (`401` bez sesji) i zwraca zawsze `200` z obiektem `{"state": "OK" | "EMPTY" | "INVALID", ...}`. `EMPTY` oznacza brak pliku modelu, `INVALID` niesie stały kod przyczyny (`SCHEMA_MISMATCH`, `TOO_LARGE`, `NOT_JSON`, `LIMIT`, `DUPLICATE_NODE`, `DANGLING_EDGE` itd.), a `OK` zawiera `sha256` pliku i rzutowany `model` (schemat `AG03-MODEL-V1`). Węzeł może mieć opcjonalne pole `title` (#843, do 256 znaków, oczyszczone); w plikach modelu sprzed #843 pola nie ma i odpowiedź pozostaje poprawna, a `title` innego typu niż tekst daje `INVALID` z kodem `INVALID_TITLE`. Panel nie wywołuje GitHuba i nie ma tokenu: czyta lokalną kopię `ag03-model-complete.json` (domyślnie `<katalog bazy>/arena-graph/ag03-model-complete.json`, nadpisywana zmienną `ARENA_GRAPH_MODEL_FILE`). Allowlista `web_panel_assets.py` obejmuje `GET /assets/arena-graph.css` i `GET /assets/arena-graph.js`; strona `GET /graph` serwuje `graph.html` z nagłówkiem `Content-Security-Policy` (stała `GRAPH_CSP` w `web_panel_assets.py`, AG-06 #710: tylko zasoby i `fetch` z tego samego źródła, bez skryptów inline i osadzania w ramkach). Brak zapisów: żaden endpoint POST nie dotyczy grafu.
 
-### Administracja poświadczeniami Workera (#691, nieaktywna)
+### Konta panelu (#692)
+
+Trasy tylko dla roli Admin w ścieżce RBAC V2 i przy `ARENA_WEB_ACCOUNT_ADMIN=1` (inaczej 503 `disabled`):
+
+- `GET /api/admin/users`: `accounts` (`account_id`, `username`, `role`, `active`, `generation`, `sessions`, `protected`) i `events` (50 ostatnich zmian: `at`, `actor`, `target`, `action`, `previous`, `new`).
+- `POST /api/admin/users/create`: dokładnie `username`, `role`, `password`, `step_up_password`; 201.
+- `POST /api/admin/users/role`, `/status`, `/password`, `/revoke`: `account_id`, `generation`, `step_up_password` oraz odpowiednio `role`, `active` (boolean), `password` albo nic więcej; 200.
+
+Odmowa ma `reason_code`: 400 `invalid` lub `weak_password`, 403 `unauthorized` (złe hasło potwierdzające) lub `protected` (konto `arena`), 404 `not_found`, 409 `exists`, `conflict`, `unchanged` lub `limit`, 503 `disabled` lub `unavailable`.
+
+Odpowiedzi odczytu zależą od roli: Obserwator dostaje tylko pola z listy w `web_role_projection.py`, a Operator tylko własne wpisy z `/api/model-permissions` i `/api/model-review-submissions`.
+
+### Administracja poświadczeniami Workera (#691)
 
 W ścieżce RBAC V2 (domyślnie wyłączonej; dodatkowo `ARENA_WORKER_CREDENTIAL_ADMIN=1`) istnieją dwie trasy tylko dla roli Admin: `POST /api/admin/worker-credentials/create` (pola `operation_id`, `worker_id`, `ttl_seconds`, `confirm_worker_id`, `step_up_password`; 201 z jednorazowym `token`, 200 przy powtórzeniu bez tokenu; kody 400/401/403/409/503) oraz `GET /api/admin/worker-credentials/operation?operation_id=…` (status historyczny z receipt). Szczegóły i granice bezpieczeństwa: rozdział Bezpieczeństwo.
 

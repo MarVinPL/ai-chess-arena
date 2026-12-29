@@ -38,6 +38,8 @@ PAGE_FIXTURES = {
     "graph.html": (
         "arena-graph.cjs",
     ),
+    # web-accounts.cjs runs against the real server, so it has no allowlist of its own.
+    "users.html": (),
 }
 
 _LINK_RE = re.compile(r'<link\b[^>]*\brel="stylesheet"[^>]*\bhref="(/assets/[^"]+)"')

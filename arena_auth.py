@@ -292,6 +292,32 @@ _V2_DDL = (
 )
 
 
+# Created on the first account change: databases installed before account
+# management existed have no audit table, and reads never create one.
+_V2_AUDIT_DDL = (
+    """CREATE TABLE IF NOT EXISTS web_account_audit_v2 (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL,
+        actor_id TEXT NOT NULL, target_id TEXT NOT NULL, action TEXT NOT NULL,
+        previous TEXT NOT NULL, new TEXT NOT NULL)""",
+    """CREATE TRIGGER IF NOT EXISTS web_account_audit_no_update_v2 BEFORE UPDATE ON web_account_audit_v2
+        BEGIN SELECT RAISE(ABORT,'account audit is append-only'); END""",
+    """CREATE TRIGGER IF NOT EXISTS web_account_audit_no_delete_v2 BEFORE DELETE ON web_account_audit_v2
+        BEGIN SELECT RAISE(ABORT,'account audit is append-only'); END""",
+)
+OWNER_USERNAME = "arena"
+V2_MIN_PASSWORD = 16  # the same minimum as hash_password()
+V2_MAX_ACCOUNTS = 100
+_ACCOUNT_ID = re.compile(r"[a-f0-9]{32}\Z")
+
+
+class AccountRefused(ValueError):
+    """Closed reason code for a refused account change; never carries input."""
+
+    def __init__(self, reason):
+        super().__init__(reason)
+        self.reason = reason
+
+
 def _boottime_ns():
     # No time.monotonic fallback: suspend must count against the TTL.
     return time.clock_gettime_ns(time.CLOCK_BOOTTIME)
@@ -438,6 +464,9 @@ class ArenaAuthV2:
                     raise V2Unavailable("Bootstrap unavailable")
                 if db.execute("UPDATE web_epoch_v2 SET epoch=? WHERE singleton=1", (epoch,)).rowcount != 1:
                     raise V2Unavailable("Epoch unavailable")
+                # A session of an earlier epoch can never be valid again. Without
+                # this the 4096-row limit would one day refuse every login.
+                db.execute("DELETE FROM web_sessions_v2")
             self._epoch = epoch
 
     def _check_epoch(self, db):
@@ -495,7 +524,8 @@ class ArenaAuthV2:
                 now = self._now()
                 if self._account(db, username) != found:
                     return None
-                # No automatic retirement/cleanup before retention is designed.
+                # Expired sessions are already refused; only their rows go away.
+                db.execute("DELETE FROM web_sessions_v2 WHERE expires_ns<=?", (now,))
                 if db.execute("SELECT count(*) FROM web_sessions_v2").fetchone()[0] >= 4096:
                     return None
                 db.execute("INSERT INTO web_sessions_v2 VALUES (?,?,?,?,?,?,?,0)",
@@ -605,6 +635,112 @@ class ArenaAuthV2:
             return None
         second = self.authorize_mutation(header, csrf, origin, minimum_role)
         return second if second == first else None
+
+    def list_accounts(self):
+        """Accounts and the latest changes, without hashes or session data.
+
+        The caller has already passed the ADMIN gate. Raises V2Unavailable or
+        sqlite3.Error when the state cannot be read.
+        """
+        with self._mutex, self._db() as db:
+            self._check_epoch(db)
+            now = self._now()
+            accounts = [
+                {"account_id": row[0], "username": row[1], "role": row[2], "active": bool(row[3]),
+                 "generation": row[4], "sessions": row[5], "protected": row[1] == OWNER_USERNAME}
+                for row in db.execute("""SELECT a.account_id,a.username,a.role,a.active,a.generation,
+                    (SELECT count(*) FROM web_sessions_v2 s WHERE s.account_id=a.account_id
+                     AND s.generation=a.generation AND s.epoch=? AND s.revoked=0 AND s.expires_ns>?)
+                    FROM web_accounts_v2 a ORDER BY a.username!='arena',a.username""", (self._epoch, now))]
+            events = []
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='web_account_audit_v2'").fetchone():
+                names = {account["account_id"]: account["username"] for account in accounts}
+                events = [
+                    {"at": row[0], "actor": names.get(row[1]), "target": names.get(row[2]),
+                     "action": row[3], "previous": row[4], "new": row[5]}
+                    for row in db.execute("""SELECT at,actor_id,target_id,action,previous,new
+                        FROM web_account_audit_v2 ORDER BY id DESC LIMIT 50""")]
+        return {"accounts": accounts, "events": events}
+
+    def change_account(self, principal, header, action, *, account_id=None, generation=None,
+                       username=None, role=None, active=None, password=None):
+        """One audited account change by an Admin who has just passed step_up.
+
+        The Admin's session, role and generation are read again under the same
+        write lock as the change, so a concurrently revoked Admin cannot finish
+        it. ``generation`` is compare-and-swap: a stale form changes nothing.
+        Every change except creation bumps the generation, which ends all
+        sessions of that account. The ``arena`` account cannot be changed here.
+        """
+        new_hash = None
+        if action in ("create", "password"):
+            if not isinstance(password, str) or not V2_MIN_PASSWORD <= len(password) <= 1024:
+                raise AccountRefused("weak_password")
+            # Slow on purpose, so outside the SQLite writer reservation.
+            try:
+                new_hash = hash_password(password)
+            except UnicodeError:
+                raise AccountRefused("weak_password") from None
+        if action == "create" and (not isinstance(username, str) or not _LOGIN_V2.fullmatch(username)):
+            raise AccountRefused("invalid")
+        if action in ("create", "role") and type(role) is not WebRole:
+            raise AccountRefused("invalid")
+        if action == "status" and type(active) is not bool:
+            raise AccountRefused("invalid")
+        if action not in ("create", "role", "status", "password", "revoke"):
+            raise AccountRefused("invalid")
+        if action != "create" and (not isinstance(account_id, str) or not _ACCOUNT_ID.fullmatch(account_id)
+                                   or type(generation) is not int or not 0 <= generation < 2**63 - 2):
+            raise AccountRefused("invalid")
+        with self._mutex, self._db(write=True) as db:
+            actor = self._lookup(db, header, self._now())
+            if actor is None or actor[0] != principal or actor[0].role is not WebRole.ADMIN:
+                raise AccountRefused("unauthorized")
+            if action == "create":
+                if db.execute("SELECT 1 FROM web_accounts_v2 WHERE username=?", (username,)).fetchone():
+                    raise AccountRefused("exists")
+                if db.execute("SELECT count(*) FROM web_accounts_v2").fetchone()[0] >= V2_MAX_ACCOUNTS:
+                    raise AccountRefused("limit")
+                account_id, generation = secrets.token_hex(16), 0
+                db.execute("INSERT INTO web_accounts_v2 VALUES (?,?,?,?,1,0)",
+                           (account_id, username, new_hash, role.value))
+                previous, new = "", role.value
+            else:
+                row = db.execute("""SELECT username,role,active,generation FROM web_accounts_v2
+                                    WHERE account_id=?""", (account_id,)).fetchone()
+                if row is None:
+                    raise AccountRefused("not_found")
+                if row[0] == OWNER_USERNAME:
+                    raise AccountRefused("protected")
+                if row[3] != generation:
+                    raise AccountRefused("conflict")
+                username, generation = row[0], generation + 1
+                previous = new = ""
+                if action == "role":
+                    if row[1] == role.value:
+                        raise AccountRefused("unchanged")
+                    previous, new = row[1], role.value
+                    db.execute("UPDATE web_accounts_v2 SET role=?,generation=? WHERE account_id=?",
+                               (role.value, generation, account_id))
+                elif action == "status":
+                    if bool(row[2]) == active:
+                        raise AccountRefused("unchanged")
+                    previous, new = (("active", "disabled") if row[2] else ("disabled", "active"))
+                    db.execute("UPDATE web_accounts_v2 SET active=?,generation=? WHERE account_id=?",
+                               (int(active), generation, account_id))
+                elif action == "password":
+                    db.execute("UPDATE web_accounts_v2 SET password_hash=?,generation=? WHERE account_id=?",
+                               (new_hash, generation, account_id))
+                else:
+                    db.execute("UPDATE web_accounts_v2 SET generation=? WHERE account_id=?",
+                               (generation, account_id))
+                db.execute("UPDATE web_sessions_v2 SET revoked=1 WHERE account_id=?", (account_id,))
+            for sql in _V2_AUDIT_DDL:
+                db.execute(sql)
+            db.execute("""INSERT INTO web_account_audit_v2(at,actor_id,target_id,action,previous,new)
+                          VALUES(?,?,?,?,?,?)""",
+                       (int(time.time()), principal.account_id, account_id, action, previous, new))
+        return {"account_id": account_id, "username": username, "generation": generation}
 
     def same_origin(self, origin):
         return origin == self._origin

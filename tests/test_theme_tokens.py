@@ -21,7 +21,7 @@ THEME_JS = (ROOT / "web/js/theme.js").read_text(encoding="utf-8")
 FONTS = [f"{family}-{subset}-wght-normal.woff2"
          for family in ("inter", "space-grotesk", "jetbrains-mono")
          for subset in ("latin", "latin-ext")]
-PAGES = ("index.html", "remote_workers.html", "graph.html")
+PAGES = ("index.html", "remote_workers.html", "graph.html", "users.html")
 PAIRS = [(fg, bg) for fg in ("tx", "tx-2", "mu", "ac", "am", "dn", "ok", "ac-fg", "am-fg", "dn-fg")
          for bg in ("bg", "s1", "s2", "s3")] + [
     ("acx", "ac"), ("dn-fg", "dn-bg"), ("am-fg", "am-bg"), ("ac-fg", "ac-bg"),

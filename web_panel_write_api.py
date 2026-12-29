@@ -139,7 +139,7 @@ def dispatch_panel_write(self, path, user, *, DB=None, lock, state, do_step, run
                         revision=payload.get('revision'), artifact_sha256=payload.get('artifact_sha256'),
                         scope=payload.get('scope'), confirm=payload.get('confirm') is True,
                         reason=payload.get('reason', ''), snapshot=payload.get('snapshot'),
-                        actor=self.authenticated_user())
+                        actor=user)
             elif path == '/api/hf-candidates/runtime-enqueue':
                 result = runtime_executor.enqueue(
                     model_id=payload.get('model_id'), repo_id=payload.get('repo_id'),
@@ -147,24 +147,24 @@ def dispatch_panel_write(self, path, user, *, DB=None, lock, state, do_step, run
                     artifact_key=payload.get('artifact_key'),
                     permission_request_id=payload.get('permission_request_id'),
                     timeout_seconds=payload.get('timeout_seconds', runtime_executor.DEFAULT_TIMEOUT_SECONDS),
-                    actor=self.authenticated_user())
+                    actor=user)
             elif path == '/api/hf-candidates/runtime-cancel':
                 result = runtime_executor.cancel(payload.get('job_id'))
             elif path == '/api/hf-candidates/runtime-enable':
                 result = runtime_executor.set_execution_enabled(
                     enabled=payload.get('enabled'), confirm=payload.get('confirm') is True,
-                    actor=self.authenticated_user(), reason=payload.get('reason', ''))
+                    actor=user, reason=payload.get('reason', ''))
             elif path == '/api/hf-candidates/runtime-batch-create':
                 result = runtime_executor.create_batch(
-                    job_ids=payload.get('job_ids'), actor=self.authenticated_user())
+                    job_ids=payload.get('job_ids'), actor=user)
             elif path == '/api/hf-candidates/runtime-batch-approve':
                 result = runtime_executor.approve_batch(
                     batch_id=payload.get('batch_id'), confirm=payload.get('confirm') is True,
-                    actor=self.authenticated_user(), reason=payload.get('reason', ''),
+                    actor=user, reason=payload.get('reason', ''),
                     approval_seconds=payload.get('approval_seconds', 600))
             elif path == '/api/hf-candidates/runtime-batch-revoke':
                 result = runtime_executor.revoke_batch(
-                    batch_id=payload.get('batch_id'), actor=self.authenticated_user(),
+                    batch_id=payload.get('batch_id'), actor=user,
                     reason=payload.get('reason', ''))
             elif path == '/api/model-permissions/decision':
                 request_id = payload.get('request_id')
@@ -174,7 +174,7 @@ def dispatch_panel_write(self, path, user, *, DB=None, lock, state, do_step, run
                     result = model_permissions.decide_permission(
                         c, request_id=request_id, action=payload.get('action'),
                         confirm=payload.get('confirm') is True, reason=payload.get('reason', ''),
-                        actor=self.authenticated_user())
+                        actor=user)
             elif path == '/api/hf-candidates/download-cancel':
                 result = hf_candidate_downloads.cancel(payload.get('job_id'))
             elif path == '/api/hf-candidates/download-resume':
@@ -189,12 +189,12 @@ def dispatch_panel_write(self, path, user, *, DB=None, lock, state, do_step, run
                 result = hf_candidate_downloads.start(payload.get('candidates'), source='manual')
             elif path == '/api/hf-candidates/review':
                 with league.connect() as c:
-                    result = hf_candidate_reviews.save(c, payload, actor=self.authenticated_user() or 'arena')
+                    result = hf_candidate_reviews.save(c, payload, actor=user)
             elif path == '/api/hf-candidates/review-action':
                 with league.connect() as c:
                     result = hf_candidate_reviews.apply_proposal_action(
                         c, proposal_id=payload.get('proposal_id'), action=payload.get('action'),
-                        reason=payload.get('reason', ''), actor=self.authenticated_user() or 'arena',
+                        reason=payload.get('reason', ''), actor=user,
                         catalog=hf_candidate_audit.load_catalog())
             elif path == '/api/hf-candidates/audit':
                 if not hf_candidate_audit.AUDIT_LOCK.acquire(blocking=False):
@@ -222,7 +222,7 @@ def dispatch_panel_write(self, path, user, *, DB=None, lock, state, do_step, run
                         item['model_id'] for item in model_allowlist.load_allowlist(c)['models']
                         if item.get('status') in {'eligible', 'restricted'} and item['model_id'] != 6
                     }
-                    result = model_review_submissions.submit(c, payload, allowed_model_ids=allowed_ids)
+                    result = model_review_submissions.submit(c, payload, allowed_model_ids=allowed_ids, actor=user)
             elif path in ('/api/model-admission/admit','/api/model-admission/revoke'):
                 with league.connect() as c:
                     result = model_admission.apply_decision(

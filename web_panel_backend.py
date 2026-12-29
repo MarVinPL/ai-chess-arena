@@ -7,6 +7,7 @@ import json
 
 import arena_auth
 import arena_route_policy
+import web_account_admin
 import worker_credential_admin
 import worker_update_window_admin
 import worker_label_admin
@@ -15,9 +16,10 @@ import worker_idle_recovery_admin
 import worker_command_admin
 from web_panel_read_api import dispatch_panel_read
 from web_panel_write_api import dispatch_panel_write
+from web_role_projection import RoleView
 
 
-_LOGIN_REDIRECT_PAGES = frozenset(('/graph', '/remote-workers'))
+_LOGIN_REDIRECT_PAGES = frozenset(('/graph', '/remote-workers', '/users'))
 
 
 def _redirect_to_login(self):
@@ -139,7 +141,7 @@ def dispatch_panel_post(self, path, *, DB=None, lock, state, do_step, run_local_
     )
 
 
-# --- RBAC V2 (inactive: reached only when the composition root injects an authority) ---
+# --- RBAC V2 (reached only when the composition root injects an authority) ---
 
 _DENY_401 = {'error': 'Wymagane logowanie', 'login_url': '/login'}
 _DENY_403 = {'error': 'Brak uprawnień'}
@@ -170,6 +172,7 @@ def _send_v2(handler, payload, status, extra=()):
 def _dispatch_get_v2(self, path, raw_path, authority, *, DB, lock, state, get_live,
                      search_hf_models, _read_tournament_events, _event_journal,
                      tournament_preflight):
+    self.arena_principal = None
     framing = _v2_framing(self)
     if framing is None:
         _send_v2(self, _DENY_400, 400)
@@ -202,8 +205,16 @@ def _dispatch_get_v2(self, path, raw_path, authority, *, DB, lock, state, get_li
     if path == worker_credential_admin.OPERATION_PATH:
         worker_credential_admin.handle_operation(self, DB, raw_path)
         return
+    # Pages carry the role, so the panel shows only what this account may use.
+    self.arena_principal = principal
+    if path == '/users':
+        self.send_html_file('users.html')
+        return
+    if path == web_account_admin.LIST_PATH:
+        web_account_admin.handle_list(self, authority)
+        return
     dispatch_panel_read(
-        self, path, raw_path, principal.username, DB=DB, lock=lock, state=state,
+        RoleView(self, principal.role, path), path, raw_path, principal.username, role=principal.role, DB=DB, lock=lock, state=state,
         get_live=get_live, search_hf_models=search_hf_models,
         _read_tournament_events=_read_tournament_events,
         _event_journal=_event_journal, tournament_preflight=tournament_preflight,
@@ -274,6 +285,14 @@ def _dispatch_post_v2(self, path, authority, *, DB, lock, state, do_step, run_lo
         return
     if authority.authorize_mutation(cookie, csrf, origin, minimum) is None:
         _send_v2(self, _DENY_403, 403)
+        return
+    if ('POST', path) in arena_route_policy.OWNER_ONLY and principal.username != arena_auth.OWNER_USERNAME:
+        _send_v2(self, _DENY_403, 403)
+        return
+    if path in web_account_admin.CHANGES:
+        peer = arena_auth.client_key(self.headers.get('X-Forwarded-For'), self.client_address[0])
+        web_account_admin.handle_change(
+            self, path, authority, minimum, cookie=cookie, csrf=csrf, origin=origin, peer=peer[:120])
         return
     if path == worker_credential_admin.CREATE_PATH:
         peer = arena_auth.client_key(self.headers.get('X-Forwarded-For'), self.client_address[0])

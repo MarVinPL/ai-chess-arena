@@ -124,11 +124,12 @@ def _active_scope(connection: sqlite3.Connection, model_id: int,
     return row is not None
 
 
-def list_permissions(connection: sqlite3.Connection) -> list[dict]:
+def list_permissions(connection: sqlite3.Connection, *, owner: str | None = None) -> list[dict]:
+    """All requests, or only those made by ``owner``."""
     ensure_schema(connection)
     rows = connection.execute(
-        "SELECT r.* FROM model_permission_requests r ORDER BY r.id DESC"
-    ).fetchall()
+        "SELECT r.* FROM model_permission_requests r WHERE ? IS NULL OR r.requested_by=? ORDER BY r.id DESC",
+        (owner, owner)).fetchall()
     items = [dict(row) for row in rows]
     for item in items:
         events = connection.execute("""

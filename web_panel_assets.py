@@ -1,4 +1,5 @@
 """Panel file responses and exact URL allowlist; authorization precedes dispatch."""
+from arena_auth import WebPrincipal
 
 # AG-06 (#710): the graph page renders data read from GitHub, so it gets a strict policy.
 # Same-origin assets only, no inline script, no framing; the page has no inline style.
@@ -36,8 +37,17 @@ def send_public_icon(self, ROOT, url_path):
     return True
 
 
+def _with_identity(body, principal):
+    """Tell the page who is signed in. Display only: the server checks every request."""
+    if type(principal) is not WebPrincipal:
+        return body
+    # The login alphabet is [a-z0-9._-], so neither value needs HTML escaping.
+    mark = f' data-arena-role="{principal.role.value}" data-arena-user="{principal.username}"'
+    return body.replace(b'<html lang="pl"', b'<html lang="pl"' + mark.encode('ascii'), 1)
+
+
 def send_html_file(self, ROOT, filename, code=200):
-    body = (ROOT / filename).read_bytes()
+    body = _with_identity((ROOT / filename).read_bytes(), getattr(self, 'arena_principal', None))
     self.send_response(code)
     self.send_header('Content-Type', 'text/html; charset=utf-8')
     self.send_header('Content-Length', str(len(body)))
@@ -75,6 +85,7 @@ def send_panel_asset(self, ROOT, url_path):
         '/assets/remote-workers.css': ('web/css/remote-workers.css', 'text/css; charset=utf-8'),
         '/assets/remote-workers.js': ('web/js/remote-workers.js', 'text/javascript; charset=utf-8'),
         '/assets/worker-credential-admin.js': ('web/js/worker-credential-admin.js', 'text/javascript; charset=utf-8'),
+        '/assets/web-accounts.js': ('web/js/web-accounts.js', 'text/javascript; charset=utf-8'),
         '/assets/worker-commands.js': ('web/js/worker-commands.js', 'text/javascript; charset=utf-8'),
         '/assets/eval-bar.css': ('web/css/eval-bar.css', 'text/css; charset=utf-8'),
         '/assets/eval-bar.js': ('web/js/eval-bar.js', 'text/javascript; charset=utf-8'),
