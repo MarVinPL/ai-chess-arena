@@ -223,6 +223,14 @@ const tick=()=>new Promise(r=>setImmediate(r));
  assert.equal(n.get('updateFallback').hidden,false);
  assert.equal(n.get('updateFallback').open,false);
  assert.equal(n.get('updateNow').href,url);
+ let kept=0;
+ const opened=n.get('updateNow').events.click({preventDefault(){kept++;}});
+ const open=n.pending.pop();
+ assert.equal(kept,1); // The WebView must not load the page in place of the app.
+ assert.equal(open.name,'open_release_page');
+ assert.equal(open.args.tag,'worker-v0.1.5');
+ open.reject('x');await opened;
+ assert.equal(n.get('updateNowState').textContent,'Otwórz w przeglądarce: '+url);
  const notes=n.get('readUpdateNotes').events.click();
  assert.equal(n.pending[1].args.selectionId,'notes-id');
  n.pending[1].resolve('<b>Plain text notes</b>');await notes;

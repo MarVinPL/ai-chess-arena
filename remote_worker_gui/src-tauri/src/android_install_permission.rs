@@ -11,7 +11,12 @@ pub(crate) fn open_install_permission() -> Result<(), String> {
 
 /// #949: the page opens in the phone's browser, which can also save the APK.
 pub(crate) fn open_update_page() -> Result<(), String> {
-    start_activity("android.intent.action.VIEW", crate::UPDATE_PAGE)
+    open_in_browser(crate::UPDATE_PAGE)
+}
+
+/// Callers pass only addresses built by the app itself.
+pub(crate) fn open_in_browser(address: &str) -> Result<(), String> {
+    start_activity("android.intent.action.VIEW", address)
         .map_err(|_| "Nie udało się otworzyć przeglądarki".to_owned())
 }
 

@@ -981,6 +981,25 @@ fn open_update_page() -> Result<(), String> {
     { Err("Otwórz stronę w przeglądarce".into()) }
 }
 
+/// GitHub page of one Worker release; `None` for anything but a strict Worker tag.
+fn release_page_url(tag: &str) -> Option<String> {
+    [WorkerReleaseChannel::Latest, WorkerReleaseChannel::PreRelease].into_iter()
+        .find_map(|channel| worker_release_version(tag, channel))?;
+    Some(format!("https://github.com/MarVinPL/ai-chess-arena/releases/tag/{tag}"))
+}
+
+/// "Opcja awaryjna": opens the release in the system browser; the GUI names only the tag.
+#[tauri::command]
+fn open_release_page(tag: String) -> Result<(), String> {
+    let address = release_page_url(&tag).ok_or("Nieprawidłowe wydanie Workera")?;
+    #[cfg(target_os = "android")]
+    { android_install_permission::open_in_browser(&address) }
+    #[cfg(target_os = "windows")]
+    { windows_open_page::open_in_browser(&address) }
+    #[cfg(not(any(target_os = "android", target_os = "windows")))]
+    { let _ = address; Err("Otwórz stronę w przeglądarce".into()) }
+}
+
 // Issue #887: updates of the separate Qwen4 test app. The page names only the
 // version it showed; address, size, SHA-256 and signer stay native.
 #[tauri::command]
@@ -1606,7 +1625,6 @@ impl WorkerReleaseChannel {
     fn is_prerelease(self) -> bool { self == Self::PreRelease }
 }
 
-#[cfg(any(not(target_os = "android"), test))]
 fn worker_release_version(tag: &str, channel: WorkerReleaseChannel) -> Option<[u64; 3]> {
     let (_, version) = android_update_asset::split_android_tag(tag)?;
     if channel == WorkerReleaseChannel::Latest { return numeric_version(version); }
@@ -2802,7 +2820,7 @@ fn update_installation_readiness() -> UpdateReadiness {
 
 #[cfg(test)]
 mod version_tests {
-    use super::{numeric_version, newest_worker_release, worker_release_version, WorkerReleaseChannel, may_install_update, update_installation_readiness, VerifiedTaskState, PendingWorkerJob, validate_pending_worker_job};
+    use super::{numeric_version, newest_worker_release, release_page_url, worker_release_version, WorkerReleaseChannel, may_install_update, update_installation_readiness, VerifiedTaskState, PendingWorkerJob, validate_pending_worker_job};
     use serde_json::json;
     #[test]
     fn selects_newest_stable_worker_only() {
@@ -2908,6 +2926,17 @@ mod version_tests {
         ];
         assert!(newest_worker_release(&invalid, WorkerReleaseChannel::Latest).is_none());
         assert!(newest_worker_release(&invalid, WorkerReleaseChannel::PreRelease).is_none());
+    }
+    #[test]
+    fn only_a_strict_worker_tag_becomes_a_browser_address() {
+        for tag in ["worker-v0.1.5", "worker-android-v0.1.31", "worker-android-v0.1.31-test.1"] {
+            assert_eq!(release_page_url(tag).unwrap(),
+                format!("https://github.com/MarVinPL/ai-chess-arena/releases/tag/{tag}"));
+        }
+        for tag in ["", "server-v1.0.0", "worker-android-v1.2.3/../../evil", "worker-android-v1.2.3?x=1",
+                    "worker-android-v1.2.3-a/b", "worker-android-v1.2.3#x", "https://evil.test/"] {
+            assert!(release_page_url(tag).is_none(), "{tag}");
+        }
     }
     #[test]
     fn same_version_prerelease_does_not_authorize_install() {
@@ -3109,7 +3138,7 @@ pub fn run() {
             let _ = app;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![check_windows_update, install_windows_update, open_update_page, worker_version, worker_status, inspect_phone_model_storage, inspect_embedded_llama_engine, prepare_reserved_phone_gguf, downloaded_phone_models, list_phone_models, download_phone_model, nord_experiment_status, list_worker_engines, set_worker_engine_enabled, nord_experiment_download, nord_experiment_cancel, nord_experiment_notifications, nord_experiment_remove, nord_experiment_test, engine_comparison_status, engine_comparison_start, engine_comparison_pause, engine_comparison_results, engine_comparison_reset, speed_benchmark_status, speed_benchmark_start, speed_benchmark_stop, speed_benchmark_clear, test_app_update_check, test_app_update_install, background_mode, background_battery, background_status, suspend_background_for_update, open_autostart_settings, shared_model_folder, benchmark_reserved_phone_gguf, inspect_phone_quic_protocol, inspect_android_hardware_profile, read_local_resource_preferences, initialize_local_resource_preferences, save_local_resource_preferences, set_local_resource_monitoring, inspect_android_resource_snapshot, set_telemetry_sharing, sync_worker_telemetry, reconcile_telemetry_consent, pause_worker_telemetry, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, report_worker_version, preview_worker_job, poll_panel_command, report_panel_command, register_panel_push, network_is_metered, remove_phone_model, check_worker_release, read_worker_release_notes, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, open_install_permission, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, worker_notifications, mark_worker_notifications_read, mute_worker_notifications, clear_worker_notifications, worker_alerts, open_worker_alert_settings, execute_phone_inference_once, stop_phone_jobs, phone_inference_supported, reconcile_idle_phone_after_update, #[cfg(target_os = "android")] inspect_worker_credential_diagnostic])
+        .invoke_handler(tauri::generate_handler![check_windows_update, install_windows_update, open_update_page, open_release_page, worker_version, worker_status, inspect_phone_model_storage, inspect_embedded_llama_engine, prepare_reserved_phone_gguf, downloaded_phone_models, list_phone_models, download_phone_model, nord_experiment_status, list_worker_engines, set_worker_engine_enabled, nord_experiment_download, nord_experiment_cancel, nord_experiment_notifications, nord_experiment_remove, nord_experiment_test, engine_comparison_status, engine_comparison_start, engine_comparison_pause, engine_comparison_results, engine_comparison_reset, speed_benchmark_status, speed_benchmark_start, speed_benchmark_stop, speed_benchmark_clear, test_app_update_check, test_app_update_install, background_mode, background_battery, background_status, suspend_background_for_update, open_autostart_settings, shared_model_folder, benchmark_reserved_phone_gguf, inspect_phone_quic_protocol, inspect_android_hardware_profile, read_local_resource_preferences, initialize_local_resource_preferences, save_local_resource_preferences, set_local_resource_monitoring, inspect_android_resource_snapshot, set_telemetry_sharing, sync_worker_telemetry, reconcile_telemetry_consent, pause_worker_telemetry, store_worker_token, has_saved_worker_token, worker_token_state, forget_worker_token, verify_worker_connection, report_worker_version, preview_worker_job, poll_panel_command, report_panel_command, register_panel_push, network_is_metered, remove_phone_model, check_worker_release, read_worker_release_notes, download_worker_apk, verify_downloaded_worker_apk, check_update_safety, update_recovery_status, initialize_update_journals, inspect_update_hold, inspect_android_install_sessions, open_install_permission, poll_worker_update_pause, update_installation_readiness, install_downloaded_worker_apk, reconcile_installed_worker_update, inspect_android_install_result, inspect_worker_resume_readiness, get_my_worker_board, poll_my_inference_job, worker_notifications, mark_worker_notifications_read, mute_worker_notifications, clear_worker_notifications, worker_alerts, open_worker_alert_settings, execute_phone_inference_once, stop_phone_jobs, phone_inference_supported, reconcile_idle_phone_after_update, #[cfg(target_os = "android")] inspect_worker_credential_diagnostic])
         .run(tauri::generate_context!())
         .expect("failed to run remote worker GUI");
 }
