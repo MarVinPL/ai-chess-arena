@@ -934,3 +934,22 @@ def test_attested_journal_baseline_does_not_follow_token_rotation(endpoint):
         registry.approve_journal_baseline(WORKER_ID, "https://arena.example", 1002)
     with sqlite3.connect(db) as conn:
         assert conn.execute("SELECT 1 FROM worker_journal_init_fences").fetchone() is None
+
+
+def test_install_tap_confirms_idle_only_without_any_work(endpoint, monkeypatch):
+    db, token, post = endpoint
+    confirm = dict(request_data(token), confirm_idle=True)
+    monkeypatch.delenv("ARENA_WORKER_UPDATE_WINDOW_ADMIN", raising=False)
+    assert post(confirm)[1]["state"] == "unknown"
+    monkeypatch.setenv("ARENA_WORKER_UPDATE_WINDOW_ADMIN", "1")
+    assert post(request_data(token))[1]["state"] == "unknown"
+    assert post(dict(confirm, confirm_idle="yes"))[0] == 400
+    with sqlite3.connect(db) as conn:
+        conn.execute("INSERT INTO worker_job_safety VALUES (?,'job-1','running',?,?)",
+                     (WORKER_ID, time.time() + 60, time.time()))
+    assert post(confirm)[1]["state"] == "running"
+    with sqlite3.connect(db) as conn:
+        conn.execute("UPDATE worker_job_safety SET state='unknown',job_id=NULL,deadline=NULL")
+    status, response = post(confirm)
+    assert status == 200 and response["state"] == "idle_confirmed"
+    assert response["install_allowed"] is False

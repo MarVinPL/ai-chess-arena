@@ -1119,12 +1119,31 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)void showB
 // work on. Switch both off for the install, remember them, and bring them back when
 // the app starts again or the install did not happen.
 const RESUME_KEY='arena-resume-after-update';
+// A second call before the app is back keeps what the first one noted.
+function noteForResume(){
+ let old=null;try{old=JSON.parse(localStorage.getItem(RESUME_KEY));}catch(_){}
+ if(!(old&&Date.now()-old.at<1800000))old={};
+ const saved={jobs:phoneWorkerEnabled||old.jobs===true,background:window.arenaBackground===true||old.background===true,at:Date.now()};
+ if(!saved.jobs&&!saved.background)return false;
+ try{localStorage.setItem(RESUME_KEY,JSON.stringify(saved));}catch(_){return false;}
+ return true;
+}
+// An update button does the preparing itself: no new moves, the comparison and the
+// speed test stopped, and the move being computed finished first (up to 5 minutes).
+async function prepareForUpdate(){
+ if(phoneWorkerEnabled&&noteForResume())stopNewPhoneJobs();
+ try{
+  if(comparisonStarted)await window.__TAURI__.core.invoke('engine_comparison_pause');
+  if(speedStarted)await window.__TAURI__.core.invoke('speed_benchmark_stop');
+ }catch(_){}
+ const busy=()=>phoneWorkerRunning||comparisonStarted||speedStarted;
+ for(let i=0;busy()&&i<1200;i++)await new Promise(resolve=>setTimeout(resolve,250));
+ return !busy();
+}
 async function pauseForUpdate(){
- const saved={jobs:phoneWorkerEnabled,background:window.arenaBackground===true,at:Date.now()};
- if(!saved.jobs&&!saved.background)return;
- try{localStorage.setItem(RESUME_KEY,JSON.stringify(saved));}catch(_){return;}
- if(saved.jobs)stopNewPhoneJobs();
- if(saved.background){
+ if(!noteForResume())return;
+ if(phoneWorkerEnabled)stopNewPhoneJobs();
+ if(window.arenaBackground===true){
   try{await window.__TAURI__.core.invoke('suspend_background_for_update');window.arenaBackground=false;document.getElementById('allowBackground').checked=false;}catch(_){}
  }
 }
@@ -1201,7 +1220,8 @@ async function runPackCommand(kind,command){
 // Installing ends the process, so "done" is reported as soon as the APK is here;
 // Android's window (or its notification) still asks the person to confirm.
 async function runUpdateCommand(command){
- if(phoneWorkerRunning||phoneModelBusy||comparisonStarted||testUpdateBusy)return 'busy';
+ // A model download is left to finish; a speed test is stopped by the install.
+ if(phoneModelBusy&&!speedStarted||testUpdateBusy)return 'busy';
  const check=await testUpdateCheck();
  if(!check){command.detail=testUpdateEl('State').textContent.slice(0,200);return 'failed';}
  if(!check.supported)return runOfficialUpdateCommand(command);
@@ -1224,9 +1244,9 @@ async function runOfficialUpdateCommand(command){
  if(currentUpdateSelection!==selection||installApkButton.hidden){
   command.detail=apkStatus.textContent.slice(0,200);return 'failed';
  }
- // A move may have started during the download.
- if(phoneWorkerRunning)return 'busy';
- if(!allowPanelControl.checked)return 'stopped_on_phone';
+ // Before the report: the Arena's "idle" lasts 30 seconds.
+ if(!await prepareForUpdate()){await resumeAfterUpdate();return 'busy';}
+ if(!allowPanelControl.checked){await resumeAfterUpdate();return 'stopped_on_phone';}
  command.install=()=>installSelectedWorkerApk(selection);
  return null;
 }
@@ -1327,7 +1347,7 @@ async function pollPanelCommand(){
   panelControlStatus.textContent='Polecenie z panelu: '+(names[result.kind]||'nieznane')+(reason?' — odmowa.':' — wykonane.');
   const install=reason===null&&typeof result.install==='function';
   try{await invoke('report_panel_command',{server:snapshot.server,workerId:snapshot.workerId,commandId:result.command_id,reason,detail:result.detail??null,install});}
-  catch(error){if(install)panelControlStatus.textContent='Aktualizacja z panelu wstrzymana: '+String(error);return;}
+  catch(error){if(install){panelControlStatus.textContent='Aktualizacja z panelu wstrzymana: '+String(error);await resumeAfterUpdate();}return;}
   if(install)await result.install();
  }catch(_){/* no network or an older Arena: the next poll tries again */}
  finally{panelCommandInFlight=false;}
@@ -2478,8 +2498,13 @@ async function installSelectedWorkerApk(selectionId){
  document.getElementById('checkUpdate').disabled=true;
  apkStatus.textContent='Weryfikowanie APK i rezerwowanie instalacji…';
  let submitted=false;
- if(typeof pauseForUpdate==='function'&&!phoneWorkerRunning)await pauseForUpdate();
  try{
+  if(typeof prepareForUpdate==='function'){
+   apkStatus.textContent='Kończę bieżącą pracę Workera przed instalacją…';
+   if(!await prepareForUpdate()){apkStatus.textContent='Telefon nadal liczy. Spróbuj za chwilę.';return;}
+   await pauseForUpdate();
+   apkStatus.textContent='Weryfikowanie APK i rezerwowanie instalacji…';
+  }
   const result=await invoke('install_downloaded_worker_apk',{
    selectionId,
    server:document.getElementById('server').value.trim(),
@@ -3108,12 +3133,16 @@ async function testUpdateInstall(){
  const invoke=window.__TAURI__?.core?.invoke;
  if(typeof invoke!=='function'||testUpdateBusy||!testUpdate)return;
  const state=testUpdateEl('State'),progress=testUpdateEl('Progress');
- // Installing ends the process, also between two moves of an Arena game.
- if(phoneWorkerRunning){state.textContent='Najpierw zatrzymaj odbieranie zadań Areny.';return state.textContent;}
  testUpdateLock(true);progress.value=0;progress.hidden=false;
- state.textContent='Pobieram '+testUpdate.version+'. Możesz przejść do innej aplikacji. Model zostaje na telefonie.';
- if(typeof pauseForUpdate==='function')await pauseForUpdate();
- try{state.textContent=await invoke('test_app_update_install',{versionCode:testUpdate.version_code});}
+ try{
+  // Installing ends the process, so the work in progress is finished first.
+  if(typeof prepareForUpdate==='function'){
+   state.textContent='Kończę bieżącą pracę Workera przed aktualizacją…';
+   if(!await prepareForUpdate()){state.textContent='Telefon nadal liczy. Spróbuj za chwilę.';return state.textContent;}
+   await pauseForUpdate();
+  }
+  state.textContent='Pobieram '+testUpdate.version+'. Możesz przejść do innej aplikacji. Model zostaje na telefonie.';
+  state.textContent=await invoke('test_app_update_install',{versionCode:testUpdate.version_code});}
  catch(error){
   state.textContent=String(error);
   // A missing permission, the person's own "no" or a busy app is not a broken source.

@@ -29,7 +29,7 @@ def test_bounded_reader_checks_claimed_and_actual_bytes_before_json():
 
 def test_worker_update_safety_json_is_bounded():
     source = SOURCE.read_text(encoding="utf-8")
-    body = _function_body(source, "check_update_safety")
+    body = _function_body(source, "update_safety")  # shared with the install tap
     assert "bounded_json_response(response, 4096).await?" in body
     assert ".json().await" not in body
     assert 'fresh_authenticated_idle(&data, &worker_id, &nonce, now)' in body
