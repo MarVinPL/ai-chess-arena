@@ -438,13 +438,15 @@ Test z 28.12.2026 (HyperOS, oba Workery 0.1.23, „Działaj w tle” włączone)
 
 - Dopóki strona działa, tylko ona pyta o zadania i polecenia. Gdy milczy 20 sekund, a usługa „Działaj w tle” pracuje, co 7 sekund pyta część natywna. Krok zadania ma jedną blokadę, więc strona i zastępstwo nigdy nie liczą naraz.
 - Każde zatrzymanie na stronie jest zgłaszane części natywnej (`stop_phone_jobs`). Stop naciśnięty na telefonie wygrywa ze Startem, który już czekał w panelu.
-- Bez strony działają Start, Stop i „Sprawdź połączenie”. Inne polecenia czekają na jej obudzenie 90 sekund (pobranie modelu i aktualizacja 25 minut), a potem telefon odmawia z prośbą o otwarcie Workera.
+- Bez strony działają Start, Stop, „Sprawdź połączenie” oraz pobranie i usunięcie modelu GGUF. Model można pobrać lub usunąć tylko wtedy, gdy telefon nie odbiera zadań, a pobrać tylko po Wi-Fi, tak samo jak na ekranie. W trakcie pobierania telefon nadal odbiera polecenia, ale Start, kolejne pobranie i usunięcie odrzuca jako „zajęty”; Stop nie przerywa pobierania. Inne polecenia (także pakiet Qwen4) czekają na obudzenie strony 90 sekund (aktualizacja 25 minut), a potem telefon odmawia z prośbą o otwarcie Workera.
 - Po obudzeniu strona dostaje powód zatrzymania albo informację o Starcie z panelu.
 - Bez „Działaj w tle”, po „Wyłącz” w powiadomieniu i po usunięciu z ostatnich aplikacji zastępstwo nie pracuje.
 
 Test na telefonie z 28.12.2026 (HyperOS, testowy Worker 0.1.25-test.48, bez przydzielonego zadania): przez 10 minut przy zgaszonym ekranie telefon zgłaszał się co ok. 8 sekund, z jedną przerwą do 29 sekund przy przejęciu. Po usunięciu z ostatnich aplikacji przestał się zgłaszać i pokazał powiadomienie „Worker został zamknięty”.
 
-Próba w partii z 28.12.2026 (oba Workery 0.1.27, na baterii): Worker z silnikiem nord dokończył ruch po zgaszeniu ekranu, a Worker z llama.cpp przerywał każde zadanie błędem „Local resource operation requires foreground”. Bramka zasobów czyta przed startem modelu i w trakcie ruchu baterię i temperaturę, a pozwalała na to tylko aplikacji widocznej na ekranie. Teraz ładowanie modelu i liczenie ruchu przechodzą także wtedy, gdy działa usługa „Działaj w tle”; limity baterii, temperatury, ładowania i RAM obowiązują bez zmian. Pobieranie modelu i pomiar szybkości nadal wymagają aplikacji na ekranie.
+Próba w partii z 28.12.2026 (oba Workery 0.1.27, na baterii): Worker z silnikiem nord dokończył ruch po zgaszeniu ekranu, a Worker z llama.cpp przerywał każde zadanie błędem „Local resource operation requires foreground”. Bramka zasobów czyta przed startem modelu i w trakcie ruchu baterię i temperaturę, a pozwalała na to tylko aplikacji widocznej na ekranie. Teraz ładowanie modelu i liczenie ruchu przechodzą także wtedy, gdy działa usługa „Działaj w tle”; limity baterii, temperatury, ładowania i RAM obowiązują bez zmian.
+
+Próba automatycznego pobierania z 28.12.2026 (oba Workery 0.1.28, aplikacje schowane): oba polecenia skończyły się tym samym błędem. Dlatego przygotowanie modelu też przechodzi teraz przy schowanej aplikacji, gdy działa usługa „Działaj w tle”, a zapis pobranego pliku nie czeka wtedy na powrót aplikacji na ekran. Bez tej usługi pobieranie nadal wymaga aplikacji na ekranie, a pomiar szybkości wymaga jej zawsze. Gdy sprawdzenie odmówi w trakcie, panel pokazuje jego prawdziwy powód. Tej zmiany nie sprawdzono jeszcze na telefonie.
 
 Próba tej poprawki w partii z 28.12.2026 (HyperOS, oba Workery 0.1.28, ekran zgaszony):
 

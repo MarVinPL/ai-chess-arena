@@ -191,6 +191,9 @@ def test_stand_in_works_only_with_the_service_and_one_step_at_a_time():
     assert jobs.index("service_runs()") < jobs.index("STEP.try_lock()") < jobs.index("run_phone_step(")
     panel = native[native.index("fn panel_tick()"):native.index("async fn report(")]
     assert panel.index("service_runs()") < panel.index("ask_panel_command(")
+    model = native[native.index("async fn run_model("):native.index("async fn report(")]
+    assert model.index("STEP.lock()") < model.index("remove_phone_model(")
+    assert model.index("active_network_is_metered()") < model.index("download_phone_model(")
     page = native[native.index("async fn page_step("):native.index("fn page_stops(pressed")]
     assert page.index("STEP.lock()") < page.index("page_step_refused(") < page.index("run_phone_step(")
 

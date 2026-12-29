@@ -18,11 +18,11 @@ pub(crate) enum Operation {
 }
 
 impl Operation {
-    /// #1039: only playing goes on with the screen off. Model downloads and
-    /// speed measurements still need the app on the screen.
+    /// #1039: playing and preparing a model go on with the app hidden or the
+    /// screen off. A speed measurement still needs the app on the screen.
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-    pub(crate) fn plays(self) -> bool {
-        matches!(self, Operation::Load | Operation::Inference)
+    pub(crate) fn works_in_background(self) -> bool {
+        !matches!(self, Operation::Benchmark)
     }
 }
 
@@ -533,7 +533,7 @@ pub(crate) mod platform {
                     .last_energy
                     .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(2))
             {
-                let energy = crate::android_resource_snapshot::safety_energy(operation.plays())?;
+                let energy = crate::android_resource_snapshot::safety_energy(operation.works_in_background())?;
                 let sampled = CheckTime::capture();
                 check(&self.preferences.limits, operation, energy, self.memory(operation)?)?;
                 self.last_energy = Some(now);
@@ -619,11 +619,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_playing_goes_on_with_the_screen_off() {
-        assert!(Operation::Load.plays() && Operation::Inference.plays());
-        for operation in [Operation::Prepare, Operation::Reuse, Operation::Benchmark] {
-            assert!(!operation.plays());
+    fn only_a_speed_measurement_needs_the_app_on_the_screen() {
+        for operation in [Operation::Load, Operation::Inference, Operation::Prepare, Operation::Reuse] {
+            assert!(operation.works_in_background());
         }
+        assert!(!Operation::Benchmark.works_in_background());
     }
     fn limits() -> Limits {
         Limits {

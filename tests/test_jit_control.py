@@ -118,3 +118,20 @@ def test_start_may_wait_only_when_a_ready_phone_is_all_that_is_missing(arena, mo
     with pytest.raises(server.TournamentPreflightError) as error:
         server.start_tournament(tid)
     assert not isinstance(error.value, server.TournamentPhonesNotReadyError)
+
+
+def test_waiting_start_names_both_models_to_prepare(arena, monkeypatch):
+    # Issue #1043: the real preflight entries have no SHA-256, so nothing was fetched.
+    db, tid, _ = arena
+    monkeypatch.setattr(server, 'tournament_preflight', REAL_PREFLIGHT)
+    monkeypatch.setenv('ARENA_PHONE_INFERENCE_ENABLED', '1')
+    monkeypatch.setenv(server.worker_model_sync.ENV, '1')
+    prepared = []
+    monkeypatch.setattr(server.worker_model_sync, 'prepare',
+                        lambda path, digests, **kw: prepared.append(set(digests)))
+    pair = server._next_phone_pair(tid)
+    with pytest.raises(server.TournamentPhonesNotReadyError):
+        server.start_tournament(tid)
+    with sqlite3.connect(db) as c:
+        expected = {c.execute('SELECT sha256 FROM model_versions WHERE model_id=?', (m,)).fetchone()[0] for m in pair}
+    assert prepared == [expected] and len(expected) == 2

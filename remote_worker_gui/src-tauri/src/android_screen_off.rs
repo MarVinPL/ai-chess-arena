@@ -14,13 +14,15 @@ const PAGE_SILENT_MS: u64 = 20_000;
 /// The Arena waits 120 s for a report. Only the page can run most commands,
 /// so it gets this long to wake up before they are refused.
 const HOLD_MS: u64 = 90_000;
-/// Downloads and updates may be reported within 30 minutes.
+/// An update may be reported within 30 minutes.
 const HOLD_LONG_MS: u64 = 1_500_000;
 
 /// What the stand-in does with one collected panel command.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Answer {
     Report(Option<&'static str>),
+    /// Download or remove a model now, without the page.
+    Model,
     /// Kept for the page.
     Held,
 }
@@ -39,6 +41,8 @@ pub(crate) struct State {
     /// Why the stand-in stopped; the page gets it as the answer to its next step.
     halted: Option<Outcome>,
     held: Option<(Value, u64)>,
+    /// A model command runs without the page.
+    model: bool,
     page_step: u64,
     page_poll: u64,
 }
@@ -142,21 +146,25 @@ impl State {
                 Answer::Report(None)
             }
             Some("start") if self.stopped_at.is_some() => Answer::Report(Some("stopped_on_phone")),
-            Some("start") if !self.jobs && busy => Answer::Report(Some("busy")),
+            Some("start") if !self.jobs && (busy || self.model) => Answer::Report(Some("busy")),
             Some("start") => {
                 if !self.jobs { self.jobs = true; self.started = true; self.halted = None; }
                 Answer::Report(None)
             }
+            Some("download" | "remove") if self.jobs || self.model || busy => Answer::Report(Some("busy")),
+            Some("download" | "remove") => { self.model = true; Answer::Model }
             // The poll itself was accepted with this phone's token.
             Some("connect") => Answer::Report(None),
             _ => { self.held = Some((command.clone(), now)); Answer::Held }
         })
     }
 
+    pub(crate) fn model_ends(&mut self) { self.model = false; }
+
     /// A held command whose time is up: it must be refused, not lost.
     pub(crate) fn overdue(&mut self, now: u64) -> Option<Value> {
         let (command, since) = self.held.as_ref()?;
-        let limit = if matches!(command["kind"].as_str(), Some("download" | "update")) { HOLD_LONG_MS } else { HOLD_MS };
+        let limit = if command["kind"] == "update" { HOLD_LONG_MS } else { HOLD_MS };
         if now.saturating_sub(*since) < limit { return None; }
         self.held.take().map(|(command, _)| command)
     }
@@ -169,6 +177,8 @@ mod live {
     use std::time::{Duration, Instant};
 
     static STATE: Mutex<Option<State>> = Mutex::new(None);
+    /// For the download progress events of the page.
+    static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
     static STEP: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     const TICK: Duration = Duration::from_secs(7);
     const WAKE_UP: &str = "Aplikacja jest uśpiona. Otwórz Workera na telefonie i wyślij polecenie jeszcze raz.";
@@ -198,7 +208,8 @@ mod live {
 
     pub(crate) fn page_stops(pressed: bool) { with(|s| s.page_stops(pressed, now())); }
 
-    pub(crate) async fn page_poll(server: String, worker: String, allowed: bool) -> Outcome {
+    pub(crate) async fn page_poll(app: tauri::AppHandle, server: String, worker: String, allowed: bool) -> Outcome {
+        let _ = APP.set(app);
         start_threads();
         let asked = now();
         let answer = match with(|s| s.page_poll_begins(&server, &worker, allowed, asked)) {
@@ -249,10 +260,41 @@ mod live {
             let Ok(command) = crate::ask_panel_command(&server, &worker, true).await else { return };
             // A job step holds both; anything else holds only the local operation.
             let busy = STEP.try_lock().is_ok_and(|_turn| crate::android_local_llama::acquire_supervisor_recovery().is_err());
-            if let Some(Answer::Report(reason)) = with(|s| s.command(&command, busy, asked, now())) {
-                report(&server, &worker, &command, reason, None).await;
+            match with(|s| s.command(&command, busy, asked, now())) {
+                Some(Answer::Report(reason)) => report(&server, &worker, &command, reason, None).await,
+                // Apart from this thread, so that a Stop is still collected during a long download.
+                Some(Answer::Model) => { tauri::async_runtime::spawn(async move {
+                    let result = run_model(&server, &worker, &command).await;
+                    with(|s| s.model_ends());
+                    let (reason, detail) = match result {
+                        Ok(reason) => (reason, None),
+                        Err(error) => (Some("failed"), Some(error.chars().take(200).collect::<String>())),
+                    };
+                    report(&server, &worker, &command, reason, detail.as_deref()).await;
+                }); }
+                Some(Answer::Held) | None => {}
             }
         });
+    }
+
+    /// The same checks and native commands as the page's `runModelCommand`.
+    async fn run_model(server: &str, worker: &str, command: &Value) -> Result<Option<&'static str>, String> {
+        // A move that was being computed at the Stop finishes first.
+        drop(STEP.lock().await);
+        if command["kind"] == "remove" {
+            let id = command["command_id"].as_str().ok_or("Nieprawidłowe polecenie")?;
+            crate::remove_phone_model(id.to_owned()).await?;
+            return Ok(None);
+        }
+        let (Some(model), Some(version)) = (command["model_id"].as_u64(), command["version_id"].as_u64())
+            else { return Err("Nieprawidłowy model".into()) };
+        if crate::android_model_quic::active_network_is_metered()? { return Ok(Some("no_wifi")); }
+        let app = APP.get().ok_or("Aplikacja nie jest gotowa")?.clone();
+        let _ = crate::android_background::show_status("Pobieranie modelu", "Polecenie z panelu Areny.");
+        let outcome = crate::download_phone_model(app, server.into(), worker.into(), model, version).await;
+        let _ = crate::android_background::show_status("Worker pracuje w tle",
+            if outcome.is_ok() { "Model pobrany." } else { "Pobieranie modelu nieudane." });
+        outcome.map(|_| None)
     }
 
     async fn report(server: &str, worker: &str, command: &Value, reason: Option<&str>, detail: Option<&str>) {
@@ -362,6 +404,32 @@ mod tests {
         assert!(state.held.is_none());
         state.command(&command("update"), false, 1000, 1000);
         assert_eq!(state.page_poll_begins(S, "w", false, 2000), None);
+    }
+
+    #[test]
+    fn model_commands_run_without_the_page() {
+        for kind in ["download", "remove"] {
+            let mut state = playing();
+            // A phone that takes jobs refuses, like the page.
+            assert_eq!(state.command(&command(kind), false, LATER, LATER), Some(Answer::Report(Some("busy"))));
+            state.command(&command("stop"), false, LATER, LATER);
+            assert_eq!(state.command(&command(kind), true, LATER, LATER), Some(Answer::Report(Some("busy"))));
+            assert_eq!(state.command(&command(kind), false, LATER, LATER), Some(Answer::Model));
+            assert!(state.held.is_none());
+        }
+    }
+
+    #[test]
+    fn nothing_else_starts_until_the_model_command_ends() {
+        let mut state = playing();
+        state.command(&command("stop"), false, LATER, LATER);
+        state.command(&command("download"), false, LATER, LATER);
+        for kind in ["start", "download", "remove"] {
+            assert_eq!(state.command(&command(kind), false, LATER, LATER), Some(Answer::Report(Some("busy"))));
+        }
+        assert_eq!(state.command(&command("stop"), false, LATER, LATER), Some(Answer::Report(None)));
+        state.model_ends();
+        assert_eq!(state.command(&command("start"), false, LATER, LATER), Some(Answer::Report(None)));
     }
 
     #[test]
