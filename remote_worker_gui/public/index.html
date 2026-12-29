@@ -205,7 +205,7 @@ progress{accent-color:var(--ac)!important}
 <div id="legacyResourceControls"><p class="muted">Ustawienia poglądowe — nie potwierdzają egzekwowania limitów.</p><label for="cpu">CPU: <strong id="cpuValue">50%</strong></label><input id="cpu" type="range" min="10" max="90" step="10" value="50"><label for="ram">RAM: <strong id="ramValue">2048 MB</strong></label><input id="ram" type="range" min="512" max="8192" step="512" value="2048"><label for="gpu">GPU: <strong id="gpuValue">Wyłączone</strong></label><input id="gpu" type="checkbox"></div>
 <section id="nativePreferencesPanel" aria-labelledby="nativePreferencesTitle" hidden>
 <h3 id="nativePreferencesTitle">Limity telefonu</h3>
-<p class="muted" id="preferencesHelp">Limity zapisują się na telefonie, także bez internetu. Przy przygotowaniu modelu aplikacja sprawdza limity dysku i energii. Nie potwierdza jeszcze, że pozostałe limity działają w trakcie liczenia. „Świadomie nieskonfigurowany” znaczy, że nie chcesz tego limitu. Rozmiary podajesz w GB, np. 1,5. Rezerwa dysku to co najmniej 3 GB: mniejsza wartość działa jak 3 GB. Zero w maksymalnej pamięci wyklucza dodatnie zapotrzebowanie.</p>
+<p class="muted" id="preferencesHelp">Limity zapisują się na telefonie, także bez internetu. Przy przygotowaniu modelu aplikacja sprawdza limity dysku i energii. Nie potwierdza jeszcze, że pozostałe limity działają w trakcie liczenia. „Świadomie nieskonfigurowany” znaczy, że nie chcesz tego limitu. Rozmiary podajesz w GB, np. 1,5. Rezerwa dysku to domyślnie 3 GB, a wpisana wartość ją zastępuje. Zero w maksymalnej pamięci wyklucza dodatnie zapotrzebowanie.</p>
 <p id="preferencesStatus" role="status" aria-live="polite" class="muted">Odczyt preferencji…</p>
 <p id="preferencesApplied" class="muted">Zastosowane limity: niezweryfikowane.</p>
 <p id="preferencesRevision" class="muted">Rewizja: nieznana.</p>
@@ -594,8 +594,6 @@ const proofNonnegative=value=>Number.isSafeInteger(value)&&value>=0;
 const proofArtifact=a=>a&&[a.model_id,a.version_id,a.decision_id].every(proofPositive)
  &&proofHex(a.sha256,64)&&proofPositive(a.size_bytes)&&a.size_bytes>=4&&a.size_bytes<=17179869184;
 const proofAge=(time,now)=>proofNonnegative(time)&&proofNonnegative(now)&&now>=time&&now-time<15000;
-// Same value as DEFAULT_FREE_RESERVE_BYTES in android_model_cache.rs.
-const diskReserveFloor=3000000000;
 function preparationHistory(p,now){
  if(p?.schema_version!==1||p.policy_version!==1||p.owner_kind!=='preparation_operation'
    ||!['prepare','reuse'].includes(p.operation)||!proofArtifact(p.owner)||!proofHex(p.owner.session_id,32)
@@ -604,10 +602,10 @@ function preparationHistory(p,now){
    ||p.energy_observed_at_ms>p.checked_at_ms||p.disk.observed_at_ms>p.energy_observed_at_ms)return null;
  const d=p.disk;
  if(d.state!=='checked'||![d.effective_reserve_bytes,d.additional_bytes,d.required_bytes,d.usable_bytes].every(proofNonnegative)
-   ||d.additional_bytes!==0||d.required_bytes!==d.effective_reserve_bytes||d.effective_reserve_bytes<diskReserveFloor
+   ||d.additional_bytes!==0||d.required_bytes!==d.effective_reserve_bytes
    ||d.usable_bytes<d.required_bytes||p.desired_disk_reserve_bytes?.state!=='configured'
    ||!proofNonnegative(p.desired_disk_reserve_bytes.value)
-   ||d.effective_reserve_bytes!==Math.max(diskReserveFloor,p.desired_disk_reserve_bytes.value))return null;
+   ||d.effective_reserve_bytes!==p.desired_disk_reserve_bytes.value)return null;
  const validPreference=(v,valid)=>v&&((v.state==='configured'&&valid(v.value))||
    (['unknown','not_configured'].includes(v.state)&&v.value===undefined));
  const numberRange=max=>v=>proofNonnegative(v)&&v<=max;

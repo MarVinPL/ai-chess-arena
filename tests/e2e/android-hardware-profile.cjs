@@ -58,7 +58,7 @@ const workerPage = path.resolve(__dirname, '../../remote_worker_gui/public/index
               checked_at_ms:now-1000,energy_observed_at_ms:now-1100,
               disk:{state:'checked',effective_reserve_bytes:3000000000,additional_bytes:0,
                 required_bytes:3000000000,usable_bytes:21474836480,observed_at_ms:now-1200},
-              desired_disk_reserve_bytes:configured(0),
+              desired_disk_reserve_bytes:configured(3000000000),
               min_battery_percent:limit('checked',configured(20),80),
               max_thermal_status:limit('checked',configured(3),2),
               require_charging:limit('not_required',configured(false),null),

@@ -194,8 +194,8 @@ pub(crate) struct CacheEntry {
     pub(crate) preserve: bool,
 }
 
-/// Default and lowest disk reserve: 3 GB, in the unit of the „Limity” form.
-/// An operator can only raise it.
+/// Disk reserve when nobody has set one: 3 GB, in the unit of the „Limity” form.
+/// An entered value, lower or higher, takes its place.
 pub(crate) const DEFAULT_FREE_RESERVE_BYTES: u64 = 3_000_000_000;
 
 /// Android's File.getUsableSpace reports *usable* bytes on the same volume as

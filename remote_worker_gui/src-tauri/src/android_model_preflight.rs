@@ -3,7 +3,6 @@
 //! downloading a model: the inference deadline may expire first.
 //! This module performs no I/O or eviction and grants NO transfer capability.
 
-use crate::android_model_cache::DEFAULT_FREE_RESERVE_BYTES;
 use crate::android_model_source::{bind_approved_model_to_job, ApprovedGguf};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -16,7 +15,7 @@ pub(crate) enum ModelPreflight {
         required_bytes: u64,
         available_bytes: u64,
     },
-    /// Preserve at least DEFAULT_FREE_RESERVE_BYTES free and never silently evict another model.
+    /// Preserve the operator's reserve and never silently evict another model.
     InsufficientStorage {
         required_bytes: u64,
         available_bytes: u64,
@@ -43,7 +42,7 @@ pub(crate) fn preflight_assigned_gguf(
     }
     // No network operation, allocation, or deletion takes place here.
     let additional = if verified_cache { 0 } else { approved.size_bytes };
-    let needed = additional.checked_add(DEFAULT_FREE_RESERVE_BYTES.max(operator_reserve_bytes))
+    let needed = additional.checked_add(operator_reserve_bytes)
         .ok_or("Przekroczono rozmiar pamięci modelu")?;
     if usable_bytes < needed {
         return Ok(ModelPreflight::InsufficientStorage {
@@ -72,22 +71,22 @@ mod tests {
     #[test]
     fn sufficient_space_still_requires_independent_preparation_lease() {
         let model = approved();
-        let free = model.size_bytes + 3_000_000_000;
+        let free = model.size_bytes + 1_000_000_000;
         assert_eq!(preflight_assigned_gguf(&model.sha256, &model, free,
-            0, false, false, false).unwrap(),
+            1_000_000_000, false, false, false).unwrap(),
             ModelPreflight::NeedsPreparationLease {
-                required_bytes: model.size_bytes + 3_000_000_000,
+                required_bytes: model.size_bytes + 1_000_000_000,
                 available_bytes: free,
             });
     }
     #[test]
     fn insufficient_free_bytes_never_trigger_eviction() {
         let model = approved();
-        let free = model.size_bytes + 2_999_999_999;
+        let free = model.size_bytes + 999_999_999;
         assert_eq!(preflight_assigned_gguf(&model.sha256, &model, free,
-            0, false, false, false).unwrap(),
+            1_000_000_000, false, false, false).unwrap(),
             ModelPreflight::InsufficientStorage {
-                required_bytes: model.size_bytes + 3_000_000_000,
+                required_bytes: model.size_bytes + 1_000_000_000,
                 available_bytes: free,
             });
     }
@@ -107,16 +106,16 @@ mod tests {
     #[test]
     fn cache_can_be_reused_only_with_independent_verified_hash_evidence() {
         let model = approved();
-        assert_eq!(preflight_assigned_gguf(&model.sha256, &model, DEFAULT_FREE_RESERVE_BYTES,
-            0, true, false, false).unwrap(), ModelPreflight::VerifiedCacheAvailable);
+        assert_eq!(preflight_assigned_gguf(&model.sha256, &model, 1_000_000_000,
+            1_000_000_000, true, false, false).unwrap(), ModelPreflight::VerifiedCacheAvailable);
         assert_eq!(preflight_assigned_gguf(&model.sha256, &model, 0,
-            0, true, false, false).unwrap(), ModelPreflight::InsufficientStorage {
-                required_bytes: DEFAULT_FREE_RESERVE_BYTES, available_bytes: 0,
+            1_000_000_000, true, false, false).unwrap(), ModelPreflight::InsufficientStorage {
+                required_bytes: 1_000_000_000, available_bytes: 0,
             });
         assert_eq!(preflight_assigned_gguf(&model.sha256, &model, 0,
-            0, false, false, false).unwrap(),
+            1_000_000_000, false, false, false).unwrap(),
             ModelPreflight::InsufficientStorage {
-                required_bytes: model.size_bytes + 3_000_000_000,
+                required_bytes: model.size_bytes + 1_000_000_000,
                 available_bytes: 0,
             });
     }

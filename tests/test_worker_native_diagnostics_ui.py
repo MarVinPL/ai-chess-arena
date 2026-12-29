@@ -696,7 +696,7 @@ const ctx=vm.createContext({Date:Clock,document:{getElementById:get,createElemen
 vm.runInContext(html.slice(html.indexOf('const diagnosticText='),html.indexOf('const phoneStartButton=')),ctx);
 const render=s=>{ctx.fixture=s;vm.runInContext('renderRuntimeSnapshot(fixture)',ctx);};
 const rows=id=>Object.fromEntries((get(id).children||[]).reduce((a,v,i,arr)=>i%2?a:[...a,[v.textContent,arr[i+1].textContent]],[]));
-const rev='a'.repeat(32),reserve=3000000000;
+const rev='a'.repeat(32),reserve=1000000000;
 const artifact={model_id:1,version_id:2,decision_id:3,sha256:'b'.repeat(64),size_bytes:4096};
 const configured=value=>({state:'configured',value}),limit=(state,desired,observed)=>({state,desired,observed});
 const base={schema_version:1,scope:'app_process',observed_at_ms:now,
@@ -705,7 +705,7 @@ const base={schema_version:1,scope:'app_process',observed_at_ms:now,
   last_preparation_check:{schema_version:1,policy_version:1,owner_kind:'preparation_operation',
    owner:{...artifact,session_id:'c'.repeat(32)},operation:'prepare',checked_revision:rev,
    checked_at_ms:now-1,energy_observed_at_ms:now-2,disk:{state:'checked',effective_reserve_bytes:reserve,
-   additional_bytes:0,required_bytes:reserve,usable_bytes:reserve,observed_at_ms:now-3},desired_disk_reserve_bytes:configured(0),
+   additional_bytes:0,required_bytes:reserve,usable_bytes:reserve,observed_at_ms:now-3},desired_disk_reserve_bytes:configured(reserve),
    min_battery_percent:limit('checked',configured(0),0),max_thermal_status:limit('not_configured',{state:'not_configured'},null),
    require_charging:limit('not_required',configured(false),null),ram_reserve_bytes:limit('not_applicable',configured(0),null),
    max_execution_ram_bytes:limit('not_applicable',{state:'unknown'},null),

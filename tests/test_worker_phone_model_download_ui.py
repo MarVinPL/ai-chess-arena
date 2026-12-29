@@ -52,6 +52,13 @@ assert.deepEqual(preferenceDefault('max_threads'),{state:'not_configured'});
     assert "const shown=unset?preferenceDefault(c.key):value;" in HTML
 
 
+def test_storage_diagnostics_show_the_reserve_in_force():
+    body = LIB[LIB.index("async fn inspect_phone_model_storage"):]
+    body = body[:body.index("\n}\n")]
+    assert "android_resource_gate::disk_reserve(&preferences.limits)" in body
+    assert "DEFAULT_FREE_RESERVE_BYTES" not in body
+
+
 def test_commands_registered_and_report_outcome():
     assert "list_phone_models, download_phone_model," in LIB
     body = LIB[LIB.index("async fn download_phone_model"):]

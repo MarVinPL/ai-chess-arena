@@ -209,7 +209,7 @@ Link „Otwórz wydanie na GitHub” w sekcji „Opcja awaryjna” otwiera się 
 - „Wznów” na zakładce „Aktualizacje” sprawdza stan w Arenie po każdym udanym połączeniu.
 - Zakładka „Limity” zaczyna się od „Start”, sterowania z panelu, silników i modeli. Niżej są limity telefonu, a odczyty techniczne są zwinięte w „Diagnostyka telefonu”.
 - „Zadanie” przy blokadzie nowych zadań podaje możliwe powody: trwa ruch, aktualizacja albo uzgodnienie. Arena zwraca ten stan także podczas zwykłego liczenia ruchu.
-- Rezerwy i pamięć wpisujesz w GB (10⁹ bajtów), np. 1,5. Zapis pozostaje w bajtach, bez zaokrągleń. Rezerwa dysku na Androidzie to domyślnie i co najmniej 3 GB; większa wpisana wartość obowiązuje. Pole wartości widać dopiero po wybraniu „Skonfigurowany”.
+- Rezerwy i pamięć wpisujesz w GB (10⁹ bajtów), np. 1,5. Zapis pozostaje w bajtach, bez zaokrągleń. Rezerwa dysku na Androidzie to domyślnie 3 GB, a wpisana wartość, mniejsza lub większa, ją zastępuje. Pole wartości widać dopiero po wybraniu „Skonfigurowany”.
 - Zakładka „Aktualizacje” pokazuje jeden aktualizator: aplikacja testowa tylko swój, oficjalna tylko kanały Latest i Pre-release. Aplikacja testowa nie sprawdza już wydań oficjalnych przy starcie.
 - Gdy coś innego zajmuje aplikację, komunikat mówi co, np. „Teraz trwa: porównanie silników”. Taka odmowa nie pokazuje już strony zapasowej.
 - Treść nie wchodzi pod zegar, otwór aparatu i pasek nawigacji telefonu, także podczas przewijania.
