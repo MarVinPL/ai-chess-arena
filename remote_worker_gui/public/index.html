@@ -1120,12 +1120,47 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)void showB
 // work on. Switch both off for the install, remember them, and bring them back when
 // the app starts again or the install did not happen.
 const RESUME_KEY='arena-resume-after-update';
+// A second call before the app is back keeps what the first one noted.
+function noteForResume(){
+ let old=null;try{old=JSON.parse(localStorage.getItem(RESUME_KEY));}catch(_){}
+ if(!(old&&Date.now()-old.at<1800000))old={};
+ const saved={jobs:phoneWorkerEnabled||old.jobs===true,background:window.arenaBackground===true||old.background===true,at:Date.now()};
+ if(!saved.jobs&&!saved.background)return false;
+ try{localStorage.setItem(RESUME_KEY,JSON.stringify(saved));}catch(_){return false;}
+ return true;
+}
+// Waits for whatever would make an update answer "busy"; false if it never ended.
+async function waitWhileBusy(busy){
+ for(let i=0;busy()&&i<4800;i++)await new Promise(resolve=>setTimeout(resolve,250));
+ return !busy();
+}
+// An update button does the preparing itself: no new moves, the comparison and the
+// speed test stopped, then up to 20 minutes for the move being computed or a model
+// download to end. Neither of those two is thrown away.
+let phoneClaim=0;
+async function prepareForUpdate(){
+ phoneClaim++;
+ if(phoneWorkerEnabled&&noteForResume())stopNewPhoneJobs();
+ try{
+  if(comparisonStarted)await window.__TAURI__.core.invoke('engine_comparison_pause');
+  if(speedStarted)await window.__TAURI__.core.invoke('speed_benchmark_stop');
+ }catch(_){}
+ return waitWhileBusy(()=>phoneWorkerRunning||comparisonStarted||speedStarted||phoneModelBusy);
+}
+// Frees the phone for a panel command that would otherwise answer "busy". Returns
+// null if it never got free, else what to call when the command is over: that
+// brings the paused jobs back, unless a later command has taken the phone over.
+async function freePhone(){
+ if(!await waitWhileBusy(()=>testUpdateBusy))return null;
+ const freed=await prepareForUpdate(),mine=phoneClaim;
+ const over=async()=>{if(mine===phoneClaim)await resumeAfterUpdate();};
+ if(freed)return over;
+ await over();return null;
+}
 async function pauseForUpdate(){
- const saved={jobs:phoneWorkerEnabled,background:window.arenaBackground===true,at:Date.now()};
- if(!saved.jobs&&!saved.background)return;
- try{localStorage.setItem(RESUME_KEY,JSON.stringify(saved));}catch(_){return;}
- if(saved.jobs)stopNewPhoneJobs();
- if(saved.background){
+ if(!noteForResume())return;
+ if(phoneWorkerEnabled)stopNewPhoneJobs();
+ if(window.arenaBackground===true){
   try{await window.__TAURI__.core.invoke('suspend_background_for_update');window.arenaBackground=false;document.getElementById('allowBackground').checked=false;}catch(_){}
  }
 }
@@ -1164,36 +1199,41 @@ async function checkConnectionFromPanel(){
 // Model commands name only admitted ids (download) or a cached digest (remove).
 async function runModelCommand(kind,command){
  const invoke=window.__TAURI__.core.invoke;
- if(phoneWorkerEnabled||phoneModelBusy||comparisonStarted)return 'busy';
+ if(kind!=='remove'&&await invoke('network_is_metered'))return 'no_wifi';
+ const over=await freePhone();
+ if(!over)return 'busy';
+ // The switch may have changed while the phone was busy.
+ if(!allowPanelControl.checked){await over();return 'stopped_on_phone';}
  const snapshot=connectionSnapshot();
  phoneModelBusy=true;
  try{
   if(kind==='remove'){await invoke('remove_phone_model',{commandId:command.command_id});return null;}
-  if(await invoke('network_is_metered'))return 'no_wifi';
   panelControlStatus.textContent='Polecenie z panelu: pobieram model.';
   phoneModelError='';showPhoneModelProgress('modelu z panelu',null,panelControlStatus.parentElement);
   await invoke('download_phone_model',{server:snapshot.server,workerId:snapshot.workerId,modelId:command.model_id,versionId:command.version_id});
   return null;
  }catch(error){command.detail=String(error?.message||error).slice(0,200);if(kind!=='remove')phoneModelError=phoneModelReason(error);return 'failed';}
- finally{phoneModelBusy=false;hidePhoneModelProgress();if(typeof refreshSpeed==='function')void refreshSpeed();if(typeof showDownloadedModels==='function')void showDownloadedModels();}
+ finally{phoneModelBusy=false;hidePhoneModelProgress();if(typeof refreshSpeed==='function')void refreshSpeed();if(typeof showDownloadedModels==='function')void showDownloadedModels();await over();}
 }
 // The Qwen4 pack (13 files, ~24 GB): the same commands as the two buttons on the
 // phone. A download takes long, so "done" means it has started.
 async function runPackCommand(kind,command){
- if(phoneWorkerEnabled||phoneWorkerRunning||phoneModelBusy||comparisonStarted||testUpdateBusy)return 'busy';
  const invoke=window.__TAURI__.core.invoke;
  const pack=await invoke('nord_experiment_status');
  if(!pack.enabled){command.detail='Na telefonie włącz silnik Qwen4 (nord) w sekcji „Silniki”';return 'failed';}
+ if(kind==='nord_download'&&pack.complete)return null;
+ if(pack.busy)return 'busy';
+ if(kind==='nord_download'&&await invoke('network_is_metered'))return 'no_wifi';
+ const over=await freePhone();
+ if(!over)return 'busy';
+ // The switch may have changed while the phone was asked.
+ if(!allowPanelControl.checked){await over();return 'stopped_on_phone';}
  if(kind==='nord_remove'){
-  if(pack.busy)return 'busy';
   await nordRun('nord_experiment_remove','Usunięto.');
+  await over();
  }else{
-  if(pack.complete)return null;
-  if(pack.busy)return 'busy';
-  if(await invoke('network_is_metered'))return 'no_wifi';
-  // The switch may have changed while the phone was asked.
-  if(!allowPanelControl.checked)return 'stopped_on_phone';
   const run=nordRun('nord_experiment_download','Gotowe.');
+  void run.then(over,over);
   await Promise.race([run,new Promise(resolve=>setTimeout(resolve,8000))]);
  }
  if(!nordLastError)return null;
@@ -1202,7 +1242,7 @@ async function runPackCommand(kind,command){
 // Installing ends the process, so "done" is reported as soon as the APK is here;
 // Android's window (or its notification) still asks the person to confirm.
 async function runUpdateCommand(command){
- if(phoneWorkerRunning||phoneModelBusy||comparisonStarted||testUpdateBusy)return 'busy';
+ if(!await waitWhileBusy(()=>testUpdateBusy))return 'busy';
  const check=await testUpdateCheck();
  if(!check){command.detail=testUpdateEl('State').textContent.slice(0,200);return 'failed';}
  if(!check.supported)return runOfficialUpdateCommand(command);
@@ -1216,7 +1256,7 @@ async function runUpdateCommand(command){
 // The official app: the same check, download, verification and install as its
 // buttons. The install waits until the Arena confirms that this phone is idle.
 async function runOfficialUpdateCommand(command){
- if(checkingUpdate||downloadingWorkerApk||installingWorkerApk)return 'busy';
+ if(!await waitWhileBusy(()=>checkingUpdate||downloadingWorkerApk||installingWorkerApk))return 'busy';
  const info=await checkForWorkerUpdate();
  if(!info){command.detail=document.getElementById('updateStatus').textContent.slice(0,200);return 'failed';}
  const selection=currentUpdateSelection;
@@ -1225,9 +1265,9 @@ async function runOfficialUpdateCommand(command){
  if(currentUpdateSelection!==selection||installApkButton.hidden){
   command.detail=apkStatus.textContent.slice(0,200);return 'failed';
  }
- // A move may have started during the download.
- if(phoneWorkerRunning)return 'busy';
- if(!allowPanelControl.checked)return 'stopped_on_phone';
+ // Before the report: the Arena's "idle" lasts 30 seconds.
+ if(!await prepareForUpdate()){await resumeAfterUpdate();return 'busy';}
+ if(!allowPanelControl.checked){await resumeAfterUpdate();return 'stopped_on_phone';}
  command.install=()=>installSelectedWorkerApk(selection);
  return null;
 }
@@ -1235,7 +1275,6 @@ async function runOfficialUpdateCommand(command){
 // so "done" means it has started; a quick failure is reported instead.
 async function runCompareCommand(command){
  if(comparisonStarted)return null;
- if(phoneWorkerEnabled||phoneWorkerRunning||phoneModelBusy||testUpdateBusy)return 'busy';
  if(panelControlFlag('compare-paused'))return 'stopped_on_phone';
  const invoke=window.__TAURI__.core.invoke;
  const status=await invoke('engine_comparison_status');
@@ -1244,20 +1283,22 @@ async function runCompareCommand(command){
  const saved=(await invoke('engine_comparison_results')).contenders;
  const next=status.ready.find(r=>!saved.some(c=>c.contender===r.contender&&(c.error||c.done>=c.total)));
  if(!next){command.detail='Gotowe silniki mają komplet odpowiedzi albo uszkodzony zapis';return 'failed';}
- // The switch may have changed while the phone was asked.
- if(!allowPanelControl.checked)return 'stopped_on_phone';
+ const over=await freePhone();
+ if(!over)return 'busy';
+ // The switch or a pause may have changed while the phone was busy.
+ if(!allowPanelControl.checked||panelControlFlag('compare-paused')){await over();return 'stopped_on_phone';}
  comparison=status;
  const run=startComparison(next.engine);
+ void run.then(over,over);
  const error=await Promise.race([run,new Promise(resolve=>setTimeout(()=>resolve(null),3000))]);
  if(!error)return null;
  command.detail=error.slice(0,200);return 'failed';
 }
 // Same saved switch as on the phone. A new preference revision would stop a move
-// that is being computed, so wait up to a minute for a gap between moves.
+// that is being computed, so wait for a gap between moves.
 async function runMonitoringCommand(on){
  if(typeof window.arenaSetMonitoring!=='function')return 'unsupported';
- for(let i=0;phoneWorkerRunning&&i<240;i++)await new Promise(resolve=>setTimeout(resolve,250));
- if(phoneWorkerRunning)return 'busy';
+ if(!await waitWhileBusy(()=>phoneWorkerRunning))return 'busy';
  // The switch may have changed while waiting.
  if(!allowPanelControl.checked)return 'stopped_on_phone';
  return await window.arenaSetMonitoring(on)?null:'failed';
@@ -1266,9 +1307,15 @@ async function runMonitoringCommand(on){
 // reported instead. Android allows it only while the app is on the screen.
 async function runSpeedCommand(command){
  if(speedStarted)return null;
- if(phoneWorkerEnabled||phoneWorkerRunning||phoneModelBusy||comparisonStarted||testUpdateBusy)return 'busy';
- if(document.hidden){command.detail='Aplikacja Workera musi być na ekranie telefonu';return 'failed';}
+ const offScreen=()=>{command.detail='Aplikacja Workera musi być na ekranie telefonu';return 'failed';};
+ if(document.hidden)return offScreen();
+ const over=await freePhone();
+ if(!over)return 'busy';
+ // The switch or the screen may have changed while the phone was busy.
+ if(!allowPanelControl.checked){await over();return 'stopped_on_phone';}
+ if(document.hidden){await over();return offScreen();}
  const run=runSpeed();
+ void run.then(over,over);
  const error=await Promise.race([run,new Promise(resolve=>setTimeout(()=>resolve(null),3000))]);
  if(!error)return null;
  command.detail=error.slice(0,200);return 'failed';
@@ -1278,7 +1325,8 @@ async function runPanelCommand(kind,command){
  if(kind==='speed_stop'){if(speedStarted)await window.__TAURI__.core.invoke('speed_benchmark_stop');return null;}
  if(kind==='compare')return runCompareCommand(command);
  if(kind==='compare_pause'){if(comparisonStarted)await window.__TAURI__.core.invoke('engine_comparison_pause');return null;}
- if(kind==='stop'){stopNewPhoneJobs();return null;}
+ // A Stop also forgets the jobs a running command would bring back.
+ if(kind==='stop'){localStorage.removeItem(RESUME_KEY);stopNewPhoneJobs();return null;}
  if(kind==='connect'){
   // While jobs are accepted this poll itself proves the connection; do not interrupt them.
   if(phoneWorkerEnabled)return null;
@@ -1291,7 +1339,7 @@ async function runPanelCommand(kind,command){
  if(kind!=='start')return 'unsupported';
  if(panelControlFlag('stopped'))return 'stopped_on_phone';
  if(phoneWorkerEnabled)return null;
- if(phoneModelBusy||comparisonStarted)return 'busy';
+ if((phoneModelBusy||comparisonStarted)&&!await freePhone())return 'busy';
  if(!phonePaired&&!await checkConnectionFromPanel())return 'not_connected';
  // The switch or a local Stop may have changed while the connection was checked.
  if(!allowPanelControl.checked||panelControlFlag('stopped'))return 'stopped_on_phone';
@@ -1328,7 +1376,7 @@ async function pollPanelCommand(){
   panelControlStatus.textContent='Polecenie z panelu: '+(names[result.kind]||'nieznane')+(reason?' — odmowa.':' — wykonane.');
   const install=reason===null&&typeof result.install==='function';
   try{await invoke('report_panel_command',{server:snapshot.server,workerId:snapshot.workerId,commandId:result.command_id,reason,detail:result.detail??null,install});}
-  catch(error){if(install)panelControlStatus.textContent='Aktualizacja z panelu wstrzymana: '+String(error);return;}
+  catch(error){if(install){panelControlStatus.textContent='Aktualizacja z panelu wstrzymana: '+String(error);await resumeAfterUpdate();}return;}
   if(install)await result.install();
  }catch(_){/* no network or an older Arena: the next poll tries again */}
  finally{panelCommandInFlight=false;}
@@ -2488,8 +2536,13 @@ async function installSelectedWorkerApk(selectionId){
  document.getElementById('checkUpdate').disabled=true;
  apkStatus.textContent='Weryfikowanie APK i rezerwowanie instalacji…';
  let submitted=false;
- if(typeof pauseForUpdate==='function'&&!phoneWorkerRunning)await pauseForUpdate();
  try{
+  if(typeof prepareForUpdate==='function'){
+   apkStatus.textContent='Kończę bieżącą pracę Workera przed instalacją…';
+   if(!await prepareForUpdate()){apkStatus.textContent='Telefon nadal liczy. Spróbuj za chwilę.';return;}
+   await pauseForUpdate();
+   apkStatus.textContent='Weryfikowanie APK i rezerwowanie instalacji…';
+  }
   const result=await invoke('install_downloaded_worker_apk',{
    selectionId,
    server:document.getElementById('server').value.trim(),
@@ -3118,12 +3171,18 @@ async function testUpdateInstall(){
  const invoke=window.__TAURI__?.core?.invoke;
  if(typeof invoke!=='function'||testUpdateBusy||!testUpdate)return;
  const state=testUpdateEl('State'),progress=testUpdateEl('Progress');
- // Installing ends the process, also between two moves of an Arena game.
- if(phoneWorkerRunning){state.textContent='Najpierw zatrzymaj odbieranie zadań Areny.';return state.textContent;}
  testUpdateLock(true);progress.value=0;progress.hidden=false;
- state.textContent='Pobieram '+testUpdate.version+'. Możesz przejść do innej aplikacji. Model zostaje na telefonie.';
- if(typeof pauseForUpdate==='function')await pauseForUpdate();
- try{state.textContent=await invoke('test_app_update_install',{versionCode:testUpdate.version_code});}
+ try{
+  // Installing ends the process, so the work in progress is finished first.
+  if(typeof prepareForUpdate==='function'){
+   state.textContent='Kończę bieżącą pracę Workera przed aktualizacją…';
+   if(!await prepareForUpdate()){state.textContent='Telefon nadal liczy. Spróbuj za chwilę.';return state.textContent;}
+   await pauseForUpdate();
+  }
+  // Installing ends the process, also between two moves of an Arena game.
+  if(phoneWorkerRunning){state.textContent='Najpierw zatrzymaj odbieranie zadań Areny.';return state.textContent;}
+  state.textContent='Pobieram '+testUpdate.version+'. Możesz przejść do innej aplikacji. Model zostaje na telefonie.';
+  state.textContent=await invoke('test_app_update_install',{versionCode:testUpdate.version_code});}
  catch(error){
   state.textContent=String(error);
   // A missing permission, the person's own "no" or a busy app is not a broken source.

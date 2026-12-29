@@ -1550,6 +1550,12 @@ async fn bounded_json_response<T: serde::de::DeserializeOwned>(response: reqwest
 // coordinator job registry is wired. Never interpret an error as idle.
 #[tauri::command]
 async fn check_update_safety(server: String, worker_id: String) -> Result<String, String> {
+    update_safety(server, worker_id, false).await
+}
+
+/// `confirm_idle`: the person tapped install and this app has stopped its work, so
+/// the Arena may confirm idle if it has no job for this Worker either.
+async fn update_safety(server: String, worker_id: String, confirm_idle: bool) -> Result<String, String> {
     let _credential_use = credential_use_permit()?;
     if worker_id.len() < 8 || worker_id.len() > 96 ||
         !worker_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
@@ -1562,9 +1568,10 @@ async fn check_update_safety(server: String, worker_id: String) -> Result<String
     let endpoint = url.join("api/remote-workers/update-safety")
         .map_err(|_| "Nieprawidłowy endpoint")?;
     let nonce = android_update_coordinator::random_nonce()?;
-    let response = client.post(endpoint).json(&serde_json::json!({
-        "worker_id": worker_id, "token": token, "nonce": nonce
-    })).send().await.map_err(|_| "Nie udało się sprawdzić stanu zadań")?;
+    let mut body = serde_json::json!({ "worker_id": worker_id, "token": token, "nonce": nonce });
+    if confirm_idle { body["confirm_idle"] = true.into(); }
+    let response = client.post(endpoint).json(&body)
+        .send().await.map_err(|_| "Nie udało się sprawdzić stanu zadań")?;
     if !response.status().is_success() { return Err("Nie udało się potwierdzić stanu zadań".into()); }
     let data: serde_json::Value = bounded_json_response(response, 4096).await?;
     let state = data.get("state").and_then(|v| v.as_str()).unwrap_or("unknown");
@@ -2002,7 +2009,11 @@ async fn install_downloaded_worker_apk(
         let _gguf_gate = android_model_runtime_guard::begin_exclusive_update()?;
         // Never turn a failed/unknown coordinator response into an idle state.
         // The server's reserve transaction rechecks state atomically.
-        let state = check_update_safety(server.clone(), worker_id.clone()).await?;
+        let mut state = check_update_safety(server.clone(), worker_id.clone()).await?;
+        if state == "unknown" {
+            // An older Arena refuses the extra field; the answer above then stands.
+            state = update_safety(server.clone(), worker_id.clone(), true).await.unwrap_or(state);
+        }
         let interrupted = state != "idle_confirmed";
         if interrupted && !android_update_coordinator::INTERRUPTED_UPDATE_ENABLED {
             return Err("Najpierw bezpiecznie przerwij zadanie Workera; brak potwierdzenia STOP".into());
