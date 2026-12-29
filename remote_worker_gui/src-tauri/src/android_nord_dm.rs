@@ -123,7 +123,7 @@ pub(crate) fn verify_finished(result: &Result<(), String>) {
     // The progress notification disappears when the check ends; only an error stays visible.
     match result {
         Ok(()) => cancel_notification(),
-        Err(e) if e.starts_with("Przerwano") => cancel_notification(),
+        Err(e) if crate::android_nord_pack::interrupted(e) => cancel_notification(),
         Err(e) => notify("Model Qwen4: błąd", e, -1, false),
     }
 }

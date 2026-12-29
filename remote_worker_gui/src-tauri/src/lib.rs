@@ -718,20 +718,31 @@ async fn nord_experiment_status() -> Result<serde_json::Value, String> {
 }
 
 #[tauri::command]
-async fn nord_experiment_download() -> Result<(), String> {
+async fn nord_experiment_download(server: String, worker_id: String) -> Result<(), String> {
     #[cfg(target_os = "android")]
     {
         nord_require_enabled()?;
         let _busy = android_nord_pack::acquire()?;
         let root = nord_pack_root()?;
         nord_remove_legacy_internal_pack();
+        // Issue #487: display-only entries, kept only for a Worker whose token is
+        // on this phone. The download itself needs neither the token nor the Arena.
+        let recorded = !android_nord_pack::is_complete(&root)
+            && credential_use_permit().and_then(|_permit| token_entry()?.get_password(&server, &worker_id)).is_ok();
+        let stream = format!("nord-pack:{}", worker_notifications::now_ms().unwrap_or_default());
+        let notice = |kind| if recorded {
+            worker_notifications::note(&server, &worker_id, worker_notifications::Notice {
+                bytes: Some(android_nord_pack::total_bytes()), ..worker_notifications::Notice::new(kind, &stream) });
+        };
+        notice(worker_notifications::Kind::PackTransferStarted);
         android_nord_dm::enable_verify_notifications();
         let result = android_nord_pack::download_with_system(&root, &android_nord_dm::AndroidDownloads, android_model_cache::android_private_free_bytes).await;
         android_nord_dm::verify_finished(&result);
+        if let Some(kind) = worker_notifications::Kind::pack_outcome(&result) { notice(kind); }
         result
     }
     #[cfg(not(target_os = "android"))]
-    { Err("Android required".into()) }
+    { let _ = (server, worker_id); Err("Android required".into()) }
 }
 
 #[tauri::command]

@@ -355,15 +355,17 @@ async function nordRefresh(){
 }
 function nordStartPoll(){if(!nordPoll)nordPoll=setInterval(()=>{void nordRefresh();},3000);}
 function nordStopPoll(){if(nordPoll){clearInterval(nordPoll);nordPoll=null;}}
-async function nordRun(command,doneText){
+async function nordRun(command,doneText,args){
  const invoke=window.__TAURI__?.core?.invoke;
  const state=document.getElementById('nordExperimentState');
  nordStartPoll();nordLastError='';
- try{const r=await invoke(command);await nordRefresh();if(doneText)state.textContent=doneText+' '+state.textContent;return r;}
+ try{const r=await invoke(command,args);await nordRefresh();if(doneText)state.textContent=doneText+' '+state.textContent;return r;}
  catch(error){nordLastError=String(error||'nieznany');await nordRefresh();return null;}
  finally{nordStopPoll();void nordRefresh();void refreshEngines();if(typeof showDownloadedModels==='function')void showDownloadedModels();}
 }
-document.getElementById('nordDownload').addEventListener('click',()=>{void nordRun('nord_experiment_download','Gotowe.');});
+document.getElementById('nordDownload').addEventListener('click',()=>{
+ // The Worker whose notification history gets this download (#487).
+ const {server,workerId}=connectionSnapshot();void nordRun('nord_experiment_download','Gotowe.',{server,workerId});});
 document.getElementById('nordNotify').addEventListener('click',()=>{const invoke=window.__TAURI__?.core?.invoke;if(typeof invoke==='function')void invoke('nord_experiment_notifications').catch(e=>{nordLastError=String(e);});});
 document.getElementById('nordCancel').addEventListener('click',()=>{const invoke=window.__TAURI__?.core?.invoke;if(typeof invoke==='function')void invoke('nord_experiment_cancel');});
 document.getElementById('nordRemove').addEventListener('click',()=>{void nordRun('nord_experiment_remove','Usunięto.');});
@@ -1232,7 +1234,8 @@ async function runPackCommand(kind,command){
   await nordRun('nord_experiment_remove','Usunięto.');
   await over();
  }else{
-  const run=nordRun('nord_experiment_download','Gotowe.');
+  const {server,workerId}=connectionSnapshot();
+  const run=nordRun('nord_experiment_download','Gotowe.',{server,workerId});
   void run.then(over,over);
   await Promise.race([run,new Promise(resolve=>setTimeout(resolve,8000))]);
  }
@@ -3256,6 +3259,9 @@ const notificationTexts={
  model_transfer_started:['Pobieranie modelu rozpoczęte',''],
  model_verified:['Model pobrany i sprawdzony','Suma SHA-256 jest zgodna.'],
  model_failed:['Nie udało się przygotować modelu','Spróbuj pobrać go ponownie.'],
+ pack_transfer_started:['Pobieranie Qwen4 rozpoczęte','Postęp jest pod listą silników.'],
+ pack_verified:['Qwen4 pobrany i sprawdzony','Sumy SHA-256 wszystkich plików są zgodne.'],
+ pack_failed:['Nie udało się pobrać Qwen4','Przycisk „Pobierz / wznów” dokończy pobieranie. Sprawdzone pliki zostają.'],
  update_verified:['Aktualizacja pobrana i sprawdzona','Instalację potwierdzasz osobno.'],
  update_installed:['Aktualizacja zainstalowana','Android potwierdził nową wersję.'],
  update_not_installed:['Aktualizacja nie została zainstalowana','Została poprzednia wersja.'],
