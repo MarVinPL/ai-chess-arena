@@ -31,8 +31,10 @@ AGENT = 'claude'
 TTL_SECONDS = 600
 # After delivery the phone has this long to report before the panel stops waiting.
 REPORT_SECONDS = 120
-# A model download or app update may take as long as a slow network needs.
+# A model download or app update may take as long as a slow network needs, and any
+# command that needs the phone to itself first waits for its move or download to end.
 DOWNLOAD_REPORT_SECONDS = 1800
+_INSTANT_KINDS = ('connect', 'stop', 'compare_pause', 'speed_stop')
 MAX_CACHED = 16
 MAX_DETAIL = 200
 MAX_RUNS = 6
@@ -56,7 +58,7 @@ _COMMANDS = '''CREATE TABLE IF NOT EXISTS worker_remote_commands (
 
 
 def _report_seconds(kind):
-    return DOWNLOAD_REPORT_SECONDS if kind in ('download', 'update') else REPORT_SECONDS
+    return REPORT_SECONDS if kind in _INSTANT_KINDS else DOWNLOAD_REPORT_SECONDS
 
 
 class CommandRefused(ValueError):
@@ -169,8 +171,8 @@ class WorkerCommands:
     def _expire(db, worker_id, now):
         db.execute("UPDATE worker_remote_commands SET state='expired',finished_at=? WHERE worker_id=? "
                    "AND ((state='queued' AND expires_at<=?) OR (state='delivered' "
-                   "AND delivered_at<=?-CASE WHEN kind IN ('download','update') THEN ? ELSE ? END))",
-                   (now, worker_id, now, now, DOWNLOAD_REPORT_SECONDS, REPORT_SECONDS))
+                   "AND delivered_at<=?-CASE WHEN kind IN ('connect','stop','compare_pause','speed_stop') THEN ? ELSE ? END))",
+                   (now, worker_id, now, now, REPORT_SECONDS, DOWNLOAD_REPORT_SECONDS))
 
     def _authenticated(self, db, worker_id, token, now):
         if not WorkerTokenStore.authenticate_in_snapshot(db, worker_id, token, clock=lambda: now):

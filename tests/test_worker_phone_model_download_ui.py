@@ -92,6 +92,7 @@ const window={__TAURI__:{core:{invoke:()=>new Promise((res,rej)=>{finish={res,re
  event:{listen:async(name,fn)=>{assert.equal(name,'phone-model-download-progress');onProgress=fn;}}}};
 let now=1000;const Date={now:()=>now};
 let phoneWorkerEnabled=false,comparisonStarted=false;
+const allowPanelControl={checked:true},freePhone=async()=>async()=>{};
 const panelControlStatus=new El('p'),panelBox=new El('section');panelBox.append(panelControlStatus);
 Object.defineProperty(panelControlStatus,'parentElement',{value:panelBox});
 const connectionSnapshot=()=>({server:'s',workerId:'w'}),connectionIsCurrent=()=>true;
