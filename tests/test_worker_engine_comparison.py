@@ -39,7 +39,7 @@ def test_runs_share_the_engine_permit_and_the_page_picks_only_an_engine():
     start = LIB[LIB.index("async fn engine_comparison_start("):]
     start = start[:start.index("\n}\n")]
     assert start.index("acquire_native_generation()?") < start.index("spawn_blocking")
-    assert "engine_comparison_start(engine: String)" in LIB
+    assert "engine_comparison_start(engine: String, model: Option<String>)" in LIB
     reset = LIB[LIB.index("fn engine_comparison_reset("):]
     assert reset.index("acquire_local_operation()?") < reset.index("reset(&engine_comparison_dir()?")
     script = HTML[HTML.index("// Issue #890: local comparison"):HTML.index("async function setupAndroidHardwarePanel")]

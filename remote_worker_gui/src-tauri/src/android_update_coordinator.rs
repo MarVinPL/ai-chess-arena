@@ -2419,7 +2419,7 @@ fn sanitize_panel_command(body: &Value) -> Result<Value, String> {
             let kind = body["kind"].as_str()
                 .filter(|kind| matches!(*kind, "connect" | "start" | "stop" | "download" | "remove" | "update"
                     | "compare" | "compare_pause" | "nord_download" | "nord_remove"
-                    | "monitoring_on" | "monitoring_off" | "speed" | "speed_stop"));
+                    | "monitoring_on" | "monitoring_off" | "speed" | "speed_stop" | "compare_model"));
             let unknown = || "Nieznane polecenie z panelu".to_string();
             let (Some(id), Some(kind)) = (id, kind) else { return Err(unknown()) };
             let mut command = serde_json::json!({"state": "command", "command_id": id, "kind": kind});
@@ -2428,7 +2428,7 @@ fn sanitize_panel_command(body: &Value) -> Result<Value, String> {
                 for field in ["model_id", "version_id"] {
                     command[field] = body[field].as_u64().filter(|value| *value > 0).ok_or_else(unknown)?.into();
                 }
-            } else if kind == "remove" {
+            } else if kind == "remove" || kind == "compare_model" {
                 command["sha256"] = body["sha256"].as_str()
                     .filter(|digest| crate::android_model_cache::valid_digest(digest)).ok_or_else(unknown)?.into();
             }

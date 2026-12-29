@@ -128,6 +128,15 @@ function app(){
  ready=[{engine:'nord',contender:'n'}];saved=[];startError='Telefon zajęty';await c.command('compare');
  assert.deepEqual(c.reasons(),[null,null,null,null,'stopped_on_phone',null,'failed','failed','failed']);
  assert.equal(c.calls.filter(x=>x[0]==='report_panel_command').at(-1)[1].detail,'Telefon zajęty');
+// A named model is played even when it is not the one ready on the phone.
+ const named=[];c.startComparison=(engine,model)=>{named.push([engine,model]);return Promise.resolve(null);};
+ const digest='d'.repeat(64),pick={kind:'compare_model',sha256:digest};
+ startError=null;await c.command(pick);
+ assert.deepEqual(named,[['llama.cpp',digest]]);assert.equal(c.reasons().at(-1),null);
+ c.comparisonStarted=true;await c.command(pick);c.comparisonStarted=false;   // something else runs
+ assert.equal(c.reasons().at(-1),'busy');
+ saved=[{contender:'llama-'+digest,done:200,total:200}];await c.command(pick);
+ assert.equal(c.reasons().at(-1),'failed');assert.equal(named.length,1);
 // The Qwen4 pack: same checks as the phone's buttons; a long download counts as started.
  c=app();await c.settle();await c.toggle(true);
  let pack={enabled:false},ran=[],fail='';
