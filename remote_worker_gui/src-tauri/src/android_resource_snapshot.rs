@@ -91,9 +91,9 @@ pub(crate) struct SafetyEnergy {
     pub(crate) thermal_status: Option<u8>,
 }
 
-/// #1039: with the screen off the app is not in the foreground, so a move may
-/// also be computed while the "Działaj w tle" service runs. Everything else
-/// still needs the app on the screen.
+/// #1039: with the screen off the app is not in the foreground, so background
+/// work (a move, a model download) also goes on while the "Działaj w tle"
+/// service runs. Everything else still needs the app on the screen.
 #[cfg(any(target_os = "android", test))]
 fn may_read_energy(foreground: bool, background_work: bool, service_runs: impl FnOnce() -> bool) -> bool {
     foreground || (background_work && service_runs())

@@ -136,6 +136,19 @@ def test_publication_follows_verification_and_a_fresh_lease():
     assert "LinkOption.NOFOLLOW_LINKS" in transfer
 
 
+def test_saving_the_model_waits_for_the_screen_only_without_background_work():
+    bridge = (BASE / "remote_worker_gui/android/WorkerQuicTransport.kt").read_text()
+    wait = bridge.split("private fun awaitForeground()", 1)[1].split("/**", 1)[0]
+    assert wait.index("while (true)") < wait.index("if (WorkerBackground.isRunning()) return") < wait.index("Thread.sleep")
+
+
+def test_a_refused_transfer_reports_the_real_reason():
+    rust = (BASE / "remote_worker_gui/src-tauri/src/android_model_quic.rs").read_text()
+    failure = rust.split("fn transfer_failure(", 1)[1].split("\n}", 1)[0]
+    # The pending Java exception is cleared first in every case.
+    assert failure.index("exception_catch()") < failure.index("REFUSAL") < failure.index("match caught")
+
+
 def test_background_download_is_wifi_only_and_resumes_the_same_file():
     bridge = (BASE / "remote_worker_gui/android/WorkerQuicTransport.kt").read_text()
     fetch = bridge.split("private fun fetchInBackground(", 1)[1].split("private fun awaitForeground", 1)[0]

@@ -18,6 +18,8 @@ use std::path::PathBuf;
 type PreparationCheck = Box<dyn FnMut(bool) -> Result<(), String> + Send>;
 static PREPARATION: Mutex<Option<Arc<Mutex<PreparationCheck>>>> = Mutex::new(None);
 static PREPARATION_REVOKED: AtomicBool = AtomicBool::new(true);
+/// Why the check refused; Kotlin learns only "no".
+static REFUSAL: Mutex<Option<String>> = Mutex::new(None);
 
 unsafe extern "system" fn native_preparation_allowed(
     _env: EnvUnowned<'_>, _class: JClass<'_>,
@@ -26,7 +28,13 @@ unsafe extern "system" fn native_preparation_allowed(
     if PREPARATION_REVOKED.load(Ordering::Acquire) { return jni::sys::JNI_FALSE; }
     let allowed = std::panic::catch_unwind(|| {
         let callback = PREPARATION.lock().ok().and_then(|slot| slot.clone());
-        callback.is_some_and(|check| check.lock().ok().is_some_and(|mut f| f(force == jni::sys::JNI_TRUE).is_ok()))
+        callback.is_some_and(|check| check.lock().ok().is_some_and(|mut f| match f(force == jni::sys::JNI_TRUE) {
+            Ok(()) => true,
+            Err(error) => {
+                *REFUSAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(error);
+                false
+            }
+        }))
     }).unwrap_or(false);
     if !allowed { PREPARATION_REVOKED.store(true, Ordering::Release); }
     if allowed && !PREPARATION_REVOKED.load(Ordering::Acquire) { jni::sys::JNI_TRUE } else { jni::sys::JNI_FALSE }
@@ -99,6 +107,7 @@ impl PreparationScope {
         let mut slot = PREPARATION.lock().map_err(|_| "Nieustalona dzierżawa GGUF")?;
         if slot.is_some() { return Err("Transfer GGUF już trwa".into()); }
         *slot = Some(check);
+        *REFUSAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
         PREPARATION_REVOKED.store(false, Ordering::Release);
         Ok(Self)
     }
@@ -144,7 +153,11 @@ pub(crate) fn active_network_is_metered() -> Result<bool, String> {
 /// our message with a generic bridge error and the real reason is lost.
 fn transfer_failure(env: &mut Env<'_>) -> String {
     let base = "Android HttpEngine przerwał pobieranie GGUF";
-    match env.exception_catch() {
+    let caught = env.exception_catch();
+    if let Some(reason) = REFUSAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take() {
+        return format!("Pobieranie modelu przerwane: {reason}");
+    }
+    match caught {
         Err(jni::errors::Error::CaughtJavaException { name, msg, .. }) => {
             // Never echo a signed URL query from a platform message.
             let detail: String = msg.split('?').next().unwrap_or("").chars().take(160).collect();
