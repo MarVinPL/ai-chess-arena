@@ -3141,6 +3141,8 @@ async function testUpdateInstall(){
    if(!await prepareForUpdate()){state.textContent='Telefon nadal liczy. Spróbuj za chwilę.';return state.textContent;}
    await pauseForUpdate();
   }
+  // Installing ends the process, also between two moves of an Arena game.
+  if(phoneWorkerRunning){state.textContent='Najpierw zatrzymaj odbieranie zadań Areny.';return state.textContent;}
   state.textContent='Pobieram '+testUpdate.version+'. Możesz przejść do innej aplikacji. Model zostaje na telefonie.';
   state.textContent=await invoke('test_app_update_install',{versionCode:testUpdate.version_code});}
  catch(error){
