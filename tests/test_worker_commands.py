@@ -383,3 +383,20 @@ def test_phone_route_takes_the_llama_cpp_switch(tmp_path, monkeypatch):
     assert rwc.read_commands(db)["workers"][0]["llama_enabled"] is False
     assert post(llama_enabled="no") != 200
     assert post(engines=[]) == 400
+
+
+def test_compare_model_names_a_cached_file(env):
+    commands, _, token, _, _ = env
+    digest = "a" * 64
+    commands.poll(W, True, machine_token=token, cached=[digest])
+    with pytest.raises(rwc.CommandRefused, match="model"):
+        commands.send(W, "compare_model", actor="arena", sha256="b" * 64)
+    with pytest.raises(ValueError):
+        commands.send(W, "compare_model", actor="arena")
+    commands.send(W, "compare_model", actor="arena", sha256=digest)
+    got = commands.poll(W, True, machine_token=token, cached=[digest])
+    assert got["kind"] == "compare_model" and got["sha256"] == digest
+    commands.report(W, got["command_id"], "done", None, machine_token=token)
+    commands.send(W, "compare_model", actor="arena", sha256=digest)
+    commands.send(W, "compare_pause", actor="arena")
+    assert commands.poll(W, True, machine_token=token, cached=[digest])["kind"] == "compare_pause"

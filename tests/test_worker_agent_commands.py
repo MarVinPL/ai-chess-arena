@@ -116,7 +116,7 @@ def test_update_waits_like_a_download_and_may_find_nothing_new(env):
 def test_older_table_is_rebuilt_with_its_history(tmp_path, kinds, extra):
     db = tmp_path / "old.sqlite3"
     with closing(sqlite3.connect(db)) as con, con:
-        old = rwc._COMMANDS.replace(kinds, "").replace(extra, "")
+        old = rwc._COMMANDS.replace(",'compare_model'", "").replace(kinds, "").replace(extra, "")
         assert "'speed_stop'" not in old
         con.execute(old)
         con.execute("INSERT INTO worker_remote_commands (command_id,worker_id,kind,state,actor,created_at,expires_at)"

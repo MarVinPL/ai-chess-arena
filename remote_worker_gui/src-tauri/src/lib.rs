@@ -824,7 +824,7 @@ async fn engine_comparison_status() -> Result<serde_json::Value, String> {
 
 /// Runs until all positions are answered, the person pauses or the engine fails.
 #[tauri::command]
-async fn engine_comparison_start(engine: String) -> Result<(), String> {
+async fn engine_comparison_start(engine: String, model: Option<String>) -> Result<(), String> {
     #[cfg(target_os = "android")]
     {
         // One engine at a time: Arena jobs take the same permit (#864).
@@ -832,9 +832,19 @@ async fn engine_comparison_start(engine: String) -> Result<(), String> {
         permit.name("porównanie silników");
         tauri::async_runtime::spawn_blocking(move || {
             use android_engine_comparison::android::{run_llama, run_nord};
+            let dir = engine_comparison_dir()?;
+            // The panel may name any downloaded GGUF; run_llama verifies the file itself.
+            if let Some(digest) = model {
+                if engine != "llama.cpp" || !android_model_cache::valid_digest(&digest) {
+                    return Err("Nieznany model".into());
+                }
+                if !android_engine_catalog::llama_enabled_in(&engine_settings_dir()?) {
+                    return Err("Włącz silnik llama.cpp na telefonie".into());
+                }
+                return run_llama(permit, &dir, digest);
+            }
             let (_, contender) = engine_comparison_contenders()?.into_iter().find(|(id, _)| *id == engine)
                 .ok_or("Ten silnik nie jest gotowy: włącz go i pobierz model")?;
-            let dir = engine_comparison_dir()?;
             if engine == "nord" {
                 let exe = android_nord_engine::engine_path(&android_embedded_llama::native_library_dir()?);
                 return run_nord(permit, &dir, exe, nord_pack_root()?);
@@ -844,7 +854,7 @@ async fn engine_comparison_start(engine: String) -> Result<(), String> {
         }).await.map_err(|_| "Porównanie przerwane".to_string())?
     }
     #[cfg(not(target_os = "android"))]
-    { let _ = engine; Err("Android required".into()) }
+    { let _ = (engine, model); Err("Android required".into()) }
 }
 
 #[tauri::command]

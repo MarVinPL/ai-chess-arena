@@ -6,7 +6,8 @@ while the person at the phone keeps "Pozwól sterować z panelu" switched on.
 A command is a request: the phone checks its own limits and may refuse. It
 never carries a path, URL, limit, token or free text, never assigns a job and
 never touches worker_job_safety, reservations or checkpoints. A download names
-an admitted model by its two ids; a removal names a cached file by SHA-256.
+an admitted model by its two ids; a removal or a comparison with a chosen model
+names a cached file by SHA-256.
 
 Claude (the project's agent) may queue the same commands as actor ``claude``,
 only while the Admin keeps the per-app switch on in the panel.
@@ -23,9 +24,11 @@ from remote_worker_tokens import WorkerTokenStore
 
 KINDS = ('connect', 'start', 'stop', 'download', 'remove', 'update', 'compare', 'compare_pause',
          'nord_download', 'nord_remove', 'monitoring_on', 'monitoring_off',
-         'speed', 'speed_stop')
+         'speed', 'speed_stop', 'compare_model')
 # These need an app that reports its cached models (stage B).
 MODEL_KINDS = ('download', 'remove')
+# compare_model plays the engine comparison with one cached GGUF file (llama.cpp).
+_NEEDS_CACHE = (*MODEL_KINDS, 'compare_model')
 REASONS = ('stopped_on_phone', 'not_connected', 'busy', 'unsupported', 'failed', 'no_wifi', 'up_to_date')
 AGENT = 'claude'
 TTL_SECONDS = 600
@@ -49,7 +52,7 @@ _DIGEST = re.compile(r'[0-9a-f]{64}\Z')
 _COMMANDS = '''CREATE TABLE IF NOT EXISTS worker_remote_commands (
     seq INTEGER PRIMARY KEY AUTOINCREMENT, command_id TEXT NOT NULL UNIQUE,
     worker_id TEXT NOT NULL,
-    kind TEXT NOT NULL CHECK(kind IN ('connect','start','stop','download','remove','update','compare','compare_pause','nord_download','nord_remove','monitoring_on','monitoring_off','speed','speed_stop')),
+    kind TEXT NOT NULL CHECK(kind IN ('connect','start','stop','download','remove','update','compare','compare_pause','nord_download','nord_remove','monitoring_on','monitoring_off','speed','speed_stop','compare_model')),
     state TEXT NOT NULL CHECK(state IN ('queued','delivered','done','refused','expired','replaced')),
     reason TEXT, actor TEXT NOT NULL, created_at REAL NOT NULL, expires_at REAL NOT NULL,
     delivered_at REAL, finished_at REAL,
@@ -158,7 +161,7 @@ class WorkerCommands:
         def outdated():
             row = db.execute("SELECT sql FROM sqlite_master WHERE type='table' "
                              "AND name='worker_remote_commands'").fetchone()
-            return row is not None and "'speed_stop'" not in row[0]
+            return row is not None and "'compare_model'" not in row[0]
         if not outdated():
             return
         db.execute('BEGIN IMMEDIATE')
@@ -209,7 +212,7 @@ class WorkerCommands:
         if kind == 'download':
             if sha256 is not None or not all(type(v) is int and 0 < v < 2**53 for v in ids):
                 raise ValueError('Invalid model identity')
-        elif kind == 'remove':
+        elif kind in ('remove', 'compare_model'):
             if ids != (None, None) or not isinstance(sha256, str) or not _DIGEST.fullmatch(sha256):
                 raise ValueError('Invalid model digest')
         elif (*ids, sha256) != (None, None, None):
@@ -225,9 +228,13 @@ class WorkerCommands:
             if actor == AGENT and db.execute('SELECT 1 FROM worker_agent_access WHERE worker_id=? AND allowed=1',
                                              (worker_id,)).fetchone() is None:
                 raise CommandRefused('agent_not_allowed')
-            if kind in MODEL_KINDS and db.execute('SELECT 1 FROM worker_phone_models WHERE worker_id=?',
-                                                  (worker_id,)).fetchone() is None:
-                raise CommandRefused('unsupported')
+            if kind in _NEEDS_CACHE:
+                cached = db.execute('SELECT models FROM worker_phone_models WHERE worker_id=?',
+                                    (worker_id,)).fetchone()
+                if cached is None:
+                    raise CommandRefused('unsupported')
+                if kind == 'compare_model' and sha256 not in json.loads(cached[0]):
+                    raise CommandRefused('model')
             if kind == 'download':
                 from remote_worker_resource_reservations import admitted_native_models
                 if not any((m['model_id'], m['version_id']) == ids for m in admitted_native_models(db)):
@@ -238,7 +245,7 @@ class WorkerCommands:
                            "WHERE worker_id=? AND state IN ('queued','delivered')", (now, worker_id))
             elif kind == 'compare_pause' and db.execute(
                     "UPDATE worker_remote_commands SET state='replaced',finished_at=? WHERE worker_id=? "
-                    "AND kind='compare' AND state IN ('queued','delivered')", (now, worker_id)).rowcount:
+                    "AND kind IN ('compare','compare_model') AND state IN ('queued','delivered')", (now, worker_id)).rowcount:
                 pass  # a comparison that was still waiting is simply taken back
             elif kind == 'speed_stop' and db.execute(
                     "UPDATE worker_remote_commands SET state='replaced',finished_at=? WHERE worker_id=? "
@@ -316,14 +323,14 @@ class WorkerCommands:
             row = db.execute("SELECT command_id,kind,model_id,version_id,sha256 FROM worker_remote_commands "
                              "WHERE worker_id=? AND state='queued'", (worker_id,)).fetchone()
             # An app downgraded after the command was queued cannot run a model command.
-            if row is None or (row[1] in MODEL_KINDS and cached is None):
+            if row is None or (row[1] in _NEEDS_CACHE and cached is None):
                 return {'state': 'none'}
             db.execute("UPDATE worker_remote_commands SET state='delivered',delivered_at=? WHERE command_id=?",
                        (now, row[0]))
             command = {'state': 'command', 'command_id': row[0], 'kind': row[1]}
             if row[1] == 'download':
                 command.update(model_id=row[2], version_id=row[3])
-            elif row[1] == 'remove':
+            elif row[1] in ('remove', 'compare_model'):
                 command.update(sha256=row[4])
             return command
 
