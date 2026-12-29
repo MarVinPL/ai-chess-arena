@@ -57,7 +57,7 @@ def installed_inputs(project):
     sdk = Path(os.environ["ANDROID_HOME"])
     roots = {
         "android_build_tools": sdk / "build-tools/36.0.0",
-        "android_cmdline_tools": sdk / "cmdline-tools/22.0",
+        "android_cmdline_tools": sdk / "cmdline-tools/24.0",
         "android_platform": sdk / "platforms/android-37.0",
         "android_platform_tools": sdk / "platform-tools",
         "ndk": Path(os.environ["NDK_HOME"]),
