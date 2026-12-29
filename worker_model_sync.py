@@ -9,8 +9,9 @@ prepares one: ``stop`` → ``download`` (selects a cached file too) → ``start`
 one closed panel command at a time, each only after the phone reported the
 previous one. When the phone reports no space, one unused file is removed first.
 The phone keeps every check it had: its panel switch, Wi-Fi only, no removal of
-a loaded model. Nothing is sent to a phone that computes, or that a person
-stopped from the panel.
+a loaded model. Nothing is sent to a phone that computes, that a person
+stopped from the panel, or whose llama.cpp is switched off: it cannot play a
+GGUF, and the engine is the choice of the person at the phone (#1112).
 """
 from contextlib import closing
 import json
@@ -60,6 +61,24 @@ def _chosen(db):
         'SELECT worker_id,model_sha256,checked_at FROM worker_inference_capabilities')}
 
 
+def reported_llama(db):
+    """worker_id -> the llama.cpp switch, for apps that report it."""
+    if 'worker_phone_engines' not in _tables(db):
+        return {}
+    return {row[0]: row[1] == 1 for row in db.execute('SELECT worker_id,llama_enabled FROM worker_phone_engines')}
+
+
+def _llama_off(db):
+    """Phones that cannot play a GGUF now. An app that does not report the switch
+    is judged by its last readiness: it offers nord only with llama.cpp off."""
+    reported = reported_llama(db)
+    off = {worker_id for worker_id, on in reported.items() if not on}
+    if 'engine_id' in {row[1] for row in db.execute('PRAGMA table_info(worker_inference_capabilities)')}:
+        off |= {row[0] for row in db.execute(
+            "SELECT worker_id FROM worker_inference_capabilities WHERE engine_id='nord'")} - set(reported)
+    return off
+
+
 def unused(db, worker_id, cached):
     """The cached digests of one phone that nothing needs, in the phone's order."""
     keep = used_digests(db) | {NORD_PACK}
@@ -106,12 +125,14 @@ def _plan(db, digests, now, keep=()):
     missing = [d for d in digests if d not in ready and d in catalog]
     if not missing:
         return []
+    llama_off = _llama_off(db)
     phones = {}
     for worker_id, models in db.execute(
             'SELECT c.worker_id,m.models FROM worker_remote_control c JOIN worker_phone_models m '
             'ON m.worker_id=c.worker_id WHERE c.allowed=1 AND c.seen_at>? ORDER BY c.worker_id',
             (now - RECENT_SECONDS,)):
-        if not _computing(db, worker_id, now) and not _stopped_by_person(db, worker_id):
+        if (worker_id not in llama_off and not _computing(db, worker_id, now)
+                and not _stopped_by_person(db, worker_id)):
             phones[worker_id] = json.loads(models)
 
     # One phone per model. A phone already busy with a needed model keeps it;

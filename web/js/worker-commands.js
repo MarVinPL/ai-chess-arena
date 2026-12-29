@@ -124,13 +124,17 @@
     function size(bytes) { return (bytes / 1048576).toFixed(0) + ' MB'; }
     // Rebuilt only on change, so a poll never swaps a button under the finger.
     function renderModels(entry, catalog) {
-      var state = JSON.stringify([entry && entry.allowed, entry && entry.models, entry && entry.unused, catalog]);
+      var state = JSON.stringify([entry && entry.allowed, entry && entry.models, entry && entry.unused, entry && entry.llama_enabled, catalog]);
       if (state === shown) return;
       shown = state;
       models.textContent = '';
       if (!entry || !entry.models) {
         models.appendChild(el('li', { text: 'Ta aplikacja nie zgłasza jeszcze modeli. Potrzebna nowsza wersja.' }));
         return;
+      }
+      if (entry.llama_enabled === false) {
+        models.appendChild(el('li', { text: 'llama.cpp jest wyłączony na telefonie, więc modele GGUF nie zagrają. '
+          + 'Włącz go w aplikacji, w sekcji Silniki.' }));
       }
       var known = {};
       known[NORD_PACK] = true;

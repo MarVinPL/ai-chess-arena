@@ -1146,7 +1146,10 @@ pub(crate) async fn ask_panel_command(server: &str, worker_id: &str, allowed: bo
         tauri::async_runtime::spawn_blocking(|| speed_benchmark_file().ok()
             .map(|file| android_speed_benchmark::report(&file))).await.ok().flatten()
     } else { None };
-    let answer = android_update_coordinator::poll_panel_command(server, worker_id, allowed, cached, comparison, speed).await;
+    let llama = if allowed {
+        engine_settings_dir().ok().map(|dir| android_engine_catalog::llama_enabled_in(&dir))
+    } else { None };
+    let answer = android_update_coordinator::poll_panel_command(server, worker_id, allowed, cached, comparison, speed, llama).await;
     android_sleep_diary::polled(server, worker_id, allowed, answer.is_ok()).await;
     answer
 }

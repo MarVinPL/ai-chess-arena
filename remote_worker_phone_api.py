@@ -53,6 +53,7 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
             fields.discard("cached")
             fields.discard("comparison")
             fields.discard("speed")
+            fields.discard("llama_enabled")
         elif path.endswith("/command-result"):
             fields.discard("detail")
             fields.discard("install")
@@ -229,7 +230,8 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
                     response.update(commands.poll(worker_id, payload["allowed"], machine_token=token,
                                                   cached=payload.get("cached"),
                                                   comparison=payload.get("comparison"),
-                                                  speed=payload.get("speed")))
+                                                  speed=payload.get("speed"),
+                                                  llama_enabled=payload.get("llama_enabled")))
                 else:
                     response.update(commands.report(worker_id, payload["command_id"], payload["outcome"],
                                                     payload["reason"], machine_token=token,

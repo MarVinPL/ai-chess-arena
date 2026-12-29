@@ -33,8 +33,8 @@ class Env:
         with closing(sqlite3.connect(self.path)) as db, db:
             return db.execute(statement, args).fetchall()
 
-    def poll(self, worker, cached):
-        return self.commands.poll(worker, True, machine_token=self.tokens[worker], cached=cached)
+    def poll(self, worker, cached, **report):
+        return self.commands.poll(worker, True, machine_token=self.tokens[worker], cached=cached, **report)
 
     def step(self, digests=(A,)):
         return sync.prepare(self.path, list(digests), clock=self.clock, notify=lambda *args: None)
@@ -170,3 +170,35 @@ def test_own_stop_does_not_block_the_wake_up(env):
 def test_panel_view_lists_unused(env):
     env.poll(W, [A, OLD])
     assert rwc.read_commands(env.path, clock=env.clock)['workers'][0]['unused'] == [OLD]
+
+
+def last_ready(env, worker, sha256, engine):
+    env.sql('ALTER TABLE worker_inference_capabilities ADD COLUMN engine_id TEXT')
+    env.sql('INSERT INTO worker_inference_capabilities VALUES (?,?,?,?)', worker, sha256, env.clock.now, engine)
+
+
+def test_a_phone_with_llama_cpp_off_is_left_alone(env):
+    # #1112: it would take the file and still report ready with nord, or not at all.
+    env.poll(W, [A], llama_enabled=False)
+    assert env.step() == []
+    env.poll(OTHER, [], llama_enabled=True)
+    assert len(env.step()) == 1
+    assert env.poll(W, [A], llama_enabled=False) == {'state': 'none'}
+    assert env.poll(OTHER, [], llama_enabled=True)['kind'] == 'stop'
+
+
+def test_a_phone_is_used_again_once_llama_cpp_is_on(env):
+    last_ready(env, W, 'd' * 64, 'nord')
+    env.poll(W, [], llama_enabled=False)
+    assert env.step() == []
+    # The switch counts, not the readiness reported before it was changed.
+    env.poll(W, [], llama_enabled=True)
+    assert len(env.step()) == 1
+
+
+@pytest.mark.parametrize('engine,commands', [('nord', 0), (None, 1)])
+def test_an_older_app_is_judged_by_the_engine_it_was_last_ready_with(env, engine, commands):
+    last_ready(env, W, 'd' * 64, engine)
+    env.poll(W, [], llama_enabled=False)
+    env.poll(W, [])  # an app that does not send the switch forgets the earlier one
+    assert len(env.step()) == commands

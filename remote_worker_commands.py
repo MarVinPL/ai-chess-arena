@@ -142,6 +142,9 @@ class WorkerCommands:
                 worker_id TEXT PRIMARY KEY, report TEXT NOT NULL, seen_at REAL NOT NULL)''')
             db.execute('''CREATE TABLE IF NOT EXISTS worker_phone_speed (
                 worker_id TEXT PRIMARY KEY, report TEXT NOT NULL, seen_at REAL NOT NULL)''')
+            db.execute('''CREATE TABLE IF NOT EXISTS worker_phone_engines (
+                worker_id TEXT PRIMARY KEY, llama_enabled INTEGER NOT NULL CHECK(llama_enabled IN (0,1)),
+                seen_at REAL NOT NULL)''')
             remote_worker_sleep_diary.ensure(db)
             db.execute('''CREATE UNIQUE INDEX IF NOT EXISTS worker_remote_commands_open
                 ON worker_remote_commands(worker_id) WHERE state IN ('queued','delivered')''')
@@ -250,14 +253,16 @@ class WorkerCommands:
                        (command_id, worker_id, kind, actor, now, now + TTL_SECONDS, model_id, version_id, sha256))
         return {'command_id': command_id, 'kind': kind, 'state': 'queued', 'expires_at': now + TTL_SECONDS}
 
-    def poll(self, worker_id, allowed, *, machine_token, cached=None, comparison=None, speed=None):
+    def poll(self, worker_id, allowed, *, machine_token, cached=None, comparison=None, speed=None,
+             llama_enabled=None):
         """Record the phone's switch and hand over at most one command, once.
 
         ``cached`` lists the SHA-256 of the GGUF files on the phone; apps that
         send it can also download and remove models. ``comparison`` is the progress
         of the engine comparison; a poll without it keeps the last one, because the
         app leaves it out when the request would be too large. ``speed`` is the speed
-        measurement and is kept the same way.
+        measurement and is kept the same way. ``llama_enabled`` is the person's
+        llama.cpp switch on the phone (#1112); a poll without it forgets the last one.
         """
         if type(allowed) is not bool:
             raise ValueError('Invalid remote control flag')
@@ -268,6 +273,8 @@ class WorkerCommands:
             comparison = _comparison(comparison)
         if speed is not None:
             speed = _speed(speed)
+        if llama_enabled is not None and type(llama_enabled) is not bool:
+            raise ValueError('Invalid engine switch')
         with closing(self._db()) as db, db:
             db.execute('BEGIN IMMEDIATE')
             now = self.clock()
@@ -284,6 +291,7 @@ class WorkerCommands:
                 db.execute('DELETE FROM worker_phone_models WHERE worker_id=?', (worker_id,))
                 db.execute('DELETE FROM worker_phone_comparisons WHERE worker_id=?', (worker_id,))
                 db.execute('DELETE FROM worker_phone_speed WHERE worker_id=?', (worker_id,))
+                db.execute('DELETE FROM worker_phone_engines WHERE worker_id=?', (worker_id,))
                 return {'state': 'none'}
             if comparison is not None:
                 db.execute('INSERT INTO worker_phone_comparisons VALUES (?,?,?) ON CONFLICT(worker_id) DO UPDATE '
@@ -293,6 +301,12 @@ class WorkerCommands:
                 db.execute('INSERT INTO worker_phone_speed VALUES (?,?,?) ON CONFLICT(worker_id) DO UPDATE '
                            'SET report=excluded.report,seen_at=excluded.seen_at',
                            (worker_id, json.dumps(speed), now))
+            if llama_enabled is None:
+                db.execute('DELETE FROM worker_phone_engines WHERE worker_id=?', (worker_id,))
+            else:
+                db.execute('INSERT INTO worker_phone_engines VALUES (?,?,?) ON CONFLICT(worker_id) DO UPDATE '
+                           'SET llama_enabled=excluded.llama_enabled,seen_at=excluded.seen_at',
+                           (worker_id, int(llama_enabled), now))
             if cached is None:
                 db.execute('DELETE FROM worker_phone_models WHERE worker_id=?', (worker_id,))
             else:
@@ -434,6 +448,7 @@ def read_commands(path, *, clock=time.time):
                 if names:
                     run['model'] = names[0].split(' [')[0].split('/')[-1]
         import worker_model_sync
+        llama = worker_model_sync.reported_llama(db)
         workers = {}
         for worker_id, allowed, seen_at, push in db.execute(
                 'SELECT worker_id,allowed,seen_at,EXISTS(SELECT 1 FROM worker_push_tokens t '
@@ -444,6 +459,7 @@ def read_commands(path, *, clock=time.time):
                                   'agent': worker_id in agents,
                                   'comparison': comparisons.get(worker_id),
                                   'speed': speeds.get(worker_id),
+                                  'llama_enabled': llama.get(worker_id),
                                   'models': (json.loads(phone_models[worker_id])
                                              if worker_id in phone_models else None),
                                   'unused': worker_model_sync.unused(
