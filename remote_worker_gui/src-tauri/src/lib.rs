@@ -526,9 +526,11 @@ async fn inspect_phone_model_storage() -> Result<serde_json::Value, String> {
             let root = android_model_quic::android_gguf_cache_root()?;
             let inventory = android_model_cache::inspect_model_cache(&root)?;
             let free = android_model_cache::android_private_free_bytes()?;
-            let reserve = android_model_cache::DEFAULT_FREE_RESERVE_BYTES;
+            // Unknown while the preferences cannot be read; free space still shows.
+            let reserve = android_resource_preferences::execution_snapshot()
+                .and_then(|preferences| android_resource_gate::disk_reserve(&preferences.limits)).ok();
             Ok(serde_json::json!({"free_bytes": free, "reserve_bytes": reserve,
-                "available_for_models_bytes": free.saturating_sub(reserve),
+                "available_for_models_bytes": reserve.map(|r| free.saturating_sub(r)),
                 "cached_models": inventory.model_count, "cached_bytes": inventory.occupied_bytes}))
         }).await.map_err(|_| "Diagnostyka pamięci przerwana")?
     }

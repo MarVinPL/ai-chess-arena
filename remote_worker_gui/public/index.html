@@ -205,7 +205,7 @@ progress{accent-color:var(--ac)!important}
 <div id="legacyResourceControls"><p class="muted">Ustawienia poglądowe — nie potwierdzają egzekwowania limitów.</p><label for="cpu">CPU: <strong id="cpuValue">50%</strong></label><input id="cpu" type="range" min="10" max="90" step="10" value="50"><label for="ram">RAM: <strong id="ramValue">2048 MB</strong></label><input id="ram" type="range" min="512" max="8192" step="512" value="2048"><label for="gpu">GPU: <strong id="gpuValue">Wyłączone</strong></label><input id="gpu" type="checkbox"></div>
 <section id="nativePreferencesPanel" aria-labelledby="nativePreferencesTitle" hidden>
 <h3 id="nativePreferencesTitle">Limity telefonu</h3>
-<p class="muted" id="preferencesHelp">Limity zapisują się na telefonie, także bez internetu. Przy przygotowaniu modelu aplikacja sprawdza limity dysku i energii. Nie potwierdza jeszcze, że pozostałe limity działają w trakcie liczenia. „Świadomie nieskonfigurowany” znaczy, że nie chcesz tego limitu. Rozmiary podajesz w GB, np. 1,5. Zero w maksymalnej pamięci wyklucza dodatnie zapotrzebowanie.</p>
+<p class="muted" id="preferencesHelp">Limity zapisują się na telefonie, także bez internetu. Przy przygotowaniu modelu aplikacja sprawdza limity dysku i energii. Nie potwierdza jeszcze, że pozostałe limity działają w trakcie liczenia. „Świadomie nieskonfigurowany” znaczy, że nie chcesz tego limitu. Rozmiary podajesz w GB, np. 1,5. Rezerwa dysku to domyślnie 3 GB, a wpisana wartość ją zastępuje. Zero w maksymalnej pamięci wyklucza dodatnie zapotrzebowanie.</p>
 <p id="preferencesStatus" role="status" aria-live="polite" class="muted">Odczyt preferencji…</p>
 <p id="preferencesApplied" class="muted">Zastosowane limity: niezweryfikowane.</p>
 <p id="preferencesRevision" class="muted">Rewizja: nieznana.</p>
@@ -602,10 +602,10 @@ function preparationHistory(p,now){
    ||p.energy_observed_at_ms>p.checked_at_ms||p.disk.observed_at_ms>p.energy_observed_at_ms)return null;
  const d=p.disk;
  if(d.state!=='checked'||![d.effective_reserve_bytes,d.additional_bytes,d.required_bytes,d.usable_bytes].every(proofNonnegative)
-   ||d.additional_bytes!==0||d.required_bytes!==d.effective_reserve_bytes||d.effective_reserve_bytes<10737418240
+   ||d.additional_bytes!==0||d.required_bytes!==d.effective_reserve_bytes
    ||d.usable_bytes<d.required_bytes||p.desired_disk_reserve_bytes?.state!=='configured'
    ||!proofNonnegative(p.desired_disk_reserve_bytes.value)
-   ||d.effective_reserve_bytes!==Math.max(10737418240,p.desired_disk_reserve_bytes.value))return null;
+   ||d.effective_reserve_bytes!==p.desired_disk_reserve_bytes.value)return null;
  const validPreference=(v,valid)=>v&&((v.state==='configured'&&valid(v.value))||
    (['unknown','not_configured'].includes(v.state)&&v.value===undefined));
  const numberRange=max=>v=>proofNonnegative(v)&&v<=max;
@@ -2009,6 +2009,11 @@ const preferenceDefinitions=[
  ['max_thermal_status','Maksymalny stan termiczny (0–6)',6,0],
  ['require_charging','Wymagane ładowanie',null,null]
 ];
+// What an unset limit already runs on (or_defaults in android_resource_preferences.rs).
+function preferenceDefault(key){
+ return key==='disk_reserve_bytes'?{state:'configured',value:3000000000}
+  :key==='ram_reserve_bytes'?{state:'configured',value:0}:{state:'not_configured'};
+}
 // Sizes are stored in bytes and shown in GB (10^9); nine decimals keep every byte.
 function preferenceIsSize(key){return key.endsWith('_bytes');}
 function preferenceText(key,value){
@@ -2069,7 +2074,7 @@ function buildPreferenceEditor(){
     const value=limits?.[c.key];
     const unset=(value?.state||'unknown')==='unknown';
     c.saved.textContent=unset?'Nie zapisano — działa wartość domyślna.':'Zapisane: '+(value?.state==='configured'?preferenceText(c.key,value.value)+(preferenceIsSize(c.key)?' GB':''):value?.state==='not_configured'?'świadomie nieskonfigurowane':'nieznane')+'. Zastosowane: niezweryfikowane.';
-    if(reset){const shown=unset?(c.key.endsWith('_reserve_bytes')?{state:'configured',value:0}:{state:'not_configured'}):value;c.state.value=shown?.state||'unknown';c.input.value=shown?.state==='configured'?preferenceText(c.key,shown.value):'';c.toggle();}
+    if(reset){const shown=unset?preferenceDefault(c.key):value;c.state.value=shown?.state||'unknown';c.input.value=shown?.state==='configured'?preferenceText(c.key,shown.value):'';c.toggle();}
    }
   },
   read(){

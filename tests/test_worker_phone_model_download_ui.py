@@ -39,6 +39,26 @@ assert.equal(preferenceNumber('max_threads','4'),4);assert.ok(Number.isNaN(prefe
 """], check=True)
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="node required")
+def test_unset_disk_reserve_is_shown_as_the_3_gb_default():
+    code = HTML[HTML.index("const preferenceDefinitions=["):HTML.index("function validPreferenceValue(")]
+    subprocess.run(["node", "-e", code + """
+const assert=require('node:assert/strict');
+const shown=key=>preferenceText(key,preferenceDefault(key).value);
+assert.equal(shown('disk_reserve_bytes'),'3');
+assert.equal(shown('ram_reserve_bytes'),'0');
+assert.deepEqual(preferenceDefault('max_threads'),{state:'not_configured'});
+"""], check=True)
+    assert "const shown=unset?preferenceDefault(c.key):value;" in HTML
+
+
+def test_storage_diagnostics_show_the_reserve_in_force():
+    body = LIB[LIB.index("async fn inspect_phone_model_storage"):]
+    body = body[:body.index("\n}\n")]
+    assert "android_resource_gate::disk_reserve(&preferences.limits)" in body
+    assert "DEFAULT_FREE_RESERVE_BYTES" not in body
+
+
 def test_commands_registered_and_report_outcome():
     assert "list_phone_models, download_phone_model," in LIB
     body = LIB[LIB.index("async fn download_phone_model"):]

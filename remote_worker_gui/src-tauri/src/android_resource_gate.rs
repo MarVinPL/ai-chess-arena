@@ -3,7 +3,6 @@
 //! proof exists. Execution is admitted only for small GGUF files when the
 //! system reports enough free RAM *before* loading; otherwise the job fails
 //! with a readable error. This is a pre-start check, not a hard RAM limit.
-use crate::android_model_cache::DEFAULT_FREE_RESERVE_BYTES;
 use crate::android_resource_preferences::{Limits, Preference};
 use crate::android_resource_snapshot::SafetyEnergy;
 
@@ -39,8 +38,9 @@ fn optional<T: Copy>(p: &Preference<T>) -> Result<Option<T>, String> {
         Preference::Unknown => Err("Operator limit unknown".into()),
     }
 }
+/// What the operator entered; an unset reserve already has its default here.
 pub(crate) fn disk_reserve(limits: &Limits) -> Result<u64, String> {
-    Ok(configured(&limits.disk_reserve_bytes)?.max(DEFAULT_FREE_RESERVE_BYTES))
+    configured(&limits.disk_reserve_bytes)
 }
 pub(crate) fn required_disk(reserve: u64, additional: u64) -> Result<u64, String> {
     reserve
@@ -650,11 +650,12 @@ mod tests {
         }
     }
     #[test]
-    fn disk_floor_and_checked_addition() {
+    fn the_operators_disk_reserve_applies_as_entered() {
         let mut l = limits();
-        assert_eq!(disk_reserve(&l).unwrap(), DEFAULT_FREE_RESERVE_BYTES);
-        l.disk_reserve_bytes = Preference::Configured(DEFAULT_FREE_RESERVE_BYTES + 1);
-        assert_eq!(disk_reserve(&l).unwrap(), DEFAULT_FREE_RESERVE_BYTES + 1);
+        for entered in [0, 1_000_000_000, 3_000_000_000, 20_000_000_000] {
+            l.disk_reserve_bytes = Preference::Configured(entered);
+            assert_eq!(disk_reserve(&l).unwrap(), entered);
+        }
         assert!(required_disk(u64::MAX, 1).is_err());
         l.disk_reserve_bytes = Preference::NotConfigured;
         assert!(disk_reserve(&l).is_err());
@@ -810,7 +811,7 @@ mod tests {
     }
     fn c2_snapshot() -> ExecutionPreferences {
         let mut l = limits();
-        l.disk_reserve_bytes = Preference::Configured(0);
+        l.disk_reserve_bytes = Preference::Configured(1_000_000_000);
         l.min_battery_percent = Preference::Configured(20);
         l.max_thermal_status = Preference::Configured(3);
         l.require_charging = Preference::Configured(true);
@@ -843,14 +844,11 @@ mod tests {
         assert_eq!(p["owner"]["session_id"], "1".repeat(32));
         assert_eq!(p["owner"]["decision_id"], 3);
         assert_eq!(p["operation"], "reuse");
-        assert_eq!(
-            p["disk"]["effective_reserve_bytes"],
-            DEFAULT_FREE_RESERVE_BYTES
-        );
-        assert_eq!(p["disk"]["required_bytes"], DEFAULT_FREE_RESERVE_BYTES);
-        assert_eq!(p["disk"]["usable_bytes"], DEFAULT_FREE_RESERVE_BYTES);
+        assert_eq!(p["disk"]["effective_reserve_bytes"], 1_000_000_000);
+        assert_eq!(p["disk"]["required_bytes"], 1_000_000_000);
+        assert_eq!(p["disk"]["usable_bytes"], 1_000_000_000);
         assert_eq!(p["disk"]["additional_bytes"], 0);
-        assert_eq!(p["desired_disk_reserve_bytes"]["value"], 0);
+        assert_eq!(p["desired_disk_reserve_bytes"]["value"], 1_000_000_000);
         assert_eq!(p["min_battery_percent"]["observed"], 80);
         assert_eq!(p["max_thermal_status"]["observed"], 2);
         assert_eq!(p["require_charging"]["observed"], true);
